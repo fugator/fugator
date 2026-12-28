@@ -1079,6 +1079,39 @@ fn an_output_gets_the_voices_of_each_tick() {
     assert!(played.last().unwrap().voices.is_empty());
 }
 
+/// DEVICE-98, FILE-23: in a tick in which one voice has a factor that is not finite all of them become silent, and
+/// louder again behind it, as they do where the program says so.
+#[test]
+fn a_factor_that_is_not_finite_is_silence() {
+    let ticks_of = |loud: &str, quiet: &str| {
+        let folder = Folder::new("not-finite");
+        folder.write("a.wav", "Sound 30.0");
+        let text = format!(
+            "(Sound a :file \"a.wav\")\n(AudioOut boxen :channels 1)
+             (let [t (+ (prev t 0) 1) fails (= (mod t 5) 0)]
+               (output boxen (+ (* (if fails {loud} 0.5) (audio a)) (* (if fails {quiet} 0.25) (audio a)))))"
+        );
+        folder.performed(&text, 40);
+        let played = folder.media.played.lock().unwrap();
+        let of_each = |of: &Played| {
+            let voices = of.voices.iter();
+            let voices: Vec<_> = voices.map(|of| (of.voice, of.does, of.factor)).collect();
+            (of.at, voices)
+        };
+        played.iter().map(of_each).collect::<Vec<_>>()
+    };
+    let silent = ticks_of("0.0", "0.0");
+    let factors = silent.iter().flat_map(|(_, voices)| voices);
+    let factors: Vec<_> = factors.map(|(_, _, factor)| *factor).collect();
+    for fades in [[0.5, 0.0], [0.0, 0.5], [0.25, 0.0], [0.0, 0.25]] {
+        assert!(factors.contains(&fades), "{factors:?}");
+    }
+    for bad in ["(/ 0.0 0.0)", "(/ 1.0 0.0)", "(/ -1.0 0.0)"] {
+        assert_eq!(ticks_of(bad, "0.25"), silent, "{bad}");
+        assert_eq!(ticks_of("0.5", bad), silent, "{bad}");
+    }
+}
+
 /// DEVICE-52, DEVICE-54: an output that is not there is tried again, also one that goes away while it plays.
 #[test]
 fn an_output_that_is_gone_is_opened_again() {

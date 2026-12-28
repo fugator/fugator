@@ -110,25 +110,23 @@ fn the_functions_agree_with_each_other() {
     ]);
 }
 
-/// MATH-15, MATH-18, MATH-19: outside its range a function gives no finite number, and the program stops where
-/// it is needed.
+/// MATH-15, MATH-18, MATH-19, NUM-22: outside its range a function gives what a quotient by zero is.
 #[test]
-fn a_function_without_a_value_stops_the_program() {
-    for body in [
-        "(asin 1.0000001)",
-        "(acos -1.0000001)",
-        "(log -0.1)",
-        "(log 0.0)",
-        "(log -0.0)",
-        "(pow -2.0 0.5)",
-        "(pow 0.0 -1.0)",
-        "(exp 88.8)",
-        "(exp 1000.0)",
+fn a_function_without_a_value_gives_no_finite_number() {
+    let [none, most, least] = ["(/ 0.0 0.0)", "(/ 1.0 0.0)", "(/ -1.0 0.0)"];
+    for (body, of) in [
+        ("(asin 1.0000001)", none),
+        ("(acos -1.0000001)", none),
+        ("(log -0.1)", none),
+        ("(log 0.0)", least),
+        ("(log -0.0)", least),
+        ("(pow -2.0 0.5)", none),
+        ("(pow 0.0 -1.0)", most),
+        ("(exp 88.8)", most),
+        ("(exp 1000.0)", most),
     ] {
-        let outcome = answer(body);
-        let stops = matches!(&outcome, Outcome::Stop { reason, .. } if &**reason == "non-finite");
-        assert!(stops, "{body}: {outcome:?}");
-        values(&format!("(if (< f -2000000000.0) {body} 1.0)"));
+        let [given, due] = [body, of].map(|text| format!("{:?}", answer(text)));
+        assert_eq!(given, due, "{body}");
     }
 }
 

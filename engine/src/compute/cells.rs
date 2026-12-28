@@ -323,6 +323,8 @@ pub(crate) struct Cells {
     pub(super) forced: BTreeMap<Key, Vec<bool>>,
     /// The highest generation of a place of a pool that fell away with a swap (SWAP-31).
     pub(super) dropped: u32,
+    /// The cells in which a part may lie that was never finite there ([`super::taken`]).
+    pub(super) partly: BTreeSet<Key>,
     /// The rasters in the cells whose size the last swap changed, as long as they are anywhere (SWAP-64).
     pub(super) unread: BTreeMap<Key, Vec<Unread>>,
     /// All cells in which it changed the size of one.

@@ -190,9 +190,10 @@ fn a_kernel_in_a_function_leaves_nothing() {
     }
 }
 
-/// IF-02: a number that is not finite stops the engine where an element needs it, and only there.
+/// IF-02: a number that is not finite stops a device where an element needs it, and only there. Without a device it stops
+/// nothing.
 #[test]
-fn what_is_not_finite_stops_where_an_element_needs_it() {
+fn what_is_not_finite_stops_a_device_where_an_element_needs_it() {
     let with = |body: &str| {
         format!(
             "(defenum M (N) (U Float))
@@ -219,6 +220,14 @@ fn what_is_not_finite_stops_where_an_element_needs_it() {
         "(sum (if (< x 1.0) (range 2) (if (< (/ 1.0 x) 1.0) (range 1) (range 0))))",
         "(count (filter (filter (range 4) (fn [k] (< 0 k))) (fn [k] (< (/ 1.0 (float k)) 1.0))))",
         "(if (< x 1.0) 0 (let [y (/ 1.0 x)] (one (for-each [k (range 2)] (if (< y 1.0) k 5)))))",
+        // A list that no one reads, by itself or in a value of which another part is read.
+        "(let [y (/ 1.0 x)] (one (for-each [k (range 2)] (if (< y 1.0) k 5))))",
+        "(match (for-each [k (range 1)] (/ 1.0 x)) (l x))",
+        "(match (if (< x 5.0) (for-each [k (range 1)] (/ 1.0 x)) (for-each [k (range 1)] 2.0)) (_ 0.5))",
+        "(let [r (R :l (for-each [k (range 2)] (/ (float k) x)) :y x)] r.y)",
+        "(let [r (with (R :l (for-each [k (range 2)] (/ (float k) x)) :y x) :y 2.0)] r.y)",
+        "(match (L (for-each [k (range 2)] (/ (float k) x))) ((L l) x) (_ 0.5))",
+        "(match (Some (for-each [k (range 2)] (/ (float k) x))) ((Some l) x) ((None) 0.5))",
         "(if (< x 1.0) x (let [r (R :l (for-each [k (range 2)] (/ (float k) x)) :y x)] r.y))",
         "(match (if (< x 1.0) (E) (L (for-each [k (range 2)] (/ (float k) x)))) ((L l) x) (_ 0.5))",
     ] {
@@ -231,23 +240,18 @@ fn what_is_not_finite_stops_where_an_element_needs_it() {
         "(+ x (prev (/ 1.0 x) 0.0))",
         "(if (every-when (< x 1.0) (< (/ 1.0 x) 1.0)) x x)",
         "(let [y (if (< (/ 1.0 x) 1.0) (if (entered?) 1 2) 3)] t)",
-        "(let [y (/ 1.0 x)] (one (for-each [k (range 2)] (if (< y 1.0) k 5))))",
-        // A list that no one reads, by itself or in a value of which another part is read.
-        "(match (for-each [k (range 1)] (/ 1.0 x)) (l x))",
-        "(match (if (< x 5.0) (for-each [k (range 1)] (/ 1.0 x)) (for-each [k (range 1)] 2.0)) (_ 0.5))",
-        "(let [r (R :l (for-each [k (range 2)] (/ (float k) x)) :y x)] r.y)",
-        "(let [r (with (R :l (for-each [k (range 2)] (/ (float k) x)) :y x) :y 2.0)] r.y)",
-        "(match (L (for-each [k (range 2)] (/ (float k) x))) ((L l) x) (_ 0.5))",
-        "(match (Some (for-each [k (range 2)] (/ (float k) x))) ((Some l) x) ((None) 0.5))",
     ] {
         let text = with(body);
-        let outcome = run(&Program::new(&text), &Recording::ticks(3));
-        let stops = |reason: &str| reason == "non-finite";
+        without(&text, 3);
+        let outcome = run_on(
+            &Program::new(&text),
+            &Recording::ticks(3),
+            &mut StepByStep::default(),
+        );
         assert!(
-            matches!(&outcome, Outcome::Stop { reason, .. } if stops(reason)),
+            matches!(&outcome, Outcome::Stop { reason, .. } if reason == "non-finite"),
             "{text}: {outcome:?}"
         );
-        assert_eq!(on_a_device(&text, 3).0, shown(&outcome), "{text}");
     }
 }
 

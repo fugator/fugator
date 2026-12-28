@@ -2,7 +2,7 @@
 
 use super::vertex::{between, places};
 use crate::column::Data;
-use crate::draw::{self, Band, Hit, Rays, Shape, Triangle, Watched};
+use crate::draw::{self, Band, Hit, Rays, Shape, Triangle};
 use crate::scope::Says;
 
 /// The slots, in the order in which one needs what the others give; last that of a pixel.
@@ -82,25 +82,19 @@ impl Triangles {
 
     /// The triangles of each instance, one instance after the other: a vertex or two that are left belong to
     /// none (DRAW-20).
-    pub(super) fn shapes(&self, rays: &Rays, steps: &Watched) -> Vec<Shape> {
+    pub(super) fn shapes(&self, rays: &Rays) -> Vec<Shape> {
         if self.vertices() == 0 {
             return Vec::new();
         }
         let places = places(&self.vertices);
         let instances = places.chunks(self.of_each);
         let triangles = instances.flat_map(|of| of.as_chunks::<3>().0);
-        let triangle = |of: &[_; 3]| Shape::Triangle(Triangle::new(*of, rays, steps));
+        let triangle = |of: &[_; 3]| Shape::Triangle(Triangle::new(*of, rays));
         triangles.map(triangle).collect()
     }
 
     /// What `:fragment` gets for these texels: the vertex there and the instance (DRAW-34, DRAW-35).
-    pub(super) fn fragments(
-        &self,
-        band: &Band,
-        shapes: &[Shape],
-        rays: &Rays,
-        steps: &Watched,
-    ) -> Vec<Data> {
+    pub(super) fn fragments(&self, band: &Band, shapes: &[Shape], rays: &Rays) -> Vec<Data> {
         let of_each = self.of_each / 3;
         let shape = |hit: &Hit| hit.shape as usize;
         let row = |hit: &Hit| {
@@ -109,12 +103,12 @@ impl Triangles {
             };
             let (instance, triangle_there) = (shape(hit) / of_each, shape(hit) % of_each);
             let first = instance * self.of_each + 3 * triangle_there;
-            (first, triangle.shares(band.texel(hit), rays, steps))
+            (first, triangle.shares(band.texel(hit), rays))
         };
         let rows: Vec<_> = band.hits.iter().map(row).collect();
         let instances: Vec<usize> = band.hits.iter().map(|hit| shape(hit) / of_each).collect();
         vec![
-            between(&self.vertices, &rows, steps),
+            between(&self.vertices, &rows),
             self.instances.pick(&instances),
         ]
     }

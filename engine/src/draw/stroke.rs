@@ -2,8 +2,8 @@
 //! with one depth (DRAW-72), and what `:fragment` learns of it where a ray passes (DRAW-65).
 
 use super::curve::{Point, share};
-use super::steps::{Steps, V3, Watched};
 use super::tube::Tube;
+use super::vector::{self, V3};
 use super::view::{MIDDLE, Rays, View};
 
 /// The points of a stroke in the world, after `:grow` and `:offset`, and their tubes.
@@ -38,61 +38,55 @@ impl Stroke {
     }
 
     /// The depth where the ray through a probe of a texel meets it, the least of its tubes.
-    pub(super) fn depth(
-        &self,
-        texel: [usize; 2],
-        view: &View,
-        ray: V3,
-        steps: &Watched,
-    ) -> Option<f32> {
+    pub(super) fn depth(&self, texel: [usize; 2], view: &View, ray: V3) -> Option<f32> {
         let [column, row] = texel;
         let there = self
             .tubes
             .iter()
             .filter(|t| t.columns.contains(&column) && t.rows.contains(&row));
         there
-            .filter_map(|tube| tube.depth(view, ray, steps))
+            .filter_map(|tube| tube.depth(view, ray))
             .reduce(|a, b| if b < a { b } else { a })
     }
 
     /// The place on its centre line that belongs to the ray through the middle of a texel. None for a
     /// stroke without a piece.
-    pub(crate) fn passed(&self, texel: [usize; 2], rays: &Rays, steps: &Watched) -> Option<Passed> {
+    pub(crate) fn passed(&self, texel: [usize; 2], rays: &Rays) -> Option<Passed> {
         let view = &rays.view;
-        let ray = rays.ray(steps, texel, MIDDLE);
+        let ray = rays.ray(texel, MIDDLE);
         let tubes = self.tubes.iter().enumerate();
-        if let Some(depth) = self.depth(texel, view, ray, steps) {
-            let at = view.point(steps, ray, depth);
-            let near = tubes.map(|(piece, tube)| (tube.nearest_to(at, steps), piece));
+        if let Some(depth) = self.depth(texel, view, ray) {
+            let at = view.point(ray, depth);
+            let near = tubes.map(|(piece, tube)| (tube.nearest_to(at), piece));
             let ((_, s), piece) = near.reduce(|a, b| if b.0.0 < a.0.0 { b } else { a })?;
             return Some(Passed { piece, s, at });
         }
-        let near = tubes.map(|(piece, tube)| (tube.nearest_to_ray(view, ray, steps), piece));
+        let near = tubes.map(|(piece, tube)| (tube.nearest_to_ray(view, ray), piece));
         let ((_, s, depth), piece) = near.reduce(|a, b| if b.0.0 < a.0.0 { b } else { a })?;
         Some(Passed {
             piece,
             s,
-            at: view.point(steps, ray, depth),
+            at: view.point(ray, depth),
         })
     }
 
-    fn point(&self, passed: &Passed, steps: &Watched) -> Point {
-        self.points[passed.piece].toward(&self.points[passed.piece + 1], passed.s, steps)
+    fn point(&self, passed: &Passed) -> Point {
+        self.points[passed.piece].toward(&self.points[passed.piece + 1], passed.s)
     }
 
     /// The colour of the stroke there (DRAW-65).
-    pub(crate) fn color(&self, passed: &Passed, steps: &Watched) -> [f32; 4] {
-        self.point(passed, steps).color
+    pub(crate) fn color(&self, passed: &Passed) -> [f32; 4] {
+        self.point(passed).color
     }
 
     /// The share of the length of the whole curve up to there (DRAW-66).
-    pub(crate) fn share(&self, passed: &Passed, steps: &Watched) -> f32 {
-        share(self.point(passed, steps).length, self.whole, steps)
+    pub(crate) fn share(&self, passed: &Passed) -> f32 {
+        share(self.point(passed).length, self.whole)
     }
 
     /// The direction from the centre line to the point of the ray (DRAW-67).
-    pub(crate) fn normal(&self, passed: &Passed, steps: &Watched) -> V3 {
-        let on_line = self.point(passed, steps).place;
-        steps.unit_or_zero(steps.minus(passed.at, on_line))
+    pub(crate) fn normal(&self, passed: &Passed) -> V3 {
+        let on_line = self.point(passed).place;
+        vector::unit_or_zero(vector::minus(passed.at, on_line))
     }
 }
