@@ -93,16 +93,18 @@ impl Places {
                     self.sound.wants(wanted);
                 }
             }
-            // The last block of a sound may be short, and one that begins again has it before its first.
-            let (mut before, mut covers) = (block, place - block * BLOCK as i64);
-            while covers < BLOCK as i64 / 2 {
+            // The last block of a sound may be short, and one that begins again has it before its first. There a place just
+            // behind the begin lies behind the end for it.
+            let mut before = block;
+            let mut covers = source.within((place - block * BLOCK as i64) as f64);
+            while covers < BLOCK as f64 / 2.0 {
                 before -= 1;
                 let Some(wanted) = source.turned(before).filter(|of| *of != block as u64) else {
                     break;
                 };
                 self.sound.wants(wanted);
                 let left = self.lasts - wanted as f64 * BLOCK as f64;
-                covers += left.min(BLOCK as f64) as i64;
+                covers += left.min(BLOCK as f64);
             }
             self.sound.block(block as u64)
         });
@@ -227,7 +229,16 @@ mod tests {
         let _ = of.sample(0, 48_000, true);
         as_soon_as(|| of.sound.block(39));
         as_soon_as(|| of.sound.block(38));
-        // And the whole loop may be.
+        // For another rate the begin is computed with samples of the end; all others are asked for by no one.
+        let of = &kept(1, 44_100, &samples).places;
+        as_soon_as(|| {
+            of.ticks();
+            of.sample(0, 48_000, true)
+        });
+        of.sound.wants(5);
+        as_soon_as(|| of.sound.block(5));
+        assert!((6..38).all(|block| of.sound.block(block).is_none()));
+        // And the whole loop may be a few samples.
         let of = &kept(1, 48_000, &samples[..100]).places;
         assert_eq!(read(of, 0..300, 48_000, true), [[0.5; 2]; 300]);
     }

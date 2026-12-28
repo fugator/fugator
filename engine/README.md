@@ -1415,10 +1415,11 @@ cameras. What the engine does with them is the same for whoever reads them:
   `:tick (block n :of f)` is not modelled (box `sound-types` in `86-devices`).
 - `(audio q)`, `(audio q t)` and the `audio` of a track give such an island one sample in each tick, on the left and on
   the right (FILE-19, LINE-18): the one at the time `t`, which may go on at any pace, back, or stand still, and of two
-  the earlier one (FILE-07). They are counted at the rate of the island, so a file with another one is first brought to
-  that, as a device does it for a voice; no sentence says whose rate counts (#1107). In the model all of this is silent, and
-  `run` and a recording have only the length of a sound. So `run` gives what the program makes of silence. What is not
-  unpacked in time is silent too ([media/](media/README.md), "What it plays").
+  the earlier one (FILE-07). They are counted at the rate of the island, so a file with another one is first brought
+  to that, as a device does it for a voice; no sentence says whose rate counts, nor whether it is silent where `t`
+  stands still, as a voice is (#1107). In the model all of this is silent, and `run` and a recording have only the
+  length of a sound. So `run` gives what the program makes of silence. What is not unpacked in time is silent too
+  ([media/](media/README.md), "What it plays").
 - A film of 1920 x 1080 texels that a program shows as it is keeps its time on four processors, with
   `fugator-media play` as long as nobody asks for the pictures, and in the window but for a tick here and there, not
   counting what it takes to draw there, which was not measured. What computes over all its texels does not keep its

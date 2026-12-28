@@ -372,7 +372,7 @@ impl Source {
     }
 
     /// The place of a sound that begins again at its end.
-    fn within(&self, place: f64) -> f64 {
+    pub(crate) fn within(&self, place: f64) -> f64 {
         match self.loops {
             true => place.rem_euclid(self.lasts),
             false => place,
