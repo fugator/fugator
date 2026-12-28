@@ -242,21 +242,21 @@ def assigned(xs, ys, steps):
     return pairs
 
 
-def by_text(around, text):
+def by_text(around, text, key=lambda x: x[0]):
     """The steps for what only a number would tell apart: first what lies in the same form, which `around` gives as B has
     it (SWAP-20), unchanged and then in order; then what is left, unchanged and then in order."""
-    return [(lambda x, pairs: (x[0], around(x, pairs), text(x)), False),
-            (lambda x, pairs: (x[0], around(x, pairs)), False),
-            (lambda x, pairs: (x[0], text(x)), False),
-            (lambda x, pairs: x[0], False)]
+    return [(lambda x, pairs: key(x) and (key(x), around(x, pairs), text(x)), False),
+            (lambda x, pairs: key(x) and (key(x), around(x, pairs)), False),
+            (lambda x, pairs: key(x) and (key(x), text(x)), False),
+            (lambda x, pairs: key(x), False)]
 
 
-def mated(p, xs, ys, around, more=()):
-    """The pairs by text, then by the steps in `more`; where there are several ways to compare the texts, all must give
+def mated(p, xs, ys, around, more=(), kin=lambda x: None):
+    """The pairs by text, then the same for those that are one by `kin`, then by the steps in `more`; where there are several ways to compare the texts, all must give
     the same pairs."""
     texts = texts_of(xs, ys, p)
-    pairs = assigned(xs, ys, by_text(around, texts[0].get) + list(more))
-    if any(pairs != assigned(xs, ys, by_text(around, text.get) + list(more)) for text in texts[1:]):
+    pairs, *others = [assigned(xs, ys, [*by_text(around, text.get), *by_text(around, text.get, kin), *more]) for text in texts]
+    if any(pairs != other for other in others):
         not_modelled('structure', 'ob ein Literal Struktur ist, von dem die Zuordnung abhängt')
     return pairs
 ```

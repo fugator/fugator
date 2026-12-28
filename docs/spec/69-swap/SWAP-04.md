@@ -102,6 +102,99 @@ Kommt um eine Instanz herum ein Operator dazu, bleibt sie dieselbe, und der neue
 (summe (zaehler 1))
 ```
 
+„Wandert ein `defop` unverändert in ein anderes Modul, behält jede Instanz ihre Zellen“ (Dokument des Pakets, P15; [[ADR-0074]]). Hier heißt sein Modul in Fassung B anders:
+
+```fuga clean value=1,2,3,40,50,60
+(module haupt)
+(use a)
+(zaehler 1)
+;; ---
+(module a)
+(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) s)] n))
+;; === swap 3
+(module haupt)
+(use b)
+(* 10 (zaehler 1))
+;; ---
+(module b)
+(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) s)] n))
+```
+
+Hier zieht er aus dem Programm in ein eigenes Modul um, mit dem Record, den seine Zelle hält, und dem Fall eines Enums:
+
+```fuga clean value=1,2,3,40,50,60
+(defenum Lage (Auf (n Int)) (Ab))
+(defrecord Stand (lage Lage))
+(defop zaehler [(s Int)] -> Int
+  (let [z (Stand :lage (Auf (+ (let [v (prev z (Stand :lage (Ab)))]
+                                 (match v.lage ((Auf k) k) ((Ab) 0))) s)))]
+    (match z.lage ((Auf k) k) ((Ab) 0))))
+(zaehler 1)
+;; === swap 3
+(module haupt)
+(use zeug)
+(* 10 (zaehler 1))
+;; ---
+(module zeug)
+(defenum Lage (Auf (n Int)) (Ab))
+(defrecord Stand (lage Lage))
+(defop zaehler [(s Int)] -> Int
+  (let [z (Stand :lage (Auf (+ (let [v (prev z (Stand :lage (Ab)))]
+                                 (match v.lage ((Auf k) k) ((Ab) 0))) s)))]
+    (match z.lage ((Auf k) k) ((Ab) 0))))
+```
+
+Wandern zwei desselben Namens, findet der Swap jeden zuerst über seinen Text, wie einen Aufruf ([[SWAP-05]]). `x/zaehler` zählt hier einzeln und `y/zaehler` in Zehnern, auch wenn ihre Module in Fassung B in anderer Folge stehen:
+
+```fuga clean value=11,22,33,44,55
+(module haupt)
+(use a :as x)
+(use c :as y)
+(+ (x/zaehler 1) (y/zaehler 1))
+;; ---
+(module a)
+(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) s)] n))
+;; ---
+(module c)
+(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) (* 10 s))] n))
+;; === swap 3
+(module haupt)
+(use b :as x)
+(use d :as y)
+(+ (x/zaehler 1) (y/zaehler 1))
+;; ---
+(module d)
+(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) (* 10 s))] n))
+;; ---
+(module b)
+(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) s)] n))
+```
+
+Hat Fassung B den Operator noch in seinem Modul und dazu einen gleichnamigen in einem anderen, ist der andere nicht derselbe. Die Zelle ist verloren ([[SWAP-12]]), und ohne `confirm` lehnt der Swap ab:
+
+```fuga clean value=1,2,3,4,5,6
+(module haupt)
+(use a :as x)
+(use b :as y)
+(x/zaehler 1)
+;; ---
+(module a)
+(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) s)] n))
+;; ---
+(module b)
+;; === swap 3
+(module haupt)
+(use a :as x)
+(use b :as y)
+(* 10 (y/zaehler 1))
+;; ---
+(module a)
+(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) s)] n))
+;; ---
+(module b)
+(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) s)] n))
+```
+
 ## Modell
 
 `instances` ordnet die Instanzen eines Körpers zu: je Bindung, die der Swap wiederfindet ([[SWAP-08]]), und je Operator in den Schritten von [[SWAP-05]], zuerst unter den Aufrufen in Formen, die [[SWAP-19]] einander zuordnet ([[SWAP-20]]). Bleibt an einer Bindung auf beiden Seiten genau eine übrig, ist es dieselbe ([[SWAP-06]]). Eine Instanz ohne Bindung gehört zur Bindung `None`, eine, deren Bindung Fassung B nicht hat, zu keiner in B (`LOST` in [[69-swap]]).
@@ -109,15 +202,16 @@ Kommt um eine Instanz herum ein Operator dazu, bleibt sie dieselbe, und der neue
 ```python
 def instances(p):
     """Each instance of A that the swap finds in B, by its place in A."""
-    ia, ib = ([((p.bound(s, body), (holds, same.get(op, (op,)))), s) for s, (holds, op) in operators(body)]
-              for body, same in ((p.old, p.hints.same), (p.new, {op: op for op in p.hints.same.values()})))
-    if p.given and all(any(s is body.spots[0] for _, s in found) for body, found in ((p.old, ia), (p.new, ib))):
-        ia, ib = ([(x, s) for x, s in found if s is not body.spots[0]] for body, found in ((p.old, ia), (p.new, ib)))
+    ia, ib = ([((p.bound(s, body), (holds, same.get(op, (op,)))), s, op not in same and kin.get(op)) for s, (holds, op) in operators(body)]
+              for body, same, kin in ((p.old, p.hints.same, p.hints.kin[0]), (p.new, {op: op for op in p.hints.same.values()}, p.hints.kin[1])))
+    if p.given and all(any(x[1] is body.spots[0] for x in found) for body, found in ((p.old, ia), (p.new, ib))):
+        ia, ib = ([x for x in found if x[1] is not body.spots[0]] for body, found in ((p.old, ia), (p.new, ib)))
         given = {p.old.spots[0].node.path: p.new.spots[0].node}      # the hint names both (SWAP-37)
     else:
         given = {}
     many, mates = p.once(twins, lambda: twins(p))
     pairs = mated(p, ia, ib, lambda x, _: home(x[1].around, many, mates), [
-        (lambda x, _: x[0][0] and (x[0][0], x[0][1][0]), True)])      # at a binding, whatever its operator (SWAP-06)
+        (lambda x, _: x[0][0] and (x[0][0], x[0][1][0]), True)],      # at a binding, whatever its operator (SWAP-06)
+        lambda x: x[2] and (x[0][0], x[0][1][0], x[2]))
     return {x[1].node.path: y[1].node for x, y in pairs.items()} | given
 ```

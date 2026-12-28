@@ -304,7 +304,8 @@ class Move:
 class Hints:
     """The hints of a swap by the names of the bodies in A and B where they begin, and the defops each says are the same;
     for one pair of bodies: the hints that begin there, what hints name in it and behind it, the hints for the names
-    that can stand in it, where the two lie in the run, and the hints for the bodies around them."""
+    that can stand in it, where the two lie in the run, and the hints for the bodies around them. kin: what the defops of A
+    and of B are called of which only the module is another (kin_of)."""
     moves: dict = field(default_factory=dict)
     same: dict = field(default_factory=dict)
     here: list = field(default_factory=list)
@@ -313,17 +314,23 @@ class Hints:
     near: list = field(default_factory=list)
     start: tuple = ((), ())
     around: object = None
+    kin: tuple = ({}, {})
 
     def seen_from(self, body, new):
         """The hints for the names in this body of the run of A or of B: those of the innermost bodies around it."""
         return self if body[:len(self.start[new])] == self.start[new] else self.around.seen_from(body, new)
+
+    def called(self, name, new):
+        """What the swap calls a defop of A or of B that is the same as one with another name; None for any other."""
+        same = {y: y for y in self.same.values()} if new else self.same
+        return same.get(name) or self.kin[new].get(name)
 
     def behind(self, old, new, here=()):
         """The hints for the bodies behind these ways, of which these begin there."""
         near = [(m.old and inside_of(m.old, old), m.new and inside_of(m.new, new)) for m in self.near]
         return Hints(self.moves, self.same, list(here), farther(self.old, old) + [m.old for m in here], farther(self.new, new) + [m.new for m in here],
                      [Move(x, y) for x, y in near if x or y] + list(here),
-                     tuple(start + tuple(k for at, key in way for k in at + (AT,)) for start, way in zip(self.start, (old, new))), self)
+                     tuple(start + tuple(k for at, key in way for k in at + (AT,)) for start, way in zip(self.start, (old, new))), self, self.kin)
 
 
 def farther(names, way):
@@ -536,7 +543,7 @@ def written_hints(trees):
 
 def hints_of(a, b):
     """The hints that version B brings, and of each that says nothing the Moved and why (SWAP-44, SWAP-45)."""
-    out, wrong, old = Hints(), [], [text_of(t) for t in written_hints(a.trees)]
+    out, wrong, old = Hints(kin=kin_of(a, b)), [], [text_of(t) for t in written_hints(a.trees)]
     for t in written_hints(b.trees):
         if text_of(t) not in old:
             why = add_hint(t, a, b, out)
@@ -1144,8 +1151,8 @@ def names_by_hints(p, side, hints):
     """The name that the swap gives a name of this version where it compares texts of the two bodies, by the place where it
     is written and the body of the run it lies in, seen from the one of these hints (SWAP-46); None where it stays as it is
     written. The hints of a body have numbers, the same in both versions."""
-    old, defops, known, same = side is p.a, defops_at(side.facts), {}, hints.same
-    if not (same or hints.near or hints.moves):
+    old, defops, known = side is p.a, defops_at(side.facts), {}
+    if not (hints.same or hints.kin[0] or hints.near or hints.moves):
         return lambda path, body: None
     others = names_without_hints(p, p.b if old else p.a, hints)
     uses = {u.path: u.binding for u in side.facts.uses if u.binding} | {where_bound(b, side): b for b in side.facts.bindings}
@@ -1160,8 +1167,8 @@ def names_by_hints(p, side, hints):
     def name_at(path, body):
         b = uses.get(path)
         if b is None or any(b is x for d, x in side.facts.notes.get('defops', [])):
-            new = b and (same.get(b.name) if old else b.name)
-            return f'({new})' if new in same.values() else None
+            called = b and hints.called(b.name, not old)
+            return f'({called})' if called else None
         begins = [((), '', hints.near)]                # where hints begin: in this body, or in the defop of a call on the way
         for i in [i for i, step in enumerate(body) if step == AT and written(body[:i]) in defops]:
             name = defops[written(body[:i])].items[1].text
@@ -1189,7 +1196,7 @@ def home_of(b, p, side):
     """The island or the defop in which a name is bound, a defop by its name in B; None for main."""
     form = side.nodes.get(b.place[:1])
     name = form.items[1].text if head_of(form) in ('defop', 'defisland') else None
-    return p.hints.same.get(name, name) if side is p.a else name
+    return p.hints.called(name, side is p.b) or name
 
 
 def names_without_hints(p, side, hints):
@@ -1290,9 +1297,66 @@ UNDONE = []               # functions({cell of A: the cell of B that takes it ov
                           # far), told what the swap found: they take back what is lost with another cell and add what B needs beside it (chapter 91)
 
 
+def words(form):
+    """The words of a form, each up to its first point."""
+    return [n.text.partition('.')[0] for n in inside(form) if isinstance(n, Atom)]
+
+
+def names_given(form):
+    """The names a definition gives: its own, those of the cases of an enum and of the methods of an interface."""
+    return [form.items[1].text] + [c.items[0].text for c in form.items[2:] if is_call(c) and form.items[0].text != 'defop']
+
+
+def wandered(old, new):
+    """The definitions of two versions that have another name, since they stand in another module, and are the same: each name
+    in their text means the same (ADR-0074, P15). At least one of the two names is only in its own version. old, new: a name
+    in the program -> the definition."""
+    pairs, before = [(x, y) for x, a in old.items() for y, b in new.items() if (x not in new or y not in old)
+                     and written_name(as_code(a)) == written_name(as_code(b))], None
+    while pairs != before:
+        before, same = pairs, {names for x, y in pairs for names in zip(names_given(old[x]), names_given(new[y]))}
+        pairs = [(x, y) for x, y in pairs if all(v == w or (v, w) in same for v, w in zip(words(old[x]), words(new[y])))]
+    return pairs
+
+
+def kin_of(a, b):
+    """What the defops of A and of B are called that wandered: those that are the same have the same name."""
+    old, new = ({d.items[1].text: side.nodes[d.path] for d, own in side.facts.notes.get('defops', [])} for side in (a, b))
+    pairs, called = wandered(old, new), ({}, {})
+    for x, y in pairs * len(pairs):
+        called[0][x] = called[1][y] = min(called[0].get(x, y), called[1].get(y, y))
+    return called
+
+
+def renamed_words(trees, names):
+    """The program with other names for these words."""
+    def over(node):
+        if isinstance(node, Atom):
+            first, dot, rest = node.text.partition('.')
+            return type(node)(names.get(first, first) + dot + rest, node.line, node.path)
+        return Seq(node.open, tuple(map(over, node.items)), node.line, node.path)
+    return written_anew(trees, tuple(map(over, trees)))
+
+
+def typed_as_before(trees, s):
+    """The new version with the names that the values of the session carry for its types and interfaces: a type that is in
+    both versions, or that only went to another module, keeps its name. And these names, by the one in the text."""
+    def types(trees):
+        return {t.items[1].text: t for t in trees if is_call(t) and t.items[0].text in ('defrecord', 'defenum', 'definterface')}
+    given = [name for t in types(trees).values() for name in names_given(t)]
+    names = {name: s.types.get(name) or (name + "'" if name in s.types.values() else name) for name in given}      # a name that an older type has is free no more
+    old, new, taken = types(s.islands.trees), types(renamed_words(trees, names)), {}
+    for x, y in wandered(old, new):
+        if x not in new and y not in old and x not in taken.values() and y not in taken:
+            taken |= dict(zip(names_given(new[y]), names_given(old[x])))
+    names = {name: taken.get(now, now) for name, now in names.items()}
+    return renamed_words(trees, names), {name: now for name, now in names.items() if name != now}
+
+
 def swap(s, trees, confirm):
     """The swap to the program after the tick of main that the line names. Where the text does not show whether a pool lies on
     the GPU, it goes through it for both, and stops where that makes a difference (box pool-domains)."""
+    trees, names = typed_as_before(trees, s)
     UNSAID[:] = [False]
     new = version_after(s, trees, confirm)
     if len(UNSAID) > 1:
@@ -1302,6 +1366,7 @@ def swap(s, trees, confirm):
             raise Unspecified('pool-domains', f'der Pool in Zeile {line} kann auf der CPU oder der GPU liegen')
     if new is None:
         return s
+    new.types = names
     for told in SWAPPED:
         told(s, new)
     return new

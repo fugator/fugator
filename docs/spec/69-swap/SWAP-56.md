@@ -408,7 +408,7 @@ def crossings(state, top):
                     old, new = ({start + place_behind(way[:i], on[0]) + at: defops_at(side.facts)[at].items[1].text
                                  for i, (at, key) in enumerate(way) if key == AT}
                                 for side, start, way in ((top.a, body, move.old.way), (top.b, f[1], move.new.way)))
-                    old = {call: top.hints.same.get(name, name) for call, name in old.items()}
+                    old, new = ({call: top.hints.called(name, side) or name for call, name in calls.items()} for side, calls in enumerate((old, new)))
                     out.append((tuple(c for c in old if old[c] not in new.values()), tuple(c for c in new if new[c] not in old.values())))
     return dict.fromkeys(out)
 
