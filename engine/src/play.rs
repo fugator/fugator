@@ -24,7 +24,7 @@ use std::ops::ControlFlow;
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::civil::Setting;
+use crate::civil::{Setting, WallClock};
 use crate::content::reading::{Fails, value_in_file};
 use crate::device::PICTURE;
 use crate::dmx::Levels;
@@ -151,6 +151,8 @@ pub struct Sent {
     pub island: String,
     /// How long after the begin of the run the tick begins that sends it.
     pub at: Duration,
+    /// What the wall clock shows in that tick (TIME-22); none where nobody has told the program one.
+    pub wall_clock: Option<WallClock>,
     pub message: Value,
 }
 
@@ -206,6 +208,8 @@ pub struct Peripheral {
     pub is_set_up: bool,
     /// The names of the fields of the record that a `CsvLog` takes, in their order (FILE-81).
     pub fields: Vec<String>,
+    /// Whether one of them is a `WallTime`: then the file has no column `time` (FILE-78).
+    pub has_a_wall_time: bool,
     /// Whether the program reads the film without a time, so that it shows the picture of the time of the show (FILE-02).
     pub goes_by_the_clock: bool,
 }
@@ -445,7 +449,7 @@ pub fn play(
             return Judged::PassesBy;
         };
         let device = &scoped.outside.sources.devices[number];
-        let zone = show.clock().map(|clock| &clock.zone);
+        let zone = show.clock().map(|clock| &*clock.zone);
         let heard = match says {
             Ok(message) => message::heard(version, device, message, zone),
             Err(line) => message::read(version, device, line, zone),
@@ -584,7 +588,7 @@ fn stands(
         let line = value.and_then(|value| {
             let says = match &value {
                 Some(value) => {
-                    message::written_as(value, &of.declared, version, clock.map(|of| &of.zone))?
+                    message::written_as(value, &of.declared, version, clock.map(|of| &*of.zone))?
                 }
                 None => ":unreadable".to_string(),
             };

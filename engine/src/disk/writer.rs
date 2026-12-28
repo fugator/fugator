@@ -12,6 +12,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use super::watch::Place;
 use crate::Value;
+use crate::civil::WallClock;
 use crate::content::log::{Before, Log};
 use crate::content::text_of;
 use crate::device::{leaves_the_project, plain};
@@ -150,8 +151,17 @@ impl<T> Todo<T> {
 enum Step {
     /// From now on it writes such lines, below this head.
     Begins(Log, String),
-    /// This was sent at this time.
-    Line(SystemTime, Value),
+    /// This was sent then.
+    Line(When, Value),
+}
+
+/// When a line was sent.
+#[derive(Clone, Debug)]
+pub(super) enum When {
+    /// The wall clock of the program showed this (FILE-78).
+    Shown(WallClock),
+    /// The program was told none, so it is that of the computer.
+    At(SystemTime),
 }
 
 /// The file of a `CsvLog`.
@@ -193,8 +203,8 @@ impl Lines {
         self.todo.adds(Step::Begins(log, head))
     }
 
-    /// This was sent at this time.
-    pub(super) fn takes(&self, at: SystemTime, message: Value) {
+    /// This was sent then.
+    pub(super) fn takes(&self, at: When, message: Value) {
         let cannot_write = matches!(Health::of(&self.file).last, Some(Err(_)));
         let lost = self.todo.change(|held| {
             held.items.push_back(Step::Line(at, message));
@@ -268,7 +278,7 @@ fn keeps_the_last(steps: &mut VecDeque<Step>) -> usize {
 /// Writes what there is to do until nothing comes any more.
 fn writes_lines(place: &Place, todo: &Todo<Step>, file: &Mutex<Health>) {
     let mut writing: Option<Writing<'_>> = None;
-    let zone = Zone::of_the_computer();
+    let zone = Arc::new(Zone::of_the_computer());
     let mut can_write = true;
     while let Some((steps, lost)) = todo.next(|items| {
         let lost = if can_write { 0 } else { keeps_the_last(items) };
@@ -289,7 +299,13 @@ fn writes_lines(place: &Place, todo: &Todo<Step>, file: &Mutex<Health>) {
         let writing = writing.as_mut().expect("it begins with one");
         let log = writing.log;
         let lines = steps.iter().filter_map(|step| match step {
-            Step::Line(at, message) => log.line(log.has_time.then(|| zone.text(*at)), message),
+            Step::Line(when, message) => {
+                let clock = match when {
+                    When::Shown(clock) => clock,
+                    When::At(moment) => &WallClock::at(*moment, &zone),
+                };
+                log.line(clock, message)
+            }
             Step::Begins(..) => None,
         });
         let result = writing.writes(&lines.collect::<String>());
@@ -607,7 +623,7 @@ mod tests {
         for k in numbers {
             let fields = vec![("n".to_string(), Value::Int(k as i32))];
             let name = "Zahl".to_string();
-            lines.takes(SystemTime::now(), Value::Record { name, fields });
+            lines.takes(When::At(SystemTime::now()), Value::Record { name, fields });
         }
     }
 
@@ -726,7 +742,7 @@ mod tests {
     fn the_last_lines_are_held() {
         let line = |k: usize| match k % 1000 {
             0 => Step::Begins(LOG, k.to_string()),
-            _ => Step::Line(SystemTime::now(), Value::Int(k as i32)),
+            _ => Step::Line(When::At(SystemTime::now()), Value::Int(k as i32)),
         };
         let mut steps: VecDeque<Step> = (0..LINES + 5000).map(line).collect();
         let heads = |steps: &VecDeque<Step>| steps.len() - lines_in(steps);

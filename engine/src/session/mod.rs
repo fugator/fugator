@@ -18,6 +18,7 @@ use std::ops::ControlFlow;
 
 use crate::block::{Kind, Stage};
 use crate::check::Checked;
+use crate::civil::WallClock;
 use crate::compute::{self, Cells};
 use crate::device::Shows;
 use crate::earlier::{Before, Reads};
@@ -114,6 +115,8 @@ struct Told {
     /// The island that sent it, and when its tick began.
     island: String,
     leaves: i128,
+    /// What the wall clock shows in that tick, once something has set it.
+    wall_clock: Option<WallClock>,
     message: Value,
 }
 
@@ -456,6 +459,7 @@ fn turn(
                         sink,
                         island: island.name.clone(),
                         leaves,
+                        wall_clock: post.clock.as_ref().and_then(|clock| clock.tells(leaves)),
                         message: effect.value.clone(),
                     });
                 }

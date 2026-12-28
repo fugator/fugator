@@ -3478,3 +3478,7 @@
 ["(AudioIn m :channels 2)\n(defisland k :tick 6000 :block 32 :in [(audio Stereo :from m :init (stereo 0.1 0.1))] :out [(z Stereo :init (stereo 0.3 0.3))]\n  (send (+ audio 0.1) -> z))\n(port k z)", "a start value of its own at the samples of a microphone, which the model does not take"]
 ["(AudioIn m)\n(defisland k :tick 6000 :block 32 :out [(z Float :init 0.3)]\n  (send (let [x (/ 0.0 0.0)] (port m audio :init x)) -> z))\n(port k z)", "the same with one that is not finite: there it is silent (FINITE-18)"]
 ["(AudioIn m)\n(defisland k :tick 6000 :block 32 :out [(z Float :init 0.3)]\n  (send (+ 0.5 (port m audio :init 0.0)) -> z))\n(port k z)", "and with silence, which the model takes"]
+["(Sound s :file \"a.wav\")\n(let [n (+ (prev n 0) 1)] (changed? (audio s (seconds (float n)))))\n;; @ 0 s (Sound :duration 3.0)", "a sound beside the one of the tick before: another place of the file"]
+["(Sound s :file \"a.wav\")\n(let [n (+ (prev n 0) 1)] (changed? (if (> n 1) (audio s (seconds 1.0)) (audio s (seconds 1.0)))))\n;; @ 0 s (Sound :duration 3.0)", "the same place, but another voice"]
+["(Sound s :file \"a.wav\")\n(let [n (+ (prev n 0) 1)] (changed? (* (audio s (seconds 1.0)) (if (< n 2) 1.0 0.5))))\n;; @ 0 s (Sound :duration 3.0)", "the same voice, less loud"]
+["(Sound s :file \"a.wav\")\n(let [n (+ (prev n 0) 1)] (debounce (audio s (seconds (float n))) 0.02))\n;; @ 0 s (Sound :duration 3.0)", "a sound that waits until it stays"]

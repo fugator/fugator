@@ -355,6 +355,47 @@ fn a_log_is_read_as_it_was_sent() {
     }
 }
 
+/// FILE-57, FILE-80, TEXT-08, TIME-43: in a cell stands what `str` gives of the value, also of the one in a `Some`, and
+/// nothing for a `(None)`.
+#[test]
+fn a_cell_holds_the_text_of_its_value() {
+    let kinds = [
+        ("Int", "-7", "2147483647"),
+        ("Float", "0.1", "-250000000000.0"),
+        ("Bool", "true", "false"),
+        ("String", "\"a b\"", "\"None\""),
+        ("Date", "2026-12-24", "0999-01-02"),
+        ("TimeOfDay", "18:05:07", "00:00"),
+        (
+            "WallTime",
+            "(wall-time 2026-07-24 18:00:01)",
+            "(wall-time 1969-12-31 23:59)",
+        ),
+        ("Art", "(Kind)", "(Erwachsen)"),
+    ];
+    let folder = Folder::new("cells");
+    let [mut fields, mut there, mut missing] = [const { String::new() }; 3];
+    let [mut texts, mut others] = [const { String::new() }; 2];
+    for (k, (of, a, b)) in kinds.into_iter().enumerate() {
+        fields += &format!("(a{k} {of}) (b{k} (Option {of}))");
+        there += &format!(" :a{k} {a} :b{k} (Some {b})");
+        missing += &format!(" :a{k} {b} :b{k} (None)");
+        texts += &format!("(str {a}) (str {b})");
+        others += &format!("(str {b}) \"\"");
+    }
+    let art = "(defenum Art (Kind) (Erwachsen))";
+    let records = format!("(Zeile{there}) (Zeile{missing})");
+    let sends = logs(&fields, &records, ":time false");
+    let told = folder.performed(&format!("{art}\n{sends}"), 2);
+    assert_eq!(missed(&told), [""; 0]);
+    let written = folder.read("log/p.csv");
+    let texts = [texts, others].map(|of| {
+        let told = folder.performed(&format!("{art}\n(join [{of}] \",\")"), 1);
+        values(&told)[0].trim_matches('"').to_string()
+    });
+    assert_eq!(written.lines().skip(1).collect::<Vec<_>>(), texts);
+}
+
 /// DEVICE-99: a record with a number that is not finite is no line, and that is told once.
 #[test]
 fn a_log_takes_no_number_that_is_not_finite() {
@@ -399,6 +440,41 @@ fn another_table_goes_out_of_the_way() {
         folder.read("log/p.csv").lines().count(),
         first.lines().count()
     );
+}
+
+/// FILE-78, TIME-22: the first column is the wall clock of the program, as a field of the same tick has it, also once a
+/// line has set that clock.
+#[test]
+fn a_log_goes_by_the_clock_of_the_program() {
+    let folder = Folder::new("clock");
+    let reads = "(defrecord Zahl (n Int))\n(defrecord Zeit (n Int) (zeit WallTime))
+(CsvLog p :file \"p.csv\" :type Zahl)\n(CsvLog q :file \"q.csv\" :type Zeit)
+(let [n (+ (prev n 0) 1)] (do (send (Zahl :n n) -> p) (send (Zeit :n n :zeit wall-clock) -> q)))";
+    let set = "wall-clock 2026-10-31T23:59:59.8+05:30";
+    let told = performed(&folder.project(reads), 40, true, |told, send, _| {
+        if let Some(Told::Tick { number: 5, .. }) = told.last() {
+            send.send(Ok(set.to_string())).unwrap();
+        }
+    });
+    let is_set = |of: &Told| matches!(of, Told::Took { line, .. } if line == set);
+    assert!(told.iter().any(is_set), "{told:?}");
+    let [p, q] = ["p.csv", "q.csv"].map(|name| folder.read(name));
+    let line = |line: &str| {
+        line.split_once(',')
+            .map(|(a, b)| [a.to_string(), b.to_string()])
+    };
+    let p: Vec<_> = p.lines().skip(1).filter_map(line).collect();
+    let q: Vec<_> = q.lines().skip(1).filter_map(line).collect();
+    assert_eq!(p.len(), 40);
+    assert!(
+        p.iter()
+            .zip(&q)
+            .all(|([at, n], [m, zeit])| at == zeit && n == m),
+        "{p:?} {q:?}"
+    );
+    for shows in ["2026-10-31 23:59:59", "2026-11-01 00:00:00"] {
+        assert!(p.iter().any(|[at, _]| at == shows), "{p:?}");
+    }
 }
 
 /// FILE-86: while a file cannot be written the program knows it, and no line is lost.

@@ -31,7 +31,7 @@ use crate::typeface::Face;
 use crate::{Size, Value};
 use media::{Reader, Shown};
 use watch::{Bytes, Look, Place, Reads, Seen, Watch};
-use writer::{Content, Files, Lines};
+use writer::{Content, Files, Lines, When};
 
 /// Where the last content is kept that could be read, from the folder of the project on.
 const KEPT: &str = ".fugator/last-read";
@@ -232,6 +232,7 @@ impl Still {
             .into(),
             is_set_up: true,
             fields: Vec::new(),
+            has_a_wall_time: false,
             goes_by_the_clock: false,
         };
         let Ok(reader) = Disk::of(project, size, false).reader(&of) else {
@@ -907,6 +908,7 @@ impl Disk {
         for Sent {
             device,
             at,
+            wall_clock,
             message,
             ..
         } in sent
@@ -922,10 +924,11 @@ impl Disk {
                 }
                 // The clock on the wall can be set while the show time goes on.
                 let ago = begun.elapsed().saturating_sub(at);
-                let moment = SystemTime::now() - ago;
-                log.by
-                    .iter()
-                    .for_each(|lines| lines.takes(moment, message.clone()));
+                let when = || When::At(SystemTime::now() - ago);
+                let when = wall_clock.map_or_else(when, When::Shown);
+                if let Ok(lines) = &log.by {
+                    lines.takes(when, message);
+                }
             } else if let Some(folder) = self.folders.iter().find(|of| of.of.name == device)
                 && let Value::ToWrite { name, content } = message
             {
@@ -1098,7 +1101,7 @@ impl Log {
                 Some("\";\"") => ';',
                 _ => ',',
             },
-            has_time: time.is_none_or(|word| word != "false"),
+            has_time: !of.has_a_wall_time && time.is_none_or(|word| word != "false"),
         }
     }
 }

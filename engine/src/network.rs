@@ -939,6 +939,7 @@ mod tests {
                 .collect(),
             is_set_up: true,
             fields: Vec::new(),
+            has_a_wall_time: false,
             goes_by_the_clock: false,
         }
     }
@@ -965,6 +966,7 @@ mod tests {
                 .into(),
             is_set_up: true,
             fields: Vec::new(),
+            has_a_wall_time: false,
             goes_by_the_clock: false,
         };
         let mut network = Network::default();

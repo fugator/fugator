@@ -107,7 +107,7 @@ mod unicode;
 pub mod wall;
 mod zone;
 
-pub use civil::Civil;
+pub use civil::{Civil, WallClock};
 pub use identity::Id;
 pub use library::Head;
 pub use op::Op;

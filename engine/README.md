@@ -1229,8 +1229,9 @@ The paths of a program count from the folder in which its file lies (FILE-74):
   write, or the disk has not answered for two seconds, `ok?` is false, and it holds the last 10 000 lines and tries
   again once a second (FILE-86); the command says how many went before them. A message with a number that is not finite
   comes into no line (DEVICE-99), and the command says so once for each log. Lines that wait are written also where a
-  swap gives the log another file or takes it away. The column `time` is the clock of the computer in its own time
-  zone, or in the one that the variable `TZ` names.
+  swap gives the log another file or takes it away. The column `time` is what `wall-clock` shows in the tick that sends
+  (FILE-78), also where a line has set that clock for a rehearsal. A program that reads none is told none: there it is the
+  clock of the computer in its own time zone, or in the one that the variable `TZ` names.
 - A `Folder` writes a text or a PNG, which takes the place of the old file only once it is all there (FILE-90). The
   command says which file it could not write and why. The program hears of it at `results` (FILE-89). A picture has greys alone (#327). What waits to be written can be as
   large as 512 MB, some fifteen pictures of 1920 to 1080 texels; what comes on top is missed, and the command says so.
