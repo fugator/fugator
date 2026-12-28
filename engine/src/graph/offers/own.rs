@@ -38,7 +38,8 @@ fn modules(text: &str) -> Option<Vec<(Range<usize>, Module<'_>)>> {
         let own = &text[range.clone()];
         let tree = read::read(own).ok()?;
         let names = tree.tops().iter().filter_map(|&top| match tree.head(top) {
-            Some("module") => tree.name(*tree.children(top).get(1)?),
+            // It can have points in it.
+            Some("module") => tree.leaf(*tree.children(top).get(1)?),
             _ => None,
         });
         let name = names.into_iter().next();
@@ -66,6 +67,24 @@ pub(super) fn items(text: &str, at: usize) -> Vec<Item> {
 /// All nodes that the program defines, those of the module first in which this byte of its text stands.
 pub(super) fn all(text: &str, at: usize) -> Vec<Item> {
     gathered(text, at, false)
+}
+
+/// The names of what the other modules define that the one of this place uses, as it writes them: those of declarations and
+/// types, too, which are no node.
+pub(super) fn names(text: &str, at: usize) -> Vec<String> {
+    let modules = modules(text).unwrap_or_default();
+    let is_there = |(range, _): &&(Range<usize>, _)| range.start <= at && at <= range.end;
+    let own = modules.iter().find(is_there);
+    let mut found = Vec::new();
+    for used in own.iter().flat_map(|(_, of)| of.uses()) {
+        for (_, module) in used.of(&modules) {
+            let private = module.private();
+            let names = module.names().into_iter();
+            let names = names.filter(|name| used.shows(name) && !private.contains(name));
+            found.extend(names.map(|name| format!("{}{name}", used.prefix)));
+        }
+    }
+    found
 }
 
 /// These nodes, with those or without that lead back to the operator around the place.
@@ -248,6 +267,28 @@ impl<'t> Module<'t> {
             if name.is_some_and(|of| names.contains(of)) {
                 let case = |&of: &usize| tree.leaf(of).or(tree.head(of));
                 names.extend(parts[2..].iter().filter_map(case));
+            }
+        }
+        names
+    }
+
+    /// The names of all that it defines and declares, the cases of its enumerations among them.
+    fn names(&self) -> Vec<&'t str> {
+        let tree = &self.tree;
+        let mut names = Vec::new();
+        for &top in tree.tops() {
+            let is_one = |head: &str| {
+                let is_a_declaration = initial(head) == Initial::Capital;
+                is_a_declaration || head.starts_with("def")
+            };
+            if !tree.head(top).is_some_and(is_one) {
+                continue;
+            }
+            let parts = &tree.children(top)[1..];
+            names.extend(parts.first().and_then(|&of| tree.leaf(of)));
+            if tree.head(top) == Some("defenum") {
+                let cases = parts.iter().skip(1);
+                names.extend(cases.filter_map(|&of| tree.leaf(of).or(tree.head(of))));
             }
         }
         names

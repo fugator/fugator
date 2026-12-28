@@ -8,6 +8,7 @@ mod score;
 mod wire;
 mod written;
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::panic::catch_unwind;
@@ -39,7 +40,7 @@ use fugator::read::in_a_line;
 use fugator::{Program, Size};
 
 use crate::fonts::bold_code;
-use crate::text::Marked;
+use crate::text::{self, Marked};
 use list::{List, Picked};
 use score::{Slides, Spans};
 use wire::{Done, Drags, Naming, Typed, reach};
@@ -133,6 +134,8 @@ pub struct Sheet {
     refused: Option<String>,
     /// What stays where one sees it when the next graph comes; none where that is what one looks at.
     stays: Option<Stays>,
+    /// Whether the node that is chosen still has to come into sight.
+    comes: bool,
     /// The nodes that are open, by their names.
     open: HashSet<String>,
     /// Where the nodes lie that one has put somewhere.
@@ -148,8 +151,8 @@ pub struct Sheet {
 struct Back {
     /// Where the nodes lay before.
     places: Places,
-    /// The name of the node with which one has done something; none where it was all of them.
-    node: Option<String>,
+    /// What stays where one sees it when one has it back; none where that is what one looks at.
+    stays: Option<Stays>,
     /// The text before, and the nodes that were open, if it was a gesture that has changed the text.
     text: Option<(Before, HashSet<String>)>,
 }
@@ -178,6 +181,7 @@ struct Kept {
 }
 
 /// What stays where one sees it, by the name of a node.
+#[derive(Clone)]
 enum Stays {
     /// The node.
     Node(String),
@@ -230,6 +234,8 @@ struct InHand {
 struct Chosen {
     node: usize,
     wires: Vec<usize>,
+    /// Whether one has pointed at it in the text, where it needs no mark then.
+    is_pointed: bool,
 }
 
 /// How large the graph is shown, and where its upper left corner stands, from that of the area.
@@ -248,6 +254,19 @@ enum Asked {
     ByItself,
     /// The places are to be as they were before.
     Before,
+    /// The part of a score that is chosen is to go.
+    Gone,
+}
+
+/// The node that a gesture has put into the text. What a wire comes from can get its first name with this gesture, too. A
+/// node that stands in the one that reads it has none, and what lies in a region stands behind that.
+fn new_in(graph: &Graph, same: &[Option<usize>], change: &Change) -> Option<usize> {
+    let is_named = |node: &usize| {
+        let of = &graph.nodes[*node];
+        change.named.iter().any(|at| of.named_at.contains(at))
+    };
+    let mut nodes = (0..graph.nodes.len()).filter(|&node| same[node].is_none());
+    nodes.clone().find(is_named).or(nodes.next())
 }
 
 impl Drawn {
@@ -260,13 +279,26 @@ impl Drawn {
         let none = "The text cannot be read, so it has no graph.";
         let mut graph = of_text(project.written()).map_err(|_| none)?;
         let names = graph::names(&graph);
+        // The new node, and where the middle of its upper edge is to be, from the ground on which it lies.
+        let mut put = None;
         let same = gesture.map(|gesture| {
             let before = &gesture.graph;
             let same = same(before, &graph, &gesture.change);
             // With a new node every one of the region has its place, also one that gets its first name now.
             let all = (gesture.puts.is_some()).then(|| Opened::of(before, &places));
             let layout = all.as_ref().unwrap_or(&gesture.layout);
-            places = places.follow((before, layout), &graph, &same);
+            let new = gesture.puts.and_then(|(other, from)| {
+                let new = new_in(&graph, &same, &gesture.change)?;
+                let in_the = |layout: &Layout| {
+                    let of = &layout.boxes[other];
+                    let [x, y] = [of.x + f64::from(from.x), of.y + f64::from(from.y)];
+                    Point { x, y }
+                };
+                let (seen, ground) = (in_the(&layout.seen), layout.ground(before, other));
+                put = Some((new, [seen.x - ground.x, seen.y - ground.y]));
+                Some((new, in_the(layout.closed())))
+            });
+            places = places.follow((before, layout), &graph, &same, new);
             let was = graph::names(before);
             let stays = names.iter().zip(&same);
             let stays = stays.filter(|(_, old)| old.is_some_and(|old| open.contains(&was[old])));
@@ -276,28 +308,25 @@ impl Drawn {
         for (node, name) in graph.nodes.iter_mut().zip(&names) {
             node.is_open = open.contains(name);
         }
+        // The line between two files says which one begins there.
+        for file in project.files().skip(1) {
+            let begins = project.written_at(&file.name, 0);
+            let mut nodes = graph.nodes.iter_mut();
+            let line =
+                nodes.find(|of| of.kind == Kind::Divider && Some(of.range.end + 1) == begins);
+            if let Some(line) = line {
+                line.lines = vec![text::called(&file.name).to_string()];
+            }
+        }
         let mut layout = Opened::of(&graph, &places);
-        let mut new = None;
-        if let Some(Gesture { change, puts, .. }) = gesture
-            && let Some((other, from)) = puts
-            && let Some(same) = &same
-            && let Some(other) = same.iter().position(|old| old == &Some(*other))
-        {
-            // What a wire comes from can get its first name with this gesture, too. A node that stands in the one that
-            // reads it has none, and what lies in a region stands behind that.
-            let is_new = |node: &usize| same[*node].is_none();
-            let is_named = |node: &usize| {
-                let of = &graph.nodes[*node];
-                change.named.iter().any(|at| of.named_at.contains(at))
+        // Beside a node that is open it may have to lie elsewhere so that one sees it there.
+        if let Some((node, [x, y])) = put {
+            let (at, ground) = (&layout.seen.boxes[node], layout.ground(&graph, node));
+            let by = Point {
+                x: ground.x + x - at.x - at.width / 2.0,
+                y: ground.y + y - at.y,
             };
-            let mut nodes = (0..graph.nodes.len()).filter(is_new);
-            new = nodes.clone().find(is_named).or(nodes.next());
-            if let Some(node) = new {
-                let (at, beside) = (&layout.seen.boxes[node], &layout.seen.boxes[other]);
-                let by = Point {
-                    x: beside.x + f64::from(from.x) - at.x - at.width / 2.0,
-                    y: beside.y + f64::from(from.y) - at.y,
-                };
+            if by.x.abs().max(by.y.abs()) > 1.0 {
                 let held = layout.seen.moved(&graph, node, by);
                 places = layout.put(&graph, &places, held, node);
                 layout = Opened::of(&graph, &places);
@@ -311,7 +340,7 @@ impl Drawn {
             places: layout.after(&graph, &places),
             open,
             same,
-            new,
+            new: put.map(|(node, _)| node),
             graph,
             layout,
         })
@@ -321,6 +350,28 @@ impl Drawn {
         // One without a node still has a side to divide by.
         let sides = [self.layout.seen.width, self.layout.seen.height];
         Vec2::from(sides.map(|side| (side as f32).max(1.0)))
+    }
+
+    /// The innermost node whose text or name stands at this place of a file, if the graph is that of this text.
+    fn written_at(&self, at: &Marked) -> Option<usize> {
+        let (file, _) = self
+            .project
+            .files()
+            .zip(0..)
+            .find(|(of, _)| of.name == at.file)?;
+        let place = self.project.written_at(&at.file, at.piece.start)?;
+        if !text::is_the_same(&file.text, &at.text) {
+            return None;
+        }
+        let nodes = self.graph.nodes.iter().enumerate();
+        let nodes = nodes.filter(|(_, of)| !matches!(of.kind, Kind::Main | Kind::Divider));
+        let is_there = |of: &Range<usize>| of.start <= place && place <= of.end;
+        let there = nodes.filter_map(|(node, of)| {
+            let ranges = of.named_at.iter().chain([&of.range]);
+            let wide = ranges.filter(|of| is_there(of)).map(|of| of.len()).min()?;
+            Some((wide, Reverse(node)))
+        });
+        there.min().map(|(_, Reverse(node))| node)
     }
 
     /// The innermost node at this place of the sheet. What lies in a region stands behind it in the list. `main` is
@@ -491,6 +542,13 @@ impl View {
             scale,
             at: around - (around - self.at) * (scale / self.scale),
         }
+    }
+
+    /// Whether this point of the graph is seen in the area, and so far from its edge.
+    fn shows(self, at: Vec2, area: Vec2, edge: f32) -> bool {
+        let edge = Vec2::splat(edge).min(area / 2.0);
+        let inside = Rect::from_min_max(edge.to_pos2(), (area - edge).to_pos2());
+        inside.contains((self.at + self.scale * at).to_pos2())
     }
 
     /// Moved back as far as it needs for a piece of the graph to stay in sight.
@@ -765,8 +823,12 @@ impl Sheet {
                 self.refused = Some(ANOTHER_END.to_string());
             }
         }
-        let chosen = self.chosen.take().and_then(|of| same(of.node));
-        self.chosen = chosen.map(|node| drawn.chosen(node));
+        self.chosen = self.chosen.take().and_then(|of| {
+            Some(Chosen {
+                is_pointed: of.is_pointed,
+                ..drawn.chosen(same(of.node)?)
+            })
+        });
         let follows = |(node, part): score::Of| {
             let now = same(node)?;
             drawn.layout.seen.score(now)?;
@@ -790,7 +852,8 @@ impl Sheet {
         if let Some(node) = drawn.new {
             (self.chosen, self.part) = (Some(drawn.chosen(node)), None);
         }
-        self.is_unheard = Some(drawn.new.is_some() || self.is_unheard == Some(true));
+        let is_new = drawn.new.is_some() || new.is_some();
+        self.is_unheard = Some(is_new || self.is_unheard == Some(true));
         let stays = self.stays.take().or_else(|| {
             let is_arranged = !(before.places.is_empty() && drawn.places.is_empty());
             self.in_the_middle(&before).filter(|_| is_arranged)
@@ -863,8 +926,12 @@ impl Sheet {
     /// one has put somewhere, if it was one.
     fn puts(&mut self, places: Places, name: Option<String>) {
         let places = std::mem::replace(&mut self.places, places);
-        let (node, text) = (name.clone(), None);
-        self.can_have_back(Back { places, node, text });
+        let (stays, text) = (name.clone().map(Stays::Ground), None);
+        self.can_have_back(Back {
+            places,
+            stays,
+            text,
+        });
         self.stays = name.map(Stays::Node);
         self.lays_out();
     }
@@ -915,14 +982,13 @@ impl Sheet {
         // All that lies in the region stays where one sees it, and the new one lies beside that.
         let beside = puts.and_then(|(region, at)| Some((drawn.near(region, at)?, at)));
         let puts = beside.map(|(other, at)| {
-            let seen = drawn.layout.seen.clone();
-            self.places = drawn.layout.put(&drawn.graph, &places, seen, other);
-            (
-                other,
-                at - on_the_sheet(&drawn.layout.seen.boxes[other]).min,
-            )
+            self.places = drawn.layout.held(&drawn.graph, &places, other);
+            let corner = on_the_sheet(&drawn.layout.seen.boxes[other]).min;
+            (other, at - corner)
         });
-        let node = node.or(beside.map(|(other, _)| drawn.names[other].clone()));
+        // The other one may make room for the new one, but the ground stays.
+        let ground = || beside.map(|(other, _)| Stays::Ground(drawn.names[other].clone()));
+        let stays = node.map(Stays::Node).or_else(ground);
         self.gesture = Some(Arc::new(Gesture {
             graph: drawn.graph.clone(),
             layout: drawn.layout.clone(),
@@ -931,15 +997,15 @@ impl Sheet {
         }));
         self.can_have_back(Back {
             places,
-            node: node.clone(),
+            stays: stays.clone(),
             text: Some((text, self.open.clone())),
         });
-        self.stays_for(node);
+        self.stays_for(stays);
         self.lays_out();
     }
 
-    /// What one looks at stays where it is when the text becomes another one: this node, or that in the middle.
-    fn stays_for(&mut self, node: Option<String>) {
+    /// What one looks at stays where it is when the text becomes another one: this, or the node in the middle.
+    fn stays_for(&mut self, stays: Option<Stays>) {
         if let Some(view) = self.view {
             self.fits = Fits::Moved(view);
         }
@@ -947,7 +1013,7 @@ impl Sheet {
             Some(Ok(drawn)) => self.in_the_middle(drawn),
             _ => None,
         };
-        self.stays = node.map(Stays::Node).or_else(middle);
+        self.stays = stays.or_else(middle);
     }
 
     /// Opens a node, so that one sees the diagram in it, or closes it. It stays where one sees it, and the places stay as
@@ -967,32 +1033,42 @@ impl Sheet {
         if self.coming.is_some() {
             return;
         }
-        let Some(Back { places, node, text }) = self.before.pop() else {
+        let Some(Back {
+            places,
+            stays,
+            text,
+        }) = self.before.pop()
+        else {
             return;
         };
         self.naming = None;
         let Some((before, open)) = text else {
             // One sees the node go back, and not all others go away from it.
-            self.stays = node.map(Stays::Ground);
+            self.stays = stays;
             self.places = places;
             return self.lays_out();
         };
         if let Err(why) = self.written.has_back(&before) {
             self.refused = Some(why);
             let text = Some((before, open));
-            return self.before.push(Back { places, node, text });
+            return self.before.push(Back {
+                places,
+                stays,
+                text,
+            });
         }
-        self.stays_for(node);
+        self.stays_for(stays);
         (self.places, self.open) = (places, open);
         self.lays_out();
     }
 
-    /// The node that is chosen, or none, as its piece of a file, and whether somebody has just chosen it; nothing where that
-    /// is as it was when this was asked before.
+    /// The node that is chosen in the graph, or none, as its piece of a file, and whether somebody has just chosen it;
+    /// nothing where that is as it was when this was asked before.
     pub fn choice(&mut self) -> Option<(Option<Marked>, bool)> {
         let is_new = self.is_unheard.take()?;
         let drawn = self.drawn.as_ref().and_then(|of| of.as_ref().ok());
-        let marked = drawn.zip(self.chosen.as_ref()).and_then(|(drawn, of)| {
+        let chosen = self.chosen.as_ref().filter(|of| !of.is_pointed);
+        let marked = drawn.zip(chosen).and_then(|(drawn, of)| {
             let form = self.part.and_then(|of| drawn.form_of(of));
             let range = form.unwrap_or_else(|| drawn.graph.nodes[of.node].range.clone());
             let (file, piece) = drawn.project.placed(range)?;
@@ -1003,6 +1079,21 @@ impl Sheet {
             })
         });
         Some((marked, is_new))
+    }
+
+    /// Somebody points at this place of a file: its node is chosen, and comes into sight if it is not there.
+    pub fn points_at(&mut self, at: &Marked) {
+        let Some(Ok(drawn)) = &self.drawn else {
+            return;
+        };
+        let node = drawn.written_at(at);
+        self.chosen = node.map(|node| Chosen {
+            is_pointed: true,
+            ..drawn.chosen(node)
+        });
+        self.part = None;
+        self.comes = self.chosen.is_some();
+        self.is_unheard = Some(false);
     }
 
     /// Shows it, and below it what there is to say about the node that is chosen, or else what the colours mean.
@@ -1035,6 +1126,10 @@ impl Sheet {
                 }
                 if !self.before.is_empty() && ui.small_button("undo").clicked() {
                     asked = Some(Asked::Before);
+                }
+                // The key for it is that of the program where this has a `Keyboard`.
+                if self.part.is_some() && ui.small_button("delete").clicked() {
+                    asked = Some(Asked::Gone);
                 }
                 let left = egui::Layout::left_to_right(egui::Align::Center);
                 let problem = self.refused.as_ref();
@@ -1112,10 +1207,24 @@ impl Sheet {
             Fits::Whole => View::whole(graph, area),
             Fits::Moved(view) => view.in_sight(graph, area),
         };
+        let chosen = self.chosen.as_ref().map(|of| of.node);
+        let head = |scale: f32| Some(drawn.head_of(chosen?, scale, area));
         let mut view = match asked {
-            Some(Asked::OwnSize) => View::in_the_middle(1.0, graph, area),
+            // What is chosen stays where one sees it, or else what is in the middle.
+            Some(Asked::OwnSize) => {
+                let around = head(1.0).filter(|at| before.shows(*at, area, 0.0));
+                let around = around.map_or(area / 2.0, |at| before.at + before.scale * at);
+                before.enlarged(1.0 / before.scale, around)
+            }
             _ => before,
         };
+        if std::mem::take(&mut self.comes)
+            && head(view.scale).is_some_and(|at| !view.shows(at, area, IN_SIGHT))
+        {
+            view.scale = view.scale.max(READABLE);
+            let at = head(view.scale).unwrap_or_default();
+            view.at = area / 2.0 - view.scale * at;
+        }
         // Where one has pressed the button, not where the hand is once it counts as one that drags.
         let pressed = ui.input(|input| input.pointer.press_origin());
         let on_the_sheet =
@@ -1350,6 +1459,10 @@ impl Sheet {
         match asked {
             Some(Asked::ByItself) => self.puts(Places::default(), None),
             Some(Asked::Before) => self.takes_back(),
+            Some(Asked::Gone) => {
+                self.takes_out();
+                ui.ctx().request_repaint();
+            }
             _ => {}
         }
     }
@@ -1561,7 +1674,15 @@ impl Drawn {
         Chosen {
             node,
             wires: self.graph.wires_of(node),
+            is_pointed: false,
         }
+    }
+
+    /// The middle of the head of a node, or where that is larger than the area at this scale, a place near its beginning.
+    fn head_of(&self, node: usize, scale: f32, area: Vec2) -> Vec2 {
+        let head = on_the_sheet(&self.layout.seen.head(&self.graph, node));
+        let near = head.min + 0.4 * area / scale;
+        head.center().min(near).to_vec2()
     }
 
     /// The node whose name is bound at these bytes of the text.

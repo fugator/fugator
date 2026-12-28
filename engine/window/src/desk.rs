@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use egui::{
     Align, Color32, Context, CursorIcon, Event, Frame, Key, LayerId, Layout, Pos2, Rect, RichText,
-    Ui, Vec2,
+    Sense, Ui, Vec2,
 };
 use fugator::command::{At, LOSS, Placed, Reason, Shown, State, Told};
 use fugator::movable::{Control, Movable};
@@ -22,7 +22,7 @@ use crate::areas::{Area, Areas};
 use crate::paint::PICTURE;
 use crate::performer::{Latest, News};
 use crate::sheet::Sheet;
-use crate::text::Text;
+use crate::text::{Text, called};
 
 /// The key that makes the picture fill the screen, and brings everything back.
 pub const ALONE: Key = Key::F11;
@@ -522,6 +522,10 @@ impl Desk {
                     let kept = self.kept.as_ref();
                     let kept = kept.and_then(|of| Some((of.at.as_ref()?, of.says.as_str())));
                     self.text.show(ui, &self.findings, kept);
+                    if let Some(at) = self.text.points() {
+                        self.sheet.points_at(&at);
+                        ui.ctx().request_repaint();
+                    }
                 }
                 Area::Picture => self.sees(ui),
                 Area::Controls => self.moves(ui, &mut asked),
@@ -594,10 +598,17 @@ impl Desk {
         if self.latest.as_ref().is_some_and(|of| of.shown.is_dark) {
             ui.colored_label(red, DARK);
         }
+        let mut goes = None;
         if let Some(reason) = &self.kept {
             ui.horizontal_wrapped(|ui| {
-                let why = in_words(reason);
-                ui.colored_label(yellow, format!("the program before plays on: {why}"));
+                let says = format!("the program before plays on: {}", in_words(reason));
+                if let Some(at) = &reason.at {
+                    if leads(says, yellow, &at.file, ui) {
+                        goes = Some((&at.file, at.line));
+                    }
+                } else {
+                    ui.colored_label(yellow, says);
+                }
                 if reason.says == LOSS && ui.button("take the new one all the same").clicked() {
                     asked.push(Asked::Confirm);
                 }
@@ -616,7 +627,10 @@ impl Desk {
         list.auto_shrink([false, true]).show(ui, |ui| {
             for of in &self.findings {
                 let colour = if of.error { red } else { yellow };
-                ui.colored_label(colour, format!("{}  {} line {}", of.code, of.file, of.line));
+                let says = format!("{}  {} line {}", of.code, called(&of.file), of.line);
+                if leads(says, colour, &of.file, ui) {
+                    goes = Some((&of.file, of.line));
+                }
             }
             for (name, state) in &self.devices {
                 match state {
@@ -631,6 +645,9 @@ impl Desk {
                 }
             }
         });
+        if let Some((file, line)) = goes {
+            self.text.goes_to(file, line);
+        }
         let now = ui.input(|of| of.time);
         let per_second = self.rate.at(now, self.latest.as_ref().map(|of| of.number));
         ui.horizontal(|ui| {
@@ -663,7 +680,16 @@ fn in_words(reason: &Reason) -> String {
     let word = word
         .as_ref()
         .map_or_else(String::new, |of| format!(": {of}"));
-    format!("{}{word}, {file} line {line}", reason.says)
+    format!("{}{word}, {} line {line}", reason.says, called(file))
+}
+
+/// Says something about a file, and whether one has clicked on it to go there.
+fn leads(says: String, colour: Color32, file: &str, ui: &mut Ui) -> bool {
+    let says = egui::Label::new(RichText::new(says).color(colour));
+    let of = ui.add(says.selectable(false).sense(Sense::click()));
+    of.on_hover_text(file)
+        .on_hover_cursor(CursorIcon::PointingHand)
+        .clicked()
 }
 
 /// Whether someone has just pressed this key by itself. One that is held is pressed once.

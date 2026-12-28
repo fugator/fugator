@@ -125,9 +125,11 @@ Until one moves it, all of it is seen, or its upper part where the words would b
 sheet and its wheel enlarges what lies under the pointer. A trackpad moves it with two fingers and enlarges it with a
 pinch where the system tells it from a wheel, as macOS does; with Windows two fingers enlarge it, too. The button
 "whole", or two clicks beside the graph, shows all of it until one moves it again, and "100%" makes it as large as it is
-meant to be read. A click on a node lights it with the wires at it, and below stand its line, with the name of its file
-where there are several, what it keeps, reads and does, and its text. When a file is saved, the graph follows as soon as
-the new version performs, and a sheet that was moved stays where it is.
+meant to be read, where what is chosen stays where one sees it, or else what is in the middle. Of a program in several
+files each has its part of the graph, with its name above that. A click on a node lights it with the wires at it, and
+below stand its line, with the name of its file where there are several, what it keeps, reads and does, and its text.
+When a file is saved, the graph follows as soon as the new version performs, and a sheet that was moved stays where it
+is.
 
 One draws a wire from a pin to another one, in either direction, or lets go of it on a value that stands in a node, or
 on the node itself, where it goes to the first input that is open or is one more, as with `+`. Where a wire goes in
@@ -184,10 +186,11 @@ sees the scale: the larger it is shown, the finer they are. A Key and a Clip sta
 between the others.
 
 Two clicks on the row of a track put a Key there, as high as one has clicked, or a Clip of the source of the one before
-it, also where that one goes on until the next one comes, and two clicks on the scale a marker. Along the scale one draws a loop, and a click on the `+` before it puts a new
-track below the others, with one Key. Two clicks on a Key give the way to it the next curve: `:in`, `:out`, `:in-out`,
-and then none again. Delete takes away what one has chosen with a click, a track by its name; the last one of a track
-stays, and so does the last one of all, and a track or a marker that the program reads. All of it goes into the file, and back out of it with
+it, also where that one goes on until the next one comes, and two clicks on the scale a marker. Along the scale one
+draws a loop, and a click on the `+` before it puts a new track below the others, with one Key. Two clicks on a Key give
+the way to it the next curve: `:in`, `:out`, `:in-out`, and then none again. Delete, or the button "delete" below the
+graph, takes away what one has chosen with a click, a track by its name; the last one of a track stays, and so does the
+last one of all, and a track or a marker that the program reads. All of it goes into the file, and back out of it with
 "undo", as with a wire. Not there yet are names and values that one types in the score, a new track with Clips, and a
 score that is larger than its node.
 
@@ -231,12 +234,13 @@ graph, the graph comes to the left of what it says, and where there was no text 
 where it was; Escape does the latter too, unless the program takes that key.
 
 **The keys of the window** are for the `Keyboard` of the program, if it has one (DEVICE-28 to DEVICE-31), and then do
-nothing else in the window: a space does not press the button that was used last. F11, and Escape while the picture fills
-the screen, stay with the window, and so does everything as long as one types into a field. Whoever goes to another
-window lets go of every key. `pressed` and `released` have the names that the W3C gives the keys, such as `"a"`,
-`"Shift"`, `"ArrowLeft"` or `" "`; `text` has what is typed, but neither Enter nor what is pressed together with Control
-or the key of the system. A key that was down before the window came to the front counts from when it is pressed anew.
-What of this holds asks #823. The window hears all keyboards as one, so a `Keyboard` with a `:device` of its own is gone.
+nothing else in the window: a space does not press the button that was used last, and over the graph the buttons do what
+Delete and Ctrl+Z do else. F11, and Escape while the picture fills the screen, stay with the window, and so does
+everything as long as one types into a field. Whoever goes to another window lets go of every key. `pressed` and
+`released` have the names that the W3C gives the keys, such as `"a"`, `"Shift"`, `"ArrowLeft"` or `" "`; `text` has what
+is typed, but neither Enter nor what is pressed together with Control or the key of the system. A key that was down
+before the window came to the front counts from when it is pressed anew. What of this holds asks #823. The window hears
+all keyboards as one, so a `Keyboard` with a `:device` of its own is gone.
 
 **The fingers on the picture** are for the `Touch` of the program, if it has one (DEVICE-32, DEVICE-33). One that begins
 on the picture counts until it is lifted, also where it has left the picture; one that begins elsewhere is for the window,
@@ -255,14 +259,15 @@ A star beside its name says that a file holds something that is not sent. Enter 
 on in which one writes, Tab moves on by two, and Ctrl and Z takes back what one has typed since something else came into
 the file. What the engine says about a line stands behind it, and its number has the same colour. The bracket at the
 cursor and the other one that belongs to it have a frame. A node on which one clicks in the graph is marked in the text
-and comes into sight there, in whichever file.
+and comes into sight there, in whichever file; the other way round, a click in the text lights the node that stands there,
+and brings it into sight if it is not.
 
 Below a word that one types stand those that begin like it, from its second letter on: first the names in the same form,
-then what the program defines, then the library with what each node takes and gives. Behind a colon they are the keywords
-that the engine knows of the form around it, but for those that it has. Tab takes the marked one. Up and down go through
-them, and Enter takes one only behind that: else it begins a line, as without a list. Where the marked one is what one has
-typed already, these keys do what they do without a list. Escape closes it, and Ctrl and space open it wherever a word can
-stand. What a node of the program takes is known once it is sent.
+then what the program defines, also in its other files, then the library with what each node takes and gives. Behind a
+colon they are the keywords that the engine knows of the form around it, but for those that it has. Tab takes the marked
+one. Up and down go through them, and Enter takes one only behind that: else it begins a line, as without a list. Where
+the marked one is what one has typed already, these keys do what they do without a list. Escape closes it, and Ctrl and
+space open it wherever a word can stand. What a node of the program takes is known once it is sent.
 
 Ctrl and F open a line above the text for what one looks for, which is at first what is chosen there. All places have a
 colour, the line counts them, and Enter or F3 goes to the next one, with Shift to the one before. "whole words" leaves
@@ -284,8 +289,10 @@ program until it is sent. When one closes the window, that says first what would
 after it opens the card again. The window looks by itself, twice a second, whether the card it had is there again. After
 five seconds it takes the first that draws into it, be it one made of software, and stays with that.
 
-Below stand the findings, how it is with each device of the program and the last message it did not take, the effects
-of the last tick, how many pictures were shown within the last second, and how many ticks have been late.
+Below stand the findings, how it is with each device of the program and the last message it did not take, the effects of
+the last tick, how many pictures were shown within the last second, and how many ticks have been late. A click on a
+finding, or on the reason why the program before plays on, leads to its line in the text and to the node there, and the
+name of a file with an error is red while another one is open.
 
 ## How it is built
 

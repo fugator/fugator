@@ -120,13 +120,19 @@ impl Opened {
         Opened { closed, seen }
     }
 
-    pub(super) fn closed(&self) -> &Layout {
+    /// How it is laid out with all closed.
+    pub fn closed(&self) -> &Layout {
         self.closed.as_ref().unwrap_or(&self.seen)
     }
 
     /// The places after the graph was laid out by these. What is open changes nothing there.
     pub fn after(&self, graph: &Graph, places: &Places) -> Places {
         places.after(graph, self.closed())
+    }
+
+    /// The places as all in the region of this node lie by now, whether or not someone has put one there somewhere.
+    pub fn held(&self, graph: &Graph, places: &Places, node: usize) -> Places {
+        places.held(graph, self.closed(), node)
     }
 
     /// The places after someone has put this node where it lies in this layout, which is the one that is seen but for

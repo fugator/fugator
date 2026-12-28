@@ -1,5 +1,7 @@
 //! What a hand does in an open score: the text says it, and nothing else than what one has moved.
 
+use std::time::Duration;
+
 use egui::{CursorIcon, Event, Key, Modifiers, Pos2, Vec2};
 use fugator::graph::slide::Part;
 
@@ -178,11 +180,26 @@ fn a_key_comes_with_two_clicks() {
     let (a, b) = (desk.part(Part::Key(0, 1)), desk.part(Part::Key(0, 2)));
     let between = a + (b - a) / 2.0;
     desk.table.clicks_twice(between);
+    // As the window does, it asks in each frame what is chosen.
+    let mut choice = None;
+    loop {
+        choice = desk.table.sheet.choice().or(choice);
+        if desk.table.sheet.is_ready() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+        desk.table.frame(Vec::new());
+    }
     desk.table.settles();
     let text = desk.text();
     assert_eq!(text.matches("(Key ").count(), 4, "{text}");
     let new = desk.part(Part::Key(0, 2));
     assert!(new.distance(between) < 5.0, "{new} {between}");
+    // The text is to show it, and not where the whole begins.
+    let Some((Some(marked), true)) = choice else {
+        panic!("{choice:?}");
+    };
+    assert!(marked.text[marked.piece].starts_with("(Key 1:"));
     // The line below says what stands there.
     assert!(
         desk.table.shows("line 5:  (Key 1:"),
@@ -328,13 +345,17 @@ fn a_track_comes_and_goes() {
     desk.draws(name, name + Vec2::new(0.0, -40.0));
     assert_eq!(desk.text(), SCORE);
     let name = desk.part(Part::Track(1));
+    assert!(!desk.table.shows("delete"));
     desk.table.clicks(name);
-    desk.table.presses(Modifiers::NONE, Key::Delete);
+    // The button does the same as the key, which a program with a `Keyboard` has for itself.
+    desk.table.clicks(desk.table.word("delete").center());
+    desk.table.settles();
     let text = desk.text();
     assert!(
         !text.contains("film") && text.contains("(Track wind"),
         "{text}"
     );
+    desk.table.frame(vec![Event::PointerMoved(adds)]);
     desk.table.presses(Modifiers::COMMAND, Key::Z);
     assert_eq!(desk.text(), SCORE);
 }

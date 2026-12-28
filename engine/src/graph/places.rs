@@ -162,6 +162,19 @@ impl Places {
         self.with(graph, layout, None)
     }
 
+    /// The places as the nodes lie in this layout, also in the region of this node, where none may have had one until now.
+    /// Nobody has put any of them there by that, so they still make room.
+    pub fn held(&self, graph: &Graph, layout: &Layout, node: usize) -> Places {
+        let mut out = self.with(graph, layout, Some(node));
+        let name = &names(graph)[node];
+        if !self.moved.contains_key(name)
+            && let Some(at) = out.moved.remove(name)
+        {
+            out.laid.insert(name.clone(), at);
+        }
+        out
+    }
+
     /// The places after someone has put this node where it lies in this layout. All in its region have a
     /// place then.
     pub fn moved(&self, graph: &Graph, layout: &Layout, node: usize) -> Places {
@@ -172,6 +185,13 @@ impl Places {
     pub(super) fn forget(&mut self, name: &str) {
         self.moved.remove(name);
         self.laid.remove(name);
+    }
+
+    /// Someone has put the node that is called so there.
+    pub(super) fn put(&mut self, name: &str, at: [i64; 2]) {
+        self.forget(name);
+        self.gone.remove(name);
+        self.moved.insert(name.to_string(), at);
     }
 
     /// One that had a place in those before by its old name has this one by its new name.

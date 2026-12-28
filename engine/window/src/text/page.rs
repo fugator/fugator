@@ -9,6 +9,7 @@ use std::time::SystemTime;
 use fugator::files::{put_back, told};
 use fugator::project::File;
 
+use super::Marked;
 use super::lines::{Counts, Hunk, hunks, merged, moved};
 
 /// How a line can end in a file, beside `\n`.
@@ -176,9 +177,7 @@ impl Page {
 
     /// The text of the file with what is typed. What nobody has typed over stays as it is, to the byte.
     fn written(&self) -> String {
-        // Behind each of these the file has one sign more than the text that one sees of it.
-        let ends = self.raw.match_indices(ENDS).zip(0..);
-        let ends: Vec<usize> = ends.map(|((at, _), before)| at - before).collect();
+        let ends = self.ends();
         let in_the_file = |at: usize| at + ends.partition_point(|end| *end < at);
         let (mut out, mut at) = (String::new(), 0);
         for Hunk { was, is } in self.typed() {
@@ -194,6 +193,25 @@ impl Page {
             at = end;
         }
         out + &self.raw[at..]
+    }
+
+    /// Where the lines end behind which the file has one sign more than the text that one sees of it.
+    fn ends(&self) -> Vec<usize> {
+        let ends = self.raw.match_indices(ENDS).zip(0..);
+        ends.map(|((at, _), before)| at - before).collect()
+    }
+
+    /// This place of the text that one sees, as it is in the file: where one has typed there, right behind that.
+    pub fn marked(&self, at: usize) -> Marked {
+        let back = |Hunk { was, is }| Hunk { was: is, is: was };
+        let typed: Vec<Hunk> = self.typed().into_iter().map(back).collect();
+        let at = moved(&typed, at);
+        let at = at + self.ends().partition_point(|end| *end < at);
+        Marked {
+            file: self.name.clone(),
+            text: self.raw.clone(),
+            piece: at..at,
+        }
     }
 
     /// Where somebody has typed.
@@ -234,10 +252,7 @@ impl Places<'_> {
     /// now, or somebody has typed in there.
     pub fn piece(&self, text: &str, piece: Range<usize>) -> Option<Range<usize>> {
         let raw = &self.page.raw;
-        // The program can have another sign in the place of a `;`, as a line that divides a block.
-        let mut signs = text.bytes().zip(raw.bytes());
-        let is_the_same = text.len() == raw.len() && signs.all(|(a, b)| a == b || b == b';');
-        if !is_the_same || !text.is_char_boundary(piece.start) {
+        if !is_the_same(text, raw) || !text.is_char_boundary(piece.start) {
             return None;
         }
         let at = |at: usize| at - raw.get(..at).map_or(0, |of| of.matches(ENDS).count());
@@ -247,6 +262,13 @@ impl Places<'_> {
         let is_whole = self.typed.iter().all(is_beside);
         is_whole.then_some(start..start + piece.len())
     }
+}
+
+/// Whether the text of a file as the program has it is that which stands there. The program can have another sign in the
+/// place of a `;`, as a line that divides a block.
+pub fn is_the_same(of_the_program: &str, there: &str) -> bool {
+    let mut signs = of_the_program.bytes().zip(there.bytes());
+    of_the_program.len() == there.len() && signs.all(|(a, b)| a == b || b == b';')
 }
 
 /// A text as one sees it.

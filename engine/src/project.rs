@@ -186,6 +186,14 @@ impl Project {
         })
     }
 
+    /// Where a place of a file stands in what is [written](Project::written); none where the program has no such file, or
+    /// that has no such place.
+    pub fn written_at(&self, file: &str, at: usize) -> Option<usize> {
+        let mut files = self.files().zip(self.places());
+        let (_, own) = files.find(|(of, _)| of.name == file)?;
+        (at <= own.len()).then_some(own.start + at)
+    }
+
     /// Where each file stands in what is [written](Project::written).
     pub(crate) fn places(&self) -> impl Iterator<Item = Range<usize>> {
         let mut begins = 0;

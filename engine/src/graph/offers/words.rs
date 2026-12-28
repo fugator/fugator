@@ -87,6 +87,8 @@ pub struct Words {
     nodes: Vec<Offer>,
     /// How many of them the program defines.
     own: usize,
+    /// The names of what other files define, as this one writes them.
+    names: Vec<String>,
 }
 
 /// A word that one can write.
@@ -113,6 +115,7 @@ impl Words {
         Words {
             nodes: nodes.collect(),
             own: own.len(),
+            names: own::names(project.written(), at),
         }
     }
 
@@ -159,7 +162,9 @@ impl Words {
         let listed = self.nodes.iter().map(|of| of.name.as_str());
         // What reads a declaration has two words, and its name is one that the program defines.
         let listed = listed.filter(|of| !of.contains(' '));
-        let all = near.into_iter().chain(defined).chain(listed);
+        let elsewhere = self.names.iter().map(String::as_str);
+        let all = near.into_iter().chain(defined);
+        let all = all.chain(elsewhere).chain(listed);
         let all = all
             .chain(module::names())
             .chain(KEYWORDS.iter().map(|of| of.0))
@@ -638,6 +643,31 @@ mod tests {
         assert!(!found.contains(&"licht".to_string()), "{found:?}");
         let words = Words::of(&project, 1);
         assert_eq!(names(&words, "(lamp|"), ["lampion", "lampe"]);
+    }
+
+    /// What another file declares has its name here, too, as it is written here.
+    #[test]
+    fn what_another_file_declares_is_a_word() {
+        let file = |name: &str, text: &str| File {
+            name: name.to_string(),
+            text: text.to_string(),
+        };
+        let program = "(module stadt)\n(use abend.licht :as l)\n(use ton :only [laut])\n1.0\n";
+        let licht = "(module abend.licht :private [lager]) (Control lampe :default 1.0)
+(Timeline ablauf (Track licht (Key 0:00 1.0))) (defrecord Farbe (rot Float))
+(defenum Art Hell (Dunkel (tiefe Float))) (Control lager :default 1.0)
+(defisland leuchten [] 1.0) (defop hell [(x Float)] -> Float x)";
+        let ton = "(module ton) (Control laut :default 1.0) (Control lauter :default 1.0)";
+        let others = vec![file("licht.fuga", licht), file("ton.fuga", ton)];
+        let project = Project::new(file("stadt.fuga", program), others).unwrap();
+        let words = Words::of(&project, 0);
+        let mut found = names(&words, &format!("{program}(l/|"));
+        found.sort_unstable();
+        let has = [
+            "Art", "Dunkel", "Farbe", "Hell", "ablauf", "hell", "lampe", "leuchten",
+        ];
+        assert_eq!(found, has.map(|of| format!("l/{of}")));
+        assert_eq!(names(&words, &format!("{program}(lau|")), ["laut"]);
     }
 
     /// The table says no form twice, and none of its words stands in another list already.

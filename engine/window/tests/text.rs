@@ -11,7 +11,7 @@ use egui::{
     RawInput, Rect, Shape, TouchPhase, Vec2,
 };
 use fugator::Size;
-use fugator::command::Placed;
+use fugator::command::{Placed, Told};
 use fugator::files::{Root, gathered};
 use fugator::project::Project;
 use fugator_window::areas::Areas;
@@ -228,6 +228,11 @@ impl Field {
         let mut texts = self.texts.iter();
         let (of, _) = texts.find(|(of, _)| of.galley.text() == text)?;
         Some(of.galley.rect.translate(of.pos.to_vec2()))
+    }
+
+    /// The colour of what is wrong.
+    fn red(&self) -> egui::Color32 {
+        self.context.global_style().visuals.error_fg_color
     }
 
     fn clicks_on(&mut self, text: &str) {
@@ -706,6 +711,83 @@ fn a_finding_stands_at_its_line() {
     assert!(stands(&field) > before);
 }
 
+/// A click on what the engine finds leads to its line, in the text and in the graph, and so does one in the text to the
+/// node there. A file with an error has a sign.
+#[test]
+fn a_click_leads_from_the_finding_to_the_node() {
+    let head = "; Noch eine Zeile\n".repeat(300);
+    let ton = format!(
+        "(module abend.ton)\n(defop leise [(x Float)] -> Float (cos x))\n{head}(defop laut [(x Float)] -> Float\n  (sin x))"
+    );
+    let files = [
+        ("show.fuga", "(module show)\n(use abend.ton)\n(laut 1.0)"),
+        ("ton.fuga", &*ton),
+    ];
+    let folder = Folder::of("leads", &files);
+    let project = folder.project("show.fuga");
+    let mut desk = Desk::new("show.fuga".to_string(), Size::Unknown);
+    desk.hears(News::Begins(project.clone().performing()));
+    let mut field = Field::with(Shows::Desk(Box::new(desk), Box::default()));
+    let begin = Instant::now();
+    let is_there = |field: &Field| match &field.shows {
+        Shows::Desk(desk, _) => desk.sheet().is_ready(),
+        Shows::Text(_) => false,
+    };
+    while !is_there(&field) {
+        assert!(begin.elapsed() < Duration::from_secs(20), "no graph");
+        std::thread::sleep(Duration::from_millis(1));
+        field.frame(Vec::new());
+    }
+    let red = |field: &Field| {
+        let mut titles = field.texts.iter().map(|of| &of.0);
+        let of = titles.find(|of| of.galley.text() == "ton").expect("a tab");
+        of.override_text_color.unwrap_or(of.fallback_color) == field.red()
+            || of.galley.job.sections[0].format.color == field.red()
+    };
+    assert!(!red(&field));
+    let Shows::Desk(desk, _) = &mut field.shows else {
+        unreachable!();
+    };
+    let last = u32::try_from(ton.lines().count()).unwrap();
+    let ton_is = project.files().nth(1).unwrap().name.clone();
+    desk.hears(News::Told(Told::Findings(vec![Placed {
+        code: "E-NAME-01".to_string(),
+        file: ton_is,
+        line: last,
+        error: true,
+    }])));
+    field.rests();
+    assert!(red(&field));
+    field.clicks_on(&format!("E-NAME-01  ton.fuga line {last}"));
+    field.rests();
+    assert_eq!(field.text(), ton);
+    let seen = field.field().1;
+    assert!(seen.contains_rect(field.place("(sin x)")), "{seen}");
+    let says = |field: &Field, what: &str| {
+        let mut texts = field.texts.iter();
+        texts.any(|of| of.0.galley.text().contains(what))
+    };
+    assert!(says(&field, &format!("line {last}:  (sin x)")));
+    // The hand is there, too, so one types at that line.
+    field.types("(abs 1.0) ");
+    assert!(field.text().ends_with("\n  (abs 1.0) (sin x))"));
+    // A click on a node behind what is typed means that node.
+    field.goes_before("sin x");
+    field.rests();
+    assert!(says(&field, &format!("line {last}:  (sin x)")));
+    // The same where all of the click comes at once.
+    let at = field.place("laut [").center();
+    let clicks = [true, false].map(|pressed| Event::PointerButton {
+        pos: at,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    });
+    field.frame([vec![Event::PointerMoved(at)], clicks.to_vec()].concat());
+    field.rests();
+    assert!(says(&field, &format!("line {}:  ", last - 1)));
+}
+
 /// What one has typed in a file stays there, also when the program is another version, or does not have the file any more.
 #[test]
 fn what_is_typed_stays_whatever_the_program_is() {
@@ -813,6 +895,35 @@ fn a_word_is_taken_from_the_list() {
     // And one writes on behind it.
     field.writes(" b ");
     let typed = typed.replace(&second, &format!("{second} b "));
+    assert_eq!(field.text(), typed);
+}
+
+/// Where what one types comes so late that a key and what follows come at once, each still means what it does alone.
+#[test]
+fn a_word_is_taken_while_one_types_on() {
+    let folder = Folder::of("fast", &[("a.fuga", PROGRAM)]);
+    let mut field = Field::of(&folder.project("a.fuga"));
+    field.learns();
+    field.goes_before("\n      b");
+    field.writes(" (smo");
+    let key = |key| Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    let second = field.list().unwrap().1[1].to_string();
+    let types = |of: &str| Event::Text(of.to_string());
+    field.frame(vec![key(Key::ArrowDown), key(Key::Enter), types(" 2.0)")]);
+    field.frame(Vec::new());
+    let typed = PROGRAM.replace("1.0", &format!("1.0 ({second} 2.0)"));
+    assert_eq!(field.text(), typed);
+    // What comes before the key makes another word, for which there is no list yet.
+    field.writes(" (smo");
+    field.frame(vec![types("x"), key(Key::ArrowDown)]);
+    field.frame(Vec::new());
+    let typed = typed.replace("2.0)", "2.0) (smox");
     assert_eq!(field.text(), typed);
 }
 
