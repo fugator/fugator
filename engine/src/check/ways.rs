@@ -38,12 +38,23 @@ struct Use {
     ways: Vec<Way>,
     /// The same as far as the types say it, also where only one method has the name.
     by_types: Vec<Way>,
-    /// A hole leaves open which instance it is: then it leads to none (HOLE-03).
-    is_open: bool,
+    /// A hole leaves open which instance it is where these calls give the type: then it leads to none (HOLE-03).
+    open: Vec<Vec<usize>>,
     /// It is a form with which the library mixes: no instance has to compute there.
     mixes: bool,
     /// The model goes to another instance too, the one for what another type variable of the method stands for.
     is_led_elsewhere: bool,
+}
+
+impl Use {
+    /// Each that it may mean where no type says one; none where a hole leaves it open in one of these calls.
+    fn each_there_may_be(&self, is_there: impl Fn(usize) -> bool) -> Vec<usize> {
+        let is_open = |calls: &Vec<usize>| calls.iter().all(|&call| is_there(call));
+        match self.open.iter().any(is_open) {
+            true => Vec::new(),
+            false => self.forms.clone(),
+        }
+    }
 }
 
 /// Where the names of methods lead in a program.
@@ -111,9 +122,9 @@ impl Ways {
         let Some(of) = self.uses.get(&node).filter(|_| known.is_empty()) else {
             return known;
         };
-        let forms = of.forms.iter().filter(|_| !of.is_open);
+        let forms = of.each_there_may_be(|_| true).into_iter();
         let nothing = of.mixes.then(Vec::new);
-        forms.map(|&form| vec![form]).chain(nothing).collect()
+        forms.map(|form| vec![form]).chain(nothing).collect()
     }
 
     /// The operators to which the name may lead on any of these ways.
@@ -151,15 +162,18 @@ impl Ways {
         }
     }
 
-    /// The same where only the calls inside of some places say the types.
+    /// The operators to which the name may lead where only the calls inside of some places say the types: each there may
+    /// be where none of them says one.
     pub(crate) fn leads_within(&self, scoped: &Scoped, node: usize, inside: &[bool]) -> Vec<usize> {
-        let of = self.uses.get(&node).filter(|of| !of.ways.is_empty());
-        let Some(of) = of else {
+        let Some(of) = self.uses.get(&node) else {
             return self.leads(scoped, node);
         };
-        let ways = of.ways.iter();
-        let ways = ways.filter(|way| way.calls.iter().all(|&call| inside[call]));
-        ways.flat_map(|way| way.forms.iter().copied()).collect()
+        let is_inside = |way: &&Way| way.calls.iter().all(|&call| inside[call]);
+        let mut ways = of.ways.iter().filter(is_inside).peekable();
+        match ways.peek() {
+            Some(_) => ways.flat_map(|way| way.forms.iter().copied()).collect(),
+            None => of.each_there_may_be(|call| inside[call]),
+        }
     }
 
     /// What the name leads to where there is one way, and nothing where there is none; none where there are several.
@@ -172,14 +186,14 @@ impl Ways {
         let mut ways = self.known(scoped, node, by_texel);
         // Of several a hole may still say another one, whatever the calls say (FIND-17).
         let of = self.uses.get(&node);
-        let is_sure = of.is_none_or(|of| !of.is_open || !of.mixes && of.forms.len() < 2);
+        let is_sure = of.is_none_or(|of| of.open.is_empty() || !of.mixes && of.forms.len() < 2);
         let found = |ways: &mut Vec<Vec<usize>>| ways.pop().filter(|_| is_sure);
         (ways.len() < 2).then(|| found(&mut ways).unwrap_or_default())
     }
 
     /// The methods of which a hole leaves open whether a call computes them.
     pub(crate) fn left_open(&self) -> impl Iterator<Item = usize> + '_ {
-        let open = self.uses.values().filter(|of| of.is_open);
+        let open = self.uses.values().filter(|of| !of.open.is_empty());
         open.flat_map(|of| of.forms.iter().copied())
     }
 
@@ -201,7 +215,7 @@ impl Ways {
             let leads = |way: &&Way| way.forms.contains(&method) && !(of.mixes && way.by_texel);
             found.extend((of.ways.iter().filter(leads)).map(|way| (node, way.calls.clone())));
             // Where no type says it, it may be any.
-            if !of.mixes && of.ways.is_empty() && !of.is_open && of.forms.contains(&method) {
+            if !of.mixes && of.ways.is_empty() && of.open.is_empty() && of.forms.contains(&method) {
                 found.push((node, Vec::new()));
             }
         }
@@ -286,7 +300,8 @@ impl Checker<'_, '_> {
                 }
                 None => Vec::new(),
             };
-            of.is_open = types.iter().any(|&(of, _)| self.types.holds_any(of));
+            let open = types.iter().filter(|(of, _)| self.types.holds_any(*of));
+            of.open = open.map(|(_, calls)| calls.clone()).collect();
             match called {
                 Some((interface, called)) => {
                     let is_named = |&&method: &&usize| name(method, 0) == called;
@@ -449,7 +464,7 @@ impl Checker<'_, '_> {
             }
             None => self.mixed.get(&node).copied(),
         };
-        let Some(typ) = typ.filter(|_| !of.is_open) else {
+        let Some(typ) = typ.filter(|_| of.open.is_empty()) else {
             return Vec::new();
         };
         let typ = self.types.substituted(typ, worth);

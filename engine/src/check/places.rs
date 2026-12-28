@@ -232,23 +232,31 @@ impl Checker<'_, '_> {
     }
 
     /// For each node whether it computes when these places do: they and the bodies that something in them calls, also
-    /// through others, and those of the methods for each type that the calls there give.
+    /// through others, and those of the methods for each type that the calls there give. Call by call, since a name whose
+    /// type no call has said yet may lead to each.
     pub(super) fn reached(&self, places: Vec<usize>) -> Vec<bool> {
-        let scoped = self.scoped;
-        let mut found = scoped.reached(self.tree, places);
-        loop {
-            let inside = scoped.inside(&found);
-            let mut more = BTreeSet::new();
-            for node in self.ways.places().filter(|&node| inside[node]) {
-                let forms = self.ways.leads_within(scoped, node, &inside);
-                more.extend(forms.into_iter().filter(|&form| !inside[form]));
-            }
-            if more.is_empty() {
-                return inside;
-            }
-            found.extend(more);
-            found = scoped.reached(self.tree, found);
+        let (tree, scoped) = (self.tree, self.scoped);
+        if self.ways.places().next().is_none() {
+            return scoped.inside(&scoped.reached(tree, places));
         }
+        let mut inside = scoped.inside(&places);
+        let mut seen: HashSet<usize> = places.iter().copied().collect();
+        let mut new = places;
+        while !new.is_empty() {
+            let called = new
+                .iter()
+                .flat_map(|&place| scoped.called_from(tree, place));
+            let mut next: Vec<usize> = called.map(|body| body.node).collect();
+            for node in self.ways.places().filter(|&node| inside[node]) {
+                next.extend(self.ways.leads_within(scoped, node, &inside));
+            }
+            next.retain(|&place| seen.insert(place));
+            for &place in &next {
+                inside[place..scoped.ends[place]].fill(true);
+            }
+            new = next;
+        }
+        inside
     }
 
     /// Those of the bodies that a call reaches which lie in a circle of calls: no `fn`, as which nothing calls itself.
