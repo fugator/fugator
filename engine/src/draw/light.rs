@@ -14,7 +14,8 @@ use super::view::MIDDLE;
 
 /// What these take, each as long as so many steps for the value of a texel: to see what is certain of a texel in the box of
 /// a triangle or of a tube, whether one probe lies on them, how deep it lies there, which place of its centre line is the
-/// nearest one of a stroke, and where the contour of a sign passes a row of probes. Measured with 36 drawings: most took the CPU between half and twice as long as this says.
+/// nearest one of a stroke, to look at a texel in the box of a sign, and where the contour of a sign passes a row of probes.
+/// Measured with 53 drawings: most took the CPU between half and twice as long as this says.
 const TEXEL_OF_A_TRIANGLE: f64 = 32.0;
 const PROBE_OF_A_TRIANGLE: f64 = 32.0;
 const DEPTH_OF_A_TRIANGLE: f64 = 4.0;
@@ -22,7 +23,8 @@ const TEXEL_OF_A_TUBE: f64 = 24.0;
 const PROBE_OF_A_TUBE: f64 = 4.0;
 const DEPTH_OF_A_TUBE: f64 = 28.0;
 const NEAREST: f64 = 64.0;
-const PASS: f64 = 16.0;
+const TEXEL_OF_A_PICTURE: f64 = 32.0;
+const PASS_OF_A_PICTURE: f64 = 160.0;
 
 /// How many columns and how many rows of a box one looks at.
 const SOME: usize = 5;
@@ -86,8 +88,8 @@ impl Drawn<'_> {
     fn of_a_picture(&self, seen: &Region, of_a_value: usize) -> f64 {
         let [columns, rows] = seen.reach(self.rays);
         let covers = (columns.len() * rows.len()) as f64;
-        PASS * seen.passes(self.rays, rows.len()) as f64
-            + covers * (self.depths_on_a_plane() + of_a_value as f64)
+        PASS_OF_A_PICTURE * seen.passes(self.rays, rows.len()) as f64
+            + covers * (TEXEL_OF_A_PICTURE + self.depths_on_a_plane() + of_a_value as f64)
     }
 
     fn of_a_polygon(&self, seen: &Polygon, of_a_value: usize) -> f64 {
