@@ -45,6 +45,9 @@
 # What a pull request passed with is not checked again on main (ADR-0148): after the merge the job `known` looks
 # whether the tree of the new commit is the one the pull request passed this workflow with. If so, the jobs that
 # work are skipped, and check and mutation pass and name that run; if not, or if it cannot tell, everything runs.
+#
+# A pull request whose tree has passed on another one is not checked again either (ADR-0189): the shared pull request
+# of ADR-0116 has the tree of the one at the top of its row, which ran through all of this before Johannes was asked.
 name: spec
 # The name of a run says what a pull request was compared with, since the job `known` asks for it: changing the
 # base of a pull request starts no new run. On main it is empty, and GitHub takes the message of the commit.
@@ -69,12 +72,14 @@ defaults:
     shell: bash
 
 jobs:
-  # On main only: the run of the pull request this commit came with, if that run passed on the same tree (ADR-0148).
+  # On main: the run of the pull request this commit came with, if that run passed on the same tree (ADR-0148).
   # The pull request checked its head merged with main, which its run names. Where its head contains the commit
   # before the push, that is the tree of the head, and it was compared with the same main. Any answer that is
   # missing leaves the output empty, and then everything runs.
+  # On a pull request: a run that passed on a head with the same tree (ADR-0189). Both heads contain the last commit of
+  # main, so each is what its run checked, and what risk said there names that commit as its base; it is said again here.
   known:
-    if: ${{ github.event_name == 'push' }}
+    if: ${{ github.event_name == 'push' || !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -82,9 +87,39 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      run: ${{ steps.known.outputs.run }}
+      run: ${{ steps.known.outputs.run || steps.passed.outputs.run }}
+      risk: ${{ steps.passed.outputs.risk }}
     steps:
+      - id: passed
+        if: github.event_name == 'pull_request' && github.base_ref == 'main'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          say() { echo "$1" | tee -a "$GITHUB_STEP_SUMMARY"; }
+          main=$(gh api "repos/$REPO/git/ref/heads/main" --jq .object.sha)
+          contains_main() { [ "$(gh api "repos/$REPO/compare/$main...$1" --jq .behind_by)" = 0 ]; }
+          if ! contains_main "$HEAD"; then say "The head does not contain the last commit of main: everything runs."; exit 0; fi
+          tree=$(gh api "repos/$REPO/git/commits/$HEAD" --jq .tree.sha)
+          gh api "repos/$REPO/actions/workflows/spec.yml/runs?event=pull_request&status=success&per_page=100" \
+            --jq '.workflow_runs[] | select(.display_title | startswith("against main: "))
+                  | "\(.head_commit.tree_id) \(.head_sha) \(.id) \(.html_url)"' > runs.txt
+          while read -r its head id url; do
+            if [ "$its" != "$tree" ] || ! contains_main "$head"; then continue; fi
+            job=$(gh api "repos/$REPO/actions/runs/$id/jobs?per_page=100" \
+              --jq '[.jobs[] | select(.name == "risk" and .conclusion == "success")][0].id // empty')
+            if [ -z "$job" ]; then continue; fi
+            gh api "repos/$REPO/actions/jobs/$job/logs" | sed 's/\r$//; s/^[^ ]*Z //' | sed -n '/^Risk against /,/^Class: /p' > risk.txt
+            if ! head -n 1 risk.txt | grep -qF "(${main:0:10})" || ! tail -n 1 risk.txt | grep -q '^Class: '; then continue; fi
+            say "The same tree passed in $url against the same main: nothing runs again."
+            { echo "run=$url"; echo "risk<<END_OF_RISK"; cat risk.txt; echo "END_OF_RISK"; } >> "$GITHUB_OUTPUT"
+            exit 0
+          done < runs.txt
+          say "No run passed on this tree against this main: everything runs."
       - id: known
+        if: github.event_name == 'push'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
@@ -299,7 +334,7 @@ jobs:
           WINDOWS: ${{ needs.spec-check-windows.result }}
           SELFTEST: ${{ needs.selftest.result }}
         run: |
-          if [ -n "$KNOWN" ]; then echo "The same tree passed in $KNOWN (ADR-0148)."; exit 0; fi
+          if [ -n "$KNOWN" ]; then echo "The same tree passed in $KNOWN (ADR-0148, ADR-0189)."; exit 0; fi
           echo "spec.py check on Linux: $LINUX, on Windows: $WINDOWS; the self-test on both systems: $SELFTEST"
           test "$LINUX" = success && test "$WINDOWS" = success && test "$SELFTEST" = success
 
@@ -350,17 +385,19 @@ jobs:
           KNOWN: ${{ needs.known.outputs.run }}
           PARTS: ${{ needs.mutation-part.result }}
         run: |
-          if [ -n "$KNOWN" ]; then echo "The same tree passed in $KNOWN (ADR-0148)."; exit 0; fi
+          if [ -n "$KNOWN" ]; then echo "The same tree passed in $KNOWN (ADR-0148, ADR-0189)."; exit 0; fi
           echo "The eight parts of mutation: $PARTS"
           test "$PARTS" = success
 
   risk:
-    if: github.event_name == 'pull_request' && !github.event.pull_request.draft
+    needs: known
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 360
     env:
       LABEL: risk
       BUDGET: 20
+      KNOWN: ${{ needs.known.outputs.run }}
     steps:
       - *begin
       - *checkout
@@ -370,8 +407,15 @@ jobs:
           python-version: pypy3.11      # like spec.py check: the small programs, twice (#242)
       - *inputs
       - id: risk
+        env:
+          SAID: ${{ needs.known.outputs.risk }}
         run: |
-          python model/spec.py risk --base "origin/${{ github.base_ref }}" ${{ steps.inputs.outputs.same == 'true' && '--no-verdicts' || '' }} | tee risk.txt
+          if [ -n "$KNOWN" ]; then
+            echo "The same tree passed in $KNOWN (ADR-0189); risk said there:"
+            printf '%s\n' "$SAID" | tee risk.txt
+          else
+            python model/spec.py risk --base "origin/${{ github.base_ref }}" ${{ steps.inputs.outputs.same == 'true' && '--no-verdicts' || '' }} | tee risk.txt
+          fi
           cat risk.txt >> "$GITHUB_STEP_SUMMARY"
           echo "class=$(sed -n 's/^Class: //p' risk.txt)" >> "$GITHUB_OUTPUT"
       - env:
