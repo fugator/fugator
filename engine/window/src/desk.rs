@@ -335,7 +335,11 @@ impl Desk {
                 reason,
             } => self.refused = Some(format!("missed   {device} {message}: {reason}")),
             // The ticks come another way, and what a device delivers the program shows.
-            Told::Begins | Told::Found { .. } | Told::Left { .. } | Told::Tick { .. } | Told::Heard { .. } => {}
+            Told::Begins
+            | Told::Found { .. }
+            | Told::Left { .. }
+            | Told::Tick { .. }
+            | Told::Heard { .. } => {}
         }
     }
 
