@@ -1041,7 +1041,9 @@ impl<'t, 'a> Walk<'t, 'a> {
         let mut todo = vec![(node, true)];
         while let Some((node, is_a_step)) = todo.pop() {
             let call = tree.call_of(node).filter(|_| is_a_step);
-            let form = |head: usize| self.leaf(head).filter(|of| self.is_a_form_in_a_chain(of));
+            // `for-each` is a form, too, which only may be a stage of a chain.
+            let is_a_form = |head: &str| head == "for-each" || self.is_a_form_in_a_chain(head);
+            let form = |head: usize| self.leaf(head).filter(|of| is_a_form(of));
             match call.map(|call| (form(call[0]), call)) {
                 Some((Some(head), _))
                     if BINDING.contains(&head)

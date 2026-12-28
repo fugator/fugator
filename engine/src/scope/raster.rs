@@ -177,9 +177,9 @@ impl<'t, 'a> Walk<'t, 'a> {
                 } => devices[of].option(":size").is_none(),
                 Role::Reads(TimelineRead {
                     by: Reader::Texture,
-                    of,
+                    names_a_track,
                     ..
-                }) => of.is_some(),
+                }) => names_a_track,
                 _ => false,
             });
             self.out.unmeasured = each.into_iter().chain(pictures).collect();

@@ -20,7 +20,7 @@ use crate::hints;
 use crate::library::Generic;
 use crate::part::FAULT;
 use crate::read::{Tree, is_of_a_try};
-use crate::scope::{Given, Hole, KERN_FORMS, Role, Scoped, Sets, Target, What, circles};
+use crate::scope::{Common, Given, Hole, KERN_FORMS, Role, Scoped, Sets, Target, What, circles};
 use crate::timeline::{Timeline, Track};
 
 /// What stays as it was, one bit for each kind: a cell, an effect or a port, and a `send` to a port for events.
@@ -305,14 +305,7 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
                 *by_node.entry(node).or_default() |= stays;
             }
         }
-        // The cell of a `readback` lies where it stands (GPU-54), also where it looks back at a name.
-        let of_a_name = scoped.uses.iter().filter(|of| of.in_prev);
-        let of_a_name = of_a_name.filter(|of| {
-            let around = tree.parent(of.node).map(|form| &scoped.roles[form]);
-            matches!(around, Some(Role::Prev { delay: Some(_), .. }))
-        });
-        let of_a_name = of_a_name.map(|of| (of.node, CELL));
-        self.staying = values.into_iter().chain(forms).chain(of_a_name).collect();
+        self.staying = values.into_iter().chain(forms).collect();
         self.staying.sort_unstable();
     }
 
@@ -667,6 +660,12 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
         let mut from = From::new();
         let mut unsaid = Vec::new();
         for (node, role) in scoped.roles.iter().enumerate() {
+            // To the model an `xfade` that is not written as one mixes all the same (#1097).
+            if matches!(role, Role::Apart(_)) && tree.head(node) == Some("xfade") {
+                let lerp = &scoped.interfaces[scoped.common(Common::Lerp)];
+                let methods = lerp.instances.values().flatten().flatten();
+                unsaid.extend(methods.map(|&of| (scoped.defops[of].node, node)));
+            }
             if tree.head(node).is_none() || !is_a_call(role) {
                 continue;
             }
