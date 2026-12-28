@@ -257,9 +257,9 @@ impl Stream {
         let fades = [self.fades, self.ends];
         for sample in samples {
             let played = self.next(by).map_or([0.0; 2], |(of, place)| {
-                let values = match place.fract() {
-                    0.0 => of.map(|side| side.value().unwrap_or(0.0)),
-                    _ => between(place),
+                let values = match kernel.keeps && place.fract() == 0.0 {
+                    true => of.map(|side| side.value().unwrap_or(0.0)),
+                    false => between(place),
                 };
                 std::array::from_fn(|k| self.sides[k].plays(of[k], values[k], fades))
             });
@@ -576,6 +576,18 @@ mod tests {
         let far = left[first(&left)..].iter().zip(&expected[1..]);
         let far = far.map(|(is, was)| (is - was).abs()).fold(0.0, f32::max);
         assert!(far < 0.01, "{far}");
+    }
+
+    #[test]
+    fn a_tone_too_high_for_the_device_is_not_heard() {
+        let island = Island::new(96_000, sine(16, 30_000.0, 96_000).repeat(6_000));
+        let mut device = Device::new();
+        for k in 0..110 {
+            gives(&mut device, island.gives(k, 0.002));
+        }
+        // Its begin and its end are strokes, which have every tone in them.
+        let left = &device.left()[9_600..38_400];
+        assert!(left.iter().all(|of| of.abs() < 0.001));
     }
 
     #[test]

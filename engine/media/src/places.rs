@@ -189,7 +189,7 @@ mod tests {
             assert!(far < 1e-3, "{rate} at {island}: {far}");
         }
         // One above half the rate of the island would come back as another.
-        let of = &kept(1, 96_000, &sine(96_000, 30_000.0, 96_000)).places;
+        let of = &kept(1, 96_000, &sine(16, 30_000.0, 96_000).repeat(6_000)).places;
         let read = read(of, 1_000..20_000, 48_000, false);
         assert!(read.iter().all(|of| of[0].abs() < 1e-3));
     }

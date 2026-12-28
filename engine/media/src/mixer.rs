@@ -463,7 +463,7 @@ impl Voice {
         for (k, sample) in samples.iter_mut().enumerate() {
             let place = self.place + k as f64 * by;
             let at = (place.floor() as i64 - first) as usize + 1 - half;
-            let played = match by == 1.0 && place.fract() == 0.0 {
+            let played = match source.kernel.keeps && place.fract() == 0.0 {
                 true => around[at + half - 1],
                 false => source.kernel.at(&around[at..], place.fract()),
             };
@@ -759,7 +759,7 @@ pub(crate) mod tests {
     /// one of the file.
     #[test]
     fn a_tone_too_high_for_the_device_is_not_heard() {
-        let source = source(96_000, false, &sine(96_000, 30_000.0, 96_000));
+        let source = source(96_000, false, &sine(16, 30_000.0, 96_000).repeat(6_000));
         let mut run = Run::new();
         for k in 0..45 {
             run.tick(k, 0.002, plays(&source, k));
@@ -767,7 +767,7 @@ pub(crate) mod tests {
         // Its begin is a stroke, which has every tone in it.
         let left = &run.left()[9_600..];
         let loud = left.iter().fold(0.0_f32, |loud, of| loud.max(of.abs()));
-        assert!(loud < 0.01, "{loud}");
+        assert!(loud < 0.001, "{loud}");
     }
 
     #[test]

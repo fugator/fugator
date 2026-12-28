@@ -243,8 +243,9 @@ on a raster of the size that its declaration says (FILE-26 to FILE-29), and the 
 state of the place where the call stands. A sound is no samples but voices, each with its source, its time, its factor
 and the places where `pan` has put it (FILE-07, FILE-20, STEREO-52); each keeps the way that leads to its `audio`,
 over calls and over the elements of a `for-each` by their keys, by which it goes on in the next tick (FILE-12). In an
-island on the sample clock a sound is a `Stereo` and silent, as no content comes there (FILE-19, FILE-21), and `pan`
-puts a sample at its place (STEREO-60). With which factors, `src/pan.rs` says for both, each rounded once (STEREO-50).
+island on the sample clock a sound is a `Stereo`, the sample at the time of the tick (FILE-07, FILE-19), and silent as
+long as nobody has read the file; `pan` puts it at its place (STEREO-60). With which factors, `src/pan.rs` says for
+both, each rounded once (STEREO-50).
 What a program gives to `AudioOut`, `CsvLog` and `Folder` is an effect of the tick.
 
 **Timeline.** What a `Timeline` says is read from its text once (`src/timeline.rs`), its times exact and not as a
@@ -1412,7 +1413,12 @@ cameras. What the engine does with them is the same for whoever reads them:
   sample lies. Where a tick of the island gives nothing to the output, it is silent there (DEVICE-64). Under `Panic`
   the samples go on in silence, from the middle of a block on if it begins there (CUE-49). An output with
   `:tick (block n :of f)` is not modelled (box `sound-types` in `86-devices`).
-- What stands in a `Sound` or a `Video` is silence in such an island as yet (FILE-19, #1104).
+- `(audio q)`, `(audio q t)` and the `audio` of a track give such an island one sample in each tick, on the left and on
+  the right (FILE-19, LINE-18): the one at the time `t`, which may go on at any pace, back, or stand still, and of two
+  the earlier one (FILE-07). They are counted at the rate of the island, so a file with another one is first brought to
+  that, as a device does it for a voice; no sentence says whose rate counts. In the model all of this is silent, and
+  `run` and a recording have only the length of a sound. So `run` gives what the program makes of silence. What is not
+  unpacked in time is silent too ([media/](media/README.md), "What it plays").
 - A film of 1920 x 1080 texels that a program shows as it is keeps its time on four processors, with
   `fugator-media play` as long as nobody asks for the pictures, and in the window but for a tick here and there, not
   counting what it takes to draw there, which was not measured. What computes over all its texels does not keep its

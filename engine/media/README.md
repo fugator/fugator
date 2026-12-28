@@ -25,6 +25,7 @@ src/container.rs    what MP4 and MOV say of what stands in them
 src/h264.rs         the pictures of H.264
 src/hap.rs          the pictures of HAP, HAP Alpha, HAP Q and HAP Q Alpha
 src/sound.rs        a Sound, and the sound of a film: samples in blocks, a little ahead of what is heard
+src/places.rs       the sample at any place of a sound, for the islands that compute with it
 src/resample.rs     samples between the samples of a file
 src/mixer.rs        voices as samples for a device
 src/stream.rs       samples that an island computes, for the same device
@@ -143,6 +144,10 @@ How long a jump in a film takes, during which the last picture stands (FILE-06),
   DEVICE-64). At the very begin of a sound nothing fades in.
 - A device that has the rate of the file gets its samples as they are. Otherwise a sine of up to 15 000 Hz stays
   within a thousandth of itself, and what the device cannot play is left out.
+- An island in the clock of samples reads the samples of a file as they are if it has as many in a second, and otherwise
+  what lies between them, computed as for a device (FILE-19). Half a second behind the place that it reads and a third
+  of a second before it are unpacked beside the ticks. Nothing waits for them: where a program goes to a place far
+  away, it is silent there for some milliseconds, and also where it reads at more than some thirty places at once.
 - An `AudioOut` opens the device with the name behind `:device`, or the one of the system. Where it cannot have the
   `:rate`, it plays at its own. The program hears of a device that is not there or goes as of every other one
   (DEVICE-52), and it is tried again every second.
