@@ -25,9 +25,10 @@ fn shown(values: &[Value]) -> Vec<String> {
     values.iter().map(|value| format!("{value:?}")).collect()
 }
 
-/// A program over the number of its tick, which begins with 1.
+/// A program over the number of its tick, which begins with 1. In it `(own x)` is how far a time with this tempo has come.
 fn over_ticks(body: &str) -> String {
-    format!("(let [t (+ (prev t 0) 1)]\n  {body})")
+    let own = "(defop own [(x Float)] -> Duration (- (time-scaled x) (time-scaled 0.0)))";
+    format!("(let [t (+ (prev t 0) 1)]\n  {body})\n{own}")
 }
 
 /// Conditions that change over the ticks, and those that do not.
@@ -344,13 +345,12 @@ fn a_gather_holds_the_events_since_its_condition() {
 #[test]
 fn a_tempo_leads_a_time_of_its_own() {
     let start = "(- (- now now) (seconds 0))";
-    let by_hand = |step: &str| {
-        format!("(let [s (if (or (entered?) (first?)) {start} (+ (prev s {start}) {step}))] s)")
-    };
-    let of = |tempo: &str| format!("(- (time-scaled {tempo}) (time-scaled 0.0))");
-    same_everywhere(&of("1.0"), "(since-enter)");
+    let by_hand =
+        |step: &str| format!("(let [s (if (first?) {start} (+ (prev s {start}) {step}))] s)");
+    let of = |tempo: &str| format!("(own {tempo})");
+    same_everywhere(&of("1.0"), &by_hand("tick-dt"));
     same_everywhere(&of("2.0"), &by_hand("(+ tick-dt tick-dt)"));
-    same_everywhere(&of("-1.0"), "(- (since-enter))");
+    same_everywhere(&of("-1.0"), &by_hand("(- tick-dt)"));
     for none in ["(/ 0.0 0.0)", "(/ 1.0 0.0)", "(/ -1.0 0.0)", "-0.0"] {
         same_everywhere(&of(none), &of("0.0"));
         same_everywhere(
@@ -417,7 +417,7 @@ const HELD: &[&str] = &[
     "(added [t (/ t 2)] :key (fn [x] x))",
     "(removed [t (/ t 2)] :key (fn [x] x))",
     "(pulse-rate 25.0)",
-    "(time-scaled (- 2.5 (float (mod t 5))))",
+    "(own (- 2.5 (float (mod t 5))))",
     "(delay t 0.05)",
     "(delay [t (/ t 2)] (if (< (mod t 4) 2) 0.02 0.09) :max 0.06)",
 ];

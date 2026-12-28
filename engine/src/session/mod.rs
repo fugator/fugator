@@ -547,24 +547,24 @@ mod tests {
             (Timeline stueck (Marker m 0:01))
             (defenum Z (A) (B))
             (defisland langsam :tick (block 363102000 :of 10) :replicate :exact
-              :out [(counted [Duration] :init []) (holds [Bool] :init []) (is-in-b Bool :init false)]
+              :out [(counted (List Duration) :init (list Duration)) (own (List ShowTime) :init (list ShowTime))
+                    (holds (List Bool) :init (list Bool)) (is-in-b Bool :init false)]
               (let [z (states (A) ((A) (to (B) :when false)))
-                    y (states (A) ((A) (to (B) :when (= (state-time) (seconds 1e30)))))
+                    y (states (A) ((A) (to (B) :when (= (state-time) (seconds 1000000000000.0)))))
                     k (+ (prev k -1) 1)
                     beats (+ (prev beats 0) (if (pulse-rate 0.00000001) 1 0))
                     late (if (< k 3) 0 1)]
                 (send [(time-true true) (since-enter) (state-time z) (playhead stueck) (age pult)] -> counted)
+                (send [now (time-scaled 1.0) (time-scaled -2.0)] -> own)
                 (send [(= tick-dt (seconds 36310200.0))
-                       (= (time-scaled 1.0) now)
-                       (= (time-scaled -2.0) (- (- now now) now now))
                        (= beats (+ 1 (floor-int (* 0.00000001 (seconds now)))))
-                       (= (debounce late 1e8) (if (< k 6) 0 1))
-                       (= (delay k 72620400.0 :max 2e8) (if (< k 2) 0 (- k 2)))] -> holds)
-                (send (is y (B)) -> is-in-b)))
+                       (= (debounce late 100000000.0) (if (< k 6) 0 1))
+                       (= (delay k 72620400.0 :max 200000000.0) (if (< k 2) 0 (- k 2)))] -> holds)
+                (send (is y B) -> is-in-b)))
             1";
         let ticks = ticks_of_the_island(text, 9);
         for (k, tick) in ticks.iter().enumerate() {
-            let [counted, holds, is_in_b] = &tick.effects[..] else {
+            let [counted, own, holds, is_in_b] = &tick.effects[..] else {
                 panic!("{:?}", tick.effects);
             };
             let Value::List(counted) = &counted.value else {
@@ -574,6 +574,9 @@ mod tests {
             for (which, time) in counted.iter().enumerate() {
                 assert_eq!(*time, Value::Duration(units), "{which} in tick {k}");
             }
+            let now = k as i128 * 36_310_200 * 254_016_000_000;
+            let of_its_own = [now, now, -2 * now].map(Value::ShowTime);
+            assert_eq!(own.value, Value::List(of_its_own.into()), "tick {k}");
             let Value::List(holds) = &holds.value else {
                 panic!("{holds:?}");
             };
