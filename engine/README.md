@@ -1186,8 +1186,6 @@ The engine opens each `OscIn`, each `OscOut`, each `DmxOut` and each `Serial` th
   needed. No packet of Art-Net says that no more comes, so a light stays as it was when the program ends. The
   question goes into each network of the computer on Linux, elsewhere into the one that the system takes for that
   (#639). The engine does not answer the questions of others.
-- A `DmxOut` with another word behind `:protocol` than `:art-net` and `:sacn` stays closed, as no rule says what
-  it is to do (NR-220).
 - What a tick gives a lamp counts from the time of that tick on, also in an island whose ticks are computed
   together with those before it.
 - A lamp with a `:fallback` goes from step to step by the clock of the computer, from when the program gave it something
