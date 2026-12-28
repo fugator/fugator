@@ -106,6 +106,7 @@ use crate::part::FAULT;
 use crate::read::{Item, Tree};
 use crate::scope::{Common, Declared, Given, Hole, Kinds, Role, Scoped, Status, Stays};
 use crate::sign::Calls;
+use holes::OnBothSides;
 use operators::Call;
 use places::Places;
 use sequence::{InSequence, Sequences};
@@ -368,6 +369,9 @@ enum Fault {
     /// What `finite` gives is a `Float` to it where a hole leaves the type of its first argument open, also where the other
     /// one or what the call is used for says that it is a vector or a colour (#937).
     TakesFloats,
+    /// It takes the body over one of [`Scoped::missed_pools`] for one on the CPU, and finds there what does not follow from
+    /// the name, or misses what is wrong on the GPU (TYPE-36, #1016).
+    MissesAPool,
 }
 
 /// The walk over one program, and what it has found out so far.
@@ -514,7 +518,7 @@ struct Checker<'t, 'a> {
     drawn: Vec<draw::Drawn>,
     /// Each place where a `(GpuValue T)` met a `T`, with the code of what does not fit there: whether it
     /// does, the GPU bodies say ([`places`]).
-    sides: Vec<(usize, &'static str)>,
+    sides: Vec<places::Side>,
     /// Where the parts of the program compute, once the types are known.
     places: Places<'t, 'a>,
     /// The forms with patterns that lack a branch for a case (HOLE-02), each with the cases in its patterns that stand
@@ -544,15 +548,7 @@ impl<'t, 'a> Checker<'t, 'a> {
         starts: HashMap<usize, Type>,
     ) -> Checker<'t, 'a> {
         let nodes = tree.nodes().len();
-        let mut counts: HashMap<(usize, &str), u32> = HashMap::new();
-        let place = |k: usize| {
-            let of = &scoped.bindings[k];
-            (of.form(), tree.leaf(of.name).unwrap_or(""))
-        };
         let bindings = scoped.bindings.len();
-        for k in 0..bindings {
-            *counts.entry(place(k)).or_insert(0) += 1;
-        }
         let form = |binding: usize| scoped.bindings[binding].form();
         let bound = scoped
             .uses
@@ -572,7 +568,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             bound: (0..bindings)
                 .map(|k| (scoped.bindings[k].expression, k))
                 .collect(),
-            twice: (0..bindings).map(|k| counts[&place(k)] > 1).collect(),
+            twice: scoped.bound_twice(tree),
             own: vec![None; bindings],
             names: Vec::new(),
             met: vec![false; bindings],
@@ -620,7 +616,10 @@ impl<'t, 'a> Checker<'t, 'a> {
             heard: Vec::new(),
             stored: Vec::new(),
             fault: None,
-            felt: BTreeSet::new(),
+            felt: match scoped.missed_pools.is_empty() {
+                true => BTreeSet::new(),
+                false => BTreeSet::from([Fault::MissesAPool]),
+            },
             alone: None,
             kinds: Vec::new(),
             sides_of_pools: None,
@@ -1454,7 +1453,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 types::Place::new(code, node, given.contains(&v), whole)
             });
             if self.types.met() != met {
-                self.sides.push((node, code));
+                self.sides.push(places::Side::new(node, code));
             }
             return true;
         }
@@ -1663,8 +1662,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             let (_, dropped) = self.against(of, out, node);
             self.give_up(&dropped);
         } else if self.types.met() != met {
-            self.sides
-                .push(by.map_or((node, MISFIT), |by| (by.node, by.code)));
+            self.sides.push(places::Side::of_a_use(node, by));
         }
     }
 
@@ -1769,6 +1767,15 @@ impl<'t, 'a> Checker<'t, 'a> {
         let beside_a_hole = self.cells_beside(&under);
         self.never_fit(&under);
         self.either_number(&free);
+        let OnBothSides { wrong, mut floats } = self.on_both_sides(&free);
+        if floats
+            .iter()
+            .all(|&(id, _)| self.is_the_same_as_a_float(id))
+        {
+            for (_, of) in floats.drain(..) {
+                self.types.unify(of, FLOAT);
+            }
+        }
         let numbers = self.literals.iter().map(|&(_, of)| self.types.root(of));
         let numbers: Vec<Option<u32>> = numbers.collect();
         let cells: Vec<Type> = self.cells.iter().map(|of| of.own).collect();
@@ -1822,6 +1829,12 @@ impl<'t, 'a> Checker<'t, 'a> {
             if let (false, Some(of)) = (is_another, self.of[id]) {
                 self.still_open(id, of, &left);
             }
+        }
+        // The model misses what is so on both sides (#1016). Beside another finding in that line it follows from the same.
+        let is_missing = |&(line, _): &(u32, _)| !self.found.iter().any(|of| of.0 == line);
+        if wrong.iter().any(is_missing) || floats.iter().any(|&(_, of)| self.types.now(of) != FLOAT)
+        {
+            self.unstated.get_or_insert(FAULT);
         }
         if self.types.is_large() {
             self.unstated.get_or_insert(LARGE_TYPES);
@@ -2019,8 +2032,8 @@ impl<'t, 'a> Checker<'t, 'a> {
             all_join: true,
             before: FoundIn::new(),
         };
-        let is_there = |&(_, node): &(Type, usize)| self.scoped.may_be_in_a_gpu_body(node);
-        let may_be_either = self.types.has_open(own) && uses.iter().any(is_there);
+        let is_there = |&(_, node): &(Type, usize)| self.may_be_in_a_gpu_body(node);
+        let may_be_either = uses.iter().any(is_there) && self.types.has_open(own);
         let meet_at_once = meeting.is_one_of_many && !may_be_either;
         // Where nothing is wrong, all of them meet at once.
         if !(meet_at_once && self.all_meet(&mut meeting, &uses)) {
@@ -2116,10 +2129,16 @@ impl<'t, 'a> Checker<'t, 'a> {
         fit
     }
 
+    /// Whether the node stands in a body that computes on the GPU, or may.
+    fn may_be_in_a_gpu_body(&self, node: usize) -> bool {
+        self.scoped.may_be_in_a_gpu_body(node)
+            || self.fault != Some(Fault::MissesAPool) && self.scoped.is_missed_in_a_gpu_body(node)
+    }
+
     /// One use of a name meets its type.
     fn meet_one(&mut self, meeting: &mut Meeting, want: Type, node: usize) {
         let own = meeting.own;
-        let may_be_either = self.scoped.may_be_in_a_gpu_body(node) && self.types.has_open(own);
+        let may_be_either = self.may_be_in_a_gpu_body(node) && self.types.has_open(own);
         let want = match may_be_either {
             true => self.on_either_side(want, node),
             false => want,
@@ -2174,10 +2193,9 @@ impl<'t, 'a> Checker<'t, 'a> {
             self.types.unify_without_holes(a, b);
         }
         if joins && meets {
-            self.sides
-                .push(by.map_or((node, MISFIT), |by| (by.node, by.code)));
+            self.sides.push(places::Side::of_a_use(node, by));
         } else if joins {
-            self.sides.push((node, "E-TYP-10"));
+            self.sides.push(places::Side::new(node, "E-TYP-10"));
         } else if alone {
             self.report("E-TYP-10", self.line(node));
             meeting.dropped.push(want);

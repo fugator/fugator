@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use super::types::{INT, Left, Name, Type, Types, UNIT};
 use super::waiting::Later;
-use super::{Checker, MISFIT, Step};
+use super::{Checker, Fault, MISFIT, Step};
 use crate::calls::LARGE;
 use crate::collection::Operation;
 use crate::effect::SIGNATURES;
@@ -640,7 +640,7 @@ impl Checker<'_, '_> {
         // One of a name that is wrong itself says nothing about it.
         let is_from_a_hole = |node: usize| {
             let is_wrong = match scoped.roles[node] {
-                Role::Name(used) => scoped.on_circle[scoped.uses[used].binding],
+                Role::Name(used) => self.is_like_a_hole(used),
                 // The name has its own finding, and not a call of it.
                 Role::Hole { of, .. } => tree.leaf(node).is_some() && of != scope::Hole::Anything,
                 _ => false,
@@ -694,7 +694,7 @@ impl Checker<'_, '_> {
             }
         }
         let every_tick = rates::every_tick(&small);
-        if is_unstated || small.follows_one_of_two() {
+        if is_unstated || small.follows_one_of_two() || small.takes_for_small() {
             self.unstated.get_or_insert(FAULT);
         }
         if every_tick.is_large {
@@ -750,6 +750,9 @@ impl Checker<'_, '_> {
     /// [`Kinds::UNKNOWN`] where the text does not show the side and a hole of the program may bring a pool of either
     /// (FIND-17).
     pub(super) fn kind_of_the_pool(&mut self, node: usize) -> Option<Kinds> {
+        if self.fault != Some(Fault::MissesAPool) && self.scoped.missed_pools.contains(&node) {
+            return Some(Kinds::GPU_POOL);
+        }
         if self.types.name(self.typ(node)) != Some(Name::Pool) {
             // Beside an error the type may be missing.
             return self.kinds[node].only().filter(|kind| kind.is_a_pool());
