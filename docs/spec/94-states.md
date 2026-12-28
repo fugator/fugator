@@ -247,7 +247,7 @@ class Holds:
     time: int
     waiting: tuple = ()
     past: tuple = ()
-    owed: int = None
+    owed: int = field(default=None, repr=False)
 
     def settled(self, taken, lasts):
         """The same, with each state as taken gives it and only the events that last."""
