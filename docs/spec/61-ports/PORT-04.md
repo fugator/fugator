@@ -115,7 +115,7 @@ def arrived(turn, sender, port, offset):
     before (ISLAND-22), so whatever was sent before that one left has left before it too."""
     past = None
     for l in reversed(turn.islands.letters.get((sender, port), [])):
-        if past and l.message.sent <= past.leaves:
+        if past and l.message.sent <= past.leaves[0]:
             return
         k = turn.islands.arrival(l, turn, offset)
         if k < turn.k:

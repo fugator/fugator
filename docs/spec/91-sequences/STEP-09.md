@@ -49,9 +49,14 @@ Eine Zeit ist ein `Float`:
 ## Modell
 
 ```python
-def runs_out(length, since, dt):
-    """Is at most half of tick-dt missing until the time since the beginning is this length?"""
-    return 2 * (length - since) <= dt
+def runs_out(length, since, beat):
+    """Is at most half a period missing until the time since the beginning is this length (LAG-17)?"""
+    return 2 * (length - since) <= beat
+
+
+def still_owed(ago, beat):
+    """What is left of a gap for the ticks to come, where something begins so long before its tick (LAG-16)."""
+    return max(ago - beat, 0)
 
 
 def wait_on(node, ago, env, run):
@@ -76,7 +81,7 @@ def waited(node, ago, asked, run):
     until = first if head == 'wait-for' else options.get(':until')
     limit = first if head == 'wait' else options.get(':for', options.get(':timeout'))
     context_of_step(node, run)
-    dt = tick_dt(node.path, run)
+    time = lapse(node.path, run)
     v = asked(until) if until is not None else False
     if isinstance(v, NoValue):                            # nobody knows whether it came: it has not (STEP-57)
         v = Case('None', ()) if run.types.get(written(node.path), '').startswith(f'({OPTION} ') else False
@@ -85,13 +90,15 @@ def waited(node, ago, asked, run):
         limit = None
     elif limit is not None:
         length = duration_of_float(length).units
-    since = ago
+    since, owed = ago, still_owed(ago or 0, time.beat)
     if ago is None:                                       # it began in an earlier tick (STEP-08)
-        since = run.cells[(node.path, STANDS)] + dt
+        since = run.cells[(node.path, STANDS)] + time.whole
         if came(v):                                 # c counts before the time (STEP-13)
             return Past(0, answer(v, options))
-        if limit is not None and runs_out(length, since, dt):
-            return Past(min(since - length, dt), answer(v, options))    # STEP-10
+        if limit is not None and runs_out(length, since, time.beat):
+            return Past(min(since - length, time.whole + run.cells.get((node.path, OWED), 0)), answer(v, options))    # STEP-10, LAG-16
     run.fresh[(node.path, STANDS)] = since
+    if owed or (node.path, OWED) in run.cells:
+        run.fresh[(node.path, OWED)] = owed
     return Stands(asked(first) if head == 'stay' else UNIT)
 ```

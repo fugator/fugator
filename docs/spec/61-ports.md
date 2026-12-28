@@ -1455,7 +1455,21 @@ class Letter:
     message: object       # Message: sender, tick, number, send time
     port: object          # the output of the sender; of show, the control, the trigger or (island, input) (72-sources)
     value: object
-    leaves: int           # when it leaves
+    leaves: tuple         # when it leaves: the moment at which the tick that sends it begins (Clock.moment)
+```
+
+Was das Drehbuch vom Rechner sagt, liest [[68-lag]]: wann er stillsteht und wie viele Bilder seine Schirme zeigen. Wie sich der Takt einer Island damit ändert, sagt `PACED`.
+
+```python
+@dataclass
+class Host:
+    """What the script says of the computer, for all versions of a run (68-lag)."""
+    stands: list = field(default_factory=list)      # (island, None for all, from, to): when it computes nothing
+    screens: list = field(default_factory=list)     # (time, output, how many pictures a second its screen shows from then on)
+
+
+PACED = []                # the function(islands, name, clock) that gives the clock of an island as the computer keeps up with it (68-lag)
+HOST_LINES = {}           # the word by which a line of the script says something of the computer -> (function(the name before it, the rest, the program) -> the value of the line, ValueError where it is not written so; function(islands, line), told of it as a run begins) (68-lag)
 ```
 
 Was die Islands eines Programms teilen, während sie laufen: das Programm, die Köpfe der Islands, die Controls, was jeder Fader tut, das Drehbuch ([[72-sources]]), was bisher gesendet ist, je Sender und Port nach der Sendezeit, welche Ticks einer Island vor einem Swap ihre Nachrichten schon gelesen haben, in welchem Tick jede Island im Lauf zuerst rechnete ([[75-identity]]), was in die `Stored` gespeichert ist und was sie beim Beginn des Laufs hielten ([[65-stored]]), und welche `every-when` nach einem Swap einmal laufen ([[69-swap]]). Welcher Tick einer Island eine Nachricht liest, sagt ihre Uhr ([[ISLAND-32]], [[ISLAND-33]]); Events an eine Island im Sample-Takt gehen ohne `:offset` eine Blocklänge später ([[ISLAND-33]]); ihren eigenen Ausgang liest sie wie mit Blöcken von einem Sample ([[ISLAND-36]]).
@@ -1488,9 +1502,13 @@ class Islands:
     late: dict = field(default_factory=dict)        # (tick of show, film or folder, picture) -> the picture that stands instead, None for none (87-files)
     given: dict = field(default_factory=dict)       # target of a Sink -> [(time, value)] for what the ticks gave it (86-devices)
     desk: object = None                             # what show holds of the cue lists (99-cues)
+    host: object = field(default_factory=Host)      # what the script says of the computer (68-lag)
+    display: object = DISPLAY                       # the clock of main and of each island on the display clock (68-lag)
+    now: int = 0                                    # the show time at which this version begins to run
+    last: dict = field(default_factory=dict)        # island -> the time of the tick it computed last (ISLAND-27)
 
     def clock(self, name):
-        return DISPLAY if name == 'main' else SHOW if name == 'show' else clock_of(self.heads[name])
+        return PACED[0](self, name, DISPLAY if name == 'main' else SHOW if name == 'show' else clock_of(self.heads[name]))
 
     def post(self, letter):
         there = self.letters.setdefault((letter.message.sender, letter.port), [])
@@ -1507,11 +1525,13 @@ class Islands:
         if key not in self.arrivals:
             sender = letter.message.sender
             at = arrival(own_clock(turn, sender), letter.message.sent, letter.leaves, own_offset(turn, sender, offset))
-            if turn.name in self.earlier and letter.leaves < self.earlier[turn.name][2]:
+            if turn.name in self.earlier and letter.leaves[1] < self.earlier[turn.name][2]:    # a tick due before the swap sent it
                 before, first, _ = self.earlier[turn.name]
                 was = before.islands.arrival(letter, before, before.islands.offset_there(letter, turn.name, offset))
                 at = max(at, first) if was >= before.k else first - before.k + was
-            self.arrivals[key] = at
+            elif turn.name in self.earlier and at < self.earlier[turn.name][1]:
+                raise Unspecified('hang', f'{turn.name} rechnete nach dem Swap noch einen Block von davor')
+            self.arrivals[key] = turn.clock.next_run(at)      # what is left out reads nothing (LAG-05)
         return self.arrivals[key]
 
     def offset_there(self, letter, name, offset):
@@ -1531,7 +1551,7 @@ class Turn:
     name: str
     k: int                # the number of the tick; None for main alone
     clock: object
-    dt: int               # tick-dt of the island in this tick
+    lapse: object         # Lapse: the time since the last tick the island computed (44-every-when)
     body: object = None   # what it computes; None: the expressions on the top level
     head: object = None   # the head of its defisland; None for main
     islands: object = None
@@ -1554,7 +1574,7 @@ class Turn:
                 del waits[cell]                           # it begins anew, and what lay there at the swap is gone (SWAP-64)
 
 
-ALONE.append(Turn('main', None, DISPLAY, DISPLAY.time(1)))
+ALONE.append(Turn('main', None, DISPLAY, lapse_of(DISPLAY, 0, None)))
 ```
 
 ```pycon
@@ -1575,7 +1595,7 @@ SCRIPT_WORDS = {}         # a word of a line of the script that names no declara
 
 def turn_of(islands, name, k, body):
     clock, head = islands.clock(name), islands.heads.get(name)
-    return Turn(name, k, clock, tick_dt_of(clock, k, head), body, head, islands)
+    return Turn(name, k, clock, lapse_of(clock, k, head, islands.last.get(name)), body, head, islands)
 
 
 def input_of(islands, port):
@@ -1602,9 +1622,10 @@ def compute(islands, name, k, cells, size=None):
         if name != 'show':
             effects.append((port, v, line))
         if name == 'show' or out:
-            islands.post(Letter(Message(name, k, next(numbers), clock.time(k)), port, v, clock.begins(k)))
+            islands.post(Letter(Message(name, k, next(numbers), clock.sends(k)), port, v, clock.moment(k)))
     for told in TOLD:
         told(islands, name, k, effects)
+    islands.last[name] = clock.time(k)
     return value, cells, effects
 
 
@@ -1633,18 +1654,22 @@ def run_islands(trees, name, ticks, faders=None, size=None, text=None):
     return seen[:ticks]
 
 
-def next_time(islands, done):
-    """The next time at which a tick of an island begins, each island with how many ticks it has begun."""
-    return min(islands.clock(n).begins(done[n]) for n in done)
+def next_moment(islands, done, end=math.inf):
+    """When the next tick of an island begins that it computes, of those due before `end`: the time and, where several
+    waited for it, when it was due (LAG-11); None if there is none. done says how many ticks each island has begun."""
+    ahead = [(clock, clock.next_run(k)) for clock, k in ((islands.clock(n), k) for n, k in done.items())]
+    return min((clock.moment(k) for clock, k in ahead if clock.due(k) < end), default=None)
 
 
-def next_instant(islands, cells, done, size=None):
+def next_instant(islands, cells, done, size=None, end=math.inf):
     """The ticks that begin at the next time at which a tick begins, the islands in the order of their names, each
     with its cells and how many ticks it has begun: (island, value, effects) for each tick."""
-    now = next_time(islands, done)
+    now = next_moment(islands, done, end)
     out = []
     for n in sorted(done):
-        while islands.clock(n).begins(done[n]) == now:
+        clock = islands.clock(n)
+        while clock.moment(clock.next_run(done[n])) == now:
+            done[n] = clock.next_run(done[n])
             value, cells[n], effects = compute(islands, n, done[n], cells[n], size if n == 'main' else None)
             out.append((n, value, effects))
             done[n] += 1

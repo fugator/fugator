@@ -210,19 +210,61 @@ Logik mit Zustand über Nachrichten von außen steht auf oberster Ebene einer Is
 
 Den Takt einer Island beschreibt im Modell eine Uhr: wann ihr Tick k liegt und wann er beginnt. Auf dem Raster liegt Tick k bei ⌊k·254.016.000.000/f⌋ und beginnt dort. Im Block-Takt ist ein Tick ein Block von n Samples ([[ISLAND-21]]); im Sample-Takt beginnen die Ticks eines Blocks zusammen ([[ISLAND-22]]). `after(t)` zählt die Ticks, deren Zeit bei t oder davor liegt, und ist damit der erste Tick nach t.
 
+Kommt der Rechner nicht mit, beginnt ein Tick später, als er liegt, oder fällt aus, und der Bildtakt kann sich im Lauf ändern; beides steht in [[68-lag]]. Eine Uhr hält dafür, wann die Island nichts rechnet (`stands`), wie weit sie aufholt (`catchup`) und ab welchem Tick der Bildtakt ein anderer ist (`turns`); ohne das beginnt jeder Tick, wo er liegt. Beginnen mehrere Ticks im selben Augenblick, weil sie gewartet haben, geht es nach der Zeit, zu der sie fällig waren ([[LAG-11]]); ein Augenblick (`moment`) ist deshalb ein Paar aus beidem.
+
 ```python
+import math
+
+
 @dataclass(frozen=True)
 class Clock:
     """Where the ticks of an island lie in show time, and when they begin."""
     rate: int              # ticks per second; on the block clock samples per second
-    step: int = 1          # samples per tick on the block clock, else 1
+    step: int = 1          # samples per tick on the block clock; on the display clock what the rate is divided by (LAG-23); else 1
     block: int = 1         # on the sample clock, the ticks of a block, which begin together; else 1
+    turns: tuple = ()      # on the display clock (tick, its time, rate and step after it, since when it is known) for each change (LAG-26)
+    stands: tuple = ()     # (from, to) for each time in which the island computes nothing (LAG-27)
+    catchup: int = 0       # how far back a tick that waited may be due and is still computed (LAG-02)
+    screen: bool = False   # is this the display clock, whose ticks send when they begin (ISLAND-24)?
+
+    def part(self, k):
+        """(tick, its time, rate and step after it, since when it is known) for the last change before tick k."""
+        return next((turn for turn in reversed(self.turns) if turn[0] < k), (0, 0, self.rate, self.step, 0))
 
     def time(self, k):
-        return tick_time(self.rate, k * self.step)
+        first, at, rate, step, _ = self.part(k)
+        return at + tick_time(rate, (k - first) * step)
+
+    def due(self, k):
+        """When the tick could begin: at its time, on the sample clock at that of the first of its block."""
+        return self.time(k - k % self.block)
 
     def begins(self, k):
-        return self.time(k - k % self.block)
+        """When it begins: when it is due, or when the island computes again."""
+        now = max(self.due(k), self.part(k)[4])           # a tick after a change is not computed before it
+        while any(start <= now < end for start, end in self.stands):
+            now = max(end for start, end in self.stands if start <= now < end)
+        return now
+
+    def moment(self, k):
+        return self.begins(k), self.due(k)
+
+    def sends(self, k):
+        """The send time of what the tick sends: its time (ISLAND-02), on the display clock when it begins (ISLAND-24)."""
+        return self.begins(k) if self.screen else self.time(k)
+
+    def next_run(self, k):
+        """The first tick from k on that the island computes. It leaves out one that was due longer ago than it catches up,
+        unless it is the last one due (LAG-02, LAG-08)."""
+        while self.begins(k) - self.due(k) > self.catchup and self.due(k - k % self.block + self.block) <= self.begins(k):
+            k += self.block - k % self.block
+        return k
+
+    def left_out(self, k):
+        """The first of the ticks right before tick k that the island leaves out; k where there is none."""
+        while k and self.next_run(k - 1) != k - 1:
+            k -= 1
+        return k
 
     def after(self, t):
         """How many ticks lie at time t or before: the first tick whose time lies after t. Tick 0 lies at 0, before every t."""
@@ -231,9 +273,13 @@ class Clock:
             k += 1
         return k
 
-    def begun(self, t):
-        """How many ticks have begun at time t: every tick of each block whose first tick lies at t or before."""
-        return -(-self.after(t) // self.block) * self.block
+    def begun(self, t, due=math.inf):
+        """How many ticks have begun at time t: every tick of each block that begins at t or before, of those that begin at t
+        for they waited, only the ones due until then."""
+        k = -(-self.after(t) // self.block) * self.block
+        while self.moment(k - 1) > (t, due):
+            k -= self.block
+        return k
 
     def first(self, sent, computed):
         """The first tick from `computed` on whose time lies after `sent` (ISLAND-03 on this clock)."""

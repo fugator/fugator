@@ -395,7 +395,7 @@ def desk_sends(islands, k):
         return lines_sent(islands, k)
     blends_on(islands, k)
     stands_anew(islands, k)
-    sent = [s for line in islands.script if line.k == k for s in ON_A_LINE.get(line.kind, by_a_line)(islands, line, k)]
+    sent = [s for line in lines_for(islands, k) for s in ON_A_LINE.get(line.kind, by_a_line)(islands, line, k)]
     return weights_sent(islands) + sent + sent_after(islands, k)
 
 
@@ -700,8 +700,9 @@ def over_swaps(text, ticks, *later):
     """What main gives in its first ticks, where the program is swapped for others: later says after which tick for which text, and so on."""
     s, seen = begin(read(text), {}, text=text), []
     for until, following in zip(later[::2] + (ticks,), later[1::2] + (None,)):
-        while next_time(s.islands, s.done) < DISPLAY.begins(until):
-            for name, value, effects in next_instant(s.islands, s.cells, s.done, None):
+        end = s.islands.clock('main').due(until)
+        while next_moment(s.islands, s.done, end) is not None:
+            for name, value, effects in next_instant(s.islands, s.cells, s.done, None, end):
                 seen += [value] if name == 'main' else []
         s = s if following is None else SWAPS[0](s, read(following), True)
     return seen

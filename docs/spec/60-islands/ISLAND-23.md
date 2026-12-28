@@ -28,5 +28,5 @@ Mit Bildschirm ist ein Tick ein gezeigtes Bild (E13), und seine Zeit hängt an d
 ## Modell
 
 ```python
-DISPLAY = Clock(60)       # the display clock without a screen; main runs on it too (TICK-01)
+DISPLAY = Clock(60, screen=True)       # the display clock without a screen; main runs on it too (TICK-01)
 ```

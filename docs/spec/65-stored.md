@@ -277,18 +277,18 @@ class Session:
 
 
 def first_from(clock, now):
-    """The first tick of a clock that begins at now or later."""
+    """The first tick of a clock that is due at now or later."""
     k = 0
-    while clock.begins(k) < now:
+    while clock.due(k) < now:
         k += 1
     return k
 
 
-def begin(trees, kept, now=0, carried=None, text=None):
+def begin(trees, kept, now=0, carried=None, text=None, before=None):
     """A run of the program from time now on, the Stored holding what kept says: each island without cells from its first
     tick that begins at now or later, except those that bring their cells and ticks along. With the text of the block,
-    the script it writes (72-sources)."""
-    islands = islands_of(trees, text=text, kept=kept)
+    the script it writes (72-sources). The computer and the display clock stay those of the islands before."""
+    islands = islands_of(trees, text=text, kept=kept, now=now, **({'host': before.host, 'display': before.display} if before else {}))
     islands.since = {g: now for g in islands.heads.devices}
     names = names_of(islands)
     done = {n: first_from(islands.clock(n), now) for n in names}
@@ -310,13 +310,17 @@ def session_after(text, ticks, size=None):
     s = begin(read(vs[0].text), {}, text=text)
     s.size = size
     for v, nxt in zip(vs, vs[1:] + [None]):
-        until = min(nxt.after, ticks) if nxt else ticks
-        while next_time(s.islands, s.done) < DISPLAY.begins(until):
-            for n, value, effects in next_instant(s.islands, s.cells, s.done, size):
+        clock = s.islands.clock('main')
+        end = clock.due(nxt.after) if nxt else math.inf
+        while next_moment(s.islands, s.done, end) is not None:
+            if len(seen) == ticks and next_moment(s.islands, s.done, end) >= clock.moment(clock.next_run(s.done['main'])):
+                return seen, s
+            for n, value, effects in next_instant(s.islands, s.cells, s.done, size, end):
                 s.ran.add(n)
                 seen += [(value, effects)] if n == 'main' else []
-        if nxt is None or nxt.after >= ticks:
+        if len(seen) == ticks:
             return seen, s
+        s.done = {n: max(k, first_from(s.islands.clock(n), end)) for n, k in s.done.items()}      # what was left out before is over
         s = restart(s, read(nxt.text), nxt.confirm) if nxt.kind == 'restart' else SWAPS[0](s, read(nxt.text), nxt.confirm)
 
 
@@ -326,9 +330,10 @@ def restart(s, trees, confirm):
     that begins anew lie depends on the show time (box time-values), except where its next tick begins at the restart."""
     for note in RESTARTED:
         note()
-    now = DISPLAY.begins(s.done['main'])
+    now = s.islands.clock('main').due(s.done['main'])
     carried = {n: (s.cells[n], s.done[n]) for n, head in s.islands.heads.items() if resumes(head)}
-    again = begin(s.islands.trees, left(s.islands), now, carried)
+    again = begin(s.islands.trees, left(s.islands), now, carried, before=s.islands)
+    again.islands.last = {n: at for n, at in s.islands.last.items() if n in carried}
     again.size, again.types = s.size, s.types
     again.islands.computed = s.islands.computed
     again.islands.forced = s.islands.forced              # what waits runs on; in an island that begins anew every body runs first anyway
@@ -337,7 +342,7 @@ def restart(s, trees, confirm):
         note(s.islands, again.islands, carried)
     for n, k in again.done.items():
         clock = again.islands.clock(n)
-        if n not in carried and clock.begins(k) != now:
+        if n not in carried and clock.due(k) != now:
             raise Unspecified('time-values', f'der erste Tick der Island {n} nach dem Neustart läge nicht genau auf ihm')
     return again if [as_code(t) for t in trees] == [as_code(t) for t in s.islands.trees] else SWAPS[0](again, trees, confirm)
 ```

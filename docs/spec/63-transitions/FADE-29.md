@@ -77,17 +77,26 @@ def seconds(dt):
 AT_TICK_DT.append(lambda facts: [x for x in facts.notes.get('xfades', []) if TIME in xfade_parts(x)[1]])
 
 
+def faded(held, case, units, t):
+    """The weights after so much time in which the value was of this case: case -> (value, weight), this case last."""
+    step = apply_operator('/', [seconds(units), t])                                # FADE-32
+    stored = {c: (v, apply_operator('-', [w, step])) for c, (v, w) in held.items() if c != case}
+    stored = {c: (v, w) for c, (v, w) in stored.items() if w > 0.0}                 # FADE-33
+    value, weight = held.get(case, (None, None))
+    stored[case] = (value, step if weight is None else apply_operator('+', [weight, step]))
+    return {c: (v, min(1.0, w)) for c, (v, w) in stored.items()}                    # FADE-36
+
+
 def timed(node, value, t, run):
     """The weights the operator behind :time gives to xfade in this tick: (value, weight) in the order of the enum."""
     before, case = run.cells.get((node.path, TIME)), value.name
     if before is None or t <= 0.0:
         stored = {case: (value, 1.0)}                                              # FADE-31, FADE-34
     else:
-        step = apply_operator('/', [seconds(tick_dt(node.path, run)), t])          # FADE-32
-        stored = {c: (v, apply_operator('-', [w, step])) for c, (v, w) in before.items() if c != case}
-        stored = {c: (v, w) for c, (v, w) in stored.items() if w > 0.0}             # FADE-33
-        rising = apply_operator('+', [before[case][1], step]) if case in before else step
-        stored[case] = (value, min(1.0, rising))                                    # FADE-35, FADE-36
+        time, last = lapse(node.path, run), list(before)[-1]
+        gap = 0 if last == case else time.whole - time.beat                        # in a gap the case before went on (LAG-15)
+        stored = faded(faded(before, last, gap, t) if gap else before, case, time.whole - gap, t)
+        stored[case] = (value, stored[case][1])                                     # FADE-35
     held = {c: v for c, (v, w) in (before or {}).items()}
     run.fresh[(node.path, TIME)] = {c: (into_cell(v, held.get(c), run), w) for c, (v, w) in stored.items()}     # STATE-43
     order = sorted(stored, key=lambda c: run.types[('case', c)])

@@ -1,0 +1,59 @@
+---
+type: rule
+id: LAG-27
+title: "Im Drehbuch: der Rechner steht"
+status: decided
+decisions:
+  - "[[ADR-0181]]"
+---
+# LAG-27 Im Drehbuch: der Rechner steht
+
+> Im Drehbuch heißt `;; @ k :stands s`: Ab dem Tick k von `show` rechnet s Sekunden lang nichts; `;; @ k i :stands s` heißt dasselbe nur für die Island i.
+
+Satz D1 ([[ADR-0181]]). Ticks zu genau dieser Zeit sind schon betroffen; die am Ende der Zeit nicht mehr. Außerhalb davon rechnet im Modell weiter jeder Tick ohne Dauer. Die Zeile hier sagt es für die Ticks 2, 3 und 4 von `main`; bei ihrem Tick 5 rechnet der Rechner wieder:
+
+```fuga clean value=0,1,5,6
+(round-int (* 60.0 (seconds now)))
+;; @ 4 :stands 0.05
+```
+
+Der Name darf der jeder Island sein, auch `main` und `show`. Zwei Zeilen, die sich überschneiden, stehen zusammen so lange wie beide:
+
+```fuga clean value=0,7,8
+(round-int (* 60.0 (seconds now)))
+;; @ 1 main :stands 0.0584
+;; @ 6 :stands 0.0667
+```
+
+`s` ist eine Zahl über 0. Ein Name, der keine Island ist, macht die Zeile falsch, wie bei den anderen Zeilen ([[72-sources]]):
+
+```pycon
+>>> def zeile(name, rest):
+...     try:
+...         return standing(name, rest, read('(defisland welt :tick 120 :out [(n Int :init 0)] (send 1 -> n))'))
+...     except ValueError as why:
+...         return str(why)
+>>> [zeile(name, '0.5') for name in (None, 'welt', 'main', 'show', 'wetl')]
+[(5, 10), (5, 10), (5, 10), (5, 10), 'wetl ist keine Island des Programms']
+>>> [zeile(None, s) for s in ('0', '-1.0', '0.5 0.5', 'lange', '(', '')]
+['0 ist keine Zahl über 0', '-1.0 ist keine Zahl über 0', '0.5 0.5 ist keine Zahl über 0', 'lange ist keine Zahl über 0', '( ist keine Zahl über 0', 'nichts ist keine Zahl über 0']
+```
+
+Ein Swap ändert daran nichts: Die Zeile gilt über alle Fassungen ([[LAG-12]]).
+
+## Modell
+
+```python
+def standing(name, text, trees):
+    if name not in (None, 'main', 'show', *written_islands(trees)):
+        raise ValueError(f'{name} ist keine Island des Programms')
+    return positive(text)
+
+
+def stands_still(islands, line):
+    begins, (num, den) = SHOW.time(line.k), line.value
+    islands.host.stands.append((line.word, begins, begins + num * SECOND // den))
+
+
+HOST_LINES[':stands'] = standing, stands_still
+```

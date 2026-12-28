@@ -1324,13 +1324,14 @@ def version_after(s, trees, confirm):
     """The session with the program as its new version; None where it loses something without a confirmation (SWAP-34)."""
     a, b, heads = side_of(s.islands.trees), side_of(trees), s.islands.heads
     sent_typed(s, trees)
-    now = DISPLAY.begins(s.done['main'])
-    new = begin(trees, s.islands.kept, now)
+    now = s.islands.clock('main').due(s.done['main'])
+    new = begin(trees, s.islands.kept, now, before=s.islands)
     new.size = s.size
     gone = {port for port, typ in port_types(s.islands.trees).items() if not typ.startswith('(Events')} - port_types(trees).keys()
     new.islands.letters, new.islands.went = [{port: v for port, v in held.items() if port not in gone}
                                              for held in (s.islands.letters, s.islands.went)]
     new.islands.saves = s.islands.saves
+    new.islands.last = {n: at for n, at in s.islands.last.items() if n in new.done}
     new.islands.earlier = {n: (turn_of(s.islands, n, k, None), new.done[n], now) for n, k in s.done.items() if n in new.done}
     lost, sized, bare = False, [], Run({}, {}, size=s.size)
     for name, cells in s.cells.items():

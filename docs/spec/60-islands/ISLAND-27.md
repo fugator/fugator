@@ -27,11 +27,11 @@ In `main` mit 60 Hz sind es 4.233.600.000 Einheiten, die `seconds` in Sekunden z
 
 ## Modell
 
-`tick-dt` misst das Modell in Einheiten der Show-Zeit ([[ISLAND-01]]). Im ersten Tick gibt es keinen vorigen; dort gilt [[ISLAND-29]].
+`tick-dt` misst das Modell in Einheiten der Show-Zeit ([[ISLAND-01]]). Im ersten Tick gibt es keinen vorigen; dort gilt [[ISLAND-29]]. Die Zeit seit dem vorigen *gerechneten* Tick, wo welche ausfallen, zählt `lapse_of` in [[ISLAND-28]].
 
 ```python
 def period(clock, k):
-    """The show time since the previous tick of the island; in its first tick the time until its second."""
+    """The show time since the tick before on this clock; in its first tick the time until its second."""
     j = max(k, 1)
     return clock.time(j) - clock.time(j - 1)
 ```
