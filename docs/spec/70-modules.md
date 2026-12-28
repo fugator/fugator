@@ -569,11 +569,26 @@ ANEW.append(modules_anew)
 
 
 
-def read_beside(modules, tree, place):
-    """A tree that stands beside the program, as the module reads it in whose text its line lies, and what is forced."""
-    m, forced = modules.block[sum(m.line < tree.line for m in modules.block[1:])], []
-    s = sight(m, modules.program, modules.many)
-    return renamed(tree, place, *in_names(s, m, modules.program, forced, modules.many)), forced
+def read_beside(modules, tree, place, named):
+    """A tree that stands beside the program, as the module reads it in whose text its line lies, and what is forced; a
+    name that this module does not see, as the module reads it in whose text the line named lies (ADR-0186)."""
+    def read_in(line):
+        m, forced = modules.block[sum(m.line < line for m in modules.block[1:])], []
+        s = sight(m, modules.program, modules.many)
+        return renamed(tree, place, *in_names(s, m, modules.program, forced, modules.many)), forced
+
+    def unseen(forced):
+        return {p for code, p, *_ in forced if code == 'E-NAME-07'}
+    (read, forced), (other, theirs) = read_in(tree.line), read_in(named)
+    helped = unseen(forced) - unseen(theirs)
+
+    def both(ours, their, here):
+        if here in helped:
+            return their
+        if isinstance(ours, Atom):
+            return ours
+        return replace(ours, items=tuple(both(a, b, here + (i,)) for i, (a, b) in enumerate(zip(ours.items, their.items))))
+    return both(read, other, place), [f for f in forced if f[1] not in helped] + [f for f in theirs if f[1] in helped]
 ```
 
 Danach schreibt er die Umschreibungen aus, `(prev x start :reset c)` und `hold-when` ([[40-state]]), in einer Zeile des Drehbuchs auch die Pipe `|>` ([[DEFOP-31]]): Erst jetzt steht fest, welchen Namen ein Modul meint, und ob eine Bindung das Wort `hold-when` oder `|>` verdeckt. Was der Leser zu einem Wort notiert hat, bleibt bei seinem Knoten.
