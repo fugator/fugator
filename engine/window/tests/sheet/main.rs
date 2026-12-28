@@ -1,5 +1,9 @@
 //! The graph on its sheet without a window: someone's mouse goes in, and what is drawn comes out. What the graph of a
-//! text has is no concern of these tests (`../tests/graph.rs`), nor what a program gives (AGENTS.md rule 30).
+//! text has is no concern of these tests (`../../../tests/graph.rs`), nor what a program gives (AGENTS.md rule 30).
+
+mod nodes;
+mod score;
+mod wires;
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -15,6 +19,7 @@ use fugator::graph::look::{CHOSEN, Colour};
 use fugator::play::{Head, Held, Seen};
 use fugator::project::{File, Project};
 use fugator_window::sheet::Sheet;
+use fugator_window::text::Marked;
 
 /// Two nodes that a wire joins, one beside them, and a name for each to find it by.
 const PROGRAM: &str = "\
@@ -34,6 +39,8 @@ struct Table {
     words: Vec<(String, Rect)>,
     /// How many boxes and wires stand out, one with dashes as many times as it has some.
     lit: usize,
+    /// The same of those that are red.
+    wrong: usize,
     /// How many shapes it is made of.
     shapes: usize,
     /// How long it waits for the next frame where nothing asks for one before.
@@ -55,6 +62,7 @@ impl Table {
             area,
             words: Vec::new(),
             lit: 0,
+            wrong: 0,
             shapes: 0,
             waits: Duration::MAX,
             cursor: CursorIcon::Default,
@@ -110,7 +118,11 @@ impl Table {
             all.show(ui, |ui| self.sheet.show(ui));
         });
         self.words.clear();
-        self.lit = output.shapes.iter().filter(|of| is_lit(&of.shape)).count();
+        let Colour(r, g, b) = CHOSEN;
+        [self.lit, self.wrong] = [Color32::from_rgb(r, g, b), wires::red()].map(|colour| {
+            let shapes = output.shapes.iter();
+            shapes.filter(|of| has_line(&of.shape, colour)).count()
+        });
         self.shapes = output.shapes.len();
         self.waits = output.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
         self.cursor = output.platform_output.cursor_icon;
@@ -133,6 +145,15 @@ impl Table {
         self.settles();
     }
 
+    fn clicks_twice(&mut self, at: Pos2) {
+        // Long enough after the click before.
+        (0..60).for_each(|_| self.frame(Vec::new()));
+        for pressed in [true, false, true, false] {
+            self.frame(vec![button(at, pressed)]);
+        }
+        self.frame(Vec::new());
+    }
+
     /// Takes a node in its middle and lets it go that far away.
     fn puts(&mut self, title: &str, by: Vec2) {
         let from = self.node(title).center();
@@ -141,6 +162,12 @@ impl Table {
     }
 
     fn presses(&mut self, modifiers: Modifiers, key: Key) {
+        self.taps(modifiers, key);
+        self.settles();
+    }
+
+    /// Presses a key and does not wait for what comes of it.
+    fn taps(&mut self, modifiers: Modifiers, key: Key) {
         self.frame(vec![Event::Key {
             key,
             physical_key: None,
@@ -148,7 +175,6 @@ impl Table {
             repeat: false,
             modifiers,
         }]);
-        self.settles();
     }
 
     /// Turns the wheel, or moves two fingers on a pad.
@@ -224,14 +250,12 @@ fn words(shape: &Shape, into: &mut Vec<(String, Rect)>) {
     }
 }
 
-/// Whether a box or a wire has the colour of the node one has chosen.
-fn is_lit(shape: &Shape) -> bool {
-    let Colour(red, green, blue) = CHOSEN;
-    let chosen = Color32::from_rgb(red, green, blue);
+/// Whether a box or a wire has this colour.
+fn has_line(shape: &Shape, colour: Color32) -> bool {
     match shape {
-        Shape::Rect(of) => of.stroke.color == chosen,
-        Shape::Path(of) => of.stroke.color == ColorMode::Solid(chosen),
-        Shape::LineSegment { stroke, .. } => stroke.color == chosen,
+        Shape::Rect(of) => of.stroke.color == colour,
+        Shape::Path(of) => of.stroke.color == ColorMode::Solid(colour),
+        Shape::LineSegment { stroke, .. } => stroke.color == colour,
         _ => false,
     }
 }
@@ -446,7 +470,7 @@ fn there_is_room_for_the_buttons() {
     }
 }
 
-/// Two buttons show the whole of it and its own size again, and so does a double click for the whole.
+/// Two buttons show the whole of it and its own size again, and so does a double click beside all of it for the whole.
 #[test]
 fn there_is_a_way_back_to_the_whole() {
     let mut table = Table::new(PROGRAM);
@@ -454,18 +478,12 @@ fn there_is_a_way_back_to_the_whole() {
     let corner = whole.right_bottom() - Vec2::new(4.0, 4.0);
     let line = MouseWheelUnit::Line;
     for double in [false, true] {
-        table.turns(line, Vec2::new(0.0, 2.0), corner);
+        let by = if double { -2.0 } else { 2.0 };
+        table.turns(line, Vec2::new(0.0, by), corner);
         assert!(!is_near(table.node("main"), whole));
         match double {
             false => table.clicks(table.word("whole").center()),
-            true => {
-                // Long enough after the click before.
-                (0..60).for_each(|_| table.frame(Vec::new()));
-                for pressed in [true, false, true, false] {
-                    table.frame(vec![button(corner, pressed)]);
-                }
-                table.frame(Vec::new());
-            }
+            true => table.clicks_twice(table.node("main").right_bottom() + Vec2::splat(20.0)),
         }
         assert!(is_near(table.node("main"), whole), "{double}");
     }
@@ -474,6 +492,105 @@ fn there_is_a_way_back_to_the_whole() {
     let mut table = Table::on(PROGRAM, Vec2::new(900.0, 260.0));
     table.clicks(table.word("100%").center());
     assert!((table.node("sin").width() - Table::new(PROGRAM).node("sin").width()).abs() < NEAR);
+}
+
+/// Its own size leads away from nothing: what is chosen stays where one sees it, or else what is in the middle.
+#[test]
+fn its_own_size_stays_where_one_is() {
+    let area = Vec2::new(900.0, 260.0);
+    for is_chosen in [true, false] {
+        let mut table = Table::on(&chain(60).replace("(sin a49)", "(cos a49)"), area);
+        // The whole of it is so small that one sees no more than where something is.
+        table.clicks(table.word("whole").center());
+        let small = table.node("cos");
+        assert!(small.height() < 10.0, "{small}");
+        if is_chosen {
+            table.clicks(small.center());
+        } else {
+            // It goes to the middle by hand, where the whole has its own.
+            let from = small.center() + Vec2::new(200.0, 0.0);
+            table.drags(from, from + (table.node("main").center() - small.center()));
+        }
+        let before = table.node("cos").center();
+        table.clicks(table.word("100%").center());
+        let node = table.node("cos");
+        assert!(node.height() > 20.0, "{node}");
+        let far = (node.center() - before).length();
+        // A drag begins only when the hand has moved some way.
+        assert!(far < 3.0, "{is_chosen}: {before} {node}");
+    }
+}
+
+/// Who points at a place of a file sees its node: it is chosen, and comes into sight where it is not. What one sees already
+/// goes nowhere.
+#[test]
+fn a_place_of_a_file_has_its_node() {
+    let show = format!("(module show)\n(use farben)\n{}", chain(60));
+    let farben =
+        "(module farben)\n; Noch eine Zeile\n(defop hell [(x Float)] -> Float\n  (cos (sqrt x)))";
+    let mut table = Table::on(&show, Vec2::new(900.0, 400.0));
+    let with = |farben: &str| {
+        let files = vec![file("abend/farben.fuga", farben)];
+        Project::new(file("show.fuga", &show), files).unwrap()
+    };
+    table.performs(with(farben));
+    let points = |table: &mut Table, name: &str, text: &str, piece: &str| {
+        let at = text.find(piece).unwrap();
+        table.sheet.points_at(Marked {
+            file: name.to_string(),
+            text: text.to_string(),
+            piece: at..at,
+        });
+        table.frame(Vec::new());
+        table.frame(Vec::new());
+    };
+    let area = Rect::from_min_size(Pos2::ZERO, table.area);
+    assert!(!area.intersects(table.node("sqrt")));
+    points(&mut table, "abend/farben.fuga", farben, "sqrt");
+    let node = table.node("sqrt");
+    assert!(area.contains_rect(node) && node.height() > 10.0, "{node}");
+    assert!(
+        table.shows("farben.fuga line 4:  (sqrt x)"),
+        "{:?}",
+        table.words
+    );
+    assert!(table.lit > 0);
+    // Who has pointed there knows where that stands in the text.
+    assert_eq!(table.sheet.choice(), Some((None, false)));
+    points(&mut table, "abend/farben.fuga", farben, "(cos");
+    assert!(table.shows("line 4:  (cos (sqrt x))"));
+    assert!(is_near(table.node("sqrt"), node), "it was in sight already");
+    // The name of a binding means its node.
+    points(&mut table, "show.fuga", &show, "a7 ");
+    assert!(table.shows("named a7"), "{:?}", table.words);
+    // Where the graph shows another text, what is chosen stays.
+    let other = farben.replace("sqrt", "exp");
+    points(&mut table, "abend/farben.fuga", &other, "exp");
+    assert!(table.shows("named a7"), "{:?}", table.words);
+    // A comment has no node.
+    points(&mut table, "abend/farben.fuga", farben, "Noch");
+    assert_eq!(table.lit, 0);
+    // One points there before the graph of the new text is seen.
+    table.sheet.has(with(&other));
+    points(&mut table, "abend/farben.fuga", &other, "exp");
+    table.settles();
+    assert!(table.shows("line 4:  (exp x)"), "{:?}", table.words);
+}
+
+/// The line between the parts of two files says which one begins there.
+#[test]
+fn a_file_has_its_name_above_its_part() {
+    let mut table = Table::new("1.0");
+    let show = file("show.fuga", "(module show)\n(use ton)\n(sin (laut 1.0))");
+    let ton = "(module ton)\n(defop laut [(x Float)] -> Float (cos x))";
+    let project = Project::new(show, vec![file("abend/ton.fuga", ton)]);
+    table.performs(project.unwrap());
+    let name = table.word("ton.fuga");
+    let (above, below) = (table.node("sin"), table.node("cos"));
+    assert!(
+        above.bottom() < name.top() && name.bottom() < below.top(),
+        "{name}"
+    );
 }
 
 /// When another version performs, the sheet stays where one has put it, and the node one had chosen is still that, if it

@@ -13,12 +13,22 @@ use super::types::{
 use super::waiting::{FoundIn, Later};
 use super::{Checker, Fault};
 use crate::leaf::{self, Kind};
-use crate::library::Vector;
+use crate::library::{Head, Vector};
+use crate::op::Op;
 use crate::part::FAULT;
-use crate::scope::{Dimensions, Geometry};
+use crate::scope::{Dimensions, Geometry, Role, name_before};
 
 /// What the definition of a type that the program does not name yet can heal: a field `pos` or `t` that is missing.
 const BROUGHT: [&str; 2] = ["E-ZEICHNEN-01", "E-ANIMATION-01"];
+
+/// What is so on whichever side a value lies.
+#[derive(Default)]
+pub(super) struct OnBothSides {
+    /// The findings, each with its line.
+    pub(super) wrong: Vec<(u32, &'static str)>,
+    /// The number literals that are a `Float`, each with its type.
+    pub(super) floats: Vec<(usize, Type)>,
+}
 
 /// Who tries this shape for a hole. All the parameters of a function have one type where the model tries one, though each
 /// has its own (TYPE-35): a fault of the model ([`FAULT`]), so the engine stops where it makes a difference.
@@ -78,6 +88,7 @@ impl Checker<'_, '_> {
             listed.holes.insert(id, of);
             self.raised.push(of);
         }
+        self.its_place_says_it(id, of);
         of
     }
 
@@ -101,12 +112,21 @@ impl Checker<'_, '_> {
     pub(super) fn apart(&mut self, id: usize, parts: &[usize]) -> Type {
         self.unplaced.extend(parts);
         let of = self.hole(id);
-        // What begins like a number and is none may be of any type, as an expression in a hole.
-        let word = self.tree.leaf(id);
-        if self.listed.is_some() && word.is_some_and(|word| leaf::kind(word) == Kind::NoNumber) {
+        self.its_place_says_it(id, of);
+        of
+    }
+
+    /// What a leaf that is no number and begins with no name should be, its place says in the list, as it does of a hole
+    /// (HOLE-02).
+    fn its_place_says_it(&mut self, id: usize, of: Type) {
+        let is_one = |leaf| match leaf::kind(leaf) {
+            Kind::NoNumber => true,
+            Kind::FieldPath => name_before(leaf).is_none(),
+            _ => false,
+        };
+        if self.listed.is_some() && self.tree.leaf(id).is_some_and(is_one) {
             self.raised.push(of);
         }
-        of
     }
 
     /// Whether one of these types is any: then the call is not checked further, and what that one turns out to be may
@@ -284,6 +304,79 @@ impl Checker<'_, '_> {
         for (at, form) in ints {
             if floats.contains_key(&at) {
                 self.find_in(at, form);
+            }
+        }
+    }
+
+    /// Of a value out of a GPU body a hole can leave open on which side it lies, though the type of its texel is known. What
+    /// is wrong on both sides is wrong whatever stands in the hole (TYPE-35), and a number that is a `Float` on both is one.
+    pub(super) fn on_both_sides(&mut self, types: &[Type]) -> OnBothSides {
+        let either = types.iter().flat_map(|&of| self.types.open_rasters(of));
+        let mut either: Vec<u32> = either.collect();
+        either.retain(|&v| self.types.is_near(v));
+        if either.is_empty() || self.fault == Some(Fault::TriesFirst) {
+            return OnBothSides::default();
+        }
+        self.run_waiting();
+        let mut floats = self.literals.clone();
+        floats.retain(|&(_, of)| self.types.is_open(of));
+        let [one, raster] = [false, true].map(|is_a_raster| {
+            let trial = self.try_out();
+            for &v in &either {
+                let texel = self.types.open_texel(Type::Var(v)).unwrap_or(ANY);
+                let side = match is_a_raster {
+                    true => self.types.raster(Dimensions::Zero, texel),
+                    false => texel,
+                };
+                self.types.unify(Type::Var(v), side);
+            }
+            self.run_waiting();
+            floats.retain(|&(_, of)| self.types.now(of) == FLOAT);
+            self.go_back(trial)
+        });
+        let wrong = one.into_keys().filter(|at| raster.contains_key(at));
+        OnBothSides {
+            wrong: wrong.collect(),
+            floats,
+        }
+    }
+
+    /// Whether what comes out is the same whether this number is an `Int` or a `Float`: it is compared, or stands in a sum or a
+    /// product behind a `Float`. The model computes these with the type of what stands first: with an `Int` there it divides
+    /// as whole numbers, and goes round at 32 bits.
+    pub(super) fn is_the_same_as_a_float(&self, number: usize) -> bool {
+        /// A `Float` holds each whole number up to here.
+        const LARGEST: i32 = 1 << 24;
+        let text = self.tree.leaf(number).unwrap_or_default();
+        let is_exact = text
+            .parse()
+            .is_ok_and(|of: i32| (-LARGEST..=LARGEST).contains(&of) && (of != 0 || text == "0"));
+        let Some(call) = self.tree.parent(number).filter(|_| is_exact) else {
+            return false;
+        };
+        match self.scoped.roles[call] {
+            Role::Operator(
+                Op::Less | Op::Equal | Op::Library(Head::Greater | Head::AtMost | Head::AtLeast),
+            ) => true,
+            Role::Operator(Op::Add | Op::Subtract | Op::Multiply | Op::Divide) => {
+                self.is_surely_a_float(self.tree.children(call)[1])
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether the text shows that this is a `Float` and no number that the model may take for an `Int`.
+    fn is_surely_a_float(&self, node: usize) -> bool {
+        match self.scoped.roles[node] {
+            Role::Operator(Op::Add | Op::Subtract | Op::Multiply | Op::Divide) => {
+                let first = self.tree.children(node).get(1);
+                first.is_some_and(|&first| self.is_surely_a_float(first))
+            }
+            // A field of a vector.
+            Role::Name(_) => self.tree.fields(node).ends_with(['x', 'y', 'z', 'w']),
+            _ => {
+                let text = self.tree.leaf(node);
+                text.is_some_and(|text| text.contains('.') && leaf::kind(text) == Kind::Number)
             }
         }
     }
