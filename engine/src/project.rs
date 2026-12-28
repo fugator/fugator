@@ -85,9 +85,10 @@ impl Project {
     /// The program with every one of the others that is a module it reaches (MOD-33). The error says
     /// why they make no program.
     ///
-    /// A file with several modules or versions, as a recording, is none of them. A file that cannot be read tells no
-    /// name. Where a `use` names a module that no file is, and such a file writes `module` before that name, it is taken
-    /// for that module, so that its error is found and not only that the module is missing.
+    /// A file with several modules or versions, as a recording of a program with modules, is none of them. A file that
+    /// cannot be read, or that has something before its `module`, tells no name. Where a `use` names a module that no file
+    /// is, and such a file writes `module` before that name, it is taken for that module, so that its error is found and
+    /// not only that the module is missing.
     pub fn new(program: File, others: Vec<File>) -> Result<Project, String> {
         // Each module with the number of its file, those of the program first.
         let mut modules: Vec<(usize, Named)> = Vec::new();
@@ -98,10 +99,12 @@ impl Project {
         let mut broken = Vec::new();
         for file in others {
             match module::named(&block::undivided(&file.text)) {
+                Some(of) if only_module(&file.text).is_some() => {
+                    modules.extend(of.into_iter().map(|of| (files.len(), of)));
+                }
                 // A recording beside the program has its modules in itself, and is none of them.
-                Some(_) if only_module(&file.text).is_none() => {}
-                Some(of) => modules.extend(of.into_iter().map(|of| (files.len(), of))),
-                None => broken.push(files.len()),
+                Some(_) if module::named(&file.text).is_some_and(|of| of.len() > 1) => {}
+                _ => broken.push(files.len()),
             }
             files.push(file);
         }

@@ -737,6 +737,27 @@ fn a_recording_is_no_module() {
     }
 }
 
+/// Where something stands before the `module` of a file, a program that uses it gets that file all the same, so that the
+/// error is found there and not only that the module is missing; where another file is the module, it gets that one.
+#[test]
+fn a_module_with_something_before_it_is_found() {
+    let folder = folder("before");
+    let show = folder.join("show.fuga");
+    std::fs::write(&show, "(use abend.bild)\n(+ 1 2)").unwrap();
+    let module = "(module abend.bild)\n(defenum Sky (Night) (Dawn))";
+    std::fs::write(folder.join("bild.fuga"), format!("(sin 1.0)\n{module}")).unwrap();
+    let folders = [folder.clone()];
+    let files = || {
+        let (project, _) = Watched::gathered(&show, &folders, None).unwrap();
+        let names = project.files().map(|file| PathBuf::from(&file.name));
+        names.collect::<Vec<PathBuf>>()
+    };
+    assert_eq!(files(), [show.clone(), folder.join("bild.fuga")]);
+    std::fs::write(folder.join("neu.fuga"), module).unwrap();
+    assert_eq!(files(), [show.clone(), folder.join("neu.fuga")]);
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
 /// What is no file can be read only once.
 #[cfg(unix)]
 #[test]
