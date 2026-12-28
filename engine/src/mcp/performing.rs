@@ -9,7 +9,7 @@ use std::thread::JoinHandle;
 use super::request::Given;
 use super::{in_brief, named};
 use crate::Size;
-use crate::command::{Changed, Keep, Opened, Performance, State, Told, computes, perform};
+use crate::command::{Changed, Keep, Opened, Performance, State, Taken, Told, computes, perform};
 use crate::files::{Record, as_recorded};
 use crate::json::Json;
 use crate::picture::Picture;
@@ -109,8 +109,8 @@ impl Performing {
             };
             // It is there before its tick is told.
             let next = Cell::new(None);
-            let mut keep = |_, picture| {
-                next.set(Some(picture));
+            let mut keep = |_, picture: Taken| {
+                next.set(Some(picture.seen()));
                 Ok(None)
             };
             let mut hear = |mut of: Told| {
@@ -128,7 +128,7 @@ impl Performing {
                         Told::Took { .. } | Told::Refused { .. } => known.judged.push(of),
                         Told::Device { name, state } => known.is_with_a_device(name, state),
                         Told::Missed { .. } => known.missed.push(of),
-                        Told::Begins | Told::Heard { .. } => {}
+                        Told::Begins | Told::Heard { .. } | Told::Moved { .. } => {}
                         Told::Swapped { .. } | Told::Kept { .. } => known.changed = Some(of),
                         Told::Tick { .. } => {
                             known.tick = Some(of);

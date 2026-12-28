@@ -14,6 +14,7 @@ use super::events::Paths;
 use super::timeline::{Reader, TimelineRead};
 use super::{Context, Role, Step, Walk};
 use crate::calls::LARGE;
+use crate::desk::is_of_the_desk;
 use crate::device::{
     self, CONTENT, Declaration, ELSEWHERE, HEARD, Kind, Ports, SAMPLES, Shows, Sink, Sounding,
     THERE,
@@ -87,15 +88,16 @@ impl<'a> Walk<'_, 'a> {
         let &[_, name, ref rest @ ..] = children else {
             return;
         };
-        let is_known = matches!(head, "Stored" | "Save" | "Moved" | "Keep")
-            || super::source::is_source(head)
-            || part::of_declaration(head).is_some();
+        let is_known =
+            matches!(head, "Stored" | "Save" | "Moved" | "Keep") || super::source::is_source(head);
         if head == "Venue" {
             let is_known = self.name(name).is_some() && self.names_only_outputs(rest);
             return self.declare_as(tree.text(name), is_known);
         }
-        let is_written = head == "Timeline" || is_known && tree.pairs(rest).is_some();
-        let is_known = is_written && self.name(name).is_some();
+        let is_of_the_desk = is_of_the_desk(head);
+        let is_written =
+            head == "Timeline" || is_known && (is_of_the_desk || tree.pairs(rest).is_some());
+        let is_known = is_written && (is_of_the_desk || self.name(name).is_some());
         self.declare_as(tree.text(name), is_known);
     }
 

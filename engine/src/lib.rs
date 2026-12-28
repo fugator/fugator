@@ -33,6 +33,7 @@ mod column;
 pub mod command;
 mod compute;
 mod content;
+mod desk;
 mod device;
 mod disk;
 pub mod dmx;
@@ -507,6 +508,9 @@ pub struct Tick {
     pub lack: Option<Lack>,
     /// The effects of this tick, in their order.
     pub effects: Vec<Effect>,
+    /// Whether `Panic` is on in this tick: what an output for a picture shows is black, whatever the program gives it
+    /// (CUE-49, CUE-50).
+    pub is_dark: bool,
 }
 
 /// What the engine says to a program.

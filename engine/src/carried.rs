@@ -145,9 +145,12 @@ impl Declared {
                 let Parts::Record(of) = parts else {
                     return false;
                 };
-                let mut each = of.iter().zip(fields);
+                let mut each = of.iter().zip(&names.parts).zip(fields);
                 names.name == *name
-                    && each.all(|(of, (_, value))| of.has_the_value(value, types, at_a_port))
+                    && of.len() == fields.len()
+                    && each.all(|((of, part), (field, value))| {
+                        part == field && of.has_the_value(value, types, at_a_port)
+                    })
             }
             (Declared::Named(k), Value::Case { name, payload }) => {
                 let Defined { names, parts, .. } = &types[*k];
@@ -157,7 +160,8 @@ impl Declared {
                 let case = names.parts.iter().position(|case| case == name);
                 case.is_some_and(|case| {
                     let mut each = cases[case].iter().zip(payload);
-                    each.all(|(of, value)| of.has_the_value(value, types, at_a_port))
+                    cases[case].len() == payload.len()
+                        && each.all(|(of, value)| of.has_the_value(value, types, at_a_port))
                 })
             }
             _ => false,
