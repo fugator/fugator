@@ -86,11 +86,11 @@ with the driver of Mesa in software, whose GPU is the same processors; bringing 
 
 | | 1280 × 720 | with the GPU | 1920 × 1080 | with the GPU |
 | --- | --- | --- | --- | --- |
-| 500 triangles | 71 ms | 55 ms | 148 ms | 98 ms |
-| 20 strokes of 100 points | 135 ms | 126 ms | 240 ms | 204 ms |
+| 500 triangles | 83 ms | 63 ms | 162 ms | 106 ms |
+| 20 strokes of 100 points | 143 ms | 142 ms | 274 ms | 241 ms |
 
-200 such strokes at 1920 × 1080 take half a second on the CPU, and 0.8 seconds with the GPU, nearly all of it in the shader.
-About a seventh of the time goes into rounding as the CPU does. No graphics card was measured yet (ADR-0118).
+200 such strokes at 1920 × 1080 take half a second on the CPU, and 0.9 seconds with the GPU, nearly all of it in the shader.
+A tenth to a fifth of the time goes into rounding as the CPU does. No graphics card was measured yet (ADR-0118).
 
 The engine holds a raster by what the device gave for it and never by a place in memory, and as long as one
 holds it, its buffer is given to no other pass. After that the buffer is free, and the next pass that needs
