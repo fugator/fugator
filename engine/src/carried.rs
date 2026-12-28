@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use crate::identity::bits;
 use crate::library::{ERR, Generic, OK, Vector};
+use crate::part::FAULT;
 use crate::port::TYPE_AT_A_PORT;
 use crate::scope::{Declared, Defined, Dimensions, Geometry, Parts};
 use crate::sound;
@@ -17,10 +18,11 @@ use crate::{Events, Step, Texels, Value};
 enum Look {
     /// Of the rasters only a picture in colour has one, and nothing that has points.
     Plain,
-    /// As the model looks at what a port of an island carries.
-    AtAPort,
     /// Rasters of any texels and what has points too.
     Whole,
+    /// As the model looks at a type that is written in the text: a value of a type that it does not know there has it
+    /// with `true`, and has it not without.
+    AsWritten(bool),
 }
 
 impl Declared {
@@ -42,6 +44,11 @@ impl Declared {
             && self.holds_only(types, &|of| {
                 !matches!(of, Declared::Raster(..) | Declared::Events(_))
             })
+    }
+
+    /// Whether a raster can lie in a value of this type.
+    pub(crate) fn can_hold_a_raster(&self, types: &[Defined]) -> bool {
+        !self.holds_only(types, &|of| !matches!(of, Declared::Raster(..)))
     }
 
     /// Whether this holds of the type and of each that can lie in it.
@@ -87,7 +94,12 @@ impl Declared {
     /// Whether this value has the type, and a port of an island carries it where the model looks at it: it does not
     /// know the types of keywords and ids there, nor that of a raster or the records of `79-poses`.
     pub(crate) fn is_carried(&self, value: &Value, types: &[Defined]) -> bool {
-        self.has_the_value(value, types, Look::AtAPort)
+        self.has_the_value(value, types, Look::AsWritten(false))
+    }
+
+    /// Whether this value has another type as far as the model knows, which lets it pass where it does not know the type.
+    pub(crate) fn is_known_as_another(&self, value: &Value, types: &[Defined]) -> bool {
+        !self.has_the_value(value, types, Look::AsWritten(true))
     }
 
     /// The type that a value says of itself, with [`Declared::Untyped`] for what it leaves open, such as the type of the
@@ -166,6 +178,13 @@ impl Declared {
             Value::ToWrite { content, .. } => Declared::ToWrite {
                 is_a_picture: matches!(**content, Value::Raster { .. }),
             },
+            // The model takes each of colours for a picture, whatever its dimensions.
+            Value::Raster { size, texels }
+                if size.len() != Dimensions::Two.count()
+                    && matches!(texels, Texels::Vector(of) if of.len() == Vector::COLOR.count) =>
+            {
+                return Err(FAULT);
+            }
             Value::Raster { .. } | Value::Medium(_) => {
                 let color = Arc::new(Declared::Vector(Vector::COLOR));
                 let of = Declared::Raster(Dimensions::Two, color);
@@ -197,14 +216,20 @@ impl Declared {
 
     /// The walk is as deep as the value.
     fn has_the_value(&self, value: &Value, types: &[Defined], look: Look) -> bool {
-        let is_unknown = match self {
-            Declared::Keyword | Declared::Id => true,
-            Declared::Named(k) => !types[*k].is_as_written(),
-            Declared::Raster(..) => true,
-            _ => false,
-        };
-        if look == Look::AtAPort && is_unknown {
-            return false;
+        if let Look::AsWritten(unknown) = look {
+            let is_unknown = match self {
+                Declared::Keyword
+                | Declared::Id
+                | Declared::StrokeId
+                | Declared::Camera
+                | Declared::Raster(..)
+                | Declared::Geometry(..) => true,
+                Declared::Named(k) => !types[*k].is_as_written(),
+                _ => false,
+            };
+            if is_unknown {
+                return unknown;
+            }
         }
         match (self, value) {
             (Declared::Int, Value::Int(_))

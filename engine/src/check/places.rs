@@ -5,7 +5,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::types::{Place, Shape, Type, UNIT};
-use super::{Checker, MISFIT, raster};
+use super::{Checker, MISFIT};
 use crate::calls::{LARGE, Runs};
 use crate::part::FAULT;
 use crate::scope::{self, Dimensions, GpuBody, Kinds, MANY_FINDINGS, Role, Scoped};
@@ -119,7 +119,7 @@ impl Checker<'_, '_> {
 
     /// Finds where the parts of the program compute, unless it has nothing on the GPU.
     pub(super) fn find_places(&mut self) {
-        if self.sides.is_empty() && !raster::computes_on_the_gpu(self.scoped) {
+        if self.sides.is_empty() && !self.has_a_gpu {
             return;
         }
         if self.ways.lead_elsewhere() {

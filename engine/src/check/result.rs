@@ -22,7 +22,7 @@ use crate::module::Modules;
 use crate::part::FAULT;
 use crate::port::Owner;
 use crate::read::Tree;
-use crate::scope::{Declared, Dimensions, Role, Scoped, Stays, resolve_with, stays};
+use crate::scope::{Declared, Defined, Dimensions, Role, Scoped, Stays, resolve_with, stays};
 
 /// How many expressions the checker looks at to see where one compared value is made.
 const FOLLOWED: usize = 1000;
@@ -43,6 +43,15 @@ pub(super) struct Known {
     pub(super) outputs: Vec<Option<Declared>>,
     /// What a `merge` gives has the type of its first argument.
     pub(super) merged: bool,
+}
+
+impl Known {
+    /// Whether a raster can come out of one of these outputs, also where the text of the program has none: what waits over
+    /// a swap may be one.
+    pub(super) fn brings_a_raster(&self, types: &[Defined]) -> bool {
+        let mut outputs = self.outputs.iter().flatten();
+        outputs.any(|of| of.can_hold_a_raster(types))
+    }
 }
 
 /// A program without the numbers in its Controls, as the checker sees it first.

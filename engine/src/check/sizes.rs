@@ -32,7 +32,7 @@ impl Checker<'_, '_> {
     pub(super) fn over_rasters(&mut self) {
         self.resizes();
         self.without_a_size();
-        if !super::raster::computes_on_the_gpu(self.scoped) {
+        if !self.has_a_gpu {
             return;
         }
         self.sizes_that_differ();

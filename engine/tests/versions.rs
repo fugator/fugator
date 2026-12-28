@@ -776,6 +776,9 @@ fn an_island_goes_on_at_another_rate() {
     }
 }
 
+/// After how many ticks the swap of [`read_over_a_swap`] comes.
+const SWAP: usize = 4;
+
 /// What a reading island says of each tick where `main` sends it this value, and from a swap on what stands beside it.
 fn read_over_a_swap(declared: &str, [value, then]: [&str; 2]) -> Vec<Option<Value>> {
     let version = |sent: &str| {
@@ -786,7 +789,7 @@ fn read_over_a_swap(declared: &str, [value, then]: [&str; 2]) -> Vec<Option<Valu
         )
     };
     let versions = [value, then].map(version);
-    let ticks = ticks(&versions.join("\n;; === swap 4\n"));
+    let ticks = ticks(&versions.join(&format!("\n;; === swap {SWAP}\n")));
     ticks.into_iter().map(|tick| tick.value).collect()
 }
 
@@ -795,7 +798,8 @@ fn read_over_a_swap(declared: &str, [value, then]: [&str; 2]) -> Vec<Option<Valu
 #[test]
 fn what_is_on_its_way_to_a_hole_arrives() {
     let number = read_over_a_swap("", ["1.0", "_"]);
-    assert_ne!(number.first(), number.last());
+    // Some of it comes only after the swap.
+    assert_ne!(Some(&number[SWAP - 1]), number.last());
     let sound = "(Sound s :file \"a.wav\")\n";
     let record = "(defrecord Titel (text Layout) (zeile Int))\n";
     for (declared, value) in [
@@ -816,8 +820,8 @@ fn what_is_on_its_way_to_a_hole_arrives() {
     }
 }
 
-/// The same where the hole stands beside the value, and the output keeps its type: also with a type of which the model
-/// says at a port of no value that it has it.
+/// SWAP-11, HOLE-01: the same where the hole stands beside the value, and the output keeps its type: also with a type of
+/// which the model says at a port of no value that it has it.
 #[test]
 fn what_is_on_its_way_passes_a_hole_beside_it() {
     let number = read_over_a_swap("", ["1.0", "(if _ 1.0 1.0)"]);
