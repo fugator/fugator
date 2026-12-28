@@ -19,12 +19,14 @@ use super::cells::{CaseName, Element, ElementKey, Key, Quick};
 use super::collections::Loop;
 use super::instances::{Callee, Context, Lanes, Types};
 use super::kernel::NO_KERNEL;
-use super::pooled::OnTheDevice;
+use super::lacking::{Lacks, first_of_each};
+use super::pooled::{Blocked, OnTheDevice, Otherwise};
 use super::stands::unchanged;
 use super::{Task, Walk, add, over};
 use crate::Step;
-use crate::column::{Column, Data, Lists, Mask, Pools};
+use crate::column::{Column, Data, Extent, Lists, Mask, Pools};
 use crate::port::Position;
+use crate::row::Row;
 use crate::scope::Role;
 
 /// The elements that a `for-each` had when it ran last, each in its lane. As long as it has the same ones, the next
@@ -39,13 +41,15 @@ pub(super) struct Arranged {
     around: Rc<[usize]>,
     keys: Rc<[ElementKey]>,
     lanes: Rc<[usize]>,
+    /// Whether each lane has the element of its place.
+    pub(super) in_order: bool,
     /// For each lane the element in it, whether there is one, and the lane around that; without one these say nothing.
     element: Rc<[usize]>,
     on: Rc<[bool]>,
     seen: Lanes,
     /// What it went over, if those are lists, and what each binder had then, by the lanes of the elements.
     from: Vec<Rc<Column>>,
-    given: Vec<Rc<Column>>,
+    pub(super) given: Vec<Rc<Column>>,
 }
 
 /// A `for-each` that has begun and is not computed yet.
@@ -62,13 +66,34 @@ pub(super) struct Each {
     events: Option<Vec<Vec<Position>>>,
     /// The lane of each element, once its key is known.
     pub(super) lanes: Option<Rc<[usize]>>,
-    /// The key of each, from then on.
-    keys: Rc<[ElementKey]>,
-    /// Where a device computes the body: what it has given.
+    /// The key of each, from then on; none where it is its place ([`Each::keys`]).
+    keys: Option<Rc<[ElementKey]>>,
+    /// Where a device computes the body, or the blocks: what has been given.
     pub(super) device: Option<OnTheDevice>,
 }
 
 impl Each {
+    /// How many elements it has in all lanes around it.
+    pub(super) fn elements(&self) -> usize {
+        self.around.len()
+    }
+
+    pub(super) fn is_over_events(&self) -> bool {
+        self.events.is_some()
+    }
+
+    /// The key of each element. Without one of the program or of a pool it is its place in the collection (EACH-26).
+    fn keys(&self) -> Rc<[ElementKey]> {
+        let of_the_place = || {
+            let mut keys = Vec::with_capacity(self.around.len());
+            for &length in &*self.lengths {
+                keys.extend((0..in_an_int(length)).map(ElementKey::Int));
+            }
+            keys.into()
+        };
+        self.keys.clone().unwrap_or_else(of_the_place)
+    }
+
     /// For each of so many lanes, which element is in it, in the order of the elements.
     pub(super) fn order(&self, lanes: usize) -> Vec<usize> {
         let mut order = vec![0; lanes];
@@ -85,7 +110,8 @@ impl Each {
         let mut steps = vec![Step::At(0); lanes];
         let mut ranks: HashMap<(usize, &ElementKey), usize> = HashMap::new();
         let lanes = self.lanes.iter().flat_map(|lanes| lanes.iter());
-        for ((&lane, &around), key) in lanes.zip(&*self.around).zip(&*self.keys) {
+        let keys = self.keys();
+        for ((&lane, &around), key) in lanes.zip(&*self.around).zip(&*keys) {
             let next = ranks.entry((around, key)).or_default();
             steps[lane] = Step::Element(key.value(), *next);
             *next += 1;
@@ -178,6 +204,50 @@ fn elements_of(around: &[usize], keys: &[ElementKey], can_be_twice: bool) -> Vec
     elements.collect()
 }
 
+fn in_an_int(k: usize) -> i32 {
+    i32::try_from(k).expect("far fewer elements")
+}
+
+/// The lane around each element, where so many of them are in each lane.
+fn lanes_around(lengths: &[usize]) -> Vec<usize> {
+    let mut around = Vec::with_capacity(lengths.iter().sum());
+    for (lane, &length) in lengths.iter().enumerate() {
+        around.resize(around.len() + length, lane);
+    }
+    around
+}
+
+/// The first so many elements of the list in each lane, one after another; behind the last one of a list comes its first
+/// one again (EACH-10).
+fn first_of(lists: &Lists, lengths: &[usize]) -> Data {
+    let spans = || {
+        lists
+            .spans
+            .iter()
+            .zip(lengths)
+            .filter(|&(_, &many)| many > 0)
+    };
+    // Mostly they already lie so.
+    let mut behind = spans().next().map_or(0, |(&(begin, _), _)| begin);
+    let first = behind;
+    let lie_so = spans().all(|(&(begin, length), &many)| {
+        let is_next = begin == behind && many <= length;
+        behind += many;
+        is_next
+    });
+    if lie_so && behind > first {
+        return lists.of.part_of(first..behind).into_owned();
+    }
+    let elements =
+        spans().flat_map(|(&(begin, length), &many)| (0..many).map(move |k| begin + k % length));
+    lists.of.pick(&elements.collect::<Vec<usize>>())
+}
+
+/// Whether each element is in the lane of its place, and no other lane is there.
+fn are_in_order(lanes: &[usize], many: usize) -> bool {
+    lanes.len() == many && lanes.iter().enumerate().all(|(k, &lane)| k == lane)
+}
+
 fn lie_on_the_gpu(pools: &Pools) -> bool {
     pools.kinds.iter().any(|kind| kind.on_the_gpu)
 }
@@ -193,6 +263,22 @@ impl<'t> Walk<'t, '_, '_> {
             && frame.lets_stand()
             && !on_the_gpu;
         self.has_no_state(id) && !lets_stand || frame.is_stateless()
+    }
+
+    /// Goes on without a `for-each` that has no value in any lane.
+    pub(super) fn leaves_the_elements(&mut self, at: Key) {
+        let Some(Loop::Each(each)) = self.loops.remove(&at) else {
+            unreachable!("it has begun")
+        };
+        self.leaves_what_nobody_reads(at, each.pools.as_ref());
+    }
+
+    /// Forgets the instance of the elements where nothing asks for it again: without state. What stands in it does not
+    /// need it, only its lanes.
+    fn leaves_what_nobody_reads(&mut self, at: Key, pools: Option<&Pools>) {
+        if self.is_stateless(at, pools) || self.has_no_state(at.1) {
+            self.leave(at);
+        }
     }
 
     /// Whether its elements hold nothing that a later tick or a swap asks for, but what stands.
@@ -236,7 +322,7 @@ impl<'t> Walk<'t, '_, '_> {
                 pools: None,
                 events: None,
                 lanes: Some(Rc::clone(&then.lanes)),
-                keys: Rc::clone(&then.keys),
+                keys: Some(Rc::clone(&then.keys)),
                 device: None,
             };
             self.begin_the_body(at, each, then, None)?;
@@ -264,21 +350,9 @@ impl<'t> Walk<'t, '_, '_> {
         let lanes = active.iter().enumerate();
         let lengths: Vec<usize> = lanes.map(|(k, &a)| if a { length(k) } else { 0 }).collect();
         self.more_elements(lengths.iter().fold(0, |all, &n| all.saturating_add(n)))?;
-        let lanes = lengths.iter().enumerate();
-        let around: Vec<usize> = lanes.flat_map(|(lane, &n)| vec![lane; n]).collect();
-        // The place of each element in its collection.
-        let index: Vec<usize> = lengths.iter().flat_map(|&n| 0..n).collect();
-        let mut given: Vec<Data> = lists
-            .iter()
-            .map(|lists| {
-                let element = |(&lane, &k): (&usize, &usize)| {
-                    let (begin, length) = lists.spans[lane];
-                    begin + k % length
-                };
-                let elements: Vec<usize> = around.iter().zip(&index).map(element).collect();
-                lists.of.pick(&elements)
-            })
-            .collect();
+        let around = lanes_around(&lengths);
+        let given = lists.iter().map(|lists| first_of(lists, &lengths));
+        let mut given: Vec<Data> = given.collect();
         // Over a pool the index is the number of the place (COLL-17), and the key is that place in
         // its generation (EACH-14).
         let places: Option<Vec<usize>> = pools.as_ref().map(|pools| {
@@ -295,9 +369,20 @@ impl<'t> Walk<'t, '_, '_> {
             (Some(pools), Some(places)) => Some(of_places(pools, places)),
             _ => None,
         };
-        let index = places.unwrap_or(index).into_iter();
-        let index = index.map(|k| i32::try_from(k).expect("far fewer elements"));
-        given.push(Data::Int(index.collect()));
+        given.push(Data::Int(match places {
+            Some(places) => places.into_iter().map(in_an_int).collect(),
+            // The place of each element in its collection.
+            None => {
+                let mut index = Row::any(0, around.len());
+                let mut rest = &mut index[..];
+                for &length in &lengths {
+                    let (here, behind) = rest.split_at_mut(length);
+                    here.iter_mut().zip(0..).for_each(|(k, place)| *k = place);
+                    rest = behind;
+                }
+                index
+            }
+        }));
         let mut each = Each {
             lengths: lengths.into(),
             around: around.into(),
@@ -305,7 +390,7 @@ impl<'t> Walk<'t, '_, '_> {
             pools,
             events,
             lanes: None,
-            keys: Rc::default(),
+            keys: None,
             device: None,
         };
         match parts.key {
@@ -319,9 +404,6 @@ impl<'t> Walk<'t, '_, '_> {
             }
             // Without a key the index is the key (EACH-26).
             _ => {
-                let Some(Data::Int(index)) = each.given.last() else {
-                    unreachable!("the index is an Int")
-                };
                 let then = self.lie_the_same(at, &each, active);
                 let then = then.filter(|then| match &keys {
                     Some(keys) => then.keys == *keys,
@@ -331,8 +413,7 @@ impl<'t> Walk<'t, '_, '_> {
                     self.take_the_lanes(at, each, then)?;
                     return Ok(true);
                 }
-                let of_the_index = || index.iter().map(|&k| ElementKey::Int(k)).collect();
-                each.keys = keys.unwrap_or_else(of_the_index);
+                each.keys = keys;
                 self.give_lanes(at, each, active)?;
             }
         }
@@ -393,9 +474,11 @@ impl<'t> Walk<'t, '_, '_> {
             return Ok(());
         };
         let place = (instance, key);
-        let Some(keys) = self.column((self.inner(place), key)) else {
+        let callee = self.inner(place);
+        if !self.has((callee, key), &vec![true; self.frames[&callee].lanes()]) {
             return Ok(());
-        };
+        }
+        let keys = self.computed((callee, key));
         let text = keys.data.text();
         let Some(Loop::Each(each)) = self.loops.get(&at) else {
             unreachable!("it is there")
@@ -411,7 +494,7 @@ impl<'t> Walk<'t, '_, '_> {
         let Some(Loop::Each(mut each)) = self.loops.remove(&at) else {
             unreachable!("it is there")
         };
-        each.keys = keys;
+        each.keys = Some(keys);
         match then {
             Some(then) => self.take_the_lanes(at, each, then),
             None => self.give_lanes(at, each, active),
@@ -445,30 +528,28 @@ impl<'t> Walk<'t, '_, '_> {
         let ranked = !stateless || self.scoped.makes_ids;
         // Only a key that the program gives can be there twice.
         let has_a_key = self.each(id).key.is_some();
-        let elements_there = match ranked {
-            true => elements_of(&each.around, &each.keys, has_a_key),
-            false => Vec::new(),
+        let keys = ranked.then(|| each.keys());
+        let elements_there = match &keys {
+            Some(keys) => elements_of(&each.around, keys, has_a_key),
+            None => Vec::new(),
         };
         let on_the_gpu = each.pools.as_ref().is_some_and(lie_on_the_gpu);
         let on_the_device = self.turn.by.is_a_device() && on_the_gpu;
         if stateless {
             let elements = each.around.len();
-            if on_the_device {
-                (each.given, each.device) = (given, Some(OnTheDevice::of(vec![false; elements])));
-            } else if elements > 0 {
-                let all = vec![true; elements];
-                let given = given.into_iter().map(|data| Column::new(data, all.clone()));
-                let callee = self.element_of_each(at, Rc::clone(&each.around), true);
-                self.enter(at, callee, given.collect(), &all)?;
-                if on_the_gpu {
-                    self.calls_on_the_gpu(at);
-                }
-                let inner = self.inner(at);
-                let frame = self.frames.get_mut(&inner).expect("just made");
-                frame.for_ids = elements_there;
-            }
+            each.given = given;
             each.lanes = Some((0..elements).collect());
-            return self.with_the_device(at, each);
+            if on_the_device {
+                each.device = Some(OnTheDevice::of(vec![false; elements]));
+            }
+            if on_the_device || elements == 0 {
+                return self.with_the_device(at, each);
+            }
+            let otherwise = Otherwise::Stateless(elements_there);
+            return match self.comes_as_a_kernel(at, &each) {
+                true => self.with_the_blocks(at, each, vec![false; elements], otherwise),
+                false => self.with_the_walk(at, each, otherwise),
+            };
         }
         let inner = self.cells.instance(at);
         if self.cells.are_untold(inner) {
@@ -492,11 +573,13 @@ impl<'t> Walk<'t, '_, '_> {
         }
         let around = self.cells.elements[&inner].iter();
         let around = around.map(|of| of.as_ref().map_or(0, |of| of.around));
+        let in_order = are_in_order(&lanes, many);
         let then = Arranged {
+            in_order,
             active: active.into(),
             lengths: Rc::clone(&each.lengths),
             around: Rc::clone(&each.around),
-            keys: Rc::clone(&each.keys),
+            keys: keys.expect("elements with state have ranks"),
             lanes: lanes.into(),
             element: element.into(),
             on: on.into(),
@@ -523,7 +606,10 @@ impl<'t> Walk<'t, '_, '_> {
     ) -> Result<(), &'static str> {
         let given = std::mem::take(&mut each.given);
         let given = given.iter().filter(|_| !arranged.lanes.is_empty());
-        let given = given.map(|data| data.pick(&arranged.element));
+        let given = given.map(|data| match arranged.in_order {
+            true => data.clone(),
+            false => data.pick(&arranged.element),
+        });
         let given = given.map(|data| Rc::new(Column::new(data, arranged.on.to_vec())));
         arranged.given = given.collect();
         arranged.from = self.lists_of(at);
@@ -533,6 +619,80 @@ impl<'t> Walk<'t, '_, '_> {
 
     /// Begins the body for the elements in these lanes, of which these are new.
     fn begin_the_body(
+        &mut self,
+        at: Key,
+        each: Each,
+        arranged: Arranged,
+        new: Option<Vec<bool>>,
+    ) -> Result<(), &'static str> {
+        if !self.comes_as_a_kernel(at, &each) {
+            return self.walk_the_lanes(at, each, arranged, new);
+        }
+        if self.lets_stand {
+            let inner = self.cells.instance(at);
+            self.cells.arranged.insert(inner, arranged.clone());
+        }
+        let of_each = new.clone();
+        let of_each = of_each.unwrap_or_else(|| vec![false; arranged.on.len()]);
+        let otherwise = Otherwise::Arranged(arranged, new);
+        self.with_the_blocks(at, each, of_each, otherwise)
+    }
+
+    /// Lets the blocks compute the body for these elements, of which these are new, or else the walk.
+    fn with_the_blocks(
+        &mut self,
+        at: Key,
+        mut each: Each,
+        new: Vec<bool>,
+        otherwise: Otherwise,
+    ) -> Result<(), &'static str> {
+        let elements = u32::try_from(each.around.len()).unwrap_or(u32::MAX);
+        let to_look_at = self.parts_for(Extent::of(&[elements, 1]));
+        let is_on_the_gpu =
+            self.is_on_the_gpu(at) || each.pools.as_ref().is_some_and(lie_on_the_gpu);
+        let blocked = Blocked::of(otherwise, to_look_at, is_on_the_gpu);
+        each.device = Some(OnTheDevice::in_blocks(new, blocked));
+        self.with_the_device(at, each)
+    }
+
+    /// Lets the walk compute the body.
+    fn with_the_walk(
+        &mut self,
+        at: Key,
+        mut each: Each,
+        otherwise: Otherwise,
+    ) -> Result<(), &'static str> {
+        each.device = None;
+        match otherwise {
+            Otherwise::Stateless(elements) => self.walk_without_state(at, each, elements),
+            Otherwise::Arranged(of, new) => self.walk_the_lanes(at, each, of, new),
+        }
+    }
+
+    /// Begins the body for elements without state, each in the lane of its place.
+    fn walk_without_state(
+        &mut self,
+        at: Key,
+        mut each: Each,
+        elements: Vec<Element>,
+    ) -> Result<(), &'static str> {
+        let all = vec![true; each.around.len()];
+        let given = std::mem::take(&mut each.given).into_iter();
+        let given = given.map(|data| Column::new(data, all.clone()));
+        let callee = self.element_of_each(at, Rc::clone(&each.around), true);
+        self.enter(at, callee, given.collect(), &all)?;
+        if each.pools.as_ref().is_some_and(lie_on_the_gpu) {
+            self.calls_on_the_gpu(at);
+        }
+        let inner = self.inner(at);
+        let frame = self.frames.get_mut(&inner).expect("just made");
+        frame.for_ids = elements;
+        self.loops.insert(at, Loop::Each(each));
+        Ok(())
+    }
+
+    /// Begins the body for the elements in these lanes, of which these are new.
+    fn walk_the_lanes(
         &mut self,
         at: Key,
         each: Each,
@@ -560,13 +720,81 @@ impl<'t> Walk<'t, '_, '_> {
         Ok(())
     }
 
-    /// Goes on with the kernels of the body, if a device computes it.
+    /// Goes on with the kernels of the body, if a device computes it, or the blocks.
     fn with_the_device(&mut self, at: Key, mut each: Each) -> Result<(), &'static str> {
-        if each.device.is_some() {
-            self.go_on_the_device(at, &mut each)?;
+        match &each.device {
+            None => {}
+            Some(device) if device.is_in_blocks() => {
+                if let Some(otherwise) = self.go_on_in_blocks(at, &mut each)? {
+                    return self.with_the_walk(at, each, otherwise);
+                }
+            }
+            Some(_) => self.go_on_the_device(at, &mut each)?,
         }
         self.loops.insert(at, Loop::Each(each));
         Ok(())
+    }
+
+    /// Where something from outside that the blocks need has no value, the walk computes the body in their place, as not each
+    /// element may need it (FAIL-02). Whether it does.
+    pub(super) fn leaves_the_blocks(&mut self, at: Key) -> Result<bool, &'static str> {
+        let has_blocks = |each: &Each| {
+            let device = each.device.as_ref().filter(|of| of.is_in_blocks());
+            device.is_some_and(|of| !self.are_all_there(&of.outside))
+        };
+        if !matches!(self.loops.get(&at), Some(Loop::Each(each)) if has_blocks(each)) {
+            return Ok(false);
+        }
+        let Some(Loop::Each(mut each)) = self.loops.remove(&at) else {
+            unreachable!("it has begun")
+        };
+        let device = each.device.take().expect("the blocks compute it");
+        self.gives_up_the_blocks(at, each.elements());
+        self.with_the_walk(at, each, device.otherwise())?;
+        Ok(true)
+    }
+
+    /// Why this `for-each` has no value in each lane in which it has begun, where a key or what the body gives for an
+    /// element lacks one: by the first of its elements that does (FAIL-20, EACH-37). Where a key does, no body runs.
+    pub(super) fn lacks_in_each(
+        &mut self,
+        at: Key,
+        active: &[bool],
+    ) -> Result<Lacks, &'static str> {
+        let (instance, id) = at;
+        let Some(Loop::Each(each)) = self.loops.get(&at) else {
+            unreachable!("it has begun")
+        };
+        let lanes = active.len();
+        if let Some(device) = &each.device {
+            return match self.are_all_there(&device.outside) {
+                true => Ok(vec![None; lanes]),
+                false => Err(NO_KERNEL),
+            };
+        }
+        let Some(of_the_elements) = &each.lanes else {
+            let key = self.each(id).key.expect("only a key is still to compute");
+            let place = (instance, key);
+            let why = self.frames[&self.inner(place)].lacks(key);
+            let why = why.map_or_else(
+                || vec![None; lanes],
+                |why| first_of_each(why.clone(), &each.around, lanes),
+            );
+            if why.iter().any(Option::is_some) {
+                self.leave(place);
+                self.begins_anew(at);
+            }
+            return Ok(why);
+        };
+        let body = self.called(at).map(|callee| self.result_of(callee));
+        let lacks = body.and_then(|(callee, node)| self.frames[&callee].lacks(node));
+        let Some(lacks) = lacks else {
+            return Ok(vec![None; lanes]);
+        };
+        // Those of a lane that has no value already say nothing more.
+        let why = of_the_elements.iter().zip(&*each.around);
+        let why = why.map(|(&element, &lane)| lacks[element].clone().filter(|_| active[lane]));
+        Ok(first_of_each(why.collect(), &each.around, lanes))
     }
 
     pub(super) fn needs_of_each(&self, at: Key, active: &Mask) -> Vec<Task> {
@@ -605,16 +833,27 @@ impl<'t> Walk<'t, '_, '_> {
     /// pool one with the same places filled, and over events events (EACH-03).
     pub(super) fn compute_each(&mut self, at: Key, active: Mask) -> Result<Column, &'static str> {
         let (_, id) = at;
-        let Some(Loop::Each(each)) = self.loops.remove(&at) else {
+        let Some(Loop::Each(mut each)) = self.loops.remove(&at) else {
             unreachable!("it has begun")
         };
-        let lanes = each.lanes.expect("the elements have their lanes");
-        let of = match &each.device {
+        let mut lanes = each.lanes.take().expect("the elements have their lanes");
+        // The elements of a lane that has no value (EACH-37).
+        if self.lacks_any {
+            let around = lanes.iter().zip(&*each.around);
+            let there = around.filter(|&(_, &lane)| active[lane]);
+            lanes = there.map(|(&element, _)| element).collect();
+            let lengths = each.lengths.iter().zip(&*active);
+            each.lengths = lengths.map(|(&n, &on)| if on { n } else { 0 }).collect();
+        }
+        let of = match each.device {
             Some(device) => device.values(),
             None if lanes.is_empty() => Data::joined(&[]),
             None => {
                 let body = self.value_of_body(self.inner(at), self.each(id).body);
-                body.data.pick(&lanes)
+                match are_in_order(&lanes, body.data.len()) {
+                    true => body.data.clone(),
+                    false => body.data.pick(&lanes),
+                }
             }
         };
         let events = each.events;
@@ -622,10 +861,7 @@ impl<'t> Walk<'t, '_, '_> {
             of.bring_in(&vec![true; of.len()])?;
         }
         let units = self.typed.units.contains(&id);
-        // Without state nothing asks for this instance again. What stands in it does not need it, only its lanes.
-        if self.is_stateless(at, each.pools.as_ref()) || self.has_no_state(id) {
-            self.leave(at);
-        }
+        self.leaves_what_nobody_reads(at, each.pools.as_ref());
         if events.is_some() {
             // Each event has a copy of its text.
             self.more_elements(of.text())?;

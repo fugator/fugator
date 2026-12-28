@@ -2,7 +2,7 @@
 //! rasters (AGENTS.md rule 30). What such a program gives is not stated here; the comparison with the
 //! model judges that.
 
-use fugator::{Outcome, Program, Recording, Size, run};
+use fugator::{Outcome, Program, Recording, Size, Tick, run};
 
 const TICKS: usize = 3;
 
@@ -236,7 +236,7 @@ fn a_name_for_a_raster_changes_nothing() {
     assert!(same > 0 && wrong > 0, "some fit and some do not");
 }
 
-/// RASTER-22, RASTER-24: whether two sizes differ in the text or only in the tick, nothing is
+/// RASTER-22, RASTER-24, FAIL-18: whether two sizes differ in the text or only in the tick, nothing is
 /// computed; where they are equal, it is.
 #[test]
 fn rasters_of_two_sizes_are_never_computed_together() {
@@ -255,8 +255,11 @@ fn rasters_of_two_sizes_are_never_computed_together() {
         let written = of("(rel 1.0)", "(rel 0.5)");
         assert!(matches!(written, Outcome::Error { .. }), "{written:?}");
         for (x, y) in [("(rel 1.0)", "(rel k)"), ("(vox n 1 1)", "(vox 1 n 1)")] {
-            let different = of(x, y);
-            assert!(matches!(different, Outcome::Stop { .. }), "{different:?}");
+            let Outcome::Values { ticks, .. } = of(x, y) else {
+                panic!("{call}: {x} and {y}")
+            };
+            let is_missing = |tick: &Tick| tick.lack.as_ref().is_some_and(|of| &*of.text == "size");
+            assert!(ticks.iter().all(is_missing), "{ticks:?}");
             let equal = of(x, x);
             assert!(matches!(equal, Outcome::Values { .. }), "{equal:?}");
         }

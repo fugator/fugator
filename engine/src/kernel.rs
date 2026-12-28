@@ -314,12 +314,17 @@ impl Kernel {
         self.needs_with(&[])
     }
 
-    /// The steps that anything asks for: what a texel can need, and what the notes give.
-    pub fn used(&self) -> Vec<bool> {
+    /// The same where every texel also needs what the notes give.
+    pub(crate) fn needs_with_the_notes(&self) -> Vec<Vec<Need>> {
         let (_, notes) = self.gives();
         let notes = notes.iter();
         let noted: Vec<usize> = notes.flat_map(|note| note.gives.iter().copied()).collect();
-        let needs = self.needs_with(&noted);
+        self.needs_with(&noted)
+    }
+
+    /// The steps that anything asks for: what a texel can need, and what the notes give.
+    pub fn used(&self) -> Vec<bool> {
+        let needs = self.needs_with_the_notes();
         let mut used: Vec<bool> = needs.iter().map(|needs| !needs.is_empty()).collect();
         used[self.steps.len() - 1] = true;
         used

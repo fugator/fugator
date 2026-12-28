@@ -290,6 +290,10 @@ impl<'x, 'a> Program<'x, 'a> {
                     branches,
                     ..
                 } => inside.map(|inside| (inside, branches.clone())),
+                // Another state begins what stands in the groups anew, and what stands there decides on it.
+                Role::States { start, groups, .. } => {
+                    Some((node, [&[*start], &groups[..]].concat()))
+                }
                 _ if head == Some("reset-when") && children.len() > 2 => {
                     Some((children[1], children[2..].to_vec()))
                 }
@@ -434,6 +438,8 @@ impl<'x, 'a> Program<'x, 'a> {
                     None => pairs.iter().for_each(|&(_, of)| rates.give(of, to)),
                 },
                 Role::Branch { value, .. } => rates.give(*value, to),
+                // The state that holds and an event of the `states` say it.
+                Role::Group { .. } | Role::Line(_) => rates.give(of.reads, to),
                 Role::Island => {
                     let mut inputs = out.outside.islands.iter().flat_map(|island| &island.inputs);
                     let input = inputs

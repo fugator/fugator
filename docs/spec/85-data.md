@@ -100,9 +100,123 @@ def map_of(k, v):
 
 ![[NR-120]]
 
+In einer Kette setzt `|>` die Sammlung des Binders ein, der keine hat ([[DEFOP-31]]); ein Paar zerlegt der `for-each` auch neben ihm, und `:key` kennt beide Namen. Ausgeschrieben steht hier `(for-each [[c d] [(pair 7 8)] x [(pair 5 6)] :key c] …)`:
+
+```fuga finding=W-HINWEIS-01@1 value=[20]
+(|> [(pair 5 6)] (for-each [[c d] [(pair 7 8)] x :key c] (+ c d x.first)))
+```
+
+```fuga finding=W-HINWEIS-01@1 value=[7]
+(|> [(pair 7 8)] (for-each [[c _] :key c] c))
+```
+
+Ohne Kette steht hinter jedem Binder seine Sammlung, auch wenn sie ein Vektor aus zwei Namen ist:
+
+```fuga finding=W-HINWEIS-01@2 value=[5|5]
+(let [p (pair 1 2) q (pair 3 4)]
+  (for-each [[a b] [p q] [c d] [q p] :key a] (+ b c)))
+```
+
 ## Was ein Paar kann
 
 ![[DATA-07]]
+
+Sagt erst der Aufruf eines `fn`, was in dem Paar steht, fragt der Prüfer noch einmal, sobald er es weiß: Eine Liste hat kein `Hash`, und ein Enum mit Payload hat es nur nach `derive` ([[IFACE-25]]):
+
+```fuga finding=E-TYP-09@1
+(let [f (fn [x] (hash (pair x 1)))] (f [2]))
+```
+
+```fuga finding=E-TYP-09@2
+(defenum E (A) (B Int))
+(let [f (fn [x] (hash-float (pair 1 (pair x 1))))] (f (B 3)))
+```
+
+```fuga finding=E-TYP-09@1
+(let [f (fn [x] (id-of (pair x 1)))] (f [2]))
+```
+
+```fuga clean value=true
+(let [f (fn [x] (hash (pair x 1)))] (= (f 2) (hash 2 1)))
+```
+
+In einem GPU-Körper zählt ein Wert auf der GPU auch als Teil eines Paars wie sein Texel ([[GPU-79]]), ausgeschrieben, hinter einem `fn` und auch, wenn das ganze Paar von außen kommt; auf der obersten Ebene nicht:
+
+```fuga clean value=2x1[0.9058013558387756;0.9058013558387756] size=2x1
+(let [s (sum (generate (pixels 2 1) (fn [p] 1.0)))]
+  (generate (rel 1.0) (fn [p] (hash-float (pair s 1)))))
+```
+
+```fuga clean value=2x1[0.9058013558387756;0.9058013558387756] size=2x1
+(let [f (fn [s] (generate (rel 1.0) (fn [p] (hash-float (pair s 1)))))]
+  (f (sum (generate (pixels 2 1) (fn [p] 1.0)))))
+```
+
+```fuga clean value=2x1[0.9058013558387756;0.9058013558387756] size=2x1
+(let [q (pair (sum (generate (pixels 2 1) (fn [p] 1.0))) 1)]
+  (generate (rel 1.0) (fn [p] (hash-float q))))
+```
+
+```fuga clean value=2x1[0.9058013558387756;0.9058013558387756] size=2x1
+(let [f (fn [q] (generate (rel 1.0) (fn [p] (hash-float q.second))))]
+  (f (pair 2 (pair (sum (generate (pixels 2 1) (fn [p] 1.0))) 1))))
+```
+
+```fuga finding=E-TYP-09@2 size=2x1
+(let [s (sum (generate (pixels 2 1) (fn [p] 1.0)))]
+  (hash-float (pair s 1)))
+```
+
+```fuga finding=E-TYP-09@2 size=2x1
+(let [f (fn [q] (hash-float q))]
+  (f (pair (sum (generate (pixels 2 1) (fn [p] 1.0))) 1)))
+```
+
+Ebenso vergleicht ihn dort `=`, `<` und was aus ihnen kommt ([[DATA-07]]), auch wo das andere Paar keinen Wert der GPU trägt:
+
+```fuga clean value=2x1[1.0;0.0] size=2x1
+(let [s (sum (generate (pixels 2 1) (fn [p] 1.0)))]
+  (generate (rel 1.0) (fn [p] (if (= (pair s p.px.x) (pair 2.0 0)) 1.0 0.0))))
+```
+
+```fuga clean value=2x1[1.0;0.0] size=2x1
+(let [s (sum (generate (pixels 2 1) (fn [p] 1.0)))
+      q (pair s 0)]
+  (generate (rel 1.0) (fn [p] (if (<= (pair s p.px.x) q) 1.0 0.0))))
+```
+
+```fuga finding=E-TYP-12@2 size=2x1
+(let [s (sum (generate (pixels 2 1) (fn [p] 1.0)))]
+  (= (pair s 1) (pair s 1)))
+```
+
+```fuga finding=E-TYP-12@2 size=2x1
+(let [s (sum (generate (pixels 2 1) (fn [p] 1.0)))]
+  (< (pair s 1) (pair s 1)))
+```
+
+Verlangt ein Operator mit `:where` ein Interface, hat das Paar dort die Instanz des Paars aus den Texeln:
+
+```fuga clean value=2x1[0.9058013558387756;0.9058013558387756] size=2x1
+(defop f [(x t)] -> Float :where [(Hash t)] (hash-float x))
+(let [s (sum (generate (pixels 2 1) (fn [p] 1.0)))]
+  (generate (rel 1.0) (fn [p] (f (pair s 1)))))
+```
+
+```fuga finding=E-TYP-12@3 size=2x1
+(defop f [(x t)] -> Float :where [(Hash t)] (hash-float x))
+(let [s (sum (generate (pixels 2 1) (fn [p] 1.0)))]
+  (f (pair s 1)))
+```
+
+Ein Wert auf der GPU bleibt auch als Teil eines Paars oder einer Map dort, wenn `main` ihn sendet ([[RASTER-93]]):
+
+```pycon
+>>> [show_effect(e) for e in run_ticks(read('(let [r (generate (vox 2 1 1) (fn [p] 1.0))] (send (pair (sum r) 1) -> p))'), 1)[0][1]]
+['(pair gpu[2.0] 1)->p']
+>>> [show_effect(e) for e in run_ticks(read('(send {1 (pool Int :capacity 2)} -> p)'), 1)[0][1]]
+['{1 gpu<_|_>}->p']
+```
 
 ## Maps
 

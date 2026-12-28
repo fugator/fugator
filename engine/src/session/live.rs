@@ -6,10 +6,13 @@ use std::ops::ControlFlow;
 use super::{Given, Out, Running, Session, Told, Version};
 use crate::device::{self, Declaration, Ports, Shows};
 use crate::dmx::Levels;
-use crate::island::Clock;
+use crate::island::{Clock, SECOND};
 use crate::kernel::By;
 use crate::medium::Look;
-use crate::play::{self, Change, Host, Incoming, Peripheral, Sent, Unreadable};
+use crate::module::as_written;
+use crate::play::{
+    self, Change, Head, Held, Host, Incoming, Peripheral, Seen, Sent, Unreadable, lasts,
+};
 use crate::scope::{Declared, Role};
 use crate::source::Show;
 use crate::{Finding, Outcome, Stopped};
@@ -62,9 +65,12 @@ pub(crate) fn play<'v>(
 ) -> Result<(), Stopped> {
     let session = Session::begin(&version, 0, 0, true);
     let mut session = session.map_err(|reason| version.stopped(reason))?;
+    let falls = session.lights.fall_as(&mut version);
+    falls.map_err(|reason| version.stopped(reason))?;
     host.loads(&version.sources(None));
     let mut loaded = host.loaded(true).unwrap_or_default();
     host.opens(&version.peripherals());
+    host.falls_back(session.lights.falls());
     let mut waiting: Option<Waiting<'v>> = None;
     let mut k = 0;
     while let Some(come) = host.comes_in(k) {
@@ -113,7 +119,7 @@ pub(crate) fn play<'v>(
             new.loaded = new.loaded.take().or_else(|| host.loaded(false));
             new.loaded.is_some()
         };
-        if let Some(new) = waiting.take_if(|new| is_with_main && is_loaded(new)) {
+        if let Some(mut new) = waiting.take_if(|new| is_with_main && is_loaded(new)) {
             // What still came of the file that a source of this name read before is none of its content, and what still
             // came from a device or that it is gone says nothing of the one that is opened anew in its place
             // (DEVICE-54).
@@ -152,6 +158,7 @@ pub(crate) fn play<'v>(
                 let Some(mut after) = swapped else {
                     return Ok(None);
                 };
+                after.lights.fall_as(&mut new.version)?;
                 let judged = take(&mut after, &new.version, &come);
                 let given = after.computed(&new.version, end, by.again())?;
                 Ok(Some((after, judged, given)))
@@ -183,6 +190,9 @@ pub(crate) fn play<'v>(
                 computed.map_err(|reason| version.stopped(reason))?
             }
         };
+        if !ticks.is_empty() && host.looks() {
+            host.sees(session.seen(&version));
+        }
         let mut ticks = ticks.into_iter();
         if ticks.try_for_each(|tick| host.gives(crate::as_written(tick))) == ControlFlow::Break(())
         {
@@ -195,7 +205,8 @@ pub(crate) fn play<'v>(
         for (of, late) in session.post.stands.get_mut().told() {
             host.lacks(k, &format!("{} {}", devices[of].name, late.line()));
         }
-        host.shines(&session.lights(&version, end - 1));
+        let lights = session.lights(&version, end - 1);
+        host.shines(session.lights.falls(), &lights);
         let Out { told, heard } = out.unwrap_or_default();
         for (output, tick) in heard {
             host.sounds(&output, tick);
@@ -232,6 +243,43 @@ pub(crate) fn play<'v>(
         k += 1;
     }
     Ok(())
+}
+
+impl Session {
+    /// What there is to see in the cells of all islands.
+    fn seen(&self, version: &Version<'_>) -> Seen {
+        let place = |node: usize| version.tree.nodes()[node].range().start;
+        let held = self.running.iter().flat_map(|island| {
+            island.cells.states().map(move |mut of| {
+                as_written(&mut of.state);
+                let taken = of.taken.map(|(line, ticks)| {
+                    let since = island.begun.saturating_sub(ticks);
+                    let ago = island.clock.time(island.begun) - island.clock.time(since);
+                    (place(line), lasts(ago))
+                });
+                Held {
+                    at: place(of.node),
+                    state: of.state,
+                    time: lasts(of.time.max(0)),
+                    taken,
+                }
+            })
+        });
+        // Most programs have none, and those cells lie among all others.
+        let timelines = &version.scoped.outside.timelines;
+        let running = self.running.iter().filter(|_| !timelines.is_empty());
+        let heads = running.flat_map(|island| {
+            let heads = island.cells.heads(&version.scoped);
+            heads.map(|(timeline, time)| Head {
+                at: place(timelines[timeline].node),
+                time: time as f64 / SECOND as f64,
+            })
+        });
+        Seen {
+            states: held.collect(),
+            heads: heads.collect(),
+        }
+    }
 }
 
 impl Version<'_> {

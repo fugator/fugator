@@ -68,12 +68,14 @@ Ohne `:default` bleibt es stehen, wo es ist:
 
 ```python
 def let_go(islands, name, before, k):
-    """{control: its goal} for each control that the Stand of this list had before and has no more; one without a goal stays."""
+    """{control: its goal} for each control that the Stand of this list had before and has no more; one without a goal stays,
+    or with None for it (CUE-62)."""
     now, others, goals = islands.desk.stands[name], [stand for other, stand in islands.desk.stands.items() if other != name], {}
     for c in [c for c in before.values if c not in now.values and c in control_names(islands)]:
         held = [stand.values[c][1] for stand in others if c in stand.values]
         default = option(read_parts(declared_control(islands, c), 1)[1], ':default')
         if held or default is not None:
-            goals[c] = held[-1] if held else as_start(host_value(islands, default, k))
+            value = held[-1] if held else host_value(islands, default, k)
+            goals[c] = value if held else None if isinstance(value, NoValue) else as_start(value)
     return goals
 ```

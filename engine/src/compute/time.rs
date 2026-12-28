@@ -39,11 +39,11 @@ impl Walk<'_, '_, '_> {
         }
         let lanes = active.len();
         let sums = &mut self.cells.sums;
-        let sums = sums.entry(at).or_insert_with(|| vec![0; lanes]);
+        let sums = sums.entry(at).or_insert_with(|| vec![None; lanes]);
         let mut since = vec![0; lanes];
         for lane in (0..lanes).filter(|&lane| active[lane]) {
-            since[lane] = sums[lane] + around[lane];
-            sums[lane] = if due[lane] { 0 } else { since[lane] };
+            since[lane] = sums[lane].unwrap_or(0) + around[lane];
+            sums[lane] = Some(if due[lane] { 0 } else { since[lane] });
         }
         put(self.lengths.entry(at).or_default(), &since, active);
     }
@@ -132,7 +132,10 @@ pub(super) fn apply(timed: Timed, args: &[&Data], active: &[bool]) -> Data {
 }
 
 /// One value for each lane; a lane that does not compute has one of no meaning.
-pub(super) fn each<T: Clone + Default>(active: &[bool], value: impl Fn(usize) -> T) -> Vec<T> {
+pub(super) fn each<T: Clone + Default, V: FromIterator<T>>(
+    active: &[bool],
+    value: impl Fn(usize) -> T,
+) -> V {
     let lanes = active.iter().enumerate();
     let of = |(lane, &active)| if active { value(lane) } else { T::default() };
     lanes.map(of).collect()

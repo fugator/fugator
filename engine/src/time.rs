@@ -79,7 +79,7 @@ impl Timed {
 }
 
 /// `num / den` as the nearest `Float`, at a tie the one with an even last digit (TIME-10). The
-/// numbers are those of times: `num` of at most 127 bits, `den` of at most 64.
+/// numbers are those of times: `num` of at most 127 bits, `den` of at most 100.
 fn nearest(num: u128, den: u128) -> f32 {
     if num == 0 {
         return 0.0;
@@ -135,6 +135,19 @@ pub(crate) fn is_shorter(units: i128, seconds: f32) -> bool {
 /// finite.
 pub(crate) fn is_at_least(units: i64, seconds: f32) -> bool {
     seconds <= 0.0 || !is_shorter(units.into(), seconds)
+}
+
+/// Whether so many seconds lie as near to the older of two ages as to the newer, or nearer, exactly (NATIVE-06): not before
+/// the middle between them. No age is below zero, and the seconds are finite.
+pub(crate) fn is_as_near_to_the_older(newer: i64, older: i64, seconds: f32) -> bool {
+    let (whole, exponent) = parts(seconds);
+    let twice = 2 * whole * SECOND;
+    let twice = match exponent {
+        // Behind so many digits any two ages lie before it.
+        0.. => twice << exponent.min(60),
+        _ => twice >> (-exponent).min(127),
+    };
+    newer == older || seconds > 0.0 && i128::from(newer) + i128::from(older) <= twice
 }
 
 /// Whether a time that goes on from `before` to `now` reaches another multiple of one over `rate` seconds, exactly
@@ -205,8 +218,13 @@ pub(crate) fn share(time: i128, period: i64) -> f32 {
 
 /// The share of the way from one time to a later one at which a time between them lies (ANIM-09).
 pub(crate) fn share_between(from: i64, to: i64, time: i64) -> f32 {
-    let since = |of: i64| (i128::from(of) - i128::from(from)).unsigned_abs();
-    nearest(since(time), since(to))
+    let since = |of: i64| i128::from(of) - i128::from(from);
+    part_of(since(time), since(to))
+}
+
+/// The share of a time in a longer one, rounded once (LINE-33, LINE-34). Neither is below zero.
+pub(crate) fn part_of(part: i128, whole: i128) -> f32 {
+    nearest(part.unsigned_abs(), whole.unsigned_abs())
 }
 
 /// How many ticks of this length a second has (ISLAND-30), none where that is no number of binary32.

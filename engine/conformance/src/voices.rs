@@ -80,6 +80,7 @@ impl Host for Hears<'_> {
         // Where a tick gives nothing to the output, nothing is heard of it.
         self.heard.push(Tick {
             value: Some(Value::String(String::new())),
+            lack: None,
             effects: Vec::new(),
         });
         ControlFlow::Continue(())

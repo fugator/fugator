@@ -520,6 +520,18 @@ Die Liste um einen solchen Aufruf ist nicht klein, gleich was `k` rechnet, und d
 (count [(k (round-int (seconds now)))])
 ```
 
+Auch in einer Form, die nicht richtig geschrieben ist, zählt, was dasteht ([[FIND-09]]). Die Liste in dieser Kette ist nicht klein, und der Aufruf von `p` darum auch nicht; ohne sie wäre er es:
+
+```fuga finding=E-FORM-03@1,W-KOSTEN-02@2
+(defop p [] -> Int (+ 1 (|> (random) [1])))
+(let [x (p)] 1)
+```
+
+```fuga finding=E-FORM-03@1
+(defop p [] -> Int (+ 1 (|> 1 2)))
+(let [x (p)] 1)
+```
+
 ## Modell
 
 Was ein Ausdruck rechnet, reicht nicht in den Körper eines `fn`; der rechnet, wo er aufgerufen wird ([[INCR-20]]). Ob im Körper eines `for-each` etwas je Element stehen bleibt, fragt zuerst, ob dort etwas rechnet, das nicht klein ist, dann, ob dort, wo der `for-each` läuft, etwas stehen bleiben kann ([[INCR-21]]). Rechnet im Körper oder in dem, was er aufruft, etwas, das wie ein Loch ist ([[FIND-12]]), nimmt das Modell an, dass dort etwas stehen bleibt; so gibt es keinen Hinweis ([[COLL-56]]). Wo er im Körper eines Operators, einer Methode oder eines `fn` steht, folgt das Modell dem Namen, unter dem er aufgerufen wird: dem Namen des Operators oder der Methode, dem Namen, an den ein `let` den `fn` bindet, und bei einer Instanz von `Lerp` auch dem Kopf dessen, was in der Bibliothek mischt ([[INCR-20]]); ein `fn`, den kein `let` bindet, läuft, wo er geschrieben steht.
@@ -577,7 +589,7 @@ def not_small(node, facts, seen=()):
     head = node.items[0]
     if built_in(node, facts) in LOOPS:
         return node.path in seen or not fixed_work(node, facts, seen + (node.path,))
-    if head.text not in FORMS and head.text not in OPERATORS and not any(u.path == head.path for u in facts.uses):
+    if head.text not in {*FORMS, *SCANNERS, *OPERATORS} and not any(u.path == head.path for u in facts.uses):
         not_modelled('library', f'ob {head.text} in Zeile {node.line} klein ist')
     return any(agreed([any(large(form, facts) for form in way) for way in all_ways(u, facts)], u)
                for u in facts.uses + mixes(facts) if u.path == head.path)

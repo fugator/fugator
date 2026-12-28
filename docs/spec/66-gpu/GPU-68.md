@@ -47,6 +47,11 @@ Ein Wert mit null Dimensionen je Element kostet keine Textur, auch wenn eine Tex
   (* x (sum (generate (rel 1.0) (fn [p] 1.0)))))
 ```
 
+```fuga finding=E-GPU-04@2 size=2x1
+(for-each [x (do (pool Float :capacity 2))]
+  (* x (sum (generate (rel 1.0) (fn [p] 1.0)))))
+```
+
 In einem `defop` mit einer Typvariablen sagt erst der Aufruf, ob es eine Textur ist ([[GPU-80]]), auch über einen zweiten `defop`:
 
 ```fuga finding=W-KOSTEN-01@1 value=2 size=2x1
@@ -73,7 +78,7 @@ def raster_there(node, facts):
 def texture_per_element(facts):
     lines = set()
     for node in facts.notes.get('for-eachs', []):
-        if 'gpu-pool' in kinds_in(node, facts):
+        if 'gpu-pool' in pools_in_each(node, facts):
             continue
         for body in each_parts(node)[2]:
             todo = [body]

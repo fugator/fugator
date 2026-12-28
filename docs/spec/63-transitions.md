@@ -102,7 +102,7 @@ def scan_xfade(node, scope, owner, facts):
         names = pattern_names(pattern)
         if is_name(pattern):
             facts.note('xfade-names', pattern)            # E-MUSTER-04 (FADE-49)
-        frame = Frame([Binding(n.text, n.line, pair.path, i) for i, n in enumerate(names)], len(names))
+        frame = Frame([bound_as(n, pair.path, i) for i, n in enumerate(names)], len(names))
         facts.bindings.extend(frame.bindings)
         note_literals(pattern, facts)
         note_twice(names, facts)
@@ -205,7 +205,7 @@ def in_branch(node, pair, value, env, run):
     if resets(node) and FORMS['entered?'](expression, inner, run):
         run.anew.append(expression.path)
         run = Run({cell: v for cell, v in run.cells.items() if not lies_in(cell[0], expression.path)},
-                  run.fresh, run.anew, run.types, run.effects, run.island, run.slower, run.size, run.on_gpu)
+                  run.fresh, run.anew, run.types, run.effects, run.island, run.slower, run.size, run.on_gpu, begun=run.begun)
     return evaluate(expression, inner, run)
 ```
 
@@ -404,6 +404,14 @@ def belonging(places, facts):
     return inside
 
 
+MATCHED = []              # functions(b, facts) -> the places of the value that a pattern of a later form matches, none of them where a cell holds it; None for a name of another
+
+
+def matched_later(b, facts):
+    """What MATCHED says of this name."""
+    return next((places for find in MATCHED for places in [find(b, facts)] if places is not None), None)
+
+
 def value_places(b, inside, facts):
     """Where the value of a name bound in these parts comes from (see the text above). The model stops before any fn
     goes to its calls in another way (lost_fn)."""
@@ -420,7 +428,8 @@ def value_places(b, inside, facts):
     if head == 'for-each':
         pairs = each_parts(node)[0]
         return [pairs[b.index][1].path] if b.index < len(pairs) else []
-    return [node_at(facts, b.place[:-1]).items[1].path]    # a pattern of a match or an xfade: the value it matches
+    later = matched_later(b, facts)
+    return [node_at(facts, b.place[:-1]).items[1].path] if later is None else later    # of a match or an xfade: the value it matches
 
 
 def names_definition(b, facts):
@@ -465,6 +474,7 @@ def state_read(places, inside, facts):
              if q.target is None and not is_blank(q.of) or q.target is not None and q.target.binding is not None and within(q.target.binding.place)]
     cells += [n.path for n in facts.notes.get('every-whens', [])] + [n.path for n, what in library_cells(facts)]
     cells += [call.path for call, callee in calls_and_names(facts) if way_to_cell(callee, facts) is not None]
+    cells += [u.path for u in facts.uses if u.binding is not None and within(u.binding.place) and matched_later(u.binding, facts) == []]
     bits = facts.notes.get('entered', []) + [call for call, callee in calls_and_names(facts) if reads_at_call(callee, facts) is not None]
     return any(any(lies_in(c, p) for c in cells) or any(lies_in(e.path, p) and bit_inside(e, inside, facts) for e in bits)
                for p in read_by(places, inside, facts)[0])

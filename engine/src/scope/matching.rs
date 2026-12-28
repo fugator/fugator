@@ -4,7 +4,6 @@
 use std::collections::HashSet;
 
 use super::{Context, Frame, Hole, NON_FINITE, Role, Step, Walk};
-use crate::civil;
 use crate::leaf::{self, Kind};
 use crate::library::Generic;
 use crate::module;
@@ -129,10 +128,12 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     /// The enum that has a case of this name, and the number of the case.
     fn case_named(&self, name: &str) -> Option<(usize, usize)> {
-        let of_an_option = || Some((self.out.option, Generic::of(name)?.case()?));
-        let of_a_weekday = || Some((self.out.weekday, civil::weekday(name)?));
+        let of_the_built_in = || {
+            let (of, case) = Generic::of(name)?.case()?;
+            Some((self.out.built_in(of), case))
+        };
         let known = self.definitions.cases.get(name).copied();
-        known.or_else(of_an_option).or_else(of_a_weekday)
+        (known.or_else(of_the_built_in)).or_else(|| self.case_of_the_library(name))
     }
 
     /// `(xfade gewichte :time t :inactive :freeze (muster ausdruck) …)` (FADE-22, FADE-23).
@@ -198,8 +199,14 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.steps.push(Step::Enter(expression, context));
     }
 
-    /// Reads the pattern of a branch and binds its names (MATCH-02), each once (MATCH-10).
-    fn pattern(&mut self, branch: usize, pattern: usize, value: usize, frame: usize) -> Vec<usize> {
+    /// Reads the pattern of a branch, or one in a `states`, and binds its names (MATCH-02), each once (MATCH-10).
+    pub(super) fn pattern(
+        &mut self,
+        branch: usize,
+        pattern: usize,
+        value: usize,
+        frame: usize,
+    ) -> Vec<usize> {
         let leaves = (pattern..self.tree.end(pattern)).filter_map(|k| Some((k, self.leaf(k)?)));
         let leaves: Vec<_> = leaves.collect();
         for (node, text) in leaves {
@@ -266,7 +273,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// What stands in a pattern and is none may be no number either (READ-20), or one that no `Float` holds.
     fn leaf_of_a_pattern(&mut self, node: usize, text: &str) {
         match leaf::kind(text) {
-            Kind::NoNumber if self.in_a_declaration(node) => self.open_at(node, part::LIBRARY),
+            Kind::NoNumber if self.may_read_a_leaf(node) => self.open_at(node, part::LIBRARY),
             Kind::NoNumber => self.found("E-BLATT-01", self.line(node)),
             Kind::Number if leaf::is_beyond_a_float(text) => self.open_at(node, NON_FINITE),
             _ => {}

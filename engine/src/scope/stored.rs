@@ -69,6 +69,7 @@ impl Walk<'_, '_> {
             self.found("E-NAME-02", line);
         }
         let start = first(&pairs, ":else");
+        let file = first(&pairs, ":file");
         let is_a_string = |node: usize| {
             let text = tree.leaf(node);
             text.is_some_and(|text| leaf::kind(text) == Kind::String)
@@ -79,7 +80,7 @@ impl Walk<'_, '_> {
         };
         let faults = [
             first(&pairs, ":type").is_none() || start.is_none(), // STORE-09
-            first(&pairs, ":file").is_some_and(|file| !is_a_string(file)), // STORE-10
+            file.is_some_and(|file| !is_a_string(file) && !self.holds_a_hole(file)), // STORE-10
             (0..pairs.len()).any(is_wrong),                      // STORE-11
         ];
         if faults.contains(&true) {

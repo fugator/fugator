@@ -176,6 +176,14 @@ fn any_key_of_its_own_will_do() {
         let program =
             |options: &str| around(&format!("(for-each [x [t 3 (- t)]{options}] {body})"));
         same(&program(""), &program(" :index i :key i"));
+        // The index begins anew in each lane around, where more or fewer elements come before.
+        let program = |options: &str| {
+            around(&format!(
+                "(for-each [y (range 4)] \
+                 (sum (for-each [x (append [] (range (mod (* t (+ y 2)) 5))){options}] {body})))"
+            ))
+        };
+        same(&program(""), &program(" :index i :key i"));
         let program = |key: &str| {
             around(&format!(
                 "(for-each [x (if odd [1 2] [2]) :key {key}] {body})"

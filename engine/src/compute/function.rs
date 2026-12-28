@@ -51,14 +51,25 @@ impl Walk<'_, '_, '_> {
     ) -> Result<bool, &'static str> {
         let (instance, id) = at;
         let args = self.arguments(id);
-        if !self.has_name(instance, used, active)
-            || args.iter().any(|&k| !self.has((instance, k), active))
-        {
+        if !self.has_name(instance, used, active) {
             return Ok(false);
         }
         let Data::Function(functions) = self.read(instance, used).data else {
             unreachable!("the checker calls only functions")
         };
+        let is_missing = |(k, &arg): (usize, &usize)| {
+            let at = (instance, arg);
+            if self.has(at, active) || !self.lacks_any {
+                return !self.has(at, active);
+            }
+            let reads = functions.iter().zip(&**active);
+            let reads = reads.map(|(&of, &on)| on && self.reads_as(of, k));
+            let reads: Vec<bool> = reads.collect();
+            !self.is_done(at, active) || reads.contains(&true) && !self.has(at, &reads)
+        };
+        if args.iter().enumerate().any(is_missing) {
+            return Ok(false);
+        }
         let given = self.given(instance, args, active);
         self.apply(at, &functions, given, active)?;
         Ok(true)
@@ -168,6 +179,12 @@ impl Walk<'_, '_, '_> {
         let tasks =
             parts.flat_map(|part| self.tasks_of(part.callee, &both(active, &part.lanes).into()));
         tasks.filter(|task| task.active.contains(&true)).collect()
+    }
+
+    /// Whether each of the functions that this place calls has a value in all of these lanes.
+    pub(super) fn has_applied(&self, at: Key, active: &[bool]) -> bool {
+        let mut parts = self.applied[&at].iter();
+        parts.all(|part| self.has(self.result_of(part.callee), &both(active, &part.lanes)))
     }
 
     /// What the functions that this place calls give, once they have computed it for these lanes.

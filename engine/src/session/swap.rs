@@ -6,7 +6,7 @@ use crate::compute::{Firm, Roots, Side, carried, ended};
 use crate::device;
 use crate::part::FAULT;
 use crate::port::{Owner, Reads};
-use crate::scope::Role;
+use crate::scope::{Reader, Role, TimelineRead};
 
 impl<'v> Version<'v> {
     pub(crate) fn side(&'v self) -> Side<'v> {
@@ -50,6 +50,10 @@ impl<'v> Version<'v> {
                     | Role::Fired(_)
                     | Role::Status { .. }
                     | Role::Look { .. }
+                    | Role::Reads(TimelineRead {
+                        by: Reader::Texture | Reader::Audio,
+                        ..
+                    })
             ) && !in_main(node)
         }) || (scoped.outside.islands.iter()).any(|island| !island.inputs.is_empty())
     }
@@ -76,9 +80,7 @@ impl Session {
                     unreachable!("every version has main")
                 };
                 let node = from.scoped.outside.islands[index].node;
-                if ended(sides[0], node, &before.cells) {
-                    lost = Firm::Yes;
-                }
+                lost = lost.max(ended(sides[0], node, &before.cells));
                 continue;
             };
             // To the model an island that goes on over a restart has computed a tick.
@@ -92,6 +94,10 @@ impl Session {
                 body: &bodies[k],
             });
             let of_island = carried(sides, roots, &before.cells, before.exact)?;
+            // Only `main` has state on the GPU, and to it the model comes first.
+            if let Some(reason) = of_island.untold.filter(|_| !confirm) {
+                return Err(reason);
+            }
             (island.cells, island.ticks) = (of_island.cells, before.ticks);
             lost = lost.max(of_island.lost);
         }

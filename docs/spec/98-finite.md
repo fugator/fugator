@@ -91,13 +91,13 @@ Eine Zelle ist, was etwas in den nächsten Tick trägt: ein Name, auf den ein `p
 Ein Wert-Port nimmt an wie eine Zelle ([[PORT-53]], [[PORT-54]]), ein Event-Port ein Event ganz oder gar nicht ([[PORT-55]]).
 
 ```python
-def sent_on(turn, entry, value):
-    """What goes out to this output of an island for the value it sends; None for nothing."""
+def sent_on(turn, port, entry, value):
+    """What goes out to this port, an output of the island or an input that show writes to, for the value it sends; None for nothing."""
     if is_finite(value):
         return value
     if is_events(entry):
         return None
-    last, start = turn.islands.went.get((turn.name, entry.name.text)), entry.get(':init')
+    last, start = turn.islands.went.get((turn.name, port)), entry.get(':init')
     begin = None if start is None else tried(init_of, start, turn, types_of(turn.islands.trees))
     begin = None if isinstance(begin, NoValue) else begin  # an :init without a value gives no part
     taken, known = cell_takes(value, last), begin if last is None else last

@@ -8,18 +8,19 @@ use super::types::{Name, Type, Types};
 use super::{Checker, NON_FINITE};
 use crate::leaf::{self, Kind};
 use crate::part::ISLAND_RASTERS;
+use crate::read::Tree;
 use crate::reading::Filter;
-use crate::scope::{Geometry, Kinds, Parts, Role};
+use crate::scope::{Geometry, Kinds, Parts, Role, Scoped};
 
 /// What the text shows as the value of an expression, in each of its branches.
 #[derive(Default)]
-pub(super) struct ShownBehind {
+pub(crate) struct ShownBehind {
     /// In one branch nobody sees it.
-    pub(super) is_unseen: bool,
+    pub(crate) is_unseen: bool,
     /// In one branch stands a hole.
-    pub(super) has_a_hole: bool,
+    pub(crate) has_a_hole: bool,
     /// What stands there in the others.
-    pub(super) literals: Vec<usize>,
+    pub(crate) literals: Vec<usize>,
 }
 
 /// The sizes that rasters come from, each as far as somebody has asked for it: none where the text does not
@@ -188,7 +189,7 @@ impl Checker<'_, '_> {
         let mut resizes: Vec<(usize, usize)> = resizes.map(|(&prev, &how)| (prev, how)).collect();
         resizes.sort_unstable();
         for (prev, how) in resizes {
-            let shown = self.shown_behind(how);
+            let shown = shown_behind(self.tree, self.scoped, how);
             let mut literals = shown.literals.iter();
             let is_another =
                 literals.any(|&k| !matches!(self.tree.leaf(k), Some(":nearest" | ":reset")));
@@ -277,53 +278,6 @@ impl Checker<'_, '_> {
         false
     }
 
-    /// What the text shows as the value here: the literal, through a name that a `let` binds, in each branch and as
-    /// the value of a `let`.
-    pub(super) fn shown_behind(&self, how: usize) -> ShownBehind {
-        let (mut todo, mut seen) = (vec![how], BTreeSet::new());
-        let mut shown = ShownBehind::default();
-        while let Some(id) = todo.pop() {
-            if !seen.insert(id) {
-                continue;
-            }
-            if let Some(text) = self.tree.leaf(id) {
-                match leaf::kind(text) {
-                    Kind::Name => match self.scoped.expression_of(self.tree, id) {
-                        Some(of) => todo.push(of),
-                        None => shown.is_unseen = true,
-                    },
-                    Kind::Number | Kind::Bool | Kind::String | Kind::Keyword => {
-                        shown.literals.push(id);
-                    }
-                    // What will stand there, nobody knows yet (HOLE-05).
-                    Kind::Blank => shown.has_a_hole = true,
-                    _ => shown.is_unseen = true,
-                }
-                continue;
-            }
-            match &self.scoped.roles[id] {
-                Role::If {
-                    then, otherwise, ..
-                } => todo.extend([*then, *otherwise]),
-                Role::Match { branches, .. } => {
-                    todo.extend(branches.iter().filter_map(|&branch| {
-                        match self.scoped.roles[branch] {
-                            Role::Branch { expression, .. } => Some(expression),
-                            _ => None,
-                        }
-                    }));
-                }
-                Role::Body { body, .. } if self.tree.head(id) == Some("let") => {
-                    todo.extend(body.last())
-                }
-                // In a `[…]` or a `{…}` nobody sees a size.
-                _ if matches!(self.tree.bracket(id), Some("[" | "{")) => shown.literals.push(id),
-                _ => shown.is_unseen = true,
-            }
-        }
-        shown
-    }
-
     /// W-HINWEIS-17 at a `sample` that filters a raster of records field by field although the program has an instance
     /// of `Lerp` for them (RASTER-75).
     fn readings_past_a_lerp(&mut self) {
@@ -409,4 +363,51 @@ fn value_of(text: &str) -> Option<Result<String, NoFloat>> {
         _ if digits.len() < text.len() => format!("-{value}"),
         _ => value,
     }))
+}
+
+/// What the text shows as the value here: the literal, through a name that a `let` binds, in each branch and as
+/// the value of a `let`.
+pub(crate) fn shown_behind(tree: &Tree<'_>, scoped: &Scoped, how: usize) -> ShownBehind {
+    let (mut todo, mut seen) = (vec![how], BTreeSet::new());
+    let mut shown = ShownBehind::default();
+    while let Some(id) = todo.pop() {
+        if !seen.insert(id) {
+            continue;
+        }
+        if let Some(text) = tree.leaf(id) {
+            match leaf::kind(text) {
+                Kind::Name => match scoped.expression_of(tree, id) {
+                    Some(of) => todo.push(of),
+                    None => shown.is_unseen = true,
+                },
+                Kind::Number | Kind::Bool | Kind::String | Kind::Keyword => {
+                    shown.literals.push(id);
+                }
+                // What will stand there, nobody knows yet (HOLE-05).
+                Kind::Blank => shown.has_a_hole = true,
+                _ => shown.is_unseen = true,
+            }
+            continue;
+        }
+        match &scoped.roles[id] {
+            Role::If {
+                then, otherwise, ..
+            } => todo.extend([*then, *otherwise]),
+            Role::Match { branches, .. } => {
+                todo.extend(
+                    branches
+                        .iter()
+                        .filter_map(|&branch| match scoped.roles[branch] {
+                            Role::Branch { expression, .. } => Some(expression),
+                            _ => None,
+                        }),
+                );
+            }
+            Role::Body { body, .. } if tree.head(id) == Some("let") => todo.extend(body.last()),
+            // In a `[…]` or a `{…}` nobody sees a size.
+            _ if matches!(tree.bracket(id), Some("[" | "{")) => shown.literals.push(id),
+            _ => shown.is_unseen = true,
+        }
+    }
+    shown
 }

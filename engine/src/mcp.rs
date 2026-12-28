@@ -63,8 +63,10 @@ const TOOLS: [Tool; 6] = [
         reads_only: true,
         says: "Checks a program and, if it has no error, computes it as fast as it goes. What happens \
                outside, the lines ;; @ of the program say, such as ;; @ 12 speed 1.5 for tick 12 of \
-               the island show, which has 120 in a second. Gives \"findings\", and \"ticks\" with the \
-               value and the effects of each tick, and pictures. An entry with \"times\" stands for so many \
+               the island show, which has 120 in a second. Gives \"findings\", \"unfinished\" where the \
+               program has holes (_) or a match lacks cases, with the type that the place of each hole \
+               expects, and \"ticks\" with the value and the effects of each tick, _ where one hangs on a \
+               hole, and pictures. An entry with \"times\" stands for so many \
                ticks one after the other whose entries read the same; where a value is cut short with …, \
                as that of a large raster is, what is left out can differ.",
         takes: &["program", "file", "others", "size", "ticks", "pictures"],

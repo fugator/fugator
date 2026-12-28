@@ -40,6 +40,15 @@ Mit 30 Hz kommt nicht in jedem Tick von `main` ein Event an; dann liest er keine
 
 Events sind im Modell eine Sammlung, aber keine Liste ([[48-for-each]]): die Werte in der Folge, in der der Tick sie liest. Ein `prev` über Events ist `E-ZUSTAND-01` ([[PREV-13]]). Sagt die Form des Ziels oder sein Typ, dass es Events sind (`has_events` in [[61-ports]]), meldet der Prüfer es, auch wo das `prev` nie rechnet. Kennt er den Typ nicht, wie den von `merge`, meldet er nichts. Für den Lauf schreibt er in dessen Typen, welche Zelle jedes `prev` liest: die des Namens, auf den es zurückblickt, sonst seine eigene ([[PREV-02]]). Trägt eine solche Zelle zu Beginn eines Ticks Events aus einem früheren, hält das Modell an (`CARRIED` in [[TICK-01]]), am Kasten `signatures` in [[20-expressions]], an dem es auch hält, wo der Prüfer die Sammlung eines `for-each` nicht sieht ([[EACH-32]]). Das gilt auch, wo das `prev` im Zweig eines `if` steht, der nicht läuft, denn die Zelle eines Namens schreibt das `let` in jedem Tick. Nur die eigene Zelle eines `prev` über einem Ausdruck ohne Namen schreibt allein dieses `prev`; steht es in einem Zweig, der nicht läuft, gibt das Modell einen Wert, wo der Satz einen Fehler verlangt. Das ist einer der bekannten Mängel im Kasten `signatures`. Was das Modell sonst mit Events tut, steht in [[61-ports]] unter „Lesen“.
 
+Meist hält es schon vor dem Lauf an, wo der Befund an dem Typ hängt, den `merge` gibt ([[61-ports]]). Hinter einem Aufruf sieht es erst der Lauf:
+
+```fuga clean open=signatures ticks=2
+(defisland takt :tick 60 :out [(e (Events Int))] (send 1 -> e))
+(let [f (fn [] (merge (port takt e)))
+      es (f)]
+  (count (prev es (f))))
+```
+
 ```python
 READ_BY_PREV = 'read by a prev'  # the run's types name each cell a prev reads, by its written place and name
 

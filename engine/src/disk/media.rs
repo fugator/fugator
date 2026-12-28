@@ -10,11 +10,12 @@ use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
 use super::watch::{Look, Place, Reads, Seen, Watch};
-use super::{Loaded, is_now, path_of};
+use super::{Loaded, is_now, is_watched, path_of};
 use crate::Size;
 use crate::command::{State, Told};
 use crate::media::{Lies, Media, Opened, Opening, Show};
 use crate::medium::{Fit, Medium, in_order, is_a_picture};
+use crate::mode::Mode;
 use crate::play::{Incoming, Peripheral};
 
 /// How long it is between two looks at a folder: each looks at every file in it.
@@ -65,6 +66,8 @@ pub(super) struct Reader {
     was_read: bool,
     /// Whether the program has it already, and this is about the next content.
     is_again: bool,
+    /// Whether it is read anew when it changes.
+    is_watched: bool,
 }
 
 impl Reader {
@@ -72,7 +75,7 @@ impl Reader {
         of: &Peripheral,
         place: Place,
         media: &Arc<dyn Media>,
-        (size, show): (Size, &Show),
+        (size, show, mode): (Size, &Show, Mode),
     ) -> Reader {
         let word = |name: &str| of.options.get(name).map(String::as_str);
         Reader {
@@ -92,6 +95,7 @@ impl Reader {
             goes_by_it: Arc::new(AtomicBool::new(of.goes_by_the_clock)),
             was_read: true,
             is_again: false,
+            is_watched: is_watched(of, mode),
         }
     }
 
@@ -205,7 +209,7 @@ impl Shown {
             Err(reason) => State::Gone(reason),
             Ok((mut reader, look, read)) => {
                 reader.was_read = !matches!(read, Some(Err(_)));
-                if shown.is_watched() {
+                if reader.is_watched {
                     shown.watches(*reader, look);
                 }
                 match read {
@@ -292,7 +296,7 @@ impl Shown {
             self.of = of.clone();
             self.path = path_of(of).unwrap_or_default();
             self.watch = None;
-            if let Some(mut reader) = reader.ok().filter(|_| self.is_watched()) {
+            if let Some(mut reader) = reader.ok().filter(|reader| reader.is_watched) {
                 reader.was_read = self.is_open;
                 let look = reader.look();
                 self.watches(reader, look);
@@ -307,11 +311,6 @@ impl Shown {
         reader.is_again = true;
         self.goes_by_the_clock = Arc::clone(&reader.goes_by_it);
         self.watch = Some(Watch::begins(reader, look));
-    }
-
-    fn is_watched(&self) -> bool {
-        let watch = self.of.options.get(":watch");
-        watch.is_none_or(|word| word != "false")
     }
 
     fn state(&self) -> State {

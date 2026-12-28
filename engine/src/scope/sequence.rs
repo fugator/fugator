@@ -119,10 +119,18 @@ impl Sequences {
             .is_some_and(|what| !matches!(what, What::Together | What::Through))
     }
 
+    /// Behind this node and before that one, each expression that a sequence computes as a whole.
+    pub(crate) fn computed_in(&self, node: usize, end: usize) -> impl Iterator<Item = usize> {
+        (node + 1..end).filter(|&node| self.is_computed(node))
+    }
+
     /// The context in which this node stands: what a sequence comes to is one of its own (STEP-37).
     pub(super) fn context(&self, node: usize, context: Context) -> Context {
         match self.is_computed(node) {
-            true => context.inside(node),
+            true => Context {
+                is_in_an_own_branch: true,
+                ..context.inside(node)
+            },
             false => context,
         }
     }

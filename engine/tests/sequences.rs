@@ -209,6 +209,20 @@ fn a_wait_for_an_option_gives_what_is_in_it() {
     }
 }
 
+/// STEP-30: before a branch that is missing a sequence comes to the value again in each tick, and what the value does goes
+/// out each time.
+#[test]
+fn a_value_without_a_branch_does_what_it_does_in_each_tick() {
+    let of = |body: &str| {
+        let ticks = ticks(body).into_iter();
+        ticks.map(|tick| tick.effects).collect::<Vec<_>>()
+    };
+    let lacks =
+        "(sequence (match (do (send n -> p) (if (< n 3) (Geh n) (Halt))) ((Halt) (wait 0.0))))";
+    let without = "(when (< n 4) (send n -> p))";
+    assert_eq!(of(lacks), of(without));
+}
+
 /// STEP-18, STEP-24: a `repeat :times` with a number goes through its steps as if they stood there that
 /// often, with new state in each round; without a number it does so for longer than the run.
 #[test]

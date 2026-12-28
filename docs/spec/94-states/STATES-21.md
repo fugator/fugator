@@ -11,7 +11,7 @@ implementation: "`named_states`, `timed_states` und `eval_state_time` in [[94-st
 
 > `(state-time x)` ist die Zeit des Zustands von `x`, einem Namen, den ein `let` an ein `states` bindet, eine `Duration`.
 
-Aus S17 des Pakets ([[ADR-0145]], P7). Das Bild braucht dieselbe Zeit wie der Automat. Nach dem Wechsel in Tick 3 beginnt sie neu:
+Aus S17 des Pakets ([[ADR-0145]], P7). Das Bild braucht dieselbe Zeit wie der Automat. Eine Ausnahme sagt [[STATES-34]]: Wo ein Ablauf das `states` nur bei der Ankunft rechnet, gibt es diese Zeit nicht. Nach dem Wechsel in Tick 3 beginnt sie neu:
 
 ```fuga clean value=0,1,2,0,1
 (defenum Z (A) (B))

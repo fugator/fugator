@@ -64,6 +64,9 @@ impl<'t, 'a> Walk<'t, 'a> {
         let Some(n) = self.counted_or_to_come(count) else {
             return self.broken(node, "E-FORM-03", items, context);
         };
+        if self.is_a_hole(count) {
+            self.under_a_hole(count);
+        }
         // Its run is state (EVERY-03), and so is the count of its beat (EVERY-14).
         self.out.roles[count] = Role::Pulse { every: n, first: 0 };
         self.site(count, context);

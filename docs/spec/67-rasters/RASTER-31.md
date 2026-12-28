@@ -135,9 +135,9 @@ class Lifted(Operator):
     """A defop that takes rasters as well: it computes texel by texel."""
 
     def __call__(self, args, run, call):
-        there = run
-        all_of([a for e, a in zip(call.items[1:] if is_call(call) else (), args)      # also one of a parameter _: its size is that of the call (RASTER-30)
-                if run.types.get(written(e.path), '').startswith(('(Texture ', '(Volume '))])
+        there, given = run, [(run.types.get(written(e.path), ''), a) for e, a in zip(call.items[1:] if is_call(call) else (), args)]
+        all_of([a for typ, a in given if typ.startswith(('(Texture ', '(Volume '))])      # also one of a parameter _: its size is that of the call (RASTER-30)
+        args = [Raster((), (a,)) if isinstance(a, NoValue) and typ.startswith('(GpuValue ') else a for typ, a in given] + [*args[len(given):]]    # one of the GPU, too
         if any(isinstance(a, Raster) for a in args):     # lifted, its body is a GPU body (GPU-05)
             whole_kernel(call, run)
             there = in_gpu_body(run)
@@ -148,7 +148,7 @@ class Lifted(Operator):
 def texel_operators(trees):
     """The names of the defops that are lifted."""
     t = typing(gather(trees))
-    return {t.signatures[node.path].name for node, b in t.facts.notes.get('defops', []) if node.path in t.signatures and texel_operator(t.signatures[node.path], t)}
+    return {t.signatures[node.path].name for node in meant_operators(t.facts).values() if node.path in t.signatures and texel_operator(t.signatures[node.path], t)}
 
 
 def lifted_operators(trees, env):

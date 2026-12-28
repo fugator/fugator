@@ -41,6 +41,13 @@ Ein Wert auf der GPU braucht dafür kein `readback`:
   (fill (rel 1.0) (mean a :else 0.0)))
 ```
 
+Holt ihn eins, ist er eine Zahl der CPU. Der Wert von `fill` steht auf oberster Ebene, nicht in einem GPU-Körper ([[GPU-49]]):
+
+```fuga clean value=2x1[0.0;0.0],2x1[0.5;0.5] size=2x1
+(let [a (generate (rel 1.0) (fn [p] p.uv.x))]
+  (fill (rel 1.0) (readback (mean a :else 0.0) 0.0)))
+```
+
 Der Wert hat einen Texel-Typ ([[GPU-84]]) und ist kein Bild, die Größe eine Größe, und im GPU-Körper entsteht kein Raster ([[GPU-83]]):
 
 ```fuga finding=E-TYP-09@1 size=2x1
@@ -90,6 +97,6 @@ def type_fill(node, t):
 
 @form('fill')
 def eval_fill(node, env, run):
-    size, value = [evaluate(a, env, in_gpu_body(run)) for a in node.items[1:]]
-    return raster(size.dims, copies(value, texels_in(size.dims)))
+    size, value = [evaluate(a, env, run) for a in node.items[1:]]
+    return raster(size.dims, copies(ON_GPU[0](value), texels_in(size.dims)))      # of a value on the GPU its texel (GPU-79)
 ```

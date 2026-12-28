@@ -8,20 +8,23 @@
 //! order.
 
 use std::collections::btree_map::Entry as At;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::rc::Rc;
 
 use super::each::Arranged;
 use super::formula::Known;
-use super::instances::{Frames, Lanes};
+use super::habit::Habit;
+use super::instances::{Frames, Lanes, TOP};
 use super::readback::Held;
 use super::renew::OUTERMOST;
+use super::resized::Unread;
 use super::stands::{Restless, Stood};
 use crate::Value;
-use crate::column::{Column, Names};
+use crate::column::{Column, Data, Names};
 use crate::identity::Id;
+use crate::scope::{Reader, Role, Scoped};
 
 /// The number of an instance and a written place in the program.
 pub(super) type Key = (usize, usize);
@@ -227,6 +230,8 @@ pub(super) enum Standing {
     Over(i128),
     /// It is in a `repeat` that has so many rounds behind this one (STEP-24).
     Rounds(i32),
+    /// It stands before this one, or before what a form asks there, for lack of a value (STEP-30, STEP-31).
+    Before,
 }
 
 impl Standing {
@@ -234,9 +239,40 @@ impl Standing {
     pub(super) fn ago(self) -> Option<i128> {
         match self {
             Standing::Since(ago) | Standing::Over(ago) => Some(ago),
-            Standing::Not | Standing::Lasting | Standing::Rounds(_) => None,
+            Standing::Not | Standing::Lasting | Standing::Rounds(_) | Standing::Before => None,
         }
     }
+}
+
+/// What a `states` holds (STATES-13, STATES-19).
+#[derive(Clone, Debug)]
+pub(super) struct Automaton {
+    /// The state that holds; the lanes that are active are those that have begun.
+    pub(super) state: Column,
+    /// For how long it does, in units of show time.
+    pub(super) time: Vec<i128>,
+    /// The events that wait in each lane.
+    pub(super) waiting: Vec<Vec<Value>>,
+    /// The states that held before it in each lane, the last one first, and for how long: of those that every
+    /// pattern fits alike only the last. Each is a value of one lane.
+    pub(super) past: Vec<Vec<(Data, i128)>>,
+}
+
+impl Automaton {
+    /// Whether it has begun in any lane.
+    pub(super) fn has_begun(&self) -> bool {
+        self.state.active.contains(&true)
+    }
+}
+
+/// What a `states` holds in one of its lanes, for one who looks at it.
+pub(crate) struct Holding {
+    pub(crate) node: usize,
+    pub(crate) state: Value,
+    /// For how long, in units of show time.
+    pub(crate) time: i128,
+    /// The line that it took last, and how many ticks ago.
+    pub(crate) taken: Option<(usize, u64)>,
 }
 
 /// What the state of a program holds between two ticks, each at its place.
@@ -246,6 +282,9 @@ pub(crate) struct Cells {
     ways: BTreeMap<Way, usize>,
     /// For the instance of a `for-each`, the element in each of its lanes; none in a free one.
     pub(super) elements: BTreeMap<usize, Vec<Option<Element>>>,
+    /// Of the elements that a swap gave to a `for-each` with a value that it found by its content the lanes: to the new
+    /// version they were not there, so each is new to it when it runs next (SWAP-60, EACH-14).
+    pub(super) came: BTreeMap<usize, Vec<bool>>,
     /// How these stood when the `for-each` ran last, as long as no lane of it has lost one since.
     pub(super) arranged: BTreeMap<usize, Arranged>,
     /// The cells of names, of `prev` and of the operators with state (STATE-02), and the value each `every-when`
@@ -256,7 +295,7 @@ pub(crate) struct Cells {
     /// How many activations each `pulse-every` has counted (EVERY-14).
     pub(super) counts: BTreeMap<Key, Vec<u64>>,
     /// For each `every-when` the show time since its last run (EVERY-07).
-    pub(super) sums: BTreeMap<Key, Vec<i128>>,
+    pub(super) sums: BTreeMap<Key, Vec<Option<i128>>>,
     /// The bit of each branch of an `if` or an `xfade` (ENTER-04).
     pub(super) branches: BTreeMap<Key, Vec<Branch>>,
     /// For each `xfade` with a `:time` the cases that have a weight, in the order of the enum.
@@ -265,6 +304,11 @@ pub(crate) struct Cells {
     pub(super) retained: BTreeMap<Key, Retained>,
     /// Where each `sequence` stands: how in each of its steps. One that has begun stands in one of them.
     pub(super) steps: BTreeMap<Key, Vec<Standing>>,
+    /// What each `states` holds.
+    pub(super) automata: BTreeMap<Key, Automaton>,
+    /// The line that each `states` has taken last in each lane, and in which tick. Nothing in the program reads it, and
+    /// no other version takes it over: it is for [`Cells::states`].
+    pub(super) taken: BTreeMap<Key, Vec<Option<(usize, u64)>>>,
     /// For a context and an `every-when` in it, the tick in which the body ran last (ENTER-08): it has seen the context
     /// if that was not entered since; at the place of the context, so a reset around it takes it away (ENTER-06) and one
     /// inside it does not (ENTER-07).
@@ -279,10 +323,19 @@ pub(crate) struct Cells {
     pub(super) forced: BTreeMap<Key, Vec<bool>>,
     /// The highest generation of a place of a pool that fell away with a swap (SWAP-31).
     pub(super) dropped: u32,
+    /// The rasters in the cells whose size the last swap changed, as long as they are anywhere (SWAP-64).
+    pub(super) unread: BTreeMap<Key, Vec<Unread>>,
+    /// All cells in which it changed the size of one.
+    pub(super) resized: BTreeSet<Key>,
+    /// Whether anything has read a list from such a cell, after this swap or an earlier one: that is no list to the model any
+    /// more, and it writes it in another way (#857).
+    pub(super) lists_read: bool,
     /// What stands (`71-incremental`). It is no state: without it the next tick computes the same anew.
     pub(super) stood: BTreeMap<Key, Stood>,
     /// What was found changed each time.
     pub(super) restless: BTreeMap<Key, Restless>,
+    /// What the ticks have found out of the body of each `for-each`. It is no state either.
+    pub(super) habits: BTreeMap<Key, Habit>,
     /// What the ticks have found out of each node of the program. It is no state either.
     pub(super) known: Vec<Known>,
     /// The memory of the instances of the tick before.
@@ -317,6 +370,45 @@ impl Cells {
         self.ticks > 0
     }
 
+    /// What each `states` holds in each context in which it has begun, in an order that stays.
+    pub(crate) fn states(&self) -> impl Iterator<Item = Holding> {
+        self.automata.iter().flat_map(move |(at, held)| {
+            let taken = self.taken.get(at);
+            let lanes = held.state.active.iter().enumerate();
+            let lanes = lanes.filter(|&(_, &has_begun)| has_begun);
+            lanes.map(move |(lane, _)| {
+                let taken = taken.and_then(|of| *of.get(lane)?);
+                Holding {
+                    node: at.1,
+                    state: held.state.data.outline(lane),
+                    time: held.time[lane],
+                    taken: taken.map(|(line, tick)| (line, (self.ticks - tick).saturating_sub(1))),
+                }
+            })
+        })
+    }
+
+    /// Where each `playhead` stands in each context in which it has begun, with the number of its `Timeline`, in an order
+    /// that stays.
+    pub(crate) fn heads(&self, scoped: &Scoped) -> impl Iterator<Item = (usize, i128)> {
+        self.values.iter().flat_map(|((_, node), held)| {
+            let of = match &scoped.roles[*node] {
+                Role::Reads(of) if of.by == Reader::Playhead => of.of,
+                _ => None,
+            };
+            // It is a pair of the place and whether `:leave` was true.
+            let lanes = of.map_or(0, |_| held.active.len());
+            let lanes = (0..lanes).filter(|&lane| held.active[lane]);
+            lanes.filter_map(move |lane| {
+                let place = match held.data.fields().first()?.value(lane) {
+                    Value::ShowTime(place) => place,
+                    _ => return None,
+                };
+                Some((of?.0, place))
+            })
+        })
+    }
+
     /// The calls and the `for-each` that have an instance in this one, each with its number.
     pub(super) fn calls(&self, instance: usize) -> impl Iterator<Item = (usize, usize)> {
         let calls = self.ways.range((instance, 0)..=(instance, usize::MAX));
@@ -329,6 +421,48 @@ impl Cells {
             .iter()
             .map(|(&way, &callee)| (callee, way))
             .collect()
+    }
+
+    /// The elements of the `for-each` around this lane of an instance, the innermost first, by their keys and their ranks;
+    /// `around` leads to them ([`Cells::around`]).
+    pub(super) fn keys_around(
+        &self,
+        around: &HashMap<usize, Way>,
+        (mut instance, mut lane): (usize, usize),
+    ) -> Vec<(ElementKey, usize)> {
+        let mut keys = Vec::new();
+        loop {
+            let element = self
+                .elements
+                .get(&instance)
+                .and_then(|of| of.get(lane)?.as_ref());
+            if let Some(element) = element {
+                keys.push((element.key.clone(), element.rank));
+                lane = element.around;
+            }
+            let Some(&(outside, _)) = around.get(&instance) else {
+                return keys;
+            };
+            instance = outside;
+        }
+    }
+
+    /// The rasters in this lane of a cell that have waited since a swap for a `prev` that reads them behind this field path.
+    pub(super) fn waiting<'c>(
+        &'c self,
+        (at, lane): (Key, usize),
+        path: &'c str,
+    ) -> impl Iterator<Item = &'c Unread> {
+        let all = self.unread.get(&at).map_or(&[][..], |all| all);
+        let is_over = all.iter().any(|of| of.is_over);
+        let keys = is_over.then(|| self.keys_around(&self.around(), (at.0, lane)));
+        all.iter().filter(move |of| {
+            *of.fields == *path
+                && match of.is_over {
+                    true => keys.as_ref() == Some(&of.keys),
+                    false => of.lane == lane,
+                }
+        })
     }
 
     /// The lanes in which a form or a name holds something at this place.
@@ -344,6 +478,7 @@ impl Cells {
         };
         let columns = self.values.get(&at).map(|cell| &**cell).into_iter();
         let columns = columns.chain(self.retained.get(&at).map(|of| &of.values));
+        let columns = columns.chain(self.automata.get(&at).map(|of| &of.state));
         let fades = self.fades.get(&at).into_iter().flatten();
         for column in columns.chain(fades.map(|of| &of.value)) {
             holds(&mut column.active.iter().copied());
@@ -368,7 +503,8 @@ impl Cells {
         }
     }
 
-    /// What a form or a name holds at this place in the other cells comes to what is here, in other lanes.
+    /// What a form or a name holds at this place in the other cells comes to what is here, in other lanes; not what a
+    /// `states` holds, which never lies on the GPU (STATES-24).
     pub(super) fn join_at(&mut self, at: Key, other: &Cells) {
         fn join<T: Clone + Default>([mine, theirs]: [&mut Vec<T>; 2], lanes: &[bool]) {
             mine.resize(mine.len().max(theirs.len()), T::default());
@@ -547,6 +683,13 @@ impl Cells {
             }
             let range = (instance, range.start)..(instance, range.end);
             self.take_away(range.clone(), &lanes);
+            for of in self
+                .unread
+                .range_mut(range.clone())
+                .flat_map(|(_, all)| all)
+            {
+                of.is_over |= lanes.get(of.lane) == Some(&true);
+            }
             if end {
                 self.stood
                     .extract_if(range, |_, stood| stood.ends_in(&lanes))
@@ -615,7 +758,17 @@ impl Cells {
         now: Vec<Element>,
         active: &[bool],
     ) -> (Vec<usize>, Vec<bool>) {
-        self.lanes_of(instance, now, |of| active[of.around], usize::MAX)
+        let (lanes, mut new) = self.lanes_of(instance, now, |of| active[of.around], usize::MAX);
+        if let Some(mut came) = self.came.remove(&instance) {
+            came.resize(new.len(), false);
+            for &lane in &lanes {
+                new[lane] |= std::mem::take(&mut came[lane]);
+            }
+            if came.contains(&true) {
+                self.came.insert(instance, came);
+            }
+        }
+        (lanes, new)
     }
 
     /// The same where the elements have no state, so that only what stands in them would be lost: each lane has one of
@@ -745,6 +898,160 @@ impl Cells {
         }
     }
 
+    /// The same cells with the elements of the loops in other lanes: those that two loops, as deep in others as each other,
+    /// both have are in the same lane, and any others are not.
+    pub(super) fn with_common_lanes(&self) -> Cells {
+        let mut out = self.clone();
+        let mut known: Vec<HashMap<Element, usize>> = Vec::new();
+        let mut inside = vec![(TOP, 0)];
+        while let Some((instance, deep)) = inside.pop() {
+            for (_, callee) in self.calls(instance) {
+                if !self.elements.contains_key(&callee) {
+                    inside.push((callee, deep));
+                    continue;
+                }
+                if known.len() == deep {
+                    known.push(HashMap::new());
+                }
+                out.gives_lanes(callee, &mut known[deep]);
+                inside.push((callee, deep + 1));
+            }
+        }
+        out
+    }
+
+    /// Each element of this instance of a `for-each` goes to its lane there, a new one to the next.
+    fn gives_lanes(&mut self, instance: usize, known: &mut HashMap<Element, usize>) {
+        let elements = self.elements.remove(&instance).unwrap_or_default();
+        let free = elements.len();
+        let mut from = Vec::new();
+        let mut there = Vec::new();
+        for (lane, element) in elements.into_iter().enumerate() {
+            let Some(element) = element else {
+                continue;
+            };
+            let next = known.len();
+            let to = *known.entry(element.clone()).or_insert(next);
+            if to >= from.len() {
+                from.resize(to + 1, free);
+                there.resize(to + 1, None);
+            }
+            (from[to], there[to]) = (lane, Some(element));
+        }
+        // One lane more, which is free, for all of which it has none.
+        self.grow(instance, free + 1);
+        self.take_lanes(instance, &from);
+        self.elements.insert(instance, there);
+    }
+
+    /// Each lane of this instance of a `for-each`, and of all that is called from there, is now the one that had this
+    /// number.
+    fn take_lanes(&mut self, instance: usize, from: &[usize]) {
+        fn take<T: Clone + Default>(of: &mut Vec<T>, from: &[usize]) {
+            let there = |&lane: &usize| of.get(lane).cloned().unwrap_or_default();
+            *of = from.iter().map(there).collect();
+        }
+        self.move_lanes(instance, from, from.iter().max().map_or(0, |lane| lane + 1));
+        let mut inside = vec![instance];
+        while let Some(instance) = inside.pop() {
+            let range = (instance, 0)..=(instance, usize::MAX);
+            let calls = self.ways.range(range.clone()).map(|(_, &callee)| callee);
+            inside.extend(calls.filter(|callee| !self.elements.contains_key(callee)));
+            for (_, column) in self.values.range_mut(range.clone()) {
+                *column = column.over(from).into();
+            }
+            for (_, held) in self.readbacks.range_mut(range.clone()) {
+                held.take_lanes(from);
+            }
+            for (_, counts) in self.counts.range_mut(range.clone()) {
+                take(counts, from);
+            }
+            for (_, sums) in self.sums.range_mut(range.clone()) {
+                take(sums, from);
+            }
+            for (_, forced) in self.forced.range_mut(range.clone()) {
+                take(forced, from);
+            }
+            for fading in self.fades.range_mut(range.clone()).flat_map(|(_, of)| of) {
+                fading.value = fading.value.over(from);
+                take(&mut fading.weight, from);
+            }
+            for (_, retained) in self.retained.range_mut(range.clone()) {
+                retained.values = retained.values.over(from);
+                take(&mut retained.entries, from);
+            }
+            for (_, held) in self.automata.range_mut(range.clone()) {
+                held.state = held.state.over(from);
+                take(&mut held.time, from);
+                take(&mut held.waiting, from);
+                take(&mut held.past, from);
+            }
+            for (_, taken) in self.taken.range_mut(range.clone()) {
+                take(taken, from);
+            }
+            for (_, standing) in self.steps.range_mut(range.clone()) {
+                take(standing, from);
+            }
+            for (_, unread) in self.unread.range_mut(range) {
+                unread.retain_mut(|of| {
+                    let there = from.iter().position(|&lane| lane == of.lane);
+                    of.lane = there.unwrap_or(of.lane);
+                    of.is_over || there.is_some()
+                });
+            }
+            let contexts = ((instance, 0), (0, 0))..((instance + 1, 0), (0, 0));
+            for (_, seen) in self.seen.range_mut(contexts) {
+                take(seen, from);
+            }
+        }
+        if let Some(came) = self.came.get_mut(&instance) {
+            take(came, from);
+        }
+    }
+
+    /// Whether this instance of a `for-each` has elements.
+    pub(super) fn has_any(&self, instance: usize) -> bool {
+        let elements = self.elements.get(&instance);
+        elements.is_some_and(|of| of.iter().any(Option::is_some))
+    }
+
+    /// Whether this instance of a `for-each` has all these elements, each in its lane.
+    pub(super) fn has_elements(&self, instance: usize, elements: &[Option<Element>]) -> bool {
+        let there = self.elements.get(&instance).map_or(&[][..], |of| &of[..]);
+        let mut elements = elements.iter().enumerate();
+        elements.all(|(lane, of)| of.is_none() || there.get(lane) == Some(of))
+    }
+
+    /// The elements of one instance come to those that another one has: whatever lies in one of their lanes there belongs to
+    /// the same element. What comes was not there to the new version. False where two lie in the same lane, or one in
+    /// two.
+    pub(super) fn come_to(&mut self, instance: usize, elements: &[Option<Element>]) -> bool {
+        let there = self.elements.entry(instance).or_default();
+        let lanes = there.len().max(elements.len());
+        there.resize(lanes, None);
+        let known: HashMap<&Element, usize> = (there.iter().enumerate())
+            .filter_map(|(lane, of)| Some((of.as_ref()?, lane)))
+            .collect();
+        let mut comes = Vec::new();
+        for (lane, element) in elements.iter().enumerate() {
+            let Some(element) = element else {
+                continue;
+            };
+            match (&there[lane], known.get(element)) {
+                (_, Some(&other)) if other == lane => {}
+                (None, None) => comes.push(lane),
+                _ => return false,
+            }
+        }
+        let came = self.came.entry(instance).or_default();
+        came.resize(lanes, false);
+        for lane in comes {
+            (there[lane], came[lane]) = (elements[lane].clone(), true);
+        }
+        self.grow(instance, lanes);
+        true
+    }
+
     /// Gives this instance of a `for-each` and all that is called from there this many lanes; the
     /// new ones have no state.
     fn grow(&mut self, instance: usize, lanes: usize) {
@@ -764,7 +1071,7 @@ impl Cells {
                 counts.resize(lanes, 0);
             }
             for (_, sums) in self.sums.range_mut(range.clone()) {
-                sums.resize(lanes, 0);
+                sums.resize(lanes, None);
             }
             for (_, bits) in self.branches.range_mut(range.clone()) {
                 bits.resize(lanes, Branch::default());
@@ -777,8 +1084,14 @@ impl Cells {
                 retained.values.grow(lanes);
                 retained.entries.resize(lanes, Vec::new());
             }
-            for (_, standing) in self.steps.range_mut(range) {
+            for (_, standing) in self.steps.range_mut(range.clone()) {
                 standing.resize(lanes, Standing::Not);
+            }
+            for (_, automaton) in self.automata.range_mut(range) {
+                automaton.state.grow(lanes);
+                automaton.time.resize(lanes, 0);
+                automaton.waiting.resize(lanes, Vec::new());
+                automaton.past.resize(lanes, Vec::new());
             }
             let contexts = ((instance, 0), (0, 0))..((instance + 1, 0), (0, 0));
             for (_, seen) in self.seen.range_mut(contexts) {
@@ -822,6 +1135,11 @@ impl Cells {
             !cases.is_empty()
         });
         clear(&mut self.retained, range.clone(), |of| rest(&mut of.values));
+        clear(&mut self.automata, range.clone(), |of| {
+            off(&mut of.waiting, lanes);
+            off(&mut of.past, lanes);
+            rest(&mut of.state)
+        });
         // Where one lane goes on, the others begin with what a place without state has.
         let some_go_on = lanes.contains(&false);
         clear(&mut self.counts, range.clone(), |held| {
@@ -830,7 +1148,7 @@ impl Cells {
         });
         clear(&mut self.sums, range.clone(), |held| {
             off(held, lanes);
-            some_go_on
+            held.iter().any(Option::is_some)
         });
         clear(&mut self.branches, range.clone(), |held| {
             off(held, lanes);
@@ -856,7 +1174,6 @@ mod tests {
     use fugator::{Outcome, Program, Recording, run_in_blocks};
 
     use super::*;
-    use crate::column::Data;
 
     thread_local! {
         /// How often the lanes of elements were looked for on this thread.
@@ -913,7 +1230,7 @@ mod tests {
         let mut cells = Cells::default();
         let (first, new) = cells.elements_of(1, elements(&[5, 6, 7]), &[true]);
         assert_eq!(new, [true; 3]);
-        let state = Column::new(Data::Int(vec![1, 2, 3]), vec![true; 3]);
+        let state = Column::new(Data::Int(vec![1, 2, 3].into()), vec![true; 3]);
         cells.values.insert((1, 0), state.into());
 
         let (then, new) = cells.elements_of(1, elements(&[8, 7, 5]), &[true]);

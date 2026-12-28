@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use super::types::{ANY, Name, Type};
 use super::waiting::Later;
-use super::{Cell, Checker, MISFIT, Step};
+use super::{Before, Cell, Checker, MISFIT, Step};
 use crate::scope::{Cases, Role, Target};
 
 impl Checker<'_, '_> {
@@ -19,20 +19,34 @@ impl Checker<'_, '_> {
     }
 
     /// A `cond` with several cases: each condition is that of an `if`, and the values get their type together, like the
-    /// branches of a `match` (COND-06). The `if` of a later case has no type of its own.
-    pub(super) fn choice_of_cases(&mut self, id: usize, cases: &Cases) -> Type {
-        for &condition in &cases.conditions {
-            self.condition(condition);
+    /// branches of a `match` (COND-06). The `if` of a later case has no type of its own. Each fits the values before it
+    /// as soon as it has its type: a `prev` in a later one lets the checks run that wait.
+    pub(super) fn enter_cases(&mut self, id: usize, cases: &Cases) {
+        self.steps.push(Step::Leave(id));
+        for &value in cases.values.iter().rev() {
+            self.steps.push(Step::Value(id, value));
+            self.steps.push(Step::Enter(value));
+        }
+        for &condition in cases.conditions.iter().rev() {
+            self.steps.push(Step::Condition(id, condition));
+            self.steps.push(Step::Enter(condition));
         }
         let of = self.types.var(self.line(id));
-        let mut fit = true;
-        for &value in &cases.values {
-            fit &= self.expect(of, self.typ(value), value, MISFIT);
+        self.conds.insert(id, (of, true));
+    }
+
+    pub(super) fn value_of_a_case(&mut self, form: usize, value: usize) {
+        let (of, _) = self.conds[&form];
+        if !self.expect(of, self.typ(value), value, MISFIT) {
+            self.conds.insert(form, (of, false));
         }
+    }
+
+    pub(super) fn choice_of_cases(&mut self, id: usize) -> Type {
         // Where they do not fit, only that is a finding (TYPE-25).
-        match fit {
-            true => self.no_function(of, id),
-            false => ANY,
+        match self.conds.remove(&id).expect("its cases are behind") {
+            (of, true) => self.no_function(of, id),
+            (_, false) => ANY,
         }
     }
 
@@ -53,8 +67,7 @@ impl Checker<'_, '_> {
             Target::Expression(node) | Target::Unsaid(node) => Step::Enter(node),
         });
         if let Some(start) = start {
-            let (literals, names) = (self.literals.len(), self.names.len());
-            self.steps.push(Step::Started(id, literals, names));
+            self.steps.push(Step::Started(id, self.met_so_far()));
             self.steps.push(Step::Enter(start));
         }
     }
@@ -97,12 +110,23 @@ impl Checker<'_, '_> {
             .any(|&(_, form)| form.is_none_or(|form| !self.lies_in(form, start)))
     }
 
+    /// What the walk has met by now.
+    pub(super) fn met_so_far(&self) -> Before {
+        Before {
+            literals: self.literals.len(),
+            names: self.names.len(),
+            calls: self.computed.len(),
+        }
+    }
+
     /// What stands at this place alone gives a type, that of a cell or of a Control (PREV-07, SRC-25): nothing outside
     /// fixes what is open in it, but for what an expression in a hole there says (TYPE-35), and a number without a point
-    /// is an `Int` (PREV-08). The literals from this one on stand there.
-    pub(super) fn fixed_alone(&mut self, of: Type, place: usize, literals: usize) {
+    /// is an `Int` (PREV-08). What came behind these stands there.
+    pub(super) fn fixed_alone(&mut self, of: Type, place: usize, before: Before) {
         let free = self.left_to_holes(place);
-        let mut literals = self.literals_since(literals);
+        self.raised_beside(before.calls, &free);
+        self.errors_left_open([of], &free);
+        let mut literals = self.literals_since(before.literals);
         literals.retain(|&(_, of)| self.types.root(of).is_none_or(|v| !free.contains(&v)));
         self.are_ints(&literals);
         if self.types.has_open(of) && !self.types.has_function(of) {
@@ -120,15 +144,15 @@ impl Checker<'_, '_> {
     /// The start value of a `prev` has its type: where it names nothing from outside, that is the type of
     /// the cell now, else an earlier round has found it. Where a hole stands in it, what the `prev` writes says more of
     /// it, and so does each use of the cell (TYPE-35).
-    pub(super) fn started(&mut self, id: usize, literals: usize, names: usize) {
+    pub(super) fn started(&mut self, id: usize, before: Before) {
         let Role::Prev { start, .. } = self.scoped.roles[id] else {
             unreachable!("a prev")
         };
         let start = start.expect("it has one");
         let own = self.typ(start);
-        self.meet_since(names);
+        self.meet_since(before.names);
         if !self.names_from_outside(start) {
-            self.fixed_alone(own, start, literals);
+            self.fixed_alone(own, start, before);
         }
         let open = self.types.open(own);
         let is_beside_a_hole = !open.is_empty() && {

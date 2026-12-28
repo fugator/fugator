@@ -219,18 +219,21 @@ fn writes_whole(file: &Path, text: &str) -> io::Result<()> {
 
 /// The point from which the place of a node is counted that lies with no other: it stays where it is on the sheet's
 /// ground, however far the sheet reaches.
-pub fn ground(graph: &Graph, layout: &Layout, node: usize) -> Point {
+pub(super) fn ground(graph: &Graph, layout: &Layout, node: usize) -> Point {
     let point = layout.point_of(graph.nodes[node].parent);
     point.unwrap_or_else(|| corner(graph, layout, node))
+}
+
+/// Whether a node is this one, or lies with it, so that it goes where that one goes.
+pub(super) fn goes_with(graph: &Graph, k: usize, node: usize) -> bool {
+    std::iter::successors(Some(k), |&k| graph.nodes[k].with).any(|k| k == node)
 }
 
 /// The upper left corner around all that lies beside a node in its region, or on the sheet, and does not go with it, so
 /// that it is the same wherever one puts the node; that of the node itself where it is alone.
 fn corner(graph: &Graph, layout: &Layout, node: usize) -> Point {
     let nodes = &graph.nodes;
-    let goes_with =
-        |k: usize| std::iter::successors(Some(k), |&k| nodes[k].with).any(|k| k == node);
-    let stays = |&k: &usize| nodes[k].parent == nodes[node].parent && !goes_with(k);
+    let stays = |&k: &usize| nodes[k].parent == nodes[node].parent && !goes_with(graph, k, node);
     let corners = (0..nodes.len()).filter(stays);
     let corners = corners.map(|k| layout.boxes[k].corner());
     let corner = corners.reduce(|a, b| Point {

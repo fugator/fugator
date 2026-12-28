@@ -107,6 +107,37 @@ Nennt eine Form keinen Teil, ist das der einzige Fehler an ihr ([[TYPE-25]]):
 (let [x (None) a (track stueck.wnd x)] 1)
 ```
 
+Heißen zwei Timelines gleich, ist nur das der Fehler ([[LINE-01]]); lesen lassen sich die Teile von beiden:
+
+```fuga finding=E-NAME-02@2
+(Timeline stueck (Track wind (Key 0:00 0.0)))
+(Timeline stueck (Track hell (Key 0:00 0.0)))
+(+ (track stueck.wind (seconds 1.0)) (track stueck.hell (seconds 1.0)))
+```
+
+Welche der beiden Spuren eines Namens gemeint ist, sagt nichts; ihr Typ ist darum kein zweiter Fehler ([[TYPE-36]]):
+
+```fuga finding=E-NAME-02@2
+(Timeline stueck (Track wind (Key 0:00 0)))
+(Timeline stueck (Track wind (Key 0:00 true)))
+(if (track stueck.wind (seconds 1.0)) 1 2)
+```
+
+```fuga finding=E-NAME-02@3
+(Timeline stueck
+  (Track wind (Key 0:00 0))
+  (Track wind (Key 0:00 true)))
+(if (track stueck.wind (seconds 1.0)) 1 2)
+```
+
+Eine Spur, in der `Key` und `Clip` stehen, ist falsch geschrieben ([[LINE-05]]), und auch das ist der einzige Fehler:
+
+```fuga finding=E-TIMELINE-01@2
+(Video wal :file "wal.mp4")
+(Timeline stueck (Track wind (Key 0:00 0.0) (Clip wal 0:10)))
+(track stueck.wind (seconds 1.0))
+```
+
 Was nichts liest, hat auch keinen Typ; der Befund steht darum auch bei denen der Typen, und eine Zusage rechnet ein solches Programm nicht ([[ZS-30]]):
 
 ```pycon
@@ -133,7 +164,8 @@ def readable(head, facts):
 
 def reads_it(head, track, facts):
     """Can this form read this Track? What is not written as it must be, its own rule reports."""
-    if any(is_form(e, 'Key' if READS_TRACK[head] == 'Clip' else 'Clip') for e in track.items[2:]):
+    pieces = [e.items[0].text for e in track.items[2:] if is_form(e, 'Key') or is_form(e, 'Clip')]
+    if pieces and READS_TRACK[head] not in pieces:
         return False
     kinds = [kind_of(clip.args[0].text, facts) for clip in pieces_in(track, 'Clip')]
     return head == 'track' or all(kind in GIVES[head] for kind in kinds if kind in CLIPS)

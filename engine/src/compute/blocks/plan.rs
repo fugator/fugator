@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 
+use super::registers::Registers;
 use super::{Around, Here, Lanes};
 use crate::kernel::{Field, Kernel, Kind, Need, Scalar, Step};
 use crate::library::Head;
@@ -72,6 +73,10 @@ pub(super) struct Plan<'k> {
     /// to do either.
     pub(super) behind: Vec<usize>,
     needs: Vec<Vec<Need>>,
+    /// From which step on one has to know which texels need it, to say that of the marks of the notes; and how
+    /// many steps those are. Every texel needs the marks before it.
+    noted_from: usize,
+    pub(super) to_note: usize,
     /// The middles of the texels along a row (RASTER-11), where the kernel reads them and there are not too
     /// many: it takes longer to compute one than most steps.
     pub(super) middles: Vec<f32>,
@@ -151,7 +156,11 @@ impl<'k> Plan<'k> {
                 }
             }
         }
-        let (guards, guard) = guards(&needs);
+        // What a note gives is computed for every texel: a guard goes by what the values need.
+        let (guards, guard) = match kernel.gives() {
+            (_, []) => guards(&needs),
+            _ => guards(&kernel.needs_with_the_notes()),
+        };
         let mut takes_a_mark = vec![false; steps.len()];
         for by in kernel.asks().iter().flat_map(|&mark| &needs[mark]) {
             takes_a_mark[by.by] = true;
@@ -195,6 +204,14 @@ impl<'k> Plan<'k> {
             false => 0,
         };
         let middles = (0..row).map(|texel| super::middle(texel, row));
+        let (_, notes) = kernel.gives();
+        let always = match notes {
+            [] => Vec::new(),
+            _ => kernel.always_needed(outside.values),
+        };
+        let marks = notes.iter().map(|note| note.mark);
+        let noted_from = marks.filter(|&mark| !always[mark]).min();
+        let noted_from = noted_from.unwrap_or(steps.len());
         Plan {
             kernel,
             registers,
@@ -213,6 +230,8 @@ impl<'k> Plan<'k> {
             known,
             behind,
             needs,
+            to_note: steps.len() - noted_from,
+            noted_from,
             middles: middles.collect(),
         }
     }
@@ -249,10 +268,21 @@ impl<'k> Plan<'k> {
         guessed: &[Guessed<N>],
         holds: impl Fn(Register) -> &'r Lanes<bool, N>,
     ) -> Vec<Lanes<bool, N>> {
+        self.needed_from(0, lanes, guessed, holds)
+    }
+
+    /// The same for the steps from this one on; of those before it, it says nothing.
+    fn needed_from<'r, const N: usize>(
+        &self,
+        first: usize,
+        lanes: usize,
+        guessed: &[Guessed<N>],
+        holds: impl Fn(Register) -> &'r Lanes<bool, N>,
+    ) -> Vec<Lanes<bool, N>> {
         let last = self.needs.len() - 1;
         let mut needed = vec![[false; N]; last + 1];
         needed[last][..lanes].fill(true);
-        for step in (0..last).rev() {
+        for step in (first..last).rev() {
             let mut on = [false; N];
             for need in &self.needs[step] {
                 let by = self.under(&needed[need.by], need, &holds);
@@ -264,6 +294,29 @@ impl<'k> Plan<'k> {
             needed[step] = on;
         }
         needed
+    }
+
+    /// For each note the lanes that need its mark, once a block has said that each lane has what it needs.
+    pub(super) fn noted<const N: usize>(
+        &self,
+        lanes: usize,
+        registers: &Registers<N>,
+    ) -> Vec<Lanes<bool, N>> {
+        let (_, notes) = self.kernel.gives();
+        let mut all = [false; N];
+        all[..lanes].fill(true);
+        if self.to_note == 0 {
+            return vec![all; notes.len()];
+        }
+        // No lane needs a guess: what hangs on one is nothing that a lane needs.
+        let guessed = vec![None; self.needs.len()];
+        let holds = |of: Register| &registers.bools[of.number];
+        let needed = self.needed_from(self.noted_from, lanes, &guessed, holds);
+        let marks = notes.iter().map(|note| match note.mark < self.noted_from {
+            true => all,
+            false => needed[note.mark],
+        });
+        marks.collect()
     }
 
     /// Those of these lanes in which the condition of the need holds.

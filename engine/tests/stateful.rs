@@ -396,6 +396,8 @@ const HELD: &[&str] = &[
     "(added [t (/ t 2)] :key (fn [x] x))",
     "(removed [t (/ t 2)] :key (fn [x] x))",
     "(pulse-rate 25.0)",
+    "(delay t 0.05)",
+    "(delay [t (/ t 2)] (if (< (mod t 4) 2) 0.02 0.09) :max 0.06)",
 ];
 
 /// SWAP-10, SWAP-11, STATE-02: a swap to the same program changes nothing, wherever its cell stands.

@@ -86,7 +86,7 @@ const NO_STAGE: &str = "no line between versions";
 
 /// Whether a line is meant to divide two versions. ADR-0076 rejects a line such as `;; ===x`, too,
 /// which the model reads as a comment.
-fn is_stage(line: &str) -> bool {
+pub(crate) fn is_stage(line: &str) -> bool {
     let mut words = words(line);
     words.next() == Some(";;") && words.next().is_some_and(|w| w.starts_with("==="))
 }

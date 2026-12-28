@@ -59,7 +59,7 @@ def leaves_in(pattern):
 def note_twice(names, facts):
     """Note each name that stands in its pattern before: E-NAME-02 at each (MATCH-10)."""
     for i, n in enumerate(names):
-        if any(o.text == n.text for o in names[:i]):
+        if any(as_code(o) == as_code(n) for o in names[:i]):
             facts.note('pattern-twice', n)
 
 
@@ -75,7 +75,7 @@ def scan_match(node, scope, owner, facts):
     for k, (pattern, expression) in enumerate(branches):
         place = branch_place(node, k)
         names = pattern_names(pattern)
-        frame = Frame([Binding(n.text, n.line, place, i) for i, n in enumerate(names)], len(names))
+        frame = Frame([bound_as(n, place, i) for i, n in enumerate(names)], len(names))
         facts.bindings.extend(frame.bindings)
         note_literals(pattern, facts)
         note_twice(names, facts)
@@ -160,7 +160,7 @@ def pattern_type(pattern, got, place, names, t):
 
         def check():
             whole = off_gpu(got, t)
-            if pattern.text in (cases_of(whole, t) or ()):
+            if pattern.text in map(written_name, cases_of(whole, t) or ()):     # it binds the word as it is written (chapter 70)
                 t.report('E-MUSTER-03', pattern.line, f'{pattern.text} ist ein Fall von {show_type(whole)}: ({pattern.text})')
         t.known(got, check)
     elif is_call(pattern):

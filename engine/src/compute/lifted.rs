@@ -14,17 +14,14 @@ use super::mixing::Way;
 use super::operators;
 use super::raster::{AT_ONCE, InBlocks};
 use super::{Walk, grain, reading};
+use crate::Lack;
 use crate::check::NON_FINITE;
 use crate::column::{Column, Data, Extent, Mask, Raster};
 use crate::identity::Maker;
 use crate::kernel::Scalar;
 use crate::library::{Head, Vector};
 use crate::op::Op;
-
-/// The reason to stop where rasters of two sizes meet and only the tick says so. The expression fails
-/// then (RASTER-24), and no rule says what a program gives in which one does (box `failure` of
-/// `50-fn`).
-pub(super) const SIZES: &str = "sizes that differ in a tick";
+use crate::row::Row;
 
 /// What computes a texel from those of its arguments.
 pub(super) enum Texel {
@@ -80,21 +77,22 @@ impl Walk<'_, '_, '_> {
         let args: Vec<Column> = columns.cloned().collect();
         let args: Vec<&Column> = args.iter().collect();
         let mut rasters = vec![Raster::none(); active.len()];
-        for lane in (0..active.len()).filter(|&lane| active[lane]) {
+        let fits = self.of_one_size(&args, active);
+        for lane in (0..active.len()).filter(|&lane| fits[lane]) {
             rasters[lane] = self.raster_over(of, &args, lane)?;
         }
         let rasters = Data::Raster(rasters);
         Ok(Some(Column::new(rasters, active.to_vec())))
     }
 
-    /// The raster that this gives over what these columns have in this lane, one of them a raster.
+    /// The raster that this gives over what these columns have in this lane, one of them a raster, and all of one size.
     pub(super) fn raster_over(
         &mut self,
         of: &Texel,
         args: &[&Column],
         lane: usize,
     ) -> Result<Raster, &'static str> {
-        let size = self.common_size(args.iter().copied(), lane)?;
+        let size = common_size(args, lane);
         self.count(size)?;
         if self.turn.by.is_a_device() {
             let kernel = self.kernel_over(of, args, lane)?;
@@ -160,7 +158,8 @@ impl Walk<'_, '_, '_> {
             Texel::Mean(shares, _) => {
                 let mut mean = args[0].clone();
                 for (arg, &share) in args.iter().zip(shares).skip(1) {
-                    let share = Column::new(Data::Float(vec![share; texels.len()]), active.clone());
+                    let share =
+                        Column::new(Data::Float(Row::all(share, texels.len())), active.clone());
                     mean = operators::apply(LERP, &[&mean, arg, &share], active.clone());
                 }
                 mean
@@ -176,24 +175,36 @@ impl Walk<'_, '_, '_> {
         })
     }
 
-    /// The size of the rasters among these arguments in this lane (RASTER-24, RASTER-25).
-    pub(super) fn common_size<'c>(
-        &self,
-        args: impl Iterator<Item = &'c Column>,
-        lane: usize,
-    ) -> Result<Extent, &'static str> {
-        let rasters = args.filter_map(|column| match &column.data {
-            Data::Raster(rasters) => Some(&rasters[lane]),
-            _ => None,
-        });
-        let rasters: Vec<&Raster> = rasters.collect();
-        let size = rasters.first().expect("one of them is a raster").size;
-        // One from a cell keeps its size too: only that of the island changes it (RASTER-76).
-        match rasters.iter().all(|other| other.size == size) {
-            true => Ok(size),
-            false => Err(SIZES),
+    /// The lanes of `active` in which the rasters among these arguments have one size. In the others the expression that
+    /// is computed just now has no value (RASTER-24).
+    pub(super) fn of_one_size(&mut self, args: &[&Column], active: &[bool]) -> Vec<bool> {
+        let fits = |lane: usize| {
+            let mut sizes = sizes_of(args, lane);
+            let first = sizes.next();
+            active[lane] && sizes.all(|size| Some(size) == first)
+        };
+        let fits: Vec<bool> = (0..active.len()).map(fits).collect();
+        if fits != active {
+            let why = (0..active.len()).map(|lane| active[lane] && !fits[lane]);
+            self.fails_so(why.map(|fails| fails.then(|| Lack::of("size"))).collect());
         }
+        fits
     }
+}
+
+/// The sizes of the rasters among these arguments in this lane. One from a cell keeps its size too: only that of the
+/// island changes it (RASTER-76).
+fn sizes_of(args: &[&Column], lane: usize) -> impl Iterator<Item = Extent> {
+    args.iter().filter_map(move |column| match &column.data {
+        Data::Raster(rasters) if column.active[lane] => Some(rasters[lane].size),
+        _ => None,
+    })
+}
+
+/// The size of a raster over these arguments in this lane, of which one is a raster and all that are have one size.
+pub(super) fn common_size(args: &[&Column], lane: usize) -> Extent {
+    let size = sizes_of(args, lane).next();
+    size.expect("one of them is a raster")
 }
 
 impl Builder<'_, '_, '_, '_> {
@@ -256,8 +267,8 @@ pub(super) fn smoothed(args: &[&Column], active: Mask) -> Column {
 }
 
 /// In which of these lanes the two have the same value bit for bit, no pool without what it does not show.
-pub(super) fn same_lanes(a: &Data, b: &Data, lanes: &[bool]) -> Vec<bool> {
-    like_lanes(a, b, lanes, true, &mut { usize::MAX })
+pub(super) fn same_lanes(a: &Data, b: &Data, lanes: &[bool]) -> Row<bool> {
+    like_lanes(a, b, lanes, true, &mut { usize::MAX }).into()
 }
 
 /// In which of these lanes the two are the same ([`Data::same`]).

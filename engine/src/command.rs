@@ -10,16 +10,19 @@ use crate::disk::Disk;
 use crate::dmx::Levels;
 use crate::json::Json;
 use crate::kernel::Device;
+use crate::light::Falls;
+use crate::lighting::Devices;
 use crate::media::Played;
 use crate::message::words;
-use crate::network::Network;
+use crate::mode::Mode;
 use crate::osc::Message;
-use crate::picture::{NO_RASTER, Picture};
+use crate::picture::{NO_RASTER, NO_VALUE, Picture};
 use crate::play::{
-    self, Change, Contents, Host, Incoming, New, Peripheral, Sent, Unreadable, begins_at,
+    self, Change, Contents, Host, Incoming, New, Peripheral, Seen, Sent, Unreadable, begins_at,
 };
 use crate::project::Project;
 use crate::shown::{readable_value, shortened_value, tame};
+use crate::unfinished::{Lacking, Unfinished, unfinished};
 use crate::zone::follows::{self, Follows};
 use crate::{Effect, Finding, Outcome, Place, Program, Recording, Size, Tick, Value, run_each};
 
@@ -42,11 +45,25 @@ pub struct Rehearsal {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Answer {
     pub findings: Vec<Placed>,
+    /// What the program still lacks (HOLE-02), also where a finding is an error.
+    pub unfinished: Vec<Gap>,
+    /// Why the engine does not list that, where it computes the program all the same.
+    pub unlisted: Option<String>,
     /// Each tick that was computed, in order; none where a finding is an error. Where the engine
     /// stops in a later tick, those before it are what a shorter run gives.
     pub ticks: Vec<Shown>,
     /// What the engine lacks to go on, where it stopped, or that the time was over.
     pub stops: Option<Reason>,
+}
+
+/// Something that is not there yet, in its file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Gap {
+    /// The name of the file.
+    pub file: String,
+    /// The line of that file, counted from 1.
+    pub line: u32,
+    pub lacks: Lacking,
 }
 
 /// Why the engine does not do something.
@@ -114,6 +131,9 @@ pub struct Shown {
     pub picture: Option<String>,
     /// Why there is none, where one was to be taken.
     pub no_picture: Option<String>,
+    /// The output that got this picture in this tick, where one was to be taken: `main` for the value of a program that
+    /// gives nothing to an output. None where a picture of before still stands there.
+    pub given: Option<String>,
 }
 
 /// What keeps the picture of a tick, by the number of the tick, counted from 1: it says where the
@@ -187,8 +207,14 @@ pub fn rehearse(
     };
     let mut disk = Disk::of(project, rehearsal.size, false);
     let missing = missing_files(project, rehearsal.size, &mut disk);
+    let (unfinished, unlisted) = match unfinished(&program) {
+        Ok(found) => (found.into_iter().map(|of| gap(project, of)).collect(), None),
+        Err(reason) => (Vec::new(), stops.is_none().then_some(reason)),
+    };
     Ok(Answer {
         findings: all_placed(project, &findings, &missing),
+        unfinished,
+        unlisted,
         ticks,
         stops,
     })
@@ -205,14 +231,18 @@ struct Screen {
 }
 
 impl Screen {
-    fn is_given(&mut self, effects: Vec<Effect>) {
+    /// Takes what a tick gives it, and says whether that is something.
+    fn is_given(&mut self, effects: Vec<Effect>) -> bool {
+        let mut is_given = false;
         for Effect { target, value, .. } in effects.into_iter().filter(|of| of.is_shown) {
             let is_of_it = self.shows.as_ref().is_none_or(|(name, _)| *name == target);
             if is_of_it || self.is_of_a_version_before {
                 self.shows = Some((target, value.try_into()));
                 self.is_of_a_version_before = false;
+                is_given = true;
             }
         }
+        is_given
     }
 }
 
@@ -224,23 +254,36 @@ fn shown(
     keep: &mut Option<Keep<'_>>,
     screen: &mut Screen,
 ) -> Result<Shown, String> {
-    let Tick { value, effects } = tick;
+    let Tick {
+        value,
+        lack,
+        effects,
+    } = tick;
     // Before the pictures, which take the values with them: that way none is copied.
     let mut shown = Shown {
-        value: value.as_ref().map(show),
+        value: match lack {
+            Some(_) => Some("_".to_string()),
+            None => value.as_ref().map(show),
+        },
         effects: effects
             .iter()
             .map(|of| (show(&of.value), of.target.clone()))
             .collect(),
         picture: None,
         no_picture: None,
+        given: None,
     };
     if let Some(keep) = keep {
-        screen.is_given(effects);
+        let is_new = screen.is_given(effects);
+        let output = screen.shows.as_ref().map(|(name, _)| name.clone());
+        let is_new = is_new || output.is_none();
         let given = screen.shows.as_ref().map(|(_, picture)| picture.clone());
-        let nothing = || Err("the program has no value".to_string());
+        let nothing = || Err(NO_VALUE.to_string());
         match given.unwrap_or_else(|| value.map_or_else(nothing, Picture::try_from)) {
-            Ok(picture) => shown.picture = keep(number, picture)?,
+            Ok(picture) => {
+                shown.given = is_new.then(|| output.unwrap_or_else(|| "main".to_string()));
+                shown.picture = keep(number, picture)?;
+            }
             Err(why) => shown.no_picture = Some(why),
         }
     }
@@ -265,6 +308,15 @@ fn all_placed(project: &Project, findings: &[Finding], of_files: &[Finding]) -> 
     let mut all = [findings, of_files].concat();
     crate::in_order(&mut all);
     placed(project, &all)
+}
+
+fn gap(project: &Project, of: Unfinished) -> Gap {
+    let (file, line) = project.place(of.line);
+    Gap {
+        file: file.name.clone(),
+        line,
+        lacks: of.what,
+    }
 }
 
 /// Each finding in its file.
@@ -320,6 +372,8 @@ pub enum Told {
     /// What the checker says, once and before everything else. Where one is an error, nothing
     /// follows; else the performance begins.
     Findings(Vec<Placed>),
+    /// The show begins now, as all that it needs is there.
+    Begins,
     /// A line was taken in this tick of the island `show`, behind the tick of the program with this number,
     /// 0 where it had given none.
     Took { at: u64, after: usize, line: String },
@@ -388,6 +442,22 @@ pub fn perform(
     keep: Option<Keep<'_>>,
     hear: Hear<'_>,
 ) -> Result<(), String> {
+    perform_and_look(project, performance, device, show, keep, None, hear)
+}
+
+/// Takes what there is to see of the program behind a tick, before that is told.
+pub type Look<'l> = &'l mut dyn FnMut(Seen);
+
+/// [`perform`], and someone looks into the program meanwhile.
+pub fn perform_and_look(
+    project: &Project,
+    performance: &Performance<'_>,
+    device: Option<&mut (dyn Device + 'static)>,
+    show: fn(&Value) -> String,
+    keep: Option<Keep<'_>>,
+    look: Option<Look<'_>>,
+    hear: Hear<'_>,
+) -> Result<(), String> {
     let program = Program {
         text: project.text(),
         size: performance.size,
@@ -397,12 +467,13 @@ pub fn perform(
         performance,
         show,
         keep,
+        look,
         hear,
         begun: None,
         ticks: 0,
         coming: None,
         losing: None,
-        network: Network::of(project.keyboard().cloned()),
+        network: Devices::of(project.lighting(), project.keyboard().cloned()),
         disk: Disk::of(project, performance.size, performance.writes),
         speakers: Speakers::of(project.media().cloned()),
         microphones: Microphones::of(project.media().cloned()),
@@ -516,11 +587,12 @@ impl WallClock {
 }
 
 /// Where a program performs.
-struct Stage<'s, 'k, 'h> {
+struct Stage<'s, 'k, 'l, 'h> {
     project: &'s Project,
     performance: &'s Performance<'s>,
     show: fn(&Value) -> String,
     keep: Option<Keep<'k>>,
+    look: Option<Look<'l>>,
     hear: Hear<'h>,
     begun: Option<Instant>,
     ticks: usize,
@@ -528,7 +600,7 @@ struct Stage<'s, 'k, 'h> {
     coming: Option<(Project, bool, Vec<Finding>)>,
     /// The one that was not taken because of a loss, and when that was told.
     losing: Option<(Project, Instant)>,
-    network: Network,
+    network: Devices,
     disk: Disk,
     speakers: Speakers,
     microphones: Microphones,
@@ -546,7 +618,7 @@ pub(crate) fn in_part(mut message: String) -> String {
     message
 }
 
-impl Stage<'_, '_, '_> {
+impl Stage<'_, '_, '_, '_> {
     /// How long after its begin tick `k` of `show` is now.
     fn since(&self, k: u64) -> Duration {
         let begun = self.begun.map_or(Duration::ZERO, |begun| begun.elapsed());
@@ -568,14 +640,14 @@ impl Stage<'_, '_, '_> {
     }
 }
 
-impl Stage<'_, '_, '_> {
+impl Stage<'_, '_, '_, '_> {
     fn tell_all(&mut self, all: Vec<Told>) {
         let _ = all.into_iter().try_for_each(|told| self.tell(told));
     }
 
     /// Tells that a message is of no use for this reason, unless one with its address was told before.
     fn miss(&mut self, device: &str, address: &str, message: String, reason: &str) {
-        if !self.network.misses(device, address) {
+        if !self.network.now().misses(device, address) {
             return;
         }
         let _ = self.tell(Told::Missed {
@@ -614,7 +686,11 @@ impl Stage<'_, '_, '_> {
     }
 }
 
-impl Host for Stage<'_, '_, '_> {
+impl Host for Stage<'_, '_, '_, '_> {
+    fn mode(&self) -> Mode {
+        self.project.mode()
+    }
+
     fn begins(&mut self, findings: &[Finding]) {
         let missing = missing_files(self.project, self.performance.size, &mut self.disk);
         let findings = all_placed(self.project, findings, &missing);
@@ -639,6 +715,8 @@ impl Host for Stage<'_, '_, '_> {
         if is_first {
             // To open them takes a while, and the first tick is not to be late for that.
             self.begins_now();
+            self.network.now().show_begins();
+            let _ = self.tell(Told::Begins);
         }
         self.screen.is_of_a_version_before = true;
     }
@@ -679,7 +757,7 @@ impl Host for Stage<'_, '_, '_> {
         }
         incoming.extend(lines);
         let all = [
-            self.network.comes_in(),
+            self.network.now().comes_in(),
             self.disk.comes_in(),
             self.speakers.comes_in(),
             self.microphones.comes_in(),
@@ -751,7 +829,7 @@ impl Host for Stage<'_, '_, '_> {
     }
 
     fn sends(&mut self, sent: Vec<Sent>) {
-        let told = self.network.sends(&sent);
+        let told = self.network.now().sends(&sent);
         self.tell_all(told);
         if let Some(begun) = self.begun {
             let told = self.disk.sends(sent, begun);
@@ -763,9 +841,23 @@ impl Host for Stage<'_, '_, '_> {
         self.speakers.plays(output, tick);
     }
 
-    fn shines(&mut self, lights: &[(&str, Levels)]) {
-        let told = self.network.shines(lights);
+    fn shines(&mut self, lamps: Vec<Falls>, lights: &[(&str, Levels)]) {
+        let told = self.network.now().gives(lamps, lights);
         self.tell_all(told);
+    }
+
+    fn falls_back(&mut self, lamps: Vec<Falls>) {
+        self.network.now().falls_back(lamps);
+    }
+
+    fn looks(&self) -> bool {
+        self.look.is_some()
+    }
+
+    fn sees(&mut self, seen: Seen) {
+        if let Some(look) = &mut self.look {
+            look(seen);
+        }
     }
 
     fn gives(&mut self, tick: Tick) -> ControlFlow<()> {
@@ -882,7 +974,7 @@ impl Answer {
 
     /// The answer as JSON, with the names and the texts that the model uses in its answers over MCP
     /// (`model/mcp_server.py`): what the engine lacks stands under `stops`, what a finding means it
-    /// does not say. Without a picture and without a stop their names are left out.
+    /// does not say. Where nothing is unfinished, no picture was taken or nothing stops, that name is left out.
     pub fn json(&self) -> Json {
         self.with(Json::list(&self.ticks, |of| Json::object(of.entries())))
     }
@@ -901,6 +993,11 @@ impl Answer {
 
     fn with(&self, ticks: Json) -> Json {
         let mut entries = vec![("findings", Json::list(&self.findings, Placed::json))];
+        if !self.unfinished.is_empty() {
+            entries.push(("unfinished", Json::list(&self.unfinished, Gap::json)));
+        }
+        let unlisted = self.unlisted.as_deref();
+        entries.extend(unlisted.map(|why| ("unlisted", why.into())));
         entries.push(("ticks", ticks));
         entries.extend(self.stops.iter().flat_map(|of| of.entries("stops")));
         Json::object(entries)
@@ -926,6 +1023,16 @@ impl At {
     }
 }
 
+impl Gap {
+    fn json(&self) -> Json {
+        Json::object([
+            ("file", self.file.as_str().into()),
+            ("line", Json::Int(self.line.into())),
+            ("text", Json::Text(self.lacks.to_string())),
+        ])
+    }
+}
+
 impl Placed {
     fn json(&self) -> Json {
         Json::object([
@@ -938,10 +1045,10 @@ impl Placed {
 }
 
 impl Shown {
-    /// Who has not asked for a picture sees by the value itself that it is no raster.
+    /// Who has not asked for a picture sees by the value itself that it is no raster, or that there is none.
     pub(crate) fn hide_no_raster(&mut self) {
-        let is_seen = self.value.is_none() || self.no_picture.as_deref() == Some(NO_RASTER);
-        self.no_picture.take_if(|_| is_seen);
+        self.no_picture
+            .take_if(|why| [NO_RASTER, NO_VALUE].contains(&why.as_str()));
     }
 
     fn entries(&self) -> Vec<(&'static str, Json)> {
@@ -976,6 +1083,7 @@ impl Told {
         let number = |n: u128| Json::Int(n.try_into().unwrap_or(i64::MAX));
         match self {
             Told::Findings(findings) => vec![("findings", Json::list(findings, Placed::json))],
+            Told::Begins => Vec::new(),
             Told::Took { at, after, line } => vec![
                 ("took", line.as_str().into()),
                 ("at", number((*at).into())),

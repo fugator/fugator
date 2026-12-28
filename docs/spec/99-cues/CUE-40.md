@@ -47,6 +47,7 @@ Der Weg des Reglers geht von der unteren zur oberen Grenze, wie bei `schwung` in
 def turned_to(islands, name, w, k):
     """A control of the desk at w moves the fader of the control bound to it."""
     bounds = bounds_of(option(read_parts(declared_control(islands, name), 1)[1], ':range'))
-    lo, hi = (host_value(islands, bound, k) for bound in bounds)
-    by_hand(islands, name, k, MIX[0](lo, hi, w))
+    lo, hi = (finite_or_none(islands, bound, k) for bound in bounds)
+    if lo is not None and hi is not None:                 # CUE-62
+        by_hand(islands, name, k, MIX[0](lo, hi, w))
 ```

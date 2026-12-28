@@ -62,6 +62,12 @@ Der Delegate von `filter` ist kein GPU-Körper ([[GPU-05]]), aber er rechnet je 
   1)
 ```
 
+```fuga finding=E-GPU-07@3 open=native-code
+(defnative hell [(x Int)] -> Bool
+  :crate "fugator-test" :symbol "hell")
+(filter (do (pool Int :capacity 2)) hell)
+```
+
 Für den Delegate hinter `:init` gilt dasselbe ([[GPU-88]]).
 
 Auch wo die Funktion von woanders kommt, ist es der Fehler, ob als Argument oder als das, was ein Aufruf zurückgibt. Er steht, wo dort ihr Name steht, und, wo dort ein `fn` steht, in dessen Körper:
@@ -339,7 +345,7 @@ def filtering(facts):
 @rule('GPU-35')
 def native_per_element(facts):
     natives = [node for places in NATIVE for node in places(facts)]
-    bodies = bodies_per_element([node for hook in GPU_BODIES for node in hook(facts)] + filtering(facts), facts, bodies_lifted(facts)) if natives else []
+    bodies = gpu_bodies(facts) + [(place, line) for place, worth, line in computed_per_element(filtering(facts), facts)] if natives else []
     for line in sorted({line for node in natives for line in reported(node, bodies)}):
         yield Finding('E-GPU-07', line, 'ein nativer Operator je Element auf der GPU; nimm einen über die ganze Sammlung')
 ```

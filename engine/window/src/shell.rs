@@ -18,6 +18,8 @@ use fugator::Size;
 use fugator::files::Record;
 use fugator::graph::beside;
 use fugator::keys::Stroke;
+use fugator::lighting::Lighting;
+use fugator::mode::Mode;
 
 use crate::areas::Areas;
 use crate::desk::{Asked, Desk};
@@ -50,6 +52,7 @@ pub struct Wish {
     pub size: Size,
     pub record: Option<PathBuf>,
     pub confirm: bool,
+    pub mode: Mode,
 }
 
 impl Wish {
@@ -67,6 +70,7 @@ impl Wish {
             size: self.size,
             record,
             confirm: self.confirm,
+            mode: self.mode,
         }
     }
 }
@@ -89,6 +93,7 @@ pub fn show(wish: Wish, parts: Parts) -> Result<(), String> {
         parts,
         wakes: events.create_proxy(),
         start,
+        lighting: Lighting::default(),
         stage: None,
         areas: kept.areas(),
         kept,
@@ -129,6 +134,8 @@ struct Shell {
     parts: Parts,
     wakes: EventLoopProxy<()>,
     start: Start,
+    /// The light of what performs or has performed last. It goes on also where one sees the page again.
+    lighting: Lighting,
     /// What performs; without it one sees the page on which a program is chosen.
     stage: Option<Stage>,
     areas: Areas,
@@ -318,7 +325,7 @@ impl Shell {
         // That one ends first, so that its recording is whole and its device is free.
         self.stage = None;
         let wakes = self.wakes.clone();
-        let performer = Performer::of(call, self.parts, move || {
+        let performer = Performer::of(call, self.parts, &self.lighting, move || {
             // It fails only where the window is gone.
             let _ = wakes.send_event(());
         });
@@ -375,16 +382,20 @@ impl Shell {
             true => None,
             false => drawing.frame(),
         };
+        let mut shows_again = None;
         if frame.is_some()
             && let Some(Stage { desk, performer }) = &mut self.stage
-            && let Some(latest) = performer.latest()
         {
-            desk.takes(&latest);
-            if let Some(picture) = &latest.picture
-                && let Err(problem) = drawing.painter.picture(picture)
-            {
-                desk.trouble(problem);
+            if let Some(latest) = performer.latest() {
+                desk.takes(&latest);
             }
+            if let Some(picture) = performer.shows() {
+                desk.shows(&picture);
+                if let Err(problem) = drawing.painter.picture(&picture) {
+                    desk.trouble(problem);
+                }
+            }
+            shows_again = performer.shows_again();
         }
         let input = drawing.input.take_egui_input(&window);
         let (mut asked, mut chosen) = (Vec::new(), None);
@@ -409,7 +420,9 @@ impl Shell {
             .input
             .handle_platform_output(&window, output.platform_output);
         let root = output.viewport_output.get(&ViewportId::ROOT);
-        self.next = root.and_then(|of| Instant::now().checked_add(of.repaint_delay));
+        let next = root.map(|of| of.repaint_delay).into_iter();
+        let next = next.chain(shows_again).min();
+        self.next = next.and_then(|delay| Instant::now().checked_add(delay));
         let pixels_per_point = output.pixels_per_point;
         let primitives = drawing.context.tessellate(output.shapes, pixels_per_point);
         drawing.painter.take(&mut output.textures_delta);

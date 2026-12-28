@@ -1,6 +1,6 @@
 //! What the heads of rewrites stand for that the reader writes out itself: `prev` with `:reset` (PREV-15),
-//! `hold-when` (REWRITE-03) and `cond` (COND-04). Places and findings are then those of the tree that is written out
-//! (REWRITE-02, COND-07).
+//! `hold-when` (REWRITE-03), `cond` (COND-04) and `try` (FAIL-22, FAIL-23). Places and findings are then those of the
+//! tree that is written out (REWRITE-02, COND-07).
 
 use std::collections::HashSet;
 
@@ -12,45 +12,88 @@ use super::{Bracket, Tree};
 /// each one in the start value of another doubles it.
 const MOST_WRITTEN: usize = 1 << 20;
 
-/// What the name of a cell of a `hold-when` ends with. No text has such a name, as a space is in it (READ-01).
+/// What the name of a cell of a `hold-when` ends with, and what those that a `try` binds end with. No text has such a
+/// name, as a space is in it (READ-01).
 const HELD: &str = " of hold-when";
+const TRIED: &str = " of try";
 
-/// The names of the cells of the `hold-when` in this text, each the end of the same word: `v of hold-when` for one
-/// that stands in no other, with one letter more in front for one that stands in it, so that none hides another.
-pub(crate) fn names_of_cells(text: &str) -> String {
-    match text.matches("hold-when").count() {
-        0 => String::new(),
-        count => "v".repeat(count) + HELD,
+/// The name that a `try` binds to the value of what it tries.
+const VALUE: &str = "value of try";
+
+/// The names of the cells of the `hold-when` and the `try` with `:hold` in a text.
+#[derive(Debug, Default)]
+pub(crate) struct Cells {
+    held: String,
+    tried: String,
+}
+
+impl Cells {
+    /// Those of this text, each kind the ends of one word: `v of hold-when` for one that stands in no other, with one
+    /// letter more in front for each `hold-when` and each `try` with `:hold` that it stands in, so that none hides
+    /// another.
+    pub(crate) fn of(text: &str) -> Cells {
+        let count = text.matches("hold-when").count() + text.matches(":hold").count();
+        let names = |end| match count {
+            0 => String::new(),
+            count => "v".repeat(count) + end,
+        };
+        Cells {
+            held: names(HELD),
+            tried: names(TRIED),
+        }
+    }
+
+    /// The name of the cell of one that this depth says among those that stand in each other.
+    fn name(&self, of_a_hold: bool, depth: usize) -> &str {
+        let (names, end) = match of_a_hold {
+            true => (&self.held, HELD),
+            false => (&self.tried, TRIED),
+        };
+        &names[names.len() - end.len() - depth..]
     }
 }
 
-/// Whether this is the name of a cell of a `hold-when`.
+/// Whether this is a name that a `hold-when` or a `try` binds.
 pub(crate) fn is_of_a_hold(name: &str) -> bool {
-    name.ends_with(HELD)
+    name.ends_with(HELD) || name.ends_with(TRIED)
+}
+
+/// Whether this is a name that a `try` binds.
+pub(crate) fn is_of_a_try(name: &str) -> bool {
+    name.ends_with(TRIED)
 }
 
 impl<'a> Tree<'a> {
-    /// The tree with what each of these rewrites stands for in its place, with the names of
-    /// [`names_of_cells`]; none where they write more than [`MOST_WRITTEN`] nodes.
-    pub(crate) fn rewritten(&self, rewrites: &HashSet<usize>, names: &'a str) -> Option<Tree<'a>> {
+    /// The tree with what each of these rewrites stands for in its place, with these names for their cells; none where
+    /// they write more than [`MOST_WRITTEN`] nodes.
+    pub(crate) fn rewritten(
+        &self,
+        rewrites: &HashSet<usize>,
+        names: &'a Cells,
+    ) -> Option<Tree<'a>> {
         if self.size_rewritten(rewrites) > self.size().saturating_add(MOST_WRITTEN) {
             return None;
         }
-        // With the number of `hold-when` around each node.
+        // With the number of `hold-when` and of `try` with `:hold` around each node.
         let tree = self.written_out(0, |node, around| {
             rewrites.contains(&node).then(|| {
-                let depth = around + usize::from(self.is_a_hold(node));
+                let depth =
+                    around + usize::from(self.is_a_hold(node) || self.tries_and_holds(node));
                 (self.stands_for(node, names, depth), depth)
             })
         });
         Some(tree)
     }
 
-    /// Whether it is written as what another tree stands for: `(hold-when c k :init start)`, `(prev x start :reset c)`
-    /// or `(cond (c k) … :else k)`.
+    /// Whether it is written as what another tree stands for: `(hold-when c k :init start)`, `(prev x start :reset c)`,
+    /// `(cond (c k) … :else k)`, `(try e :else y)` or `(try e :hold start)`.
     pub(crate) fn is_a_rewrite(&self, node: usize) -> bool {
         if self.head(node) == Some("cond") {
             return self.cond(node).is_some();
+        }
+        if let Some(&[head, _, word, _]) = self.call_of(node) {
+            return self.leaf(head) == Some("try")
+                && matches!(self.leaf(word), Some(":else" | ":hold"));
         }
         let Some(&[head, _, _, word, _]) = self.call_of(node) else {
             return false;
@@ -66,8 +109,18 @@ impl<'a> Tree<'a> {
         self.head(node) == Some("hold-when")
     }
 
-    /// What a rewrite stands for, a `hold-when` as the one that this depth says among those that stand in each other.
-    fn stands_for(&self, node: usize, names: &'a str, depth: usize) -> Part<'a> {
+    /// Whether it is a `(try e :hold start)`, once it is one of the rewrites.
+    fn tries_and_holds(&self, node: usize) -> bool {
+        let word = self.children(node).get(2);
+        self.head(node) == Some("try") && word.and_then(|&word| self.leaf(word)) == Some(":hold")
+    }
+
+    /// What a rewrite stands for, one that holds as the one that this depth says among those that stand in each other.
+    fn stands_for(&self, node: usize, names: &'a Cells, depth: usize) -> Part<'a> {
+        if self.head(node) == Some("try") {
+            let holds = self.tries_and_holds(node);
+            return self.attempt(node, holds.then(|| names.name(false, depth)));
+        }
         if let Some(cond) = self.cond(node) {
             return self.staircase(node, &cond);
         }
@@ -78,7 +131,7 @@ impl<'a> Tree<'a> {
         let (word, old) = (|word| Part::Word(word, node), Part::Old);
         match self.is_a_hold(node) {
             true => {
-                let name = &names[names.len() - HELD.len() - depth..];
+                let name = names.name(true, depth);
                 let before = call(vec![word("prev"), word(name), old(last)]);
                 let value = call(vec![word("if"), old(first), old(second), before]);
                 let binding = Part::New(Bracket::Square, node, vec![word(name), value]);
@@ -89,6 +142,38 @@ impl<'a> Tree<'a> {
                 call(vec![word("if"), old(last), old(second), before])
             }
         }
+    }
+
+    /// `(match (catch e) ((Ok v) v) ((Err _) y))` for `(try e :else y)` (FAIL-22); for `(try e :hold start)` with the
+    /// `prev` of its value in the place of `y`, in the `let` that binds this value to this name (FAIL-23).
+    fn attempt(&self, node: usize, name: Option<&'a str>) -> Part<'a> {
+        let &[_, tried, _, last] = self.children(node) else {
+            unreachable!("only what is written as its rule says is written out")
+        };
+        let call = |parts| Part::New(Bracket::Round, node, parts);
+        let (word, old) = (|word| Part::Word(word, node), Part::Old);
+        let otherwise = match name {
+            Some(name) => call(vec![word("prev"), word(name), old(last)]),
+            None => old(last),
+        };
+        let caught = call(vec![word("catch"), old(tried)]);
+        let is_there = call(vec![word("Ok"), word(VALUE)]);
+        let fails = call(vec![word("Err"), word("_")]);
+        let branches = [
+            call(vec![is_there, word(VALUE)]),
+            call(vec![fails, otherwise]),
+        ];
+        let chosen = call(
+            [word("match"), caught]
+                .into_iter()
+                .chain(branches)
+                .collect(),
+        );
+        let Some(name) = name else {
+            return chosen;
+        };
+        let binding = Part::New(Bracket::Square, node, vec![word(name), chosen]);
+        call(vec![word("let"), binding, word(name)])
     }
 
     /// The `if` that a `cond` stands for, with one for each later case in the last branch of the one before (COND-04).
@@ -123,6 +208,7 @@ impl<'a> Tree<'a> {
                 let more = match self.head(node) {
                     Some("cond") => children.len(),
                     Some("hold-when") => 10,
+                    Some("try") => 20,
                     _ => sizes[children[2]].saturating_add(10),
                 };
                 sizes[node] = sizes[node].saturating_add(more);

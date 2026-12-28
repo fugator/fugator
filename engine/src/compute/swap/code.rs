@@ -8,6 +8,7 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
+use std::rc::Rc;
 
 use super::Side;
 use crate::leaf::{self, Kind};
@@ -19,6 +20,26 @@ use crate::scope::Role;
 pub(super) struct Codes {
     words: HashMap<String, u32>,
     brackets: HashMap<(Bracket, Vec<u32>), u32>,
+}
+
+/// How a hole counts, and a number beside one.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum View {
+    /// It is no literal, and a number whose type it leaves open is an `Int`, as the program computes with one (TYPE-39).
+    Rules,
+    /// To the model it looks like the gap of a literal, so that it takes the next literal for the one that stands in its
+    /// place, and the type that it leaves open is another one than `Int`.
+    Model,
+}
+
+/// A code that outlasts the swap in whose numbers it is written: what it is made of, each part behind its own parts.
+#[derive(Clone, Debug)]
+pub(in crate::compute) struct Lasting(Rc<[Part]>);
+
+#[derive(Clone, Debug)]
+enum Part {
+    Word(String),
+    Bracket(Bracket, Vec<usize>),
 }
 
 /// The code of each node of a version.
@@ -51,6 +72,58 @@ impl Codes {
         *self.brackets.entry((bracket, parts)).or_insert(next)
     }
 
+    /// These codes in a form that needs none of the numbers.
+    pub(super) fn lasting(&self, codes: impl Iterator<Item = u32>) -> HashMap<u32, Lasting> {
+        enum Made<'c> {
+            Word(&'c str),
+            Bracket(Bracket, &'c [u32]),
+        }
+        let words = self.words.iter().map(|(word, &k)| (k, Made::Word(word)));
+        let brackets = self.brackets.iter();
+        let brackets = brackets.map(|((bracket, parts), &k)| (k, Made::Bracket(*bracket, parts)));
+        let made: HashMap<u32, Made<'_>> = words.chain(brackets).collect();
+        let written = codes.map(|code| {
+            let (mut out, mut places) = (Vec::new(), HashMap::new());
+            let mut todo = vec![code];
+            while let Some(&code) = todo.last() {
+                let part = match &made[&code] {
+                    Made::Word(word) => Part::Word(word.to_string()),
+                    Made::Bracket(bracket, parts) => {
+                        let before = todo.len();
+                        let missing = parts.iter().filter(|part| !places.contains_key(*part));
+                        todo.extend(missing);
+                        if todo.len() > before {
+                            continue;
+                        }
+                        Part::Bracket(*bracket, parts.iter().map(|part| places[part]).collect())
+                    }
+                };
+                todo.pop();
+                places.entry(code).or_insert_with(|| {
+                    out.push(part);
+                    out.len() - 1
+                });
+            }
+            (code, Lasting(out.into()))
+        });
+        written.collect()
+    }
+
+    /// The code that this one has here.
+    pub(super) fn of_a_lasting(&mut self, Lasting(parts): &Lasting) -> u32 {
+        let mut codes: Vec<u32> = Vec::with_capacity(parts.len());
+        for part in &parts[..] {
+            let code = match part {
+                Part::Word(word) => self.word(word),
+                Part::Bracket(bracket, parts) => {
+                    self.bracket(*bracket, parts.iter().map(|&part| codes[part]).collect())
+                }
+            };
+            codes.push(code);
+        }
+        *codes.last().expect("it is made of something")
+    }
+
     /// The code of a version, with this for each word; a sequence can stand in `steps`.
     pub(super) fn of<'v>(
         &mut self,
@@ -69,7 +142,8 @@ impl Codes {
             Item::Seq { .. } => 0,
         });
         let words: Vec<u32> = words.collect();
-        let gap = self.word("_");
+        // No text of a program has a space before it.
+        let gap = self.word(" _");
         let all = 0..words.len();
         let whole = self.within(side, &signs, all.clone(), |id| words[id], |_| None);
         let gaps = |id: usize| match side.is_a_literal(id) {
@@ -148,14 +222,15 @@ impl Codes {
     }
 
     /// The code of the expression of a cell, with a gap for each literal and one word for each of its `own` uses, whatever
-    /// field path stands behind it (SWAP-60, SWAP-61).
+    /// field path stands behind it (SWAP-60, SWAP-61). As the rules see it and as the model does, to which a hole looks
+    /// like the gap of a literal.
     pub(super) fn of_content(
         &mut self,
         side: Side<'_>,
         code: &Code,
         node: usize,
         own: &HashSet<usize>,
-    ) -> u32 {
+    ) -> [u32; 2] {
         let nodes = node..side.scoped.ends[node];
         // No text of a program has a space before it.
         let words = own.iter().filter(|used| nodes.contains(used));
@@ -165,9 +240,16 @@ impl Codes {
                 (used, self.word(&word))
             })
             .collect();
-        let leaf = |id: usize| words.get(&id).copied().unwrap_or(code.masked[id]);
-        let of = self.within(side, &code.signs, nodes.clone(), leaf, |_| None);
-        self.of_a_form(side, node, |id| of[id - nodes.start])
+        let gaps = [self.word(" _"), self.word("_")];
+        gaps.map(|gap| {
+            let leaf = |id: usize| {
+                let is_a_gap = side.is_a_literal(id);
+                let word = words.get(&id).copied().or(is_a_gap.then_some(gap));
+                word.unwrap_or(code.masked[id])
+            };
+            let of = self.within(side, &code.signs, nodes.clone(), leaf, |_| None);
+            self.of_a_form(side, node, |id| of[id - nodes.start])
+        })
     }
 
     /// The codes of these forms, in their order, with this for each literal in them; what stands in `steps` counts as
@@ -225,7 +307,10 @@ impl<'v> Side<'v> {
     }
 
     /// The type of the literal at this node.
-    pub(super) fn type_of_a_literal(&self, node: usize) -> &'static str {
+    pub(super) fn type_of_a_literal(&self, node: usize, view: View) -> &'static str {
+        if view == View::Model && self.checked.open_numbers.contains(&node) {
+            return " ?";
+        }
         let text = self.tree.leaf(node).expect("a literal");
         // No text of a program has a space before it.
         match leaf::kind(text) {

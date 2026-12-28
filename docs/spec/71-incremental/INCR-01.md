@@ -47,7 +47,7 @@ Eine Zelle ist ein Anfang eines Wegs: Sie läuft, auch wenn niemand ihren Wert b
 
 ## Modell
 
-Eine Bindung eines `let` wartet, bis jemand ihren Namen liest, und rechnet dann einmal im Tick ([[LET-05]]). Welche Bindungen warten, gibt der Prüfer dem Lauf mit den Typen mit: jede, deren Zelle kein `prev` liest und in der kein Anfang eines Wegs liegt, keine Zelle, kein Kontext mit seinem Bit und keine Wirkung, auch nicht im Körper eines Operators, den sie aufruft oder als Funktion nennt. Ein `prev` auf einen Namen, der außerhalb gebunden ist, liest dessen Zelle und legt keine an; ebenso liest `(entered?)` das Bit eines Kontexts, der außerhalb entsteht ([[INCR-09]]). Einen Kontext mit eigenem Bit öffnen ein Zweig, ein Element und der Körper eines `every-when` oder eines `reset-when`; im Körper eines Operators liest `(entered?)` das Bit um den Aufruf ([[ENTER-02]]). Wie eine Funktion schreibt eine Bindung, die wartet, dass die oberste Ebene läuft, denn sie kann deren Bit später im Tick lesen ([[ENTER-03]], [[FN-03]]).
+Eine Bindung eines `let` wartet, bis jemand ihren Namen liest, und rechnet dann einmal im Tick ([[LET-05]]); ebenso wartet, was hinter dem `:resize` eines `prev` steht, bis ein Bild umzurechnen ist ([[SWAP-64]]). Welche Bindungen warten, gibt der Prüfer dem Lauf mit den Typen mit: jede, deren Zelle kein `prev` liest und in der kein Anfang eines Wegs liegt, keine Zelle, kein Kontext mit seinem Bit und keine Wirkung, auch nicht im Körper eines Operators, den sie aufruft oder als Funktion nennt. Ein `prev` auf einen Namen, der außerhalb gebunden ist, liest dessen Zelle und legt keine an; ebenso liest `(entered?)` das Bit eines Kontexts, der außerhalb entsteht ([[INCR-09]]). Einen Kontext mit eigenem Bit öffnen ein Zweig, ein Element und der Körper eines `every-when` oder eines `reset-when`; im Körper eines Operators liest `(entered?)` das Bit um den Aufruf ([[ENTER-02]]). Wie eine Funktion schreibt eine Bindung, die wartet, dass die oberste Ebene läuft, denn sie kann deren Bit später im Tick lesen ([[ENTER-03]], [[FN-03]]).
 
 ```python
 def nodes_in(node):
@@ -97,11 +97,15 @@ def rooted(path, facts, trees):
 
 @functools.lru_cache(maxsize=32)
 def waiting(trees):
-    """For the run: each binding of a let that waits until someone needs it, by the place of its expression."""
+    """For the run: each binding of a let that waits until someone needs it, by the place of its expression, and so what
+    stands behind the :resize of a prev."""
     facts = gather(trees)
     looked = {(u.binding.place, u.binding.name) for u in facts.uses if u.in_prev and u.binding is not None}
-    return {(WAITS, e.path): True for tree in trees for node in nodes_in(tree) if is_call(node) and node.items[0].text == 'let'
-            and let_parts(node) for n, e in zip(*let_parts(node)[:2]) if (node.path, n.text) not in looked and not rooted(e.path, facts, trees)}
+    calls = [node for tree in trees for node in nodes_in(tree) if is_call(node)]
+    wait = [e.path for node in calls if node.items[0].text == 'let' and let_parts(node) for n, e in zip(*let_parts(node)[:2])
+            if (node.path, n.text) not in looked]
+    wait += [node.items[4].path for node in calls if without_resize(node) is not node]
+    return {(WAITS, path): True for path in wait if not rooted(path, facts, trees)}
 
 
 TYPED.append(waiting)

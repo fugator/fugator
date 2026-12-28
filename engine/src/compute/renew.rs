@@ -155,6 +155,6 @@ impl Walk<'_, '_, '_> {
             // True in the first tick (ENTER-03).
             (None, None) => vec![!self.cells.ran(); active.len()],
         };
-        Column::new(Data::Bool(entered), active)
+        Column::new(Data::Bool(entered.into()), active)
     }
 }

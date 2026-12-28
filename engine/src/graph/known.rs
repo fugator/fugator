@@ -3,15 +3,15 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use crate::leaf::{Initial, initial};
-use crate::meaning::{Meaning, Meanings, Slot, before_the_point};
+use crate::leaf::{Initial, Kind, initial, kind};
+use crate::meaning::{Meaning, Meanings, Slot, before_the_point, defines_an_operator};
 use crate::read::Tree;
 
 /// The names that stand for something from outside (PURE-49, TIME-22).
 pub(super) const TIMES: [&str; 4] = ["now", "tick-dt", "tick-rate", "wall-clock"];
 
 /// The forms that read something from outside by its name (PURE-49, FILE-41, FILE-76, DEVICE-44,
-/// DEVICE-46).
+/// DEVICE-46, LINE-38).
 const BY_NAME: [&str; 11] = [
     "control", "fired?", "stored", "file", "texture", "audio", "ended?", "duration", "ok?",
     "ready?", "age",
@@ -51,8 +51,8 @@ const OF_ANY_NUMBER: [&str; 14] = [
 ];
 
 /// The forms and the operators of the library at which a cell arises wherever they stand (PURE-01 to
-/// PURE-03, PURE-13, STEP-04, FADE-43).
-const KEEPERS: [&str; 8] = [
+/// PURE-03, PURE-13, LINE-21, LINE-26, NATIVE-15, STATES-05, STEP-04, FADE-43).
+const KEEPERS: [&str; 12] = [
     "readback",
     "every-when",
     "every",
@@ -61,17 +61,27 @@ const KEEPERS: [&str; 8] = [
     "retain",
     "sequence",
     "smooth",
+    "delay",
+    "states",
+    "playhead",
+    "passed?",
 ];
 
 /// Whether a call with this head reads something from outside or of its place. A `texture` with a name that
 /// the program binds only makes a picture of its value.
 pub(super) fn reads_outside(tree: &Tree, meanings: &Meanings, call: usize, head: &str) -> bool {
-    let is_bound =
-        |&of: &usize| tree.name(of).is_none() || matches!(meanings.means(of), Meaning::Bound(_));
     match head {
-        "texture" => !tree.children(call).get(1).is_none_or(is_bound),
+        "texture" => named_by(tree, call)
+            .is_some_and(|(of, _)| !matches!(meanings.means(of), Meaning::Bound(_))),
         head => BY_NAME.contains(&head) || READERS.contains(&head),
     }
+}
+
+/// What stands behind the head of a call, where it is a name, or one of a part of a `Timeline`, and its text.
+fn named_by<'a>(tree: &Tree<'a>, call: usize) -> Option<(usize, &'a str)> {
+    let &of = tree.children(call).get(1)?;
+    let text = tree.leaf(of)?;
+    matches!(kind(text), Kind::Name | Kind::FieldPath).then_some((of, text))
 }
 
 /// Whether an operator of the library takes any number of arguments, so that a keyword among them is a
@@ -170,7 +180,7 @@ impl<'a> Text<'a> {
                 continue;
             };
             match tree.head(top) {
-                Some("defop") => {
+                Some(head) if defines_an_operator(head) => {
                     out.named.insert(binder, name);
                     forms.push((top, name));
                 }
@@ -252,6 +262,12 @@ impl<'a> Text<'a> {
         let mut facts = vec![Facts::default(); forms.len()];
         let mut calls: Vec<Vec<(usize, bool)>> = vec![Vec::new(); forms.len()];
         for (k, &(form, _)) in forms.iter().enumerate() {
+            // NATIVE-26: only with these words it keeps state.
+            let mut options = tree.children(form).windows(2);
+            facts[k].state = tree.head(form) == Some("defnative")
+                && options.any(|of| {
+                    tree.keyword(of[0]) == Some(":state") && tree.keyword(of[1]) == Some(":opaque")
+                });
             let within = apart.iter().enumerate();
             for (node, &apart) in within.take(tree.end(form)).skip(form) {
                 if tree.leaf(node).is_some() {
@@ -399,6 +415,8 @@ fn is_a_cell(
     match head {
         // DEFOP-15, DEFOP-20: on a name that nothing here binds, or that of an operator, it only reads.
         "prev" => match children.get(1) {
+            // HOLE-04.
+            Some(&back) if tree.leaf(back) == Some("_") => false,
             Some(&back) if meanings.slot(back) == Slot::Back => match meanings.means(back) {
                 Meaning::Bound(binder) => !text.is_a_definition(binder),
                 Meaning::Free => false,
@@ -417,7 +435,7 @@ fn is_a_cell(
 
 /// What this node reads from outside, as one says it at a call: the name of the Control, the port,
 /// the time.
-fn reading(tree: &Tree, meanings: &Meanings, node: usize) -> Option<String> {
+pub(super) fn reading(tree: &Tree, meanings: &Meanings, node: usize) -> Option<String> {
     if let Some(text) = tree.leaf(node) {
         // DEFOP-20: a `prev` on a name that nothing here binds reads it.
         let is_read = match meanings.slot(node) {
@@ -438,14 +456,15 @@ fn reading(tree: &Tree, meanings: &Meanings, node: usize) -> Option<String> {
     };
     match head {
         head if BY_NAME.contains(&head) && reads_outside(tree, meanings, node, head) => {
-            words.first().map(|name| name.to_string())
+            named_by(tree, node).map(|(_, name)| name.to_string())
         }
         "port" => (words.len() > 1).then(|| words[..2].join(".")),
         "rel" => Some(head.to_string()),
         // FADE-32, FADE-44, STEP-09, STEP-13, STEP-15: what blends or waits counts its time.
         "xfade" => counts(&[":time"]),
         "stay" | "wait-for" => counts(&[":for", ":timeout"]),
-        "retain" | "wait" => counts(&[]),
+        // LINE-21.
+        "retain" | "wait" | "playhead" | "passed?" => counts(&[]),
         head => READERS.contains(&head).then(|| head.to_string()),
     }
 }

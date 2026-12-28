@@ -920,10 +920,11 @@ impl Scoped {
             // Whoever asks looks for them, too ([`Self::asks_the_library`]).
             (Common::Eq, Declared::Named(of)) if self.is_spatial(*of) => true,
             (_, Declared::Named(of)) => interface.derived.contains_key(of),
-            // An `Option` is an enum that holds it (LIB-44).
+            // An `Option` is an enum that holds it (LIB-44), and a `Result` one (FAIL-27).
             (Common::Eq, Declared::List(of) | Declared::Option(of)) => self.has(common, of),
             // Its keys always do.
             (Common::Eq, Declared::Map(of)) => self.has(common, &of[1]),
+            (Common::Eq, Declared::Result(of)) => of.iter().all(|part| self.has(common, part)),
             (_, Declared::Pair(of)) => of.iter().all(|part| self.has(common, part)),
             (Common::Eq, Declared::Id | Declared::StrokeId) => true,
             // Whoever asks looks for them, too ([`Self::asks_the_library`]).
@@ -958,9 +959,11 @@ impl Scoped {
             match of {
                 Declared::Geometry(..) => return true,
                 Declared::Named(of) if self.is_spatial(*of) => return true,
-                Declared::List(_) | Declared::Option(_) | Declared::Pair(_) | Declared::Map(_) => {
-                    todo.extend(of.args());
-                }
+                Declared::List(_)
+                | Declared::Option(_)
+                | Declared::Result(_)
+                | Declared::Pair(_)
+                | Declared::Map(_) => todo.extend(of.args()),
                 Declared::Named(of) if self.types[*of].is_an_enum() && met.insert(*of) => {
                     todo.extend(self.types[*of].held());
                 }
@@ -996,6 +999,9 @@ impl Scoped {
             Declared::Events(of) => format!("(Events {})", self.written(of)),
             Declared::Raster(raster, of) => format!("({} {})", raster.name(), self.written(of)),
             Declared::Geometry(kind, of) => format!("({} {})", kind.name(), self.written(of)),
+            Declared::Result(of) => {
+                format!("(Result {} {})", self.written(&of[0]), self.written(&of[1]))
+            }
             Declared::Pair(of) => {
                 format!("(Pair {} {})", self.written(&of[0]), self.written(&of[1]))
             }
@@ -1039,13 +1045,13 @@ impl Declared {
         }
     }
 
-    /// What lies in the end in a list, an `Option` or a pair, and as a value in a map; of another type, itself.
+    /// What lies in the end in a list, an `Option`, a `Result` or a pair, and as a value in a map; of another type, itself.
     pub(crate) fn innermost(&self) -> Vec<&Declared> {
         let (mut innermost, mut todo) = (Vec::new(), vec![self]);
         while let Some(of) = todo.pop() {
             match of {
                 Declared::List(of) | Declared::Option(of) => todo.push(of),
-                Declared::Pair(of) => todo.extend(of.iter()),
+                Declared::Result(of) | Declared::Pair(of) => todo.extend(of.iter()),
                 Declared::Map(of) => todo.push(&of[1]),
                 other => innermost.push(other),
             }

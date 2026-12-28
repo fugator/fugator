@@ -238,15 +238,22 @@ def numbers_of(node, facts):
     return facts.notes[key]
 
 
-def computed_options(declaration, program):
-    (node,), facts = by_itself([declaration], program)
-    facts.notes[('numbers', node.path)] = None           # the rules that compare these numbers wait for them
+def written_options(node):
+    """What stands behind :default, :range and :slew of a control, and whether the checker computes a part of it that is no number."""
     pairs = read_parts(node, 1)[1]
     default, bounds, slew = (option(pairs, word) for word in OPTIONS[:3])
+    return default, bounds, slew, not all(is_number(x) for x in (default, slew) + bounds_of(bounds) if x is not None)
+
+
+def computed_options(declaration, program):
+    default, bounds, slew, computed = written_options(declaration)
+    if default is None or bounds is None and slew is None:
+        return None
+    (node,), facts = by_itself([declaration], program, computed)
+    default, bounds, slew, computed = written_options(node)
+    facts.notes[('numbers', node.path)] = None           # the rules that compare these numbers wait for them
     t, lines = typing(facts), {n.line for n in inside(node)}
-    parts = [x for x in (default, slew) + bounds_of(bounds) if x is not None]
-    if (default is None or bounds is None and slew is None or any(line in lines for code, line in t.found) or stops_in(lines, facts)
-            or incomplete(node, facts) or not all(is_number(x) for x in parts) and faulty(node.path, facts)):
+    if any(line in lines for code, line in t.found) or stops_in(lines, facts) or incomplete(node, facts) or computed and faulty(node.path, facts):
         return None
     typ = final_type(default, t)
     if typ not in (INT, FLOAT) or slew is not None and typ != FLOAT:
@@ -287,7 +294,9 @@ def asked_at(places, t):
 def givers(interface, typ, t):
     """The places of the instances and derives that give a type an interface, also one written for its value on the GPU
     (where_holds), and what a type in it has, where the library asks for that; None among them where the type is not known, or
-    only one that is not written as it must be may say so (may_give)."""
+    only one that is not written as it must be may say so (may_give), or two definitions have the name of the interface."""
+    if interface in t.facts.notes.get('like-holes', ()):
+        return [None]
     table, derived = t.facts.notes['instance-of'], t.facts.notes['derived'].get(interface, {})
     places, todo, seen = [], [typ], []
     while todo:
@@ -298,8 +307,9 @@ def givers(interface, typ, t):
             continue
         seen.append(typ)
         on_gpu = Con('GpuValue', (typ,))
-        if (interface, show_type(typ)) in table:
-            places.append(table[(interface, show_type(typ))].path)
+        own = instance_for(interface, typ, table)
+        if own is not None:
+            places.append(own.path)
             continue
         if (interface, show_type(on_gpu)) in table:
             places.append(table[(interface, show_type(on_gpu))].path)
@@ -328,17 +338,23 @@ def with_merges(t):
 
 
 def computing_for(places, facts, t):
-    """These places, the bodies they reach (52-defop), but for a fn that nobody uses, and each instance and derive that
-    something there asks for, again for those."""
+    """These places, the bodies they reach (52-defop), but for a fn that nobody uses, each instance and derive that
+    something there asks for and what it reads in a declaration (READ_THERE), again for those."""
     places = reached(places, facts, t.exempt)
-    more = {place for interface, typ in asked_at(places, t) for place in givers(interface, typ, t)} - {None, *places}
+    more = {place for interface, typ in asked_at(places, t) for place in givers(interface, typ, t)}
+    more = more.union(*(read(places, facts) for read in READ_THERE)) - {None, *places}
     return computing_for(places + sorted(more), facts, t) if more else places
 
 
-def by_itself(nodes, facts):
-    """These declarations beside the definitions alone, each part of them all on a line of its own: what else is wrong in
-    the program or stops the checker there does not matter, not even in the same line (FIND-02)."""
-    lines, given = itertools.count(), [t for t in facts.top if is_definition(t, facts.top)]
+FIXED = []                # heads of declarations whose values hang on nothing but the definitions (95-timeline)
+READ_THERE = []           # functions(places, facts) -> the places in such declarations that something at these places reads (95-timeline)
+
+
+def by_itself(nodes, facts, computed=True):
+    """These declarations beside the definitions and what is FIXED alone, each part of them all on a line of its own: what
+    else is wrong in the program or stops the checker there does not matter, not even in the same line (FIND-02). Where
+    nothing in them is computed, they stand alone."""
+    lines, given = itertools.count(), [t for t in facts.top if computed and (is_definition(t, facts.top) or is_call(t) and t.items[0].text in FIXED)]
     trees = tuple(placed(on_own_lines(t, lines), (k,)) for k, t in enumerate(given + nodes))
     return trees[len(given):], gather(trees)
 
@@ -701,7 +717,7 @@ def script_line(n, line, words, before):
 def one_expression(n, text, wrong):
     """The expression a line of the script writes."""
     try:
-        written = read('\n' * (n - 1) + text)
+        written = read('\n' * (n - 1) + text, ())
     except ReadError:
         raise wrong from None
     if len(written) != 1:
@@ -920,8 +936,11 @@ def script_value(islands, line, own):
     place, said = (len(islands.trees),), f'Zeile {line.line}: {text_of(line.written)}'
     tree, forced = read_beside(islands.trees.modules, behind(islands.trees, line.written), place)
     trees = Program(islands.trees + (placed(tree, place),))
-    trees.modules = Modules([], [], forced, [])
+    trees.modules = replace(islands.trees.modules, block=[], program=[], forced=forced, outside=[])
     trees = written_out(said, conds_read(said, trees))   # a cond (36-cond) and a chain (DEFOP-31) in a call of an own operator is one only beside the program
+    for more in WHOLE:
+        trees = more(trees)
+    forced = trees.modules.forced
     (facts, findings), value = checked(tuple(trees)), trees[-1].items[1]
     places = environment_places(facts)
     for p in [n.path for n in facts.notes.get('zone-reads', [])]:        # the script says the time zone itself (74-time)
@@ -935,8 +954,9 @@ def script_value(islands, line, own):
         if open_ not in own:
             box, _, what = open_.partition(': ')
             not_modelled(box, what)
-    for in_run in BESIDE:
-        trees = in_run(trees)
+    for a in atoms(value):
+        if is_name(a) and is_prefixed(a.text):            # so the reader leaves a word of a module that does not belong to the program
+            raise ValueError(f'{said} nennt mit {a.text} ein Modul, das nicht zum Programm gehört, und ist kein Wert des Drehbuchs')
     said_now = tried(evaluate, trees[-1].items[1], defined_env(islands.trees), Run({}, {}, types=types_of(trees), island=turn_of(islands, 'show', line.k, ())))
     if isinstance(said_now, NoValue):
         raise ValueError(f'{said} hat keinen Wert und ist kein Wert des Drehbuchs')
@@ -1059,6 +1079,20 @@ ValueError: Zeile 4: (doppelt 1.0) hat den Befund E-NAME-07 und ist kein Wert de
 [0.0, 0.5]
 >>> island_values(Block('(use rot)\n(Control hell :default 0.0)\n(control hell)\n;; @ 1 hell (doppelt 1.0)\n;; ---\n(module rot)\n(defop doppelt [(x Float)] -> Float (* 3.0 x))'), 'main', 2)
 [0.0, 3.0]
+```
+
+Steht die Zeile in einem Modul, das niemand erreicht, gehört ein Modul, das nur dieses benutzt, nicht zum Programm ([[MOD-33]]), und das Werkzeug lehnt ein Wort daraus ab:
+
+```pycon
+>>> island_values(Block('(Control hell :default 0.0)\n(control hell)\n;; ---\n(module nie)\n(use rot :as r)\n;; @ 1 hell (r/doppelt 1.0)\n;; ---\n(module rot)\n(defop doppelt [(x Float)] -> Float (* 3.0 x))'), 'main', 2)
+Traceback (most recent call last):
+    ...
+ValueError: Zeile 6: (r/doppelt 1.0) nennt mit r/doppelt ein Modul, das nicht zum Programm gehört, und ist kein Wert des Drehbuchs
+>>> island_values(Block('(Control hell :default 0.0)\n(control hell)\n;; ---\n(module nie)\n;; @ 1 hell 0.5'), 'main', 2)
+[0.0, 0.5]
+```
+
+```pycon
 >>> island_values('(use core :as c)\n(Control hell :default 0.0)\n(control hell)\n;; @ 1 hell (c/glow 1.0)', 'main', 2)
 Traceback (most recent call last):
     ...

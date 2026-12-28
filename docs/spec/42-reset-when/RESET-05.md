@@ -161,3 +161,28 @@ Das Bit eines Elements ist Zustand im Körper des `for-each` ([[EACH-39]]), also
     (for-each [x [1 2]]
       (every-when (entered?) (+ x t)))))
 ```
+
+Was das Muster einer Gruppe in einem `states` bindet, ist ein Teil von dessen Zustand ([[STATES-09]]), und der steht hier im Körper:
+
+```fuga finding=W-HINWEIS-13@6 value=0,1,1,0
+(defenum Z (A) (C Int))
+(let [t (+ (prev t 0) 1)]
+  (reset-when (= t 4)
+    (match (states (A)
+             ((A) (to (C 1) :when true))
+             ((C v) (to (A) :when (every-when (= v 2) (> t 5)))))
+      ((A) 0) ((C v) v))))
+```
+
+Was das Muster hinter `:on` bindet, kommt aus den Events, hier von außen; es bleibt bei dem Fehler, dass dort kein Zustand steht ([[STATES-25]]):
+
+```fuga finding=E-REIN-01@7
+(defenum Z (A) (C Int))
+(defenum T (Go Int))
+(defisland pult :tick 60 :out [(op (Events T))] (send (Go 2) -> op))
+(let [t (+ (prev t 0) 1)]
+  (reset-when (= t 4)
+    (match (states (A) :events (port pult op)
+             ((A) (to (C 1) :on (Go v) :when (every-when (= v 2) (> t 5)))))
+      ((A) 0) ((C v) v))))
+```

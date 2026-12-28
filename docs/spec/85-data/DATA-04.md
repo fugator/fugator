@@ -134,15 +134,17 @@ def fn_apart(items):
 
 
 def each_apart(items):
-    """(for-each [[a b] xs …] …): the pair is the binder; its parts are bound in the body and in the expression of :key."""
-    vector, binders = [], items[1].items[0::2]
-    ones = one_names(binders)
-    for k, item in enumerate(items[1].items):
-        binder, one = binders[k // 2], ones[k // 2]
-        if k % 2:
-            vector += under_let(binders, ones, [item]) if text_of(binder) == ':key' else [item]
-        else:
-            vector.append(item if one is None else one)
+    """(for-each [[a b] xs …] …): the pair is the binder; its parts are bound in the body and in the expression of :key.
+    In a chain a binder stands without its collection where a keyword follows it or nothing (free_binder in DEFOP-31)."""
+    given, at = items[1].items, [0]
+    while at[-1] < len(given):
+        k = at[-1]
+        at.append(k + 1 if not is_keyword(given[k]) and any(is_keyword(x) for x in given[k + 1:k + 2]) else k + 2)
+    binders = [given[k] for k in at[:-1]]
+    vector, ones = [], one_names(binders)
+    for k, end, binder, one in zip(at, at[1:], binders, ones):
+        rest = given[k + 1:end]
+        vector += [binder if one is None else one, *(under_let(binders, ones, rest) if rest and text_of(binder) == ':key' else rest)]
     return [items[0], replace(items[1], items=tuple(vector)), *under_let(binders, ones, items[2:])]
 
 

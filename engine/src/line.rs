@@ -13,14 +13,15 @@ use std::sync::mpsc::{Receiver, Sender, channel, sync_channel};
 use std::time::{Duration, Instant};
 
 use crate::command::{
-    Answer, At, CONFIRM, Changed, Keep, LOSS, Opens, Performance, Placed, Reason, Rehearsal, Shown,
-    State, Told, as_text, computes, in_short, perform, rehearse,
+    Answer, At, CONFIRM, Changed, Gap, Keep, LOSS, Opens, Performance, Placed, Reason, Rehearsal,
+    Shown, State, Told, as_text, computes, in_short, perform, rehearse,
 };
 use crate::files::{Record, Root, Watched, gathered, told};
 use crate::graph::draw;
 use crate::kernel::Device;
 use crate::mcp::{Apart, Server};
 use crate::media::Media;
+use crate::mode::Mode;
 use crate::picture::Picture;
 use crate::project::{File, Project};
 use crate::{Size, Value};
@@ -29,7 +30,7 @@ use crate::{Size, Value};
 const USAGE: &str = "\
 usage: fugator run PROGRAM [FILE | FOLDER]... [--ticks N] [--size WxH] [--pictures FOLDER] [--json]
        fugator play PROGRAM [FILE | FOLDER]... [--ticks N] [--size WxH] [--pictures FOLDER] [--json]
-                    [--record FILE] [--confirm]
+                    [--record FILE] [--confirm] [--mode MODE]
        fugator mcp [FOLDER]
        fugator graph PROGRAM [GRAPH]
 
@@ -54,6 +55,9 @@ usage: fugator run PROGRAM [FILE | FOLDER]... [--ticks N] [--size WxH] [--pictur
   --record FILE      writes the program and what came in to a new file, which run computes again
   --confirm          lets go what a new program has no place for; without it such a program waits
                      until the line ;; confirm comes in
+  --mode MODE        develop, rehearsal, show or installation, else develop; only in develop something
+                     may go out that hangs on a hole _ or on a match or an xfade that lacks a case, and
+                     in the last two only a file with :watch true is read anew when it changes
 
 MEDIA
 
@@ -181,6 +185,7 @@ struct Call {
     json: bool,
     record: Option<PathBuf>,
     confirm: bool,
+    mode: Mode,
 }
 
 impl Call {
@@ -188,6 +193,7 @@ impl Call {
     fn of(args: &[String]) -> Result<Call, Option<String>> {
         let (mut ticks, mut size) = (None, Size::Unknown);
         let (mut pictures, mut json, mut record, mut confirm) = (None, false, None, false);
+        let mut mode = None;
         let mut named = Vec::new();
         let mut args = args.iter();
         while let Some(arg) = args.next() {
@@ -210,12 +216,13 @@ impl Call {
                 "--json" => json = true,
                 "--record" => record = Some(PathBuf::from(args.next().ok_or(None)?)),
                 "--confirm" => confirm = true,
+                "--mode" => mode = Some(Mode::read(args.next().ok_or(None)?)?),
                 option if option.starts_with("--") => return Err(None),
                 name => named.push(name),
             }
         }
         let (plays, program, others) = match named.as_slice() {
-            ["run", program, others @ ..] if record.is_none() && !confirm => {
+            ["run", program, others @ ..] if record.is_none() && !confirm && mode.is_none() => {
                 (false, program, others)
             }
             // What comes in stands on standard input.
@@ -232,6 +239,7 @@ impl Call {
             json,
             record,
             confirm,
+            mode: mode.unwrap_or_default(),
         })
     }
 
@@ -247,6 +255,7 @@ impl Call {
             false => (self.project()?, None),
         };
         let project = project.with_media(engine.media.map(|media| media()));
+        let project = project.with_mode(self.mode);
         let mut device = engine.device.map(|opens| opens()).transpose()?;
         let show = if self.json { in_short } else { as_text };
         let mut write;
@@ -316,6 +325,7 @@ impl Call {
                 record.hear(&of)?;
             }
             let printed = match (&of, self.json) {
+                (Told::Begins, _) => Ok(()),
                 (_, true) => writeln!(out, "{}", of.json()),
                 (Told::Findings(findings), _) => write!(out, "{}", listed(findings, many)),
                 (Told::Took { .. } | Told::Heard { .. }, _) => Ok(()),
@@ -485,6 +495,7 @@ fn a_reason_for_no_picture_is_told_once() {
         effects: Vec::new(),
         picture: None,
         no_picture: why.map(str::to_string),
+        given: None,
     };
     let mut pictures = Pictures::default();
     let ticks = [None, Some("a"), Some("a"), Some("b"), None, Some("b")];
@@ -495,11 +506,21 @@ fn a_reason_for_no_picture_is_told_once() {
     assert_eq!(is_told, [false, true, false, true, false, true]);
 }
 
-/// The answer as text: one line for each finding, then one for the value and the effects of each
-/// tick or one for the stop. A finding names its file where the program has several. A tick with a
+/// The answer as text: one line for each finding and for each thing that is unfinished, then one for the value and the
+/// effects of each tick or one for the stop. A finding names its file where the program has several. A tick with a
 /// picture shows where that is and not its texels, also before a stop, as the picture is there.
 fn lines(answer: &Answer, many: bool) -> String {
     let mut out = listed(&answer.findings, many);
+    for Gap { file, line, lacks } in &answer.unfinished {
+        let file = if many {
+            format!("{file} ")
+        } else {
+            String::new()
+        };
+        out += &format!("unfinished  {file}line {line}: {lacks}\n");
+    }
+    let unlisted = answer.unlisted.iter();
+    out.extend(unlisted.map(|why| format!("unfinished  not listed: {why}\n")));
     let mut pictures = Pictures::default();
     for (k, of) in answer.ticks.iter().enumerate() {
         out += &pictures.why_none(k + 1, of).unwrap_or_default();
@@ -559,6 +580,7 @@ mod tests {
     use super::{Call, Engine};
     use crate::command::{Opened, Opens};
     use crate::kernel::{Device, Given, Kernel, Outside, Refusal};
+    use crate::mode::Mode;
 
     /// How often [`Refuses`] was asked.
     static ASKED: AtomicUsize = AtomicUsize::new(0);
@@ -601,6 +623,26 @@ mod tests {
             name: "fugator",
             device,
             media: None,
+        }
+    }
+
+    #[test]
+    fn a_program_plays_in_a_mode() {
+        let call = |line: &str| {
+            let args: Vec<String> = line.split(' ').map(str::to_string).collect();
+            Call::of(&args)
+        };
+        assert_eq!(call("play a.fuga").unwrap().mode, Mode::Develop);
+        for (word, mode) in Mode::WORDS {
+            let line = format!("play --mode {word} a.fuga");
+            assert_eq!(call(&line).unwrap().mode, mode);
+        }
+        for line in [
+            "play --mode a.fuga",
+            "play a.fuga --mode",
+            "run --mode show a.fuga",
+        ] {
+            assert!(call(line).is_err(), "{line}");
         }
     }
 

@@ -71,7 +71,5 @@ Zwei Volumen aus `Float` haben denselben:
 def main_port_type(node, got, t):
     """The type a send gives to an output of main: the type of the sends before it (PORT-34, PORT-35)."""
     if any(n is node for n in t.facts.notes.get('main-targets', [])):
-        target = node.items[3].text
-        want = t.facts.notes.setdefault('main-port-types', {}).setdefault(target, got)
-        t.expect(want, got, node.items[1], f'was main an {target} sendet')
+        t.expect(output_type(node.items[3].text, got, t), got, node.items[1], f'was main an {node.items[3].text} sendet')
 ```

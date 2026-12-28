@@ -103,6 +103,7 @@ impl Walk<'_, '_, '_> {
             of: Of::Named,
         };
         let values = Data::joined(&pieces);
+        let kept = values.laid(self.cells.ticks);
         let fields = vec![
             values.clone(),
             Data::Bool(of_each().map(|entry| entry.missing == 0).collect()),
@@ -112,7 +113,7 @@ impl Walk<'_, '_, '_> {
         let mut given = Lists::of_lengths(entries.iter().map(Vec::len), record);
         let kept = Lists {
             spans: given.spans.clone(),
-            of: Rc::new(values),
+            of: Rc::new(kept.unwrap_or(values)),
         };
         for (span, _) in given.spans.iter_mut().zip(&*active).filter(|(_, on)| !**on) {
             *span = (0, 0);

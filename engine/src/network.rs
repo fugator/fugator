@@ -6,7 +6,7 @@
 //! program goes on without it (DEVICE-60). Over a swap one stays open whose declaration opens the same
 //! (DEVICE-54).
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{BuildHasher, RandomState};
 use std::io::{self, ErrorKind};
 use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
@@ -17,6 +17,7 @@ use crate::command::{State, Told, in_part};
 use crate::dmx::{Levels, Protocol, Sender, Universe};
 use crate::keys::{Ears, Held, Keyboard};
 use crate::leaf::string_of;
+use crate::light::Falls;
 use crate::message::written;
 use crate::nodes::{ASKS, Nodes, Ports};
 use crate::osc::{self, Argument, Message};
@@ -42,6 +43,9 @@ const TOO_LONG: i32 = if cfg!(windows) {
 /// Of how many addresses that no entry takes, or whose messages do not go out, the engine says so.
 const MISSED: usize = 100;
 
+/// How long after the light that the program gave last it goes on without the program.
+const LATE: Duration = Duration::from_millis(100);
+
 /// The devices of a program that plays.
 pub(crate) struct Network {
     begun: Instant,
@@ -55,6 +59,39 @@ pub(crate) struct Network {
     missed: HashSet<(String, Option<String>)>,
     /// The devices that went away with the tick of `show` that begins.
     gone: Vec<String>,
+    light: Light,
+    /// What there is to tell of the light that went on while the program did not compute.
+    untold: Vec<Told>,
+    /// Whether a program performs, which hears that.
+    performs: bool,
+}
+
+/// The light, as the program gave it last.
+#[derive(Default)]
+struct Light {
+    /// When that was, or when the show began.
+    at: Duration,
+    /// Where the channels of each device stood then, without what a lamp falls back to. One that is not in there was
+    /// opened since and gets nothing yet.
+    levels: HashMap<String, Levels>,
+    /// The lamps of the program, each with when something new came for it last.
+    falls: Vec<(Falls, Duration)>,
+    /// How often each lamp of the show was given something, and since when that is so: also those that the program does
+    /// not have any more, as another version may bring them back.
+    given: HashMap<(String, String), (u64, Duration)>,
+    /// When the show began, which counts where nothing has come (FALLBACK-05).
+    begun: Duration,
+}
+
+impl Light {
+    /// Where the channels of a device stand; none where nothing is known of them.
+    fn levels(&self, device: &str, now: Duration) -> Option<Levels> {
+        let mut levels = *self.levels.get(device)?;
+        for (of, since) in self.falls.iter().filter(|(of, _)| of.device == device) {
+            of.stand(now.saturating_sub(*since), &mut levels);
+        }
+        Some(levels)
+    }
 }
 
 /// A device, open or not.
@@ -161,22 +198,50 @@ impl Default for Network {
             ears: Ears::default(),
             missed: HashSet::new(),
             gone: Vec::new(),
+            light: Light::default(),
+            untold: Vec::new(),
+            performs: false,
         }
     }
 }
 
 impl Network {
-    /// The devices of a program that performs in a window with this keyboard, or without one.
-    pub(crate) fn of(keyboard: Option<Keyboard>) -> Network {
-        Network {
-            ears: Ears::of(keyboard),
-            ..Network::default()
+    /// Another program performs from now on, in a window with this keyboard or without one.
+    pub(crate) fn begins(&mut self, keyboard: Option<Keyboard>) {
+        self.ears = Ears::of(keyboard);
+        self.missed.clear();
+        self.gone.clear();
+        self.performs = true;
+        for open in &mut self.devices {
+            open.is_there = true;
+            open.is_told = false;
         }
     }
 
-    /// Opens the devices of a program, and closes those that it no longer has; waits at most so long for those that
-    /// take a while. Says of each that has changed how it is.
-    pub(crate) fn opens(&mut self, devices: &[Peripheral], patience: Duration) -> Vec<Told> {
+    /// The program has performed. Its lamps shine on, and what becomes of them nobody hears.
+    pub(crate) fn ends(&mut self) {
+        self.ears = Ears::default();
+        self.performs = false;
+        self.untold.clear();
+        let shines = |open: &Open| matches!(open.plan, Ok(Plan::Light(..)));
+        self.devices.retain(shines);
+    }
+
+    /// The show begins now, with every channel at 0 (DEVICE-88). Until then the light of the program before goes on.
+    pub(crate) fn show_begins(&mut self) {
+        let now = self.begun.elapsed();
+        let names = self.devices.iter().map(|open| open.of.name.clone());
+        self.light = Light {
+            at: now,
+            levels: names.map(|name| (name, [0; 512])).collect(),
+            begun: now,
+            ..Light::default()
+        };
+    }
+
+    /// Opens the devices of a program, and closes those that it no longer has. Says of each that has changed how it is,
+    /// unless it takes a while to open.
+    pub(crate) fn opens(&mut self, devices: &[Peripheral]) -> Vec<Told> {
         // What a program does not say enough of it does not have to read as one that is missing (W-HINWEIS-23).
         let has_keys = self.ears.are_there();
         let planned = |of: &Peripheral| Plan::of(of, has_keys).filter(|_| of.is_set_up);
@@ -186,17 +251,30 @@ impl Network {
             let mut devices = devices.iter();
             devices.all(|of| of.name != *name || planned(of).is_none())
         });
-        let mut told: Vec<_> = closed.map(|name| is_now(name, State::Closed)).collect();
+        let closed = closed.map(|name| is_now(name, State::Closed));
+        // What became of the devices until now stands before that.
+        let mut told: Vec<_> = std::mem::take(&mut self.untold);
+        told.extend(closed);
         before.retain(|open| devices.contains(&open.of));
         self.missed.clear();
         for of in devices {
             if let Some(stays) = before.iter().position(|open| open.of == *of) {
-                self.devices.push(before.swap_remove(stays));
+                let mut open = before.swap_remove(stays);
+                let says = open
+                    .plan
+                    .as_ref()
+                    .ok()
+                    .filter(|_| open.is_open() && !open.is_told);
+                let state = says.map(|plan| State::Open(plan.says()));
+                told.extend(state.and_then(|state| open.tells(state)));
+                self.devices.push(open);
                 continue;
             }
             let Some(plan) = planned(of) else {
                 continue;
             };
+            // What one of this name showed before went elsewhere.
+            self.light.levels.remove(&of.name);
             let mut open = Open {
                 of: of.clone(),
                 plan,
@@ -210,46 +288,45 @@ impl Network {
             told.extend(state.and_then(|state| open.tells(state)));
             self.devices.push(open);
         }
-        let until = Instant::now() + patience;
-        for open in self.devices.iter_mut().filter(|open| !open.is_told) {
-            let state = open.is_opened(until.saturating_duration_since(Instant::now()));
-            told.extend(state.and_then(|state| open.tells(state)));
-        }
         if !self.devices.iter().any(Open::asks) {
             self.nodes = None;
         }
         told
     }
 
+    /// Whether one is still being opened of which nothing was told.
+    pub(crate) fn is_opening(&self) -> bool {
+        let is_opening = |open: &Open| !open.is_told && matches!(open.link, Some(Link::Opening(_)));
+        self.devices.iter().any(is_opening)
+    }
+
+    /// What there is to tell of those that were being opened.
+    pub(crate) fn are_opened(&mut self) -> Vec<Told> {
+        let opening = self.devices.iter_mut().filter(|open| !open.is_told);
+        let told = opening.filter_map(|open| {
+            let state = open.is_opened()?;
+            open.tells(state)
+        });
+        told.collect()
+    }
+
+    /// Whether light goes out from here.
+    pub(crate) fn has_lamps(&self) -> bool {
+        let mut devices = self.devices.iter();
+        devices.any(|open| matches!(open.plan, Ok(Plan::Light(..))))
+    }
+
     /// What has come in since the last tick, and what there is to tell of the devices.
     pub(crate) fn comes_in(&mut self) -> (Vec<Incoming>, Vec<Told>) {
         let now = self.begun.elapsed();
-        let (mut incoming, mut told) = (Vec::new(), Vec::new());
+        let (mut incoming, mut told) = (Vec::new(), std::mem::take(&mut self.untold));
         self.gone.clear();
-        let lost = self
-            .nodes
-            .as_mut()
-            .and_then(|nodes| nodes.goes_on(now).err());
-        if lost.is_some() {
-            self.nodes = None;
-        }
+        told.extend(self.asks(now));
         let mut links = self.devices.iter().map(|open| &open.link);
         let has_a_keyboard = links.any(|link| matches!(link, Some(Link::Keys(_))));
         let strokes = self.ears.hear(has_a_keyboard);
         for open in &mut self.devices {
-            if open.link.is_some() && open.asks() {
-                let state = match (&lost, &self.nodes) {
-                    (Some(problem), _) => {
-                        open.closes(now);
-                        Some(State::Gone(problem.to_string()))
-                    }
-                    (None, nodes) => nodes
-                        .as_ref()
-                        .and_then(|of| open.goes_to_whom_answers(of, now)),
-                };
-                told.extend(state.map(|state| is_now(&open.of.name, state)));
-            }
-            while let Some(state) = open.is_opened(Duration::ZERO) {
+            while let Some(state) = open.is_opened() {
                 told.extend(open.tells(state));
             }
             // What came in while it was opened stands behind that it is there.
@@ -290,19 +367,98 @@ impl Network {
                     told.push(is_now(name, State::Gone(problem.to_string())));
                     open.closes(now);
                 }
-                None if open.link.is_none() && now >= open.again && open.plan.is_ok() => {
-                    let state = open.opens(now, &mut self.nodes, self.ports);
-                    told.extend(state.and_then(|state| open.tells(state)));
-                }
-                None => {}
+                None => told.extend(open.opens_again(now, &mut self.nodes, self.ports)),
             }
             incoming.extend(open.turns(&mut self.gone));
         }
         (incoming, told)
     }
 
-    /// Sends the light that is due; says of a device that it cannot be sent to.
-    pub(crate) fn shines(&mut self, lights: &[(&str, Levels)]) -> Vec<Told> {
+    /// Asks who takes light as Art-Net, and hears who answers; says to whom it goes now where that is different.
+    fn asks(&mut self, now: Duration) -> Vec<Told> {
+        let nodes = self.nodes.as_mut();
+        let lost = nodes.and_then(|nodes| nodes.goes_on(now).err());
+        if lost.is_some() {
+            self.nodes = None;
+        }
+        let nodes = self.nodes.as_ref();
+        let asking = self.devices.iter_mut();
+        let asking = asking.filter(|open| open.link.is_some() && open.asks());
+        let told = asking.filter_map(|open| {
+            let state = match &lost {
+                Some(problem) => {
+                    open.closes(now);
+                    State::Gone(problem.to_string())
+                }
+                None => open.goes_to_whom_answers(nodes?, now)?,
+            };
+            Some(is_now(&open.of.name, state))
+        });
+        told.collect()
+    }
+
+    /// The program has these lamps from now on, and no others. What was given to one of them counts from now, unless
+    /// that was so before.
+    pub(crate) fn falls_back(&mut self, lamps: Vec<Falls>) {
+        let now = self.begun.elapsed();
+        let Light { given, begun, .. } = &mut self.light;
+        let falls = lamps.into_iter().map(|of| {
+            let lamp = (of.device.clone(), of.entry.clone());
+            let (count, since) = given.entry(lamp).or_insert((0, *begun));
+            if *count != of.given {
+                (*count, *since) = (of.given, now);
+            }
+            let since = *since;
+            (of, since)
+        });
+        self.light.falls = falls.collect();
+    }
+
+    /// The program has given these lamps something, or has not, and lets them stand so. Both come at once: whoever keeps the
+    /// light would else show the one without the other.
+    pub(crate) fn gives(&mut self, lamps: Vec<Falls>, lights: &[(&str, Levels)]) -> Vec<Told> {
+        self.falls_back(lamps);
+        self.shines(lights)
+    }
+
+    /// Lets the lamps stand so, but for what they fall back to, and sends the light that is due; says of a device that
+    /// it cannot be sent to. Of two with one name the first counts.
+    fn shines(&mut self, lights: &[(&str, Levels)]) -> Vec<Told> {
+        self.light.at = self.begun.elapsed();
+        let lights = lights.iter().rev();
+        self.light.levels = lights
+            .map(|(name, levels)| (name.to_string(), *levels))
+            .collect();
+        self.sends_light()
+    }
+
+    /// Lets the light go on where the program has given none for a while (FALLBACK-04).
+    pub(crate) fn goes_on(&mut self) {
+        let now = self.begun.elapsed();
+        if now < self.light.at + LATE {
+            return;
+        }
+        let mut told = self.asks(now);
+        for open in &mut self.devices {
+            if matches!(open.plan, Ok(Plan::Light(..))) {
+                told.extend(open.opens_again(now, &mut self.nodes, self.ports));
+            }
+        }
+        told.extend(self.sends_light());
+        if !self.performs {
+            return;
+        }
+        for of in told {
+            // How a device is counts, not how often it changed while nobody heard of it.
+            if let Told::Device { name, .. } = &of {
+                let is_it = |of: &Told| matches!(of, Told::Device { name: of, .. } if of == name);
+                self.untold.retain(|of| !is_it(of));
+            }
+            self.untold.push(of);
+        }
+    }
+
+    fn sends_light(&mut self) -> Vec<Told> {
         let now = self.begun.elapsed();
         let mut told = Vec::new();
         for open in &mut self.devices {
@@ -311,14 +467,14 @@ impl Network {
             else {
                 continue;
             };
-            let mut lights = lights.iter();
-            let Some((name, levels)) = lights.find(|(name, _)| *name == open.of.name) else {
+            let name = &open.of.name;
+            let Some(levels) = self.light.levels(name, now) else {
                 continue;
             };
-            if universe.due(levels) > now {
+            if universe.due(&levels) > now {
                 continue;
             }
-            let packet = universe.packet(levels, now);
+            let packet = universe.packet(&levels, now);
             let sent = to.all().to_vec().into_iter().map(|address| {
                 let result = sent(socket, address, &packet);
                 to.has_sent(*address.ip(), result, now)
@@ -434,6 +590,18 @@ impl Open {
         }
     }
 
+    /// Tries once more to open it where it is closed and that is due. Says what there is to tell of it.
+    fn opens_again(
+        &mut self,
+        now: Duration,
+        nodes: &mut Option<Nodes>,
+        ports: Ports,
+    ) -> Option<Told> {
+        let is_due = self.link.is_none() && now >= self.again && self.plan.is_ok();
+        let state = is_due.then(|| self.opens(now, nodes, ports)).flatten();
+        state.and_then(|state| self.tells(state))
+    }
+
     fn is_open(&self) -> bool {
         matches!(
             self.link,
@@ -457,12 +625,12 @@ impl Open {
         })
     }
 
-    /// How it is now, if it is one that takes a while to open and there is something new; waits so long for that.
-    fn is_opened(&mut self, patience: Duration) -> Option<State> {
+    /// How it is now, if it is one that takes a while to open and there is something new.
+    fn is_opened(&mut self) -> Option<State> {
         let Some(Link::Opening(opening)) = &self.link else {
             return None;
         };
-        let opened = opening.hears(patience)?;
+        let opened = opening.hears()?;
         let says = self.plan.as_ref().map(Plan::says).unwrap_or_default();
         Some(match opened {
             Ok(port) => {
@@ -559,8 +727,11 @@ impl Plan {
                  there, and then lines say what it delivers",
                 device.name
             ))),
+            "MidiOut" => Some(Err(
+                "the engine does not open a MidiOut itself: what the program sends to it goes nowhere".to_string(),
+            )),
             // For the sensor of a `Tracker` it has nothing yet (TRACK-03 to TRACK-06).
-            "Gpio" | "Tracker" => Some(Err(format!(
+            "Gpio" | "MidiIn" | "Touch" | "Camera" | "Tracker" => Some(Err(format!(
                 "the engine does not open a {} itself: the line `{} :back` says that it is there, and then \
                  lines say what it delivers",
                 device.kind, device.name
@@ -721,6 +892,8 @@ fn sent(socket: &UdpSocket, to: SocketAddrV4, packet: &[u8]) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use std::net::SocketAddr;
+
     use super::*;
 
     fn light(more: &[(&str, &str)]) -> Peripheral {
@@ -763,10 +936,10 @@ mod tests {
             goes_by_the_clock: false,
         };
         let mut network = Network::default();
-        network.opens(&[device("a")], Duration::ZERO);
+        network.opens(&[device("a")]);
         assert!(matches!(network.comes_in().0[..], [Incoming::Gone(_)]));
         drop(taken);
-        network.opens(&[device("b")], Duration::ZERO);
+        network.opens(&[device("b")]);
         assert!(matches!(network.comes_in().0[..], [Incoming::Back(_)]));
         assert!(network.comes_in().0.is_empty());
     }
@@ -795,9 +968,8 @@ mod tests {
         assert!(open.is_err(), "LIGHT-07 knows two words");
     }
 
-    /// LIGHT-06: Art-Net without an address goes to a device once it has answered that it takes the universe.
-    #[test]
-    fn light_goes_to_the_devices_that_answer() {
+    /// A device on this computer that takes light as Art-Net, a network that has asked it, and from where.
+    fn asked() -> (UdpSocket, Network, SocketAddr) {
         let device = UdpSocket::bind("127.0.0.1:0").unwrap();
         device
             .set_read_timeout(Some(Duration::from_secs(5)))
@@ -810,8 +982,8 @@ mod tests {
             },
             ..Network::default()
         };
-        let art_net = light(&[(":protocol", ":art-net")]);
-        let told = network.opens(std::slice::from_ref(&art_net), Duration::ZERO);
+        network.begins(None);
+        let told = network.opens(&[light(&[(":protocol", ":art-net")])]);
         assert!(matches!(
             &told[..],
             [Told::Device {
@@ -819,19 +991,82 @@ mod tests {
                 ..
             }]
         ));
-        let mut packet = [0; 600];
-        let (length, asker) = device.recv_from(&mut packet).unwrap();
+        let (length, asker) = device.recv_from(&mut [0; 600]).unwrap();
         assert_eq!(length, 14);
+        (device, network, asker)
+    }
+
+    /// It answers that it takes universe 1.
+    fn answers(device: &UdpSocket, asker: SocketAddr) {
+        let mut answer = [0; 239];
+        answer[..10].copy_from_slice(b"Art-Net\0\x00\x21");
+        (answer[174], answer[190]) = (0x80, 1);
+        device.send_to(&answer, asker).unwrap();
+    }
+
+    /// FALLBACK-04, LIGHT-06: also while the program does not compute the devices are asked and heard, and it hears
+    /// afterwards what became of them; once it has ended nobody does.
+    #[test]
+    fn light_goes_to_the_devices_that_answer_while_a_program_hangs() {
+        let mut packet = [0; 600];
+        for has_ended in [false, true] {
+            let (device, mut network, asker) = asked();
+            assert!(network.shines(&[("s", [2; 512])]).is_empty());
+            if has_ended {
+                network.ends();
+            }
+            std::thread::sleep(LATE);
+            answers(&device, asker);
+            device
+                .set_read_timeout(Some(Duration::from_millis(10)))
+                .unwrap();
+            let begun = Instant::now();
+            while device.recv_from(&mut packet).is_err() {
+                assert!(begun.elapsed() < Duration::from_secs(5));
+                network.goes_on();
+            }
+            assert_eq!(packet[18..530], [2; 512]);
+            let told = std::mem::take(&mut network.untold);
+            assert_eq!(told.len(), usize::from(!has_ended), "{told:?}");
+        }
+    }
+
+    /// What became of a device while the program hung stands before that a new version does not have it.
+    #[test]
+    fn a_device_that_is_closed_is_not_told_of_afterwards() {
+        let (device, mut network, asker) = asked();
+        assert!(network.shines(&[("s", [2; 512])]).is_empty());
+        std::thread::sleep(LATE);
+        answers(&device, asker);
+        let begun = Instant::now();
+        while network.untold.is_empty() {
+            assert!(begun.elapsed() < Duration::from_secs(5));
+            network.goes_on();
+        }
+        let told = network.opens(&[]);
+        let states: Vec<_> = told
+            .iter()
+            .map(|of| match of {
+                Told::Device { state, .. } => state,
+                of => panic!("{of:?}"),
+            })
+            .collect();
+        assert!(matches!(states[..], [State::Open(_), State::Closed]));
+        assert!(network.comes_in().1.is_empty());
+    }
+
+    /// LIGHT-06: Art-Net without an address goes to a device once it has answered that it takes the universe.
+    #[test]
+    fn light_goes_to_the_devices_that_answer() {
+        let (device, mut network, asker) = asked();
+        let mut packet = [0; 600];
         // Nobody has answered, so nothing goes out, however often the light stays as it is.
         for _ in 0..5 {
             assert!(network.shines(&[("s", [2; 512])]).is_empty());
             std::thread::sleep(Duration::from_millis(30));
         }
 
-        let mut answer = [0; 239];
-        answer[..10].copy_from_slice(b"Art-Net\0\x00\x21");
-        (answer[174], answer[190]) = (0x80, 1);
-        device.send_to(&answer, asker).unwrap();
+        answers(&device, asker);
         let begun = Instant::now();
         let told = loop {
             let (incoming, told) = network.comes_in();
@@ -860,10 +1095,11 @@ mod tests {
         assert_eq!(packet[18..530], [2; 512]);
 
         // Without the device nobody asks any more, and the port is free.
-        network.opens(&[], Duration::ZERO);
+        network.opens(&[]);
         assert!(network.nodes.is_none());
         UdpSocket::bind(asker).unwrap();
     }
+
     /// A device that cannot be sent to is told once, does not keep the others from their light, and is told again
     /// when it gets some.
     #[test]

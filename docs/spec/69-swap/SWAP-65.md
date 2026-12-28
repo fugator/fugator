@@ -76,6 +76,28 @@ Sagt erst der Tick, welcher von zwei Pools in der Zelle liegt, und lag vor dem S
   ps)
 ```
 
+Ein `readback` liest einen Pool auf der GPU ([[GPU-71]]). Was es gesehen hat, bleibt deshalb auch dann, wenn das Programm daneben einen Pool auf der CPU hat:
+
+```fuga finding=W-HINWEIS-11@3,W-HINWEIS-11@7 value=[0],[1|2],[2|3],[3|4]
+(let [t (+ (prev t 0) 1)
+      w (pool Int :capacity 2 :domain :cpu)]
+  (readback (pool Int :capacity 2 :init (fn [i] (+ i t))) [0]))
+;; === swap 2
+(let [t (+ (prev t 0) 1)
+      w (pool Int :capacity 2 :domain :cpu)]
+  (readback (pool Int :capacity 2 :init (fn [i] (+ i t))) [0]))
+```
+
+Schreibt die neue Fassung dem Pool weniger Plätze, fallen die übrigen weg ([[SWAP-31]]), auch bei dem, was noch unterwegs ist:
+
+```fuga finding=W-HINWEIS-11@2,W-HINWEIS-11@5 value=[0],[1|2|3],[2|3],[3|4]
+(let [t (+ (prev t 0) 1)]
+  (readback (pool Int :capacity 3 :init (fn [i] (+ i t))) [0]))
+;; === swap 2
+(let [t (+ (prev t 0) 1)]
+  (readback (pool Int :capacity 2 :init (fn [i] (+ i t))) [0]))
+```
+
 Das ist zugleich die einzige Art, den Ort zu wechseln: „Die Domäne eines Pools wechselt nur durch `:domain`.“
 
 ## Modell

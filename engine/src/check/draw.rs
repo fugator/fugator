@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 
+use super::sizes::shown_behind;
 use super::types::{ANY, BOOL, DURATION, FLOAT, INT, KEYWORD, Left, Name, Type, UNIT};
 use super::waiting::Later;
 use super::{Checker, MISFIT, raster::ByRaster};
@@ -661,7 +662,7 @@ impl<'t> Checker<'t, '_> {
         let Some(blend) = drawing.option(Says::Blend) else {
             return;
         };
-        let shown = self.shown_behind(blend);
+        let shown = shown_behind(self.tree, self.scoped, blend);
         let mut words = shown.literals.iter().filter_map(|&k| self.tree.keyword(k));
         if words.any(|word| !BLENDS.contains(&word)) {
             self.found_there("E-ZEICHNEN-10", self.line(node));
@@ -704,7 +705,7 @@ impl<'t> Checker<'t, '_> {
                 if self.tree.leaf(blend).map(leaf::kind) == Some(leaf::Kind::Blank) {
                     return;
                 }
-                let shown = self.shown_behind(blend);
+                let shown = shown_behind(self.tree, self.scoped, blend);
                 let mut words = shown.literals.iter().map(|&k| self.tree.keyword(k));
                 let is_another = words.any(|word| word != Some(":replace"));
                 if is_another || shown.is_unseen || shown.has_a_hole {

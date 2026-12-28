@@ -17,12 +17,7 @@ use crate::sign::Calls;
 ///
 /// One with a finding of its own stays as it is, so that it has that finding in the tree with the names too.
 pub(crate) fn own_calls(tree: &Tree<'_>, scoped: &Scoped) -> Calls {
-    let mut checker = Checker::typed(tree, scoped, None);
-    let found_in: HashSet<usize> = checker.found_in.values().flatten().copied().collect();
-    checker
-        .own_calls
-        .retain(|(call, _), _| !found_in.contains(call));
-    checker.own_calls
+    Checker::typed(tree, scoped, None).meant()
 }
 
 /// The operator of such a call.
@@ -35,6 +30,16 @@ fn op_of(call: &Call) -> Option<Op> {
 }
 
 impl<'t> Checker<'t, '_> {
+    /// The calls of own signs. One with a finding of its own means none (SIGN-05): it stays as it is, so that it has the
+    /// same finding in the tree that names the others.
+    pub(super) fn meant(&self) -> Calls {
+        let found_in: HashSet<usize> = self.found_in.values().flatten().copied().collect();
+        let calls = self.own_calls.iter().map(|(&call, &top)| (call, top));
+        calls
+            .filter(|&((node, _), _)| !found_in.contains(&node))
+            .collect()
+    }
+
     /// The own signs for this operator with as many parameters as the call has arguments, each with its place
     /// among [`Scoped::defops`].
     fn signs(&self, call: &Call) -> impl Iterator<Item = (usize, &'t Defop)> + use<'t> {

@@ -279,14 +279,31 @@ Der Satz fragt nicht, warum die Form in Fassung B keinen Platz hat. Heißt ihre 
 
 Zustand auf der GPU, den ein Swap ohne Bestätigung verlieren darf, macht auch die Form darum nicht zu einem Verlust; die Beispiele stehen in [[SWAP-58]].
 
+Von zwei Aufrufen zählt jeder für sich. Der Zweig in `halt` lief in keinem, aber in dem mit `t` hielte er eine Zahl ([[SWAP-58]]), und Fassung A läuft weiter:
+
+```fuga clean value=2x1[1.0;1.0],2x1[4.0;4.0],2x1[9.0;9.0],2x1[16.0;16.0] size=2x1
+(defop halt [(x a) (c Bool)] -> a (if c (let [y x] (prev y y)) x))
+(let [t (+ (prev t 0.0) 1.0)
+      b (halt (fill (rel 1.0) t) (> t 9.0))
+      z (halt t (> t 9.0))]
+  (* z b))
+;; === swap 2
+(defop halt [(x a) (c Bool)] -> a (if c (let [y x] (prev y y)) x))
+(let [t (+ (prev t 0.0) 1.0)
+      b (halt (fill (rel 1.0) t) (> t 9.0))]
+  (+ 1000.0 b))
+```
+
 ## Modell
 
 ```python
-def holds_state(form, facts, light):
-    """Has this form state or an (entered?), itself or in an operator it calls, but for the state at the places in light? A
-    prev on a name bound outside it reads the cell there and is no state of the form (PURE-01)."""
-    outside = [p.place for p in foreign_prevs(form, facts)]
-    return in_body(form, [place for place in state_places(facts) if place not in outside and place not in light], facts)
+def holds_state(form, calls, side, light):
+    """Has this form, in the operator to which these calls lead, state or an (entered?), itself or in an operator it calls, but
+    for the state in light (fleeting)? A prev on a name bound outside it reads the cell there and is no state of the form
+    (PURE-01)."""
+    outside = [p.place for p in foreign_prevs(form, side.facts)]
+    return any(lies_in(place, root) and place not in outside and (place, around) not in light
+               for root, around in bodies_from([(form.path, calls)], side) for place in state_places(side.facts))
 
 
 def is_loss(cell, side, island):
@@ -298,5 +315,5 @@ def is_loss(cell, side, island):
     at = site(cell) if place and isinstance(place[-1], tuple) else site(cell)[:-1]
     forms = [node_at(facts, at)] if place else body_of(facts.top, island)
     light = fleeting(side, island)
-    return any(holds_state(form, facts, light) for form in forms)
+    return any(holds_state(form, calls_around(cell), side, light) for form in forms)
 ```

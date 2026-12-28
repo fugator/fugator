@@ -13,6 +13,8 @@ use super::effect::Place;
 use super::names::circles;
 use super::{Context, Defop, Role, Scoped, Target, Walk};
 use crate::civil::ReadBy;
+use crate::part::FAULT;
+use crate::read::Tree;
 
 /// The reason to stop where there would be more findings than the engine counts: each place has its own
 /// (PURE-09), so their number can grow with the square of the depth.
@@ -47,6 +49,8 @@ pub(super) struct Site {
     is_in_a_fn: bool,
     /// Whether a branch or a step of a `sequence` is around.
     pub(super) is_in_a_branch: bool,
+    /// The same, but for the later cases of a `cond`: each is no branch of the `if` before it (COND-03).
+    is_in_an_own_branch: bool,
 }
 
 /// How many of the start values, or of the `fn` and the `:key`, around a place hold what arises there.
@@ -104,8 +108,9 @@ impl<'t, 'a> Walk<'t, 'a> {
                 cell: cells[1],
                 bit: fns,
             },
-            is_in_a_fn: self.fns.len() > self.keys,
+            is_in_a_fn: self.fns.len() > self.keys + self.pure,
             is_in_a_branch: context.is_in_a_branch,
+            is_in_an_own_branch: context.is_in_an_own_branch,
         });
     }
 
@@ -166,6 +171,9 @@ impl<'t, 'a> Walk<'t, 'a> {
             if found.len() > MOST_FINDINGS {
                 return self.unstated(MANY_FINDINGS);
             }
+        }
+        if self.has_a_bit_twice() {
+            return self.unstated(FAULT);
         }
         self.found_in_defops(&mut found);
         self.found_in_defaults(&mut found);
@@ -356,6 +364,17 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
     }
 
+    /// Whether an `(entered?)` in a method reads the bit of an element, and no branch is around it there. It is one finding
+    /// (PURE-22), and the model gives two (#876).
+    fn has_a_bit_twice(&self) -> bool {
+        let of_elements = self.sites.iter().filter(|site| {
+            !site.is_in_an_own_branch && matches!(self.out.roles[site.node], Role::Entered { .. })
+        });
+        let mut defops =
+            of_elements.filter_map(|site| Some((site, self.out.defop_around(site.node)?)));
+        defops.any(|(site, of)| self.out.defops[of].free && self.is_a_bit_of(site, of))
+    }
+
     /// PURE-19, PURE-27, PURE-22: what a `defop` or a method may not have in its body, at the form or at the
     /// call that leads there.
     fn found_in_defops(&self, found: &mut Vec<(&'static str, usize)>) {
@@ -440,6 +459,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     fn reads_more_than_the_zone(&self, node: usize) -> bool {
         let role = &self.out.roles[node];
         matches!(role, Role::Moment(_) | Role::Look { .. } | Role::Read(_))
+            || matches!(role, Role::Reads(of) if of.by.is_like_a_source())
             || self.is_a_form_of(node, &READERS)
     }
 
@@ -553,6 +573,17 @@ impl<'t, 'a> Walk<'t, 'a> {
 }
 
 impl Scoped {
+    /// Whether the node is a `send`, an `output`, an `emit` or a `Save`, also one that is not written as it must be.
+    pub(crate) fn acts_at(&self, tree: &Tree<'_>, node: usize) -> bool {
+        let head = self.form_at(tree, node);
+        head.is_some_and(|head| ACTS.contains(&head))
+    }
+
+    /// Each of them that is written so.
+    pub(crate) fn acts(&self) -> impl Iterator<Item = usize> {
+        self.effects.acts.iter().map(|place| place.node)
+    }
+
     /// Each `defop` in whose body something of this kind stands, or in that of one that it calls or names, also
     /// through others.
     pub(crate) fn reaching(&self, is_it: impl Fn(usize, &Role) -> bool) -> Vec<bool> {

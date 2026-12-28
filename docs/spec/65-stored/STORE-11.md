@@ -23,6 +23,13 @@ Aus P5 ([[ADR-0074]], Satz N11), wie am Kopf einer Island ([[ISLAND-14]]) und an
 0
 ```
 
+Einen `Stored` mit einer solchen Angabe liest der Prüfer nicht weiter, wie ein Loch ([[FIND-12]]). Auch dass `"a"` keine Zahl ist, meldet er erst, wenn `:const` weg ist ([[STORE-14]]):
+
+```fuga finding=E-FORM-03@1
+(Stored n :type Int :else "a" :const true)
+0
+```
+
 ```fuga clean value=0
 (Stored n :type Int :else 0 :file "n.fuga" :was [m])
 (stored n)

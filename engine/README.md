@@ -21,14 +21,8 @@ to 30, and its work comes as issues of the kind `engine`.
 
 The engine has the parts of Fuga that the model has, but for these, at which it stops:
 
-- the devices `MidiIn`, `MidiOut`, `Touch` and `Camera` (`86-devices`; #801);
-- what fails in a tick and what catches it, such as `raise`, `try` and `Result`, and what a program gives beside a
-  hole `_` (`88-failure`; #754);
-- the operators of another language, `delay` among them (`89-native`; #755);
-- the machines of `states` (`94-states`; #812), a `Timeline` (`95-timeline`; #813), lettering (`96-lettering`; #828)
-  and stereo (`97-stereo`; #829);
-- a swap that gives a raster in a cell another size (`69-swap`, SWAP-64; #847), and what a `Moved` or a `Keep` tells a
-  swap (SWAP-35 to SWAP-52, SWAP-56, SWAP-67; #827).
+- lettering (`96-lettering`; #828) and stereo (`97-stereo`; #829);
+- what a `Moved` or a `Keep` tells a swap (`69-swap`, SWAP-35 to SWAP-52, SWAP-56, SWAP-67; #827).
 
 It checks a program, gives the findings, and computes `main` for each tick (`20-expressions`, "Der
 Tick"); where `main` has no expression, a tick has no value (TICK-04). It computes a binding only where
@@ -61,11 +55,50 @@ in the first tick in which it is computed, where its condition holds, and in the
 `(every n k)` is that with `(pulse-every n)` as its condition (EVERY-14, REWRITE-02), and `:phase` moves the
 beat of a `pulse-every` (EVERY-23).
 
+**Native operators.** `delay` is the one that Fugator brings. It holds what it was given in each tick with the age
+of it (`src/compute/stateful.rs`), and gives the one that lies nearest to its time (NATIVE-06). An operator that a
+`defnative` declares is a `defop` whose body is the code behind `:crate` or `:wasm` (NATIVE-23), and so the reader
+writes it out (`src/read/native.rs`): its calls, its name as a value and its signature are those of a `defop`. The
+checker says what is wrong with it and where none of its kind may be reached: in a body on the GPU, in an exact
+island, beside a `:resume` (E-FORM-03, E-NATIV-02, E-REIN-06, E-GPU-07, E-EXAKT-01, E-EXAKT-02, W-NATIV-01;
+`src/check/native.rs`, `src/check/gpu.rs`). The code itself it neither has nor runs. By NATIVE-37 and NATIVE-38
+each such operator would then be an `E-NATIV-01`; the model leaves that open, so the engine stops for `native
+operator` instead, after all other findings. Where the model is wrong about one, the engine stops for `fault of the
+model` (#876): where only a function in the signature takes or gives a raster (NATIVE-48), where a type lies in one of its
+own name and holds a number of the CPU (NATIVE-49), and where a `defnative` in a chain that is written wrong has a finding
+of the operator around it (DEFOP-32). The model also looks for the word in the text alone, and so it takes some brackets
+for declarations that are none, such as a port or a method of that name, or a call of what a `for-each` binds
+(`natives_to_the_model` in `src/module.rs`). There the engine checks the program both ways, and stops only where the two
+differ.
+
+**Values that are missing.** In a tick an expression has a value or none (FAIL-01), and what needs one that lacks has
+none either (FAIL-02). Beside the column of a node its instance keeps in which lanes it is computed and has no value,
+each with its text (FAIL-14, FAIL-18), and only a program in which something can fail has such lists
+(`src/compute/lacking.rs`). A lane that lacks something goes no further at a node: no branch is taken, no body begins,
+and no cell is written (FAIL-03 to FAIL-07), while the others go on. A `catch` reads the reason as an `Error`, and the
+reader writes a `try` out as what it stands for (FAIL-22, FAIL-23). Which hints a program gets for it (FAIL-37 to
+FAIL-41), `src/check/failing.rs` finds with the types. In a kernel nothing lacks alone: one in which a hole stands, or
+which reaches one through what it calls, has no value as a whole (GPU-20, `src/check/unfinished.rs`). Where a kernel
+gets a function as a value that holds a hole or can fail, the model does not see it, and the engine stops for `fault of
+the model`.
+
 **Several cases.** The reader writes a `cond` out as the `if` in each other that it stands for (COND-04, COND-07), and
 notes at each but the first that the `cond` goes on there (`Tree::goes_on`). Only what sees the cases side by side asks
 for that: such an `if` is no context, so an `(entered?)` in its condition reads the one around the `cond`, and each case
 begins anew whichever held before (COND-03); the cases get their type together (COND-06); and at a swap from the `if` in
 each other to a `cond` the bits of the inner ones become those of its cases.
+
+**States.** A `states` keeps in one cell the state that holds, for how long it does, the events that wait and the last
+state of each kind with its time (`src/compute/states.rs`). In each tick it computes what stands behind the lines without
+`:on` of the state that holds (STATES-17, STATES-30), then asks one event after the other (STATES-12), then these
+lines, and at last what stands behind those of a state that begins (STATES-18). The lanes go through that together:
+each step computes for all of them that need it, so the elements of a `for-each` may be in different states. A condition
+beside `:on` is computed once for each event that is asked, in an instance of its own, as it has no state (STATES-25).
+It needs only its start: until that has a value it does not begin (STATES-33). A line without its time, condition or aim
+does not count in that tick (STATES-31), and without what stands behind `:events` none comes (STATES-32).
+What stands in a group keeps its cells under the place of that group, as a branch of a `match` does under its case,
+and a swap finds them by the pattern of the group (STATES-28). A raster in a state keeps its size over a swap: what
+SWAP-64 says of another size in the start value, it says of what a `prev` reads.
 
 **Operators with state.** `rising`, `smooth`, `history` and the others of `83-state-operators` have one cell
 each, at the place of the call (STATE-02), and take one step from it at each activation: it begins, rests and
@@ -156,11 +189,19 @@ line has set them stops for `wall-clock`, but only where it is computed. Which n
 say, as at `t.date` and at the text of a `WallTime` (TIME-23, TIME-43); so the names of a program with such a node are
 looked through twice.
 
-**Devices.** The engine has every kind of device but `MidiIn`, `MidiOut`, `Touch` and `Camera` (#801), with `ok?`,
-`ready?` and `age` (`86-devices`). What a device delivers, and that it goes or comes back, happens at `show` like
-the move of a fader, so a recording holds it (ZS-10). What `output` or `:to` gives to a lamp or to an output for a
-picture is an effect of the tick. Only `fugator play` opens a device, below. The `Body` that a `Tracker` delivers is a
-record as a program writes one, unlike a `Pose`: two of them compare only with a `derive` (TRACK-02).
+**Devices.** The engine has every kind of device, with `ok?`, `ready?` and `age` (`86-devices`). What a device
+delivers, and that it goes or comes back, happens at `show` like the move of a fader, so a recording holds it (ZS-10).
+What `output` or `:to` gives to a lamp or to an output for a picture is an effect of the tick. Only `fugator play`
+opens a device, below. The `ControlChange`, the `TouchPoint` and the `Body` that devices deliver are records as a
+program writes them, unlike a `Pose`: two of them compare only with a `derive` (TRACK-02). The `NoteEvent` is an enum.
+The picture of a `Camera` is the only raster that comes from outside. Until the first one it is transparent, and it is
+always as large as `:size` says (DEVICE-35, DEVICE-37): the engine takes no line with a picture of another size, nor a
+swap that changes the `:size` of a camera whose picture stands. There the model goes on with the other size (`fault of
+the model`, #876). A reader may name another picture behind `:init`, of any size: with one that the text does not show to
+be as large as `:size` says, the sizes count as unknown. A picture takes the room of its numbers, one of 1920 × 1080 a
+sixth of all that a run keeps, and it waits for every island. So one of this size may come for each tick of `main` where
+no island is slower; in `play` a second one for the same tick of `show` and a larger one do not come in (`more messages
+than the engine keeps`), until the engine opens a camera itself (#883).
 
 **Files.** `Image`, `Images`, `Video`, `Sound` and `File` are devices whose hidden output is what stands in the
 file (`src/medium.rs`, `src/scope/file.rs`): it comes in at `show` like a message, so a recording holds it
@@ -171,6 +212,15 @@ on a raster of the size that its declaration says (FILE-26 to FILE-29), and the 
 state of the place where the call stands. A sound is no samples but voices, each with its source, its time and
 its factor (FILE-07, FILE-20); each keeps the way that leads to its `audio`, over calls and over the elements of a
 `for-each` by their keys, by which it goes on in the next tick (FILE-12). What a program gives to `AudioOut`, `CsvLog` and `Folder` is an effect of the tick.
+
+**Timeline.** What a `Timeline` says is read from its text once (`src/timeline.rs`), its times exact and not as a
+`Float` (LINE-35). A `track` finds the Keys around its place in each lane, and only their values are computed, once for
+all lanes (LINE-11 to LINE-14); between two of them it is the `lerp` of these values, with a share that is rounded once
+(LINE-33). A Key that has no value lacks only in the lanes whose places need it (LINE-09, FAIL-02). `texture` lays the pictures of the clips over each other and `audio` gives a voice for each (LINE-17, LINE-18,
+LINE-36). A `playhead` keeps the place where it stands and whether its `:leave` was true since it is in its `Loop`
+(LINE-24), a `passed?` the place of the tick before (LINE-26). In a body on the GPU what a `track` or a `texture` of a
+`Timeline` gives comes into the kernel from outside, where its place is the same in all texels or one of some that
+conditions choose; a place that each texel computes for itself, as in `(track t.a (seconds p.uv.x))`, has no kernel.
 
 **Modules and versions.** A block of several modules (`;; ---`) the engine writes as one program: the root
 and every module that `use` reaches (MOD-33), each name that a module defines with the number of its
@@ -188,6 +238,10 @@ a loss, but for what a form without state and without `(entered?)` remembers (SW
 name goes away, it goes to the cell with the same expression, if each version has just one (SWAP-60, SWAP-61), but not
 into a step that a sequence comes to only later, as that begins anew (STEP-37). A cell there whose type changes begins
 anew (SWAP-63), and so does a pool that goes to the CPU (SWAP-65). A `readback` takes along what it still waits for.
+Where the new version writes another size for a raster in a start value, a `prev` reads the one in the cell in that size,
+converted when it reads it (SWAP-64; `src/compute/resized.rs`). Only the raster that lay there at the swap: one that
+is computed later is another, also where it has the same texels, but one that is passed on is the same. That is what the
+model does; no rule says it in so many words (#857).
 
 **Rasters.** The engine computes the texels each from its place `p` (RASTER-09 to RASTER-11), some at a
 time, so that a large raster takes no more memory than its texels. An operator, a name of the library over
@@ -235,10 +289,12 @@ texels are a block, each step goes over a whole block at once, and the blocks go
 computer computes at a time (`src/compute/blocks/`, `Blocks` in `src/kernel.rs`). A small raster it computes
 without one, node by node like everything else. So it does wherever a delegate has no kernel, or one that
 takes longer to make than the raster is worth, and where a texel needs a number that is not finite: then
-that way says why the engine stops. Both ways give the same bits, on one thread and on many. Neither computes
-outside the delegate what no texel needs (IF-02). The kernel is made with any value for a name that is not
-computed yet, and says of it whether a texel needs it, whatever stands for the other ones (`Missing` in
-`src/compute/kernel.rs`); only then the CPU computes it and begins the raster again.
+that way says why the engine stops. Both ways give the same bits, on one thread and on many. The names from outside
+that a delegate reads are computed before, whether a texel needs them or not (FAIL-02). What a port gives before its
+first message is computed only where a texel needs it (IF-02): the kernel is made with any value for it, and says
+whether one does, whatever stands for the other ones (`Missing` in `src/compute/kernel.rs`); only then the CPU computes
+it and begins the raster again. So that this shows before much is computed, the first blocks of all parts of the raster
+go ahead of the rest, on all threads (`src/compute/blocks/queue.rs`).
 
 **Long loops.** A long loop outside a raster the CPU computes from a kernel, too, also where a device computes
 the texels: a `fold`, an `iterate` or an `iterate-until` that can make 16 rounds or more for each lane it is
@@ -247,9 +303,28 @@ shorter one goes round by round and node by node, and so does one in more lanes,
 by side, and one that has no kernel, such as one that keeps a list, a function or a raster from round to round
 or whose delegate makes a list or a time, or one whose rounds make more than four million steps. It is the same
 where the kernel would take longer than the rounds: where the delegate is too large for so few of them, and an
-`iterate-until`, which can end early, counts for 128 at most; and where a late round is the first to need a
-name that is not computed yet. What the paragraph before says of the bits, of what no round needs and of the
+`iterate-until`, which can end early, counts for 128 at most; and where a late round is the first to need what a
+port gives before its first message. What the paragraph before says of the bits, of what no round needs and of the
 engine's stops holds here, too.
+
+**Many elements in blocks.** The CPU computes the body of a `for-each` as a kernel in the blocks of a raster, too,
+with its state ("On the GPU" says how the kernel holds that), a block for 256 elements (`src/compute/pooled.rs`).
+It does so where a `for-each` has 1024 elements or more for each lane around it, its body has a kernel, and the
+kernel is worth it for so many elements (`src/compute/habit.rs`); with state, where it is computed in four lanes at
+most, since each has a kernel of its own. A body that acts, that gives a text or a list, or that holds a `for-each`
+with state has none, and over events the walk computes it. So it does in a tick in which a value from outside lacks that
+the kernel reads: only some elements may need it (FAIL-02). While another version of the program may come, as in
+`play`, what holds for state holds without it, too: the next version may bring some. The state goes back to where
+the walk keeps it, so each tick can take the other way than the one before.
+
+In two cases the walk is quicker. In a kernel nothing stands ("What stands", below). So the walk looks for two
+ticks how many steps that saves, and if they are at most half of the kernel's, the blocks compute the body for 64
+ticks without another look, and then twice as long each time. And where few elements of a block are in a long loop,
+its rounds go over all 256. So the blocks count what they make in vain there, and give up when that is as much as
+half of all the rest. Where they cannot compute a body, or where it is not worth it, they try again after 2 ticks,
+then after 4 and so on up to 64. The steps they make for elements have a limit of their own for each tick, so that
+the walk still has all of its own if it goes on after them. What the paragraphs before say of the bits, of what no
+element needs and of the engine's stops holds here, too.
 
 **Little beside the arithmetic.** Under few lanes most of the time goes into what lies around a value, not into the
 value. So the walk computes operators over single numbers that lie in one another, such as `(mod (+ n by) 1000)`, in
@@ -260,15 +335,26 @@ an instance computed in serves the next tick as memory (`Frames` in `src/compute
 tick costs at most what it costs node by node. All that such a formula reads is computed before its first operator:
 where a tick has two reasons to stop, the engine can so name the other one.
 
+**Memory that serves the next tick.** The numbers and bits of a column lie in a `Row` (`src/row.rs`), a column for
+each field of a record. The system gives memory page by page, each of them cleared, and with long lists and
+pictures that took up to 40 % of a tick. So the memory of a row of 1024 values or more stays when the row goes, for
+the next one of about this length. After eight ticks of `main` in which none takes it, it goes back, and what the
+system has to give anew sends as much back at once: all long rows, with what is left of them, hold no more than long
+rows once held together. A sum combines first what lies close together, in the order of its tree (COLL-52), and
+makes no row for each level of it.
+
 **What stands.** What has not changed the engine does not compute again (`71-incremental`, `src/compute/stands.rs`). While
 it computes an expression that is not small, it writes down what that reads outside of itself: names, cells,
 ports, also in the functions that it calls. In the next tick it looks at these in the same order, and if each is
 bit for bit what it was, the old value stands and no part of the expression is visited; a raster stays where it
-lies, on a device, too. Which expressions can stand says the text (`src/scope/stay.rs`): none that has state, acts, or asks
+lies, on a device, too. A swap that changes its size asks whether it is the one that lay in the cell then (SWAP-64), and
+what stands is none, as another one would have been computed; so a cell notes at each raster in which tick one first held
+it. Which expressions can stand says the text (`src/scope/stay.rs`): none that has state, acts, or asks
 for the time or a random number. Each call of an operator, each branch and each element of a `for-each` has its
 own (INCR-19), in the rounds of a loop and in the calls that an operator makes of itself there is none (INCR-21).
 What was found changed four times in a row is computed without a look for 4 to 32 ticks, as that costs time,
-too. A `for-each` with state whose keys are those of the tick before does not look for the lanes of its elements
+too. An expression that has no value, or in which something lacks one, does not stand, so it is computed in each tick
+as long as that is so. A `for-each` with state whose keys are those of the tick before does not look for the lanes of its elements
 (`src/compute/each.rs`). A swap begins with nothing that stands: that it stays over one (INCR-40) is not built. While
 another version of the program may come, nothing stands over a `reset-when` either. All of this changes no value, only
 how often the engine computes it, and no limit comes earlier: the elements of a `for-each` without state have as many
@@ -361,10 +447,12 @@ needs it:
 - for `lost GPU` where the device goes while it computes or before the CPU has the texels that it needs, as
   after a crash of its driver, or where it has no memory left: nothing moves to the CPU in its place
   (GPU-09);
-- for any reason to stop, such as `non-finite` or `depth`, in what a name from outside or the `:init` of
-  a port in the head of an island stands for that only a branch reads which no texel and no element
-  takes, or the body of a loop over nothing: nobody knows that before the kernel has run. So also where the
-  call site of a `random` in such a branch has no name that is known, for `call-sites`.
+- for any reason to stop, such as `non-finite`, in what a name from outside or the `:init` of
+  a port in the head of an island stands for that only a branch reads which no element of a pool
+  takes, or the body of a loop over nothing: nobody knows that before the kernel has run. A `fn` over texels
+  needs its names from outside in any case, as they count like arguments (FAIL-02). So also where the
+  call site of a `random` in a branch that no texel and no element takes has no name that is known, for
+  `call-sites`.
 
 ## Where it stops
 
@@ -396,16 +484,21 @@ The program goes through these steps, and the first reason that comes up counts:
    place and fixes none (TYPE-06, TYPE-07); beside others in a list or a map it has theirs (TYPE-34). A `_` where a
    call wants something written in the text, such as the `n` of an `every`, is no error either (HOLE-05).
 7. Without an error a program with something that nobody knows has no value (ADR-0010). It stops for
-   `call without a name`, `field path without a name`, `holes` or `unknown name`, by the first one in the
-   order of the text. Every other one is computed. At a `_` the model computes what does not need the hole
-   (HOLE-01); the engine does not yet (#754).
+   `call without a name`, `field path without a name` or `unknown name`, by the first one in the order of the
+   text, for `holes` at a `_` in a declaration, and for `native operator` at the name of one that a `defnative`
+   declares, whether something calls it or not. Every other one is computed, and beside a `_` in an expression what
+   does not need it (HOLE-01).
+8. What is unfinished in a program, `fugator::unfinished` lists beside the findings, also where one of them is an error
+   (HOLE-02): each hole with what its place expects, and each `match` and `xfade` with the cases that it has no branch
+   for (MATCH-06, FADE-12). For this list the checker looks once more (`src/check/listed.rs`): a hole has then the type
+   that its place expects, as a `raise` does. Of a part of a declaration that is no expression, such as the number behind
+   `:port`, it says only that, as no rule gives it a type. Where it cannot say what a hole expects, it says why.
 
 ### Parts that it lacks, and faults of the model
 
 Every reason at which the model gives values or reports an error among the programs compared stands in
 [conformance/stops.txt](conformance/stops.txt) with the issue that brings its part or repairs the model;
-a line no compared program needs would fail the comparison (ADR-0054 sentence 7). Of the parts above
-the devices say themselves which one it is, as `device`. The reasons are:
+a line no compared program needs would fail the comparison (ADR-0054 sentence 7). The reasons are:
 
 - `what a compared value holds` (#694): in a body on the GPU, a `changed?` or a `debounce` over a value in which one of
   the GPU can lie, where the text does not show that all of it is made in the body, as at `(with r :g x)` with `r` from
@@ -416,28 +509,15 @@ the devices say themselves which one it is, as `device`. The reasons are:
 - `default that is no literal` (#435): a default of a parameter that is no literal;
 - `value of a broken operator` (#435): a Control whose numbers call an operator that has a finding, or in
   which something stands that no rule explains; the model computes it all the same;
-- `native operator` (#755) and `holes` (#754), the parts above;
-- `failure` (#754): the forms of `88-failure`; the `results` of a `Folder`, which are of its type `Result` (FILE-89); a
-  way to mix two rasters that does not exist (DRAW-96); an `at!` in a tick in which its list has no such place
-  (DATA-30); and one, or rasters that are lifted together, whose sizes the text does not show to be equal, where
-  something keeps or sends what comes of it: where it fails in a tick, nothing comes (RASTER-24), a cell keeps what
-  it had, and a hint says so (FAIL-07, FAIL-37; `src/check/loose.rs`);
-- `sizes that differ in a tick` (#754): where that happens and nothing keeps it;
-- `depth` (#754): more than a thousand calls inside one another (PURE-59), of which the model takes the value for a
-  missing one;
-- `fallback` (#754): what stands behind `:fallback` at an output;
 - `island-rasters` (#773): a size at the head of an island, in which the model finds errors though it stops there;
-- `device` (#801): `MidiIn`, `MidiOut`, `Touch` and `Camera`, and the names that they bring, such as `NoteOn` and
-  `TouchPoint`;
-- `states` (#812), `timeline` (#813), `lettering` (#828), and `stereo` and `sound-types` (#829): the forms of
-  `94-states` and `95-timeline`, the names of `96-lettering`, a `Stereo` and what else `97-stereo` brings;
-- `a raster that gets another size with a swap` and `a value on the GPU found by its content in another loop` (#847): the
-  new version gives a raster in a cell another size, or the engine does not see that it stays as it was (SWAP-64); and
-  the content of a cell leads into a `for-each` that the swap did not find for the one around it (SWAP-60);
+- `lettering` (#828), and `stereo` and `sound-types` (#829): the names of `96-lettering`, a `Stereo` and what else
+  `97-stereo` brings;
 - `hint for a swap` (#827): what a `Moved` or a `Keep` tells a swap (SWAP-35 to SWAP-52, SWAP-56, SWAP-67);
 - `a hold-when at a swap` (#827): a swap that puts one `hold-when` or `try` with `:hold` around another, or takes it
   away (SWAP-53);
-- `fn-flow` (#798): a function that comes out of a form over a collection;
+- `structure` (#796): a swap where a form could go to two places, by whether a literal counts there, which no rule says
+  (SWAP-27). The model stops there as well, but not where one of the literals stands behind a `:resize`: it gives what
+  stands there no type;
 - `tick-rate beyond binary32` (#452): the reciprocal of ISLAND-30 is no number a `Float` can hold (NUM-02),
   as at `:tick 165`, and the model gives it in 64 bits;
 - `fault of the model` (#796): the model says something else than a rule. The issue names the faults, each with the
@@ -447,15 +527,22 @@ the devices say themselves which one it is, as `device`. The reasons are:
   program or another name, or takes over the cell of an operator whose type variable stands for another type now
   (SWAP-11, #837), or for a raster, which the model takes for state of the logic (SWAP-58, SWAP-59, #848); where a
   `readback` reads a name after a swap and its own expression before it, or the other way round, and what it read before
-  comes back, and where a cell in the value of a `fill`, or a `prev` that a parameter leads to the logic, goes away
-  without the word `confirm` (SWAP-58, SWAP-59, SWAP-63, #857); where it
+  comes back, where a cell in the value of a `fill`, or a `prev` that a parameter or a name in a pattern of a `states`
+  leads to the logic, goes away without the word `confirm` (SWAP-58, SWAP-59, SWAP-63, #907), where a `prev` reads one
+  field of each texel of a raster that gets another size, or a raster that came into its cell again after a reset or
+  with an element that came back, where any list is written once such a `prev` has read one, and where of two rasters
+  one surely loses something with its new size and the text does not show whether the other one does (SWAP-64,
+  SWAP-59), and where an `every-when` goes away without that word whose value an earlier swap brought to an element or
+  a step that has gone since (SWAP-58; all #857); where it
   hangs on a function whether the body of an `every-when` runs again after a swap, and the model loses that function, as
   in `(id (id f))` or behind a `Some`, or counts one that nobody calls (EVERY-20, EVERY-25, #837;
   `src/compute/swap/called.rs` follows them as the rules say, `handed.rs` as the model does); and in a program of
   several modules where a port is called `module` or `use`. So it is at a type variable with the name of an own type
   (REC-13, #752); at a name of a module of the library under a `count`, and at a `merge` where a number
   without a point stands beside a `Float` (MOD-23, NUM-08, #786); at a `hash` of a pair of which only a call says the
-  type (#727); and at two holes of which nothing fixes the type, in a program without a name (TYPE-35, #837). It is so
+  type (#727); where one call hands an operator a list without a fixed length that comes into a GPU body, and another
+  one a list from a method, as what the model says hangs on the order of the two (GPU-41, #882); and at two holes of
+  which nothing fixes the type, in a program without a name (TYPE-35, #837). It is so
   at a method with a further type variable that stands for the type of another instance, which the model takes, too
   (IFACE-11, #784); at a `defop` that calls itself and has a `random` or a `new-id`, or an instance to choose that is
   another one deeper down, as the model computes each call where the outermost one stands (RAND-02, IFACE-11, #794);
@@ -470,13 +557,31 @@ the devices say themselves which one it is, as `device`. The reasons are:
   one decide on the rate of an `(entered?)` that a `defop` reads, once it has come to a call of that `defop` in
   another context (INCR-38). And at a swap from the `if` in each other to a `cond` it takes the body of an
   `every-when` for one that has nothing left to see where it has seen the last entry of only one of the two, such an
-  `if` or what is around the `cond` (COND-07, ENTER-08; all #752).
+  `if` or what is around the `cond` (COND-07, ENTER-08; all #752). At last it is so at the time of a `states` that a
+  `let` in a `sequence` has bound in an earlier step (STATES-21), at a `(state-time x)` where `x` is a name of the
+  library such as `now` (STATES-22), where an aim calls a binding that has the name of a case (STATES-23), and where a
+  function lies in a state (FN-27; all #817). The same where events lie in one, of which no rule speaks, and where the
+  hint at a cue or a beat would be another one if a name in a group had its value from the state (STATES-09, RESET-05,
+  EVERY-15; #859). At a `Timeline` it is so where clips are blended or lie over each other and a channel of what comes of
+  it is not in binary16, as the model gives it in binary32 (RASTER-50, LINE-19), where a `defop` reads a track of which
+  a `Key` has a value that only a `Stored` gives a type (LINE-07), where two tracks have a hole in the place of their
+  name (HOLE-02; all #859), and where a number of a Control reads a track and is wrong (SRC-12, SRC-13, #865).
+
+In the list of what is unfinished the engine stops for these reasons only at what it does not know: a program with such a
+part has no list, and one with a fault of the model at a hole says that at this hole. So it is at a hole behind the
+`:resize` of a `prev` and behind the `:size` of an island (RASTER-67, RASTER-70), and at one in a call that has another
+one at its head (HOLE-03): of the first two the model says that they may be of any type, of the last what the place of the
+call expects. The same at a hole in a `defop` whose type hangs on that of a `Stored`, which the model does not know
+there, and at one at the head of a call in a method of an interface that nobody knows; and where a `match` or an
+`xfade` in a `defop` is over the value of a `Stored`, there is no list (all #876).
 
 Some reasons have no line, although beyond the compared programs the engine meets them where the model gives a
 verdict: `no line of a script`, where the model never comes to the script; `unicode`, where a newer Python
 than 3.11 runs the model, which needs no issue as long as `.github/workflows/engine.yml` judges with 3.11, and
 at a letter of the scripts of India and its neighbours in the pattern of a `format-time`, where the engine
-does not tell letters from marks (TIME-46, #745); and the limits of the engine, below.
+does not tell letters from marks (TIME-46, #745); `a lamp that does not hold first` (#895), where a program is to
+play, as the comparison does not see what goes out as light; and the limits of the engine, below. And `what goes out hangs
+on something unfinished` is no part that is missing: outside of `develop` the engine has to say so ("In which mode").
 
 ### What nobody knows yet
 
@@ -523,12 +628,12 @@ A short program can ask for more than any computer does, so there are limits (AD
 | `larger values than the engine counts` | a value made of more than 65 536 plain ones, or with values in one another more than 512 deep; a tick that makes or compares values of more than 4 194 304 parts together |
 | `more steps than the engine counts` | more than 4 294 967 296 steps in a tick |
 | `larger sizes than the engine counts` | a side beyond what 32 bits hold, a raster of more than 33 554 432 texels, or rasters of more than 134 217 728 in a tick, where one with more than the four numbers of a colour counts for as many as they fill |
-| `more messages than the engine keeps` | more than 1 048 576 messages on their way, or messages that hold more than 4 194 304 plain values together |
+| `more messages than the engine keeps` | more than 1 048 576 messages on their way, or messages that hold more than 4 194 304 plain values together; twelve numbers of a picture count as one |
 | `more events than an Int counts`, `later events than the engine counts`, `longer times than the engine counts`, `faster clocks than the engine counts` | numbers of events, offsets, times and clocks beyond what the engine holds |
-| `larger types than the engine counts` | types that hold one another more than 64 deep, one that the text writes in a signature, a field or a case more than 8 deep, or the type of a cell that a swap compares more than 16 deep or of more than 256 parts; one of more than 16 deep where a value is shown, sent or compared that holds one of the GPU; more steps through the types of a program than 16 777 216 |
+| `larger types than the engine counts` | types that hold one another more than 64 deep, one that the text writes in a signature, a field or a case more than 8 deep, or the type of a cell that a swap compares more than 16 deep or of more than 256 parts; one of more than 16 deep where a value is shown, sent or compared that holds one of the GPU, or of more than 4096 characters where a hole expects it; more steps through the types of a program than 16 777 216 |
 | `more findings than the engine counts` | more than 10 000 findings on state (PURE-09) or bodies that the GPU bodies reach (GPU-25), more than 65 536 calls to follow to the types with which methods are called (IFACE-11), or more than 200 methods each in the body of the one before (INCR-18) |
 | `rewrites that write too much` | what `prev … :reset` and `hold-when` stand for has 1 048 576 nodes more than the text, as a start value stands twice behind `:reset`, and doubles with each one in the start value of another |
-| `more calls than the hints follow` | the hints of `reset-when` and `every-when` go through more than 67 108 864 nodes |
+| `more calls than the hints follow` | the hints of `reset-when` and `every-when` go through more than 67 108 864 nodes, or an island leads to a native operator on more than 65 536 ways (NATIVE-33) |
 | `a function that is handed on further than the engine follows` | a swap with an `every-when` in a program whose functions go to forms and operators that call them: more than 200 operators that hand one on, more than 4096 expressions to look at for one, or 4 194 304 for all of them (EVERY-25) |
 | `a Seq that a function passes on` | following the values of a program to where a `Seq` arrives (COLL-69) takes too long |
 | `more ways to compare two versions than the engine tries`, `more ways to a pool than the engine follows` | a swap between two versions with too many ways to pair them |
@@ -583,11 +688,14 @@ src/collection.rs     the operations over collections and what each takes
 src/library.rs        the names of the library over numbers, Bool, vectors and colours, and those over
                       values of any type, such as an Option, and how many arguments each takes
 src/text.rs           the functions over text, the pattern of a format, and the text of a number
-src/check/            the checker of types, and all findings together
+src/check/            the checker of types, and all findings together; in listed.rs what is unfinished, and in
+                      hanging.rs whether something that goes out hangs on it
+src/unfinished.rs     what a program still lacks, for whoever shows it
 src/exact.rs          sin, exp, pow and their like, rounded exactly
 src/noise.rs          the noise at a place
 src/half.rs           a number in binary16, and the colours of a raster in it
 src/column.rs         columns of values with their masks
+src/row.rs            the numbers and bits of a column, in memory that a later one takes over
 src/compute/          one tick: a column for each expression, the instances of the calls and their
                       cells; and in kernel.rs, held.rs, loops.rs, outside.rs, pooled.rs and same.rs
                       what computes on the GPU as a kernel
@@ -613,7 +721,12 @@ src/device.rs         the kinds of device, what a declaration of one says, and w
 src/osc.rs            messages of OSC, out of a packet and into one
 src/message.rs        a message, or a line of words, as the lines of a script that deliver it
 src/dmx.rs            light as sACN and as Art-Net, and when a packet of it is due
-src/light.rs          where the lamps of a program stand, at each time of `show`
+src/native.rs         what a `defnative` says of its code; src/read/native.rs writes it out as a `defop`
+src/fallback.rs       the chain behind a `:fallback`, and which of its steps holds
+src/light.rs          where the lamps of a program stand, at each time of `show`, and what they fall back to
+src/lighting.rs       the light goes on while the program does not compute
+src/wall.rs           what the output for a picture shows, with what it falls back to and how it fades there
+src/mode.rs           the mode in which a program performs
 src/network.rs        the devices that a program opens on the network and at a serial port while it plays
 src/serial/           a serial port: lines of text come in and go out; how each system opens one
 src/keys.rs           what a `Keyboard` hears of the keys of a window
@@ -636,6 +749,7 @@ src/sound.rs          the voices that a program gives to its outputs, from tick 
 src/media.rs          what the engine asks for a file and for an output for sound: `media/` answers
 src/audio.rs          the outputs for sound and the microphones of a program that plays
 src/level.rs          how loud it is at a microphone in each tick of `show`
+src/timeline.rs       a `Timeline` as its text writes it: tracks, loops, markers, and the times in it
 src/mcp.rs, src/mcp/  the commands for a client of MCP
 src/meaning.rs        what each node of a text is and what each name in it means, also of a program
                       with errors, for the tools that show or change a text
@@ -685,6 +799,8 @@ which matches the head or the role of a node and calls into the file of its part
 | `for-each` | `each.rs` | `each.rs` | `each.rs` |
 | records, enums, what builds a value of one, `with` | `record.rs` | `record.rs` | `record.rs` |
 | `match` and its patterns | `matching.rs` | `matching.rs` | `matching.rs` |
+| `states` and `state-time` | `states.rs` | `states.rs` | `states.rs` |
+| `Timeline`, `track`, `playhead`, `passed?`, and `texture` and `audio` of a track | `timeline.rs` | `timeline.rs` | `timeline.rs` |
 | `xfade`, `retain` | `matching.rs`, `collections.rs` | `matching.rs`, `collections.rs` | `fade.rs`, `retain.rs` |
 | interfaces, instances, `derive` | `interface.rs` | `interface.rs` | |
 | rasters, and what is lifted over them | `raster.rs`, `texel.rs` | `raster.rs`, `texels.rs`, `sizes.rs` | `raster.rs`, `lifted.rs`, `reading.rs` |
@@ -766,9 +882,14 @@ overwritten, every other one stays. With `--json` its answer is data instead of 
 the names that the model uses over MCP (`model/mcp_server.py`):
 
 ```
-{"findings": [{"code", "file", "line", "error"}], "ticks": [{"value", "effects", "picture", "no_picture"}],
- "stops", "where": {"word", "file", "line"}}
+{"findings": [{"code", "file", "line", "error"}], "unfinished": [{"file", "line", "text"}], "unlisted",
+ "ticks": [{"value", "effects", "picture", "no_picture"}], "stops", "where": {"word", "file", "line"}}
 ```
+
+- `unfinished` stands only where the program lacks something: each hole with what its place expects, in the order of the
+  text, and then each `match` and `xfade` with the cases for which it has no branch (HOLE-02). As text these are lines
+  such as `unfinished  line 2: _, expected: Int` and `unfinished  line 3: match lacks (Wild)`. Where the engine computes a
+  program but cannot list that, `unlisted` says why.
 
 - `picture` stands only where one was written, and `no_picture` only where `--pictures` asks for one and the
   value is none: it says why, such as that the texels are `Int`. As text that is one line, `picture  none from
@@ -897,13 +1018,12 @@ The engine opens each `OscIn`, each `OscOut`, each `DmxOut` and each `Serial` th
 - A message becomes the line of a script that delivers the same, such as `sensor abstand 1.5`, and is judged
   like one that is typed. So `--record` writes it down, and `run` gives the same evening again without the
   sensor (ZS-10).
-- A message that no entry takes, by its address or by what it holds, does nothing (DEVICE-12). The command says
-  so once for each address, up to 100 of them in each version. It says so, too, where the entry has a type that
-  the engine lacks, such as `TouchPoint` (#801), and where no line can write the value: it needs `vec2` or
-  another name of the library that the program gives a meaning of its own where the line is read, or a type that no
-  line can name, or lies more than 64 values deep. In a program of several modules `outside` reads the line, so the
-  type of an entry and those in it are not to be `:private`, and a root that defines one of them needs a
-  `(module …)` (#804).
+- A message that no entry takes, by its address or by what it holds, does nothing (DEVICE-12). The command
+  says so once for each address, up to 100 of them in each version. It says so, too, where no line can write
+  the value: it needs `vec2` or another name of the library that the program gives a meaning of its own where
+  the line is read, or a type that no line can name, or lies more than 64 values deep. In a program of several
+  modules `outside` reads the line, so the type of an entry and those in it are not to be `:private`, and a
+  root that defines one of them needs a `(module …)` (#804).
 - An entry takes a `Date` and a `TimeOfDay` from a text, and a `WallTime` also from a number, but not from one of
   32 bits (TIME-40, TIME-41, DEVICE-96). A program names such a point only by what the clock of the computer shows
   at it (TIME-33), and so does the line that delivers it, `sensor seit (wall-time 2026-12-24 18:29:50)`, with
@@ -935,6 +1055,18 @@ The engine opens each `OscIn`, each `OscOut`, each `DmxOut` and each `Serial` th
   it is to do (NR-220).
 - What a tick gives a lamp counts from the time of that tick on, also in an island whose ticks are computed
   together with those before it.
+- A lamp with a `:fallback` goes from step to step by the clock of the computer, from when the program gave it something
+  last (FALLBACK-04), so also while a tick takes long or the GPU does not answer, and also where another version brings
+  the chain only later. Light goes out then as before, and the devices of Art-Net are asked as before. When the program
+  ends, by itself or because the engine stops, `play` ends too, and sends nothing any more: a receiver of sACN hears
+  that, but one of Art-Net leaves every channel where it stood, also a fog machine at 255 (#895). In the window the light
+  goes on after the end of a program, also on the page where one chooses the next, until the show of another one begins,
+  whose lamps are dark before it gives them something (DEVICE-88), or until the window is closed (`src/lighting.rs`). A
+  device that the next program, or the next version, does not have gets nothing more from then on.
+- The value behind `(value x)` is computed when a version comes, once, unless it stands behind a step without an end and
+  never shines. What a lamp shines where that hangs on a hole or is not finite no rule says, and neither whether a chain that does not begin with `:hold` lets a value of the program be
+  seen at all (#895): there the engine stops before the first tick, for `holes`, `non-finite` or `a lamp that does not
+  hold first`, and at a swap the version before plays on.
 - A device that cannot be opened, as another program has its port or the network is not there, is gone for the
   program: `ok?` is false (DEVICE-52). Once a second the engine tries again. A device that lacks its `:port` or
   its `:universe` is not opened (W-HINWEIS-23). A swap opens one again only where something else than its
@@ -957,9 +1089,11 @@ The engine opens each `OscIn`, each `OscOut`, each `DmxOut` and each `Serial` th
   one says what happens to its keys (`src/keys.rs`). A command has none.
 - An `AudioIn` is there where the command knows the devices for sound of the computer, as `fugator-media` does (see
   "Pictures, films and sound").
-- A `Gpio` the engine does not open itself (#802), nor the sensor of a `Tracker` (TRACK-03 to TRACK-06), so each is gone
-  in the beginning, as is a `Keyboard` without a window or an `AudioIn` at a command that knows no sound, and the command
-  says so. The line `knopf :back` says that it is there, and then lines say what it delivers, such as `knopf pressed`.
+- A `Gpio` the engine does not open itself (#802), nor the sensor of a `Tracker` (TRACK-03 to TRACK-06), a `MidiIn`, a
+  `Touch` or a `Camera` (#883). So each is gone in the beginning, as is a `Keyboard` without a window or an `AudioIn` at
+  a command that knows no sound, and the command says so. The line `knopf :back` says that it is there, and then lines
+  say what it delivers, such as `knopf pressed` or `tasten notes (NoteOn 60 0.5)`. What a program gives to a `MidiOut`
+  goes nowhere as yet (#883).
 - `run` opens nothing. What `main` gives a lamp stands among the effects of its ticks, as in the model; what
   another island gives one `run` does not say.
 
@@ -996,8 +1130,7 @@ The paths of a program count from the folder in which its file lies (FILE-74):
   swap gives the log another file or takes it away. The column `time` is the clock of the computer in its own time
   zone, or in the one that the variable `TZ` names.
 - A `Folder` writes a text or a PNG, which takes the place of the old file only once it is all there (FILE-90). The
-  command says which file it could not write and why. The program does not hear of that yet, as the engine lacks
-  the `Result` that `results` delivers (#326). A picture has greys alone (#327). What waits to be written can be as
+  command says which file it could not write and why. The program hears of it at `results` (FILE-89). A picture has greys alone (#327). What waits to be written can be as
   large as 512 MB, some fifteen pictures of 1920 to 1080 texels; what comes on top is missed, and the command says so.
 - When the run ends, the engine waits up to three seconds until all is written, and says what is not. Ctrl-C ends it at
   once: then the lines of the last quarter of a second and the files that still wait are lost, and a half-written one
@@ -1055,6 +1188,30 @@ plays what the program gives to an `AudioOut` and hears what an `AudioIn` does. 
 - `play` says of each source whether it is open, how large and how long it is, or why it cannot be read, and of
   each output for sound and each microphone, which device it is and how it goes.
 
+#### In which mode
+
+`--mode` says whether someone works on the program, `develop`, or whether it is a `rehearsal`, a `show` or an
+`installation`; without it `develop` holds. As yet three things hang on it:
+
+- Only in `develop` something may go out that hangs on what is unfinished, on a hole or on a `match` or an `xfade` that
+  lacks a case (MATCH-08). Elsewhere such a program does not begin, and such a version does not take the place of the one
+  that plays: `what goes out hangs on something unfinished`, with the word and the line of the first. The text alone
+  decides that, before the first tick and whichever branch a tick takes (`src/check/hanging.rs`): from what a value is
+  computed that goes to an output, a device, a port or a `Stored`, and what decides whether it goes there. In a
+  `sequence` that is all that it must get past before, also in the forms that it goes through step by step (STEP-05,
+  STEP-30, STEP-31, STEP-57). What stands under a name that nobody reads or in an operator that nothing calls may be
+  unfinished in every mode, and so may the value of `main`: it is only a look at the program (TICK-01, FAIL-37), also
+  where a program without an output shows it on the wall or writes it with `--pictures`.
+- In `show` and `installation` a file or a folder is read anew only with `:watch true`, elsewhere unless `:watch false`
+  stands there (FILE-66, FILE-67).
+- In `develop` a picture stays on the wall until another one comes. Elsewhere it goes to what stands behind its
+  `:fallback`, and in an `installation` without one after 30 seconds to black (FALLBACK-09). Only the window has a wall
+  ([window/](window/README.md)): what `--pictures` writes and what a tick gives is what the program gives.
+
+A lamp follows its `:fallback` in every mode (FALLBACK-10). Of what else hangs on a mode, one thing is not there yet: a
+lost GPU is opened again (GPU-87), where the engine stops now in every mode.
+That a note ends when nothing comes any more (FALLBACK-13) comes once the engine opens a `MidiOut` itself (#883).
+
 #### Changing it while it plays
 
 Save one of its files, and the program goes on as the new version from the next tick of `main` on: with
@@ -1073,8 +1230,8 @@ the reason, and the next time a file is saved is the next try:
   `--confirm` says so beforehand for every version of this run. A line that came before the loss was told is
   refused. The agent that changes a program does not decide this for the one who plays it.
 - The engine stops at it, in the swap or in its first tick. It does so where the model that judges it
-  (`spec-commit`) does, and at what its list of reasons names, such as a feedback of a picture that gets another size
-  (#847), and at a program that brings back an island that a swap took away (`fault of the model`, #796).
+  (`spec-commit`) does, and at what its list of reasons names, such as a program that brings back an island that a swap
+  took away (`fault of the model`, #796).
 - It could read messages that the run has dropped, as no island of the old one could read them any more
   (`messages that the engine has dropped`). The run keeps what was sent in the last second at least, as long
   as that is no more than half a million messages; so this takes a longer `:offset`, a slower island, or very
@@ -1189,6 +1346,31 @@ wires and places as data. Without it the page goes to standard output.
   An `if` or a `cond` whose values are all names or stand in the text is a single node.
   A `prev` gets the value of the tick before by a dashed wire, which leads back up where it closes a
   circle.
+- A `states` has its diagram in it, made from its text alone (`src/graph/machine.rs`, `src/graph/diagram.rs`): a
+  box for each state, and for each line an arrow from the state of its group to its goal, whose words stand in
+  the box it leads away from. One pattern that stands for others is the box around them, as `(Show _)` around
+  `(Show (Intro))`, so its lines are one arrow each and not one for each state; where two patterns overlap,
+  what both stand for lies in one of them. A line for every state leads away from the diagram itself, and one
+  with `back-to` is dashed. Where a goal is computed, as in `(Stufe (+ n 1))`, the line says it in words, and
+  one whose goal only shows while the program runs ends beside the boxes. Long words end with `…`.
+- A `Timeline` has its score in it (`src/graph/timeline.rs`, `src/graph/score.rs`): a row for each track over
+  one scale of time, which begins with 0 or with the first time of all before that, the loops as stretches above
+  and a line for each marker. Each Key whose value is a number in the text has a point at its height, and the
+  value goes from one to the next as it does in the program, in a line, with a curve or in steps; one whose value
+  is computed or is no number has a line over the whole row and no height. A value stands beside its Key, and a
+  Clip is a bar with its name; where there is not enough room for them they end with `…`. A Clip that ends before
+  its fade is done shows as much of that as there is. What is written in another way than the rules say stands
+  below as its text, as does a Clip among Keys or one from before the Clip that the text has before it.
+- While a program runs, a host that looks into it (`Host::looks` in `src/play.rs`) gets with each tick what there is to
+  see: which state each `states` holds, since when, and which line it took last, and where each `playhead` stands.
+  Nobody gathers it where nobody looks. `src/graph/live.rs` makes marks of it that lie over the drawing: the box of
+  the state in a bright line with its time, the arrow of the line that was taken bright for a moment, and a line
+  over all tracks for each head. A `states` that is closed says its state in its node, and an open one does so where
+  no box of its diagram stands for it, as with a goal that is computed.
+- A word of the library is the same one behind the prefix of its module, `m/Timeline` behind `(use media :as m)`
+  (`src/graph/prefixes.rs`): what it is and which wires it has is the same, and only its node is called as the text
+  writes it. Where a module of the program has the name of that of the library, or the text gives the name alone to
+  something else, a call with the prefix is a call like any other.
 - A call of an operator says whether state is kept in it (DEFOP-19) and what it reads from outside
   (PURE-51), and each effect has its number in the order of its definition or island (EFFECT-14). Of an
   operator that is called by a name from a `let` or a parameter it says none of this.
