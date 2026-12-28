@@ -7,7 +7,9 @@
 # and only reports a time past its budget, here check and the self-test together, 60 and 45 minutes
 # (Johannes on a card, 2026-12-16). Under Python 3.11 the lines are counted with the trace function,
 # which makes the self-test about twice as long as with sys.monitoring: the job took 72 minutes on
-# Windows and 81 on Linux (#242).
+# Windows and 81 on Linux (#242). Since 2026-12-21 check alone met the 360 minutes on both systems, almost all of
+# them for the small programs, so four runners per system work these out before it, under PyPy (ADR-0142, #1091),
+# and check and the self-test run at the same time.
 name: all-platforms
 
 on:
@@ -23,27 +25,37 @@ defaults:
     shell: bash
 
 jobs:
-  check:
+  # What the drivers spread over the cores, in four shares per system. On Windows only this run does it (ADR-0101).
+  drivers:
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        python: ["3.11"]
+        python: [pypy3.11]
+        part: [1, 2, 3, 4]
+    name: drivers, share ${{ matrix.part }} of 4 (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 360    # as in spec.yml
     env:
-      LABEL: check and selftest (${{ matrix.os }}, ${{ matrix.python }})
-      BUDGET: 105
+      LABEL: drivers, share ${{ matrix.part }} of 4 (${{ matrix.os }})
+      BUDGET: 90
     steps:
       - &begin
         name: Note when the job began
         run: echo "BEGAN=$(date +%s)" >> "$GITHUB_ENV"
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - &checkout
+        uses: actions/checkout@v7
+      - &setup-python
+        uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
-      - run: python model/spec.py check
-      - run: python model/selftest.py
+      - run: python model/spec.py share ${{ matrix.part }}/4 > drivers-${{ matrix.part }}.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: drivers-${{ matrix.os }}-${{ matrix.part }}
+          path: drivers-${{ matrix.part }}.json
+          retention-days: 7
+          overwrite: true               # in a run started again
       - &report
         name: Report the time
         if: ${{ !cancelled() }}
@@ -53,6 +65,56 @@ jobs:
           if [ "$minutes" -gt "$BUDGET" ]; then
             echo "::warning title=Time budget::$LABEL ran $minutes minutes, its budget is $BUDGET. Only reported: the result stays as it is."
           fi
+
+  # The full check under the oldest Python, with the shares of its own system.
+  check:
+    needs: drivers
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ["3.11"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 360
+    env:
+      LABEL: check (${{ matrix.os }}, ${{ matrix.python }})
+      BUDGET: 60
+    steps:
+      - *begin
+      - *checkout
+      - *setup-python
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: drivers-${{ matrix.os }}-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/drivers
+      - env:
+          SHARES: ${{ runner.temp }}/drivers
+        run: |
+          given=()
+          for part in 1 2 3 4; do given+=(--share "$SHARES/drivers-$part.json"); done
+          python model/spec.py check "${given[@]}"
+      - *report
+
+  selftest:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ["3.11"]
+        part: [1, 2]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 360
+    env:
+      LABEL: selftest (${{ matrix.os }}, ${{ matrix.python }}, part ${{ matrix.part }} of 2)
+      BUDGET: 90
+    steps:
+      - *begin
+      - *checkout
+      - *setup-python
+      - run: python model/selftest.py --part ${{ matrix.part }}/2
+      - *report
 
   # Every example under PyPy (ADR-0148): it traces every line and never gets warm, so the time varies much, from
   # 10 to 98 minutes on Windows on 2026-12-23.
@@ -64,7 +126,7 @@ jobs:
       BUDGET: 105
     steps:
       - *begin
-      - uses: actions/checkout@v7
+      - *checkout
       - uses: actions/setup-python@v7
         with:
           python-version: pypy3.11
