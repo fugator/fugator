@@ -7,9 +7,10 @@ use std::ops::Range;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
+use fugator::edit::Change;
 use fugator::graph::{
     Carries, End, Entry, Graph, Inside, Kind, Layout, Opened, Places, Point, Rect, beside, json,
-    of_text, page, svg,
+    of_text, page, rename, same, svg, wrong,
 };
 use fugator::json::Json;
 use fugator::{Outcome, Program, Recording, Value, run};
@@ -2266,4 +2267,527 @@ fn a_prefix_stands_for_no_other_word_of_the_same_name() {
             .wires
             .len()
     );
+}
+
+/// All ends of a graph, also the input that a node would get where it takes more.
+fn all_ends(graph: &Graph) -> Vec<End> {
+    let nodes = graph.nodes.iter().enumerate();
+    let ends = nodes.flat_map(|(node, of)| {
+        let inputs = (0..=of.inputs.len()).map(move |k| End::Input(node, k));
+        inputs.chain([End::Output(node)])
+    });
+    ends.collect()
+}
+
+/// Where a value comes from, also through nodes that only stand for its name; where they stand in a circle, one of them.
+fn given(graph: &Graph, end: End) -> End {
+    let mut end = origin(graph, end);
+    for _ in &graph.nodes {
+        let from = match end {
+            End::Output(node) if graph.nodes[node].kind == Kind::Value => {
+                into(graph, End::Input(node, 0))
+            }
+            _ => break,
+        };
+        let &[from] = &from[..] else {
+            break;
+        };
+        end = origin(graph, from);
+    }
+    end
+}
+
+/// A text and its graph, and what a gesture made of them.
+struct Gesture<'t> {
+    text: &'t str,
+    old: &'t Graph,
+    change: Change,
+    new: Graph,
+    /// For each node of the graph which it is in the new one.
+    now: Vec<Option<usize>>,
+}
+
+impl<'t> Gesture<'t> {
+    fn of(text: &'t str, graph: &'t Graph, change: Change) -> Gesture<'t> {
+        let new = of_text(&change.text);
+        let new = new.unwrap_or_else(|why| panic!("{why:?} in\n{}", change.text));
+        let mut now = vec![None; graph.nodes.len()];
+        for (new, old) in same(graph, &new, &change).into_iter().enumerate() {
+            if let Some(old) = old {
+                assert_eq!(now[old], None, "{old} is two nodes in\n{}", change.text);
+                now[old] = Some(new);
+            }
+        }
+        Gesture {
+            text,
+            old: graph,
+            change,
+            new,
+            now,
+        }
+    }
+
+    /// Where an end of the graph is in the new one; none where its node is another one now, such as a value that has got
+    /// a name, or where the form does not take what stands there as the same input, such as in a broken `cond`.
+    fn end(&self, end: End) -> Option<End> {
+        Some(match end {
+            End::Input(node, k) => {
+                let of = &self.old.nodes[node];
+                // The key of a `for-each` is a node of its own, which stands for the same text as what goes in.
+                let is_itself = of.inputs.get(k).map(|input| &input.last) == Some(&of.range);
+                if is_itself && self.text[of.range.clone()].starts_with(['(', '[', '{']) {
+                    return None;
+                }
+                let node = self.now[node]?;
+                let k = match of.inputs.get(k) {
+                    Some(input) if !self.takes_names(node) => {
+                        let at = self.change.instead_of(&input.last)?.start;
+                        let mut inputs = self.new.nodes[node].inputs.iter();
+                        inputs.position(|input| {
+                            input.of != Entry::Through && input.range.contains(&at)
+                        })?
+                    }
+                    _ => k,
+                };
+                End::Input(node, k)
+            }
+            End::Output(node) => End::Output(self.now[node]?),
+        })
+    }
+
+    /// What there is to say where these ends of the new graph are not as they are to be.
+    fn says(&self, ends: &[End]) -> String {
+        let nodes = ends.iter().map(|end| {
+            let (End::Input(node, _) | End::Output(node)) = end;
+            let node = &self.change.text[self.new.nodes[*node].range.clone()];
+            format!("{end:?} of {node}\n")
+        });
+        let nodes: String = nodes.collect();
+        format!("{nodes}in\n{}\n{}", self.text, self.change.text)
+    }
+
+    /// There is one wire into this end, and what goes through it comes from that one. Says whether both ends are there.
+    fn has(&self, from: End, to: End) -> bool {
+        let (Some(from), Some(to)) = (self.end(from), self.end(to)) else {
+            return false;
+        };
+        let new = &self.new;
+        // A node that shows its text or a diagram has an input for each name that it reads, and none for others.
+        if let End::Input(node, _) = to
+            && self.takes_names(node)
+        {
+            let ends = (0..new.nodes[node].inputs.len()).map(|k| End::Input(node, k));
+            let mut wires = ends.flat_map(|end| into(new, end));
+            let is_one = wires.any(|end| given(new, end) == given(new, from));
+            let is_free = self.free(given(new, from)).is_some();
+            assert!(is_one || is_free, "{}", self.says(&[from, to]));
+            return true;
+        }
+        let says = || self.says(&[from, to]);
+        let to = match to {
+            // A branch with a name alone has that as its last input, behind its condition.
+            End::Output(node) if !new.nodes[node].region => {
+                End::Input(node, new.nodes[node].inputs.len().saturating_sub(1))
+            }
+            to => to,
+        };
+        // A name that nothing in the text binds stands there as it is.
+        if let End::Input(node, k) = to
+            && let Some(input) = new.nodes[node].inputs.get(k)
+            && into(new, to).is_empty()
+            && self.written(from) == Some(&self.change.text[input.last.clone()])
+        {
+            return true;
+        }
+        let from_there = match to {
+            // What only took something of a name is what stands there now.
+            End::Input(node, _) if new.nodes[node].inputs.is_empty() => End::Output(node),
+            to => {
+                let wires = into(new, to);
+                assert_eq!(wires.len(), 1, "{}", says());
+                wires[0]
+            }
+        };
+        let [is, wanted] = [from_there, from].map(|end| given(new, end));
+        let is_the_same = self.free(is).is_some() && self.free(is) == self.free(wanted);
+        assert!(is == wanted || is_the_same, "{is:?} {wanted:?} {}", says());
+        true
+    }
+
+    /// The name at this end of the new graph where nothing in the text binds it, or gives it a value: it is a node of its own
+    /// wherever it is read, and so is what stands for something from outside.
+    fn free(&self, end: End) -> Option<&str> {
+        let End::Output(node) = end else {
+            return None;
+        };
+        let of = &self.new.nodes[node];
+        let text = self.written(end)?;
+        let is_free = of.kind == Kind::Value
+            && into(&self.new, End::Input(node, 0)).is_empty()
+            && !text.starts_with(|first: char| first.is_ascii_digit() || "\":([{".contains(first));
+        match of.kind {
+            Kind::Source => Some(&of.title),
+            _ => is_free.then_some(text),
+        }
+    }
+
+    /// The expression that gives the value at the output of a node that only passes it on, or the node itself.
+    fn written(&self, end: End) -> Option<&str> {
+        let End::Output(node) = end else {
+            return None;
+        };
+        let of = &self.new.nodes[node];
+        Some(match (of.kind, of.inputs.first()) {
+            (Kind::Value, Some(input)) => &self.change.text[input.last.clone()],
+            (Kind::Value, None) => &of.title,
+            _ => &self.change.text[of.range.clone()],
+        })
+    }
+
+    /// Whether a node has inputs for the names that it reads.
+    fn takes_names(&self, node: usize) -> bool {
+        self.new.nodes[node].opens.is_some() || self.new.nodes[node].kind == Kind::Text
+    }
+
+    /// Nothing goes into this end, or at the lower edge of a region the hole, which is a node there. Says whether the end
+    /// is there.
+    fn is_open(&self, end: End) -> bool {
+        let is_open = |from: &End| {
+            let End::Output(node) = from else {
+                return false;
+            };
+            let inputs = self.new.nodes[*node].inputs.iter();
+            inputs.map(|input| input.of).eq([Entry::Hole])
+        };
+        let is_one = |end: &End| {
+            let (End::Input(node, _) | End::Output(node)) = end;
+            !self.takes_names(*node)
+        };
+        let there = self.end(end).filter(is_one);
+        let wires = there.map(|end| into(&self.new, end));
+        let wires = wires.unwrap_or_default();
+        let says = || self.says(there.as_slice());
+        assert!(wires.iter().all(is_open), "{}", says());
+        there.is_some()
+    }
+}
+
+/// Whatever two ends one joins, whatever wire one takes off and wherever one puts it in: the wire that the graph says is
+/// possible is refused by the text, or it is there in the graph of the new one, between the same two nodes. None is
+/// where the graph says that none can be.
+#[test]
+fn what_one_draws_is_in_the_graph() {
+    let mut chance = Chance(23);
+    let (mut drawn, mut moved, mut off, mut lost) = (0, 0, 0, 0);
+    for _ in 0..TEXTS {
+        let text = &program(&mut chance);
+        let graph = &of_text(text).unwrap();
+        let ends = all_ends(graph);
+        for _ in 0..2 {
+            let a = ends[chance.below(ends.len())];
+            let others = ends.iter().filter(|&&b| graph.wired(a, b).is_some());
+            let others: Vec<End> = others.copied().collect();
+            if others.is_empty() {
+                continue;
+            }
+            let b = others[chance.below(others.len())];
+            let (from, to) = graph.wired(a, b).expect("a wire");
+            assert!([(a, b), (b, a)].contains(&(from, to)));
+            // Through which input of a region a value comes in can be another one afterwards.
+            let there = origin(graph, from);
+            if let Ok(change) = graph.connect(text, from, to) {
+                match Gesture::of(text, graph, change).has(there, to) {
+                    true => drawn += 1,
+                    false => lost += 1,
+                }
+            }
+            let wires = ends.iter().filter_map(|&end| graph.wire_into(end));
+            let wires: Vec<usize> = wires.collect();
+            let wire = graph.wires[wires[chance.below(wires.len())]];
+            if let Ok(change) = graph.disconnect(text, wire.to) {
+                match Gesture::of(text, graph, change).is_open(wire.to) {
+                    true => off += 1,
+                    false => lost += 1,
+                }
+            }
+            let is_one =
+                |&&to: &&End| to != wire.to && graph.wired(wire.from, to) == Some((wire.from, to));
+            let others: Vec<&End> = ends.iter().filter(is_one).collect();
+            if !others.is_empty()
+                && let &to = others[chance.below(others.len())]
+                && let Ok(change) = graph.move_wire(text, wire.to, to)
+            {
+                let gesture = Gesture::of(text, graph, change);
+                // A node that only passes on a value stays, and the value leaves it.
+                let there = origin(graph, wire.from);
+                let place = match wire.to {
+                    End::Input(node, k) => Some(&graph.nodes[node].inputs[k].last),
+                    End::Output(node) => graph.nodes[node].result.as_ref(),
+                };
+                let place = place.expect("a place").start;
+                let is_left =
+                    matches!(there, End::Output(node) if graph.nodes[node].range.contains(&place));
+                if !is_left && gesture.has(there, to) {
+                    moved += 1;
+                }
+                // The lower edge of a region and the node there can be one place in the text.
+                if !gesture.change.splices.is_empty() {
+                    gesture.is_open(wire.to);
+                }
+            }
+        }
+    }
+    assert!(
+        drawn > 250 && moved > 60 && off > 350 && lost < 100,
+        "{drawn} {moved} {off} {lost}"
+    );
+}
+
+/// In a text that is no program, too, and between two ends between which no wire can lie: a gesture is refused, or gives a
+/// text that can be read, in which no node is two.
+#[test]
+fn no_end_breaks_a_text() {
+    let mut chance = Chance(29);
+    let mut written = 0;
+    with_each(|text, graph| {
+        let ends = all_ends(graph);
+        for _ in 0..4 {
+            let [a, b] = [0; 2].map(|_| ends[chance.below(ends.len())]);
+            let gestures = [
+                graph.connect(text, a, b),
+                graph.move_wire(text, a, b),
+                graph.disconnect(text, b),
+            ];
+            for change in gestures.into_iter().flatten() {
+                Gesture::of(text, graph, change);
+                written += 1;
+            }
+        }
+    });
+    assert!(written > 300, "{written}");
+}
+
+/// Whether a pin of the graph lies there that is this end.
+fn lies_at(layout: &Layout, end: End, at: Point) -> bool {
+    layout.pin(end).is_some_and(|pin| pin == at)
+}
+
+/// Where a pin lies one takes the wire that comes in there or begins one, where none can begin or end there one takes
+/// nothing, and a wire that one lets go of at a pin goes in there as the graph says that it can.
+#[test]
+fn a_hand_takes_and_leaves_what_lies_there() {
+    let mut chance = Chance(31);
+    let (mut taken, mut begun, mut left) = (0, 0, 0);
+    with_each(|text, graph| {
+        let layout = &Layout::of(graph);
+        let ends = all_ends(graph).into_iter();
+        let pins: Vec<(End, Point)> = ends
+            .filter_map(|end| Some((end, layout.pin(end)?)))
+            .collect();
+        for _ in 0..pins.len().min(8) {
+            let (end, at) = pins[chance.below(pins.len())];
+            let of_that = pins.iter().filter(|(_, pin)| *pin == at);
+            let mut of_that = of_that.map(|&(end, _)| end);
+            let Some(loose) = graph.loose_at(layout, at, NEAR) else {
+                let is_one = |end| graph.takes_a_wire(end);
+                assert!(!of_that.any(is_one), "{end:?} in\n{text}");
+                continue;
+            };
+            match loose.off {
+                Some(off) => {
+                    let wire = graph.wires[off];
+                    assert_eq!(loose.at, wire.from, "{text}");
+                    assert!(lies_at(layout, wire.to, at), "{wire:?} in\n{text}");
+                    taken += 1;
+                }
+                None => {
+                    assert!(lies_at(layout, loose.at, at), "{loose:?} in\n{text}");
+                    assert!(graph.takes_a_wire(loose.at), "{loose:?} in\n{text}");
+                    begun += 1;
+                }
+            }
+            let &(_, there) = &pins[chance.below(pins.len())];
+            if let Some((from, to)) = graph.wire_at(layout, &loose, there, NEAR) {
+                assert_eq!(graph.wired(from, to), Some((from, to)), "{text}");
+                let ends = [from, to];
+                assert!(ends.contains(&loose.at), "{loose:?} {ends:?} in\n{text}");
+                let is_from = loose.off.is_none() || loose.at == from;
+                assert!(is_from, "{loose:?} {ends:?} in\n{text}");
+                left += usize::from(ends.iter().any(|&end| lies_at(layout, end, there)));
+            }
+        }
+    });
+    assert!(
+        taken > 1000 && begun > 1000 && left > 100,
+        "{taken} {begun} {left}"
+    );
+}
+
+/// Over a node that has a hole a wire goes in there, over one that takes more it is one more, and over a value it goes to
+/// that; what one has taken off keeps its beginning.
+#[test]
+fn a_wire_goes_in_at_what_lies_under_the_hand() {
+    let text = "(let [a (hue 1)
+      b (mix a _ 0.5)
+      c (+ a b)]
+  (list a b c (mix 1 2 3)))";
+    let graph = of_text(text).expect("a text");
+    let layout = &Layout::of(&graph);
+    let middle = |of: Rect| Point {
+        x: of.x + of.width / 2.0,
+        y: of.y + of.height / 2.0,
+    };
+    // A place on a node at which no value stands.
+    let head = |node: usize| {
+        let Rect { x, y, width, .. } = layout.boxes[node];
+        let slots = (0..graph.nodes[node].inputs.len()).filter_map(|k| layout.slot(node, k));
+        let slots: Vec<Rect> = slots.collect();
+        let holds = |of: &Rect, x: f64| of.x <= x && x <= of.x + of.width;
+        let free = (1..).map(|k| x + width - f64::from(k));
+        let mut free = free.take_while(|at| *at > x);
+        let x = free.find(|&x| !slots.iter().any(|of| holds(of, x)));
+        Point {
+            x: x.expect("a free place"),
+            y: y + 1.0,
+        }
+    };
+    let inputs = |node: usize| graph.nodes[node].inputs.len();
+    let [a, b, c] = ["a", "b", "c"].map(|name| named(&graph, name));
+    let of_a = graph
+        .loose_at(layout, layout.pin(End::Output(a)).expect("a pin"), 1.0)
+        .expect("a wire begins there");
+    assert_eq!((of_a.at, of_a.off), (End::Output(a), None));
+    let over = |at: Point| graph.wire_at(layout, &of_a, at, 0.0);
+    assert_eq!(over(head(b)), Some((End::Output(a), End::Input(b, 1))));
+    let more = End::Input(c, inputs(c));
+    assert_eq!(over(head(c)), Some((End::Output(a), more)));
+    let is_a_mix = |&k: &usize| graph.nodes[k].title == "mix";
+    let full = (0..graph.nodes.len()).rfind(is_a_mix).expect("a node");
+    assert_eq!(over(head(full)), None);
+    for k in 0..inputs(full) {
+        let at = middle(layout.slot(full, k).expect("a value"));
+        let there = (End::Output(a), End::Input(full, k));
+        assert_eq!(over(at), Some(there));
+    }
+    // The wire from `b` to `c`.
+    let pin = layout.pin(End::Input(c, 1)).expect("a pin");
+    let loose = graph.loose_at(layout, pin, 1.0).expect("a wire");
+    assert_eq!(loose.at, End::Output(b));
+    let wire = graph.wires[loose.off.expect("the wire")];
+    assert_eq!((wire.from, wire.to), (End::Output(b), End::Input(c, 1)));
+    let begins = layout.pin(End::Output(a)).expect("a pin");
+    assert_eq!(graph.wire_at(layout, &loose, begins, 0.0), None);
+}
+
+/// Each error of a program stands somewhere in its graph: at a wire that ends where it is, or in a circle, or at a node that
+/// holds it. What is wrong by itself is not at a wire of another node.
+#[test]
+fn every_error_stands_in_the_graph() {
+    let mut chance = Chance(37);
+    let (mut at_a_wire, mut at_a_node) = (0, 0);
+    for k in 0..TEXTS / 4 {
+        let text = &match k % 2 {
+            0 => program(&mut chance),
+            _ => unfinished(&mut chance),
+        };
+        let Ok(graph) = of_text(text) else { continue };
+        for error in wrong(&Program::new(text)) {
+            let faults = graph.faults(std::slice::from_ref(&error));
+            let has = |codes: &BTreeSet<String>| codes.iter().eq([&error.code]);
+            assert!(faults.nodes.values().chain(faults.wires.values()).all(has));
+            assert!(
+                faults.nodes.is_empty() != faults.wires.is_empty(),
+                "{error:?} in\n{text}"
+            );
+            for &node in faults.nodes.keys() {
+                let of = &graph.nodes[node];
+                let holds = of.range.start <= error.range.start && error.range.end <= of.range.end;
+                let is_its_name = of.named_at.contains(&error.range);
+                assert!(holds || is_its_name, "{error:?} at {of:?} in\n{text}");
+                at_a_node += 1;
+            }
+            for &wire in faults.wires.keys() {
+                let (End::Input(node, _) | End::Output(node)) = graph.wires[wire].to;
+                let of = &graph.nodes[node];
+                let inputs = of
+                    .inputs
+                    .iter()
+                    .flat_map(|input| [&input.range, &input.last]);
+                let holds = inputs.chain(&of.result).any(|range| *range == error.range);
+                let is_named = graph
+                    .nodes
+                    .iter()
+                    .any(|of| of.named_at.contains(&error.range));
+                assert!(holds || is_named, "{error:?} at {of:?} in\n{text}");
+                at_a_wire += 1;
+            }
+        }
+    }
+    assert!(
+        at_a_wire > 100 && at_a_node > 100,
+        "{at_a_wire} {at_a_node}"
+    );
+}
+
+/// Where names need one another in the same tick, the wires between them are wrong and no others (CYCLE-01).
+#[test]
+fn a_circle_is_wrong_at_its_wires() {
+    let text = "(let [a (+ b 1)
+      b (* a 2)
+      c (+ a b)]
+  c)";
+    let graph = of_text(text).expect("a text");
+    let errors = wrong(&Program::new(text));
+    let faults = graph.faults(&errors);
+    let [a, b] = ["a", "b"].map(|name| named(&graph, name));
+    let between = |wire: &usize| {
+        let ends = [graph.wires[*wire].from, graph.wires[*wire].to];
+        ends.iter()
+            .all(|(End::Input(node, _) | End::Output(node))| [a, b].contains(node))
+    };
+    let circle: Vec<usize> = (0..graph.wires.len()).filter(between).collect();
+    assert_eq!(circle.len(), 2);
+    assert!(faults.wires.keys().eq(&circle), "{faults:?} {errors:?}");
+    assert!(faults.nodes.is_empty(), "{faults:?}");
+}
+
+/// A node that has been put somewhere lies there also once it gets another name. That is as long as the one before, so
+/// that no other node needs more room.
+#[test]
+fn another_name_leaves_a_node_where_it_was_put() {
+    let mut chance = Chance(41);
+    let mut renamed = 0;
+    for _ in 0..TEXTS / 2 {
+        let text = &program(&mut chance);
+        let graph = &of_text(text).unwrap();
+        let has_a_name = |&node: &usize| !graph.nodes[node].named_at.is_empty();
+        let nodes: Vec<usize> = (0..graph.nodes.len()).filter(has_a_name).collect();
+        if nodes.is_empty() {
+            continue;
+        }
+        let node = nodes[chance.below(nodes.len())];
+        let by = Point { x: 130.0, y: 90.0 };
+        let (places, _) = put(graph, &Places::default(), node, by);
+        let layout = Opened::of(graph, &places);
+        let Ok(change) = rename(text, &graph.nodes[node].named_at[0], "z") else {
+            continue;
+        };
+        let new = of_text(&change.text).expect("a text");
+        let same = same(graph, &new, &change);
+        let now = same.iter().position(|&old| old == Some(node));
+        let now =
+            now.unwrap_or_else(|| panic!("no {:?} in\n{text}\n{}", graph.nodes[node], change.text));
+        assert!(new.nodes[now].names.iter().any(|name| name == "z"));
+        let after = Opened::of(&new, &places.follow((graph, &layout), &new, &same));
+        let in_its_region = |graph: &Graph, layout: &Opened, node: usize| {
+            let (at, ground) = (layout.seen.boxes[node], layout.ground(graph, node));
+            [at.x - ground.x, at.y - ground.y]
+        };
+        let was = in_its_region(graph, &layout, node);
+        let is = in_its_region(&new, &after, now);
+        let stays = is_as_far(was, is);
+        assert!(stays, "{was:?} {is:?} in\n{text}\n{}", change.text);
+        renamed += 1;
+    }
+    assert!(renamed > 80, "{renamed}");
 }
