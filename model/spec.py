@@ -110,7 +110,8 @@ ROOM = 255 * 2**20                          # bytes of stack for 1000 calls of a
 if resource:                                # PyPy gives no thread more than the limit of the process, as it is when the next line runs
     most = resource.getrlimit(resource.RLIMIT_STACK)[1]
     resource.setrlimit(resource.RLIMIT_STACK, (ROOM if most == resource.RLIM_INFINITY else min(ROOM, most), most))
-sys.setrecursionlimit(200_000 if sys.implementation.name == 'pypy' else 50_000)    # the model needs a dozen calls of Python and more for one of a program; PyPy takes 768 bytes of stack for each
+sys.setrecursionlimit(50_000)               # the model needs a dozen calls of Python and more for one of a program
+PYPY = sys.implementation.name == 'pypy'    # it takes the limit for 768 bytes of stack each, and on Windows ends at some 2900 calls whatever the limit (ADR-0187)
 
 LEFT_OUT = ('brainstorming', 'research', '_templates', '.obsidian', '.trash')
 KINDS = {'rule': 'rules', 'interpretation': 'interpretations', 'guarantee': 'guarantees', 'assumption': 'assumptions',
@@ -540,15 +541,15 @@ class Spec:
 
     def run_example(self, note, b):
         """(verdict, detail) of one example."""
-        if b.lang == 'pycon':
-            return self.run_doctest(note, b)
-        room = sys.getrecursionlimit()
-        if b.want().get('open') == 'depth':              # it stops at the end of the stack, under every Python (ADR-0187)
+        room, watched = sys.getrecursionlimit(), sys.gettrace()
+        if PYPY and b.lang == 'fuga' and b.want().get('open') == 'depth':    # it stops at the end of the stack, which reaches far once PyPy is warm (ADR-0187)
             sys.setrecursionlimit(2_000)
         try:
-            return self.run_fuga(b)
+            return self.run_doctest(note, b) if b.lang == 'pycon' else self.run_fuga(b)
         finally:
             sys.setrecursionlimit(room)
+            if sys.gettrace() is not watched:            # Python takes it away where the stack ends inside of it
+                sys.settrace(watched)
 
     def run_doctest(self, note, b):
         mod = (note.home or note).module
