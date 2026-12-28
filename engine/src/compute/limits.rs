@@ -1,0 +1,74 @@
+//! What a tick may make and hold before the engine stops. Where the CPU draws because a device is not ready yet
+//! ([`Refusal::NotYet`]), what it makes for that does not count: no program stops there that goes on once the device is ready.
+//! It has an end all the same, as the CPU draws only what takes it no long time ([`Drawing::is_light`]).
+//!
+//! [`Refusal::NotYet`]: crate::kernel::Refusal::NotYet
+//! [`Drawing::is_light`]: crate::drawing::Drawing::is_light
+
+use super::collections::{MOST_ELEMENTS, MOST_STEPS};
+use super::instances::{MOST_INSTANCES, MOST_PLACES};
+use super::{MOST_IN_A_TICK, Walk};
+
+#[derive(Clone, Copy)]
+pub(super) struct Limits {
+    /// How many steps it makes, and how many parts of values it makes and compares.
+    pub(super) steps: u64,
+    pub(super) parts: usize,
+    /// How many elements its lists hold at once, how many instances there are and how many places their expressions have.
+    pub(super) elements: usize,
+    pub(super) instances: usize,
+    pub(super) places: usize,
+}
+
+impl Limits {
+    pub(super) const OF_A_TICK: Limits = Limits {
+        steps: MOST_STEPS,
+        parts: MOST_IN_A_TICK,
+        elements: MOST_ELEMENTS,
+        instances: MOST_INSTANCES,
+        places: MOST_PLACES,
+    };
+    const NONE: Limits = Limits {
+        steps: u64::MAX,
+        parts: usize::MAX,
+        elements: usize::MAX,
+        instances: usize::MAX,
+        places: usize::MAX,
+    };
+}
+
+/// What counted before something that does not count.
+pub(super) struct Aside {
+    limits: Limits,
+    steps: u64,
+    parts: usize,
+    elements: usize,
+}
+
+impl Walk<'_, '_, '_> {
+    /// From now on nothing counts, until [`Walk::counts_again`].
+    pub(super) fn counts_not(&mut self) -> Aside {
+        Aside {
+            limits: std::mem::replace(&mut self.most, Limits::NONE),
+            steps: self.steps,
+            parts: self.parts,
+            elements: self.elements,
+        }
+    }
+
+    /// As much is left as before. The instances that came since then are gone.
+    pub(super) fn counts_again(&mut self, before: Aside) {
+        let Aside {
+            limits,
+            steps,
+            parts,
+            elements,
+        } = before;
+        self.most = Limits {
+            steps: limits.steps.saturating_add(self.steps - steps),
+            parts: limits.parts.saturating_add(self.parts - parts),
+            ..limits
+        };
+        self.elements = elements;
+    }
+}

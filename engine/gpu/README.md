@@ -56,11 +56,13 @@ builds and starts it. It takes a graphics card before the graphics of the proces
 software only where no other gives a device (`Gpu::best`). On standard error it first says `no use` for
 each GPU that it passes over for that, with the reason, and then `device` with the name of the one it takes.
 The first tick compiles the shaders of the kernels, so it can be late, and so can the first one of a program that was
-changed while it plays: only a shader that was there before is not compiled again. For no drawing does a tick wait: its
-shader is larger, and the compiler of Direct3D 12 takes up to a second for one with triangles, two for strokes of one
-colour, and ten where these have depths and a colour that changes. So a thread compiles it beside the ticks, one after the
-other, and until then the CPU draws the same (`Gpu::has_ready`). Over MCP each program
-that is computed has a process of its own, which opens the GPU anew.
+changed while it plays: only a shader that was there before is not compiled again. That of a drawing is larger, and the
+compiler of Direct3D 12 takes up to a second for one with triangles, two for strokes of one colour, and ten where these
+have depths and a colour that changes. So a thread compiles it beside the ticks, one after the other, and until then the
+CPU draws, with what may be other last digits and other probes at an edge (GPU-90). What it makes for that counts toward no
+limit of the engine. Only for a drawing that would take the CPU about a second or more (`Drawing::is_light`) the tick
+waits for the shader (`Gpu::has_ready`). A program that ends while the thread still compiles waits for it, too: a driver
+can break down otherwise. Over MCP each program that is computed has a process of its own, which opens the GPU anew.
 
 Where the GPU goes while it computes, the program ends at that tick with the reason `lost GPU`; the ticks
 before it are treated as at every other reason to stop. It goes after a crash or a restart of its driver,

@@ -38,7 +38,7 @@ pub(super) struct Bound {
 const PLACES: f32 = 16384.0;
 const DEPTHS: f32 = 1048576.0;
 const SLOPES: f64 = 64.0;
-const SQUARE: f32 = 1.0 / 1125899906842624.0;
+const SQUARE: f32 = 1.0 / 1208925819614629174706176.0;
 
 /// How far the rays of a texel may lie apart at depth 1 where one of them speaks for all ([`slack`]).
 const NEAR_ONE_ANOTHER: f64 = 1.0 / 20.0;
@@ -49,10 +49,11 @@ const NEAR_ONE_ANOTHER: f64 = 1.0 / 20.0;
 /// No sum and no product comes near the largest `Float`: places go up to 2¹⁴, depths to 2²⁰, the parts
 /// of a ray to 2⁶. What remains are the divisions. That by tt is one by the square of a ray whose part
 /// along the view is about 1. The others are by ss and by ss·tt − st², only where these are above 0;
-/// with l the length of the piece, at least 2⁻²⁵, and e that of the ray, both are differences of two
+/// with l the length of the piece, at least 2⁻⁴⁰, and e that of the ray, both are differences of two
 /// rounded numbers, so ss is at least 2⁻²⁴·l² and the second at least 2⁻⁴⁹·l²·e². What is divided is
 /// at most 2²⁸·l in the first case, and 2¹⁹·l·e² or 2¹⁹·l²·e in the second, as half the growth of the
-/// width is below l where ss is above 0. So no quotient reaches 2¹⁰⁰.
+/// width is below l where ss is above 0. So no quotient reaches 2¹¹⁰. Two places that differ only in their last digits are
+/// that far apart where the places are not below 2⁻¹⁶: as in a stroke whose points all lie in one place.
 pub(super) fn is_certain(piece: &Piece, rays: &Rays) -> bool {
     let view = &rays.view;
     let [a, b] = piece.ends;
@@ -66,14 +67,9 @@ pub(super) fn is_certain(piece: &Piece, rays: &Rays) -> bool {
     {
         return false;
     }
-    !is_short(a, b)
-}
-
-/// Whether a piece between two places is no point, but so short that the steps to the least gap may give no number.
-pub(super) fn is_short(a: V3, b: V3) -> bool {
     let along = vector::minus(b, a);
     let square = vector::dot(along, along);
-    square > 0.0 && square < SQUARE
+    square == 0.0 || square >= SQUARE
 }
 
 /// A bound of the parts of the rays of a target.

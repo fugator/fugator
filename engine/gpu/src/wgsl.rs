@@ -491,7 +491,7 @@ fn find_value(entry: Entry, texel: vec2u, middle: vec3f) {
   }
   let shares = shares_of(entry.part, texel);
   let at = entry.part + 16u;
-  value[0] = between(shares, color_at(at), color_at(at + 4u), color_at(at + 8u));
+  value[0] = from_corners(shares, color_at(at), color_at(at + 4u), color_at(at + 8u));
 }
 ";
 
@@ -714,5 +714,48 @@ fn written(
         functions,
         body,
         needed,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use super::*;
+
+    /// `:fragment` may call whatever a kernel calls, beside all that a drawing needs: no name may stand for two things there.
+    #[test]
+    fn no_name_stands_for_two_things() {
+        let all = near::called(" sine( arcsine( exponential( noise3(");
+        let texts = [
+            BUFFERS,
+            HALF,
+            include_str!("exact.wgsl"),
+            include_str!("draw.wgsl"),
+            OPERATORS,
+            READING,
+            LIBRARY,
+            &all,
+        ];
+        let mut names = HashSet::new();
+        for line in texts.iter().flat_map(|text| text.lines()) {
+            let begins = ["fn ", "const ", "struct ", "var<private> "];
+            let named = begins.iter().find_map(|begin| line.strip_prefix(begin));
+            let is_in_it = |c: char| c.is_ascii_alphanumeric() || c == '_';
+            let Some(name) = named.and_then(|rest| rest.split(|c| !is_in_it(c)).next()) else {
+                continue;
+            };
+            assert!(names.insert(name), "{name}");
+        }
+        let there = [
+            "sine",
+            "arcsine",
+            "exponential",
+            "noise3",
+            "point_of",
+            "ratios",
+            "pcg",
+        ];
+        assert!(there.iter().all(|name| names.contains(name)), "{names:?}");
     }
 }

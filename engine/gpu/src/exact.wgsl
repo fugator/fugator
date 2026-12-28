@@ -258,6 +258,6 @@ fn nearest_to(piece: Piece, point: vec3f) -> vec2f {
 }
 
 // What lies between the corners of a triangle, whose shares these are.
-fn between(shares: vec3f, a: vec4f, b: vec4f, c: vec4f) -> vec4f {
+fn from_corners(shares: vec3f, a: vec4f, b: vec4f, c: vec4f) -> vec4f {
   return all_stay(all_stay(all_stay(shares.x * a) + all_stay(shares.y * b)) + all_stay(shares.z * c));
 }

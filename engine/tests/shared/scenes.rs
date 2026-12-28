@@ -135,10 +135,10 @@ impl Dice {
         for number in 0..1 + self.below(5) {
             let handles = 1 + 3 * (1 + self.below(3));
             let mut points: Vec<_> = (0..handles).map(|_| self.point(axes)).collect();
-            if self.one_in(4) {
-                // A straight one, or one without a length.
+            // A straight one, or one that stands in one place.
+            if let still @ ..2 = self.below(6) {
                 let last = points[handles - 1].clone();
-                points[1..].fill(last);
+                points[1 - still..].fill(last);
             }
             let points = points.iter().map(|of| match has_colors {
                 true => {
@@ -320,12 +320,13 @@ impl Dice {
             };
         }
         let [a, b] = [(); 2].map(|()| self.number(of, depth - 1));
-        match self.below(6) {
+        match self.below(7) {
             0 => format!("(+ {a} {b})"),
             1 => format!("(- {a} {b})"),
             2 => format!("(* {a} {b})"),
             3 => format!("(min {a} {b})"),
             4 => format!("(sin (* 2.0 {a}))"),
+            5 => format!("(noise3 (vec3 {a} {b} 0.3))"),
             _ => format!("(mix {a} {b} 0.25)"),
         }
     }
@@ -393,6 +394,90 @@ impl Dice {
         let drawn = format!("(draw {} :blend :add :camera {camera})", mesh(&corners));
         let sides = [20 + self.below(60), 20 + self.below(40)];
         (program(3, &drawn), sides.map(|side| side as u32))
+    }
+
+    /// Level strokes with an edge that goes through a row of probes, but for the last digits, and with ends far beyond the
+    /// target. Each probe shows how many cover it. With the size that it is for.
+    pub fn rims(&mut self) -> (String, [u32; 2]) {
+        const PROBES: f64 = 32.0;
+        let mut strokes = String::from("[");
+        for id in 0..100 {
+            let edge = 1.0 - (2 * self.below(32) + 1) as f64 / PROBES;
+            let width = self.between(0.01, 0.4);
+            let middle = edge + width * self.one_of(&[-0.5, 0.5]);
+            let ends = [-9.0, 9.0].map(|x| {
+                let off = self.below(9) as f64 - 4.0;
+                vector(&[x, middle + off / f64::from(1 << 24)])
+            });
+            let [from, to] = &ends;
+            let _ = write!(
+                strokes,
+                " (S :curve (curve [{from} {from} {to} {to}]) :width {width:.9} :color (rgba 0.015625 0.015625 0.015625 1.0) :id {id})"
+            );
+        }
+        let text = program(2, &format!("(draw-strokes {strokes}] :blend :add)"));
+        (text, [8, 8])
+    }
+
+    /// Triangles or strokes in the space onto all sorts of fields, with depths and always the same `:fragment`; often some of
+    /// them cover the whole target, one behind the other. With the size that it is for.
+    pub fn deep(&mut self) -> (String, [u32; 2]) {
+        let is_a_mesh = self.one_in(2);
+        let number = |x: f64| format!("{x:.6}");
+        let mut shapes = String::from("[");
+        for id in 0..2 + self.below(6) {
+            // One that stands across the view, leans to it or goes along it.
+            let deep = self.between(-3.0, 1.0);
+            let lean = self.one_of(&[0.0, 0.3, 3.0]);
+            let wide = self.one_of(&[0.1, 1.0, 9.0]);
+            let at = [0; 2].map(|_| self.between(-1.0, 1.0));
+            let point = |dice: &mut Dice, x: f64, y: f64| {
+                let z = deep + dice.between(-lean, lean);
+                vector(&[at[0] + wide * x, at[1] + wide * y, z])
+            };
+            if is_a_mesh {
+                for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (0.0, 1.0)] {
+                    let pos = point(self, x, y);
+                    let (color, k) = (self.color(), self.below(4));
+                    let (u, on) = (number(self.between(0.0, 1.0)), self.one_in(2));
+                    let _ = write!(
+                        shapes,
+                        " (V :pos {pos} :color {color} :uv (vec2 {u} 0.5) :k {k} :on {on})"
+                    );
+                }
+            } else {
+                let along = self.one_of(&[0.0, 0.01, 1.0]);
+                let [from, to] = [-1.0, 1.0].map(|x| point(self, x * along, 0.1 * x * along));
+                let width = number(wide * self.between(0.0, 1.5));
+                let points = [&from, &from, &to, &to].map(|pos| {
+                    let (thin, color) = (number(self.between(0.2, 1.0)), self.color());
+                    format!("(P :pos {pos} :width {thin} :color {color})")
+                });
+                let points = points.join(" ");
+                let _ = write!(
+                    shapes,
+                    " (T :curve (curve [{points}]) :width {width} :color (rgb 1.0 1.0 1.0) :id {id})"
+                );
+            }
+        }
+        let (drawn, value) = match is_a_mesh {
+            true => (
+                format!("draw (mesh {shapes}])"),
+                "(A :nr f.k :on f.on :color f.color :cell (ivec2 f.k 1) :wide f.uv.x :tone (if f.on (Gelb) (Blau)))",
+            ),
+            false => (
+                format!("draw-strokes {shapes}]"),
+                "(A :nr i.id :on (= i.id 1) :color f.color :cell (ivec2 i.id 1) :wide f.u :tone (Rot))",
+            ),
+        };
+        let more = match self.one_in(2) {
+            true => format!(" :camera {}", self.camera()),
+            false => String::new(),
+        };
+        let text =
+            format!("({drawn} :fragment (fn [f i] {value}) :blend :replace :depth true{more})");
+        let sides = [0; 2].map(|_| 20 + self.below(60) as u32);
+        (program(3, &text), sides)
     }
 
     /// A program that draws shapes with their own colours, and the size that it is for.
@@ -499,7 +584,9 @@ fn mesh(corners: &[Corner]) -> String {
     let corners = corners.map(|(n, (at, color))| {
         let (u, v) = ((7 * n % 5) as f64 / 4.0, (3 * n % 7) as f64 / 6.0);
         let (pos, uv) = (vector(at), vector(&[u, v]));
-        let (k, is_on) = (n / 3 % 4, n / 3 % 3 == 0);
+        // Each corner of a triangle has its own.
+        let of_the_corner = n / 3 + n % 3;
+        let (k, is_on) = (of_the_corner % 4, of_the_corner % 3 == 0);
         format!("(V :pos {pos} :color {color} :uv {uv} :k {k} :on {is_on})")
     });
     format!("(mesh [{}])", corners.collect::<Vec<_>>().join(" "))

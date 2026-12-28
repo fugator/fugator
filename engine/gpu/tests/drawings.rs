@@ -71,6 +71,22 @@ fn a_gpu_draws_what_a_slot_gives() {
     }
 }
 
+/// DRAW-35, DRAW-44, DRAW-47, DRAW-49, DRAW-72: which shape is the nearest one, how deep it is and what it has there.
+#[test]
+fn a_gpu_draws_what_is_nearest() {
+    for Compared { drawn, .. } in compared(SCENES, |seed| Dice::new(seed).deep()) {
+        assert!(drawn.near_an_edge * 1000 < drawn.texels, "{drawn:?}");
+    }
+}
+
+/// DRAW-53: which probes a stroke covers the GPU says as the CPU does, also where one lies at its edge.
+#[test]
+fn a_probe_at_the_edge_of_a_stroke_lies_on_the_same_side() {
+    for Compared { drawn, .. } in compared(SCENES, |seed| Dice::new(seed).rims()) {
+        assert_eq!(drawn.near_an_edge, 0, "{drawn:?}");
+    }
+}
+
 /// GPU-94: between two triangles at one edge there is no gap, and no probe that both cover. With one colour for all of them
 /// either would show, though every probe near an edge may lie on its other side.
 #[test]
@@ -94,7 +110,7 @@ fn what_shows_through_a_part_of_a_group_is_there() {
 /// CPU draws.
 #[test]
 fn what_has_no_number_there_the_cpu_draws() {
-    let (large, small) = (3e9, 1e-10);
+    let (large, small, tiny) = (3e9, 1e-10, 3e-8);
     // Three corners, and `near` and `far` of a camera in the origin that looks along -z.
     let triangles = [
         // As seen from its first corner the other two lie in one place.
@@ -122,6 +138,13 @@ fn what_has_no_number_there_the_cpu_draws() {
             [small, -small, -small],
             [0.0, small, -small],
             [1e-11, 1.0, 0.0],
+        ],
+        // Products of its sides have too few digits.
+        [
+            [-tiny, -tiny, -tiny],
+            [tiny, -tiny, -tiny],
+            [0.0, tiny, -tiny],
+            [1e-9, 1.0, 0.0],
         ],
     ];
     for [corners @ .., [near, far, _]] in triangles {
@@ -266,6 +289,18 @@ fn until_the_shader_is_there_the_cpu_draws() {
         sleep(Duration::from_millis(5));
     }
     assert!(counted.not_yet > 0);
+    // What takes the CPU too long, waits for the shader.
+    let long = Program {
+        text: "(defrecord V (pos Vec2) (color Color))
+               (draw (mesh [(V :pos (vec2 -9.0 -9.0) :color (rgb 0.5 0.5 0.5)) (V :pos (vec2 9.0 -9.0) :color (rgb 0.5 0.5 0.5))
+                            (V :pos (vec2 0.0 99.0) :color (rgb 0.5 0.5 0.5))])
+                 :fragment (fn [f i] (* f.color (fold 0.0 (range 20) (fn [sum n] (sin (+ sum f.pos.x)))))))",
+        size: Size::Of(1920, 1080),
+    };
+    let mut other = Counted::opened(false);
+    let outcome = run_on(&long, &tick, &mut other);
+    assert!(matches!(outcome, Outcome::Values { .. }), "{outcome:?}");
+    assert_eq!((other.not_yet, other.drawings), (0, 1));
     // A device that goes meanwhile ends its work first.
     let mut other = Counted::opened(false);
     assert_eq!(run_on(&program, &tick, &mut other), without);

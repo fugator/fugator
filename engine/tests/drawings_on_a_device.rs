@@ -73,6 +73,9 @@ fn a_drawing_beside_a_kernel_is_that_without_one() {
 struct Draws {
     kernels: StepByStep,
     asked: Vec<Asked>,
+    /// Whether it leaves to the CPU what that draws fast, as while it still compiles a shader.
+    is_not_ready: bool,
+    not_yet: usize,
 }
 
 /// What a drawing asks a device for.
@@ -108,6 +111,10 @@ impl Device for Draws {
             let before: Vec<_> = before.map(|of| (of.kind(), of.len())).collect();
             let due: Vec<_> = kinds.iter().map(|&kind| (kind, texels)).collect();
             assert_eq!(before, due);
+        }
+        if self.is_not_ready && drawing.is_light() {
+            self.not_yet += 1;
+            return Err(Refusal::NotYet);
         }
         let tiles = drawing.sheet().map(|sheet| sheet.tiles);
         self.asked.push(Asked {
@@ -155,7 +162,14 @@ fn asked(text: &str, size: Size, ticks: usize) -> Vec<Asked> {
 fn a_device_draws_triangles_and_strokes() {
     let scenes = (1..=160).map(|seed| Dice::new(seed).scene());
     let scenes = scenes.chain((1..=40).map(|seed| Dice::new(seed).colors()));
-    let others = [Dice::closed_net, Dice::floor, Dice::level, Dice::groups];
+    let others = [
+        Dice::closed_net,
+        Dice::floor,
+        Dice::level,
+        Dice::groups,
+        Dice::rims,
+        Dice::deep,
+    ];
     let others = others
         .into_iter()
         .flat_map(|of| (1..=5).map(move |seed| of(&mut Dice::new(seed))));
@@ -208,5 +222,73 @@ fn the_cpu_draws_letters() {
         "] (hud grund \"a\")",
     ] {
         assert!(!is_drawn(&drawings::behind_the_scene(gives)), "{gives}");
+    }
+}
+
+/// A device that says of a drawing only whether the CPU would draw it fast, and is gone then.
+struct Weighs(Option<bool>);
+
+impl Device for Weighs {
+    fn texels(&mut self, _: &Kernel, _: &[u32], _: Outside<'_>) -> Result<Given, Refusal> {
+        Err(Refusal::Lost(String::new()))
+    }
+
+    fn draw(&mut self, drawing: &Drawing<'_>) -> Result<Vec<Computed>, Refusal> {
+        self.0 = Some(drawing.is_light());
+        Err(Refusal::Lost(String::new()))
+    }
+}
+
+/// GPU-09: what the CPU makes in the place of a device that is not ready counts apart, so a tick that has made nearly all it
+/// may goes on as with one that is ready. What would take the CPU too long it does not draw.
+#[test]
+fn no_limit_stops_what_the_cpu_draws_for_a_device() {
+    let scene = |begins: &str, value: &str| {
+        format!(
+            "(defrecord V (pos Vec2) (color Color))
+             (let [{begins}]
+              (draw (mesh [(V :pos (vec2 -9.0 -9.0) :color (rgb 0.5 0.5 0.5)) (V :pos (vec2 9.0 -9.0) :color (rgb 0.5 0.5 0.5))
+                           (V :pos (vec2 0.0 99.0) :color (rgb 0.5 0.5 0.5))]) :fragment (fn [f i] {value})))"
+        )
+    };
+    let drawn = |text: &str, size, is_not_ready| {
+        let mut device = Draws {
+            is_not_ready,
+            ..Draws::default()
+        };
+        let outcome = run_on(&Program { text, size }, &Recording::ticks(1), &mut device);
+        (outcome, device.asked.len(), device.not_yet)
+    };
+    // As many elements as a tick may have, but for those that the target holds and some more.
+    let nearly_all = scene(
+        "many (count (range 16629000))",
+        "(* f.color (/ (float many) 16629000.0))",
+    );
+    let size = Size::Of(64, 36);
+    let (with, asked, _) = drawn(&nearly_all, size, false);
+    assert!(
+        matches!(with, Outcome::Values { .. }) && asked == 1,
+        "{with:?}"
+    );
+    assert_eq!(drawn(&nearly_all, size, true), (with, 0, 1));
+    let alone = run(
+        &Program {
+            text: &nearly_all,
+            size,
+        },
+        &Recording::ticks(1),
+    );
+    assert!(matches!(alone, Outcome::Stop { .. }), "{alone:?}");
+    // With a loop for each texel it would take the CPU too long.
+    let loops = "(* f.color (fold 0.0 (range 200) (fn [sum n] (sin (+ sum f.pos.x)))))";
+    for (value, is_light) in [("f.color", true), (loops, false)] {
+        let (text, size) = (scene("", value), Size::Of(1920, 1080));
+        let mut device = Weighs(None);
+        run_on(
+            &Program { text: &text, size },
+            &Recording::ticks(1),
+            &mut device,
+        );
+        assert_eq!(device.0, Some(is_light), "{value}");
     }
 }

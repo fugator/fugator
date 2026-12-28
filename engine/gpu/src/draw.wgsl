@@ -271,7 +271,8 @@ fn mix_into(probes: u32) {
 
 // The mean of the probes of the texel (DRAW-42).
 fn mean(field: u32) -> vec4f {
-  // The sum of sixteen times the same number of binary16 is exact, and that of others is not.
+  // The sum of sixteen times the same number can lack some last digits, but in binary16 its mean is always that number (asked
+  // for each). Of a number that stays in binary32 the digits count.
   if is_one && field < COLORS { return all[field]; }
   var sum = select(each[field][0], all[field], is_one);
   for (var n = 1u; n < 16u; n++) { sum = all_stay(sum + select(each[field][n], all[field], is_one)); }

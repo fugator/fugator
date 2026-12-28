@@ -319,17 +319,23 @@ impl Gpu {
         self.pipelines.insert(shader, pipeline);
     }
 
-    /// Whether the shader of a drawing is compiled. If not, a thread begins with it, once it has none before it: the
-    /// compiler of Direct3D 12 can take seconds, in which no tick may stand still.
-    fn has_ready(&mut self, shader: &str) -> Result<bool, Error> {
-        if let Some(begun) = self.begun.take_if(|begun| begun.thread.is_finished()) {
+    /// Whether the shader of a drawing may run now. If it is not compiled, a thread begins with it, once it has none before
+    /// it: the compiler of Direct3D 12 can take seconds, in which no tick may stand still. One that the CPU cannot draw
+    /// meanwhile is waited for.
+    fn has_ready(&mut self, shader: &str, is_light: impl FnOnce() -> bool) -> Result<bool, Error> {
+        let is_there = self.pipelines.contains_key(shader);
+        let must = self.waits || !is_there && !is_light();
+        // Nobody compiles the same twice.
+        let is_done =
+            |begun: &mut Begun| begun.thread.is_finished() || must && begun.shader == shader;
+        if let Some(begun) = self.begun.take_if(is_done) {
             let pipeline = begun
                 .thread
                 .join()
                 .unwrap_or_else(|fault| resume_unwind(fault))?;
             self.has_compiled(begun.shader, pipeline);
         }
-        if self.waits || self.pipelines.contains_key(shader) {
+        if must || self.pipelines.contains_key(shader) {
             return Ok(true);
         }
         if self.begun.is_none() {
@@ -409,11 +415,18 @@ impl Gpu {
         if self.is_too_large((lanes * 4 * kinds.len()) as u64) {
             return Err(Refusal::TooLarge);
         }
+        let read = drawing.fragment.iter();
+        let mut read =
+            read.flat_map(|of| of.outside.rasters.iter().flat_map(|raster| raster.sides));
+        if read.any(|&side| side > LARGEST_SIDE) {
+            return Err(Refusal::TooLarge);
+        }
         let kernel = drawing.fragment.as_ref();
         let kernel = kernel.map(|of| (Kernel::of_a_fragment(of), of.takes));
         let kernel = kernel.as_ref().map(|(kernel, takes)| (kernel, *takes));
         let shader = wgsl::drawing(drawing, kernel);
-        if !self.has_ready(&shader).map_err(refused)? {
+        let is_ready = self.has_ready(&shader, || drawing.is_light());
+        if !is_ready.map_err(refused)? {
             return Err(Refusal::NotYet);
         }
         let mut sheet = drawing.sheet().ok_or(Refusal::TooLarge)?;

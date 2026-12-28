@@ -11,6 +11,7 @@ use super::cells::Key;
 use super::collections::ELEMENTS;
 use super::fragment::{Fragment, Hits, Learns, Made};
 use super::lifted::one_of;
+use super::limits::Aside;
 use super::raster::AT_ONCE;
 use super::strokes::{self, Strokes};
 use super::target::{Holds, Painting, Target};
@@ -69,6 +70,8 @@ struct Current {
     outside: Vec<Task>,
     /// Whether a device has drawn all of it.
     is_drawn: bool,
+    /// What counted before the CPU began to draw it in the place of a device that is not ready yet.
+    aside: Option<Aside>,
 }
 
 /// What a device says to a drawing.
@@ -78,6 +81,8 @@ enum OnADevice {
     Needs(Vec<Task>),
     /// The CPU draws it.
     Not,
+    /// The CPU draws it until the device is ready.
+    NotYet,
 }
 
 enum Scene {
@@ -302,6 +307,10 @@ impl<'t> Walk<'t, '_, '_> {
                     self.drawn.insert(at, drawings);
                     return Ok(false);
                 }
+                if let Some(aside) = current.aside.take() {
+                    self.counts_again(aside);
+                    current.elements = current.lasting;
+                }
                 self.elements -= current.elements;
                 if current.why.is_some() {
                     let mut why = vec![None; active.len()];
@@ -391,6 +400,7 @@ impl<'t> Walk<'t, '_, '_> {
             why: None,
             outside: Vec::new(),
             is_drawn: false,
+            aside: None,
         };
         if view.is_none() {
             current.target.bring()?;
@@ -424,6 +434,7 @@ impl<'t> Walk<'t, '_, '_> {
             why: None,
             outside: Vec::new(),
             is_drawn: false,
+            aside: None,
         };
         loop {
             let covers = self.shapes_cover(&mut current, None)?;
@@ -587,6 +598,7 @@ impl<'t> Walk<'t, '_, '_> {
                     current.outside = tasks;
                     return Ok(false);
                 }
+                OnADevice::NotYet => current.aside = Some(self.counts_not()),
                 OnADevice::Not => {}
             }
             current.target.bring()?;
@@ -670,6 +682,7 @@ impl<'t> Walk<'t, '_, '_> {
         };
         let steps = Steps {
             of_a_hit: fragment.as_ref().map_or(0, |of| of.made()),
+            of_its_values: STEPS_OF_AN_ELEMENT * current.scene.of_a_hit(),
             most: self.steps_left_on_the_device(),
             made: Cell::new(0),
         };
@@ -694,9 +707,8 @@ impl<'t> Walk<'t, '_, '_> {
         };
         let parts = match device.draw(&drawing) {
             Ok(parts) => parts,
-            Err(Refusal::TooLarge | Refusal::NotFinite(_) | Refusal::NotYet) => {
-                return Ok(OnADevice::Not);
-            }
+            Err(Refusal::TooLarge | Refusal::NotFinite(_)) => return Ok(OnADevice::Not),
+            Err(Refusal::NotYet) => return Ok(OnADevice::NotYet),
             Err(Refusal::Lost(_)) => return Err(LOST),
         };
         self.on_the_device = self.on_the_device.saturating_add(steps.made.get());

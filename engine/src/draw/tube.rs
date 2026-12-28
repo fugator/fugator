@@ -8,7 +8,7 @@
 
 use std::ops::Range;
 
-use super::bound::{Bound, Certain, bound, bound_for, is_certain, is_short};
+use super::bound::{Bound, Certain, bound, bound_for, is_certain};
 use super::curve::Point;
 use super::vector::{self, V3, clamp};
 use super::view::{Rays, View};
@@ -199,26 +199,6 @@ impl Tube {
         self.bound.is_there()
     }
 
-    /// This piece where every step with it gives a number. One that is shorter than the last digit of the way there from the
-    /// eye, as in a stroke that is nearly a point, has its ends in one place. None for any other one.
-    pub(super) fn or_a_point(&self, rays: &Rays) -> Option<Tube> {
-        if self.is_certain() {
-            return Some(self.clone());
-        }
-        let ([place, other], widths) = (self.piece.ends, self.piece.widths);
-        let away = vector::minus(place, rays.view.eye).map(f32::abs);
-        let digit = away[0].max(away[1]).max(away[2]) * (f32::EPSILON / 2.0);
-        let along = vector::minus(other, place);
-        if !is_short(place, other) || along.iter().any(|x| x.abs() > digit) {
-            return None;
-        }
-        let point = Piece {
-            ends: [place; 2],
-            widths,
-        };
-        Some(Tube::of(point, rays)).filter(Tube::is_certain)
-    }
-
     /// How wide it is where it is widest.
     pub(super) fn widest(&self) -> f64 {
         let [a, b] = self.piece.widths;
@@ -262,22 +242,6 @@ impl Tube {
     /// Whether a ray meets it (DRAW-53).
     pub(super) fn meets(&self, view: &View, ray: V3) -> bool {
         self.piece.least(&self.fixed.gap(ray), view, ray).gap <= 0.0
-    }
-
-    /// Whether the least gap of a ray is so near 0 that it may have another sign where the places are off by at most `off` of
-    /// their size, as in [`Tube::or_a_point`].
-    pub(super) fn is_near_the_edge(&self, view: &View, ray: V3, off: f64) -> bool {
-        let gap = f64::from(self.piece.least(&self.fixed.gap(ray), view, ray).gap);
-        let [a, b] = self.piece.ends;
-        let sizes = a
-            .iter()
-            .chain(&b)
-            .chain(&view.eye)
-            .map(|x| f64::from(x.abs()))
-            .sum::<f64>();
-        let half = f64::from(self.piece.widths[0].abs().max(self.piece.widths[1].abs())) / 2.0;
-        let off = (sizes + half) * off;
-        gap.is_nan() || gap.abs() <= off * (2.0 * half + off)
     }
 
     /// The least depth of a point of the tube on a ray that meets it (DRAW-72, ADR-0094 P21).

@@ -19,6 +19,11 @@ use crate::row::Row;
 const STEPS_OF_AN_EDGE: usize = 4;
 const STEPS_OF_A_TUBE: usize = 8;
 
+/// How many of these steps take as long as one for a value, as most texels ask for none of their probes; and of how many
+/// pieces of a stroke one asks at most which is the nearest, as most are ruled out at once (`stroke.rs`).
+const COVERING_IS_FASTER: usize = 64;
+const NEAR_A_TEXEL: usize = 16;
+
 /// One shape: each probe that a part of it covers mixes once, with the value of the last part that
 /// covers it.
 #[derive(Clone, Debug)]
@@ -251,6 +256,38 @@ impl Band {
         let whole = Band::new(self.width, 0..rows, self.wanted, None);
         let work = shapes.iter().map(|shape| whole.work(rays, shape));
         work.fold(0, usize::saturating_add)
+    }
+
+    /// How many of its texels a shape covers at most.
+    fn covers(&self, rays: &Rays, shape: &Shape) -> usize {
+        let of =
+            |[columns, rows]: [Range<usize>; 2]| columns.len() * shared(&rows, &self.rows).len();
+        match shape {
+            Shape::Triangle(triangle) => of(triangle.seen.reach(rays)),
+            Shape::Letters(letters) => of(self.reached(rays, letters)),
+            Shape::Strokes(strokes) => {
+                let tubes = strokes.iter().flat_map(|stroke| &stroke.tubes);
+                let covered = tubes.map(|tube| of([tube.columns(), tube.rows()]));
+                let covered = covered.fold(0, usize::saturating_add);
+                covered.min(self.width * self.rows.len())
+            }
+        }
+    }
+
+    /// How long it takes to paint all of it with these shapes, where the value of each texel that one covers takes so many
+    /// steps: at most about as long as so many steps for values.
+    pub(crate) fn takes(&self, rays: &Rays, shapes: &[Shape], of_a_hit: usize) -> usize {
+        let takes = shapes.iter().map(|shape| {
+            let pieces = match shape {
+                Shape::Strokes(strokes) => strokes.iter().map(|of| of.tubes.len()).max(),
+                Shape::Triangle(_) | Shape::Letters(_) => None,
+            };
+            let pieces = pieces.map_or(0, |pieces| pieces.min(NEAR_A_TEXEL));
+            let of_a_hit = of_a_hit.saturating_add(STEPS_OF_A_TUBE * pieces);
+            let values = self.covers(rays, shape).saturating_mul(of_a_hit);
+            (self.work(rays, shape) / COVERING_IS_FASTER).saturating_add(values)
+        });
+        takes.fold(0, usize::saturating_add)
     }
 
     /// Covers the probes of the band by the next shape.
@@ -765,8 +802,16 @@ mod tests {
         };
         let mut place = chance.place(1.0);
         place[2] *= deep;
+        // In one that stands still the places are the same but for their last digit.
+        let stands = chance.within(0.0, 1.0) < 0.2;
+        if stands {
+            place = place.map(|x| x * (step * step).min(1.0));
+        }
         let points = (0..points).map(|_| {
-            let way = chance.place(step);
+            let way = match stands {
+                true => place.map(|x| x * chance.within(-1.5, 1.5) / 16777216.0),
+                false => chance.place(step),
+            };
             place = [
                 place[0] + way[0],
                 place[1] + way[1],
@@ -774,7 +819,10 @@ mod tests {
             ];
             Point {
                 place,
-                width: wide * chance.within(0.7, 1.0),
+                width: match stands {
+                    true => wide,
+                    false => wide * chance.within(0.7, 1.0),
+                },
                 color: [1.0; 4],
                 length: 0.0,
             }
@@ -788,7 +836,7 @@ mod tests {
     fn what_is_certain_holds_for_each_probe() {
         let mut chance = Chance(19);
         let mut counts = [0; 3];
-        for _ in 0..ROUNDS {
+        for _ in 0..2 * ROUNDS {
             let (rays, points) = any_stroke(&mut chance, 2);
             let stroke = Stroke::new(points, 0.0, &rays);
             let tube = &stroke.tubes[0];

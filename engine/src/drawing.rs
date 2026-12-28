@@ -10,6 +10,11 @@ use crate::kernel::{Kernel, Kind, Outside, Raster, Slice};
 
 pub use crate::draw::{FOR_THE_DEVICE, Sheet, TILE};
 
+/// So many steps for the values of texels the CPU makes in about a second, and for so many of them counts a step of
+/// `:fragment`, for which it walks through the program.
+const LIGHT: usize = 1 << 31;
+const OF_A_STEP: usize = 4;
+
 /// A drawing before a device draws it.
 pub struct Drawing<'a> {
     /// How many texels the target has to each side.
@@ -81,11 +86,13 @@ pub enum Takes {
     Element,
 }
 
-/// The steps that `:fragment` makes.
+/// The steps that the values of the shapes take.
 #[derive(Debug)]
 pub(crate) struct Steps {
-    /// How many a texel makes at most for each shape that covers it.
+    /// How many `:fragment` makes at most in a texel for each shape that covers it.
     pub(crate) of_a_hit: u64,
+    /// How many more the CPU makes there for what the shape has there.
+    pub(crate) of_its_values: usize,
     /// How many all of them may make, and how many they make at most, once the [`Sheet`] is there.
     pub(crate) most: u64,
     pub(crate) made: Cell<u64>,
@@ -142,6 +149,15 @@ impl<'a> Drawing<'a> {
         let made = hits.saturating_mul(self.steps.of_a_hit);
         self.steps.made.set(made);
         (made <= self.steps.most).then_some(sheet)
+    }
+
+    /// Whether the CPU draws it in less than about a second. Only such a drawing may a device that is not ready yet leave to it
+    /// ([`crate::kernel::Refusal::NotYet`]): for any other one it is better to wait until the device is ready.
+    pub fn is_light(&self) -> bool {
+        let of_a_hit = usize::try_from(self.steps.of_a_hit).unwrap_or(usize::MAX);
+        let of_a_hit = of_a_hit.saturating_mul(OF_A_STEP);
+        let of_a_hit = of_a_hit.saturating_add(self.steps.of_its_values);
+        self.drawn.takes(of_a_hit) <= LIGHT
     }
 
     /// Whether the target has depths (DRAW-47). Then the device gives them, too, behind the parts of the fields.

@@ -10,12 +10,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use super::bound::Certain;
-use super::paint::{Blend, Shape};
+use super::paint::{Band, Blend, Depths, MANY, ONE, Shape};
 use super::stroke::Stroke;
 use super::triangle::Triangle;
 use super::tube::Tube;
 use super::vector;
-use super::view::{MIDDLE, PROBES, Rays};
+use super::view::{FAR, MIDDLE, PROBES, Rays};
+use crate::row::Row;
 
 /// How many texels a tile has to each side.
 pub const TILE: usize = 8;
@@ -63,15 +64,16 @@ const WHOLE: u32 = 1 << 30;
 /// away that computes for seconds at once: what is more the CPU draws, which counts its steps.
 const MOST: usize = 1 << 23;
 
+/// For so many words counts one that names a piece of a stroke whose place on the centre line or whose depth a texel needs:
+/// for these it takes every step with it, for the depth in each of its probes. So much longer took the driver of Mesa.
+const WITH_PLACES: usize = 3;
+const WITH_DEPTHS: usize = 16;
+
 /// How many words a list takes for a part beside those for its pieces.
 const OF_AN_ENTRY: usize = 2;
 
 /// Beyond this a place in the space of the target has no digits left for a texel.
 const FARTHEST: f32 = 16777216.0;
-
-/// Sixteen times what a number of binary32 is off by when it is rounded: more than a piece moves whose ends come to lie in
-/// one place ([`Tube::or_a_point`]).
-const OFF: f64 = 1.0 / 1048576.0;
 
 /// What is drawn, and onto what.
 #[derive(Clone, Copy)]
@@ -191,6 +193,15 @@ impl Drawn<'_> {
         })
     }
 
+    /// How long the CPU takes to draw it, in steps ([`Band::takes`]).
+    pub(crate) fn takes(&self, of_a_hit: usize) -> usize {
+        let middle = if self.asks_the_middle { ONE } else { 0 };
+        let (rows, wanted) = (0..self.rays.height, MANY | middle);
+        let depths = (self.has_depths).then(|| Depths::new(Row::all(FAR, 0)));
+        let whole = Band::new(self.rays.width, rows, wanted, depths);
+        whole.takes(self.rays, self.shapes, of_a_hit)
+    }
+
     pub(crate) fn is_of_triangles(&self) -> bool {
         matches!(
             self.values,
@@ -256,28 +267,15 @@ impl Drawn<'_> {
         Some(all.into_iter().map(|(_, reached)| reached).collect())
     }
 
-    /// Whether some probe of a texel lies so near an edge of a shape that the steps in binary32 may put it on the other
-    /// side of it.
+    /// Whether some probe of a texel lies so near an edge of a triangle that the steps in binary32 may put it on the other
+    /// side of it. With the pieces of a stroke the device takes the steps of the CPU.
     pub(crate) fn is_near_an_edge(&self, texel: [usize; 2]) -> bool {
-        let rays = self.rays;
         let probes = if self.asks_the_middle { PROBES } else { MIDDLE };
-        let mut probes =
-            (0..probes).map(|probe| (rays.place(texel, probe), rays.ray(texel, probe)));
-        probes.any(|(place, ray)| {
+        let mut places = (0..probes).map(|probe| self.rays.place(texel, probe));
+        places.any(|place| {
             self.shapes.iter().any(|shape| match shape {
                 Shape::Triangle(triangle) => triangle.seen.is_near_an_edge(place),
-                Shape::Strokes(strokes) => {
-                    let mut tubes = strokes.iter().flat_map(|stroke| &stroke.tubes);
-                    let is_here = |of: Range<usize>, n: usize| of.contains(&texel[n]);
-                    // With any other piece the device takes the steps of the CPU.
-                    tubes.any(|tube| {
-                        !tube.is_certain()
-                            && is_here(tube.columns(), 0)
-                            && is_here(tube.rows(), 1)
-                            && tube.is_near_the_edge(&rays.view, ray, OFF)
-                    })
-                }
-                Shape::Letters(_) => false,
+                Shape::Strokes(_) | Shape::Letters(_) => false,
             })
         })
     }
@@ -315,26 +313,26 @@ impl Drawn<'_> {
         })
     }
 
-    /// The pieces of a stroke, whose every step gives a number also in binary32; none where one has none.
-    fn tubes<'a>(&self, stroke: &'a Stroke) -> Option<Cow<'a, [Tube]>> {
-        if stroke.tubes.iter().all(Tube::is_certain) {
-            return Some(Cow::Borrowed(&stroke.tubes));
-        }
-        let tubes = stroke.tubes.iter().map(|tube| tube.or_a_point(self.rays));
-        tubes.collect::<Option<_>>().map(Cow::Owned)
-    }
-
     fn by_a_stroke(&self, stroke: &Stroke, room: &Room) -> Option<Reached> {
         let mut reached = Reached::default();
-        let all = self.tubes(stroke)?;
+        let all = &stroke.tubes[..];
+        // With any other piece a step may give no number.
+        if !all.iter().all(Tube::is_certain) {
+            return None;
+        }
         let is_colored = self.needs_the_place(stroke);
         // Where the pieces say more than what they cover, a device needs to know them everywhere.
         let needs_all = is_colored || self.has_depths;
+        let each_counts = match (self.has_depths, is_colored) {
+            (true, _) => WITH_DEPTHS,
+            (false, true) => WITH_PLACES,
+            (false, false) => 1,
+        };
         // To which place of the centre line a texel belongs also those say that cover nothing there but lie as near as the
         // widest piece.
         let around = match is_colored {
-            true => Cow::Owned(around(&all, self.rays)?),
-            false => Cow::Borrowed(&all[..]),
+            true => Cow::Owned(around(all, self.rays)?),
+            false => Cow::Borrowed(all),
         };
         let tubes = || {
             around
@@ -380,7 +378,7 @@ impl Drawn<'_> {
                     }
                 }
             }
-            room.take(found.len() - before)?;
+            room.take(each_counts * (found.len() - before))?;
         }
         if !needs_all {
             let wholes = counts.iter_mut().filter(|(is_whole, _)| *is_whole);
@@ -501,8 +499,8 @@ impl Drawn<'_> {
                         hides(&color[3..])
                     };
                     let pieces = words.len();
-                    let tubes = self.tubes(stroke)?;
-                    let numbers = tubes.iter().flat_map(|tube| tube.numbers(&self.rays.view));
+                    let tubes = stroke.tubes.iter();
+                    let numbers = tubes.flat_map(|tube| tube.numbers(&self.rays.view));
                     words.extend(numbers.into_iter().map(f32::to_bits));
                     parts.push(part(at, pieces, is_hiding, reached));
                 }
