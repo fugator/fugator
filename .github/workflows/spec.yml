@@ -278,9 +278,9 @@ jobs:
   # The two names the ruleset of main requires, check (ubuntu-latest, 3.13) and check (windows-latest,
   # 3.13): each passes only if spec.py check and the self-test passed on both systems, since GitHub gives
   # one result for all the runs of a matrix job. The 3.13 in the names is the Python of the self-test and of
-  # spec.py check on both systems (ADR-0142, ADR-0148). So on a pull request lines are counted only with
-  # sys.monitoring; the trace function that PyPy and Python 3.11 use runs in all-platforms.yml, once a week and
-  # by hand. On main they pass at once where the pull request passed with the same tree.
+  # spec.py check on both systems (ADR-0142, ADR-0148). Only from Python 3.12 on does check count the
+  # lines that the examples reach (ADR-0187), so this run counts them and all-platforms.yml does not. On main they
+  # pass at once where the pull request passed with the same tree.
   check:
     if: ${{ always() && !github.event.pull_request.draft }}
     needs: [known, spec-check, spec-check-windows, selftest]

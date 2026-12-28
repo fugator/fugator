@@ -1170,7 +1170,7 @@ DEFECTS = [
      ['outside kern 2 Nr. 1, which covers names too'], False),
     ('a syntax error in model code', syntax_error, ['not valid Python', 'does not load'], False),
     ('a rule that raises an error', rule_raises, ['CRASH'], False),
-    ('model code no example reaches', line_unreached, ['UNREACHED'], False),
+    *([('model code no example reaches', line_unreached, ['UNREACHED'], False)] if hasattr(sys, 'monitoring') else []),    # an older Python does not count them (ADR-0187)
     ('a forbidden import', forbidden_import, ["import 'os' is not allowed"], False),
     ('a question deleted while the code stops at it', question_deleted, ["open_question('NR-98') without a note or box"], False),
     ('a question deleted while the checker leaves a program open at it', question_deleted,

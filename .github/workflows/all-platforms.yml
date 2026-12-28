@@ -3,13 +3,13 @@
 # spec.yml runs CPython 3.13 and, for the small programs, PyPy 3.11. Beside them the examples run under PyPy 3.11 on
 # Linux; on Windows, where they ran until #1091, PyPy ends at some 2900 calls inside each other, too few for the model
 # (ADR-0187). Until ADR-0101 this ran after every push to main that changed model/ and held two runners for 3.5 to 6
-# hours each time. Until #213 it also ran Python 3.10, from #213 to #242 only 3.13. Under Python 3.11 the lines are
-# counted with the trace function, which makes counting much slower than with sys.monitoring (#242). In one job per
-# system the run did not come to its end from 2026-12-21 on: check took 94 to 144 minutes there and the self-test met
-# the limit of 360, and on 2026-12-27 check alone met it, on both systems, almost all of it for the small programs. So
-# four runners per system work these out before check, as in spec.yml (ADR-0142), and check and the self-test run at the
-# same time. Every job may run up to 360 minutes and only reports a time past its budget: 90 minutes for a share of the
-# drivers and for a half of the self-test, 60 for check. In one job these were 60 for check and 45 for the self-test
+# hours each time. Until #213 it also ran Python 3.10, from #213 to #242 only 3.13. Neither Python 3.11 nor PyPy
+# counts which lines the examples reach; spec.yml does, with 3.13 (ADR-0187). In one job per system the run did not
+# come to its end from 2026-12-21 on: check took 94 to 144 minutes there and the self-test met the limit of 360, and
+# on 2026-12-27 check alone met it, on both systems, almost all of it for the small programs. So four runners per
+# system work these out before check, as in spec.yml (ADR-0142), and check and the self-test run at the same time.
+# Every job may run up to 360 minutes and only reports a time past its budget: 90 minutes for a share of the drivers
+# and for a half of the self-test, 60 for check. In one job these were 60 for check and 45 for the self-test
 # (Johannes on a card, 2026-12-16).
 name: all-platforms
 
@@ -119,7 +119,7 @@ jobs:
       - run: python model/selftest.py --part ${{ matrix.part }}/2
       - *report
 
-  # Every example under PyPy (ADR-0148, ADR-0187): it traces every line and never gets warm, so the time varies much.
+  # Every example under PyPy (ADR-0148, ADR-0187): so many small, different programs never get warm.
   examples-pypy:
     runs-on: ubuntu-latest
     timeout-minutes: 360
