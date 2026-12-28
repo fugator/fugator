@@ -204,9 +204,9 @@ half a million numbers.
 `tests/drawings.rs` draws random triangles and strokes (`../tests/shared/scenes.rs`) on the GPU and on the CPU. There a
 texel may be another one where one of its probes lies so near the edge of a triangle that GPU-92 lets it flip, on a graphics
 card a number may have another last digit, as one from a sine in `:fragment` may everywhere (AN-03), and nothing else.
-`Compared` counts these by themselves. In a longer run on 28 December 2026, with the driver of Mesa, of three million
-texels of 2 927 drawings without `:fragment` one was another one, near an edge, and of as many of 2 766 drawings with it
-3 112 had another last digit, all in programs with a sine.
+`Compared` counts these by themselves. In a longer run on 28 December 2026, with the driver of Mesa, of ten million
+texels of 8 442 drawings without `:fragment` one was another one, near an edge. Of three million of 2 696 drawings with it
+five were, and 3 275 had another last digit.
 
 `compare` says how many programs reach the GPU, and at which reasons the engine stops before. A stop that
 only the GPU has counts as a difference, but for the parts it still lacks, which `compare` names with
