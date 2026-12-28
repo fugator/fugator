@@ -325,6 +325,10 @@ pub(crate) struct Cells {
     pub(super) dropped: u32,
     /// The cells in which a part may lie that was never finite there ([`super::taken`]).
     pub(super) partly: BTreeSet<Key>,
+    /// For a cell of whose lanes a tick has left out some that hold something: the tick that computed each last, counted
+    /// as [`Cells::ticks`] does (SWAP-67). It is 0 for one that computed all of them, before the first of these ticks,
+    /// and none where nothing is known of it. Of any other cell the same tick computed all lanes last.
+    pub(super) computed: BTreeMap<Key, Vec<Option<u64>>>,
     /// The rasters in the cells whose size the last swap changed, as long as they are anywhere (SWAP-64).
     pub(super) unread: BTreeMap<Key, Vec<Unread>>,
     /// All cells in which it changed the size of one.
@@ -491,6 +495,89 @@ impl Cells {
         out
     }
 
+    /// A tick computes this cell in these lanes; the others hold on to what they have.
+    pub(super) fn computes(&mut self, at: Key, active: &[bool]) {
+        let held = self.values.get(&at).map(|cell| &*cell.active);
+        let held = held.unwrap_or_default();
+        let is_one = active.len() >= held.len() && !active.contains(&false);
+        let mut lanes = held.iter().enumerate();
+        if is_one || lanes.all(|(lane, &held)| !held || active.get(lane) == Some(&true)) {
+            self.computed.remove(&at);
+            return;
+        }
+        let now = self.ticks + 1;
+        let last = self.computed.entry(at).or_default();
+        last.resize(last.len().max(active.len()), Some(0));
+        for (last, _) in last.iter_mut().zip(active).filter(|(_, active)| **active) {
+            *last = Some(now);
+        }
+    }
+
+    /// The lanes of this instance in which something is held, in it or in what is called from there, but for the names that
+    /// are none that a tick keeps.
+    pub(super) fn in_use(&self, instance: usize, is_no_cell: &dyn Fn(usize) -> bool) -> Vec<bool> {
+        let mut out = Vec::new();
+        let mut holds = |lanes: &mut dyn Iterator<Item = bool>| {
+            for (lane, holds) in lanes.enumerate() {
+                if lane == out.len() {
+                    out.push(false);
+                }
+                out[lane] |= holds;
+            }
+        };
+        let range = (instance, 0)..=(instance, usize::MAX);
+        let values = self.values.range(range.clone());
+        let values = values.filter(|((_, node), _)| !is_no_cell(*node));
+        let columns = values.map(|(_, cell)| &**cell);
+        let columns = columns.chain(self.retained.range(range.clone()).map(|(_, of)| &of.values));
+        let columns = columns.chain(self.automata.range(range.clone()).map(|(_, of)| &of.state));
+        let fades = self.fades.range(range.clone()).flat_map(|(_, of)| of);
+        for column in columns.chain(fades.map(|of| &of.value)) {
+            holds(&mut column.active.iter().copied());
+        }
+        for (_, counts) in self.counts.range(range.clone()) {
+            holds(&mut counts.iter().map(|&count| count > 0));
+        }
+        for (_, sums) in self.sums.range(range.clone()) {
+            holds(&mut sums.iter().map(Option::is_some));
+        }
+        for (_, bits) in self.branches.range(range.clone()) {
+            holds(&mut bits.iter().map(|bit| bit.known));
+        }
+        for (_, steps) in self.steps.range(range) {
+            holds(&mut steps.iter().map(|&step| step != Standing::Not));
+        }
+        let contexts = ((instance, 0), (0, 0))..((instance + 1, 0), (0, 0));
+        for (_, seen) in self.seen.range(contexts) {
+            holds(&mut seen.iter().map(Option::is_some));
+        }
+        for (_, callee) in self.calls(instance) {
+            match self.elements.get(&callee) {
+                Some(elements) => {
+                    let mut around = Vec::new();
+                    for element in elements.iter().flatten() {
+                        around.resize(around.len().max(element.around + 1), false);
+                        around[element.around] = true;
+                    }
+                    holds(&mut around.into_iter());
+                }
+                None => holds(&mut self.in_use(callee, is_no_cell).into_iter()),
+            }
+        }
+        out
+    }
+
+    /// What a form or a name holds at this place, each lane with what the one of this number holds here; nothing where
+    /// there is none.
+    pub(super) fn only_in_lanes(&self, at: Key, from: &[Option<usize>]) -> Cells {
+        let mut out = self.only_at(at);
+        let free = self.lanes_at(at).len();
+        out.grow(at.0, free + 1);
+        let from: Vec<usize> = from.iter().map(|lane| lane.unwrap_or(free)).collect();
+        out.take_lanes(at.0, &from);
+        out
+    }
+
     /// What a form or a name holds at this place, and nothing else.
     pub(super) fn only_at(&self, at: Key) -> Cells {
         let mut out = Cells::default();
@@ -522,6 +609,7 @@ impl Cells {
             *mine = cell.expect("it held one");
         }
         let lanes = other.lanes_at(at);
+        self.joins_the_ticks(at, other, &lanes);
         if let Some(column) = other.values.get(&at) {
             match self.values.entry(at) {
                 At::Vacant(entry) => _ = entry.insert(column.clone()),
@@ -569,6 +657,31 @@ impl Cells {
                 }
             }
         }
+    }
+
+    /// The same for the ticks that computed these lanes of the other cell and the others of this one last.
+    fn joins_the_ticks(&mut self, at: Key, other: &Cells, lanes: &[bool]) {
+        let theirs = other.computed.get(&at);
+        if !self.values.contains_key(&at) {
+            match theirs {
+                Some(theirs) => _ = self.computed.insert(at, theirs.clone()),
+                None => _ = self.computed.remove(&at),
+            }
+            return;
+        }
+        // What is no tick of its own says nothing beside a lane of another cell.
+        let known = |of: Option<&Vec<Option<u64>>>, lane: usize| {
+            let tick = of.and_then(|of| *of.get(lane)?);
+            tick.filter(|&tick| tick > 0)
+        };
+        let mine = self.computed.get(&at);
+        let many = lanes.len().max(self.values[&at].active.len());
+        let joined = (0..many).map(|lane| match lanes.get(lane) {
+            Some(true) => known(theirs, lane),
+            _ => known(mine, lane),
+        });
+        let joined = joined.collect();
+        self.computed.insert(at, joined);
     }
 
     /// The node of this instance in which the place lies: that of the place, or the call that leads there.
@@ -961,6 +1074,9 @@ impl Cells {
             inside.extend(calls.filter(|callee| !self.elements.contains_key(callee)));
             for (_, column) in self.values.range_mut(range.clone()) {
                 *column = column.over(from).into();
+            }
+            for (_, computed) in self.computed.range_mut(range.clone()) {
+                take(computed, from);
             }
             for (_, held) in self.readbacks.range_mut(range.clone()) {
                 held.take_lanes(from);

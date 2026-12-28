@@ -202,9 +202,7 @@ impl Guides<'_> {
     fn begun(&self, starts: [Start; 2]) -> Vec<[Seen; 2]> {
         let moves = self.hints.moves.iter().enumerate();
         let begun = moves.filter(|(_, of)| of.starts == starts);
-        begun
-            .map(|(of, _)| [Seen { of, gone: 0 }; 2])
-            .collect()
+        begun.map(|(of, _)| [Seen { of, gone: 0 }; 2]).collect()
     }
 
     /// These hints, looked at first in two bodies, of which this one of the new version is computed in these calls.
@@ -342,9 +340,8 @@ impl<'v> Swap<'v, '_> {
         let guide_of = around.guides[guide];
         let sides = self.versions.each_ref().map(|of| of.side);
         let hints = Rc::clone(&self.guides.hints);
-        let ways = [OLD, NEW].map(|side| {
-            &hints.moves[guide_of.of].named[side].way[guide_of.begins[side]..]
-        });
+        let ways = [OLD, NEW]
+            .map(|side| &hints.moves[guide_of.of].named[side].way[guide_of.begins[side]..]);
         // The hints that begin in the operator of the last call on the way.
         let last = ways.map(|way| way.iter().rposition(|step| step.into == Into::Call));
         let begun = match last {
@@ -416,9 +413,8 @@ impl<'v> Swap<'v, '_> {
             let [old, new] = [(OLD, call), (NEW, there)];
             [old, new].map(|(side, node)| sides[side].operator_at(node))
         });
-        let is_a_loop = |side: Side<'_>, node: usize| {
-            matches!(side.scoped.roles[node], Role::ForEach { .. })
-        };
+        let is_a_loop =
+            |side: Side<'_>, node: usize| matches!(side.scoped.roles[node], Role::ForEach { .. });
         let mut codes = [call, call].map(Whose::Form);
         if let Some(defop) = sides[OLD].operator_at(call) {
             codes[OLD] = Whose::Form(sides[OLD].scoped.defops[defop].node);
@@ -561,7 +557,9 @@ impl<'v> Swap<'v, '_> {
                 }
                 Whose::Named(of) => {
                     let node = self.guides.hints.moves[of].named[side].node;
-                    self.versions[side].side.home(node.expect("it names an expression"))
+                    self.versions[side]
+                        .side
+                        .home(node.expect("it names an expression"))
                 }
                 Whose::Nothing => continue,
             };

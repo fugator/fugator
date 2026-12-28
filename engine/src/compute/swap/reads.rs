@@ -85,7 +85,12 @@ impl<'v> Swap<'v, '_> {
         reads
     }
 
-    fn told_as(&mut self, side: usize, told: &HashMap<usize, String>, number: usize) -> Version<'v> {
+    fn told_as(
+        &mut self,
+        side: usize,
+        told: &HashMap<usize, String>,
+        number: usize,
+    ) -> Version<'v> {
         let version = &self.plain.versions[side];
         match told.is_empty() {
             true => version.clone(),
@@ -102,7 +107,9 @@ impl<'v> Swap<'v, '_> {
         if let Some(known) = &self.guides.seen {
             return Rc::clone(known);
         }
-        let near = self.guides.contexts[self.guides.parts[WHOLE].context].near.clone();
+        let near = self.guides.contexts[self.guides.parts[WHOLE].context]
+            .near
+            .clone();
         let of = self.numbered(&near, String::new());
         let versions = [OLD, NEW].map(|side| {
             let others = self.names_without_hints(NEW - side, &near);
@@ -142,7 +149,11 @@ impl<'v> Swap<'v, '_> {
     }
 
     /// The names of a version that no hint names, by the island or the operator in which each is bound.
-    fn names_without_hints(&self, side: usize, near: &[Near]) -> HashSet<(Option<&'v str>, &'v str)> {
+    fn names_without_hints(
+        &self,
+        side: usize,
+        near: &[Near],
+    ) -> HashSet<(Option<&'v str>, &'v str)> {
         let moves = self.guides.hints.moves.iter();
         let mut named: HashSet<usize> = moves.filter_map(|of| of.named[side].binding).collect();
         let near = near.iter().filter_map(|of| of[side]);
@@ -261,7 +272,10 @@ impl<'v> Swap<'v, '_> {
         let name = |defop: usize| {
             let new = self.versions[NEW].side;
             let node = new.scoped.defops[defop].node;
-            format!(" {}", new.local(new.tree.children(node)[1], self.reading.by_module))
+            format!(
+                " {}",
+                new.local(new.tree.children(node)[1], self.reading.by_module)
+            )
         };
         for (&defop, &new) in &same {
             let node = version.scoped.defops[defop].node;

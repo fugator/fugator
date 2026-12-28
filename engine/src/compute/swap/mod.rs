@@ -66,8 +66,8 @@ use crate::read::{Tree, is_of_a_hold};
 use crate::scope::{Role, Scoped, Spelled, Target, What};
 use crate::stored::SHAPES;
 use body::{Body, Branches, Led, Names, Part, Walker};
-use code::{Code, Codes};
 pub(super) use code::Lasting;
+use code::{Code, Codes};
 use content::OTHER_LANES;
 pub(crate) use fleeting::Firm;
 use fleeting::{Flow, Light, Lying, Of};
@@ -775,6 +775,10 @@ impl<'v, 'c> Swap<'v, 'c> {
     /// Notes that what was at the first place is at the second one now, and gives that.
     fn moved(&mut self, from: Key, to: Key) -> Key {
         self.moves.push([from, to]);
+        match self.from.computed.get(&from) {
+            Some(computed) => _ = self.to.computed.insert(to, computed.clone()),
+            None => _ = self.to.computed.remove(&to),
+        }
         to
     }
 
@@ -1571,9 +1575,9 @@ impl<'v, 'c> Swap<'v, 'c> {
             there: lies_there,
             ..
         } = of.lying;
-        let Some((instance, is_there)) =
-            self.instance_of(from, lies_there, (part.calls[NEW], node))?
-        else {
+        let loops = self.loops_from_outside(from);
+        let at = (part.calls[NEW], node);
+        let Some((instance, is_there)) = self.instance_of(&loops, lies_there, at)? else {
             return Ok(self.lost_in(of.parts, of.lying));
         };
         Ok(Pair {

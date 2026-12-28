@@ -346,7 +346,11 @@ impl Ways {
                 None => Vec::new(),
             };
             let before = todo.len();
-            todo.extend(parts.iter().filter(|part| !self.traced.contains_key(&(version.number, **part))));
+            todo.extend(
+                parts
+                    .iter()
+                    .filter(|part| !self.traced.contains_key(&(version.number, **part))),
+            );
             if todo.len() > before {
                 continue;
             }

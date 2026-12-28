@@ -200,7 +200,7 @@ impl<'v> Swap<'v, '_> {
             return Ok(());
         }
         let firm = self.is_a_loss(lying, of, column)?;
-        if !self.is_handed(lying, of) {
+        if !self.is_handed(lying, of)? {
             self.lost = self.lost.max(firm);
         }
         if firm < Firm::Yes {

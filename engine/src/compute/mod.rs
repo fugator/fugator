@@ -1320,6 +1320,9 @@ impl<'t> Walk<'t, '_, '_> {
                 self.cells.partly.insert(place);
             }
             let column = column.laid(self.cells.ticks);
+            if self.cells.keeps {
+                self.cells.computes(place, &column.active);
+            }
             match self.cells.values.entry(place) {
                 Entry::Vacant(cell) => {
                     cell.insert(column);

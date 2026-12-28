@@ -568,8 +568,7 @@ impl<'v> Found<'v> {
         });
         found.map(|pairs| {
             let found = unnamed[OLD].iter().zip(&pairs.to);
-            let found =
-                found.filter_map(|(call, to)| Some((call.node, unnamed[NEW][(*to)?].node)));
+            let found = found.filter_map(|(call, to)| Some((call.node, unnamed[NEW][(*to)?].node)));
             let given = given.map(|of| (of.nodes[OLD], of.nodes[NEW]));
             found.chain(given).collect()
         })
