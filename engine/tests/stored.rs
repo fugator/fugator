@@ -675,7 +675,7 @@ fn what_is_saved_wanders_with_its_type() {
     });
     let is_there = |of: &Told| matches!(of, Told::Swapped { .. });
     assert!(told.iter().any(is_there), "{told:?}");
-    let last = told.iter().filter_map(value).last();
+    let last = told.iter().filter_map(value).next_back();
     let next = of("zwei").replace("(= n 1)", "false");
     let told = folder.performed(&next, 3);
     let values: Vec<String> = told.iter().filter_map(value).collect();
