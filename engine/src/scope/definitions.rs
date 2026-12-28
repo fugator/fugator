@@ -452,19 +452,13 @@ impl<'t, 'a> Walk<'t, 'a> {
         let mut types = Vec::new();
         // The names that are bound, each with its line.
         let mut bound: Vec<(&'a str, u32)> = Vec::new();
-        let mut in_no_definition = false;
         let mut is_unseen = false;
         for of in &self.definitions.all {
             let text = self.leaf(of.name).expect("a name");
             if !self.is_met(of.node) {
-                // The model finds the prefix there too, though nothing is checked in such a form (FIND-10, MOD-24).
-                let around = self.tree.head(of.top);
-                let is_broken = matches!(around, Some("use" | "module"));
-                // Nor does a pattern define anything, whatever its first word is (MATCH-01).
+                // A pattern defines nothing, whatever its first word is (MATCH-01), and elsewhere the name is taken all the
+                // same (FIND-11).
                 let is_a_pattern = self.definitions.in_patterns.contains(&of.node);
-                in_no_definition |= module::is_prefixed(text) && (is_broken || is_a_pattern)
-                    || CORE_FORMS.contains(&text) && is_a_pattern;
-                // There its name is taken all the same (FIND-11).
                 if !is_a_pattern && self.stands_for_no_expression(of) {
                     bound.push((text, self.line(of.name)));
                 }
@@ -478,7 +472,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 line,
             };
             let is_read = matches!(self.out.roles[of.node], Role::Definition);
-            // The model looks for the prefix only where a value or a function has the name (MOD-24). One that begins with no
+            // The model looks for the prefix only where a value or a function has the name (MOD-24, #1097). One that begins with no
             // capital has a finding all the same (REC-13), and in an interface that is written wrong nothing is checked
             // (FIND-10).
             let begins_well = module::is_prefixed(text) && leaf::begins_with_a_capital(text);
@@ -528,7 +522,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 }
             }
         }
-        if in_no_definition || is_unseen {
+        if is_unseen {
             self.unstated(part::FAULT);
         }
         types.sort_by_key(|of| of.node);
