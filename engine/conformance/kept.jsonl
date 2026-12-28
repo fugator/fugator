@@ -3491,3 +3491,8 @@
 ["(CsvLog l :file \"a.csv\" :type (Error))\n1", "the type of an `Error` with brackets around it, as if it had a parameter"]
 ["(CsvLog l :file \"a.csv\" :type Error)\n1", "the same without them"]
 ["(File x :file \"a.json\" :type Error :else (Error :text \"\" :unfinished false) :watch true)\n(let [e (file x)] e.text)", "a file with an `Error` in it"]
+["(File x :file \"a.json\" :type Weekday :else (Monday) :watch true)\n(file x)", "a day of the week alone in a file (FILE-61, #849)"]
+["(defisland a :tick 60 :out [(d Weekday :init (Monday))] (send (Friday) -> d))\n(port a d)", "a day of the week that an island sends to `main` (PORT-17, #849)"]
+["(defop f [(b (TouchPoint Int))] -> Int 1)\n1", "a record of the library with something behind its name (E-TYP-03, #849)"]
+["(defrecord R (a (Error)))\n1", "the same with brackets around it alone (#849)"]
+["(CsvLog l :file \"a.csv\" :type (Layout Int))\n1", "the same at a log, which takes only records (E-DATEI-01, #849)"]
