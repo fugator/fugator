@@ -341,7 +341,11 @@ impl Gpu {
         let [width, height] = drawing.sides.map(|side| side as usize);
         let lanes = width.checked_mul(height).ok_or(Refusal::TooLarge)?;
         // Nobody lays out what has no room there.
-        if self.is_too_large((lanes as u64).saturating_mul(16)) {
+        let kinds = drawing.fields.iter();
+        let kinds = kinds.flat_map(|field| vec![field.kind(); field.parts()]);
+        let depths = drawing.has_depths().then_some(Kind::Float);
+        let kinds: Vec<Kind> = kinds.chain(depths).collect();
+        if self.is_too_large((lanes * 4 * kinds.len()) as u64) {
             return Err(Refusal::TooLarge);
         }
         let mut sheet = drawing.sheet().ok_or(Refusal::TooLarge)?;
@@ -365,7 +369,10 @@ impl Gpu {
             None => (Vec::new(), Vec::new()),
         };
         let table: Vec<i32> = table.into_iter().map(u32::cast_signed).collect();
-        rasters.push((Slice::Int(&table), sheet.words.len() + rasters.len() * lanes));
+        rasters.push((
+            Slice::Int(&table),
+            sheet.words.len() + rasters.len() * lanes,
+        ));
         rasters.extend(others);
         let read = self.read_elsewhere(&rasters)?;
         for (place, texels) in &read {
@@ -375,12 +382,12 @@ impl Gpu {
         let kernel = kernel.map(|of| (Kernel::of_a_fragment(of), of.takes));
         let kernel = kernel.as_ref().map(|(kernel, takes)| (kernel, *takes));
         let passed = self.run(Pass {
-            shader: wgsl::drawing(drawing.has_depths(), kernel),
+            shader: wgsl::drawing(&drawing.fields, drawing.has_depths(), kernel),
             given: &sheet.words,
             rasters: &rasters,
             groups: sheet.tiles,
             lanes,
-            results: &[Kind::Float; 5][..4 + usize::from(drawing.has_depths())],
+            results: &kinds,
             together: 1,
             stay: true,
         });

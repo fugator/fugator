@@ -196,7 +196,7 @@ fn data_of(held: &Held, texels: &mut dyn Iterator<Item = Data>, lanes: usize) ->
     let mut next = || texels.next().expect("the kernel gives it");
     match &held.what {
         What::Value => next(),
-        What::Case(of) => Data::of_cases(&of.names, next().numbers_of_cases(), Vec::new()),
+        What::Case(of) => Data::without_payload(&of.names, next().numbers_of_cases()),
         What::Record(of) => {
             let fields = of.fields.iter().map(|field| data_of(field, texels, lanes));
             Data::record(&of.names, fields.collect(), lanes)

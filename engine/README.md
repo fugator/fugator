@@ -314,16 +314,19 @@ the way, such as the vertices of all instances and the points of all strokes, as
 so one that is too much stops at one of these two limits, with about a million points of strokes in one
 drawing. There is no pen yet.
 
-Where a device computes the rasters, in the window and in `fugator-gpu`, it also draws (ADR-0184): triangles and strokes
-that have their own colours, onto a raster of `Color` or onto a field of one. The CPU still computes where they are, with
-all slots but `:fragment`, and cuts curves into pieces; then it says for each tile of 8 × 8 texels which triangles and
-which pieces can cover something there, by the bounds above, and which cover all of it (`src/draw/sheet.rs`). The device
-asks only for probes near an edge, and mixes. There a probe may lie on the other side of an edge than on the CPU (GPU-90),
-but two triangles at one edge never leave a gap (GPU-94). What the picture is drawn into and the picture stay on the device.
-All other drawings the CPU draws, too: those with `:fragment` or `:depth`, texts, strokes whose colour changes, and what
-is too large for the device or for a number of binary32. Then what is drawn into comes from the device before that, and so
-does a raster that a slot reads, and the picture goes to the device where a kernel reads it. That way costs time for each
-picture; [gpu/README.md](gpu/README.md) says how much.
+Where a device computes the rasters, in the window and in `fugator-gpu`, it also draws triangles and strokes (ADR-0184).
+The CPU still computes where they are, with all slots but `:fragment`, and cuts curves into pieces; then it says for each
+tile of 8 × 8 texels which triangles and which pieces can cover something there, by the bounds above, and which cover all
+of it (`src/draw/sheet.rs`). The device asks only for probes near an edge, and mixes, into each field of the target.
+`:fragment` is a kernel there like the body of a `generate`, and each texel that a shape covers is a lane of it
+(`src/compute/fragment.rs`): what it learns of the vertex or of the point of the stroke, the device computes. There a probe
+may lie on the other side of an edge than on the CPU (GPU-90), but two triangles at one edge never leave a gap (GPU-94).
+How far away a shape is under `:depth true`, and to which point of its curve a texel belongs, the device computes with the
+digits that the CPU has, so that of two shapes the same one is in front. What the picture is drawn into and the picture
+stay on the device. All other drawings the CPU draws, too: texts, those whose `:fragment` is nothing for a device, such as
+one with a `readback`, and what is too large for the device or for a number of binary32. Then what is drawn into comes from
+the device before that, and so does a raster that a slot reads, and the picture goes to the device where a kernel reads it.
+That way costs time for each picture; [gpu/README.md](gpu/README.md) says how much.
 
 **Text in a picture.** `layout` sets a text (`96-lettering`): it cuts it into signs as Unicode does, ends its lines
 at `:width`, orders the signs of each line from left to right (LETTER-25), and gives each its box, with every place

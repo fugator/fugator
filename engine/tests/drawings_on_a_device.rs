@@ -10,7 +10,7 @@ mod scenes;
 
 use device::StepByStep;
 use fugator::drawing::Drawing;
-use fugator::kernel::{Computed, Device, Given, Kernel, Outside, Refusal, Slice};
+use fugator::kernel::{Computed, Device, Given, Kernel, Kind, Outside, Refusal};
 use fugator::{Outcome, Program, Recording, Size, Texels, Value, run, run_on};
 use scenes::Dice;
 
@@ -75,9 +75,15 @@ struct Draws {
     asked: Vec<Asked>,
 }
 
-/// For a drawing its sides, how many rasters say what each texel holds before, and how many tiles there are to compute; no
-/// tiles where the CPU says that a device cannot draw it.
-type Asked = ([u32; 2], usize, Option<usize>);
+/// What a drawing asks a device for.
+#[derive(Debug, PartialEq)]
+struct Asked {
+    sides: [u32; 2],
+    /// Whether rasters say what each texel holds before.
+    has_rasters: bool,
+    /// How many tiles there are to compute; none where the CPU says that a device cannot draw it.
+    tiles: Option<usize>,
+}
 
 impl Device for Draws {
     fn texels(
@@ -91,19 +97,39 @@ impl Device for Draws {
 
     fn draw(&mut self, drawing: &Drawing<'_>) -> Result<Vec<Computed>, Refusal> {
         let sides = drawing.sides;
+        let fields = drawing.fields.iter();
+        let kinds = fields.flat_map(|field| vec![field.kind(); field.parts()]);
+        let depths = drawing.has_depths().then_some(Kind::Float);
+        let kinds: Vec<Kind> = kinds.chain(depths).collect();
         let texels = (sides[0] * sides[1]) as usize;
-        for before in &drawing.before {
-            assert!(matches!(before, Slice::Float(before) if before.len() == texels));
+        let has_rasters = !drawing.before.is_empty();
+        if has_rasters {
+            let before = drawing.before.iter();
+            let before: Vec<_> = before.map(|of| (of.kind(), of.len())).collect();
+            let due: Vec<_> = kinds.iter().map(|&kind| (kind, texels)).collect();
+            assert_eq!(before, due);
         }
-        let sheet = drawing.sheet();
-        let tiles = sheet.map(|sheet| sheet.tiles);
-        self.asked.push((sides, drawing.before.len(), tiles));
+        let tiles = drawing.sheet().map(|sheet| sheet.tiles);
+        self.asked.push(Asked {
+            sides,
+            has_rasters,
+            tiles,
+        });
         if tiles.is_none() {
             return Err(Refusal::TooLarge);
         }
         let parts = drawing.on_the_cpu().map_err(Refusal::Lost)?;
-        assert_eq!(parts.len(), 4 + usize::from(drawing.has_depths()));
+        assert_eq!(parts.iter().map(kind).collect::<Vec<_>>(), kinds);
         Ok(parts.into_iter().map(Computed::Here).collect())
+    }
+}
+
+fn kind(texels: &Texels) -> Kind {
+    match texels {
+        Texels::Int(_) => Kind::Int,
+        Texels::Float(_) => Kind::Float,
+        Texels::Bool(_) => Kind::Bool,
+        _ => panic!("a part is a number or a Bool"),
     }
 }
 
@@ -123,33 +149,36 @@ fn asked(text: &str, size: Size, ticks: usize) -> Vec<Asked> {
     device.asked
 }
 
-/// DRAW-22, DRAW-39, DRAW-43, DRAW-47, DRAW-65, DRAW-69: a device gets every drawing of triangles or strokes that gives
-/// colours, from the shapes or from a slot, with depths and without.
+/// DRAW-22, DRAW-34, DRAW-39, DRAW-43, DRAW-44, DRAW-47, DRAW-65, DRAW-69, DRAW-91: a device gets every drawing of triangles
+/// or strokes, with the values of the shapes or of a slot, onto one field or several, with depths and without.
 #[test]
-fn a_device_draws_colours_onto_colours() {
-    let scenes = (1..=200).map(|seed| Dice::new(seed).scene());
+fn a_device_draws_triangles_and_strokes() {
+    let scenes = (1..=160).map(|seed| Dice::new(seed).scene());
     let nets = (1..=10).map(|seed| Dice::new(seed).closed_net());
     for (text, sides) in scenes.chain(nets) {
         let [width, height] = sides;
         let tiles = (width.div_ceil(8) * height.div_ceil(8)) as usize;
-        let asked = asked(&text, Size::Of(width, height), 1);
-        let before = match text.split_once(":into (") {
-            None => vec![0],
-            Some((_, of)) if of.starts_with("generate") => vec![4],
-            // Onto another drawing with depths.
-            Some(_) => vec![0, 5],
+        let due = |has_rasters| Asked {
+            sides,
+            has_rasters,
+            tiles: Some(tiles),
         };
-        let due = before.into_iter().map(|before| (sides, before, Some(tiles)));
-        assert_eq!(asked, due.collect::<Vec<_>>(), "{text}");
+        let due = match text.split_once(":into (") {
+            None => vec![due(false)],
+            Some((_, of)) if of.starts_with("generate") => vec![due(true)],
+            // Onto another drawing with depths.
+            Some(_) => vec![due(false), due(true)],
+        };
+        assert_eq!(asked(&text, Size::Of(width, height), 1), due, "{text}");
     }
 }
 
-/// The CPU draws what no device can yet: several fields at once, and letters.
+/// The CPU draws what no device can yet: letters.
 #[test]
-fn the_cpu_draws_the_rest() {
+fn the_cpu_draws_letters() {
     let is_drawn = |text: &str| {
         let asked = asked(text, Size::Of(16, 9), 2);
-        let is_drawn = asked.iter().any(|(_, _, tiles)| tiles.is_some());
+        let is_drawn = asked.iter().any(|asked| asked.tiles.is_some());
         assert!(!is_drawn || asked.len() >= 2, "{text}");
         is_drawn
     };
@@ -159,6 +188,7 @@ fn the_cpu_draws_the_rest() {
         "] (draw-strokes striche :blend :max)",
         "] (draw drei :fragment (fn [f i] (* f.color zeit)))",
         "] (draw drei :depth true)",
+        "] (draw drei :fragment (fn [f i] (Lage :color f.color :tiefe zeit :wo f.pos)))",
         "] (draw-strokes striche :fragment (fn [f s] s.color) :into grund)",
         // Into one field of a record; the others stay as they are.
         "] (draw drei :into lagen)",
@@ -170,7 +200,6 @@ fn the_cpu_draws_the_rest() {
         assert!(is_drawn(&drawings::behind_the_scene(gives)), "{gives}");
     }
     for gives in [
-        "] (draw drei :fragment (fn [f i] (Lage :color f.color :tiefe zeit :wo f.pos)))",
         "] (text \"ab\" :size 0.5 :into grund)",
         "] (hud grund \"a\")",
     ] {

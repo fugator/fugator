@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use fugator::drawing::{TILE, Takes};
+use fugator::drawing::{Mixes, TILE, Takes};
 use fugator::kernel::{Edge, Field, Read, Scalar};
 use fugator::{Head, Op};
 
@@ -346,32 +346,146 @@ fn of_int(x: i32) -> f32 { return rounded(f32(bitcast<i32>(bitcast<u32>(x) ^ not
 fn quotient(a: i32, b: i32) -> i32 { return select(a / b, 0, b == 0); }
 ";
 
-/// The shader that draws a [`fugator::drawing::Sheet`]. Its results are a colour in binary16 for each texel, first the red
-/// of all of them, and then a depth where the target has some. The kernel of `:fragment` gives the colour of a shape in a
-/// texel, where there is one ([`Kernel::of_a_fragment`]).
-pub(crate) fn drawing(has_depths: bool, fragment: Option<(&Kernel, &[Option<Takes>])>) -> String {
+/// The shader that draws a [`fugator::drawing::Sheet`] onto these fields. Its results are the parts of all fields, of the
+/// first part those of all texels, and so on, and then a depth where the target has some. The kernel of `:fragment` gives
+/// the value of a shape in a texel, where there is one ([`Kernel::of_a_fragment`]).
+pub(crate) fn drawing(
+    fields: &[Mixes],
+    has_depths: bool,
+    fragment: Option<(&Kernel, &[Option<Takes>])>,
+) -> String {
     let [exact, shader] = [include_str!("exact.wgsl"), include_str!("draw.wgsl")];
+    let places = places(fields);
     let value = match fragment {
-        Some((kernel, takes)) => of_a_fragment(kernel, takes),
+        Some((kernel, takes)) => of_a_fragment(&places, kernel, takes),
         None => WITHOUT_A_FRAGMENT.to_string(),
     };
+    let count = |is_it: fn(&Mixes) -> bool| fields.iter().filter(|field| is_it(field)).count();
+    let colors = count(|field| *field == Mixes::AsAColor);
+    let lasts = count(|field| matches!(field, Mixes::Never(..)));
+    let numbers = fields.len() - lasts;
+    let parts: usize = fields.iter().map(|field| field.parts()).sum();
+    // The middle of a texel asks for a probe of its own (DRAW-44).
+    let probes = if lasts > 0 { 17 } else { 16 };
+    let all = (1 << probes) - 1;
+    let [some_numbers, some_lasts] = [numbers, lasts].map(|many| many.max(1));
+    let of_the_target = of_the_target(&places);
     format!(
         "{BUFFERS}
 var<private> values: u32;
 var<private> rasters: u32;
 const TILE = {TILE}u;
 const HAS_DEPTHS = {has_depths};
-{HALF}{exact}{shader}{value}"
+const PROBES = {probes}u;
+const ALL = {all:#x}u;
+const PARTS = {parts}u;
+const COLORS = {colors}u;
+const NUMBERS = {numbers}u;
+const SOME_NUMBERS = {some_numbers}u;
+const SOME_LASTS = {some_lasts}u;
+{HALF}{exact}{shader}{of_the_target}{value}"
+    )
+}
+
+/// Where the shader keeps a field of a target: first the colours, then the others that mix, and apart from these those that
+/// do not.
+struct Place {
+    mixes: Mixes,
+    /// Its number among those of its sort, and that of its first part among the parts of all fields.
+    number: usize,
+    first: usize,
+}
+
+impl Place {
+    /// What the shader calls it, where these names begin a value that mixes and one that does not.
+    fn named(&self, [mixing, last]: [&str; 2]) -> String {
+        let name = match self.mixes {
+            Mixes::Never(..) => last,
+            _ => mixing,
+        };
+        format!("{name}[{}]", self.number)
+    }
+
+    /// Four parts for the shader from what this gives for each of the field.
+    fn four(&self, part: impl Fn(usize) -> String) -> String {
+        let (name, nothing) = match self.mixes {
+            Mixes::Never(..) => ("vec4u", "0u"),
+            _ => ("vec4f", "0.0"),
+        };
+        let parts = (0..4).map(|n| match n < self.mixes.parts() {
+            true => part(self.first + n),
+            false => nothing.to_string(),
+        });
+        format!("{name}({})", parts.collect::<Vec<_>>().join(", "))
+    }
+}
+
+fn places(fields: &[Mixes]) -> Vec<Place> {
+    let colors = fields.iter().filter(|&&field| field == Mixes::AsAColor);
+    let mut next = [0, colors.count(), 0];
+    let mut first = 0;
+    let places = fields.iter().map(|&mixes| {
+        let next = &mut next[match mixes {
+            Mixes::AsAColor => 0,
+            Mixes::AsNumbers(_) => 1,
+            Mixes::Never(..) => 2,
+        }];
+        let place = Place {
+            mixes,
+            number: *next,
+            first,
+        };
+        *next += 1;
+        first += mixes.parts();
+        place
+    });
+    places.collect()
+}
+
+/// What reads the texels of a target before and writes them afterwards.
+fn of_the_target(places: &[Place]) -> String {
+    let (mut before, mut after) = (String::new(), String::new());
+    for place in places {
+        let reads = match place.mixes {
+            Mixes::Never(..) => "before",
+            _ => "number_before",
+        };
+        let held = place.named(["all", "last"]);
+        let parts = place.four(|part| format!("{reads}({part}u, lane)"));
+        before += &format!("  {held} = {parts};\n");
+        let (value, writes) = match place.mixes {
+            Mixes::AsAColor => (format!("mean({}u)", place.number), "part_of_a_color"),
+            Mixes::AsNumbers(_) => (format!("mean({}u)", place.number), "number_after"),
+            Mixes::Never(..) => (held, ""),
+        };
+        let name = format!("of_{}", place.first);
+        after += &format!("  let {name} = {value};\n");
+        for n in 0..place.mixes.parts() {
+            let part = place.first + n;
+            after += &format!("  result[{part}u * lanes + lane] = {writes}({name}[{n}]);\n");
+        }
+    }
+    format!(
+        "
+fn look_at_the_target(lane: u32) {{
+{before}}}
+
+fn give(lane: u32, lanes: u32) {{
+{after}}}
+"
     )
 }
 
 /// The colour of a part of a shape in a texel (DRAW-39, DRAW-69).
 const WITHOUT_A_FRAGMENT: &str = "
-fn value_of(entry: Entry, texel: vec2u, middle: vec3f) -> vec4f {
-  if given[entry.part] != 1u { return any_point_of(entry, middle).color; }
+fn find_value(entry: Entry, texel: vec2u, middle: vec3f) {
+  if given[entry.part] != 1u {
+    value[0] = any_point_of(entry, middle).color;
+    return;
+  }
   let shares = shares_of(entry.part, texel);
   let at = entry.part + 16u;
-  return color_at(at) * shares.x + color_at(at + 4u) * shares.y + color_at(at + 8u) * shares.z;
+  value[0] = color_at(at) * shares.x + color_at(at + 4u) * shares.y + color_at(at + 8u) * shares.z;
 }
 ";
 
@@ -389,7 +503,7 @@ pub(crate) fn taken(raster: usize, takes: Takes) -> What {
 }
 
 /// The value of `:fragment` for a part of a shape in a texel.
-fn of_a_fragment(kernel: &Kernel, takes: &[Option<Takes>]) -> String {
+fn of_a_fragment(places: &[Place], kernel: &Kernel, takes: &[Option<Takes>]) -> String {
     let has = |of: fn(&Takes) -> bool| takes.iter().flatten().any(of);
     let mut before = String::new();
     if has(|of| matches!(of, Takes::Between | Takes::First)) {
@@ -408,16 +522,29 @@ fn of_a_fragment(kernel: &Kernel, takes: &[Option<Takes>]) -> String {
     let Written {
         functions, body, ..
     } = written(kernel, &same, &|_| unreachable!("it has no inputs"));
-    let results = kernel.results().into_iter().map(|(result, _)| match result {
-        Gives::Of(k) => name(k),
-        _ => unreachable!("it has no notes"),
+    let results = kernel.results().into_iter().map(|(result, kind)| {
+        let Gives::Of(k) = result else {
+            unreachable!("it has no notes")
+        };
+        match kind {
+            Kind::Float => name(k),
+            Kind::Int => format!("bitcast<u32>({})", name(k)),
+            Kind::Bool => format!("u32({})", name(k)),
+        }
     });
-    let results = results.collect::<Vec<_>>().join(", ");
+    let results: Vec<String> = results.collect();
+    let mut end = String::new();
+    for place in places {
+        let value = place.named(["value", "last_value"]);
+        end += &format!(
+            "  {value} = {};\n",
+            place.four(|part| results[part].clone())
+        );
+    }
     format!(
         "{OPERATORS}{functions}
-fn value_of(entry: Entry, texel: vec2u, middle: vec3f) -> vec4f {{
-{before}{body}  return vec4f({results});
-}}
+fn find_value(entry: Entry, texel: vec2u, middle: vec3f) {{
+{before}{body}{end}}}
 "
     )
 }

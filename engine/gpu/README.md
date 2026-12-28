@@ -13,8 +13,8 @@ So far it computes the texels of a `generate` (RASTER-09), also where its delega
 rasters (RASTER-42, RASTER-49), and of an operator, a `defop` and a `select` over rasters
 (RASTER-30, RASTER-31, RASTER-35), with the loops, the lists and the rasters in such a body:
 `fugator::run_on(program, recording, &mut gpu)` runs a program and leaves its rasters to the GPU, and
-with them the body of a `for-each` over a pool on the GPU (GPU-05), and the triangles and strokes that a
-drawing covers with their own colours. All else stays on the CPU: a `texel`, a
+with them the body of a `for-each` over a pool on the GPU (GPU-05), and the triangles and strokes of a
+drawing with their `:fragment`. All else stays on the CPU: a `texel`, a
 `sample`, an aggregate or a `readback` outside a delegate, and `:init`, `append` and `filter`. What goes up
 and what comes back, the next section says.
 
@@ -23,6 +23,7 @@ Cargo.toml          wgpu with Vulkan, Direct3D 12 and Metal; no other crate from
 src/kernel.rs       a kernel: the steps every lane goes through, each with its type
 src/wgsl.rs         a kernel as WGSL
 src/draw.wgsl       the shader that draws
+src/exact.wgsl      steps with more digits than binary32 has: how far away a shape is, and the point of a stroke
 src/watch.rs        where the shader looks whether a number that a texel needs is finite
 src/gpu.rs          the devices wgpu finds, and one kernel or one drawing run on one of them
 src/card.rs         what lies on a device: buffers that are used again, and rasters that stay there
@@ -179,7 +180,7 @@ half a million numbers.
 a texel may be another one where one of its probes lies within 2⁻²⁰ of the picture from an edge (GPU-90), a channel may
 have another last digit, and nothing else. `Compared` counts these by themselves. With the driver of Mesa in software 3
 of 4 217 422 texels had a probe on the other side of an edge, and 369 another last digit. A net of triangles that share
-their edges has no texel of the first kind.
+their edges has no texel of the first kind. Of the depths every bit is the same, but where a probe has another shape.
 
 `compare` says how many programs reach the GPU, and at which reasons the engine stops before. A stop that
 only the GPU has counts as a difference, but for the parts it still lacks, which `compare` names with

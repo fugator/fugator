@@ -1,13 +1,12 @@
-//! What a device draws in the place of the CPU (ADR-0184): the shapes of a `draw` or a `draw-strokes` (`77-draw`), each
-//! with its own colours, onto a raster of `Color`. The CPU has built the shapes; the device says which probes they cover
-//! and mixes their colours there.
+//! What a device draws in the place of the CPU (ADR-0184): the shapes of a `draw` or a `draw-strokes` (`77-draw`) onto the
+//! fields of a target. The CPU has built the shapes; the device says which probes they cover and mixes their values there.
 
 use std::cell::Cell;
 use std::fmt;
 
 use crate::Texels;
 use crate::draw::Drawn;
-use crate::kernel::{Kernel, Outside, Raster, Slice};
+use crate::kernel::{Kernel, Kind, Outside, Raster, Slice};
 
 pub use crate::draw::{FOR_THE_DEVICE, Sheet, TILE};
 
@@ -15,8 +14,10 @@ pub use crate::draw::{FOR_THE_DEVICE, Sheet, TILE};
 pub struct Drawing<'a> {
     /// How many texels the target has to each side.
     pub sides: [u32; 2],
-    /// The texels of the target before: a raster of `Float` for each part of their colours, and then one for their depths
-    /// where it has some. Those of which all texels have the same stand in the [`Sheet`] in place of here.
+    /// The fields of the target into which a value mixes.
+    pub fields: Vec<Mixes>,
+    /// The texels of the target before: a raster for each part of each field, and then one for their depths where it has
+    /// some. Those of which all texels have the same stand in the [`Sheet`] in place of here.
     pub before: Vec<Slice<'a>>,
     /// What gives the value of a shape in a texel, where the program says it.
     pub fragment: Option<Fragment<'a>>,
@@ -24,6 +25,34 @@ pub struct Drawing<'a> {
     threads: usize,
     steps: &'a Steps,
     on_the_cpu: &'a dyn Fn() -> Result<Vec<Texels>, String>,
+}
+
+/// How the values of a field mix into its texels, and of how many parts they are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mixes {
+    /// A colour: four numbers, which its raster holds in binary16 (RASTER-50).
+    AsAColor,
+    /// So many numbers, which mix in each probe of a texel (DRAW-40).
+    AsNumbers(usize),
+    /// So many parts of this type that do not mix: those at the middle of the texel (DRAW-44).
+    Never(usize, Kind),
+}
+
+impl Mixes {
+    pub fn parts(self) -> usize {
+        match self {
+            Mixes::AsAColor => 4,
+            Mixes::AsNumbers(parts) | Mixes::Never(parts, _) => parts,
+        }
+    }
+
+    /// The type of its parts.
+    pub fn kind(self) -> Kind {
+        match self {
+            Mixes::AsAColor | Mixes::AsNumbers(_) => Kind::Float,
+            Mixes::Never(_, kind) => kind,
+        }
+    }
 }
 
 /// `:fragment` (DRAW-34, DRAW-65): a kernel, of which each texel that a shape covers is a lane. It gives the parts of the
@@ -72,13 +101,14 @@ impl fmt::Debug for Drawing<'_> {
 impl<'a> Drawing<'a> {
     pub(crate) fn new(
         (drawn, fragment): (Drawn<'a>, Option<Fragment<'a>>),
-        (sides, before): ([u32; 2], Vec<Slice<'a>>),
+        (sides, fields, before): ([u32; 2], Vec<Mixes>, Vec<Slice<'a>>),
         threads: usize,
         steps: &'a Steps,
         on_the_cpu: &'a dyn Fn() -> Result<Vec<Texels>, String>,
     ) -> Drawing<'a> {
         Drawing {
             sides,
+            fields,
             before,
             fragment,
             drawn,
@@ -98,7 +128,7 @@ impl<'a> Drawing<'a> {
             ..of
         });
         Drawing {
-            sides: self.sides,
+            fields: self.fields.clone(),
             before,
             fragment,
             ..*self
@@ -114,12 +144,12 @@ impl<'a> Drawing<'a> {
         (made <= self.steps.most).then_some(sheet)
     }
 
-    /// Whether the target has depths (DRAW-47). Then the device gives them, too, behind the parts of the colours.
+    /// Whether the target has depths (DRAW-47). Then the device gives them, too, behind the parts of the fields.
     pub fn has_depths(&self) -> bool {
-        self.drawn.depth.is_some()
+        self.drawn.has_depths
     }
 
-    /// What the CPU gives, which a comparison asks for: a raster for each part of the colours, and then the depths.
+    /// What the CPU gives, which a comparison asks for: a raster for each part of each field, and then the depths.
     pub fn on_the_cpu(&self) -> Result<Vec<Texels>, String> {
         (self.on_the_cpu)()
     }

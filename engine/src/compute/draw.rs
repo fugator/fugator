@@ -13,14 +13,14 @@ use super::fragment::{Fragment, Hits, Learns, Made};
 use super::lifted::one_of;
 use super::raster::AT_ONCE;
 use super::strokes::{self, Strokes};
-use super::target::{Content, Holds, Painting, Target};
+use super::target::{Holds, Painting, Target};
 use super::texts::{self, Texts};
 use super::triangles::{self, Triangles};
 use super::{Task, Walk};
 use crate::column::{Column, Data, LOST, Mask, Piece};
 use crate::draw::{self, BESIDE, Band, Camera, Drawn, Rays, Room, Shape, V3, Values, View};
-use crate::drawing::{Drawing, Steps};
-use crate::kernel::{Blocks, By, Refusal, Slice};
+use crate::drawing::{Drawing, Mixes, Steps};
+use crate::kernel::{Blocks, By, Refusal};
 use crate::part::FAULT;
 use crate::scope::{self, Draws, Says};
 use crate::{Lack, Texels};
@@ -100,20 +100,6 @@ struct Call {
 enum Answer {
     Waits(Call),
     Is(Data),
-}
-
-/// The one value of all texels, or none where each has its own: then these rasters go to the others.
-fn one_or_each<'t, const PARTS: usize>(
-    held: Holds<'t, PARTS>,
-    rasters: &mut Vec<Slice<'t>>,
-) -> Option<[f32; PARTS]> {
-    match held {
-        Holds::One(value) => Some(value),
-        Holds::Each(parts) => {
-            rasters.extend(parts);
-            None
-        }
-    }
 }
 
 /// The order of these numbers from the least on, equal ones as they come (DRAW-27), and NaN last (FINITE-22).
@@ -632,10 +618,9 @@ impl<'t> Walk<'t, '_, '_> {
         slot: Option<Key>,
     ) -> Result<OnADevice, &'static str> {
         let (target, shapes, rays) = (&current.target, &current.shapes[..], &current.rays);
-        let content = target.content().filter(|_| self.turn.by.is_a_device());
-        let Some(Content { color, depth }) = content else {
+        if !self.turn.by.is_a_device() {
             return Ok(OnADevice::Not);
-        };
+        }
         let fragment = match slot {
             // No texel asks for it.
             Some(_) if shapes.is_empty() => return Ok(OnADevice::Not),
@@ -651,14 +636,16 @@ impl<'t> Walk<'t, '_, '_> {
             Some(None) => return Ok(OnADevice::Not),
             of => of.flatten(),
         };
-        let mut before = Vec::new();
-        let color = one_or_each(color, &mut before);
-        let depth = depth.map(|depth| one_or_each(depth, &mut before).map(|[depth]| depth));
+        let content = target.content();
+        let before: Vec<_> = content.before.iter().map(Holds::one).collect();
+        let rasters_before = content.before.iter().filter_map(Holds::each);
+        let is_a_color = matches!(content.fields[..], [Mixes::AsAColor]);
         let of_the_corners = match &current.scene {
             Scene::Mesh(of) if fragment.is_none() => of.colors_of_the_corners(),
             _ => Vec::new(),
         };
         let values = match (&current.scene, &fragment) {
+            (_, None) if !is_a_color => return Ok(OnADevice::Not),
             (Scene::Mesh(_), None) => Values::OfTheCorners(&of_the_corners),
             (Scene::Mesh(of), Some(_)) => Values::FromVertices(of.for_a_device().1),
             (Scene::Strokes(_), None) => Values::OfTheStrokes,
@@ -674,8 +661,9 @@ impl<'t> Walk<'t, '_, '_> {
             shapes,
             values,
             blend: target.blend(),
-            before: color,
-            depth,
+            before: &before,
+            has_depths: content.has_depths,
+            asks_the_middle: (content.fields.iter()).any(|field| matches!(field, Mixes::Never(..))),
         };
         let steps = Steps {
             of_a_hit: fragment.as_ref().map_or(0, |of| of.made()),
@@ -693,7 +681,7 @@ impl<'t> Walk<'t, '_, '_> {
         let threads = Blocks::default().threads;
         let drawing = Drawing::new(
             (drawn, kernel),
-            (sides, before),
+            (sides, content.fields.clone(), rasters_before.collect()),
             threads,
             &steps,
             &on_the_cpu,

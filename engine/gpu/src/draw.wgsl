@@ -1,13 +1,15 @@
-// Which probes of a texel the shapes of a drawing cover (DRAW-40, DRAW-41, DRAW-53), and how their colours mix there
-// (DRAW-42, DRAW-43). `fugator::kernel::Sheet` says how the numbers lie that this reads. A workgroup computes a tile.
+// Which probes of a texel the shapes of a drawing cover (DRAW-40, DRAW-41, DRAW-53), and how their values mix there
+// (DRAW-42 to DRAW-44). `fugator::drawing::Sheet` says how the numbers lie that this reads. A workgroup computes a tile.
 
-const ALL = 0xffffu;
+// The probes that mix, and the middle of the texel, which is one more where a field of the target asks for it.
+const SIXTEEN = 0xffffu;
+const IN_THE_MIDDLE = 0x10000u;
 const BEGINS = 0x80000000u;
 const WHOLE = 0x40000000u;
 const PLACE = 0x3fffffffu;
 // How many places a texel has to each side, with its middle, and how many words each takes.
 const PLACES = 5u;
-const RAYS = 18u;
+const RAYS = 15u;
 const OF_A_PIECE = 11u;
 
 fn number(at: u32) -> f32 { return bitcast<f32>(given[at]); }
@@ -20,7 +22,7 @@ fn row_at(texel: vec2u, n: u32) -> u32 { return RAYS + 4u * (PLACES * (given[2] 
 fn ray(texel: vec2u, probe: vec2u) -> vec3f {
   return three(column_at(texel, probe.x) + 1u) + three(row_at(texel, probe.y) + 1u);
 }
-fn in_texel(n: u32) -> vec2u { return vec2u(n % 4u, n / 4u); }
+fn in_texel(n: u32) -> vec2u { return select(vec2u(n % 4u, n / 4u), vec2u(4u, 4u), n == 16u); }
 
 // How far a place lies on one side of an edge or on the other. Two triangles at one edge compute the same number, as they take the
 // same steps with the same numbers (GPU-94). At an end of the edge it is 0: a compiler that draws the products together
@@ -35,13 +37,13 @@ fn height_over(edge: u32, at: vec2f) -> f32 {
 
 // The probes that a triangle covers.
 fn by_a_triangle(part: u32, texel: vec2u) -> u32 {
-  var xs: vec4f;
-  var ys: vec4f;
-  for (var n = 0u; n < 4u; n++) {
+  var xs: array<f32, PLACES>;
+  var ys: array<f32, PLACES>;
+  for (var n = 0u; n < PLACES; n++) {
     xs[n] = number(column_at(texel, n));
     ys[n] = number(row_at(texel, n));
   }
-  let middle = vec2f(number(column_at(texel, 4u)), number(row_at(texel, 4u)));
+  let middle = vec2f(xs[4], ys[4]);
   // Half a texel.
   let room = (vec2f(xs[3], ys[3]) - vec2f(xs[0], ys[0])) * (2.0 / 3.0);
   var probes = ALL;
@@ -57,7 +59,7 @@ fn by_a_triangle(part: u32, texel: vec2u) -> u32 {
       continue;
     }
     var here = 0u;
-    for (var n = 0u; n < 16u; n++) {
+    for (var n = 0u; n < PROBES; n++) {
       let at = in_texel(n);
       let height = height_over(edge, vec2f(xs[at.x], ys[at.y]));
       if select((height > 0.0) != is_turned, holds, height == 0.0) { here |= 1u << n; }
@@ -152,7 +154,7 @@ fn by_a_piece(at: u32, texel: vec2u, middle: vec3f, open: u32) -> u32 {
     if within > 0.0 && distance < within * within { return open; }
   }
   var probes = 0u;
-  for (var n = 0u; n < 16u; n++) {
+  for (var n = 0u; n < PROBES; n++) {
     if (open & (1u << n)) != 0u && meets(piece, ray(texel, in_texel(n))) { probes |= 1u << n; }
   }
   return probes;
@@ -237,44 +239,87 @@ fn element_of(part: u32) -> u32 {
   }
 }
 
-// How a colour mixes into what a probe holds (DRAW-43).
-fn mixed(onto: vec4f, value: vec4f) -> vec4f {
+// The value of a shape in the texel: its colours, then its other numbers, and the bits of what does not mix.
+var<private> value: array<vec4f, SOME_NUMBERS>;
+var<private> last_value: array<vec4u, SOME_LASTS>;
+
+// What the probes of the texel hold: all of them the same, until a shape covers only some of them; and what its middle holds.
+var<private> all: array<vec4f, SOME_NUMBERS>;
+var<private> each: array<array<vec4f, 16>, SOME_NUMBERS>;
+var<private> is_one: bool;
+var<private> last: array<vec4u, SOME_LASTS>;
+
+// How the value of this field mixes into what a probe holds (DRAW-43).
+fn mixed(field: u32, onto: vec4f) -> vec4f {
+  let mixes = value[field];
   switch given[5] {
-    case 0u: { return value + onto * (1.0 - value.a); }
-    case 1u: { return onto + value; }
-    case 2u: { return select(value, onto, value < onto); }
-    default: { return value; }
+    case 0u: { return select(mixes, mixes + onto * (1.0 - mixes.a), field < COLORS); }
+    case 1u: { return onto + mixes; }
+    case 2u: { return select(mixes, onto, mixes < onto); }
+    default: { return mixes; }
   }
 }
 
-// What the probes of the texel hold: all of them the same, until a shape covers only some of them.
-var<private> all: vec4f;
-var<private> each: array<vec4f, 16>;
-var<private> is_one: bool;
-
-// Mixes a colour into these probes.
-fn mix_into(probes: u32, color: vec4f) {
-  if probes == ALL && is_one {
-    all = mixed(all, color);
+// Mixes the value into these probes.
+fn mix_into(probes: u32) {
+  if (probes & IN_THE_MIDDLE) != 0u { last = last_value; }
+  if (probes & SIXTEEN) == SIXTEEN && is_one {
+    for (var field = 0u; field < NUMBERS; field++) { all[field] = mixed(field, all[field]); }
     return;
   }
-  if is_one {
-    is_one = false;
-    for (var n = 0u; n < 16u; n++) { each[n] = all; }
+  for (var field = 0u; field < NUMBERS; field++) {
+    for (var n = 0u; n < 16u; n++) {
+      if is_one { each[field][n] = all[field]; }
+      if (probes & (1u << n)) != 0u { each[field][n] = mixed(field, each[field][n]); }
+    }
   }
-  for (var n = 0u; n < 16u; n++) {
-    if (probes & (1u << n)) != 0u { each[n] = mixed(each[n], color); }
-  }
+  is_one = false;
+}
+
+// The mean of the probes of the texel (DRAW-42).
+fn mean(field: u32) -> vec4f {
+  // The sum of sixteen times the same number of binary16 is exact, and that of others is not.
+  if is_one && field < COLORS { return all[field]; }
+  var sum = select(each[field][0], all[field], is_one);
+  for (var n = 1u; n < 16u; n++) { sum += select(each[field][n], all[field], is_one); }
+  return sum * 0.0625;
+}
+
+// The bits that the target has in this texel, of this of all its parts.
+fn before(part: u32, lane: u32) -> u32 {
+  let at = given[12] + 2u * part;
+  return given[given[at] + lane * given[at + 1u]];
+}
+
+// A number that is not finite no step here computes with: the CPU draws then.
+fn finite(bits: u32) -> f32 {
+  if (bits & 0x7f800000u) == 0x7f800000u { atomicStore(&said[0], 1u); }
+  return bitcast<f32>(bits);
+}
+
+fn number_before(part: u32, lane: u32) -> f32 { return finite(before(part, lane)); }
+
+// The bits of a number of the target, as its raster holds them.
+fn number_after(x: f32) -> u32 {
+  let bits = bitcast<u32>(rounded(x));
+  _ = finite(bits);
+  return bits;
+}
+
+fn part_of_a_color(x: f32) -> u32 {
+  let held = half(rounded(x));
+  if beyond(held) { atomicStore(&said[0], 1u); }
+  return bitcast<u32>(held);
 }
 
 // How deep the probes of the texel are.
-var<private> depths: array<f32, 16>;
+var<private> depths: array<f32, PROBES>;
 
 // Goes over the parts of a shape, the last one first, and mixes them where the shape is nearer than what is there: its
 // depth is the least of its parts, its colour that of the last one (DRAW-47, DRAW-58, DRAW-72). Gives where the next begins.
 fn nearer_shape(first: u32, end: u32, texel: vec2u, middle: vec3f) -> u32 {
-  var least: array<f32, 16>;
-  var last: array<u32, 16>;
+  var least: array<f32, PROBES>;
+  var part_of: array<u32, PROBES>;
   var met = 0u;
   var at = first;
   loop {
@@ -284,7 +329,7 @@ fn nearer_shape(first: u32, end: u32, texel: vec2u, middle: vec3f) -> u32 {
       probes = ALL;
       if (given[at] & WHOLE) == 0u { probes = by_a_triangle(entry.part, texel); }
       let normal = three(entry.part + 3u);
-      for (var n = 0u; n < 16u; n++) {
+      for (var n = 0u; n < PROBES; n++) {
         if (probes & (1u << n)) != 0u {
           least[n] = ratio(number(entry.part + 2u), product(normal, ray(texel, in_texel(n))));
         }
@@ -293,7 +338,7 @@ fn nearer_shape(first: u32, end: u32, texel: vec2u, middle: vec3f) -> u32 {
       for (var n = entry.pieces; n < entry.end; n++) {
         let piece = piece_at(given[n]);
         if passes(piece, middle).y > number(given[n] + 8u) { continue; }
-        for (var k = 0u; k < 16u; k++) {
+        for (var k = 0u; k < PROBES; k++) {
           let depth = depth_of(piece, ray(texel, in_texel(k)));
           if depth >= NOWHERE { continue; }
           let is_first = ((met | probes) & (1u << k)) == 0u;
@@ -302,28 +347,29 @@ fn nearer_shape(first: u32, end: u32, texel: vec2u, middle: vec3f) -> u32 {
         }
       }
     }
-    for (var n = 0u; n < 16u; n++) {
-      if (probes & ~met & (1u << n)) != 0u { last[n] = at; }
+    for (var n = 0u; n < PROBES; n++) {
+      if (probes & ~met & (1u << n)) != 0u { part_of[n] = at; }
     }
     met |= probes;
     at = entry.end;
     if at >= end || (given[at] & BEGINS) != 0u { break; }
   }
   var nearer = 0u;
-  for (var n = 0u; n < 16u; n++) {
+  for (var n = 0u; n < PROBES; n++) {
     if (met & (1u << n)) != 0u && least[n] < depths[n] {
       depths[n] = least[n];
       nearer |= 1u << n;
     }
   }
   while nearer != 0u {
-    let part = last[firstTrailingBit(nearer)];
+    let part = part_of[firstTrailingBit(nearer)];
     var probes = 0u;
-    for (var n = 0u; n < 16u; n++) {
-      if (nearer & (1u << n)) != 0u && last[n] == part { probes |= 1u << n; }
+    for (var n = 0u; n < PROBES; n++) {
+      if (nearer & (1u << n)) != 0u && part_of[n] == part { probes |= 1u << n; }
     }
     nearer &= ~probes;
-    mix_into(probes, value_of(entry_at(part), texel, middle));
+    find_value(entry_at(part), texel, middle);
+    mix_into(probes);
   }
   return at;
 }
@@ -336,8 +382,8 @@ fn compute(
 ) {
   nothing = given[0];
   zero = given[1];
-  values = given[16];
-  rasters = given[17];
+  values = given[13];
+  rasters = given[14];
   let sides = vec2u(given[2], given[3]);
   let tile = group.x + group.y * groups.x;
   let texel = vec2u(tile % given[4], tile / given[4]) * TILE + here.xy;
@@ -345,17 +391,17 @@ fn compute(
   let lanes = sides.x * sides.y;
   let lane = texel.y * sides.x + texel.x;
   let middle = ray(texel, vec2u(4u, 4u));
-  for (var n = 0u; n < 4u; n++) { all[n] = number(given[12] + select(n * lanes + lane, n, given[13] != 0u)); }
+  look_at_the_target(lane);
   is_one = true;
   var next = given[given[11] + tile];
   let end = given[given[11] + tile + 1u];
   if HAS_DEPTHS {
-    let before = number(given[14] + select(lane, 0u, given[15] != 0u));
-    for (var n = 0u; n < 16u; n++) { depths[n] = before; }
+    let before = number_before(PARTS, lane);
+    for (var n = 0u; n < PROBES; n++) { depths[n] = before; }
     while next < end { next = nearer_shape(next, end, texel, middle); }
     var least = depths[0];
     for (var n = 1u; n < 16u; n++) { least = min(least, depths[n]); }
-    result[4u * lanes + lane] = bitcast<u32>(least);
+    result[PARTS * lanes + lane] = bitcast<u32>(least);
   }
   // The probes that no part of this shape covers yet: the last one of its parts counts (DRAW-58).
   var open = 0u;
@@ -377,16 +423,8 @@ fn compute(
     }
     if probes == 0u { continue; }
     open &= ~probes;
-    mix_into(probes, value_of(entry, texel, middle));
+    find_value(entry, texel, middle);
+    mix_into(probes);
   }
-  if !is_one {
-    all = each[0];
-    for (var n = 1u; n < 16u; n++) { all += each[n]; }
-    all *= 0.0625;
-  }
-  for (var n = 0u; n < 4u; n++) {
-    let held = half(rounded(all[n]));
-    if beyond(held) { atomicStore(&said[0], 1u); }
-    result[n * lanes + lane] = bitcast<u32>(held);
-  }
+  give(lane, lanes);
 }

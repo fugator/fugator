@@ -14,20 +14,19 @@ use super::stroke::Stroke;
 use super::triangle::Triangle;
 use super::tube::Tube;
 use super::vector;
-use super::view::{MIDDLE, Rays};
+use super::view::{MIDDLE, PROBES, Rays};
 
 /// How many texels a tile has to each side.
 pub const TILE: usize = 8;
 
 /// How many words lie before all others. The first two are 0 (`gpu/src/wgsl.rs`). Then come width and height, how many
-/// tiles stand side by side, the number of the way to mix, the eye, `near` and `far`, and where the tiles begin; then where
-/// the colours before begin and whether they are one for all texels, and the same of the depths. The last two are for the
-/// device ([`FOR_THE_DEVICE`]).
-const BEFORE_ALL: usize = 18;
+/// tiles stand side by side, the number of the way to mix, the eye, `near` and `far`, where the tiles begin, and where the
+/// table of what the target holds before. The last two are for the device ([`FOR_THE_DEVICE`]).
+const BEFORE_ALL: usize = 15;
 
 /// The first of two words that say nothing here: the device lays out what the kernel of `:fragment` takes from outside, and
 /// keeps there where it lies.
-pub const FOR_THE_DEVICE: usize = 16;
+pub const FOR_THE_DEVICE: usize = 13;
 
 /// Numbers for a device. Behind the first words ([`BEFORE_ALL`]) come
 ///
@@ -43,7 +42,9 @@ pub const FOR_THE_DEVICE: usize = 16;
 /// - for each tile the word where its list begins, and one where the last one ends;
 /// - these lists. For each part that can cover something in a tile, one shape after the other and of one shape the last part
 ///   first: where it lies, with [`BEGINS`] and [`WHOLE`], then of how many pieces it needs to know, then where these lie;
-/// - the one colour of all texels before, if there is one, and their one depth.
+/// - a table with two words for each part of what the target holds before, that of the depths last: where it begins, and 1, or
+///   0 where it is the same for all texels;
+/// - these parts that are the same for all.
 pub struct Sheet {
     pub words: Vec<u32>,
     /// How many tiles the target has.
@@ -74,10 +75,12 @@ pub(crate) struct Drawn<'a> {
     pub(crate) shapes: &'a [Shape],
     pub(crate) values: Values<'a>,
     pub(crate) blend: Blend,
-    /// The colour of all texels before, if they have one.
-    pub(crate) before: Option<[f32; 4]>,
-    /// The same of their depths, where the target has some.
-    pub(crate) depth: Option<Option<f32>>,
+    /// For each part of what the target holds before its bits, if they are the same for all texels: first the parts of its
+    /// fields, then the depths, where it has some.
+    pub(crate) before: &'a [Option<u32>],
+    pub(crate) has_depths: bool,
+    /// Whether the middle of a texel counts for itself (DRAW-44).
+    pub(crate) asks_the_middle: bool,
 }
 
 /// Where the value of a shape in a texel comes from.
@@ -132,27 +135,25 @@ impl Drawn<'_> {
         }
         let tiles = words.len();
         let entries = lists(&parts, across * down, &mut words)?;
-        let mut at = words.len();
-        let depth = self.depth.unwrap_or_default();
-        if depth.is_some_and(|depth| !depth.is_finite()) {
+        let one_depth = self.before.last().copied().flatten();
+        let one_depth = one_depth.filter(|_| self.has_depths).map(f32::from_bits);
+        if one_depth.is_some_and(|depth| !depth.is_finite()) {
             return None;
         }
-        words.extend(self.before.into_iter().flatten().map(f32::to_bits));
-        words.extend(depth.map(f32::to_bits));
+        let table = words.len();
+        let ones = self.before.iter().flatten();
+        let mut at = table + 2 * self.before.len();
         // What each texel has for itself lies behind all words.
-        let mut behind = words.len();
-        let mut place = |parts: usize, is_one: bool| {
-            let next = if is_one { &mut at } else { &mut behind };
-            let place = *next;
-            *next += if is_one {
-                parts
-            } else {
-                parts * sides[0] * sides[1]
+        let mut behind = at + ones.clone().count();
+        for one in self.before {
+            let (next, texels) = match one {
+                Some(_) => (&mut at, 1),
+                None => (&mut behind, sides[0] * sides[1]),
             };
-            [place as u32, is_one.into()]
-        };
-        let colors = place(4, self.before.is_some());
-        let depths = place(1, depth.is_some());
+            words.extend([*next as u32, one.is_none().into()]);
+            *next += texels;
+        }
+        words.extend(ones);
         let sides = [sides[0], sides[1], across].map(|side| side as u32);
         let blend = match self.blend {
             Blend::Over => 0,
@@ -163,7 +164,7 @@ impl Drawn<'_> {
         let view = &self.rays.view;
         let [x, y, z] = view.eye;
         let numbers = [x, y, z, view.near, view.far].map(f32::to_bits);
-        let places = [&[tiles as u32][..], &colors, &depths].concat();
+        let places = [tiles, table].map(|place| place as u32);
         let first = [&[0, 0], &sides[..], &[blend], &numbers, &places].concat();
         words[..first.len()].copy_from_slice(&first);
         Some(Sheet {
@@ -228,8 +229,9 @@ impl Drawn<'_> {
     /// side of it.
     pub(crate) fn is_near_an_edge(&self, texel: [usize; 2]) -> bool {
         let rays = self.rays;
+        let probes = if self.asks_the_middle { PROBES } else { MIDDLE };
         let mut probes =
-            (0..MIDDLE).map(|probe| (rays.place(texel, probe), rays.ray(texel, probe)));
+            (0..probes).map(|probe| (rays.place(texel, probe), rays.ray(texel, probe)));
         probes.any(|(place, ray)| {
             self.shapes.iter().any(|shape| match shape {
                 Shape::Triangle(triangle) => triangle.seen.is_near_an_edge(place, OFF),
@@ -293,7 +295,7 @@ impl Drawn<'_> {
         let all = self.tubes(stroke)?;
         let is_colored = self.needs_the_place(stroke);
         // Where the pieces say more than what they cover, a device needs to know them everywhere.
-        let needs_all = is_colored || self.depth.is_some();
+        let needs_all = is_colored || self.has_depths;
         // To which place of the centre line a texel belongs also those say that cover nothing there but lie as near as the
         // widest piece.
         let around = match is_colored {
@@ -390,7 +392,7 @@ impl Drawn<'_> {
         );
         let hides = |alphas: &[f32]| match self.blend {
             // What lies before it still shows.
-            _ if self.depth.is_some() => false,
+            _ if self.has_depths => false,
             Blend::Over if has_a_slot => false,
             Blend::Over => alphas.iter().all(|&alpha| alpha == 1.0),
             Blend::Replace => true,
@@ -430,7 +432,7 @@ impl Drawn<'_> {
                     words.extend([1, halves.len() as u32]);
                     let numbers = triangle.numbers(&self.rays.view);
                     // Without a normal it has no depth.
-                    if self.depth.is_some() && !triangle.has_a_plane() {
+                    if self.has_depths && !triangle.has_a_plane() {
                         return None;
                     }
                     words.extend(numbers.into_iter().map(f32::to_bits));

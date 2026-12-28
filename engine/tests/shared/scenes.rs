@@ -1,4 +1,5 @@
-//! Random programs that draw triangles or strokes, each with its own colours, for the tests that let a device draw them.
+//! Random programs that draw triangles or strokes, each with its own colours or other values, for the tests that let a device
+//! draw them.
 
 use std::fmt::Write;
 
@@ -204,8 +205,8 @@ impl Dice {
         (text, sides.map(|side| side as u32))
     }
 
-    /// What draws, with its shapes, and often with a slot that gives the colour of a texel.
-    fn shapes(&mut self, axes: usize) -> String {
+    /// What draws, with its shapes, and often with a slot that gives the value of a texel: always, where that is no colour.
+    fn shapes(&mut self, axes: usize, gives: Gives) -> String {
         let is_a_mesh = self.one_in(2);
         let mut drawn = match is_a_mesh {
             true => format!("draw {}", self.mesh(axes)),
@@ -222,19 +223,65 @@ impl Dice {
         } else {
             numbers.extend(["f.u", "f.normal.x", "f.normal.y", "i.width", "(float i.id)"]);
         }
-        if self.one_in(2) {
-            let color = self.color_of_a_texel(&numbers, is_a_mesh);
-            let _ = write!(drawn, " :fragment (fn [f i] {color})");
+        if gives != Gives::Color || self.one_in(2) {
+            let value = self.value_of_a_texel(gives, &numbers, is_a_mesh);
+            let _ = write!(drawn, " :fragment (fn [f i] {value})");
         }
         drawn
     }
 
-    /// A colour from these numbers. Nothing in it jumps where one of them differs by a last digit.
-    fn color_of_a_texel(&mut self, numbers: &[&str], is_a_mesh: bool) -> String {
-        let is_that = match is_a_mesh {
-            true => self.one_of(&["f.on", "(< f.k 2)"]),
-            false => self.one_of(&["(= i.id 1)", "(< i.width 0.3)"]),
+    fn value_of_a_texel(&mut self, gives: Gives, numbers: &[&str], is_a_mesh: bool) -> String {
+        let (is_that, int) = match is_a_mesh {
+            true => (self.one_of(&["f.on", "(< f.k 2)"]), "f.k"),
+            false => (self.one_of(&["(= i.id 1)", "(< i.width 0.3)"]), "i.id"),
         };
+        let mut number = || self.number(numbers, 1);
+        match gives {
+            Gives::Color => self.color_of_a_texel(numbers, is_that),
+            Gives::Float => number(),
+            Gives::Vector => format!("(vec3 {} {} {})", number(), number(), number()),
+            Gives::Int => format!("(+ 1 {int})"),
+            Gives::Bool => is_that.to_string(),
+            Gives::Case => format!("(if {is_that} (Blau) (Rot))"),
+            Gives::Numbers => {
+                let (wide, way) = (number(), format!("(vec2 {} {})", number(), number()));
+                let color = self.color_of_a_texel(numbers, is_that);
+                format!("(N :wide {wide} :color {color} :way {way} :two {color})")
+            }
+            Gives::All => {
+                let (wide, cell) = (number(), format!("(ivec2 {int} (- 3 {int}))"));
+                let color = self.color_of_a_texel(numbers, is_that);
+                format!(
+                    "(A :nr {int} :on {is_that} :color {color} :cell {cell} :wide {wide} :tone (if {is_that} (Gelb) (Blau)))"
+                )
+            }
+        }
+    }
+
+    /// What the target holds before in the texel `p`.
+    fn value_before(&mut self, gives: Gives) -> String {
+        let (int, is_on) = ("(int (* 9.0 p.uv.x))", "(< p.uv.y 0.5)");
+        let color = match self.one_in(3) {
+            true => self.color(),
+            false => format!("(rgba p.uv.x p.uv.y 0.5 {:.6})", self.between(0.0, 1.0)),
+        };
+        let case = format!("(if {is_on} (Gelb) (Blau))");
+        match gives {
+            Gives::Color => color,
+            Gives::Float => "(* 3.1 p.uv.x)".to_string(),
+            Gives::Vector => "(vec3 p.uv.x (sin p.uv.y) 0.1)".to_string(),
+            Gives::Int => int.to_string(),
+            Gives::Bool => is_on.to_string(),
+            Gives::Case => case,
+            Gives::Numbers => format!("(N :wide p.uv.y :color {color} :way p.uv :two {color})"),
+            Gives::All => format!(
+                "(A :nr {int} :on {is_on} :color {color} :cell (ivec2 7 {int}) :wide p.uv.x :tone {case})"
+            ),
+        }
+    }
+
+    /// A colour from these numbers. Nothing in it jumps where one of them differs by a last digit.
+    fn color_of_a_texel(&mut self, numbers: &[&str], is_that: &str) -> String {
         let [a, b, c, d] = [(); 4].map(|()| self.number(numbers, 2));
         match self.below(8) {
             0 => "f.color".to_string(),
@@ -270,12 +317,45 @@ impl Dice {
     /// A program that draws, and the size that it is for.
     pub fn scene(&mut self) -> (String, [u32; 2]) {
         let axes = 2 + self.below(2);
-        let drawn = self.shapes(axes);
+        let gives = match self.below(2) {
+            0 => Gives::Color,
+            _ => self.one_of(&[
+                Gives::Float,
+                Gives::Vector,
+                Gives::Int,
+                Gives::Bool,
+                Gives::Case,
+                Gives::Numbers,
+                Gives::Numbers,
+                Gives::All,
+                Gives::All,
+                Gives::All,
+            ]),
+        };
+        let drawn = self.shapes(axes, gives);
         let mut more = String::new();
         if self.one_in(2) {
             let _ = write!(more, " :camera {}", self.camera());
         }
-        let has_depths = self.one_in(3);
+        // What does not mix can only take the place of what was there (DRAW-98).
+        let is_mixing = matches!(
+            gives,
+            Gives::Color | Gives::Float | Gives::Vector | Gives::Numbers
+        );
+        let blend = match is_mixing {
+            true => self.one_of(&[
+                "",
+                " :blend :over",
+                " :blend :add",
+                " :blend :max",
+                " :blend :replace",
+            ]),
+            false => " :blend :replace",
+        };
+        more += blend;
+        // Beside depths a value is a colour or a record (DRAW-48).
+        let has_depths = matches!(gives, Gives::Color | Gives::Numbers | Gives::All);
+        let has_depths = has_depths && self.one_in(3);
         let onto = if has_depths {
             5 + self.below(2)
         } else {
@@ -286,27 +366,15 @@ impl Dice {
             5 => write!(more, " :depth true"),
             // Two drawings whose depths meet.
             6 => {
-                let other = format!("({}{more} :depth true)", self.shapes(axes));
+                let other = format!("({}{more} :depth true)", self.shapes(axes, gives));
                 write!(more, " :depth true :into {other}")
             }
-            1 => write!(
-                more,
-                " :into (generate (rel 1.0) (fn [p] {}))",
-                self.color()
-            ),
             _ => write!(
                 more,
-                " :into (generate (rel 1.0) (fn [p] (rgba p.uv.x p.uv.y 0.5 {:.6})))",
-                self.between(0.0, 1.0)
+                " :into (generate (rel 1.0) (fn [p] {}))",
+                self.value_before(gives)
             ),
         };
-        more += self.one_of(&[
-            "",
-            " :blend :over",
-            " :blend :add",
-            " :blend :max",
-            " :blend :replace",
-        ]);
         let text = program(axes, &format!("({drawn}{more})"));
         let sides = match self.below(4) {
             0 => [1 + self.below(9), 1 + self.below(9)],
@@ -314,6 +382,21 @@ impl Dice {
         };
         (text, sides.map(|side| side as u32))
     }
+}
+
+/// What a drawing gives in a texel.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Gives {
+    Color,
+    Float,
+    Vector,
+    Int,
+    Bool,
+    Case,
+    /// A record of numbers that mix, with two colours.
+    Numbers,
+    /// One in which most of the fields do not mix.
+    All,
 }
 
 /// A place and a colour.
@@ -336,6 +419,9 @@ fn program(axes: usize, gives: &str) -> String {
          (defrecord P (pos Vec{axes}) (width Float) (color Color))\n\
          (defrecord S (curve (Curve Vec{axes})) (width Float) (color Color) (id Int))\n\
          (defrecord T (curve (Curve P)) (width Float) (color Color) (id Int))\n\
+         (defenum Tone (Rot) (Gelb) (Blau))\n\
+         (defrecord N (wide Float) (color Color) (way Vec2) (two Color))\n\
+         (defrecord A (nr Int) (on Bool) (color Color) (cell IVec2) (wide Float) (tone Tone))\n\
          (let [outside 0.75\n\
          picture (generate (rel 0.5) (fn [p] (rgba p.uv.x p.uv.y 0.5 1.0)))]\n\
          {gives})"
