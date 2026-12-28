@@ -88,12 +88,12 @@ Durch andere Operatoren verfolgt er ihn nicht:
 ```python
 def faded_on(place, calls, facts):
     """The place of the form that hands on what fades at this place, also as one of its branches; None where the checker does
-    not follow it, as in a * that computes with the time (STATE-58)."""
+    not follow it, as in a * or / that computes with the time (STATE-58)."""
     over, at = node_at(facts, place[:-1]), place[-1]
     head = built_in(over, facts)
-    if head == '*':
-        return None if any(by_the_time(x, calls, facts) for i, x in enumerate(over.items) if i not in (0, at)) else over.path
-    if head in ('+', 'max', 'min') or head in ('-', '/', 'clamp') and at == 1 or head == 'if' and at > 1:
+    if head in ('*', '/') and any(by_the_time(x, calls, facts) for i, x in enumerate(over.items) if i not in (0, at)):
+        return None
+    if head in ('*', '+', 'max', 'min') or head in ('-', '/', 'clamp') and at == 1 or head == 'if' and at > 1:
         return over.path
     return place[:-2] if any(m.path == place[:-2] and place[-2] > 1 for m in facts.notes.get('matches', [])) else None
 ```

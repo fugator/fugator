@@ -123,6 +123,14 @@ Sonst steht der Fehler auch neben einem Loch da ([[FIND-18]]):
 _
 ```
 
+```fuga finding=E-GERAET-02@3 open=holes unfinished=4
+(Venue Foyer
+  (Output wand :display 1)
+  (Output boden :display 2 :rate 30))
+(Control hell :default _ :range [0 1])
+(output wand (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
+```
+
 ```fuga finding=E-GERAET-02@3 unfinished=4
 (Venue Foyer
   (Output wand :display 1)
@@ -143,17 +151,22 @@ def is_rate(written):
     return is_number(written) and number_of(written) > 0
 
 
+def computed_by_main(nodes, facts):
+    """Those of these places that main computes, itself or in an operator it calls. What stands in a declaration it does not."""
+    reach = main_reach(facts)
+    return [n for n in nodes if not is_declaration(facts.top[n.path[0]]) and any(lies_in(n.path, place) for place in reach)]
+
+
 def may_write_first(facts):
     """May main still write to another output before the one it writes to first (FIND-17): with one that comes into a hole
     there or whose name does, or with a call that comes into any hole of an operator that writes before it?"""
-    reach, first = main_reach(facts), first_output(facts.top)
-    computed = lambda n: any(lies_in(n.path, place) for place in reach)
-    outputs = facts.notes.get('outputs', [])
-    begins = min((n.path for n in outputs if computed(n) and text_of(n.items[1]) == first), default=(math.inf,))
-    holes = [hole.path for hole in facts.notes.get('holes', []) if computed(hole) and may_act(hole, facts)]
-    nameless = [n.path for tree in facts.top for n in inside(tree)
-                if is_call(n) and text_of(n.items[0]) == 'output' and any(map(is_blank, n.items)) and computed(n)]
-    return min(nameless + holes + [n.path for n in outputs if holes and not computed(n)], default=begins) < begins
+    first, outputs = first_output(facts.top), facts.notes.get('outputs', [])
+    written = computed_by_main(outputs, facts)
+    begins = min((n.path for n in written if text_of(n.items[1]) == first), default=(math.inf,))
+    holes = [hole.path for hole in computed_by_main(facts.notes.get('holes', []), facts) if may_act(hole, facts)]
+    unfinished = [n for tree in facts.top for n in inside(tree) if is_call(n) and text_of(n.items[0]) == 'output' and any(map(is_blank, n.items))]
+    others = [n.path for n in computed_by_main(unfinished, facts)] + [n.path for n in outputs if holes and n not in written]
+    return min(holes + others, default=begins) < begins
 
 
 @rule('LAG-22')
