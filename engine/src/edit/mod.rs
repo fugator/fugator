@@ -293,6 +293,8 @@ pub enum Refusal {
     Last,
     /// Something that stands beside it would no longer be what it is.
     Beside,
+    /// The program reads it under this name.
+    Read(String),
 }
 
 impl fmt::Display for Refusal {
@@ -319,6 +321,7 @@ impl fmt::Display for Refusal {
             Refusal::Divides => write!(f, "a comment there would divide the text"),
             Refusal::Last => write!(f, "it is the only one there, and one has to stay"),
             Refusal::Beside => write!(f, "what stands beside it would not fit any more"),
+            Refusal::Read(name) => write!(f, "the program still reads it: {name}"),
         }
     }
 }

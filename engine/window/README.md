@@ -173,14 +173,21 @@ how many it is so, as in `Rot  1.2 s 3/4`. What is seen is always that of the ve
 
 In an open `Timeline` one takes a Key, a Clip, a loop or a marker with the mouse and moves it along the scale, a Key
 also up and down by its value, where that is a number in the text. The end of a Clip that has one of its own, and
-either end of a loop, move by themselves. While one holds something, a bright line and a number say where it would
+either end of a loop, move by themselves. So does the beginning of a Clip, whose picture or sound stays where it is at
+each time, as `:from` goes along. At its two upper corners one draws in how it comes and goes, `:fade-in` and
+`:fade-out`; back at the edge the word is gone again. While one holds something, a bright line and a number say where it would
 stand, and Escape lets it be. The text gets that once one lets go: only the numbers become others, and each stays
 written as it was, `4:30` as a time of the clock and `2.5` in seconds. How large the steps are goes by how large one
 sees the scale: the larger it is shown, the finer they are. A Key and a Clip stay between those beside them, and a loop
-between the others. Two clicks on the row of a track with Keys put one there, as high as one has clicked, and Delete
-takes away what one has chosen with a click; the last one of a track stays. All of it goes into the file, and back out
-of it with "undo", as with a wire. Not there yet are new Clips, loops, markers and tracks, `:ease`, `:from` and `:fade`
-by hand, and a score that is larger than its node.
+between the others.
+
+Two clicks on the row of a track put a Key there, as high as one has clicked, or a Clip of the source of the one before
+it, also where that one goes on until the next one comes, and two clicks on the scale a marker. Along the scale one draws a loop, and a click on the `+` before it puts a new
+track below the others, with one Key. Two clicks on a Key give the way to it the next curve: `:in`, `:out`, `:in-out`,
+and then none again. Delete takes away what one has chosen with a click, a track by its name; the last one of a track
+stays, and so does the last one of all, and a track or a marker that the program reads. All of it goes into the file, and back out of it with
+"undo", as with a wire. Not there yet are names and values that one types in the score, a new track with Clips, and a
+score that is larger than its node.
 
 One takes a node with the mouse, a region such as a `for-each` or a `defop` by its words above, and puts it somewhere
 else (ADR-0158). A node without a name goes with the one in whose text it stands: whoever moves `licht` moves the

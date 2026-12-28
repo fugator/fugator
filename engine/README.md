@@ -1454,8 +1454,12 @@ wires and places as data. Without it the page goes to standard output.
 - It says which part of an open score lies at a point, such as a Key or the end of a Clip, where that comes to stand
   when a hand moves it, and what of the text that changes (`src/graph/slide.rs`): the numbers of its time, with those
   of its end where that goes along, and the value of a Key where that is a number. No Key and no Clip passes another
-  one of its track (LINE-06), and no loop another loop (LINE-25). A new Key comes in the same way, and a part goes out,
-  but not the last one of its track (LINE-05).
+  one of its track (LINE-06), also none that is not finished yet, and no loop another loop (LINE-25). Where the
+  beginning of a Clip moves alone, `:from` goes along, so that the source stands where it stood at each time (LINE-16),
+  but not for an `Image`, in which no time goes on; how a Clip comes and goes is a part of its own, and so is the way
+  to a Key, which turns from one curve to the next (LINE-13). `src/graph/put.rs` puts something new there, a Key, a
+  Clip, a loop, a marker or a track, and takes a part out, but not the last one of its track (LINE-05), not the last
+  one of all, and no track and no marker that the program reads.
 - It says which nodes one can add at a place (`src/graph/offers/`): those of the library, by topic, and the `defop`
   that are seen there. At a wire it holds only those that fit, which is what the checker says of the program with each
   of them in it, on up to half of the processor: a node fits where no error comes with it and it has none itself. The

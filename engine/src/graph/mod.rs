@@ -29,6 +29,7 @@ pub mod offers;
 mod page;
 mod places;
 mod prefixes;
+pub mod put;
 mod room;
 mod same;
 pub mod score;
