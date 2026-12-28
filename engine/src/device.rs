@@ -37,7 +37,7 @@ pub(crate) const SAMPLES: &str = "audio";
 /// The output of a camera that brings its picture (DEVICE-34).
 pub(crate) const PICTURE: &str = "image";
 /// How large that is where the declaration does not say it (DEVICE-35).
-const OF_A_PICTURE: [u32; 2] = [1920, 1080];
+pub(crate) const OF_A_PICTURE: [u32; 2] = [1920, 1080];
 
 /// The options that a swap may change without the host opening the device again (DEVICE-54).
 const KEEPS_OPEN: [&str; 3] = [":out", ":in", ":timeout"];

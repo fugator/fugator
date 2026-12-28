@@ -4,14 +4,16 @@
 
 use crate::Value;
 use crate::civil::{self, Civil, Told};
-use crate::device::{Declaration, Ports};
+use crate::device::{Declaration, PICTURE, Ports};
 use crate::leaf::string_of;
 use crate::module::{self, Modules};
 use crate::osc::{Argument, Message};
+use crate::play::Holds;
 use crate::port::Entry;
 use crate::scope::{Declared, Defined, Parts, Scoped};
 use crate::session::Version;
 use crate::shown::shown_value;
+use crate::touch;
 use crate::unicode::normal;
 use crate::zone::{self, Zone};
 
@@ -130,20 +132,42 @@ fn told(
     Ok(format!("{line} {value}"))
 }
 
-/// The line of a script that says which keys are held at the `Keyboard` of this name (DEVICE-28).
-pub(crate) fn held(version: &Version<'_>, device: &str, keys: &[String]) -> String {
+/// The line of a script that says what is held at the device of this name (DEVICE-28, DEVICE-32).
+pub(crate) fn held(version: &Version<'_>, device: &str, holds: &Holds) -> String {
     let hides = |name: &str| version.modules.hides.contains(name);
-    let keys: Vec<String> = keys
-        .iter()
-        .map(|key| shown_value(&Value::String(key.clone())))
-        .collect();
-    // Of `[]` alone a script does not know what it is a list of.
-    let keys = match keys.is_empty() {
-        false => format!("[{}]", keys.join(" ")),
-        true if hides("list") || hides("String") => r#"(if true [] [""])"#.to_string(),
-        true => "(list String)".to_string(),
+    let (all, of, one): (Vec<String>, _, _) = match holds {
+        Holds::Keys(keys) => {
+            let keys = keys.iter().map(|key| Value::String(key.clone()));
+            let keys = keys.map(|key| shown_value(&key));
+            (keys.collect(), "String", r#""""#.to_string())
+        }
+        Holds::Fingers(fingers) => {
+            let fingers = fingers.iter().map(|(id, at)| touch::point(*id, *at));
+            (fingers.collect(), "TouchPoint", touch::point(0, [0.0; 2]))
+        }
     };
-    format!("{device} held {keys}")
+    // Of `[]` alone a script does not know what it is a list of.
+    let all = match all.is_empty() {
+        false => format!("[{}]", all.join(" ")),
+        true if hides("list") || hides(of) => format!("(if true [] [{one}])"),
+        true => format!("(list {of})"),
+    };
+    format!("{device} held {all}")
+}
+
+/// The line of a script that lets a picture of this size come from the camera of this name: a transparent one.
+pub(crate) fn seen(
+    version: &Version<'_>,
+    device: &str,
+    [width, height]: [u32; 2],
+) -> Result<String, &'static str> {
+    let hides = |name: &&str| version.modules.hides.contains(*name);
+    match ["generate", "pixels", "rgba"].iter().any(hides) {
+        true => Err(HIDDEN),
+        false => Ok(format!(
+            "{device} {PICTURE} (generate (pixels {width} {height}) (fn [p] (rgba 0.0 0.0 0.0 0.0)))"
+        )),
+    }
 }
 
 /// The words of a line from a serial port (DEVICE-06).
