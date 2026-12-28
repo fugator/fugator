@@ -141,13 +141,11 @@ fn defops<'a>(tree: &Tree<'a>, out: &Scoped) -> HashSet<&'a str> {
 /// The functions that one walk looks into, and the forms whose work on the GPU is fixed (INCR-15).
 struct Within {
     /// Those that it is in, from outside to inside.
-    open: Vec<usize>,
-    /// Each that it began, with its place among those that were open then.
+    open: Vec<Open>,
+    /// Each that it began, with how many it began before.
     begun: HashMap<usize, usize>,
-    /// The outermost one that a function in it calls again, by its place: a circle of `fn` (CYCLE-01). What lies
-    /// in it is known once that one ends.
-    least: usize,
-    /// Those that ended before that.
+    /// Those that ended and lie in a circle with one that is still open: what they are is known once the first of the
+    /// circle ends.
     waiting: Vec<usize>,
     /// Those of a circle that goes through a form, once it ended. Nothing more is known of them: from elsewhere the walk
     /// may come to the form first, and then that comes back to itself.
@@ -157,12 +155,23 @@ struct Within {
     misses: bool,
 }
 
+/// One that the walk is in.
+struct Open {
+    id: usize,
+    /// How many the walk began before it.
+    number: usize,
+    /// The first one that it comes back to, by that number, also through what it calls: a circle (CYCLE-01, INCR-18).
+    /// `usize::MAX` where it comes back to none.
+    least: usize,
+    /// How many waited when it began.
+    waiting: usize,
+}
+
 impl Within {
     fn new(function: Option<usize>) -> Within {
         let mut within = Within {
             open: Vec::new(),
             begun: HashMap::new(),
-            least: usize::MAX,
             waiting: Vec::new(),
             unknown: HashSet::new(),
             misses: false,
@@ -173,35 +182,47 @@ impl Within {
         within
     }
 
-    /// Whether the walk goes into this function: a second time it adds nothing.
-    fn begin(&mut self, function: usize) -> bool {
-        if self.unknown.contains(&function) {
+    /// Whether the walk goes into this function or form, of which nothing is known yet: a second time it adds nothing.
+    fn begin(&mut self, id: usize) -> bool {
+        if self.unknown.contains(&id) {
             return false;
         }
-        if let Some(&place) = self.begun.get(&function) {
-            self.least = self.least.min(place);
+        if let Some(&number) = self.begun.get(&id) {
+            // It is open, or waits for one that is.
+            if let Some(last) = self.open.last_mut() {
+                last.least = last.least.min(number);
+            }
             return false;
         }
-        self.begun.insert(function, self.open.len());
-        self.open.push(function);
+        let number = self.begun.len();
+        self.begun.insert(id, number);
+        self.open.push(Open {
+            id,
+            number,
+            least: usize::MAX,
+            waiting: self.waiting.len(),
+        });
         true
     }
 
-    /// Ends the innermost function: all that are known now to compute nothing that is not small.
+    /// Ends the innermost one: all that are known now to compute nothing that is not small.
     fn end(&mut self, is_a_form: impl Fn(usize) -> bool) -> Vec<usize> {
-        self.waiting.extend(self.open.pop());
-        if self.least < self.open.len() {
+        let ended = self.open.pop().expect("one that began");
+        self.waiting.push(ended.id);
+        if ended.least < ended.number {
+            let around = self.open.last_mut().expect("the one it comes back to");
+            around.least = around.least.min(ended.least);
             return Vec::new();
         }
-        let is_a_circle = std::mem::replace(&mut self.least, usize::MAX) != usize::MAX;
-        let ended = std::mem::take(&mut self.waiting);
-        self.misses |= is_a_circle && ended.iter().any(|&id| is_a_form(id));
+        let is_a_circle = ended.least == ended.number;
+        let known = self.waiting.split_off(ended.waiting);
+        self.misses |= is_a_circle && known.iter().any(|&id| is_a_form(id));
         match self.misses {
             true => {
-                self.unknown.extend(ended);
+                self.unknown.extend(known);
                 Vec::new()
             }
-            false => ended,
+            false => known,
         }
     }
 }
@@ -449,7 +470,7 @@ impl<'x, 'a> Small<'x, 'a> {
             self.misses.set(true);
         }
         let mut functions = self.functions.borrow_mut();
-        functions.extend(within.open.into_iter().map(|function| (function, found)));
+        functions.extend(within.open.into_iter().map(|of| (of.id, found)));
         found
     }
 
@@ -478,32 +499,27 @@ impl<'x, 'a> Small<'x, 'a> {
                     continue;
                 }
             };
-            match self.size_of(id)? {
-                Size::Small => {}
+            let (of, computed) = match self.size_of(id)? {
+                Size::Small => continue,
                 Size::NotSmall => return Ok(true),
                 // What comes back to itself is not small (INCR-18). Of what the walk went through on the way that says nothing.
-                Size::OfThese(_) if let Some(at) = within.open.iter().position(|&of| of == id) => {
+                Size::OfThese(_)
+                    if let Some(at) = within.open.iter().position(|of| of.id == id) =>
+                {
                     within.open.truncate(at + 1);
                     return Ok(true);
                 }
-                Size::OfThese(computed) => {
-                    if within.begin(id) {
-                        todo.push(Part::End);
-                        todo.extend(ranges(&computed));
-                    }
+                Size::OfThese(computed) => (id, ranges(&computed)),
+                Size::OfTheBody(function, body) => (function, ranges(body)),
+            };
+            match self.functions.borrow().get(&of) {
+                Some(Ok(false)) => {}
+                Some(&found) => return found,
+                None if within.begin(of) => {
+                    todo.push(Part::End);
+                    todo.extend(computed);
                 }
-                Size::OfTheBody(function, body) => {
-                    let known = self.functions.borrow().get(&function).copied();
-                    match known {
-                        Some(Ok(false)) => {}
-                        Some(found) => return found,
-                        None if within.begin(function) => {
-                            todo.push(Part::End);
-                            todo.extend(ranges(body));
-                        }
-                        None => {}
-                    }
-                }
+                None => {}
             }
         }
         Ok(false)

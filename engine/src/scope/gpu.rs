@@ -45,14 +45,17 @@ impl Walk<'_, '_> {
             let kinds = super::kinds(self.tree, &self.out, |_| true);
             let sides = super::sides_of_pools(self.tree, &self.out, None);
             let without_a_type = without_a_type(self.tree, &self.out);
-            // The sides say it only of what has the type of a pool.
-            let is_there = |pool: usize| {
-                let of = match without_a_type[pool] {
-                    true => kinds[pool],
-                    false => sides[pool],
-                };
-                of.only() == Some(Kinds::GPU_POOL)
+            let is_there = |pool: usize| sides[pool].only() == Some(Kinds::GPU_POOL);
+            let is_missed = |pool: usize| {
+                without_a_type[pool]
+                    && is_there(pool)
+                    && kinds[pool].only() != Some(Kinds::GPU_POOL)
             };
+            let written = self.out.written_kernels(is_missed).into_iter();
+            let missed = written
+                .filter(|&(call, _)| matches!(self.out.roles[call], Role::ForEach { .. }))
+                .map(|(_, body)| body);
+            self.out.is_missed_there = self.out.inside(&missed.collect::<Vec<_>>());
             self.out.may_be_on_the_gpu = self.out.inside(&self.out.written_bodies(is_there));
         }
         // An operator that is not chosen yet may make a GPU body of what it gets (FIND-17).
@@ -159,6 +162,12 @@ impl Scoped {
     /// not chosen yet may make one (FIND-17).
     pub(crate) fn may_be_in_a_gpu_body(&self, node: usize) -> bool {
         self.may_be_on_the_gpu.get(node) == Some(&true)
+    }
+
+    /// Whether the node stands in such a body over a pool that has no type, as its name is wrong itself. What depends on it
+    /// has no second finding (TYPE-36), but the model takes the body for one on the CPU (#1016).
+    pub(crate) fn is_missed_in_a_gpu_body(&self, node: usize) -> bool {
+        self.is_missed_there.get(node) == Some(&true)
     }
 
     /// The bodies that what stands here calls, each with the line of the call: a `defop`, and a function that a

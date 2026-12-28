@@ -901,6 +901,8 @@ pub(crate) struct Scoped {
     /// For each node whether it stands in a body that is written to compute on the GPU, or may; empty where there is
     /// none.
     may_be_on_the_gpu: Vec<bool>,
+    /// For each node whether it lies in such a body that the model misses ([`Scoped::is_missed_in_a_gpu_body`]).
+    is_missed_there: Vec<bool>,
     /// Each `prev` that looks back at a name that no form of the program binds, whose cell belongs to nothing here, or at a
     /// hole: it has no cell and gives its first value (HOLE-04). A `readback` has its cell where it stands (GPU-54).
     pub(crate) unbound: HashSet<usize>,
@@ -1791,6 +1793,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 size,
                 delegates: HashSet::new(),
                 may_be_on_the_gpu: Vec::new(),
+                is_missed_there: Vec::new(),
                 scales: HashMap::new(),
                 resizes: HashMap::new(),
                 blanks: BTreeSet::new(),

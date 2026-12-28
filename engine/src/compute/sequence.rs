@@ -33,6 +33,8 @@ struct Thread {
     stands: Vec<usize>,
     /// The branch of the `match` whose value it has just asked for.
     taken: usize,
+    /// The step in which it stands before a hole that a swap has brought there, though the step is computed as a whole.
+    around_a_hole: Option<usize>,
 }
 
 /// A form through which a sequence goes, and how far it is there.
@@ -182,6 +184,7 @@ impl<'t> Walk<'t, '_, '_> {
                 }],
                 stands,
                 taken: 0,
+                around_a_hole: None,
             })
         });
         let mut running = Running {
@@ -522,6 +525,13 @@ impl<'t> Walk<'t, '_, '_> {
         let mut stands = visit.stays.take().expect("it is known by now");
         let mut ended = visit.lanes.clone();
         off(&mut ended, &stands);
+        // The model does not say of such a step how long ago it has ended: nothing comes behind it, or it fails (#1016).
+        if on(&ended).any(|lane| {
+            let thread = running.threads[lane].as_ref().expect("it waits");
+            thread.around_a_hole == Some(visit.node)
+        }) {
+            return Err(FAULT);
+        }
         // Before a branch that is missing it comes to the value again, and what that does has happened (STEP-30).
         self.take_back(&visit, &before);
         if ended.contains(&true) {
@@ -789,13 +799,14 @@ impl<'t> Walk<'t, '_, '_> {
         let place = (instance, node);
         let what = self.scoped.sequences.what(node).expect("a step");
         if thread.ago.is_none() {
-            let is_before = match self.cells.standing(place, lane) {
-                Standing::Before => true,
-                // It stands before a hole that a swap has brought into this step, which is computed as a whole.
-                Standing::Not => what == What::Unknown && self.stands_in(thread, node),
-                _ => false,
-            };
-            if is_before {
+            let standing = self.cells.standing(place, lane);
+            let is_around = matches!(standing, Standing::Not)
+                && what == What::Unknown
+                && self.stands_in(thread, node);
+            if is_around {
+                thread.around_a_hole = Some(node);
+            }
+            if is_around || matches!(standing, Standing::Before) {
                 // It comes to it again, whatever stands there by now (STEP-30, STEP-56).
                 self.put_down_within(place, lane);
                 thread.ago = Some(0);

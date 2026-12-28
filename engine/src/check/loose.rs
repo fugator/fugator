@@ -87,13 +87,33 @@ struct Arg<'a> {
     known: RefCell<HashMap<(Vec<&'a str>, bool), Shown>>,
 }
 
-/// What is given at a place: what the calls on the way there give the parameters, by their bindings; the places of the
-/// calls that lead to the operators around it; and what the names that a `let` binds stand for there.
+/// What is given at a place: what the last call on the way there gives the parameters, by their bindings; the operator that
+/// it runs, with the places of the calls that lead to it; what is given where that call stands; and what the names that a
+/// `let` binds stand for there.
 #[derive(Default)]
 struct Given<'a> {
-    args: HashMap<usize, Rc<Arg<'a>>>,
-    places: HashMap<usize, Rc<[usize]>>,
+    args: Vec<(usize, Rc<Arg<'a>>)>,
+    places: Option<(usize, Rc<[usize]>)>,
+    outer: Option<Rc<Given<'a>>>,
     known: Known<'a>,
+}
+
+impl<'a> Given<'a> {
+    /// This and what is given where the calls on the way stand, from the inside out.
+    fn all(&self) -> impl Iterator<Item = &Given<'a>> {
+        std::iter::successors(Some(self), |given| given.outer.as_deref())
+    }
+
+    fn arg(&self, binding: usize) -> Option<&Rc<Arg<'a>>> {
+        let mut args = self.all().flat_map(|given| given.args.iter().rev());
+        args.find(|(of, _)| *of == binding).map(|(_, arg)| arg)
+    }
+
+    fn places_of(&self, operator: usize) -> &[usize] {
+        let mut places = self.all().filter_map(|given| given.places.as_ref());
+        let places = places.find(|(of, _)| *of == operator);
+        places.map_or(&[], |(_, places)| places)
+    }
 }
 
 /// What is asked of a place: the size of the raster there, or of the field behind these names; or the value itself.
@@ -362,6 +382,12 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
         seen.push(function);
         for call in self.calls_of(function) {
             for outer in self.ways_to(call, seen) {
+                self.count(seen.len());
+                if self.is_large() {
+                    // Nobody asks for them any more.
+                    seen.pop();
+                    return vec![Rc::default()];
+                }
                 ways.push(self.given_by(call, function, &outer, &[]));
             }
         }
@@ -381,11 +407,10 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
         seen: &[usize],
     ) -> Rc<Given<'a>> {
         let (tree, scoped) = (self.checker.tree, self.checker.scoped);
-        let (mut args, mut places) = (outer.args.clone(), outer.places.clone());
+        let mut args = Vec::new();
         // What a `fn` reads it reads at its own place, whoever calls it (FN-20).
-        if matches!(scoped.roles[function], Role::Defop(_)) {
-            places.insert(function, self.place_in(call, outer).into());
-        }
+        let is_an_operator = matches!(scoped.roles[function], Role::Defop(_));
+        let places = is_an_operator.then(|| (function, self.place_in(call, outer).into()));
         for &node in &tree.children(call)[1..] {
             let given = self.checker.meant.given_to(tree, scoped, call, node);
             let given = given.into_iter().filter(|&(of, _)| of == function);
@@ -398,13 +423,14 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
                         seen: seen.to_vec(),
                         known: RefCell::default(),
                     };
-                    args.insert(binding, Rc::new(arg));
+                    args.push((binding, Rc::new(arg)));
                 }
             }
         }
         Rc::new(Given {
             args,
             places,
+            outer: Some(outer.clone()),
             known: RefCell::default(),
         })
     }
@@ -415,7 +441,7 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
         let mut place = vec![node];
         let mut function = Some(node);
         while let Some(form) = function {
-            place.extend(given.places.get(&form).into_iter().flat_map(|of| of.iter()));
+            place.extend(given.places_of(form));
             function = self.around[form];
         }
         place
@@ -640,7 +666,7 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
             };
             return self.made(first, asked, Vec::new());
         };
-        if let Some(arg) = given.args.get(&binding).cloned() {
+        if let Some(arg) = given.arg(binding).cloned() {
             let key = (fields.clone(), asked.whole);
             if let Some(known) = arg.known.borrow().get(&key) {
                 return known.clone();

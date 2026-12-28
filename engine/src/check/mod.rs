@@ -1759,7 +1759,15 @@ impl<'t, 'a> Checker<'t, 'a> {
         let beside_a_hole = self.cells_beside(&under);
         self.never_fit(&under);
         self.either_number(&free);
-        let (wrong, floats) = self.on_both_sides(&free);
+        let (wrong, mut floats) = self.on_both_sides(&free);
+        if floats
+            .iter()
+            .all(|&(id, _)| self.is_the_same_as_a_float(id))
+        {
+            for (_, of) in floats.drain(..) {
+                self.types.unify(of, FLOAT);
+            }
+        }
         let numbers = self.literals.iter().map(|&(_, of)| self.types.root(of));
         let numbers: Vec<Option<u32>> = numbers.collect();
         let cells: Vec<Type> = self.cells.iter().map(|of| of.own).collect();
@@ -1816,7 +1824,8 @@ impl<'t, 'a> Checker<'t, 'a> {
         }
         // The model misses what is so on both sides (#1016). Beside another finding in that line it follows from the same.
         let is_missing = |&(line, _): &(u32, _)| !self.found.iter().any(|of| of.0 == line);
-        if wrong.iter().any(is_missing) || floats.iter().any(|&of| self.types.now(of) != FLOAT) {
+        if wrong.iter().any(is_missing) || floats.iter().any(|&(_, of)| self.types.now(of) != FLOAT)
+        {
             self.unstated.get_or_insert(FAULT);
         }
         if self.types.is_large() {
@@ -2116,6 +2125,9 @@ impl<'t, 'a> Checker<'t, 'a> {
     fn meet_one(&mut self, meeting: &mut Meeting, want: Type, node: usize) {
         let own = meeting.own;
         let may_be_either = self.scoped.may_be_in_a_gpu_body(node) && self.types.has_open(own);
+        if may_be_either && self.scoped.is_missed_in_a_gpu_body(node) {
+            self.unstated.get_or_insert(FAULT);
+        }
         let want = match may_be_either {
             true => self.on_either_side(want, node),
             false => want,

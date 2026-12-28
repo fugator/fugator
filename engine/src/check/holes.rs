@@ -13,9 +13,10 @@ use super::types::{
 use super::waiting::{FoundIn, Later};
 use super::{Checker, Fault};
 use crate::leaf::{self, Kind};
-use crate::library::Vector;
+use crate::library::{Head, Vector};
+use crate::op::Op;
 use crate::part::FAULT;
-use crate::scope::{Dimensions, Geometry, name_before};
+use crate::scope::{Dimensions, Geometry, Role, name_before};
 
 /// What the definition of a type that the program does not name yet can heal: a field `pos` or `t` that is missing.
 const BROUGHT: [&str; 2] = ["E-ZEICHNEN-01", "E-ANIMATION-01"];
@@ -299,12 +300,12 @@ impl Checker<'_, '_> {
     }
 
     /// Of a value out of a GPU body a hole can leave open on which side it lies, though the type of its texel is known. What
-    /// is wrong on both sides is wrong whatever stands in the hole (FIND-02), and a number that is a `Float` on both is one:
+    /// is wrong on both sides is wrong whatever stands in the hole (TYPE-35), and a number that is a `Float` on both is one:
     /// gives both.
     pub(super) fn on_both_sides(
         &mut self,
         types: &[Type],
-    ) -> (Vec<(u32, &'static str)>, Vec<Type>) {
+    ) -> (Vec<(u32, &'static str)>, Vec<(usize, Type)>) {
         let either = types.iter().flat_map(|&of| self.types.open_rasters(of));
         let mut either: Vec<u32> = either.collect();
         either.retain(|&v| self.types.is_near(v));
@@ -312,8 +313,8 @@ impl Checker<'_, '_> {
             return Default::default();
         }
         self.run_waiting();
-        let mut numbers: Vec<Type> = self.literals.iter().map(|&(_, of)| of).collect();
-        numbers.retain(|&of| self.types.is_open(of));
+        let mut numbers = self.literals.clone();
+        numbers.retain(|&(_, of)| self.types.is_open(of));
         let [one, raster] = [false, true].map(|is_a_raster| {
             let trial = self.try_out();
             for &v in &either {
@@ -325,11 +326,51 @@ impl Checker<'_, '_> {
                 self.types.unify(Type::Var(v), side);
             }
             self.run_waiting();
-            numbers.retain(|&of| self.types.now(of) == FLOAT);
+            numbers.retain(|&(_, of)| self.types.now(of) == FLOAT);
             self.go_back(trial)
         });
         let wrong = one.into_keys().filter(|at| raster.contains_key(at));
         (wrong.collect(), numbers)
+    }
+
+    /// Whether what comes out is the same whether this number is an `Int` or a `Float`: it is compared, or goes with a
+    /// `Float` into a sum or a product.
+    pub(super) fn is_the_same_as_a_float(&self, number: usize) -> bool {
+        /// A `Float` holds each whole number up to here.
+        const LARGEST: i32 = 1 << 24;
+        let text = self.tree.leaf(number).unwrap_or_default();
+        let is_exact = text
+            .parse()
+            .is_ok_and(|of: i32| (-LARGEST..=LARGEST).contains(&of));
+        let Some(call) = self.tree.parent(number).filter(|_| is_exact) else {
+            return false;
+        };
+        match self.scoped.roles[call] {
+            Role::Operator(
+                Op::Less | Op::Equal | Op::Library(Head::Greater | Head::AtMost | Head::AtLeast),
+            ) => true,
+            Role::Operator(Op::Add | Op::Subtract | Op::Multiply | Op::Divide) => {
+                let mut args = self.tree.children(call)[1..].iter();
+                args.any(|&arg| self.is_surely_a_float(arg))
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether the text shows that this is a `Float` and no number that the model may take for an `Int`.
+    fn is_surely_a_float(&self, node: usize) -> bool {
+        match self.scoped.roles[node] {
+            Role::Operator(Op::Add | Op::Subtract | Op::Multiply | Op::Divide) => {
+                let mut args = self.tree.children(node)[1..].iter();
+                args.any(|&arg| self.is_surely_a_float(arg))
+            }
+            // A field of a vector.
+            Role::Name(_) => self.tree.fields(node).ends_with(['x', 'y', 'z', 'w']),
+            _ => {
+                let text = self.tree.leaf(node);
+                text.is_some_and(|text| text.contains('.') && leaf::kind(text) == Kind::Number)
+            }
+        }
     }
 
     /// What is wrong with a hole of every shape is wrong whatever stands there (TYPE-35): of the shapes that fit where

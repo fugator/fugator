@@ -281,7 +281,7 @@ impl<'c, 'v> Both<'c, 'v> {
     }
 
     /// Whether a sequence can stand in all these steps of the new version at once: any two of them lie in two parts of a
-    /// `together` (STEP-52).
+    /// `together`, so none of them is a `together` in which another lies (STEP-52).
     fn stand_together(&self, running: &[usize]) -> bool {
         let new = self.versions[NEW];
         let mut running = running.to_vec();
@@ -289,7 +289,7 @@ impl<'c, 'v> Both<'c, 'v> {
         // The form around two of them is one of those around two neighbours.
         running.windows(2).all(|of| {
             let form = around(new, of[0], of[1]);
-            matches!(new.side.scoped.roles[form], Role::Together(_))
+            form != of[0] && matches!(new.side.scoped.roles[form], Role::Together(_))
         })
     }
 
