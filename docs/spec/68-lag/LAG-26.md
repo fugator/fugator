@@ -116,7 +116,7 @@ def display_clock(islands, text=None):
     shown = [(0, None)] + [(at, pictures) for at, output, pictures in islands.host.screens if output == name]
     for at in [now] + sorted({at for at, pictures in shown if at > now}):
         screen = [pictures for since, pictures in shown if since <= at][-1]
-        clock = turned(clock, picture_rate(rate, screen), at, at - 1 if at == now else at)     # the tick at a swap is one of the new version (LAG-12)
+        clock = turned(clock, picture_rate(rate, screen), at, at - (at == now))     # the tick at a swap is one of the new version (LAG-12)
     islands.display = clock
 
 
