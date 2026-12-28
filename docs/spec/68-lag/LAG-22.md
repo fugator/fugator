@@ -109,11 +109,6 @@ def is_rate(written):
     return is_number(written) and number_of(written) > 0
 
 
-def names_an_output(hole, facts):
-    call = node_at(facts, hole.path[:-1]) if len(hole.path) > 1 else None
-    return call is not None and is_call(call) and call.items[0].text == 'output' and hole is call.items[1]
-
-
 def may_write_first(facts):
     """May main still write to another output before the one it writes to first (FIND-17): with one that comes into a hole
     there or whose name does, or with a call that comes into any hole of an operator that writes before it?"""
@@ -121,8 +116,10 @@ def may_write_first(facts):
     computed = lambda n: any(lies_in(n.path, place) for place in reach)
     outputs = facts.notes.get('outputs', [])
     begins = min((n.path for n in outputs if computed(n) and text_of(n.items[1]) == first), default=(math.inf,))
-    holes = [hole.path for hole in facts.notes.get('holes', []) if computed(hole) and (may_act(hole, facts) or names_an_output(hole, facts))]
-    return bool(holes) and min(holes + [n.path for n in outputs if not computed(n)]) < begins
+    holes = [hole.path for hole in facts.notes.get('holes', []) if computed(hole) and may_act(hole, facts)]
+    nameless = [n.path for tree in facts.top for n in inside(tree)
+                if is_call(n) and text_of(n.items[0]) == 'output' and any(map(is_blank, n.items[1:2])) and computed(n)]
+    return min(nameless + holes + [n.path for n in outputs if holes and not computed(n)], default=begins) < begins
 
 
 @rule('LAG-22')
