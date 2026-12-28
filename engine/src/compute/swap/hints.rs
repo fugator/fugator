@@ -4,7 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::body::{Body, Branches, Part, Walker};
+use super::body::{Body, Branches, Led, Part, Walker};
 use super::{NEW, OLD, Side};
 use crate::module;
 use crate::moved::{self, Branch, Key, Segment};
@@ -314,6 +314,7 @@ impl<'v> Version<'v> {
             steps: None,
             by_module: true,
             branches: &mut self.branches,
+            led: Led::default(),
         };
         walker.walk(head, roots, Part::Other)
     }
@@ -543,7 +544,7 @@ impl<'v> Side<'v> {
     }
 
     /// What a `let` binds to this name; none where another form binds it.
-    fn value_of(&self, binding: &crate::scope::Binding) -> Option<usize> {
+    pub(super) fn value_of(&self, binding: &crate::scope::Binding) -> Option<usize> {
         let form = binding.form();
         let is_a_let = self.tree.head(form) == Some("let") && self.scoped.roles[form].is_let();
         let vector = is_a_let.then(|| self.tree.children(form)[1])?;

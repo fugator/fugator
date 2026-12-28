@@ -9,7 +9,7 @@ use super::alike::STRUCTURE;
 use super::code::View;
 use super::fleeting::{Firm, Light, Lying, Of};
 use super::structure::Sure;
-use super::{GPU_STATE, Key, NEW, OLD, Pair, Swap, has_a_cell};
+use super::{GPU_STATE, Key, NEW, OLD, Pair, Side, Swap, has_a_cell};
 use crate::compute::cells::Cells;
 use crate::compute::instances::TOP;
 use crate::compute::kernel::NO_KERNEL;
@@ -52,10 +52,38 @@ impl Written {
 /// by the rules and to the model, and the literals.
 type Seen = ([u32; 2], Rc<[usize]>);
 
+/// The `for-each` in whose elements this node stands and the steps of sequences in which it does, from outside in.
+pub(super) fn stands_in(side: Side<'_>, node: usize) -> Vec<(usize, Into)> {
+    let Side { tree, scoped, .. } = side;
+    let (mut around, mut inner, mut is_in_a_step) = (Vec::new(), node, false);
+    while let Some(form) = tree.parent(inner) {
+        // All steps of a sequence begin in the instance in which it stands itself, also one in another. What stands
+        // between them lies there itself.
+        if !is_in_a_step && scoped.sequences.what(inner).is_some() {
+            around.extend((scoped.sequences.is_computed(inner)).then_some((inner, Into::Step)));
+            is_in_a_step = true;
+        }
+        is_in_a_step &= !matches!(scoped.roles[form], Role::Sequence(_));
+        let parts = tree.children(form);
+        let is_a_loop = matches!(scoped.roles[form], Role::ForEach { .. });
+        if is_a_loop && inner != parts[0] && inner != parts[1] {
+            around.push((form, Into::Element));
+        }
+        inner = form;
+    }
+    around.reverse();
+    around
+}
+
 impl Swap<'_, '_> {
     /// The cells that the text of the island holds.
     fn written_cells(&mut self, side: usize) -> Result<Vec<Written>, &'static str> {
         let bodies = self.bodies_run(side)?;
+        let calls = bodies.iter().map(|&(_, calls)| calls);
+        let calls = calls.filter_map(|calls| self.ways[side].calls.innermost(calls));
+        for (call, _) in calls {
+            self.is_told_behind(side, call)?;
+        }
         let of_holes = self.reading.of_holes;
         let version = &self.versions[side];
         let scoped = version.side.scoped;
@@ -208,19 +236,13 @@ impl Swap<'_, '_> {
             there: lies_there,
             ..
         } = light.lying;
-        let Some((instance, is_in_a_loop)) = self.instance_of(from, lies_there, there)? else {
+        let at = (there.calls, there.node(self, NEW));
+        let Some((instance, is_in_a_loop)) = self.instance_of(from, lies_there, at)? else {
             return Ok(());
-        };
-        let is_varied = |side: usize, calls: usize| {
-            let checked = self.versions[side].side.checked;
-            let around = self.ways[side].calls.seen_from_outside(calls);
-            around
-                .iter()
-                .any(|call| checked.variables.contains_key(call))
         };
         let calls = [calls, there.calls];
         let mut pair = Pair::of_a_cell([from, instance], calls, [lies_there, is_in_a_loop]);
-        pair.varied = is_varied(OLD, calls[OLD]) || is_varied(NEW, calls[NEW]);
+        pair.varied = self.are_varied(calls);
         let to = (instance, there.node(self, NEW));
         let before = self.to.only_at(to);
         let taken = before.lanes_at(to);
@@ -250,6 +272,16 @@ impl Swap<'_, '_> {
         Ok(())
     }
 
+    /// Whether type variables of an operator that these calls of the two versions lead through stand for something.
+    pub(super) fn are_varied(&self, calls: [usize; 2]) -> bool {
+        [OLD, NEW].into_iter().any(|side| {
+            let checked = self.versions[side].side.checked;
+            let around = self.ways[side].calls.seen_from_outside(calls[side]);
+            let mut around = around.iter();
+            around.any(|call| checked.variables.contains_key(call))
+        })
+    }
+
     /// What this place of the old version holds that found no place by itself, but for these lanes.
     fn held_by(&self, lying: Lying, at: Key, taken: &[bool]) -> Cells {
         let mut out = match lying.rest {
@@ -264,42 +296,23 @@ impl Swap<'_, '_> {
         out
     }
 
-    /// The instance in the new version in which this cell lies that takes over one of this old instance, and whether
-    /// that is in an element of a pool on the GPU; none where the old one is and this is not (SWAP-65). An element goes
-    /// with the one that the swap has found for it.
-    fn instance_of(
+    /// The instance in the new version, at this node in these calls, in which something lies that takes over a cell of this
+    /// old instance, and whether that is in an element of a pool on the GPU; none where the old one is and this is not
+    /// (SWAP-65). An element goes with the one that the swap has found for it.
+    pub(super) fn instance_of(
         &mut self,
         from: usize,
         lies_there: bool,
-        there: Written,
+        (calls, node): (usize, usize),
     ) -> Result<Option<(usize, bool)>, &'static str> {
-        let version = &self.versions[NEW];
-        let (tree, scoped) = (version.side.tree, version.side.scoped);
-        let loops_there = &version.side.checked.lies_there.loops;
-        let calls = self.ways[NEW].calls.seen_from_outside(there.calls);
+        let side = self.versions[NEW].side;
+        let loops_there = &side.checked.lies_there.loops;
+        let calls = self.ways[NEW].calls.seen_from_outside(calls);
         let mut way = Vec::new();
         for (node, is_a_call) in
-            (calls.into_iter().map(|call| (call, true))).chain([(there.node(self, NEW), false)])
+            (calls.into_iter().map(|call| (call, true))).chain([(node, false)])
         {
-            let (mut around, mut inner, mut is_in_a_step) = (Vec::new(), node, false);
-            while let Some(form) = tree.parent(inner) {
-                // All steps of a sequence begin in the instance in which it stands itself, also one in another. What
-                // stands between them lies there itself.
-                if !is_in_a_step && scoped.sequences.what(inner).is_some() {
-                    around.extend(
-                        (scoped.sequences.is_computed(inner)).then_some((inner, Into::Step)),
-                    );
-                    is_in_a_step = true;
-                }
-                is_in_a_step &= !matches!(scoped.roles[form], Role::Sequence(_));
-                let parts = tree.children(form);
-                let is_a_loop = matches!(scoped.roles[form], Role::ForEach { .. });
-                if is_a_loop && inner != parts[0] && inner != parts[1] {
-                    around.push((form, Into::Element));
-                }
-                inner = form;
-            }
-            way.extend(around.into_iter().rev());
+            way.extend(stands_in(side, node));
             way.extend(is_a_call.then_some((node, Into::Operator)));
         }
         let mut elements = self.way_from_outside(from);

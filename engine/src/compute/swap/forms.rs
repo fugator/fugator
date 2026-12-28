@@ -9,6 +9,7 @@
 
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
+use std::ops::Deref;
 use std::rc::Rc;
 
 use super::alike::{self, Pairs, Unnamed};
@@ -79,10 +80,26 @@ pub(super) fn cells(side: Side<'_>, held: &HashSet<usize>) -> HashSet<usize> {
         .collect()
 }
 
-/// One version of a swap with what is gathered of it once.
+/// One version of a swap, with its code as one body of it is compared with another (SWAP-46).
+#[derive(Clone)]
 pub(super) struct Version<'v> {
+    pub(super) told: Rc<Told<'v>>,
+    pub(super) code: Rc<Code>,
+    /// The number of its code: 0 where that is as it is written.
+    pub(super) number: usize,
+}
+
+impl<'v> Deref for Version<'v> {
+    type Target = Told<'v>;
+
+    fn deref(&self) -> &Told<'v> {
+        &self.told
+    }
+}
+
+/// What is gathered of a version once.
+pub(super) struct Told<'v> {
     pub(super) side: Side<'v>,
-    pub(super) code: Code,
     /// The bindings of each form.
     pub(super) forms: HashMap<usize, Vec<usize>>,
     /// Which bindings have a cell.
@@ -184,23 +201,25 @@ impl<'v> Version<'v> {
 
     /// The kinds of the form at this place: a branch, a `let` for each name, another form.
     fn kinds(&self, body: &Body<'v>, place: usize, by_module: bool) -> Vec<Kind<'v>> {
-        let place = body.places[place];
+        let (place, led) = (body.places[place], body.led());
         let mut out = Vec::new();
         if place.part == Part::Branch {
             out.push(Kind::Branch);
         }
-        if place.is_a_step {
+        if place.is_a_step || place.is_led {
             return out;
         }
         match self.sort(place.node) {
             Some(Kind::Form("let")) => {
                 let bound = self.forms.get(&place.node).into_iter().flatten();
+                let bound = bound.filter(|k| !led.names.contains(k));
                 out.extend(bound.filter_map(|&k| {
                     let name = self.side.scoped.bindings[k].name;
                     let name = self.side.local(name, by_module);
                     (name != "_").then(|| Kind::Let(name, self.cells.contains(&k)))
                 }));
             }
+            Some(_) if led.prevs.contains(&place.node) => {}
             // Also what holds nothing: where the way from a literal leads on, no rule says which form of
             // those that are alike the swap finds, and the model stops there.
             Some(kind) => {
@@ -366,6 +385,14 @@ impl<'v> Forms<'v> {
     }
 }
 
+/// The two expressions that a hint names, whose bodies are a pair (SWAP-37).
+#[derive(Clone, Copy)]
+pub(super) struct Given {
+    pub(super) nodes: [usize; 2],
+    /// They are the values of two bindings.
+    pub(super) are_values: bool,
+}
+
 /// A body of the old version and the one of the new version that the swap finds for it, with what it
 /// finds in them.
 pub(super) struct Found<'v> {
@@ -375,6 +402,7 @@ pub(super) struct Found<'v> {
     forms: Result<HashMap<(usize, Kind<'v>), usize>, &'static str>,
     /// The node of each call and each `for-each` that is found again, and that of the new one.
     calls: Result<HashMap<usize, usize>, &'static str>,
+    given: Option<Given>,
     by_module: bool,
 }
 
@@ -384,6 +412,7 @@ impl<'v> Found<'v> {
         codes: &mut Codes,
         versions: [&Version<'v>; 2],
         bodies: [Rc<Body<'v>>; 2],
+        given: Option<Given>,
         by_module: bool,
         is_between: bool,
     ) -> Found<'v> {
@@ -391,6 +420,7 @@ impl<'v> Found<'v> {
             bodies,
             forms: Err(FAULT),
             calls: Err(FAULT),
+            given,
             by_module,
         };
         let forms = match out.forms_inside(codes, versions, is_between) {
@@ -441,7 +471,10 @@ impl<'v> Found<'v> {
                     true => &code.between,
                     false => &code.masked,
                 };
-                let masked = codes.of_a_form(version.side, node, |node| masked[node]);
+                let masked = match place.is_led {
+                    true => codes.word("_"),
+                    false => codes.of_a_form(version.side, node, |node| masked[node]),
+                };
                 for kind in kinds {
                     all[side].push(Form { kind, place: k });
                     unnamed[side].push(Unnamed {
@@ -490,9 +523,22 @@ impl<'v> Found<'v> {
     ) -> Result<HashMap<usize, usize>, &'static str> {
         let (mut calls, mut unnamed) = ([Vec::new(), Vec::new()], [Vec::new(), Vec::new()]);
         let mut classes = HashMap::new();
+        // The instances of two calls that a hint names are the same, whatever they call (SWAP-37).
+        let given = self.given.filter(|of| {
+            let is_one = |side: usize| {
+                let node = of.nodes[side];
+                let place = self.bodies[side].place_of(node);
+                place.is_some_and(|k| !self.bodies[side].places[k].is_led)
+                    && versions[side].operator(node).is_some()
+            };
+            !of.are_values && is_one(OLD) && is_one(NEW)
+        });
         for side in [OLD, NEW] {
             let version = versions[side];
             for (k, place) in self.bodies[side].inside() {
+                if place.is_led || given.is_some_and(|of| of.nodes[side] == place.node) {
+                    continue;
+                }
                 let Some(of) = version.operator(place.node) else {
                     continue;
                 };
@@ -522,9 +568,10 @@ impl<'v> Found<'v> {
         });
         found.map(|pairs| {
             let found = unnamed[OLD].iter().zip(&pairs.to);
-            found
-                .filter_map(|(call, to)| Some((call.node, unnamed[NEW][(*to)?].node)))
-                .collect()
+            let found =
+                found.filter_map(|(call, to)| Some((call.node, unnamed[NEW][(*to)?].node)));
+            let given = given.map(|of| (of.nodes[OLD], of.nodes[NEW]));
+            found.chain(given).collect()
         })
     }
 
@@ -622,10 +669,16 @@ impl<'v> Found<'v> {
         let Some(sort) = versions[OLD].sort(here.node) else {
             return Err(FAULT);
         };
-        let (Part::Value, Some(bound), Some(around)) = (here.part, here.bound, here.around) else {
+        let new = &self.bodies[NEW];
+        let (Part::Value, Some(bound)) = (here.part, here.bound) else {
             return self.form(place, sort);
         };
-        let new = &self.bodies[NEW];
+        let Some(around) = here.around else {
+            // The value of a binding that a hint names, and in the new version that of the other one.
+            let there = self.given.map(|of| of.nodes[NEW]);
+            let there = there.filter(|&value| versions[NEW].sort(value) == Some(sort));
+            return Ok(there.and_then(|value| new.place_of(value)));
+        };
         let there = self.binder(versions, around, bound.name, Names::All)?;
         let value = there.and_then(|there| new.value(new.places[there].node, bound.name));
         let there = value.filter(|&value| versions[NEW].sort(value) == Some(sort));

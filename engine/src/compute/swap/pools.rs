@@ -19,6 +19,7 @@ use crate::compute::collections::{ELEMENTS, MOST_ELEMENTS, count};
 use crate::compute::literal::literal;
 use crate::compute::operators;
 use crate::compute::raster::size_of;
+use crate::part::FAULT;
 use crate::read::Bracket;
 use crate::scope::{Declared, Role, Target};
 use crate::stored::SHAPES;
@@ -178,7 +179,8 @@ impl Sized {
 #[derive(Default)]
 pub(super) struct Ways {
     pub(super) calls: Calls,
-    traced: HashMap<In, Traced>,
+    /// Each as the code of this number has it.
+    traced: HashMap<(usize, In), Traced>,
     visits: usize,
 }
 
@@ -344,15 +346,17 @@ impl Ways {
                 None => Vec::new(),
             };
             let before = todo.len();
-            todo.extend(parts.iter().filter(|part| !self.traced.contains_key(part)));
+            todo.extend(parts.iter().filter(|part| !self.traced.contains_key(&(version.number, **part))));
             if todo.len() > before {
                 continue;
             }
             todo.pop();
-            if self.traced.contains_key(&of) {
+            if self.traced.contains_key(&(version.number, of)) {
                 continue;
             }
-            let known: Vec<Traced> = parts.iter().map(|part| self.traced[part]).collect();
+            let known: Vec<Traced> = (parts.iter())
+                .map(|&part| self.traced[&(version.number, part)])
+                .collect();
             let traced = match (&known[..], side.tree.leaf(node)) {
                 (&[given], Some(_)) => given,
                 (_, Some(text)) if side.is_a_literal(node) => Traced {
@@ -375,9 +379,9 @@ impl Ways {
                     number: None,
                 },
             };
-            self.traced.insert(of, traced);
+            self.traced.insert((version.number, of), traced);
         }
-        self.traced[&of]
+        self.traced[&(version.number, of)]
     }
 
     /// The code of all that a value may depend on.
@@ -451,6 +455,8 @@ pub(super) struct Refitted {
 pub(super) struct Refit<'r, 'v> {
     pub(super) codes: &'r mut Codes,
     pub(super) versions: [&'r Version<'v>; 2],
+    /// The two versions with all names that hints give (SWAP-46), where there are any: the model leaves out some.
+    pub(super) by_the_rules: Option<[&'r Version<'v>; 2]>,
     pub(super) ways: &'r mut [Ways; 2],
     /// The island is one with `:replicate :exact`.
     pub(super) exact: bool,
@@ -483,11 +489,21 @@ impl Refit<'_, '_> {
         if !column.data.any_within(lanes, None, types, &holds_one) {
             return Ok(out);
         }
-        let mut written = |side: usize| {
-            let version = self.versions[side];
+        let mut written = |side: usize, version: &Version<'_>| {
             self.ways[side].written(self.codes, version, begins[side], pools.is_some())
         };
-        let (old, new) = (written(OLD)?, written(NEW)?);
+        let [before, now] = self.versions;
+        let (old, new) = (written(OLD, before)?, written(NEW, now)?);
+        let is_same = |(old, new): (&Written, &Written)| {
+            old.size.code == new.size.code && old.ring == new.ring
+        };
+        let are_same = old.len() == new.len() && old.iter().zip(&new).all(is_same);
+        if let (Some([before, now]), true) = (self.by_the_rules, are_same) {
+            let (old, new) = (written(OLD, before)?, written(NEW, now)?);
+            if !old.iter().zip(&new).all(is_same) {
+                return Err(FAULT);
+            }
+        }
         let side_of = |of: &[Written]| {
             let sides: HashSet<bool> = of.iter().map(|of| of.on_the_gpu).collect();
             sides
@@ -504,10 +520,6 @@ impl Refit<'_, '_> {
                 pools.kinds[lane].on_the_gpu = is_there;
             }
         }
-        let is_same = |(old, new): (&Written, &Written)| {
-            old.size.code == new.size.code && old.ring == new.ring
-        };
-        let are_same = old.len() == new.len() && old.iter().zip(&new).all(is_same);
         if pools.is_none() {
             return if are_same { Ok(out) } else { Err(SHAPES) };
         }

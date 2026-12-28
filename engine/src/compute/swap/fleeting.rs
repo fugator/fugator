@@ -196,8 +196,13 @@ impl<'v> Swap<'v, '_> {
         if self.looks {
             return Ok(());
         }
+        if self.goes_by_a_hint(lying, of) {
+            return Ok(());
+        }
         let firm = self.is_a_loss(lying, of, column)?;
-        self.lost = self.lost.max(firm);
+        if !self.is_handed(lying, of) {
+            self.lost = self.lost.max(firm);
+        }
         if firm < Firm::Yes {
             self.left.push(Light { of, lying, firm });
         }
@@ -743,7 +748,7 @@ impl<'v> Swap<'v, '_> {
 
     /// The bits of the elements that this instance has, if it is one of a `for-each`, find no place. Gives where the
     /// cells of the instance lie.
-    fn loses_the_elements(
+    pub(super) fn loses_the_elements(
         &mut self,
         lying: Lying,
         call: usize,

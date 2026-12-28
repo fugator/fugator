@@ -88,9 +88,24 @@ pub(super) struct Place<'v> {
     pub(super) is_stateless: bool,
     /// It is a step in which a sequence can stand, in what lies between these: a body of its own (STEP-41).
     pub(super) is_a_step: bool,
+    /// A hint names it, and so it takes no part here (SWAP-36).
+    pub(super) is_led: bool,
 }
 
 impl<'v> Place<'v> {
+    fn top(node: usize) -> Self {
+        Place {
+            node,
+            branches: 0,
+            bound: None,
+            part: Part::Other,
+            around: None,
+            is_stateless: false,
+            is_a_step: false,
+            is_led: false,
+        }
+    }
+
     /// The spot of a name that the form at this place binds.
     pub(super) fn spot(&self, name: &'v str) -> Spot<'v> {
         Spot {
@@ -114,6 +129,20 @@ pub(super) struct Body<'v> {
     values: HashMap<(usize, &'v str), usize>,
     /// The name of the operator whose body it is.
     operator: Option<&'v str>,
+    /// What a hint names in it.
+    led: Led,
+}
+
+/// What hints name in a body: none of it takes part in the other steps (SWAP-36).
+#[derive(Clone, Default)]
+pub(super) struct Led {
+    /// The expressions, and whether a hint names one as a branch: the bit of a branch that is named as a call or a form
+    /// belongs to the form around it.
+    pub(super) nodes: HashMap<usize, bool>,
+    /// The bindings of the cells that it names or that hold the value of what it names (SWAP-51).
+    pub(super) names: HashSet<usize>,
+    /// The same of each `prev` that looks back at no name.
+    pub(super) prevs: HashSet<usize>,
 }
 
 /// The names that a body binds.
@@ -139,30 +168,64 @@ pub(super) struct Walker<'v, 'c> {
     /// Modules are told apart by their names and not by their numbers in the block.
     pub(super) by_module: bool,
     pub(super) branches: &'c mut Branches,
+    pub(super) led: Led,
 }
 
 impl<'v> Walker<'v, '_> {
+    /// The body of the expression at this node, the value of a binding that a hint names and that has this name in the new
+    /// version (SWAP-37).
+    pub(super) fn walk_a_value(self, node: usize, name: &'v str) -> Body<'v> {
+        let mut out = Body::default();
+        let spot = Spot {
+            branches: 0,
+            outer: None,
+            name,
+        };
+        // Its `let` stands around the body.
+        let [all, _] = &mut out.names;
+        all.at.entry(spot).or_default().push(usize::MAX);
+        all.by_name.insert(name, (1, spot));
+        let root = Place {
+            bound: Some(spot),
+            part: Part::Value,
+            ..Place::top(node)
+        };
+        self.walk_on(out, vec![root])
+    }
+
     /// The body of these expressions, each of which is this; `head` is the `defisland` or the `for-each` whose names
     /// they see.
-    pub(super) fn walk(mut self, head: Option<usize>, roots: &[usize], part: Part) -> Body<'v> {
+    pub(super) fn walk(self, head: Option<usize>, roots: &[usize], part: Part) -> Body<'v> {
         let mut out = Body::default();
-        let top = |node: usize| Place {
-            node,
-            branches: 0,
-            bound: None,
-            part: Part::Other,
-            around: None,
-            is_stateless: false,
-            is_a_step: false,
-        };
         if let Some(head) = head {
             let part = Part::Head;
-            self.enter(&mut out, Place { part, ..top(head) });
+            let head = Place {
+                part,
+                ..Place::top(head)
+            };
+            self.enter(&mut out, head);
         }
         let roots = roots.iter().rev();
-        let roots = roots.map(|&root| Place { part, ..top(root) });
-        let mut todo: Vec<Place<'v>> = roots.collect();
+        let roots = roots.map(|&root| Place {
+            part,
+            ..Place::top(root)
+        });
+        self.walk_on(out, roots.collect())
+    }
+
+    /// The body with what lies in these places, the first of which is the last one here.
+    fn walk_on(mut self, mut out: Body<'v>, mut todo: Vec<Place<'v>>) -> Body<'v> {
         while let Some(place) = todo.pop() {
+            if let Some(&is_a_branch) = self.led.nodes.get(&place.node) {
+                if place.part == Part::Branch && !is_a_branch {
+                    out.at.insert(place.node, out.places.len());
+                    out.places.push(Place {
+                        is_led: true,
+                        ..place
+                    });
+                }
+                continue;
+            }
             if self.steps.is_some_and(|steps| steps.contains(&place.node)) {
                 // The bit of a branch lies at its place.
                 if place.part == Part::Branch {
@@ -182,6 +245,7 @@ impl<'v> Walker<'v, '_> {
             self.inside(&mut out, place, number, &mut todo);
             todo[first..].reverse();
         }
+        out.led = self.led;
         out
     }
 
@@ -214,7 +278,7 @@ impl<'v> Walker<'v, '_> {
         let within = !is_a_loop || place.part == Part::Head;
         for &k in self.forms.get(&place.node).into_iter().flatten() {
             let name = self.name(&scoped.bindings[k]);
-            if name == "_" {
+            if name == "_" || self.led.names.contains(&k) {
                 continue;
             }
             let spot = place.spot(name);
@@ -282,11 +346,7 @@ impl<'v> Walker<'v, '_> {
             Some("for-each") => &children[..2],
             _ => children,
         };
-        let first = match role {
-            Role::Fade { branches, .. } => children.len() - branches.len(),
-            Role::States { groups, .. } => children.len() - groups.len(),
-            _ => 2,
-        };
+        let first = self.side.first_case(place.node);
         // The brackets of a `for-each` hold its key.
         let of_the_brackets = tree.parent(place.node).map(|of| &scoped.roles[of]);
         let key = match of_the_brackets {
@@ -339,11 +399,43 @@ impl<'v> Walker<'v, '_> {
     }
 }
 
+impl Side<'_> {
+    /// Which part of a form with cases is the first of them.
+    fn first_case(&self, node: usize) -> usize {
+        let children = self.tree.children(node);
+        match &self.scoped.roles[node] {
+            Role::Fade { branches, .. } => children.len() - branches.len(),
+            Role::States { groups, .. } => children.len() - groups.len(),
+            _ => 2,
+        }
+    }
+
+    /// Whether a branch stands at this node.
+    pub(super) fn is_a_branch(&self, node: usize) -> bool {
+        let Some(form) = self.tree.parent(node) else {
+            return false;
+        };
+        let mut children = self.tree.children(form).iter();
+        let at = children.position(|&child| child == node);
+        let at = at.expect("it stands in the form around it");
+        match self.tree.head(form) {
+            Some("if" | "when") => at > 1,
+            Some("match" | "xfade" | "states") => at >= self.first_case(form),
+            _ => false,
+        }
+    }
+}
+
 impl<'v> Body<'v> {
     /// The places in it, each with its number.
     pub(super) fn inside(&self) -> impl Iterator<Item = (usize, &Place<'v>)> {
         let places = self.places.iter().enumerate();
         places.filter(|(_, place)| place.part != Part::Head)
+    }
+
+    /// What hints name in it.
+    pub(super) fn led(&self) -> &Led {
+        &self.led
     }
 
     /// The place of a node of this body.

@@ -80,10 +80,7 @@ impl Session {
         confirm: bool,
     ) -> Result<Option<Self>, &'static str> {
         let sides = [from.side(), to.side()];
-        let hints = said(sides)?.hints;
-        if !hints.are_none() {
-            return Err(crate::part::HINTS);
-        }
+        let hints = Rc::new(said(sides)?.hints);
         self.post.fits(sides)?;
         let mut session = Session::begin(to, self.number, self.now(), true)?;
         let mut lost = Firm::No;
@@ -109,7 +106,7 @@ impl Session {
                 body: &bodies[k],
                 is_guarded: is_guarded[k],
             });
-            let of_island = carried(sides, roots, &before.cells, before.exact)?;
+            let of_island = carried(sides, roots, &before.cells, before.exact, &hints)?;
             // Only `main` has state on the GPU, and to it the model comes first.
             if let Some(reason) = of_island.untold.filter(|_| !confirm) {
                 return Err(reason);
