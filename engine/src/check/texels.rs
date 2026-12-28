@@ -12,6 +12,7 @@ use super::types::{ANY, Name, STRING, Shape, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT};
 
+use crate::part::FAULT;
 use crate::scope::{Dimensions, Holder, Role};
 
 /// How deep a type may be of which one use in a GPU body takes each part from either side.
@@ -99,7 +100,7 @@ impl Checker<'_, '_> {
 
     /// Whether the texels of a raster can have the type (RASTER-90): in the body of a definition, a type variable
     /// too that its signature puts behind that of a raster (RASTER-88). What is open is no other type yet.
-    pub(super) fn is_a_texel_type(&self, of: Type) -> bool {
+    pub(super) fn is_a_texel_type(&mut self, of: Type) -> bool {
         match self.types.name(of) {
             None => true,
             Some(Name::Rigid(variable)) => self.scoped.variables[variable].of_texels,
@@ -107,12 +108,20 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// Whether this holds values of the type.
-    pub(super) fn is_held(&self, by: Holder, of: Type) -> bool {
+    /// Whether this holds values of the type. What hangs on a type with two definitions has no finding of its own (TYPE-36),
+    /// but the model takes what one of them says for it.
+    pub(super) fn is_held(&mut self, by: Holder, of: Type) -> bool {
         let written = self.types.written(of);
         // A type that the program does not name yet may be held everywhere (TYPE-35).
         let is_open = self.types.is_any(of) || self.types.name(of) == Some(Name::New);
-        is_open || written.is_some_and(|of| self.scoped.is_held(by, &of))
+        if is_open {
+            return true;
+        }
+        let is_held = written.map_or(Some(false), |of| self.scoped.is_held(by, &of));
+        if is_held.is_none() {
+            self.unstated.get_or_insert(FAULT);
+        }
+        is_held != Some(false)
     }
 
     /// What stands as the texels of a raster at this node has a texel type (GPU-84). What the delegate of a
