@@ -16,6 +16,7 @@ use fugator::lighting::Lighting;
 use fugator::media::Media;
 use fugator::mode::Mode;
 use fugator::picture::Picture;
+use fugator::touch::{Place, Touched};
 use fugator::{Outcome, Program, Recording, run};
 use fugator::{Size, Value};
 use fugator_media::Files;
@@ -29,6 +30,9 @@ const PROGRAM: &str = "\
 
 /// The picture in the file `foto.png`.
 const PHOTO: &str = "(generate (rel 1.0) (fn [p] p.uv.x))";
+
+/// A number at which the engine stops: it holds no list of so many.
+const MANY: &str = "(float (sum (range 2000000000)))";
 
 /// How long a test waits for what is to come.
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -251,11 +255,15 @@ fn a_program_with_an_error_waits_for_the_next() {
     );
 }
 
+/// [`PROGRAM`], at which the engine stops after a few ticks.
+fn stopping() -> String {
+    PROGRAM.replace("(* l (+", &format!("(* (if (> n 3) {MANY} l) (+"))
+}
+
 /// Where the engine stops, the next program that is saved begins, and has a recording of its own.
 #[test]
 fn after_a_stop_another_one_begins() {
-    // The engine lacks what stands in the branch, or the number leaves the finite ones there.
-    let stops = PROGRAM.replace("(* l (+", "(* (if (> n 3) (/ l 0.0) l) (+");
+    let stops = stopping();
     let mut performance = Performance::of("stops", &stops);
     performance.until(|news, _| matches!(news.last(), Some(News::Ended(_))));
     performance.saves(PROGRAM);
@@ -274,7 +282,7 @@ fn after_a_stop_another_one_begins() {
 /// Where the engine has stopped, the program can also begin anew without a change.
 #[test]
 fn a_program_begins_anew_when_asked() {
-    let stops = PROGRAM.replace("(* l (+", "(* (if (> n 3) (/ l 0.0) l) (+");
+    let stops = stopping();
     let mut performance = Performance::of("again", &stops);
     performance.until(|news, _| matches!(news.last(), Some(News::Ended(_))));
     performance.news.clear();
@@ -353,7 +361,8 @@ fn played(call: &Call, count: usize) -> Vec<Picture> {
     };
     let mut pictures = Vec::new();
     let begun = Instant::now();
-    let mut keep = |_, picture| {
+    let mut keep = |_, taken: command::Taken| {
+        let picture = taken.seen();
         if pictures.last() != Some(&picture) {
             pictures.push(picture);
         }
@@ -382,7 +391,8 @@ fn played(call: &Call, count: usize) -> Vec<Picture> {
 #[test]
 fn films_photos_and_sounds_are_there_in_every_performance() {
     let later = WITH_FILES.replace("(seconds 0.0)", "(seconds 1.0)");
-    let stops = WITH_FILES.replace("(seconds 0.0)", "(seconds (if (> n 9) (/ 0.0 0.0) 0.0))");
+    let stopping = format!("(seconds (if (> n 9) {MANY} 0.0))");
+    let stops = WITH_FILES.replace("(seconds 0.0)", &stopping);
     // Without that part of the engine nobody reads them.
     let mut without = Performance::with("no-files", WITH_FILES, true, Parts::default());
     let nothing = without.until(|_, latest| latest.is_some()).unwrap();
@@ -494,6 +504,38 @@ fn the_keys_of_the_window_are_for_a_keyboard() {
     performance.closed();
 }
 
+/// DEVICE-32: the program hears the fingers on the picture of the output that the window shows, as long as it has a
+/// `Touch`.
+#[test]
+fn the_fingers_on_the_picture_are_for_a_touch() {
+    let down = |output: String| Touched::Down {
+        finger: 1,
+        output,
+        at: Place {
+            at: [1.0, 1.0],
+            size: [2, 2],
+        },
+    };
+    let program = format!("(Touch t)\n{PHOTO}");
+    let parts = Parts {
+        media: Some(files),
+        ..Parts::default()
+    };
+    let mut performance = Performance::in_mode(Mode::Develop, "finger", &program, true, parts);
+    performance.until(|_, latest| latest.is_some_and(|of| of.sees.is_some()));
+    let output = performance.performer.output().unwrap();
+    // Whether a program hears it shows only after its first tick of `show`.
+    while !performance.performer.is_touched(down(output.clone())) {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let is_pressed = |of: &News| match of {
+        News::Told(Told::Heard { line, .. }) => line.starts_with("t pressed"),
+        _ => false,
+    };
+    performance.until(|news, _| news.iter().any(is_pressed));
+    performance.closed();
+}
+
 /// FALLBACK-05: where a program computes but gives no picture, what stands behind `:fallback` stays to be seen with each of
 /// its ticks. While someone works on it that is its value, also where the version before was a picture.
 #[test]
@@ -552,7 +594,7 @@ fn a_wall_without_new_pictures_falls_back() {
         media: Some(files),
         ..Parts::default()
     };
-    let stops = of("(if (> n 9) (/ 1.0 0.0) 1.0)");
+    let stops = of(&format!("(if (> n 9) {MANY} 1.0)"));
     let mut performance = Performance::in_mode(Mode::Show, "wall", &stops, true, parts);
     let shown = |of: &str| rehearsed(of, 1).remove(0).unwrap().rgba();
     let [white, black] =

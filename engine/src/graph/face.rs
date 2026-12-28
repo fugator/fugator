@@ -10,7 +10,7 @@
 
 use super::diagram::Diagram;
 use super::drawing::Mark;
-use super::layout::Point;
+use super::layout::{Point, Rect};
 use super::look::{SMALL, WIDE};
 use super::score::Score;
 use super::{Entry, Inside, Kind, Node};
@@ -74,6 +74,9 @@ pub(super) struct Face {
     pub pins: Vec<Option<f64>>,
     /// How far to the right the inputs with a pin reach.
     pub pinned: f64,
+    /// Where what stands at each input lies, so that one can let go of a wire over it; none for the inputs that have
+    /// a name inside a region.
+    pub slots: Vec<Option<Rect>>,
     /// What is seen in it, if it is open, with its place.
     pub shown: Option<(Point, Shown)>,
     /// The row in which a `states` says what it holds, below everything else of its node.
@@ -154,6 +157,7 @@ fn cut(text: &str, longest: usize) -> String {
 pub(super) fn of(node: &Node) -> Face {
     let mut face = Face {
         pins: vec![None; node.inputs.len()],
+        slots: vec![None; node.inputs.len()],
         ..Face::default()
     };
     let inline = |k: &usize| {
@@ -206,7 +210,14 @@ pub(super) fn of(node: &Node) -> Face {
             if !written.is_empty() {
                 face.put(at, base, Role::Value, written);
             }
+            let from = x - APART / 2.0;
             x = reaches.max(x + wide) + APART;
+            face.slots[k] = Some(Rect {
+                x: from,
+                y: 0.0,
+                width: x - APART / 2.0 - from,
+                height: y + 5.0,
+            });
             if input.of != Entry::Value {
                 face.pinned = x;
             }
@@ -217,12 +228,19 @@ pub(super) fn of(node: &Node) -> Face {
         y += SMALL_LINE;
         right = right.max(EDGE + small(&text));
         face.put(EDGE, y - 4.0, role, text);
+        y
     };
     for (k, input) in node.inputs.iter().enumerate() {
         if input.of == Entry::Value && !inline(&k) {
             let name = input.name.as_deref().unwrap_or_default();
             let written = short(&input.written, LONGEST_LINE);
-            line(&mut face, Role::Line, format!("{name} {written}"));
+            let y = line(&mut face, Role::Line, format!("{name} {written}"));
+            face.slots[k] = Some(Rect {
+                x: 0.0,
+                y: y - SMALL_LINE,
+                width: 2.0 * EDGE + small(&format!("{name} {written}")),
+                height: SMALL_LINE,
+            });
         }
     }
     // The score of a declaration stands in the place of its text.

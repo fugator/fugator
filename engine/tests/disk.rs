@@ -355,6 +355,23 @@ fn a_log_is_read_as_it_was_sent() {
     }
 }
 
+/// DEVICE-99: a record with a number that is not finite is no line, and that is told once.
+#[test]
+fn a_log_takes_no_number_that_is_not_finite() {
+    let folder = Folder::new("not-finite");
+    let line = "(Zeile :name \"b\" :zahl 1.5)";
+    let with = |numbers: [&str; 2]| {
+        let [a, c] = numbers.map(|x| format!("(Zeile :name \"a\" :zahl {x})"));
+        logs(FIELDS, &format!("{a} {line} {c}"), ":time false")
+    };
+    let told = folder.performed(&with(["(/ -1.0 0.0)", "(/ 0.0 0.0)"]), 2);
+    assert_eq!(missed(&told).len(), 1);
+    let written = folder.read("log/p.csv");
+    fs::remove_file(folder.0.join("log/p.csv")).unwrap();
+    folder.performed(&logs(FIELDS, line, ":time false"), 2);
+    assert_eq!(written, folder.read("log/p.csv"));
+}
+
 /// FILE-78, FILE-82, FILE-97: the first column says when; a file with other columns, or that is no table, goes out of
 /// the way.
 #[test]
@@ -547,6 +564,25 @@ fn a_file_that_is_missing_is_a_hint() {
     assert_eq!(hints(&rehearsed_in(&project)), [2, 4]);
     folder.write("b.json", "2");
     assert_eq!(hints(&rehearsed_in(&project)), [4]);
+}
+
+/// FILE-72: what is no text names no file, so none is missing, and there are the findings of the program alone.
+#[test]
+fn what_is_no_path_names_no_file() {
+    let folder = Folder::new("no-path");
+    for word in ["3", "bild"] {
+        for source in [
+            "(File a :file _ :type Int :else 0)",
+            "(Image a :file _)",
+            "(Images a :folder _)",
+            "(Folder a :folder _)",
+        ] {
+            let text = format!("{}\n0", source.replace('_', word));
+            let findings = rehearsed_in(&folder.project(&text));
+            assert!(!findings.is_empty(), "{text}");
+            assert_eq!(findings, rehearsed_in(&project(&text)), "{text}");
+        }
+    }
 }
 
 /// FILE-72 with FILE-44, FILE-56 and FILE-58: so is one at a file that does not hold what the program takes it for.

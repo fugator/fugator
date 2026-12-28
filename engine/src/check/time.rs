@@ -13,7 +13,7 @@ use crate::time::Moment;
 /// The box of the model at `event-id`: what an event is, it does not know.
 const EVENT_IDS: &str = "event-ids";
 
-impl Checker<'_, '_> {
+impl<'a> Checker<'_, 'a> {
     /// One of the names the language gives a value, or a field path on it: no time holds a field.
     pub(super) fn moment(&mut self, id: usize, moment: Moment) -> Type {
         let of = self.declared(&moment.declared());
@@ -59,21 +59,31 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// Of a type without `Hash` the functions of random numbers make nothing (RAND-05, IFACE-25).
+    /// Of a type without `Hash` the functions of random numbers make nothing (RAND-05, IFACE-25). In a GPU body a value on
+    /// the GPU counts as its texel, as a part of a pair too, so what has it only there is a finding on the top level alone
+    /// (GPU-79).
     pub(super) fn mixes(&mut self, of: Type, node: usize, call: usize) {
-        if !self.has(Common::Hash, of, call) {
-            let (line, _) = self.blamed(node, MISFIT);
-            self.report(MISFIT, line);
-            self.give_up(&[of]);
-        } else {
-            self.mixed_later(of);
+        let inside = self.types.in_a_gpu_body(of);
+        if !self.types.is_open(inside) && !self.has(Common::Hash, of, call) {
+            if self.has(Common::Hash, inside, call) {
+                self.sides.push((node, MISFIT));
+            } else {
+                let (line, _) = self.blamed(node, MISFIT);
+                self.report(MISFIT, line);
+                self.give_up(&[of]);
+            }
         }
+        self.mixed_again(of, Later::Mixed { of, node, call });
     }
 
-    /// Asks once more for the parts of a pair that are not known yet.
-    fn mixed_later(&mut self, of: Type) {
-        if self.types.name(of) == Some(Name::Pair) && !self.types.open_but_numbers(of).is_empty() {
-            self.soon(Later::PartsOfAMix { of });
+    /// A pair has `Hash` as long as nothing says what a part of it is (DATA-07): this asks again once something says it.
+    fn mixed_again(&mut self, of: Type, asks: Later<'a>) {
+        let open = self.types.open_but_numbers(of);
+        if !open.is_empty() {
+            self.soon(Later::Again {
+                open,
+                asks: Box::new(asks),
+            });
         }
     }
 
@@ -84,7 +94,7 @@ impl Checker<'_, '_> {
         } else if !self.has(Common::Hash, of, call) {
             self.mismatched((of, call));
         } else {
-            self.mixed_later(of);
+            self.mixed_again(of, Later::PartOfAnId { of, call });
         }
     }
 }

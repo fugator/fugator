@@ -9,15 +9,12 @@ use super::Walk;
 use super::cells::Key;
 use super::lifted::one_of;
 use super::vertex::numbers;
-use crate::check::NON_FINITE;
+use crate::Size;
 use crate::column::{Data, Extent, Names, Of, Raster};
-use crate::draw::{
-    self, Band, Blend, FAR, FieldDrawn, Hit, Kind, MANY, MIDDLE, ONE, PROBES, Rays, Watched,
-};
+use crate::draw::{self, Band, Blend, FAR, FieldDrawn, Hit, Kind, MANY, MIDDLE, ONE, PROBES, Rays};
 use crate::half::half;
 use crate::library::Vector;
 use crate::scope::{Drawing, OUTPUT_SIZE, Says};
-use crate::{Lack, Size};
 
 /// The field of the depths (DRAW-48), and that of a colour where the target has more fields than one.
 const DEPTH: &str = "depth";
@@ -95,27 +92,6 @@ enum Onto {
 }
 
 impl Walk<'_, '_, '_> {
-    /// Whether a drawing names behind `:blend` in some lane a way to mix that there is not: then it has no value there
-    /// (DRAW-96).
-    pub(super) fn mixes_in_no_way(
-        &mut self,
-        instance: usize,
-        drawing: &Drawing,
-        active: &[bool],
-    ) -> bool {
-        let Some(node) = drawing.option(Says::Blend) else {
-            return false;
-        };
-        let Data::Keyword(words) = &self.computed((instance, node)).data else {
-            unreachable!("the checker gives it the type Keyword")
-        };
-        let fails = active.iter().zip(words);
-        let fails = fails.map(|(&on, word)| on && Blend::of(word).is_none());
-        let fails: Vec<bool> = fails.collect();
-        self.fails(&fails, &Lack::of("blend"));
-        fails.contains(&true)
-    }
-
     /// The target of a drawing in this lane, as it begins.
     pub(super) fn target(
         &mut self,
@@ -228,7 +204,7 @@ impl Target {
     }
 
     /// The target that `:into` names, whose rasters lie in this lane.
-    fn with_the_content(
+    pub(super) fn with_the_content(
         of: &Data,
         lane: usize,
         has_depth: bool,
@@ -390,13 +366,7 @@ impl Target {
     }
 
     /// Mixes the values of these hits, in their order, into the probes (DRAW-43).
-    pub(super) fn mix(
-        &self,
-        painting: &mut Painting,
-        hits: &[Hit],
-        values: &Data,
-        steps: &Watched,
-    ) {
+    pub(super) fn mix(&self, painting: &mut Painting, hits: &[Hit], values: &Data) {
         for (field, onto) in self.fields.iter().zip(&mut painting.onto) {
             // DRAW-91.
             let values = field
@@ -417,7 +387,7 @@ impl Target {
                         let onto = &mut probes[first..][..components.len()];
                         let opacity = is_a_color.then_some(value[3]);
                         let value = &value[..components.len()];
-                        self.blend.mix(hit.probes, onto, value, opacity, steps);
+                        self.blend.mix(hit.probes, onto, value, opacity);
                     }
                 }
                 Onto::One(held) => {
@@ -437,13 +407,12 @@ impl Target {
     }
 
     /// Takes the texels of a band whose shapes are all drawn (DRAW-42, DRAW-48).
-    pub(super) fn take(&mut self, painting: Painting, steps: &Watched) -> Result<(), &'static str> {
+    pub(super) fn take(&mut self, painting: Painting) -> Result<(), &'static str> {
         for (field, onto) in self.fields.iter_mut().zip(painting.onto) {
             let texels = match onto {
                 Onto::One(texels) => texels,
                 Onto::Many(probes) => {
-                    let mut means: Vec<f32> =
-                        probes.iter().map(|of| draw::mean(of, steps)).collect();
+                    let mut means: Vec<f32> = probes.iter().map(draw::mean).collect();
                     let (count, names) = match field.kind {
                         Kind::Vector(of) => (of.count, Some(of.names())),
                         _ => (1, None),
@@ -451,7 +420,7 @@ impl Target {
                     if field.kind == Kind::Vector(Vector::COLOR) {
                         // RASTER-50.
                         for mean in &mut means {
-                            *mean = half(*mean).ok_or(NON_FINITE)?;
+                            *mean = half(*mean);
                         }
                     }
                     let component =
@@ -518,7 +487,7 @@ impl Target {
     }
 
     /// The rays of a view through its probes.
-    pub(super) fn rays(&self, view: draw::View, steps: &Watched) -> Rays {
-        Rays::new(view, self.width, self.height, steps)
+    pub(super) fn rays(&self, view: draw::View) -> Rays {
+        Rays::new(view, self.width, self.height)
     }
 }

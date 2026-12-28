@@ -1,4 +1,4 @@
-//! What stands in a picture, a film, a sound or a folder of pictures (`87-files`), as far as a tick computes
+//! What stands in a picture, a film, a sound, a font or a folder of pictures (`87-files`), as far as a tick computes
 //! with it: how large it is, how long it lasts, which of its pictures stands at a time, and where a picture
 //! lies on a raster of another size.
 //!
@@ -7,7 +7,7 @@
 
 use std::any::Any;
 use std::collections::VecDeque;
-use std::fmt::Debug;
+use std::fmt::{self, Debug, Formatter};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -16,7 +16,7 @@ use crate::column::{Data, Extent, Raster};
 use crate::half::{from_bits, nearest};
 use crate::island::SECOND;
 use crate::late::Named;
-use crate::leaf::{self, Kind as Leaf, string_of};
+use crate::leaf::{self, Kind as Leaf, text_of};
 use crate::library::Vector;
 use crate::message::written;
 use crate::part::FAULT;
@@ -26,6 +26,9 @@ use crate::unicode::normal;
 
 /// The reason to stop at a file that is longer or larger than the engine counts.
 pub(crate) const LARGE: &str = "a larger film or picture than the engine counts";
+
+/// What has delivered a picture that stands in no file.
+const CAMERA: &str = "Camera";
 
 /// What a program reads of a source from a file (FILE-76).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -152,9 +155,17 @@ pub trait Picture: Sync {
 }
 
 /// The texels of a picture on a raster, whose channels are binary16, as those of every raster of colours (RASTER-50).
+#[derive(PartialEq)]
 pub struct Placed {
     size: [u32; 2],
     channels: [Vec<u16>; 4],
+}
+
+impl Debug for Placed {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        let [width, height] = self.size;
+        write!(f, "a picture on {width} x {height} texels")
+    }
 }
 
 impl Placed {
@@ -198,7 +209,8 @@ impl Placed {
             .map(|channel| from_bits(channel[at]))
     }
 
-    pub(crate) fn size(&self) -> [u32; 2] {
+    /// How large the raster is.
+    pub fn size(&self) -> [u32; 2] {
         self.size
     }
 
@@ -235,17 +247,16 @@ impl Placed {
         Placed { size, channels }
     }
 
-    fn raster(&self) -> Raster {
-        raster(self.size, self.channels().map(|channel| channel.collect()))
+    fn texels(&self) -> Data {
+        texels(self.size, self.channels().map(|channel| channel.collect()))
     }
 }
 
-/// A raster of colours with these channels.
-fn raster(size: [u32; 2], channels: [Row<f32>; 4]) -> Raster {
+/// The texels of a raster of colours with these channels.
+fn texels(size: [u32; 2], channels: [Row<f32>; 4]) -> Data {
     let [width, height] = size.map(|side| side as usize);
     let channels = channels.map(Data::Float).into();
-    let texels = Data::record(&Vector::COLOR.names(), channels, width * height);
-    Raster::new(Extent::of(&size), Rc::new(texels))
+    Data::record(&Vector::COLOR.names(), channels, width * height)
 }
 
 /// Which texels of a row of a picture each column of a raster shows.
@@ -415,6 +426,16 @@ pub trait Inside: Any + Debug + Send + Sync {
     }
 }
 
+/// What has come from a camera: one picture, which lies on its raster already.
+#[derive(Debug)]
+struct Seen(Arc<Placed>);
+
+impl Inside for Seen {
+    fn placed(&self, _number: usize, _onto: Onto) -> Option<Arc<Placed>> {
+        Some(Arc::clone(&self.0))
+    }
+}
+
 /// What a tick shows of a source.
 #[derive(Clone, Debug)]
 pub(crate) enum Shown {
@@ -450,12 +471,16 @@ impl OnARaster {
     pub(crate) fn raster(&self) -> Raster {
         let Onto { size: target, fit } = self.onto;
         let [width, height] = target.map(|side| side as usize);
+        let raster = |target: [u32; 2], channels| {
+            Raster::new(Extent::of(&target), Rc::new(texels(target, channels)))
+        };
         let clear = || [(); 4].map(|()| Row::from(vec![0.0; width * height]));
         let (number, size) = match &self.of {
             None => return raster(target, clear()),
             Some(Shown::Picture(number, inside)) => {
                 let placed = inside.placed(*number, self.onto);
-                return placed.map_or_else(|| raster(target, clear()), |of| of.raster());
+                let texels = placed.map_or_else(|| texels(target, clear()), |of| of.texels());
+                return Raster::new(Extent::of(&target), Rc::new(texels));
             }
             Some(Shown::Grey(number, size)) => (*number, *size),
         };
@@ -616,6 +641,52 @@ impl Medium {
         }
     }
 
+    /// A font. The engine sets a text with its own one still (LETTER-24), so that nobody asks what stands in it.
+    pub fn font() -> Medium {
+        Medium::new("Font")
+    }
+
+    /// A picture that a camera has delivered, on a raster as large as the program says (DEVICE-36). It takes the place
+    /// of a raster with the same texels, and half of its room.
+    pub(crate) fn seen(picture: Arc<Placed>) -> Medium {
+        Medium {
+            size: picture.size,
+            inside: Some(Arc::new(Seen(picture))),
+            ..Medium::new(CAMERA)
+        }
+    }
+
+    /// Whether a camera has delivered it, so that it stands for a raster.
+    pub(crate) fn is_seen(&self) -> bool {
+        self.kind == CAMERA
+    }
+
+    /// The texels of the raster for which it stands; none where nobody has delivered it.
+    pub(crate) fn texels(&self) -> Option<Rc<Data>> {
+        let inside = self.inside.as_ref().filter(|_| self.is_seen())?;
+        let onto = Onto {
+            size: self.size,
+            fit: Fit::Cover,
+        };
+        inside
+            .placed(1, onto)
+            .map(|picture| Rc::new(picture.texels()))
+    }
+
+    /// How many numbers of 32 bits have room where the texels lie that a camera has delivered.
+    pub(crate) fn numbers(&self) -> usize {
+        match self.is_seen() {
+            true => {
+                2 * self
+                    .size
+                    .iter()
+                    .map(|&side| side as usize)
+                    .product::<usize>()
+            }
+            false => 0,
+        }
+    }
+
     /// What stands in it, for whoever has put it there.
     pub fn inside(&self) -> Option<&Arc<dyn Inside>> {
         self.inside.as_ref()
@@ -647,7 +718,7 @@ impl Medium {
                 in_decimals([seconds as i64, digits as i64])
             );
         }
-        if self.kind != "Sound" {
+        if !matches!(self.kind, "Sound" | "Font") {
             let [width, height] = self.size;
             line += &format!(" :size {width} {height}");
         }
@@ -722,10 +793,7 @@ impl Medium {
                     }
                 }
                 word @ (":names" | ":unreadable") => {
-                    let texts = values.iter().map(|&value| {
-                        let text = tree.leaf(value)?;
-                        (leaf::kind(text) == Leaf::String).then(|| string_of(text))
-                    });
+                    let texts = values.iter().map(|&value| text_of(tree.leaf(value)?));
                     let Some(texts) = texts.collect::<Option<Vec<String>>>() else {
                         return Ok(None);
                     };
@@ -742,6 +810,7 @@ impl Medium {
             "Image" => has == [true, false, false, false],
             "Images" => has == [true, false, false, true],
             "Video" => has == [true, true, true, false],
+            "Font" => has == [false; 4],
             _ => has == [false, false, true, false],
         };
         if !is_whole {
@@ -766,6 +835,7 @@ impl Medium {
                 let rate = (rate * 1000.0).round() / 1000.0;
                 format!("{width} x {height}, {rate} pictures a second, {seconds:.2} s")
             }
+            "Font" => "a font".to_string(),
             _ => format!("{seconds:.2} s"),
         }
     }

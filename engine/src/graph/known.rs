@@ -459,6 +459,12 @@ pub(super) fn reading(tree: &Tree, meanings: &Meanings, node: usize) -> Option<S
             named_by(tree, node).map(|(_, name)| name.to_string())
         }
         "port" => (words.len() > 1).then(|| words[..2].join(".")),
+        "layout" | "text" => {
+            // The font that it names (LETTER-06).
+            let mut children = tree.children(node).iter();
+            children.find(|&&k| tree.keyword(k) == Some(":font"))?;
+            tree.name(*children.next()?).map(str::to_string)
+        }
         "rel" => Some(head.to_string()),
         // FADE-32, FADE-44, STEP-09, STEP-13, STEP-15: what blends or waits counts its time.
         "xfade" => counts(&[":time"]),
