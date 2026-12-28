@@ -1344,8 +1344,9 @@ impl Turn<'_> {
         }
     }
 
-    /// Whether the model takes this start value where the reader has one of its own: at the samples of a microphone it
-    /// takes none that is finite, as the port carries a sound to it, and the reader has samples (FILE-19).
+    /// Whether the model takes this start value where the reader has one of its own. The port of a microphone carries a
+    /// sound to it and the reader has samples (FILE-19): it takes only silence, or a value that is not finite, for which
+    /// silence stands (FINITE-18).
     pub(crate) fn hears(
         &self,
         scoped: &Scoped,
@@ -1356,8 +1357,17 @@ impl Turn<'_> {
         if read.init.is_none() || !scoped.outside.sources.is_a_microphone(output) {
             return Ok(());
         }
-        let mut lanes = 0..start.active.len();
-        match lanes.any(|lane| start.active[lane] && is_finite(&start.value(lane))) {
+        let is_loud = |sample: &Value| *sample != Value::Float(0.0);
+        let is_heard = |value: Value| match &value {
+            Value::Stereo(sides) => sides.iter().any(is_loud),
+            sample => is_loud(sample),
+        };
+        let mut starts = (0..start.active.len()).filter(|&lane| start.active[lane]);
+        let is_heard = starts.any(|lane| {
+            let value = start.value(lane);
+            is_finite(&value) && is_heard(value)
+        });
+        match is_heard {
             true => Err(FAULT),
             false => Ok(()),
         }

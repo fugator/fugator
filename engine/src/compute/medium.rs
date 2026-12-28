@@ -106,10 +106,17 @@ pub(super) fn silence(lanes: usize) -> Vec<Rc<[Voice]>> {
 }
 
 impl<'t> Walk<'t, '_, '_> {
-    /// `(silence)` (FILE-21).
-    pub(super) fn compute_silence(&self, active: Mask) -> Column {
-        let silent = self.silent_sample(&active);
-        silent.unwrap_or_else(|| Column::new(Data::Audio(silence(active.len())), active))
+    /// `(silence)` (FILE-21). In the start value of an output it is of the type of that output. To the model it is a sound
+    /// there for whoever has no samples, also where the output has some.
+    pub(super) fn compute_silence(&self, id: usize, active: Mask) -> Result<Column, &'static str> {
+        if let Some(silent) = self.silent_sample(&active) {
+            return Ok(silent);
+        }
+        let clocks = self.scoped.outside.clocks.get(&id);
+        match clocks.is_some_and(|clocks| clocks.whole) {
+            true => Ok(Column::new(Data::Audio(silence(active.len())), active)),
+            false => Err(FAULT),
+        }
     }
 
     /// What an island on the sample clock reads of a sound: no content comes to it, so that is silent (FILE-19).

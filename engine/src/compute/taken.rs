@@ -592,25 +592,6 @@ pub(crate) fn a_start_of(value: &Value, types: &[Defined]) -> Value {
     as_a_start(&Data::of(value, 1, types)).value(0)
 }
 
-/// Whether a sound stands in the other one where this one has the samples of two channels. The walk is as deep as types
-/// lie in one another.
-pub(super) fn has_a_sound_for_samples(data: &Data, other: &Data) -> bool {
-    let of_all = |data: &[Data], other: &[Data]| {
-        let mut both = data.iter().zip(other);
-        both.any(|(data, other)| has_a_sound_for_samples(data, other))
-    };
-    match (data, other) {
-        (Data::Record(of), Data::Audio(_)) => of.names().of == Of::Vector,
-        (Data::Record(_), Data::Record(_)) => of_all(data.fields(), other.fields()),
-        (Data::List(of), Data::List(other)) => has_a_sound_for_samples(&of.of, &other.of),
-        (Data::Case(of), Data::Case(other)) => of.payloads().iter().any(|(case, payload)| {
-            let mut same = other.payloads().iter().filter(|(other, _)| other == case);
-            same.any(|(_, other)| of_all(payload, other))
-        }),
-        _ => false,
-    }
-}
-
 /// What goes out where this is sent to an output that has sent the other value last, if it has sent one: the part of
 /// that where one is not finite, else that of the `:init` at the output, else the neutral value (PORT-53, PORT-54). None
 /// where that is nothing new and no part is finite.

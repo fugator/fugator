@@ -614,8 +614,8 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
   it is not in binary16, as the model gives it in binary32 (RASTER-50, LINE-19), where a `defop` reads a track of which
   a `Key` has a value that only a `Stored` gives a type (LINE-07), where two tracks have a hole in the place of their
   name (HOLE-02; all #859), and where a number of a Control reads a track and is wrong (SRC-12, SRC-13, #865). Of
-  sound it is so where a number that is none comes to an output of samples whose start value is `(silence)`, and at a
-  start value of its own at the samples of a microphone (FILE-19, PORT-09, #1026).
+  sound it is so where the start value of an output of samples is `(silence)` and an island without samples needs it,
+  and where a reader of a microphone has a start value of its own that is not silent (FILE-19, PORT-09, #1026).
 
 In the list of what is unfinished the engine stops for these reasons only at what it does not know: a program with such a
 part has no list, and one with a fault of the model at a hole says that at this hole. So it is at a hole behind the
