@@ -343,6 +343,41 @@ fn a_prev_over_a_hole_is_its_start_value() {
     }
 }
 
+/// FAIL-37, FIND-17: a hint is given in a branch `_`, which is a pattern and no hole, as in one that names its case.
+#[test]
+fn a_branch_for_the_rest_hides_no_hint() {
+    let lacking = "(let [n (+ (prev n 0) (raise \"x\"))] n)";
+    for program in [
+        "(defenum Z (A) (B)) (match (states (A) (HEAD (to (raise \"x\") :when true))) ((A) 1) ((B) 2))",
+        "(defenum Z (A) (B)) (match (states (A) (HEAD (to (B) :when (raise \"x\")))) ((A) 1) ((B) 2))",
+        &format!("(defenum Z (A)) (match (A) (HEAD {lacking}))"),
+        &format!("(defenum Z (A)) (let [x (match (A) (HEAD {lacking}))] (prev x 0))"),
+    ] {
+        let [named, rest] = ["(A)", "_"].map(|head| findings(&program.replace("HEAD", head)));
+        assert!(!named.is_empty(), "{program}");
+        assert_eq!(named, rest, "{program}");
+    }
+}
+
+/// GPU-54, FAIL-37: the cell of a `readback` lies where it stands, whether it looks back at a name or at an expression.
+#[test]
+fn a_readback_over_a_name_keeps_as_much() {
+    for form in [
+        "(reset-when (= t (raise \"x\")) (readback OF 0))",
+        "(if (= t (raise \"x\")) (readback OF 0) 1)",
+        "(every-when (raise \"x\") (readback OF 0))",
+        "(match (raise \"x\") ((Some n) (readback OF n)) ((None) 0))",
+    ] {
+        let program = |of: &str| {
+            let form = form.replace("OF", of);
+            let sum = "(sum (generate (vox 2 1 1) (fn [p] t)))";
+            findings(&format!("(let [t (+ (prev t 0) 1) s {sum}] {form})"))
+        };
+        assert!(!program("s").is_empty(), "{form}");
+        assert_eq!(program("s"), program("(+ s 0)"), "{form}");
+    }
+}
+
 /// HOLE-01: a hole that nothing needs changes nothing around it.
 #[test]
 fn a_hole_beside_a_program_changes_nothing() {

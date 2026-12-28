@@ -145,6 +145,11 @@ fn an_output_that_nobody_measures_stops_at_what_needs_its_size() {
             "rel",
             "(output main\n (generate (rel 1.0) (fn [p] 1.0)))".to_string(),
         ),
+        // It asks for that size before anything else, also before its own number has no value (RASTER-18).
+        (
+            "rel",
+            "(output main\n (generate (rel _) (fn [p] 1.0)))".to_string(),
+        ),
         ("rel", format!("{lamp}(do (output d.x 1.0) (rel 1.0))")),
         (
             "rel",

@@ -257,7 +257,7 @@ fn only_what_the_cpu_needs_travels() {
     }
 }
 
-/// GPU-09: a number that is not finite (box `non-finite` of `20-expressions`) stops the program in the tick
+/// GPU-09: a number that is not finite (`non-finite`, #656) stops the program in the tick
 /// of its kernel, also where the CPU never reads the raster.
 #[test]
 fn a_number_that_nobody_reads_still_stops_the_program() {

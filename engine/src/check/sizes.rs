@@ -52,6 +52,10 @@ impl Checker<'_, '_> {
         let is_defined = |&top: &usize| matches!(scoped.roles[top], Role::Defop(_) | Role::Island);
         let tops = self.tree.tops().iter().copied();
         let main = self.reached(tops.filter(|top| !is_defined(top)).collect());
+        // An output may still come into a hole there (FIND-17).
+        if scoped.lacks_an_output && scoped.may_act.iter().any(|&hole| main[hole]) {
+            return;
+        }
         let elsewhere = self.in_other_islands();
         for &id in &scoped.unmeasured {
             if !elsewhere[id] && (main[id] || scoped.defop_around(id).is_none()) {
@@ -203,7 +207,7 @@ impl Checker<'_, '_> {
                 continue;
             };
             let cell = self.typ(start);
-            if is_another || self.types.is_any(cell) {
+            if is_another || self.types.has_any(cell) {
                 continue;
             }
             // A function holds none.

@@ -145,15 +145,16 @@ impl Checker<'_, '_> {
         out
     }
 
-    /// The type of each expression whose value a cell can hold or a name can have, or which gives an
-    /// output its type, by its node; none where it holds what the engine carries in no cell.
+    /// The type of each expression whose value a cell can hold or which gives an output its type, by its node, and that of
+    /// each name by its leaf: an expression can hold another type than its name has, for a `prev` says that (PREV-07). None
+    /// where it holds what the engine carries in no cell.
     pub(super) fn held_types(&mut self) -> HashMap<usize, Written> {
         // The start value alone says the type of a cell (PREV-07), and with it the `prev`.
         let read = self.types_of_the_readers();
         let bindings = self.scoped.bindings.iter().zip(&self.own).enumerate();
         let names = bindings.filter_map(|(k, (binding, own))| {
             let of = read.get(&k).copied().or(*own);
-            Some((binding.expression, of?))
+            Some((binding.name, of?))
         });
         let roles = self.scoped.roles.iter().enumerate();
         let unnamed = roles.filter(|(_, role)| {

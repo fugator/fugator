@@ -431,6 +431,58 @@ fn a_hole_where_something_is_written_is_no_error() {
     }
 }
 
+/// FIND-17: what one content of a hole heals is no error beside the hole.
+#[test]
+fn what_a_hole_may_heal_is_no_error() {
+    for (around, healed) in [
+        ("? (port main p :init 0)", "(send 1 -> p)"),
+        (
+            "(let [p (append (pool Int :capacity 2 :domain ?) [1])] (count p))",
+            ":cpu",
+        ),
+        (
+            "(let [p (append (pool ? :capacity 2) [1])] (count p))",
+            "Int",
+        ),
+        (
+            "(let [xs [1.0 2.0]] (generate (pixels 2 1) (fn [p] (sum ?))))",
+            "(bounded xs 2)",
+        ),
+        (
+            "(defenum Z (A) (B)) (states (A) ((A) (to (B) :when true)) (? (to (A) :when true)))",
+            "(B)",
+        ),
+        (
+            "(Timeline t (Track a ? (Key 0.5 2.0))) (track t.a (seconds 0.1))",
+            "(Key 0 1.0)",
+        ),
+        (
+            "(defop halb [(x Float)] -> Float (* x ?))
+             (Control h :default (halb 1.0) :range [0.0 1.0]) (control h)",
+            "0.5",
+        ),
+        ("(Control h :default 0.5 :range [? 1.0]) (control h)", "0.0"),
+        (
+            "(let [r (generate ? (fn [p] 1.0)) q (generate (pixels 2 1) (fn [p] 2.0))] (sum (+ r q)))",
+            "(pixels 2 1)",
+        ),
+        ("(let [n (+ (prev n 0) 1)] (prev n ?))", "0"),
+        ("(let [f (fn [x] (? x))] (+ 1 (f 2)))", "-"),
+        ("(let [a (? 1.5)] (+ a 1))", "int"),
+        (
+            "(for-each [x [1 2] :key ?] (let [n (+ (prev n 0) x)] n))",
+            "x",
+        ),
+    ] {
+        ticks(&around.replace('?', healed));
+        let beside = outcome(&around.replace('?', "_"));
+        assert!(
+            !matches!(beside, Outcome::Error { .. }),
+            "{around}: {beside:?}"
+        );
+    }
+}
+
 /// TYPE-34: beside the others a hole in a list or a map has their type, wherever it stands.
 #[test]
 fn a_hole_beside_others_has_their_type() {
