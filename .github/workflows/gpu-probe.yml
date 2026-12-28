@@ -20,7 +20,7 @@ jobs:
           ref: 3894ede22bd6eccfd072df3b58db1c9cbcf90dbf
           path: branch
       - run: cd branch/engine && rustup toolchain install
-      - run: cd branch/engine/gpu && cargo test --locked --no-fail-fast -- --nocapture
+      - run: cd branch/engine/gpu && cargo test --release --locked --no-fail-fast -- --nocapture
       - if: always()
         run: |
           cp probe/drawings.rs branch/engine/gpu/src/bin/probe.rs
