@@ -193,15 +193,6 @@ Ist der Delegate der Name eines Operators, zählt, was dessen Aufruf gibt, nicht
 (generate (rel 1.0) matt)
 ```
 
-Ein Loch in der zweiten ändert daran nichts, denn was hineinkommt, kann seinen Fehler selbst haben ([[FIND-17]]):
-
-```fuga finding=E-GPU-04@2 unfinished=3 size=2x1
-(let [h (fn [f] (generate (rel 1.0) f))
-      a (h (fn [p] (append [p.uv.x] [1.0])))
-      b (h (fn [p] _))]
-  1)
-```
-
 An der Funktion steht der Fehler auch, wo der String erst durch den Aufruf eines Operators mit einer Typvariable kommt:
 
 ```fuga finding=E-GPU-04@2 size=2x1
@@ -238,12 +229,12 @@ def texels_given(delegate, facts):
             for function in functions_from(delegate.path, worth, facts) for place, there in bodies_of(function, facts)[:1]}.values()
 
 
-def has_a_code(node, facts):
-    """Does another rule report the list that this expression in a GPU body gives: GPU-41 one of no fixed length, GPU-28 a
-    field, GPU-29 what is made there?"""
-    made, unknown = behind_names(node, facts), []
-    if (is_field_path(node) or loose_lists(facts, unknown)(node) != set()
-            or is_made(made, facts) and reported(made, gpu_bodies(facts)) != []):
+def has_a_code(node, gives, facts):
+    """Does another rule report the String or the list that this expression in a GPU body gives: GPU-41 a String and a list
+    of no fixed length, GPU-28 a field, GPU-29 what is made there?"""
+    made, unknown, typ = behind_names(node, facts), [], final_type(node, typing(facts))
+    if (typ == STRING or is_variable(typ) and gives == STRING or is_field_path(node)
+            or loose_lists(facts, unknown)(node) != set() or is_made(made, facts) and reported(made, gpu_bodies(facts)) != []):
         return True
     if unknown:
         raise unknown[0]                                 # whether GPU-41 reports it, nobody knows
@@ -253,11 +244,10 @@ def has_a_code(node, facts):
     return False
 
 
-def may_give(node, wrong, t):
-    """Is what this expression gives the wrong texel? A type variable can stand for it; a number beside it is another fault,
-    and what comes into a hole may have a code (FIND-17)."""
+def wrong_texel(node, gives, t):
+    """Does this expression give what the generate gets? What gives something else is another fault, E-TYP-10 (ADR-0182)."""
     typ = final_type(node, t)
-    return not is_blank(node) and (is_variable(typ) or typ.name == wrong.name)
+    return typ == gives or type_variables(typ) != []
 
 
 @rule('GPU-84')
@@ -268,9 +258,10 @@ def lists_as_texels(facts):
         fn = final_type(node.items[2], t) if len(node.items) > 2 else ANY
         gives = fn.args[-1] if isinstance(fn, Con) and fn.name == 'Fn' else ANY
         if isinstance(gives, Con) and gives.name in ('String', 'List') and ('E-TYP-09', node.line) not in t.found:
-            given = [e for e in texels_given(node.items[2], facts) if may_give(e, gives, t)]
+            given = texels_given(node.items[2], facts)
+            given = [e for e in given if wrong_texel(e, gives, t)] or given
             with place(facts):
-                if not given or gives != STRING and not all(has_a_code(e, facts) for e in given):     # GPU-41 reports a String
+                if not given or not all(has_a_code(e, gives, facts) for e in given):
                     found.setdefault(node.line, NO_TEXEL + show_type(gives))
     for line, text in sorted(found.items()):
         yield Finding('E-TYP-09', line, text)
