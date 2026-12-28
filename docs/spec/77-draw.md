@@ -388,6 +388,14 @@ class Part:
 
 ![[DRAW-83]]
 
+## Zeichnen auf der GPU
+
+Beim Zeichnen vergleicht nicht das Programm, sondern `draw` selbst: ob ein Probepunkt in einer Form liegt, was dort näher ist und zu welchem Punkt eines Strichs ein Texel gehört.
+
+![[GPU-90]]
+
+![[GPU-91]]
+
 ## `fit-curve`
 
 `fit-curve` folgt dem Verfahren von Philip Schneider (Graphics Gems, 1990) ohne seine Newton-Schritte ([[ADR-0094]], Nachtrag vom 19.12.2026, 13:41 UTC).
