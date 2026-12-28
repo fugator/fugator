@@ -186,10 +186,13 @@ class Pair:
         return s.bound and (found(s.bound, self.old.names, self.new.names) or LOST) if body is self.old else s.bound
 
     def reads(self, side):
-        """How the swap reads an expression of this version, in this body or behind the calls that `body` names from here on,
-        to compare it with one of the other version (SWAP-46)."""
-        names = self.once((names_by_hints, id(side)), lambda: names_by_hints(self, side))
-        return lambda node, body=(): named_as(node, lambda path: names(path, body))
+        """How the swap reads an expression of this version, in this body or in the one that `body` names from the top of the
+        island on, to compare it with one of the other version (SWAP-46)."""
+        def read(node, body=None):
+            hints = self.hints if body is None else self.hints.seen_from(body, side is self.b)
+            names = self.once((names_by_hints, id(side), id(hints)), lambda: names_by_hints(self, side, hints))
+            return named_as(node, lambda path: names(path, () if body is None else body[len(hints.start[side is self.b]):]))
+        return read
 
     def once(self, what, compute):
         """What compute gives, computed once for this pair."""
@@ -300,20 +303,27 @@ class Move:
 @dataclass
 class Hints:
     """The hints of a swap by the names of the bodies in A and B where they begin, and the defops each says are the same;
-    for one pair of bodies: the hints that begin there, what hints name in it and behind it, and the hints for the names
-    that can stand in it."""
+    for one pair of bodies: the hints that begin there, what hints name in it and behind it, the hints for the names
+    that can stand in it, where the two lie in the run, and the hints for the bodies around them."""
     moves: dict = field(default_factory=dict)
     same: dict = field(default_factory=dict)
     here: list = field(default_factory=list)
     old: list = field(default_factory=list)
     new: list = field(default_factory=list)
     near: list = field(default_factory=list)
+    start: tuple = ((), ())
+    around: object = None
+
+    def seen_from(self, body, new):
+        """The hints for the names in this body of the run of A or of B: those of the innermost bodies around it."""
+        return self if body[:len(self.start[new])] == self.start[new] else self.around.seen_from(body, new)
 
     def behind(self, old, new, here=()):
         """The hints for the bodies behind these ways, of which these begin there."""
         near = [(m.old and inside_of(m.old, old), m.new and inside_of(m.new, new)) for m in self.near]
         return Hints(self.moves, self.same, list(here), farther(self.old, old) + [m.old for m in here], farther(self.new, new) + [m.new for m in here],
-                     [Move(x, y) for x, y in near if x or y] + list(here))
+                     [Move(x, y) for x, y in near if x or y] + list(here),
+                     tuple(start + tuple(k for at, key in way for k in at + (AT,)) for start, way in zip(self.start, (old, new))), self)
 
 
 def farther(names, way):
@@ -1010,17 +1020,9 @@ def handed_on(facts):
     return [f.items[-1].path for f in forms] + [p.items[3].path for d in defops for word, p in param_parts(defop_parts(d)[1])[1] if len(p.items) == 4]
 
 
-def is_called(path, facts, seen=()):
-    """Does something call the function that arrives at this place: at the head of a call, or as an argument of a form of
-    the library or of a defop, a fn or a method that calls its parameter (EVERY-25)?"""
-    call, params = parameters_given(path, facts)
-    return (let_binding(path, facts) is None and value_place(path, facts) == path and path not in handed_on(facts)
-            and (call is None or any(calls_it(param, facts, seen) for param in params if param not in seen)))
-
-
-def calls_it(param, facts, seen=()):
-    """Does the body with this parameter call the function that it gets?"""
-    return any(is_called(place, facts, (*seen, param)) for u in uses_of([param], facts) for place in way_of(u.path, facts))
+def is_taken(path, facts):
+    """Does a form of the library get what arrives at this place, which calls it if it is a function (EVERY-25)?"""
+    return let_binding(path, facts) is None and value_place(path, facts) == path and path not in handed_on(facts)
 
 
 def functions_at(p, side, seen=()):
@@ -1110,10 +1112,11 @@ def code_at(places, side, read=lambda node, body: node):
 
     def calls(p):
         here = [place_beside(p, q) for q in side.nodes if lies_in(q, written(p))]
-        found = ([(written(q), f) for q in here for f in functions_at(q, side) if written(f) != written(q) and is_called(written(q), facts)]
-                 + [(call.path, f) for call, defop in named_calls(facts) if lies_in(call.path, written(p)) for b, e in params_given(call, defop, facts)
-                    if lies_in(e.path, defop.path) and calls_it(b, facts) for f in functions_at(place_beside(p, call.path) + (AT,) + e.path, side)]
-                 + [(call.path, place_beside(p, call.path) + (AT,) + defop.path) for call, defop in operator_calls(facts) if lies_in(call.path, written(p))]
+        runs = [(side.nodes[written(q)], run_there(q, side, lambda place: functions_at(place, side))) for q in here]
+        known = [part.path for call, forms in runs if forms for part in call.items]       # what stands there, the body it runs calls
+        found = ([(call.path, inside + form.path) for call, forms in runs for form, inside in forms]
+                 + [(written(q), f) for q in here if written(q) not in known and is_taken(written(q), facts)
+                    for f in functions_at(q, side) if written(f) != written(q)]
                  + [(use.path, place) for use, place in instances_taken(p, side.program) if is_call(use)])
         return [(call, place) for call, place in found if not comes_again(place, side)]
     return Code(places, lambda p: as_code(read(side.nodes[written(p)], place_beside(p, ()))), calls, side.program, lambda p: beside_calls(p, side))
@@ -1123,10 +1126,8 @@ def changed(cell, there, p):
     """Does the swap change the code of the body of an every-when, the cells of which these are: itself, its literals or
     what it calls?"""
     def body(cell, side):
-        path, read = tuple(k for k in cell[0] if not isinstance(k, tuple)), p.reads(side)
-        begin = len(path) - len(written(path))           # of the body that p is
-        return code_at([place_beside(path, n.path) for n in every_when_parts(side.nodes[site(cell)])[1]], side,
-                       lambda node, body: read(node, body[begin:]))
+        path = tuple(k for k in cell[0] if not isinstance(k, tuple))
+        return code_at([place_beside(path, n.path) for n in every_when_parts(side.nodes[site(cell)])[1]], side, p.reads(side))
     return body(cell, p.a) != body(there, p.b)
 
 
@@ -1136,14 +1137,14 @@ def pair_around(cell, top):
     return found[0] if found else top
 
 
-def names_by_hints(p, side):
+def names_by_hints(p, side, hints):
     """The name that the swap gives a name of this version where it compares texts of the two bodies, by the place where it
-    is written and the body of the run it lies in, seen from this one (SWAP-46); None where it stays as it is written. The
-    hints of a body have numbers, the same in both versions."""
-    old, defops, known, same = side is p.a, defops_at(side.facts), {}, p.hints.same
-    if not (same or p.hints.near or p.hints.moves):
+    is written and the body of the run it lies in, seen from the one of these hints (SWAP-46); None where it stays as it is
+    written. The hints of a body have numbers, the same in both versions."""
+    old, defops, known, same = side is p.a, defops_at(side.facts), {}, hints.same
+    if not (same or hints.near or hints.moves):
         return lambda path, body: None
-    others = names_without_hints(p, p.b if old else p.a)
+    others = names_without_hints(p, p.b if old else p.a, hints)
     uses = {u.path: u.binding for u in side.facts.uses if u.binding} | {where_bound(b, side): b for b in side.facts.bindings}
 
     def numbers(b, body, moves):
@@ -1158,10 +1159,10 @@ def names_by_hints(p, side):
         if b is None or any(b is x for d, x in side.facts.notes.get('defops', [])):
             new = b and (same.get(b.name) if old else b.name)
             return f'({new})' if new in same.values() else None
-        begins = [((), '', p.hints.near)]                # where hints begin: in this body, or in the defop of a call on the way
+        begins = [((), '', hints.near)]                # where hints begin: in this body, or in the defop of a call on the way
         for i in [i for i, step in enumerate(body) if step == AT and written(body[:i]) in defops]:
             name = defops[written(body[:i])].items[1].text
-            begins += [(body[:i + 1], names, moves) for names, moves in p.hints.moves.items() if names[not old] == name]
+            begins += [(body[:i + 1], names, moves) for names, moves in hints.moves.items() if names[not old] == name]
         for way, names, moves in begins:
             for n in numbers(b, body[len(way):], moves):
                 return f'({n} {names})'
@@ -1188,9 +1189,9 @@ def home_of(b, p, side):
     return p.hints.same.get(name, name) if side is p.a else name
 
 
-def names_without_hints(p, side):
+def names_without_hints(p, side, hints):
     """The names of this version that no hint names, by the island or the defop in which they are bound."""
-    named = [m.old if side is p.a else m.new for m in p.hints.near + [m for moves in p.hints.moves.values() for m in moves]]
+    named = [m.old if side is p.a else m.new for m in hints.near + [m for moves in hints.moves.values() for m in moves]]
     out = {}
     for b in side.facts.bindings:
         if not any(x and x.bound is b for x in named):
