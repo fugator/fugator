@@ -273,17 +273,16 @@ impl Score {
             if let Some((k, _)) = nearest.filter(|(_, far)| *far <= near + KEY) {
                 return Some(Part::Key(track, k));
             }
-            let bars = self.clips[track].iter().zip(&of.clips).enumerate().rev();
-            for (k, (bar, clip)) in bars.filter(|(_, (bar, _))| is_at(bar)) {
-                let is_the_end = clip.has_an_end && is_near(bar.right());
-                return Some(match is_the_end {
-                    true => Part::ClipEnd(track, k),
-                    false => Part::Clip(track, k),
-                });
-            }
-            return None;
+            let bars = self.clips[track].iter().zip(&of.clips).enumerate();
+            let (k, (bar, clip)) = bars.rev().find(|(_, (bar, _))| is_at(bar))?;
+            let is_the_end = clip.has_an_end && is_near(bar.right());
+            return Some(match is_the_end {
+                true => Part::ClipEnd(track, k),
+                false => Part::Clip(track, k),
+            });
         }
-        for (k, bar) in self.loops.iter().enumerate().filter(|(_, bar)| is_at(bar)) {
+        let mut loops = self.loops.iter().enumerate();
+        if let Some((k, bar)) = loops.find(|(_, bar)| is_at(bar)) {
             return Some(match (is_near(bar.x), is_near(bar.right())) {
                 (_, true) => Part::LoopEnd(k),
                 (true, _) => Part::LoopBegin(k),
