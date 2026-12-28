@@ -827,6 +827,21 @@ ValueError: Zeile 2: w hat keinen Eingang y
 Traceback (most recent call last):
     ...
 ValueError: Zeile 5: ein Drehbuch steht nicht in einem Block mit Trennzeilen
+>>> gespeichert = '(Stored n :type Int :else 0)'
+>>> [(l.kind, l.word, l.written.text) for l in written_script(gespeichert + '\n;; @ 0 n :stored 5', read(gespeichert))]
+[(':stored', 'n', '5')]
+>>> written_script(gespeichert + '\n;; @ 1 n :stored 5', read(gespeichert))
+Traceback (most recent call last):
+    ...
+ValueError: Zeile 2: was vorher gespeichert war, sagt eine Zeile ;; @ 0
+>>> written_script(gespeichert + '\n;; @ 0 m :stored 5', read(gespeichert))
+Traceback (most recent call last):
+    ...
+ValueError: Zeile 2: m ist kein Stored des Programms und steht hinter keinem :was
+>>> written_script(gespeichert + '\n;; @ 0 n :stored', read(gespeichert))
+Traceback (most recent call last):
+    ...
+ValueError: Zeile 2: ;; @ 0 n :stored ist keine Zeile ;; @ k des Drehbuchs
 >>> written_script('1\n;; === swap 2\n1\n;; @ 1 osc "/a" :stands', ())
 Traceback (most recent call last):
     ...

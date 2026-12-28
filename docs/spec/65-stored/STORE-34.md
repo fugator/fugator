@@ -67,23 +67,7 @@ Die Zeile darf in einem Block mit Trennzeilen stehen und nennt, was vor dem erst
   (- v 1))
 ```
 
-Wer sie anders schreibt, bekommt vom Werkzeug den Grund: Später als am Anfang lag nichts „vorher“ da, und ein Name, den kein `Stored` und kein `:was` nennt, ist wohl verschrieben:
-
-```pycon
->>> def abgelehnt(zeile):
-...     try:
-...         return written_script('(Stored n :type Int :else 0)\n' + zeile, read('(Stored n :type Int :else 0)'))
-...     except ValueError as why:
-...         return str(why)
->>> abgelehnt(';; @ 1 n :stored 5')
-'Zeile 2: was vorher gespeichert war, sagt eine Zeile ;; @ 0'
->>> abgelehnt(';; @ 0 m :stored 5')
-'Zeile 2: m ist kein Stored des Programms und steht hinter keinem :was'
->>> abgelehnt(';; @ 0 n :stored')
-'Zeile 2: ;; @ 0 n :stored ist keine Zeile ;; @ k des Drehbuchs'
-```
-
-Einen Wert mit einem anderen Typ kann dort niemand gespeichert haben; das Modell hält an wie an einem falschen Wert für einen Port ([[72-sources]]):
+Wer sie anders schreibt, bekommt vom Werkzeug den Grund ([[72-sources]]): Später als am Anfang lag nichts „vorher“ da, und ein Name, den kein `Stored` und kein `:was` nennt, ist wohl verschrieben. Einen Wert mit einem anderen Typ kann dort niemand gespeichert haben; das Modell hält an wie an einem falschen Wert für einen Port ([[72-sources]]):
 
 ```fuga clean open=signatures ticks=1
 (Stored n :type Int :else 0)
