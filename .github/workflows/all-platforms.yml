@@ -1,134 +1,55 @@
-# check and the self-test on Linux and Windows, with CPython 3.11, the oldest the tools support (#242),
-# once a week on main, Sunday 01:00 UTC, and by hand: Actions, all-platforms, Run workflow, on any branch;
-# spec.yml runs CPython 3.13 and, for the small programs, PyPy 3.11. Beside them the examples run under PyPy 3.11
-# on Windows, as they did on every pull request until ADR-0148. Until ADR-0101 it ran after every push to main that changed
-# model/ and held two runners for 3.5 to 6 hours each time; on 91d0ef9 Windows did not finish in 360 minutes. Until #213 it
-# also ran Python 3.10, from #213 to #242 only 3.13. Like spec.yml, the job may run up to 360 minutes
-# and only reports a time past its budget, here check and the self-test together, 60 and 45 minutes
-# (Johannes on a card, 2026-12-16). Under Python 3.11 the lines are counted with the trace function,
-# which makes the self-test about twice as long as with sys.monitoring: the job took 72 minutes on
-# Windows and 81 on Linux (#242). Since 2026-12-21 check alone met the 360 minutes on both systems, almost all of
-# them for the small programs, so four runners per system work these out before it, under PyPy (ADR-0142, #1091),
-# and check and the self-test run at the same time.
+# For one run by hand only: how deep PyPy goes on Windows (#1091). The next commit brings the workflow back.
 name: all-platforms
 
 on:
-  schedule:
-    - cron: "0 1 * * 0"
   workflow_dispatch:
 
 permissions:
   contents: read
 
-defaults:
-  run:
-    shell: bash
-
 jobs:
-  # What the drivers spread over the cores, in four shares per system. On Windows only this run does it (ADR-0101).
-  drivers:
+  depth:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
-        python: [pypy3.11]
-        part: [1, 2, 3, 4]
-    name: drivers, share ${{ matrix.part }} of 4 (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 360    # as in spec.yml
-    env:
-      LABEL: drivers, share ${{ matrix.part }} of 4 (${{ matrix.os }})
-      BUDGET: 90
-    steps:
-      - &begin
-        name: Note when the job began
-        run: echo "BEGAN=$(date +%s)" >> "$GITHUB_ENV"
-      - &checkout
-        uses: actions/checkout@v7
-      - &setup-python
-        uses: actions/setup-python@v7
-        with:
-          python-version: ${{ matrix.python }}
-      - run: python model/spec.py share ${{ matrix.part }}/4 > drivers-${{ matrix.part }}.json
-      - uses: actions/upload-artifact@v7
-        with:
-          name: drivers-${{ matrix.os }}-${{ matrix.part }}
-          path: drivers-${{ matrix.part }}.json
-          retention-days: 7
-          overwrite: true               # in a run started again
-      - &report
-        name: Report the time
-        if: ${{ !cancelled() }}
-        run: |
-          minutes=$(( ($(date +%s) - ${BEGAN:?}) / 60 ))
-          echo "$LABEL: $minutes minutes, budget $BUDGET" | tee -a "$GITHUB_STEP_SUMMARY"
-          if [ "$minutes" -gt "$BUDGET" ]; then
-            echo "::warning title=Time budget::$LABEL ran $minutes minutes, its budget is $BUDGET. Only reported: the result stays as it is."
-          fi
-
-  # The full check under the oldest Python, with the shares of its own system.
-  check:
-    needs: drivers
-    if: ${{ !cancelled() }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-        python: ["3.11"]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 360
-    env:
-      LABEL: check (${{ matrix.os }}, ${{ matrix.python }})
-      BUDGET: 60
-    steps:
-      - *begin
-      - *checkout
-      - *setup-python
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: drivers-${{ matrix.os }}-*
-          merge-multiple: true
-          path: ${{ runner.temp }}/drivers
-      - env:
-          SHARES: ${{ runner.temp }}/drivers
-        run: |
-          given=()
-          for part in 1 2 3 4; do given+=(--share "$SHARES/drivers-$part.json"); done
-          python model/spec.py check "${given[@]}"
-      - *report
-
-  selftest:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-        python: ["3.11"]
-        part: [1, 2]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 360
-    env:
-      LABEL: selftest (${{ matrix.os }}, ${{ matrix.python }}, part ${{ matrix.part }} of 2)
-      BUDGET: 90
-    steps:
-      - *begin
-      - *checkout
-      - *setup-python
-      - run: python model/selftest.py --part ${{ matrix.part }}/2
-      - *report
-
-  # Every example under PyPy (ADR-0148): it traces every line and never gets warm, so the time varies much, from
-  # 10 to 98 minutes on Windows on 2026-12-23.
-  examples-pypy:
+        python: [pypy3.11, "3.11"]
     runs-on: windows-latest
-    timeout-minutes: 360
-    env:
-      LABEL: check --no-drivers (windows-latest, pypy3.11)
-      BUDGET: 105
+    timeout-minutes: 30
     steps:
-      - *begin
-      - *checkout
       - uses: actions/setup-python@v7
         with:
-          python-version: pypy3.11
-      - run: python model/spec.py check --no-drivers
-      - *report
+          python-version: ${{ matrix.python }}
+      - shell: python
+        run: |
+          import subprocess, sys
+          CODE = r'''
+          import sys, threading
+          try:
+              import pypyjit
+              if sys.argv[3] == 'off': pypyjit.set_param('off')
+          except ImportError: pass
+          lim, size = int(sys.argv[1]), int(sys.argv[2])
+          sys.setrecursionlimit(lim)
+          def f(n, d):
+              d[0] = n
+              return 1 + f(n + 1, d)
+          out = {}
+          def work():
+              d = [0]
+              try: f(0, d)
+              except BaseException as e: out['e'] = type(e).__name__ + ': ' + str(e)[:60]
+              out['n'] = d[0]
+          if size:
+              threading.stack_size(size)
+          t = threading.Thread(target=work); t.start(); t.join()
+          print(lim, size // 2**20, sys.argv[3], out, flush=True)
+          '''
+          print(sys.version)
+          for jit in ('off', 'on'):
+              for size in (0, 2**20 * 16, 2**20 * 255, 2**20 * 1000):
+                  for lim in (1000, 10_000, 50_000, 200_000, 1_000_000):
+                      try:
+                          r = subprocess.run([sys.executable, '-c', CODE, str(lim), str(size), jit], capture_output=True, text=True, timeout=60)
+                          print(r.stdout.strip() or f'{lim} {size >> 20} {jit} exit {r.returncode} {r.stderr[-200:]!r}', flush=True)
+                      except subprocess.TimeoutExpired:
+                          print(lim, size >> 20, jit, 'timeout', flush=True)
