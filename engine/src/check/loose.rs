@@ -348,6 +348,10 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
         seen.push(function);
         for call in self.calls_of(function) {
             for outer in self.ways_to(call, seen) {
+                if self.is_large() {
+                    // Nobody asks for them any more.
+                    break;
+                }
                 ways.push(self.given_by(call, function, &outer, &[]));
             }
         }
