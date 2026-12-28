@@ -30,10 +30,10 @@
 # minutes on Linux, where spec.py check alone ran 47 to 53 minutes against 25 on Windows (#234). After
 # it, main took 87 minutes on Windows, and with Module spec.py check alone ran 71 minutes there before
 # the self-test, which needs about 40 more (#238); since then the two run at the same time (#240). risk
-# 20. mutation 300 for each of its four parts, since every change it made until ADR-0140 loaded the
+# 20. mutation 300 for each of its four parts then, since every change it made until ADR-0140 loaded the
 # model anew and ran every example (#183); in one job it ran longer than 60 with the Islands package (#200), 99
 # minutes before Raster und GPU came in (#207), and longer than 180 with Typen, Records und match
-# (#219); since #222 it runs in four parts at once.
+# (#219); since #222 it runs in four parts at once, and in eight since one of the four met the 360 minutes (#1084).
 #
 # What a change cannot touch is not computed again (ADR-0101): each job first asks `spec.py unchanged`
 # whether model code, examples, blocks small, the corpus, the expectations of decisions and the files under
@@ -303,20 +303,20 @@ jobs:
           echo "spec.py check on Linux: $LINUX, on Windows: $WINDOWS; the self-test on both systems: $SELFTEST"
           test "$LINUX" = success && test "$WINDOWS" = success && test "$SELFTEST" = success
 
-  # mutation.py in four parts on four runners at once (#222); each part makes every fourth change of those the
+  # mutation.py in eight parts on eight runners at once (#222, #1084); each part makes every eighth change of those the
   # pull request or the push can touch (ADR-0103).
   mutation-part:
     needs: known
     if: ${{ !cancelled() && !github.event.pull_request.draft && !needs.known.outputs.run }}
-    name: mutation part ${{ matrix.part }} of 4
+    name: mutation part ${{ matrix.part }} of 8
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4]
+        part: [1, 2, 3, 4, 5, 6, 7, 8]
     runs-on: ubuntu-latest
     timeout-minutes: 360
     env:
-      LABEL: mutation part ${{ matrix.part }} of 4
+      LABEL: mutation part ${{ matrix.part }} of 8
       BUDGET: 60
     steps:
       - *begin
@@ -331,15 +331,15 @@ jobs:
           BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.before }}
         run: |
           if git cat-file -e "$BASE^{commit}"; then
-            python model/mutation.py --part ${{ matrix.part }}/4 --base "$BASE"
+            python model/mutation.py --part ${{ matrix.part }}/8 --base "$BASE"
           else
-            python model/mutation.py --part ${{ matrix.part }}/4
+            python model/mutation.py --part ${{ matrix.part }}/8
           fi
       - if: steps.inputs.outputs.same == 'true'
         run: echo "Model code, examples and tools are the same as at the base, so mutation gives what it gave there (ADR-0101)." | tee -a "$GITHUB_STEP_SUMMARY"
       - *report
 
-  # The name the ruleset of main requires: it passes only if all four parts passed.
+  # The name the ruleset of main requires: it passes only if all eight parts passed.
   mutation:
     if: ${{ always() && !github.event.pull_request.draft }}
     needs: [known, mutation-part]
@@ -351,7 +351,7 @@ jobs:
           PARTS: ${{ needs.mutation-part.result }}
         run: |
           if [ -n "$KNOWN" ]; then echo "The same tree passed in $KNOWN (ADR-0148)."; exit 0; fi
-          echo "The four parts of mutation: $PARTS"
+          echo "The eight parts of mutation: $PARTS"
           test "$PARTS" = success
 
   risk:
