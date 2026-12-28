@@ -633,6 +633,8 @@ mod tests {
         let programs = [
             "(let [wahl (or-else _ _) paar (if _ wahl wahl)] (* 2.0 _))",
             "(for-each [x [_] y [1 2]] (+ x y))",
+            "(let [a (* 2.0 _)] (prev a a))",
+            "(let [a (* 2.0 _) c (if _ a a)] (prev c a))",
         ];
         let found = without_types(&programs, 1);
         assert!(found > 700, "{found}");

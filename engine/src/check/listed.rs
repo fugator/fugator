@@ -35,15 +35,17 @@ pub(super) struct Listed {
     cases: BTreeMap<usize, Option<Vec<String>>>,
     /// The expressions of which one asks for the type.
     asked: Vec<usize>,
-    /// Of those among them whose type is open to the end what the program says of it.
+    /// Of those among them whose type stays open in the first round what the program says of it. In the next one a cell
+    /// brings the type that the checker has taken for its start value.
     open: HashMap<usize, Expected>,
 }
 
 impl Listed {
-    /// Nothing found yet, for the next round.
+    /// What the next round begins with.
     pub(super) fn anew(self) -> Listed {
         Listed {
             asked: self.asked,
+            open: self.open,
             ..Listed::default()
         }
     }
@@ -167,7 +169,7 @@ impl Checker<'_, '_> {
             }
             let expected = self.expected(of);
             if let Some(listed) = &mut self.listed {
-                listed.open.insert(node, expected);
+                listed.open.entry(node).or_insert(expected);
             }
         }
     }
