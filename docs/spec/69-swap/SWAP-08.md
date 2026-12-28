@@ -129,6 +129,25 @@ Dass ein Modul dazukommt oder in ein Modul eine Definition, ändert keine Stelle
   (send (* 10 (prev cmd 99)) -> n))
 ```
 
+Ebenso bleibt eine Typvariable, was sie ist ([[TYPE-08]]):
+
+```fuga clean value=1,1,10,10
+(module haupt)
+(use buehne)
+(let [t (+ (prev t 0) 1)] (erster t))
+;; ---
+(module buehne)
+(defop erster [(x s)] -> s (let [y (prev y x)] y))
+;; === swap 2
+(module haupt)
+(use buehne)
+(let [t (+ (prev t 0) 1)] (* 10 (erster t)))
+;; ---
+(module buehne)
+(defop s [] -> Int 1)
+(defop erster [(x s)] -> s (let [y (prev y x)] y))
+```
+
 Hier steht ein neues Modul vor dem alten, und `fx.summe` und sein Record sind dieselben:
 
 ```fuga clean value=1,3,6,100,150,210
