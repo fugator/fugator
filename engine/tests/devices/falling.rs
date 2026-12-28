@@ -216,22 +216,23 @@ fn a_lamp_falls_back_over_a_swap() {
         assert_ne!(lamps, LAMPS);
         format!("{lamps}(let [n (+ (prev n 0) 1)] (if (= n 1) (output s.a 1) (nothing)))")
     };
-    let another = ":fallback [:hold 0.3 (value 3)]";
+    let another = |hold: &str| format!(":fallback [:hold {hold} (value 3)]");
+    let longer = ":fallback [:hold 1.2 (value 4)]".to_string();
     let shown = ["(output s.a 1)", "(output s.a 3)"];
     for (first, versions, falls) in [
-        (another.replace('3', "4"), vec![(8, of(another))], 300),
-        (String::new(), vec![(8, of(another))], 300),
+        (longer, vec![(8, of(&another("1.0")))], 1000),
+        (String::new(), vec![(8, of(&another("1.0")))], 1000),
         // Where the last value came longer ago than the chain holds it, it is over at once.
-        (String::new(), vec![(30, of(another))], 500),
+        (String::new(), vec![(30, of(&another("0.3")))], 500),
         (
-            another.to_string(),
-            vec![(5, of("")), (12, of(another))],
-            300,
+            another("1.0"),
+            vec![(5, of("")), (12, of(&another("1.0")))],
+            1000,
         ),
     ] {
         let mut begun = None;
         let packets = lit(|| {
-            swapped(&of(&first), 50, &versions, |of| {
+            swapped(&of(&first), 80, &versions, |of| {
                 if let Told::Tick { .. } = of {
                     begun.get_or_insert_with(Instant::now);
                 }
@@ -252,15 +253,20 @@ fn a_lamp_that_has_fallen_back_does_so_again() {
         format!("{lamps}(let [n (+ (prev n 0) 1)] (if (= n 1) (output s.a 1) (nothing)))")
     };
     let without = LAMPS.replace(":fallback [:hold 0.3 (value 4)]", "");
+    let mut back = None;
     let packets = lit(|| {
         let versions = [(25, of(&without)), (35, of(LAMPS))];
-        swapped(&of(LAMPS), 45, &versions, |_| {});
+        swapped(&of(LAMPS), 45, &versions, |of| {
+            if let Told::Swapped { .. } = of {
+                back = Some(Instant::now());
+            }
+        });
     });
     let [given, fallen] = ["(output s.a 1)", "(output s.a 4)"];
     let shown = [given, fallen, given, fallen];
     let of_a = runs(&packets, 0..1);
     assert_eq!(levels(&of_a), stand(0..1, &shown));
-    let again = of_a[3].0 - of_a[2].0;
+    let again = of_a[3].0.saturating_duration_since(back.unwrap());
     assert!(again < Duration::from_millis(280), "{again:?}");
 }
 
