@@ -18,7 +18,7 @@ use crate::command::{State, Told, in_part};
 use crate::content::log::Log;
 use crate::device::{PATHS, leaves_the_project, plain};
 use crate::finite::is_finite;
-use crate::leaf::string_of;
+use crate::leaf::text_of;
 use crate::media::{Media, Opened, Show};
 use crate::mode::Mode;
 use crate::picture::Picture;
@@ -190,7 +190,7 @@ impl Job {
 /// The path behind `:file` or `:folder`, as the program has it.
 fn path_of(of: &Peripheral) -> Option<String> {
     let mut paths = PATHS.iter().filter_map(|word| of.options.get(*word));
-    paths.next().map(|text| string_of(text))
+    text_of(paths.next()?)
 }
 
 /// A file whose picture an output falls back to, where it is read anew when it changes (FILE-66).
@@ -825,6 +825,7 @@ impl Disk {
             device,
             at,
             message,
+            ..
         } in sent
         {
             if let Some(log) = self.logs.iter().find(|log| log.of.name == device) {

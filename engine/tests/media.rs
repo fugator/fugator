@@ -16,7 +16,8 @@ use fugator::command::{
     Changed, END, Performance, Rehearsal, State, Told, in_short, perform, rehearse,
 };
 use fugator::media::{
-    Does, Input, Lies, Media, Microphone, Opened, Opening, Output, Played, Speaker,
+    Camera, Does, Input, Instruments, Lies, Media, Microphone, Opened, Opening, Output, Played,
+    Sight, Speaker, Synth,
 };
 use fugator::medium::{Inside, Medium, Onto, Picture, Placed};
 use fugator::play::script_line;
@@ -229,6 +230,18 @@ impl Media for Lines {
             given: 0,
             problem: Arc::clone(&self.problem),
         }))
+    }
+
+    fn looks(&self, _: &Sight<'_>) -> Result<Box<dyn Camera>, String> {
+        Err("no camera is here".to_string())
+    }
+
+    fn is_played_on(&self, _: Option<&str>) -> Result<Box<dyn Instruments>, String> {
+        Err("no such instrument".to_string())
+    }
+
+    fn plays_on(&self, _: &str) -> Result<Box<dyn Synth>, String> {
+        Err("no such synthesizer".to_string())
     }
 }
 

@@ -244,6 +244,11 @@ impl Wall {
         (self.since, self.came, self.is_new) = (now, now, true);
     }
 
+    /// The name of the output that it shows; none before the first picture.
+    pub fn output(&self) -> Option<&str> {
+        self.output.as_deref()
+    }
+
     /// How large the picture is that is to be seen; none as long as nothing is but the black before the first one.
     pub fn sees(&self) -> Option<(u32, u32)> {
         match (&self.shows, &self.last) {
