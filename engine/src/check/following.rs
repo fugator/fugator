@@ -862,7 +862,9 @@ impl<'c, 'a> Following<'c, 'a> {
 
     /// Whether something can arrive at this expression from a call that nobody follows.
     pub(super) fn may_get_what_nobody_follows(&self, node: usize) -> bool {
-        self.arriving(node).values().any(|of| self.is_lost(node, of))
+        self.arriving(node)
+            .values()
+            .any(|of| self.is_lost(node, of))
     }
 
     /// The ways on which a `Seq` arrives at this expression; none at all where the checker cannot say whether
@@ -956,12 +958,7 @@ impl<'c, 'a> Following<'c, 'a> {
 
     /// Whether what arrives on one way is a `Seq`, in each branch; none where nobody knows it. Where one branch brings a list
     /// that is none for sure, the others do not count, nor does a parameter that no call gives anything.
-    fn is_a_seq(
-        &self,
-        node: usize,
-        of: &Shape,
-        may_be_called: impl Fn() -> bool,
-    ) -> Option<bool> {
+    fn is_a_seq(&self, node: usize, of: &Shape, may_be_called: impl Fn() -> bool) -> Option<bool> {
         if !of.is.holds(Is::NONE) {
             let is_a_parameter = !of.of_parameters.is_empty();
             let may_come = (is_a_parameter || of.is == Is::UNSEEN) && may_be_called();

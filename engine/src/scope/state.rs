@@ -255,8 +255,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         let (mut now, mut then) = (one, other);
         let mut is_back = false;
         while now < self.out.ends[one] {
-            if self.leaf(now).map(leaf::kind) == Some(Kind::Name)
-                && !self.is_alike_there(now, then)
+            if self.leaf(now).map(leaf::kind) == Some(Kind::Name) && !self.is_alike_there(now, then)
             {
                 let &[_, target, start] = self.tree.children(then) else {
                     return false;

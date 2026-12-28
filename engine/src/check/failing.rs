@@ -789,7 +789,9 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
         let parts: BTreeSet<usize> = leads.iter().flat_map(|(_, parts)| parts).copied().collect();
         let parts: Vec<usize> = parts.into_iter().collect();
         let number = |part: &usize| parts.binary_search(part).expect("one of the parts");
-        let leads = leads.iter().map(|(node, to)| (*node, to.iter().map(number)));
+        let leads = leads
+            .iter()
+            .map(|(node, to)| (*node, to.iter().map(number)));
         let mut leads: Vec<(usize, Vec<usize>)> =
             leads.map(|(node, to)| (node, to.collect())).collect();
         leads.sort_unstable();

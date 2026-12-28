@@ -84,6 +84,8 @@ struct Elements<'c, 't, 'a> {
     known: HashMap<Body, BTreeSet<usize>>,
     /// The names that stand in a `fn`, and those behind them.
     behind: HashMap<usize, BTreeSet<usize>>,
+    /// The bodies that compute per element without a hole, in themselves and in all that they reach.
+    whole: HashSet<Body>,
     deep: usize,
     looked_at: usize,
     is_large: bool,
@@ -132,6 +134,59 @@ impl Checker<'_, '_> {
         }
         values
     }
+
+    /// The calls with a body that computes per element, and the functions, in which a hole stands or a case is missing, or
+    /// which reach one (GPU-20). Behind each whether that is so whatever the type variables around it stand for.
+    pub(super) fn with_a_hole(
+        &mut self,
+        written: &[(usize, usize)],
+        lifted: &[usize],
+    ) -> HashMap<usize, bool> {
+        let (tree, scoped) = (self.tree, self.scoped);
+        let mut elements = Elements::new(self);
+        let computed = elements.computed();
+        let mut found = HashMap::new();
+        for &(call, body) in written {
+            elements.note_a_hole(&mut found, call, &computed, |elements, worth| {
+                let mut bodies = Vec::new();
+                for function in elements.from(body, worth) {
+                    bodies.extend(elements.run_by(function, None, None));
+                }
+                if bodies.is_empty() {
+                    bodies.push((body, worth));
+                }
+                bodies
+            });
+        }
+        for &call in lifted {
+            elements.note_a_hole(&mut found, call, &computed, |elements, worth| {
+                let called = elements.called_at(call, worth).into_iter();
+                let bodies = called.map(|function| elements.run_by(function, Some(call), None));
+                bodies.flatten().collect()
+            });
+        }
+        for node in 0..scoped.roles.len() {
+            if scoped.mixes(tree, node) {
+                elements.note_a_hole(&mut found, node, &computed, |elements, worth| {
+                    let mixing = elements.mixing_at(node, worth, true).into_iter();
+                    let bodies = mixing.map(|function| elements.run_by(function, None, None));
+                    bodies.flatten().collect()
+                });
+            }
+            if matches!(scoped.roles[node], Role::Fn { .. } | Role::Defop(_)) {
+                elements.note_a_hole(&mut found, node, &computed, |elements, worth| {
+                    let line = None;
+                    let form = node;
+                    let function = elements.number_of(Function { form, worth, line });
+                    elements.run_by(function, None, None)
+                });
+            }
+        }
+        if elements.is_large {
+            self.unstated.get_or_insert(LARGE);
+        }
+        found
+    }
 }
 
 impl<'c, 't, 'a> Elements<'c, 't, 'a> {
@@ -150,6 +205,7 @@ impl<'c, 't, 'a> Elements<'c, 't, 'a> {
             numbers_of_worths: HashMap::from([(Worth::default(), NOTHING)]),
             known: HashMap::new(),
             behind: HashMap::new(),
+            whole: HashSet::new(),
             deep: 0,
             looked_at: 0,
             is_large: false,
@@ -382,7 +438,10 @@ impl<'c, 't, 'a> Elements<'c, 't, 'a> {
         let (mut there, mut defaults) = (self.worths[own].clone(), Vec::new());
         let functions = BTreeMap::new();
         let of_types = there.types.clone();
-        let of_types = self.number_of_worth(Worth { functions, types: of_types });
+        let of_types = self.number_of_worth(Worth {
+            functions,
+            types: of_types,
+        });
         for (number, param) in scoped.params_of(form).iter().enumerate() {
             let mut numbers = 0..args.len();
             let given =
@@ -436,18 +495,7 @@ impl<'c, 't, 'a> Elements<'c, 't, 'a> {
                 _ if !by_texel && self.used.contains_key(&node) && !is_a_head() => {
                     (self.behind_a_name(self.used[&node], worth), None)
                 }
-                _ if scoped.mixes(tree, node) => {
-                    let types = self.types_in(worth);
-                    let forms = self.checker.leads_where(node, &types, by_texel).into_iter();
-                    let forms = forms.map(|form| {
-                        self.number_of(Function {
-                            form,
-                            worth: NOTHING,
-                            line: None,
-                        })
-                    });
-                    (forms.collect(), None)
-                }
+                _ if scoped.mixes(tree, node) => (self.mixing_at(node, worth, by_texel), None),
                 _ => continue,
             };
             let line = self.checker.line(node);
@@ -457,6 +505,79 @@ impl<'c, 't, 'a> Elements<'c, 't, 'a> {
             }
         }
         found
+    }
+
+    /// The methods with which the library mixes at this node; or only those with which it does so texel by texel.
+    fn mixing_at(&mut self, node: usize, worth: usize, by_texel: bool) -> BTreeSet<usize> {
+        let types = self.types_in(worth);
+        let forms = self.checker.leads_where(node, &types, by_texel).into_iter();
+        let forms = forms.map(|form| {
+            self.number_of(Function {
+                form,
+                worth: NOTHING,
+                line: None,
+            })
+        });
+        forms.collect()
+    }
+
+    /// Notes this place if a hole stands in the bodies that this gives for it: once for each of the types that the type
+    /// variables around it stand for.
+    fn note_a_hole(
+        &mut self,
+        found: &mut HashMap<usize, bool>,
+        place: usize,
+        computed: &[Body],
+        bodies: impl Fn(&mut Self, usize) -> Vec<Body>,
+    ) {
+        let tree = self.checker.tree;
+        let belongs = |body: usize| {
+            self.checker.is_in(place, body) || tree.parent(body).is_some_and(|form| form == place)
+        };
+        let around = computed.iter().filter(|&&(body, _)| belongs(body));
+        let types = around.map(|&(_, worth)| self.worths[worth].types.clone());
+        let mut types: Vec<BTreeMap<usize, usize>> = types.filter(|of| !of.is_empty()).collect();
+        types.sort_unstable();
+        types.dedup();
+        if types.is_empty() {
+            types.push(BTreeMap::new());
+        }
+        let mut met = BTreeSet::new();
+        for types in types {
+            let functions = BTreeMap::new();
+            let worth = self.number_of_worth(Worth { functions, types });
+            let bodies = bodies(self, worth);
+            met.insert(self.meets_a_hole(bodies));
+        }
+        if met.contains(&true) {
+            // Of the slots of a `draw` one is enough.
+            *found.entry(place).or_insert(false) |= met.len() == 1;
+        }
+    }
+
+    /// Whether a hole stands in one of these bodies, which compute per element, or in one that they reach.
+    fn meets_a_hole(&mut self, bodies: Vec<Body>) -> bool {
+        let mut seen: HashSet<Body> = bodies.iter().copied().collect();
+        let mut todo = bodies;
+        while let Some(body) = todo.pop() {
+            if self.whole.contains(&body) {
+                continue;
+            }
+            if self.checker.is_unfinished(body.0) {
+                return true;
+            }
+            for (body, _) in self.begun(body, At::There, false) {
+                if seen.insert(body) {
+                    todo.push(body);
+                }
+            }
+            self.is_large |= seen.len() > MOST_KNOWN;
+            if self.is_large {
+                return false;
+            }
+        }
+        self.whole.extend(seen);
+        false
     }
 
     /// These bodies and those they reach, each with its line or with that of the first call. On the CPU it follows the
@@ -559,7 +680,9 @@ impl<'c, 't, 'a> Elements<'c, 't, 'a> {
                 continue;
             }
             let there = types.entry(of.clone());
-            let types = there.or_insert_with(|| Rc::new(self.types_in(worth))).clone();
+            let types = there
+                .or_insert_with(|| Rc::new(self.types_in(worth)))
+                .clone();
             bodies.push(Computed { body, types });
         }
         bodies

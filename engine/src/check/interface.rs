@@ -48,12 +48,7 @@ impl Checker<'_, '_> {
 
     /// A type lacks what this expression needs. Where it has this in a GPU body, in which a value on the GPU counts as its
     /// texel, the place says whether that is a finding (GPU-79); so it does where only the library knows what holds there.
-    fn lacks_as_it_is(
-        &mut self,
-        of: Type,
-        node: usize,
-        has_it: impl Fn(&mut Self, Type) -> bool,
-    ) {
+    fn lacks_as_it_is(&mut self, of: Type, node: usize, has_it: impl Fn(&mut Self, Type) -> bool) {
         let inside = self.types.in_a_gpu_body(of);
         if self.types.are_same(inside, self.types.now(of)) {
             return self.report("E-TYP-12", self.line(node));

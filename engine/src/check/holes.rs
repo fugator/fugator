@@ -366,7 +366,11 @@ impl Checker<'_, '_> {
             let known: Vec<Type> = known.collect();
             (self.go_back(trial), known)
         });
-        let fewer = if raster.len() < one.len() { raster } else { one };
+        let fewer = if raster.len() < one.len() {
+            raster
+        } else {
+            one
+        };
         for (at, form) in fewer {
             self.find_in(at, form);
         }

@@ -631,7 +631,9 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
             _ => None,
         };
         if let Some(kept) = &kept {
-            let own = args.windows(2).find(|pair| tree.leaf(pair[0]) == Some(":init"));
+            let own = args
+                .windows(2)
+                .find(|pair| tree.leaf(pair[0]) == Some(":init"));
             let own = own.map(|pair| self.shown(pair[1], given, seen, asked));
             if own.is_none_or(|own| self.may_agree(&own, kept)) {
                 return kept.clone();

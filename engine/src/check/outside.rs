@@ -472,7 +472,9 @@ impl Checker<'_, '_> {
     fn of_one_type(&mut self, args: &[Type], node: usize) -> Type {
         let line = self.line(node);
         let mut fresh = Vec::new();
-        let args = args.iter().map(|&of| self.types.opened(of, line, &mut fresh));
+        let args = args
+            .iter()
+            .map(|&of| self.types.opened(of, line, &mut fresh));
         let args: Vec<Type> = args.collect();
         self.at_end.extend(fresh.into_iter().map(Later::GivenUp));
         let Some((&first, others)) = args.split_first() else {

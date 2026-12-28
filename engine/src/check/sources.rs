@@ -258,6 +258,13 @@ fn code_of_a_lamp(tree: &Tree<'_>, scoped: &Scoped, checked: &Checked, value: us
         Some(false) => {}
         None => return Err(Stop::Unstated(BROKEN_OPERATOR)),
     }
+    // Where the program stops for a name that nobody knows, this is not computed either.
+    if scoped.roles[value..scoped.ends[value]]
+        .iter()
+        .any(is_unknown)
+    {
+        return Ok(Vec::new());
+    }
     let mut post = Post::new(tree, scoped, 0).map_err(Stop::Unstated)?;
     let value = compute::alone(tree, scoped, &checked.typed, value, &mut post);
     // That it fails has another finding (FAIL-43).
@@ -281,11 +288,7 @@ struct Look {
 type Looks<'l> = &'l dyn Fn(&Tree<'_>, &Scoped, &Checked) -> Vec<(usize, Found)>;
 
 /// What is found of the numbers of each Control, by its node.
-fn numbers_of_controls(
-    tree: &Tree<'_>,
-    scoped: &Scoped,
-    checked: &Checked,
-) -> Vec<(usize, Found)> {
+fn numbers_of_controls(tree: &Tree<'_>, scoped: &Scoped, checked: &Checked) -> Vec<(usize, Found)> {
     let controls = scoped.outside.sources.controls.iter();
     let codes = |of: &Control| (of.node, codes_of_numbers(tree, scoped, checked, of));
     controls.map(codes).collect()

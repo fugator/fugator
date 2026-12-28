@@ -638,7 +638,9 @@ impl<'s, 'a> Program<'s, 'a> {
             _ => return None,
         };
         let number = params.iter().position(|&param| param == leaf)?;
-        let args = calls.into_iter().filter_map(|call| self.arg_of(call, number, form));
+        let args = calls
+            .into_iter()
+            .filter_map(|call| self.arg_of(call, number, form));
         let sources: Vec<usize> = args.chain(defaults).collect();
         (!sources.is_empty()).then_some(sources)
     }

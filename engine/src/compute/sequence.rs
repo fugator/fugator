@@ -732,14 +732,16 @@ impl<'t> Walk<'t, '_, '_> {
                 steps += 1;
                 self.is_still_behind(at, &mut thread, running, lane, &event);
                 event = match event {
-                    Event::Come(node) => match self.comes_to(at, &mut thread, running, lane, node) {
-                        Some(event) => event,
-                        None => {
-                            let there = running.next.entry(node);
-                            there.or_insert_with(|| vec![false; lanes.len()])[lane] = true;
-                            break false;
+                    Event::Come(node) => {
+                        match self.comes_to(at, &mut thread, running, lane, node) {
+                            Some(event) => event,
+                            None => {
+                                let there = running.next.entry(node);
+                                there.or_insert_with(|| vec![false; lanes.len()])[lane] = true;
+                                break false;
+                            }
                         }
-                    },
+                    }
                     Event::Next => self.goes_on(at, &mut thread, running, lane),
                     Event::Past => self.is_past(at, &mut thread, running, lane)?,
                     Event::Over => match thread.levels.last() {
@@ -924,7 +926,8 @@ impl<'t> Walk<'t, '_, '_> {
         if !self.acts.is_empty() {
             let place = &self.places((instance, id), lanes)[lane];
             let around = &place[..place.len() - 1];
-            self.acts.retain(|act| !act.is_a_step_from(around, id, behind.visit));
+            self.acts
+                .retain(|act| !act.is_a_step_from(around, id, behind.visit));
         }
     }
 

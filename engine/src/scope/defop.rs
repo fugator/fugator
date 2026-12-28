@@ -14,7 +14,8 @@ use super::effect::top_of;
 use super::interface::Variable;
 use super::texel::Dimensions;
 use super::{
-    CORE_FORMS, Context, Frame, Geometry, Hole, KERN_FORMS, Role, Step, TOP_LEVEL_FORMS, Walk, unknown,
+    CORE_FORMS, Context, Frame, Geometry, Hole, KERN_FORMS, Role, Step, TOP_LEVEL_FORMS, Walk,
+    unknown,
 };
 use crate::check::LARGE_TYPES;
 use crate::civil::Civil;
@@ -1006,7 +1007,10 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// the walk begins anew. Of any other the value and what the steps hold are read, but nothing in a step that binds
     /// names (FIND-10).
     pub(super) fn chain(&mut self, node: usize, context: Context) {
-        if self.tree.is_a_chain(node, |head| self.is_a_form_in_a_chain(head)) {
+        if self
+            .tree
+            .is_a_chain(node, |head| self.is_a_form_in_a_chain(head))
+        {
             self.out.chains.push(node);
             return self.apart(node, &[], context);
         }

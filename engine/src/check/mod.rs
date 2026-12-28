@@ -253,10 +253,13 @@ pub(crate) struct Typed {
 pub(crate) struct Unfinished {
     /// The calls of which nothing runs, as they lack what must stand in the text (HOLE-05).
     pub(crate) calls: HashSet<usize>,
-    /// The calls of a kernel, in which nothing fails alone: their arguments run, and they have no value (GPU-20).
-    pub(crate) kernels: HashSet<usize>,
-    /// Those that may have something of this kind in a function that they get as a value.
-    pub(crate) doubtful: HashSet<usize>,
+    /// The calls of a kernel, in which nothing fails alone: their arguments run, and they have no value (GPU-20); and the
+    /// functions of which that would hold in a kernel. Behind each whether it is so whatever the type variables around it
+    /// stand for.
+    pub(crate) kernels: HashMap<usize, bool>,
+    /// Where there is such a function: the names of functions that each `fn` and each loop over a pool on the GPU reads
+    /// from outside, each by its first use.
+    pub(crate) reads: HashMap<usize, Vec<usize>>,
 }
 
 /// How many literals, names and calls that waited for the types of their arguments the walk had met at a place.

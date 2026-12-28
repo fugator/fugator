@@ -70,7 +70,12 @@ impl<'t, 'a> Checker<'t, 'a> {
             }
             let parts = match (tree.leaf(node), &scoped.roles[node]) {
                 (Some(_), _) => self.a_name_comes_from(node),
-                (None, _) if tree.children(node).first().is_some_and(|&head| tree.is_blank(head)) => {
+                (None, _)
+                    if tree
+                        .children(node)
+                        .first()
+                        .is_some_and(|&head| tree.is_blank(head)) =>
+                {
                     found.hole = true;
                     continue;
                 }

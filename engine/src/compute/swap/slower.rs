@@ -75,10 +75,7 @@ impl Version<'_> {
 pub(super) fn told_apart(scoped: &Scoped, types: &Types) -> Result<Vec<Vec<usize>>, &'static str> {
     let of_one = |of: &Declared| {
         let own = scoped.interfaces.iter().filter_map(|i| {
-            let methods = i
-                .instances
-                .get(of)
-                .or_else(|| i.instances.get(of.off_the_gpu()));
+            let methods = i.methods_at(of);
             methods.map(|methods| methods.iter().copied().flatten())
         });
         let mut methods: Vec<usize> = own.flatten().collect();

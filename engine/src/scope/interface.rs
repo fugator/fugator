@@ -79,6 +79,17 @@ impl Interface {
         self.derived.contains_key(&of)
     }
 
+    /// For a type with an instance the operators of its methods. One in which a value on the GPU lies has that of the type
+    /// that it is in a GPU body (GPU-79).
+    pub(crate) fn methods_at(&self, of: &Declared) -> Option<&[Option<usize>]> {
+        if self.instances.is_empty() {
+            return None;
+        }
+        let methods = self.instances.get(of);
+        let methods = methods.or_else(|| self.instances.get(&of.in_a_body()));
+        methods.map(Vec::as_slice)
+    }
+
     /// The leaf of the name of a method.
     pub(super) fn name_of(&self, method: usize) -> usize {
         self.methods[method].name
@@ -881,21 +892,21 @@ impl Scoped {
         self.interfaces.len() - Common::ALL.len() + common as usize
     }
 
-    /// The operator that computes this method for a type (IFACE-11), and for a value on the GPU that of its texel
-    /// (GPU-79); none where the program has no instance for it.
+    /// The operator that computes this method for a type (IFACE-11), and none where the program has no instance for it.
     pub(crate) fn method_at(&self, method: usize, of: Option<&Declared>) -> Option<usize> {
         let (interface, number) = self.defops[method].method?;
-        let instances = &self.interfaces[interface].instances;
-        let of = of?;
-        let methods = (instances.get(of)).or_else(|| instances.get(of.off_the_gpu()));
-        methods?[number]
+        self.interfaces[interface].methods_at(of?)?[number]
     }
 
     /// The definition of the method that mixes two values of this type, where an `instance` of `Lerp` gives it
-    /// (IFACE-28).
+    /// (IFACE-28). Without one for the raster itself its texels are mixed (IFACE-37).
     pub(crate) fn own_lerp(&self, of: &Declared) -> Option<usize> {
         let lerp = &self.interfaces[self.common(Common::Lerp)];
-        let method = lerp.instances.get(of)?.first().copied().flatten()?;
+        let methods = match of {
+            Declared::Raster(..) => lerp.instances.get(of).map(Vec::as_slice),
+            _ => lerp.methods_at(of),
+        };
+        let method = methods?.first().copied().flatten()?;
         Some(self.defops[method].node)
     }
 
@@ -1073,6 +1084,19 @@ impl Declared {
         match self {
             Declared::Named(of) => vec![*of],
             _ => self.args().iter().flat_map(Declared::named).collect(),
+        }
+    }
+
+    /// The type as a GPU body takes it: a value on the GPU counts there as its texel (GPU-79), as a part of another type,
+    /// too.
+    fn in_a_body(&self) -> Declared {
+        match self {
+            Declared::Raster(Dimensions::Zero, texel) => texel.in_a_body(),
+            Declared::Function(parts) => {
+                let params = parts.0.iter().map(Declared::in_a_body);
+                Declared::Function(Arc::new((params.collect(), parts.1.in_a_body())))
+            }
+            other => other.with_args(Declared::in_a_body),
         }
     }
 

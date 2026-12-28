@@ -15,7 +15,8 @@ use crate::library::Generic;
 use crate::read::{Bracket, Item};
 use crate::reading::Filter;
 use crate::scope::{
-    Common, Dimensions, Geometry, Given, GpuBody, Kinds, Parts, Role, Target, makes_a_collection, most,
+    Common, Dimensions, Geometry, Given, GpuBody, Kinds, Parts, Role, Target, makes_a_collection,
+    most,
 };
 use crate::stateful::Stateful;
 
@@ -113,9 +114,8 @@ impl<'t, 'a> Checker<'t, 'a> {
         for (node, place, is_timed) in kept {
             if is_timed || self.keeps_a_time(node) {
                 let bodies = self.places.bodies.iter();
-                let bodies = bodies.filter(|of| {
-                    self.is_in(node, of.node) && self.belongs_to(place, of.node)
-                });
+                let bodies = bodies
+                    .filter(|of| self.is_in(node, of.node) && self.belongs_to(place, of.node));
                 lines.extend(bodies.map(|of| of.line.unwrap_or(self.line(node))));
             }
         }
@@ -360,7 +360,10 @@ impl<'t, 'a> Checker<'t, 'a> {
         loose[node] |= may_be_loose[node] && !self.lines_where(of, node, &is_a_list).is_empty();
         let followed = self.followed(following)?;
         let some_open = Cell::new(false);
-        if !self.loose_lines(&loose, Some(followed), node, &some_open)?.is_empty() {
+        if !self
+            .loose_lines(&loose, Some(followed), node, &some_open)?
+            .is_empty()
+        {
             return Some(true);
         }
         let made = self.scoped.behind_names(node);

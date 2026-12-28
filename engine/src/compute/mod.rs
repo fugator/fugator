@@ -137,12 +137,11 @@ use std::rc::Rc;
 
 use crate::check::{LARGE_TYPES, Typed};
 use crate::column::{Column, Data, Mask, Pools};
-use crate::effect::Goal;
+use crate::effect::{Goal, SIGNATURES};
 use crate::half::in_format;
 use crate::kernel::{By, Scalar};
 use crate::library::{Generic, Head};
 use crate::op::Op;
-use crate::part::FAULT;
 use crate::port::{Owner, Post, Turn};
 use crate::read::{Item, Tree};
 use crate::reading::Reading;
@@ -347,6 +346,8 @@ struct Walk<'t, 'a, 'r> {
     /// Where a hole has left an expression without a value that stands before the last one of a body, in a program
     /// with a `sequence` (STEP-31).
     left_open: Vec<Place>,
+    /// What a kernel needs before it can say whether a function with a hole comes to it as a value.
+    comes_first: BTreeMap<Key, Vec<Task>>,
     /// Whether what has not changed since it was computed stands.
     lets_stand: bool,
     /// The expressions that may stand and are begun.
@@ -528,6 +529,7 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
             reaches_the_limit: false,
             failed: None,
             left_open: Vec::new(),
+            comes_first: BTreeMap::new(),
             lets_stand,
             opens: Opens::default(),
             looks: 0,
@@ -850,6 +852,9 @@ impl<'t> Walk<'t, '_, '_> {
         if self.is_an_unfinished_kernel(at.1) {
             return Ok(());
         }
+        if !self.typed.unfinished.reads.is_empty() && self.gets_a_hole(at, active)? {
+            return Ok(());
+        }
         match self.loops.get(&at) {
             None | Some(Loop::Long(_)) => {}
             Some(Loop::Each(_)) => return self.advance_each(at, active),
@@ -949,6 +954,9 @@ impl<'t> Walk<'t, '_, '_> {
         if self.is_an_unfinished_kernel(id) {
             let nodes = self.beside_the_kernel(id);
             return needs.extend(Task::of_each(instance, nodes, active));
+        }
+        if let Some(asked) = self.comes_first.get(&at) {
+            return needs.extend(asked.iter().cloned());
         }
         let role = &self.scoped.roles[id];
         match role {
@@ -1146,11 +1154,10 @@ impl<'t> Walk<'t, '_, '_> {
     /// The column of a node, once all it needs is computed, or the reason to stop.
     fn compute(&mut self, at: Key, active: Mask) -> Result<Column, &'static str> {
         let (instance, id) = at;
-        if self.typed.unfinished.kernels.contains(&id) {
-            return Ok(self.fails(&active, &Lack::hole()));
-        }
-        if self.typed.unfinished.doubtful.contains(&id) {
-            return Err(FAULT);
+        match self.typed.unfinished.kernels.get(&id) {
+            Some(true) if !self.is_a_function(id) => return Ok(self.fails(&active, &Lack::hole())),
+            Some(false) if !self.is_a_function(id) => return Err(SIGNATURES),
+            _ => {}
         }
         Ok(match &self.scoped.roles[id] {
             Role::Literal => {
