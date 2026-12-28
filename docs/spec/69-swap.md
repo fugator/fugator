@@ -1290,9 +1290,34 @@ UNDONE = []               # functions({cell of A: the cell of B that takes it ov
                           # far), told what the swap found: they take back what is lost with another cell and add what B needs beside it (chapter 91)
 
 
+def as_named_before(trees, old):
+    """The new version with the names of the old one for what only went to another module or whose module has another name: it
+    is still the same (ADR-0074, P15). First what is written as it was, then the others of a name in their order (SWAP-05)."""
+    def defined(trees):
+        """The names of the definitions, cases and methods that carry the mark of a module (chapter 70), with what stands there."""
+        forms = [t for t in trees if is_call(t) and t.items[0].text in ('defop', 'defrecord', 'defenum', 'definterface')]
+        parts = [(t.items[1], t) for t in forms] + [(c.items[0], c) for t in forms if t.items[0].text in ('defenum', 'definterface') for c in t.items[2:] if is_call(c)]
+        return {name.text: node for name, node in parts if '{' in text_of(name)}
+
+    there, here, same = defined(old), defined(trees), {}
+    for key in (lambda name, node: written_name(as_code(node)), lambda name, node: written_name(name)):
+        for name, node in here.items():
+            before = [n for n, d in there.items() if n not in here and n not in same.values() and key(n, d) == key(name, node)]
+            if name not in there and name not in same and before:
+                same[name] = before[0]
+
+    def named(node):
+        if isinstance(node, Atom):
+            first, dot, rest = node.text.partition('.')
+            return type(node)(same.get(first, first) + dot + rest, node.line, node.path)
+        return Seq(node.open, tuple(map(named, node.items)), node.line, node.path)
+    return written_anew(trees, [named(t) for t in trees]) if same else trees
+
+
 def swap(s, trees, confirm):
     """The swap to the program after the tick of main that the line names. Where the text does not show whether a pool lies on
     the GPU, it goes through it for both, and stops where that makes a difference (box pool-domains)."""
+    trees = as_named_before(trees, s.islands.trees)
     UNSAID[:] = [False]
     new = version_after(s, trees, confirm)
     if len(UNSAID) > 1:

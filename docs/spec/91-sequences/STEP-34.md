@@ -88,6 +88,23 @@ Ein Name geht vor dem Text und vor der Stelle:
 (sequence (repeat (stay 1 :for 0.05) (stay 2 :for 0.05) (stay 8 :for 0.05 :step b)))
 ```
 
+Ebenso, wo der Swap einen `defop` dieses Namens bringt; hinter `:step` steht kein Aufruf:
+
+```fuga clean value=1,1,1,2,8,8,1,1,1
+(module haupt)
+(use fx)
+(sequence (repeat (stay 1 :for 0.05) (stay 2 :for 0.05 :step b)))
+;; ---
+(module fx)
+;; === swap 4
+(module haupt)
+(use fx)
+(sequence (repeat (stay 1 :for 0.05) (stay 2 :for 0.05) (stay 8 :for 0.05 :step b)))
+;; ---
+(module fx)
+(defop b [] -> Int 1)
+```
+
 Kommt sein Text zweimal vor, zählt nur die Stelle:
 
 ```fuga clean value=1,1,1,2,2,2,1,1,1,3
