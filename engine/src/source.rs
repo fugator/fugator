@@ -6,6 +6,7 @@
 //! program. The engine reads it behind the program, as one more expression that belongs to no
 //! island, checks both together and computes it before the run begins.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
@@ -20,6 +21,7 @@ use crate::island::Clock;
 use crate::late::Late;
 use crate::leaf::{self, Kind};
 use crate::medium::{Look, Medium};
+use crate::module::without_a_number;
 use crate::part::FAULT;
 use crate::port::{Load, Post, TYPE_AT_A_PORT, to_input};
 use crate::read::{self, Tree, is_space};
@@ -28,7 +30,7 @@ use crate::scope::{Declared, Scoped, declared_name};
 use crate::session::Version;
 use crate::time::LONG;
 use crate::zone::follows;
-use crate::{Input, Lack, Recording, Value, compute};
+use crate::{Input, Lack, Place, Recording, Value, compute};
 
 /// The reason to stop at a line that ADR-0091 does not allow in a script.
 pub(crate) const NO_LINE: &str = "no line of a script";
@@ -529,6 +531,8 @@ enum Sends {
     Go(usize, Option<usize>),
     Press(usize),
     Panic,
+    /// This bound is missing, so a control of the desk that turns moves nothing (CUE-62).
+    Drops(usize),
     /// The value goes to this output.
     To(usize, Value),
     /// This device is there from the beginning, or not (DEVICE-52).
@@ -567,7 +571,7 @@ pub(crate) struct Fader {
     output: usize,
     /// Its `:default`, where the fader stands until something moves it (SRC-16); none where it has none.
     start: Option<Result<Value, Lack>>,
-    bounds: Option<Result<[Value; 2], Lack>>,
+    bounds: Option<[Option<Value>; 2]>,
     /// The step of a `:slew` (SRC-14).
     step: Option<Result<f32, Lack>>,
     /// Where something has moved it, and the number of the line that says so, as in [`Happens`].
@@ -622,17 +626,15 @@ impl Show {
             let start =
                 start.map(|start| start.map(|start| finite::as_a_start(start, &scoped.types)));
             let bounds = match control.bounds {
-                Some([lo, hi]) => Some(match (computed(lo)?, computed(hi)?) {
-                    (Ok(lo), Ok(hi)) => Ok([lo, hi]),
-                    (Err(lack), _) | (_, Err(lack)) => Err(lack),
-                }),
+                Some([lo, hi]) => Some([computed(lo)?.ok(), computed(hi)?.ok()]),
                 None => None,
             };
             let slew = control.slew.map(&mut computed).transpose()?;
             let step = match (&bounds, slew) {
-                (Some(Ok([Value::Float(lo), Value::Float(hi)])), Some(Ok(Value::Float(t)))) => {
-                    Some(Ok(step_of(*lo, *hi, t)))
-                }
+                (
+                    Some([Some(Value::Float(lo)), Some(Value::Float(hi))]),
+                    Some(Ok(Value::Float(t))),
+                ) => Some(Ok(step_of(*lo, *hi, t))),
                 (_, Some(Err(lack))) => Some(Err(lack)),
                 _ => None,
             };
@@ -694,8 +696,11 @@ impl Show {
                 self.sends.push_back((k, Sends::Hand(control, value, line)));
             }
             Moves::Turn(bind, at) => {
-                let (control, value) = self.turned(bind, at, tree, scoped)?;
-                self.sends.push_back((k, Sends::Turn(control, value, line)));
+                let sends = match self.turned(bind, at, tree, scoped)? {
+                    (control, Ok(value)) => Sends::Turn(control, value, line),
+                    (_, Err(bound)) => Sends::Drops(bound),
+                };
+                self.sends.push_back((k, sends));
             }
             Moves::Go(list, cue) => self.sends.push_back((k, Sends::Go(list, cue))),
             Moves::Press(bind) => self.sends.push_back((k, Sends::Press(bind))),
@@ -851,7 +856,10 @@ impl Show {
             Moves::Fader(control) => (control, &of.value),
             Moves::Turn(bind, at) => {
                 turned = self.turned(bind, at, tree, scoped)?;
-                (turned.0, &turned.1)
+                match &turned.1 {
+                    Ok(value) => (turned.0, value),
+                    Err(_) => return self.place(of, version),
+                }
             }
             Moves::Go(..) | Moves::Press(_) | Moves::Panic => {
                 return self.take_from_the_desk(of, version);
@@ -917,14 +925,14 @@ impl Show {
     }
 
     /// The Control that a control of the desk moves by this [`Bind`], and the value on which its fader stands with it at
-    /// this place between 0 and 1 (CUE-40).
+    /// this place between 0 and 1 (CUE-40), or the bound without which it does not move (CUE-62).
     fn turned(
         &self,
         bind: usize,
         at: f32,
         tree: &Tree<'_>,
         scoped: &Scoped,
-    ) -> Result<(usize, Value), &'static str> {
+    ) -> Result<(usize, Result<Value, usize>), &'static str> {
         let sources = &scoped.outside.sources;
         let Does::Else(name) = sources.board.binds[bind].does else {
             return Err(FAULT);
@@ -933,10 +941,16 @@ impl Show {
         let mut controls = sources.controls.iter();
         let control = controls.position(|of| Some(&*of.name) == name);
         let control = control.ok_or(FAULT)?;
-        let Some(Ok([Value::Float(lo), Value::Float(hi)])) = self.faders[control].bounds else {
+        let nodes = sources.controls[control].bounds.ok_or(FAULT)?;
+        let bounds = self.faders[control].bounds.as_ref().ok_or(FAULT)?;
+        let lacks = |bound: &Option<Value>| !bound.as_ref().is_some_and(finite::is_finite);
+        if let Some(missing) = bounds.iter().position(lacks) {
+            return Ok((control, Err(nodes[missing])));
+        }
+        let [Some(Value::Float(lo)), Some(Value::Float(hi))] = bounds else {
             return Err(FAULT);
         };
-        Ok((control, Value::Float(mixed(lo, hi, at))))
+        Ok((control, Ok(Value::Float(mixed(*lo, *hi, at)))))
     }
 
     /// After a swap a fader that something has moved stands where it stood in the version before (SRC-16,
@@ -1011,6 +1025,23 @@ impl Show {
         moved.collect()
     }
 
+    /// What has dropped out at a `Go`, a swap, a control of the desk or an action since this was asked last, as it is
+    /// written, with its line (CUE-65).
+    pub(crate) fn dropped(&mut self, version: &Version<'_>) -> Vec<Place> {
+        let dropped = self.desk.dropped().into_iter();
+        fn as_written(_: usize, leaf: &str) -> Cow<'_, str> {
+            match leaf::kind(leaf) {
+                Kind::String => leaf.into(),
+                _ => without_a_number(leaf),
+            }
+        }
+        let dropped = dropped.map(|node| Place {
+            word: Some(version.tree.text_as(node, as_written)),
+            line: version.tree.nodes()[node].line,
+        });
+        dropped.collect()
+    }
+
     /// How the wall clock stands behind all lines so far.
     pub(crate) fn clock(&self) -> Option<&Setting> {
         self.clock.as_ref()
@@ -1077,7 +1108,14 @@ impl Show {
         let mut told = Vec::new();
         for (to, value) in acts.sent {
             match to {
-                To::Output(output) => post.send(output, at, at, &value)?,
+                To::Output(output) if finite::is_finite(&value) => {
+                    post.send(output, at, at, &value)?;
+                }
+                To::Output(output) => {
+                    if let Some(value) = arrives(output, &value, post, version)? {
+                        post.send(output, at, at, &value)?;
+                    }
+                }
                 To::Device(sink) => told.push((sink, value)),
             }
         }
@@ -1113,11 +1151,44 @@ impl Show {
                 Sends::Go(list, cue) => sent.extend(desk.go(&mut around, (list, cue))?),
                 Sends::Press(bind) => sent.extend(desk.press(&mut around, bind)?),
                 Sends::Panic => desk.panic(),
+                Sends::Drops(bound) => desk.drops(bound),
             }
         }
         acts.sent.extend(desk.what_follows(&mut around)?);
         Ok(acts)
     }
+}
+
+/// What goes out where a cue sends a value to an input of an island that is not finite: to one for events nothing
+/// (PORT-55), to one for a value what a cell would take of it (PORT-53).
+fn arrives(
+    output: usize,
+    value: &Value,
+    post: &mut Post,
+    version: &Version<'_>,
+) -> Result<Option<Value>, &'static str> {
+    let Version {
+        tree,
+        scoped,
+        checked,
+        ..
+    } = version;
+    let of = &scoped.outside.outputs[output];
+    if of.events {
+        return Ok(None);
+    }
+    let entry = scoped.outside.entry_of(of).ok_or(FAULT)?;
+    let start = match entry.init {
+        Some(init) => compute::alone(tree, scoped, &checked.typed, init, post)?.ok(),
+        None => None,
+    };
+    let last = post.went(output);
+    Ok(compute::sent_by_show(
+        value,
+        last,
+        start.as_ref(),
+        &scoped.types,
+    ))
 }
 
 /// What a tick of `show` does beside its Controls.
@@ -1147,13 +1218,14 @@ impl Fader {
         self.start.as_ref().and_then(|start| start.as_ref().ok())
     }
 
-    /// The value on which it stands, within the bounds of its `:range` (SRC-11).
+    /// The value on which it stands, within the bounds of its `:range` (SRC-11), if it has both.
     pub(crate) fn stands(&self) -> Result<Option<Value>, &'static str> {
         let stands = self.stands.as_ref().map(|of| &of.0);
         let Some(stands) = stands.or(self.start()) else {
             return Ok(None);
         };
-        self.within_its_bounds(stands)
+        let within = self.within_its_bounds(stands)?;
+        Ok(within.or_else(|| Some(stands.clone())))
     }
 
     /// What `show` computes of it now; none where it sends nothing (SRC-09), also as it has nothing to send (FAIL-02).
@@ -1193,8 +1265,8 @@ impl Fader {
     /// This value within the bounds of its `:range` (SRC-11); none where one of them has no value.
     fn within_its_bounds(&self, stands: &Value) -> Result<Option<Value>, &'static str> {
         let [lo, hi] = match &self.bounds {
-            Some(Ok(bounds)) => bounds.each_ref(),
-            Some(Err(_)) => return Ok(None),
+            Some([Some(lo), Some(hi)]) => [lo, hi],
+            Some(_) => return Ok(None),
             None => return Ok(Some(stands.clone())),
         };
         let within = match (stands, lo, hi) {

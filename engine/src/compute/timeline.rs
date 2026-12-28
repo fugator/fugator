@@ -13,11 +13,9 @@ use super::operators::apply;
 use super::vertex::numbers;
 use super::{Task, Walk};
 use crate::column::{Column, Data, Extent, Mask, Piece, Raster};
-use crate::half::half;
-use crate::identity::bits;
+use crate::half::in_format;
 use crate::library::{Head as Name, Vector};
 use crate::op::Op;
-use crate::part::FAULT;
 use crate::row::Row;
 use crate::scope::{Reader, TimelineRead};
 use crate::source::Sources;
@@ -39,8 +37,8 @@ impl Ease {
 
 /// These pictures of one size over each other, the first at the back, each times the shares beside it (LINE-19, LINE-34).
 ///
-/// A raster of colours holds its channels in binary16 (RASTER-50), and so the engine stops where they are not in it: a
-/// fault of the model ([`FAULT`]), which gives these in binary32.
+/// A raster of colours holds its channels in binary16 (RASTER-50), and only what comes out of all of them lies in one:
+/// it is rounded once (LINE-17).
 fn over_each_other(
     size: [u32; 2],
     pictures: &[(Raster, Vec<f32>)],
@@ -57,12 +55,9 @@ fn over_each_other(
             }
         }
     }
-    let of_a_raster = |&x: &f32| bits(half(x)) == bits(x);
-    if !below.iter().flat_map(|of| of.iter()).all(of_a_raster) {
-        return Err(FAULT);
-    }
     let channels = below.map(Data::Float).into();
-    let texels = Data::record(&Vector::COLOR.names(), channels, texels);
+    let colours = Data::record(&Vector::COLOR.names(), channels, texels);
+    let texels = in_format(colours, &vec![true; texels]);
     Ok(Raster::new(Extent::of(&size), Rc::new(texels)))
 }
 

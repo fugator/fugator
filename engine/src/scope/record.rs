@@ -48,6 +48,22 @@ pub(crate) struct Defined {
 }
 
 impl Scoped {
+    /// Whether a call of a name that has two definitions names a record of the program, too.
+    pub(crate) fn is_named_like_a_record(&self, tree: &Tree<'_>, call: usize) -> bool {
+        let named = self.types.iter().filter(|of| of.node.is_some());
+        let mut named = named.filter(|of| matches!(of.parts, Parts::Record(_)));
+        tree.head(call)
+            .is_some_and(|head| named.any(|of| of.names.name == head))
+    }
+
+    /// The same for a case of an enum.
+    pub(crate) fn is_named_like_a_case(&self, tree: &Tree<'_>, call: usize) -> bool {
+        let named = self.types.iter().filter(|of| of.node.is_some());
+        let mut named = named.filter(|of| matches!(of.parts, Parts::Enum(_)));
+        let head = tree.head(call);
+        head.is_some_and(|head| named.any(|of| of.names.parts.iter().any(|case| case == head)))
+    }
+
     /// The number of this enum.
     pub(crate) fn built_in(&self, of: BuiltIn) -> usize {
         match of {
