@@ -883,8 +883,9 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
             let stays = self.stays_after(nodes, reach);
             for &node in nodes {
                 // It fails in its own work, where a `smooth` mixes: then its cell gets no new value.
-                let own = match scoped.roles[node] {
+                let own = match &scoped.roles[node] {
                     Role::Stateful { .. } | Role::Miscalled { counts: true, .. } => CELL,
+                    Role::Reads(read) if read.by.has_state() => CELL,
                     _ => 0,
                 };
                 match own | stays[&Place::Node(node)] {
