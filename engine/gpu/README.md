@@ -80,7 +80,16 @@ pool, and a raster once the CPU reads one of its texels (`../README.md`). At 192
 passes with a `prev` moves 8.3 MB in each tick, the value of `main`, where it moved 58 MB up and as many back
 while each raster came to the CPU. `Gpu::travelled` counts them.
 
-@DRAWING@
+So long takes a tick with a drawing onto a `generate`, measured on 28 December 2026 on four processors, on the CPU alone and
+with the driver of Mesa in software, whose GPU is the same processors; bringing the picture back is part of it:
+
+| | 1280 × 720 | with the GPU | 1920 × 1080 | with the GPU |
+| --- | --- | --- | --- | --- |
+| 500 triangles | 69 ms | 45 ms | 147 ms | 77 ms |
+| 20 strokes of 100 points | 134 ms | 100 ms | 240 ms | 159 ms |
+
+200 such strokes at 1920 × 1080 take half a second on both, on the GPU nearly all of it in the shader. No graphics card
+was measured yet (ADR-0118).
 
 The engine holds a raster by what the device gave for it and never by a place in memory, and as long as one
 holds it, its buffer is given to no other pass. After that the buffer is free, and the next pass that needs
