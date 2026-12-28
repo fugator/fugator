@@ -10,15 +10,18 @@ use super::Walk;
 use super::cells::Key;
 use super::lifted::one_of;
 use super::vertex::numbers;
-use crate::Size;
 use crate::column::{Data, Extent, Names, Of, Raster};
 use crate::draw::{
     self, Band, Blend, Depths, FAR, FieldDrawn, Hit, Kind, MANY, MIDDLE, ONE, PROBES, Rays, Touched,
 };
+use crate::drawing::Mixes;
 use crate::half::{half, is_half};
+use crate::kernel::Kind::{Bool, Int};
+use crate::kernel::Slice;
 use crate::library::Vector;
 use crate::row::Row;
 use crate::scope::{Drawing, OUTPUT_SIZE, Says};
+use crate::{Size, Texels};
 
 /// The field of the depths (DRAW-48), and that of a colour where the target has more fields than one.
 const DEPTH: &str = "depth";
@@ -41,6 +44,7 @@ pub(super) struct Target {
 }
 
 /// What comes out.
+#[derive(Clone)]
 enum Gives {
     /// A raster whose texels are no records.
     Raster,
@@ -65,6 +69,8 @@ enum After {
     Many(Vec<Row<f32>>),
     /// One band after the other.
     One(Vec<Data>),
+    /// What a device has drawn.
+    There(Data),
 }
 
 impl After {
@@ -72,6 +78,7 @@ impl After {
         let mut components = match self {
             After::Many(components) => components.into_iter().map(Data::Float),
             After::One(bands) => return one_of(bands),
+            After::There(texels) => return texels,
         };
         match kind {
             Kind::Vector(of) => {
@@ -87,8 +94,21 @@ impl After {
 struct DepthsOfAll {
     before: Before,
     after: Vec<f32>,
+    /// Those that a device has drawn, in the place of `after`.
+    there: Option<Data>,
 }
 
+impl DepthsOfAll {
+    fn new(before: Before) -> DepthsOfAll {
+        DepthsOfAll {
+            before,
+            after: Vec::new(),
+            there: None,
+        }
+    }
+}
+
+#[derive(Clone)]
 enum Before {
     All(Data),
     Each(Raster),
@@ -102,6 +122,46 @@ impl Before {
         }
     }
 
+    fn data(&self) -> &Data {
+        match self {
+            Before::All(value) => value,
+            Before::Each(raster) => raster.texels(),
+        }
+    }
+
+    /// The parts of its values.
+    fn holds(&self) -> impl Iterator<Item = Holds<'_>> {
+        let parts = match self.data() {
+            Data::Record(record) => record.fields(),
+            one => std::slice::from_ref(one),
+        };
+        parts.iter().map(move |part| match (self, part) {
+            (Before::All(_), Data::Float(of)) => Holds::One(of[0].to_bits()),
+            (Before::All(_), Data::Int(of)) => Holds::One(of[0].cast_unsigned()),
+            (Before::All(_), Data::Bool(of)) => Holds::One(of[0].into()),
+            (before, Data::Case(_)) => {
+                let cases = part.cases().expect("it is an enum");
+                match before {
+                    Before::All(_) => Holds::One(cases[0] as u32),
+                    Before::Each(_) => {
+                        Holds::Cases(cases.iter().map(|&case| case as i32).collect())
+                    }
+                }
+            }
+            (Before::All(_), _) => unreachable!("an empty target is made of numbers"),
+            _ => Holds::Each(part.slice()),
+        })
+    }
+
+    /// The names of the enum of its values.
+    fn names(&self) -> &Arc<Names> {
+        let names = match self.data() {
+            Data::Away(of) => of.cases.as_ref(),
+            here => here.names_of_cases(),
+        };
+        names.expect("it is an enum")
+    }
+
     /// The components of its numbers, and where in them the texel at this place of the target lies.
     fn numbers(&self) -> (Vec<&[f32]>, impl Fn(usize) -> usize) {
         let (of, is_one) = match self {
@@ -110,6 +170,41 @@ impl Before {
         };
         let components = numbers(of).expect("it is made of numbers");
         (components, move |texel| if is_one { 0 } else { texel })
+    }
+}
+
+/// What a target has before a device draws into it.
+pub(super) struct Content<'t> {
+    pub(super) fields: Vec<Mixes>,
+    /// The parts of all these fields, and then the depths, where it has some.
+    pub(super) before: Vec<Holds<'t>>,
+    pub(super) has_depths: bool,
+}
+
+/// What the texels hold of a part of a field.
+pub(super) enum Holds<'t> {
+    /// All of them these bits.
+    One(u32),
+    /// Each its own.
+    Each(Slice<'t>),
+    /// Each its own number of a case.
+    Cases(Vec<i32>),
+}
+
+impl Holds<'_> {
+    pub(super) fn one(&self) -> Option<u32> {
+        match self {
+            Holds::One(bits) => Some(*bits),
+            Holds::Each(_) | Holds::Cases(_) => None,
+        }
+    }
+
+    pub(super) fn each(&self) -> Option<Slice<'_>> {
+        match self {
+            Holds::One(_) => None,
+            Holds::Each(texels) => Some(*texels),
+            Holds::Cases(cases) => Some(Slice::Int(cases)),
+        }
     }
 }
 
@@ -250,7 +345,95 @@ fn untouched(field: &Field, before: &[f32], after: &mut [f32]) {
     }
 }
 
+/// What is there in each field that is drawn into, and in that of the depths.
+fn all_before<'t>(
+    fields: &'t [Field],
+    depths: Option<&'t DepthsOfAll>,
+) -> impl Iterator<Item = &'t Before> {
+    let before = fields.iter().map(|field| &field.before);
+    before.chain(depths.map(|depths| &depths.before))
+}
+
 impl Target {
+    /// Brings what is drawn into from the device, where the CPU mixes it. The fields that stay as they are stay there.
+    pub(super) fn bring(&self) -> Result<(), &'static str> {
+        for before in all_before(&self.fields, self.depths.as_ref()) {
+            if let Before::Each(raster) = before {
+                raster.texels().bring()?;
+            }
+        }
+        Ok(())
+    }
+
+    /// What a device draws onto.
+    pub(super) fn content(&self) -> Content<'_> {
+        let mixes = |field: &Field| match field.kind {
+            Kind::Vector(Vector::COLOR) => Mixes::AsAColor,
+            Kind::Vector(of) if of.of_int => Mixes::Never(of.count, Int),
+            Kind::Vector(of) => Mixes::AsNumbers(of.count),
+            Kind::Float => Mixes::AsNumbers(1),
+            Kind::Int | Kind::Enum(_) => Mixes::Never(1, Int),
+            Kind::Bool => Mixes::Never(1, Bool),
+        };
+        let before = all_before(&self.fields, self.depths.as_ref());
+        Content {
+            fields: self.fields.iter().map(mixes).collect(),
+            before: before.flat_map(Before::holds).collect(),
+            has_depths: self.depths.is_some(),
+        }
+    }
+
+    /// The names of the fields into which a value mixes.
+    pub(super) fn drawn(&self) -> Vec<Option<String>> {
+        let names = self.fields.iter().map(|field| field.name.clone());
+        names.collect()
+    }
+
+    /// Takes the texels that a device has drawn onto [`Target::content`], a raster for each part of each field and then the
+    /// depths.
+    pub(super) fn is_drawn(&mut self, parts: Vec<Data>) {
+        let texels = self.width * self.height;
+        let mut parts = parts.into_iter();
+        for field in &mut self.fields {
+            let mut next = || parts.next().expect("the device gives each part");
+            let drawn = match field.kind {
+                Kind::Vector(of) => {
+                    let parts = (0..of.count).map(|_| next());
+                    Data::record(&of.names(), parts.collect(), texels)
+                }
+                Kind::Enum(_) => {
+                    let names = field.before.names();
+                    match next() {
+                        Data::Away(cases) => Data::Away(Rc::new(cases.of_an_enum(names))),
+                        cases => Data::without_payload(names, cases.numbers_of_cases()),
+                    }
+                }
+                Kind::Float | Kind::Int | Kind::Bool => next(),
+            };
+            field.after = After::There(drawn);
+        }
+        if let Some(depths) = &mut self.depths {
+            depths.there = parts.next();
+        }
+    }
+
+    /// The same target before anything is drawn.
+    pub(super) fn again(&self) -> Target {
+        let fields = self
+            .fields
+            .iter()
+            .map(|field| Field::new(field.name.clone(), field.kind, field.before.clone()));
+        let depths = self.depths.as_ref();
+        let depths = depths.map(|depths| DepthsOfAll::new(depths.before.clone()));
+        let (kept, gives) = (self.kept.clone(), self.gives.clone());
+        Target::of(self.size, self.blend, fields.collect(), depths, kept, gives)
+    }
+
+    /// How its shapes mix.
+    pub(super) fn blend(&self) -> Blend {
+        self.blend
+    }
+
     fn new(
         size: Extent,
         far: Option<f32>,
@@ -277,15 +460,12 @@ impl Target {
                 of: Of::Rasters,
             })),
         };
-        let depths = far.map(|far| DepthsOfAll {
-            before: Before::All(Data::Float(vec![far].into())),
-            after: Vec::new(),
-        });
+        let far = far.map(|far| Before::All(Data::Float(vec![far].into())));
+        let depths = far.map(DepthsOfAll::new);
         Target::of(size, blend, fields, depths, Vec::new(), gives)
     }
 
-    /// The target that `:into` names, whose rasters lie in this lane. What is drawn into comes from the device, as the
-    /// CPU mixes it; the fields that stay as they are stay there.
+    /// The target that `:into` names, whose rasters lie in this lane.
     pub(super) fn with_the_content(
         of: &Data,
         lane: usize,
@@ -326,9 +506,9 @@ impl Target {
                 .position(|(other, _)| other.as_deref() == name);
             Some(rasters.remove(place?).1)
         };
-        let depths = has_depth.then(|| DepthsOfAll {
-            before: Before::Each(take(Some(DEPTH)).expect("the checker sees it (DRAW-51)")),
-            after: Vec::new(),
+        let depths = has_depth.then(|| {
+            let raster = take(Some(DEPTH)).expect("the checker sees it (DRAW-51)");
+            DepthsOfAll::new(Before::Each(raster))
         });
         let field = |(name, kind): &FieldDrawn| {
             let kind = kind.expect("the checker lets no other be drawn (DRAW-93)");
@@ -342,12 +522,9 @@ impl Target {
             Field::new(name, kind, Before::Each(raster))
         };
         let fields: Vec<Field> = drawn.iter().map(field).collect();
-        let before = fields.iter().map(|field| &field.before);
-        let before = before.chain(depths.iter().map(|depths| &depths.before));
         let mut size = None;
-        for before in before {
+        for before in all_before(&fields, depths.as_ref()) {
             if let Before::Each(raster) = before {
-                raster.texels().bring()?;
                 size = size.or(Some(raster.size));
             }
         }
@@ -374,7 +551,10 @@ impl Target {
         let (width, height) = (width as usize, height as usize);
         for field in &mut fields {
             if !field.kind.has_one_probe() {
-                let components = field.before.numbers().0.len();
+                let components = match field.kind {
+                    Kind::Vector(of) => of.count,
+                    _ => 1,
+                };
                 let all = || Row::any(0.0, width * height);
                 field.after = After::Many((0..components).map(|_| all()).collect());
             }
@@ -550,9 +730,28 @@ impl Target {
         }
     }
 
+    /// The fields once all bands are drawn, a raster for each part of them, and then the depths.
+    pub(super) fn painted(self) -> Vec<Texels> {
+        let mut parts = Vec::new();
+        for field in self.fields {
+            let texels = field.after.texels(field.kind);
+            match &texels {
+                Data::Record(record) => parts.extend(record.fields().iter().map(Data::as_texels)),
+                Data::Case(_) => {
+                    let cases = texels.cases().expect("it is an enum");
+                    parts.push(Texels::Int(cases.iter().map(|&case| case as i32).collect()));
+                }
+                part => parts.push(part.as_texels()),
+            }
+        }
+        parts.extend(self.depths.map(|depths| Texels::Float(depths.after)));
+        parts
+    }
+
     /// What comes out once all bands are drawn, in one lane.
     pub(super) fn done(self) -> Data {
-        let mut depths = self.depths.map(|depths| Data::Float(depths.after.into()));
+        let depths = |of: DepthsOfAll| of.there.unwrap_or_else(|| Data::Float(of.after.into()));
+        let mut depths = self.depths.map(depths);
         let size = self.size;
         let mut fields: Vec<(Option<String>, Raster)> = self
             .fields

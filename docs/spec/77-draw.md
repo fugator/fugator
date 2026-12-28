@@ -388,6 +388,20 @@ class Part:
 
 ![[DRAW-83]]
 
+## Zeichnen auf der GPU
+
+Beim Zeichnen vergleicht nicht das Programm, sondern die Engine: ob ein Probepunkt in einem Dreieck oder in einem Strich liegt. Wie weit eine Grafikkarte dabei von der Bedeutung abweichen darf, sagen diese fünf:
+
+![[GPU-90]]
+
+![[GPU-91]]
+
+![[GPU-92]]
+
+![[GPU-93]]
+
+![[GPU-94]]
+
 ## `fit-curve`
 
 `fit-curve` folgt dem Verfahren von Philip Schneider (Graphics Gems, 1990) ohne seine Newton-Schritte ([[ADR-0094]], Nachtrag vom 19.12.2026, 13:41 UTC).

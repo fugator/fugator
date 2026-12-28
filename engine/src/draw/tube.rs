@@ -8,7 +8,7 @@
 
 use std::ops::Range;
 
-use super::bound::{Bound, Certain, bound, is_certain};
+use super::bound::{Bound, Certain, bound, bound_for, is_certain};
 use super::curve::Point;
 use super::vector::{self, V3, clamp};
 use super::view::{Rays, View};
@@ -159,11 +159,14 @@ pub(super) struct Tube {
 
 impl Tube {
     pub(super) fn new(a: &Point, b: &Point, rays: &Rays) -> Tube {
-        let view = &rays.view;
         let piece = Piece {
             ends: [a.place, b.place],
             widths: [a.width, b.width],
         };
+        Tube::of(piece, rays)
+    }
+
+    fn of(piece: Piece, rays: &Rays) -> Tube {
         let ([columns, rows], bound) = match is_certain(&piece, rays) {
             true => bound(&piece, rays),
             false => ([0..rays.width, 0..rays.height], Bound::NONE),
@@ -171,7 +174,7 @@ impl Tube {
         let ends = |of: Range<usize>| [of.start as u32, of.end as u32];
         Tube {
             piece,
-            fixed: piece.fixed(view),
+            fixed: piece.fixed(&rays.view),
             columns: ends(columns),
             rows: ends(rows),
             bound,
@@ -186,14 +189,54 @@ impl Tube {
         self.rows[0] as usize..self.rows[1] as usize
     }
 
-    /// The places of its ends, and whether every step with it gives a number.
-    pub(super) fn ends(&self) -> ([V3; 2], bool) {
-        (self.piece.ends, self.bound.is_there())
+    /// The places of its ends.
+    pub(super) fn ends(&self) -> [V3; 2] {
+        self.piece.ends
+    }
+
+    /// Whether every step with it gives a number ([`is_certain`]).
+    pub(super) fn is_certain(&self) -> bool {
+        self.bound.is_there()
+    }
+
+    /// How wide it is where it is widest.
+    pub(super) fn widest(&self) -> f64 {
+        let [a, b] = self.piece.widths;
+        f64::from(a.abs().max(b.abs()))
+    }
+
+    /// How far a ray through a probe lies at most from the one through the middle of its texel, as deep as it lies.
+    pub(super) fn apart(&self) -> f64 {
+        self.bound.apart()
+    }
+
+    /// The same as wide as this everywhere; none where not every step with it gives a number.
+    pub(super) fn as_wide_as(&self, width: f64, rays: &Rays) -> Option<Tube> {
+        let piece = Piece {
+            widths: [width as f32; 2],
+            ..self.piece
+        };
+        Some(Tube::of(piece, rays)).filter(Tube::is_certain)
     }
 
     /// What the ray through the middle of a texel says of the probes of this texel.
     pub(super) fn certain(&self, view: &View, middle: V3) -> Option<Certain> {
         self.bound.certain(&self.piece, view, middle)
+    }
+
+    /// What the ray through the middle of a tile of so many texels to each side says of the probes of the tile.
+    pub(super) fn of_a_tile(&self, rays: &Rays, side: usize) -> impl Fn(V3) -> Option<Certain> {
+        let (_, bound) = bound_for(&self.piece, rays, side);
+        let (piece, view) = (self.piece, rays.view);
+        move |middle| bound.certain(&piece, &view, middle)
+    }
+
+    /// Its ends, each with its width, and what is certain of it for one who computes in binary32
+    /// ([`Bound::in_binary32`]).
+    pub(super) fn numbers(&self, view: &View) -> [f32; 11] {
+        let ([[ax, ay, az], [bx, by, bz]], [wide_a, wide_b]) = (self.piece.ends, self.piece.widths);
+        let [beyond, apart, more] = self.bound.in_binary32(&self.piece, view);
+        [ax, ay, az, wide_a, bx, by, bz, wide_b, beyond, apart, more]
     }
 
     /// Whether a ray meets it (DRAW-53).

@@ -4,6 +4,7 @@ use std::any::Any;
 use std::rc::Rc;
 
 use fugator::Texels;
+use fugator::drawing::{Drawing, Mixes};
 use fugator::kernel::{
     Computed, Device, Given, Kept, Kernel, Kind, Near, Outside, Raster, Refusal, Slice, There,
 };
@@ -37,12 +38,29 @@ pub struct Compared {
     pub only_one: usize,
     /// How many rasters the GPU does not take, because they are too large for it.
     pub too_large: usize,
+    pub drawn: Drawn,
+}
+
+/// What a GPU has drawn (ADR-0184), beside what the CPU gives.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Drawn {
+    /// How many drawings, and how many it has left to the CPU.
+    pub drawings: usize,
+    pub refused: usize,
+    /// How many texels they have.
+    pub texels: usize,
+    /// How many of them have another colour where a probe lies so near an edge that the GPU may see it on the other side
+    /// (GPU-90), and how many another last digit anywhere (AN-03).
+    pub near_an_edge: usize,
+    pub rounded: usize,
+    /// How many have another colour that neither explains.
+    pub other: usize,
 }
 
 impl Compared {
     pub fn on(gpu: Gpu) -> Compared {
         Compared {
-            gpu,
+            gpu: gpu.that_waits(),
             rasters: 0,
             texels: 0,
             other: 0,
@@ -50,7 +68,13 @@ impl Compared {
             not_finite: 0,
             only_one: 0,
             too_large: 0,
+            drawn: Drawn::default(),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn gpu_mut(&mut self) -> &mut Gpu {
+        &mut self.gpu
     }
 
     pub fn gpu(&self) -> &Gpu {
@@ -59,13 +83,14 @@ impl Compared {
 
     /// Whether the GPU has said something else than the CPU.
     pub fn differs(&self) -> bool {
-        self.other > 0 || self.only_one > 0
+        self.other > 0 || self.only_one > 0 || self.drawn.other > 0
     }
 
     /// What was counted, in one line.
     pub fn counted(&self) -> String {
+        let drawn = &self.drawn;
         format!(
-            "{} rasters, {} texels compared, {} with other bits; set aside {} texels with a subnormal number; {} rasters not finite, {} only on one side; {} too large; {}",
+            "{} rasters, {} texels compared, {} with other bits; set aside {} texels with a subnormal number; {} rasters not finite, {} only on one side; {} too large; {} drawings and {} left to the CPU, {} texels drawn, {} other near an edge, {} by a last digit, {} for no reason; {}",
             self.rasters,
             self.texels,
             self.other,
@@ -73,6 +98,12 @@ impl Compared {
             self.not_finite,
             self.only_one,
             self.too_large,
+            drawn.drawings,
+            drawn.refused,
+            drawn.texels,
+            drawn.near_an_edge,
+            drawn.rounded,
+            drawn.other,
             self.gpu.name()
         )
     }
@@ -88,7 +119,9 @@ impl Compared {
         let pictures = pictures(outside.rasters)?;
         let rasters = outside.rasters.iter().zip(&pictures);
         let rasters = rasters.map(|(&raster, picture)| {
-            let texels = both(raster).map(|both| &both.cpu).or(picture.as_ref());
+            let texels = both(raster.texels)
+                .map(|both| &both.cpu)
+                .or(picture.as_ref());
             Raster {
                 texels: texels.map_or(raster.texels, slice),
                 ..raster
@@ -104,7 +137,7 @@ impl Compared {
                 self.too_large += 1;
                 return gpu.map(|gpu| (gpu, false));
             }
-            Err(Refusal::Lost(_)) => return gpu.map(|gpu| (gpu, false)),
+            Err(Refusal::Lost(_) | Refusal::NotYet) => return gpu.map(|gpu| (gpu, false)),
             Ok(_) | Err(Refusal::NotFinite(_)) => {}
         }
         self.rasters += 1;
@@ -129,7 +162,7 @@ impl Compared {
         let judged = judged.filter(|&(&differs, &small)| differs && !small);
         let needed = match &gpu {
             Ok(Given { needed, .. }) | Err(Refusal::NotFinite(needed)) => needed,
-            Err(Refusal::TooLarge | Refusal::Lost(_)) => unreachable!("that is said already"),
+            Err(_) => unreachable!("that is said already"),
         };
         if *needed != due.given.needed && subnormal == 0 {
             self.other += 1;
@@ -223,19 +256,21 @@ impl There for Both {
 /// These rasters as the GPU reads them.
 fn on_the_gpu<'a>(rasters: &[Raster<'a>]) -> Vec<Raster<'a>> {
     let rasters = rasters.iter();
-    let rasters = rasters.map(|&raster| match both(raster) {
-        Some(both) => Raster {
-            texels: Slice::There(&both.gpu),
-            ..raster
-        },
-        None => raster,
+    let rasters = rasters.map(|&raster| Raster {
+        texels: there(raster.texels),
+        ..raster
     });
     rasters.collect()
 }
 
+/// These texels as the GPU reads them.
+fn there(texels: Slice<'_>) -> Slice<'_> {
+    both(texels).map_or(texels, |both| Slice::There(&both.gpu))
+}
+
 /// The raster that lies in both places, if this is one.
-fn both(raster: Raster<'_>) -> Option<&Both> {
-    match raster.texels {
+fn both(texels: Slice<'_>) -> Option<&Both> {
+    match texels {
         Slice::There(there) => there.as_any().downcast_ref(),
         _ => None,
     }
@@ -245,7 +280,7 @@ fn both(raster: Raster<'_>) -> Option<&Both> {
 fn pictures(rasters: &[Raster<'_>]) -> Result<Vec<Option<Texels>>, Refusal> {
     let rasters = rasters.iter();
     let pictures = rasters.map(|raster| match raster.texels {
-        Slice::There(there) if both(*raster).is_none() => there.read().map(Some),
+        Slice::There(there) if both(raster.texels).is_none() => there.read().map(Some),
         _ => Ok(None),
     });
     pictures.collect::<Result<_, _>>().map_err(Refusal::Lost)
@@ -309,9 +344,85 @@ impl Device for Compared {
         })
     }
 
+    /// Goes on with the colours of the CPU, too.
+    fn draw(&mut self, drawing: &Drawing<'_>) -> Result<Vec<Computed>, Refusal> {
+        let before = drawing.before.iter().map(|&texels| there(texels));
+        let rasters = drawing.fragment.map_or(&[][..], |of| of.outside.rasters);
+        let rasters = on_the_gpu(rasters);
+        let gpu = match self.gpu.draw(&drawing.with(before.collect(), &rasters)) {
+            Ok(gpu) => gpu,
+            Err(refusal) => {
+                self.drawn.refused += 1;
+                return Err(refusal);
+            }
+        };
+        let gpu = gpu.iter().map(|of| match of {
+            Computed::Here(texels) => Ok(texels.clone()),
+            Computed::There(there) => there.read(),
+        });
+        let gpu: Vec<Texels> = gpu.collect::<Result<_, _>>().map_err(Refusal::Lost)?;
+        let cpu = drawing.on_the_cpu().map_err(Refusal::Lost)?;
+        self.drawn.drawings += 1;
+        self.drawn.compare(drawing, [&cpu, &gpu]);
+        Ok(cpu.into_iter().map(Computed::Here).collect())
+    }
+
     fn takes_channels(&self) -> bool {
         self.gpu.takes_channels()
     }
+}
+
+impl Drawn {
+    /// Counts the texels of a drawing on the CPU and on the GPU.
+    fn compare(&mut self, drawing: &Drawing<'_>, both: [&[Texels]; 2]) {
+        let [cpu, gpu] = both.map(|parts| parts.iter().map(bits).collect::<Vec<_>>());
+        let width = drawing.sides[0] as usize;
+        self.texels += cpu[0].len();
+        for texel in 0..cpu[0].len() {
+            let parts = cpu.iter().zip(&gpu);
+            let parts = parts.map(|(cpu, gpu)| [cpu[texel], gpu[texel]]);
+            let parts: Vec<[u32; 2]> = parts.collect();
+            if parts.iter().all(|[cpu, gpu]| cpu == gpu) {
+                continue;
+            }
+            let mut rest = &parts[..];
+            let mut fields = drawing.fields.iter().map(|&field| {
+                let (of_the_field, others) = rest.split_at(field.parts());
+                rest = others;
+                is_the_same_but_for_rounding(field, of_the_field)
+            });
+            // Of the depths every step is the one of the CPU.
+            let count = if fields.all(|is_near| is_near) && rest.iter().all(|[cpu, gpu]| cpu == gpu)
+            {
+                &mut self.rounded
+            } else if drawing.is_near_an_edge([texel % width, texel / width]) {
+                &mut self.near_an_edge
+            } else {
+                &mut self.other
+            };
+            *count += 1;
+        }
+    }
+}
+
+/// Whether a value of a texel on the CPU and on the GPU is the same up to the last digits of the steps behind it: of a colour
+/// in binary16 the next number at most, and where little is left of larger ones no more than their digits in binary32.
+fn is_the_same_but_for_rounding(field: Mixes, parts: &[[u32; 2]]) -> bool {
+    if let Mixes::Never(..) = field {
+        return parts.iter().all(|[cpu, gpu]| cpu == gpu);
+    }
+    // In general a value of a drawing has a number of 1 at some corner.
+    let largest = parts.iter().flatten().map(|&x| f32::from_bits(x).abs());
+    let largest = largest.fold(1.0, f32::max);
+    parts.iter().all(|&both| {
+        let [a, b] = both.map(f32::from_bits);
+        // Below 2⁻¹⁴ the numbers of binary16 lie 2⁻²⁴ apart, and from there on each has eleven digits.
+        let next = match field {
+            Mixes::AsAColor => (a.abs().max(b.abs()) / 1024.0).max(1.0 / 16777216.0),
+            _ => 0.0,
+        };
+        (a - b).abs() <= next.max(largest / 65536.0)
+    })
 }
 
 fn bits(texels: &Texels) -> Vec<u32> {

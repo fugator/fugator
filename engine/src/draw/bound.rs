@@ -38,7 +38,7 @@ pub(super) struct Bound {
 const PLACES: f32 = 16384.0;
 const DEPTHS: f32 = 1048576.0;
 const SLOPES: f64 = 64.0;
-const SQUARE: f32 = 1.0 / 1125899906842624.0;
+const SQUARE: f32 = 1.0 / 1208925819614629174706176.0;
 
 /// How far the rays of a texel may lie apart at depth 1 where one of them speaks for all ([`slack`]).
 const NEAR_ONE_ANOTHER: f64 = 1.0 / 20.0;
@@ -49,10 +49,11 @@ const NEAR_ONE_ANOTHER: f64 = 1.0 / 20.0;
 /// No sum and no product comes near the largest `Float`: places go up to 2¹⁴, depths to 2²⁰, the parts
 /// of a ray to 2⁶. What remains are the divisions. That by tt is one by the square of a ray whose part
 /// along the view is about 1. The others are by ss and by ss·tt − st², only where these are above 0;
-/// with l the length of the piece, at least 2⁻²⁵, and e that of the ray, both are differences of two
+/// with l the length of the piece, at least 2⁻⁴⁰, and e that of the ray, both are differences of two
 /// rounded numbers, so ss is at least 2⁻²⁴·l² and the second at least 2⁻⁴⁹·l²·e². What is divided is
 /// at most 2²⁸·l in the first case, and 2¹⁹·l·e² or 2¹⁹·l²·e in the second, as half the growth of the
-/// width is below l where ss is above 0. So no quotient reaches 2¹⁰⁰.
+/// width is below l where ss is above 0. So no quotient reaches 2¹¹⁰. Two places that differ only in their last digits are
+/// that far apart where the places are not below 2⁻¹⁶: as in a stroke whose points all lie in one place.
 pub(super) fn is_certain(piece: &Piece, rays: &Rays) -> bool {
     let view = &rays.view;
     let [a, b] = piece.ends;
@@ -76,13 +77,16 @@ fn slopes(rays: &Rays) -> f64 {
     1.0 + f64::from(rays.view.k) * (1.0 + f64::from(rays.aspect)) / 2.0
 }
 
-/// How far the ray through a probe can lie from that through the middle of its texel, at depth 1.
-fn apart(rays: &Rays) -> f64 {
+/// How far the ray through a probe can lie from that through the middle of its texel, or of its tile of so many texels to
+/// each side, at depth 1.
+fn apart(rays: &Rays, side: usize) -> f64 {
     let view = &rays.view;
     let texel = |unit: V3, side: usize| length(exact(unit)) * f64::from(view.k) / side as f64;
     let across = texel(view.right, rays.width) * f64::from(rays.aspect);
-    // Each probe lies at most three eighths of a texel from the middle to each side, as far as its steps were exact.
-    0.375 * (across + texel(view.up, rays.height)) * 1.001 + slopes(rays) / 262144.0
+    // Each probe lies at most three eighths of a texel from the middle of its texel to each side, as far as its steps were
+    // exact.
+    let farthest = (side as f64 - 1.0) / 2.0 + 0.375;
+    farthest * (across + texel(view.up, rays.height)) * 1.001 + slopes(rays) / 262144.0
 }
 
 /// The directions by which the products with a point give its parts along the view, to the right and up:
@@ -134,6 +138,11 @@ fn size(of: V3) -> f64 {
 /// rounding: those of the two balls around its ends, both as wide as the wider one and a little wider,
 /// and of all that lies between them. And what the middle of a texel says of its probes.
 pub(super) fn bound(piece: &Piece, rays: &Rays) -> ([Range<usize>; 2], Bound) {
+    bound_for(piece, rays, 1)
+}
+
+/// The same with what the middle of a tile of so many texels to each side says of all probes in it.
+pub(super) fn bound_for(piece: &Piece, rays: &Rays, side: usize) -> ([Range<usize>; 2], Bound) {
     let view = &rays.view;
     let whole = [0..rays.width, 0..rays.height];
     let Some(dual) = dual(view) else {
@@ -155,7 +164,7 @@ pub(super) fn bound(piece: &Piece, rays: &Rays) -> ([Range<usize>; 2], Bound) {
     if far < f64::from(view.near) {
         return ([0..0, 0..0], Bound::NOWHERE);
     }
-    let spread = apart(rays);
+    let spread = apart(rays, side);
     // A point of a ray is as deep as it is far along the ray, but for the rounding of its direction.
     let apart = spread * far * 1.001;
     let beyond = up((wide + apart) * (wide + apart) * 1.000001);
@@ -250,6 +259,28 @@ impl Bound {
     /// Whether there is one.
     pub(super) fn is_there(&self) -> bool {
         self.beyond.is_finite()
+    }
+
+    /// How far apart the rays of a texel are at most where the tube lies; 0 where no ray comes there.
+    pub(super) fn apart(&self) -> f64 {
+        match self.apart.is_finite() {
+            true => f64::from(self.apart),
+            false => 0.0,
+        }
+    }
+
+    /// The same for one who computes [`Bound::certain`] in binary32: its steps move a place by less than `off` more, and
+    /// half a width by less than 2⁻²² of itself. All three numbers are finite.
+    pub(super) fn in_binary32(&self, piece: &Piece, view: &View) -> [f32; 3] {
+        let [a, b] = piece.ends;
+        let half = f64::from(piece.widths[0].abs().max(piece.widths[1].abs())) / 2.0;
+        let off = (size(a) + size(b) + size(view.eye) + half) / 1048576.0;
+        let beyond = match self.beyond < 0.0 {
+            true => -1.0,
+            false => (f64::from(self.beyond).sqrt() + off).powi(2) * 1.000001,
+        };
+        let more = f64::from(self.more) + 2.0 * half * off + half * half / 2097152.0;
+        [beyond, f64::from(self.apart) + off, more].map(|of| up(of).min(f32::MAX))
     }
 
     /// What the ray through the middle of a texel says of all rays through it.

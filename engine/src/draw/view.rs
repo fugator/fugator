@@ -137,17 +137,8 @@ pub(crate) struct Rays {
 impl Rays {
     pub(crate) fn new(view: View, width: usize, height: usize) -> Rays {
         let aspect = (width as f64 / height as f64) as f32;
-        let across = places(width).map(|x| {
-            let slope = (x - 0.5) * view.k * aspect;
-            (
-                x,
-                vector::plus(view.forward, vector::times(view.right, slope)),
-            )
-        });
-        let down = places(height).map(|y| {
-            let slope = (0.5 - y) * view.k;
-            (y, vector::times(view.up, slope))
-        });
+        let across = places(width).map(|x| (x, of_a_column(&view, aspect, x)));
+        let down = places(height).map(|y| (y, of_a_row(&view, y)));
         let (across, down) = (across.collect(), down.collect());
         Rays {
             view,
@@ -207,6 +198,23 @@ impl Rays {
         out.is_some_and(|out| out.contains(&true))
     }
 
+    /// The direction of the ray through the middle of a tile of so many texels to each side, given by its column and row.
+    pub(super) fn through_a_tile(&self, tile: [usize; 2], side: usize) -> V3 {
+        let middle = |n: usize, of: usize| (tile[n] as f64 + 0.5) * side as f64 / of as f64;
+        let (x, y) = (middle(0, self.width) as f32, middle(1, self.height) as f32);
+        vector::plus(
+            of_a_column(&self.view, self.aspect, x),
+            of_a_row(&self.view, y),
+        )
+    }
+
+    /// For each texel to the right, and then for each one down, its four places and its middle, each with what the rays there
+    /// have in common.
+    pub(super) fn numbers(&self) -> impl Iterator<Item = [f32; 4]> {
+        let both = self.across.iter().chain(&self.down);
+        both.map(|&(place, [x, y, z])| [place, x, y, z])
+    }
+
     /// The columns of the probes, and the rows of them: of each texel those of its field, or its middle.
     pub(super) fn across(&self, is_middle: bool) -> Along<'_, (f32, V3)> {
         Along::new(&self.across, |of| of.0, is_middle)
@@ -227,7 +235,12 @@ impl Rays {
 
     /// The first and the last place of the probes of a texel.
     pub(super) fn texel(&self, texel: [usize; 2]) -> [[f32; 2]; 2] {
-        [self.place(texel, 0), self.place(texel, MIDDLE - 1)]
+        self.between([texel; 2])
+    }
+
+    /// The same of all texels from the first of these to the last one.
+    pub(super) fn between(&self, [first, last]: [[usize; 2]; 2]) -> [[f32; 2]; 2] {
+        [self.place(first, 0), self.place(last, MIDDLE - 1)]
     }
 
     /// The direction of the ray through it: the eye plus t times it has the depth t.
@@ -238,6 +251,17 @@ impl Rays {
             self.down[row * PLACES + b].1,
         )
     }
+}
+
+/// What the rays through all probes at this place to the right have in common.
+fn of_a_column(view: &View, aspect: f32, x: f32) -> V3 {
+    let slope = (x - 0.5) * view.k * aspect;
+    vector::plus(view.forward, vector::times(view.right, slope))
+}
+
+/// What is added to it at this place down.
+fn of_a_row(view: &View, y: f32) -> V3 {
+    vector::times(view.up, (0.5 - y) * view.k)
 }
 
 /// The places of the probes along a side of a target, for each texel the four and its middle.

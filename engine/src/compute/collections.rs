@@ -33,7 +33,7 @@ use crate::row::Row;
 /// together. A short program can ask for more than any computer does. To look at an element is a
 /// step, and an expression takes one for each lane and [`EXPRESSION`] more, an instance four times
 /// that and some for each expression in it: so the most steps take some seconds, whatever they are.
-const MOST_STEPS: u64 = 1 << 32;
+pub(super) const MOST_STEPS: u64 = 1 << 32;
 pub(super) const EXPRESSION: usize = 256;
 pub(super) const MOST_ELEMENTS: usize = 1 << 24;
 
@@ -237,7 +237,7 @@ impl Walk<'_, '_, '_> {
 
     pub(super) fn more_elements(&mut self, more: usize) -> Result<(), &'static str> {
         self.elements = self.elements.saturating_add(more);
-        match self.elements > MOST_ELEMENTS {
+        match self.elements > self.most.elements {
             true => Err(ELEMENTS),
             false => Ok(()),
         }
@@ -245,7 +245,7 @@ impl Walk<'_, '_, '_> {
 
     /// How many elements this tick may still have.
     pub(super) fn elements_left(&self) -> usize {
-        MOST_ELEMENTS.saturating_sub(self.elements)
+        self.most.elements.saturating_sub(self.elements)
     }
 
     /// Compares values ([`Data::same`]) with as many steps as this tick may still make.
@@ -263,13 +263,13 @@ impl Walk<'_, '_, '_> {
 
     /// How many steps this tick may still make.
     pub(super) fn steps_left(&self) -> usize {
-        let left = MOST_STEPS.saturating_sub(self.steps);
+        let left = self.most.steps.saturating_sub(self.steps);
         usize::try_from(left).unwrap_or(usize::MAX)
     }
 
     pub(super) fn more_steps(&mut self, more: usize) -> Result<(), &'static str> {
         self.steps = self.steps.saturating_add(more as u64);
-        match self.steps > MOST_STEPS {
+        match self.steps > self.most.steps {
             true => Err(STEPS),
             false => Ok(()),
         }

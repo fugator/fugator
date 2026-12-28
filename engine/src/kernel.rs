@@ -21,6 +21,7 @@ use std::sync::OnceLock;
 use std::thread::available_parallelism;
 
 use crate::Texels;
+use crate::drawing::Drawing;
 use crate::library::Head;
 use crate::op::Op;
 
@@ -587,6 +588,9 @@ pub enum Refusal {
     NotFinite(Vec<bool>),
     /// The raster is larger than what computes it takes.
     TooLarge,
+    /// The device still gets ready for this drawing, which can take seconds, and until then the CPU draws it. Only where
+    /// that takes it no long time ([`crate::drawing::Drawing::is_light`]).
+    NotYet,
     /// The device is gone, for this reason, as after a crash of its driver. It computes nothing more.
     Lost(String),
 }
@@ -612,6 +616,12 @@ pub trait Device {
         outside: Outside<'_>,
     ) -> Result<Kept, Refusal> {
         self.texels(kernel, sides, outside).map(Kept::from)
+    }
+
+    /// Draws shapes onto a raster of colours (ADR-0184) and gives it as a raster of `Float` for each part of them, which
+    /// may stay on the device. Where it refuses and is not gone, the CPU draws, as it does for a device that does not draw.
+    fn draw(&mut self, _: &Drawing<'_>) -> Result<Vec<Computed>, Refusal> {
+        Err(Refusal::TooLarge)
     }
 
     /// Whether it reads the pictures of files and cameras as they came, each channel as a [`Channel`]. One that does not
