@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use fugator::Texels;
 use fugator::command::Opened;
+use fugator::drawing::Drawing;
 use fugator::kernel::{Computed, Device, Given, Kept, Kernel, Kind, Outside, Refusal, There};
 
 use crate::Gpu;
@@ -44,6 +45,19 @@ impl Teller {
     fn lost(&self, why: &str) {
         (self.tell)(&format!("lost     {}: {why}", self.name));
     }
+
+    /// Lets these tell, too, where they are gone once someone reads them.
+    fn hears_of(&self, texels: &mut [Computed]) {
+        for of in texels {
+            if let Computed::There(there) = of {
+                let there = ToldThere {
+                    there: Rc::clone(there),
+                    teller: self.clone(),
+                };
+                *of = Computed::There(Rc::new(there));
+            }
+        }
+    }
 }
 
 /// A GPU that tells why it is gone: the answer has only that it is.
@@ -76,19 +90,19 @@ impl Device for Told {
         match &mut kept {
             Err(Refusal::Lost(why)) => self.teller.lost(why),
             Err(_) => {}
-            Ok(kept) => {
-                for of in &mut kept.texels {
-                    if let Computed::There(there) = of {
-                        let there = ToldThere {
-                            there: Rc::clone(there),
-                            teller: self.teller.clone(),
-                        };
-                        *of = Computed::There(Rc::new(there));
-                    }
-                }
-            }
+            Ok(kept) => self.teller.hears_of(&mut kept.texels),
         }
         kept
+    }
+
+    fn draw(&mut self, drawing: &Drawing<'_>) -> Result<Vec<Computed>, Refusal> {
+        let mut drawn = self.gpu.draw(drawing);
+        match &mut drawn {
+            Err(Refusal::Lost(why)) => self.teller.lost(why),
+            Err(_) => {}
+            Ok(texels) => self.teller.hears_of(texels),
+        }
+        drawn
     }
 }
 

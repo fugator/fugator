@@ -43,22 +43,65 @@ impl Edge {
     }
 
     /// Whether a whole rectangle, from its first corner to its last, lies on its inner side; None where
-    /// only a part of it does, or it is not sure.
-    fn holds_all(&self, first: Place, last: Place) -> Option<bool> {
+    /// only a part of it does, or it is not sure. With `apart` it is sure only so far away from the edge.
+    fn holds_all(&self, first: Place, last: Place, apart: f64) -> Option<bool> {
         let [across, down, rest] = self.near;
+        let doubt = self.doubt + (across.abs() + down.abs()) * apart;
         // The least and the greatest number are at two corners.
         let ends = |factor: f64, n: usize| {
             let (a, b) = (factor * f64::from(first[n]), factor * f64::from(last[n]));
             (a.min(b), a.max(b))
         };
         let (x, y) = (ends(across, 0), ends(down, 1));
-        if x.0 + y.0 + rest > self.doubt {
+        if x.0 + y.0 + rest > doubt {
             Some(true)
-        } else if x.1 + y.1 + rest < -self.doubt {
+        } else if x.1 + y.1 + rest < -doubt {
             Some(false)
         } else {
             None
         }
+    }
+
+    /// The same for one who computes in binary32.
+    fn in_binary32(&self) -> Halves {
+        let before = |[a0, a1]: Place, [b0, b1]: Place| a0 < b0 || a0 == b0 && a1 < b1;
+        if self.from == self.to {
+            return Halves::Outside;
+        }
+        let is_turned = before(self.to, self.from);
+        let (from, to) = match is_turned {
+            true => (self.to, self.from),
+            false => (self.from, self.to),
+        };
+        let ([a0, a1], [b0, b1]) = (from.map(f64::from), to.map(f64::from));
+        let way = [b0 - a0, b1 - a1];
+        let Some(meets) = in_the_box([a0, a1], way) else {
+            // All of the target lies on one side.
+            return match self.inside(0.5, 0.5) {
+                true => Halves::Inside,
+                false => Halves::Outside,
+            };
+        };
+        let near = |end: Place, meets: f64| match end.iter().all(|x| BOX.contains(&f64::from(*x))) {
+            true => end,
+            false => [a0 + meets * way[0], a1 + meets * way[1]].map(|x| x as f32),
+        };
+        // A power of two changes no digit.
+        let size = way[0].abs().max(way[1].abs());
+        let scale = 2.0f64.powi(-(size.log2().floor() as i32));
+        Halves::Both(Half {
+            normal: [-way[1] * scale, way[0] * scale].map(|x| x as f32),
+            places: [near(from, meets[0]), near(to, meets[1])],
+            is_turned,
+            holds: self.holds,
+        })
+    }
+
+    /// How far a place lies from it, nearly, along the side of the target that lies more across it.
+    fn apart(&self, [x, y]: Place) -> f64 {
+        let [across, down, rest] = self.near;
+        let of = across * f64::from(x) + down * f64::from(y) + rest;
+        (of / across.abs().max(down.abs())).abs()
     }
 
     /// Nearly where a level line through this row meets it.
@@ -83,6 +126,49 @@ impl Edge {
             Ordering::Greater => true,
         }
     }
+}
+
+/// The target with as much again around it: a place on an edge that lies farther away than this would cost a number of
+/// binary32 the digits that count in the target.
+const BOX: std::ops::RangeInclusive<f64> = -1.0..=2.0;
+
+/// From where to where along this way, as shares of it, the line through a place lies in the box; none where it does not
+/// come there.
+fn in_the_box(from: [f64; 2], way: [f64; 2]) -> Option<[f64; 2]> {
+    let (mut begins, mut ends) = (f64::NEG_INFINITY, f64::INFINITY);
+    for (from, way) in from.into_iter().zip(way) {
+        if way == 0.0 {
+            if !BOX.contains(&from) {
+                return None;
+            }
+            continue;
+        }
+        let [a, b] = [BOX.start(), BOX.end()].map(|end| (end - from) / way);
+        begins = begins.max(a.min(b));
+        ends = ends.min(a.max(b));
+    }
+    (begins <= ends).then_some([begins, ends])
+}
+
+/// What an edge says of the places of the target to one who computes in binary32.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Halves {
+    /// All of them lie on its inner side, or none.
+    Inside,
+    Outside,
+    Both(Half),
+}
+
+/// An edge that parts the target. A place lies on its inner side where the product of `normal` with the way there from the
+/// nearer one of `places` is above 0, or below it where the edge is turned; where it is 0, `holds` says it. For two
+/// triangles at one edge the numbers are the same: they come from its ends in the same order.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Half {
+    pub(super) normal: Place,
+    /// Two places on it, its ends as far as they lie near the target.
+    pub(super) places: [Place; 2],
+    pub(super) is_turned: bool,
+    pub(super) holds: bool,
 }
 
 /// The sign of the exact sum of numbers, such as products of two `Float`s, which binary64 holds exactly. The
@@ -164,16 +250,55 @@ impl Polygon {
         }
     }
 
+    /// Whether all its corners lie within so much of the target's first one.
+    pub(super) fn lies_within(&self, far: f32) -> bool {
+        let ends = self.least.iter().chain(&self.greatest);
+        ends.into_iter().all(|x| x.abs() <= far)
+    }
+
+    /// The edges that part the target, for one who computes in binary32; none where it covers nothing there.
+    pub(super) fn halves(&self) -> Option<Vec<Half>> {
+        let mut halves = Vec::with_capacity(self.edges.len());
+        for edge in &self.edges {
+            match edge.in_binary32() {
+                Halves::Inside => {}
+                Halves::Outside => return None,
+                Halves::Both(half) => halves.push(half),
+            }
+        }
+        (!self.edges.is_empty()).then_some(halves)
+    }
+
+    /// Whether a place lies so near one of the edges, but on the inner side of all others or as near to them.
+    pub(super) fn is_near_an_edge(&self, at: Place, near: f64) -> bool {
+        let mut edges = self.edges.iter();
+        let is_near = |edge: &Edge| edge.apart(at) <= near;
+        self.edges.iter().any(is_near)
+            && edges.all(|edge| is_near(edge) || edge.inside(at[0], at[1]))
+    }
+
     /// Whether it covers a place of the target.
     pub(super) fn covers(&self, [x, y]: Place) -> bool {
         !self.edges.is_empty() && self.edges.iter().all(|edge| edge.inside(x, y))
     }
 
     /// Whether it covers a whole rectangle, or nothing of it; None where that is not sure.
-    pub(super) fn covers_all(&self, [first, last]: [Place; 2]) -> Option<bool> {
+    pub(super) fn covers_all(&self, rectangle: [Place; 2]) -> Option<bool> {
+        self.covers_all_by(rectangle, 0.0)
+    }
+
+    /// The same for one who computes each probe in binary32 where it is not sure, and then says of none something else than
+    /// is said here: two triangles share an edge of which one covers the rectangle and the other only comes near it.
+    pub(super) fn covers_all_in_binary32(&self, rectangle: [Place; 2]) -> Option<bool> {
+        // In the box a way to a place on the edge is at most 3 long to each side, and off by at most 2⁻²³; the normal and
+        // each product by 2⁻²⁴ of itself.
+        self.covers_all_by(rectangle, 1.0 / 262144.0)
+    }
+
+    fn covers_all_by(&self, [first, last]: [Place; 2], apart: f64) -> Option<bool> {
         let mut whole = true;
         for edge in &self.edges {
-            match edge.holds_all(first, last) {
+            match edge.holds_all(first, last, apart) {
                 Some(false) => return Some(false),
                 held => whole &= held.is_some(),
             }

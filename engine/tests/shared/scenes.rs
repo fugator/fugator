@@ -1,0 +1,244 @@
+//! Random programs that draw triangles or strokes, each with its own colours, for the tests that let a device draw them.
+
+use std::fmt::Write;
+
+/// The same numbers in each run (xorshift64*).
+pub struct Dice(u64);
+
+impl Dice {
+    pub fn new(seed: u64) -> Dice {
+        Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1)
+    }
+
+    pub fn below(&mut self, end: usize) -> usize {
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        (self.0.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 33) as usize % end
+    }
+
+    fn one_in(&mut self, end: usize) -> bool {
+        self.below(end) == 0
+    }
+
+    fn one_of<T: Copy>(&mut self, of: &[T]) -> T {
+        of[self.below(of.len())]
+    }
+
+    fn between(&mut self, low: f64, high: f64) -> f64 {
+        low + (high - low) * self.below(1 << 20) as f64 / f64::from(1 << 20)
+    }
+
+    /// A place on one axis of a drawing: often one where the middle of a texel or a probe lies, and seldom far outside.
+    fn place(&mut self) -> f64 {
+        match self.below(24) {
+            0 => self.between(-40.0, 40.0),
+            1 => self.between(-3000.0, 3000.0),
+            2..8 => (self.between(-2.0, 2.0) * 8.0).round() / 8.0,
+            _ => self.between(-1.8, 1.8),
+        }
+    }
+
+    fn color(&mut self) -> String {
+        let mut channel = || match self.below(6) {
+            0 => 0.0,
+            1 => 1.0,
+            2 => self.between(0.0, 4.0),
+            _ => self.between(0.0, 1.0),
+        };
+        let [r, g, b] = [channel(), channel(), channel()];
+        let a = if self.one_in(2) {
+            1.0
+        } else {
+            self.between(0.0, 1.0)
+        };
+        format!("(rgba {r:.6} {g:.6} {b:.6} {a:.6})")
+    }
+
+    fn point(&mut self, axes: usize) -> Vec<f64> {
+        let mut point = vec![self.place(), self.place()];
+        if axes == 3 {
+            point.push(match self.below(8) {
+                0 => self.between(-30.0, 9.0),
+                1..4 => 0.0,
+                _ => self.between(-1.5, 1.5),
+            });
+        }
+        point
+    }
+
+    /// The corners of a net of this size, whose triangles have their edges in common.
+    fn net(&mut self, axes: usize, [wide, high]: [f64; 2]) -> Vec<Corner> {
+        let [across, down] = [1 + self.below(7), 1 + self.below(5)];
+        // So little that no triangle turns over where the net is large.
+        let off = self.one_of(&[0.0, 0.05, 0.12]);
+        let mut points = Vec::new();
+        for y in 0..=down {
+            for x in 0..=across {
+                let place = |n: usize, of: usize, side: f64| (n as f64 / of as f64 - 0.5) * side;
+                let mut point = vec![place(x, across, wide), place(y, down, high), 0.0];
+                point.iter_mut().for_each(|x| *x += self.between(-off, off));
+                point.truncate(axes);
+                points.push((point, self.color()));
+            }
+        }
+        let mut corners = Vec::new();
+        for y in 0..down {
+            for x in 0..across {
+                let at = |x: usize, y: usize| y * (across + 1) + x;
+                let [a, b, c, d] = [at(x, y), at(x + 1, y), at(x, y + 1), at(x + 1, y + 1)];
+                let two =
+                    self.one_of(&[[a, b, c, b, d, c], [a, b, d, d, a, c], [c, a, b, b, c, d]]);
+                corners.extend(two.map(|n| points[n].clone()));
+            }
+        }
+        corners
+    }
+
+    fn mesh(&mut self, axes: usize) -> String {
+        let mut corners = Vec::new();
+        if self.one_in(2) {
+            let sides = [self.between(0.5, 4.0), self.between(0.5, 3.0)];
+            corners = self.net(axes, sides);
+        } else {
+            for _ in 0..3 * (1 + self.below(9)) {
+                corners.push((self.point(axes), self.color()));
+            }
+            if self.one_in(6) {
+                // One without an area.
+                corners[2] = corners[self.below(2)].clone();
+            }
+        }
+        mesh(&corners)
+    }
+
+    fn strokes(&mut self, axes: usize) -> String {
+        let ids = self.one_of(&[1, 3, 100]);
+        let mut strokes = String::from("[");
+        for number in 0..1 + self.below(5) {
+            let handles = 1 + 3 * (1 + self.below(3));
+            let mut points: Vec<_> = (0..handles).map(|_| self.point(axes)).collect();
+            if self.one_in(4) {
+                // A straight one, or one without a length.
+                let last = points[handles - 1].clone();
+                points[1..].fill(last);
+            }
+            let points: Vec<_> = points.iter().map(|of| vector(of)).collect();
+            let width = match self.below(6) {
+                0 => 0.0,
+                1 => self.between(0.0, 0.01),
+                2 => self.between(1.0, 5.0),
+                _ => self.between(0.0, 0.6),
+            };
+            let id = if ids == 100 { number } else { self.below(ids) };
+            let color = self.color();
+            let points = points.join(" ");
+            let _ = write!(
+                strokes,
+                " (S :curve (curve [{points}]) :width {width:.6} :color {color} :id {id})"
+            );
+        }
+        strokes + "]"
+    }
+
+    /// Often one that looks at the middle, from the front or from anywhere, and seldom from among the shapes.
+    fn camera(&mut self) -> String {
+        let far = self.one_of(&[1.0, 3.0, 9.0, 100.0]);
+        let eye: Vec<f64> = (0..3).map(|_| self.between(-far, far)).collect();
+        let target: Vec<f64> = (0..3).map(|_| self.between(-0.5, 0.5)).collect();
+        let up = self.one_of(&[
+            "(vec3 0.0 1.0 0.0)",
+            "(vec3 0.3 1.0 -0.2)",
+            "(vec3 1.0 0.0 0.1)",
+        ]);
+        let fov = self.between(5.0, 120.0);
+        let [near, far] = match self.below(3) {
+            0 => [self.between(0.1, 2.0), self.between(2.0, 12.0)],
+            _ => [0.01, 1000.0],
+        };
+        format!(
+            "(camera :eye {} :target {} :up {up} :fov {fov:.6} :near {near:.6} :far {far:.6})",
+            vector(&eye),
+            vector(&target)
+        )
+    }
+
+    /// A net that goes beyond the target to all sides, so that every edge that is seen is one of two triangles, with one
+    /// colour: a gap or a probe that two of them cover shows. With the size that it is for.
+    pub fn closed_net(&mut self) -> (String, [u32; 2]) {
+        let axes = 2 + self.below(2);
+        let color = self.color();
+        let mut corners = self.net(axes, [7.0, 4.0]);
+        corners
+            .iter_mut()
+            .for_each(|corner| corner.1.clone_from(&color));
+        let sides = [40 + self.below(60), 40 + self.below(40)];
+        let text = program(axes, &format!("(draw {} :blend :add)", mesh(&corners)));
+        (text, sides.map(|side| side as u32))
+    }
+
+    /// A program that draws, and the size that it is for.
+    pub fn scene(&mut self) -> (String, [u32; 2]) {
+        let axes = 2 + self.below(2);
+        let is_a_mesh = self.one_in(2);
+        let shapes = if is_a_mesh {
+            self.mesh(axes)
+        } else {
+            self.strokes(axes)
+        };
+        let by = if is_a_mesh { "draw" } else { "draw-strokes" };
+        let mut more = String::new();
+        if self.one_in(2) {
+            let _ = write!(more, " :camera {}", self.camera());
+        }
+        let _ = match self.below(5) {
+            0 => Ok(()),
+            1 => write!(
+                more,
+                " :into (generate (rel 1.0) (fn [p] {}))",
+                self.color()
+            ),
+            _ => write!(
+                more,
+                " :into (generate (rel 1.0) (fn [p] (rgba p.uv.x p.uv.y 0.5 {:.6})))",
+                self.between(0.0, 1.0)
+            ),
+        };
+        more += self.one_of(&[
+            "",
+            " :blend :over",
+            " :blend :add",
+            " :blend :max",
+            " :blend :replace",
+        ]);
+        let text = program(axes, &format!("({by} {shapes}{more})"));
+        let sides = match self.below(4) {
+            0 => [1 + self.below(9), 1 + self.below(9)],
+            _ => [1 + self.below(90), 1 + self.below(60)],
+        };
+        (text, sides.map(|side| side as u32))
+    }
+}
+
+/// A place and a colour.
+type Corner = (Vec<f64>, String);
+
+fn mesh(corners: &[Corner]) -> String {
+    let corners = corners.iter();
+    let corners = corners.map(|(at, color)| format!("(V :pos {} :color {color})", vector(at)));
+    format!("(mesh [{}])", corners.collect::<Vec<_>>().join(" "))
+}
+
+fn program(axes: usize, gives: &str) -> String {
+    format!(
+        "(defrecord V (pos Vec{axes}) (color Color))\n\
+         (defrecord S (curve (Curve Vec{axes})) (width Float) (color Color) (id Int))\n\
+         {gives}"
+    )
+}
+
+fn vector(of: &[f64]) -> String {
+    // A number is written without an exponent.
+    let numbers: Vec<_> = of.iter().map(|x| format!("{x:.9}")).collect();
+    format!("(vec{} {})", of.len(), numbers.join(" "))
+}

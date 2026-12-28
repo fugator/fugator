@@ -37,6 +37,7 @@ mod device;
 mod disk;
 pub mod dmx;
 mod draw;
+pub mod drawing;
 mod earlier;
 pub mod edit;
 mod effect;

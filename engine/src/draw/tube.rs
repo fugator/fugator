@@ -8,7 +8,7 @@
 
 use std::ops::Range;
 
-use super::bound::{Bound, Certain, bound, is_certain};
+use super::bound::{Bound, Certain, bound, bound_for, is_certain, is_short};
 use super::curve::Point;
 use super::vector::{self, V3, clamp};
 use super::view::{Rays, View};
@@ -159,11 +159,14 @@ pub(super) struct Tube {
 
 impl Tube {
     pub(super) fn new(a: &Point, b: &Point, rays: &Rays) -> Tube {
-        let view = &rays.view;
         let piece = Piece {
             ends: [a.place, b.place],
             widths: [a.width, b.width],
         };
+        Tube::of(piece, rays)
+    }
+
+    fn of(piece: Piece, rays: &Rays) -> Tube {
         let ([columns, rows], bound) = match is_certain(&piece, rays) {
             true => bound(&piece, rays),
             false => ([0..rays.width, 0..rays.height], Bound::NONE),
@@ -171,7 +174,7 @@ impl Tube {
         let ends = |of: Range<usize>| [of.start as u32, of.end as u32];
         Tube {
             piece,
-            fixed: piece.fixed(view),
+            fixed: piece.fixed(&rays.view),
             columns: ends(columns),
             rows: ends(rows),
             bound,
@@ -186,9 +189,31 @@ impl Tube {
         self.rows[0] as usize..self.rows[1] as usize
     }
 
-    /// The places of its ends, and whether every step with it gives a number.
-    pub(super) fn ends(&self) -> ([V3; 2], bool) {
-        (self.piece.ends, self.bound.is_there())
+    /// The places of its ends.
+    pub(super) fn ends(&self) -> [V3; 2] {
+        self.piece.ends
+    }
+
+    /// Whether every step with it gives a number ([`is_certain`]).
+    pub(super) fn is_certain(&self) -> bool {
+        self.bound.is_there()
+    }
+
+    /// This piece where every step with it gives a number. One so short that its ends are the same but for the last digits
+    /// of the steps to them, as in a stroke that is a point, has them in one place. None for any other one.
+    pub(super) fn or_a_point(&self, rays: &Rays) -> Option<Tube> {
+        if self.is_certain() {
+            return Some(self.clone());
+        }
+        let ([place, other], widths) = (self.piece.ends, self.piece.widths);
+        if !is_short(place, other) {
+            return None;
+        }
+        let point = Piece {
+            ends: [place; 2],
+            widths,
+        };
+        Some(Tube::of(point, rays)).filter(Tube::is_certain)
     }
 
     /// What the ray through the middle of a texel says of the probes of this texel.
@@ -196,9 +221,40 @@ impl Tube {
         self.bound.certain(&self.piece, view, middle)
     }
 
+    /// What the ray through the middle of a tile of so many texels to each side says of the probes of the tile.
+    pub(super) fn of_a_tile(&self, rays: &Rays, side: usize) -> impl Fn(V3) -> Option<Certain> {
+        let (_, bound) = bound_for(&self.piece, rays, side);
+        let (piece, view) = (self.piece, rays.view);
+        move |middle| bound.certain(&piece, &view, middle)
+    }
+
+    /// Its ends, each with its width, and what is certain of it for one who computes in binary32
+    /// ([`Bound::in_binary32`]).
+    pub(super) fn numbers(&self, view: &View) -> [f32; 11] {
+        let ([[ax, ay, az], [bx, by, bz]], [wide_a, wide_b]) = (self.piece.ends, self.piece.widths);
+        let [beyond, apart, more] = self.bound.in_binary32(&self.piece, view);
+        [ax, ay, az, wide_a, bx, by, bz, wide_b, beyond, apart, more]
+    }
+
     /// Whether a ray meets it (DRAW-53).
     pub(super) fn meets(&self, view: &View, ray: V3) -> bool {
         self.piece.least(&self.fixed.gap(ray), view, ray).gap <= 0.0
+    }
+
+    /// Whether the least gap of a ray is so near 0 that the steps to it may give another sign: the places that these compute
+    /// with are off by at most `off` of their size.
+    pub(super) fn is_near_the_edge(&self, view: &View, ray: V3, off: f64) -> bool {
+        let gap = f64::from(self.piece.least(&self.fixed.gap(ray), view, ray).gap);
+        let [a, b] = self.piece.ends;
+        let sizes = a
+            .iter()
+            .chain(&b)
+            .chain(&view.eye)
+            .map(|x| f64::from(x.abs()))
+            .sum::<f64>();
+        let half = f64::from(self.piece.widths[0].abs().max(self.piece.widths[1].abs())) / 2.0;
+        let off = (sizes + half) * off;
+        gap.is_nan() || gap.abs() <= off * (2.0 * half + off)
     }
 
     /// The least depth of a point of the tube on a ray that meets it (DRAW-72, ADR-0094 P21).

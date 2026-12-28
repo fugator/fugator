@@ -1,6 +1,7 @@
 //! WGSL for a kernel. What an operator means is the same as on the CPU (GPU-16); where WGSL alone
 //! would give another `Int`, the text says what the CPU gives.
 
+use fugator::drawing::TILE;
 use fugator::kernel::{Edge, Field, Read, Scalar};
 use fugator::{Head, Op};
 
@@ -303,6 +304,14 @@ fn root(x: f32) -> f32 {
   let found = select(bitcast<u32>(sqrt(x)), 0x7fc00000u, x < 0.0);
   return bitcast<f32>(select(found, bits, x == 0.0) ^ nothing);
 }
+fn whole(x: f32) -> i32 {
+  let below = select(i32(x), 2147483647, x >= 2147483648.0);
+  return select(below, -2147483647 - 1, x <= -2147483648.0);
+}
+";
+
+/// A number rounded to binary16: see [`LIBRARY`].
+const HALF: &str = "
 fn half(x: f32) -> f32 {
   let bits = bitcast<u32>(x) & 0x7fffffffu;
   let shorter = (bits + 0xfffu + ((bits >> 13u) & 1u)) & 0xffffe000u;
@@ -314,11 +323,26 @@ fn half(x: f32) -> f32 {
   let held = select(found, 0x7f800000u, found > 0x477fe000u);
   return bitcast<f32>((held | (bitcast<u32>(x) & 0x80000000u)) ^ nothing);
 }
-fn whole(x: f32) -> i32 {
-  let below = select(i32(x), 2147483647, x >= 2147483648.0);
-  return select(below, -2147483647 - 1, x <= -2147483648.0);
-}
 ";
+
+/// The buffers of every shader, and how a step is kept as it stands: see [`shader`].
+const BUFFERS: &str = "@group(0) @binding(0) var<storage, read> given: array<u32>;
+@group(0) @binding(1) var<storage, read_write> result: array<u32>;
+@group(0) @binding(2) var<storage, read_write> said: array<atomic<u32>>;
+
+var<private> nothing: u32;
+var<private> zero: u32;
+
+fn rounded(x: f32) -> f32 { return bitcast<f32>(bitcast<u32>(x) ^ nothing); }
+fn beyond(x: f32) -> bool { return (bitcast<u32>(x) & 0x7f800000u) == 0x7f800000u; }
+";
+
+/// The shader that draws a [`fugator::drawing::Sheet`]. Its results are a colour in binary16 for each texel, first the red
+/// of all of them.
+pub(crate) fn drawing() -> String {
+    let shader = include_str!("draw.wgsl");
+    format!("{BUFFERS}const TILE = {TILE}u;\n{HALF}{shader}")
+}
 
 /// A shader that computes the kernel for every lane. One buffer holds first two 0, then the values
 /// that are the same in every lane, those of a raster its three sides before them, and behind them
@@ -435,19 +459,10 @@ pub(crate) fn shader(kernel: &Kernel, same: usize) -> String {
     }
     let results = results.len();
     format!(
-        "@group(0) @binding(0) var<storage, read> given: array<u32>;
-@group(0) @binding(1) var<storage, read_write> result: array<u32>;
-@group(0) @binding(2) var<storage, read_write> said: array<atomic<u32>>;
-
-var<private> nothing: u32;
-var<private> zero: u32;
-
-fn rounded(x: f32) -> f32 {{ return bitcast<f32>(bitcast<u32>(x) ^ nothing); }}
-fn other(x: f32) -> f32 {{ return bitcast<f32>(bitcast<u32>(x) ^ zero); }}
+        "{BUFFERS}fn other(x: f32) -> f32 {{ return bitcast<f32>(bitcast<u32>(x) ^ zero); }}
 fn of_int(x: i32) -> f32 {{ return rounded(f32(bitcast<i32>(bitcast<u32>(x) ^ nothing))); }}
 fn quotient(a: i32, b: i32) -> i32 {{ return select(a / b, 0, b == 0); }}
-fn beyond(x: f32) -> bool {{ return (bitcast<u32>(x) & 0x7f800000u) == 0x7f800000u; }}
-{functions}
+{functions}{HALF}
 @compute @workgroup_size({WORKGROUP})
 fn compute(
   @builtin(global_invocation_id) place: vec3u,
