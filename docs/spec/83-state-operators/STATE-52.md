@@ -146,7 +146,10 @@ def last_into(form, calls, facts):
     return next((k for k in reversed(range(len(calls))) if calls[k].path in into), None)
 
 
-def arriving(node, facts):
+PASSED_ON = {'/': 1, **dict.fromkeys(('+', '-', '*', 'floor-int', 'ceil-int', 'round-int', 'int'))}     # 1: only from the first place
+
+
+def arriving(node, facts, passed_on=PASSED_ON):
     """(the place, the calls it has gone in by) wherever the number that this expression gives arrives, itself the first."""
     places = [(node.path, ())]
     for place, calls in places:                           # grows while it runs, each place once for the same calls
@@ -156,7 +159,7 @@ def arriving(node, facts):
         more = [(value_place(place, facts), calls)]
         more += [(u.path, calls) for u in facts.uses if u.binding is not None and u.binding is let_binding(place, facts)]
         more += [(u.path, entered(calls, call)) for u in facts.uses if any(u.binding is b for b in parameters)]
-        if (head in PASSED_ON or head == '/' and place[-1] == 1) and built_in(over, facts):
+        if head in passed_on and passed_on[head] in (None, place[-1]) and built_in(over, facts):
             more.append((over.path, calls))
         if head in ('fn', 'defop') and over.items[-1].path == place:
             k = last_into(over, calls, facts)             # what a call puts in comes out there alone
@@ -165,9 +168,6 @@ def arriving(node, facts):
             if not any(p == q and [c.path for c in inside] == [c.path for c in known] for q, known in places):
                 places.append((p, inside))
     return places
-
-
-PASSED_ON = ('+', '-', '*', 'floor-int', 'ceil-int', 'round-int', 'int')
 
 
 def show_seconds(facts):

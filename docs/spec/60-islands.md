@@ -17,7 +17,7 @@ needs:
 
 Eine Island rechnet in ihrem eigenen Takt, und Islands schicken einander Nachrichten (kern 7). Dieses Kapitel enthält, wie man eine Island schreibt, ihren Takt, `tick-dt` und `tick-rate` und die Zustellung zwischen Islands: wann ein Tick liegt, welche Sendezeit eine Nachricht trägt, wann sie abgeht, welcher Tick des Empfängers sie liest und in welcher Reihenfolge. Die Sätze stehen in [[ADR-0056]]. Wie eine Island ihre Ports liest und beschreibt und wie die Islands eines Programms nebeneinander laufen, steht in [[61-ports]].
 
-Im Modell rechnet jeder Tick ohne Dauer zu seiner Zeit: Er beginnt, liest, was ihm zugestellt ist, rechnet, und was er sendet, geht im selben Augenblick ab. Was in einem Augenblick beginnt, hat begonnen, bevor etwas abgeht, das in diesem Augenblick gerechnet wird. Wie lange ein Tick wirklich dauert, lässt das Modell offen (Kasten `overrun` unten); der Automat am Ende des Kapitels zeigt, was jede Dauer ändern kann.
+Im Modell rechnet jeder Tick ohne Dauer zu seiner Zeit: Er beginnt, liest, was ihm zugestellt ist, rechnet, und was er sendet, geht im selben Augenblick ab. Was in einem Augenblick beginnt, hat begonnen, bevor etwas abgeht, das in diesem Augenblick gerechnet wird. Wie lange ein Tick wirklich dauert, lässt das Modell offen; der Automat am Ende des Kapitels zeigt, was jede Dauer ändern kann, und was gilt, wenn der Rechner nicht mitkommt, sagt [[68-lag]] ([[ADR-0181]]).
 
 Der Treiber `model/drivers/islands.py` geht für einige Paare von Islands jeden Zustand dieses Automaten durch, bis kein neuer mehr kommt (KR22 in `brainstorming/formal.md` 13.5), und legt jede Lesung den Zusagen [[ZS-19]] und [[ZS-25]] vor. Weil der Takt ohne Ende weiterläuft, begrenzt der Treiber die Show-Zeit: Jede Island rechnet die Ticks, die vor dieser Grenze liegen.
 
@@ -559,14 +559,11 @@ Liest ein Tick mehr als eine Nachricht, kommt es auf ihre Reihenfolge an: `:late
 
 ## Was das Modell weglässt
 
-> [!missing] display-clock
-> Der Bildtakt mit einem Bildschirm (`:tick :display`, kern 7 Nr. 2 und 3): Seine Ticks liegen nicht auf dem Raster, sondern dort, wo der Bildschirm ein Bild verlangt. Ohne Bildschirm rechnet eine Island im Bildtakt mit festem Takt 60 ([[ISLAND-23]]), und nur so rechnet das Modell sie, auch `main` ([[TICK-01]]).
-
 > [!missing] journal
 > `:exact` und das Journal (kern 7 Nr. 5 und 6, kern 4.2 Nr. 3): In `:exact`-Islands steht der Tick der Zustellung im Journal, für eine nicht exakte Island als Nummer des sendenden Ticks (NE 8.2), und jede Änderung eines `Stored` ([[STORE-02]]). Der Automat zeigt, welche Ticks möglich sind; welcher es in einem Lauf war, hielte das Journal fest.
 
-> [!missing] overrun
-> Rückstand und Überlast (kern 7 Nr. 5, `brainstorming/ne-abschluss.md` 6.6): `:on-overrun`, `:max-catchup`, ausgelassene Ticks und Hänger. Im Lauf eines Programms rechnet jeder Tick ohne Dauer; im Automaten rechnet jede Island jeden ihrer Ticks, und wie lange ein Tick dauert, lässt er offen. Dazu gehört, was ein `AudioIn` an `level` liefert, wenn eine Show Sekunden hinterherhinkt ([[DEVICE-19]]).
+> [!missing] hang
+> Ein Tick, der nicht endet, und Speicher, der nicht reicht (`brainstorming/ne-abschluss.md` 6.6 Punkt 4 bis 9): `:max-tick`, das Ende eines laufenden Ticks, der Ausdruck, der danach gesperrt ist, der Tick, der für einen bereiten Swap entfällt, und `:max-size`. Was gilt, wenn ein Tick zu spät kommt oder ausfällt, sagt [[68-lag]].
 
 > [!missing] phase
 > `:phase` an festen Takten, das die Verzögerung zwischen Islands verkleinert (E15).

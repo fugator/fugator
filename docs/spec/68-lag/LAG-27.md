@@ -39,7 +39,15 @@ Der Name darf der jeder Island sein, auch `main` und `show`. Zwei Zeilen, die si
 ['0 ist keine Zahl über 0', '-1.0 ist keine Zahl über 0', '0.5 0.5 ist keine Zahl über 0', 'lange ist keine Zahl über 0', '( ist keine Zahl über 0', 'nichts ist keine Zahl über 0']
 ```
 
-Ein Swap ändert daran nichts: Die Zeile gilt über alle Fassungen ([[LAG-12]]).
+Ein Swap ändert daran nichts: Die Zeile gilt über alle Fassungen ([[LAG-12]]). Ein Neustart, der in einen Stillstand fiele, wäre dessen Ende; so ist das Beispiel falsch geschrieben. An seinem Rand darf er liegen:
+
+```pycon
+>>> run_session('1\n;; @ 1 :stands 0.5\n;; === restart 1', 3)
+Traceback (most recent call last):
+ValueError: ein Neustart liegt nicht in einem Stillstand des Drehbuchs
+>>> [value for value, effects in run_session('(let [n (+ (prev n 0) 1)] n)\n;; @ 4 :stands 0.5\n;; === restart 2', 4)]
+[1, 2, 1, 2]
+```
 
 ## Modell
 

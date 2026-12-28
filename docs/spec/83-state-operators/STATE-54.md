@@ -216,16 +216,22 @@ def changes_in_the_show(node, calls, facts, seen=()):
     return now not in seen and any(changes_in_the_show(x, inside, facts, seen + (now,)) for u in uses for x, inside in value_given(u, calls, facts))
 
 
+def handed(call, defop, name):
+    """What this call gives a parameter: its argument, or the default behind :default."""
+    default = [p.items[3] for word, p in param_parts(defop_parts(defop)[1])[1] if p.items[0].text == name and len(p.items) == 4]
+    return [a for n, a in passed(call, defop) if n == name] or default
+
+
 def value_given(use, calls, facts):
     """(the expression, the calls whose body it stands in) for what gives a name its value: what a let binds to it, the
-    argument of the call that runs this body, the text of a defop, the collections of a for-each, what a match compares."""
+    argument of the call that runs this body or the default, the text of a defop, the collections of a for-each, what a match compares."""
     b = use.binding
     form = node_at(facts, b.place)
     head = form.items[0].text if is_call(form) else None
     if head in ('fn', 'defop') and b.index is not None:
         k = last_into(form, calls, facts)
         runs = [(call, ()) for call in calls_into(form, facts)] if k is None else [(calls[k], calls[:k])]
-        return [(a, before) for call, before in runs for a in ([a for name, a in passed(call, form) if name == b.name] if head == 'defop'
+        return [(a, before) for call, before in runs for a in (handed(call, form, b.name) if head == 'defop'
                                                                else call.items[1 + b.index:][:1])]
     inside = entered(calls, node_at(facts, use.path[:-1])) if use.path[-1] == 0 else calls      # the head of a call
     value = form if b.index is None else form.items[1] if head == 'for-each' else let_value(b, facts)
