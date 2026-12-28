@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use super::types::{BOOL, FLOAT, INT, Name, Type, Types};
-use super::{Checked, Checker, Compared, SIGNATURES, Typed, sources};
+use super::{Checked, Checker, Compared, Fault, SIGNATURES, Typed, sources};
 use crate::Finding;
 use crate::collection::Operation;
 use crate::leaf::{self, Kind};
@@ -62,12 +62,9 @@ fn first(tree: &Tree<'_>, scoped: &Scoped) -> First {
     let felt = checker.felt.clone();
     let open = checker.open_outputs.clone();
     let mut checked = checker.checked(&in_a_tick);
-    for fault in felt {
-        let with_it = Checker {
-            fault: Some(fault),
-            ..Checker::new(tree, scoped, None, Types::new(), HashMap::new())
-        };
-        beside_the_model(with_it, &counts, &mut checked);
+    for (fault, loops) in felt {
+        let other = Checker::other_look(tree, scoped, fault, loops);
+        beside_the_model(other, &counts, &mut checked);
     }
     First {
         checked,
@@ -228,12 +225,18 @@ pub(crate) fn takes_from_main(
     first.takes_what_is_sent(output, message) && !with_it.say_more_than(&before)
 }
 
-/// Stops where a fault of the model makes a difference: this one has it, and the other counts are without it.
+/// Stops where a fault of the model makes a difference: the one of these two looks has it, and the other is without it.
 fn beside_the_model(checker: Checker<'_, '_>, with: &Counts, first: &mut Checked) {
     let mut checker = checker.rounds();
     checker.finish();
     let without = checker.what_counts();
-    if (&without.found, &without.there) != (&with.found, &with.there) {
+    if checker.fault == Some(Fault::TakesForTheCpu) {
+        // Only what is found on both sides is wrong whatever comes there (FIND-17).
+        let mut found = with.found.iter().chain(&with.there);
+        if found.any(|of| !without.found.contains(of) && !without.there.contains(of)) {
+            first.unstated.get_or_insert(FAULT);
+        }
+    } else if (&without.found, &without.there) != (&with.found, &with.there) {
         first.unstated.get_or_insert(FAULT);
     } else if without != *with {
         first.open.get_or_insert(FAULT);

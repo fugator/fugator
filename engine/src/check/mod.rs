@@ -369,10 +369,18 @@ enum Fault {
     /// What `finite` gives is a `Float` to it where a hole leaves the type of its first argument open, also where the other
     /// one or what the call is used for says that it is a vector or a colour (#937).
     TakesFloats,
-    /// It takes the body over one of [`Scoped::missed_pools`] for one on the CPU, and finds there what does not follow from
-    /// the name, or misses what is wrong on the GPU (TYPE-36, #1016).
-    MissesAPool,
+    /// It takes the body of a `for-each` for one on the CPU as long as it does not know that this goes over a pool on the GPU:
+    /// so where a name meets a use there before that is known (GPU-79), and wherever the name of the pool is wrong itself
+    /// ([`Scoped::missed_pools`], TYPE-36; both #1016). The first look has this fault, as its end says which loops these
+    /// are; the other one knows it from the start ([`Checker::loops_there`]).
+    MissesALoop,
+    /// It takes that body for one on the CPU, too, where nobody knows over what this goes, and finds there what is not wrong
+    /// if a pool on the GPU comes there (FIND-17, #1016). The first look has this fault, too.
+    TakesForTheCpu,
 }
+
+/// What loops go over.
+type Loops = Rc<HashSet<usize>>;
 
 /// The walk over one program, and what it has found out so far.
 struct Checker<'t, 'a> {
@@ -480,10 +488,15 @@ struct Checker<'t, 'a> {
     /// The type of each `Stored`, once its declaration is read; what stands in a definition before that
     /// is typed without it, where the engine looks at how the model does it.
     stored: Vec<Type>,
-    /// What it does as the model does it and not as the rules say, where the engine looks at how that comes out.
+    /// What it does as the model does it and not as the rules say, where the engine looks at how that comes out; or, with a
+    /// fault that the first look has, the other way round.
     fault: Option<Fault>,
-    /// The faults of the model that may make a difference here.
-    felt: BTreeSet<Fault>,
+    /// The faults of the model that may make a difference here, each with what the other look knows of loops on the GPU.
+    felt: BTreeMap<Fault, Loops>,
+    /// What those of the [`Scoped::unsure_loops`] go over whose body computes on the GPU, where that is known from the start.
+    loops_there: Option<Loops>,
+    /// The [`Scoped::unsure_loops`] in whose body a name has met a use before it was known that this computes on the GPU.
+    unknown_loops: BTreeSet<usize>,
     /// The nodes of the one declaration that is typed beside the definitions alone ([`sources`]).
     alone: Option<Range<usize>>,
     /// For each expression the kinds of its collection, once the types are known; and before that, once
@@ -616,10 +629,9 @@ impl<'t, 'a> Checker<'t, 'a> {
             heard: Vec::new(),
             stored: Vec::new(),
             fault: None,
-            felt: match scoped.missed_pools.is_empty() {
-                true => BTreeSet::new(),
-                false => BTreeSet::from([Fault::MissesAPool]),
-            },
+            felt: BTreeMap::new(),
+            loops_there: None,
+            unknown_loops: BTreeSet::new(),
             alone: None,
             kinds: Vec::new(),
             sides_of_pools: None,
@@ -676,6 +688,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             };
             checker = checker.next_round(Some(Rc::new(open)));
         }
+        checker.look_for_missed_loops();
         if checker.listed.is_some() {
             return checker;
         }
@@ -692,6 +705,7 @@ impl<'t, 'a> Checker<'t, 'a> {
         let mut next = Checker {
             fault: self.fault,
             felt: self.felt,
+            loops_there: self.loops_there,
             alone: self.alone,
             open_outputs: open.or(self.open_outputs),
             listed: self.listed.map(|_| listed::Listed::default()),
@@ -1740,7 +1754,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             self.run_waiting();
             let is_more_found = self.found.len() > before;
             if is_nameless && is_more_found && !self.holes.is_empty() {
-                self.felt.insert(Fault::TriesFirst);
+                self.felt.entry(Fault::TriesFirst).or_default();
             }
         }
         // What waits for the end may bring more that does, as in `(count (count (count _)))`.
@@ -1849,7 +1863,7 @@ impl<'t, 'a> Checker<'t, 'a> {
         if missed.is_empty() {
             return self.beside(holes);
         }
-        self.felt.insert(Fault::PassesOver);
+        self.felt.entry(Fault::PassesOver).or_default();
         if self.fault != Some(Fault::PassesOver) {
             holes.extend(missed);
         }
@@ -2031,7 +2045,10 @@ impl<'t, 'a> Checker<'t, 'a> {
             all_join: true,
             before: FoundIn::new(),
         };
-        let is_there = |&(_, node): &(Type, usize)| self.may_be_in_a_gpu_body(node);
+        let is_there = |&(_, node): &(Type, usize)| {
+            let scoped = self.scoped;
+            scoped.may_be_in_a_gpu_body(node) || scoped.unsure_loops_around(node).next().is_some()
+        };
         let may_be_either = uses.iter().any(is_there) && self.types.has_open(own);
         let meet_at_once = meeting.is_one_of_many && !may_be_either;
         // Where nothing is wrong, all of them meet at once.
@@ -2128,10 +2145,97 @@ impl<'t, 'a> Checker<'t, 'a> {
         fit
     }
 
-    /// Whether the node stands in a body that computes on the GPU, or may.
-    fn may_be_in_a_gpu_body(&self, node: usize) -> bool {
-        self.scoped.may_be_in_a_gpu_body(node)
-            || self.fault != Some(Fault::MissesAPool) && self.scoped.is_missed_in_a_gpu_body(node)
+    /// Whether the node stands in a body that computes on the GPU, or may, as far as that is known by now.
+    fn may_be_in_a_gpu_body(&mut self, node: usize) -> bool {
+        let scoped = self.scoped;
+        if scoped.may_be_in_a_gpu_body(node) {
+            return true;
+        }
+        for pool in scoped.unsure_loops_around(node) {
+            if self.is_known_to_loop_there(pool) {
+                return true;
+            }
+            self.unknown_loops.insert(pool);
+        }
+        false
+    }
+
+    /// Whether a loop over this computes on the GPU, as far as that is known by now (GPU-05).
+    fn is_known_to_loop_there(&mut self, pool: usize) -> bool {
+        match &self.loops_there {
+            Some(known) => known.contains(&pool),
+            None => self.has_the_type_of_a_pool_there(pool),
+        }
+    }
+
+    /// Whether the type of this says by now that it is a pool, and what makes it, or all pools of the program, that it lies
+    /// on the GPU (GPU-03).
+    fn has_the_type_of_a_pool_there(&mut self, pool: usize) -> bool {
+        self.types.name(self.typ(pool)) == Some(Name::Pool)
+            && self.kind_of_the_pool(pool) == Some(Kinds::GPU_POOL)
+    }
+
+    /// Whether a hole leaves open that this is a pool on the GPU: nobody knows its type, or on which side it lies.
+    fn may_be_a_pool_there(&mut self, pool: usize) -> bool {
+        match self.types.now(self.typ(pool)) {
+            Type::Var(_) | ANY => true,
+            of if self.types.name(of) == Some(Name::Pool) => {
+                let kind = self.kind_of_the_pool(pool);
+                matches!(kind, Some(Kinds::UNKNOWN | Kinds::EITHER_POOL))
+            }
+            _ => false,
+        }
+    }
+
+    /// Now that all types are known: whether a name has met a use in the body of a loop before it was known that this
+    /// computes on the GPU, and whether there are loops of which nobody knows it. Then the program is looked at once more
+    /// with what is known now ([`Checker::other_look`]).
+    fn look_for_missed_loops(&mut self) {
+        let scoped = self.scoped;
+        let unknown = std::mem::take(&mut self.unknown_loops);
+        if let Some(known) = &self.loops_there {
+            // Now that more is known, there may be still more.
+            let known = Rc::clone(known);
+            let mut others = unknown.iter().filter(|&pool| !known.contains(pool));
+            if others.any(|&pool| self.has_the_type_of_a_pool_there(pool)) {
+                self.open.get_or_insert(FAULT);
+            }
+            return;
+        }
+        let (mut there, mut maybe) = (HashSet::new(), HashSet::new());
+        let mut is_missed = false;
+        for &(pool, _) in &scoped.unsure_loops {
+            let has_no_type = scoped.missed_pools.contains(&pool);
+            if has_no_type || self.is_known_to_loop_there(pool) {
+                there.insert(pool);
+                is_missed |= has_no_type || unknown.contains(&pool);
+            } else if self.may_be_a_pool_there(pool) {
+                maybe.insert(pool);
+            }
+        }
+        if !maybe.is_empty() {
+            maybe.extend(&there);
+            self.felt.insert(Fault::TakesForTheCpu, Rc::new(maybe));
+        }
+        if is_missed {
+            self.felt.insert(Fault::MissesALoop, Rc::new(there));
+        }
+    }
+
+    /// The other look at a program at which this fault of the model has made itself felt, with what the first look has found
+    /// of its loops.
+    fn other_look(
+        tree: &'t Tree<'a>,
+        scoped: &'t Scoped,
+        fault: Fault,
+        loops: Loops,
+    ) -> Checker<'t, 'a> {
+        let knows_loops = matches!(fault, Fault::MissesALoop | Fault::TakesForTheCpu);
+        Checker {
+            fault: Some(fault),
+            loops_there: knows_loops.then_some(loops),
+            ..Checker::new(tree, scoped, None, Types::new(), HashMap::new())
+        }
     }
 
     /// One use of a name meets its type.

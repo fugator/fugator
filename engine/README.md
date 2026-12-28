@@ -590,8 +590,10 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
     written wrong (RASTER-24, FIND-12, #1001);
   - where a hole leaves open on which side a value lies, and what is wrong on both is not found, or a whole number that
     is a `Float` on both shows as an `Int` (TYPE-35, TYPE-39); where a name is used with two types on the top level and
-    a body that nobody calls fixed the first (GPU-82); in the body of a `for-each` over a pool on the GPU whose name is
-    wrong itself, behind a `do` or another form (TYPE-36); and where something calls from outside a circle that goes
+    a body that nobody calls fixed the first (GPU-82); in the body of a `for-each` that computes on the GPU, or may, and
+    that the model takes for one on the CPU: the name of the pool is wrong itself and stands behind a `do` or another form
+    (TYPE-36), a `fn` gives the pool that it gets and that is not known in time (GPU-05, GPU-79), or nobody knows
+    yet what comes there or on which side it lies (FIND-17); and where something calls from outside a circle that goes
     through a form on the GPU, as the model takes that for small (INCR-15; all #1016);
   - where a swap brings a hole of a sequence into a step that goes on at once and is not the last (STEP-30), and where the
     fade of a cue gives no value (CUE-24; both #1016).

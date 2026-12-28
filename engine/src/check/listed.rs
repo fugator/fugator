@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use super::matching::MOST_LOOKED_AT;
 use super::types::{Name, Type, Types};
-use super::{Checker, Fault, LARGE_TYPES};
+use super::{Checker, Fault, LARGE_TYPES, Loops};
 use crate::leaf::{self, Kind};
 use crate::module::without_a_number;
 use crate::part::FAULT;
@@ -44,10 +44,10 @@ pub(crate) fn unfinished(
         let of = read.output.map(|of| scoped.outside.outputs[of].owner);
         of == Some(Owner::Main)
     });
-    let look = |fault: Option<Fault>| {
-        let anew = || Checker {
-            fault,
-            ..Checker::new(tree, scoped, None, Types::new(), HashMap::new())
+    let look = |fault: Option<(Fault, Loops)>| {
+        let anew = || match &fault {
+            Some((fault, there)) => Checker::other_look(tree, scoped, *fault, there.clone()),
+            None => Checker::new(tree, scoped, None, Types::new(), HashMap::new()),
         };
         // The outputs of `main` whose type the sends leave open to the findings are so here, too.
         let before = reads_main.then(|| anew().rounds());
@@ -75,8 +75,12 @@ pub(crate) fn unfinished(
         .chain(fields)
         .collect();
     // Where a fault of the model makes a difference to what a place expects, the engine does not say it.
-    for fault in checker.felt.clone() {
-        let (other, others) = look(Some(fault));
+    for (fault, loops) in checker.felt.clone() {
+        // Which side a hole is on is said nowhere in the list.
+        if fault == Fault::TakesForTheCpu {
+            continue;
+        }
+        let (other, others) = look(Some((fault, loops)));
         if other.types.is_large() || others.cases != listed.cases {
             return Err(FAULT);
         }

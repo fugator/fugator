@@ -37,7 +37,7 @@ impl Walk<'_, '_> {
             | Role::Miscalled {
                 gives: Given::Pool { side, .. },
                 ..
-            } => *side == Kinds::GPU_POOL,
+            } => matches!(*side, Kinds::GPU_POOL | Kinds::EITHER_POOL),
             _ => false,
         };
         if self.out.roles.iter().any(is_there) {
@@ -51,17 +51,21 @@ impl Walk<'_, '_> {
                 true => is_one(kinds[pool]),
                 false => is_one(sides[pool]),
             };
-            let mut missed = Vec::new();
             for role in &self.out.roles {
-                if let Role::ForEach { pairs, body, .. } = role
-                    && is_one(sides[pairs[0].1])
-                    && !is_there(pairs[0].1)
-                {
-                    self.out.missed_pools.insert(pairs[0].1);
-                    missed.extend(body);
+                let Role::ForEach { pairs, body, .. } = role else {
+                    continue;
+                };
+                let pool = pairs[0].1;
+                let is_elsewhere = sides[pool].only() == Some(Kinds::POOL)
+                    || matches!(kinds[pool].only(), Some(Kinds::LIST | Kinds::SEQ));
+                if !is_there(pool) && !is_elsewhere {
+                    let body = body[0]..self.out.ends[body[body.len() - 1]];
+                    self.out.unsure_loops.push((pool, body));
+                    if is_one(sides[pool]) {
+                        self.out.missed_pools.insert(pool);
+                    }
                 }
             }
-            self.out.is_missed_there = self.out.inside(&missed);
             self.out.may_be_on_the_gpu = self.out.inside(&self.out.written_bodies(is_there));
         }
         // An operator that is not chosen yet may make a GPU body of what it gets (FIND-17).
@@ -170,9 +174,12 @@ impl Scoped {
         self.may_be_on_the_gpu.get(node) == Some(&true)
     }
 
-    /// The same in a body over one of [`Scoped::missed_pools`].
-    pub(crate) fn is_missed_in_a_gpu_body(&self, node: usize) -> bool {
-        self.is_missed_there.get(node) == Some(&true)
+    /// What the [`Scoped::unsure_loops`] around this node go over.
+    pub(crate) fn unsure_loops_around(&self, node: usize) -> impl Iterator<Item = usize> {
+        let loops = self.unsure_loops.iter();
+        loops
+            .filter(move |(_, body)| body.contains(&node))
+            .map(|&(pool, _)| pool)
     }
 
     /// The bodies that what stands here calls, each with the line of the call: a `defop`, and a function that a
