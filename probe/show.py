@@ -60,7 +60,8 @@ class Show(trial.Window):
         return [('first page', self.opens), ('HIER STARTEN', self.finds), ('close', self.closes),
                 ('with a recording', self.begins), ('space', self.space), ('keys', self.keys), ('lightning', self.flash),
                 ('the lamps', self.lights), ('the phone', self.phone), ('free play', self.free),
-                ('a changed file', self.changed), ('a wrong file', self.wrong), ('F11', self.fills),
+                ('a changed file', self.changed), ('a wrong file', self.wrong),
+                ('its cues', self.its_cues), ('its panic', self.its_panic), ('F11', self.fills),
                 ('back to waiting', self.waiting), ('close', self.closes), ('full HD', self.large), ('close', self.closes),
                 # A computer without a graphics card needs more than ten minutes for the four of the show.
                 *([('without a camera', self.camera), ('close', self.closes), ('cues', self.cues), ('close', self.closes)]
@@ -210,6 +211,47 @@ class Show(trial.Window):
         self.waits(lambda: self.swaps() > before, 'it does not take the right one', 60)
         self.waits(lambda: self.lines(143) < orange + 100, 'the line stays', 60)
         return 'the old one goes on, an orange line comes and goes'
+
+    def its_cues(self):
+        """Free play goes on from before: night, northern lights, storm, and lightning once that is there."""
+        self.key('1', ord('1'))
+        time.sleep(6)
+        self.shot('n8a-night')
+        self.key('n', ord('N'))
+        time.sleep(6)
+        self.shot('n8b-lights')
+        begin = time.time()
+        self.key('n', ord('N'))
+        # A computer without a graphics card shows every tick, only later: six seconds of the show may take ten minutes.
+        is_slow = self.pace < 5
+        if not is_slow:
+            self.waits(lambda: any(of[18] > 60 for of in self.lamps.since(begin)), 'no lightning comes with the storm', 200)
+        took = 'too slow here to wait for the lightning' if is_slow else f'lightning {time.time() - begin:.1f} s after the key'
+        self.shot('n8c-storm')
+        self.fine()
+        file = self.program.with_name('3-ablauf.fuga')
+        text = file.read_text(encoding='utf-8')
+        new = re.sub(r'(\(Preset sturm .*seegang) 1\.00', r'\1 0.40', text)
+        holds(new != text, 'there is no preset of the storm')
+        before = self.swaps()
+        file.write_text(new, encoding='utf-8')
+        self.waits(lambda: self.swaps() > before, 'it does not take the calmer storm', 60)
+        time.sleep(4)
+        self.shot('n8d-calmer')
+        self.fine()
+        return f'{took}; the calmer storm is taken'
+
+    def its_panic(self):
+        holds(not self.is_black(), 'it is black too early')
+        self.key('x', ord('X'))
+        self.waits(self.is_black, 'x does not make it black', 60)
+        begin = time.time()
+        self.waits(lambda: len(self.lamps.since(begin)) > 5, 'the lamps end', 30)
+        self.shot('n8e-panic')
+        self.key('x', ord('X'))
+        self.waits(lambda: not self.is_black(), 'it stays black', 60)
+        self.fine()
+        return 'black, the lamps go on, and back'
 
     def waiting(self):
         desktop.to_the_front(self.window)
