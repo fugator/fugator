@@ -8,7 +8,9 @@ use std::thread;
 
 use super::beside::Beside;
 use super::left::{GoesOn, Left, NOT_TOGETHER, UNKEPT};
+use super::swap;
 use super::{Given, Out, Running, Session, Ticked, Told, Version};
+use crate::compute::Ahead;
 use crate::device::{self, Declaration, Ports, Shows};
 use crate::dmx::Levels;
 use crate::island::{Clock, SECOND};
@@ -94,6 +96,8 @@ struct Waiting<'v> {
     version: Version<'v>,
     findings: Vec<Finding>,
     confirm: bool,
+    /// What the swap to it finds in the texts.
+    ahead: Ahead<'v>,
     /// The sources that it reads anew, and what stands in their files, once that has been read.
     sources: Vec<Peripheral>,
     loaded: Option<Vec<Incoming>>,
@@ -259,7 +263,7 @@ fn begins_again<'v>(
     findings.extend(crate::hinted_between([of, version]).unwrap_or_default());
     let mut stays = None;
     if let Some(before) = before {
-        match session.swapped([&before, version], confirm) {
+        match session.swapped([&before, version], confirm, &mut Ahead::default()) {
             Ok(Some(after)) => session = after,
             Ok(None) => stays = Some((before, Refused::Loses)),
             Err(reason) => stays = Some((before, Refused::For(reason))),
@@ -299,14 +303,11 @@ pub(crate) fn play<'v>(
     })
 }
 
-/// A version that has been read and checked, with its findings, and the sources that it reads anew.
-type Next<'v> = Result<(Version<'v>, Vec<Finding>, Vec<Peripheral>), NotLoaded>;
-
 fn plays<'s, 'v: 's, 'l: 's>(
     (mut version, findings): (Version<'v>, &mut Vec<Finding>),
     mut by: By<'_>,
     host: &mut dyn Host,
-    mut loads: Beside<'s, '_, Loads<'l, 'v>, Next<'v>>,
+    mut loads: Beside<'s, '_, Loads<'l, 'v>, Result<Waiting<'v>, NotLoaded>>,
     takes: Takes<'_>,
 ) -> Result<(), Stopped> {
     let at_once = |text: String| loads.here(|loads| loads(text, None));
@@ -391,9 +392,7 @@ fn plays<'s, 'v: 's, 'l: 's>(
         ahead.tell(host);
     }
     let mut version = Arc::new(version);
-    // The version that comes, once it has been read, and before that how all its losses are confirmed.
     let mut waiting: Option<Waiting<'v>> = None;
-    let mut confirm = false;
     // The show time goes on where it stood, and the host counts from the begin of the run.
     let begins = session.now();
     let (from, first) = (Clock::SHOW.first_from(begins), session.ticks_of_main());
@@ -477,7 +476,7 @@ fn plays<'s, 'v: 's, 'l: 's>(
                 .filter(|of| !is_of_the_one_before(of))
                 .cloned();
             let come = with_loaded(new.loaded.unwrap_or_default(), come.collect());
-            let swapped = session.swapped([&version, &new.version], new.confirm);
+            let swapped = session.swapped([&version, &new.version], new.confirm, &mut new.ahead);
             // Whether the engine can compute it, only its ticks say, and until then the old one could
             // go on.
             let swapped = swapped.and_then(|swapped| {
@@ -550,25 +549,24 @@ fn plays<'s, 'v: 's, 'l: 's>(
             && !loads.is_busy()
             && let Some(new) = host.changes()
         {
-            confirm = new.confirm;
             let before = Arc::clone(&version);
             loads.begins(move |loads| {
                 let (next, findings) = loads(new.text.clone(), Some(&before))?;
-                let sources = next.sources(Some(&before));
-                Ok((next, findings, sources))
+                Ok(Waiting {
+                    sources: next.sources(Some(&before)),
+                    ahead: swap::ahead([&before, &next]),
+                    version: next,
+                    findings,
+                    confirm: new.confirm,
+                    loaded: None,
+                })
             });
         }
         match loads.done(!host.goes_on_beside()) {
             None => {}
-            Some(Ok(Ok((version, findings, sources)))) => {
-                host.loads(&sources);
-                waiting = Some(Waiting {
-                    version,
-                    findings,
-                    confirm,
-                    loaded: None,
-                    sources,
-                });
+            Some(Ok(Ok(next))) => {
+                host.loads(&next.sources);
+                waiting = Some(next);
             }
             Some(Ok(Err(NotLoaded { findings, stops }))) => {
                 let change = match &stops {

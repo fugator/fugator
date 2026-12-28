@@ -36,6 +36,7 @@
 //!   swap or stops, by which cell comes first (all #857). What only decides whether something may be lost is a reason to
 //!   stop only without a word that confirms the swap ([`Firm::Disputed`]).
 
+mod ahead;
 mod alike;
 mod body;
 mod called;
@@ -59,6 +60,7 @@ use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::{Range, RangeInclusive};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use super::cells::{Automaton, Cells, ElementKey, Fading, Key, Standing, is_new};
 use super::instances::TOP;
@@ -71,13 +73,15 @@ use crate::part::{FAULT, HINTS};
 use crate::read::{Tree, is_of_a_hold};
 use crate::scope::{Role, Scoped, Spelled, Target, What};
 use crate::stored::SHAPES;
+pub(crate) use ahead::Ahead;
+use ahead::{Bodies, Texts};
 use body::{Body, Branches, Led, Names, Part, Walker};
 pub(super) use code::Lasting;
 use code::{Code, Codes};
 use content::OTHER_LANES;
 pub(crate) use fleeting::Firm;
 use fleeting::{Flow, Light, Lying, Of};
-use forms::{Found, Kind, Told, Version};
+use forms::{Found, Kind, Told, Version, VersionOf};
 use guide::{Guides, Reads, WHOLE, What as Asked, Where};
 use handed::Handed;
 pub(crate) use hints::{Hints, said};
@@ -92,14 +96,17 @@ use structure::Origins;
 /// The reason to stop at state on the GPU where the model leaves open what becomes of it.
 pub(super) const GPU_STATE: &str = "gpu-state";
 
-/// One version of a swap.
+/// One version of a swap, whose text lives longer than it.
 #[derive(Clone, Copy)]
-pub(crate) struct Side<'v> {
-    pub(crate) tree: &'v Tree<'v>,
+pub(crate) struct SideOf<'v, 't> {
+    pub(crate) tree: &'v Tree<'t>,
     pub(crate) modules: &'v Modules,
     pub(crate) scoped: &'v Scoped,
     pub(crate) checked: &'v Checked,
 }
+
+/// The same, with a text that lives no longer than it.
+pub(crate) type Side<'v> = SideOf<'v, 'v>;
 
 /// What the new version of an island begins with.
 pub(crate) struct Carried {
@@ -146,6 +153,21 @@ enum Whose {
     Named(usize),
     /// Of nothing: the new version has none for it.
     Nothing,
+}
+
+impl Whose {
+    /// The bodies that these two compute, a call or a `for-each` of the old version and the one of the new version that takes
+    /// over its instance. An element finds no body of an operator, nor the reverse.
+    fn called([here, there]: [&Scoped; 2], [call, other]: [usize; 2]) -> Option<[Whose; 2]> {
+        let codes = match (&here.roles[call], &there.roles[other]) {
+            (Role::ForEach { .. }, Role::ForEach { .. }) => [call, other],
+            (Role::Call { defop: a, .. }, Role::Call { defop: b, .. }) => {
+                [here.defops[*a].node, there.defops[*b].node]
+            }
+            _ => return None,
+        };
+        Some(codes.map(Whose::Form))
+    }
 }
 
 /// An instance of the old version and the one of the new version that takes it over.
@@ -200,7 +222,7 @@ struct Undone {
 }
 
 /// How a swap reads the two versions.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 struct Reading {
     /// Modules are told apart by their names, not by their numbers in the block.
     by_module: bool,
@@ -208,8 +230,20 @@ struct Reading {
     of_holes: bool,
 }
 
+impl Reading {
+    /// Those by which a swap goes in every case: the model tells the modules apart by their numbers in the block.
+    fn all(sides: [Side<'_>; 2]) -> impl Iterator<Item = Reading> {
+        let by_module = Reading {
+            by_module: true,
+            ..Reading::default()
+        };
+        let are_many = sides.iter().any(|side| side.modules.are_many());
+        std::iter::once(Reading::default()).chain(are_many.then_some(by_module))
+    }
+}
+
 struct Swap<'v, 'c> {
-    codes: Codes,
+    codes: &'c mut Codes,
     /// The two versions as they are compared in the pair that is looked at.
     versions: Rc<[Version<'v>; 2]>,
     /// The operators of each in whose code a hint names something for some of their instances only.
@@ -235,10 +269,12 @@ struct Swap<'v, 'c> {
     /// Where each part of the state goes.
     moves: Vec<[Key; 2]>,
     reading: Reading,
-    branches: Branches,
+    branches: &'c mut Branches,
+    /// What is found again in two bodies without a hint, as far as that is known.
+    known: &'c HashMap<Bodies, Arc<Found<'v>>>,
     /// Each in the context in which it is seen.
-    bodies: HashMap<(usize, Whose, usize), Rc<Body<'v>>>,
-    found: HashMap<([Whose; 2], usize), Rc<Found<'v>>>,
+    bodies: HashMap<(usize, Whose, usize), Arc<Body<'v>>>,
+    found: HashMap<([Whose; 2], usize), Arc<Found<'v>>>,
     /// Whether the types at these nodes are the same.
     types: HashMap<([usize; 2], bool), Result<bool, &'static str>>,
     /// The binding of the leaf of each name of the old version.
@@ -356,9 +392,9 @@ fn has_a_bit(role: &Role) -> bool {
     )
 }
 
-impl<'v> Side<'v> {
+impl<'t> SideOf<'_, 't> {
     /// The name at this leaf, which a `let`, a parameter, a binder or a pattern binds.
-    fn local(&self, node: usize, by_module: bool) -> &'v str {
+    fn local(&self, node: usize, by_module: bool) -> &'t str {
         let name = self.tree.leaf(node).expect("the leaf of a name");
         match by_module {
             true => module::written(name),
@@ -371,6 +407,15 @@ impl<'v> Side<'v> {
         let mut roles = self.scoped.roles.iter();
         roles.any(|role| has_a_cell(role, true) && !has_a_cell(role, false))
     }
+
+    /// The steps in which a sequence can stand or before which it can, and what it asks: all but the forms through
+    /// which it goes.
+    fn steps(&self) -> HashSet<usize> {
+        let all = self.scoped.sequences.all.iter().flat_map(|of| &of.steps);
+        let steps = all.filter(|(_, what)| !matches!(what, What::Together | What::Through));
+        steps.map(|&(step, _)| step).collect()
+    }
+
     /// The words that mean what a `let`, a parameter, a binder or a pattern binds.
     fn locals(&self) -> HashSet<usize> {
         let bound = self.scoped.bindings.iter().map(|of| of.name);
@@ -396,35 +441,71 @@ impl<'v> Side<'v> {
     }
 }
 
-impl<'v> Version<'v> {
-    fn new(side: Side<'v>, codes: &mut Codes, reading: Reading) -> Version<'v> {
+impl<'v, 't> VersionOf<'v, 't> {
+    /// A version with its code, which is as it is written.
+    fn new(side: SideOf<'v, 't>, code: Arc<Code>, reading: Reading) -> Self {
         let all = side.scoped.sequences.all.iter().flat_map(|of| &of.steps);
-        let held = all
-            .clone()
-            .flat_map(|&(step, _)| side.scoped.sequences.names(step));
+        let held = all.flat_map(|&(step, _)| side.scoped.sequences.names(step));
         let held = held.map(|&(leaf, _)| leaf).collect();
-        let steps = all.filter(|(_, what)| !matches!(what, What::Together | What::Through));
-        let steps = steps.map(|&(step, _)| step).collect();
-        let code = code_of(side, codes, &steps, reading, &HashMap::new());
         let told = Told {
             side,
             forms: bindings_of_forms(side),
             cells: forms::cells(side, &held),
             held,
-            steps,
+            steps: side.steps(),
             stateful: reaching(side.scoped, |role| has_a_cell(role, reading.of_holes)),
             run: Slower::of(side),
             handed: Handed::of(side.scoped),
             origins: Origins::of(side),
             sure: OnceCell::new(),
         };
-        Version {
+        VersionOf {
             told: Rc::new(told),
-            code: Rc::new(code),
+            code,
             number: 0,
         }
     }
 
+    /// What this body of it is walked with, where hints name these places in it.
+    fn walker<'c>(
+        &'c self,
+        code: Whose,
+        by_module: bool,
+        branches: &'c mut Branches,
+        led: Led,
+    ) -> Walker<'v, 't, 'c> {
+        Walker {
+            side: self.side,
+            forms: &self.forms,
+            cells: &self.cells,
+            steps: matches!(code, Whose::Sequence(_)).then_some(&self.steps),
+            by_module,
+            branches,
+            led,
+        }
+    }
+
+    /// This body of it, which no hint names; `roots` are those of the island.
+    fn body(&self, roots: Roots<'_>, code: Whose, walker: Walker<'_, 't, '_>) -> Body<'t> {
+        let roles = &self.side.scoped.roles;
+        match &code {
+            Whose::Island => walker.walk(roots.head, roots.body, Part::Other),
+            Whose::Form(node) => match &roles[*node] {
+                Role::ForEach { body, .. } => walker.walk(Some(*node), body, Part::Other),
+                _ => walker.walk(None, std::slice::from_ref(node), Part::Other),
+            },
+            // It is a context of its own (STEP-37).
+            Whose::Step(node) => walker.walk(None, std::slice::from_ref(node), Part::Branch),
+            Whose::Sequence(node) => match &roles[*node] {
+                Role::Sequence(steps) => walker.walk(None, steps, Part::Other),
+                _ => unreachable!("a sequence"),
+            },
+            Whose::Named(_) | Whose::Nothing => walker.walk(None, &[], Part::Other),
+        }
+    }
+}
+
+impl<'v> Version<'v> {
     /// The same with these words in its code instead of those that stand at these nodes; what follows a point there is
     /// told, too. That code has this number.
     fn told_as(
@@ -435,9 +516,9 @@ impl<'v> Version<'v> {
         number: usize,
     ) -> Self {
         let code = code_of(self.side, codes, &self.steps, reading, words);
-        Version {
+        VersionOf {
             told: Rc::clone(&self.told),
-            code: Rc::new(code),
+            code: Arc::new(code),
             number,
         }
     }
@@ -500,16 +581,19 @@ pub(crate) fn same_type(
 
 /// What the new version of an island takes over of the state of the old one, which is one with
 /// `:replicate :exact` or not, by these hints for the swap.
-pub(crate) fn carried(
-    sides: [Side<'_>; 2],
-    roots: [Roots<'_>; 2],
+pub(crate) fn carried<'v, 't: 'v>(
+    sides: [Side<'v>; 2],
+    roots: [Roots<'v>; 2],
     from: &Cells,
     exact: bool,
     hints: &Rc<Hints>,
+    ahead: &mut Ahead<'t>,
 ) -> Result<Carried, &'static str> {
     let common = OnceCell::new();
-    let read = |reading: Reading| {
-        let taken = |from: &Cells| Taken::over(sides, roots, from, exact, reading, hints);
+    let mut read = |reading: Reading| {
+        let texts = ahead.read(sides, reading);
+        let mut taken =
+            |from: &Cells| Taken::over(sides, roots, from, exact, reading, hints, texts);
         match taken(from) {
             Err(OTHER_LANES) => taken(common.get_or_init(|| from.with_common_lanes())),
             taken => taken,
@@ -518,12 +602,8 @@ pub(crate) fn carried(
     let swap = read(Reading::default())?;
     // The model tells the modules apart by their numbers in the block, and so another one before
     // them, or one in their place, changes to it what a name means.
-    if sides.iter().any(|side| side.modules.are_many()) {
-        let by_rule = read(Reading {
-            by_module: true,
-            ..Reading::default()
-        });
-        let by_rule = by_rule.map_err(|_| FAULT)?;
+    for reading in Reading::all(sides).skip(1) {
+        let by_rule = read(reading).map_err(|_| FAULT)?;
         if by_rule.moves != swap.moves
             || by_rule.to.steps != swap.to.steps
             || (by_rule.lost, by_rule.untold) != (swap.lost, swap.untold)
@@ -604,16 +684,26 @@ struct Taken {
 
 impl Taken {
     /// Finds a place for all that `from` holds.
-    fn over(
-        sides: [Side<'_>; 2],
-        roots: [Roots<'_>; 2],
+    fn over<'v, 't: 'v>(
+        sides: [Side<'v>; 2],
+        roots: [Roots<'v>; 2],
         from: &Cells,
         exact: bool,
         reading: Reading,
         hints: &Rc<Hints>,
+        texts: &mut Texts<'t>,
     ) -> Result<Taken, &'static str> {
-        let taken = |left: &Cells, is_a_loss: bool| {
-            let of = Swap::of(sides, roots, [from, left], exact, reading, hints, false)?;
+        let taken = |left: &Cells, is_a_loss: bool, texts: &mut Texts<'t>| {
+            let of = Swap::of(
+                sides,
+                roots,
+                [from, left],
+                exact,
+                reading,
+                hints,
+                false,
+                texts,
+            )?;
             Ok(Taken {
                 to: of.to,
                 lost: if is_a_loss { Firm::Yes } else { of.lost },
@@ -622,12 +712,12 @@ impl Taken {
             })
         };
         if from.steps.is_empty() {
-            return taken(from, false);
+            return taken(from, false, texts);
         }
-        let looked = Swap::of(sides, roots, [from; 2], exact, reading, hints, true)?;
+        let looked = Swap::of(sides, roots, [from; 2], exact, reading, hints, true, texts)?;
         let Undone { sequences, held } = looked.undone;
         if sequences.is_empty() && held.is_empty() {
-            return taken(from, false);
+            return taken(from, false, texts);
         }
         // How a sequence stands and the rounds of a `repeat` lie on the CPU.
         let is_a_loss =
@@ -640,14 +730,14 @@ impl Taken {
         for (at, lanes) in held {
             left.forget(at, &lanes);
         }
-        taken(&left, is_a_loss)
+        taken(&left, is_a_loss, texts)
     }
 }
 
 impl<'v, 'c> Swap<'v, 'c> {
     /// Finds a place for all that the old version holds, and for what is left of that where sequences do not go on with
     /// all of it; where it only looks, for the steps of the sequences.
-    fn of(
+    fn of<'t: 'v>(
         sides: [Side<'v>; 2],
         roots: [Roots<'v>; 2],
         [whole, from]: [&'c Cells; 2],
@@ -655,16 +745,16 @@ impl<'v, 'c> Swap<'v, 'c> {
         reading: Reading,
         hints: &Rc<Hints>,
         looks: bool,
+        texts: &'c mut Texts<'t>,
     ) -> Result<Self, &'static str> {
-        let mut codes = Codes::default();
-        let versions = Rc::new(sides.map(|side| Version::new(side, &mut codes, reading)));
+        let versions = Rc::new(texts.versions(sides, reading));
         let plain = Reads {
             versions: Rc::clone(&versions),
             apart: Rc::default(),
         };
         let bindings = sides[OLD].scoped.bindings.iter().enumerate();
         let mut swap = Swap {
-            codes,
+            codes: &mut texts.codes,
             versions,
             apart: Rc::clone(&plain.apart),
             plain,
@@ -681,7 +771,8 @@ impl<'v, 'c> Swap<'v, 'c> {
             untold: false,
             moves: Vec::new(),
             reading,
-            branches: Branches::default(),
+            branches: &mut texts.branches,
+            known: &texts.found,
             bodies: HashMap::new(),
             found: HashMap::new(),
             types: HashMap::new(),
@@ -806,40 +897,17 @@ impl<'v, 'c> Swap<'v, 'c> {
     }
 
     /// The body of this code, as it is seen in this context.
-    fn body(&mut self, side: usize, code: Whose, context: usize) -> Rc<Body<'v>> {
+    fn body(&mut self, side: usize, code: Whose, context: usize) -> Arc<Body<'v>> {
         if let Some(body) = self.bodies.get(&(side, code, context)) {
-            return Rc::clone(body);
+            return Arc::clone(body);
         }
         let led = match context {
             guide::NONE => Led::default(),
             _ => self.led(side, code, context),
         };
         let versions = Rc::clone(&self.versions);
-        let version = &versions[side];
-        let walker = Walker {
-            side: version.side,
-            forms: &version.forms,
-            cells: &version.cells,
-            steps: matches!(code, Whose::Sequence(_)).then_some(&version.steps),
-            by_module: self.reading.by_module,
-            branches: &mut self.branches,
-            led,
-        };
-        let roles = &version.side.scoped.roles;
-        let (head, roots, part) = match &code {
-            Whose::Island => (self.roots[side].head, self.roots[side].body, Part::Other),
-            Whose::Form(node) => match &roles[*node] {
-                Role::ForEach { body, .. } => (Some(*node), &body[..], Part::Other),
-                _ => (None, std::slice::from_ref(node), Part::Other),
-            },
-            // It is a context of its own (STEP-37).
-            Whose::Step(node) => (None, std::slice::from_ref(node), Part::Branch),
-            Whose::Sequence(node) => match &roles[*node] {
-                Role::Sequence(steps) => (None, &steps[..], Part::Other),
-                _ => unreachable!("a sequence"),
-            },
-            Whose::Named(_) | Whose::Nothing => (None, &[][..], Part::Other),
-        };
+        let by_module = self.reading.by_module;
+        let walker = versions[side].walker(code, by_module, self.branches, led);
         let body = match code {
             Whose::Named(of) => {
                 let named = &self.guides.hints.moves[of].named;
@@ -849,24 +917,26 @@ impl<'v, 'c> Swap<'v, 'c> {
                     (Some(_), Some(binding)) => {
                         let new = versions[NEW].side;
                         let name = new.scoped.bindings[binding].name;
-                        walker.walk_a_value(node, new.local(name, self.reading.by_module))
+                        walker.walk_a_value(node, new.local(name, by_module))
                     }
                     _ if named[NEW].is_a_branch => walker.walk(None, roots, Part::Branch),
                     _ => walker.walk(None, roots, Part::Other),
                 }
             }
-            _ => walker.walk(head, roots, part),
+            _ => versions[side].body(self.roots[side], code, walker),
         };
-        let body = Rc::new(body);
-        self.bodies.insert((side, code, context), Rc::clone(&body));
+        let body = Arc::new(body);
+        self.bodies.insert((side, code, context), Arc::clone(&body));
         body
     }
 
     /// What the swap finds again in these two bodies, which lie in this part.
-    fn found(&mut self, codes: [Whose; 2], part: usize) -> Rc<Found<'v>> {
+    fn found(&mut self, codes: [Whose; 2], part: usize) -> Arc<Found<'v>> {
         let context = self.guides.parts[part].context;
-        if let Some(found) = self.found.get(&(codes, context)) {
-            return Rc::clone(found);
+        let known = self.known.get(&Bodies::of(codes, self.roots));
+        let known = known.filter(|_| self.guides.are_none());
+        if let Some(found) = known.or_else(|| self.found.get(&(codes, context))) {
+            return Arc::clone(found);
         }
         let bodies = [OLD, NEW].map(|side| self.body(side, codes[side], context));
         let versions = self.read_in(part).versions;
@@ -874,10 +944,9 @@ impl<'v, 'c> Swap<'v, 'c> {
         let by_module = self.reading.by_module;
         let given = self.given(codes);
         let versions = versions.each_ref();
-        let codes_of = &mut self.codes;
-        let found = Found::new(codes_of, versions, bodies, given, by_module, is_between);
-        let found = Rc::new(found);
-        self.found.insert((codes, context), Rc::clone(&found));
+        let found = Found::new(self.codes, versions, bodies, given, by_module, is_between);
+        let found = Arc::new(found);
+        self.found.insert((codes, context), Arc::clone(&found));
         found
     }
 
@@ -907,7 +976,7 @@ impl<'v, 'c> Swap<'v, 'c> {
         lanes.retain(|&lane| anew.is_none_or(|anew| !anew[lane]));
         let seen = self.as_in_the_island();
         let mut refit = Refit {
-            codes: &mut self.codes,
+            codes: self.codes,
             versions: seen.each_ref(),
             by_the_rules: (!self.guides.are_none()).then_some(self.versions.each_ref()),
             ways: &mut self.ways,
@@ -1386,16 +1455,9 @@ impl<'v, 'c> Swap<'v, 'c> {
                 self.loses_an_instance(pair, [call, callee], todo)?;
                 continue;
             };
-            let codes = match (&here.roles[call], &there.roles[other]) {
-                (Role::ForEach { .. }, Role::ForEach { .. }) => [call, other],
-                (Role::Call { defop: a, .. }, Role::Call { defop: b, .. }) => {
-                    [here.defops[*a].node, there.defops[*b].node]
-                }
-                // An element finds no body of an operator, nor the reverse.
-                _ => {
-                    self.loses_an_instance(pair, [call, callee], todo)?;
-                    continue;
-                }
+            let Some(codes) = Whose::called([here, there], [call, other]) else {
+                self.loses_an_instance(pair, [call, callee], todo)?;
+                continue;
             };
             let lies_there = [(OLD, call), (NEW, other)].map(|(side, node)| {
                 let loops = &self.versions[side].side.checked.lies_there.loops;
@@ -1406,7 +1468,6 @@ impl<'v, 'c> Swap<'v, 'c> {
                 self.loses_an_instance(pair, [call, callee], todo)?;
                 continue;
             }
-            let codes = codes.map(Whose::Form);
             let at = self.moved((from, call), (to, other));
             let instance = self.to.instance(at);
             let place = found.bodies[NEW].place_of(other).ok_or(FAULT)?;
