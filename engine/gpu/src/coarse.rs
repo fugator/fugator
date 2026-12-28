@@ -155,28 +155,28 @@ fn compute(@builtin(global_invocation_id) id: vec3u) {{
     let digits = (1 << 23) - 1;
     let pairs = quotients().into_iter().map(|[over, under]| {
         let [a, b] = [over, under].map(|of| f32::from_bits(one | of & digits));
-        (a, b, a / b)
+        [a, b, a / b]
     });
     let squares = squares().into_iter().flat_map(|of| {
         [one, two].map(|power| {
             let a = f32::from_bits(power | of & digits);
-            (a, 1.0, a.sqrt())
+            [a, 1.0, a.sqrt()]
         })
     });
-    let cases: [(_, Vec<(f32, f32, f32)>); 2] = [
+    let cases: [(_, Vec<[f32; 3]>); 2] = [
         ("ratio(a, b)", pairs.collect()),
         ("square_roots(vec4f(a, b, b, b)).x", squares.collect()),
     ];
     for (of, cases) in cases {
         assert!(cases.len() > 100, "{of}: {}", cases.len());
         let mut given = vec![0, 0];
-        given.extend(cases.iter().map(|(a, _, _)| a.to_bits()));
-        given.extend(cases.iter().map(|(_, b, _)| b.to_bits()));
+        given.extend(cases.iter().map(|[a, _, _]| a.to_bits()));
+        given.extend(cases.iter().map(|[_, b, _]| b.to_bits()));
         let shader = lanes(of);
         let others = BY.map(|by| off_by(by, &shader));
         for shader in others.into_iter().chain([shader]) {
             let numbers = gpu.numbers(shader, &given, cases.len());
-            for ((a, b, due), number) in cases.iter().zip(numbers) {
+            for ([a, b, due], number) in cases.iter().zip(numbers) {
                 assert_eq!(number.to_bits(), due.to_bits(), "{of} of {a:e} and {b:e}");
             }
         }

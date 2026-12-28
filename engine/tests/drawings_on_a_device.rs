@@ -169,6 +169,7 @@ fn a_device_draws_triangles_and_strokes() {
         Dice::groups,
         Dice::rims,
         Dice::deep,
+        Dice::tiny,
     ];
     let others = others
         .into_iter()
