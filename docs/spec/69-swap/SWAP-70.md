@@ -129,7 +129,7 @@ Hat Fassung B den Typ noch in seinem Modul und dazu einen gleichen in einem ande
 (defenum Licht (An) (Aus))
 ```
 
-Aus zwei gleichen Typen wird hier einer. Er ist einer der beiden; die Zelle des anderen hat danach einen anderen Typ:
+Nur wo beide Fassungen genau einen haben, ist klar, welcher welcher ist. Hier wird aus zwei gleichen Typen einer, und `l` hielt den, den es nicht mehr gibt; das Modell hält an:
 
 ```fuga clean open=shapes ticks=4
 (module haupt)
@@ -146,42 +146,37 @@ Aus zwei gleichen Typen wird hier einer. Er ist einer der beiden; die Zelle des 
 (defenum Licht (An) (Aus))
 ;; === swap 2
 (module haupt)
-(use c)
+(use a)
 (let [k (prev k (An))
       l (prev l (An))]
   [(= k (An)) (= l (An))])
 ;; ---
-(module c)
+(module a)
 (defenum Licht (An) (Aus))
 ```
 
-Wandern zwei gleiche zugleich, sagt der Text nicht, welcher Typ welcher ist, und das Modell hält an:
+Hier werden aus einem zwei:
 
 ```fuga clean open=shapes ticks=4
 (module haupt)
-(use a :as x)
-(use b :as y)
-(let [k (prev k (x/An))
-      l (prev l (y/An))]
-  [(= k (x/An)) (= l (y/An))])
+(use a)
+(let [k (prev k (An))]
+  (= k (An)))
 ;; ---
 (module a)
 (defenum Licht (An) (Aus))
-;; ---
-(module b)
-(defenum Licht (An) (Aus))
 ;; === swap 2
 (module haupt)
-(use c :as x)
-(use d :as y)
+(use b :as x)
+(use c :as y)
 (let [k (prev k (x/An))
       l (prev l (y/An))]
   [(= k (x/An)) (= l (y/An))])
 ;; ---
-(module c)
+(module b)
 (defenum Licht (An) (Aus))
 ;; ---
-(module d)
+(module c)
 (defenum Licht (An) (Aus))
 ```
 
@@ -208,19 +203,18 @@ def typed_as_before(trees, s):
 
     def free(name, used):
         while name in used:
-            name = name[:-1] + "'}"
+            name = name.replace('}', "'}")
         return name
     used = [*s.types.values()]
     names = {name: s.types.get(name) or free(name, used) for t in types(trees).values() for name in names_given(t)}
-    old, new, chosen = types(s.islands.trees), types(renamed_words(trees, names)), {}
+    old, new = types(s.islands.trees), types(renamed_words(trees, names))
     same = same_code(old, new, [(x, y) for x in old for y in new])
-    pairs = [(x, y) for x, y in same if (x, x) not in same and (y, y) not in same]
-    for x, y in pairs:
-        if sum(x == v for v, _ in pairs) > 1 < sum(y == w for _, w in pairs):
-            raise Unspecified('shapes', f'welcher von mehreren gleichen Typen {written_name(x)} der in Zeile {old[x].line} ist')
-        if y not in chosen and x not in chosen.values():
-            chosen[y] = x
-    kept = {n: m for x, y in same_code(old, new, [(x, y) for y, x in chosen.items()]) for n, m in zip(names_given(new[y]), names_given(old[x]))}
+    kept = {}
+    for x, y in same:
+        if (x, x) not in same:
+            if sum(x == v or y == w for v, w in same) > 1:
+                raise Unspecified('shapes', f'welcher von mehreren gleichen Typen {written_name(x)} der in Zeile {old[x].line} ist')
+            kept |= zip(names_given(new[y]), names_given(old[x]))
     names = {name: kept.get(now) or (free(now, used + [*kept.values()]) if now in kept.values() else now) for name, now in names.items()}
     return renamed_words(trees, names), {name: now for name, now in names.items() if name != now}
 ```

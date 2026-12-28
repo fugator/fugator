@@ -148,9 +148,9 @@ Ebenso bleibt eine Typvariable, was sie ist ([[TYPE-08]]):
 (defop erster [(x s)] -> s (let [y (prev y x)] y))
 ```
 
-Hier steht ein neues Modul vor dem alten, und `fx.summe` und sein Record sind dieselben:
+Hier steht ein neues Modul vor dem alten. `summe` aus `fx.summe` ist derselbe Operator, auch wenn sein Körper sich zugleich ändert, und `q` hält weiter die 6:
 
-```fuga clean value=1,3,6,100,150,210
+```fuga clean value=1,3,6,140,240,360
 (module haupt)
 (use fx.summe)
 (let [j (+ (prev j 0) 1)
@@ -174,12 +174,12 @@ Hier steht ein neues Modul vor dem alten, und `fx.summe` und sein Record sind di
 (module fx.summe)
 (defrecord P (n Int))
 (defop summe [(x Int)] -> P
-  (let [q (P :n (+ (let [r (prev q (P :n 0))] r.n) x))] q))
+  (let [q (P :n (+ (let [r (prev q (P :n 0))] r.n) (* 2 x)))] q))
 ```
 
 Und hier bekommt ein Programm aus einem Modul sein zweites:
 
-```fuga clean value=1,3,6,100,150,210
+```fuga clean value=1,3,6,140,240,360
 (defrecord P (n Int))
 (defop summe [(x Int)] -> P
   (let [q (P :n (+ (let [r (prev q (P :n 0))] r.n) x))] q))
@@ -191,7 +191,7 @@ Und hier bekommt ein Programm aus einem Modul sein zweites:
 (use neu)
 (defrecord P (n Int))
 (defop summe [(x Int)] -> P
-  (let [q (P :n (+ (let [r (prev q (P :n 0))] r.n) x))] q))
+  (let [q (P :n (+ (let [r (prev q (P :n 0))] r.n) (* 2 x)))] q))
 (let [j (+ (prev j 0) 1)
       p (summe j)]
   (* 10 p.n))
