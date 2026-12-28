@@ -74,6 +74,18 @@ Auch was aus einem Loch kommt, sagt nicht, dass es Events sind ([[TYPE-35]]):
   (every-when true (count m)))
 ```
 
+```fuga clean value=_,_ unfinished=1
+(let [xs (for-each [x (prev xs _)] x)]
+  (every-when true (count xs)))
+```
+
+Ein Name, der im Kreis auf sich selbst zurückführt, bringt keine Events mit; der Kreis bleibt der einzige Befund:
+
+```fuga finding=E-KAUSAL-01@1
+(let [n (if true n 1)]
+  (every-when true n))
+```
+
 Wohl aber sagt es der Text daneben: Was `(or-else r es)` gibt, hat den Typ von `es`, was auch immer für `r` kommt. Das sieht das Modell nicht und hält an:
 
 ```fuga clean open=signatures unfinished=2
