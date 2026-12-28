@@ -122,8 +122,11 @@ STATE-27, STATE-28). `smooth` takes `exp` as `src/exact.rs` computes it, the `Fl
 is found by the way of calls that leads to it and then by its place in the program; a `for-each` with
 state on that way adds the element. The engine keeps its own stack over the calls, so no program makes it
 recurse with them. A function lies in the calls around the place where it stands, not where it is called.
-A `|>` it writes out before it checks (DEFOP-31). A call with an own sign (`84-own-signs`) becomes a call
-of its `defop` once the types say which one it means (`src/sign.rs`); then the program is checked again.
+A `|>` it writes out before it checks (DEFOP-31), and once the names have their meaning the bare name of an operator of
+the library as the `fn` that calls it (FN-05), with as many parameters as its place wants (LIB-63; `src/bare.rs`,
+`src/read/bare.rs`). With how many arguments an operator may be called, no list says: the engine asks its own checker. A
+call with an own sign (`84-own-signs`) becomes a call of its `defop` once the types say which one it means
+(`src/sign.rs`); then the program is checked again.
 Which body a method takes, the types say as well (IFACE-11).
 
 **Comparing, ordering, hashing and mixing.** What `=`, `<`, a `hash` and `lerp` do with a value of several parts
@@ -598,8 +601,6 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
 - `default that is no literal` (#435): a default of a parameter that is no literal;
 - `value of a broken operator` (#435): a Control whose numbers call an operator that has a finding, or in
   which something stands that no rule explains; the model computes it all the same;
-- `bare name of the library` (#958): the name of an operator of the library that stands where a value does, as in
-  `(let [f sin] (f 1.0))` (LIB-63);
 - `time with a tempo of its own` and `longer times than the engine counts` (#994): `time-scaled` (STATE-48), a hint on the
   seconds of the show in a `sin` or under a factor (STATE-53, STATE-54), and what counts a time after about 420 days
   (TIME-49);
@@ -761,6 +762,7 @@ src/unicode/          which characters are digits, which ones the model knows, w
                       them, and the licence of Unicode for them
 src/read/apart.rs     a vector of two names that takes a pair apart, as the names that it stands for
 src/block.rs          the lines of a block that say how it is taken: ;; ===, ;; --- and ;; @
+src/bare.rs           what the bare name of an operator of the library stands for; src/read/bare.rs writes it out
 src/module.rs         several modules as one program: which belong to it, and what each name means
 src/part.rs           the reasons to stop: the part a program needs next
 src/scope/            the expressions of a program: what each node is, what each name means, where

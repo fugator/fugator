@@ -323,3 +323,78 @@ fn a_vector_that_a_loop_hands_on_has_its_fields() {
         assert_eq!(without(&handed_on), without(vector), "{handed_on}");
     }
 }
+
+/// LIB-63, FN-05: the bare name of an operator of the library is the `fn` that calls it, with as many parameters as its
+/// place wants, or the use of the name that a `let` binds to it.
+#[test]
+fn a_name_of_the_library_is_the_fn_that_calls_it() {
+    let answer = |text: &str| run(&Program::new(text), &Recording::ticks(TICKS));
+    let turn = "(+ (prev t 0) 1)";
+    for (name, written, around) in [
+        ("+", "(fn [a b] (+ a b))", "(fold 0 [1 t 3] OF)"),
+        ("-", "(fn [a] (- a))", "(sort-by [t 5 -1] OF)"),
+        ("-", "(fn [a] (- a))", "(let [f OF g f] (g t))"),
+        ("+", "(fn [a b c] (+ a b c))", "(let [f OF] (f 1 t 3))"),
+        (
+            "sin",
+            "(fn [x] (sin x))",
+            "(let [f OF] (f (/ (float t) 3.0)))",
+        ),
+        (
+            "sin",
+            "(fn [x] (sin x))",
+            "(sort-by [0.5 (float t) 3.0] OF)",
+        ),
+        ("max", "(fn [a b] (max a b))", "(fold 0 [t (* t t)] OF)"),
+        ("*", "(fn [a b c] (* a b c))", "(drei OF)"),
+        ("list", "(fn [a b] (list a b))", "(let [f OF] (f t 1))"),
+        // Those that are wrong are so alike: one that does not take so many, and two uses that want different numbers.
+        ("*", "(fn [a b] (* a b))", "(sort-by [3 t 2] OF)"),
+        ("+", "(fn [a b] (+ a b))", "(let [f OF] (f 1))"),
+        ("sin", "(fn [x] (sin x))", "(let [f OF] (f 1.0 2.0))"),
+        ("sin", "(fn [x] (sin x))", "(let [f OF] (f \"a\"))"),
+    ] {
+        let of = |function: &str| {
+            format!(
+                "(defop drei [(f (Fn [Float Float Float] Float))] -> Float (f 1.0 2.0 3.0))\n\
+                 (let [t {turn}] {})",
+                around.replace("OF", function)
+            )
+        };
+        let bare = answer(&of(name));
+        assert!(
+            !matches!(bare, Outcome::Stop { .. }),
+            "{}: {bare:?}",
+            of(name)
+        );
+        assert_eq!(bare, answer(&of(written)), "{}", of(name));
+    }
+}
+
+/// RAND-11: a bare `random` counts among the calls around it as the `fn` in its place does.
+#[test]
+fn a_bare_random_is_a_call_at_its_place() {
+    let of = |function: &str| {
+        let first = |k: usize| format!("(float (first! (sort-by [{k} 2 3 4 5 6 7 8] {function})))");
+        format!("[(random 1) {} (random 3) {}]", first(1), first(9))
+    };
+    let bare = bits(&of("random"));
+    assert_eq!(bare, bits(&of("(fn [k] (random k))")));
+    assert_ne!(bare, bits(&of("(fn [k] 0.5)")));
+}
+
+/// LIB-64: what takes its parts as they stand, and what only means something in a form, is no function.
+#[test]
+fn a_form_has_no_bare_name() {
+    let answer = |name: &str| {
+        let text = format!("(let [f {name}] 1)");
+        run(&Program::new(&text), &Recording::ticks(1))
+    };
+    let first = answer("if");
+    assert!(matches!(first, Outcome::Error { .. }), "{first:?}");
+    for name in [
+        "match", "for-each", "prev", "let", "fn", "xfade", "to", "is", "and",
+    ] {
+        assert_eq!(answer(name), first, "{name}");
+    }
+}
