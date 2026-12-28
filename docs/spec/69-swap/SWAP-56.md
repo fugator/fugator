@@ -56,7 +56,7 @@ Der Weg zurück, wenn der Editor `g` auflöst:
   [(+ 100 ort) tempo])
 ```
 
-Geht jede Stelle durch einen Aufruf, aber jede durch den eines anderen Operators, gilt es für beide. Der Wert des Eingangs von `f` geht an `ort`, und der von `g` beginnt mit ihm:
+Durch den Aufruf von `f` geht hier nur die alte Stelle, durch den von `g` nur die neue. Der Satz gilt für jeden der beiden: Der Wert des Eingangs von `f` geht an `ort`, und der von `g` beginnt mit ihm:
 
 ```fuga clean value=[5|5],[10|5],[115|5],[120|5]
 (defop f [(ort Int)] -> Int

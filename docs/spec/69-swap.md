@@ -304,8 +304,8 @@ class Move:
 class Hints:
     """The hints of a swap by the names of the bodies in A and B where they begin, and the defops each says are the same;
     for one pair of bodies: the hints that begin there, what hints name in it and behind it, the hints for the names
-    that can stand in it, where the two lie in the run, and the hints for the bodies around them. kin: what the defops of A
-    and of B are called of which only the module is another (kin_of)."""
+    that can stand in it, where the two lie in the run, and the hints for the bodies around them. kin: what the definitions of
+    A and of B are called of which only the module is another (kin_of)."""
     moves: dict = field(default_factory=dict)
     same: dict = field(default_factory=dict)
     here: list = field(default_factory=list)
@@ -322,8 +322,8 @@ class Hints:
 
     def called(self, name, new):
         """What the swap calls a defop of A or of B that is the same as one with another name; None for any other."""
-        same = {y: y for y in self.same.values()} if new else {**self.kin[0], **self.same}
-        return same.get(name) or self.kin[1].get(name)
+        same = {y: y for y in self.same.values()} if new else self.same
+        return same.get(name) or self.kin[new].get(name)
 
     def behind(self, old, new, here=()):
         """The hints for the bodies behind these ways, of which these begin there."""
@@ -1168,8 +1168,8 @@ def names_by_hints(p, side, hints):
 
     def name_at(path, body):
         b = uses.get(path)
-        if b is None or any(b is x for d, x in side.facts.notes.get('defops', [])):
-            called = b and hints.called(b.name, not old)
+        if b is None or b.at is None:                  # what a definition gives, or a name without a use
+            called = hints.called(words(side.nodes[path])[0], not old)
             return f'({called})' if called else None
         begins = [((), '', hints.near)]                # where hints begin: in this body, or in the defop of a call on the way
         for i in [i for i, step in enumerate(body) if step == AT and written(body[:i]) in defops]:

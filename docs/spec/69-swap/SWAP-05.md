@@ -160,7 +160,7 @@ Ein Loch ist kein Literal, also ist die Form mit `_` hier eine andere als die be
 
 ## Modell
 
-`assigned` führt die Schritte einer Zuordnung aus, für Instanzen ([[SWAP-04]]) wie für Formen ([[SWAP-19]]): In jedem Schritt findet, was auf beiden Seiten denselben Schlüssel hat, einander, der Reihe nach oder nur, wo es auf jeder Seite genau eines ist. `by_text` gibt die Schritte für das, was sonst nur eine Nummer unterscheidet: erst der unveränderte Aufruf, dann die Reihenfolge, beides zuerst unter dem, was in derselben Form steht ([[SWAP-20]]). `mated` geht diese Schritte zuerst mit dem Namen des Operators, dann mit dem, was ein gewanderter mit dem in seinem neuen Modul gemeinsam hat ([[SWAP-04]]). `texts_of` sagt, welche Aufrufe unverändert sind. Zwei Literale vergleicht es, wo sie am selben Platz zweier Formen stehen, die bis auf ihre Literale gleich sind. Ist an diesem Platz nicht klar, ob sie zählen, gibt es eine Lesart für jede Möglichkeit, und `mated` ordnet nur zu, wo alle Lesarten dasselbe ergeben.
+`assigned` führt die Schritte einer Zuordnung aus, für Instanzen ([[SWAP-04]]) wie für Formen ([[SWAP-19]]): In jedem Schritt findet, was auf beiden Seiten denselben Schlüssel hat, einander, der Reihe nach oder nur, wo es auf jeder Seite genau eines ist. `by_text` gibt die Schritte für das, was sonst nur eine Nummer unterscheidet: erst der unveränderte Aufruf, dann die Reihenfolge, beides zuerst unter dem, was in derselben Form steht ([[SWAP-20]]). `mated` geht diese Schritte zuerst mit dem Operator, wo er in Fassung B steht, auch in einem anderen Modul, und dann für den Rest mit seinem Namen ([[SWAP-04]]). `texts_of` sagt, welche Aufrufe unverändert sind. Zwei Literale vergleicht es, wo sie am selben Platz zweier Formen stehen, die bis auf ihre Literale gleich sind. Ist an diesem Platz nicht klar, ob sie zählen, gibt es eine Lesart für jede Möglichkeit, und `mated` ordnet nur zu, wo alle Lesarten dasselbe ergeben.
 
 ```python
 import itertools
@@ -251,11 +251,11 @@ def by_text(around, text, key=lambda x: x[0]):
             (lambda x, pairs: key(x), False)]
 
 
-def mated(p, xs, ys, around, more=(), kin=lambda x: None):
-    """The pairs by text, then the same for those that are one by `kin`, then by the steps in `more`; where there are several ways to compare the texts, all must give
-    the same pairs."""
+def mated(p, xs, ys, around, more=(), left=lambda x: None):
+    """The pairs by text, then those of what is left by the key `left` in the same way, then by the steps in `more`; where there
+    are several ways to compare the texts, all must give the same pairs."""
     texts = texts_of(xs, ys, p)
-    pairs, *others = [assigned(xs, ys, [*by_text(around, text.get), *by_text(around, text.get, kin), *more]) for text in texts]
+    pairs, *others = [assigned(xs, ys, [*by_text(around, text.get), *by_text(around, text.get, left), *more]) for text in texts]
     if any(pairs != other for other in others):
         not_modelled('structure', 'ob ein Literal Struktur ist, von dem die Zuordnung abhängt')
     return pairs

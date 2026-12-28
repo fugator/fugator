@@ -3,6 +3,7 @@ type: rule
 id: SWAP-70
 title: "Ein Typ, der in ein anderes Modul wandert"
 status: interpretation
+source: "Auslegung von P15 des Pakets „Speichern und Laden“ ([[ADR-0074]]): „Sein Code ist unverändert, solange seine Namen dasselbe meinen“, mit [[SWAP-11]] und [[MOD-04]]"
 ---
 # SWAP-70 Ein Typ, der in ein anderes Modul wandert
 
@@ -129,7 +130,71 @@ Hat Fassung B den Typ noch in seinem Modul und dazu einen gleichen in einem ande
 (defenum Licht (An) (Aus))
 ```
 
-Gewandert ist ein Typ nur, wo jede Fassung genau einen solchen hat. Werden aus einem zwei, sind es zwei Typen ([[MOD-04]]), und keiner ist der alte:
+Hier steht daneben noch ein gleicher in `c`, und er bleibt dort. Gewandert ist also der aus `a`, und `zaehler` zählt weiter:
+
+```fuga clean value=1,2,3,40,50
+(module haupt)
+(use a)
+(use c :as y)
+(zaehler 1)
+;; ---
+(module a)
+(defrecord Stand (n Int))
+(defop zaehler [(s Int)] -> Int
+  (let [z (Stand :n (+ (let [v (prev z (Stand :n 0))] v.n) s))] z.n))
+;; ---
+(module c)
+(defrecord Stand (n Int))
+;; === swap 3
+(module haupt)
+(use b)
+(use c :as y)
+(* 10 (zaehler 1))
+;; ---
+(module b)
+(defrecord Stand (n Int))
+(defop zaehler [(s Int)] -> Int
+  (let [z (Stand :n (+ (let [v (prev z (Stand :n 0))] v.n) s))] z.n))
+;; ---
+(module c)
+(defrecord Stand (n Int))
+```
+
+Wandern zwei gleiche zugleich, ist jeder in Fassung B einer von ihnen. Ein Operator, der keinen in einer Zelle hält, behält seine Zellen, und der Körper eines `every-when`, der einen nennt, ist derselbe und läuft nicht ([[EVERY-20]]):
+
+```fuga clean value=[1|1],[2|1],[3|1],[4|1],[5|1]
+(module haupt)
+(use a)
+(use c :as y)
+(let [t (+ (prev t 0) 1)]
+  [(zaehler 1) (every-when (= t 1) (let [p (Stand :n t)] p.n))])
+;; ---
+(module a)
+(defrecord Stand (n Int))
+(defop zaehler [(s Int)] -> Int
+  (let [p (Stand :n s)
+        n (+ (prev n 0) p.n)] n))
+;; ---
+(module c)
+(defrecord Stand (n Int))
+;; === swap 3
+(module haupt)
+(use b)
+(use d :as y)
+(let [t (+ (prev t 0) 1)]
+  [(zaehler 1) (every-when (= t 1) (let [p (Stand :n t)] p.n))])
+;; ---
+(module b)
+(defrecord Stand (n Int))
+(defop zaehler [(s Int)] -> Int
+  (let [p (Stand :n s)
+        n (+ (prev n 0) p.n)] n))
+;; ---
+(module d)
+(defrecord Stand (n Int))
+```
+
+Hält eine Zelle einen von ihnen, sagt kein Satz, welcher er in Fassung B ist. Das Modell hält an (Kasten `shapes`), ebenso, wo aus einem zwei werden:
 
 ```fuga clean open=shapes ticks=4
 (module haupt)
@@ -198,20 +263,17 @@ def renamed_words(trees, names):
 def typed_as_before(trees, s):
     """The new version with the names that the values of the session carry for its types and interfaces: one that is in both
     versions, or that wandered, keeps its name, and no other gets it. And these names, by the one in the text."""
-    def types(trees):
-        return {t.items[1].text: t for t in trees if is_call(t) and t.items[0].text in ('defrecord', 'defenum', 'definterface')}
-
     def free(name, used):
         while name in used:
             name = name.replace('}', "'}")
         return name
     used = [*s.types.values()]
-    names = {name: s.types.get(name) or free(name, used) for t in types(trees).values() for name in names_given(t)}
-    old, new = types(s.islands.trees), types(renamed_words(trees, names))
-    same = same_code(old, new, [(x, y) for x in old for y in new])
-    kept = {}
-    for x, y in same:
-        if sum(x == v or y == w for v, w in same) == 1:
+    names = {name: s.types.get(name) or free(name, used) for t in type_forms(trees).values() for name in names_given(t)}
+    old, new = type_forms(s.islands.trees), type_forms(renamed_words(trees, names))
+    same = same_code(old, new)
+    gone, kept = [(x, y) for x, y in same if (x, x) not in same and (y, y) not in same], {}
+    for x, y in gone:
+        if sum(x == v or y == w for v, w in gone) == 1:
             kept |= zip(names_given(new[y]), names_given(old[x]))
     names = {name: kept.get(now) or (free(now, used + [*kept.values()]) if now in kept.values() else now) for name, now in names.items()}
     return renamed_words(trees, names), {name: now for name, now in names.items() if name != now}
