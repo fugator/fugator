@@ -385,8 +385,7 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
                 self.count(seen.len());
                 if self.is_large() {
                     // Nobody asks for them any more.
-                    seen.pop();
-                    return vec![Rc::default()];
+                    break;
                 }
                 ways.push(self.given_by(call, function, &outer, &[]));
             }
