@@ -934,7 +934,7 @@ def script_value(islands, line, own):
     place, said = (len(islands.trees),), f'Zeile {line.line}: {text_of(line.written)}'
     tree, forced = read_beside(islands.trees.modules, behind(islands.trees, line.written), place)
     trees = Program(islands.trees + (placed(tree, place),))
-    trees.modules = Modules([], [], forced, [])
+    trees.modules = replace(islands.trees.modules, block=[], program=[], forced=forced, outside=[])
     trees = written_out(said, conds_read(said, trees))   # a cond (36-cond) and a chain (DEFOP-31) in a call of an own operator is one only beside the program
     for more in WHOLE:
         trees = more(trees)

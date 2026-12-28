@@ -38,7 +38,6 @@ class Block(str):
     """A text the tools give as a block of modules (ADR-0075 sentence 1); in any other text a line ;; --- is a comment
     like every other (READ-02). many: does a version of the program have more than one module? Then the names of all of them
     carry their marks, and a swap from one to the other finds what has the same name."""
-    many = False
 
     def version(self, text):
         out = Block(text)
@@ -64,7 +63,7 @@ class Modules:
     program: list         # the root and every module use reaches from it (MOD-33)
     forced: list          # (code, place, word, module) where a word means a name the module does not see
     outside: list         # the modules whose sight is not known: a use names a module that is not in the program (MOD-52)
-    many: bool = False    # do names carry the mark of their module?
+    many: bool            # do names carry the mark of their module?
 
 
 class Program(tuple):
