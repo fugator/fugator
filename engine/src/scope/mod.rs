@@ -1749,19 +1749,21 @@ pub(crate) fn resolve_with(
     zone_reads: &ZoneReads,
 ) -> Scoped {
     let ends = ends(tree);
-    let new = || {
+    // What the first word of a pattern would define, nothing defines.
+    let new = |patterns: HashSet<usize>| {
         let mut walk = Walk::new(tree, modules, size, &ends);
         walk.out.zone_reads.clone_from(zone_reads);
+        walk.definitions.in_patterns = patterns;
         walk
     };
-    let mut walk = new();
+    let mut walk = new(HashSet::new());
     walk.through(&HashSet::new());
     // What the name of a definition means that the checker does not meet, only its uses say.
     let mut unmet = walk.unmet_definitions();
     let unmet_instances = walk.unmet_instances();
     if !unmet_instances.is_empty() || !unmet.is_empty() && !walk.has_the_holes_without(&unmet) {
         unmet = &unmet | &unmet_instances;
-        walk = new();
+        walk = new(walk.definitions.in_patterns);
         walk.through(&unmet);
     } else {
         unmet.clear();
@@ -1769,7 +1771,7 @@ pub(crate) fn resolve_with(
     // What a step is for its sequence, only the whole program says.
     let sequences = walk.out.sequences(tree);
     if !sequences.is_empty() {
-        walk = new();
+        walk = new(walk.definitions.in_patterns);
         walk.out.sequences = sequences;
         walk.through(&unmet);
     }

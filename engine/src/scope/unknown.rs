@@ -11,7 +11,7 @@
 use std::collections::HashSet;
 use std::ops::Range;
 
-use super::{CORE_FORMS, Context, Hole, Role, Step, Walk, rates};
+use super::{CORE_FORMS, Context, Hole, KERN_FORMS, Role, Step, Walk, rates};
 use crate::effect::SIGNATURES;
 use crate::module;
 use crate::moved;
@@ -257,7 +257,7 @@ impl Walk<'_, '_> {
             return self.is_lacking(node, part);
         }
         let is_an_operator = |name: &str| {
-            let is_given = module::is_given(name) || matches!(name, "to" | "back-to");
+            let is_given = module::is_given(name) || KERN_FORMS.contains(&name) || matches!(name, "to" | "back-to");
             is_given && !name.starts_with(|first: char| first.is_ascii_uppercase())
         };
         match self.leaf(node) {

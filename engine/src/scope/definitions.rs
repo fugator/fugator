@@ -183,7 +183,8 @@ impl<'t, 'a> Walk<'t, 'a> {
         for of in &self.definitions.all {
             let text = self.leaf(of.name).expect("a name");
             if unmet.contains(&of.node) {
-                if matches!(of.sort, Sort::Operator | Sort::Record) {
+                let is_a_pattern = self.definitions.in_patterns.contains(&of.node);
+                if matches!(of.sort, Sort::Operator | Sort::Record) && !is_a_pattern {
                     holes.insert(text);
                 }
                 continue;
@@ -307,9 +308,10 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// before a case, and a case before a method; of two of one sort the first in the text counts.
     pub(super) fn give_meanings(&mut self) {
         let holes = std::mem::take(&mut self.definitions.holes);
+        let patterns = &self.definitions.in_patterns;
         let mut meanings: HashMap<&'a str, Meaning> = HashMap::new();
         for of in &self.definitions.all {
-            if of.sort != Sort::Operator {
+            if of.sort != Sort::Operator || patterns.contains(&of.node) {
                 continue;
             }
             let name = self.leaf(of.name).expect("a name");
@@ -339,7 +341,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 let parts = parts.into_iter().flat_map(|parts| parts.parts);
                 of_a_second.extend(parts.filter_map(|(case, _)| self.leaf(case)));
             }
-            if of.sort != Sort::Record {
+            if of.sort != Sort::Record || patterns.contains(&of.node) {
                 continue;
             }
             let name = self.leaf(of.name).expect("a name");
@@ -426,7 +428,10 @@ impl<'t, 'a> Walk<'t, 'a> {
     pub(super) fn is_defined_below_the_top(&self, name: &str) -> bool {
         let first = |sort| {
             let mut all = self.definitions.all.iter();
-            all.find(|of| of.sort == sort && self.leaf(of.name) == Some(name))
+            all.find(|of| {
+                let is_a_pattern = self.definitions.in_patterns.contains(&of.node);
+                of.sort == sort && self.leaf(of.name) == Some(name) && !is_a_pattern
+            })
         };
         let first = first(Sort::Operator).or_else(|| first(Sort::Record));
         first.is_some_and(|of| of.node != of.top)
@@ -479,6 +484,8 @@ impl<'t, 'a> Walk<'t, 'a> {
             let begins_well = module::is_prefixed(text) && leaf::begins_with_a_capital(text);
             let children = self.tree.children(of.node);
             match of.sort {
+                // Below the top level a `defnative` declares no name (NATIVE-01).
+                Sort::Operator if of.node != of.top && self.tree.was_a_native(of.node) => {}
                 Sort::Operator => {
                     functions.push((of.node, false, text, line));
                     bound.push((text, self.line(of.name)));
