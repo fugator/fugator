@@ -444,6 +444,40 @@ fn what_wanders_to_another_module_stays_what_it_was() {
     }
 }
 
+/// MOD-21, SWAP-04, SWAP-05, SWAP-70: a call finds its state again whether the name of the operator stands behind a prefix or
+/// not, also where no binding tells which call it is, and also where the operator has just gone into a module of its own.
+#[test]
+fn a_prefix_makes_no_other_operator() {
+    let counter = "(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) s)] n))\n\
+        (defop doppelt [(s Int)] -> Int (* 2 (zaehler s)))";
+    let main = |of: &str, by: &str| {
+        format!(
+            "[(* {by} ({of}zaehler 1)) (* {by} ({of}doppelt 3))\n\
+             (fold 0 (for-each [i [1 2]] (* {by} ({of}zaehler i))) (fn [a b] (+ a b)))]"
+        )
+    };
+    let ways = |by: &str| {
+        let with = |uses: &str, of: &str| {
+            let root = format!("(module haupt)\n{uses}\n{}", main(of, by));
+            block(&[&root, &format!("(module b)\n{counter}")])
+        };
+        [
+            format!("{counter}\n{}", main("", by)),
+            with("(use b)", ""),
+            with("(use b :as x)", "x/"),
+            with("(use b :as y)", "y/"),
+        ]
+    };
+    let [first, second] = [ways("1"), ways("10")];
+    let swapped = |was: &str, is: &str| ticks(&format!("{was}\n;; === swap 3\n{is}"));
+    let plain = swapped(&first[0], &second[0]);
+    for was in &first {
+        for is in &second {
+            assert_eq!(swapped(was, is), plain, "{was}\n{is}");
+        }
+    }
+}
+
 /// SWAP-04, SWAP-05, SWAP-71: a counter goes on where its code changes, and nothing takes its state away: no copy of what it
 /// was in another module, and none that was there and goes.
 #[test]
