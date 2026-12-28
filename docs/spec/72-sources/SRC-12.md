@@ -87,6 +87,22 @@ Ebenso wenig stört ein `defop`, dessen Name schon einen Record, einen Fall oder
 (Control hell :default (+ 1 0) :range [2 3])
 ```
 
+Nennt der Name eines Interfaces noch etwas anderes, sagt der Prüfer nicht, welcher Typ eine Instanz hat ([[FIND-12]]), und rechnet nicht, was danach fragt; sonst rechnet er:
+
+```fuga finding=E-NAME-02@2
+(defenum Mehr)
+(definterface Mehr [t] (mehr [(x t)] -> Int))
+(defop groesser [(x a)] -> Int :where [(Mehr a)] (mehr x))
+(Control hell :default (groesser 1) :range [0 1])
+```
+
+```fuga finding=E-NAME-02@2,E-QUELLE-01@4
+(defenum Mehr)
+(definterface Mehr [t] (mehr [(x t)] -> Int))
+(defop groesser [(x a)] -> Int :where [(Mehr a)] 7)
+(Control hell :default (groesser 1) :range [0 1])
+```
+
 Hat der Prüfer in dem, was der `:default`, eine Grenze oder `:slew` rechnet, etwas auszusetzen oder hält er dort an, rechnet er sie nicht:
 
 ```fuga open=library
