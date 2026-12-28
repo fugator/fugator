@@ -14,7 +14,7 @@ use fugator::project::Project;
 use fugator_window::areas::Areas;
 use fugator_window::desk::Desk;
 use fugator_window::performer::News;
-use fugator_window::text::{BOTH, Marked, TORN, Text, UNSENT};
+use fugator_window::text::{BOTH, KEEPS, Marked, TAKES, TORN, Text, UNSENT};
 
 /// A folder with these files, that is gone again behind the test.
 struct Folder(PathBuf);
@@ -338,7 +338,7 @@ fn both_changes_stand_together() {
 fn one_chooses_where_both_changed_the_same() {
     let changed = PROGRAM.replace("1.0", "5.0");
     let typed = PROGRAM.replace("1.0", "11.0");
-    for (button, counts) in [("take the file", &changed), ("keep what is typed", &typed)] {
+    for (button, counts) in [(TAKES, &changed), (KEEPS, &typed)] {
         let folder = Folder::of("torn", &[("a.fuga", PROGRAM)]);
         let mut field = Field::of(&folder.project("a.fuga"));
         field.goes_before("1.0");
@@ -356,6 +356,104 @@ fn one_chooses_where_both_changed_the_same() {
         field.clicks_on("send");
         assert_eq!(folder.holds("a.fuga"), *counts);
     }
+}
+
+/// What one chooses counts only there. In all other lines both stay, what is typed and what has come into the file, and a step
+/// back does not go behind that.
+#[test]
+fn one_chooses_only_for_the_same_line() {
+    let others = |of: &str| {
+        of.replace("Abend", "Morgen")
+            .replace("a 5.0", "a 5.0 ; laut")
+    };
+    for (button, counts) in [(TAKES, "5.0 ; laut"), (KEEPS, "11.0")] {
+        let folder = Folder::of("there", &[("a.fuga", PROGRAM)]);
+        let mut field = Field::of(&folder.project("a.fuga"));
+        field.goes_before("1.0");
+        field.types("1");
+        field.goes_before("b))");
+        field.types("7.0 ");
+        folder.writes("a.fuga", &others(&PROGRAM.replace("1.0", "5.0")));
+        field.rests();
+        assert!(field.beside(TORN).is_some());
+        field.clicks_on(button);
+        let both = PROGRAM.replace("Abend", "Morgen").replace("1.0", counts);
+        let both = both.replace("b))", "7.0 b))");
+        assert_eq!(field.text(), both);
+        assert!(field.beside(BOTH).is_some());
+        field.goes_before("b))");
+        for _ in 0..3 {
+            field.presses(Modifiers::COMMAND, Key::Z);
+        }
+        assert_eq!(field.text(), both);
+        field.sends();
+        assert_eq!(folder.holds("a.fuga"), both);
+    }
+}
+
+/// Who takes back what is typed in the same line has chosen, too, however long that takes.
+#[test]
+fn it_is_not_torn_for_ever() {
+    let folder = Folder::of("free", &[("a.fuga", PROGRAM)]);
+    let mut field = Field::of(&folder.project("a.fuga"));
+    field.goes_before("1.0");
+    field.types("1");
+    let changed = PROGRAM.replace("1.0", "5.0");
+    folder.writes("a.fuga", &changed);
+    (0..8).for_each(|_| field.rests());
+    assert!(field.beside(TORN).is_some());
+    field.presses(Modifiers::NONE, Key::Backspace);
+    field.rests();
+    assert!(field.beside(TORN).is_none());
+    assert_eq!(field.text(), changed);
+}
+
+/// Wherever the text around it changes, the cursor stays between the signs between which it is.
+#[test]
+fn the_cursor_stays_in_its_line() {
+    let folder = Folder::of("cursor", &[("a.fuga", PROGRAM)]);
+    let mut field = Field::of(&folder.project("a.fuga"));
+    field.goes_before("2.0");
+    field.types("1");
+    let others = |of: &str| {
+        of.replace("Abend\n", "Morgen\n;\n")
+            .replace("b))", "b 7.0))")
+    };
+    folder.writes("a.fuga", &others(PROGRAM));
+    field.rests();
+    field.types("3");
+    assert_eq!(field.text(), others(PROGRAM).replace("2.0", "132.0"));
+}
+
+/// Every line stays where it is and as it is, when empty lines come and go beside it.
+#[test]
+fn an_empty_line_moves_no_other() {
+    let program = "(def a 1)\n\n(def b 2)\r\n\n(def c 3)\n";
+    let folder = Folder::of("empty", &[("a.fuga", program)]);
+    let mut field = Field::of(&folder.project("a.fuga"));
+    field.goes_before("(def b");
+    field.presses(Modifiers::NONE, Key::Backspace);
+    field.goes_before("(def c");
+    field.presses(Modifiers::NONE, Key::Enter);
+    let typed = "(def a 1)\n(def b 2)\n\n\n(def c 3)\n";
+    assert_eq!(field.text(), typed);
+    folder.writes("a.fuga", &(program.to_string() + "(def n 9)\n"));
+    field.sends();
+    let both = typed.replace("2)\n", "2)\r\n") + "(def n 9)\n";
+    assert_eq!(folder.holds("a.fuga"), both);
+}
+
+/// Behind a lost graphics card the window has a clock that begins anew, and the files are looked at all the same.
+#[test]
+fn a_new_clock_holds_nothing_up() {
+    let folder = Folder::of("clock", &[("a.fuga", PROGRAM)]);
+    let mut field = Field::of(&folder.project("a.fuga"));
+    (0..20).for_each(|_| field.rests());
+    let mut field = Field::with(field.shows);
+    let changed = PROGRAM.replace("2.0", "3.0");
+    folder.writes("a.fuga", &changed);
+    field.rests();
+    assert_eq!(field.text(), changed);
 }
 
 /// One step back takes only what one has typed, and never what has come into the file: else the next thing that is sent
@@ -521,6 +619,11 @@ fn nothing_typed_is_lost_unasked() {
     desk.takes_over(next.unsent());
     desk.hears(News::Begins(folder.project("b.fuga").performing()));
     field.rests();
+    let is_next = |of: &(TextShape, Rect)| of.0.galley.text() == "(sin 1.0)";
+    assert!(
+        field.texts.iter().any(is_next),
+        "the program that performs is seen"
+    );
     field.clicks_on("a *");
     assert_eq!(field.text(), typed);
 
