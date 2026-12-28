@@ -156,8 +156,11 @@ pub(crate) fn reaches_another(before: i128, now: i128, rate: f32) -> bool {
         // So high a rate has a multiple in each unit.
         15.. => now > before,
         _ => {
+            // From one point to the next the same multiples come again, so what lies before the last of these does not count.
+            let again = SECOND << (-exponent).clamp(0, 60);
+            let gone = before.div_euclid(again) * again;
             let multiples = |units: i128| {
-                let all = units * (whole << exponent.max(0));
+                let all = (units - gone) * (whole << exponent.max(0));
                 all.div_euclid(SECOND) >> (-exponent).clamp(0, 127)
             };
             multiples(now) > multiples(before)
@@ -205,7 +208,7 @@ pub(crate) fn stretched(span: i128, by: f32) -> i128 {
         0.. if by < 0.0 => return i128::MIN,
         0.. => i128::MAX,
         // Less than half a unit.
-        ..-127 => 0,
+        ..-120 => 0,
         _ => {
             let (kept, rest) = (units >> -exponent, units & ((1 << -exponent) - 1));
             match rest.cmp(&(1 << (-exponent - 1))) {
@@ -309,5 +312,49 @@ mod tests {
         assert_eq!(share(5, 0), 0.0);
         assert_eq!(share(5, -1), 0.0);
         assert_eq!(share(-1, i64::MAX), 1f32.next_down());
+    }
+
+    /// STATE-49, STATE-50: so many times as long, to the nearest unit and at a tie to the even one; nothing for what is no
+    /// finite number, and what is too much stays at the bound.
+    #[test]
+    fn a_span_is_stretched_to_the_nearest_unit() {
+        for span in [0i128, 1, 2, 3, 5, 4_233_600_000, 1 << 76] {
+            for by in [1u8, 2, 3, 200] {
+                let whole = span * i128::from(by);
+                assert_eq!(stretched(span, by.into()), whole);
+                assert_eq!(stretched(span, -f32::from(by)), -whole);
+                // Half of it, a quarter and so on: never further than half a unit away.
+                for places in [1, 2, 7, 60] {
+                    let least = f32::from(by) * 2f32.powi(-places);
+                    let near = stretched(span, least);
+                    let away = (near << places) - whole;
+                    assert!(away.abs() <= 1 << (places - 1), "{span} times {least}");
+                    assert!(away.abs() < 1 << (places - 1) || near % 2 == 0);
+                    assert_eq!(stretched(span, -least), -near);
+                }
+            }
+            for none in [0.0, -0.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 1e-45] {
+                assert_eq!(stretched(span, none), 0);
+            }
+        }
+        assert_eq!(stretched(SECOND, f32::MAX), i128::MAX);
+        assert_eq!(stretched(SECOND, -f32::MAX), i128::MIN);
+    }
+
+    /// STATE-34: as many multiples come after any whole number of them, however far out.
+    #[test]
+    fn a_rate_beats_far_out_as_at_the_start() {
+        let tick = SECOND / 60;
+        for rate in [0.3f32, 1.0, 7.5, 59.0, 60.0, 1e6, 1e-7] {
+            let (whole, exponent) = parts(rate);
+            // After so many seconds every rate has come to a multiple again.
+            let far = SECOND << (-exponent).max(0);
+            assert!(whole > 0);
+            for k in 0..200 {
+                let here = reaches_another(k * tick, (k + 1) * tick, rate);
+                let there = reaches_another(far + k * tick, far + (k + 1) * tick, rate);
+                assert_eq!(here, there, "{rate}, {k}");
+            }
+        }
     }
 }

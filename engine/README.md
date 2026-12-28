@@ -601,9 +601,6 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
 - `default that is no literal` (#435): a default of a parameter that is no literal;
 - `value of a broken operator` (#435): a Control whose numbers call an operator that has a finding, or in
   which something stands that no rule explains; the model computes it all the same;
-- `time with a tempo of its own` and `longer times than the engine counts` (#994): `time-scaled` (STATE-48), a hint on the
-  seconds of the show in a `sin` or under a factor (STATE-53, STATE-54), and what counts a time after about 420 days
-  (TIME-49);
 - `definition that wanders to another module` (#1113): a swap at which something wanders to another module and its names
   alone do not tell so, because something else has its old name now, or because that module had the same already (SWAP-70,
   SWAP-71): where it is an interface, or a type of which a value or a port would have to come over;

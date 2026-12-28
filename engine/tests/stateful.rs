@@ -339,6 +339,27 @@ fn a_gather_holds_the_events_since_its_condition() {
     }
 }
 
+/// STATE-48, STATE-50: a `time-scaled` goes on by `tick-dt` times the tempo of each tick; where that is no finite number it
+/// stands. The tempos here are whole, so that no step is rounded.
+#[test]
+fn a_tempo_leads_a_time_of_its_own() {
+    let start = "(- (- now now) (seconds 0))";
+    let by_hand = |step: &str| {
+        format!("(let [s (if (or (entered?) (first?)) {start} (+ (prev s {start}) {step}))] s)")
+    };
+    let of = |tempo: &str| format!("(- (time-scaled {tempo}) (time-scaled 0.0))");
+    same_everywhere(&of("1.0"), "(since-enter)");
+    same_everywhere(&of("2.0"), &by_hand("(+ tick-dt tick-dt)"));
+    same_everywhere(&of("-1.0"), "(- (since-enter))");
+    for none in ["(/ 0.0 0.0)", "(/ 1.0 0.0)", "(/ -1.0 0.0)", "-0.0"] {
+        same_everywhere(&of(none), &of("0.0"));
+        same_everywhere(
+            &of(&format!("(if (= (mod t 3) 1) {none} -2.0)")),
+            &by_hand("(if (= (mod t 3) 1) (seconds 0) (- (- tick-dt) tick-dt))"),
+        );
+    }
+}
+
 /// STATE-34: a `pulse-rate` begins with a beat, and none is lost at a rate up to that of the ticks.
 #[test]
 fn a_pulse_rate_beats_as_often_as_it_says() {
@@ -396,6 +417,7 @@ const HELD: &[&str] = &[
     "(added [t (/ t 2)] :key (fn [x] x))",
     "(removed [t (/ t 2)] :key (fn [x] x))",
     "(pulse-rate 25.0)",
+    "(time-scaled (- 2.5 (float (mod t 5))))",
     "(delay t 0.05)",
     "(delay [t (/ t 2)] (if (< (mod t 4) 2) 0.02 0.09) :max 0.06)",
 ];
