@@ -47,6 +47,8 @@ pub(crate) enum Declared {
     Duration,
     /// Sound that is played as a whole (FILE-19).
     Audio,
+    /// A text that is set (LETTER-08).
+    Layout,
     /// What a `Folder` takes (FILE-88): with a picture a `WriteImage`, else a `WriteText`.
     ToWrite {
         is_a_picture: bool,
@@ -101,6 +103,7 @@ impl Declared {
             "ShowTime" => Declared::ShowTime,
             "Duration" => Declared::Duration,
             "Audio" => Declared::Audio,
+            "Layout" => Declared::Layout,
             "WriteText" | "WriteImage" => Declared::ToWrite {
                 is_a_picture: name == "WriteImage",
             },
@@ -165,7 +168,6 @@ const DEFAULTS: &str = "default that is no literal";
 /// that is written with so many types. None for a name that nobody knows.
 fn lacking_type(name: &str, count: usize) -> Option<&'static str> {
     Some(match (name, count) {
-        ("Layout", 0) => part::LETTERING,
         ("Stereo", 0) => part::STEREO,
         _ => return None,
     })

@@ -91,6 +91,7 @@ impl Written {
             Declared::ShowTime => self.add("ShowTime"),
             Declared::Duration => self.add("Duration"),
             Declared::Audio => self.add("Audio"),
+            Declared::Layout => self.add("Layout"),
             Declared::ToWrite { is_a_picture } => self.add(match is_a_picture {
                 true => "WriteImage",
                 false => "WriteText",

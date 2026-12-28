@@ -6,6 +6,7 @@
 use std::path::PathBuf;
 use std::process::Command;
 
+use fugator::lettering::{Layout, Sign};
 use fugator::unfinished::{Expected, Lacking, Unfinished, unfinished};
 use fugator::{Civil, Events, Outcome, Program, Recording, Texels, Value, Voice, run};
 
@@ -88,6 +89,7 @@ const VALUES: &[&str] = &[
     "[(WriteText \"7.0\" \"a|\") (WriteText \"a\" \"\")]",
     "[(osc \"/7.0\") (osc \"/a\" 7 0.1 \"b|\" true (vec2 0.1 -0.0))]",
     "(let [] (WriteImage \"a.png\" (fill (pixels 2 1) (rgb 0.1 0.5 7.0))))",
+    "(let [n (+ (prev n 0.0) 0.1)] [(layout \"a7 .\" :size n) (layout \"\")])",
 ];
 
 /// The first text the engine reports an error at, with the findings as `model.py` writes them.
@@ -244,6 +246,7 @@ fn shown(value: &Option<Value>) -> String {
         Some(Value::Id(_)) => "Id".to_string(),
         Some(Value::Events(events)) => in_a_row(events.values.iter().map(one).collect()),
         Some(Value::Audio(voices)) => sounds(voices.iter().map(voice).collect()),
+        Some(Value::Layout(text)) => lettering(text),
         Some(Value::ToWrite { name, content }) => to_write(content, &json(name), &one(content)),
         Some(Value::OscMessage { address, arguments }) => {
             message(address, arguments.iter().map(one).collect())
@@ -309,6 +312,14 @@ fn voice(of: &Voice) -> String {
 /// A sound as the model writes it, from the texts of its voices.
 fn sounds(voices: Vec<String>) -> String {
     format!("Ton[{}]", voices.join("|"))
+}
+
+/// A text that is set: how large it is, and each sign with the left lower corner of its box.
+fn lettering(text: &Layout) -> String {
+    let float = |x: f32| shown(&Some(Value::Float(x)));
+    let sign = |of: &Sign| format!("|{}@{}/{}", of.text, float(of.across[0]), float(of.up[0]));
+    let signs: String = text.signs.iter().map(sign).collect();
+    format!("Satz[{}{signs}]", float(text.size))
 }
 
 /// What a folder takes, as the model writes it, from the texts of its name and of what it holds.
@@ -651,6 +662,34 @@ fn others(value: &Option<Value>) -> Vec<String> {
                 };
                 let wrong = [&later, &louder, &other].map(|of| sounds(with(&texts, k, &voice(of))));
                 others.extend(wrong);
+            }
+            others
+        }
+        Some(Value::Layout(text)) => {
+            let larger = Layout {
+                size: text.size.next_up(),
+                ..text.clone()
+            };
+            let mut others = vec![lettering(&larger), json(&lettering(text))];
+            for (k, of) in text.signs.iter().enumerate() {
+                let moved = |across: f32, up: f32| Sign {
+                    across: [across, of.across[1]],
+                    up: [up, of.up[1]],
+                    ..of.clone()
+                };
+                let other = Sign {
+                    text: of.text.clone() + "0",
+                    ..of.clone()
+                };
+                let [x, y] = [of.across[0], of.up[0]];
+                for sign in [moved(x.next_up(), y), moved(x, y.next_up()), other] {
+                    let mut text = text.clone();
+                    text.signs[k] = sign;
+                    others.push(lettering(&text));
+                }
+                let mut fewer = text.clone();
+                fewer.signs.remove(k);
+                others.push(lettering(&fewer));
             }
             others
         }

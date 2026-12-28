@@ -246,7 +246,7 @@ impl Ports {
     }
 }
 
-static KINDS: [Kind; 21] = [
+static KINDS: [Kind; 22] = [
     Kind {
         name: "Pen",
         options: &[":device", ":api", ":filter", ":fit", ":timeout"],
@@ -398,6 +398,7 @@ static KINDS: [Kind; 21] = [
         &[":file", ":loop", ":watch", ":preload"],
         &[":file"],
     ),
+    Kind::of_a_file("Font", &[":file", ":watch", ":preload"], &[":file"]),
     Kind::of_a_file("File", &[":file", ":type", ":else", ":watch"], &[":file"]),
     Kind {
         left_out: &[(":separator", "\",\""), (":time", "true")],

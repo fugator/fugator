@@ -476,6 +476,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                     Declared::Float,
                 ],
                 Spatial::Hit => vec![Declared::Vector(Vector::VEC2), Declared::Float],
+                Spatial::Text => vec![Declared::Layout],
             };
             let of = of_the_library(of.names(), Parts::Record(fields));
             self.out.types.push(of);
