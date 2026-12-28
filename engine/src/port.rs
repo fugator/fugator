@@ -865,7 +865,8 @@ fn may_wait_at_main(
             [was, is] => was == is,
         };
         let now = sides[1].checked.elements[to].as_ref();
-        let is_one = |letter: &Letter| now.is_none_or(|now| now.is_type_of(&letter.value, types));
+        let is_one =
+            |letter: &Letter| now.is_none_or(|now| now.is_type_of_any(&letter.value, types));
         return Ok(is_the_same && (!is_read_there || letters.iter().all(is_one)));
     }
     if !is_read_there {

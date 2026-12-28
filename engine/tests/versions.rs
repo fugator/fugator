@@ -775,3 +775,69 @@ fn an_island_goes_on_at_another_rate() {
         }
     }
 }
+
+/// What a reading island says of each tick where `main` sends it this value, and from a swap on what stands beside it.
+fn read_over_a_swap(declared: &str, [value, then]: [&str; 2]) -> Vec<Option<Value>> {
+    let version = |sent: &str| {
+        format!(
+            "{declared}(defisland a :tick 60 :out [(n Int :init 0)]\n\
+             \x20 (let [c (+ (prev c 0) (count (port main p :read :all)))] (send c -> n)))\n\
+             (send {sent} -> p)\n(port a n)"
+        )
+    };
+    let versions = [value, then].map(version);
+    let ticks = ticks(&versions.join("\n;; === swap 4\n"));
+    ticks.into_iter().map(|tick| tick.value).collect()
+}
+
+/// SWAP-11, HOLE-01: what `main` has sent before a hole takes the place of its value still arrives, a value of any type as a
+/// number does.
+#[test]
+fn what_is_on_its_way_to_a_hole_arrives() {
+    let number = read_over_a_swap("", ["1.0", "_"]);
+    assert_ne!(number.first(), number.last());
+    let sound = "(Sound s :file \"a.wav\")\n";
+    let record = "(defrecord Titel (text Layout) (zeile Int))\n";
+    for (declared, value) in [
+        (sound, "(audio s)"),
+        (sound, "[(audio s)]"),
+        ("", "(layout \"a\" :size 0.1)"),
+        ("", "{1 (Some (layout \"a\" :size 0.1))}"),
+        ("", "(fill (pixels 2 2) (rgb 1.0 0.0 0.0))"),
+        ("", "(osc \"/a\" 1)"),
+        ("", "(WriteText \"a.txt\" \"b\")"),
+        (
+            "",
+            "(WriteImage \"a.png\" (fill (pixels 2 2) (rgb 1.0 0.0 0.0)))",
+        ),
+        (record, "(Titel :text (layout \"a\" :size 0.1) :zeile 1)"),
+    ] {
+        assert_eq!(read_over_a_swap(declared, [value, "_"]), number, "{value}");
+    }
+}
+
+/// The same where the hole stands beside the value, and the output keeps its type: also with a type of which the model
+/// says at a port of no value that it has it.
+#[test]
+fn what_is_on_its_way_passes_a_hole_beside_it() {
+    let number = read_over_a_swap("", ["1.0", "(if _ 1.0 1.0)"]);
+    let key = "(defrecord Weg (t Duration) (x Float))\n";
+    for (declared, value) in [
+        ("", "(fill (pixels 2 2) 0.5)"),
+        ("", "[(fill (pixels 2 2) (vec2 0.5 1.0))]"),
+        ("", "(curve [(vec2 0.0 0.0) (vec2 1.0 0.0)])"),
+        ("", "(mesh [(vec2 0.0 0.0) (vec2 1.0 0.0) (vec2 1.0 1.0)])"),
+        (
+            key,
+            "(anim [(Weg :t (seconds 0) :x 0.0) (Weg :t (seconds 1) :x 1.0)])",
+        ),
+        ("", "(id-of 1)"),
+    ] {
+        let beside = format!("(if _ {value} {value})");
+        assert_eq!(
+            read_over_a_swap(declared, [value, &beside]),
+            number,
+            "{value}"
+        );
+    }
+}

@@ -8,9 +8,20 @@ use std::sync::Arc;
 use crate::identity::bits;
 use crate::library::{ERR, Generic, OK, Vector};
 use crate::port::TYPE_AT_A_PORT;
-use crate::scope::{Declared, Defined, Dimensions, Parts};
+use crate::scope::{Declared, Defined, Dimensions, Geometry, Parts};
 use crate::sound;
 use crate::{Events, Step, Texels, Value};
+
+/// How a value is looked at for its type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Look {
+    /// Of the rasters only a picture in colour has one, and nothing that has points.
+    Plain,
+    /// As the model looks at what a port of an island carries.
+    AtAPort,
+    /// Rasters of any texels and what has points too.
+    Whole,
+}
 
 impl Declared {
     /// Whether the engine sends values of this type: all but functions and those of a type that nobody knows, also
@@ -65,18 +76,23 @@ impl Declared {
 
     /// Whether this value has the type.
     pub(crate) fn is_type_of(&self, value: &Value, types: &[Defined]) -> bool {
-        self.has_the_value(value, types, false)
+        self.has_the_value(value, types, Look::Plain)
+    }
+
+    /// The same also for a raster of any texels and for what has points.
+    pub(crate) fn is_type_of_any(&self, value: &Value, types: &[Defined]) -> bool {
+        self.has_the_value(value, types, Look::Whole)
     }
 
     /// Whether this value has the type, and a port of an island carries it where the model looks at it: it does not
-    /// know the types of keywords and ids there, nor the records of `79-poses`.
+    /// know the types of keywords and ids there, nor that of a raster or the records of `79-poses`.
     pub(crate) fn is_carried(&self, value: &Value, types: &[Defined]) -> bool {
-        self.has_the_value(value, types, true)
+        self.has_the_value(value, types, Look::AtAPort)
     }
 
     /// The type that a value says of itself, with [`Declared::Untyped`] for what it leaves open, such as the type of the
-    /// elements of an empty list. None where it has no type of this version, or the model says none; the reason to stop
-    /// where the engine does not look. The walk is as deep as the value.
+    /// elements of an empty list. None where it has no type of this version, or the model says none, as of a curve and of
+    /// a record of `79-poses`; the reason to stop where the engine does not look. The walk is as deep as the value.
     pub(crate) fn of_value(
         value: &Value,
         types: &[Defined],
@@ -100,7 +116,7 @@ impl Declared {
                 Parts::Enum(_) => of.names.parts.iter().any(|case| case == name),
             };
             let of = Declared::Named(types.iter().position(is_it)?);
-            of.is_type_of(value, types).then_some(of)
+            of.is_carried(value, types).then_some(of)
         };
         Ok(Some(match value {
             Value::Int(_) => Declared::Int,
@@ -144,6 +160,18 @@ impl Declared {
                 _ => return Ok(named(name)),
             },
             Value::Record { name, .. } => return Ok(named(name)),
+            Value::Audio(_) => Declared::Audio,
+            Value::Layout(_) => Declared::Layout,
+            Value::OscMessage { .. } => Declared::OscMessage,
+            Value::ToWrite { content, .. } => Declared::ToWrite {
+                is_a_picture: matches!(**content, Value::Raster { .. }),
+            },
+            Value::Raster { .. } | Value::Medium(_) => {
+                let color = Arc::new(Declared::Vector(Vector::COLOR));
+                let of = Declared::Raster(Dimensions::Two, color);
+                return Ok(of.is_type_of(value, types).then_some(of));
+            }
+            Value::Curve(_) | Value::Mesh(_) | Value::Anim(_) => return Ok(None),
             _ => return Err(TYPE_AT_A_PORT),
         }))
     }
@@ -168,13 +196,14 @@ impl Declared {
     }
 
     /// The walk is as deep as the value.
-    fn has_the_value(&self, value: &Value, types: &[Defined], at_a_port: bool) -> bool {
+    fn has_the_value(&self, value: &Value, types: &[Defined], look: Look) -> bool {
         let is_unknown = match self {
             Declared::Keyword | Declared::Id => true,
             Declared::Named(k) => !types[*k].is_as_written(),
+            Declared::Raster(..) => true,
             _ => false,
         };
-        if at_a_port && is_unknown {
+        if look == Look::AtAPort && is_unknown {
             return false;
         }
         match (self, value) {
@@ -198,6 +227,24 @@ impl Declared {
                 *of == Vector::of_these(components)
             }
             (Declared::Vector(of), Value::Stereo(_)) => *of == Vector::STEREO,
+            // All its texels have one type.
+            (Declared::Raster(dimensions, of), Value::Raster { size, texels })
+                if look == Look::Whole =>
+            {
+                let mut texels = texels.values();
+                size.len() == dimensions.count()
+                    && texels
+                        .next()
+                        .is_none_or(|texel| of.has_the_value(&texel, types, look))
+            }
+            (Declared::Geometry(Geometry::Curve, of), Value::Curve(points))
+            | (Declared::Geometry(Geometry::Mesh, of), Value::Mesh(points))
+            | (Declared::Geometry(Geometry::Anim, of), Value::Anim(points))
+                if look == Look::Whole =>
+            {
+                let mut points = points.iter();
+                points.all(|point| of.has_the_value(point, types, look))
+            }
             (Declared::Raster(Dimensions::Two, of), Value::Raster { size, texels }) => {
                 let Texels::Vector(channels) = texels else {
                     return false;
@@ -214,28 +261,27 @@ impl Declared {
             }
             (Declared::List(of), Value::List(values)) => values
                 .iter()
-                .all(|value| of.has_the_value(value, types, at_a_port)),
+                .all(|value| of.has_the_value(value, types, look)),
             (Declared::Option(of), Value::Case { name, payload }) => {
                 match (Generic::of(name), &payload[..]) {
-                    (Some(Generic::Some), [value]) => of.has_the_value(value, types, at_a_port),
+                    (Some(Generic::Some), [value]) => of.has_the_value(value, types, look),
                     (Some(Generic::None), []) => true,
                     _ => false,
                 }
             }
             (Declared::Result(of), Value::Case { name, payload }) => {
                 match (Generic::of(name), &payload[..]) {
-                    (Some(Generic::Ok), [value]) => of[OK].has_the_value(value, types, at_a_port),
-                    (Some(Generic::Err), [error]) => of[ERR].has_the_value(error, types, at_a_port),
+                    (Some(Generic::Ok), [value]) => of[OK].has_the_value(value, types, look),
+                    (Some(Generic::Err), [error]) => of[ERR].has_the_value(error, types, look),
                     _ => false,
                 }
             }
             (Declared::Pair(of), Value::Pair(parts)) => {
                 let mut each = of.iter().zip(&parts[..]);
-                each.all(|(of, value)| of.has_the_value(value, types, at_a_port))
+                each.all(|(of, value)| of.has_the_value(value, types, look))
             }
             (Declared::Map(of), Value::Map(entries)) => entries.iter().all(|(key, value)| {
-                of[0].has_the_value(key, types, at_a_port)
-                    && of[1].has_the_value(value, types, at_a_port)
+                of[0].has_the_value(key, types, look) && of[1].has_the_value(value, types, look)
             }),
             (Declared::Named(k), Value::Record { name, fields }) => {
                 let Defined { names, parts, .. } = &types[*k];
@@ -246,7 +292,7 @@ impl Declared {
                 names.name == *name
                     && of.len() == fields.len()
                     && each.all(|((of, part), (field, value))| {
-                        part == field && of.has_the_value(value, types, at_a_port)
+                        part == field && of.has_the_value(value, types, look)
                     })
             }
             (Declared::Named(k), Value::Case { name, payload }) => {
@@ -258,7 +304,7 @@ impl Declared {
                 case.is_some_and(|case| {
                     let mut each = cases[case].iter().zip(payload);
                     cases[case].len() == payload.len()
-                        && each.all(|(of, value)| of.has_the_value(value, types, at_a_port))
+                        && each.all(|(of, value)| of.has_the_value(value, types, look))
                 })
             }
             _ => false,

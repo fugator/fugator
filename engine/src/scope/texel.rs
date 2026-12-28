@@ -38,6 +38,15 @@ impl Dimensions {
         }
     }
 
+    /// How many they are.
+    pub(crate) fn count(self) -> usize {
+        match self {
+            Dimensions::Zero => 0,
+            Dimensions::Two => 2,
+            Dimensions::Three => 3,
+        }
+    }
+
     /// Whether a size of these has sides of its own: not so a value on the GPU, which fits every
     /// raster (RASTER-26).
     pub(crate) fn has_sides(self) -> bool {
