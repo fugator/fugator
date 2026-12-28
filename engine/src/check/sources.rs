@@ -1,6 +1,6 @@
 //! The numbers in a Control (`72-sources`, SRC-12, SRC-13, SRC-17, SRC-34): the checker computes them.
 //!
-//! It does so where the declaration has no finding of its types beside the definitions alone: whatever
+//! It does so where the declaration has no finding of its types beside the definitions and the `Timeline`s alone: whatever
 //! else is wrong in the program or keeps the checker from an answer does not matter there, not even in
 //! the same line (FIND-02).
 
@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 
 use super::result::alone;
+use super::timeline::named_as;
 use super::types::{FLOAT, INT, Types};
 use super::{Checked, Checker};
 use crate::leaf::{self, Kind};
@@ -15,7 +16,7 @@ use crate::module::Modules;
 use crate::part;
 use crate::port::Post;
 use crate::read::Tree;
-use crate::scope::{Hole, Role, Scoped, resolve};
+use crate::scope::{Hole, Reader, Role, Scoped, TimelineRead, resolve};
 use crate::source::Control;
 use crate::{Finding, Size};
 use crate::{compute, source};
@@ -84,17 +85,7 @@ pub(super) fn add_findings(
     let is_whole = checked.open.is_none() && !checked.findings.iter().any(Finding::is_error);
     let mut numbers: HashMap<usize, Found> = match is_whole {
         true => {
-            let codes = |of: &Control| {
-                let found = match codes_of_numbers(tree, scoped, checked, of) {
-                    Ok(codes) if codes.is_empty() => Ok(codes),
-                    // A fault of the model (#865), which computes them where only the definitions are, and no `Timeline`.
-                    _ if reads_a_timeline(tree, scoped, of.node) => {
-                        Err(Stop::Unstated(part::FAULT))
-                    }
-                    found => found,
-                };
-                (of.node, found)
-            };
+            let codes = |of: &Control| (of.node, codes_of_numbers(tree, scoped, checked, of));
             controls.iter().filter(has_numbers).map(codes).collect()
         }
         false => {
@@ -215,9 +206,9 @@ struct Look {
 }
 
 /// What is found of the numbers of each of these Controls, by its node, in a program of which only the definitions
-/// count that it uses. Those that use the same ones are looked at together, as long as nothing is wrong there; at
-/// the first one of which nobody can say it, that is all. What is right without the instances of the program is so
-/// whatever is wrong in one, and only what is not is looked at with them.
+/// and the `Timeline`s count that it uses. Those that use the same ones are looked at together, as long as nothing is
+/// wrong there; at the first one of which nobody can say it, that is all. What is right without the instances of the
+/// program is so whatever is wrong in one, and only what is not is looked at with them.
 fn beside_definitions(
     tree: &Tree<'_>,
     modules: &Modules,
@@ -248,7 +239,7 @@ fn beside_definitions(
     while let Some(look) = todo.pop() {
         let kept = look.definitions.iter().chain(&look.controls);
         let kept = kept.copied().collect();
-        let (modules, tree) = (modules.only(tree, &kept), tree.only(&kept));
+        let (modules, tree) = (modules.only(tree, &kept), tree.only(&kept).on_own_lines());
         let scoped = resolve(&tree, &modules, size);
         let (scoped, checked) = alone(&tree, &modules, scoped);
         let is_wrong = checked.unstated.or(checked.open).is_some()
@@ -280,14 +271,16 @@ fn beside_definitions(
     found
 }
 
-/// The definitions that say something about each word.
+/// The definitions that say something about each word, and the `Timeline`s of each name.
 fn about<'t>(tree: &'t Tree<'_>) -> HashMap<&'t str, Vec<usize>> {
     let mut about: HashMap<&str, Vec<usize>> = HashMap::new();
     for &top in tree.tops() {
         let parts = tree.children(top).get(1..).unwrap_or_default();
         let named = |&part: &usize| tree.leaf(part);
         let words: Vec<&str> = match tree.head(top) {
-            Some("defop" | "defrecord") => parts.iter().take(1).filter_map(named).collect(),
+            Some("defop" | "defrecord" | "Timeline") => {
+                parts.iter().take(1).filter_map(named).collect()
+            }
             // The interface, the type that it is for, and the methods: a value can use it and name only one of them.
             Some("instance") => {
                 let of = parts.iter().take(2);
@@ -310,8 +303,8 @@ fn about<'t>(tree: &'t Tree<'_>) -> HashMap<&'t str, Vec<usize>> {
     about
 }
 
-/// The definitions that these forms can use, in the order of the text: each that says something about a word in them or
-/// in one of them, also a sign.
+/// The definitions and `Timeline`s that these forms can use, in the order of the text: each that says something about a
+/// word in them or in one of them, also a sign.
 fn definitions_of(tree: &Tree<'_>, about: &HashMap<&str, Vec<usize>>, of: &[usize]) -> Vec<usize> {
     let mut used = BTreeSet::new();
     let mut words = HashSet::new();
@@ -319,7 +312,9 @@ fn definitions_of(tree: &Tree<'_>, about: &HashMap<&str, Vec<usize>>, of: &[usiz
     while let Some(top) = todo.pop() {
         for word in (top..tree.end(top)).filter_map(|node| tree.leaf(node)) {
             if words.insert(word) {
-                let of = about.get(word).into_iter().flatten().copied();
+                let whole = word.split_once('.').map(|(whole, _)| whole);
+                let of = [Some(word), whole].into_iter().flatten();
+                let of = of.filter_map(|word| about.get(word)).flatten().copied();
                 todo.extend(of.filter(|&of| used.insert(of)));
             }
         }
@@ -327,16 +322,13 @@ fn definitions_of(tree: &Tree<'_>, about: &HashMap<&str, Vec<usize>>, of: &[usiz
     used.into_iter().collect()
 }
 
-/// Whether this form on the top level reads a `Timeline`, or a definition does that it can use.
-fn reads_a_timeline(tree: &Tree<'_>, scoped: &Scoped, top: usize) -> bool {
-    let reads = |top: usize| {
-        let roles = &scoped.roles[top..scoped.ends[top]];
-        roles.iter().any(|role| matches!(role, Role::Reads(_)))
-    };
-    reads(top)
-        || definitions_of(tree, &about(tree), &[top])
-            .into_iter()
-            .any(reads)
+/// Whether it stands for a name that nobody knows beside the definitions, or that its module does not see (MOD-12,
+/// MOD-23).
+fn is_unknown(role: &Role) -> bool {
+    match role {
+        Role::Hole { of, .. } => *of != Hole::Defop,
+        role => matches!(role, Role::Apart(_)),
+    }
 }
 
 /// The codes of the findings on the numbers of a Control (SRC-12, SRC-13).
@@ -357,11 +349,6 @@ fn codes_of_numbers(
         return Err(Stop::Unstated(reason));
     }
     let roles = &scoped.roles[control.node..scoped.ends[control.node]];
-    // A name that nobody knows beside the definitions, or that its module does not see (MOD-12, MOD-23).
-    let is_unknown = |role: &Role| match role {
-        Role::Hole { of, .. } => *of != Hole::Defop,
-        role => matches!(role, Role::Apart(_)),
-    };
     if roles.iter().any(is_unknown) {
         return Ok(Vec::new());
     }
@@ -403,7 +390,8 @@ fn codes_of_numbers(
 }
 
 /// Whether the checker finds something wrong in a declaration or in what it computes (FIND-12, FIND-15); none where
-/// nobody can say whether what is wrong belongs to that. The program holds only the definitions that have to do with it.
+/// nobody can say whether what is wrong belongs to that. A program with an error holds only what has to do with it, and
+/// each node of it has a line of its own.
 fn is_faulty(
     tree: &Tree<'_>,
     scoped: &Scoped,
@@ -417,87 +405,141 @@ fn is_faulty(
     if control.computed().all(|node| is_a_number(&node)) {
         return Some(false);
     }
-    let calls = scoped.roles[control.node..scoped.ends[control.node]]
-        .iter()
-        .any(|role| matches!(role, Role::Call { .. } | Role::Bare { .. }));
-    let mut is_unsure = calls && checked.unstated.or(checked.open).is_some();
-    let Called {
-        operators: called,
+    let Computed {
+        places,
+        calls,
         has_a_hole,
         methods,
-    } = called_by(scoped, &checked.open_blanks, control.node);
+        is_unknown,
+    } = computed_by(tree, scoped, &checked.open_blanks, control.node);
     // It does not compute what a hole leaves open, also where the hole does not run.
     if has_a_hole {
         return Some(true);
     }
+    let mut is_unsure = is_unknown || calls && checked.unstated.or(checked.open).is_some();
     // Then a hole stands in a `fn`, or perhaps in the instance that a call takes.
-    let is_there = |top: &usize| methods || called.contains(top) || *top == control.node;
-    let mut tops = tree.tops().iter().filter(|top| is_there(top));
-    is_unsure |= tops.any(|&top| (scoped.blanks.range(top..scoped.ends[top]).next()).is_some());
-    let mut on_the_line: HashMap<u32, BTreeSet<usize>> = HashMap::new();
-    for &top in tree.tops() {
-        for node in &tree.nodes()[top..scoped.ends[top]] {
-            on_the_line.entry(node.line).or_default().insert(top);
+    let all = |methods: bool| {
+        if methods {
+            tree.tops().to_vec()
+        } else {
+            places.clone()
         }
-    }
+    };
+    let has_a_blank = |&at: &usize| scoped.blanks.range(at..scoped.ends[at]).next().is_some();
+    is_unsure |= all(methods).iter().any(has_a_blank);
     // Whether its module sees a name in it (MOD-12, MOD-23) does not matter to what it computes.
     let is_of_a_module = |of: &Finding| {
         ["E-NAME-06", "E-NAME-07"].contains(&of.code.as_str()) || of.code.starts_with("E-MODUL")
     };
     for error in checked.findings.iter().filter(|of| of.is_error()) {
-        let tops = on_the_line.get(&error.line).into_iter().flatten();
-        let tops: Vec<usize> = tops.copied().collect();
-        if tops == [control.node] && is_of_a_module(error) {
-            continue;
-        }
-        if tops
+        let node = error.line as usize;
+        let mut there = places
             .iter()
-            .all(|top| *top == control.node || called.contains(top))
-        {
-            return Some(true);
+            .filter(|&&at| (at..scoped.ends[at]).contains(&node));
+        match there.next() {
+            Some(&at) if at == control.node && is_of_a_module(error) => {}
+            Some(_) => return Some(true),
+            // An operator beside it or another track says nothing of it, but a type, an instance or a method may.
+            None => {
+                let mut tops = tree.tops().iter();
+                let top = tops.find(|&&top| (top..scoped.ends[top]).contains(&node));
+                let head = top.and_then(|&top| tree.head(top));
+                is_unsure |= !matches!(head, Some("defop" | "Timeline"));
+            }
         }
-        // An operator beside it that has only a word with it in common says nothing of it.
-        let is_beside = |&top: &usize| tree.head(top) == Some("defop") && !calls;
-        is_unsure |= !tops.iter().all(is_beside);
     }
     (!is_unsure).then_some(false)
 }
 
 /// What a declaration computes.
-#[derive(Default)]
-struct Called {
-    /// The operators that it names, and those that they name, but for what stands in a `fn`, which may not be used.
-    operators: HashSet<usize>,
+struct Computed {
+    /// Where it stands: itself, the operators that it names, those that they name, and the tracks that all of these read.
+    places: Vec<usize>,
+    /// It calls an operator.
+    calls: bool,
     /// A hole stands there whose type nobody knows.
     has_a_hole: bool,
     /// A method is called there.
     methods: bool,
+    /// What an operator or a track of it holds nobody knows.
+    is_unknown: bool,
 }
 
-fn called_by(scoped: &Scoped, open: &HashSet<usize>, declaration: usize) -> Called {
-    let mut called = Called::default();
-    let mut todo = vec![declaration];
-    while let Some(form) = todo.pop() {
+/// But for what stands in a `fn`, which may not be used.
+fn computed_by(
+    tree: &Tree<'_>,
+    scoped: &Scoped,
+    open: &HashSet<usize>,
+    declaration: usize,
+) -> Computed {
+    let mut computed = Computed {
+        places: vec![declaration],
+        calls: false,
+        has_a_hole: false,
+        methods: false,
+        is_unknown: false,
+    };
+    let timelines = &scoped.outside.timelines;
+    let has_an_own_way = tree.tops().iter().any(|&top| {
+        let of = tree.children(top).get(1).and_then(|&of| tree.leaf(of));
+        tree.head(top) == Some("instance") && of == Some("Lerp")
+    });
+    let mut next = 0;
+    while let Some(&form) = computed.places.get(next) {
+        next += 1;
+        computed.has_a_hole |= is_open_itself(tree, form);
         let mut node = form;
         while node < scoped.ends[form] {
-            match scoped.roles[node] {
+            let more: Vec<usize> = match &scoped.roles[node] {
                 Role::Fn { .. } => {
                     node = scoped.ends[node];
                     continue;
                 }
-                Role::Call { defop, .. } | Role::Bare { defop, .. }
-                    if scoped.defops[defop].method.is_none() =>
-                {
-                    let of = scoped.defops[defop].node;
-                    if called.operators.insert(of) {
-                        todo.push(of);
-                    }
+                Role::Call { defop, .. } | Role::Bare { defop, .. } => {
+                    let of = &scoped.defops[*defop];
+                    computed.calls = true;
+                    computed.methods |= of.method.is_some();
+                    of.method.is_none().then_some(of.node).into_iter().collect()
                 }
-                Role::Call { .. } | Role::Bare { .. } => called.methods = true,
-                _ => called.has_a_hole |= open.contains(&node),
+                Role::Reads(TimelineRead {
+                    by: Reader::Track | Reader::Texture | Reader::Audio,
+                    of: Some(of),
+                    ..
+                }) => named_as(timelines, *of).map(|track| track.node).collect(),
+                // It may read what a hole will hold.
+                Role::Reads(TimelineRead { of: None, .. }) => {
+                    computed.has_a_hole = true;
+                    let tops = tree.tops().iter().copied();
+                    tops.filter(|&top| tree.head(top) == Some("Timeline"))
+                        .collect()
+                }
+                role => {
+                    // It may run a method of the program (IFACE-28).
+                    let mixes = has_an_own_way && scoped.mixes(tree, node);
+                    computed.calls |= mixes;
+                    computed.methods |= mixes;
+                    computed.has_a_hole |= open.contains(&node);
+                    computed.is_unknown |= form != declaration && is_unknown(role);
+                    Vec::new()
+                }
+            };
+            for of in more {
+                if !computed.places.contains(&of) {
+                    computed.places.push(of);
+                }
             }
             node += 1;
         }
     }
-    called
+    computed
+}
+
+/// Whether this is a track with a hole in place of its name or of one of its entries, or in one of these.
+fn is_open_itself(tree: &Tree<'_>, form: usize) -> bool {
+    let is_a_track = tree.head(form) == Some("Track");
+    let mut parts = tree.children(form).iter().filter(|_| is_a_track);
+    parts.any(|&part| {
+        let mut inside = tree.children(part).iter();
+        tree.is_blank(part) || inside.any(|&of| tree.is_blank(of))
+    })
 }

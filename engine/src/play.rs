@@ -259,6 +259,10 @@ pub trait Host {
     /// shows them there. Each comes with its name, before the next such tick is given.
     fn moves(&mut self, _faders: Vec<(&str, Value)>) {}
 
+    /// These expressions have no value that a cue, a control of the desk or a `Send` could use, or one that is not finite,
+    /// so what they were for did not happen since the last tick of `main` (CUE-65): each as it is written, with its line.
+    fn drops(&mut self, _expressions: Vec<Place>) {}
+
     /// The entries of the `Serial` of this name do not take a line: it has more words than there are entries, or
     /// fewer, or one does not fit (DEVICE-07).
     fn leaves_out(&mut self, _device: &str, _line: &str) {}
