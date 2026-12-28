@@ -222,8 +222,9 @@ def rate_may_come(first, facts):
     names = [text_of(n.items[1]) for n in sorted(computed_by_main(facts.notes.get('outputs', []), facts), key=lambda n: n.path)]
     before = names[:names.index(first)] if first in names else names
     another, missing = may_write_first(facts), any(name not in island_heads(facts.top).sinks for name in before)
-    outputs = [n for tree in facts.top if is_call(tree) and tree.items[0].text == 'Venue' for n in tree.items[2:]]
-    return any(another or missing if is_blank(n) else ':rate' in map(text_of, n.items) and (another or missing and is_blank(n.items[1])) for n in outputs)
+    if (another or missing) and any(is_blank(n) for tree in facts.top if is_call(tree) and tree.items[0].text == 'Venue' for n in tree.items[2:]):
+        return True
+    return any(':rate' in map(text_of, n.items) and (another or missing and is_blank(n.items[1])) for n in in_venues(facts.top))
 
 
 @rule('STATE-55')
