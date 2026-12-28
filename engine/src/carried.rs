@@ -5,6 +5,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use crate::column::Names;
 use crate::identity::bits;
 use crate::library::{ERR, Generic, OK, Vector};
 use crate::part::FAULT;
@@ -18,7 +19,7 @@ use crate::{Events, Step, Texels, Value};
 enum Look {
     /// Of the rasters only a picture in colour has one, and nothing that has points.
     Plain,
-    /// Rasters of any texels and what has points too.
+    /// Rasters of any texels, what has points, events and cameras too.
     Whole,
     /// As the model looks at a type that is written in the text: a value of a type that it does not know there has it
     /// with `true`, and has it not without.
@@ -86,13 +87,13 @@ impl Declared {
         self.has_the_value(value, types, Look::Plain)
     }
 
-    /// The same also for a raster of any texels and for what has points.
+    /// The same also for a raster of any texels, for what has points, for events and for a camera.
     pub(crate) fn is_type_of_any(&self, value: &Value, types: &[Defined]) -> bool {
         self.has_the_value(value, types, Look::Whole)
     }
 
     /// Whether this value has the type, and a port of an island carries it where the model looks at it: it does not
-    /// know the types of keywords and ids there, nor that of a raster or the records of `79-poses`.
+    /// know the types of keywords, ids, events and cameras there, nor that of a raster or the records of `79-poses`.
     pub(crate) fn is_carried(&self, value: &Value, types: &[Defined]) -> bool {
         self.has_the_value(value, types, Look::AsWritten(false))
     }
@@ -222,6 +223,7 @@ impl Declared {
                 | Declared::Id
                 | Declared::StrokeId
                 | Declared::Camera
+                | Declared::Events(_)
                 | Declared::Raster(..)
                 | Declared::Geometry(..) => true,
                 Declared::Named(k) => !types[*k].is_as_written(),
@@ -269,6 +271,14 @@ impl Declared {
             {
                 let mut points = points.iter();
                 points.all(|point| of.has_the_value(point, types, look))
+            }
+            (Declared::Events(of), Value::Events(events)) if look == Look::Whole => {
+                let mut values = events.values.iter();
+                values.all(|value| of.has_the_value(value, types, look))
+            }
+            (Declared::Camera, Value::Record { name, fields }) if look == Look::Whole => {
+                let of = Names::of_a_camera();
+                of.name == *name && of.parts.iter().eq(fields.iter().map(|(field, _)| field))
             }
             (Declared::Raster(Dimensions::Two, of), Value::Raster { size, texels }) => {
                 let Texels::Vector(channels) = texels else {

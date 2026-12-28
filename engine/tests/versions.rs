@@ -877,3 +877,44 @@ fn what_is_on_its_way_passes_a_hole_beside_it() {
         );
     }
 }
+
+/// SWAP-11: the same where the text stays as it is, so that the output has the type that it had: also with a type that no
+/// output of an island has.
+#[test]
+fn what_is_on_its_way_arrives_at_an_output_that_stays() {
+    let number = read_over_a_swap("", ["1.0", "1.0"]);
+    let island = "(defisland b :tick 60 :out [(e (Events Int))] (send 1 -> e))\n";
+    let camera = "(camera :eye (vec3 0.0 0.0 8.0) :target (vec3 0.0 0.0 0.0) :up (vec3 0.0 1.0 0.0) :fov 40.0)";
+    let record = "(defrecord Blick (auf Camera) (nr Int))\n";
+    let held = format!("(Blick :auf {camera} :nr 1)");
+    let in_a_list = format!("[{camera}]");
+    for (declared, value) in [
+        (island, "(port b e)"),
+        (island, "(Some (port b e))"),
+        ("", camera),
+        ("", &in_a_list),
+        (record, &held),
+        ("", "(pixels 2 2)"),
+        ("", "(pair (vox 2 2 2) 1)"),
+    ] {
+        assert_eq!(
+            read_over_a_swap(declared, [value, value]),
+            number,
+            "{value}"
+        );
+    }
+}
+
+/// SWAP-02, SWAP-11: a size in a cell stays there over a swap, and one of three directions is another type than one of two.
+#[test]
+fn a_size_stays_in_its_cell() {
+    let started = |size: &str| format!("(let [s (prev s {size})] s)");
+    let versions = |then: &str| {
+        let versions = [started("(pixels 2 2)"), started(then)];
+        versions.join(&format!("\n;; === swap {SWAP}\n"))
+    };
+    let alone = ticks(&started("(pixels 2 2)"));
+    assert_eq!(ticks(&versions("(pixels 3 3)")), alone);
+    let given = answer(&versions("(vox 2 2 2)"));
+    assert!(matches!(given, Outcome::Stop { .. }), "{given:?}");
+}
