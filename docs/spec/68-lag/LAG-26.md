@@ -78,6 +78,19 @@ Nach dem Swap in einen schnelleren Takt liegen die ersten neuen Bilder noch vor 
 (round-int (* 120.0 (seconds now)))
 ```
 
+Ein Swap ändert nichts an einem Takt, der schon gilt. Der Schirm zeigt ab Tick 4 von `show` 30 Bilder, und der Swap kommt danach:
+
+```fuga clean value=0,2,4,8,12,16
+(Venue Foyer (Output wand :display 1))
+(output wand (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
+(round-int (* 120.0 (seconds now)))
+;; @ 4 wand :shows 30
+;; === swap 4
+(Venue Foyer (Output wand :display 1))
+(output wand (generate (pixels 1 1) (fn [p] (rgb 1.0 1.0 1.0))))
+(round-int (* 120.0 (seconds now)))
+```
+
 ## Modell
 
 Die Uhr für den Bildtakt entsteht, wenn eine Fassung beginnt, und mit jeder Zeile des Drehbuchs, die von einem Schirm spricht ([[LAG-28]]). Was sich vor der Fassung änderte, bleibt an ihr stehen, denn die Ticks davor lagen, wo sie lagen.
@@ -98,7 +111,7 @@ def display_clock(islands, text=None):
     """The display clock from the time on at which this version begins, as far as the screens are known."""
     name, now = first_output(islands.trees), islands.now
     written = rate_written(name, islands.trees)
-    rate = number_of(written).as_integer_ratio() if written is not None and is_rate(written) else None
+    rate = number_of(written).as_integer_ratio() if written is not None else None
     clock = replace(islands.display, turns=tuple(turn for turn in islands.display.turns if turn[4] < now))
     shown = [(0, None)] + [(at, pictures) for at, output, pictures in islands.host.screens if output == name]
     for at in [now] + sorted({at for at, pictures in shown if at > now}):

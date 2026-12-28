@@ -19,6 +19,13 @@ Hier fallen in jeder Sekunde so viele Ticks aus, wie die Liste sagt; das Ergebni
 [(8, True)]
 ```
 
+Einer in jeder Sekunde genügt, und nach einer Sekunde ohne einen zählt es neu:
+
+```pycon
+>>> reports([1, 1, 1]), reports([1, 1, 0, 1, 1])
+([(2, True)], [])
+```
+
 Dauert es an, kommt sie nach einer Minute wieder; hört es auf, eine Minute nach dem letzten ausgefallenen Tick, und danach nichts mehr:
 
 ```pycon
@@ -38,12 +45,13 @@ Fällt zwischendurch ein paar Sekunden lang nichts aus, hält es noch an:
 ```python
 def reports(left):
     """When play says something about an island: (second, whether it lags), from the ticks it leaves out in each second."""
-    out, said = [], None                                  # the second of the last report while it lasts
-    for now, n in enumerate(left):
-        if n and (min(left[max(0, now - 2):now + 1]) > 0 and now >= 2 if said is None else now - said >= 60):
+    out, said, last, row = [], None, None, 0              # the second of the last report while it lasts, the last second in
+    for now, n in enumerate(left):                        # which a tick was left out, how many such follow each other
+        last, row = (now, row + 1) if n else (last, 0)
+        if n and (row >= 3 if said is None else now - said >= 60):
             said = now
             out.append((now, True))
-        elif said is not None and not any(left[max(0, now - 59):now + 1]):
+        elif said is not None and now - last >= 60:
             said = None
             out.append((now, False))
     return out
