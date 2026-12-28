@@ -215,6 +215,8 @@ pub(crate) struct Typed {
     pub(crate) unread: HashSet<usize>,
     /// The `for-each` that give `Unit`, as their bodies do (EFFECT-05).
     pub(crate) units: HashSet<usize>,
+    /// The functions that a cue sets for a Control. Only one without a `:default` can be one, and nothing reads that.
+    pub(crate) functions_of_cues: HashSet<usize>,
     /// The calls that compute texel by texel where an argument is a raster (RASTER-31, LIB-59).
     pub(crate) lifted: HashSet<usize>,
     /// The arguments of these calls from which they have their size (RASTER-30): the textures and volumes.

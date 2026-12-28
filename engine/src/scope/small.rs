@@ -9,6 +9,7 @@ use super::collections::is_of_collections;
 use super::matching::{branches_of_a_match, fading_of};
 use super::names::circles;
 use super::rates::something_ticks;
+use super::unknown;
 use super::{GpuBody, Hole, MANY_FINDINGS, Role, Scoped};
 use crate::check::Ways;
 use crate::collection::Operation;
@@ -74,8 +75,8 @@ const NO: Stands = 2;
 /// Only an instance knows it.
 const UNKNOWN: Stands = 4;
 
-/// Whether the text describes what a call with this head computes, also where it is not written as it must be (FIND-09). It
-/// does not of a type, of a declaration and of a name that has a value.
+/// Whether the text describes what a call with this head computes, also where it is not written as it must be (FIND-09): of
+/// a declaration, that it computes nothing. It does not of a type and of a name that has a value.
 fn is_of_an_expression(head: &str) -> bool {
     let is_none = matches!(
         head,
@@ -83,7 +84,14 @@ fn is_of_an_expression(head: &str) -> bool {
     );
     module::is_given(head)
         && !is_none
-        && (matches!(head, "Some" | "None") || !leaf::begins_with_a_capital(head))
+        && (matches!(head, "Some" | "None")
+            || !leaf::begins_with_a_capital(head)
+            || is_declared(head))
+}
+
+/// Whether a call with this head is a declaration, wherever it stands.
+fn is_declared(head: &str) -> bool {
+    matches!(head, "Pen" | "Stored") || unknown::is_declared(head)
 }
 
 /// Where each function is named: a `defop` by its name, the `fn` that a `let` binds by the bound name, any other
@@ -591,6 +599,9 @@ impl<'x, 'a> Small<'x, 'a> {
             }
             _ if self.out.mixes(self.tree, id) => return self.size_of_a_method(id),
             Role::Call { .. } | Role::Apply(_) => self.function_named(id)?,
+            Role::Hole { .. } if self.tree.head(id).is_some_and(is_declared) => {
+                return Ok(Size::Small);
+            }
             // Which function it is that is wrong, nobody says.
             Role::Hole { of, .. }
                 if !matches!(of, Hole::Builder | Hole::Case) && self.tree.leaf(id).is_none() =>
