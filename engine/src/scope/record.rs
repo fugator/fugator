@@ -4,7 +4,7 @@
 use std::borrow::Cow;
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::defop::Reading;
 use super::interface::Common;
@@ -38,7 +38,7 @@ pub(crate) struct Defined {
     /// Its definition; none for one of the library.
     pub(crate) node: Option<usize>,
     /// Its name, and those of its fields or its cases.
-    pub(crate) names: Rc<Names>,
+    pub(crate) names: Arc<Names>,
     pub(crate) parts: Parts,
     /// The cases of an enum whose name means that of an enum before it: what they hold counts where the text of the
     /// definition does, but no value has it.
@@ -298,13 +298,14 @@ pub(crate) struct Spelled {
     /// As the model reads it, which tells the modules apart by their numbers in the block.
     by_number: Spelling,
     /// With the name of each module instead.
-    by_module: Spelling,
+    by_module: Arc<Spelling>,
 }
 
+/// The text of a type and those of the definitions.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-struct Spelling {
-    text: String,
-    definitions: BTreeSet<String>,
+pub(crate) struct Spelling {
+    pub(crate) text: String,
+    pub(crate) definitions: BTreeSet<String>,
 }
 
 impl Spelled {
@@ -316,6 +317,11 @@ impl Spelled {
             true => Ok(is_same),
             false => Err(FAULT),
         }
+    }
+
+    /// How it is written where a module goes by its name: that means the same in every run.
+    pub(crate) fn by_module(&self) -> &Arc<Spelling> {
+        &self.by_module
     }
 }
 
@@ -355,7 +361,7 @@ impl Scoped {
         };
         Spelled {
             by_number,
-            by_module,
+            by_module: Arc::new(by_module),
         }
     }
 
@@ -459,7 +465,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             };
             self.out.types.push(Defined {
                 node: Some(of.top),
-                names: Rc::new(Names {
+                names: Arc::new(Names {
                     name: of.name.to_string(),
                     parts: names.into_iter().map(str::to_string).collect(),
                     of: Of::Named,
@@ -491,11 +497,11 @@ impl<'t, 'a> Walk<'t, 'a> {
             (library::names_of_a_result(), of_a_result),
             (library::names_of_a_weekday(), of_a_weekday),
         ] {
-            let of = of_the_library(Rc::new(names), Parts::Enum(cases));
+            let of = of_the_library(Arc::new(names), Parts::Enum(cases));
             self.out.types.push(of);
         }
         let fields = vec![Declared::String, Declared::Bool];
-        let names = Rc::new(library::names_of_an_error());
+        let names = Arc::new(library::names_of_an_error());
         let of = of_the_library(names, Parts::Record(fields));
         self.out.types.push(of);
         for of in Spatial::ALL {
@@ -530,7 +536,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             };
             self.out
                 .types
-                .push(of_the_library(Rc::new(of.names()), parts));
+                .push(of_the_library(Arc::new(of.names()), parts));
         }
         self.depth_of_types();
     }

@@ -6,7 +6,7 @@
 //! not determined where the `Stored` that reads it names another ([`SHAPES`]).
 
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::Finding;
 use crate::Value;
@@ -29,9 +29,11 @@ pub(crate) struct Stored {
     /// The type after its `:type`, where that stands, and how it is written.
     pub(crate) of: Declared,
     pub(crate) written: usize,
-    pub(crate) spelled: Rc<Spelled>,
+    pub(crate) spelled: Arc<Spelled>,
     /// The expression after `:else`.
     pub(crate) start: Option<usize>,
+    /// The path after `:file` (STORE-10).
+    pub(crate) file: Option<String>,
     /// The names after `:was` (STORE-18).
     pub(crate) was: Vec<String>,
 }
@@ -59,9 +61,9 @@ impl Declarations {
 
 /// What lies in a `Stored`: the type as it was written where it was saved, and the value.
 #[derive(Clone, Debug)]
-struct Held {
-    of: Rc<Spelled>,
-    value: Value,
+pub(crate) struct Held {
+    pub(crate) of: Arc<Spelled>,
+    pub(crate) value: Arc<Value>,
 }
 
 /// What a `Save` wrote.
@@ -81,6 +83,8 @@ struct Saves {
     all: Vec<Save>,
     /// More than one island has saved: before a swap another one than after it.
     mixed: bool,
+    /// Whether something was saved since [`Store::news`] told it last.
+    is_new: bool,
 }
 
 impl Saves {
@@ -138,11 +142,12 @@ impl Store {
             sent,
             leaves,
             held: Held {
-                of: Rc::clone(&into.spelled),
-                value: value.clone(),
+                of: Arc::clone(&into.spelled),
+                value: Arc::new(value.clone()),
             },
             size,
         });
+        saves.is_new = true;
         Ok(())
     }
 
@@ -202,6 +207,27 @@ impl Store {
         }
         let saves = self.saves.values().flat_map(|saves| &saves.all);
         self.held = Load::of(saves.map(|save| save.size));
+    }
+
+    /// What lies under this name, as it was saved last.
+    pub(crate) fn held(&self, name: &str) -> Option<&Held> {
+        let last = self.saves.get(name).and_then(|saves| saves.all.last());
+        last.map(|save| &save.held).or_else(|| self.kept.get(name))
+    }
+
+    /// This lies under this name from the begin of the run on.
+    pub(crate) fn begins_with(&mut self, name: &str, held: Held) {
+        self.kept.insert(name.to_string(), held);
+    }
+
+    /// What was saved last under each name under which something was saved since the last time (STORE-28).
+    pub(crate) fn news(&mut self) -> impl Iterator<Item = (&str, &Held)> {
+        let new = |saves: &mut Saves| std::mem::take(&mut saves.is_new);
+        self.saves.iter_mut().filter_map(move |(name, saves)| {
+            let is_new = new(saves);
+            let last = saves.all.last().filter(|_| is_new)?;
+            Some((name.as_str(), &last.held))
+        })
     }
 
     pub(crate) fn load(&self) -> Load {

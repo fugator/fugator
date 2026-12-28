@@ -6,8 +6,8 @@
 //! beside a bound head of a rewrite have reasons of their own (#435).
 
 use std::ops::Range;
-use std::rc::Rc;
 use std::slice;
+use std::sync::Arc;
 
 use super::definitions::Meaning;
 use super::effect::top_of;
@@ -33,15 +33,15 @@ pub(crate) enum Declared {
     String,
     Keyword,
     /// `(List A)`: the type of the elements.
-    List(Rc<Declared>),
+    List(Arc<Declared>),
     /// `(Option A)`: the type of what is in a `Some` (LIB-44).
-    Option(Rc<Declared>),
+    Option(Arc<Declared>),
     /// `(Result T E)`: the types of what is in an `Ok` and in an `Err` (FAIL-27).
-    Result(Rc<[Declared; 2]>),
+    Result(Arc<[Declared; 2]>),
     /// `(Pair A B)`: the types of its parts (DATA-01).
-    Pair(Rc<[Declared; 2]>),
+    Pair(Arc<[Declared; 2]>),
     /// `(Map K V)`: the types of its keys and of its values (DATA-08).
-    Map(Rc<[Declared; 2]>),
+    Map(Arc<[Declared; 2]>),
     Unit,
     ShowTime,
     Duration,
@@ -60,17 +60,17 @@ pub(crate) enum Declared {
     Id,
     /// `StrokeId` (LIB-58). Its values come from a `Pen` alone, which gives none yet (SRC-05).
     StrokeId,
-    /// A vector (LIB-30) or a colour (LIB-43).
+    /// A vector (LIB-30), a colour (LIB-43) or a sample for two loudspeakers (STEREO-56).
     Vector(Vector),
     /// `(Events A)`: the type of what the events carry (PORT-05).
-    Events(Rc<Declared>),
+    Events(Arc<Declared>),
     /// `(GpuValue A)`, `(Texture A)` or `(Volume A)`: the type of the texels (RASTER-82).
-    Raster(Dimensions, Rc<Declared>),
+    Raster(Dimensions, Arc<Declared>),
     /// `(Curve A)`, `(Mesh A)` or `(Anim A)`: the type of the vertices (DRAW-01, DRAW-16) or of the keys (ANIM-02).
-    Geometry(Geometry, Rc<Declared>),
+    Geometry(Geometry, Arc<Declared>),
     Camera,
     /// `(Fn [A] B)` (FN-28): the types of the arguments and that of the result.
-    Function(Rc<(Vec<Declared>, Declared)>),
+    Function(Arc<(Vec<Declared>, Declared)>),
     /// A record or an enum: this one of [`super::Scoped::types`].
     Named(usize),
     /// A variable of a type (TYPE-08): this one of [`super::Scoped::variables`].
@@ -140,8 +140,8 @@ impl Declared {
 
     /// The type with what this gives for each of them.
     pub(crate) fn with_args(&self, new: impl Fn(&Declared) -> Declared) -> Declared {
-        let one = |of: &Declared| Rc::new(new(of));
-        let two = |of: &[Declared; 2]| Rc::new(of.each_ref().map(&new));
+        let one = |of: &Declared| Arc::new(new(of));
+        let two = |of: &[Declared; 2]| Arc::new(of.each_ref().map(&new));
         match self {
             Declared::List(of) => Declared::List(one(of)),
             Declared::Option(of) => Declared::Option(one(of)),
@@ -163,15 +163,6 @@ impl Declared {
 
 /// The reason to stop at a default that is no literal.
 const DEFAULTS: &str = "default that is no literal";
-
-/// The part that a type of the library brings which the engine lacks: one that its name alone names, or one
-/// that is written with so many types. None for a name that nobody knows.
-fn lacking_type(name: &str, count: usize) -> Option<&'static str> {
-    Some(match (name, count) {
-        ("Stereo", 0) => part::STEREO,
-        _ => return None,
-    })
-}
 
 /// What the types of one definition are read with, and what is found in them.
 #[derive(Default)]
@@ -710,13 +701,13 @@ impl<'t, 'a> Walk<'t, 'a> {
                 Declared::Untyped
             }
             Some(("List", &[of])) if !self.definitions.types.contains_key("List") => {
-                Declared::List(Rc::new(self.declared(of, depth + 1, reading)))
+                Declared::List(Arc::new(self.declared(of, depth + 1, reading)))
             }
             Some(("Option", &[of])) if !self.definitions.types.contains_key("Option") => {
-                Declared::Option(Rc::new(self.declared(of, depth + 1, reading)))
+                Declared::Option(Arc::new(self.declared(of, depth + 1, reading)))
             }
             Some(("Events", &[of])) if !self.definitions.types.contains_key("Events") => {
-                Declared::Events(Rc::new(self.declared(of, depth + 1, reading)))
+                Declared::Events(Arc::new(self.declared(of, depth + 1, reading)))
             }
             Some(("Result", args @ ([_] | [_, _])))
                 if !self.definitions.types.contains_key("Result") =>
@@ -725,17 +716,17 @@ impl<'t, 'a> Walk<'t, 'a> {
                 let error = Declared::Named(self.out.error);
                 let mut parts = args.iter().map(|&of| self.declared(of, depth + 1, reading));
                 let value = parts.next().expect("one at least");
-                Declared::Result(Rc::new([value, parts.next().unwrap_or(error)]))
+                Declared::Result(Arc::new([value, parts.next().unwrap_or(error)]))
             }
             Some((head @ ("Pair" | "Map"), &[first, second]))
                 if !self.definitions.types.contains_key(head) =>
             {
                 let parts = [first, second].map(|of| self.declared(of, depth + 1, reading));
                 if head == "Pair" {
-                    return Declared::Pair(Rc::new(parts));
+                    return Declared::Pair(Arc::new(parts));
                 }
                 reading.keys.push((parts[0].clone(), node));
-                Declared::Map(Rc::new(parts))
+                Declared::Map(Arc::new(parts))
             }
             Some((head, &[of]))
                 if let Some(raster) = Dimensions::of(head)
@@ -743,7 +734,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             {
                 let texel = self.declared(of, depth + 1, reading);
                 reading.texels.push((texel.clone(), node));
-                Declared::Raster(raster, Rc::new(texel))
+                Declared::Raster(raster, Arc::new(texel))
             }
             Some((head, args @ ([] | [_])))
                 if let Some(geometry) = Geometry::of(head)
@@ -755,18 +746,16 @@ impl<'t, 'a> Walk<'t, 'a> {
                 };
                 let vertex = self.declared(of, depth + 1, reading);
                 reading.vertices.push((geometry, vertex.clone(), node));
-                Declared::Geometry(geometry, Rc::new(vertex))
+                Declared::Geometry(geometry, Arc::new(vertex))
             }
             Some(("Fn", &[arguments, result])) if self.square(arguments).is_some() => {
                 let entries = self.square(arguments).expect("a vector").iter();
                 let arguments = entries.map(|&k| self.declared(k, depth + 1, reading));
                 let arguments = arguments.collect();
                 let result = self.declared(result, depth + 1, reading);
-                Declared::Function(Rc::new((arguments, result)))
+                Declared::Function(Arc::new((arguments, result)))
             }
-            Some((head, args)) if self.may_be_a_type(node, head, args.len(), reading) => {
-                Declared::Untyped
-            }
+            Some((head, _)) if self.may_be_a_type(node, head, reading) => Declared::Untyped,
             // The type of an entry of a declaration may still be open.
             None if self.is_a_hole(node) && self.in_a_declaration(node) => Declared::Untyped,
             _ => {
@@ -822,9 +811,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             reading.bare.push((geometry, node));
             return Declared::Untyped;
         }
-        if let Some(part) = lacking_type(name, 0) {
-            reading.lacks.get_or_insert((node, part));
-        } else if leaf::begins_with_a_capital(name) && !["Op", "Seq", "Result"].contains(&name) {
+        if leaf::begins_with_a_capital(name) && !["Op", "Seq", "Result"].contains(&name) {
             reading.unknown.get_or_insert(node);
         } else {
             reading.wrong.push(node);
@@ -834,13 +821,7 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     /// Whether a call with this head at the place of a type is one that the library may know; otherwise no
     /// type stands there (TYPE-09, TYPE-14).
-    fn may_be_a_type(
-        &self,
-        node: usize,
-        head: &str,
-        args: usize,
-        reading: &mut Reading<'a>,
-    ) -> bool {
+    fn may_be_a_type(&self, node: usize, head: &str, reading: &mut Reading<'a>) -> bool {
         let is_defined = self.definitions.types.contains_key(head)
             || ["Weekday", "Error"].contains(&head)
             || Input::named(head).is_some();
@@ -851,12 +832,6 @@ impl<'t, 'a> Walk<'t, 'a> {
         // FAIL-28.
         if head == "Result" {
             return false;
-        }
-        if let Some(part) = lacking_type(head, args)
-            && args > 0
-        {
-            reading.lacks.get_or_insert((node, part));
-            return true;
         }
         let may_be_one = leaf::begins_with_a_capital(head);
         if may_be_one {

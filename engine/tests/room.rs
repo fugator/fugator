@@ -84,7 +84,7 @@ impl Room {
     }
 
     /// Performs a program, and does after each tick of `show` what this says, which gets how many there were and what was
-    /// told so far. Gives what was told.
+    /// told so far. Those that come while a version is read are none of them. Gives what was told.
     fn performed(&self, text: &str, mut goes_on: impl FnMut(usize, &[Told]) -> Next) -> Vec<Told> {
         let (send, lines) = channel();
         let (change, changes) = channel();
@@ -93,19 +93,22 @@ impl Room {
             ticks: Some(LONG),
             lines: &lines,
             writes: false,
+            confirm: false,
             changes: Some(&changes),
         };
-        let mut told = Vec::new();
+        let (mut told, mut is_read, mut counts) = (Vec::new(), false, 0);
         let mut hear = |of: Told| {
             let is_refused = |of: &Told| match of {
                 Told::Findings(of) => of.iter().any(|of| of.error),
                 _ => false,
             };
             assert!(!is_refused(&of), "{of:?}");
-            let is_a_tick = matches!(of, Told::Tick { .. });
+            is_read &= !matches!(of, Told::Swapped { .. } | Told::Kept { .. });
+            let counted = matches!(of, Told::Tick { .. }) && !is_read;
             told.push(of);
-            if is_a_tick {
-                match goes_on(values(&told).len(), &told) {
+            if counted {
+                counts += 1;
+                match goes_on(counts, &told) {
                     Next::Plays => {}
                     Next::Swaps(text) => {
                         let version = Changed::Version {
@@ -113,6 +116,7 @@ impl Room {
                             confirm: true,
                         };
                         change.send(version).unwrap();
+                        is_read = true;
                     }
                     Next::Hears(line) => send.send(Ok(line.to_string())).unwrap(),
                     Next::Ends => _ = send.send(Ok(END.to_string())),

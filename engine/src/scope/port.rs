@@ -2,7 +2,7 @@
 //! which outputs a program has, who reads them, and what the checker finds on that without types.
 
 use std::collections::HashSet;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::defop::{Declared, Reading};
 use super::device::is_a_declaration;
@@ -106,7 +106,8 @@ impl<'a> Walk<'_, 'a> {
             outside.add("show", output);
         }
         let entries = island.inputs.iter().chain(&island.outputs);
-        outside.heads.extend(entries.filter_map(|entry| entry.init));
+        let inits = entries.filter_map(|entry| entry.init);
+        outside.heads.extend(inits.chain(island.size));
         outside.islands.push(island);
     }
 
@@ -244,7 +245,7 @@ impl<'a> Walk<'_, 'a> {
         self.out.outside.islands = islands;
         // A `Folder` delivers the name of each file that is written, or why it is not (FILE-89).
         let result = [Declared::String, Declared::Named(self.out.error)];
-        let result = Declared::Result(Rc::new(result));
+        let result = Declared::Result(Arc::new(result));
         let outside = &mut self.out.outside;
         for device in &outside.sources.devices {
             if let Ports::Files(port) = device.kind.ports

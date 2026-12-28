@@ -27,6 +27,7 @@ src/exact.wgsl      its steps to an edge, a depth, a place on a stroke and a col
 src/watch.rs        where the shader looks whether a number that a texel needs is finite
 src/gpu.rs          the devices wgpu finds, and one kernel or one drawing run on one of them
 src/card.rs         what lies on a device: buffers that are used again, and rasters that stay there
+src/came.rs         a picture of a file or a camera on its way to a device
 src/lanes.rs        values of one type, one for each lane
 src/opened.rs       the GPU as the device of a command, which tells what becomes of it
 src/main.rs         the command fugator-gpu
@@ -39,6 +40,7 @@ tests/drawings.rs   random drawings on the GPU and on the CPU, and what stays on
 tests/pools.rs      the same for bodies over the elements of a pool, with their state and with swaps
 tests/command.rs    the command fugator-gpu
 tests/stays.rs      rasters that stay on the GPU over the ticks, and how much goes up and comes back
+tests/pictures.rs   photos, films and cameras: what a GPU reads in them, and how much of them goes up
 tests/lost.rs       a GPU that goes while a program runs
 tests/shared/       the GPUs that the tests ask
 ../deny.toml        the licences a crate may carry (ADR-0083)
@@ -81,12 +83,20 @@ open one again by itself, and what holds then of such a cell, no rule says yet (
 A raster stays on the GPU after its pass, and a later one reads it there, also in a later tick by `prev`: a
 pass copies each raster that it reads from the buffer of the one that gave it, on the card, into the one that
 its shader gets. Up go only the numbers from outside, a `sum` among them, the lists, the elements of a pool
-with their state, the shapes of a drawing, and a raster that the CPU has computed, which only a `fill` and what the CPU
-draws are, and the places of the noise that a `paper-grain` makes for the columns and the rows of its picture: whole, for each
-pass that reads it. Back come the few words that the shader says for all lanes together, what it gives for a
+with their state, the shapes of a drawing, and a raster that the CPU has computed, which only a `fill`, what the CPU
+draws and the clips of a `Timeline` that fade or lie over each other are, and the places of the noise that a `paper-grain`
+makes for the columns and the rows of its picture: whole, for each pass that reads it. Back come the few words that the
+shader says for all lanes together, what it gives for a
 pool, and a raster once the CPU reads one of its texels (`../README.md`). At 1920 × 1080 a chain of seven
 passes with a `prev` moves 8.3 MB in each tick, the value of `main`, where it moved 58 MB up and as many back
 while each raster came to the CPU. `Gpu::travelled` counts them.
+
+A picture of a file, a film or a camera goes up as it came, in the two bytes of binary16 for a number, and only those of
+its four channels that a pass reads; a shader makes words of them there. It goes up once, however many passes read it, in
+this tick or, with `prev` or because it stays, in a later one. So a picture of 1920 × 1080 texels takes 16.6 MB, where the
+CPU made `Float` of it first and 33 MB went up for every pass that read it. Where a driver in software stands in for the
+GPU, with four cores that other work shared, a pass over such a film took 31 to 34 ms in each tick before and takes 26 to
+28 now; no card was measured.
 
 So long takes a tick with a drawing onto a `generate`, measured on 28 December 2026 on four processors, on the CPU alone and
 with the driver of Mesa in software, whose GPU is the same processors; bringing the picture back is part of it:

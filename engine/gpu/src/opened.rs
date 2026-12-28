@@ -8,12 +8,13 @@ use fugator::Texels;
 use fugator::command::Opened;
 use fugator::drawing::Drawing;
 use fugator::kernel::{Computed, Device, Given, Kept, Kernel, Kind, Outside, Refusal, There};
+use fugator::line::aside;
 
 use crate::Gpu;
 
 /// The GPU, told on standard error. Without one nothing computes in its place (GPU-09).
 pub fn open() -> Result<Opened, String> {
-    open_telling(|line| eprintln!("{line}"))
+    open_telling(|line| aside(&format!("{line}\n")))
 }
 
 /// The GPU, and to whom a line is told about each one that is passed over, the one that is taken, and why that is gone.
@@ -103,6 +104,10 @@ impl Device for Told {
             Ok(texels) => self.teller.hears_of(texels),
         }
         drawn
+    }
+
+    fn takes_channels(&self) -> bool {
+        self.gpu.takes_channels()
     }
 }
 

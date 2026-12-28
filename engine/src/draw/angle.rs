@@ -7,13 +7,13 @@
 //! 180, so the factor misses by less than 2⁻⁸⁸ of itself.
 
 /// The digits after the point.
-const DIGITS: u32 = 120;
+pub(crate) const DIGITS: u32 = 120;
 
 /// The number 1.
-const ONE: u128 = 1 << DIGITS;
+pub(crate) const ONE: u128 = 1 << DIGITS;
 
 /// π, rounded down.
-const PI: u128 = 0x0324_3f6a_8885_a308_d313_198a_2e03_7073;
+pub(crate) const PI: u128 = 0x0324_3f6a_8885_a308_d313_198a_2e03_7073;
 
 /// The digits of a `Float`, and the exponent of the last digit of the smallest one.
 const PRECISION: u32 = 24;
@@ -45,7 +45,7 @@ pub(crate) fn double_tangent(fov: f32) -> f32 {
 }
 
 /// A positive `Float` as its digits, a whole number below 2²⁴, and the exponent of the last one.
-fn parts(x: f32) -> (u128, i32) {
+pub(crate) fn parts(x: f32) -> (u128, i32) {
     let bits = x.to_bits();
     let (above, below) = ((bits >> 23) as i32, u128::from(bits & 0x7f_ffff));
     if above == 0 {
@@ -57,7 +57,7 @@ fn parts(x: f32) -> (u128, i32) {
 
 /// The sum of (−1)ⁿ·xⁿ/(2n + `first`)!: the cosine of a number with the square x for `first` 0, its
 /// sine divided by it for 1.
-fn series(x: u128, first: u128) -> u128 {
+pub(crate) fn series(x: u128, first: u128) -> u128 {
     let (mut sums, mut term, mut n) = ([0, 0], ONE, 0);
     while term > 0 {
         sums[n as usize % 2] += term;
@@ -68,7 +68,7 @@ fn series(x: u128, first: u128) -> u128 {
 }
 
 /// a·b, rounded down, where it is below 2⁸.
-fn product(a: u128, b: u128) -> u128 {
+pub(crate) fn product(a: u128, b: u128) -> u128 {
     const LOW: u128 = u64::MAX as u128;
     let (a1, a0, b1, b0) = (a >> 64, a & LOW, b >> 64, b & LOW);
     let (low, left, right) = (a0 * b0, a1 * b0, a0 * b1);
@@ -93,7 +93,7 @@ fn quotient(a: u128, b: u128) -> u128 {
 }
 
 /// The `Float` nearest to `digits`·2^`exponent`.
-fn nearest(digits: u128, exponent: i32) -> f32 {
+pub(crate) fn nearest(digits: u128, exponent: i32) -> f32 {
     let length = (u128::BITS - digits.leading_zeros()) as i32;
     let last = (exponent + length - PRECISION as i32).max(LEAST);
     // Under half of the smallest `Float` it is 0.

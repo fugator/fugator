@@ -10,18 +10,19 @@ use fugator::media::Does;
 
 use crate::resample::Kernel;
 use crate::sound::{BLOCK, Block, Sound};
+use crate::stream::{Asked, Samples, Stream};
 
 /// How many samples are mixed at once: a tick begins at the first of them.
 const STEP: usize = 64;
 /// How long a voice fades in or out, in seconds. That is less than a block of 256 samples at 48 000 of them in a second
 /// (FILE-09, FILE-12, DEVICE-64).
-const FADE: f64 = 0.005;
+pub(crate) const FADE: f64 = 0.005;
 /// How far a voice may be from where its tick has it, in seconds, and still goes on (FILE-08).
-const NEAR: f64 = 0.04;
+pub(crate) const NEAR: f64 = 0.04;
 /// How long before a tick has come it is not missed, in seconds, beside what the device takes at once.
 const SPARE: f64 = 0.012;
 /// How far ahead of what is heard the samples are unpacked, in seconds.
-const AHEAD: f64 = 0.5;
+pub(crate) const AHEAD: f64 = 0.5;
 /// For how long, in seconds, the ticks may come later than [`NEAR`] without catching up, and the sound goes on without
 /// them (FILE-11). After that it goes back to where the program is.
 const STAYS: f64 = 0.25;
@@ -38,6 +39,9 @@ pub(crate) struct Source {
     loops: bool,
 }
 
+/// With which factors the left and the right of a file play on the left and on the right.
+type Sides = [[f32; 2]; 2];
+
 /// A voice in a tick.
 #[derive(Clone, Debug)]
 pub(crate) struct Sounding {
@@ -50,6 +54,7 @@ pub(crate) struct Sounding {
     /// How far before that time the tick has it.
     pub(crate) behind: f64,
     pub(crate) factor: [f32; 2],
+    pub(crate) sides: [Sides; 2],
 }
 
 impl Sounding {
@@ -82,6 +87,8 @@ pub(crate) struct Mixer {
     voices: Vec<Voice>,
     /// Voices that fade out.
     leaving: Vec<Voice>,
+    /// What islands compute for it, one after the other: samples still come for the last one.
+    streams: Vec<Stream>,
     /// The samples of a file around those that are mixed.
     around: Vec<[f32; 2]>,
 }
@@ -104,6 +111,13 @@ struct Clock {
     faster: f64,
 }
 
+/// How loud a voice is, on the whole and on each side.
+#[derive(Clone, Copy, Debug)]
+struct Loud {
+    factor: f32,
+    sides: Sides,
+}
+
 /// A voice that sounds or waits.
 struct Voice {
     voice: u64,
@@ -113,9 +127,9 @@ struct Voice {
     place: f64,
     fade: f32,
     /// How loud it was at last.
-    loud: Option<f32>,
-    factor: [f32; 2],
-    /// Between which times of the program the factor changes.
+    loud: Option<Loud>,
+    /// How loud the tick has it at its begin and at its end, and when that is by the time of the program.
+    goes: [Loud; 2],
     at: f64,
     lasts: f64,
     /// Blocks that it read last.
@@ -140,14 +154,37 @@ impl Mixer {
             coming: VecDeque::new(),
             voices: Vec::new(),
             leaving: Vec::new(),
+            streams: Vec::new(),
             around: Vec::new(),
         }
     }
 
     /// Takes a tick. They come in their order.
     pub(crate) fn takes(&mut self, tick: Tick) {
-        self.clock.hears(&tick);
+        self.clock.hears(tick.came, tick.at);
         self.coming.push_back(tick);
+    }
+
+    /// Takes the samples that an island has computed. They come in their order.
+    pub(crate) fn takes_samples(&mut self, samples: Samples) {
+        self.clock.hears(samples.came, samples.given);
+        for stream in &mut self.streams {
+            stream.ends(samples.at);
+        }
+        let goes_on = |stream: &&mut Stream| stream.goes_on_in(&samples);
+        if let Some(stream) = self.streams.last_mut().filter(goes_on) {
+            return stream.takes(samples, false);
+        }
+        let is_beside = self.streams.iter().any(Stream::is_heard);
+        let mut stream = Stream::of(&samples, self.rate);
+        stream.takes(samples, is_beside);
+        self.streams.push(stream);
+    }
+
+    /// How many samples of islands wait.
+    #[cfg(test)]
+    pub(crate) fn waits(&self) -> usize {
+        self.streams.iter().map(Stream::waits).sum()
     }
 
     /// Lets all that sounds end.
@@ -155,12 +192,17 @@ impl Mixer {
         self.coming.clear();
         let sounds = self.voices.drain(..).filter(|voice| voice.sounds);
         self.leaving.extend(sounds);
+        for stream in &mut self.streams {
+            stream.ends(f64::NEG_INFINITY);
+        }
     }
 
     /// The next samples, for the left and the right, asked for at this time by the clock of the computer.
     pub(crate) fn mixes(&mut self, now: f64, samples: &mut [[f32; 2]]) {
         samples.fill([0.0; 2]);
-        let is_silent = self.leaving.is_empty() && self.voices.iter().all(|voice| !voice.sounds);
+        let is_silent = self.leaving.is_empty()
+            && self.voices.iter().all(|voice| !voice.sounds)
+            && self.streams.iter().all(Stream::is_quiet);
         let lasts = samples.len() as f64 / self.rate;
         if !self.clock.goes_on(now, lasts, is_silent) {
             return;
@@ -180,7 +222,18 @@ impl Mixer {
                 voice.adds(samples, [from, to], pace, -fade, &mut self.around);
                 voice.fade > 0.0
             });
+            for stream in &mut self.streams {
+                // The next one begins once this one has played what came late, too.
+                let was_played = stream.is_played();
+                stream.adds(samples, Asked { from, pace }, &mut self.around);
+                if !was_played {
+                    break;
+                }
+            }
             self.clock.shown = to;
+        }
+        while self.streams.len() > 1 && self.streams[0].is_over() {
+            self.streams.remove(0);
         }
     }
 
@@ -200,7 +253,10 @@ impl Mixer {
                 place: 0.0,
                 fade: 0.0,
                 loud: None,
-                factor: of.factor,
+                goes: [0, 1].map(|end| Loud {
+                    factor: of.factor[end],
+                    sides: of.sides[end],
+                }),
                 at: tick.at,
                 lasts: tick.lasts,
                 near: [None, None],
@@ -249,17 +305,17 @@ impl Mixer {
 }
 
 impl Clock {
-    /// Learns from a tick when the run began.
-    fn hears(&mut self, tick: &Tick) {
-        let begun = tick.came - tick.at;
+    /// Learns from a tick when the run began: when it came, and when it lies.
+    fn hears(&mut self, came: f64, at: f64) {
+        let begun = came - at;
         let late = begun - *self.begun.get_or_insert(begun);
         if late <= NEAR {
             self.late = None;
             self.begun = self.begun.map(|before| before.min(begun));
             return;
         }
-        let [since, was] = *self.late.get_or_insert([tick.came, late]);
-        if tick.came - since > STAYS {
+        let [since, was] = *self.late.get_or_insert([came, late]);
+        if came - since > STAYS {
             if late > was - (was / TURNS).min(NEAR) {
                 self.begun = Some(begun);
             }
@@ -316,7 +372,7 @@ impl Source {
     }
 
     /// The place of a sound that begins again at its end.
-    fn within(&self, place: f64) -> f64 {
+    pub(crate) fn within(&self, place: f64) -> f64 {
         match self.loops {
             true => place.rem_euclid(self.lasts),
             false => place,
@@ -350,6 +406,18 @@ impl Source {
     }
 }
 
+impl Loud {
+    /// This part of the way to another one, in a straight line (FILE-23, STEREO-54).
+    fn toward(self, other: Loud, on: f32) -> Loud {
+        let between = |from: f32, to: f32| from + (to - from) * on;
+        let side = |k: usize, side: usize| between(self.sides[k][side], other.sides[k][side]);
+        Loud {
+            factor: between(self.factor, other.factor),
+            sides: [0, 1].map(|k| [0, 1].map(|of| side(k, of))),
+        }
+    }
+}
+
 impl Voice {
     /// Adds what it plays between two times of the program. Its samples follow each other by so many seconds, and it
     /// fades by so much with each.
@@ -375,32 +443,36 @@ impl Voice {
             source.wants(self.place);
             self.asked = block;
         }
-        if !source.reads(first, count, &mut self.near, around) {
+        let near = &mut self.near;
+        if !source.reads(first, count, around, |block| source.block(block, near)) {
             // It comes back as soon as that is unpacked.
             self.asked = None;
             self.fade = 0.0;
             self.place = source.within(self.place + samples.len() as f64 * by);
             return;
         }
-        let factor = |time: f64| {
+        let loud = |time: f64| {
             let on = ((time - self.at) / self.lasts).clamp(0.0, 1.0) as f32;
-            self.factor[0] + (self.factor[1] - self.factor[0]) * on
+            self.goes[0].toward(self.goes[1], on)
         };
         // Also where a tick comes late, it goes on from where it was.
-        let begins = self.loud.unwrap_or_else(|| factor(from));
-        let ends = factor(to);
+        let begins = self.loud.unwrap_or_else(|| loud(from));
+        let ends = loud(to);
         self.loud = Some(ends);
-        let change = (ends - begins) / samples.len() as f32;
+        let step = 1.0 / samples.len() as f32;
         for (k, sample) in samples.iter_mut().enumerate() {
             let place = self.place + k as f64 * by;
             let at = (place.floor() as i64 - first) as usize + 1 - half;
-            let played = match place.fract() {
-                0.0 => around[at + half - 1],
-                on => source.kernel.at(&around[at..], on),
+            let played = match source.kernel.keeps && place.fract() == 0.0 {
+                true => around[at + half - 1],
+                false => source.kernel.at(&around[at..], place.fract()),
             };
-            let factor = (begins + change * k as f32) * self.fade;
-            sample[0] += played[0] * factor;
-            sample[1] += played[1] * factor;
+            let loud = begins.toward(ends, k as f32 * step);
+            let factor = loud.factor * self.fade;
+            for (side, sample) in sample.iter_mut().enumerate() {
+                let [left, right] = loud.sides.map(|of| of[side]);
+                *sample += (played[0] * left + played[1] * right) * factor;
+            }
             self.fade = (self.fade + fade).clamp(0.0, 1.0);
         }
         self.place = source.within(self.place + samples.len() as f64 * by);
@@ -409,12 +481,12 @@ impl Voice {
 
 impl Source {
     /// Samples of the file that follow each other, silence where there are none; false where they are not unpacked.
-    fn reads(
+    pub(crate) fn reads(
         &self,
         first: i64,
         count: usize,
-        near: &mut [Option<(u64, Arc<Block>)>; 2],
         into: &mut Vec<[f32; 2]>,
+        mut unpacked: impl FnMut(u64) -> Option<Arc<Block>>,
     ) -> bool {
         // Before its begin a sound that begins again has its end.
         let turns = self.loops.then_some(self.lasts as i64);
@@ -437,7 +509,7 @@ impl Source {
             }
             let (block, within) = (at as u64 / BLOCK as u64, at as usize % BLOCK);
             let many = left.min(whole - at).min((BLOCK - within) as i64) as usize;
-            match self.block(block, near) {
+            match unpacked(block) {
                 Some(of) => into.extend_from_slice(&of[within..within + many]),
                 None => {
                     is_there = false;
@@ -449,11 +521,7 @@ impl Source {
         is_there
     }
 
-    fn block<'n>(
-        &self,
-        block: u64,
-        near: &'n mut [Option<(u64, Arc<Block>)>; 2],
-    ) -> Option<&'n Block> {
+    fn block(&self, block: u64, near: &mut [Option<(u64, Arc<Block>)>; 2]) -> Option<Arc<Block>> {
         let is_it = |of: &Option<(u64, Arc<Block>)>| of.as_ref().is_some_and(|of| of.0 == block);
         if !near.iter().any(is_it) {
             let new = self.sound.block(block)?;
@@ -463,60 +531,83 @@ impl Source {
         near.iter()
             .flatten()
             .find(|of| of.0 == block)
-            .map(|of| &*of.1)
+            .map(|of| Arc::clone(&of.1))
+    }
+
+    /// The block with this number, which may lie before the first one or behind the last; none where nothing is there.
+    pub(crate) fn turned(&self, block: i64) -> Option<u64> {
+        let count = (self.lasts.ceil() as u64).div_ceil(BLOCK as u64).max(1) as i64;
+        let block = if self.loops {
+            block.rem_euclid(count)
+        } else {
+            block
+        };
+        u64::try_from(block).ok().filter(|_| block < count)
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::f32::consts::TAU;
     use std::fs;
+    use std::path::PathBuf;
     use std::sync::atomic::{AtomicU32, Ordering};
 
     use super::*;
     use crate::container::Cut;
 
-    const RATE: u32 = 48_000;
+    pub(crate) const RATE: u32 = 48_000;
     /// A tick of `main`.
     const TICK: f64 = 1.0 / 60.0;
 
-    /// A sound with these samples for the left, and their negatives for the right.
-    fn source(rate: u32, loops: bool, samples: &[f32]) -> Source {
+    /// A file with these samples, one for each channel after the other.
+    pub(crate) fn file(channels: u16, rate: u32, samples: &[f32]) -> PathBuf {
         static COUNT: AtomicU32 = AtomicU32::new(0);
-        let mut file = b"RIFF\xff\xff\xff\x7fWAVEfmt \x10\0\0\0\x03\0\x02\0".to_vec();
+        let of_all = 4 * u32::from(channels);
+        let mut file = b"RIFF\xff\xff\xff\x7fWAVEfmt \x10\0\0\0\x03\0".to_vec();
+        file.extend(channels.to_le_bytes());
         file.extend(rate.to_le_bytes());
-        file.extend((8 * rate).to_le_bytes());
-        file.extend(b"\x08\0\x20\0data");
-        file.extend((8 * samples.len() as u32).to_le_bytes());
-        for sample in samples {
-            file.extend(sample.to_le_bytes());
-            file.extend((-sample).to_le_bytes());
-        }
+        file.extend((of_all * rate).to_le_bytes());
+        file.extend((of_all as u16).to_le_bytes());
+        file.extend(b"\x20\0data");
+        file.extend((4 * samples.len() as u32).to_le_bytes());
+        file.extend(samples.iter().flat_map(|sample| sample.to_le_bytes()));
         let count = COUNT.fetch_add(1, Ordering::Relaxed);
         let name = format!("fugator-mixer-{}-{count}.wav", std::process::id());
         let path = std::env::temp_dir().join(name);
         fs::write(&path, file).unwrap();
-        let sound = Sound::of(&(Arc::new(path.clone()) as _), Cut::default());
-        let _ = fs::remove_file(&path);
-        let kernel = Arc::new(Kernel::of(rate, RATE));
-        Source::of(sound.unwrap(), kernel, samples.len() as f64, loops)
+        path
     }
 
-    fn sine(count: usize, hertz: f32, rate: u32) -> Vec<f32> {
+    pub(crate) fn sound(channels: u16, rate: u32, samples: &[f32]) -> Arc<Sound> {
+        let path = file(channels, rate, samples);
+        let sound = Sound::of(&(Arc::new(path.clone()) as _), Cut::default());
+        let _ = fs::remove_file(&path);
+        sound.unwrap()
+    }
+
+    /// A sound with these samples for the left, and their negatives for the right.
+    fn source(rate: u32, loops: bool, samples: &[f32]) -> Source {
+        let both: Vec<f32> = samples.iter().flat_map(|&of| [of, -of]).collect();
+        let kernel = Arc::new(Kernel::of(rate, RATE));
+        Source::of(sound(2, rate, &both), kernel, samples.len() as f64, loops)
+    }
+
+    pub(crate) fn sine(count: usize, hertz: f32, rate: u32) -> Vec<f32> {
         let sample = |k: usize| (TAU * ((k as f32 * hertz / rate as f32) % 1.0)).sin() * 0.5;
         (0..count).map(sample).collect()
     }
 
     /// Plays ticks at a device that takes so many samples at once, and whose clock runs faster by a part.
-    struct Run {
-        mixer: Mixer,
-        played: Vec<[f32; 2]>,
-        block: usize,
-        faster: f64,
+    pub(crate) struct Run {
+        pub(crate) mixer: Mixer,
+        pub(crate) played: Vec<[f32; 2]>,
+        pub(crate) block: usize,
+        pub(crate) faster: f64,
     }
 
     impl Run {
-        fn new() -> Run {
+        pub(crate) fn new() -> Run {
             Run {
                 mixer: Mixer::new(RATE),
                 played: Vec::new(),
@@ -551,7 +642,7 @@ mod tests {
             });
         }
 
-        fn until(&mut self, time: f64) {
+        pub(crate) fn until(&mut self, time: f64) {
             while self.now() < time {
                 let mut samples = vec![[0.0; 2]; self.block];
                 self.mixer.mixes(self.now(), &mut samples);
@@ -569,7 +660,7 @@ mod tests {
             }
         }
 
-        fn left(&self) -> Vec<f32> {
+        pub(crate) fn left(&self) -> Vec<f32> {
             self.played.iter().map(|sample| sample[0]).collect()
         }
     }
@@ -582,6 +673,7 @@ mod tests {
             time,
             behind,
             factor: [1.0; 2],
+            sides: [[[1.0, 0.0], [0.0, 1.0]]; 2],
         }
     }
 
@@ -595,7 +687,7 @@ mod tests {
     }
 
     /// The greatest step from one sample to the next.
-    fn step(of: &[f32]) -> f32 {
+    pub(crate) fn step(of: &[f32]) -> f32 {
         let steps = of.windows(2).map(|two| (two[1] - two[0]).abs());
         steps.fold(0.0, f32::max)
     }
@@ -663,6 +755,21 @@ mod tests {
         assert!(far < 0.01, "{far}");
     }
 
+    /// What lies above half the rate of the device would come back as another tone, also where each of its samples lies at
+    /// one of the file.
+    #[test]
+    fn a_tone_too_high_for_the_device_is_not_heard() {
+        let source = source(96_000, false, &sine(16, 30_000.0, 96_000).repeat(6_000));
+        let mut run = Run::new();
+        for k in 0..45 {
+            run.tick(k, 0.002, plays(&source, k));
+        }
+        // Its begin is a stroke, which has every tone in it.
+        let left = &run.left()[9_600..];
+        let loud = left.iter().fold(0.0_f32, |loud, of| loud.max(of.abs()));
+        assert!(loud < 0.001, "{loud}");
+    }
+
     #[test]
     fn a_device_with_another_clock_stays_with_the_pictures() {
         for faster in [5e-4, -5e-4] {
@@ -686,7 +793,7 @@ mod tests {
     }
 
     /// How many samples in a row are silent at most, from the first one on that is not.
-    fn silence(of: &[f32]) -> usize {
+    pub(crate) fn silence(of: &[f32]) -> usize {
         let sounds = of.iter().skip_while(|of| **of == 0.0);
         let (mut most, mut now) = (0, 0);
         for sample in sounds {
@@ -774,6 +881,46 @@ mod tests {
         let left = run.left();
         let first = left.iter().position(|of| *of != 0.0).unwrap();
         assert!(left[first..].iter().all(|of| *of == 0.5));
+    }
+
+    /// STEREO-54, STEREO-62.
+    #[test]
+    fn where_it_is_changes_in_a_line() {
+        let source = source(RATE, false, &vec![1.0; 48_000]);
+        // From the tick 10 on it goes from one place to another, for so many ticks.
+        let played = |ticks: u32, late: f64| {
+            let mut run = Run::new();
+            for k in 0..40 {
+                let sides = |k: u32| {
+                    let on = (k.max(9) - 9).min(ticks) as f32 / ticks as f32;
+                    [[1.0 - 0.75 * on, 0.5 * on], [0.0, 1.0]]
+                };
+                let mut voices = plays(&source, k);
+                voices[0].sides = [sides(k.max(1) - 1), sides(k)];
+                run.tick(k, if k % 2 == 1 { late } else { 0.0 }, voices);
+            }
+            let first = run.left().iter().position(|of| *of > 0.0).unwrap();
+            run.played.split_off(first)
+        };
+        let slow = played(20, 0.0);
+        for (k, sample) in slow[..24_000].iter().enumerate() {
+            // The first tick waits, and the right of the file is the negative of its left.
+            let on = ((k as f32 - 9.0 * 800.0) / (20.0 * 800.0)).clamp(0.0, 1.0);
+            for (sample, expected) in sample.iter().zip([1.0 - 0.75 * on, 0.5 * on - 1.0]) {
+                assert!(
+                    (sample - expected).abs() < 0.003,
+                    "{k}: {sample} {expected}"
+                );
+            }
+        }
+        for (ticks, late, most) in [(1, 0.0, 0.003), (4, 0.75 * TICK, 0.01)] {
+            for side in [0, 1] {
+                let samples = played(ticks, late);
+                let samples: Vec<f32> = samples.iter().map(|of| of[side]).collect();
+                assert!(step(&samples) < most, "{ticks}: {}", step(&samples));
+                assert_eq!(samples[24_000], [0.25, -0.5][side]);
+            }
+        }
     }
 
     #[test]

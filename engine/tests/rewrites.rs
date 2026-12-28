@@ -213,28 +213,31 @@ fn a_hold_when_gives_a_place_the_name_of_its_branch_alone() {
     assert_eq!(beside, answer("(let [x (random 1)] (= x x))"));
 }
 
-/// SWAP-53 says which value a `hold-when` has after a swap that puts another one around it, and the engine does not
-/// follow that yet (#827); where a swap changes nothing between them, each keeps its own (SWAP-08).
+/// SWAP-53: a `hold-when` keeps its value when a swap puts another one around it or takes that one away. While the other
+/// one is open, no swap is seen, and one that opens later shows the value that was held. Where a swap changes nothing
+/// between them, each keeps its own (SWAP-08).
 #[test]
-fn a_swap_that_puts_a_hold_when_around_another_stops() {
+fn a_hold_when_keeps_its_value_when_a_swap_puts_another_around_it() {
     let of = |body: &str| format!("(let [t (+ (prev t 0) 1)] {body})");
     let inner = "(hold-when (< t 3) t :init 0)";
-    let both = format!("(hold-when (= t 9) {inner} :init 9)");
-    let (inner, both) = (of(inner), of(&both));
-    let swap = |from: &str, to: &str| answer(&format!("{from}\n;; === swap 3\n{to}"));
-    for (from, to) in [(&inner, &both), (&both, &inner)] {
-        let outcome = swap(from, to);
-        assert!(matches!(outcome, Outcome::Stop { .. }), "{outcome:?}");
-    }
+    let open = format!("(hold-when (< t 99) {inner} :init 9)");
+    let both = format!("(hold-when (= t {TICKS}) {inner} :init 9)");
     // Another two in each other stand beside it before and after.
     let beside = "(hold-when (= t 8) (hold-when (< t 4) t :init 0) :init 5)";
-    let two = |first: &str| of(&format!("(if (< t 7) {first} {beside})"));
-    let outer = format!(
-        "(hold-when (= t 9) {inner} :init 9)",
-        inner = "(hold-when (< t 3) t :init 0)"
-    );
-    let outcome = swap(&two("(hold-when (< t 3) t :init 0)"), &two(&outer));
-    assert!(matches!(outcome, Outcome::Stop { .. }), "{outcome:?}");
+    let two = |first: &str| of(&format!("(if (= t 7) {beside} {first})"));
+    let swap = |from: &str, to: &str| answer(&format!("{from}\n;; === swap 3 confirm\n{to}"));
+    let ticks = |outcome: Outcome| match outcome {
+        Outcome::Values { ticks, .. } => ticks,
+        _ => panic!("{outcome:?}"),
+    };
+    for within in [&of as &dyn Fn(&str) -> String, &two] {
+        let [inner, open, both] = [inner, &open, &both].map(within);
+        let held = ticks(answer(&inner));
+        assert_eq!(held, ticks(swap(&inner, &open)), "{open}");
+        assert_eq!(held, ticks(swap(&open, &inner)), "{open}");
+        assert_eq!(held.last(), ticks(swap(&inner, &both)).last(), "{both}");
+    }
+    let (inner, both) = (of(inner), of(&both));
     for version in [&inner, &both] {
         assert_eq!(swap(version, version), answer(version));
     }
