@@ -647,7 +647,7 @@ def frame(place, p, name=None):
     if (head_of(there) == 'for-each') != isinstance(place[cut], tuple):
         return None                                      # an element finds no body of an operator, nor the reverse
     inner = p.once((here.path, place[cut]), lambda: pair_inside(p, here, there, place[cut]))
-    step = place[cut:cut + 1 + isinstance(place[cut], tuple)]
+    step = place[cut:cut + isinstance(place[cut], tuple)] + (AT,)     # not that of A, which knows the call in A (way_to)
     f = frame(place[cut + len(step):], inner, name)
     return f and (f[0], there.path + step + f[1], f[2])
 
