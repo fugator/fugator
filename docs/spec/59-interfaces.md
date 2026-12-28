@@ -123,7 +123,7 @@ def scan_instance(node, scope, owner, facts):
         return not_given(node, scope, owner, facts)
     facts.note('instance-forms', node)
     for m, params, body in parts[2]:
-        frame = Frame([Binding(n.text, n.line, m.path, i) for i, n in enumerate(map(parameter_named, params)) if n is not None], len(params))
+        frame = Frame([bound_as(n, m.path, i) for i, n in enumerate(map(parameter_named, params)) if n is not None], len(params))
         facts.bindings.extend(frame.bindings)
         for e in body:
             scan(e, scope + (frame,), None, facts)
@@ -526,7 +526,9 @@ def variable_has(interface):
 def wants_where(interface, whole, node, t):
     """E-TYP-13 at the defop the node stands in, with the suggestion of every interface it lacks there (IFACE-03): one
     finding per line, that of the first defop there, whose text grows with each interface; a :where not written so has
-    its finding already (IFACE-06)."""
+    its finding already (IFACE-06). An instance has no :where (NR-249)."""
+    if any(lies_in(node.path, form.path) for form in t.facts.notes.get('instance-forms', [])):
+        leave_open(t.facts, 'NR-249', f'{interface} für {whole.name} in Zeile {node.line}')
     for d, b in t.facts.notes.get('defops', []):
         written = option_value(d, ':where')
         if lies_in(node.path, d.path) and (written is None or where_parts(written) is not None):
@@ -578,19 +580,16 @@ def where_holds(interface, typ, node, t):
         whole = seen(typ, t)
         if stands_for_any(whole, t):
             note_yes(interface, interface in HAS, whole, node, t)
-            for d, b in t.facts.notes.get('defops', []):
-                if lies_in(node.path, d.path) and not named_in_where(interface, whole, node, t):
-                    wants_where(interface, whole, d, t)
+            if not named_in_where(interface, whole, node, t):
+                wants_where(interface, whole, node, t)
         elif not has_instance(whole):
-            lacking = f'es gibt keine Instanz ({interface} {show_type(whole)})'
+            lacking, inside = f'es gibt keine Instanz ({interface} {show_type(whole)})', has_instance(in_a_body(whole))
             if interface == 'Lerp' and shape(whole):
                 where_holds(interface, whole.args[0], node, t)          # that of the texels is enough (FADE-52)
-            elif shape(whole) == 'GpuValue' and has_instance(seen(whole.args[0], t)):
-                t.sides.append((node, lacking, 'E-TYP-12'))              # in a GPU body it is the same type (GPU-79)
-            elif has_instance(whole) is None:
+            elif not inside and has_instance(whole) is None:
                 leave_open(t.facts, 'library', f'{interface} an {show_type(whole)} in Zeile {node.line}')
             else:
-                t.report('E-TYP-12', node.line, lacking)
+                t.lacking(lacking, node, inside)
 
     def has_instance(whole):
         """None where only the library knows."""
@@ -706,6 +705,13 @@ def instances_in(trees):
     return uses | {call: types for call, types in second.items() if types is not None}, facts.notes.get('instance-of', {}), facts.notes.get('interface-sigs', {}), asks
 
 
+def instance_for(interface, typ, table):
+    """The instance the program writes for this type, or None. In a GPU body a value on the GPU counts as its texel, as a part of
+    another type too (GPU-79); on the top level the checker reports a type that has only that one (where_holds), save a raster, which mixes texel by texel
+    (interpolated)."""
+    return table.get((interface, show_type(typ)), table.get((interface, show_type(in_a_body(typ)))))
+
+
 def named_there(node):
     """The name at a use: the head of a call, or the name as a value."""
     return node.items[0] if is_call(node) else node
@@ -749,11 +755,10 @@ class Method:
     def at(self, node):
         table, sigs = instances_in(self.trees)[1:3]
         typ = type_at(node.path, sigs[self.interface][0], self.trees)
-        typ = show_type(typ.args[0] if shape(typ) == 'GpuValue' else typ)
-        if ANY in parts_of(type_at(node.path, sigs[self.interface][0], self.trees)):    # which method it is, the hole leaves open (HOLE-03)
+        if ANY in parts_of(typ):                         # which method it is, the hole leaves open (HOLE-03)
             raise Missing(HOLE, node)
-        assert (self.interface, typ) in table, f'{self.name} in Zeile {node.line}: keine Instanz für {typ}; der Prüfer meldet E-TYP-12'
-        inst = table[(self.interface, typ)]
+        inst = instance_for(self.interface, typ, table)
+        assert inst is not None, f'{self.name} in Zeile {node.line}: keine Instanz für {show_type(typ)}; der Prüfer meldet E-TYP-12'
         return Bound(next(m for m, params, body in instance_parts(inst)[2] if m.items[0].text == self.name), self.env, self.trees)
 
 
@@ -797,14 +802,22 @@ def method_calls(facts):
         if node is None or place not in notes.get('instantiated', {}):
             continue
         typ = resolved(notes['instantiated'][place][node.items[2].items[0].text])
-        typ = resolved(typ.args[0]) if shape(typ) == 'GpuValue' else typ
+        taken = instance_for(node.items[1].text, typ, notes['instance-of'])
         found.append((call, [m for inst, own in notes.get('instances-typed', []) if inst.items[1].text == node.items[1].text
-                             and (is_variable(typ) or show_type(own) == show_type(typ))
+                             and (is_variable(typ) or inst is taken)
                              for m, *_ in instance_parts(inst)[2] if m.items[0].text == name.name]))
     return found
 
 
 METHOD_CALLS.append(method_calls)
+
+
+def choosing(use, types, facts):
+    """Of the types that a use fixes for the type variables of what it names, those that choose where it leads: of a method
+    only that of the parameter of its interface (IFACE-11), whatever further type variables it has."""
+    homes = {node.path: node for node in facts.notes.get('interfaces', [])}
+    home = homes.get(use.binding.place) if use.binding is not None else None
+    return types if home is None else {name: typ for name, typ in types.items() if name == home.items[2].items[0].text}
 
 
 def may_mean(use, method, facts):
@@ -817,7 +830,7 @@ def may_mean(use, method, facts):
         return any(lies_in(method.path, inst.path) for typ in wanted for inst in instances_at('Lerp', typ, facts.notes['instance-of'], facts.notes['fields']))
     name, uses, table = use.binding.name, facts.notes.get('instantiated', {}), facts.notes.get('instance-of', {})
     fresh = uses.get(use.path) or uses.get(use.path[:-1]) or {}          # a name as a value, or the head of a call
-    shown = [show_type(resolved(typ)) for typ in fresh.values()]
+    shown = [show_type(as_there) for typ in choosing(use, fresh, facts).values() for as_there in (typ, in_a_body(typ))]
     met = [inst for (interface, typ), inst in table.items() if typ in shown and any(m.items[0].text == name for m, _, _ in instance_parts(inst)[2])]
     return not met or any(lies_in(method.path, inst.path) for inst in met)
 
@@ -830,8 +843,9 @@ def instances_at(interface, typ, table, fields, met=()):
     a pair or a record those of its parts, as Lerp mixes them (IFACE-28, FADE-52). table: the instances by interface and
     type; fields: the types of the fields of each record."""
     typ = resolved(typ)
-    if (interface, show_type(typ)) in table:
-        return [table[(interface, show_type(typ))]]
+    own = instance_for(interface, typ, table)
+    if own is not None:
+        return [own]
     if isinstance(typ, Var) or typ in met:               # a record that holds itself has its finding (TYPE-11)
         return []
     parts = typ.args if shape(typ) or typ.name == 'Pair' else fields.get(typ.name, {}).values()
@@ -967,7 +981,7 @@ def not_free_of_environment(facts):
         for m, params, body in methods:
             sites = [(line, f'{what} in Zeile {line}') for line, what in cells_in_body(m, facts)]
             sites += [(e.line, f'(entered?) in Zeile {e.line}') for e in facts.notes.get('entered', [])
-                      if lies_in(e.path, m.path) and not branch_between(m, e, facts)]
+                      if lies_in(e.path, m.path) and not branch_between(m, e, facts) and not element_between(m, e)]    # else it is among the cells
             sites += [(line, f'{what} in Zeile {line}') for line, path, what in readings(facts) if lies_in(path, m.path)]
             for use, defop in operator_names(facts):
                 what = way_to_cell(defop, facts) or way_to_read(defop, facts)
@@ -1042,6 +1056,8 @@ Der Weg führt auch über den bloßen Namen eines Operators im Innern eines ande
 ![[IFACE-16]]
 
 ![[NR-96]]
+
+![[NR-249]]
 
 ![[IFACE-17]]
 

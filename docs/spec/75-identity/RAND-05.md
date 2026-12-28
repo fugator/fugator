@@ -118,14 +118,6 @@ def hashed(typ, t):
 ALWAYS.update({'hash': INT, 'hash-float': FLOAT, 'random': FLOAT, 'random2': VEC2, 'random3': VEC3})
 
 
-def in_a_body(typ):
-    """The type as a GPU body takes it, where a value on the GPU counts as its texel (GPU-79), as a part of a pair too."""
-    whole = resolved(typ)
-    if isinstance(whole, Var):
-        return whole
-    return in_a_body(whole.args[0]) if shape(whole) == 'GpuValue' else replace(whole, args=tuple(in_a_body(a) for a in whole.args))
-
-
 def hash_typed(head, node, t, least):
     """The type of a call of hash, hash-float or random, which it has whatever its arguments are: each a type hash
     computes from, else E-TYP-09, over a collection too (P12)."""

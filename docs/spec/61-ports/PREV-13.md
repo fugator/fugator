@@ -90,6 +90,13 @@ Was `merge` ergibt, hat für den Prüfer des Modells jeden Typ ([[73-library]]).
 (count (prev (merge (port takt e) (port takt e)) (list Int)))
 ```
 
+Was ein Loch noch sagen wird, können Events sein oder nicht ([[TYPE-35]]); dann hat das `prev` keinen Befund:
+
+```fuga finding=W-ZUSTAND-03@2 value=_,_ unfinished=2,2
+(defisland takt :tick 60 :out [(e (Events Int))] (send 1 -> e))
+(prev (fold _ (port takt e) (fn [a x] a)) _)
+```
+
 Steht ein solches `prev` über einem Ausdruck ohne Namen im Zweig eines `if`, der nicht läuft, schreibt niemand seine Zelle, und das Modell gibt einen Wert, wo der Satz `E-ZUSTAND-01` verlangt; ein bekannter Mangel ([[PORT-05]]).
 
 ## Modell

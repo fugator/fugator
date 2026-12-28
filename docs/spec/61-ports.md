@@ -85,7 +85,7 @@ def type_read(node, t):
             t.at_end.append(lambda: t.give_up(port))
     if port is None:
         start = ANY if init is None else type_of(init, t)
-        return t.hole(node) if open_way else unseen_type((island, names[-1].text), start, events, t)
+        return t.hole(node) if open_way else unseen_type((island, names[-1].text), lambda: start, events, t)
     if init is not None:
         init_type(port, init, f'das :init am Leser von {names[-1].text}', t)
     if open_way and (entry is not None or island == 'main') and not of_events(port):
@@ -103,13 +103,13 @@ Ein Programm, das mit `port` von `main` oder von einem Trigger liest, liest der 
 ```python
 def unseen_type(port, start, events, t):
     """The type of what a reader reads of main or a trigger, or of a device where the checker does not know it (UNTYPED),
-    port being (island, name): any type, or events of any type; in a further typing (typed_readers) the type given there, or start where none is: for merge
-    (73-library) that of an argument."""
+    port being (island, name): any type, or events of any type; in a further typing (typed_readers) the type given there, or what start gives where none is: for
+    merge (73-library) that of its arguments."""
     t.facts.notes.setdefault('unseen-reads', set()).add(port)
     given = t.facts.notes.get('given-types', {})
     if port not in given:
         return SOME_EVENTS if events else ANY
-    seen = given[port] or start
+    seen = given[port] or start()
     return Con('Events', (seen,)) if events else seen
 
 
@@ -183,7 +183,7 @@ def differs(first, second):
     def kind(v):
         return INT if resolved(v) == ANY else resolved(v)     # what nothing fixes is an Int in the run (NUM-08)
     kinds = {n.path: kind(v) for n, v in second.literals}
-    return ([f'{code} in Zeile {line}' for code, line in first.found.keys() ^ second.found.keys()]
+    return ([f'{f.code} in Zeile {f.line}' for at, f in (first.found | second.found).items() if not (at in first.found and at in second.found)]
             + [f'{n.text} in Zeile {n.line}' for n, v in first.literals if kind(v) != kinds[n.path]]
             + [f'der for-each in Zeile {n.line}' for n in first.facts.notes.get('for-eachs', []) if unit_in_one(n, first, second)]
             + cases_apart(first, second))
@@ -1088,6 +1088,11 @@ def all_read(pairs):
     return how is not None and is_keyword(how) and how.text == ':all'
 
 
+def reads_port(node, facts):
+    """Is this a read of a port, and no call of what a binding calls port (LET-08)?"""
+    return any(node is read for read in facts.notes.get('port-reads', []))
+
+
 def events_read(node, heads):
     """Does this read of a port give events?"""
     (q, n), pairs = read_parts(node, 2)
@@ -1104,11 +1109,12 @@ def has_events(node, facts, heads, seen=()):
     if unchecked(node, facts):
         return False                                     # like a hole (FIND-03, FIND-12)
     head = node.items[0].text if is_call(node) else None
-    if head == 'port':
+    if reads_port(node, facts):
         return events_read(node, heads)
     if is_name(node):
         b = next((u.binding for u in facts.uses if u.path == node.path), None)
-        return False if b is None else bound_events(b, facts, heads, seen)
+        found = False if b is None else bound_events(b, facts, heads, seen)
+        return False if found is None and out_of_a_hole(node, b, facts, heads, seen) else found
     if head == 'if':
         return either([has_events(x, facts, heads, seen) for x in node.items[2:]])
     if head == 'match':
@@ -1117,10 +1123,20 @@ def has_events(node, facts, heads, seen=()):
         return has_events(node.items[-1], facts, heads, seen)
     if not is_call(node) or all(has_events(x, facts, heads, seen) is False for x in node.items[1:]):
         return False
-    typ = resolved(typing(facts).types.get(node.path, ANY))
+    typ, hangs = resolved(typing(facts).types.get(node.path, ANY)), typing(facts).hangs
+    if node.path in hangs and (is_blank(node.items[0]) or any(
+            hangs.get(x.path) is hangs[node.path] and has_events(x, facts, heads, seen) is False for x in node.items[1:])):
+        return False                                     # only a hole says its type: a function there, or an argument of the same type (TYPE-35)
     if typ == ANY or not isinstance(typ, Con) or typ.name != 'Events' and '(Events' in show_type(typ):
         return None                                      # also a value with events in it, such as (Some es)
     return typ.name == 'Events'
+
+
+def out_of_a_hole(node, b, facts, heads, seen):
+    """Is this an element of what a for-each goes over, and nothing but a hole says of which type? It may be none that holds events."""
+    owner = tree_at(facts, b.place)
+    return node.path in typing(facts).hangs and is_call(owner) and owner.items[0].text == 'for-each' and all(
+        has_events(c, facts, heads, seen) is False for name, c in each_parts(owner)[0])
 
 
 def bound_events(b, facts, heads, seen):
@@ -1159,7 +1175,7 @@ def events_in_every_when(facts):
             leave_open(facts, 'signatures', f'ob der Körper des every-when in Zeile {w.line} Events liest')
 ```
 
-Über Events ist jeder solche Zustand ein Fehler ([[EACH-31]], [[EACH-32]]), auch mit `:key`. Ob eine Sammlung Events sind, sagt der Text, wo der Prüfer ihm folgen kann: an einem Leser, am Namen eines Eingangs oder eines `let`, an den Zweigen eines `if` oder `match`, am letzten Ausdruck eines `let` und an der Sammlung eines `for-each` ([[EACH-03]]). An allem anderen, auch an einem Feld, sagt es der Typ ([[54-types]]), und wo der Prüfer ihn nicht kennt, hält das Modell an (Kasten `signatures` in [[20-expressions]]). Eine falsch geschriebene Form sagt es nicht und gibt keinen Befund ([[FIND-12]]). Mehrere Zustände in einer Zeile sind für jede der zwei Regeln ein Befund.
+Über Events ist jeder solche Zustand ein Fehler ([[EACH-31]], [[EACH-32]]), auch mit `:key`. Ob eine Sammlung Events sind, sagt der Text, wo der Prüfer ihm folgen kann: an einem Leser, am Namen eines Eingangs oder eines `let`, an den Zweigen eines `if` oder `match`, am letzten Ausdruck eines `let` und an der Sammlung eines `for-each` ([[EACH-03]]). An allem anderen, auch an einem Feld, sagt es der Typ ([[54-types]]), und wo der Prüfer ihn nicht kennt, hält das Modell an (Kasten `signatures` in [[20-expressions]]). Sagt ihn erst ein Ausdruck in einem Loch (`hangs` in [[54-types]]), ist das kein Fehler, und das Modell hält nicht an ([[TYPE-35]]); wo ein Aufruf aber neben dem Loch Events nimmt und nicht vom Typ eines seiner anderen Argumente ist, sieht es das nicht und hält an. Eine falsch geschriebene Form sagt es nicht und gibt keinen Befund ([[FIND-12]]). Mehrere Zustände in einer Zeile sind für jede der zwei Regeln ein Befund.
 
 ```python
 def shows_events(node, facts, seen=()):
@@ -1167,7 +1183,7 @@ def shows_events(node, facts, seen=()):
     heads, head = island_heads(facts.top), node.items[0].text if is_call(node) else None
     if unchecked(node, facts):
         return False                                     # like a hole (FIND-03, FIND-12)
-    if head == 'port':
+    if reads_port(node, facts):
         return events_read(node, heads)
     if head == 'if':
         return either([shows_events(x, facts, seen) for x in node.items[2:]])
@@ -1183,9 +1199,8 @@ def shows_events(node, facts, seen=()):
     typ = resolved(typing(facts).types.get(node.path, ANY))
     if typ != ANY:                                       # one that nothing fixes is that of a fn nobody uses (FN-08)
         return isinstance(typ, Con) and typ.name == 'Events'
-    if any(lies_in(hole.path, node.path) for hole in facts.notes.get('holes', [])):
-        return False                                     # a hole does not say it, and that is no fault (TYPE-35)
-    return None if b is None else bound_events(b, facts, heads, seen)
+    beside = node.path in typing(facts).hangs or any(lies_in(hole.path, node.path) for hole in facts.notes.get('holes', []))
+    return False if beside and has_events(node, facts, heads) is False else None      # a hole does not say it, and that is no fault (TYPE-35)
 
 
 def over_events(states, facts):
@@ -1316,7 +1331,7 @@ def outside_events(node, facts, heads, seen=()):
     if unchecked(node, facts):
         return False                                     # like a hole (FIND-03, FIND-12)
     head = node.items[0].text if is_call(node) else None
-    if head == 'port':
+    if reads_port(node, facts):
         return events_read(node, heads) and sent_from_outside(read_parts(node, 2)[0][0].text, heads)
     if is_name(node):
         b = next((u.binding for u in facts.uses if u.path == node.path), None)
@@ -1394,7 +1409,7 @@ def outside_state(facts, heads):
         unclear += [n] if got is None else []
     for n in event_places(facts) + [call for call, head in facts.notes.get('calls', [])]:
         if any(lies_in(n.path, c) for c in cells):
-            got = outside_events(n, facts, heads) if not is_call(n) or n.items[0].text == 'port' else reads_outside(n, facts, heads)
+            got = outside_events(n, facts, heads) if not is_call(n) or reads_port(n, facts) else reads_outside(n, facts, heads)
             found += [n] if got else []
             unclear += [n] if got is None else []
     for group in (found, unclear):
@@ -1522,10 +1537,13 @@ class Turn:
     islands: object = None
 
     def enter(self, env, run):
+        """What the names in the body stand for: the inputs, and around them what the head and the operators see (PORT-20)."""
+        inside = Env(dict(env.values), dict(env.places))
         for e in entries(self.head, ':in') if self.head else ():
-            place = self.head.name.path                   # the cell of an input belongs to its island (PREV-02)
-            env.values[e.name.text] = kept_in((place, e.name.text), tried(read_entry, self, e, env, run), run)
-            env.places[e.name.text] = place
+            word, place = e.node.items[0].text, self.head.name.path      # the cell of an input belongs to its island (PREV-02)
+            inside.values[word] = kept_in((place, word), tried(read_entry, self, e, env, run), run)
+            inside.places[word] = place
+        return inside
 
     def leave(self, run):
         if self.islands:                                  # a tick of main that runs alone keeps nothing for a swap
