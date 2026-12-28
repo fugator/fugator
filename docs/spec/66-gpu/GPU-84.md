@@ -193,7 +193,16 @@ Ist der Delegate der Name eines Operators, zählt, was dessen Aufruf gibt, nicht
 (generate (rel 1.0) matt)
 ```
 
-Ebenso, wo der String erst durch den Aufruf eines Operators mit einer Typvariable kommt:
+Ein Loch in der zweiten ändert daran nichts, denn was hineinkommt, kann seinen Fehler selbst haben ([[FIND-17]]):
+
+```fuga finding=E-GPU-04@2 unfinished=3 size=2x1
+(let [h (fn [f] (generate (rel 1.0) f))
+      a (h (fn [p] (append [p.uv.x] [1.0])))
+      b (h (fn [p] _))]
+  1)
+```
+
+An der Funktion steht der Fehler auch, wo der String erst durch den Aufruf eines Operators mit einer Typvariable kommt:
 
 ```fuga finding=E-GPU-04@2 size=2x1
 (defop fest [(x t)] -> (Fn [a] t)
@@ -245,9 +254,10 @@ def has_a_code(node, facts):
 
 
 def may_give(node, wrong, t):
-    """Is what this expression gives the wrong texel? A type variable can stand for it; a number beside it is another fault."""
+    """Is what this expression gives the wrong texel? A type variable can stand for it; a number beside it is another fault,
+    and what comes into a hole may have a code (FIND-17)."""
     typ = final_type(node, t)
-    return is_variable(typ) or typ.name == wrong.name
+    return not is_blank(node) and (is_variable(typ) or typ.name == wrong.name)
 
 
 @rule('GPU-84')
