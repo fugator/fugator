@@ -14,6 +14,8 @@ const STEEP: f64 = 9.0;
 pub(crate) struct Kernel {
     /// How many samples count on each side.
     pub(crate) half: usize,
+    /// The other rate is no lower, so that at a sample of the first one stands just that.
+    pub(crate) keeps: bool,
     /// For each place between two samples the weights of `2 * half` of them; the last row is that of the next one.
     weights: Vec<f32>,
 }
@@ -35,7 +37,11 @@ impl Kernel {
             let sum: f64 = row.iter().sum();
             weights.extend(row.iter().map(|weight| (weight / sum) as f32));
         }
-        Kernel { half, weights }
+        Kernel {
+            half,
+            keeps: from <= to,
+            weights,
+        }
     }
 
     /// The sample at this part of the way from the sample `half - 1` of these to the next one.
