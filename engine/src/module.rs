@@ -535,17 +535,47 @@ pub(crate) struct Named {
     pub(crate) uses: Vec<String>,
 }
 
+impl Named {
+    fn of(module: &Module<'_>) -> Named {
+        let uses = module.uses.iter().flat_map(|used| &used.modules);
+        Named {
+            name: module.name.map(str::to_string),
+            uses: uses.map(|name| name.to_string()).collect(),
+        }
+    }
+}
+
 /// The modules of a text; none where it cannot be read.
 pub(crate) fn named(text: &str) -> Option<Vec<Named>> {
     let tree = read::read(text).ok()?;
     let modules = View { tree: &tree }.pieces(text, tree.tops()).ok()?;
-    let named = modules.iter().map(|of| Named {
-        name: of.name.map(str::to_string),
-        uses: (of.uses.iter().flat_map(|used| &used.modules))
-            .map(|name| name.to_string())
-            .collect(),
-    });
-    Some(named.collect())
+    Some(modules.iter().map(Named::of).collect())
+}
+
+/// A file as one module, where a program has more than its own file.
+pub(crate) struct InAFile {
+    pub(crate) named: Named,
+    /// Whether it is that module and nothing else. A file with a second `module`, whatever divides the two, or with
+    /// something before the first one, is no module: a recording has all of a program in itself.
+    pub(crate) is_whole: bool,
+    /// The names of all modules in it.
+    pub(crate) names: Vec<String>,
+}
+
+/// This text as one module; none where it cannot be read.
+pub(crate) fn in_a_file(text: &str) -> Option<InAFile> {
+    let text = crate::block::undivided(text);
+    let tree = read::read(&text).ok()?;
+    let view = View { tree: &tree };
+    let is_one = |of: &usize| tree.head(*of) == Some("module");
+    let modules: Vec<usize> = tree.tops().iter().copied().filter(is_one).collect();
+    let name = |&of: &usize| tree.call_of(of)?.get(1).map(|&name| view.text(name));
+    let names = modules.iter().filter_map(name).map(str::to_string);
+    Some(InAFile {
+        named: Named::of(&view.module(0, tree.tops().to_vec()).ok()?),
+        is_whole: modules.len() == 1 && tree.tops().first() == modules.first(),
+        names: names.collect(),
+    })
 }
 
 /// The places in the text of a program where a word with the prefix of a module of the library means what that one
