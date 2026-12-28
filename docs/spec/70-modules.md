@@ -20,15 +20,15 @@ Eingebaut heißen hier die Namen aus kern 1.3, die Fälle `Ok`, `Err`, `Some` un
 
 Ein Beispiel aus mehreren Modulen steht in einem Block: Eine Zeile `;; ---` trennt die Module, das erste ist das Wurzelmodul, und die Zeilen zählen durch den ganzen Block ([[ADR-0075]] Satz 1). Für Fuga ist die Zeile ein Kommentar. Einen solchen Block geben die Werkzeuge dem Leser als `Block`: `spec.py` jedes Beispiel und jedes Programm von `run`, der Treiber des Korpus jede Datei mit den Modulen, die sie erreicht. Jeden anderen Text liest der Leser als ein Modul. Ein Modul hinter der ersten Trennzeile eines Blocks, das kein `(module …)` hat, könnte kein `use` erreichen; ein solcher Block ist falsch geschrieben, und das Modell lehnt ihn ab.
 
-Der Leser macht aus den Modulen eines Programms die Bäume eines Programms ([[10-reading]], `PROGRAMS`). Er nimmt das Wurzelmodul und jedes Modul, das `use` von dort erreicht ([[MOD-33]]), in der Folge des Blocks. Hat das Programm mehr als ein Modul, gibt er jedem Namen, den ein Modul definiert, seinen Namen im Programm: den Namen mit dem seines Moduls in geschweiften Klammern, `glow{fx}`, im Wurzelmodul `glow{0}`; ist der Name des Moduls keiner ([[MOD-36]]) oder schon vergeben ([[MOD-41]]), steht dort seine Nummer. So heißt er in jeder Fassung gleich, auch wenn Fassung B ein Modul mehr hat als Fassung A, und ein Swap findet, was denselben Namen hat ([[69-swap]]); hat nur eine der Fassungen eines Blocks mehrere Module, gilt es deshalb für alle (`Block.many`). Kein Wort eines Texts trägt eine geschweifte Klammer ([[READ-01]]), also trifft kein solcher Name einen geschriebenen. Den Namen einer Island lässt er, wie er ist; er ist im Programm eindeutig ([[MOD-15]]). Dann schreibt er in jedem Modul jedes Wort um, das einen solchen Namen meint, so wie das Modul ihn sieht: einen eigenen, einen, den `use` bringt, oder einen mit Vorsatz. Was nach den Regeln keinen Namen des Programms meint, bleibt, wie es ist. Ein Ausdruck auf oberster Ebene eines Moduls, das nicht das Wurzelmodul ist, kommt nicht ins Programm; [[MOD-25]] meldet ihn. Alle anderen Kapitel sehen danach ein Programm, wie es in einer Datei stünde, mit den Zeilen des Blocks.
+Der Leser macht aus den Modulen eines Programms die Bäume eines Programms ([[10-reading]], `PROGRAMS`). Er nimmt das Wurzelmodul und jedes Modul, das `use` von dort erreicht ([[MOD-33]]), in der Folge des Blocks. Hat das Programm mehr als ein Modul, gibt er jedem Namen, den ein Modul definiert, seinen Namen im Programm: den Namen mit der Nummer des Moduls in geschweiften Klammern, `glow{1}`. Kein Wort eines Texts trägt eine geschweifte Klammer ([[READ-01]]), also trifft kein solcher Name einen geschriebenen. Den Namen einer Island lässt er, wie er ist; er ist im Programm eindeutig ([[MOD-15]]). Dann schreibt er in jedem Modul jedes Wort um, das einen solchen Namen meint, so wie das Modul ihn sieht: einen eigenen, einen, den `use` bringt, oder einen mit Vorsatz. Was nach den Regeln keinen Namen des Programms meint, bleibt, wie es ist. Ein Ausdruck auf oberster Ebene eines Moduls, das nicht das Wurzelmodul ist, kommt nicht ins Programm; [[MOD-25]] meldet ihn. Alle anderen Kapitel sehen danach ein Programm, wie es in einer Datei stünde, mit den Zeilen des Blocks.
 
 Wo ein Wort ohne Vorsatz einen Namen meint, den das Modul nicht sieht, schreibt der Leser es trotzdem auf den Namen um, den es meinen könnte; ein Wort mit Vorsatz bleibt, wie es ist. Beide merkt er sich; der Befund steht dann bei der Regel, die ihn meldet ([[MOD-12]], [[MOD-13]], [[MOD-23]]), und was an diesem Wort hängt, bekommt keinen eigenen Befund („Was wegen der Ursache ohne Wert bleibt, steht in ihr und ist keine eigene Meldung.“, `ne-abschluss.md` 9 Punkt 2).
 
 Welchen Namen ein Wort meint, hängt an seiner Stelle im Aufruf, und in einer Kette `|>` steht das erste Wort nicht dort: In `(|> p/hell (control))` nennt `p/hell` eine Deklaration, denn die Kette schreibt `(control p/hell)` aus ([[DEFOP-31]]). Was eine Kette ist, hängt wieder an den Namen, denn eine Bindung kann `|>` verdecken ([[LET-11]]). Deshalb liest der Leser ein Programm mit Ketten mehrmals: Er setzt an die Stelle jeder Kette, die er findet, ihren Aufruf und liest die Module neu, bis er keine mehr findet; in einer Deklaration, die eine Kette ausschreibt, sieht er die nächste erst dann.
 
-Nicht umgeschrieben werden die Wörter, die keinen Namen eines Moduls nennen: das Feld eines Records oder eines Payloads, der Name einer Island, eines Ports, eines Controls und einer Deklaration, ein Ziel hinter `->` und alles in `module` und `use`. Ein Wort, das ein `let`, ein Parameter, ein Muster oder ein Eingang im Kopf einer Island bindet, schreibt der Leser im ganzen Modul gleich um; so bleibt die Bindung, was sie war ([[LET-08]], [[PORT-20]]). Danach nimmt er ihm die Klammern wieder (`own_names`), denn außerhalb seiner Form sieht es niemand, und die Stelle einer Zelle nennt ihren Namen ([[SWAP-08]]); ebenso jedem anderen kleingeschriebenen Wort, das keine Definition meint, wie einer Typvariable ([[TYPE-08]]) und dem Namen hinter `:step` ([[STEP-34]]). Der Port zu einem Eingang heißt weiter, wie er geschrieben steht (`entry_of` in [[60-islands]]).
+Nicht umgeschrieben werden die Wörter, die keinen Namen eines Moduls nennen: das Feld eines Records oder eines Payloads, der Name einer Island, eines Ports, eines Controls und einer Deklaration, ein Ziel hinter `->` und alles in `module` und `use`. Ein Wort, das ein `let`, ein Parameter, ein Muster oder ein Eingang im Kopf einer Island bindet, schreibt der Leser im ganzen Modul gleich um; so bleibt die Bindung, was sie war ([[LET-08]], [[PORT-20]]). Danach nimmt er ihm die Nummer wieder (`own_names`), denn außerhalb seiner Form sieht es niemand, und die Stelle einer Zelle nennt ihren Namen ([[SWAP-08]]); ebenso jedem anderen kleingeschriebenen Wort, das keine Definition meint, wie einer Typvariable ([[TYPE-08]]) und dem Namen hinter `:step` ([[STEP-34]]). Der Port zu einem Eingang heißt weiter, wie er geschrieben steht (`entry_of` in [[60-islands]]).
 
-Ein Wort mit Vorsatz, das einen Namen meint, schreibt der Leser auf ihn um und merkt es ihm an (`Prefixed` in [[10-reading]]): `x/pi` wird zu einem `pi`, das kein `let`, kein Parameter und kein Muster verdeckt ([[MOD-21]]). Nennt der Vorsatz ein Modul der Bibliothek (`OfLibrary`), verdeckt es auch kein eigener `defop` und keine eigene Methode ([[DEFOP-08]]); ein eigener Record oder Fall, der wie einer der Bibliothek heißt, trägt im Programm ohnehin geschweifte Klammern ([[MOD-30]]). Welcher Vorsatz es war, sieht danach niemand mehr. Wo die Fassungen eines Swaps, zwei Startwerte ([[PREV-04]]) oder eine Kante von Hand ([[STATE-17]]) nach ihrem Text verglichen werden, sind `pi` und `x/pi` zwei Texte (`as_code`), denn dort kann `pi` etwas anderes meinen.
+Ein Wort mit Vorsatz, das einen Namen meint, schreibt der Leser auf ihn um und merkt es ihm an (`Prefixed` in [[10-reading]]): `x/pi` wird zu einem `pi`, das kein `let`, kein Parameter und kein Muster verdeckt ([[MOD-21]]). Nennt der Vorsatz ein Modul der Bibliothek (`OfLibrary`), verdeckt es auch kein eigener `defop` und keine eigene Methode ([[DEFOP-08]]); ein eigener Record oder Fall, der wie einer der Bibliothek heißt, hat im Programm ohnehin eine Nummer ([[MOD-30]]). Welcher Vorsatz es war, sieht danach niemand mehr. Wo die Fassungen eines Swaps, zwei Startwerte ([[PREV-04]]) oder eine Kante von Hand ([[STATE-17]]) nach ihrem Text verglichen werden, sind `pi` und `x/pi` zwei Texte (`as_code`), denn dort kann `pi` etwas anderes meinen.
 
 ```python
 SEPARATOR = ';; ---'
@@ -36,13 +36,7 @@ SEPARATOR = ';; ---'
 
 class Block(str):
     """A text the tools give as a block of modules (ADR-0075 sentence 1); in any other text a line ;; --- is a comment
-    like every other (READ-02). many: does a version of the program have more than one module? Then the names of all of them
-    carry their marks, and a swap from one to the other finds what has the same name."""
-
-    def version(self, text):
-        out = Block(text)
-        out.many = SEPARATOR in map(str.strip, self.split('\n'))
-        return out
+    like every other (READ-02)."""
 
 
 @dataclass(eq=False)
@@ -51,7 +45,6 @@ class Module:
     forms: list           # its forms on the top level, as the reader gave them
     index: int            # its place in the block; 0 is the root module
     line: object          # the line ;; --- before it; None at the root module
-    mark: str = '0'       # what stands in braces behind the names it defines: 0 for the root module, else its own name
     places: list = field(default_factory=list)     # the places of its forms in the program, (k,) each
     dropped: list = field(default_factory=list)    # its expressions on the top level, where it is not the root (MOD-25)
     nameless: list = field(default_factory=list)   # its defops whose name is no name (NAMELESS)
@@ -63,7 +56,6 @@ class Modules:
     program: list         # the root and every module use reaches from it (MOD-33)
     forced: list          # (code, place, word, module) where a word means a name the module does not see
     outside: list         # the modules whose sight is not known: a use names a module that is not in the program (MOD-52)
-    many: bool            # do names carry the mark of their module?
 
 
 class Program(tuple):
@@ -86,9 +78,6 @@ def pieces(text, trees):
         m.name = text_of(form.items[1]) if form is not None and len(form.items) > 1 else None
         if m.index and form is None:
             raise ValueError(f'das {m.index + 1}. Modul des Blocks hat kein (module …), und kein use kann es erreichen')
-        if m.index:                                      # without a point, which begins a field; its number, where the name is none (MOD-36) or taken (MOD-41)
-            named = len(form.items) > 1 and module_path(form.items[1]) and m.name not in [u.name for u in out[:m.index]]
-            m.mark = m.name.replace('.', ';') if named else str(m.index)
     return out
 
 
@@ -171,12 +160,12 @@ def public(module, unique=False):
 
 
 def in_program(module, name, kind, many):
-    """The name of a definition in a program of more than one module: with the mark of its module in braces, as
+    """The name of a definition in a program of more than one module: with the number of its module in braces, as
     well as a type, a case or an interface that has the name of one of the library or of a function, which it hides
-    (MOD-30), or of one of the language, from which the checker tells it by the mark (MOD-31). An island and a
+    (MOD-30), or of one of the language, from which the checker tells it by the number (MOD-31). An island and a
     declaration keep their names (MOD-15), and so does what has the name of a core form (LET-10)."""
     hides = kind in ('type', 'case', 'interface') and (name in LIBRARY_NAMES or given(name) and not name[:1].isupper())
-    return name if kind in UNIQUE or name in CORE_FORMS or not (many or hides) else f'{name}{{{module.mark}}}'
+    return name if kind in UNIQUE or name in CORE_FORMS or not (many or hides) else f'{name}{{{module.index}}}'
 
 
 @dataclass
@@ -436,7 +425,7 @@ def definition(tree, trees, brought=()):
     return is_definition(tree, trees, brought) or is_declaration(tree)
 
 
-def in_names(s, m, program, forced, many):
+def in_names(s, m, program, forced):
     """rename and keep for the words of a module with this sight: they write a word on the name in the program it means
     and put into forced, as Modules has it, where it means a name the module does not see; and the names of definitions
     it sees."""
@@ -444,7 +433,7 @@ def in_names(s, m, program, forced, many):
         first, dot, rest = atom.text.partition('.')
         if not is_name(Atom(first, atom.line)):
             return atom
-        new, code = meaning(first, s, m, program, many)
+        new, code = meaning(first, s, m, program, len(program) > 1)
         if code is not None:
             forced.append((code, place, first, m))
         if code is not None or new == first or not is_prefixed(first):
@@ -506,7 +495,7 @@ def in_one(text, trees, every=False):
     the reader found about the modules. every: also the expressions that do not belong to it (MOD-25)."""
     block = pieces(text, trees)
     program = reached(block)
-    many, flat, forced, outside = len(program) > 1 or getattr(text, 'many', False), [], [], []
+    many, flat, forced, outside = len(program) > 1, [], [], []
     unique = {n: u for u in program for n, kind, owner in carried(u) if kind in UNIQUE}
     for m in program:
         def owned(word, m=m):
@@ -523,14 +512,14 @@ def in_one(text, trees, every=False):
                 continue
             k = len(flat)
             m.places.append((k,))
-            names = in_names(s, m, program, forced, many)
+            names = in_names(s, m, program, forced)
             flat.append(placed(renamed(tree, (k,), *names, names_itself(tree)), (k,)))       # the name of a declaration stays (MOD-15)
             binds = {(k, i, j, 0) for i, j, e in island_entries(tree)} if is_form(tree, 'defisland') else ()
             forced[:] = [f for f in forced if f[1] not in binds]             # an input binds its name, whatever a module calls so (PORT-20)
             forced += [('E-NAME-07', place, w, m) for place, w in unique_words(tree, (k,), names[2])
                        if w in unique and w not in s.unique and not s.outside]
     out = Program(flat)
-    out.modules = Modules(block, program, forced, outside, many)
+    out.modules = Modules(block, program, forced, outside)
     return out
 
 
@@ -538,13 +527,13 @@ def own_names(program):
     """The program with every word that means no definition as it is written: a name that a form binds, which nothing outside
     the form sees, a type variable (TYPE-08), the name behind :step. So it stays the same word where a definition of that
     name comes to the module, and a swap finds what has the same name (SWAP-08, STEP-34)."""
-    if not program.modules.many:
+    if len(program.modules.program) == 1:
         return program
     facts = scanned(program)
     inner = [b for b in facts.bindings if b.at is not None]
     local = {b.at for b in inner} | {u.path for u in facts.uses if any(u.binding is b for b in inner)}
     means = {u.path for u in facts.uses} - local
-    means |= {(k, 1) for k, tree in enumerate(program)}
+    means |= {d.path + (1,) for d in definitions(program, *CARRIED)}
     means |= {(k, i, 0) for k, tree in enumerate(program) if is_form(tree, 'definterface') or is_form(tree, 'instance') for i in range(len(tree.items))}
 
     def over(node):
@@ -572,8 +561,8 @@ ANEW.append(modules_anew)
 def read_beside(modules, tree, place):
     """A tree that stands beside the program, as the module reads it in whose text its line lies, and what is forced."""
     m, forced = modules.block[sum(m.line < tree.line for m in modules.block[1:])], []
-    s = sight(m, modules.program, modules.many)
-    return renamed(tree, place, *in_names(s, m, modules.program, forced, modules.many)), forced
+    s = sight(m, modules.program, len(modules.program) > 1)
+    return renamed(tree, place, *in_names(s, m, modules.program, forced)), forced
 ```
 
 Danach schreibt er die Umschreibungen aus, `(prev x start :reset c)` und `hold-when` ([[40-state]]), in einer Zeile des Drehbuchs auch die Pipe `|>` ([[DEFOP-31]]): Erst jetzt steht fest, welchen Namen ein Modul meint, und ob eine Bindung das Wort `hold-when` oder `|>` verdeckt. Was der Leser zu einem Wort notiert hat, bleibt bei seinem Knoten.
@@ -669,20 +658,20 @@ Hat der Text keine Trennzeile, ist er ein Modul, und der Leser gibt seine Bäume
 (['haupt'], True)
 ```
 
-Mit zwei Modulen tragen die Namen den ihres Moduls; der Name im Wurzelmodul meint den aus `fx`, den `use` bringt:
+Mit zwei Modulen tragen die Namen ihre Nummer; der Name im Wurzelmodul meint den aus `fx`, den `use` bringt:
 
 ```pycon
 >>> [text_of(t) for t in read(Block('(use fx)\n(glow 1.0)\n;; ---\n(module fx)\n(defop glow [(x Float)] -> Float x)'))]
-['(use fx)', '(glow{fx} 1.0)', '(module fx)', '(defop glow{fx} [(x Float)] -> Float x)']
+['(use fx)', '(glow{1} 1.0)', '(module fx)', '(defop glow{1} [(x Float)] -> Float x)']
 ```
 
-Ein Feld, ein Port, eine Island und ein Ziel behalten ihr Wort, auch wo ein Modul einen gleichnamigen `defop` hat; der Record, das Enum und sein Fall tragen den Namen ihres Moduls, hier die 0 des Wurzelmoduls:
+Ein Feld, ein Port, eine Island und ein Ziel behalten ihr Wort, auch wo ein Modul einen gleichnamigen `defop` hat; der Record, das Enum und sein Fall tragen die Nummer ihres Moduls:
 
 ```pycon
 >>> text = ('(use a)\n(defrecord P (x Float))\n(defisland x :tick 60 :out [(x Int :init 0)] (send 1 -> x))\n'
 ...         '(defenum E (C (x Float)))\n(+ (port x x) (x))\n;; ---\n(module a)\n(defop x [] -> Int 2)')
 >>> [text_of(t) for t in read(Block(text))][1:5]
-['(defrecord P{0} (x Float))', '(defisland x :tick 60 :out [(x Int :init 0)] (send 1 -> x))', '(defenum E{0} (C{0} (x Float)))', '(+ (port x x) (x{a}))']
+['(defrecord P{0} (x Float))', '(defisland x :tick 60 :out [(x Int :init 0)] (send 1 -> x))', '(defenum E{0} (C{0} (x Float)))', '(+ (port x x) (x{1}))']
 ```
 
 Ein Modul hinter der ersten Trennzeile ohne `(module …)` kann kein `use` erreichen:

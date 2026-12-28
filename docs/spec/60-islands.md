@@ -46,7 +46,7 @@ Unter `:in` und `:out` stehen die Ports der Island, ein Eintrag je Port ([[PORT-
 class Entry:
     """An entry under :in or :out as it is written: (name Type keyword value …)."""
     node: object
-    name: object          # of the port; under :in the body knows it by the word in the node, which may carry the mark of a module (chapter 70)
+    name: object          # of the port; under :in the body knows it by the word in the node, which may carry the number of a module (chapter 70)
     type: object
     options: tuple        # (keyword, value)
 
