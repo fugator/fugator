@@ -6,7 +6,8 @@
 use std::collections::{BTreeMap, HashSet};
 
 use super::cells::{Key, off};
-use super::{Task, Walk};
+use super::taken::{lanes_with_never, settled};
+use super::{Task, Walk, add, both};
 use crate::column::{Column, Data, Mask};
 use crate::scope::Target;
 
@@ -61,17 +62,6 @@ impl Held {
         self.start
             .as_ref()
             .map_or(Vec::new(), |of| of.active.to_vec())
-    }
-
-    /// The lanes in which it holds what it read before the last tick.
-    pub(super) fn lanes_of_older(&self) -> Vec<bool> {
-        let mut out = vec![false; self.lanes().len()];
-        for column in self.older.iter().flatten() {
-            for (out, &is_there) in out.iter_mut().zip(&*column.active) {
-                *out |= is_there;
-            }
-        }
-        out
     }
 
     /// What it holds in these lanes is there no more.
@@ -197,7 +187,14 @@ impl Walk<'_, '_, '_> {
         if let Some(start) = start {
             let held = self.cells.readbacks.get(&at);
             let active = match held.and_then(|held| held.start.as_ref()) {
-                Some(held) => without(active, &held.active),
+                Some(held) => {
+                    let mut needs = without(active, &held.active);
+                    if self.cells.partly.contains(&at) {
+                        let held = lanes_with_never(&held.data, &both(&held.active, active));
+                        add(&mut needs, &held);
+                    }
+                    needs
+                }
                 None => active.to_vec(),
             };
             needs.push(Task {
@@ -217,22 +214,34 @@ impl Walk<'_, '_, '_> {
         active: &[bool],
     ) -> Result<Column, &'static str> {
         let (instance, _) = at;
-        let read = match target {
+        // Of a name it holds the whole value, also where it reads a field of it (SWAP-58).
+        let (cell, read) = match target {
             Target::Name(used) => {
-                let held = self.held_by_name(instance, used, active)?;
-                held.map(|(held, _)| held)
+                let cell = self.cell_of_name(instance, used);
+                (cell.0, self.cell(&cell))
             }
             Target::Expression(k) | Target::Unsaid(k) => {
                 self.write_the_value(at, (instance, k));
-                self.cells.values.get(&at).map(|cell| Column::clone(cell))
+                let held = self.cells.values.get(&at);
+                (at, held.map(|cell| Column::clone(cell)))
             }
         };
+        if self.cells.partly.contains(&cell) {
+            self.cells.partly.insert(at);
+        }
+        let is_partly = self.cells.partly.contains(&at);
         let start = start.expect("the checker passes no readback without a start value");
         let start = self.column((instance, start));
         let held = self.cells.readbacks.get(&at);
         let start = match held.and_then(|held| held.start.as_ref()) {
-            Some(held) => Column::select(&held.active, Some(held), start, active),
-            None => start.expect("computed before").clone(),
+            Some(held) => {
+                let mut kept = Column::select(&held.active, Some(held), start, active);
+                if let Some(start) = start.filter(|_| is_partly) {
+                    kept.data = settled(self.filled_in(&kept.data, start)?);
+                }
+                self.as_the_guard_has_it(&kept)
+            }
+            None => self.as_the_guard_has_it(start.expect("computed before")),
         };
         // The value of the last tick is in the cell of what it reads, and those before it here.
         let places = delay - 1;
@@ -245,26 +254,38 @@ impl Walk<'_, '_, '_> {
             }
         }
         // `a` in these lanes, where it has a value there, else `b`.
-        let first = |a: Option<&Column>, lanes: &[bool], b: &Column| match a {
-            Some(a) => {
-                let from = only(&a.active, lanes);
-                Column::select(&from, Some(&living(a)), Some(b), active)
-            }
-            None => b.clone(),
+        let first = |a: Option<&Column>, lanes: &[bool], b: &Column| {
+            let Some(a) = a else {
+                return Ok(b.clone());
+            };
+            let from = only(&a.active, lanes);
+            let given = match target {
+                Target::Name(used) => self.behind_a_path(a.clone(), used, &from)?.0,
+                Target::Expression(_) | Target::Unsaid(_) => a.clone(),
+            };
+            Ok::<Column, &'static str>(Column::select(
+                &from,
+                Some(&living(&given)),
+                Some(b),
+                active,
+            ))
         };
         let mut given = start.clone();
         if places == 0 {
-            given = first(read.as_ref(), active, &given);
+            given = first(read.as_ref(), active, &given)?;
         }
         let mut older = Vec::new();
         for (place, lanes) in lanes_of {
             let comes = held.and_then(|held| held.older.get(place)?.as_ref());
-            given = first(comes, &lanes, &given);
+            given = first(comes, &lanes, &given)?;
             let goes = read.clone().map(|mut read| {
                 read.active = only(&read.active, &lanes).into();
                 read
             });
             older.push((place, lanes, goes));
+        }
+        if is_partly {
+            given.data = settled(self.filled_in(&given.data, &start)?);
         }
         self.more_steps((1 + older.len()) * active.len())?;
         self.more_elements(places.saturating_mul(VALUE * active.len()))?;

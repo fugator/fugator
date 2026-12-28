@@ -120,7 +120,7 @@ impl Opened {
         Opened { closed, seen }
     }
 
-    fn closed(&self) -> &Layout {
+    pub(super) fn closed(&self) -> &Layout {
         self.closed.as_ref().unwrap_or(&self.seen)
     }
 

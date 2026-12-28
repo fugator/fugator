@@ -82,6 +82,7 @@ impl Host for Hears<'_> {
             value: Some(Value::String(String::new())),
             lack: None,
             effects: Vec::new(),
+            is_dark: false,
         });
         ControlFlow::Continue(())
     }

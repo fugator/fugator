@@ -124,6 +124,32 @@ fn the_cases_lie_side_by_side() {
     });
 }
 
+/// COND-03, FAIL-06: in a tick in which a condition has no value no case is settled on, so the first one goes on afterwards
+/// as if there had been no such tick.
+#[test]
+fn a_tick_without_a_condition_enters_nothing() {
+    let values = |text: &str| match answer(text) {
+        Outcome::Values { ticks, .. } => ticks.into_iter().map(|tick| tick.value),
+        other => panic!("{text}: {other:?}"),
+    };
+    let program = |cases: &str| format!("(let [t (+ (prev t 0) 1)] (cond {cases} :else 30))");
+    for value in [
+        "(if (entered?) 1 2)",
+        "(if (if (entered?) (< t 3) false) 1 t)",
+    ] {
+        let always: Vec<_> = values(&program(&format!("(true {value})"))).collect();
+        for lacking in ["_", "(raise \"x\")", "(if (< t 99) (raise \"x\") true)"] {
+            for others in ["", "(false 40)", "((= t 99) (if (entered?) 1 2))"] {
+                let cases = format!("((= (mod t 3) 1) {value}) {others} ({lacking} 20)");
+                for (tick, value) in values(&program(&cases)).enumerate() {
+                    let goes_on = always[tick].clone().filter(|_| tick % 3 == 0);
+                    assert_eq!(value, goes_on, "{cases}: {tick}");
+                }
+            }
+        }
+    }
+}
+
 /// COND-03: an `(entered?)` in a condition reads the context around the `cond`, wherever the condition stands.
 #[test]
 fn a_condition_stands_in_no_case() {

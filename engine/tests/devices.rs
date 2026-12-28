@@ -9,6 +9,8 @@ mod camera;
 mod falling;
 #[path = "devices/files.rs"]
 mod files;
+#[path = "devices/fingers.rs"]
+mod fingers;
 #[path = "devices/instruments.rs"]
 mod instruments;
 #[path = "devices/keys.rs"]
@@ -23,7 +25,7 @@ use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 
 use fugator::command::{
-    Changed, END, Performance, Rehearsal, State, Told, as_text, in_short, perform, rehearse,
+    Changed, END, Performance, Rehearsal, State, Taken, Told, as_text, in_short, perform, rehearse,
 };
 use fugator::dmx::Levels;
 use fugator::osc::{Argument, Message, messages};
@@ -1275,8 +1277,8 @@ fn the_picture_is_what_the_output_shows() {
             size: Size::Of(3, 2),
             limit: None,
         };
-        let mut keep = |_: usize, picture| {
-            pictures.push(picture);
+        let mut keep = |_: usize, picture: Taken| {
+            pictures.push(picture.seen());
             Ok(None)
         };
         let project = project(text);

@@ -2,9 +2,10 @@
 //! in those its calls reach, at the pools there, and on the top level outside of them. Which bodies these
 //! are says [`super::places`], what is wrong with the rasters themselves [`super::sizes`].
 
-use std::cell::OnceCell;
+use std::cell::{Cell, OnceCell};
 use std::collections::BTreeSet;
 
+use super::each::DOMAINS;
 use super::following::{FLOW, Following, makes_a_seq};
 use super::types::{ANY, DURATION, ID, Name, SHOW_TIME, STRING, Shape, Type, Types};
 use super::{BOOL, Checker, INT, MISFIT};
@@ -37,6 +38,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             self.rasters_of_elements();
             self.native_operators_there();
         }
+        self.appended_to_the_cpu();
     }
 
     /// What does not stand in a GPU body: by its form alone ([`Checker::forms_there`]), a field of no fixed size
@@ -67,7 +69,6 @@ impl<'t, 'a> Checker<'t, 'a> {
         self.values_there("E-GPU-17", ID, &typed, BTreeSet::new());
         self.rasters_there();
         self.lists_as_texels(following);
-        self.whatever_the_order(following);
     }
 
     /// E-TYP-09 where a GPU body keeps a time until the next tick, also in another value: in the cell of a `prev`, whose
@@ -240,7 +241,8 @@ impl<'t, 'a> Checker<'t, 'a> {
 
     /// E-GPU-07 where a native operator computes for each element on the GPU: in a GPU body, or in the delegate of a `filter`
     /// over a pool there, which is none (GPU-05, GPU-35); and where one that the program declares computes for each place of
-    /// such a pool, in the delegate behind its `:init` (GPU-88). A `delay` there has state, which has a finding (COLL-58).
+    /// such a pool, in the delegate behind its `:init` (GPU-88). Which functions those are says [`super::elements`]. A
+    /// `delay` there has state, which has a finding (COLL-58).
     fn native_operators_there(&mut self) {
         let scoped = self.scoped;
         let roles = scoped.roles.iter().enumerate();
@@ -256,10 +258,8 @@ impl<'t, 'a> Checker<'t, 'a> {
         if native.is_empty() {
             return;
         }
-        let is_a_pool_there = |id: usize| {
-            self.types.name(self.typ(id)) == Some(Name::Pool)
-                && self.kinds[id].only() == Some(Kinds::GPU_POOL)
-        };
+        let tree = self.tree;
+        let mut is_a_pool_there = |id: usize| self.kind_of_the_pool(id) == Some(Kinds::GPU_POOL);
         let filters = roles.filter_map(|(id, role)| match role {
             Role::Operation { of, args, .. } if *of == Operation::Filter && is_a_pool_there(id) => {
                 args.get(1).copied()
@@ -267,14 +267,12 @@ impl<'t, 'a> Checker<'t, 'a> {
             _ => None,
         });
         let filters: Vec<usize> = filters.collect();
-        let inits = scoped.inits.iter().copied();
-        let inits = inits.filter(|&init| self.tree.parent(init).is_some_and(is_a_pool_there));
-        let inits: Vec<usize> = inits.collect();
-        let (mut bodies, _) = self.with_called(self.bodies_at(&filters), None);
-        bodies.extend(&self.places.bodies);
+        let mut inits = scoped.inits.clone();
+        inits.retain(|&init| tree.parent(init).is_some_and(&mut is_a_pool_there));
+        let there = [&self.places.written.bodies[..], &filters].concat();
+        let [bodies, of_inits] = self.per_element([&there, &inits]);
         self.found_in("E-GPU-07", self.lines_in(&bodies, &native));
-        let (bodies, _) = self.with_called(self.bodies_at(&inits), None);
-        self.found_in("E-GPU-07", self.lines_in(&bodies, &declared));
+        self.found_in("E-GPU-07", self.lines_in(&of_inits, &declared));
     }
 
     /// A finding in each line where a GPU body has a node that is `wanted`.
@@ -360,14 +358,14 @@ impl<'t, 'a> Checker<'t, 'a> {
             true => self.followed(following),
             false => None,
         };
-        match self.loose_lines(&loose, of, node) {
-            Some(lines) => !lines.is_empty(),
-            None => {
-                // Only this `generate` is left open; the next one is looked at (GPU-84).
-                self.leave_open(FLOW);
-                true
-            }
+        let some_open = Cell::new(false);
+        let lines = self.loose_lines(&loose, of, node, &some_open);
+        if lines.is_none() || lines == Some(BTreeSet::new()) && some_open.get() {
+            // Only this `generate` is left open; the next one is looked at (GPU-84).
+            self.leave_open(FLOW);
+            return true;
         }
+        lines.is_some_and(|lines| !lines.is_empty())
     }
 
     /// The finding in each line in which one of these nodes is reported.
@@ -381,7 +379,8 @@ impl<'t, 'a> Checker<'t, 'a> {
         }
     }
 
-    /// The collections of which a `bounded` takes a fixed number of elements.
+    /// The collections of which a `bounded` takes a fixed number of elements, and those of which a call may whose
+    /// operator a hole still stands for (FIND-17).
     fn bounded(&self) -> BTreeSet<usize> {
         let roles = self.scoped.roles.iter();
         let bounded = roles.filter_map(|role| match role {
@@ -392,7 +391,19 @@ impl<'t, 'a> Checker<'t, 'a> {
             } if args.len() == 2 && options.is_empty() => Some(args[0]),
             _ => None,
         });
-        bounded.collect()
+        let holes = self.scoped.blanks.iter().filter_map(|&hole| {
+            let call = self.tree.parent(hole)?;
+            let parts = self.tree.children(call);
+            let is_a_call = matches!(
+                self.tree.nodes()[call].item,
+                Item::Seq {
+                    bracket: Bracket::Round,
+                    ..
+                }
+            );
+            (is_a_call && parts.len() == 3 && parts[0] == hole).then(|| parts[1])
+        });
+        bounded.chain(holes).collect()
     }
 
     /// E-GPU-03 at a field that holds a collection, also in a record in it, but for a list that a `bounded` cuts
@@ -436,14 +447,14 @@ impl<'t, 'a> Checker<'t, 'a> {
         true
     }
 
-    /// E-GPU-03 where a body reads a curve or a mesh by a name that is bound outside of it (GPU-24), and E-GPU-04 where
-    /// it is an animation, which counts as a list there (ANIM-24).
+    /// E-GPU-03 where a body reads a curve, a mesh or a text that is set by a name that is bound outside of it (GPU-24,
+    /// LETTER-08), and E-GPU-04 where it is an animation, which counts as a list there (ANIM-24).
     fn geometry_there(&mut self, typed: &[usize]) {
         let (mut drawn, mut anims) = (Vec::new(), Vec::new());
         for &id in typed.iter().filter(|&&id| !self.is_a_path(id)) {
             match self.types.name(self.typ(id)) {
                 Some(Name::Geometry(Geometry::Anim)) => anims.push(id),
-                Some(Name::Geometry(_)) => drawn.push(id),
+                Some(Name::Geometry(_) | Name::Layout) => drawn.push(id),
                 _ => {}
             }
         }
@@ -473,7 +484,8 @@ impl<'t, 'a> Checker<'t, 'a> {
         if is_asked && of.is_none() {
             return;
         }
-        let lines = |id: usize| self.loose_lines(&loose, of, id);
+        let some_open = Cell::new(false);
+        let lines = |id: usize| self.loose_lines(&loose, of, id, &some_open);
         let (mut found, mut is_open) = (BTreeSet::new(), false);
         for (&id, before) in first.iter().zip(&gives_on) {
             let Some(here) = lines(id) else {
@@ -483,15 +495,19 @@ impl<'t, 'a> Checker<'t, 'a> {
             if here.is_empty() || of_a_field.contains(&id) {
                 continue;
             }
-            // Whether one of those comes from before it, as far as somebody can say so.
-            let comes =
-                |&&k: &&usize| self.makes_one(k) || lines(k).is_none_or(|of| !of.is_empty());
-            match before.iter().find(comes) {
-                Some(&k) => is_open |= !self.makes_one(k) && lines(k).is_none(),
-                None => found.extend(here),
+            // What it gives on is reported there, in a function for each call of its own.
+            let there: Option<Vec<_>> = before.iter().map(|&k| lines(k)).collect();
+            let Some(there) = there else {
+                is_open = true;
+                continue;
+            };
+            let there: BTreeSet<u32> = there.into_iter().flatten().collect();
+            let is_told = !there.is_empty() && self.places.is_there(id);
+            if !is_told && !before.iter().any(|&k| self.makes_one(k)) {
+                found.extend(here.difference(&there));
             }
         }
-        if is_open {
+        if is_open || some_open.get() {
             self.leave_open(FLOW);
         }
         self.found_in("E-GPU-04", found);
@@ -501,7 +517,7 @@ impl<'t, 'a> Checker<'t, 'a> {
     /// `bounded` takes some elements, and one that may be a `Seq` because a hole may (TYPE-35); and whether it is one
     /// where it is a list.
     fn loose(&self) -> (Vec<bool>, Vec<bool>) {
-        let (bounded, mut lengths) = (self.bounded(), self.lengths(Some(u64::MAX)));
+        let (bounded, mut lengths) = (self.bounded(), self.lengths(Some(u64::MAX), u64::MAX));
         for (id, role) in self.scoped.roles.iter().enumerate() {
             if let (Role::Prev { .. }, Some(&target)) = (role, self.args(id).first())
                 && let Some(of) = self.scoped.expression_of(self.tree, target)
@@ -525,19 +541,32 @@ impl<'t, 'a> Checker<'t, 'a> {
         !matches!(self.kinds[id].only(), Some(Kinds::LIST | Kinds::SEQ))
     }
 
-    /// The lines in which such a loose list is reported at a node; none where nobody can say whether it is one.
+    /// The lines in which such a loose list is reported at a node; none where nobody can say whether it is one. Where nobody
+    /// can say it only of some calls, `some_open` says so.
     fn loose_lines(
         &self,
         loose: &[bool],
         following: Option<&Following<'t, 'a>>,
         id: usize,
+        some_open: &Cell<bool>,
     ) -> Option<BTreeSet<u32>> {
         match self.kinds[id].only() {
             _ if !loose[id] => Some(BTreeSet::new()),
             Some(Kinds::LIST) => Some(self.lines_on_the_gpu(&[id])),
             Some(Kinds::SEQ) => Some(BTreeSet::new()),
             _ => {
-                let at = following?.unbounded(id, |k| self.places.is_there(k))?;
+                let own = self.places.bodies.iter().filter(|of| of.line.is_none());
+                let around: Vec<_> = own.map(|of| of.node..self.scoped.ends[of.node]).collect();
+                let around: Vec<_> = around.into_iter().filter(|of| of.contains(&id)).collect();
+                // What stands in the GPU body calls no function that has one.
+                let is_outside = |hole: usize| !around.iter().any(|of| of.contains(&hole));
+                let may_be_called = |from: usize| {
+                    let mut functions = self.scoped.functions_around(self.tree, from);
+                    functions.any(|of| self.scoped.naming_holes(of).any(is_outside))
+                };
+                let is_there = |k: usize| self.places.is_there(k);
+                let (at, is_open) = following?.unbounded(id, is_there, &may_be_called)?;
+                some_open.set(some_open.get() || is_open);
                 Some(at.into_iter().map(|k| self.line(k)).collect())
             }
         }
@@ -707,11 +736,62 @@ impl<'t, 'a> Checker<'t, 'a> {
                     options,
                 } if options.is_empty()
                     && args.len() == 3
-                    && self.kinds[args[1]].only() == Some(Kinds::GPU_POOL) =>
+                    && self.kind_of_the_pool(args[1]) == Some(Kinds::GPU_POOL) =>
                 {
                     self.found_there("E-GPU-09", self.line(id));
                 }
                 _ => {}
+            }
+        }
+    }
+
+    /// E-GPU-19 at an `append` that takes a pool on the GPU to a collection on the CPU, wherever it computes there
+    /// (GPU-89). Where the finding hangs on a side that the text does not show, the model stops.
+    fn appended_to_the_cpu(&mut self) {
+        let (tree, scoped) = (self.tree, self.scoped);
+        for (id, role) in scoped.roles.iter().enumerate() {
+            let args = match role {
+                Role::Operation {
+                    of: Operation::Append,
+                    args,
+                    options,
+                } if options.is_empty() => args,
+                _ => continue,
+            };
+            let &[to, from] = &args[..] else {
+                continue;
+            };
+            let [to_a, from_a] = [to, from].map(|of| self.types.name(self.typ(of)));
+            let is_appended = matches!(to_a, Some(Name::List | Name::Pool));
+            if !is_appended || from_a != Some(Name::Pool) {
+                continue;
+            }
+            // A hole may make a GPU body of a function that it gets (FIND-17).
+            let mut functions = scoped.functions_around(tree, id);
+            let may_be_there = functions.any(|of| {
+                let up = tree.parent(of);
+                matches!(scoped.roles[of], Role::Fn { .. })
+                    && up.is_some_and(|up| self.meant.is_not_chosen(up))
+            });
+            if (may_be_there || self.places.is_there(id)) && !self.places.is_on_top(id) {
+                continue;
+            }
+            let sides = self.sides_of_pools();
+            let is_told =
+                |pool: usize| sides.is_told(pool) && !sides.at(pool).holds(Kinds::EITHER_POOL);
+            let is_a_list = to_a == Some(Name::List);
+            if !is_told(from) || !(is_a_list || is_told(to)) {
+                continue;
+            }
+            let goes_to = match is_a_list {
+                true => Kinds::POOL,
+                false => sides.at(to),
+            };
+            let comes = sides.at(from);
+            if goes_to == Kinds::POOL && comes == Kinds::GPU_POOL {
+                self.found_there("E-GPU-19", self.line(id));
+            } else if goes_to.holds(Kinds::POOL) && comes.holds(Kinds::GPU_POOL) {
+                self.leave_open_at(id, DOMAINS);
             }
         }
     }
@@ -892,9 +972,10 @@ impl<'t, 'a> Checker<'t, 'a> {
         let mut inside = vec![false; self.scoped.roles.len()];
         for role in &self.scoped.roles {
             if let Role::ForEach { pairs, body, .. } = role {
-                let is_there =
-                    |&(_, k): &(usize, usize)| self.kinds[k].only() == Some(Kinds::GPU_POOL);
-                for &k in body.iter().filter(|_| !pairs.iter().any(is_there)) {
+                let is_there = self
+                    .kinds_of_the_pools(pairs)
+                    .contains(&Some(Kinds::GPU_POOL));
+                for &k in body.iter().filter(|_| !is_there) {
                     if !inside[k] {
                         inside[k..self.scoped.ends[k]].fill(true);
                     }

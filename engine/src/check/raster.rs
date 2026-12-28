@@ -10,16 +10,16 @@ use crate::library::Vector;
 use crate::medium::Look;
 use crate::part::LIBRARY;
 use crate::reading::Filter;
-use crate::scope::{Dimensions, Given, Reader, Role, Scoped, Target};
+use crate::scope::{Dimensions, Given, Kinds, Reader, Role, Scoped, Target};
 
 /// Whether the program computes with rasters, or on the GPU, or names the type of one.
 pub(super) fn computes_on_the_gpu(scoped: &Scoped) -> bool {
     let is_there = |role: &Role| match role {
-        Role::Pool { kind, .. } => kind.on_the_gpu,
-        Role::Miscalled {
-            gives: Given::Pool { on_the_gpu, .. },
+        Role::Pool { side, .. }
+        | Role::Miscalled {
+            gives: Given::Pool { side, .. },
             ..
-        } => *on_the_gpu,
+        } => *side != Kinds::POOL,
         Role::Vector { .. } => false,
         Role::Look { look, .. } => matches!(look, Look::Texture),
         Role::Reads(reading) => reading.by == Reader::Texture,
@@ -334,7 +334,9 @@ impl Checker<'_, '_> {
         match self.types.shape(got) {
             Shape::Raster(Dimensions::Two) => self.leave_open_at(node, LIBRARY),
             Shape::Raster(Dimensions::Three) => {}
-            _ if self.types.name(got) == Some(Name::Pool) && self.is_on_the_gpu(read) => {
+            _ if self.types.name(got) == Some(Name::Pool)
+                && self.pool_on_the_gpu(read) != Some(false) =>
+            {
                 let element = self.types.args(got)[0];
                 let list = self.types.list(element);
                 self.expect(list, cell, start, MISFIT);

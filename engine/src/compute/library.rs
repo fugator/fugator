@@ -116,9 +116,9 @@ pub(super) fn ease_in_out(x: f32) -> f32 {
     }
 }
 
-/// `(clamp x 0.0 1.0)`, where a zero stays the one it is (LIB-16).
+/// `(clamp x 0.0 1.0)`, where a zero stays the one it is (LIB-16) and NaN is 0.0 (LIB-62).
 fn within_one(x: f32) -> f32 {
-    let larger = if x < 0.0 { 0.0 } else { x };
+    let larger = if x < 0.0 || x.is_nan() { 0.0 } else { x };
     if larger > 1.0 { 1.0 } else { larger }
 }
 
@@ -131,34 +131,40 @@ fn logic(args: &[&Column], operation: fn(bool, bool) -> bool) -> Data {
     Data::Bool(args[1..].iter().fold(of(args[0]), from_left))
 }
 
-/// LIB-11 to LIB-13. Two times compare like two numbers (TIME-06).
+/// LIB-11 to LIB-13. Two times compare like two numbers (TIME-06). Two values that hold NaN may be neither less nor
+/// equal.
 fn compared(args: &[&Column], floats: fn(f32, f32) -> bool, others: fn(Ordering) -> bool) -> Data {
-    let [a, b] = [&args[0].data, &args[1].data];
+    let ([a, b], lanes) = ([&args[0].data, &args[1].data], args[0].active.len());
     Data::Bool(match (a, b) {
         (Data::Float(a), Data::Float(b)) => zip(a, b, floats),
-        _ => {
-            let order = a.order(b, args[0].active.len());
-            order.into_iter().map(others).collect()
+        (Data::Record(_) | Data::Case(_), _) => {
+            let is_equal = match others(Ordering::Equal) {
+                true => a.equal(b, lanes),
+                false => Row::all(false, lanes),
+            };
+            let order = a.order(b, lanes).into_iter().zip(&is_equal);
+            order
+                .map(|(order, &is_equal)| is_equal || order.is_ne() && others(order))
+                .collect()
         }
+        _ => a.order(b, lanes).into_iter().map(others).collect(),
     })
 }
 
 /// LIB-14: the first one where neither is less.
 fn smaller(a: &Data, b: &Data) -> Data {
-    chosen(a, b, |a, b| b < a || a.is_nan(), Ordering::is_gt)
+    chosen(a, b, arithmetic::smaller, Ordering::is_gt)
 }
 
 /// LIB-15: the first one where neither is less.
 fn larger(a: &Data, b: &Data) -> Data {
-    chosen(a, b, |a, b| a < b || a.is_nan(), Ordering::is_lt)
+    chosen(a, b, arithmetic::larger, Ordering::is_lt)
 }
 
-/// The second one where the order says so, else the first.
-fn chosen(a: &Data, b: &Data, floats: fn(f32, f32) -> bool, others: fn(Ordering) -> bool) -> Data {
+/// Of two `Float` the one that this gives; of other values the second one where the order says so, else the first.
+fn chosen(a: &Data, b: &Data, floats: fn(f32, f32) -> f32, others: fn(Ordering) -> bool) -> Data {
     match (a, b) {
-        (Data::Float(a), Data::Float(b)) => {
-            Data::Float(zip(a, b, |a, b| if floats(a, b) { b } else { a }))
-        }
+        (Data::Float(a), Data::Float(b)) => Data::Float(zip(a, b, floats)),
         _ => {
             let second: Vec<bool> = a.order(b, a.len()).into_iter().map(others).collect();
             Data::select(&second, b, a)
@@ -176,14 +182,7 @@ fn floats<R, V: FromIterator<R>>(arg: &Column, operation: impl Fn(f32) -> R) -> 
 /// `mix` is `lerp` (LIB-29), and that is `(+ (* (- 1.0 w) a) (* w b))`, each step rounded
 /// (FADE-18).
 fn mixed(args: &[&Column]) -> Data {
-    // Of a number whose type a hole leaves open the program makes an `Int` (TYPE-39), but only a `Float` mixes.
-    let numbers = |arg: &Column| -> Row<f32> {
-        match &arg.data {
-            Data::Int(of) => of.iter().map(|&x| x as f32).collect(),
-            _ => floats(arg, |x| x),
-        }
-    };
-    let [a, b, w] = [args[0], args[1], args[2]].map(numbers);
+    let [a, b, w]: [Row<f32>; 3] = [args[0], args[1], args[2]].map(|arg| floats(arg, |x| x));
     let first: Row<f32> = zip(&w, &a, |w, a| (1.0 - w) * a);
     let second: Row<f32> = zip(&w, &b, |w, b| w * b);
     Data::Float(zip(&first, &second, |a, b| a + b))

@@ -130,7 +130,8 @@ fn shown(outcome: &Outcome) -> String {
     format!("{outcome:?}")
 }
 
-/// RASTER-09, GPU-11: wherever the texels lie, a program gives the same.
+/// RASTER-09, GPU-11: wherever the texels lie, a program gives the same, unless a number is not finite: a device computes
+/// with none (#657).
 #[test]
 fn a_program_gives_the_same_where_its_rasters_stay() {
     let sides = ["", ":domain :gpu"];
@@ -139,13 +140,18 @@ fn a_program_gives_the_same_where_its_rasters_stay() {
         read.chain(pools::swapped(side))
     });
     let of_pools = of_pools.chain(pools::in_a_raster());
+    let mut stops = 0;
     for text in rasters::all_programs().chain(of_pools) {
         let program = rasters::program(&text);
         let recording = Recording::of_block(&text, 4);
         let without = run(&program, &recording);
         let with = run_on(&program, &recording, &mut Keeps::default());
-        assert_eq!(shown(&with), shown(&without), "{text}");
+        match matches!(&with, Outcome::Stop { reason, .. } if reason == "non-finite") {
+            true => stops += 1,
+            false => assert_eq!(shown(&with), shown(&without), "{text}"),
+        }
     }
+    assert!(stops > 0, "some of the programs leave the finite numbers");
 }
 
 /// STATE-24, STATE-27: a `smooth` that has arrived gives its value as it is, so it compares the texels, also where

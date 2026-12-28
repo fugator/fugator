@@ -1,5 +1,8 @@
 //! The graph on its sheet without a window: someone's mouse goes in, and what is drawn comes out. What the graph of a
-//! text has is no concern of these tests (`../tests/graph.rs`), nor what a program gives (AGENTS.md rule 30).
+//! text has is no concern of these tests (`../../../tests/graph.rs`), nor what a program gives (AGENTS.md rule 30).
+
+mod nodes;
+mod wires;
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -34,6 +37,8 @@ struct Table {
     words: Vec<(String, Rect)>,
     /// How many boxes and wires stand out, one with dashes as many times as it has some.
     lit: usize,
+    /// The same of those that are red.
+    wrong: usize,
     /// How many shapes it is made of.
     shapes: usize,
     /// How long it waits for the next frame where nothing asks for one before.
@@ -55,6 +60,7 @@ impl Table {
             area,
             words: Vec::new(),
             lit: 0,
+            wrong: 0,
             shapes: 0,
             waits: Duration::MAX,
             cursor: CursorIcon::Default,
@@ -110,7 +116,11 @@ impl Table {
             all.show(ui, |ui| self.sheet.show(ui));
         });
         self.words.clear();
-        self.lit = output.shapes.iter().filter(|of| is_lit(&of.shape)).count();
+        let Colour(r, g, b) = CHOSEN;
+        [self.lit, self.wrong] = [Color32::from_rgb(r, g, b), wires::red()].map(|colour| {
+            let shapes = output.shapes.iter();
+            shapes.filter(|of| has_line(&of.shape, colour)).count()
+        });
         self.shapes = output.shapes.len();
         self.waits = output.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
         self.cursor = output.platform_output.cursor_icon;
@@ -131,6 +141,15 @@ impl Table {
     fn clicks(&mut self, at: Pos2) {
         self.drags(at, at);
         self.settles();
+    }
+
+    fn clicks_twice(&mut self, at: Pos2) {
+        // Long enough after the click before.
+        (0..60).for_each(|_| self.frame(Vec::new()));
+        for pressed in [true, false, true, false] {
+            self.frame(vec![button(at, pressed)]);
+        }
+        self.frame(Vec::new());
     }
 
     /// Takes a node in its middle and lets it go that far away.
@@ -224,14 +243,12 @@ fn words(shape: &Shape, into: &mut Vec<(String, Rect)>) {
     }
 }
 
-/// Whether a box or a wire has the colour of the node one has chosen.
-fn is_lit(shape: &Shape) -> bool {
-    let Colour(red, green, blue) = CHOSEN;
-    let chosen = Color32::from_rgb(red, green, blue);
+/// Whether a box or a wire has this colour.
+fn has_line(shape: &Shape, colour: Color32) -> bool {
     match shape {
-        Shape::Rect(of) => of.stroke.color == chosen,
-        Shape::Path(of) => of.stroke.color == ColorMode::Solid(chosen),
-        Shape::LineSegment { stroke, .. } => stroke.color == chosen,
+        Shape::Rect(of) => of.stroke.color == colour,
+        Shape::Path(of) => of.stroke.color == ColorMode::Solid(colour),
+        Shape::LineSegment { stroke, .. } => stroke.color == colour,
         _ => false,
     }
 }
@@ -446,7 +463,7 @@ fn there_is_room_for_the_buttons() {
     }
 }
 
-/// Two buttons show the whole of it and its own size again, and so does a double click for the whole.
+/// Two buttons show the whole of it and its own size again, and so does a double click beside all of it for the whole.
 #[test]
 fn there_is_a_way_back_to_the_whole() {
     let mut table = Table::new(PROGRAM);
@@ -454,18 +471,12 @@ fn there_is_a_way_back_to_the_whole() {
     let corner = whole.right_bottom() - Vec2::new(4.0, 4.0);
     let line = MouseWheelUnit::Line;
     for double in [false, true] {
-        table.turns(line, Vec2::new(0.0, 2.0), corner);
+        let by = if double { -2.0 } else { 2.0 };
+        table.turns(line, Vec2::new(0.0, by), corner);
         assert!(!is_near(table.node("main"), whole));
         match double {
             false => table.clicks(table.word("whole").center()),
-            true => {
-                // Long enough after the click before.
-                (0..60).for_each(|_| table.frame(Vec::new()));
-                for pressed in [true, false, true, false] {
-                    table.frame(vec![button(corner, pressed)]);
-                }
-                table.frame(Vec::new());
-            }
+            true => table.clicks_twice(table.node("main").right_bottom() + Vec2::splat(20.0)),
         }
         assert!(is_near(table.node("main"), whole), "{double}");
     }

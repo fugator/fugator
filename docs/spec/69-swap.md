@@ -1160,7 +1160,7 @@ def names_by_hints(p, side, hints):
     if not (hints.same or any(hints.kin[hints.turn]) or hints.near or hints.moves):
         return lambda path, body: None
     others = names_without_hints(p, p.b if old else p.a, hints)
-    uses = {u.path: u.binding for u in side.facts.uses if u.binding} | {where_bound(b, side): b for b in side.facts.bindings}
+    uses = {u.path: u.binding for u in side.facts.uses if u.binding} | {b.at: b for b in side.facts.bindings}
 
     def numbers(b, body, moves):
         """Of the hints that begin in the body from which on this one is seen: the numbers of those that name the binding, or
@@ -1211,16 +1211,6 @@ def names_without_hints(p, side, hints):
         if not any(x and x.bound is b for x in named):
             out.setdefault(home_of(b, p, side), set()).add(b.name)
     return out
-
-
-def where_bound(b, side):
-    """The place of the name itself in the form that binds it."""
-    form = side.nodes[b.place]
-    if bound_by_let(b, side.facts):
-        return let_parts(form)[0][b.index].path
-    if any(b is x for d, x in side.facts.notes.get('defops', [])):
-        return form.path + (1,)
-    return next((n.path for n in inside(form) if isinstance(n, Atom) and n.text == b.name and n.path != form.path + (1,)), None)
 
 
 def named_as(node, name_at):

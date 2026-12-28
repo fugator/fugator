@@ -110,6 +110,8 @@ pub(crate) struct Island {
     pub(crate) boxes: Vec<&'static str>,
     /// What stands behind its `:resume`.
     pub(crate) resume: Option<usize>,
+    /// What stands behind its `:nan-guard`.
+    pub(crate) guard: Option<usize>,
     /// What stands behind its `:size`.
     pub(crate) size: Option<usize>,
     pub(crate) inputs: Vec<Entry>,
@@ -121,6 +123,12 @@ impl Island {
     /// The longest `tick-dt` it can have, none where it is exact (ISLAND-28).
     pub(crate) fn longest(&self) -> Option<i128> {
         (!self.exact).then_some(self.longest)
+    }
+
+    /// Whether its cells take each number as it is, also one that is not finite: with `:nan-guard false` (ISLAND-43).
+    pub(crate) fn takes_everything(&self, tree: &Tree<'_>) -> bool {
+        self.guard
+            .is_some_and(|node| tree.leaf(node) == Some("false"))
     }
 
     /// Whether it goes on after a restart as if it had not stopped: with `:resume true`, or where it

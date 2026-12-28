@@ -5,7 +5,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::Side;
 use crate::module;
-use crate::read::is_of_a_hold;
+use crate::read::{is_of_a_hold, is_of_a_try};
 use crate::scope::{Binding, Role};
 
 /// A branch around a place: an argument of an `if` or a `when` by its number, or a case of a `match` or an `xfade`, or a
@@ -360,6 +360,13 @@ impl<'v> Body<'v> {
         let of = [spot.outer, Some(spot.name)];
         let of = of.iter().filter_map(|binding| held.get(binding));
         of.flatten().copied().collect()
+    }
+
+    /// Whether the cell of a `hold-when` or a `try` with this name can be one of these that lies deeper or less deep in
+    /// others: then it has another name here.
+    pub(super) fn holds_elsewhere(&self, name: &str, of: Names) -> bool {
+        let mut held = self.names(of).held.values().flatten();
+        held.any(|other| *other != name && is_of_a_try(other) == is_of_a_try(name))
     }
 
     /// The expression that the `let` at this node binds to this name.

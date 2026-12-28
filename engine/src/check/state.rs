@@ -4,10 +4,11 @@
 
 use std::rc::Rc;
 
-use super::types::{ANY, Name, Type};
+use super::types::{ANY, KEYWORD, Name, Type};
 use super::waiting::Later;
 use super::{Before, Cell, Checker, MISFIT, Step};
-use crate::scope::{Cases, Role, Target};
+use crate::collection::CHANGES_SIDES;
+use crate::scope::{self, Cases, Kinds, Role, Target};
 
 impl Checker<'_, '_> {
     /// An `if` with its condition and its two branches (IF-04, TYPE-04).
@@ -52,7 +53,11 @@ impl Checker<'_, '_> {
 
     /// The start value comes before what the `prev` looks back at.
     pub(super) fn enter_prev(&mut self, id: usize) {
-        let scoped = self.scoped;
+        let (tree, scoped) = (self.tree, self.scoped);
+        let how = scoped.resizes.get(&id).copied();
+        if let Some(how) = how.filter(|&how| tree.keyword(how).is_none()) {
+            self.steps.extend([Step::Resized(how), Step::Enter(how)]);
+        }
         self.steps.push(Step::Leave(id));
         let Role::Prev { target, start, .. } = scoped.roles[id] else {
             unreachable!("a prev")
@@ -69,6 +74,15 @@ impl Checker<'_, '_> {
         if let Some(start) = start {
             self.steps.push(Step::Started(id, self.met_so_far()));
             self.steps.push(Step::Enter(start));
+        }
+    }
+
+    /// What stands behind a `:resize` is a `Keyword`. Anything else is E-GROESSE-03 already, and nothing follows from it
+    /// (RASTER-73, RASTER-78, TYPE-20).
+    pub(super) fn resized(&mut self, how: usize) {
+        let of = self.typ(how);
+        if !self.types.unify(KEYWORD, of) {
+            self.give_up(&[of]);
         }
     }
 
@@ -108,6 +122,10 @@ impl Checker<'_, '_> {
             .by_ref()
             .take_while(|&&(node, _)| self.lies_in(node, start))
             .any(|&(_, form)| form.is_none_or(|form| !self.lies_in(form, start)))
+            || self
+                .like_names
+                .iter()
+                .any(|&read| self.lies_in(read, start))
     }
 
     /// What the walk has met by now.
@@ -128,7 +146,8 @@ impl Checker<'_, '_> {
         self.errors_left_open([of], &free);
         let mut literals = self.literals_since(before.literals);
         literals.retain(|&(_, of)| self.types.root(of).is_none_or(|v| !free.contains(&v)));
-        self.are_ints(&literals);
+        let numbers: Vec<Type> = literals.iter().map(|&(_, of)| of).collect();
+        self.are_ints(&numbers);
         if self.types.has_open(of) && !self.types.has_function(of) {
             let left = self.types.left_open();
             for v in self.types.open(of) {
@@ -202,6 +221,7 @@ impl Checker<'_, '_> {
         let Some(start) = start else {
             return self.apart(id, &[target]);
         };
+        self.on_one_side(id, target, start);
         let cell = self.begun.remove(&id).unwrap_or(ANY);
         let written = self.typ(target);
         let own = self.typ(start);
@@ -230,6 +250,22 @@ impl Checker<'_, '_> {
             self.fits_cell(cell, written, target);
         }
         cell
+    }
+
+    /// The engine stops where the text shows for the start value of a `prev` and for what it writes that these pools lie on
+    /// both sides (NR-247).
+    fn on_one_side(&mut self, id: usize, target: usize, start: usize) {
+        let sides = self.sides_of_pools();
+        let [begins, writes] = [start, target].map(|of| sides.shown(of));
+        let is_told = begins.on_the_sides() == begins && begins != Kinds::NONE;
+        if !is_told || begins.or(writes.on_the_sides()) != Kinds::POOL.or(Kinds::GPU_POOL) {
+            return;
+        }
+        // What the `prev` itself brings back there says nothing.
+        let without = scope::sides_of_pools(self.tree, self.scoped, Some(id));
+        if without[target].on_the_sides() != Kinds::NONE {
+            self.leave_open_at(id, CHANGES_SIDES);
+        }
     }
 
     /// What a `prev` writes has the type of its cell (PREV-07); of events PREV-13 says what holds, and

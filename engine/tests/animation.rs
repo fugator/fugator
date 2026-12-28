@@ -251,7 +251,7 @@ fn a_wrong_call_beside_an_unknown_name_is_like_a_hole() {
     }
 }
 
-/// A number along a piece can leave the Floats, and one that is not asked for does not (LET-10).
+/// A number along a piece can leave the Floats: it is none, nor does it equal itself (NUM-22).
 #[test]
 fn a_key_can_leave_the_floats() {
     let large = format!("3{}.0", "0".repeat(38));
@@ -259,13 +259,9 @@ fn a_key_can_leave_the_floats() {
         "[(wert 0.0 {large}) (wert 0.0 {large}) (wert 0.0 {large}) (wert 1.0 (- 0.0 {large}))]"
     );
     let fit = format!("(fit-anim {keys} :tolerance 0.1)");
-    assert_eq!(
-        stop(&format!("(anim-at {fit} (seconds 0.0))")),
-        "non-finite"
-    );
     alike(
-        &format!("(let [a {fit}] (if (< k 9) 1 (match (anim-at a (seconds 0.0)) (_ 2))))"),
-        "1",
+        &format!("(match (anim-at {fit} (seconds 0.0)) ((Some w) (= w.v w.v)) ((None) true))"),
+        "false",
     );
 }
 

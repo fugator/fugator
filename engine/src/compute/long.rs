@@ -10,7 +10,6 @@ use super::kernel::Built;
 use super::raster::InBlocks;
 use super::{Task, Walk};
 use crate::column::{Column, Data, Extent, Piece};
-use crate::kernel::{Blocks, By};
 
 /// How many parts of the program the making of the kernels of a loop looks at for each round at most: it goes
 /// through all of a delegate, also what no round needs.
@@ -62,10 +61,7 @@ impl Walk<'_, '_, '_> {
         let lanes: Vec<usize> = (0..active.len()).filter(|&lane| active[lane]).collect();
         let rounds = lanes.iter().map(|&lane| most[lane]).max().unwrap_or(0);
         let without = self.without_a_kernel.get(&node);
-        let blocks = match &self.turn.by {
-            By::Cpu(blocks) => *blocks,
-            By::Device(_) => Blocks::default(),
-        };
+        let blocks = self.turn.by.on_the_cpu();
         if lanes.len() > MOST_LANES
             || rounds / lanes.len().max(1) < blocks.rounds
             || without.is_some_and(|&without| rounds as u128 <= without)

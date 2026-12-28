@@ -138,6 +138,8 @@ pub struct Wall {
     /// What it showed when it was looked at last.
     seen: Option<Picture>,
     fade: Option<Fade>,
+    /// Whether `Panic` is on: then it is black, whatever it would show (CUE-49).
+    is_dark: bool,
     /// Whether it shows something else since it was looked at last.
     is_new: bool,
 }
@@ -182,6 +184,7 @@ impl Wall {
             shows: Seen::Last,
             seen: None,
             fade: None,
+            is_dark: false,
             is_new: false,
         }
     }
@@ -192,6 +195,7 @@ impl Wall {
         self.outputs.clear();
         (self.output, self.last, self.shows) = (None, None, Seen::Last);
         (self.since, self.is_new) = (now, self.seen.is_some());
+        self.is_dark = false;
         self.fade = self.seen.clone().map(|from| Fade {
             from,
             begun: now,
@@ -244,10 +248,22 @@ impl Wall {
         (self.since, self.came, self.is_new) = (now, now, true);
     }
 
+    /// A tick says whether `Panic` is on. What comes meanwhile it keeps, so that behind it the wall shows what it would
+    /// show without.
+    pub fn is_put_out(&mut self, is_dark: bool) {
+        self.is_new |= self.is_dark != is_dark;
+        self.is_dark = is_dark;
+    }
+
+    /// The name of the output that it shows; none before the first picture.
+    pub fn output(&self) -> Option<&str> {
+        self.output.as_deref()
+    }
+
     /// How large the picture is that is to be seen; none as long as nothing is but the black before the first one.
     pub fn sees(&self) -> Option<(u32, u32)> {
         match (&self.shows, &self.last) {
-            (Seen::Still(Some(still)), _) => Some(still.size()),
+            (Seen::Still(Some(still)), _) if !self.is_dark => Some(still.size()),
             (Seen::Last, None) => None,
             _ => Some(self.sides()),
         }
@@ -277,6 +293,10 @@ impl Wall {
             })
         });
         std::mem::take(&mut self.is_new).then(|| {
+            if self.is_dark {
+                let to = Picture::black(self.sides());
+                return Look { to, from: None };
+            }
             let to = match &self.shows {
                 Seen::Last => self.last.clone(),
                 Seen::Still(still) => still.as_deref().cloned(),
@@ -603,6 +623,29 @@ mod tests {
         let light = seen(&mut wall, begun + seconds(2.2)).unwrap();
         assert!(0.0 < light && light < 0.5, "{light}");
         assert_eq!(seen(&mut wall, begun + seconds(3.0)), Some(0.5));
+    }
+
+    /// CUE-49: black, whatever the program gives or stands behind its `:fallback`, and behind it what would be there
+    /// without.
+    #[test]
+    fn a_wall_is_black_as_long_as_panic_is_on() {
+        let chain = vec![step(Seen::Last, Some(2.0)), step(still(0.5), None)];
+        let (mut wall, begun) = wall(Mode::Show, Some(chain));
+        wall.takes("a", grey(1.0), begun);
+        assert_eq!(seen(&mut wall, begun), Some(1.0));
+        wall.is_put_out(true);
+        assert_eq!(seen(&mut wall, begun + seconds(0.5)), Some(0.0));
+        wall.takes("a", grey(0.75), begun + seconds(1.0));
+        for at in [1.0, 2.0, 3.5, 6.0] {
+            let light = seen(&mut wall, begun + seconds(at));
+            assert!(light.is_none_or(|light| light == 0.0), "{at}: {light:?}");
+        }
+        wall.is_put_out(false);
+        assert_eq!(seen(&mut wall, begun + seconds(6.5)), Some(0.5));
+        wall.is_put_out(true);
+        wall.begins(begun + seconds(7.0));
+        wall.takes("a", grey(1.0), begun + seconds(8.0));
+        assert_eq!(seen(&mut wall, begun + seconds(9.0)), Some(1.0));
     }
 
     /// Reading the files of a version can take longer than reading those of the next one.

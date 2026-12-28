@@ -86,7 +86,7 @@ pub(crate) fn read(read: &Read, is_whole: impl Fn(usize) -> bool) -> String {
         if is_whole(step) {
             index = match read.edge {
                 Edge::Clamp | Edge::Zero => format!("near({index}, {side})"),
-                Edge::Wrap | Edge::Mirror => format!("rest({index}, 2 * {side})"),
+                Edge::Wrap | Edge::Mirror => format!("wrapped(whole({index}), 2 * {side})"),
             };
         }
         if next {
@@ -112,11 +112,10 @@ pub(crate) fn read(read: &Read, is_whole: impl Fn(usize) -> bool) -> String {
     }
 }
 
-/// What a kernel that reads calls: the texel at an index in a direction of `n` texels, and the index
-/// of a whole number that a `Float` holds. That can be one that no `i32` holds; it is replaced by
-/// another that the rule at the edge reads alike, with the texel after it (`index` in
-/// `../../src/reading.rs`): on the same side of the raster, or with the same rest over twice its length.
-/// No side is larger than [`LARGEST_SIDE`], so nothing here leaves an `i32`.
+/// What a kernel that reads calls: the texel at an index in a direction of `n` texels, and an index for a whole number
+/// that a `Float` holds, on the same side of the raster. Where the edge rule asks for more than the side, the index is
+/// that of the number itself, and beyond the range of an `Int` its nearer end (RASTER-94, `whole`). No side is larger
+/// than [`LARGEST_SIDE`], so nothing here leaves an `i32`.
 const READING: &str = "
 fn clamped(at: i32, n: i32) -> i32 { return clamp(at, 0, n - 1); }
 fn is_inside(at: i32, n: i32) -> bool { return at >= 0 && at < n; }
@@ -126,14 +125,6 @@ fn mirrored(at: i32, n: i32) -> i32 {
   return select(left, 2 * n - 1 - left, left >= n);
 }
 fn near(whole: f32, n: i32) -> i32 { return i32(clamp(whole, -2.0, f32(n) + 1.0)); }
-fn rest(whole: f32, n: i32) -> i32 {
-  let bits = bitcast<u32>(whole);
-  let exponent = (bits >> 23u) & 0xffu;
-  if exponent < 158u { return wrapped(i32(whole), n); }
-  var left = i32((bits & 0x7fffffu) | 0x800000u) % n;
-  for (var k = 150u; k < exponent; k++) { left = 2 * left % n; }
-  return select(left, wrapped(-left, n), whole < 0.0);
-}
 ";
 
 /// An operator over arguments of these types with these names, and the type of its value; none

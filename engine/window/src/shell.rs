@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use egui::{FontDefinitions, ViewportId};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalSize};
-use winit::event::{StartCause, WindowEvent};
+use winit::event::{StartCause, Touch, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key, ModifiersState, NamedKey, PhysicalKey};
 use winit::window::{Fullscreen, Window, WindowId};
@@ -27,7 +27,7 @@ use crate::kept::{Kept, on_this_computer};
 use crate::paint::{Painter, Target, is_lost};
 use crate::performer::{Call, News, Parts, Performer};
 use crate::start::{Start, is_program};
-use crate::{fonts, keys, report};
+use crate::{fonts, keys, report, touch};
 
 /// How large the window is at first, in points.
 const SIZE: LogicalSize<f64> = LogicalSize::new(1280.0, 720.0);
@@ -558,7 +558,7 @@ impl Shell {
             },
             _ => false,
         };
-        let Some(Stage { desk, performer }) = &self.stage else {
+        let Some(Stage { desk, performer }) = &mut self.stage else {
             return false;
         };
         match event {
@@ -573,17 +573,38 @@ impl Shell {
                     performer.is_struck(stroke);
                     return false;
                 }
-                let is_for_the_window = match event.logical_key {
-                    Key::Named(NamedKey::F11) => true,
-                    Key::Named(NamedKey::Escape) => desk.is_alone(),
-                    _ => false,
-                };
                 let drawing = self.drawing.as_ref();
                 let is_typed = drawing.is_some_and(|of| of.context.text_edit_focused());
                 // One that was held before was not pressed for this window.
-                !(is_held_before || is_for_the_window || is_typed) && performer.is_struck(stroke)
+                if is_held_before || is_typed {
+                    return false;
+                }
+                let word = keys::word(&event.logical_key);
+                let word = word.filter(|word| desk.takes_the_key(word));
+                if let Some(word) = &word
+                    && !event.repeat
+                    && let Some(Asked::Line(line)) = desk.presses(word)
+                {
+                    performer.send(line);
+                }
+                let is_for_the_window = match event.logical_key {
+                    Key::Named(NamedKey::F11) => true,
+                    Key::Named(NamedKey::Escape) => desk.is_alone() && word.is_none(),
+                    _ => false,
+                };
+                !is_for_the_window && (performer.is_struck(stroke) || word.is_some())
             }
             _ => false,
+        }
+    }
+
+    /// Lets the program hear what a finger does on its picture.
+    fn is_touched(&self, touch: &Touch) {
+        if let (Some(Stage { desk, performer }), Some(drawing)) = (&self.stage, &self.drawing)
+            && let Some(output) = performer.output()
+            && let Some(touched) = touch::touched(touch, desk, &drawing.context, &output)
+        {
+            performer.is_touched(touched);
         }
     }
 
@@ -642,6 +663,9 @@ impl ApplicationHandler<()> for Shell {
         };
         if self.strikes(&event) {
             return;
+        }
+        if let WindowEvent::Touch(touch) = &event {
+            self.is_touched(touch);
         }
         let drawing = self.drawing.as_mut();
         let answer = drawing.map(|of| of.input.on_window_event(&window, &event));

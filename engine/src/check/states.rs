@@ -2,15 +2,18 @@
 //! type of what it looks at (STATES-08, STATES-09, STATES-19), and a case of the enum may have no way to it
 //! (STATES-23).
 
+use std::collections::BTreeSet;
+
 use super::types::{BOOL, DURATION, FLOAT, Name, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT, Step};
-use crate::library::BuiltIn;
-use crate::part;
+use crate::library::{BuiltIn, ERR, SOME};
 use crate::scope::{Line, Role};
 
 /// What is to do in a `states`.
 pub(super) enum InStates {
+    /// The start has its type.
+    Begins(usize, usize),
     /// What stands behind `:events` has its type.
     Sent(usize),
     /// The pattern of a group gets the type of the states.
@@ -33,6 +36,8 @@ pub(super) struct Typed {
     sent: Type,
     /// Whether each aim has the type of the states so far.
     fits: bool,
+    /// The states that bring a function, and those whose own type is still open.
+    bringing: [Vec<usize>; 2],
 }
 
 impl Checker<'_, '_> {
@@ -48,7 +53,7 @@ impl Checker<'_, '_> {
         else {
             unreachable!("a states")
         };
-        let mut tasks = vec![Step::Enter(*start)];
+        let mut tasks = vec![Step::Enter(*start), InStates::Begins(id, *start).into()];
         if let Some(events) = *events {
             tasks.push(Step::Enter(events));
             tasks.push(InStates::Sent(id).into());
@@ -92,7 +97,12 @@ impl Checker<'_, '_> {
         tasks.push(Step::Leave(id));
         self.steps.extend(tasks.into_iter().rev());
         let sent = self.types.var(self.line(id));
-        self.states.insert(id, Typed { sent, fits: true });
+        let typed = Typed {
+            sent,
+            fits: true,
+            bringing: Default::default(),
+        };
+        self.states.insert(id, typed);
     }
 
     /// The type of the states is that of the `start`.
@@ -105,6 +115,7 @@ impl Checker<'_, '_> {
 
     pub(super) fn in_states(&mut self, task: InStates) {
         match task {
+            InStates::Begins(id, start) => self.look_for_a_function(id, start),
             InStates::Sent(id) => {
                 let Role::States {
                     events: Some(events),
@@ -121,12 +132,27 @@ impl Checker<'_, '_> {
             }
             InStates::Fits { states, pattern } => self.pattern(pattern, self.states[&states].sent),
             InStates::Aims { states, aim } => {
+                self.look_for_a_function(states, aim);
                 let want = self.type_of_the_states(states);
                 let fits = self.expect(want, self.typ(aim), aim, MISFIT);
                 let known = self.states.get_mut(&states).expect("the walk is in it");
                 known.fits &= fits;
             }
         }
+    }
+
+    /// Whether this state brings a function, before its type meets those of the others; a case without a payload brings
+    /// nothing.
+    fn look_for_a_function(&mut self, states: usize, state: usize) {
+        let of = self.typ(state);
+        let is_bare = self.tree.leaf(state).is_none() && self.tree.children(state).len() == 1;
+        let kind = match self.types.has_function(of) {
+            true => 0,
+            false if !is_bare && self.types.has_open(of) => 1,
+            false => return,
+        };
+        let known = self.states.get_mut(&states).expect("the walk is in it");
+        known.bringing[kind].push(state);
     }
 
     /// Where the aims do not fit, only that is known (TYPE-25).
@@ -136,7 +162,12 @@ impl Checker<'_, '_> {
             unreachable!("a states")
         };
         self.soon(Later::States { of, start });
-        match self.states.remove(&id).expect("its lines are behind").fits {
+        let typed = self.states.remove(&id).expect("its lines are behind");
+        let mut bringing = typed.bringing.into_iter();
+        let states = bringing.find(|states| !states.is_empty());
+        let states = states.unwrap_or(vec![start]);
+        self.soon(Later::HeldInStates { of, states });
+        match typed.fits {
             true => of,
             false => super::ANY,
         }
@@ -148,6 +179,102 @@ impl Checker<'_, '_> {
         if !is_one && !self.types.is_any(of) {
             self.report(MISFIT, self.line(start));
         }
+    }
+
+    /// A cell holds the state, and so no function stands in it (STATES-04, FN-27).
+    pub(super) fn no_function_in_states(&mut self, of: Type, states: &[usize]) {
+        let is_an_enum = self.enum_of_type(of).is_some();
+        if !is_an_enum || !self.types.has_function(of) {
+            return;
+        }
+        for &state in states {
+            let (line, _) = self.blamed(state, MISFIT);
+            self.report("E-FUNKTION-02", line);
+        }
+        self.give_up(&[of]);
+    }
+
+    /// The number of the enum that this type is.
+    fn enum_of_type(&self, of: Type) -> Option<usize> {
+        let scoped = self.scoped;
+        match self.types.name(of)? {
+            Name::Defined(of) => scoped.types[of].is_an_enum().then_some(of),
+            Name::Option => Some(scoped.option),
+            Name::Result => Some(scoped.built_in(BuiltIn::Result)),
+            _ => None,
+        }
+    }
+
+    /// The start and each aim of a `states`: the expressions that build its states.
+    fn states_built(&self, start: usize, groups: &[usize]) -> Vec<usize> {
+        let aims = self.scoped.lines_of(groups).map(|(_, line)| line);
+        let aims = aims.filter(|line| !line.goes_back).map(|line| line.aim);
+        [start].into_iter().chain(aims).collect()
+    }
+
+    /// The case that an expression builds, where the text says it.
+    fn written_case(&self, aim: usize) -> Option<(usize, usize)> {
+        match &self.scoped.roles[aim] {
+            Role::Case { of, case, .. } => Some((*of, *case)),
+            Role::Generic { of, .. } => {
+                let (of, case) = of.case()?;
+                Some((self.scoped.built_in(of), case))
+            }
+            _ => None,
+        }
+    }
+
+    /// `E-ZUSTAND-01` at each state of a `states` that brings events, which live for one tick only (STATES-35).
+    pub(super) fn events_in_states(&mut self) {
+        let scoped = self.scoped;
+        for (id, role) in scoped.roles.iter().enumerate() {
+            let Role::States { start, groups, .. } = role else {
+                continue;
+            };
+            let typ = self.typ(id);
+            let Some(of) = self.enum_of_type(typ) else {
+                continue;
+            };
+            let mut holding = Vec::new();
+            for case in 0..scoped.types[of].names.parts.len() {
+                let payload = self.payload_of(typ, of, case);
+                let mut parts = payload.into_iter();
+                if parts.any(|part| self.carries_events(part)) {
+                    holding.push((of, case));
+                }
+            }
+            if holding.is_empty() {
+                continue;
+            }
+            let built = self.states_built(*start, groups);
+            let brings = |&state: &usize| {
+                self.written_case(state)
+                    .is_none_or(|case| holding.contains(&case))
+            };
+            let mut bringing: Vec<usize> = built.iter().copied().filter(brings).collect();
+            if bringing.is_empty() {
+                bringing.push(*start);
+            }
+            let lines = bringing.into_iter();
+            let lines: BTreeSet<u32> = lines.map(|state| self.blamed(state, MISFIT).0).collect();
+            for line in lines {
+                self.found_there("E-ZUSTAND-01", line);
+            }
+        }
+    }
+
+    /// The types of the payload of a case of an enum of this type.
+    fn payload_of(&mut self, typ: Type, of: usize, case: usize) -> Vec<Type> {
+        let args = self.types.args(typ).to_vec();
+        match self.types.name(typ) {
+            Some(Name::Option) => Vec::from_iter((case == SOME).then(|| args[0])),
+            Some(Name::Result) => vec![args[usize::from(case == ERR)]],
+            _ => self.payload(of, case, 0).1,
+        }
+    }
+
+    fn carries_events(&mut self, of: Type) -> bool {
+        self.carries(of, |types, of| types.name(of) == Some(Name::Events))
     }
 
     pub(super) fn time_of_a_state(&mut self, id: usize) -> Type {
@@ -164,34 +291,12 @@ impl Checker<'_, '_> {
             let Role::States { start, groups, .. } = role else {
                 continue;
             };
-            let aims = scoped.lines_of(groups).map(|(_, line)| line);
-            let aims = aims.filter(|line| !line.goes_back).map(|line| line.aim);
-            let aims: Vec<usize> = [*start].into_iter().chain(aims).collect();
-            let case = |&aim: &usize| match scoped.roles[aim] {
-                Role::Case { of, case, .. } => Some((of, case)),
-                Role::Generic { of, .. } => of.case().map(|(of, case)| (scoped.built_in(of), case)),
-                _ => None,
+            let Some(of) = self.enum_of_type(self.typ(id)) else {
+                continue;
             };
-            let written: Option<Vec<(usize, usize)>> = aims.iter().map(case).collect();
-            let of = match self.types.name(self.typ(id)) {
-                Some(Name::Defined(of)) if scoped.types[of].is_an_enum() => of,
-                Some(Name::Option) => scoped.option,
-                Some(Name::Result) => scoped.built_in(BuiltIn::Result),
-                _ => continue,
-            };
+            let built = self.states_built(*start, groups);
+            let written: Option<Vec<_>> = built.iter().map(|&of| self.written_case(of)).collect();
             let Some(written) = written else {
-                // The model takes the call of a value that has the name of a case for that case.
-                let names = &scoped.types[of].names.parts;
-                let calls_one = |&aim: &usize| {
-                    matches!(scoped.roles[aim], Role::Apply(_))
-                        && tree
-                            .head(aim)
-                            .is_some_and(|head| names.iter().any(|name| name == head))
-                };
-                if let Some(&aim) = aims.iter().find(|aim| calls_one(aim)) {
-                    self.place.get_or_insert((part::FAULT, aim));
-                    self.unstated.get_or_insert(part::FAULT);
-                }
                 continue;
             };
             for case in 0..scoped.types[of].names.parts.len() {

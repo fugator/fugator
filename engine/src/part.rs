@@ -10,8 +10,8 @@
 //! `for-each`, `defrecord`, `defenum`, `with`, `match`, `lerp`, `xfade` and `retain`, `definterface`, `instance` and
 //! `derive`, `send`, `output`, `(nothing)`, `when`, `sequence` and its steps, `defisland`, `port`, `merge`,
 //! Controls, triggers and the devices with `NoteOn`, `NoteOff`, `ControlChange`, `TouchPoint`, `Body`, `osc`, `ok?`,
-//! `ready?` and `age`, the pictures, films, sounds and files that a program reads and writes, `Stored` and `Save`, the names
-//! of time, with days and times of day, `raise`, `catch`, `try`, `Result` and what gives or takes one, ids, `hash`
+//! `ready?` and `age`, `Presets`, `Cues` and `Bindings` with what sends for them, the pictures, films, sounds and
+//! files that a program reads and writes, `Stored` and `Save`, the names of time, with days and times of day, `raise`, `catch`, `try`, `Result` and what gives or takes one, ids, `hash`
 //! and `random`, `Some`, `None`, `or-else`, the functions over lists from `first` to `find-last` and those of
 //! `85-data`, `is-none`, pairs, maps and the functions from `get` to `group-by`, the operators with state, the
 //! functions of `78-math`, `Quat`, `Pose`, `Hit` and those over them, and of rasters `rel`, `vox`, `pixels`,
@@ -29,8 +29,6 @@ pub(crate) const NAMELESS_PATH: &str = "field path without a name";
 pub(crate) const HOLES: &str = "holes";
 /// The foreign code of an operator that a `defnative` declares, which nobody knows (`89-native`).
 pub(crate) const NATIVE: &str = "native operator";
-/// Text in a picture (`96-lettering`).
-pub(crate) const LETTERING: &str = "lettering";
 /// Pictures for two eyes, and `pan` (`97-stereo`).
 pub(crate) const STEREO: &str = "stereo";
 /// What tells a swap what a place of the version before is now (`69-swap`, SWAP-35 on).
@@ -48,19 +46,10 @@ pub(crate) const ISLAND_RASTERS: &str = "island-rasters";
 /// The reason to stop where the model gives something that a rule excludes.
 pub(crate) const FAULT: &str = "fault of the model";
 
-/// The part that a declaration with this head needs and the engine lacks.
-pub(crate) fn of_declaration(head: &str) -> Option<&'static str> {
-    Some(match head {
-        "Font" => LETTERING,
-        _ => return None,
-    })
-}
-
 /// The part that a call with this head needs and the engine lacks; [`LIBRARY`] for a name of the library, which the
 /// engine has, and [`UNKNOWN`] for one that names none.
 pub(crate) fn of_head(head: &str) -> &'static str {
     match head {
-        "Layout" | "layout" | "text" | "extent" | "draw-text" | "hud" => LETTERING,
         "Stereo" | "stereo" | "pan" => STEREO,
         "Moved" | "Keep" => HINTS,
         ">" | ">=" | "<=" | "not=" | "and" | "or" | "abs" | "min" | "max" | "clamp" | "fract"
@@ -74,10 +63,11 @@ pub(crate) fn of_head(head: &str) -> &'static str {
         | "TouchPoint" | "Some" | "None" | "or-else" | "is" | "first" | "last" | "find"
         | "find-last" | "take" | "take-last" | "drop-last" | "remove-where" | "update-where"
         | "flatten" | "merge" | "event-id" | "random2" | "random3" | "pair" | "get" | "entries"
-        | "keys" | "values" | "put" | "remove" | "from-entries" | "group-by" | "sort-by"
-        | "sort" | "reverse" | "drop" | "set-at" | "contains?" | "distinct" | "points"
-        | "length-of" | "is-none" | "at" | "at!" | "raise" | "Ok" | "Err" | "Error" | "oks"
-        | "and-then" | "first!" | "last!" | "get!" => LIBRARY,
+        | "keys" | "values" | "put" | "remove" | "is-nan" | "finite?" | "finite"
+        | "from-entries" | "group-by" | "sort-by" | "sort" | "reverse" | "drop" | "set-at"
+        | "contains?" | "distinct" | "points" | "length-of" | "is-none" | "at" | "at!"
+        | "raise" | "Ok" | "Err" | "Error" | "oks" | "and-then" | "first!" | "last!" | "get!"
+        | "Layout" | "layout" | "text" | "extent" | "draw-text" | "hud" => LIBRARY,
         // The model takes each on the top level for a declaration, which gives no value (TICK-01, TICK-05).
         "WriteText" | "WriteImage" => FAULT,
         _ => UNKNOWN,
