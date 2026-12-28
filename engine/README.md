@@ -1325,9 +1325,9 @@ What a program saves in a `Stored` is there again when `play` begins the next ti
   holds for a path that leads out of the folder or through more than eight others. When the run ends, it waits up to
   three seconds, and says what could not be written (`missed`). A program without a folder and `run` keep nothing; one
   that a language model plays begins with what lies there and writes nothing.
-- The engine keeps no sound, no text that is set and nothing that a `Folder` takes, as no sentence says what these are
-  worth once their file is another one (#1108): a file with one in it cannot be written, and what else lies there
-  with the same `:file` neither. A picture or a pool no `Stored` holds (STORE-07).
+- The engine keeps no sound, no text that is set and no `WriteImage`, as no sentence says what these are worth at the
+  next start (#1108): a file with one in it cannot be written, and what else lies there with the same `:file` neither.
+  A raster lies on the GPU, and no `Stored` holds it (STORE-07); a pool has no type that can stand behind `:type`.
 - A recording does not say what lay there when it began, as no rule says how a script does: `run` gives the evening
   again with each `Stored` at its `:else`. The command says so at what it has found.
 

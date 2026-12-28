@@ -13,6 +13,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write;
+use std::slice::from_ref;
 use std::sync::Arc;
 
 use crate::civil::{Civil, DAY};
@@ -279,7 +280,7 @@ impl Kept {
                     let why = of_another_type(name, &entry.of, stored);
                     return Err(unfit(ANOTHER_TYPE, path, why));
                 }
-                // No `Save` leaves a number that is not finite (STORE-32).
+                // No `Save` leaves a number that is not finite (STORE-32); in a message the model finds none (#1097).
                 let value = fitted(&entry.value, &stored.of, &version.scoped).filter(is_finite);
                 let Some(value) = value else {
                     let why = format!("{name} is no value of the type {}", entry.of.text);
@@ -503,6 +504,14 @@ fn begins<'v>(
             let address = shown_value(&Value::String(address.clone()));
             all(('(', &format!("osc {address}"), ')'), arguments);
         }
+        // A picture lies on the GPU.
+        Value::ToWrite { content, .. } if matches!(**content, Value::Raster { .. }) => {
+            return Err(NO_TEXT);
+        }
+        Value::ToWrite { name, content } => {
+            let name = shown_value(&Value::String(name.clone()));
+            all(('(', &format!("write-text {name}"), ')'), from_ref(content));
+        }
         Value::Pool { .. }
         | Value::Events(_)
         | Value::Size(_)
@@ -510,7 +519,6 @@ fn begins<'v>(
         | Value::Layers(_)
         | Value::Audio(_)
         | Value::Layout(_)
-        | Value::ToWrite { .. }
         | Value::Medium(_) => return Err(NO_TEXT),
     }
     Ok(())
@@ -758,7 +766,7 @@ impl<'t> Text<'t> {
             "false" => Some(Value::Bool(false)),
             _ if leaf.len() > 1 && leaf.starts_with(':') => Some(Value::Keyword(leaf.to_string())),
             _ if leaf.contains('.') => leaf.parse().ok().map(Value::Float),
-            // Only in an `Id` numbers are not finite.
+            // Only in an `Id` and in a message numbers are not finite.
             "inf" | "-inf" | "NaN" => leaf.parse().ok().map(Value::Float),
             _ => leaf.parse().ok().map(Value::Int),
         };
@@ -786,6 +794,7 @@ impl<'t> Text<'t> {
             "pair" => What::Pair,
             "id" => What::Id(self.made()?),
             "osc" => What::Osc(self.text()?),
+            "write-text" => What::ToWrite(self.text()?),
             "record" => What::Record(self.text()?),
             "case" => What::Case(self.text()?),
             name => {
@@ -857,6 +866,8 @@ enum What<'t> {
     Id(Option<Made>),
     /// By its address.
     Osc(String),
+    /// By the name of the file.
+    ToWrite(String),
 }
 
 /// A value that waits for those in it.
@@ -952,6 +963,13 @@ impl Begun<'_> {
                     false => return Err("a message with a value that OSC does not know"),
                 }
             }
+            What::ToWrite(name) => match <[Value; 1]>::try_from(values) {
+                Ok([content @ Value::String(_)]) => Value::ToWrite {
+                    name,
+                    content: Box::new(content),
+                },
+                _ => return Err("a file without the text that belongs in it"),
+            },
         })
     }
 }
@@ -994,7 +1012,7 @@ fn fitted(value: &Value, of: &Declared, scoped: &Scoped) -> Option<Value> {
         }
         (Declared::Option(of), Value::Case { name, payload }) => {
             let payload = match Generic::of(name)? {
-                Generic::Some => each(payload, std::slice::from_ref(&**of))?,
+                Generic::Some => each(payload, from_ref(&**of))?,
                 Generic::None => each(payload, &[])?,
                 _ => return None,
             };
@@ -1006,7 +1024,7 @@ fn fitted(value: &Value, of: &Declared, scoped: &Scoped) -> Option<Value> {
                 Generic::Err => &of[1],
                 _ => return None,
             };
-            case(name, each(payload, std::slice::from_ref(of))?)
+            case(name, each(payload, from_ref(of))?)
         }
         (Declared::Named(k), Value::Record { name, fields }) => {
             let of = &types[*k];
@@ -1032,9 +1050,23 @@ fn fitted(value: &Value, of: &Declared, scoped: &Scoped) -> Option<Value> {
             case(&of.names.parts[number], each(payload, &cases[number])?)
         }
         (Declared::StrokeId, Value::Id(_)) => value.clone(),
+        (Declared::Camera, Value::Record { fields, .. })
+            if of.is_type_of_any(value, types) && fields.iter().all(fits_in_a_camera) =>
+        {
+            value.clone()
+        }
         _ if of.is_type_of(value, types) => value.clone(),
         _ => return None,
     })
+}
+
+/// Whether this field of a camera has a value of its type (CAM-03).
+fn fits_in_a_camera((field, value): &(String, Value)) -> bool {
+    match (field.as_str(), value) {
+        ("eye" | "target" | "up", Value::Vector(parts)) => Vector::of_these(parts) == Vector::VEC3,
+        ("fov" | "near" | "far", Value::Float(_)) => true,
+        _ => false,
+    }
 }
 
 fn case(name: &str, payload: Vec<Value>) -> Value {
@@ -1099,6 +1131,10 @@ mod tests {
             address: address.to_string(),
             arguments,
         };
+        let to_write = |name: &str, content: &str| Value::ToWrite {
+            name: name.to_string(),
+            content: Box::new(text(content)),
+        };
         let texts = [
             "",
             "\"",
@@ -1162,6 +1198,8 @@ mod tests {
             record("id", vec![("x", record("B", vec![("y", Value::Int(1))]))]),
             Value::Id(Id::new(Some(of_a_run), Vec::new())),
             message("/cue/3/go", Vec::new()),
+            message("", floats.map(Value::Float).into()),
+            to_write("a \"b\".txt", "\\\n\0"),
             message(
                 "/a \"b\"\n",
                 vec![
@@ -1251,6 +1289,21 @@ mod tests {
             "[[[",
         ] {
             assert!(File::read(String::new(), text).problem.is_some(), "{text}");
+        }
+        let of = |value: &str| format!("(Stored a :saved 1 :type \"A\" :types [] :value {value})");
+        let read = |value: &str| File::read(String::new(), &of(value)).problem;
+        assert_eq!(read("(osc \"/a\" 1)"), None);
+        for value in [
+            "(osc)",
+            "(osc 1)",
+            "(osc \"/a\" [1])",
+            "(osc \"/a\" (osc \"/b\"))",
+            "(write-text)",
+            "(write-text \"a\")",
+            "(write-text \"a\" 1)",
+            "(write-text \"a\" \"b\" \"c\")",
+        ] {
+            assert!(read(value).is_some(), "{value}");
         }
     }
 
