@@ -2,7 +2,10 @@
 //! written by hand, the source that a clip plays, single heads in place of many, and itself in another version or in
 //! another order (AGENTS.md rule 30). What a program gives is not stated here; the comparison with the model judges that.
 
-use fugator::{Effect, Finding, Outcome, Program, Recording, Size, Tick, Value, run};
+use fugator::kernel::Blocks;
+use fugator::{
+    Effect, Finding, Outcome, Program, Recording, Size, Tick, Value, run, run_in_blocks,
+};
 
 const TICKS: usize = 16;
 
@@ -327,6 +330,75 @@ fn clips_over_each_other_lie_in_a_raster() {
     let shown = of("(texture t.v k)");
     assert_eq!(shown, of("(* 1.0 (texture t.v k))"));
     assert_ne!(shown[1].value, shown[8].value, "the clips fade in");
+}
+
+/// LINE-17, LINE-19, LINE-34: a picture that blends counts times its shares, lies over what is below it, and what comes
+/// out of all is rounded once: as the formula that a program writes out with a number for each channel. So it is for
+/// few texels and for many, however many threads compute them.
+#[test]
+fn a_blend_is_its_formula_written_out() {
+    let over = |below: String, picture: &str, share: &str, channel: &str| {
+        let times = |x: &str| match share {
+            // It has two shares.
+            "b" => format!("(* (* {picture}.{x} b) still)"),
+            share => format!("(* {picture}.{x} {share})"),
+        };
+        let (x, cover) = (times(channel), times("a"));
+        format!("(+ {x} (* {below} (- 1.0 {cover})))")
+    };
+    let channel = |of: &str| {
+        let below = over("0.0".to_owned(), "first", "a", of);
+        over(over(below, "second", "b", of), "third", "c", of)
+    };
+    let each = |channel: &dyn Fn(&str) -> String| ["r", "g", "b", "a"].map(channel).join(" ");
+    let shown = format!(
+        "(let [shown (texture t.v k)] [{}])",
+        each(&|of| format!("shown.{of}"))
+    );
+    // A colour holds each channel in binary16, times an opacity of 1.0.
+    let by_hand = format!(
+        "[{}]",
+        each(&|of| format!("(let [x (rgba {} 0.0 0.0 1.0)] x.r)", channel(of)))
+    );
+    // The way between two Keys from 0.0 to 1.0 is a share; one that goes down is exact at these places.
+    let of = |form: &str, size: Size, ticks: usize, threads: usize| {
+        let text = format!(
+            "{FILES}(Timeline t (Track v (Clip f 0 :until 1 :fade-in 0.7) (Clip i 0.125 :until 0.4375 :fade-in 0.2 :fade-out 0.25)
+                                (Clip f 0.25 :from 1 :fade-in 0.3)))
+             (Timeline h (Track a (Key 0 0.0) (Key 0.7 1.0)) (Track b (Key 0.125 0.0) (Key 0.325 1.0))
+                         (Track c (Key 0.25 0.0) (Key 0.55 1.0)))
+             (let [n (+ (prev n 0) 1)
+                   s (/ (float (* n {})) 32.0)
+                   k (seconds s)
+                   a (track h.a k) b (track h.b k) c (track h.c k)
+                   still (clamp (* 4.0 (- 0.4375 s)) 0.0 1.0)
+                   first (texture f k) second (texture i) third (texture f (+ k (seconds 0.75)))]
+               {form}){SCRIPT}",
+            TICKS / ticks
+        );
+        let program = Program {
+            size,
+            ..Program::new(&text)
+        };
+        let blocks = Blocks {
+            threads,
+            ..Blocks::default()
+        };
+        match run_in_blocks(&program, &Recording::of_block(&text, ticks), blocks) {
+            Outcome::Values { ticks, .. } => ticks,
+            other => panic!("{text}: {other:?}"),
+        }
+    };
+    for (size, ticks) in [(Size::Of(4, 2), TICKS), (Size::Of(640, 421), 2)] {
+        let by_hand = of(&by_hand, size, ticks, 1);
+        for threads in [1, 2, 5] {
+            // Without the texels in the message: they are many.
+            assert!(
+                of(&shown, size, ticks, threads) == by_hand,
+                "{size:?} {threads}"
+            );
+        }
+    }
 }
 
 /// The voices of each tick, without the `audio` that gives each: name, time and factor.
