@@ -46,7 +46,7 @@ impl Places {
         } = &mut *state;
         let is_it = |of: &(u32, bool, Source)| (of.0, of.1) == (rate, loops);
         let here = sources.iter().position(is_it).unwrap_or_else(|| {
-            let kernel = Arc::new(Kernel::of(self.sound.shape.rate, rate));
+            let kernel = Kernel::between(self.sound.shape.rate, rate);
             sources.push((rate, loops, self.source(kernel, loops)));
             sources.len() - 1
         });
@@ -88,13 +88,21 @@ impl Places {
         let there = blocks.entry(block).or_insert_with(|| {
             let ahead = AHEAD * f64::from(self.sound.shape.rate) / BLOCK as f64;
             let block = block as i64;
-            let is_early = place < block * BLOCK as i64 + BLOCK as i64 / 2;
-            let before = is_early.then_some(block - 1);
-            let next = block + 1..=block + ahead.ceil() as i64;
-            for wanted in [block].into_iter().chain(next).chain(before) {
+            for wanted in block..=block + ahead.ceil() as i64 {
                 if let Some(wanted) = source.turned(wanted) {
                     self.sound.wants(wanted);
                 }
+            }
+            // The last block of a sound may be short, and one that begins again has it before its first.
+            let (mut before, mut covers) = (block, place - block * BLOCK as i64);
+            while covers < BLOCK as i64 / 2 {
+                before -= 1;
+                let Some(wanted) = source.turned(before).filter(|of| *of != block as u64) else {
+                    break;
+                };
+                self.sound.wants(wanted);
+                let left = self.lasts - wanted as f64 * BLOCK as f64;
+                covers += left.min(BLOCK as f64) as i64;
             }
             self.sound.block(block as u64)
         });
@@ -214,5 +222,49 @@ mod tests {
         // Behind the end of a loop comes its begin, and before that its end.
         let _ = of.sample(0, 48_000, true);
         as_soon_as(|| of.sound.block(39));
+        // That end may be just a few samples of a block.
+        let of = &kept(1, 48_000, &samples[..39 * BLOCK + 100]).places;
+        let _ = of.sample(0, 48_000, true);
+        as_soon_as(|| of.sound.block(39));
+        as_soon_as(|| of.sound.block(38));
+        // And the whole loop may be.
+        let of = &kept(1, 48_000, &samples[..100]).places;
+        assert_eq!(read(of, 0..300, 48_000, true), [[0.5; 2]; 300]);
+    }
+
+    /// Backwards and over the begin of a loop, what comes in the next ticks is asked for before.
+    #[test]
+    fn what_goes_back_is_there_in_time() {
+        let samples: Vec<f32> = (0..5 * BLOCK + 100).map(|k| k as f32 / 1e6).collect();
+        let of = &kept(1, 48_000, &samples).places;
+        let count = samples.len() as u64;
+        let begins = 2 * count + 2_000;
+        as_soon_as(|| {
+            of.ticks();
+            of.sample(begins % count, 48_000, true)
+        });
+        for tick in 0..400 {
+            of.ticks();
+            for k in tick * 400..(tick + 1) * 400 {
+                let place = (begins - k) % count;
+                let sample = of.sample(place, 48_000, true).expect("it is unpacked");
+                assert_eq!(sample, [samples[place as usize]; 2], "{place}");
+            }
+            let soon = (begins - (tick + 10) * 400) % count;
+            as_soon_as(|| of.sound.block(soon / BLOCK as u64));
+        }
+    }
+
+    /// An island may have very few ticks in a second, and it computes with the others of the show.
+    #[test]
+    fn an_island_with_few_samples_reads_too() {
+        let of = &kept(1, 48_000, &[0.5; 3 * BLOCK]).places;
+        for rate in [4_800, 480, 60, 8, 5] {
+            let middle = u64::from(rate) / 2;
+            let read = read(of, middle..middle + 1, rate, false);
+            assert!((read[0][0] - 0.5).abs() < 1e-4, "{rate}: {read:?}");
+        }
+        let state = locked(&of.state);
+        assert!(state.sources.iter().all(|of| of.2.kernel.half <= BLOCK / 8));
     }
 }

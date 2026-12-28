@@ -145,9 +145,10 @@ How long a jump in a film takes, during which the last picture stands (FILE-06),
 - A device that has the rate of the file gets its samples as they are. Otherwise a sine of up to 15 000 Hz stays
   within a thousandth of itself, and what the device cannot play is left out.
 - An island in the clock of samples reads the samples of a file as they are if it has as many in a second, and otherwise
-  what lies between them, computed as for a device (FILE-19). Half a second behind the place that it reads and a third
-  of a second before it are unpacked beside the ticks. Nothing waits for them: where a program goes to a place far
-  away, it is silent there for some milliseconds, and also where it reads at more than some thirty places at once.
+  what lies between them, computed as for a device (FILE-19). Half a second behind the place that it reads and a sixth
+  of a second before it at the least are unpacked beside the ticks, less of a file with more samples in a second than
+  48 000. Nothing waits for them: where a program goes to a place far away, it is silent there for some milliseconds, and
+  also where it reads at more than some twenty places at once, and at some ten of a file with 192 000 samples a second.
 - An `AudioOut` opens the device with the name behind `:device`, or the one of the system. Where it cannot have the
   `:rate`, it plays at its own. The program hears of a device that is not there or goes as of every other one
   (DEVICE-52), and it is tried again every second.

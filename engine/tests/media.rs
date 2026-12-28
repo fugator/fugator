@@ -1186,6 +1186,36 @@ fn an_island_reads_the_samples_of_a_file() {
     }
 }
 
+/// MEDIA-01: over a swap an island goes on in a sound where it is, without a tick that reads nothing.
+#[test]
+fn an_island_reads_on_over_a_swap() {
+    let folder = Folder::new("sampled-over");
+    folder.write("a.wav", "Sound 60.0");
+    let versions = ["1.0", "2.0", "0.5"].map(|factor| {
+        format!(
+            "(Sound a :file \"a.wav\")\n(AudioOut boxen)\n\
+             (defisland klang :tick {TICKS} :block 32 (output boxen (* {factor} (audio a))))\n1"
+        )
+    });
+    performed_over(&folder, &versions);
+    let given = folder.media.samples.lock().unwrap();
+    let rate = TICKS as f32;
+    let mut factors = Vec::new();
+    let mut next = 0;
+    for of in given.iter() {
+        assert_eq!(of.at * i128::from(TICKS) / SECOND, next);
+        for sample in &of.samples {
+            let [left, right] = sample.expect("each tick gives one");
+            let factor = right / rate;
+            assert_eq!(left, factor * next as f32, "{next}");
+            factors.push(factor);
+            next += 1;
+        }
+    }
+    factors.dedup();
+    assert_eq!(factors, [1.0, 2.0, 0.5]);
+}
+
 /// LINE-16, LINE-18: such an island reads of a track what its clips play, each at its time, and where two of them hold,
 /// both, as loud as they are there.
 #[test]
