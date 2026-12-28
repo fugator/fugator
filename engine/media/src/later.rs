@@ -350,7 +350,7 @@ mod tests {
         let on = &left[4_800..];
         assert!(on.windows(2).all(|two| two[1] - two[0] == 1.0));
         // A tick asks for up to a block more than its time, and the device is up to a bundle behind.
-        let late = (4_800 as f32 - on[0]) / 48.0;
+        let late = (4_800.0 - on[0]) / 48.0;
         assert!((10.0..30.0).contains(&late), "{late} ms");
         assert!(plays.heard.iter().all(|[left, right]| *left == -right));
     }
