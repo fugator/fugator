@@ -54,7 +54,7 @@ impl Drop for Folder {
 /// What is shown: the area of the text alone, or a whole desk.
 enum Shows {
     Text(Text),
-    Desk(Desk, Areas),
+    Desk(Box<Desk>, Areas),
 }
 
 struct Field {
@@ -508,7 +508,7 @@ fn nothing_typed_is_lost_unasked() {
     let mut desk = Desk::new("a.fuga".to_string(), Size::Unknown);
     desk.hears(News::Begins(project.performing()));
     assert!(desk.lets_go(), "nothing is typed");
-    let mut field = Field::with(Shows::Desk(desk, Areas::default()));
+    let mut field = Field::with(Shows::Desk(Box::new(desk), Areas::default()));
     field.goes_before("1.0");
     field.types("1");
     let typed = PROGRAM.replace("1.0", "11.0");
@@ -517,7 +517,7 @@ fn nothing_typed_is_lost_unasked() {
     let Shows::Desk(desk, _) = &mut field.shows else {
         unreachable!();
     };
-    std::mem::swap(desk, &mut next);
+    std::mem::swap(&mut **desk, &mut next);
     desk.takes_over(next.unsent());
     desk.hears(News::Begins(folder.project("b.fuga").performing()));
     field.rests();
@@ -607,7 +607,7 @@ fn a_node_of_the_graph_is_found() {
     let project = folder.project("show.fuga");
     let mut desk = Desk::new("show.fuga".to_string(), Size::Unknown);
     desk.hears(News::Begins(project.performing()));
-    let mut field = Field::with(Shows::Desk(desk, Areas::default()));
+    let mut field = Field::with(Shows::Desk(Box::new(desk), Areas::default()));
     let begin = Instant::now();
     let place = loop {
         let Shows::Desk(desk, _) = &field.shows else {
