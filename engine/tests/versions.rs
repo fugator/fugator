@@ -77,6 +77,38 @@ fn a_swap_to_the_same_program_changes_nothing() {
     }
 }
 
+/// SWAP-11, COLL-01: how many elements a list has that waits beside a hole does not hang on what they are, also where a
+/// function computes with their number.
+#[test]
+fn a_list_that_waits_says_how_long_it_is() {
+    let given = |list: &str| -> Vec<Option<Value>> {
+        let version = |sent: &str, of: &str| {
+            format!(
+                "(defisland a :tick 60 :out [(n Int :init 0)] (send {of} -> n))\n(send {sent} -> p)\n(port a n)"
+            )
+        };
+        let before = version(list, "(count (port main p :read :all))");
+        let of = "(fold 0 (port main p :read :all) (fn [s x] (+ s (count x))))";
+        let ticks = ticks(&format!("{before}\n;; === swap 2\n{}", version("_", of)));
+        ticks.into_iter().map(|tick| tick.value).collect()
+    };
+    let numbers = given("[1 2]");
+    assert!(numbers.windows(2).any(|two| two[0] != two[1]));
+    for element in [
+        "(vec2 0.5 0.25)",
+        "(stereo 0.5 0.25)",
+        "[1]",
+        "0.5",
+        "(Some 1)",
+    ] {
+        assert_eq!(
+            given(&format!("[{element} {element}]")),
+            numbers,
+            "{element}"
+        );
+    }
+}
+
 /// SWAP-01, SWAP-12, SWAP-14: a swap that loses a cell, also with an island, and is not confirmed changes
 /// nothing; one that is confirmed goes on with the new version, here one without state.
 #[test]
