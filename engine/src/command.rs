@@ -606,6 +606,12 @@ impl WallClock {
         Some(line)
     }
 
+    /// Whether what it shows holds: somebody has set it, or the version that performs is told of each change. Behind a swap
+    /// to one that cannot read it the last line grows old.
+    fn holds(&self) -> bool {
+        matches!(self.goes, Goes::Alone) || self.now.reads
+    }
+
     /// To the version that performs its name means something else. The one on its way can mean the clock by it.
     fn is_refused(&mut self) {
         self.now.reads = false;
@@ -916,7 +922,10 @@ impl Host for Stage<'_, '_, '_, '_> {
         self.tell_all(told.into_iter().collect());
     }
 
-    fn sends(&mut self, sent: Vec<Sent>) {
+    fn sends(&mut self, mut sent: Vec<Sent>) {
+        if !self.clock.holds() {
+            sent.iter_mut().for_each(|of| of.wall_clock = None);
+        }
         let told = self.network.now().sends(&sent);
         self.tell_all(told);
         self.synths.sends(&sent);
@@ -1255,6 +1264,22 @@ impl Told {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// FILE-78: what the wall clock was told holds as long as somebody tells it on, or once a line has set it.
+    #[test]
+    fn a_clock_that_nobody_tells_on_does_not_hold() {
+        let mut clock = WallClock::default();
+        let performs = |clock: &mut WallClock, text: &str| {
+            clock.is_for(text);
+            clock.is_decided(true);
+            clock.holds()
+        };
+        for (text, holds) in [("1", false), ("wall-clock", true), ("1", false)] {
+            assert_eq!(performs(&mut clock, text), holds, "{text}");
+        }
+        clock.goes = Goes::Alone;
+        assert!(performs(&mut clock, "1"));
+    }
 
     /// DEVICE-63: a picture stays until the same output gets another one, and only a new version may turn to
     /// another output.

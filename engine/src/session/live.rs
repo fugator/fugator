@@ -406,7 +406,8 @@ impl Version<'_> {
 
     /// What was sent to devices that take messages, each with the name of its device.
     fn sent(&self, told: Vec<Told>) -> Vec<Sent> {
-        let sent = told.into_iter().filter_map(|of| {
+        let sent = told.into_iter().filter_map(|mut of| {
+            as_written(&mut of.message);
             Some(Sent {
                 device: self.takes_messages(of.sink)?.to_string(),
                 island: of.island,

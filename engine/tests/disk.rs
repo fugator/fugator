@@ -356,7 +356,7 @@ fn a_log_is_read_as_it_was_sent() {
 }
 
 /// FILE-57, FILE-80, TEXT-08, TIME-43: in a cell stands what `str` gives of the value, also of the one in a `Some`, and
-/// nothing for a `(None)`.
+/// nothing for a `(None)`; the name of a case is the one that its module writes.
 #[test]
 fn a_cell_holds_the_text_of_its_value() {
     let kinds = [
@@ -372,6 +372,7 @@ fn a_cell_holds_the_text_of_its_value() {
             "(wall-time 1969-12-31 23:59)",
         ),
         ("Art", "(Kind)", "(Erwachsen)"),
+        ("Tag", "(Fest)", "(Werktag)"),
     ];
     let folder = Folder::new("cells");
     let [mut fields, mut there, mut missing] = [const { String::new() }; 3];
@@ -383,14 +384,17 @@ fn a_cell_holds_the_text_of_its_value() {
         texts += &format!("(str {a}) (str {b})");
         others += &format!("(str {b}) \"\"");
     }
-    let art = "(defenum Art (Kind) (Erwachsen))";
+    let with = |forms: &str| {
+        let own = "(use tage)\n(defenum Art (Kind) (Erwachsen))";
+        format!("{own}\n{forms}\n;; ---\n(module tage)\n(defenum Tag (Werktag) (Fest))")
+    };
     let records = format!("(Zeile{there}) (Zeile{missing})");
     let sends = logs(&fields, &records, ":time false");
-    let told = folder.performed(&format!("{art}\n{sends}"), 2);
+    let told = folder.performed(&with(&sends), 2);
     assert_eq!(missed(&told), [""; 0]);
     let written = folder.read("log/p.csv");
     let texts = [texts, others].map(|of| {
-        let told = folder.performed(&format!("{art}\n(join [{of}] \",\")"), 1);
+        let told = folder.performed(&with(&format!("(join [{of}] \",\")")), 1);
         values(&told)[0].trim_matches('"').to_string()
     });
     assert_eq!(written.lines().skip(1).collect::<Vec<_>>(), texts);
@@ -443,7 +447,7 @@ fn another_table_goes_out_of_the_way() {
 }
 
 /// FILE-78, TIME-22: the first column is the wall clock of the program, as a field of the same tick has it, also once a
-/// line has set that clock.
+/// line has set that clock back.
 #[test]
 fn a_log_goes_by_the_clock_of_the_program() {
     let folder = Folder::new("clock");
@@ -472,9 +476,8 @@ fn a_log_goes_by_the_clock_of_the_program() {
             .all(|([at, n], [m, zeit])| at == zeit && n == m),
         "{p:?} {q:?}"
     );
-    for shows in ["2026-10-31 23:59:59", "2026-11-01 00:00:00"] {
-        assert!(p.iter().any(|[at, _]| at == shows), "{p:?}");
-    }
+    let is_set_back = p.windows(2).filter(|of| of[1][0] < of[0][0]).count();
+    assert_eq!(is_set_back, 1, "{p:?}");
 }
 
 /// FILE-86: while a file cannot be written the program knows it, and no line is lost.
