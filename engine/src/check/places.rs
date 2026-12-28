@@ -53,6 +53,16 @@ impl Side {
         Side { node, code, used }
     }
 
+    /// The type of the elements of what stands here met what one of them is used for; `by` is where. The elements stand in
+    /// the body that goes over them, not here.
+    pub(super) fn of_an_element(collection: usize, by: Option<Place>) -> Side {
+        let side = Side::of_a_use(collection, by);
+        Side {
+            used: side.node,
+            ..side
+        }
+    }
+
     /// The type of this use met another; `by` is what fixed it, where something did.
     pub(super) fn of_a_use(used: usize, by: Option<Place>) -> Side {
         let (node, code) = by.map_or((used, MISFIT), |by| (by.node, by.code));

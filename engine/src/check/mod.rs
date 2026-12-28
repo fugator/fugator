@@ -495,6 +495,8 @@ struct Checker<'t, 'a> {
     felt: BTreeMap<Fault, Loops>,
     /// What those of the [`Scoped::unsure_loops`] go over whose body computes on the GPU, where that is known from the start.
     loops_there: Option<Loops>,
+    /// What each `for-each` gives that counts as a list only because nobody knows what it goes over (TYPE-35).
+    lists_by_default: Vec<Type>,
     /// The [`Scoped::unsure_loops`] in whose body a name has met a use before it was known that this computes on the GPU.
     unknown_loops: BTreeSet<usize>,
     /// The nodes of the one declaration that is typed beside the definitions alone ([`sources`]).
@@ -631,6 +633,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             fault: None,
             felt: BTreeMap::new(),
             loops_there: None,
+            lists_by_default: Vec::new(),
             unknown_loops: BTreeSet::new(),
             alone: None,
             kinds: Vec::new(),
@@ -1671,12 +1674,23 @@ impl<'t, 'a> Checker<'t, 'a> {
 
     /// The type of this expression is known now; `out` stood for it until now.
     fn becomes(&mut self, of: Type, out: Type, node: usize) {
+        self.becomes_with(of, out, node, places::Side::of_a_use);
+    }
+
+    /// The same; `side` says where that is where one of the GPU met one of the CPU.
+    fn becomes_with(
+        &mut self,
+        of: Type,
+        out: Type,
+        node: usize,
+        side: fn(usize, Option<types::Place>) -> places::Side,
+    ) {
         let (by, met) = (self.types.fixed_by(out), self.types.met());
         if !self.types.unify(of, out) {
             let (_, dropped) = self.against(of, out, node);
             self.give_up(&dropped);
         } else if self.types.met() != met {
-            self.sides.push(places::Side::of_a_use(node, by));
+            self.sides.push(side(node, by));
         }
     }
 
@@ -2092,10 +2106,14 @@ impl<'t, 'a> Checker<'t, 'a> {
         let all_fit = self.fit(meeting.own, uses);
         let mut types = uses.iter().map(|&(want, _)| want).chain([meeting.own]);
         let has_a_hole = types.any(|of| self.types.has_any(of));
+        let met = self.types.met();
         if all_fit {
             self.run_waiting();
         }
-        if !all_fit || !self.found.is_empty() || self.types.is_large() {
+        // Where one value lies on the GPU and one on the CPU, the first one says the type, and after fewer uses that may be the
+        // other one.
+        let meets = self.types.met() != met;
+        if !all_fit || meets || !self.found.is_empty() || self.types.is_large() {
             self.go_back(trial);
             return false;
         }
@@ -2118,8 +2136,8 @@ impl<'t, 'a> Checker<'t, 'a> {
     }
 
     /// The next uses of a name meet its type, as many as fit without that more is wrong than before: how many that are.
-    /// What is wrong after some of them is so after all of them, and so are found those that fit by trying a few numbers
-    /// and not each.
+    /// What is wrong after some of them is so after all of them, as long as no value on the GPU meets one on the CPU, and so
+    /// are found those that fit by trying a few numbers and not each.
     fn meet_those_that_fit(&mut self, meeting: &mut Meeting, uses: &[(Type, usize)]) -> usize {
         let (mut fit, mut too_many) = (0, uses.len() + 1);
         while fit + 1 < too_many {
@@ -2128,9 +2146,11 @@ impl<'t, 'a> Checker<'t, 'a> {
                 false => fit.midpoint(too_many),
             };
             let trial = self.try_out();
-            let all_fit = self.fit(meeting.own, &uses[..tried]);
+            let mut all_fit = self.fit(meeting.own, &uses[..tried]);
             if all_fit {
+                let met = self.types.met();
                 self.run_waiting();
+                all_fit = tried == 1 || self.types.met() == met;
             }
             let now = self.go_back(trial);
             if all_fit && now.keys().all(|at| meeting.before.contains_key(at)) {
@@ -2175,16 +2195,25 @@ impl<'t, 'a> Checker<'t, 'a> {
             && self.kind_of_the_pool(pool) == Some(Kinds::GPU_POOL)
     }
 
-    /// Whether a hole leaves open that this is a pool on the GPU: nobody knows its type, or on which side it lies.
+    /// Whether it is open that this is a pool on the GPU: a hole leaves open its type or its side, or the program makes pools
+    /// on both, and nobody knows which one this is.
     fn may_be_a_pool_there(&mut self, pool: usize) -> bool {
         match self.types.now(self.typ(pool)) {
             Type::Var(_) | ANY => true,
-            of if self.types.name(of) == Some(Name::Pool) => {
-                let kind = self.kind_of_the_pool(pool);
-                matches!(kind, Some(Kinds::UNKNOWN | Kinds::EITHER_POOL))
-            }
-            _ => false,
+            of if self.types.name(of) == Some(Name::Pool) => match self.kind_of_the_pool(pool) {
+                Some(kind) => kind.lies_there().is_none(),
+                None => self.makes_a_pool(),
+            },
+            of => self.is_a_list_by_default(of),
         }
+    }
+
+    /// Whether this is a list only because nobody knows what a `for-each` goes over: it may as well be a pool.
+    fn is_a_list_by_default(&self, of: Type) -> bool {
+        let of = self.types.now(of);
+        self.lists_by_default
+            .iter()
+            .any(|&list| self.types.now(list) == of)
     }
 
     /// Now that all types are known: whether a name has met a use in the body of a loop before it was known that this

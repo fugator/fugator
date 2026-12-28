@@ -39,6 +39,8 @@ pub(crate) struct Stays {
     /// For each `for-each` whether one of its elements computes an expression whose value nobody reads, also in what
     /// the body calls: those before the last one of a body are there for their effects (LET-05).
     pub(crate) acts: Vec<bool>,
+    /// For each `for-each` whether one of its elements sends or saves something, also in what the body calls.
+    pub(crate) sends: Vec<bool>,
 }
 
 /// What stands. `over_texels` are the calls that give a raster because an argument is one, and `in_a_zone` what reads
@@ -101,19 +103,18 @@ pub(crate) fn stays(
         Role::ForEach { key: None, .. } => true,
         _ => false,
     });
-    let acts = with_the_calls(
-        scoped,
-        scoped
-            .roles
-            .iter()
-            .map(|role| has_more_than_a_value(scoped, role))
-            .collect(),
-    );
-    let nodes = scoped.roles.iter().enumerate();
-    let acts = nodes
-        .map(|(node, role)| matches!(role, Role::ForEach { .. }) && is_in(scoped, &acts, node));
+    let in_an_element = |what: &dyn Fn(&Role) -> bool| -> Vec<bool> {
+        let holds = with_the_calls(scoped, scoped.roles.iter().map(what).collect());
+        let nodes = scoped.roles.iter().enumerate();
+        nodes
+            .map(|(node, role)| matches!(role, Role::ForEach { .. }) && is_in(scoped, &holds, node))
+            .collect()
+    };
+    let is_an_effect =
+        |role: &Role| matches!(role, Role::Send { .. } | Role::Save { .. } | Role::Act);
     Stays {
-        acts: acts.collect(),
+        acts: in_an_element(&|role| has_more_than_a_value(scoped, role)),
+        sends: in_an_element(&is_an_effect),
         in_elements: in_elements.collect(),
         keys: keys.collect(),
         of: stays,

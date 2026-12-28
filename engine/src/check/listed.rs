@@ -76,10 +76,6 @@ pub(crate) fn unfinished(
         .collect();
     // Where a fault of the model makes a difference to what a place expects, the engine does not say it.
     for (fault, loops) in checker.felt.clone() {
-        // Which side a hole is on is said nowhere in the list.
-        if fault == Fault::TakesForTheCpu {
-            continue;
-        }
         let (other, others) = look(Some((fault, loops)));
         if other.types.is_large() || others.cases != listed.cases {
             return Err(FAULT);

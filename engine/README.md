@@ -593,8 +593,10 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
     a body that nobody calls fixed the first (GPU-82); in the body of a `for-each` that computes on the GPU, or may, and
     that the model takes for one on the CPU: the name of the pool is wrong itself and stands behind a `do` or another form
     (TYPE-36), a `fn` gives the pool that it gets and that is not known in time (GPU-05, GPU-79), or nobody knows
-    yet what comes there or on which side it lies (FIND-17); and where something calls from outside a circle that goes
-    through a form on the GPU, as the model takes that for small (INCR-15; all #1016);
+    yet what comes there or on which side it lies, also where the model takes it for a list because of a hole, and where
+    the program makes pools on both sides (FIND-17); where such a body sends something and a hole of the program keeps
+    the model from finding that (GPU-36); and where something calls from outside a circle that goes through a form on the
+    GPU, as the model takes that for small (INCR-15; all #1016);
   - where a swap brings a hole of a sequence into a step that goes on at once and is not the last (STEP-30), and where the
     fade of a cue gives no value (CUE-24; both #1016).
 

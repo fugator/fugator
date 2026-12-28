@@ -40,7 +40,9 @@ impl Walk<'_, '_> {
             } => matches!(*side, Kinds::GPU_POOL | Kinds::EITHER_POOL),
             _ => false,
         };
-        if self.out.roles.iter().any(is_there) {
+        // Also without one: what a hole brings may be a pool, and a texture has its values there.
+        let is_a_loop = |role: &Role| matches!(role, Role::ForEach { .. });
+        if (self.out.roles.iter()).any(|role| is_there(role) || is_a_loop(role)) {
             // Before the types are known, each `for-each` counts as if its body gave a value.
             let kinds = super::kinds(self.tree, &self.out, |_| true);
             let sides = super::sides_of_pools(self.tree, &self.out, None);
@@ -56,8 +58,11 @@ impl Walk<'_, '_> {
                     continue;
                 };
                 let pool = pairs[0].1;
+                // The model takes what is appended to a hole for a list.
+                let rests_on_a_hole = sides[pool] == Kinds::NONE;
                 let is_elsewhere = sides[pool].only() == Some(Kinds::POOL)
-                    || matches!(kinds[pool].only(), Some(Kinds::LIST | Kinds::SEQ));
+                    || matches!(kinds[pool].only(), Some(Kinds::LIST | Kinds::SEQ))
+                        && !rests_on_a_hole;
                 if !is_there(pool) && !is_elsewhere {
                     let body = body[0]..self.out.ends[body[body.len() - 1]];
                     self.out.unsure_loops.push((pool, body));

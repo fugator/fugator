@@ -227,9 +227,18 @@ impl Checker<'_, '_> {
         let of = match kind {
             Some(Name::Pool) => Some(self.types.made(Name::Pool, &[element])),
             Some(Name::Events) => Some(self.types.made(Name::Events, &[element])),
-            // Of what nobody knows: a list or events, as its uses say later.
-            Some(Name::Any) if !self.ended.contains(&node) => Some(self.listed(element, node)),
-            Some(Name::List | Name::Any) => Some(self.types.list(element)),
+            Some(Name::List | Name::Any) => {
+                let is_known = kind == Some(Name::List);
+                let list = match is_known || self.ended.contains(&node) {
+                    true => self.types.list(element),
+                    // Of what nobody knows: a list or events, as its uses say later.
+                    false => self.listed(element, node),
+                };
+                if !is_known || self.is_a_list_by_default(first) {
+                    self.lists_by_default.push(list);
+                }
+                Some(list)
+            }
             // It has its finding (COLL-61), and the result has no kind (TYPE-30).
             _ => None,
         };
@@ -733,12 +742,21 @@ impl Checker<'_, '_> {
     /// Where the pool here lies: as the text shows it, or else as all pools of the program do. None where these lie apart,
     /// and there the model stops, and where the program makes none.
     fn side_of_the_pool(&mut self, pool: usize) -> Option<Kinds> {
+        if self.is_said_to_loop_there(pool) {
+            return Some(Kinds::GPU_POOL);
+        }
         let sides = self.sides_of_pools().at(pool);
         let side = one_side(sides);
         if side.is_none() && sides != Kinds::NONE {
             self.leave_open_at(pool, DOMAINS);
         }
         side
+    }
+
+    /// Whether the other look knows from the start that this is a pool on the GPU ([`Checker::loops_there`]).
+    fn is_said_to_loop_there(&self, pool: usize) -> bool {
+        let known = self.loops_there.as_ref();
+        known.is_some_and(|known| known.contains(&pool))
     }
 
     /// Whether the pool here lies on the GPU; none where nobody knows it.
@@ -750,9 +768,7 @@ impl Checker<'_, '_> {
     /// [`Kinds::UNKNOWN`] where the text does not show the side and a hole of the program may bring a pool of either
     /// (FIND-17).
     pub(super) fn kind_of_the_pool(&mut self, node: usize) -> Option<Kinds> {
-        if let Some(known) = &self.loops_there
-            && known.contains(&node)
-        {
+        if self.is_said_to_loop_there(node) {
             return Some(Kinds::GPU_POOL);
         }
         if self.types.name(self.typ(node)) != Some(Name::Pool) {

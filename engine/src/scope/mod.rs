@@ -904,8 +904,8 @@ pub(crate) struct Scoped {
     /// The pools on the GPU over which a `for-each` runs and that have no type, as their name is wrong itself, where only
     /// more than the name shows the side: the model takes these for pools on the CPU (#1016).
     pub(crate) missed_pools: HashSet<usize>,
-    /// What each `for-each` goes over of which the text alone does not say that its body computes on the GPU, with the
-    /// nodes of that body; empty where nothing computes there.
+    /// What each `for-each` goes over of which the text alone does not say whether its body computes on the GPU, with the
+    /// nodes of that body. One over a pool there or here, or over a list, is not among them.
     pub(crate) unsure_loops: Vec<(usize, Range<usize>)>,
     /// Each `prev` that looks back at a name that no form of the program binds, whose cell belongs to nothing here, or at a
     /// hole: it has no cell and gives its first value (HOLE-04). A `readback` has its cell where it stands (GPU-54).
