@@ -980,7 +980,7 @@ fn reached<'b, 'a>(block: &'b [Module<'a>]) -> Vec<&'b Module<'a>> {
 
 /// The name of a definition in the program: with the mark of its module in braces, as well as a
 /// type, a case or an interface with the name of one of the library or of a function, which it hides (MOD-30), or of a
-/// built-in one, from which the mark tells it (MOD-31). An island and a declaration keep their names
+/// built-in one, from which the mark tells it (MOD-31), or with the arrow for a name, which is none then. An island and a declaration keep their names
 /// (MOD-15), and so does what has the name of a core form (LET-10).
 ///
 /// Any other type, case or interface of the root keeps its name, too: values hold it, and so it is the same in a version of
@@ -990,6 +990,7 @@ fn in_program(module: &Module<'_>, name: &str, sort: Sort, many: bool) -> String
     let hides = is_of_a_type
         && (is_of_the_library(name)
             || is_built_in(name)
+            || name == "->"
             || is_given(name) && !leaf::begins_with_a_capital(name));
     let is_told = many && !(is_of_a_type && module.index == 0);
     if sort.is_unique() || CORE_FORMS.contains(&name) || !(is_told || hides) {

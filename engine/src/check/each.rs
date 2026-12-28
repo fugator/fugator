@@ -67,6 +67,11 @@ impl SidesOfPools {
         shown != Kinds::NONE && !(shown.holds(Kinds::UNKNOWN) && self.may_be_more)
     }
 
+    /// Whether a hole may bring the pool here.
+    pub(super) fn may_be_of_a_hole(&self, pool: usize) -> bool {
+        self.may_be_more && !self.is_told(pool)
+    }
+
     /// The sides on which the pool here can lie. Where the text does not show them all, all pools of the program count.
     pub(super) fn at(&self, pool: usize) -> Kinds {
         let shown = self.shown[pool];
@@ -756,12 +761,15 @@ impl Checker<'_, '_> {
 
     /// Whether the pool here lies on the GPU; none where nobody knows it.
     pub(super) fn pool_on_the_gpu(&mut self, pool: usize) -> Option<bool> {
-        let sides = self.sides_of_pools();
-        // Only a hole can bring it.
-        if sides.may_be_more && !sides.is_told(pool) && self.arriving_at(pool).is_only_a_hole() {
+        if self.is_brought_by_a_hole(pool) {
             return None;
         }
         self.side_of_the_pool(pool)?.lies_there()
+    }
+
+    /// Whether only a hole can bring the pool here.
+    pub(super) fn is_brought_by_a_hole(&mut self, pool: usize) -> bool {
+        self.sides_of_pools().may_be_of_a_hole(pool) && self.arriving_at(pool).is_only_a_hole()
     }
 
     /// Whether a pool on the GPU can come here where a hole leaves the side of the pool open ([`Self::pool_on_the_gpu`]).

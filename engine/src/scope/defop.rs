@@ -1038,7 +1038,10 @@ impl<'t, 'a> Walk<'t, 'a> {
         // Each with whether it is a step, and no value.
         let mut todo = vec![(node, true)];
         while let Some((node, is_a_step)) = todo.pop() {
-            let call = tree.call_of(node).filter(|_| is_a_step);
+            // A call without a name is an expression of its own, also here.
+            let call = tree
+                .call_of(node)
+                .filter(|call| is_a_step && tree.leaf(call[0]).is_some());
             // `for-each` is a form, too, which only may be a stage of a chain.
             let is_a_form = |head: &str| head == "for-each" || self.is_a_form_in_a_chain(head);
             let form = |head: usize| self.leaf(head).filter(|of| is_a_form(of));

@@ -184,7 +184,7 @@ pub(crate) struct WrittenInterface<'a> {
     definition: usize,
     pub(super) name: usize,
     /// None where there is not one, which is a name (IFACE-34).
-    pub(super) parameter: Option<&'a str>,
+    pub(crate) parameter: Option<&'a str>,
     pub(crate) methods: Vec<WrittenMethod>,
 }
 

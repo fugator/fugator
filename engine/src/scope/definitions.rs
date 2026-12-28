@@ -149,6 +149,10 @@ impl<'t, 'a> Walk<'t, 'a> {
             let Some(top) = after.checked_sub(1) else {
                 continue;
             };
+            // It defines something on the top level alone (NATIVE-23).
+            if tops[top] != node && tree.was_a_native(node) {
+                continue;
+            }
             self.definitions.all.push(Definition {
                 node,
                 name,
@@ -373,6 +377,21 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         self.definitions.meanings = meanings;
         self.definitions.holes = holes;
+    }
+
+    /// Whether a form that defines a record, or would, has this name.
+    pub(super) fn names_a_record(&self, name: &str) -> bool {
+        self.names_one(Sort::Record, name)
+    }
+
+    /// The same for an operator.
+    pub(super) fn names_an_operator(&self, name: &str) -> bool {
+        self.names_one(Sort::Operator, name)
+    }
+
+    fn names_one(&self, sort: Sort, name: &str) -> bool {
+        let mut all = self.definitions.all.iter();
+        all.any(|of| of.sort == sort && self.leaf(of.name) == Some(name))
     }
 
     /// Each form that defines an operator, or would.

@@ -176,11 +176,12 @@ impl<'t> VersionOf<'_, 't> {
         }
     }
 
-    /// The same, but none where the program makes pools on both sides.
+    /// The same, but none where the program makes pools on both sides, or where it hangs on a hole.
     pub(super) fn is_surely_there(&self, node: usize) -> Option<bool> {
-        let is_told = matches!(self.side.scoped.roles[node], Role::Pool { .. })
-            || !self.side.checked.lies_there.on_both_sides;
-        is_told.then(|| self.lies_there(node))
+        let told = &self.side.checked.lies_there;
+        let is_a_pool = matches!(self.side.scoped.roles[node], Role::Pool { .. });
+        let is_open = told.unsure.contains(&node) || !is_a_pool && told.are_apart;
+        (!is_open).then(|| self.lies_there(node))
     }
 
     /// The binding of this name at this form.

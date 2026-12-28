@@ -467,17 +467,14 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
     }
 
-    /// Whether a record or an enum and an operator have the name that stands here.
+    /// Whether a record or an enum and an operator have the name that stands here; a record also where it is not written as
+    /// it must be.
     fn is_a_record_and_an_operator(&self, node: usize) -> bool {
         let Some(name) = self.name(node) else {
             return false;
         };
-        let has_it = |&of: &usize| self.leaf(of) == Some(name);
-        let is_a_record = self.definitions.types.contains_key(name);
-        is_a_record
-            && self
-                .operators()
-                .any(|of| self.tree.children(of).get(1).is_some_and(has_it))
+        let is_one = self.definitions.types.contains_key(name) || self.names_a_record(name);
+        is_one && self.names_an_operator(name)
     }
 
     fn type_written(&mut self, node: usize) -> Declared {

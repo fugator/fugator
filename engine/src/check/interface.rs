@@ -300,6 +300,10 @@ impl Checker<'_, '_> {
                 known = ANY;
             }
         }
+        if self.types.is_any(known) {
+            // Its method runs here all the same, that for the type of the first one.
+            self.note_mixed(id, fresh);
+        }
         self.soon(Later::NoFunction {
             of: known,
             node: id,

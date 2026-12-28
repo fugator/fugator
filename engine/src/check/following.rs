@@ -14,7 +14,7 @@ use super::Checker;
 use crate::collection::Operation;
 use crate::library::Generic;
 use crate::part::FAULT;
-use crate::read::{Item, Tree};
+use crate::read::{Bracket, Item, Tree};
 use crate::scope::{Given, Hole, Kinds, Role, Scoped};
 
 /// The box of the model at what it does not follow.
@@ -334,9 +334,9 @@ impl<'c, 'a> Following<'c, 'a> {
 
     fn shape(&mut self, node: usize, names: &Names, way: Way) -> Shape {
         let (tree, scoped) = (self.tree, self.scoped);
-        let children = match &tree.nodes()[node].item {
+        let (bracket, children) = match &tree.nodes()[node].item {
             Item::Leaf(_) => return self.name(node, names),
-            Item::Seq { children, .. } => children,
+            Item::Seq { bracket, children } => (*bracket, children),
         };
         let Some(items) = tree
             .call_of(node)
@@ -344,9 +344,9 @@ impl<'c, 'a> Following<'c, 'a> {
         else {
             let items = self.each(children, names, way);
             // A call without a name is like a hole.
-            return match tree.call_of(node) {
-                Some(_) => Shape::of(Is::UNHEARD),
-                None => Shape::list(Shape::one_of(&items)),
+            return match bracket {
+                Bracket::Round => Shape::of(Is::UNHEARD),
+                _ => Shape::list(Shape::one_of(&items)),
             };
         };
         match &scoped.roles[node] {

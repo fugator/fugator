@@ -6,13 +6,12 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use super::alike::STRUCTURE;
-use super::fleeting::{Firm, Light, Lying, Of};
+use super::fleeting::{Light, Lying, Of};
 use super::structure::Sure;
 use super::{GPU_STATE, Key, NEW, NO_CALL, OLD, Pair, Side, Swap, has_a_cell};
 use crate::compute::cells::Cells;
 use crate::compute::instances::TOP;
 use crate::compute::kernel::NO_KERNEL;
-use crate::part::FAULT;
 use crate::scope::Role;
 
 /// Says that the content of a cell leads into a `for-each` that has the same elements in other lanes than the one around
@@ -218,11 +217,11 @@ impl Swap<'_, '_> {
                 }
             }
             if let ([_], &[there]) = (&same[OLD][..], &same[NEW][..]) {
-                match light.firm {
-                    // To the model it is none that goes by its content, or by the rules it is none.
-                    Firm::Disputed => return Err(FAULT),
-                    _ => self.goes_to(light, there)?,
+                // To the model it is none that goes by its content, or by the rules it is none.
+                if let Some(reason) = light.firm.stops() {
+                    return Err(reason);
                 }
+                self.goes_to(light, there)?;
             }
         }
         Ok(())

@@ -161,11 +161,13 @@ impl Session {
             island.before = self.before(from, before, island);
             lost = lost.max(of_island.lost);
         }
-        match lost {
-            _ if confirm => {}
-            Firm::Yes => return Ok(None),
-            Firm::Disputed => return Err(FAULT),
-            Firm::No => {}
+        if !confirm {
+            if lost == Firm::Yes {
+                return Ok(None);
+            }
+            if let Some(reason) = lost.stops() {
+                return Err(reason);
+            }
         }
         let islands: Vec<Reads> = session.running.iter().map(Running::reads).collect();
         session.post.take_over(&self.post, sides, &islands)?;

@@ -1111,7 +1111,7 @@ impl Scoped {
     /// Whether the node itself is like one.
     pub(crate) fn is_like_a_hole(&self, tree: &Tree<'_>, node: usize) -> bool {
         match self.roles[node] {
-            Role::Apart(_) => tree.leaf(node).is_none_or(module::is_prefixed),
+            Role::Apart(_) => means_nothing(tree, node),
             // E-ZUSTAND-02.
             Role::Prev {
                 start: None,
@@ -1130,7 +1130,7 @@ impl Scoped {
                 let text = tree.leaf(node);
                 text.is_some_and(|text| !text.contains('.')) && !self.is_of_a_definition(node)
             }
-            Role::Apart(_) => tree.leaf(node).is_none_or(module::is_prefixed),
+            Role::Apart(_) => means_nothing(tree, node),
             Role::Prev { start: None, .. } => true,
             Role::Prev { .. } => self.miswritten.contains(&node),
             _ => false,
@@ -1696,6 +1696,14 @@ impl<'t, 'a> Walk<'t, 'a> {
             None => self.given_name(node, name),
         }
     }
+}
+
+/// Whether what stands here and is no form, and no name that something binds, means nothing: brackets, and a word with a
+/// prefix that its module does not see (MOD-23). What it sees nobody knows where a `use` of it names a module that is not
+/// there (MOD-52): there the word is one that nothing binds.
+fn means_nothing(tree: &Tree<'_>, node: usize) -> bool {
+    let is_unseen = |word| module::is_prefixed(word) && tree.nodes()[node].unseen().is_some();
+    tree.leaf(node).is_none_or(is_unseen)
 }
 
 /// Whether the library has a record or a case with this name.

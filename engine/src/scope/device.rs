@@ -93,8 +93,10 @@ impl<'a> Walk<'_, 'a> {
         let &[_, name, ref rest @ ..] = children else {
             return;
         };
-        let is_known =
-            matches!(head, "Stored" | "Save" | "Moved" | "Keep") || super::source::is_source(head);
+        // The last ones build a value: what they declare no rule says, but nothing that a name reads or sends to.
+        let is_known = super::source::is_source(head)
+            || matches!(head, "Stored" | "Save" | "Moved" | "Keep")
+            || matches!(head, "Some" | "None" | "Ok" | "Err" | "Error");
         if head == "Venue" {
             let is_known = self.name(name).is_some() && self.names_only_outputs(rest);
             return self.declare_as(tree.text(name), is_known);

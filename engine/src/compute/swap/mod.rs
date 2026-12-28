@@ -754,6 +754,7 @@ impl<'v, 'c> Swap<'v, 'c> {
                 swap.leads_away(&pair, &mut away)?;
             }
             let found = swap.found(pair.codes, pair.parts[1]);
+            swap.stood_still(&found)?;
             swap.names(&pair, &found)?;
             swap.values(&pair, &found)?;
             swap.bits(&pair, &found)?;
@@ -841,6 +842,29 @@ impl<'v, 'c> Swap<'v, 'c> {
         let body = Arc::new(body);
         self.bodies.insert((side, code, context), Arc::clone(&body));
         body
+    }
+
+    /// Stops where a loop over a pool on the GPU goes on that did not run, because a hole stood in it (GPU-20): its cells
+    /// keep what they held (FAIL-07), but the model computes them on beside the hole.
+    fn stood_still(&self, found: &Found<'v>) -> Result<(), &'static str> {
+        let [old, new] = self.versions.each_ref().map(|of| of.side);
+        let unfinished = &old.checked.typed.unfinished;
+        if unfinished.kernels.is_empty() {
+            return Ok(());
+        }
+        let stateful = reaching(old.scoped, has_a_cell);
+        let mut loops = (unfinished.kernels.keys().chain(unfinished.reads.keys())).filter(|&&k| {
+            matches!(old.scoped.roles[k], Role::ForEach { .. })
+                && holds_state(old.scoped, &stateful, k)
+        });
+        let goes_on = |&k: &usize| {
+            let other = found.call(k).ok().flatten();
+            other.is_some_and(|other| !new.checked.typed.unfinished.kernels.contains_key(&other))
+        };
+        match loops.any(goes_on) {
+            true => Err(FAULT),
+            false => Ok(()),
+        }
     }
 
     /// What the swap finds again in these two bodies, which lie in this part.

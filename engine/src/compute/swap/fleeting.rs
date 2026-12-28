@@ -73,10 +73,23 @@ pub(super) enum Side {
 pub(crate) enum Firm {
     #[default]
     No,
-    /// The rules say something else than the model, or it is not told what they say. With a word that confirms the swap
-    /// it makes no difference.
+    /// It hangs on which side a pool lies, and nobody knows that. With a word that confirms the swap neither this nor the next
+    /// makes a difference.
+    Open,
+    /// The rules say something else than the model, or it is not told what they say.
     Disputed,
     Yes,
+}
+
+impl Firm {
+    /// The reason to stop where a swap without that word hangs on it.
+    pub(crate) fn stops(self) -> Option<&'static str> {
+        match self {
+            Firm::No | Firm::Yes => None,
+            Firm::Open => Some(DOMAINS),
+            Firm::Disputed => Some(FAULT),
+        }
+    }
 }
 
 /// What of the state of the old version may flow into the logic, worked out once something asks.
@@ -238,7 +251,7 @@ impl<'v> Swap<'v, '_> {
             return Ok(Firm::Yes);
         }
         Ok(match self.is_light(lying.calls, of)? {
-            Firm::No if side == Side::Open => Firm::Disputed,
+            Firm::No if side == Side::Open => Firm::Open,
             firm => firm,
         })
     }
@@ -250,7 +263,7 @@ impl<'v> Swap<'v, '_> {
         let back = self.flow.back.as_ref().expect("looked for");
         Ok(match [0, 1].map(|k| back[k].contains(&expression)) {
             [true, _] => Firm::Yes,
-            [false, true] => Firm::Disputed,
+            [false, true] => Firm::Open,
             _ => Firm::No,
         })
     }
@@ -258,7 +271,7 @@ impl<'v> Swap<'v, '_> {
     fn look_what_comes_back(&mut self) -> Result<(), &'static str> {
         if self.flow.back.is_none() {
             let surely = self.what_comes_back(false)?;
-            let maybe = match self.versions[OLD].side.checked.lies_there.on_both_sides {
+            let maybe = match self.versions[OLD].side.checked.lies_there.are_apart {
                 false => surely.clone(),
                 true => self.what_comes_back(true)?,
             };
@@ -511,7 +524,8 @@ impl<'v> Swap<'v, '_> {
                     _ => self.is_light(run.calls, of)?,
                 };
                 out = out.max(match (side, light) {
-                    (Side::Here | Side::Open, Firm::No) => Firm::Disputed,
+                    (Side::Here, Firm::No) => Firm::Disputed,
+                    (Side::Open, Firm::No) => Firm::Open,
                     (_, light) => light,
                 });
             }

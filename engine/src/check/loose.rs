@@ -169,19 +169,28 @@ pub(super) struct Loose {
     pub(super) is_misread: bool,
 }
 
-/// The names that the definitions of types and of interfaces give, also those that are not written as they must be. A
-/// `defrecord` gives its name wherever it stands (FIND-11), the others give the names in them on the top level alone.
+/// The names that the definitions of types and of interfaces give. A `defrecord` gives its name wherever it stands, also
+/// where it is not written as it must be (FIND-11); the others give the names in them, on the top level alone and where
+/// they are written as they must be.
 fn defined<'a>(tree: &Tree<'a>) -> HashSet<&'a str> {
     let mut names = HashSet::new();
     for node in 0..tree.nodes().len() {
-        let (from, to) = match (tree.head(node), tree.parent(node)) {
-            (Some("defrecord"), _) => (1, 2),
-            (Some("defenum"), None) => (2, usize::MAX),
-            (Some("definterface"), None) => (3, usize::MAX),
+        let children = tree.children(node);
+        let named: Vec<usize> = match (tree.head(node), tree.parent(node)) {
+            (Some("defrecord"), _) => children.get(1).copied().into_iter().collect(),
+            (Some("defenum"), None) => {
+                let parts = tree.enum_parts(children).map(|of| of.parts);
+                parts.into_iter().flatten().map(|(case, _)| case).collect()
+            }
+            (Some("definterface"), None) => {
+                let parts = tree.interface_parts(node, &children[1..]);
+                let methods = parts.filter(|of| of.parameter.is_some());
+                let methods = methods.into_iter().flat_map(|of| of.methods);
+                methods.map(|method| method.name).collect()
+            }
             _ => continue,
         };
-        let named = tree.children(node).iter().take(to).skip(from);
-        names.extend(named.filter_map(|&part| tree.leaf(part).or_else(|| tree.head(part))));
+        names.extend(named.into_iter().filter_map(|name| tree.leaf(name)));
     }
     names
 }
