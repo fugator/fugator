@@ -20,6 +20,7 @@ fn main() {
                 Ok("colors") => dice.colors(),
                 Ok("deep") => dice.deep(),
                 Ok("rims") => dice.rims(),
+                Ok("tiny") => dice.tiny(),
                 Ok(_) => dice.closed_net(),
                 _ => match std::env::var("MODE") {
                     Ok(mode) => review(seed, &mode),

@@ -17,10 +17,10 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/checkout@v7
         with:
-          ref: 7d727476c57f8df1b4fb2340da6e573dcc2c0b2b
+          ref: 3894ede22bd6eccfd072df3b58db1c9cbcf90dbf
           path: branch
       - run: cd branch/engine && rustup toolchain install
-      - run: cd branch/engine/gpu && cargo test --release --locked --no-fail-fast --test drawings -- --nocapture
+      - run: cd branch/engine/gpu && cargo test --locked --no-fail-fast -- --nocapture
       - if: always()
         run: |
           cp probe/drawings.rs branch/engine/gpu/src/bin/probe.rs
@@ -28,6 +28,6 @@ jobs:
           p=../target/gpu/release/probe.exe
           for f in dreiecke500 striche20 verlauf20 tiefe20; do TIMES=1 timeout 300 $p ../../../probe/$f.fuga 1280 720 4 | cut -c 1-300; done
           timeout 600 $p scenes 100 180 | cut -c 1-3000; REFUSED=1 NET=colors timeout 400 $p scenes 300 900 | cut -c 1-3000
-          for net in 1 level floor groups deep rims; do NET=$net timeout 300 $p scenes 1 150 | cut -c 1-3000; done
+          for net in 1 level floor groups deep rims tiny; do NET=$net timeout 300 $p scenes 1 150 | cut -c 1-3000; done
           for mode in mesh scale far; do MODE=$mode timeout 300 $p scenes 1 80 | cut -c 1-3000; done
           for f in near noise noisemove a5 stands-still-084 stands-still-117; do timeout 300 $p ../../../probe/rev2/$f.fuga 320 180 2 | cut -c 1-300; done
