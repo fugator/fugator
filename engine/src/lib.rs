@@ -74,6 +74,7 @@ mod midi;
 pub mod mode;
 mod module;
 pub mod movable;
+mod moved;
 mod native;
 mod network;
 mod nodes;
@@ -656,13 +657,14 @@ fn run_by(
         Err((line, reason)) => Err(stop(at_a_line(program.text, line, reason), Vec::new())),
         Ok(None) => {
             let text = program.text;
-            of_versions(&[text], given, recording, |versions, script, _| {
+            of_versions(&[text], &[], given, recording, |versions, script, _| {
                 let version = &versions[0];
                 let script = script.happens(version, None, |value, clock| {
                     value_beside(version, program.size, value, None, clock)
                 });
-                script
-                    .and_then(|script| session::run(versions, &[], recording, script, by, each))
+                let ran = script
+                    .and_then(|script| session::run(versions, &[], recording, script, by, each));
+                ran.map(|_| ())
                     .map_err(|halt| in_a_script(text, recording, halt))
             })
         }
@@ -680,10 +682,10 @@ fn run_by(
                 }
                 false => {
                     let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
-                    of_versions(&texts, given, recording, |versions, _, _| {
+                    of_versions(&texts, &stages, given, recording, |versions, _, _| {
                         let script = Vec::new();
                         let ran = session::run(versions, &stages, recording, script, by, each);
-                        ran.map_err(|halt| halt.reason.into())
+                        ran.map(|_| ()).map_err(|halt| halt.reason.into())
                     })
                 }
             }
@@ -702,9 +704,10 @@ fn as_written(mut tick: Tick) -> Tick {
 
 /// Reads and checks each version of a program on its own (ADR-0076) and, where none has an error,
 /// computes them in this way, with the script of the recording and the findings. What it cannot
-/// compute comes back as the error.
+/// compute comes back as the error. The stages say which version comes when.
 fn of_versions(
     texts: &[&str],
+    stages: &[block::Stage],
     given: Given<'_>,
     recording: &Recording,
     computed: impl FnOnce(&[Version<'_>], &Script<'_>, &[Finding]) -> Result<(), Stopped>,
@@ -753,6 +756,9 @@ fn of_versions(
             findings.extend(renamed([&pair[0], &pair[1]]).map_err(nothing)?);
         }
     }
+    let are_readable = trees.iter().zip(0..).take_while(|((k, _), at)| k == at);
+    let readable = &versions[..are_readable.count()];
+    findings.extend(hinted(readable, stages).map_err(nothing)?);
     let findings = passed(&versions, findings)?;
     if let Some(of) = unread {
         return Err(stop(of, findings));
@@ -884,6 +890,67 @@ fn version<'b>(
 /// What is found between a version and the next one (STORE-19).
 fn renamed(versions: [&Version<'_>; 2]) -> Result<Vec<Finding>, &'static str> {
     stored::renamed(versions.map(|of| (&of.written, of.modules)))
+}
+
+/// What is found at the hints of each version that a stage brings, seen from the version that runs when it comes: where a
+/// swap was refused that is the one before (SWAP-48). Behind a version that does not run nothing is found, and nothing
+/// where the engine does not know what a hint names, as the swap itself stops there.
+fn hinted(versions: &[Version<'_>], stages: &[block::Stage]) -> Result<Vec<Finding>, &'static str> {
+    let runs = |of: &Version<'_>| {
+        !of.checked.findings.iter().any(Finding::is_error) && of.checked.open.is_none()
+    };
+    let mut out = Vec::new();
+    if !versions.first().is_some_and(runs) {
+        return Ok(out);
+    }
+    for (k, stage) in stages.iter().enumerate() {
+        let Some(to) = versions.get(stage.version).filter(|of| runs(of)) else {
+            break;
+        };
+        if !to
+            .tree
+            .tops()
+            .iter()
+            .any(|&top| moved::is_one(&to.tree, top))
+        {
+            continue;
+        }
+        let running = match k {
+            0 => 0,
+            _ => {
+                let before = Recording::ticks(stage.after);
+                let go_on = &mut |_| ControlFlow::Continue(());
+                let by = By::of(None);
+                let ran = session::run(versions, &stages[..k], &before, Vec::new(), by, go_on);
+                ran.map_err(|halt| halt.reason)?
+            }
+        };
+        let Some(found) = hinted_between([&versions[running], to]) else {
+            break;
+        };
+        out.extend(
+            found
+                .into_iter()
+                .filter(|of| !out.contains(of))
+                .collect::<Vec<_>>(),
+        );
+    }
+    Ok(out)
+}
+
+/// What is found at the hints of a version that comes after the first one: one that this has taken already can go
+/// (W-HINWEIS-28, SWAP-48), and one that has no effect says so (W-SWAP-01, SWAP-45). None where the engine does not know
+/// what a hint names.
+fn hinted_between(versions: [&Version<'_>; 2]) -> Option<Vec<Finding>> {
+    let said = compute::said(versions.map(Version::side)).ok()?;
+    let tree = &versions[1].tree;
+    let finding = |code: &str, node: usize| Finding {
+        code: code.to_string(),
+        line: tree.nodes()[node].line,
+    };
+    let old = said.old.iter().map(|&node| finding("W-HINWEIS-28", node));
+    let idle = said.idle.iter().map(|&node| finding("W-SWAP-01", node));
+    Some(old.chain(idle).collect())
 }
 
 fn in_order(findings: &mut [Finding]) {

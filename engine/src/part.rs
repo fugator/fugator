@@ -55,7 +55,7 @@ pub(crate) fn of_declaration(head: &str) -> Option<&'static str> {
 /// engine has, and [`UNKNOWN`] for one that names none.
 pub(crate) fn of_head(head: &str) -> &'static str {
     match head {
-        "Moved" | "Keep" => HINTS,
+        "Keep" => HINTS,
         "Cue" | "Preset" | "Bind" | "Panic" => CUES,
         ">" | ">=" | "<=" | "not=" | "and" | "or" | "abs" | "min" | "max" | "clamp" | "fract"
         | "round" | "ceil" | "floor" | "int" | "round-int" | "ceil-int" | "floor-int" | "float"
@@ -72,8 +72,8 @@ pub(crate) fn of_head(head: &str) -> &'static str {
         | "from-entries" | "group-by" | "sort-by" | "sort" | "reverse" | "drop" | "set-at"
         | "contains?" | "distinct" | "points" | "length-of" | "is-none" | "at" | "at!"
         | "raise" | "Ok" | "Err" | "Error" | "oks" | "and-then" | "first!" | "last!" | "get!"
-        | "Layout" | "layout" | "text" | "extent" | "draw-text" | "hud" | "Stereo" | "stereo"
-        | "pan" => LIBRARY,
+        | "Moved" | "Layout" | "layout" | "text" | "extent" | "draw-text" | "hud" | "Stereo"
+        | "stereo" | "pan" => LIBRARY,
         // The model takes each on the top level for a declaration, which gives no value (TICK-01, TICK-05).
         "WriteText" | "WriteImage" => FAULT,
         _ => UNKNOWN,

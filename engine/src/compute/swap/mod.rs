@@ -38,6 +38,7 @@ mod content;
 mod fleeting;
 mod forms;
 mod handed;
+mod hints;
 mod pools;
 mod readbacks;
 mod sizes;
@@ -69,6 +70,7 @@ pub(crate) use fleeting::Firm;
 use fleeting::{Flow, Light, Lying, Of};
 use forms::{Found, Kind, Version};
 use handed::Handed;
+pub(crate) use hints::said;
 use pools::{Cell, NO_CALL, Refit, Refitted, Ways};
 use readbacks::Waiting;
 use sizes::Resized;
@@ -238,6 +240,15 @@ struct Swap<'v, 'c> {
     around: HashMap<usize, Key>,
 }
 
+/// The bindings of each form.
+fn bindings_of_forms(side: Side<'_>) -> HashMap<usize, Vec<usize>> {
+    let mut out: HashMap<usize, Vec<usize>> = HashMap::new();
+    for (k, binding) in side.scoped.bindings.iter().enumerate() {
+        out.entry(binding.form()).or_default().push(k);
+    }
+    out
+}
+
 /// Of each operator, whether such a node stands in it or in one that it calls or names.
 fn reaching(scoped: &Scoped, wanted: impl Fn(&Role) -> bool) -> Vec<bool> {
     let mut out = vec![false; scoped.defops.len()];
@@ -361,10 +372,6 @@ impl<'v> Side<'v> {
 
 impl<'v> Version<'v> {
     fn new(side: Side<'v>, codes: &mut Codes, reading: Reading) -> Version<'v> {
-        let mut forms: HashMap<usize, Vec<usize>> = HashMap::new();
-        for (k, binding) in side.scoped.bindings.iter().enumerate() {
-            forms.entry(binding.form()).or_default().push(k);
-        }
         let all = side.scoped.sequences.all.iter().flat_map(|of| &of.steps);
         let held = all
             .clone()
@@ -385,7 +392,7 @@ impl<'v> Version<'v> {
         Version {
             side,
             code,
-            forms,
+            forms: bindings_of_forms(side),
             cells: forms::cells(side, &held),
             held,
             steps,

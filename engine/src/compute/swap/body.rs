@@ -5,29 +5,40 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::Side;
 use crate::module;
+use crate::moved::Branch;
 use crate::read::{is_of_a_hold, is_of_a_try};
 use crate::scope::{Binding, Role};
-
-/// A branch around a place: an argument of an `if` or a `when` by its number, or a case of a `match` or an `xfade`, or a
-/// group of a `states`, which is named like one (STATES-28); where its pattern does not name one case alone, the whole
-/// pattern (SWAP-21).
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-enum Branch {
-    Argument(usize),
-    Case(String),
-}
 
 /// The numbers of the lists of branches around a place, the same in both versions; 0 is the empty one.
 #[derive(Default)]
 pub(super) struct Branches {
     /// Each list by the number of the one without its last branch, and that branch.
     numbers: HashMap<(usize, Branch), usize>,
+    /// The same by the numbers from 1 on.
+    lists: Vec<(usize, Branch)>,
 }
 
 impl Branches {
     fn with(&mut self, around: usize, branch: Branch) -> usize {
-        let next = self.numbers.len() + 1;
-        *self.numbers.entry((around, branch)).or_insert(next)
+        let list = (around, branch);
+        if let Some(&number) = self.numbers.get(&list) {
+            return number;
+        }
+        self.lists.push(list.clone());
+        self.numbers.insert(list, self.lists.len());
+        self.lists.len()
+    }
+
+    /// Whether the list with this number has these branches, from outside in.
+    pub(super) fn are(&self, number: usize, branches: &[&Branch]) -> bool {
+        let mut left = number;
+        for &branch in branches.iter().rev() {
+            match left.checked_sub(1).map(|k| &self.lists[k]) {
+                Some((around, last)) if last == branch => left = *around,
+                _ => return false,
+            }
+        }
+        left == 0
     }
 }
 

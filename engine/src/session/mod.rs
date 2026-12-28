@@ -166,7 +166,8 @@ struct Session {
 
 /// Computes programs without an error for each tick of the recording: the first, and then as the
 /// stages say. The ticks of `main` are those of the recording; the other islands go along. `each`
-/// gets what `main` does in a tick as soon as it is computed, and can break the run off.
+/// gets what `main` does in a tick as soon as it is computed, and can break the run off. Gives the number of the version
+/// that runs at the end.
 pub(crate) fn run(
     versions: &[Version<'_>],
     stages: &[Stage],
@@ -174,8 +175,8 @@ pub(crate) fn run(
     script: Vec<Happens>,
     mut by: By<'_>,
     each: &mut dyn FnMut(Tick) -> ControlFlow<()>,
-) -> Result<(), Halt> {
-    let mut version = &versions[0];
+) -> Result<usize, Halt> {
+    let (mut version, mut number) = (&versions[0], 0);
     let mut session = Session::begin(version, 0, 0, !stages.is_empty())?;
     let show = &mut session.show;
     show.follow(script, &version.scoped, &version.checked)?;
@@ -199,7 +200,7 @@ pub(crate) fn run(
                 }
             };
             if changes && let Some(after) = session.swapped([version, to], stage.confirm)? {
-                (session, version) = (after, to);
+                (session, version, number) = (after, to, stage.version);
             }
         }
         // Every tick that begins before the next one of `main` does.
@@ -216,7 +217,7 @@ pub(crate) fn run(
             break;
         }
     }
-    Ok(())
+    Ok(number)
 }
 
 impl Session {

@@ -4,7 +4,7 @@
 use std::rc::Rc;
 
 use super::{Running, Session, Version};
-use crate::compute::{Firm, Roots, Side, carried, ended};
+use crate::compute::{Firm, Roots, Side, carried, ended, said};
 use crate::device;
 use crate::earlier::{Before, Earlier, Reads};
 use crate::part::FAULT;
@@ -80,6 +80,10 @@ impl Session {
         confirm: bool,
     ) -> Result<Option<Self>, &'static str> {
         let sides = [from.side(), to.side()];
+        let hints = said(sides)?.hints;
+        if !hints.are_none() {
+            return Err(crate::part::HINTS);
+        }
         self.post.fits(sides)?;
         let mut session = Session::begin(to, self.number, self.now(), true)?;
         let mut lost = Firm::No;

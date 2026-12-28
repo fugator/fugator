@@ -166,7 +166,7 @@ use stands::{Next, Opens};
 use taken::{has_never, lies_never, taken};
 
 pub(crate) use cells::Cells;
-pub(crate) use swap::{Firm, Roots, Side, carried, ended, is_one_open, same_type};
+pub(crate) use swap::{Firm, Roots, Side, carried, ended, is_one_open, said, same_type};
 pub(crate) use taken::a_start_of;
 pub use trace::Traced;
 

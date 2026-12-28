@@ -15,6 +15,7 @@ use super::{CORE_FORMS, Context, Hole, Role, Step, Walk, rates};
 use crate::civil::Dated;
 use crate::effect::SIGNATURES;
 use crate::module;
+use crate::moved;
 use crate::part;
 use crate::read::Tree;
 use crate::stateful::Stateful;
@@ -181,11 +182,16 @@ impl Walk<'_, '_> {
         }
         for &top in tree.tops() {
             let is_read = !matches!(self.out.roles[top], Role::Apart(_));
-            let is_known = is_read || tree.head(top).is_some_and(is_declared);
+            let is_defined = self.out.defined.contains(&top);
+            let is_known = is_read || !is_defined && tree.head(top).is_some_and(is_declared);
             if !declares(tree, top) || !is_known {
                 continue;
             }
             let mut todo = tree.children(top)[1..].to_vec();
+            if moved::is_one(tree, top) {
+                // In a place that is written a `_` stands for a branch (SWAP-41).
+                todo.retain(|&part| self.is_a_hole(part));
+            }
             // An entry is no expression, also where its name is that of a form.
             let mut devices = self.out.outside.sources.devices.iter();
             let device = devices.find(|of| of.node == top);
@@ -214,6 +220,18 @@ impl Walk<'_, '_> {
                     todo.extend(tree.children(node));
                 }
             }
+        }
+    }
+
+    /// `(Moved [old] [new])`, a hint for a swap (SWAP-35). A `_` in the place of one of the two is a hole.
+    fn hint_form(&mut self, node: usize) {
+        let is_written =
+            |&part: &usize| self.is_a_hole(part) || moved::named(self.tree, part).is_some();
+        match self.tree.children(node) {
+            [_, places @ ..] if places.len() == 2 && places.iter().all(is_written) => {
+                self.out.roles[node] = Role::Definition;
+            }
+            _ => self.broken(node, "E-FORM-03", &[], Context::default()),
         }
     }
 
@@ -268,6 +286,7 @@ impl Walk<'_, '_> {
             _ if super::source::is_source(head) => self.source_form(node, children, context),
             "Stored" => self.stored_form(node, children, context),
             "Timeline" => self.timeline_form(node, context),
+            moved::MOVED => self.hint_form(node),
             // What it saves there, no rule says (TICK-05), and so neither in which ticks that is another value.
             "Save" if children.len() == 3 => {
                 let inside = children[2]..self.out.ends[children[2]];
@@ -297,7 +316,7 @@ impl Walk<'_, '_> {
 
 /// Whether the checker looks for holes in a declaration with this head also where it is not written as its chapter says.
 fn is_declared(head: &str) -> bool {
-    super::source::is_source(head) || part::of_declaration(head).is_some()
+    head == moved::MOVED || super::source::is_source(head) || part::of_declaration(head).is_some()
 }
 
 /// Whether a form on the top level is a declaration, which is no expression of `main` (TICK-05):
