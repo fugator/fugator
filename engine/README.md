@@ -192,7 +192,9 @@ Hz (PORT-27) that sends what the faders and triggers do (SRC-09 to SRC-19). What
 with the recording (ADR-0053 sentence 5), also what a block says in its lines `;; @` (ADR-0091):
 `Recording::of_block` takes them up, and without it they are comments. A time is a whole number of units
 (TIME-01, TIME-02), and what `seconds` and `cycle` give is rounded once from the exact fraction (TIME-10,
-TIME-12). A call site (RAND-02) is found before the run, the way of calls to it in the tick.
+TIME-12). So is each step of a `time-scaled` (STATE-49). A time that the engine counts and a program sees stays at the
+bound of its type (TIME-49); what an operator counts only for itself has 128 bits. A call site (RAND-02) is found before
+the run, the way of calls to it in the tick.
 
 **Days and times of day.** A `WallTime`, a `Date` and a `TimeOfDay` are whole numbers of microseconds or days
 (TIME-21), and `src/civil.rs` counts them as the Gregorian calendar does. A line `;; @ k wall-clock t` sets
@@ -717,7 +719,7 @@ A short program can ask for more than any computer does, so there are limits (AD
 | `larger types than the engine counts` | types that hold one another more than 64 deep, one that the text writes in a signature, a field or a case more than 8 deep, or the type of a cell that a swap compares more than 16 deep or of more than 256 parts; one of more than 16 deep where a value is shown, sent or compared that holds one of the GPU, or of more than 4096 characters where a hole expects it; more steps through the types of a program than 16 777 216 |
 | `more findings than the engine counts` | more than 10 000 findings on state (PURE-09) or bodies that the GPU bodies reach (GPU-25), more than 65 536 calls to follow to the types with which methods are called (IFACE-11), or more than 200 methods each in the body of the one before (INCR-18) |
 | `rewrites that write too much` | what `prev … :reset` and `hold-when` stand for has 1 048 576 nodes more than the text, as a start value stands twice behind `:reset`, and doubles with each one in the start value of another |
-| `more calls than the hints follow` | the hints of `reset-when` and `every-when` go through more than 67 108 864 nodes, or an island leads to a native operator on more than 65 536 ways (NATIVE-33); what computes for each element has more than 4 194 304 expressions to look at; the sizes of rasters that are lifted together have more than 65 536 parts and ways of calls, with what the calls give in place of each parameter, or lie behind more than 1000 names and calls, one behind the other; or, beside a hole, a function is reached on more ways of calls than there are functions and 4096 beyond, or the start values of `prev` have more than 4 194 304 parts to compare |
+| `more calls than the hints follow` | the hints of `reset-when` and `every-when` go through more than 67 108 864 nodes, or an island leads to a native operator on more than 65 536 ways (NATIVE-33); what computes for each element has more than 4 194 304 expressions to look at; the seconds of the show, or what is multiplied by them, reach more than 65 536 places and ways of calls (STATE-52); the sizes of rasters that are lifted together have more than 65 536 parts and ways of calls, with what the calls give in place of each parameter, or lie behind more than 1000 names and calls, one behind the other; or, beside a hole, a function is reached on more ways of calls than there are functions and 4096 beyond, or the start values of `prev` have more than 4 194 304 parts to compare |
 | `a function that is handed on further than the engine follows` | a swap with an `every-when` in a program whose functions go to forms and operators that call them: more than 200 operators that hand one on, more than 4096 expressions to look at for one, or 4 194 304 for all of them (EVERY-25) |
 | `a Seq that a function passes on` | following the values of a program to where a `Seq` arrives (COLL-69) takes too long |
 | `more ways to compare two versions than the engine tries`, `more ways to a pool than the engine follows` | a swap between two versions with too many ways to pair them |
@@ -773,8 +775,9 @@ src/collection.rs     the operations over collections and what each takes
 src/library.rs        the names of the library over numbers, Bool, vectors and colours, and those over
                       values of any type, such as an Option, and how many arguments each takes
 src/text.rs           the functions over text, the pattern of a format, and the text of a number
-src/check/            the checker of types, and all findings together; in listed.rs what is unfinished, and in
-                      hanging.rs whether something that goes out hangs on it
+src/check/            the checker of types, and all findings together; in listed.rs what is unfinished, in
+                      hanging.rs whether something that goes out hangs on it, and in tempo.rs where the seconds of
+                      the show go (STATE-52)
 src/unfinished.rs     what a program still lacks, for whoever shows it
 src/exact.rs          sin, exp, pow and their like, rounded exactly
 src/noise.rs          the noise at a place
