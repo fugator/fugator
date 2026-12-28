@@ -91,7 +91,8 @@ impl Dice {
             for x in 0..across {
                 let at = |x: usize, y: usize| y * (across + 1) + x;
                 let [a, b, c, d] = [at(x, y), at(x + 1, y), at(x, y + 1), at(x + 1, y + 1)];
-                let two = self.one_of(&[[a, b, c, b, d, c], [a, b, d, d, a, c], [c, a, b, b, c, d]]);
+                let two =
+                    self.one_of(&[[a, b, c, b, d, c], [a, b, d, d, a, c], [c, a, b, b, c, d]]);
                 corners.extend(two.map(|n| points[n].clone()));
             }
         }

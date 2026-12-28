@@ -14,7 +14,9 @@ pub struct Colour(pub u8, pub u8, pub u8);
 pub const GROUND: Colour = Colour(0x17, 0x18, 0x1c);
 /// The node one has chosen, and its wires.
 pub const CHOSEN: Colour = Colour(0x4c, 0x9d, 0xff);
-/// How wide the line around it is, and that of its wires.
+/// What is wrong: a wire that goes in where it does not fit, or a node with an error.
+pub const WRONG: Colour = Colour(0xff, 0x3f, 0x3f);
+/// How wide the line around one that stands out is, and that of its wires.
 pub const THICK: f64 = 2.5;
 
 const BOX: Colour = Colour(0x2a, 0x2e, 0x36);
@@ -248,6 +250,16 @@ pub(super) fn of_a_loop() -> Ink {
 
 pub(super) fn of_a_marker() -> Ink {
     Ink::line(NAME, 1.0, None)
+}
+
+/// What a hand holds in a score, over what stands there.
+pub(super) fn of_what_is_held() -> Ink {
+    Ink::line(CHOSEN, 1.6, None)
+}
+
+/// The ground alone, so that a word can be read where others stand.
+pub(super) fn of_the_ground() -> Ink {
+    Ink::fill(GROUND)
 }
 
 /// A word that stands back behind the others.

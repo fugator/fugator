@@ -3,7 +3,7 @@
 use super::types::{ANY, BOOL, DURATION, Type};
 use super::{Checker, MISFIT, SIGNATURES};
 use crate::scope::{Reader, Role, TimelineRead};
-use crate::timeline::Track;
+use crate::timeline::{Timeline, Track};
 
 /// What has a type before anything reads it, which nothing that reads it changes (SRC-25, LINE-07).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -12,6 +12,18 @@ pub(super) enum OnTop {
     Control(usize),
     /// The track of this number in the `Timeline` of this one.
     Track(usize, usize),
+}
+
+/// The tracks that have the name of this one, itself among them, also those of another `Timeline` of the same name.
+pub(super) fn named_as(
+    timelines: &[Timeline],
+    (timeline, track): (usize, usize),
+) -> impl Iterator<Item = &Track> {
+    let name = &timelines[timeline].name;
+    let part = &timelines[timeline].tracks[track].name;
+    let of = timelines.iter().filter(move |of| of.name == *name);
+    let tracks = of.flat_map(|of| &of.tracks);
+    tracks.filter(move |track| track.name == *part)
 }
 
 impl<'t> Checker<'t, '_> {
@@ -109,6 +121,12 @@ impl<'t> Checker<'t, '_> {
             (Reader::Playhead, _) => DURATION,
             (Reader::Passed, _) => BOOL,
             (_, None) => ANY,
+            // Of two of one name nothing says which is meant (TYPE-36).
+            (Reader::Track, Some(of))
+                if named_as(&self.scoped.outside.timelines, of).count() > 1 =>
+            {
+                ANY
+            }
             (Reader::Track, Some((k, n))) => self.tracks[k][n].unwrap_or(ANY),
             (Reader::Texture, _) => self.type_of_a_picture(),
             (Reader::Audio, _) => self.sound(id),
