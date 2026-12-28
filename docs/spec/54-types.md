@@ -431,15 +431,15 @@ class Typing:
             return None
         return None if lies_in(by[1].path, form.path) else by
 
-    def against(self, own, want, node):
+    def against(self, own, want, node, part=False):
         """A type that something had before it was known turns out to be another: a finding of the place that fixed it
         (expect), or at the node where no place did; of two functions each parameter and the result by itself. What it
         returns: the pairs of types that did fit, and the types of which nothing more is fixed after the finding."""
-        by, want, own = fixed_by(want) or fixed_by(want, one_alone), resolved(want), resolved(own)
+        by, want, own = fixed_by(want) or (None if part else fixed_by(want, one_alone)), resolved(want), resolved(own)
         if by is None and isinstance(own, Con) and isinstance(want, Con) and own.name == want.name == 'Fn' and len(own.args) == len(want.args):
             held, dropped = [], []
             for a, b in zip(own.args, want.args):
-                more = ([(a, b)], []) if unify(a, b, self.trail) else self.against(a, b, node)
+                more = ([(a, b)], []) if unify(a, b, self.trail) else self.against(a, b, node, part=True)
                 held, dropped = held + more[0], dropped + more[1]
             return held, dropped
         code, place, given, whole = by[:4] if by else (self.codes.get(node.path, 'E-TYP-09'), node, True, True)
