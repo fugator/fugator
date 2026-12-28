@@ -100,7 +100,8 @@ fn a_show_plays_on_where_nobody_reads_standard_error() {
     std::fs::remove_dir_all(folder).unwrap();
 }
 
-/// The command, whose files may not be larger than so many times 512 bytes, which stands for a full disk.
+/// The command, whose files may not be larger than so many times 512 bytes, with some shells 1024, which stands for a full
+/// disk.
 #[cfg(unix)]
 fn on_a_small_disk(size: u8, args: &[&str]) -> Child {
     let mut command = Command::new("sh");
@@ -168,13 +169,15 @@ fn a_recording_holds_no_half_of_a_version() {
     let (folder, show) = with_a_show("version", COUNTS);
     let record = folder.join("recording.fuga");
     let to = record.to_str().unwrap();
-    let mut child = on_a_small_disk(1, &[&show, "--quiet", "--record", to]);
+    // It has ended by itself long after all of this.
+    let args = [&show, "--ticks", "3600", "--quiet", "--record", to];
+    let mut child = on_a_small_disk(1, &args);
     let mut lines = child.stdin.take().unwrap();
     let mut err = BufReader::new(child.stderr.take().unwrap());
     // It plays once it refuses this.
     lines.write_all(b"flush\n").unwrap();
     assert!(next(&mut err).starts_with("refused  flush"));
-    let longer = format!("{COUNTS}\n{}", ";; more of it\n".repeat(60));
+    let longer = format!("{COUNTS}\n{}", ";; more of it\n".repeat(300));
     std::fs::write(&show, longer).unwrap();
     let mut said = String::new();
     while !said.contains("\nlost     ") {
@@ -254,7 +257,10 @@ fn a_quiet_show_that_nobody_reads_says_why_there_is_no_picture() {
     let to = pictures.to_str().unwrap();
     let args = [&show, "--size", "5x3", "--ticks", "40", "--pictures", to];
     let mut child = play(&[&args[..], &["--json", "--quiet"]].concat());
-    drop(child.stdout.take());
+    // What it says before its first tick; then nothing until that picture, but for late ticks.
+    let mut out = BufReader::new(child.stdout.take().unwrap());
+    assert!(next(&mut out).starts_with("{\"findings\""));
+    drop(out);
     let played = child.wait_with_output().unwrap();
     let err = String::from_utf8(played.stderr).unwrap();
     assert_eq!(count(&err, "lost     standard output"), 1, "{err}");
