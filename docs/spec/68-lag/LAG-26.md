@@ -116,3 +116,10 @@ Steht die Rate von Anfang an fest, beginnt der Bildtakt mit ihr und wechselt nic
 >>> islands_of(read('(Venue Foyer (Output wand :display 1 :rate 30)) (output wand (pixels 1 1))')).clock('main')
 Clock(rate=30, step=1, block=1, turns=(), stands=(), catchup=0, screen=True)
 ```
+
+Ein Schirm, der seine Rate behält, ändert nichts:
+
+```pycon
+>>> turned(Clock(144), (144, 1), SECOND, SECOND - 1) == Clock(144)
+True
+```

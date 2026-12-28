@@ -94,6 +94,16 @@ Ebenso, wenn ein Name noch fehlt; dort hält der Prüfer ohnehin an:
 (output wand (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
 ```
 
+Ein Operator, den niemand aufruft, zählt ohne ein Loch nicht:
+
+```fuga finding=E-GERAET-02@3
+(Venue Foyer
+  (Output wand :display 1)
+  (Output boden :display 2 :rate 30))
+(defop unten [] -> Unit (output boden (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0)))))
+(output wand (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
+```
+
 Sonst steht der Fehler auch neben einem Loch da ([[FIND-18]]):
 
 ```fuga finding=E-GERAET-02@3 unfinished=5

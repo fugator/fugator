@@ -1575,7 +1575,7 @@ class Turn:
                 del waits[cell]                           # it begins anew, and what lay there at the swap is gone (SWAP-64)
 
 
-ALONE.append(Turn('main', None, DISPLAY, lapse_of(DISPLAY, 0, None)))
+ALONE.append(Turn('main', None, DISPLAY, Lapse(*3 * [DISPLAY.time(1)])))
 ```
 
 ```pycon
