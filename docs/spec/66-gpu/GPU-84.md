@@ -201,6 +201,14 @@ An der Funktion steht der Fehler auch, wo der String erst durch den Aufruf eines
 (generate (rel 1.0) (fest "a"))
 ```
 
+Kommt auf demselben Weg eine Folge, steht er am `generate`:
+
+```fuga finding=E-TYP-09@3 size=2x1
+(defop fest [(x t)] -> (Fn [a] t)
+  (fn [p] x))
+(generate (rel 1.0) (fest (range 2)))
+```
+
 Aus Texel-Typen geht beides:
 
 ```fuga clean value=gpu[0]
