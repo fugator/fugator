@@ -117,6 +117,7 @@ pub use op::Op;
 
 use std::collections::HashSet;
 use std::fmt;
+use std::iter;
 use std::ops::ControlFlow;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -663,7 +664,8 @@ fn run_by(
                     value_beside(version, program.size, value, None, clock)
                 });
                 let ran = script.and_then(|script| {
-                    session::run(versions, &[], recording, script, by, &mut Vec::new(), each)
+                    let (inputs, came) = (&mut recording.inputs().iter(), &mut Vec::new());
+                    session::run(versions, &[], inputs, script, by, came, each)
                 });
                 ran.map_err(|halt| in_a_script(text, recording, halt))
             })
@@ -683,11 +685,11 @@ fn run_by(
                 false => {
                     let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
                     of_versions(&texts, &stages, given, recording, |versions, _, _| {
-                        let script = Vec::new();
-                        let found = &mut Vec::new();
+                        let (inputs, script) = (&mut recording.inputs().iter(), Vec::new());
+                        let mut came = Vec::new();
                         let ran =
-                            session::run(versions, &stages, recording, script, by, found, each);
-                        ran.map_err(|halt| halt.reason.into())
+                            session::run(versions, &stages, inputs, script, by, &mut came, each);
+                        ran.map_err(|halt| at_a_stage(versions, &stages, came.len(), halt.reason))
                     })
                 }
             }
@@ -760,7 +762,8 @@ fn of_versions(
     }
     let are_readable = trees.iter().zip(0..).take_while(|((k, _), at)| k == at);
     let readable = &versions[..are_readable.count()];
-    findings.extend(hinted(readable, stages).map_err(nothing)?);
+    let of_hints = hinted(readable, stages).map_err(|of| stop(of, Vec::new()))?;
+    findings.extend(of_hints);
     let findings = passed(&versions, findings)?;
     if let Some(of) = unread {
         return Err(stop(of, findings));
@@ -770,13 +773,27 @@ fn of_versions(
             findings,
             ticks: Vec::new(),
         }),
-        Err(of) if of.at.is_some() => Err(stop(of, findings)),
+        Err(of) if of.at.is_some() || of.reason == part::HINTS => Err(stop(of, findings)),
         // In a tick: of several versions the first that has such a place.
         Err(of) => {
             let mut stopped = versions.iter().map(|version| version.stopped(of.reason));
             let of = stopped.find(|of| of.at.is_some()).unwrap_or(of);
             Err(stop(of, findings))
         }
+    }
+}
+
+/// Why a run over versions stops after so many stages have come. Only the version that came last has the hint at which its
+/// swap stops, whatever hints stand in others.
+fn at_a_stage(
+    versions: &[Version<'_>],
+    stages: &[block::Stage],
+    came: usize,
+    reason: &'static str,
+) -> Stopped {
+    match stages[..came].last() {
+        Some(stage) if reason == part::HINTS => versions[stage.version].stopped(reason),
+        _ => reason.into(),
     }
 }
 
@@ -897,7 +914,7 @@ fn renamed(versions: [&Version<'_>; 2]) -> Result<Vec<Finding>, &'static str> {
 /// What is found at the hints of each version that a stage brings, seen from the version that runs when it comes: where a
 /// swap was refused that is the one before (SWAP-48). Behind a version that does not run nothing is found, and nothing
 /// where the engine does not know what a hint names, as the swap itself stops there.
-fn hinted(versions: &[Version<'_>], stages: &[block::Stage]) -> Result<Vec<Finding>, &'static str> {
+fn hinted(versions: &[Version<'_>], stages: &[block::Stage]) -> Result<Vec<Finding>, Stopped> {
     let runs = |of: &Version<'_>| {
         !of.checked.findings.iter().any(Finding::is_error) && of.checked.open.is_none()
     };
@@ -917,7 +934,7 @@ fn hinted(versions: &[Version<'_>], stages: &[block::Stage]) -> Result<Vec<Findi
     };
     // Which version runs takes a run to that tick to say. Mostly it is all the same for what is found.
     let is_open = |k: usize| {
-        let before = std::iter::once(0).chain(stages[..k].iter().map(|stage| stage.version));
+        let before = iter::once(0).chain(stages[..k].iter().map(|stage| stage.version));
         let mut before: Vec<usize> = before.collect();
         before.sort_unstable();
         before.dedup();
@@ -931,13 +948,14 @@ fn hinted(versions: &[Version<'_>], stages: &[block::Stage]) -> Result<Vec<Findi
     let with_hints: Vec<(usize, bool)> = with_hints.map(|k| (k, is_open(k))).collect();
     let (mut running, mut ran) = (Vec::new(), Ok(()));
     if let Some(&(last, _)) = with_hints.iter().rev().find(|(_, is_open)| *is_open) {
-        let (stages, before) = (&stages[..=last], Recording::ticks(stages[last].after + 1));
+        let stages = &stages[..=last];
+        let inputs = &mut iter::repeat_n(&Input::Tick, stages[last].after.saturating_add(1));
         let go_on = &mut |_| ControlFlow::Continue(());
         let by = By::of(None);
         ran = session::run(
             versions,
             stages,
-            &before,
+            inputs,
             Vec::new(),
             by,
             &mut running,
@@ -948,7 +966,10 @@ fn hinted(versions: &[Version<'_>], stages: &[block::Stage]) -> Result<Vec<Findi
     for (k, is_open) in with_hints {
         let running = match (is_open, running.get(k)) {
             (true, Some(&running)) => running,
-            (true, None) => return Err(ran.expect_err("the run did not come so far").reason),
+            (true, None) => {
+                let halt = ran.expect_err("the run did not come so far");
+                return Err(at_a_stage(versions, &stages, running.len(), halt.reason));
+            }
             (false, _) => 0,
         };
         let Some(found) = of(running, k) else {

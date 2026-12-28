@@ -225,8 +225,8 @@ impl Codes {
     }
 
     /// The code of the expression of a cell, with a gap for each literal and one word for each of its `own` uses, whatever
-    /// field path stands behind it (SWAP-60, SWAP-61), and with the names that are told. As the rules see it and as the model does, to which a hole looks
-    /// like the gap of a literal.
+    /// field path stands behind it (SWAP-60, SWAP-61), and with the names that are told. As the rules see it and as the
+    /// model does, to which a hole looks like the gap of a literal.
     pub(super) fn of_content(
         &mut self,
         side: Side<'_>,

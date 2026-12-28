@@ -190,3 +190,28 @@ fn the_value_that_was_computed_last_goes_over() {
         }
     }
 }
+
+/// Where a swap stops at a hint, the line is that of the hint in the version that comes with this swap, whatever hints the
+/// versions before had, and also where it is found while the engine asks which version runs when a later one comes.
+#[test]
+fn a_stop_names_the_hint_at_which_it_stops() {
+    let program = |name: &str| {
+        format!("(for-each [x [1 2] :key x] (let [{name} (+ (prev {name} 0) x)] {name}))\n")
+    };
+    let [first, second, third, fourth] = ["a", "b", "c", "d"].map(program);
+    let followed = "(Moved [main for-each a] [main for-each b])\n";
+    let by_its_key = "(Moved [main for-each (key 1) b] [main for-each (key 1) c])\n";
+    let behind = "(Moved [main for-each c] [main for-each d])\n";
+    let until = format!("{first};; === swap 1\n{followed}{second};; === swap 2\n");
+    let line = 1 + until.lines().count() as u32;
+    let until = format!("{until}{by_its_key}{third}");
+    for text in [
+        until.clone(),
+        format!("{until};; === swap 4\n{behind}{fourth}"),
+    ] {
+        match run(&Program::new(&text), &Recording::ticks(TICKS)) {
+            Outcome::Stop { at: Some(at), .. } => assert_eq!(at.line, line, "{text}"),
+            other => panic!("{text}: {other:?}"),
+        }
+    }
+}

@@ -23,7 +23,7 @@ The engine has the parts of Fuga that the model has, but for these, at which it 
 
 - a `Moved` that names one element of a `for-each` by its key, or something in an operator that an `every-when` calls for
   some of its calls only, where nothing else in the body of the `every-when` differs, and two that bring different values
-  of the same tick to one name (`69-swap`, SWAP-42, SWAP-46, SWAP-67; #1057).
+  of the same tick to one name (`69-swap`, SWAP-42, SWAP-46, SWAP-67; #1057, #1065).
 
 It checks a program, gives the findings, and computes `main` for each tick (`20-expressions`, "Der
 Tick"); where `main` has no expression, a tick has no value (TICK-04). It computes a binding only where

@@ -89,24 +89,27 @@ pub(super) struct Cells {
     brought: HashMap<Key, bool>,
 }
 
-/// Up to so many steps the values are compared that two cells bring to one.
+/// Up to so many steps the values are compared that two cells bring to one, and up to so many for each texel where they are
+/// rasters: more than one of any type takes.
 const COMPARED: usize = 1 << 22;
+const COMPARED_TEXEL: usize = 32;
 
 /// Whether the first of these holds in a lane the same as the second one in another, as far as the engine compares it.
 fn are_same(columns: [&Column; 2], lanes: [usize; 2]) -> Result<bool, &'static str> {
     let [one, other] = columns.map(|column| &column.data);
+    let mut left = COMPARED;
     if let (Data::Raster(a), Data::Raster(b)) = (one, other) {
         // Mostly the same texels: one cell holds what a call gives, the other one stands in its operator.
         let [a, b] = [&a[lanes[0]], &b[lanes[1]]];
         if a.size == b.size && std::ptr::eq(a.texels(), b.texels()) {
             return Ok(true);
         }
+        left = left.max(COMPARED_TEXEL.saturating_mul(a.texels().len()));
     }
     for (data, lane) in [one, other].into_iter().zip(lanes) {
         let only: Vec<bool> = (0..data.len()).map(|k| k == lane).collect();
         data.bring_in(&only)?;
     }
-    let mut left = COMPARED;
     let are_same = one.same(other, &[lanes], true, &mut left);
     Ok(left > 0 && are_same == [true])
 }
