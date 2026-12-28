@@ -1,5 +1,6 @@
-//! `xfade` with a `:time` in a kernel over the elements of a pool: the weights that `fade` makes of the
-//! value on the CPU (FADE-31 to FADE-36), and the mean of the branches that run (FADE-17).
+//! `xfade` in a kernel where several branches can run: the mean of them (FADE-17), and their weights. With a
+//! `:time` over the elements of a pool these are what `fade` makes of the value on the CPU (FADE-31 to FADE-36), and
+//! without one what a cue makes of a Control (CUE-29).
 //!
 //! An element has for itself which cases have a weight. So the kernel computes with every case that one
 //! of the elements has, or had in the tick before, and says of each whether the element has it.
@@ -10,6 +11,7 @@ use super::cells::{Fading, Key};
 use super::held::{Case, Held, What, number_of};
 use super::kernel::{At, Branch, Builder, NO_KERNEL, Slower};
 use super::{Walk, both};
+use crate::Value;
 use crate::column::{Column, Data};
 use crate::kernel::{Scalar, Step};
 use crate::library::Head;
@@ -109,21 +111,69 @@ impl Builder<'_, '_, '_, '_> {
                 value: self.case(&of.names, number, vec![(case, payload)])?,
             });
         }
-        let branches = self.shares(at, &kept, branches, [zero, one])?;
+        let sum = self.sum_of_the_weights(&kept, [zero, one])?;
+        let branches = self.shares(at, &kept, branches, Some(sum))?;
         let weights = Weights { cases: kept, step };
         let elements = self.elements.as_mut().expect("it has some");
         elements.weights.insert(at, weights);
         Ok(branches)
     }
 
-    /// The branches to which these cases go, each with the sum of their weights (FADE-10).
-    fn shares(
+    /// The same where a cue moves the Control that this node reads, from one case to another: with these weights of
+    /// the cases, which are the same for each texel.
+    pub(super) fn fades_by_a_cue(
         &mut self,
-        (body, _): At,
-        kept: &[Kept],
+        at: At,
+        value: usize,
+        weights: Vec<(Value, f32)>,
         branches: &[usize],
-        [zero, one]: [usize; 2],
     ) -> Result<Option<Vec<Branch>>, &'static str> {
+        let mut kept = Vec::new();
+        for (of, weight) in weights {
+            let data = Column::of(&of, &[true], &self.walk.scoped.types).data;
+            let case = data.cases().ok_or(NO_KERNEL)?[0];
+            let held = self.held_outside(&data, 0, self.type_of(value))?;
+            let What::Case(of) = &held.what else {
+                return Err(NO_KERNEL);
+            };
+            // It is of this one case, and has nothing of another one to say.
+            let payload = of.payload(case).ok_or(NO_KERNEL)?.clone();
+            let number = self.push(Step::Literal(number_of(case)))?;
+            let weight = self.outside(Scalar::Float(weight))?;
+            kept.push(Kept {
+                case,
+                has: None,
+                weight: self.number(&weight)?,
+                value: self.case(&of.names, number, vec![(case, payload)])?,
+            });
+        }
+        self.shares(at, &kept, branches, None)
+    }
+
+    /// The weights of several cases where this node reads a Control that a cue moves from one to another.
+    pub(super) fn weights_there(&self, value: usize) -> Option<Vec<(Value, f32)>> {
+        let weights = self.walk.weights_of_a_cue(value)?;
+        (weights.len() > 1).then_some(weights)
+    }
+
+    /// The value of the one case that has all the weight, where this node reads a Control that a cue moves: in the tick
+    /// in which the way begins, what the Control had before (CUE-28).
+    pub(super) fn still_by_a_cue(&mut self, value: usize) -> Result<Option<Held>, &'static str> {
+        let weights = self.walk.weights_of_a_cue(value).unwrap_or_default();
+        let [(still, _)] = &weights[..] else {
+            return Ok(None);
+        };
+        let still = Column::of(still, &[true], &self.walk.scoped.types).data;
+        let of = self.type_of(value);
+        self.held_outside(&still, 0, of).map(Some)
+    }
+
+    /// The sum of these weights.
+    fn sum_of_the_weights(
+        &mut self,
+        kept: &[Kept],
+        [zero, one]: [usize; 2],
+    ) -> Result<usize, &'static str> {
         let mut sum = None;
         for of in kept {
             let weight = match of.has {
@@ -139,10 +189,25 @@ impl Builder<'_, '_, '_, '_> {
         // once it sees that (`Walk::keep_the_cases`), and not for the division.
         let sum = sum.expect("the value is of a case");
         let some = self.push(Step::Call(Op::Less, vec![zero, sum]))?;
-        let sum = self.push(Step::If(some, sum, one))?;
+        self.push(Step::If(some, sum, one))
+    }
+
+    /// The branches to which these cases go, each with the sum of their weights (FADE-10), which are divided by this
+    /// sum of all of them if there is one.
+    fn shares(
+        &mut self,
+        (body, _): At,
+        kept: &[Kept],
+        branches: &[usize],
+        sum: Option<usize>,
+    ) -> Result<Option<Vec<Branch>>, &'static str> {
+        let zero = self.push(Step::Literal(Scalar::Float(0.0)))?;
         let mut shares: BTreeMap<usize, Branch> = BTreeMap::new();
         for of in kept {
-            let weight = self.push(Step::Call(Op::Divide, vec![of.weight, sum]))?;
+            let weight = match sum {
+                None => of.weight,
+                Some(sum) => self.push(Step::Call(Op::Divide, vec![of.weight, sum]))?,
+            };
             let Some(taken) = self.branches(body, &of.value, branches)? else {
                 return Ok(None);
             };
@@ -214,10 +279,11 @@ impl Builder<'_, '_, '_, '_> {
             });
         }
         let (mean, ..) = all.expect("a value of a case goes to a branch");
-        // It stops the engine also where no weight is read.
-        let elements = self.elements.as_ref().expect("it has some");
-        let step = elements.weights[&(body, node)].step;
-        self.with(mean, [step])
+        // What a `:time` makes of the weights stops the engine also where none of them is read.
+        let elements = self.elements.as_ref();
+        let weights = elements.and_then(|of| of.weights.get(&(body, node)));
+        let step = weights.map(|of| of.step);
+        self.with(mean, step)
     }
 
     /// What the elements kept of each case that one of them had, and of each that the value of this enum

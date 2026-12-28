@@ -3,6 +3,8 @@
 //! bits. Only a GPU made of software has to: a graphics card may round otherwise (AN-03), and there
 //! the tests say how many texels differ.
 
+#[path = "../../tests/shared/cues.rs"]
+mod cues;
 #[path = "../../tests/shared/drawings.rs"]
 mod drawings;
 #[path = "shared/gpus.rs"]
@@ -41,8 +43,11 @@ fn assert_the_same(text: &str, recording: &Recording, compared: &mut Compared) {
 fn every_texel_is_the_same_on_the_gpu() {
     for gpu in gpus() {
         let mut compared = Compared::on(gpu);
-        for text in rasters::all_programs() {
-            let recording = Recording::of_block(&text, 4);
+        let of_cues = cues::PROGRAMS
+            .iter()
+            .map(|text| (text.to_string(), cues::TICKS));
+        for (text, ticks) in rasters::all_programs().map(|text| (text, 4)).chain(of_cues) {
+            let recording = Recording::of_block(&text, ticks);
             let before = compared.rasters;
             assert_the_same(&text, &recording, &mut compared);
             assert!(compared.rasters > before, "{text} has a raster");
