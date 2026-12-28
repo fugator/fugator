@@ -504,7 +504,6 @@ pub fn perform_and_look(
         begun: None,
         ticks: 0,
         performs: project.clone(),
-        found: Vec::new(),
         coming: None,
         losing: None,
         network: Devices::of(project),
@@ -643,8 +642,6 @@ struct Stage<'s, 'k, 'l, 'h> {
     begun: Option<Instant>,
     ticks: usize,
     performs: Project,
-    /// What was found when it began.
-    found: Vec<Finding>,
     /// The version that is on its way, whether a loss is confirmed, and what is missing of its files.
     coming: Option<(Project, bool, Vec<Finding>)>,
     /// The one that was not taken because of a loss, and when that was told.
@@ -749,8 +746,7 @@ impl Host for Stage<'_, '_, '_, '_> {
 
     fn begins(&mut self, findings: &[Finding]) {
         let missing = missing_files(self.project, self.performance.size, &mut self.disk);
-        self.found = [findings, &missing].concat();
-        let findings = all_placed(self.project, &self.found, &[]);
+        let findings = all_placed(self.project, findings, &missing);
         let _ = self.tell(Told::Findings(findings));
         self.clock.is_for(self.project.text());
         self.clock.is_decided(true);
@@ -798,19 +794,14 @@ impl Host for Stage<'_, '_, '_, '_> {
         }
     }
 
-    fn follows(&mut self, findings: &[Finding]) {
-        let findings = all_placed(self.project, &self.found, findings);
-        let _ = self.tell(Told::Findings(findings));
-    }
-
-    fn stays_with(&mut self, text: &str, change: Change<'_>) {
+    fn stays_with(&mut self, text: &str, change: Change<'_>, findings: &[Finding]) {
         // As if the program had begun with the version before and this one came at once.
         self.clock.is_for(text);
         self.coming = Some((self.project.as_it_was(text), false, Vec::new()));
         self.changed(Change::Swapped { after: 0 }, &[]);
         let missing = missing_files(self.project, self.performance.size, &mut self.disk);
         self.coming = Some((self.project.clone(), self.performance.confirm, missing));
-        self.changed(change, &[]);
+        self.changed(change, findings);
     }
 
     fn forgets(&mut self, island: &str, why: &str) {

@@ -22,7 +22,8 @@ to 30, and its work comes as issues of the kind `engine`.
 The engine has the parts of Fuga that the model has, but for these, at which it stops:
 
 - a `Moved` that names one element of a `for-each` by its key, or something in an operator that an `every-when` calls for
-  some of its calls only (`69-swap`, SWAP-42, SWAP-46; #1057).
+  some of its calls only, where nothing else in the body of the `every-when` differs, and two that bring different values
+  of the same tick to one name (`69-swap`, SWAP-42, SWAP-46, SWAP-67; #1057).
 
 It checks a program, gives the findings, and computes `main` for each tick (`20-expressions`, "Der
 Tick"); where `main` has no expression, a tick has no value (TICK-04). It computes a binding only where
@@ -570,8 +571,9 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
 - `cues` (#814): `Presets`, `Cues` and `Bindings`, what reads them, and a line of a script that calls a cue or presses
   a key (`99-cues`);
 - `hint for a swap` (#1057): a swap with a `Moved` that names one element of a `for-each` by its key (SWAP-42), one that
-  names something for some calls of an operator only where an `every-when` calls this operator (SWAP-46), or one that brings
-  what a `prev` reads of a raster to an input with another type of texel (SWAP-56);
+  names something for some calls of an operator only where an `every-when` calls this operator and nothing but the code of
+  the operator differs in its body (SWAP-46), or two that bring different values to one name which the same tick computed:
+  which of them counts no rule says (SWAP-67, #1065);
 - `structure` (#796): a swap where a form could go to two places, by whether a literal counts there, which no rule says
   (SWAP-27). The model stops there as well, but not where one of the literals stands behind a `:resize`: it gives what
   stands there no type;
@@ -1482,7 +1484,8 @@ With `--json` each thing that is told is one line of data, in the order it happe
 {"stops", "where"}
 ```
 
-`findings` stands first and once; where one is an error, nothing follows. `at` is the tick of `show`, 120 in
+`findings` stands first and once, with what a hint for a swap or a `Stored` with another name says of the program that a
+restart goes on from (STORE-29); where one is an error, nothing follows. `at` is the tick of `show`, 120 in
 a second, and `after` the number of the last tick of `main` before it, 0 before the first. `device` is the
 name of one, with what it is `open` as, why it is `gone`, or that the program no longer has it, `closed`.
 `heard` is a line that came from a device or from the clock of the computer, or one that says that a picture was not there

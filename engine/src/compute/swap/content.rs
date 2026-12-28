@@ -9,7 +9,7 @@ use super::alike::STRUCTURE;
 use super::code::View;
 use super::fleeting::{Firm, Light, Lying, Of};
 use super::structure::Sure;
-use super::{GPU_STATE, Key, NEW, OLD, Pair, Side, Swap, has_a_cell};
+use super::{GPU_STATE, Key, NEW, NO_CALL, OLD, Pair, Side, Swap, has_a_cell};
 use crate::compute::cells::Cells;
 use crate::compute::instances::TOP;
 use crate::compute::kernel::NO_KERNEL;
@@ -29,7 +29,7 @@ pub(super) enum Into {
 }
 
 /// A cell that the text of a version has.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct Written {
     /// The calls of operators around it, by their numbers in [`super::Ways`].
     calls: usize,
@@ -79,11 +79,6 @@ impl Swap<'_, '_> {
     /// The cells that the text of the island holds.
     fn written_cells(&mut self, side: usize) -> Result<Vec<Written>, &'static str> {
         let bodies = self.bodies_run(side)?;
-        let calls = bodies.iter().map(|&(_, calls)| calls);
-        let calls = calls.filter_map(|calls| self.ways[side].calls.innermost(calls));
-        for (call, _) in calls {
-            self.is_told_behind(side, call)?;
-        }
         let of_holes = self.reading.of_holes;
         let version = &self.versions[side];
         let scoped = version.side.scoped;
@@ -112,11 +107,13 @@ impl Swap<'_, '_> {
         Ok(out)
     }
 
-    fn seen(&mut self, side: usize, of: Written) -> Seen {
+    /// Its expression, with these names in it.
+    fn seen(&mut self, side: usize, of: Written, told: &HashMap<usize, String>) -> Seen {
         let version = &self.versions[side];
         let uses = of.binding.map(|k| version.origins.uses(k));
         let own: HashSet<usize> = uses.into_iter().flatten().copied().collect();
-        let code = (self.codes).of_content(version.side, &version.code, of.expression, &own);
+        let code =
+            (self.codes).of_content(version.side, &version.code, of.expression, (&own, told));
         let nodes = of.expression..version.side.scoped.ends[of.expression];
         let literals = nodes.filter(|&node| version.side.is_a_literal(node));
         (code, literals.collect())
@@ -180,12 +177,29 @@ impl Swap<'_, '_> {
         // What a `readback` holds goes with the value it reads itself, and so asks for its place before that has gone.
         left.sort_by_key(|light| !matches!(light.of, Of::Readback(_)));
         let cells = [self.written_cells(OLD)?, self.written_cells(NEW)?];
-        let mut seen: [HashMap<(Option<usize>, usize), Seen>; 2] = Default::default();
+        // The cells of an operator look alike in all of its calls, but where a hint gives a name for some of these only.
+        let mut seen: [HashMap<Written, Seen>; 2] = Default::default();
+        let mut told: [HashMap<usize, HashMap<usize, String>>; 2] = Default::default();
         for side in [OLD, NEW] {
             for &of in &cells[side] {
-                let key = (of.binding, of.expression);
+                if !told[side].contains_key(&of.calls) {
+                    let names = self.told_behind(side, of.calls);
+                    told[side].insert(of.calls, names);
+                }
+            }
+        }
+        let key = |side: usize, of: Written| Written {
+            calls: match told[side][&of.calls].is_empty() {
+                true => NO_CALL,
+                false => of.calls,
+            },
+            ..of
+        };
+        for side in [OLD, NEW] {
+            for &of in &cells[side] {
+                let key = key(side, of);
                 if !seen[side].contains_key(&key) {
-                    let of = self.seen(side, of);
+                    let of = self.seen(side, of, &told[side][&of.calls]);
                     seen[side].insert(key, of);
                 }
             }
@@ -204,14 +218,14 @@ impl Swap<'_, '_> {
             let Some(&here) = cells[OLD].iter().find(is_it) else {
                 continue;
             };
-            let its = seen[OLD][&(here.binding, here.expression)].clone();
+            let its = seen[OLD][&key(OLD, here)].clone();
             let mut same = [Vec::new(), Vec::new()];
             for side in [OLD, NEW] {
                 for &of in &cells[side] {
                     if of.binding.is_some() != here.binding.is_some() {
                         continue;
                     }
-                    let other = &seen[side][&(of.binding, of.expression)];
+                    let other = &seen[side][&key(side, of)];
                     if self.are_alike([OLD, side], [&its, other])? {
                         same[side].push(of);
                     }

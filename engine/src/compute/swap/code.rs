@@ -225,24 +225,25 @@ impl Codes {
     }
 
     /// The code of the expression of a cell, with a gap for each literal and one word for each of its `own` uses, whatever
-    /// field path stands behind it (SWAP-60, SWAP-61). As the rules see it and as the model does, to which a hole looks
+    /// field path stands behind it (SWAP-60, SWAP-61), and with the names that are told. As the rules see it and as the model does, to which a hole looks
     /// like the gap of a literal.
     pub(super) fn of_content(
         &mut self,
         side: Side<'_>,
         code: &Code,
         node: usize,
-        own: &HashSet<usize>,
+        (own, told): (&HashSet<usize>, &HashMap<usize, String>),
     ) -> [u32; 2] {
         let nodes = node..side.scoped.ends[node];
         // No text of a program has a space before it.
-        let words = own.iter().filter(|used| nodes.contains(used));
-        let words: HashMap<usize, u32> = words
-            .map(|&used| {
-                let word = format!(" own.{}", side.tree.fields(used));
-                (used, self.word(&word))
-            })
-            .collect();
+        let mut words: HashMap<usize, u32> = HashMap::new();
+        for (&leaf, name) in told.iter().filter(|(leaf, _)| nodes.contains(leaf)) {
+            words.insert(leaf, self.word(name));
+        }
+        for &used in own.iter().filter(|used| nodes.contains(used)) {
+            let word = format!(" own.{}", side.tree.fields(used));
+            words.insert(used, self.word(&word));
+        }
         let gaps = [self.word(" _"), self.word("_")];
         gaps.map(|gap| {
             let leaf = |id: usize| {

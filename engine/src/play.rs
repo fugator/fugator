@@ -246,7 +246,9 @@ pub trait Host {
         None
     }
 
-    /// The program has no error, only these hints, and begins now.
+    /// The program has no error, only these hints, and begins now. Where it goes on from the one that stopped, what is found
+    /// between the two stands among them (STORE-29): which hint for a swap has no effect or can go, and which `Stored` may
+    /// have another name now.
     fn begins(&mut self, findings: &[Finding]);
 
     /// What lies in the data folder of the project: what the `Stored` held after the runs before (STORE-20). This is asked
@@ -282,12 +284,9 @@ pub trait Host {
     /// with this one. Every other time that the host is told is counted from the begin of the run.
     fn goes_on(&mut self, _islands: &[String], _at: Duration) {}
 
-    /// Beside its own findings this is found between the program that goes on and the one that stopped (STORE-29): which hint
-    /// for a swap has no effect or can go, and which `Stored` may have another name now.
-    fn follows(&mut self, _findings: &[Finding]) {}
-
-    /// The program does not begin, as this became of it: the version performs that has computed what is left (STORE-30).
-    fn stays_with(&mut self, _text: &str, _change: Change<'_>) {}
+    /// The program with these findings does not begin, as this became of it: the version performs that has computed what is
+    /// left (STORE-30).
+    fn stays_with(&mut self, _text: &str, _change: Change<'_>, _findings: &[Finding]) {}
 
     /// The state of the island of this name is to be there again when the program begins the next time (STORE-22,
     /// STORE-24), and for this reason it is not, or will not be.
@@ -454,7 +453,7 @@ pub fn play(
         }
         Ok((version, findings))
     };
-    let (version, findings) = match load(program.text.to_string(), None) {
+    let (version, mut findings) = match load(program.text.to_string(), None) {
         Ok(loaded) => loaded,
         Err(outcome) => return outcome,
     };
@@ -530,8 +529,8 @@ pub fn play(
         });
         Judged::Lines(lines.collect())
     };
-    host.begins(&findings);
-    let ended = session::play(version, By::of(device), host, &mut load, &mut takes);
+    let by = By::of(device);
+    let ended = session::play(version, &mut findings, by, host, &mut load, &mut takes);
     match ended {
         Ok(()) => Outcome::Values {
             findings,

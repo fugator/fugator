@@ -662,10 +662,10 @@ fn run_by(
                 let script = script.happens(version, None, |value, clock| {
                     value_beside(version, program.size, value, None, clock)
                 });
-                let ran = script
-                    .and_then(|script| session::run(versions, &[], recording, script, by, each));
-                ran.map(|_| ())
-                    .map_err(|halt| in_a_script(text, recording, halt))
+                let ran = script.and_then(|script| {
+                    session::run(versions, &[], recording, script, by, &mut Vec::new(), each)
+                });
+                ran.map_err(|halt| in_a_script(text, recording, halt))
             })
         }
         Ok(Some(Versions { texts, stages })) => {
@@ -684,8 +684,10 @@ fn run_by(
                     let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
                     of_versions(&texts, &stages, given, recording, |versions, _, _| {
                         let script = Vec::new();
-                        let ran = session::run(versions, &stages, recording, script, by, each);
-                        ran.map(|_| ()).map_err(|halt| halt.reason.into())
+                        let found = &mut Vec::new();
+                        let ran =
+                            session::run(versions, &stages, recording, script, by, found, each);
+                        ran.map_err(|halt| halt.reason.into())
                     })
                 }
             }
@@ -899,44 +901,67 @@ fn hinted(versions: &[Version<'_>], stages: &[block::Stage]) -> Result<Vec<Findi
     let runs = |of: &Version<'_>| {
         !of.checked.findings.iter().any(Finding::is_error) && of.checked.open.is_none()
     };
-    let mut out = Vec::new();
     if !versions.first().is_some_and(runs) {
-        return Ok(out);
+        return Ok(Vec::new());
     }
-    for (k, stage) in stages.iter().enumerate() {
-        let Some(to) = versions.get(stage.version).filter(|of| runs(of)) else {
-            break;
-        };
-        if !to
-            .tree
-            .tops()
-            .iter()
-            .any(|&top| moved::is_one(&to.tree, top))
-        {
-            continue;
+    let stages = stages.iter();
+    let stages = stages.take_while(|stage| versions.get(stage.version).is_some_and(runs));
+    let stages: Vec<block::Stage> = stages.cloned().collect();
+    let has_a_hint = |of: &Version<'_>| {
+        let mut tops = of.tree.tops().iter();
+        tops.any(|&top| moved::is_one(&of.tree, top))
+    };
+    let of = |running: usize, k: usize| {
+        let (before, to) = (&versions[running], &versions[stages[k].version]);
+        hinted_between([before, to])
+    };
+    // Which version runs takes a run to that tick to say. Mostly it is all the same for what is found.
+    let is_open = |k: usize| {
+        let before = std::iter::once(0).chain(stages[..k].iter().map(|stage| stage.version));
+        let mut before: Vec<usize> = before.collect();
+        before.sort_unstable();
+        before.dedup();
+        before.len() > MOST_BEFORE || {
+            let mut found = before.into_iter().map(|running| of(running, k));
+            let first = found.next();
+            !found.all(|of| Some(of) == first)
         }
-        let running = match k {
-            0 => 0,
-            _ => {
-                let before = Recording::ticks(stage.after);
-                let go_on = &mut |_| ControlFlow::Continue(());
-                let by = By::of(None);
-                let ran = session::run(versions, &stages[..k], &before, Vec::new(), by, go_on);
-                ran.map_err(|halt| halt.reason)?
-            }
+    };
+    let with_hints = (0..stages.len()).filter(|&k| has_a_hint(&versions[stages[k].version]));
+    let with_hints: Vec<(usize, bool)> = with_hints.map(|k| (k, is_open(k))).collect();
+    let (mut running, mut ran) = (Vec::new(), Ok(()));
+    if let Some(&(last, _)) = with_hints.iter().rev().find(|(_, is_open)| *is_open) {
+        let (stages, before) = (&stages[..=last], Recording::ticks(stages[last].after + 1));
+        let go_on = &mut |_| ControlFlow::Continue(());
+        let by = By::of(None);
+        ran = session::run(
+            versions,
+            stages,
+            &before,
+            Vec::new(),
+            by,
+            &mut running,
+            go_on,
+        );
+    }
+    let mut out = Vec::new();
+    for (k, is_open) in with_hints {
+        let running = match (is_open, running.get(k)) {
+            (true, Some(&running)) => running,
+            (true, None) => return Err(ran.expect_err("the run did not come so far").reason),
+            (false, _) => 0,
         };
-        let Some(found) = hinted_between([&versions[running], to]) else {
+        let Some(found) = of(running, k) else {
             break;
         };
-        out.extend(
-            found
-                .into_iter()
-                .filter(|of| !out.contains(of))
-                .collect::<Vec<_>>(),
-        );
+        let new: Vec<Finding> = found.into_iter().filter(|of| !out.contains(of)).collect();
+        out.extend(new);
     }
     Ok(out)
 }
+
+/// With so many versions of which one can run a run says it sooner than what is found from each.
+const MOST_BEFORE: usize = 8;
 
 /// What is found at the hints of a version that comes after the first one: one that this has taken already can go
 /// (W-HINWEIS-28, SWAP-48), and one that has no effect says so (W-SWAP-01, SWAP-45). None where the engine does not know
@@ -989,7 +1014,12 @@ fn at_its_place(
     reason: &'static str,
 ) -> Stopped {
     let of_a_type = checked.place.filter(|of| of.0 == reason);
+    let of_a_hint = || match reason {
+        part::HINTS => moved::at_which_it_stops(tree),
+        _ => None,
+    };
     let node = scoped.place(reason).or(of_a_type.map(|of| of.1));
+    let node = node.or_else(of_a_hint);
     let at = node.map(|node| Place {
         // A text in quotes is no word, and it can hold more than one line.
         word: tree

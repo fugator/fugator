@@ -14,7 +14,8 @@
 //! What finds no place is a loss (SWAP-12). The reasons to stop beside that:
 //!
 //! - [`HINTS`]: a `Moved` names one element of a `for-each` by its key, or something for some calls of an operator only that
-//!   an `every-when` calls, or it brings a raster to an input with another type of texel (#1057).
+//!   an `every-when` calls and beside whose code nothing differs in its body (#1057), or two of them bring different values
+//!   of the same tick to one cell, of which no rule says which one counts (SWAP-67, #1065).
 //! - [`SHAPES`]: the type of a cell changes, or it is not told how many places a pool gets ([`pools`], box
 //!   `shapes`).
 //! - [`GPU_STATE`]: it is not told on which side the pool of a cell lies in the new version, or to which element a value on
@@ -1290,10 +1291,7 @@ impl<'v, 'c> Swap<'v, 'c> {
         }
         let around =
             [OLD, NEW].map(|side| self.ways[side].calls.seen_from_outside(pair.calls[side]));
-        for side in [OLD, NEW] {
-            self.are_told_in(side, nodes[side])?;
-        }
-        let changed = !slower::are_the_same_code(&self.versions, nodes, &around)?;
+        let changed = !slower::are_the_same_code(&self.versions, nodes, &around, &self.apart)?;
         let waiting = self.from.forced.get(&at[OLD]);
         let waits = |lane: usize| waiting.is_some_and(|of| of.get(lane) == Some(&true));
         let anew = active.iter().enumerate();

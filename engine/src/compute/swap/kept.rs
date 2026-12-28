@@ -92,22 +92,23 @@ pub(super) struct Cells {
 /// Up to so many steps the values are compared that two cells bring to one.
 const COMPARED: usize = 1 << 22;
 
-/// Whether a raster lies in one of these lanes.
-fn has_rasters(column: &Column, lanes: &[usize]) -> bool {
-    let is_one = |data: &Data, _: &[usize], _: Option<&_>| matches!(data, Data::Raster(_));
-    column.data.any_within(lanes, None, &[], &is_one)
-}
-
-/// Whether the first of these holds in a lane the same as the second one in another, as far as the engine compares it; what
-/// lies on the GPU it does not.
-fn are_same(columns: [&Column; 2], lanes: [usize; 2]) -> bool {
-    if (columns.iter().zip(lanes)).any(|(column, lane)| has_rasters(column, &[lane])) {
-        return false;
+/// Whether the first of these holds in a lane the same as the second one in another, as far as the engine compares it.
+fn are_same(columns: [&Column; 2], lanes: [usize; 2]) -> Result<bool, &'static str> {
+    let [one, other] = columns.map(|column| &column.data);
+    if let (Data::Raster(a), Data::Raster(b)) = (one, other) {
+        // Mostly the same texels: one cell holds what a call gives, the other one stands in its operator.
+        let [a, b] = [&a[lanes[0]], &b[lanes[1]]];
+        if a.size == b.size && std::ptr::eq(a.texels(), b.texels()) {
+            return Ok(true);
+        }
+    }
+    for (data, lane) in [one, other].into_iter().zip(lanes) {
+        let only: Vec<bool> = (0..data.len()).map(|k| k == lane).collect();
+        data.bring_in(&only)?;
     }
     let mut left = COMPARED;
-    let [one, other] = columns.map(|column| &column.data);
     let are_same = one.same(other, &[lanes], true, &mut left);
-    left > 0 && are_same == [true]
+    Ok(left > 0 && are_same == [true])
 }
 
 /// An instance of the old version.
@@ -264,16 +265,21 @@ impl<'v> Swap<'v, '_> {
         (end.at, end.name)
     }
 
-    /// The same of a name that is bound in the body where one begins.
-    pub(super) fn end_of_a_name(&mut self, side: usize, binding: usize) -> (In, Option<usize>) {
+    /// The same of a name that is bound in the body behind these calls.
+    pub(super) fn end_of_a_name(
+        &mut self,
+        side: usize,
+        binding: usize,
+        calls: usize,
+    ) -> (In, Option<usize>) {
         let of = self.versions[side].side;
         let bound = &of.scoped.bindings[binding];
         match of.value_of(bound) {
             Some(value) => {
-                let end = self.end(side, (value, NO_CALL));
+                let end = self.end(side, (value, calls));
                 (end.at, end.name)
             }
-            None => ((bound.form(), NO_CALL), Some(binding)),
+            None => ((bound.form(), calls), Some(binding)),
         }
     }
 
@@ -528,11 +534,12 @@ impl<'v> Swap<'v, '_> {
             let key = (visit.lying.instance, cell.node(side));
             let at = (visit.lying.calls, cell);
             let (is_around, there) = self.held_by_a_hint(at)?;
+            // Also where the name that has its value now holds none over a tick, the hint alone says where it goes (SWAP-36).
+            let is_hinted = is_around || !there.is_empty();
             let there = there.into_iter().filter(|(at, _)| self.is_kept(*at));
             let there: Hits = there.collect();
-            let is_hinted = is_around || !there.is_empty();
             let (node, what) = cell.asked(side);
-            if is_hinted && side.is_in_a_sequence(node) {
+            if (is_around || !there.is_empty()) && side.is_in_a_sequence(node) {
                 return Err(HINTS);
             }
             let has_its_name = |swap: &Self, (at, _): &(At, bool)| {
@@ -840,13 +847,7 @@ impl<'v> Swap<'v, '_> {
         let is_its_own = each.all(|(to, lane)| lane.is_none_or(|lane| lane == to));
         let lanes = match all && deep == mine.len() && is_its_own {
             true => None,
-            false => {
-                let column = &self.from.values[&from];
-                if has_rasters(column, &active(column)) {
-                    return Err(HINTS);
-                }
-                Some(taken)
-            }
+            false => Some(taken),
         };
         loops.truncate(deep);
         let cells = &mut self.guides.cells;
@@ -894,7 +895,7 @@ impl<'v> Swap<'v, '_> {
             [Some(a), Some(b)] if a != b => Ok(if a < b { other } else { one }),
             _ => {
                 let column = &*self.from.values[&at];
-                are_same([column; 2], lanes).then_some(one).ok_or(HINTS)
+                are_same([column; 2], lanes)?.then_some(one).ok_or(HINTS)
             }
         }
     }
@@ -1074,7 +1075,7 @@ impl<'v> Swap<'v, '_> {
             let mut later = vec![false; taken.len()];
             for lane in active(&held.values[&from]) {
                 if taken.get(lane) != Some(&true)
-                    || are_same([&held.values[&from], &before.values[&to]], [lane; 2])
+                    || are_same([&held.values[&from], &before.values[&to]], [lane; 2])?
                 {
                     continue;
                 }

@@ -173,7 +173,7 @@ struct Again<'v> {
     /// What they had still to compute before the others can begin: what goes out then, and what was saved.
     ahead: GoesOut,
     files: Vec<File>,
-    /// What is found between the version that has left it and the program that has taken its place.
+    /// What is found between the version that has left it and the program that begins.
     findings: Vec<Finding>,
     /// The version that has left it, where the program that begins is another one and cannot take its place.
     stays: Option<(Version<'v>, Refused)>,
@@ -215,22 +215,14 @@ fn begins_again<'v>(
     let ahead = session.computed(of, now, by.again())?;
     let ahead = of.goes_out(ahead.out.unwrap_or_default(), now);
     let files = kept.takes(&of.scoped.outside.stored, &mut session.post.store);
-    let between = |before| -> Result<Vec<Finding>, &'static str> {
-        let mut findings = crate::renamed([before, version])?;
-        findings.extend(crate::hinted_between([before, version]).unwrap_or_default());
-        crate::in_order(&mut findings);
-        Ok(findings)
-    };
-    let mut findings = between(of)?;
+    let mut findings = crate::renamed([of, version])?;
+    findings.extend(crate::hinted_between([of, version]).unwrap_or_default());
     let mut stays = None;
     if let Some(before) = before {
         match session.swapped([&before, version], confirm) {
             Ok(Some(after)) => session = after,
             Ok(None) => stays = Some((before, Refused::Loses)),
             Err(reason) => stays = Some((before, Refused::For(reason))),
-        }
-        if stays.is_some() {
-            findings.clear();
         }
     }
     Ok(Again {
@@ -251,8 +243,10 @@ const BEFORE: &str = "the version of the program that left it cannot be performe
 /// Computes a program without an error until the host ends the run: with each tick of `show` every
 /// tick that begins before the next one. A version that the host brings then takes the place of the one
 /// that plays before the next tick of `main`; what comes in with that tick is for the new one.
+/// What is found between the version that begins and the one that is left goes to these findings of it.
 pub(crate) fn play<'v>(
     mut version: Version<'v>,
+    findings: &mut Vec<Finding>,
     mut by: By<'_>,
     host: &mut dyn Host,
     loads: Loads<'_, 'v>,
@@ -260,7 +254,7 @@ pub(crate) fn play<'v>(
 ) -> Result<(), Stopped> {
     let mut kept = Kept::of(host.kept());
     let mut why = None;
-    let again = loop {
+    let mut again = loop {
         let Some(left) = host.snapshot() else {
             break None;
         };
@@ -277,15 +271,17 @@ pub(crate) fn play<'v>(
             }
         }
     };
+    if let Some(again) = &mut again {
+        findings.append(&mut again.findings);
+        crate::in_order(findings);
+    }
+    host.begins(findings);
     let (mut found, mut ahead, mut stays) = (Vec::new(), None, None);
     let mut session = match again {
         Some(again) => {
             host.goes_on(&again.islands, lasts(again.session.now()));
             for island in again.unkept {
                 host.forgets(&island, UNKEPT);
-            }
-            if !again.findings.is_empty() {
-                host.follows(&again.findings);
             }
             if !again.files.is_empty() {
                 host.keeps(again.files);
@@ -331,7 +327,7 @@ pub(crate) fn play<'v>(
                 at: at.as_ref(),
             },
         };
-        host.stays_with(version.text, change);
+        host.stays_with(version.text, change, findings);
     }
     if let Some(ahead) = ahead {
         ahead.tell(host);

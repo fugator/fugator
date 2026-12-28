@@ -49,6 +49,25 @@ pub(crate) fn is_one(tree: &Tree<'_>, top: usize) -> bool {
     tree.head(top) == Some(MOVED)
 }
 
+/// The hint at which a swap stops, where that is clear: the first that names an element by its key, or the only one.
+pub(crate) fn at_which_it_stops(tree: &Tree<'_>) -> Option<usize> {
+    let hints: Vec<usize> = (tree.tops().iter().copied())
+        .filter(|&top| is_one(tree, top))
+        .collect();
+    let names_a_key = |place: &usize| {
+        let named = named(tree, *place);
+        let mut segments = named.into_iter().flat_map(|of| of.segments);
+        segments.any(|of| matches!(of, Segment::Key(_)))
+    };
+    let of_a_key = hints
+        .iter()
+        .find(|&&hint| tree.children(hint)[1..].iter().any(names_a_key));
+    match (of_a_key, &hints[..]) {
+        (Some(&hint), _) | (None, &[hint]) => Some(hint),
+        _ => None,
+    }
+}
+
 /// What a place names; none where it is not written as one.
 pub(crate) fn named<'t>(tree: &Tree<'t>, node: usize) -> Option<Named<'t>> {
     let (&start, segments) = tree.square(node)?.split_first()?;

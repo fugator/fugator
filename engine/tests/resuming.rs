@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Sender, channel};
 use std::time::{Duration, Instant};
 
-use fugator::command::{Changed, LOSS, Performance, State, Told, in_short, perform};
+use fugator::command::{Changed, LOSS, Performance, Placed, State, Told, in_short, perform};
 use fugator::files::Record;
 use fugator::kept;
 use fugator::play::{Change, Host, Incoming, New, Sent, Snapshot, play};
@@ -78,7 +78,7 @@ impl Host for Runs {
         self.from = Some((islands.to_vec(), at));
     }
 
-    fn stays_with(&mut self, text: &str, change: Change<'_>) {
+    fn stays_with(&mut self, text: &str, change: Change<'_>, _: &[Finding]) {
         self.stays = Some((text.to_string(), format!("{change:?}")));
     }
 
@@ -850,19 +850,57 @@ fn a_hint_leads_from_the_run_before() {
             .filter(|of| of.line > lines)
             .map(|of| (of.code, of.line - lines))
             .collect();
-        let last = told.iter().rev().find_map(|of| match of {
-            Told::Findings(findings) => Some(findings),
-            _ => None,
-        });
-        let last: Vec<(String, u32)> = last
-            .unwrap()
-            .iter()
-            .map(|of| (of.code.clone(), of.line))
-            .collect();
         assert!(!own.is_empty());
-        assert_eq!(last, own);
+        let [Told::Findings(first), behind @ ..] = &told[..] else {
+            panic!("{told:?}");
+        };
+        assert_eq!(in_lines(first), own);
+        let again = |of: &Told| matches!(of, Told::Findings(_));
+        assert!(!behind.iter().any(again), "{told:?}");
         before = second;
     }
+}
+
+/// The code of each and its line.
+fn in_lines(findings: &[Placed]) -> Vec<(String, u32)> {
+    let findings = findings.iter();
+    findings.map(|of| (of.code.clone(), of.line)).collect()
+}
+
+/// SWAP-44, SWAP-52, STORE-30: a program that is not taken over a restart says of its hints what it says where it is saved
+/// while the version before plays.
+#[test]
+fn a_hint_of_no_use_is_told_where_the_version_before_goes_on() {
+    let first = &counts("n", 1, "");
+    let second = &format!("(Moved [a o] [a m])\n{}", counts("m", 1, ""));
+    let folder = Folder::new("no-use");
+    folder.performed(first, 12);
+    let told = folder.performed(second, 3);
+    let [Told::Findings(at_first), ..] = &told[..] else {
+        panic!("{told:?}");
+    };
+    let kept = |told: &[Told]| {
+        let mut kept = told.iter().filter_map(|of| match of {
+            Told::Kept { reason, findings } => Some((reason.says.clone(), in_lines(findings))),
+            _ => None,
+        });
+        let one = kept.next();
+        assert!(kept.next().is_none(), "{told:?}");
+        one.unwrap()
+    };
+    let refused = kept(&told);
+    assert_eq!(refused.1, in_lines(at_first));
+
+    let saved = |so_far: &[Told], change: &Sender<Changed>| {
+        if matches!(so_far.last(), Some(Told::Tick { number: 3, .. })) {
+            let project = Ok(folder.project(second));
+            let confirm = false;
+            change.send(Changed::Version { project, confirm }).unwrap();
+        }
+    };
+    let told = performed(&folder.project(first), 30, [false; 2], saved);
+    assert_eq!(kept(&told), refused);
+    assert!(!refused.1.is_empty());
 }
 
 /// SWAP-67, STORE-23: when each element of a `for-each` has computed something last lies in what is left, too. So the
