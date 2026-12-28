@@ -150,10 +150,11 @@ fn a_lamp_falls_back_once_nothing_new_comes() {
         of_b[1].0,
         Duration::from_millis(600)
     ));
+    // Each step has its time from the begin, so one that is late takes nothing from the next.
     assert!(is_after(
-        of_b[1].0 - little,
+        begun - little,
         of_b[2].0,
-        Duration::from_millis(200)
+        Duration::from_millis(800)
     ));
     let shown = ["(output s.c [1 2])", "(output s.c [7 7 7])"];
     assert_eq!(levels(&runs(&packets, 2..5)), stand(2..5, &shown));

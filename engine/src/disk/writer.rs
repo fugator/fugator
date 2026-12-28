@@ -699,6 +699,13 @@ mod tests {
             assert!(begun.elapsed() < GATHERS * HEADS as u32);
             std::thread::sleep(Duration::from_millis(5));
         }
+        // The last head still gets its file, so the folder goes only once that is written.
+        lines.ends(true);
+        assert_eq!(lines.left(LONG), 0);
+        assert_eq!(
+            fs::read_to_string(place.whole()).unwrap(),
+            format!("n{}\n", HEADS - 1)
+        );
         fs::remove_dir_all(place.folder).unwrap();
     }
 
