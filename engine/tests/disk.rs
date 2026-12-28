@@ -235,10 +235,16 @@ fn a_deep_file_ends_no_run() {
 fn a_file_with_a_long_chain_ends_no_run() {
     let runs = || {
         let folder = Folder::new("chain");
-        for (of, begins, ends) in [
-            ("(List (Option Glied))", "{\"k\": [", "]}"),
-            ("(List (Map String Glied))", "{\"k\": [{\"a\": ", "}]}"),
-            ("(Result (List Glied))", "{\"k\": [", "]}"),
+        // A map takes three times the depth of a `Some`.
+        for (of, begins, ends, goes_deeper) in [
+            ("(List (Option Glied))", "{\"k\": [", "]}", true),
+            (
+                "(List (Map String Glied))",
+                "{\"k\": [{\"a\": ",
+                "}]}",
+                false,
+            ),
+            ("(Result (List Glied))", "{\"k\": [", "]}", true),
         ] {
             let text = format!(
                 "(defrecord Glied (k {of}) (n (Option Int)))
@@ -257,17 +263,86 @@ fn a_file_with_a_long_chain_ends_no_run() {
                 is_as_recorded(&text, &told);
                 matches!(states(&told, "x")[..], [State::Open(_)])
             });
-            assert!(is_open[0] && !is_open[2], "{of}");
+            assert_eq!(is_open, [true, goes_deeper, false], "{of}");
         }
     };
     let thread = std::thread::Builder::new().stack_size(16 << 20);
     thread.spawn(runs).unwrap().join().unwrap();
 }
 
-/// FILE-46, FILE-51, FILE-55, FILE-57, FILE-61: a value of each type that a file can hold comes in, and the line that the
-/// recording has of it gives the same, also where nothing in it fixes its type (ZS-10).
+/// FILE-55: where a field is missing, the record is the one that a program writes with what stands behind its `:else`, which
+/// has the type of the field.
 #[test]
-fn a_value_of_each_type_is_recorded_as_it_was_read() {
+fn a_missing_field_is_what_stands_behind_its_else() {
+    let folder = Folder::new("missing");
+    folder.write("a.json", "[{\"a\": 1}]");
+    for (of, otherwise) in [
+        ("Float", "5"),
+        ("Bool", "true"),
+        ("Vec2", "(vec2 1 2)"),
+        ("Date", "2026-12-24"),
+        ("WallTime", "(wall-time 2026-07-01 08:00)"),
+        ("(Option Int)", "(None)"),
+        ("(Option Float)", "(Some 5)"),
+        ("(Option (Option Art))", "(Some (None))"),
+        ("(Option Art)", "(Some (Kind))"),
+        ("(List Float)", "[1 (+ 1 1) 0.5]"),
+        ("(List (Option Int))", "[(None)]"),
+        ("(Result Float)", "(Ok 2)"),
+        (
+            "(Result Int)",
+            "(Err (Error :text \"a\" :unfinished false))",
+        ),
+        ("(Map String Int)", "{}"),
+        ("(Map String Float)", "{\"a\" 1}"),
+        ("(List (Map String Int))", "(list {})"),
+    ] {
+        let program = format!(
+            "(defenum Art (Kind) (Erwachsen))\n(defrecord Zeile (a Int) (f {of} :else {otherwise}))\n\
+             (File x :file \"a.json\" :type (List Zeile) :else (list Zeile) :watch true)\n(file x)"
+        );
+        let told = folder.performed(&program, 1);
+        let line = format!("x [(Zeile :a 1 :f {otherwise})]");
+        let clock = told.iter().find_map(|of| match of {
+            Told::Heard { line, .. } if line.starts_with("wall-clock") => Some(line.clone()),
+            _ => None,
+        });
+        let mut script = program.clone();
+        for line in clock.into_iter().chain([line]) {
+            script += &format!("\n;; @ 0 {line}");
+        }
+        assert_eq!(values(&told), rehearsed(&script, 1), "{of}");
+        is_as_recorded(&program, &told);
+    }
+}
+
+/// MOD-01: what stands behind an `:else` is read in the module that defines the record.
+#[test]
+fn a_missing_field_can_be_a_case_of_another_module() {
+    let folder = Folder::new("missing-elsewhere");
+    let program = "(module haupt)\n(use tage)
+(File x :file \"a.json\" :type (List Zeile) :else (list Zeile) :watch true)\n(file x)
+;; ---\n(module tage)\n(use arten :as von)\n(defenum Tag (Werktag) (Fest))
+(defrecord Zeile (tag Tag :else (Fest)) (art (Option von/Art) :else (Some (von/Kind))))
+;; ---\n(module arten)\n(defenum Art (Erwachsen) (Kind))";
+    let performs = folder.project(program).performing();
+    let [missing, there] = ["[{}]", "[{\"tag\": \"Fest\", \"art\": \"Kind\"}]"].map(|content| {
+        folder.write("a.json", content);
+        let told = performed(&performs, 1, true, |_, _, _| {});
+        assert!(
+            matches!(states(&told, "x")[..], [State::Open(_)]),
+            "{told:?}"
+        );
+        is_as_recorded(performs.text(), &told);
+        values(&told)[0].to_string()
+    });
+    assert_eq!(missing, there);
+}
+
+/// FILE-46, FILE-51, FILE-55, FILE-57, FILE-61: days, times, cases, maps, and what is missing or cannot be read come in, and
+/// the line that the recording has of them gives the same, also where nothing in it fixes its type (ZS-10).
+#[test]
+fn what_can_be_missing_is_recorded_as_it_was_read() {
     let folder = Folder::new("types");
     let types = "(defenum Art (Konzert) (Kino))
 (defrecord Tag (am Date) (um (Option TimeOfDay)) (art (Option Art)) (wann (Option WallTime)))\n";

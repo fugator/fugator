@@ -127,6 +127,7 @@ use medium::Medium;
 use native::DEFNATIVE;
 use port::{Position, Post};
 use read::{Item, Tree, apart};
+use scope::Declared;
 use session::Version;
 use source::{Halt, Script};
 use typeface::Faces;
@@ -656,7 +657,7 @@ fn run_by(
             of_versions(&[text], given, recording, |versions, script, _| {
                 let version = &versions[0];
                 let script = script.happens(version, None, |value, clock| {
-                    value_beside(version, program.size, value, clock)
+                    value_beside(version, program.size, value, None, clock)
                 });
                 script
                     .and_then(|script| session::run(versions, &[], recording, script, by, each))
@@ -962,13 +963,14 @@ fn resolved<'a>(
     }
 }
 
-/// The value of an expression that a script writes, while the wall clock stands like this. It is checked and
-/// computed with the definitions of the program, which has this text and no error, as one more expression behind
-/// it, whose names its module reads (MOD-01).
+/// The value of an expression that a script writes, or one of this type that stands in a definition, while the wall clock
+/// stands like this. It is checked and computed with the definitions of the program, which has this text and no error, as
+/// one more expression behind it, whose names its module reads (MOD-01).
 fn value_beside(
     version: &Version<'_>,
     size: Size,
     value: &source::Written<'_>,
+    of: Option<&Declared>,
     clock: Option<&Setting>,
 ) -> Result<Value, &'static str> {
     let source::Written {
@@ -977,7 +979,8 @@ fn value_beside(
     } = *value;
     // To read a large program again can take longer than a tick.
     let hides = (module == block::last_module(version.text)).then_some(&version.modules.hides);
-    let (text, forms, module) = match is_the_same_anywhere(value, hides) {
+    let needs_a_definition = of.is_some_and(Declared::names_a_definition);
+    let (text, forms, module) = match !needs_a_definition && is_the_same_anywhere(value, hides) {
         true => ("", 0, 0),
         false => (version.text, version.tree.tops().len(), module),
     };
@@ -991,6 +994,8 @@ fn value_beside(
     let tree = tree.with_values_behind(forms);
     let (tree, mut scoped) = resolved(tree, &program.modules, size)?;
     scoped.faces = version.scoped.faces.clone();
+    // The same definitions have the same numbers beside the value.
+    scoped.of_a_value = of.cloned();
     let (scoped, checked) = check::check(&tree, &program.modules, scoped);
     let node = tree.values()[0];
     // What has a finding, reads, acts or has state is no value of a script. That nothing fixes the type of a `Result`

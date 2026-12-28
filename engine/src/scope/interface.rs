@@ -1059,6 +1059,12 @@ impl Declared {
         innermost
     }
 
+    /// Whether a definition stands in it, whose number says nothing without the others.
+    pub(crate) fn names_a_definition(&self) -> bool {
+        let innermost = self.innermost();
+        innermost.iter().any(|of| matches!(of, Declared::Named(_)))
+    }
+
     /// The records and enums of the program that it names.
     pub(crate) fn named(&self) -> Vec<usize> {
         match self {

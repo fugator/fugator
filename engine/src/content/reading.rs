@@ -34,8 +34,8 @@ impl From<Wrong> for Fails {
     }
 }
 
-/// Computes what stands at a node of a definition, free of its surroundings.
-pub(crate) type Computes<'c> = &'c mut dyn FnMut(usize) -> Result<Value, &'static str>;
+/// Computes the value of this type that stands at a node of a definition, free of its surroundings.
+pub(crate) type Computes<'c> = &'c mut dyn FnMut(usize, &Declared) -> Result<Value, &'static str>;
 
 /// The value of this type that a text gives which stands in the file at this path (FILE-49, FILE-50). A time of the clocks
 /// means a point in this time zone, where one is known.
@@ -309,10 +309,10 @@ impl Reader<'_> {
                 None => match otherwise {
                     Some(node) => {
                         let known = self.computed.get(&node).cloned();
-                        let value = known.map_or_else(|| (self.computes)(node), Ok);
+                        let value = known.map_or_else(|| (self.computes)(node, of), Ok);
                         let value = value.map_err(Fails::Refused)?;
                         self.computed.insert(node, value.clone());
-                        as_float(value, of)
+                        value
                     }
                     None if matches!(of, Declared::Option(_)) => case("None", None),
                     None if part.is_some() && *of == Declared::String => {
@@ -338,14 +338,6 @@ fn case(name: &str, holds: Option<Value>) -> Value {
     Value::Case {
         name: name.to_string(),
         payload: holds.into_iter().collect(),
-    }
-}
-
-/// A number written without a point is a `Float` where one is expected (NUM-08).
-fn as_float(value: Value, of: &Declared) -> Value {
-    match (value, of) {
-        (Value::Int(n), Declared::Float) => Value::Float(n as f32),
-        (value, _) => value,
     }
 }
 

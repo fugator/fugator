@@ -44,7 +44,7 @@ use crate::session::{Judged, Version};
 use crate::shelf::Shelf;
 use crate::source::{self, Happens, NO_LINE, Script, Show, Written};
 use crate::typeface::{Face, Faces};
-use crate::zone::{self, Zone};
+use crate::zone::{UTC, Zone};
 use crate::{
     Finding, Given, Input, Outcome, Place, Program, Recording, Size, Tick, Value, block, carried,
     content, message, module, read, session,
@@ -58,6 +58,10 @@ pub const VERSIONS: &str = "a program of several versions is only rehearsed";
 /// a hole, or on a form that lacks a case, and only in `develop` that may be (MATCH-08). It is no reason of that list
 /// either: a rehearsal of a script has no mode.
 pub const UNFINISHED: &str = "what goes out hangs on something unfinished";
+
+/// Why a file cannot be read in which a field is missing: no record holds what stands for that.
+const NO_ELSE: &str =
+    "what stands behind the :else of a field is no value of its type that says it all by itself";
 
 /// Another version of the program that plays.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -412,7 +416,7 @@ pub fn play(
         let script =
             Script::of(&version.tree, &version.scoped, &line).map_err(|halt| halt.reason)?;
         let happens = script.happens(version, show.clock(), |value, clock| {
-            crate::value_beside(version, size, value, clock)
+            crate::value_beside(version, size, value, None, clock)
         });
         let happens = happens.map_err(|halt| halt.reason)?;
         let mut happens = happens.into_iter();
@@ -506,12 +510,17 @@ impl Source<'_> {
         }
         let device = scoped.outside.sources.device(&self.of.name)?;
         let (path, of) = device.path(tree).zip(device.file.as_ref())?;
-        // In which zone its times of the clocks count makes no difference here.
-        let clock = (None, Some(&zone::UTC));
+        // How the wall clock stands, and in which zone, makes no difference here.
+        let clock = Setting {
+            from: 0,
+            micros: 0,
+            zone: Arc::new(Zone::fixed(0)),
+        };
+        let clock = (Some(&clock), Some(&*clock.zone));
         let value = value_of(self.version, self.size, (&path, &of.declared), clock, bytes);
         Some(value.is_ok_and(|value| {
             let can_come = Load::can_come(carried::load(&value), source::BESIDE_CONTENT);
-            let line = message::written_as(&value, &of.declared, self.version, Some(&zone::UTC));
+            let line = message::written_as(&value, &of.declared, self.version, Some(&UTC));
             can_come && line.is_ok()
         }))
     }
@@ -559,12 +568,14 @@ fn value_of(
     bytes: &[u8],
 ) -> Result<Value, Fails> {
     let (tree, scoped) = (&version.tree, &version.scoped);
-    let mut computes = |node: usize| {
+    let mut computes = |node: usize, of: &Declared| {
         let value = Written {
-            text: &tree.text(node),
+            // Its module reads the names once more.
+            text: tree.nodes()[node].written(),
             module: version.modules.in_the_block(tree, node),
         };
-        crate::value_beside(version, size, &value, clock)
+        let value = crate::value_beside(version, size, &value, Some(of), clock);
+        value.map_err(|reason| if reason == NO_LINE { NO_ELSE } else { reason })
     };
     let text = content::text_of(bytes);
     value_in_file((path, &text), of, (tree, scoped), zone, &mut computes)

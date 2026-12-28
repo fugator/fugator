@@ -850,6 +850,10 @@ impl<'t, 'a> Checker<'t, 'a> {
         let values = self.tree.values();
         self.walk_these(values.iter().copied());
         let scoped = self.scoped;
+        if let (Some(of), &[value]) = (&scoped.of_a_value, values) {
+            let of = self.declared(of);
+            self.expect(of, self.typ(value), value, MISFIT);
+        }
         for island in &scoped.outside.islands {
             self.walk_these(island.body.iter().copied());
             self.body(&island.body);
