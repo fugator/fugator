@@ -237,6 +237,20 @@ Und von einer Methode in einem Operator mit Typvariable zählt nur die Instanz, 
   (every-when (= t 1) (+ t (gib 4 doppelt))))
 ```
 
+Auch was eine Funktion aufruft, die im Körper steht, zählt nur, wo jemand sie aufruft. `nie` ruft sie nicht auf, und die neue `doppelt` ändert nichts:
+
+```fuga clean value=5,5,5,5,5
+(defop nie [(f (Fn [Int] Int)) (n Int)] -> Int n)
+(let [t (+ (prev t 0) 1)
+      doppelt (fn [x] (* 2 x))]
+  (every-when (= t 1) (+ t (nie (fn [x] (doppelt x)) 4))))
+;; === swap 3
+(defop nie [(f (Fn [Int] Int)) (n Int)] -> Int n)
+(let [t (+ (prev t 0) 1)
+      doppelt (fn [x] (* 3 x))]
+  (every-when (= t 1) (+ t (nie (fn [x] (doppelt x)) 4))))
+```
+
 Der Körper kann sie auch von dem Operator haben, in dem er steht. Zu jedem Aufruf gehört ein eigener Lauf, und es zählt, was dieser Aufruf ihm gibt. Der Swap ändert `summe`, und nur der erste läuft noch einmal:
 
 ```fuga clean value=[4|7],[4|7],[4|7],[34|7],[34|7]

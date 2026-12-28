@@ -537,6 +537,19 @@ Steht sie in einem Element, gilt der Hinweis für dieses. Das zweite holt seinen
     (let [l (* 2 y)] (halte t (fn [x] (+ x l))))))
 ```
 
+Kommt ein Operator im selben Swap in einen neuen, sagt die Stelle in jeder Fassung ihren Weg:
+
+```fuga clean value=3,3,103,103
+(defop halte [(t Int)] -> Int (let [k (* 2 t)] (every-when (= t 1) (+ k 1))))
+(let [t (+ (prev t 0) 1) h (halte t)] h)
+;; === swap 2
+(Moved [main h] [main h aussen w])
+(Moved [main h halte k] [main h aussen w halte l])
+(defop halte [(t Int)] -> Int (let [l (* 2 t)] (every-when (= t 1) (+ l 1))))
+(defop aussen [(t Int)] -> Int (let [w (halte t)] w))
+(let [t (+ (prev t 0) 1) h (aussen t)] (+ 100 h))
+```
+
 Nennt die Stelle nur einen der beiden Aufrufe, ist es im anderen ein anderer Name, und dessen Wert wird neu geholt:
 
 ```fuga clean value=[3|21],[3|21],[3|61],[3|61]
