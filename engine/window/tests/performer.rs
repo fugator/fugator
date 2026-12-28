@@ -1,6 +1,7 @@
 //! A program that performs beside a window. What it gives is not stated here (AGENTS.md rule 30): it is held against a
 //! rehearsal of the recording (ZS-10).
 
+use std::cell::RefCell;
 use std::net::UdpSocket;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -359,28 +360,25 @@ fn played(call: &Call, count: usize) -> Vec<Picture> {
         writes: false,
         changes: None,
     };
-    let mut pictures = Vec::new();
-    let begun = Instant::now();
+    let pictures = RefCell::new(Vec::new());
     let mut keep = |_, picture| {
+        let mut pictures = pictures.borrow_mut();
         if pictures.last() != Some(&picture) {
             pictures.push(picture);
         }
-        match pictures.len() < count && begun.elapsed() < PATIENCE {
-            true => Ok(None),
-            false => Err("these are all".to_string()),
-        }
+        Ok(None)
+    };
+    let begun = Instant::now();
+    // No picture that cannot be kept ends a performance, but whoever hears it does.
+    let mut hear = |_| match pictures.borrow().len() < count && begun.elapsed() < PATIENCE {
+        true => Ok(()),
+        false => Err("these are all".to_string()),
     };
     let project = project.with_media(Some(files()));
     let keep: Option<command::Keep<'_>> = Some(&mut keep);
-    let ends = command::perform(
-        &project,
-        &performance,
-        None,
-        in_short,
-        keep,
-        &mut |_| Ok(()),
-    );
+    let ends = command::perform(&project, &performance, None, in_short, keep, &mut hear);
     assert!(ends.is_err());
+    let pictures = pictures.into_inner();
     assert_eq!(pictures.len(), count);
     pictures
 }
