@@ -1493,6 +1493,11 @@ impl Types {
         self.made(name, &new)
     }
 
+    /// The type of this name, of which nothing else is known.
+    pub(super) fn with_nothing_known(&mut self, t: Type) -> Type {
+        self.with_args(t, |_, _| ANY)
+    }
+
     /// The type with these for its type variables.
     pub(super) fn substituted(&mut self, t: Type, fresh: &HashMap<usize, Type>) -> Type {
         // Of a signature, whose types are not deep.

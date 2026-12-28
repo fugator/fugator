@@ -704,6 +704,18 @@ impl Role {
         }
     }
 
+    /// Whether a cell arises here, or the bit of a context is read. A `prev` over a hole makes no cell (HOLE-04).
+    pub(crate) fn is_state(&self, tree: &Tree<'_>) -> bool {
+        match self {
+            Role::Prev {
+                target: Target::Unsaid(leaf),
+                ..
+            } => !tree.is_blank(*leaf),
+            Role::Prev { .. } | Role::EveryWhen { .. } | Role::Entered { .. } => true,
+            _ => self.cells() > 0,
+        }
+    }
+
     /// Whether it is a list or a map, or goes over a collection: none of these is small (INCR-17).
     fn is_over_a_collection(&self) -> bool {
         match self {

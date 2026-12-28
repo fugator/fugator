@@ -502,10 +502,7 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     fn needs_more_than_the_zone(&self, node: usize) -> bool {
         let role = &self.out.roles[node];
-        matches!(
-            role,
-            Role::Entered { .. } | Role::Prev { .. } | Role::EveryWhen { .. }
-        ) || role.cells() > 0
+        role.is_state(self.tree)
             || self.reads_more_than_the_zone(node)
             || self.is_a_form_of(node, &ACTS)
     }

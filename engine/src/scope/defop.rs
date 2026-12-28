@@ -13,7 +13,9 @@ use super::definitions::Meaning;
 use super::effect::top_of;
 use super::interface::Variable;
 use super::texel::Dimensions;
-use super::{CORE_FORMS, Context, Frame, Geometry, Hole, KERN_FORMS, Role, Step, Walk, unknown};
+use super::{
+    CORE_FORMS, Context, Frame, Geometry, Hole, KERN_FORMS, Role, Step, TOP_LEVEL_FORMS, Walk, unknown,
+};
 use crate::check::LARGE_TYPES;
 use crate::civil::Civil;
 use crate::leaf::{self, Kind};
@@ -1004,16 +1006,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// the walk begins anew. Of any other the value and what the steps hold are read, but nothing in a step that binds
     /// names (FIND-10).
     pub(super) fn chain(&mut self, node: usize, context: Context) {
-        let is_bound = |head: &str| {
-            self.definitions.meanings.contains_key(head)
-                || self.sight.get(head).is_some_and(|of| !of.is_empty())
-        };
-        // LET-10, LET-11: a core form is never bound, the head of a rewrite may be. No definition hides `defnative`.
-        let is_a_form = |head: &str| match head {
-            DEFNATIVE => !self.has_a_binding(head),
-            _ => KERN_FORMS.contains(&head) && (CORE_FORMS.contains(&head) || !is_bound(head)),
-        };
-        if self.tree.is_a_chain(node, is_a_form) {
+        if self.tree.is_a_chain(node, |head| self.is_a_form_in_a_chain(head)) {
             self.out.chains.push(node);
             return self.apart(node, &[], context);
         }
@@ -1022,7 +1015,21 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.apart_in(node, &parts);
     }
 
-    /// The value and what the steps hold, also in a step that is a chain itself.
+    /// Whether the language means a form with this head of a step, and not a name of the program: a core form is never
+    /// bound, the head of a rewrite may be (LET-10, LET-11). No definition hides `defnative`.
+    fn is_a_form_in_a_chain(&self, head: &str) -> bool {
+        let is_bound = || {
+            self.definitions.meanings.contains_key(head)
+                || self.sight.get(head).is_some_and(|of| !of.is_empty())
+        };
+        match head {
+            DEFNATIVE => !self.has_a_binding(head),
+            _ => KERN_FORMS.contains(&head) && (CORE_FORMS.contains(&head) || !is_bound()),
+        }
+    }
+
+    /// The value and what the steps hold, also in a step that is a chain itself. What binds names or defines something is
+    /// no step of one, and nobody says what stands in it.
     fn expressions_in_chain(&mut self, node: usize, context: Context) -> Vec<(usize, Context)> {
         let tree = self.tree;
         let mut parts = Vec::new();
@@ -1030,8 +1037,12 @@ impl<'t, 'a> Walk<'t, 'a> {
         let mut todo = vec![(node, true)];
         while let Some((node, is_a_step)) = todo.pop() {
             let call = tree.call_of(node).filter(|_| is_a_step);
-            match call.map(|call| (self.leaf(call[0]), call)) {
-                Some((Some("let" | "fn" | "for-each" | "match" | "xfade"), _)) => {}
+            let form = |head: usize| self.leaf(head).filter(|of| self.is_a_form_in_a_chain(of));
+            match call.map(|call| (form(call[0]), call)) {
+                Some((Some(head), _))
+                    if BINDING.contains(&head)
+                        || TOP_LEVEL_FORMS.contains(&head)
+                        || head == DEFNATIVE => {}
                 Some((Some("|>"), call)) => {
                     // One alone may be the value or a step.
                     let first = if call.len() > 2 { 2 } else { 1 };
@@ -1048,16 +1059,16 @@ impl<'t, 'a> Walk<'t, 'a> {
                     let each = branches.iter();
                     parts.extend(each.map(|&of| (of, self.branch_of(node, of, context))));
                 }
-                Some((Some(DEFNATIVE), _)) if !self.has_a_binding(DEFNATIVE) => {
-                    self.out.natives.push(node);
-                }
-                Some((Some(_), call)) => parts.extend(call[1..].iter().map(|&of| (of, context))),
-                _ => parts.push((node, context)),
+                Some((_, call)) => parts.extend(call[1..].iter().map(|&of| (of, context))),
+                None => parts.push((node, context)),
             }
         }
         parts
     }
 }
+
+/// The forms that bind names in an expression.
+const BINDING: [&str; 5] = ["let", "fn", "for-each", "match", "xfade"];
 
 /// The box of the model at an option of a `defop` that it does not know.
 const OPTIONS: &str = "options";

@@ -269,11 +269,7 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
 
     fn has_its_own(&self, node: usize) -> bool {
         let role = &self.checker.scoped.roles[node];
-        role.cells() > 0
-            || matches!(
-                role,
-                Role::Prev { .. } | Role::EveryWhen { .. } | Role::Entered { .. }
-            )
+        role.is_state(self.checker.tree)
             || matches!(role, Role::Make(maker) if maker.reads_its_place())
     }
 

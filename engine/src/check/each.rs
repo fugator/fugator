@@ -815,10 +815,6 @@ impl Checker<'_, '_> {
         side == Some(Kinds::GPU_POOL)
     }
 
-    pub(super) fn is_on_the_gpu(&mut self, pool: usize) -> bool {
-        self.pool_on_the_gpu(pool) == Some(true)
-    }
-
     pub(super) fn makes_a_pool(&mut self) -> bool {
         self.sides_of_pools().all != Kinds::NONE
     }

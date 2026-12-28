@@ -874,13 +874,8 @@ impl<'t, 'a> Checker<'t, 'a> {
         if self.lifts.is_empty() {
             return;
         }
-        let has_state = self.scoped.reaching(|_, role| {
-            let is_one = matches!(
-                role,
-                Role::Prev { .. } | Role::EveryWhen { .. } | Role::Entered { .. }
-            );
-            is_one || role.cells() > 0
-        });
+        let tree = self.tree;
+        let has_state = self.scoped.reaching(|_, role| role.is_state(tree));
         for (id, role) in self.scoped.roles.iter().enumerate() {
             if let Role::Call { defop, .. } = *role
                 && has_state[defop]

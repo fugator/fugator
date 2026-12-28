@@ -677,7 +677,7 @@ impl Scoped {
             _ => hole,
         };
         self.on_every_way(tree, false, |node, what, of_sequence| match what {
-            What::Unknown => Some(hole),
+            What::Unknown if self.ways(tree, node).is_none() => Some(hole),
             What::Waits => Some(waits(node)),
             What::Lasts(sequence) => Some(is_unit(node) && of_sequence(sequence)),
             What::Acts => Some(false),
@@ -686,7 +686,7 @@ impl Scoped {
             What::Through if matches!(self.roles[node], Role::Repeat { times: None, .. }) => {
                 Some(true)
             }
-            What::Through | What::Together => None,
+            What::Unknown | What::Through | What::Together => None,
         })
     }
 
