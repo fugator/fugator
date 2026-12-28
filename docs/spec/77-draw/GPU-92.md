@@ -1,21 +1,24 @@
 ---
 type: rule
 id: GPU-92
-title: "Was von der Deckung abhängt"
+title: "Die Schritte an der Kante eines Dreiecks"
 status: proposed
 decisions:
-  - "[[ADR-0181]]"
+  - "[[ADR-0184]]"
 implementation: "Das Modell rechnet auf jedem Ort die Bedeutung ([[GPU-16]]); was eine GPU davon abweichen darf, rechnet es nicht."
 ---
-# GPU-92 Was von der Deckung abhängt
+# GPU-92 Die Schritte an der Kante eines Dreiecks
 
-> Was von der Deckung abhängt, rechnet die GPU mit den Probepunkten, die eine Form bei ihr deckt; dort darf auch ein `Int` oder ein `Bool` von seiner Bedeutung abweichen.
+> Für die Kante eines Dreiecks zählt sie, als rechnete das Zeichnen im Raum des Ziels (b.x − a.x) · (p.y − a.y) − (b.y − a.y) · (p.x − a.x) in `Float`, mit dem Probepunkt p und den Enden a und b der Kante, a weiter links als b und bei gleichem x weiter oben.
 
-Satz 5 ([[ADR-0181]]), wie [[GPU-78]] für das, was von einem Vergleich abhängt. Ein Texel ist also der Mittelwert der Probepunkte, wie die GPU sie hat ([[DRAW-42]]). Ein Feld aus `Int` hat einen einzigen Probepunkt, die Mitte des Texels ([[DRAW-44]]). Hier läuft die Kante des Dreiecks durch die Mitte von zwei Texeln, und es deckt sie nicht; eine GPU darf dort 7 statt 0 geben, aber keine andere Zahl. Den zwei übrigen Texeln gibt jede GPU 7 und 0:
+Satz 5 ([[ADR-0184]]). Die Bedeutung rechnet die Kanten eines Dreiecks genau, aus den Ecken im Raum des Ziels, wie binary32 sie gibt ([[DRAW-41]]); eine GPU rechnet in `Float`, und irgendeine Folge muss sagen, wie weit sie danebenliegen darf. Die Zahl hat auf der einen Seite der Kante ein Plus und auf der anderen ein Minus. Rechnet eine Engine genauer, etwa vom näheren Ende aus, darf sie das. Die Abweichung wird größer, je weiter die Ecken weg liegen.
+
+Zwei Dreiecke, deren schräge Kante fast auf derselben Geraden liegt, ein Zehntausendstel neben Probepunkten. In der Bedeutung geben beide dasselbe Bild. Beim ersten sind die Zahlen etwa 1, ein Schritt weicht um etwa ein Zehnmillionstel ab, und keine GPU darf einen dieser Punkte anders sehen. Beim zweiten liegen die Ecken 500 weit weg; dort kann die Abweichung größer sein als der Abstand, und eine GPU darf die Punkte an der Kante anders sehen:
 
 ```pycon
->>> picture('''(defrecord Lage (farbe Color) (nr Int))
-... (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :blend :replace
-...   :fragment (fn [f i] (Lage :farbe (rgb 1.0 1.0 1.0) :nr 7)))''', 2, 2)
-'2x2[(Lage :farbe (1.0 1.0 1.0 1.0) :nr 7);(Lage :farbe (0.375 0.375 0.375 0.375) :nr 0)|(Lage :farbe (0.375 0.375 0.375 0.375) :nr 0);(Lage :farbe (0.0 0.0 0.0 0.0) :nr 0)]'
+>>> weiss = ':fragment (fn [f i] (rgb 1.0 1.0 1.0))'
+>>> picture(f'(draw (mesh [(vec2 -0.7499 -1.0) (vec2 1.2501 1.0) (vec2 -9.0 1.0)]) {weiss})', 2, 2)
+'2x2[1.0;0.8125|0.8125;0.0625]'
+>>> picture(f'(draw (mesh [(vec2 -499.7499 -500.0) (vec2 500.2501 500.0) (vec2 -999.0 500.0)]) {weiss})', 2, 2)
+'2x2[1.0;0.8125|0.8125;0.0625]'
 ```

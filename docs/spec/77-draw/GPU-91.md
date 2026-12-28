@@ -4,21 +4,20 @@ id: GPU-91
 title: "Welche Schritte der Deckung zählen"
 status: proposed
 decisions:
-  - "[[ADR-0181]]"
+  - "[[ADR-0184]]"
 implementation: "Das Modell rechnet auf jedem Ort die Bedeutung ([[GPU-16]]); was eine GPU davon abweichen darf, rechnet es nicht."
 ---
 # GPU-91 Welche Schritte der Deckung zählen
 
-> Dabei zählt die Abweichung jedes Schritts in der Folge, in der das Zeichnen nach [[ADR-0094]] rechnet, auch bei den Kanten eines Dreiecks, die in der Bedeutung genau gerechnet sind; was ein Treiber umordnet oder zusammenfasst, zählt nicht dazu.
+> Dabei zählt die Abweichung jedes Schritts in der Folge, in der das Zeichnen nach [[ADR-0094]] rechnet; was ein Treiber umordnet oder zusammenfasst, zählt nicht dazu.
 
-Satz 4 ([[ADR-0181]]), wie [[GPU-76]] für den Vergleich im GPU-Körper: Ein umgeordneter Schritt kann beliebig weit neben dem liegen, den [[ADR-0094]] schreibt (P9 und P22), und dann kippte die Deckung nicht nur an der Kante. Die Kanten eines Dreiecks rechnet die Bedeutung genau, aus den Ecken, wie binary32 sie gibt ([[DRAW-41]]); eine GPU rechnet sie in `Float`, und ihre Schritte weichen umso weiter ab, je größer die Zahlen darin sind.
+Satz 4 ([[ADR-0184]]), wie [[GPU-76]] für den Vergleich im GPU-Körper: Ein umgeordneter Schritt kann beliebig weit neben dem liegen, den [[ADR-0094]] schreibt (P9 und P22), und dann kippte die Deckung nicht nur am Rand. Für die Röhre eines Strichs stehen die Schritte in P22 Nr. 4 und 5, für das Abbilden und Schneiden eines Dreiecks in P9 und P22 Nr. 1, für seine Kanten in [[GPU-92]].
 
-Zwei Dreiecke, deren schräge Kante auf derselben Geraden liegt, ein Zehntausendstel neben Probepunkten. In der Bedeutung geben beide dasselbe Bild. Beim ersten sind die Zahlen etwa 1, ein Schritt weicht um etwa ein Zehnmillionstel ab, und keine GPU darf einen dieser Punkte anders sehen. Beim zweiten liegen die Ecken 500 weit weg; dort kann die Abweichung größer sein als der Abstand, und eine GPU darf die Punkte an der Kante anders sehen:
+Ein Strich, 1000 Einheiten vom Ursprung, und die Kamera bei ihm. P22 Nr. 4 zieht zuerst das Auge vom Anfang des Stücks ab, und danach sind alle Zahlen klein. Ein Treiber, der die Produkte ausmultipliziert, rechnete mit Zahlen um eine Million, deren letzte Stelle größer ist als das Quadrat der halben Breite; der Strich wäre dann irgendwo dicker, dünner oder fort, und das darf keine GPU:
 
 ```pycon
->>> weiss = ':fragment (fn [f i] (rgb 1.0 1.0 1.0))'
->>> picture(f'(draw (mesh [(vec2 -0.7499 -1.0) (vec2 1.2501 1.0) (vec2 -9.0 1.0)]) {weiss})', 2, 2)
-'2x2[1.0;0.8125|0.8125;0.0625]'
->>> picture(f'(draw (mesh [(vec2 -499.7499 -500.0) (vec2 500.2501 500.0) (vec2 -999.0 500.0)]) {weiss})', 2, 2)
-'2x2[1.0;0.8125|0.8125;0.0625]'
+>>> picture('''(defrecord Spur (curve (Curve Vec3)) (width Float) (color Color))
+... (draw-strokes [(Spur :curve (curve [(vec3 999.0 0.0 0.0) (vec3 999.0 0.0 0.0) (vec3 1001.0 0.0 0.0) (vec3 1001.0 0.0 0.0)]) :width 0.25 :color (rgb 1.0 1.0 1.0))]
+...   :camera (camera :eye (vec3 1000.0 0.0 8.0) :target (vec3 1000.0 0.0 0.0) :up (vec3 0.0 1.0 0.0) :fov 14.25))''', 4, 4)
+'4x4[0.0;0.0;0.0;0.0|0.25;0.25;0.25;0.25|0.25;0.25;0.25;0.25|0.0;0.0;0.0;0.0]'
 ```

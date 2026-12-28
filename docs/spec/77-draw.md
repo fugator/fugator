@@ -390,7 +390,7 @@ class Part:
 
 ## Zeichnen auf der GPU
 
-Beim Zeichnen vergleicht nicht das Programm, sondern die Engine: ob ein Probepunkt in einem Dreieck oder in einem Strich liegt. Wie weit eine Grafikkarte dabei von der Bedeutung abweichen darf, sagen diese vier:
+Beim Zeichnen vergleicht nicht das Programm, sondern die Engine: ob ein Probepunkt in einem Dreieck oder in einem Strich liegt. Wie weit eine Grafikkarte dabei von der Bedeutung abweichen darf, sagen diese fünf:
 
 ![[GPU-90]]
 
@@ -399,6 +399,8 @@ Beim Zeichnen vergleicht nicht das Programm, sondern die Engine: ob ein Probepun
 ![[GPU-92]]
 
 ![[GPU-93]]
+
+![[GPU-94]]
 
 ## `fit-curve`
 
