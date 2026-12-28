@@ -275,7 +275,8 @@ those of the computer (Segoe UI and Consolas with Windows), and `clipboard` of e
 window can only be pasted there.
 
 The text is cut into its colours by the engine (`../src/lexed.rs`), which does so also where nobody can read it, as while
-one types a string. With 2000 lines in it a frame of the window took SPEED here, on one slow core.
+one types a string. With 2100 lines in it a frame took less than a millisecond here, and about 3 while one types, on one
+slow core and without what draws it on the graphics card.
 
 ## Not there yet
 
