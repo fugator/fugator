@@ -1,0 +1,5 @@
+(defrecord Strich (curve (Curve Vec2)) (width Float) (color Color))
+(let [n (+ (prev n 0) 1)
+      t (* 0.02 (float n))
+      grund (generate (rel 1.0) (fn [p] (rgb (* 0.2 p.uv.x) (* 0.3 p.uv.y) (fract t))))
+] (draw-strokes (for-each [i (range 20)] (Strich :curve (curve (for-each [k (range 100)] (let [x (- (* 0.03 (float k)) 1.5)] (vec2 x (* 0.8 (sin (+ (* 3.0 x) (* 0.3 (float i)) t))))))) :width 0.02 :color (rgb 1.0 0.8 0.2))) :into grund))
