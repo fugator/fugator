@@ -95,7 +95,11 @@ impl Checker<'_, '_> {
         let starts = controls.filter_map(|control| control.default);
         let starts = starts.chain(stored.filter_map(|stored| stored.start));
         let starts = cells
-            .chain(readers.filter_map(|read| read.init).map(|init| (init, false)))
+            .chain(
+                readers
+                    .filter_map(|read| read.init)
+                    .map(|init| (init, false)),
+            )
             .chain(entries)
             .chain(starts.map(|start| (start, false)));
         Ok(starts.collect())

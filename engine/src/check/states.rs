@@ -326,7 +326,10 @@ impl Checker<'_, '_> {
                 continue;
             };
             let built = self.states_built(*start, groups);
-            let written: Option<Vec<_>> = built.iter().map(|&aim| self.written_case(aim, of)).collect();
+            let written: Option<Vec<_>> = built
+                .iter()
+                .map(|&aim| self.written_case(aim, of))
+                .collect();
             let Some(written) = written else {
                 continue;
             };

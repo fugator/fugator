@@ -134,7 +134,7 @@ impl<'a> Walk<'_, 'a> {
                 if !is_taken && outside.of_main(target).is_none() {
                     let is_unread = tree.leaf(arrow) != Some("->");
                     let output = Output {
-                        first: Some(value).filter(|_| !is_unread),
+                        first: (!is_unread).then_some(value),
                         is_unread,
                         ..Output::new(Owner::Main, target)
                     };

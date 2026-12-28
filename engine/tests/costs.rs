@@ -223,3 +223,17 @@ fn a_long_chain_beside_a_hole_keeps_its_hints() {
     assert!(!alone.is_empty());
     assert_eq!(hints(&format!("{text}(+ (f{last} 1) _)")), alone);
 }
+
+/// FIND-17: no way of calls goes through a function twice, so what calls into a circle with a hole and is not called itself
+/// changes no hint in it.
+#[test]
+fn what_calls_into_a_circle_changes_no_hint_there() {
+    let circle = "(let [step (fn [y i] BODY) f (fn [x] (g 1)) g (fn [x] (+ (seconds now) (iterate 1.0 3 step)))MORE] 1)";
+    for body in ["(let [a _] (f 1))", "(f _)", "(f 1)", "(let [a _] 1.0)"] {
+        let circle = circle.replace("BODY", body);
+        let alone = hints(&circle.replace("MORE", ""));
+        for more in [" h (fn [q] (g 1))", " h (fn [q] (f q)) k (fn [q] (h q))"] {
+            assert_eq!(hints(&circle.replace("MORE", more)), alone, "{body}{more}");
+        }
+    }
+}

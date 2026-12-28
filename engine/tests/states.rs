@@ -541,3 +541,30 @@ fn it_begins_once_its_start_has_a_value() {
         assert_eq!(late[begins - 1..], plain[..=TICKS - begins]);
     }
 }
+
+/// STATES-23: a state without a way has its hint at its case, also where another enum in the same line has a case of that name.
+#[test]
+fn a_hint_stands_at_the_case_of_the_enum_of_the_states() {
+    let main = "\n(let [t 1] (states (Hier) ((Hier) (to (Dort) :after 0.05)) ((Dort) (to (Hier) :after 0.02))))";
+    let hints = |types: String| {
+        let findings = match answer(&(types + main)) {
+            Outcome::Error { findings } | Outcome::Values { findings, .. } => findings,
+            other => panic!("{other:?}"),
+        };
+        findings
+            .into_iter()
+            .filter(|of| of.code == "W-HINWEIS-29")
+            .collect::<Vec<Finding>>()
+    };
+    let types = TYPES.trim_end();
+    let alone = hints(types.to_string());
+    assert_eq!(alone.len(), 1);
+    for other in [
+        "(defenum Rest (Fern))",
+        "(defenum Rest (Qa) (Fern Bool))",
+        "(defenum Fern (Qa))",
+    ] {
+        assert_eq!(hints(format!("{other} {types}")), alone, "{other}");
+        assert_eq!(hints(format!("{types} {other}")), alone, "{other}");
+    }
+}

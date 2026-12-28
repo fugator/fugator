@@ -108,7 +108,10 @@ impl Scoped {
                         of.is_an_enum() && by != Holder::Pool && of.held().next().is_some()
                     };
                     if of.has_two {
-                        let all = self.types.iter().filter(|all| all.names.name == of.names.name);
+                        let all = self
+                            .types
+                            .iter()
+                            .filter(|all| all.names.name == of.names.name);
                         let all: Vec<&Defined> = all.collect();
                         if all.iter().any(|of| has_a_payload(of)) {
                             return None;

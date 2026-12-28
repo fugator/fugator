@@ -577,3 +577,23 @@ fn no_depth_aborts_the_engine() {
         }
     }
 }
+
+/// MATCH-12: the name of a type is no case, whichever type it is, in a pattern as beside `is` and `became?`.
+#[test]
+fn the_name_of_a_type_is_no_case() {
+    let findings = |main: &str| match answer(&format!(
+        "{TYPES}(definterface I [t] (i [(x t)] -> Int))\n{main}"
+    )) {
+        Outcome::Error { findings } => findings,
+        other => panic!("{main}: {other:?}"),
+    };
+    let of_a_pattern = findings("(match (A) ((E) 1) (_ 2))");
+    for name in ["E", "H", "P", "I"] {
+        assert_eq!(
+            findings(&format!("(match (A) (({name}) 1) (_ 2))")),
+            of_a_pattern
+        );
+        assert_eq!(findings(&format!("(is (A) {name})")), of_a_pattern);
+        assert_eq!(findings(&format!("(became? (A) {name})")), of_a_pattern);
+    }
+}

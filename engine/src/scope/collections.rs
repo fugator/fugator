@@ -485,7 +485,10 @@ impl<'t, 'a> Walk<'t, 'a> {
         };
         let has_it = |&of: &usize| self.leaf(of) == Some(name);
         let is_a_record = self.definitions.types.contains_key(name);
-        is_a_record && self.operators().any(|of| self.tree.children(of).get(1).is_some_and(has_it))
+        is_a_record
+            && self
+                .operators()
+                .any(|of| self.tree.children(of).get(1).is_some_and(has_it))
     }
 
     fn type_written(&mut self, node: usize) -> Declared {

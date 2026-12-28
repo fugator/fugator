@@ -372,7 +372,8 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
         // What comes there may need no value from it (FIND-17); the model goes on from a method that two interfaces have.
         if self.checker.meant.is_not_chosen(form) {
             let called = self.called_at(form).map(|of| &scoped.roles[of]);
-            let is_a_method = |role: &Role| matches!(role, Role::Hole { of, .. } if *of == Hole::Method);
+            let is_a_method =
+                |role: &Role| matches!(role, Role::Hole { of, .. } if *of == Hole::Method);
             self.is_handed_on |= is_an_argument && called.is_some_and(is_a_method);
             return (Vec::new(), stays);
         }
