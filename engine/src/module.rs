@@ -219,6 +219,7 @@ pub(crate) fn as_written(value: &mut Value) {
             | Value::Id(_)
             | Value::Vector(_)
             | Value::Size(_)
+            | Value::Layout(_)
             | Value::ToWrite { .. }
             | Value::OscMessage { .. }
             | Value::Medium(_) => {}

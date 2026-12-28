@@ -29,8 +29,6 @@ pub(crate) const NAMELESS_PATH: &str = "field path without a name";
 pub(crate) const HOLES: &str = "holes";
 /// The foreign code of an operator that a `defnative` declares, which nobody knows (`89-native`).
 pub(crate) const NATIVE: &str = "native operator";
-/// Text in a picture (`96-lettering`).
-pub(crate) const LETTERING: &str = "lettering";
 /// Pictures for two eyes, and `pan` (`97-stereo`).
 pub(crate) const STEREO: &str = "stereo";
 /// What tells a swap what a place of the version before is now (`69-swap`, SWAP-35 on).
@@ -52,18 +50,13 @@ pub(crate) const FAULT: &str = "fault of the model";
 
 /// The part that a declaration with this head needs and the engine lacks.
 pub(crate) fn of_declaration(head: &str) -> Option<&'static str> {
-    Some(match head {
-        "Font" => LETTERING,
-        "Cues" | "Presets" | "Bindings" => CUES,
-        _ => return None,
-    })
+    matches!(head, "Cues" | "Presets" | "Bindings").then_some(CUES)
 }
 
 /// The part that a call with this head needs and the engine lacks; [`LIBRARY`] for a name of the library, which the
 /// engine has, and [`UNKNOWN`] for one that names none.
 pub(crate) fn of_head(head: &str) -> &'static str {
     match head {
-        "Layout" | "layout" | "text" | "extent" | "draw-text" | "hud" => LETTERING,
         "Stereo" | "stereo" | "pan" => STEREO,
         "Moved" | "Keep" => HINTS,
         "Cue" | "Preset" | "Bind" | "Panic" => CUES,
@@ -81,9 +74,8 @@ pub(crate) fn of_head(head: &str) -> &'static str {
         | "keys" | "values" | "put" | "remove" | "is-nan" | "finite?" | "finite"
         | "from-entries" | "group-by" | "sort-by" | "sort" | "reverse" | "drop" | "set-at"
         | "contains?" | "distinct" | "points" | "length-of" | "is-none" | "at" | "at!"
-        | "raise" | "Ok" | "Err" | "Error" | "oks" | "and-then" | "first!" | "last!" | "get!" => {
-            LIBRARY
-        }
+        | "raise" | "Ok" | "Err" | "Error" | "oks" | "and-then" | "first!" | "last!" | "get!"
+        | "Layout" | "layout" | "text" | "extent" | "draw-text" | "hud" => LIBRARY,
         // The model takes each on the top level for a declaration, which gives no value (TICK-01, TICK-05).
         "WriteText" | "WriteImage" => FAULT,
         _ => UNKNOWN,

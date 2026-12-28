@@ -46,7 +46,8 @@ pub(crate) struct Disk {
     /// Whether anything is written.
     writes: bool,
     mode: Mode,
-    /// What reads pictures, films and sounds, if there is something, and how large the picture of the program is.
+    /// What reads pictures, films, sounds and fonts, if there is something, and how large the picture of the program
+    /// is.
     media: Option<Arc<dyn Media>>,
     size: Size,
     /// The clock of the show.
@@ -366,11 +367,11 @@ impl Disk {
         })
     }
 
-    /// What reads a picture, a film, a sound or a folder of the program, or why nothing does.
+    /// What reads a picture, a film, a sound, a font or a folder of the program, or why nothing does.
     fn reader(&self, of: &Peripheral) -> Result<Reader, String> {
         let place = self.place(of)?;
         let media = self.media.as_ref();
-        let media = media.ok_or("this program reads no pictures, films and sounds")?;
+        let media = media.ok_or("this program reads no pictures, films, sounds and fonts")?;
         Ok(Reader::of(
             of,
             place,
@@ -491,8 +492,8 @@ impl Disk {
         Some(self.coming.iter().filter_map(Loaded::comes_in).collect())
     }
 
-    /// Whether one of the pictures, films and sounds that were read for the version to come cannot be read: that was
-    /// not known before.
+    /// Whether one of the pictures, films, sounds and fonts that were read for the version to come cannot be read: that
+    /// was not known before.
     pub(crate) fn has_unreadable(&self) -> bool {
         let is_unreadable = |loaded: &Loaded| match &loaded.what {
             Read::Medium(Ok((_, _, read))) => matches!(read, Some(Err(_))),

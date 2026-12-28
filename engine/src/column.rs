@@ -26,6 +26,7 @@ use crate::collection::PoolKind;
 use crate::half::in_format;
 use crate::identity::{Hash, Id, bits};
 use crate::kernel::{Kind, Slice, There};
+use crate::lettering::Layout;
 use crate::library::Vector;
 use crate::port::Position;
 use crate::row::{InRows, Row};
@@ -69,6 +70,8 @@ pub(crate) enum Data {
     Raster(Vec<Raster>),
     /// Sound that is played as a whole (FILE-19).
     Audio(Vec<Rc<[Voice]>>),
+    /// Texts that are set (LETTER-08).
+    Layout(Vec<Rc<Layout>>),
     /// What a `Folder` takes (FILE-88): the name of a file and what is to stand in it.
     ToWrite(Vec<Rc<(String, Value)>>),
     /// Messages for the network (DEVICE-91): the address and the arguments.
@@ -530,6 +533,7 @@ impl Data {
             Data::TexelPlace(v) => v.len(),
             Data::Raster(v) => v.len(),
             Data::Audio(v) => v.len(),
+            Data::Layout(v) => v.len(),
             Data::ToWrite(v) => v.len(),
             Data::OscMessage(v) => v.len(),
             Data::Away(v) => v.there.len(),
@@ -757,6 +761,7 @@ impl Data {
             Data::TexelPlace(v) => Data::TexelPlace(pick(v, lanes)),
             Data::Raster(v) => Data::Raster(pick(v, lanes)),
             Data::Audio(v) => Data::Audio(pick(v, lanes)),
+            Data::Layout(v) => Data::Layout(pick(v, lanes)),
             Data::ToWrite(v) => Data::ToWrite(pick(v, lanes)),
             Data::OscMessage(v) => Data::OscMessage(pick(v, lanes)),
             Data::Away(_) => self.here().pick(lanes),
@@ -804,6 +809,7 @@ impl Data {
             Data::TexelPlace(v) => grow(v, lanes),
             Data::Raster(v) => grow(v, lanes),
             Data::Audio(v) => grow(v, lanes),
+            Data::Layout(v) => grow(v, lanes),
             Data::ToWrite(v) => grow(v, lanes),
             Data::OscMessage(v) => grow(v, lanes),
             Data::Away(_) => unreachable!("{IN_A_RASTER}"),
@@ -853,6 +859,7 @@ impl Data {
             Some(Data::TexelPlace(_)) => of!(TexelPlace),
             Some(Data::Raster(_)) => of!(Raster),
             Some(Data::Audio(_)) => of!(Audio),
+            Some(Data::Layout(_)) => of!(Layout),
             Some(Data::ToWrite(_)) => of!(ToWrite),
             Some(Data::OscMessage(_)) => of!(OscMessage),
             Some(Data::Away(_)) => unreachable!("{IN_A_RASTER}"),
@@ -1027,6 +1034,7 @@ impl Data {
             }
             Data::Raster(v) => v.iter().map(|raster| 1 + raster.texels().len()).collect(),
             Data::Audio(v) => v.iter().map(|voices| 1 + voices.len()).collect(),
+            Data::Layout(v) => v.iter().map(|text| 1 + text.signs.len()).collect(),
             Data::ToWrite(v) => {
                 let size = |(name, content): &(String, Value)| {
                     let texels = match content {
@@ -1134,6 +1142,7 @@ impl Data {
                 texels: v[lane].texels().as_texels(),
             },
             Data::Audio(v) => Value::Audio(v[lane].to_vec()),
+            Data::Layout(v) => Value::Layout(Layout::clone(&v[lane])),
             Data::ToWrite(v) => {
                 let (name, content) = &*v[lane];
                 Value::ToWrite {
@@ -1227,6 +1236,10 @@ impl Data {
                 of: Rc::new(Data::one_by_one(values, types)),
             }),
             Value::Audio(voices) => Data::Audio(vec![voices.as_slice().into(); lanes]),
+            Value::Layout(text) => {
+                let one = Rc::new(text.clone());
+                Data::Layout(vec![one; lanes])
+            }
             Value::ToWrite { name, content } => {
                 let one = Rc::new((name.clone(), (**content).clone()));
                 Data::ToWrite(vec![one; lanes])
@@ -1622,8 +1635,10 @@ impl Data {
             (Data::Size(_) | Data::TexelPlace(_) | Data::Raster(_), _) => {
                 unreachable!("the checker compares no sizes, places and rasters")
             }
-            (Data::Audio(_) | Data::ToWrite(_) | Data::OscMessage(_), _) => {
-                unreachable!("the checker compares no sounds, no files and no messages")
+            (Data::Audio(_) | Data::Layout(_) | Data::ToWrite(_) | Data::OscMessage(_), _) => {
+                unreachable!(
+                    "the checker compares no sounds, no texts that are set, no files and no messages"
+                )
             }
             (
                 Data::Int(_)
@@ -1806,6 +1821,7 @@ impl Data {
             | Data::Away(_)
             | Data::Raster(_)
             | Data::Audio(_)
+            | Data::Layout(_)
             | Data::ToWrite(_)
             | Data::OscMessage(_) => unreachable!("they have no equality"),
         }
@@ -2017,6 +2033,7 @@ impl Data {
                 );
             }
             (Data::Audio(_), Data::Audio(_))
+            | (Data::Layout(_), Data::Layout(_))
             | (Data::ToWrite(_), Data::ToWrite(_))
             | (Data::OscMessage(_), Data::OscMessage(_)) => {
                 same = once(
@@ -2075,6 +2092,7 @@ impl Data {
             (Data::TexelPlace(a), Data::TexelPlace(b)) => Data::TexelPlace(pick(condition, a, b)),
             (Data::Raster(a), Data::Raster(b)) => Data::Raster(pick(condition, a, b)),
             (Data::Audio(a), Data::Audio(b)) => Data::Audio(pick(condition, a, b)),
+            (Data::Layout(a), Data::Layout(b)) => Data::Layout(pick(condition, a, b)),
             (Data::ToWrite(a), Data::ToWrite(b)) => Data::ToWrite(pick(condition, a, b)),
             (Data::OscMessage(a), Data::OscMessage(b)) => Data::OscMessage(pick(condition, a, b)),
             (Data::Record(a), Data::Record(b)) => {

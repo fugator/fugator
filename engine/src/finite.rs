@@ -37,6 +37,8 @@ pub(crate) fn is_finite(value: &Value) -> bool {
         | Value::Id(_)
         | Value::Size(_)
         | Value::Audio(_)
+        // Its places are no numbers that a program counts with; it is taken as a whole (FINITE-06).
+        | Value::Layout(_)
         | Value::ToWrite { .. }
         | Value::OscMessage { .. }
         | Value::Medium(_) => true,

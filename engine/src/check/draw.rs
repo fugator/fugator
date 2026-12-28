@@ -12,22 +12,32 @@ use crate::draw::{FieldDrawn, Kind};
 use crate::leaf;
 use crate::library::{Spatial, Vector};
 use crate::scope::{
-    Declared, Dimensions, Drawing, FIELDS_OF_A_CAMERA, Geometry, Parts, Role, Says,
+    Declared, Dimensions, Drawing, Draws, FIELDS_OF_A_CAMERA, Geometry, Parts, Role, Says,
 };
 
 /// The ways to mix (DRAW-43, DRAW-95).
-const BLENDS: [&str; 4] = [":over", ":add", ":max", ":replace"];
+pub(crate) const BLENDS: [&str; 4] = [":over", ":add", ":max", ":replace"];
 
 const WITHOUT_A_RASTER: &str = "E-ZEICHNEN-08";
 
-/// A call of `draw` or `draw-strokes` that takes what it is called with.
+/// A call of a form that draws and takes what it is called with.
 #[derive(Clone, Copy)]
 pub(super) struct Drawn {
     node: usize,
     /// The type of what `:fragment` gives.
     value: Type,
-    /// Of `draw-strokes` the types of an element and of a vertex of its curve.
-    stroke: Option<(Type, Type)>,
+    over: Over,
+}
+
+/// What a drawing goes over.
+#[derive(Clone, Copy)]
+enum Over {
+    /// A mesh.
+    Mesh,
+    /// The types of an element and of a vertex of its curve.
+    Strokes(Type, Type),
+    /// The type of an element.
+    Texts(Type),
 }
 
 /// A target that `:into` names.
@@ -202,48 +212,69 @@ impl<'t> Checker<'t, '_> {
         }
     }
 
-    /// `(draw g …)` and `(draw-strokes xs …)`.
+    /// `(draw g …)`, `(draw-strokes xs …)`, `(draw-text xs …)` and `(text s …)`.
     pub(super) fn drawing(&mut self, id: usize, drawing: &Drawing) -> Type {
         if !drawing.fits() {
             self.miscalled(id, &drawing.parts());
             return ANY;
         }
         let (line, given) = (self.line(id), drawing.args[0]);
-        let (value, stroke);
-        if drawing.over_strokes {
-            let element = self.element_type(self.typ(given), given, self.line(given));
-            let vertex = self.types.var(line);
-            value = self.types.var(line);
-            self.options_of_a_drawing(id, drawing, element);
-            self.fields_of_a_stroke(id, drawing, element, vertex);
-            self.slots_of_a_stroke(id, drawing, element, value);
-            stroke = Some((element, vertex));
-        } else {
-            let vertex = self.types.var(line);
-            value = self.types.var(line);
-            let mesh = self.types.made(Name::Geometry(Geometry::Mesh), &[vertex]);
-            self.expect(mesh, self.typ(given), given, MISFIT);
-            let instance = self.instance_type(id, drawing);
-            self.options_of_a_drawing(id, drawing, instance);
-            self.slots_of_a_mesh(id, drawing, vertex, instance, value);
-            stroke = None;
+        let (value, over);
+        match drawing.of {
+            Draws::Strokes => {
+                let element = self.element_type(self.typ(given), given, self.line(given));
+                let vertex = self.types.var(line);
+                value = self.types.var(line);
+                self.options_of_a_drawing(id, drawing, element);
+                self.fields_of_a_stroke(id, drawing, element, vertex);
+                self.slots_of_a_stroke(id, drawing, element, value);
+                over = Over::Strokes(element, vertex);
+            }
+            Draws::Mesh => {
+                let vertex = self.types.var(line);
+                value = self.types.var(line);
+                let mesh = self.types.made(Name::Geometry(Geometry::Mesh), &[vertex]);
+                self.expect(mesh, self.typ(given), given, MISFIT);
+                let instance = self.instance_type(id, drawing);
+                self.options_of_a_drawing(id, drawing, instance);
+                self.slots_of_a_mesh(id, drawing, vertex, instance, value);
+                over = Over::Mesh;
+            }
+            Draws::Texts | Draws::Text => {
+                let element = match drawing.of {
+                    Draws::Text => self.text_drawn(drawing),
+                    _ => {
+                        let out = self.types.left(self.line(given), Left::Waits);
+                        self.soon(Later::Texts {
+                            got: self.typ(given),
+                            item: given,
+                            out,
+                        });
+                        out
+                    }
+                };
+                self.options_of_a_drawing(id, drawing, element);
+                self.reads_of_a_text(id, drawing, element);
+                value = self.color();
+                over = Over::Texts(element);
+            }
         }
         self.drawn.push(Drawn {
             node: id,
             value,
-            stroke,
+            over,
         });
         self.target_type(id, drawing, value)
     }
 
     /// The value behind this word, if it stands there, has this type.
-    fn expect_option(&mut self, want: Type, drawing: &Drawing, says: Says) {
+    pub(super) fn expect_option(&mut self, want: Type, drawing: &Drawing, says: Says) {
         if let Some(value) = drawing.option(says) {
             self.expect(want, self.typ(value), value, MISFIT);
         }
     }
 
-    /// What both take alike: `:order` gives a number for what is drawn (DRAW-27).
+    /// What all take alike: `:order` gives a number for what is drawn (DRAW-27).
     fn options_of_a_drawing(&mut self, id: usize, drawing: &Drawing, drawn: Type) {
         self.expect_option(KEYWORD, drawing, Says::Blend);
         self.expect_option(BOOL, drawing, Says::Depth);
@@ -536,7 +567,7 @@ impl<'t> Checker<'t, '_> {
     }
 
     /// The type is known, and is not the one that fits every type.
-    fn is_known(&self, of: Type) -> bool {
+    pub(super) fn is_known(&self, of: Type) -> bool {
         self.types.name(of).is_some_and(|name| name != Name::Any)
     }
 
@@ -568,6 +599,7 @@ impl<'t> Checker<'t, '_> {
         let drawings: Vec<(usize, &Drawing)> =
             scoped.roles.iter().enumerate().filter_map(is_one).collect();
         self.drawn_on_the_gpu();
+        self.another_setting();
         for &(node, drawing) in &drawings {
             self.target_without_a_depth(node, drawing);
             self.three_sides(node, drawing);
@@ -581,17 +613,23 @@ impl<'t> Checker<'t, '_> {
             let value = self.types.off_the_gpu(drawn.value);
             self.fields_of_a_target(drawn.node, drawing, value);
             self.value_of_a_target(drawn.node, drawing, value);
-            if let Some((element, vertex)) = drawn.stroke {
-                self.strokes(drawn.node, drawing, element, vertex);
+            match drawn.over {
+                Over::Mesh => {}
+                Over::Strokes(element, vertex) => {
+                    self.strokes(drawn.node, drawing, element, vertex);
+                }
+                Over::Texts(element) => {
+                    self.element_without_a_text(drawn.node, drawing, element);
+                }
             }
         }
     }
 
-    /// DRAW-45, DRAW-90: nothing is drawn in a GPU body.
+    /// DRAW-45, DRAW-90, LETTER-39: nothing is drawn in a GPU body.
     fn drawn_on_the_gpu(&mut self) {
         for node in 0..self.scoped.roles.len() {
             let head = self.scoped.form_at(self.tree, node);
-            if let Some("draw" | "draw-strokes") = head {
+            if let Some("draw" | "draw-strokes" | "draw-text" | "text" | "hud") = head {
                 for line in self.lines_on_the_gpu(&[node]) {
                     self.found_there("E-ZEICHNEN-04", line);
                 }

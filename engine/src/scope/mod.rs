@@ -64,6 +64,7 @@ mod gpu;
 mod identity;
 mod interface;
 mod island;
+mod lettering;
 mod library;
 pub(crate) mod matching;
 mod messages;
@@ -123,11 +124,12 @@ pub(crate) use collections::{Kinds, kinds};
 pub(crate) use cond::Cases;
 pub(crate) use defop::{Declared, Defop};
 pub(crate) use device::{SOUND_TYPES, Status};
-pub(crate) use draw::{Drawing, FIELDS_OF_A_CAMERA, Geometry, Says};
+pub(crate) use draw::{Drawing, Draws, FIELDS_OF_A_CAMERA, Geometry, Says};
 pub(crate) use effect::top_of;
 pub(crate) use events::{Elsewhere, Shown};
 pub(crate) use gpu::{GpuBody, makes_a_collection, most};
 pub(crate) use interface::{Common, Interface, Variable};
+pub(crate) use lettering::{Lettering, Sets};
 pub(crate) use names::circles;
 pub(crate) use purity::MANY_FINDINGS;
 pub(crate) use raster::{OUTPUT_SIZE, SIGNATURES as RASTER_SIGNATURES};
@@ -532,8 +534,13 @@ pub(crate) enum Role {
     },
     /// `(anim-at a x)`: the key of an animation at a time (ANIM-07).
     AnimAt { anim: usize, time: usize },
-    /// `draw` or `draw-strokes` (DRAW-21, DRAW-54), also one that does not take what it is called with.
+    /// `draw`, `draw-strokes`, `draw-text` or `text` (DRAW-21, DRAW-54, LETTER-30, LETTER-41), also one that does not
+    /// take what it is called with.
     Draw(Drawing),
+    /// `(layout s …)` (LETTER-08).
+    Layout(Lettering),
+    /// `(hud b s)`: a picture and the text over it (LETTER-43).
+    Hud { picture: usize, text: usize },
     /// A call of a name of the library some of whose arguments have a name: all of them, in the order in which
     /// the name takes them ([`Head::Noise`](crate::library::Head::Noise)).
     Named {
@@ -606,8 +613,10 @@ pub(crate) enum Given {
     Generic(Generic),
     /// A camera (CAM-04).
     Camera,
-    /// A picture in colour (MATH-49).
+    /// A picture in colour (MATH-49, LETTER-43).
     Picture,
+    /// A text that is set (LETTER-08).
+    Layout,
     /// Nobody knows.
     Hole,
 }
@@ -639,6 +648,7 @@ impl Role {
                 | Role::Select(_)
                 | Role::Texel { .. }
                 | Role::Draw(_)
+                | Role::Hud { .. }
                 | Role::Grain { .. }
                 | Role::Miscalled {
                     gives: Given::Picture,
@@ -696,10 +706,11 @@ impl Role {
         }
     }
 
-    /// Whether it makes a text or reads one, also of a time: none of these is small (`82-text`).
+    /// Whether it makes, sets or reads a text, also of a time: none of these is small (`82-text`, `96-lettering`).
     fn is_over_a_text(&self) -> bool {
         match self {
             Role::Text(_) | Role::Format(_) | Role::FormatTime { .. } => true,
+            Role::Layout(_) | Role::Hud { .. } => true,
             Role::Dated(of) => of.reads_a_text(),
             _ => false,
         }
@@ -879,6 +890,8 @@ pub(crate) struct Scoped {
     pub(crate) makes_ids: bool,
     /// The nodes that read the time zone of the computer, as only their types say.
     zone_reads: ZoneReads,
+    /// The calls that name a `Font`, each with the number of that among the devices, where it is one (LETTER-06).
+    pub(crate) fonts: HashMap<usize, Option<usize>>,
     /// The size of the device `main` writes to (RASTER-16).
     pub(crate) size: Size,
     /// What each `generate` computes with, behind the names that stand for it.
@@ -1480,9 +1493,11 @@ impl<'t, 'a> Walk<'t, 'a> {
             "rel" | "vox" | "pixels" | "size-of" | "generate" | "fill" | "select" | "texel"
             | "sample" => self.raster_form(node, head, children, context),
             "camera" | "curve" | "mesh" | "fit-curve" | "draw" | "draw-strokes" | "anim"
-            | "anim-at" | "fit-anim" => {
+            | "anim-at" | "fit-anim" | "draw-text" | "text" => {
                 self.drawing_form(node, head, children, context);
             }
+            "layout" => self.layout_form(node, children, context),
+            "hud" => self.hud_form(node, children, context),
             _ if let Some(of) = Noise::of(head) => self.noise_call(node, of, children, context),
             "pose" | "project" => self.pose_call(node, head, children, context),
             _ if let Some(of) = self.record_of_the_library(head) => {
@@ -1759,6 +1774,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 sites: HashMap::new(),
                 makes_ids: false,
                 zone_reads: ZoneReads::new(),
+                fonts: HashMap::new(),
                 defaults: HashSet::new(),
                 size,
                 delegates: HashSet::new(),

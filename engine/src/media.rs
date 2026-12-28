@@ -1,7 +1,7 @@
-//! What reads the pictures, films and sounds of a program that plays, what plays its sound and what listens for it, and
-//! what opens the cameras and the devices for MIDI. The engine itself has none, as that takes crates from outside
-//! (ADR-0160 sentence 3, ADR-0173 sentence 3): `engine/media/` brings one, and without it such a file is as one that no
-//! one can read, and such a device as one that is not there.
+//! What reads the pictures, films, sounds and fonts of a program that plays, what plays its sound and what listens for
+//! it, and what opens the cameras and the devices for MIDI. The engine itself has none, as that takes crates from
+//! outside (ADR-0160 sentence 3, ADR-0173 sentence 3): `engine/media/` brings one, and without it such a file is as one
+//! that no one can read, and such a device as one that is not there.
 
 use std::fmt::Debug;
 use std::fs::File;
@@ -43,7 +43,7 @@ pub trait Media: Debug + Send + Sync {
 /// A source that is to be read.
 #[derive(Clone, Copy, Debug)]
 pub struct Opening<'o> {
-    /// `Image`, `Images`, `Video` or `Sound`.
+    /// `Image`, `Images`, `Video`, `Sound` or `Font`.
     pub kind: &'static str,
     /// The name of the source in the program.
     pub source: &'o str,
