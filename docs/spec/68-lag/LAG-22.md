@@ -28,7 +28,7 @@ Satz B2 ([[ADR-0181]]). „Dieser“ ist der, dessen Bilder `main` sonst zählt 
 
 Das geht weiter als [[ISLAND-23]] („ohne Bildschirm mit festem Takt 60“): Sonst rechnete `run` eine Show mit `:rate 30` anders als die Wand.
 
-Steht dort etwas anderes als eine positive Zahl, oder steht `:rate` an einem anderen `Output`, wo es nichts bewirkt, ist es `E-GERAET-02`, wie jeder falsche Wert an einem Ausgang ([[DEVICE-22]]):
+Steht dort etwas anderes als eine positive Zahl, oder steht `:rate` an einem anderen `Output` als dem, an den `main` zuerst schreibt, wo es nichts bewirkt, ist es `E-GERAET-02`, wie jeder falsche Wert an einem Ausgang ([[DEVICE-22]]):
 
 ```fuga finding=E-GERAET-02@1
 (Venue Foyer (Output wand :display 1 :rate 0))
@@ -41,6 +41,13 @@ Steht dort etwas anderes als eine positive Zahl, oder steht `:rate` an einem and
   (Output boden :display 2 :rate 30))
 (output wand (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
 (output boden (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
+```
+
+Schreibt `main` noch an gar keinen, ist nichts falsch: Wer mit der `Venue` beginnt, hat das `output` noch vor sich. Bis dahin rechnet `main` mit 60 ([[LAG-21]]):
+
+```fuga clean value=0,1,2
+(Venue Foyer (Output wand :display 1 :rate 30))
+(round-int (* 60.0 (seconds now)))
 ```
 
 In ein Loch vor dem ersten kann noch ein `output` kommen, das ihm zuvorkommt, und in eines danach der Aufruf eines Operators, der weiter oben schreibt; dann ist noch offen, welcher der erste wird ([[FIND-17]]):
@@ -131,6 +138,6 @@ def rate_of_the_first(facts):
             continue
         if not is_rate(written):
             yield Finding('E-GERAET-02', node.line, f'hinter :rate steht eine Zahl über 0, nicht {text_of(written)}')
-        elif not is_blank(node.items[1]) and node.items[1].text != first and not may_write_first(facts):
+        elif first is not None and not is_blank(node.items[1]) and node.items[1].text != first and not may_write_first(facts):
             yield Finding('E-GERAET-02', node.line, f':rate gibt den Bildtakt nur am ersten Output, an den main schreibt, nicht an {node.items[1].text}')
 ```

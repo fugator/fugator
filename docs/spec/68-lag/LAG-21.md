@@ -52,6 +52,14 @@ Ohne `Venue` ist es der Ausgang `main`:
 ;; @ 0 main :shows 50
 ```
 
+Schreibt `main` an keinen Ausgang für Bilder, zählt sie auch keine; sie rechnet dann wie ohne Bildschirm mit 60 ([[ISLAND-23]]):
+
+```fuga clean value=0,1,2
+(Venue Foyer (Output wand :display 1))
+(round-int (* 60.0 (seconds now)))
+;; @ 0 wand :shows 144
+```
+
 ## Modell
 
 ```python

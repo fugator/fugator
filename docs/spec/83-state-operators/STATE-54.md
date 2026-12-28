@@ -204,16 +204,21 @@ Der Hinweis nennt keinen Text der Stelle, denn auch ein bloßes `*` als Funktion
 ## Modell
 
 ```python
-def changes_in_the_show(node, calls, facts, seen=()):
-    """Does this expression, in the body these calls run, read a Control, a Trigger, a port or a track: itself, what gives a
-    name in it its value, or the body of an operator it calls?"""
-    if any(built_in(n, facts) in ('control', 'port', 'fired?', 'track') for n in nodes_in(node)):
+def met_in(node, calls, facts, sought, runs=any, seen=()):
+    """Does what is sought stand in this expression, in the body these calls run: itself, in what gives a name in it its
+    value, or in the body of an operator it calls? Where several calls run a body, in any of them or in all."""
+    if any(sought(n) for n in nodes_in(node)):
         return True
     uses = [u for u in facts.uses if u.binding is not None and lies_in(u.path, node.path)]
-    if any(u.binding is i for u in uses for i, entry in facts.notes.get('inputs', [])):
-        return True
     now = (node.path, [c.path for c in calls])
-    return now not in seen and any(changes_in_the_show(x, inside, facts, seen + (now,)) for u in uses for x, inside in value_given(u, calls, facts))
+    given = [value_given(u, calls, facts) for u in uses if now not in seen]
+    return any(values and runs(met_in(x, inside, facts, sought, runs, seen + (now,)) for x, inside in values) for values in given)
+
+
+def changes_in_the_show(node, calls, facts):
+    """Does this expression, in the body these calls run, read a Control, a Trigger, a port or a track?"""
+    inputs = {u.path for u in facts.uses for i, entry in facts.notes.get('inputs', []) if u.binding is i}
+    return met_in(node, calls, facts, lambda n: n.path in inputs or built_in(n, facts) in ('control', 'port', 'fired?', 'track'))
 
 
 def handed(call, defop, name):

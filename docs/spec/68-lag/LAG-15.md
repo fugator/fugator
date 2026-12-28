@@ -78,3 +78,12 @@ Und ein Zustand, in den ein `states` mit `back-to` zurückkehrt, zählt von dort
     ((A) 1) ((B) 2) ((C) 3)))
 ;; @ 6 :stands 2.0
 ```
+
+Fallen die ersten Ticks einer Island aus, geht ihrem ersten gerechneten keine Lücke voraus, denn davor hat sie nichts gerechnet. Alles, was sie zählt, beginnt dann erst in ihm:
+
+```fuga finding=W-KOSTEN-02@3 value=[6|0],[7|1],[8|2]
+(defop ticks [(d Duration)] -> Int (round-int (* 60.0 (seconds d))))
+(Timeline stueck)
+[(round-int (* 60.0 (seconds now))) (ticks (playhead stueck))]
+;; @ 0 :stands 0.1
+```

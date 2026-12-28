@@ -296,6 +296,8 @@ Was mit jedem Tick um denselben Teil kleiner wird, verklingt in einer Island im 
 
 ![[STATE-57]]
 
+![[STATE-58]]
+
 ## Glätten
 
 ![[STATE-24]]

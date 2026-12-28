@@ -677,7 +677,7 @@ ON_A_LINE = {'(Go': lambda islands, line, k: go_to(islands, *line.value, k), '(P
 
 ## Swap
 
-Was `show` sich merkt, geht über einen Swap mit; in jedem Tick vergleicht es den Stand jeder Liste mit dem, was im Programm steht, und nach einem Swap kann das etwas anderes sein. Was ein Neustart des Hosts mit dem aktiven Cue, den Fadern und Panic tut, sagt [[ADR-0170]] nicht; das Modell rechnet kein Beispiel, in dem beides vorkommt. Ein Beispiel mit Trennzeilen schreibt kein Drehbuch ([[72-sources]]). Für die Regeln hier rechnet `over_swaps` eine Sitzung, in der das Drehbuch der ersten Fassung weitergeht.
+Was `show` sich merkt, geht über einen Swap mit; in jedem Tick vergleicht es den Stand jeder Liste mit dem, was im Programm steht, und nach einem Swap kann das etwas anderes sein. Was ein Neustart des Hosts mit dem aktiven Cue, den Fadern und Panic tut, sagt [[ADR-0170]] nicht; das Modell rechnet kein Beispiel, in dem beides vorkommt. In einem Beispiel mit Trennzeilen steht vom Drehbuch nur, was der Rechner und die Bildschirme tun ([[72-sources]]). Für die Regeln hier rechnet `over_swaps` eine Sitzung, in der das Drehbuch der ersten Fassung weitergeht.
 
 ```python
 def desk_after_swap(s, new):

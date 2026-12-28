@@ -1525,12 +1525,14 @@ class Islands:
         if key not in self.arrivals:
             sender = letter.message.sender
             at = arrival(own_clock(turn, sender), letter.message.sent, letter.leaves, own_offset(turn, sender, offset))
+            fresh = True
             if turn.name in self.earlier:
                 before, first, swapped = self.earlier[turn.name]
                 offset = before.islands.offset_there(letter, turn.name, offset)
                 was = before.islands.arrival(letter, before, offset) if letter.leaves[1] < swapped else before.k      # no version reads what a later one sends
-                at = max(at, first) if was >= before.k else first - before.k + was
-            self.arrivals[key] = turn.clock.next_run(at)      # what is left out reads nothing (LAG-05)
+                fresh = was >= before.k
+                at = max(at, first) if fresh else first - before.k + was
+            self.arrivals[key] = turn.clock.next_run(at) if fresh else at      # what is left out reads nothing (LAG-05)
         return self.arrivals[key]
 
     def offset_there(self, letter, name, offset):

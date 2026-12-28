@@ -31,9 +31,8 @@ In `main` mit 60 Hz sind es 4.233.600.000 Einheiten, die `seconds` in Sekunden z
 
 ```python
 def period(clock, k):
-    """The show time since the tick before on this clock; in its first tick the time until its second."""
-    j = max(k, 1)
-    return clock.time(j) - clock.time(j - 1)
+    """The show time since the tick before on this clock; in its first tick the period it begins with."""
+    return clock.time(k) - clock.time(k - 1) if k else tick_time(clock.rate, clock.step)
 ```
 
 Bei 13 Hz liegen die Ticks nicht gleich weit auseinander, denn 13 teilt 254.016.000.000 nicht ([[ISLAND-01]]). `tick-dt` folgt dem Raster, und im ersten Tick gilt die erste Periode ([[ISLAND-29]]):

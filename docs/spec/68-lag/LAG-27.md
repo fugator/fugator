@@ -25,6 +25,15 @@ Der Name darf der jeder Island sein, auch `main` und `show`. Zwei Zeilen, die si
 ;; @ 6 :stands 0.0667
 ```
 
+Auch von Anfang an darf etwas stehen. `welt` rechnet hier schon, während `main` noch steht:
+
+```fuga clean value=6,8,10,12
+(defisland welt :tick 120 :out [(n Int :init 0)]
+  (let [n (+ (prev n 0) 1)] (send n -> n)))
+(port welt n)
+;; @ 0 main :stands 0.05
+```
+
 `s` ist eine Zahl über 0. Ein Name, der keine Island ist, macht die Zeile falsch, wie bei den anderen Zeilen ([[72-sources]]):
 
 ```pycon

@@ -167,9 +167,9 @@ def fades_with_each_picture(facts):
         held = let_value(p.target.binding, facts) if p.head == 'prev' and p.target and p.target.binding else None
         if held is None or not once_a_picture(p.place, facts):
             continue
-        for place, calls in arriving(node_at(facts, p.place), facts, GROWS_LESS):     # STATE-57
+        for place, calls in arriving(node_at(facts, p.place), facts, faded_on):
             times = node_at(facts, place[:-1]) if len(place) > 1 else None
-            if times is not None and built_in(times, facts) == '*' and any(lies_in(q, held.path) for q, inside in arriving(times, facts, GROWS_LESS)):
+            if times is not None and built_in(times, facts) == '*' and faded_on(place, calls, facts) and any(q == held.path for q, inside in arriving(times, facts, faded_on)):
                 for i, x in enumerate(times.items):
                     if i not in (0, place[-1]):
                         found |= {form.path: (form, number) for form, number in numbers_below_one(x, calls, times, facts) if once_a_picture(form.path, facts)}

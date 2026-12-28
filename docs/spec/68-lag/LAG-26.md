@@ -31,6 +31,29 @@ Kommt sie zwischen zwei Ticks, zählt der neue Takt trotzdem ab dem vorigen Tick
 ;; @ 5 wand :shows 60
 ```
 
+Dass er sofort beginnt, sieht man an der Sendezeit, die im Bildtakt der Beginn ist ([[ISLAND-24]]). Der dritte Tick von `bild` läge hier bei 6 von 120, die Änderung kommt bei 7; `welt` liest darum in ihrem Tick 7 noch die 2 und erst in Tick 8 die 3:
+
+```pycon
+>>> island_values("""(Venue Foyer (Output wand :display 1))
+... (defisland bild :tick :display :out [(n Int :init 0)]
+...   (let [n (+ (prev n 0) 1)] (send n -> n)))
+... (defisland welt :tick 120 :out [(m Int :init 0)] (let [m (port bild n)] (send m -> m) m))
+... (output wand (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
+... ;; @ 0 wand :shows 30
+... ;; @ 7 wand :shows 60""", 'welt', 11)
+[0, 1, 1, 1, 1, 2, 2, 2, 3, 4, 4]
+```
+
+Bevor die Änderung kommt, weiß niemand von ihr. Im ersten Tick gilt darum die Periode, die der Schirm dann hat ([[ISLAND-29]]):
+
+```fuga clean value=30,60,60
+(Venue Foyer (Output wand :display 1))
+(output wand (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
+(round-int tick-rate)
+;; @ 0 wand :shows 30
+;; @ 2 wand :shows 60
+```
+
 Auch ein Swap kann `:rate` ändern. Die alte Fassung rechnet vor ihm, die neue ab ihm ([[LAG-12]]):
 
 ```fuga clean value=0,2,4,8,12

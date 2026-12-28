@@ -33,6 +33,22 @@ Ein nachgeholter Tick vor T rechnet noch die alte Fassung. `welt` hat hier 120 H
 (port welt n)
 ```
 
+Was die alte Fassung gelesen hat, liest die neue nicht noch einmal, auch wenn sie in einem anderen Takt rechnet. Das eine Go zählt einmal:
+
+```fuga clean value=0,0,0,1,1,1
+(Venue Foyer (Output wand :display 1 :rate 30))
+(defisland pult :tick 120 :out [(go (Events Int))]
+  (let [k (+ (prev k 0) 1)] (when (= k 10) (send 1 -> go))))
+(output wand (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
+(let [n (+ (prev n 0) (count (port pult go)))] n)
+;; === swap 4
+(Venue Foyer (Output wand :display 1))
+(defisland pult :tick 120 :out [(go (Events Int))]
+  (let [k (+ (prev k 0) 1)] (when (= k 10) (send 1 -> go))))
+(output wand (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
+(let [n (+ (prev n 0) (count (port pult go)))] n)
+```
+
 Was die neue Fassung sendet, liest auch erst sie. `klang` steht hier, während ihr Block von 0,04 bis 0,08 Sekunden fällig wird, und der Swap kommt bei 0,05. Den Block holt sie danach mit der alten Fassung nach, und er liest 1, 2 und 3; die 4, die `takt` bei 0,05 sendet, liest der nächste Block:
 
 ```fuga clean value=0,0,0,0,123,45

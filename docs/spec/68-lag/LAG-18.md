@@ -42,7 +42,17 @@ Kam vor der Lücke ein Go, verlässt er den Kreis am Ende ([[LINE-24]]), und im 
 ;; @ 2 :stands 2.0
 ```
 
-Ein Go, das der erste Tick danach liest, gilt ab diesem Tick. Der Kreis geht hier von Tick 3 bis Tick 9; nach dem Hänger steht der Kopf bei 7:
+Ist `:leave` im letzten Tick vor der Lücke wahr und im ersten danach noch, war es auch dazwischen wahr, und der Kopf geht aus jedem Kreis am Ende weiter. Der Techniker hat die Kreise hier abgeschaltet; nach drei Sekunden steht der Kopf dahinter und nicht bei 61:
+
+```fuga clean value=[0|0],[181|61],[182|62]
+(defop ticks [(d Duration)] -> Int (round-int (* 60.0 (seconds d))))
+(Timeline stueck (Loop 0:01 0:01.5))
+(let [t (+ (prev t 0) 1)]
+  [(ticks (playhead stueck :leave true)) (ticks (playhead stueck :leave (= t 1)))])
+;; @ 2 :stands 3.0
+```
+
+Ein Go, das der erste Tick danach liest, gilt ab diesem Tick; wann es in der Lücke kam, weiß niemand. Der Kreis geht hier von Tick 3 bis Tick 9; nach dem Hänger steht der Kopf bei 7:
 
 ```fuga clean value=[0|0],[7|7],[8|8],[9|3],[10|4]
 (defop ticks [(d Duration)] -> Int (round-int (* 60.0 (seconds d))))

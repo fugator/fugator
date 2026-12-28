@@ -3,7 +3,7 @@
 ;;        Das Bild bei 2:10 soll jedes Mal gleich aussehen.
 ;; Trifft: Zeitachse gegen Zustand (prev), Timecode-Spruenge, was eine Island beim Sprung tut.
 ;; Form:   nach Gruppe 1.
-;; Heutige Fassung von korpus/29-springen.fuga (24.12.2026): ein eigener Modulname; seit ADR-0133 Video statt Media; seit ADR-0145 die Timeline ohne :clock, :length und :kind, mit m:ss, gelesen an der Stelle k, und die Marke fragt das Programm. seit ADR-0181 klingt die Spur mit der Zeit ab und nicht je Bild. Die Befunde N29.1, N29.2 und N29.5 stehen in der alten Datei und sind offen (on-seek).
+;; Heutige Fassung von korpus/29-springen.fuga (24.12.2026): ein eigener Modulname; seit ADR-0133 Video statt Media; seit ADR-0145 die Timeline ohne :clock, :length und :kind, mit m:ss, gelesen an der Stelle k, und die Marke fragt das Programm; seit ADR-0181 klingt die Spur mit der Zeit ab und nicht je Bild. Die Befunde N29.1, N29.2 und N29.5 stehen in der alten Datei und sind offen (on-seek).
 (module neu.springen)
 (use core time show media)
 

@@ -21,6 +21,15 @@ Satz R8 ([[ADR-0181]]). „Bildtakt braucht nichts“ (E13), mit und ohne Bildsc
 
 Eine Island mit `:tick :display` ebenso ([[LAG-24]]). Die Sendezeit eines solchen Ticks bleibt der Beginn seines Rechnens ([[ISLAND-24]]).
 
+Eine Island im Blocktakt gehört nicht dazu. Ihre Ticks liegen auf einem festen Raster ([[ISLAND-21]]), und sie holt nach wie eine auf ihm ([[LAG-02]]). Diese hat 120 Ticks in der Sekunde und steht ab dem ersten für eine Zwanzigstelsekunde; die Ticks 1 bis 7 rechnet sie danach alle:
+
+```pycon
+>>> island_values("""(defisland ohr :tick (block 4 :of 480) :out [(n Int :init 0)]
+...   (let [n (+ (prev n 0) 1)] (send n -> n) (round-int (* 120.0 (seconds now)))))
+... ;; @ 1 :stands 0.05""", 'ohr', 9)
+[0, 1, 2, 3, 4, 5, 6, 7, 8]
+```
+
 Die Ticks eines Blocks beginnen zusammen ([[ISLAND-22]]), also fällt ein Block ganz aus oder gar nicht, und als seine Zeit zählt die seines ersten Samples. Mit einer Zehntelsekunde Aufholen käme jeder Block eine Zehntelsekunde zu spät und fiele nach [[LAG-07]] weg: Die Island rechnete mit voller Last und schwiege. Hier hat ein Block vier Samples und dauert 0,04 Sekunden. Die Island steht ab dem Beginn des zweiten für 0,1 Sekunden; fällig sind danach der zweite, der dritte und der vierte:
 
 ```pycon

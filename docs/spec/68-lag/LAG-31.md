@@ -10,8 +10,7 @@ decisions:
 
 > Lässt eine Island Ticks aus, meldet `play` es: welche Island, wie viele von wie vielen Ticks, wie lange einer braucht und wie viel Zeit er hat, und nach einem Swap, seit welchem.
 
-Satz M1 ([[ADR-0181]]). 
-6.6 Punkt 3 will die Zeiten „je Island, Ausdruck und Pass“; die Meldung nennt den teuersten Ausdruck oder Pass. Wie sie genau lautet, ist nicht festgelegt, nur, was darin steht:
+Satz M1 ([[ADR-0181]]). 6.6 Punkt 3 will die Zeiten „je Island, Ausdruck und Pass“; die Meldung nennt den teuersten Ausdruck oder Pass. Wie sie genau lautet, ist nicht festgelegt, nur, was darin steht:
 
 ```pycon
 >>> print(lags('main', 26, 60, 'Bildern', 38, 16.7, ('raymarch', 31, 29), swap=4))

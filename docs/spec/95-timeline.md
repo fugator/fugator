@@ -380,11 +380,12 @@ PASSED = '(passed?)'      # the cell of a passed?: the place of the tick before
 
 @dataclass(frozen=True)
 class Head:
-    """What a playhead holds: its place, in units of show time, whether :leave was true since it came into the loop, and
-    whether it runs."""
+    """What a playhead holds: its place, in units of show time, whether :leave was true since it came into the loop,
+    whether it runs, and whether :leave was true in this tick."""
     at: int
     leaves: bool
     runs: bool = True
+    leave: bool = False
 
 
 def holding_a_place(head, sig, what):
@@ -432,9 +433,10 @@ def eval_playhead(node, env, run):
     else:
         before, time = run.cells[(node.path, HEAD)], lapse(node.path, run)
         if runs and before.runs and time.whole > time.beat:     # a head that begins to run in this tick saw no gap (LAG-15)
-            before = through(before, time.whole - time.beat, [loop for loop in loops if loop[1] - loop[0] >= time.beat])
+            held = [] if leave and before.leave else loops      # a :leave that is true on both sides was true all the time (LAG-18)
+            before = through(before, time.whole - time.beat, [loop for loop in held if loop[1] - loop[0] >= time.beat])
         now = moved(before, time.beat if runs else 0, loops, leave)
-    run.fresh[(node.path, HEAD)] = replace(now, runs=runs)
+    run.fresh[(node.path, HEAD)] = replace(now, runs=runs, leave=leave)
     return time_counted(Duration, now.at)                      # TIME-49
 ```
 

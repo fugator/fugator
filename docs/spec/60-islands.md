@@ -277,7 +277,7 @@ class Clock:
         """How many ticks have begun at time t: every tick of each block that begins at t or before, of those that begin at t
         for they waited, only the ones due until then."""
         k = -(-self.after(t) // self.block) * self.block
-        while self.moment(k - 1) > (t, due):
+        while k > 0 and self.moment(k - 1) > (t, due):
             k -= self.block
         return k
 
