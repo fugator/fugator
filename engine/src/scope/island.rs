@@ -79,6 +79,10 @@ impl Walk<'_, '_> {
             Some(node) => self.above_zero(node)?,
             None => MAX_DT,
         };
+        // ISLAND-44.
+        if of(":nan-guard").is_some_and(|value| !matches!(text(value), Some("true" | "false"))) {
+            return None;
+        }
         let exact = of(":replicate").and_then(text) == Some(":exact");
         let mut boxes: Vec<&'static str> = Vec::new();
         for (word, value) in &pairs {

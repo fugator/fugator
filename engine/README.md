@@ -512,6 +512,10 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
 - `island-rasters` (#773): a size at the head of an island, in which the model finds errors though it stops there;
 - `lettering` (#828), and `stereo` and `sound-types` (#829): the names of `96-lettering`, a `Stereo` and what else
   `97-stereo` brings;
+- `non-finite` (#656): every place where a number that is not finite would arise or come in, as at `(/ 1.0 0.0)`, and
+  what asks for one or guards against it: `is-nan`, `finite`, `finite?` and `:nan-guard` (`98-finite`);
+- `cues` (#814): `Presets`, `Cues` and `Bindings`, what reads them, and a line of a script that calls a cue or presses
+  a key (`99-cues`);
 - `hint for a swap` (#827): what a `Moved` or a `Keep` tells a swap (SWAP-35 to SWAP-52, SWAP-56, SWAP-67);
 - `a hold-when at a swap` (#827): a swap that puts one `hold-when` or `try` with `:hold` around another, or takes it
   away (SWAP-53);
@@ -522,10 +526,9 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
   as at `:tick 165`, and the model gives it in 64 bits;
 - `fault of the model` (#796): the model says something else than a rule. The issue names the faults, each with the
   issue that says at which programs, and the comments in the code name each place; the largest groups are in
-  `src/compute/swap/mod.rs`, `src/session/swap.rs` and `src/module.rs`. So it is, for one, where a swap changes the
-  clock of an island and an island reads (#735), brings back a port that was gone, gives a module another place in the
-  program or another name, or takes over the cell of an operator whose type variable stands for another type now
-  (SWAP-11, #837), or for a raster, which the model takes for state of the logic (SWAP-58, SWAP-59, #848); where a
+  `src/compute/swap/mod.rs`, `src/session/swap.rs` and `src/module.rs`. So it is, for one, where a swap brings back
+  a port that was gone, gives a module another place in the program or another name, or takes over the cell of an operator
+  whose type variable stands for another type now (SWAP-11, #837), or for a raster, which the model takes for state of the logic (SWAP-58, SWAP-59, #848); where a
   `readback` reads a name after a swap and its own expression before it, or the other way round, and what it read before
   comes back, where a cell in the value of a `fill`, or a `prev` that a parameter or a name in a pattern of a `states`
   leads to the logic, goes away without the word `confirm` (SWAP-58, SWAP-59, SWAP-63, #907), where a `prev` reads one
@@ -537,7 +540,10 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
   hangs on a function whether the body of an `every-when` runs again after a swap, and the model loses that function, as
   in `(id (id f))` or behind a `Some`, or counts one that nobody calls (EVERY-20, EVERY-25, #837;
   `src/compute/swap/called.rs` follows them as the rules say, `handed.rs` as the model does); and in a program of
-  several modules where a port is called `module` or `use`. So it is at a type variable with the name of an own type
+  several modules where a port is called `module` or `use`. So it is where a swap without `confirm` leaves fewer calls,
+  in a `fn`, of an operator with a branch and an `(entered?)`, and where two branches of an `xfade` run together that
+  have no mean and that only a hole beside them keeps from being an error (FN-02, SWAP-34, FADE-20, #940). So it is
+  at a type variable with the name of an own type
   (REC-13, #752); at a name of a module of the library under a `count`, and at a `merge` where a number
   without a point stands beside a `Float` (MOD-23, NUM-08, #786); at a `hash` of a pair of which only a call says the
   type (#727); where one call hands an operator a list without a fixed length that comes into a GPU body, and another
@@ -590,7 +596,7 @@ chapters of `docs/spec/`, or the number of an open question:
 
 | Reason | Chapter |
 | --- | --- |
-| `library`, such as a name of it that stands where a value does, as in `(let [f sin] (f 1.0))`, `signatures`, `holes`, `non-finite` | `20-expressions` |
+| `library`, such as a name of it that stands where a value does, as in `(let [f sin] (f 1.0))`, `signatures`, `holes` | `20-expressions` |
 | `function-inside` | `50-fn` |
 | `options`, `instances` | `52-defop` |
 | `journal`, `overrun`, `phase`, `cluster`, `offline`, `time-values` | `60-islands` |
@@ -598,7 +604,7 @@ chapters of `docs/spec/`, or the number of an open question:
 | `fn-flow`, `show-engine` | `63-transitions` |
 | `pool-domains` | `64-collections` |
 | `island-rasters`, `raster-signatures`, `output-size` | `67-rasters` |
-| `gpu-state`, `structure`, `shapes` | `69-swap` |
+| `gpu-state`, `structure`, `shapes`, `offsets` | `69-swap` |
 | `small-instances`, `gpu-work`, `rates` | `71-incremental` |
 | `wall-clock` | `74-time` |
 | `unicode` | `10-reading`, `74-time`, `82-text` |
@@ -633,7 +639,7 @@ A short program can ask for more than any computer does, so there are limits (AD
 | `larger types than the engine counts` | types that hold one another more than 64 deep, one that the text writes in a signature, a field or a case more than 8 deep, or the type of a cell that a swap compares more than 16 deep or of more than 256 parts; one of more than 16 deep where a value is shown, sent or compared that holds one of the GPU, or of more than 4096 characters where a hole expects it; more steps through the types of a program than 16 777 216 |
 | `more findings than the engine counts` | more than 10 000 findings on state (PURE-09) or bodies that the GPU bodies reach (GPU-25), more than 65 536 calls to follow to the types with which methods are called (IFACE-11), or more than 200 methods each in the body of the one before (INCR-18) |
 | `rewrites that write too much` | what `prev … :reset` and `hold-when` stand for has 1 048 576 nodes more than the text, as a start value stands twice behind `:reset`, and doubles with each one in the start value of another |
-| `more calls than the hints follow` | the hints of `reset-when` and `every-when` go through more than 67 108 864 nodes, or an island leads to a native operator on more than 65 536 ways (NATIVE-33) |
+| `more calls than the hints follow` | the hints of `reset-when` and `every-when` go through more than 67 108 864 nodes, or an island leads to a native operator on more than 65 536 ways (NATIVE-33); what computes for each element has more than 4 194 304 expressions to look at; the sizes of rasters that are lifted together have more than 262 144 parts, with what the calls give in place of each parameter; or, beside a hole, a function is reached on more ways of calls than there are functions and 4096 beyond, or the start values of `prev` have more than 4 194 304 parts to compare |
 | `a function that is handed on further than the engine follows` | a swap with an `every-when` in a program whose functions go to forms and operators that call them: more than 200 operators that hand one on, more than 4096 expressions to look at for one, or 4 194 304 for all of them (EVERY-25) |
 | `a Seq that a function passes on` | following the values of a program to where a `Seq` arrives (COLL-69) takes too long |
 | `more ways to compare two versions than the engine tries`, `more ways to a pool than the engine follows` | a swap between two versions with too many ways to pair them |

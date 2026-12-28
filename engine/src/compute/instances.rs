@@ -721,7 +721,6 @@ impl<'t> Walk<'t, '_, '_> {
             clear(&mut self.runs, instance);
             clear(&mut self.shares, instance);
             clear(&mut self.lost, instance);
-            clear(&mut self.served, instance);
             clear(&mut self.entering, instance);
             clear(&mut self.since, instance);
             clear(&mut self.lengths, instance);
@@ -760,12 +759,7 @@ impl<'t> Walk<'t, '_, '_> {
             self.places += weight(frame.columns.len(), frame.lanes);
             let calls: Vec<usize> = frame.called.values().copied().collect();
             let range = (instance, 0)..=(instance, usize::MAX);
-            let masks = [
-                &mut self.runs,
-                &mut self.served,
-                &mut self.entering,
-                &mut self.since,
-            ];
+            let masks = [&mut self.runs, &mut self.entering, &mut self.since];
             for mask in masks {
                 for (_, mask) in mask.range_mut(range.clone()) {
                     mask.resize(lanes, false);

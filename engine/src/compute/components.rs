@@ -104,7 +104,7 @@ fn length(v: &[Data]) -> Row<f32> {
 }
 
 /// Each component divided by the length (LIB-39). Where that is not finite, no component is: the quotient
-/// alone would come back into the finite numbers, and no rule says what the program gives.
+/// alone would come back into the finite numbers, and the engine stops there (`non-finite`, #656).
 fn normalized(v: &[Data]) -> Vec<Data> {
     let length = length(v);
     let divided = |x: f32, n: f32| if n.is_finite() { x / n } else { f32::NAN };

@@ -2,6 +2,8 @@
 //! raster and the place, and which texels they read. The CPU computes with these; the part for the
 //! GPU writes the same as a shader.
 
+use crate::arithmetic;
+
 /// What a reading gives outside the raster (RASTER-42).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Edge {
@@ -77,7 +79,7 @@ impl Reading {
 /// where the product is no finite number.
 pub(crate) fn under(u: f32, side: u32) -> Option<i64> {
     let at = u * side as f32;
-    at.is_finite().then(|| index(at.floor(), side))
+    at.is_finite().then(|| index(at.floor()))
 }
 
 /// The number of the texel that an index in each direction means, counted along the rows and then the
@@ -95,19 +97,9 @@ pub(crate) fn texel(
     Some(texel)
 }
 
-/// The index of this whole number in a direction of `side` texels. One that is too large for an index
-/// gives another that every edge rule reads alike: on the same side of the raster, and with the same
-/// rest over twice its length.
-pub(crate) fn index(whole: f32, side: u32) -> i64 {
-    const FAR: f64 = (1_u64 << 48) as f64;
-    let whole = f64::from(whole);
-    if whole.abs() < FAR {
-        return whole as i64;
-    }
-    // The rest of two binary64 is exact, and so is what follows: all of it lies below 2^53.
-    let period = 2.0 * f64::from(side);
-    let rounds = whole.signum() * (1_u64 << 18) as f64;
-    (whole.rem_euclid(period) + rounds * period) as i64
+/// The index that this whole number says: beyond the range of an `Int` its nearer end (RASTER-94).
+pub(crate) fn index(whole: f32) -> i64 {
+    i64::from(arithmetic::whole(whole))
 }
 
 /// In one direction the texel before the place `u` and how far it is on the way to the next one:
@@ -115,8 +107,7 @@ pub(crate) fn index(whole: f32, side: u32) -> i64 {
 /// number.
 pub(crate) fn between(u: f32, side: u32) -> Option<(i64, f32)> {
     let t = u * side as f32 - 0.5;
-    t.is_finite()
-        .then(|| (index(t.floor(), side), t - t.floor()))
+    t.is_finite().then(|| (index(t.floor()), t - t.floor()))
 }
 
 /// `a · (1 − f) + b · f`, each step in binary32 (RASTER-49).

@@ -127,6 +127,7 @@ impl<'a> Walk<'_, 'a> {
                 seen: false,
                 init: None,
                 offset: None,
+                no_word: None,
                 is_input: false,
             });
         }

@@ -312,6 +312,8 @@ fn no_depth_of_if_or_prev_aborts() {
         around("(prev ", "1", " 0)"),
         around("(prev 1 ", "0", ")"),
         format!("(let [n 1] {})", around("(prev n ", "0", ")")),
+        // What stands in the start value of each may still become that of another (PREV-14).
+        format!("(let [n 1] {})", around("(prev n ", "_", ")")),
     ] {
         assert_eq!(answer(&text, 3), answer(&text, 3));
     }
