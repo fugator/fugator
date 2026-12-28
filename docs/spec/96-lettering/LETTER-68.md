@@ -5,6 +5,7 @@ title: "Leerraum, den keine Schrift hat"
 status: decided
 decisions:
   - "[[ADR-0183]]"
+implementation: "`picture_of` in [[LETTER-04]]"
 ---
 # LETTER-68 Leerraum, den keine Schrift hat
 

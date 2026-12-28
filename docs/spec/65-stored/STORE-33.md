@@ -5,6 +5,7 @@ title: "Der erste Tick nach einem Neustart"
 status: decided
 decisions:
   - "[[ADR-0183]]"
+implementation: "`begin` mit `first_from` in [[65-stored]], gerufen von `restart`"
 ---
 # STORE-33 Der erste Tick nach einem Neustart
 
