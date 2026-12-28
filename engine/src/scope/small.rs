@@ -82,11 +82,8 @@ fn is_of_an_expression(head: &str) -> bool {
         head,
         "frame" | "now" | "tick-dt" | "tick-rate" | "wall-clock"
     );
-    module::is_given(head)
-        && !is_none
-        && (matches!(head, "Some" | "None")
-            || !leaf::begins_with_a_capital(head)
-            || is_declared(head))
+    let computes = matches!(head, "Some" | "None") || !leaf::begins_with_a_capital(head);
+    is_declared(head) || module::is_given(head) && !is_none && computes
 }
 
 /// Whether a call with this head is a declaration, wherever it stands.
