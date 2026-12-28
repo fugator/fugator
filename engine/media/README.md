@@ -188,7 +188,8 @@ How long a jump in a film takes, during which the last picture stands (FILE-06),
 - A tick that comes late finds what was heard meanwhile, of up to 10 seconds. Where the program stays behind by more than
   a tenth of a second for four seconds and does not catch up, it goes on with what is heard now.
 - Where nothing comes for a twentieth of a second, the last sample fades out, and what comes then fades in; of what was
-  heard before nothing comes again.
+  heard before nothing comes again. An island whose block lasts longer than that notices only a longer pause, as what it
+  hears is later, and goes over a shorter one without a fade.
 
 ## Instruments and cameras
 

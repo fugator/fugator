@@ -22,8 +22,8 @@ const FAR: f64 = 0.1;
 const WHILE: usize = 4;
 /// A device from which nothing has come for so many seconds is silent.
 const WAITS: f64 = 0.05;
-/// How many seconds of samples it keeps: a tick may be late.
-const KEEPS: f64 = 10.0;
+/// How many seconds of samples it keeps: a tick may be late, and one of `show` asks for up to 10 seconds at once.
+const KEEPS: f64 = 12.0;
 
 /// The samples of a microphone, and who listens to them.
 pub(crate) struct Later {
@@ -49,7 +49,7 @@ struct Ear {
     reach: f64,
     last: [f32; 2],
     fresh: f64,
-    /// The first sample since the device was silent last.
+    /// The first sample since it listens, or since the device was silent last.
     since: f64,
     /// How many seconds of samples were there more than of the time that was asked for, at the least: since the current
     /// second has begun, and in those before it.
@@ -117,10 +117,10 @@ impl Later {
             // One that asks no more is gone.
             self.ears.retain(|_, ear| ear.reach + KEEPS > at);
         }
-        let device = self.heard.rate as u32;
         let ear = self.ears.entry(island);
-        let ear = ear.or_insert_with(|| Ear::of(device, rate));
+        let ear = ear.or_insert_with(|| Ear::of(&self.heard, rate));
         let end = at + count as f64 / f64::from(rate);
+        let is_new = end > ear.reach;
         ear.looks(&self.heard, [at, end], at_once);
         while ear.ways.get(1).is_some_and(|next| next.from + 1.0 < at) {
             ear.ways.pop_front();
@@ -130,7 +130,7 @@ impl Later {
         let samples: Vec<[f32; 2]> = times
             .map(|time| ear.sample(&self.heard, time, &mut around))
             .collect();
-        if end >= ear.reach {
+        if is_new {
             ear.last = samples.last().copied().unwrap_or(ear.last);
         }
         samples
@@ -152,14 +152,15 @@ impl Heard {
 }
 
 impl Ear {
-    fn of(device: u32, rate: u32) -> Ear {
+    /// One that hears what comes from now on.
+    fn of(heard: &Heard, rate: u32) -> Ear {
         Ear {
-            kernel: Kernel::between(device, rate),
+            kernel: Kernel::between(heard.rate as u32, rate),
             ways: VecDeque::new(),
             reach: f64::NEG_INFINITY,
             last: [0.0; 2],
             fresh: f64::NEG_INFINITY,
-            since: 0.0,
+            since: heard.count(),
             lead: f64::INFINITY,
             leads: VecDeque::new(),
             second: f64::NEG_INFINITY,
@@ -523,7 +524,7 @@ mod tests {
         let hears = sine(200.0, 48_000.0);
         let all: Vec<[f32; 2]> = (0..9_600).map(|k| [hears(k); 2]).collect();
         later.hears(&all);
-        let mut ear = Ear::of(48_000, 48_000);
+        let mut ear = Ear::of(&later.heard, 48_000);
         for (from, place) in [
             (0.0, 480),
             (0.02, 1_560),
@@ -600,6 +601,29 @@ mod tests {
         }
     }
 
+    /// Nor does an island hear it that begins in the pause.
+    #[test]
+    fn who_begins_in_a_pause_hears_nothing_from_before() {
+        for block in [64, 1_024] {
+            let mut later = Later::of(48_000);
+            later.hears(&[[0.9; 2]; 48_000]);
+            let mut left = Vec::new();
+            for tick in 0..240_u32 {
+                // It comes 100 ticks after the island has begun.
+                let new = if tick < 100 { 0 } else { 400 };
+                later.hears(&vec![[0.1; 2]; new]);
+                let count = ((tick as usize + 1) * 400).saturating_sub(left.len());
+                let count = count.div_ceil(block) * block;
+                let at = 1.0 + left.len() as f64 / 48_000.0;
+                let samples = later.samples(at, count, (48_000, block), 400);
+                left.extend(samples.iter().map(|sides| sides[0]));
+            }
+            let most = left.iter().copied().fold(0.0, f32::max);
+            assert!(most < 0.1001, "{block}: {most}");
+            assert!((left[left.len() - 1] - 0.1).abs() < 1e-4);
+        }
+    }
+
     /// A program that hangs for long and catches up slowly needs what is there still.
     #[test]
     fn who_catches_up_misses_nothing() {
@@ -631,9 +655,9 @@ mod tests {
 
     #[test]
     fn an_island_with_few_samples_hears_too() {
-        for island in [(4_800, 32), (480, 4), (60, 1), (8, 1), (1, 1)] {
+        for island in [(4_800, 32), (480, 4), (60, 1), (8, 1), (1, 1), (1, 10)] {
             let mut plays = Plays::of(48_000, 480, island);
-            plays.ticks(600, |_| 0.0, |_| 0.5);
+            plays.ticks(if island.1 == 10 { 3_600 } else { 600 }, |_| 0.0, |_| 0.5);
             let left = plays.left();
             let last = left[left.len() - 1];
             assert!((last - 0.5).abs() < 1e-4, "{island:?}: {last}");
