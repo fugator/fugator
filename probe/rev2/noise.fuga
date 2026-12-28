@@ -1,0 +1,5 @@
+(defrecord V (pos Vec2) (color Color))
+(draw (mesh [(V :pos (vec2 -1.0 -1.0) :color (rgba 0.0 0.25 0.5 0.5))
+             (V :pos (vec2 1.0 -1.0) :color (rgba 1.0 0.25 0.5 0.5))
+             (V :pos (vec2 0.0 1.0) :color (rgba 0.0 1.0 0.5 0.5))])
+  :fragment (fn [f i] (rgba (noise2 f.pos) 0.5 0.25 1.0)))

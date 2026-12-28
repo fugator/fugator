@@ -1,0 +1,6 @@
+(defrecord P (pos Vec2) (width Float) (color Color))
+(defrecord T (curve (Curve P)))
+(draw-strokes [(T :curve (curve [(P :pos (vec2 0.3 0.2) :width 1.5 :color (rgb 1.0 0.0 0.0))
+                                 (P :pos (vec2 0.3 0.2) :width 1.5 :color (rgb 1.0 0.0 0.0))
+                                 (P :pos (vec2 0.3000001 0.2) :width 1.5 :color (rgb 0.0 0.0 1.0))
+                                 (P :pos (vec2 0.3000001 0.2) :width 1.5 :color (rgb 0.0 0.0 1.0))]))])

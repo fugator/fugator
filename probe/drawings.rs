@@ -18,6 +18,8 @@ fn main() {
                 Ok("level") => dice.level(),
                 Ok("groups") => dice.groups(),
                 Ok("colors") => dice.colors(),
+                Ok("deep") => dice.deep(),
+                Ok("rims") => dice.rims(),
                 Ok(_) => dice.closed_net(),
                 _ => match std::env::var("MODE") {
                     Ok(mode) => review(seed, &mode),
