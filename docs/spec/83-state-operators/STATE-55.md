@@ -66,6 +66,12 @@ Kommt die Zahl erst mit einem Aufruf hinein, steht der Hinweis an ihm; steht sie
 (halo 1.0)
 ```
 
+```fuga clean
+(defop steigt [(x Float) :von (von Float :default 0.5) :k (k Float :default 1.5)] -> Float
+  (let [g (min x (* k (prev g von)))] g))
+(steigt 9.0)
+```
+
 Ebenso bei Bildern, in einer Kette und wo die Zahl einen Namen hat:
 
 ```fuga finding=W-HINWEIS-39@2 size=1x1
