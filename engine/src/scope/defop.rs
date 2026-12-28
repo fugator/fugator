@@ -395,10 +395,15 @@ impl Tree<'_> {
                 }
                 _ => return None,
             };
-            if let Some(word) = self.keyword(entry)
-                && word.strip_prefix(':') != self.leaf(name)
-            {
-                return None;
+            if let Some(word) = self.keyword(entry) {
+                // With the prefix of a module too, which MOD-24 reports.
+                let word = match self.nodes()[name].prefix() {
+                    Some(_) => word.split_once('/').map(|(_, name)| name),
+                    None => word.strip_prefix(':'),
+                };
+                if word != self.leaf(name).map(module::written) {
+                    return None;
+                }
             }
             parameters.push(Parameter {
                 name,
@@ -983,10 +988,10 @@ impl<'t, 'a> Walk<'t, 'a> {
         let name = self
             .leaf(node)
             .filter(|name| leaf::kind(name) == Kind::Name);
-        let Some(name) = name.filter(|name| self.sight.get(name).is_none_or(Vec::is_empty)) else {
+        let Some(name) = name.filter(|name| !self.is_hidden_here(node, name)) else {
             return false;
         };
-        match self.definitions.meanings.get(name) {
+        match self.defined(node, name) {
             Some(meaning) => matches!(
                 meaning,
                 Meaning::Builder(_) | Meaning::Unbuilt | Meaning::UnbuiltCase

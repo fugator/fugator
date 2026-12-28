@@ -460,18 +460,18 @@ impl<'t, 'a> Walk<'t, 'a> {
             Item::Leaf(text) => {
                 leaf::begins_with_a_capital(text)
                     && leaf::kind(text) == Kind::Name
-                    && self.sight.get(text).is_none_or(Vec::is_empty)
+                    && !self.is_hidden_here(node, text)
                     && self.is_no_value(text)
             }
             Item::Seq {
                 bracket: Bracket::Round,
                 children,
             } => {
-                let head = children.first().and_then(|&k| self.leaf(k));
-                head.is_some_and(|head| {
+                let head = children.first().and_then(|&k| Some((k, self.leaf(k)?)));
+                head.is_some_and(|(at, head)| {
                     TYPE_HEADS.contains(&head)
-                        && self.sight.get(head).is_none_or(Vec::is_empty)
-                        && !self.definitions.meanings.contains_key(head)
+                        && !self.is_hidden_here(at, head)
+                        && self.defined(at, head).is_none()
                 })
             }
             Item::Seq { .. } => false,

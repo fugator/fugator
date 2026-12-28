@@ -16,6 +16,7 @@
 //! - [`HINTS`]: a `Moved` names one element of a `for-each` by its key, or something for some calls of an operator only that
 //!   an `every-when` calls and beside whose code nothing differs in its body (#1057), or two of them bring different values
 //!   of the same tick to one cell, of which no rule says which one counts (SWAP-67, #1065).
+//! - A definition stands in another module than before ([`wander`], [`WANDERED`]).
 //! - [`SHAPES`]: the type of a cell changes, or it is not told how many places a pool gets ([`pools`], box
 //!   `shapes`).
 //! - [`GPU_STATE`]: it is not told on which side the pool of a cell lies in the new version, or to which element a value on
@@ -51,6 +52,7 @@ mod sizes;
 mod slower;
 mod steps;
 mod structure;
+mod wander;
 
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -87,6 +89,7 @@ use readbacks::Waiting;
 use sizes::Resized;
 use steps::{Both, Since};
 use structure::Origins;
+pub(crate) use wander::has_one_wandered;
 
 /// The reason to stop at state on the GPU where the model leaves open what becomes of it.
 pub(super) const GPU_STATE: &str = "gpu-state";

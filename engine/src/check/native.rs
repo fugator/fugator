@@ -208,17 +208,13 @@ impl Checker<'_, '_> {
 
     /// Whether the call or the bare name here computes the body of one of these operators, itself or through others: of a
     /// method that of the instance which the type takes there (IFACE-11), and where the library mixes those of `Lerp`
-    /// (IFACE-28). Or the reason to stop: more ways than the engine follows, or one on which the model takes another
-    /// instance too (#784).
+    /// (IFACE-28). Or the reason to stop: more ways than the engine follows.
     fn leads_to_one(&self, node: usize, wanted: &[usize]) -> Result<bool, &'static str> {
         let scoped = self.scoped;
         // Each operator with those on the way to it and with the calls that give its types, from the inside out.
         let mut todo = VecDeque::from([(node, Vec::new(), Vec::new())]);
         let mut met: HashSet<(usize, Vec<usize>)> = HashSet::new();
         while let Some((node, way, calls)) = todo.pop_front() {
-            if self.ways.leads_elsewhere(node) {
-                return Err(FAULT);
-            }
             for form in self.ways.leads_from(scoped, node, &calls) {
                 if wanted.contains(&form) {
                     return Ok(true);

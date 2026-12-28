@@ -287,7 +287,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             Target::Name(used) => Some(Named::Binding(self.out.uses[used].binding)),
             Target::Unsaid(leaf) => {
                 let name = self.leaf(leaf).and_then(name_before)?;
-                let is_defined = self.definitions.meanings.contains_key(name);
+                let is_defined = self.defined(leaf, name).is_some();
                 is_defined.then_some(Named::Definition(name))
             }
             Target::Expression(_) => None,
@@ -349,7 +349,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             return Target::Unsaid(target);
         };
         let Some(used) = self.resolve(target, name, context, true) else {
-            if !self.definitions.meanings.contains_key(name) && !module::is_prefixed(name) {
+            if self.defined(target, name).is_none() && !module::is_prefixed(name) {
                 // The language gives it, and no rule says which form holds the cell (PREV-06).
                 self.open_at(target, TIME_VALUES);
             }

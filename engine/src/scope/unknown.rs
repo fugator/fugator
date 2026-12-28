@@ -12,14 +12,11 @@ use std::collections::HashSet;
 use std::ops::Range;
 
 use super::{CORE_FORMS, Context, Hole, Role, Step, Walk, rates};
-use crate::civil::Dated;
 use crate::effect::SIGNATURES;
 use crate::module;
 use crate::moved;
 use crate::part;
 use crate::read::Tree;
-use crate::stateful::Stateful;
-use crate::text::Text;
 
 impl Walk<'_, '_> {
     /// A form that is not written as its chapter says: a finding in its line (FIND-07), and these parts of it
@@ -259,15 +256,15 @@ impl Walk<'_, '_> {
         if !matches!(part, part::UNKNOWN | part::LIBRARY) {
             return self.is_lacking(node, part);
         }
-        let is_known = |name: &str| {
-            matches!(name, "format" | "format-time")
-                || Text::of(name).is_some()
-                || Dated::of(name).is_some()
-                || Stateful::of(name).is_some()
+        let is_an_operator = |name: &str| {
+            let is_given = module::is_given(name) || matches!(name, "to" | "back-to");
+            is_given && !name.starts_with(|first: char| first.is_ascii_uppercase())
         };
         match self.leaf(node) {
-            // What a function of the library is as a value, no rule says.
-            Some(_) if is_known(name) => self.hole(node, part::LIBRARY),
+            Some(_) if is_an_operator(name) => {
+                self.unstated_at(node, part::BARE);
+                self.no_value(node);
+            }
             Some(_) => self.hole(node, part),
             None => self.nobody_knows(node, part),
         }

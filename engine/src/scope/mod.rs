@@ -997,6 +997,15 @@ impl Scoped {
         })
     }
 
+    /// What the `fn`, the `defop` or the method at this node computes, in the order of the text; nothing at another node.
+    pub(crate) fn body_of(&self, form: usize) -> &[usize] {
+        match &self.roles[form] {
+            Role::Fn { body, .. } => body,
+            Role::Defop(defop) => &self.defops[*defop].body,
+            _ => &[],
+        }
+    }
+
     /// The node of what a `prev` or a `readback` looks back at.
     pub(crate) fn looked_at(&self, target: Target) -> usize {
         match target {
@@ -1414,14 +1423,6 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
     }
 
-    /// The names of a form are no longer in sight.
-    fn leave_frame(&mut self, frame: usize) {
-        for binding in std::mem::take(&mut self.frames[frame].names) {
-            let name = self.leaf(self.out.bindings[binding].name).expect("a name");
-            self.sight.get_mut(name).expect("it is in sight").pop();
-        }
-    }
-
     fn enter(&mut self, node: usize, context: Context) {
         let tree = self.tree;
         let context = self.out.sequences.context(node, context);
@@ -1476,7 +1477,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 return self.apart(node, &[], context);
             }
             // A definition hides what is built in and what the library names (DEFOP-08, MOD-30).
-            if let Some(&meaning) = self.definitions.meanings.get(head) {
+            if let Some(meaning) = self.defined(children[0], head) {
                 let is_top = tree.tops().binary_search(&node).is_ok();
                 if is_top && unknown::declares(tree, node) {
                     self.out.defined.push(node);
@@ -1667,8 +1668,8 @@ impl<'t, 'a> Walk<'t, 'a> {
             self.out.roles[node] = Role::Name(used);
             return self.out.order.push(node);
         }
-        match self.definitions.meanings.get(name) {
-            Some(&meaning) => self.meant(node, meaning, &[], context),
+        match self.defined(node, name) {
+            Some(meaning) => self.meant(node, meaning, &[], context),
             None if module::is_prefixed(name) => self.apart(node, &[], context),
             // REC-16 for the cases and the records of the library that it has as a program would, too.
             None if is_built_by_the_library(name) => {

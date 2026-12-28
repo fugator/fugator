@@ -15,7 +15,7 @@ use std::collections::HashSet;
 use std::ops::Range;
 
 use crate::leaf::{self, Kind};
-use crate::module::{Unseen, Why};
+use crate::module::{Marks, Prefix, Unseen};
 use crate::sign::Calls;
 
 pub(crate) use rewrite::{Cells, is_of_a_hold, is_of_a_try};
@@ -87,8 +87,8 @@ pub struct Node<'a> {
     from: usize,
     /// Its text, from its first character to its last.
     written: &'a str,
-    /// The word means a name that its module does not see.
-    unseen: Option<Unseen>,
+    /// What its module says about the name that the word means.
+    marks: Marks,
     /// It is a call of an own sign: that of this node on the top level (SIGN-05).
     sign: Option<usize>,
     /// It is the `if` that a later case of a `cond` stands for (COND-04), not the first one.
@@ -116,12 +116,12 @@ impl<'a> Node<'a> {
 
     /// Whether the word means a name that its module does not see, and why.
     pub(crate) fn unseen(&self) -> Option<Unseen> {
-        self.unseen.filter(|of| of.why != Why::OfTheLibrary)
+        self.marks.unseen
     }
 
-    /// Whether the name here is one of the library, whatever else the program calls so ([`Why::OfTheLibrary`]).
-    pub(crate) fn is_of_the_library(&self) -> bool {
-        self.unseen.is_some_and(|of| of.why == Why::OfTheLibrary)
+    /// The module behind whose prefix the name here stood.
+    pub(crate) fn prefix(&self) -> Option<Prefix> {
+        self.marks.prefix
     }
 }
 
@@ -233,7 +233,7 @@ impl<'a> Tree<'a> {
                 Item::Leaf(text) => text,
                 Item::Seq { .. } => "",
             },
-            unseen: None,
+            marks: Marks::default(),
             sign: None,
             is_a_later_case: false,
             item,
@@ -408,11 +408,11 @@ impl<'a> Tree<'a> {
         last + 1
     }
 
-    /// The tree of these forms on the top level alone, with some words and marks for others.
+    /// The tree of these forms on the top level alone, with some words for others, and with these marks.
     pub(crate) fn of_these<'b>(
         &self,
         tops: &[usize],
-        told: impl Fn(usize) -> (Option<&'b str>, Option<Unseen>),
+        told: impl Fn(usize) -> (Option<&'b str>, Marks),
     ) -> Tree<'b>
     where
         'a: 'b,
@@ -427,7 +427,7 @@ impl<'a> Tree<'a> {
                 continue;
             };
             let old = &self.nodes[id];
-            let (word, unseen) = told(id);
+            let (word, marks) = told(id);
             let (item, children) = match &old.item {
                 Item::Leaf(text) => (Item::Leaf(word.unwrap_or(text)), None),
                 Item::Seq { bracket, children } => {
@@ -443,7 +443,7 @@ impl<'a> Tree<'a> {
             };
             let new = out.add(&open, old.line, old.from, item);
             out.nodes[new].written = old.written;
-            out.nodes[new].unseen = unseen;
+            out.nodes[new].marks = marks;
             if let Some(children) = children {
                 open.push(new);
                 todo.push(None);
@@ -474,7 +474,7 @@ impl<'a> Tree<'a> {
             let old = &self.nodes[id];
             let Item::Seq { bracket, children } = &old.item else {
                 let new = out.add(&open, old.line, old.from, old.item.clone());
-                out.nodes[new].unseen = old.unseen;
+                out.nodes[new].marks = old.marks;
                 continue;
             };
             // The last step stands around the others.
@@ -526,7 +526,7 @@ impl<'a> Tree<'a> {
                     bracket: Bracket::Square,
                     children: Vec::new(),
                 };
-                (node.unseen, node.sign) = (None, None);
+                (node.marks, node.sign) = (Marks::default(), None);
             }
         }
         out.tops.retain(|top| kept.contains(top));
@@ -627,7 +627,7 @@ impl<'a> Tree<'a> {
             };
             let new = self.add(&open, line.unwrap_or(old.line), old.from, item);
             let new_node = &mut self.nodes[new];
-            (new_node.written, new_node.unseen) = (old.written, old.unseen);
+            (new_node.written, new_node.marks) = (old.written, old.marks);
             (new_node.sign, new_node.is_a_later_case) = (old.sign, old.is_a_later_case);
             if let Some(children) = children {
                 open.push(new);

@@ -15,7 +15,7 @@ use crate::library::Generic;
 use crate::read::{Bracket, Item};
 use crate::reading::Filter;
 use crate::scope::{
-    Common, Dimensions, Geometry, Given, Kinds, Parts, Role, Target, makes_a_collection, most,
+    Common, Dimensions, Geometry, Given, GpuBody, Kinds, Parts, Role, Target, makes_a_collection, most,
 };
 use crate::stateful::Stateful;
 
@@ -113,8 +113,9 @@ impl<'t, 'a> Checker<'t, 'a> {
         for (node, place, is_timed) in kept {
             if is_timed || self.keeps_a_time(node) {
                 let bodies = self.places.bodies.iter();
-                let is_in = |body: usize, id: usize| (body..scoped.ends[body]).contains(&id);
-                let bodies = bodies.filter(|of| is_in(of.node, node) && is_in(of.node, place));
+                let bodies = bodies.filter(|of| {
+                    self.is_in(node, of.node) && self.belongs_to(place, of.node)
+                });
                 lines.extend(bodies.map(|of| of.line.unwrap_or(self.line(node))));
             }
         }
@@ -170,12 +171,13 @@ impl<'t, 'a> Checker<'t, 'a> {
             checker.carries(of, is_one)
         };
         let asked = self.asked_there(Some(Common::Eq), &holds_one);
-        let lines = asked.into_iter().flat_map(|(_, lines)| lines).collect();
+        let mut lines: BTreeSet<u32> = asked.into_iter().flat_map(|(_, lines)| lines).collect();
+        lines.extend(self.lines_where_asked(Some(Common::Eq), &holds_one));
         self.found_in("E-GPU-03", lines);
     }
 
     /// The lines at which a GPU body asks a type of which this holds for an interface, or for this one, each with the
-    /// node that asks; what the bare name of a `defop` asks, each call of it asks too (FN-05).
+    /// node that asks. What a `:where` asks there comes beside ([`Checker::lines_where_asked`]).
     fn asked_there(
         &mut self,
         interface: Option<Common>,
@@ -186,14 +188,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             if interface.is_some_and(|interface| interface != met.interface) {
                 continue;
             }
-            let mut places = vec![met.node];
-            if let Role::Bare { .. } = self.scoped.roles[met.node] {
-                places.extend(self.calls_of_the_value(met.node));
-            }
-            for place in places {
-                let lines = self.lines_where(met.of, met.node, place, holds);
-                found.push((place, lines));
-            }
+            found.push((met.node, self.lines_where(met.of, met.node, holds)));
         }
         found
     }
@@ -221,8 +216,7 @@ impl<'t, 'a> Checker<'t, 'a> {
         self.where_a_body_has("E-GPU-05", &fails);
         self.where_a_body_has("E-GPU-04", &makes);
         self.where_a_body_has("E-GPU-12", &sends);
-        let recursive = self.places.recursive.iter();
-        let recursive = recursive.filter_map(|body| body.line).collect();
+        let recursive = self.lines_of_what_calls_itself();
         self.found_in("E-GPU-06", recursive);
         self.where_a_body_has("E-SCHLEIFE-02", &endless);
         // Each `sequence` has a finding of its own (STEP-36).
@@ -269,10 +263,14 @@ impl<'t, 'a> Checker<'t, 'a> {
         let filters: Vec<usize> = filters.collect();
         let mut inits = scoped.inits.clone();
         inits.retain(|&init| tree.parent(init).is_some_and(&mut is_a_pool_there));
-        let there = [&self.places.written.bodies[..], &filters].concat();
-        let [bodies, of_inits] = self.per_element([&there, &inits]);
-        self.found_in("E-GPU-07", self.lines_in(&bodies, &native));
-        self.found_in("E-GPU-07", self.lines_in(&of_inits, &declared));
+        self.found_at("E-GPU-07", &native);
+        for (nodes, natives) in [(filters, native), (inits, declared)] {
+            if !nodes.is_empty() {
+                let bodies = self.per_element(&nodes, false).into_iter();
+                let bodies: Vec<GpuBody> = bodies.map(|of| of.body).collect();
+                self.found_in("E-GPU-07", self.lines_in(&bodies, &natives));
+            }
+        }
     }
 
     /// A finding in each line where a GPU body has a node that is `wanted`.
@@ -297,10 +295,10 @@ impl<'t, 'a> Checker<'t, 'a> {
     }
 
     /// E-TYP-09 where the delegate of a `generate` gives a list or a `String`, which is no texel (GPU-84): once in a
-    /// line, and only where nothing else is wrong with it.
+    /// line, and only where nothing else is wrong with it in each function that comes there, whoever gives it.
     fn lists_as_texels(&mut self, following: &OnceCell<Following<'t, 'a>>) {
-        let scoped = self.scoped;
-        for (id, role) in scoped.roles.iter().enumerate() {
+        let mut asked = Vec::new();
+        for (id, role) in self.scoped.roles.iter().enumerate() {
             let &Role::Generate { delegate, .. } = role else {
                 continue;
             };
@@ -309,63 +307,68 @@ impl<'t, 'a> Checker<'t, 'a> {
             if !self.types.is_function(of) || self.found.contains(&(self.line(id), MISFIT)) {
                 continue;
             }
-            let gives = *self
-                .types
-                .args(of)
-                .last()
-                .expect("a function gives something");
-            let is_a_string = self.types.now(gives) == STRING;
-            if is_a_string || self.types.name(gives) == Some(Name::List) {
-                let given = self.texel_given(delegate);
-                if !given.is_some_and(|given| self.has_a_code(given, following)) {
-                    self.report(MISFIT, self.line(id));
-                }
+            let args = self.types.args(of);
+            let gives = *args.last().expect("a function gives something");
+            if self.types.now(gives) == STRING || self.types.name(gives) == Some(Name::List) {
+                asked.push((id, delegate, gives));
             }
         }
-    }
-
-    /// The expression whose value a delegate gives, where the text shows its function: a `fn`, also behind names
-    /// or as the value of a `let`, or the `defop` that its bare name names (FN-05).
-    fn texel_given(&self, delegate: usize) -> Option<usize> {
-        let scoped = self.scoped;
-        let mut node = scoped.behind_names(delegate);
-        let mut seen = BTreeSet::new();
-        while let Role::Body { body, .. } = &scoped.roles[node]
-            && seen.insert(node)
-        {
-            node = scoped.behind_names(*body.last()?);
+        if asked.is_empty() {
+            return;
         }
-        match &scoped.roles[node] {
-            Role::Fn { body, .. } => body.last().copied(),
-            Role::Bare { defop, .. } => scoped.defops[*defop].body.last().copied(),
-            _ => None,
+        let delegates: Vec<usize> = asked.iter().map(|&(_, delegate, _)| delegate).collect();
+        let given = self.values_given_by(&delegates).into_iter();
+        for ((id, _, gives), values) in asked.into_iter().zip(given) {
+            // What gives something else is another fault (ADR-0182).
+            let is_wrong = |&&value: &&usize| {
+                let of = self.typ(value);
+                self.types.are_same(of, gives) || self.types.has_variable(of)
+            };
+            let wrong: Vec<usize> = values.iter().filter(is_wrong).copied().collect();
+            let values = if wrong.is_empty() { values } else { wrong };
+            let mut codes = values.iter();
+            let first = codes.find_map(|&value| match self.has_a_code(value, gives, following) {
+                Some(true) => None,
+                other => Some(other),
+            });
+            match first {
+                None if !values.is_empty() => {}
+                // Only this `generate` is left open; the next one is looked at.
+                Some(None) => self.leave_open(FLOW),
+                _ => self.report(MISFIT, self.line(id)),
+            }
         }
     }
 
     /// Whether something else is wrong with the `String` or the list that this expression in a GPU body gives: a
     /// `String` there or a list of no fixed length (GPU-41), a field (GPU-28), or that the list is made there
-    /// (GPU-29).
-    fn has_a_code(&mut self, node: usize, following: &OnceCell<Following<'t, 'a>>) -> bool {
-        if self.types.now(self.typ(node)) == STRING || self.is_a_path(node) {
-            return true;
+    /// (GPU-29). None where nobody knows whether a `Seq` arrives there.
+    fn has_a_code(
+        &mut self,
+        node: usize,
+        gives: Type,
+        following: &OnceCell<Following<'t, 'a>>,
+    ) -> Option<bool> {
+        let of = self.typ(node);
+        let is_a_variable = matches!(self.types.name(of), Some(Name::Rigid(_)));
+        let is_a_string = |of: Type| self.types.now(of) == STRING;
+        if is_a_string(of) || is_a_variable && is_a_string(gives) || self.is_a_path(node) {
+            return Some(true);
+        }
+        let is_a_list = |checker: &mut Self, of: Type| checker.types.name(of) == Some(Name::List);
+        let (mut loose, may_be_loose) = self.loose();
+        loose[node] |= may_be_loose[node] && !self.lines_where(of, node, &is_a_list).is_empty();
+        let followed = self.followed(following)?;
+        let some_open = Cell::new(false);
+        if !self.loose_lines(&loose, Some(followed), node, &some_open)?.is_empty() {
+            return Some(true);
         }
         let made = self.scoped.behind_names(node);
         if self.makes_one(made) && !self.lines_on_the_gpu(&[made]).is_empty() {
-            return true;
+            return Some(true);
         }
-        let (loose, _) = self.loose();
-        let of = match loose[node] && self.is_unclear(node) {
-            true => self.followed(following),
-            false => None,
-        };
-        let some_open = Cell::new(false);
-        let lines = self.loose_lines(&loose, of, node, &some_open);
-        if lines.is_none() || lines == Some(BTreeSet::new()) && some_open.get() {
-            // Only this `generate` is left open; the next one is looked at (GPU-84).
-            self.leave_open(FLOW);
-            return true;
-        }
-        lines.is_some_and(|lines| !lines.is_empty())
+        let is_open = some_open.get() || followed.may_get_what_nobody_follows(node);
+        (!is_open).then_some(false)
     }
 
     /// The finding in each line in which one of these nodes is reported.
@@ -470,8 +473,8 @@ impl<'t, 'a> Checker<'t, 'a> {
         let is_a_list = |checker: &mut Self, of: Type| checker.types.name(of) == Some(Name::List);
         for &id in typed {
             // One that only a call gives.
-            let there = self.lines_by_the_calls(self.typ(id), id, id, &is_a_list);
-            loose[id] |= may_be_loose[id] && !there.is_empty();
+            loose[id] |=
+                may_be_loose[id] && !self.lines_where(self.typ(id), id, &is_a_list).is_empty();
         }
         let is_first = |&id: &usize| loose[id] && !self.is_a_path(id) && !self.makes_one(id);
         let first: Vec<usize> = typed.iter().copied().filter(is_first).collect();
@@ -486,6 +489,17 @@ impl<'t, 'a> Checker<'t, 'a> {
         }
         let some_open = Cell::new(false);
         let lines = |id: usize| self.loose_lines(&loose, of, id, &some_open);
+        // The lines at which what a node gives on is reported, if a list arrives there of which nobody knows it.
+        let lines_open = |id: usize| {
+            let (mut todo, mut seen) = (vec![id], BTreeSet::new());
+            while let Some(id) = todo.pop() {
+                let mut parts = self.gives_on(id);
+                parts.retain(|&part| lines(part).is_none() && seen.insert(part));
+                todo.extend(parts);
+            }
+            let lines = seen.into_iter().map(|part| self.line(part));
+            lines.collect::<BTreeSet<u32>>()
+        };
         let (mut found, mut is_open) = (BTreeSet::new(), false);
         for (&id, before) in first.iter().zip(&gives_on) {
             let Some(here) = lines(id) else {
@@ -496,16 +510,18 @@ impl<'t, 'a> Checker<'t, 'a> {
                 continue;
             }
             // What it gives on is reported there, in a function for each call of its own.
-            let there: Option<Vec<_>> = before.iter().map(|&k| lines(k)).collect();
-            let Some(there) = there else {
+            let there = before.iter().filter_map(|&k| lines(k)).flatten();
+            let there: BTreeSet<u32> = there.collect();
+            let is_told = !there.is_empty() && self.places.is_there(id);
+            if is_told || before.iter().any(|&k| self.makes_one(k)) {
+                continue;
+            }
+            if lines_open(id).iter().any(|&line| line != self.line(id)) {
+                // It stands there or in this line, nobody knows.
                 is_open = true;
                 continue;
-            };
-            let there: BTreeSet<u32> = there.into_iter().flatten().collect();
-            let is_told = !there.is_empty() && self.places.is_there(id);
-            if !is_told && !before.iter().any(|&k| self.makes_one(k)) {
-                found.extend(here.difference(&there));
             }
+            found.extend(here.difference(&there));
         }
         if is_open || some_open.get() {
             self.leave_open(FLOW);
@@ -565,9 +581,9 @@ impl<'t, 'a> Checker<'t, 'a> {
                     functions.any(|of| self.scoped.naming_holes(of).any(is_outside))
                 };
                 let is_there = |k: usize| self.places.is_there(k);
-                let (at, is_open) = following?.unbounded(id, is_there, &may_be_called)?;
+                let (lines, is_open) = following?.unbounded(id, is_there, &may_be_called)?;
                 some_open.set(some_open.get() || is_open);
-                Some(at.into_iter().map(|k| self.line(k)).collect())
+                Some(lines)
             }
         }
     }
@@ -661,7 +677,7 @@ impl<'t, 'a> Checker<'t, 'a> {
         let is_a_map = |checker: &mut Self, of: Type| checker.types.name(of) == Some(Name::Map);
         let mut lines = BTreeSet::new();
         for &id in typed {
-            let here = self.lines_where(self.typ(id), id, id, &is_a_map);
+            let here = self.lines_where(self.typ(id), id, &is_a_map);
             if !here.is_empty() && !self.is_out_of_a_field(id) {
                 lines.extend(here);
             }
@@ -684,12 +700,9 @@ impl<'t, 'a> Checker<'t, 'a> {
             checker.types.now(of) != wanted
                 && checker.carries(of, |types, of| types.now(of) == wanted)
         };
-        let mut found: Vec<usize> = typed.to_vec();
-        found.retain(|&id| self.types.now(self.typ(id)) == wanted);
         let mut lines = others;
-        lines.extend(self.lines_on_the_gpu(&found));
         for &id in typed {
-            lines.extend(self.lines_by_the_calls(self.typ(id), id, id, &is_wanted));
+            lines.extend(self.lines_where(self.typ(id), id, &is_wanted));
         }
         for (_, there) in self.asked_there(None, &holds_one) {
             lines.extend(there);
@@ -701,12 +714,14 @@ impl<'t, 'a> Checker<'t, 'a> {
             let stands_beside = !there.is_empty()
                 && items.into_iter().any(|item| {
                     let of = self.typ(item);
-                    !self.lines_where(of, item, item, &is_wanted).is_empty()
+                    !self.lines_where(of, item, &is_wanted).is_empty()
                 });
             if !stands_beside {
                 lines.extend(there);
             }
         }
+        lines.extend(self.lines_where_asked(None, &holds_one));
+        lines.extend(self.lines_where_asked(None, &is_wanted));
         self.found_in(code, lines);
     }
 

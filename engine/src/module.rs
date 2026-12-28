@@ -270,6 +270,23 @@ pub(crate) fn as_written(value: &mut Value) {
     }
 }
 
+/// What a module says about the name that a word in it means.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Marks {
+    pub(crate) unseen: Option<Unseen>,
+    pub(crate) prefix: Option<Prefix>,
+}
+
+/// The module behind whose prefix a name stood that means what this module holds (MOD-21): the word is without the prefix
+/// now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Prefix {
+    /// One of the program: nothing that a form binds hides the name.
+    OfTheProgram,
+    /// One of the library: a definition of the program does not hide it either.
+    OfTheLibrary,
+}
+
 /// A word that means a name its module does not see.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Unseen {
@@ -290,8 +307,6 @@ pub(crate) enum Why {
     /// It has the prefix of a module of the library, and only the library says whether that module
     /// holds it (box `library`).
     Library,
-    /// It sees the name, and in the library: under a `count` that is no folder of the program (MOD-23).
-    OfTheLibrary,
 }
 
 /// What a name on the top level of a module names.
@@ -549,6 +564,7 @@ struct Words {
     /// Those that are written otherwise than in the text.
     written: HashMap<usize, String>,
     unseen: HashMap<usize, Unseen>,
+    prefixes: HashMap<usize, Prefix>,
     /// Somewhere the model takes a word for something else, against the rules.
     has_a_fault: bool,
 }
@@ -558,7 +574,11 @@ impl Written {
     pub(crate) fn tree<'b, 'a: 'b>(&'b self, tree: &Tree<'a>) -> Tree<'b> {
         tree.of_these(&self.tops, |node| {
             let word = self.words.written.get(&node).map(String::as_str);
-            (word, self.words.unseen.get(&node).copied())
+            let marks = Marks {
+                unseen: self.words.unseen.get(&node).copied(),
+                prefix: self.words.prefixes.get(&node).copied(),
+            };
+            (word, marks)
         })
     }
 }
@@ -1289,8 +1309,8 @@ impl<'t, 'a> View<'t, 'a> {
     }
 
     /// The places under a call where a word names no definition of a module: the field of a record or of a
-    /// payload, the name of an island and of its entries, what a form reads, a port, a target, and the word that
-    /// begins a line of a `states`.
+    /// payload, the name of an island and of its outputs, what a form reads, a port, a target, the word that
+    /// begins a line of a `states`, and the name of a step behind `:step` (STEP-34).
     fn kept(&self, children: &[usize]) -> Vec<usize> {
         let tree = self.tree;
         // A field and a case begin with a word; what begins otherwise is none.
@@ -1308,8 +1328,7 @@ impl<'t, 'a> View<'t, 'a> {
                 named.collect()
             }
             Some("defisland") => {
-                let entries = entries(tree, children).into_iter();
-                let names = entries.filter_map(|entry| tree.children(entry).first().copied());
+                let names = names_of_entries(tree, children, ":out");
                 let name = children.get(1).copied();
                 (name.into_iter().chain(names).chain(self.unique(children))).collect()
             }
@@ -1325,6 +1344,9 @@ impl<'t, 'a> View<'t, 'a> {
                 let mut kept = self.unique(children);
                 kept.extend(children.get(2).filter(|_| head == Some("port")));
                 kept.extend(self.goals(children));
+                let steps = children.windows(2);
+                let steps = steps.filter(|pair| tree.leaf(pair[0]) == Some(":step"));
+                kept.extend(steps.map(|pair| pair[1]));
                 kept
             }
         }
@@ -1660,12 +1682,14 @@ impl<'a> Within<'_, '_, 'a> {
         let mut kept: HashSet<usize> = named.into_iter().flatten().collect();
         // The brackets that are no call.
         let mut plain: HashSet<usize> = HashSet::new();
+        // The names that the inputs of an island bind.
+        let mut binders: HashSet<usize> = HashSet::new();
         while let Some(place) = todo.pop() {
             let (node, stays) = (place.node, place.stays || kept.contains(&place.node));
             let children = match &tree.nodes()[node].item {
                 Item::Leaf(text) => {
                     if !stays {
-                        self.word(node, text, out);
+                        self.word(node, text, binders.contains(&node), out);
                     }
                     continue;
                 }
@@ -1680,18 +1704,20 @@ impl<'a> Within<'_, '_, 'a> {
             let mut within = Vec::new();
             if let Some(head) = head {
                 if head == "defisland" {
+                    binders.extend(names_of_entries(tree, children, ":in"));
                     let entries = entries(tree, children).into_iter();
                     let names = entries.filter_map(|entry| tree.children(entry).first());
                     own = Rc::new(names.map(|&name| self.view.text(name)).collect());
                 }
                 let goals = self.view.goals(children);
                 let mut names = Vec::new();
-                // No definition hides `defnative`: it is no name of the library and none that kern 1.3 names (DEFOP-08).
-                if head == DEFNATIVE && !is_no_call && !Bound::holds(bound.as_deref(), head) {
+                // Only a definition of the program could have this name, which it may not have (DEFOP-12).
+                let is_taken = self.is_taken(head, bound.as_deref());
+                if head == DEFNATIVE && !is_no_call && !is_taken {
                     kept.insert(children[0]);
                 }
                 // The name of a field is no form.
-                if !is_no_call && !self.is_taken(head, bound.as_deref()) {
+                if !is_no_call && !is_taken {
                     kept.extend(self.view.kept(children));
                     names = self.view.unique(children);
                     let brackets = no_calls(tree, node);
@@ -1701,20 +1727,10 @@ impl<'a> Within<'_, '_, 'a> {
                         goals.iter().for_each(|&goal| self.unique(goal, true, out));
                         // Maybe the pictures of a folder.
                         if let ("count", Some(&of)) = (head, children.get(1))
-                            && self.prefixed(of).is_some()
+                            && self.seen(of).is_some()
                         {
-                            if self.seen(of).is_some() {
-                                self.unique(of, true, out);
-                                kept.insert(of);
-                            }
-                            if self.is_of_the_library(of) {
-                                let mark = Unseen {
-                                    why: Why::OfTheLibrary,
-                                    prefixed: true,
-                                    unique: false,
-                                };
-                                out.unseen.insert(of, mark);
-                            }
+                            self.unique(of, true, out);
+                            kept.insert(of);
                         }
                     }
                     if matches!(head, "match" | "xfade") {
@@ -1771,8 +1787,9 @@ impl<'a> Within<'_, '_, 'a> {
         program.find(|u| u.index == module).copied()
     }
 
-    /// A word that is a name or a field path (LET-07).
-    fn word(&self, node: usize, text: &'a str, out: &mut Words) {
+    /// A word that is a name or a field path (LET-07). One that an input binds is written like every name that something
+    /// binds, whatever a module calls so (PORT-20).
+    fn word(&self, node: usize, text: &'a str, is_of_an_input: bool, out: &mut Words) {
         let Some(first) = self.view.path(node) else {
             return;
         };
@@ -1780,6 +1797,17 @@ impl<'a> Within<'_, '_, 'a> {
         let (word, why) = self.meaning(first);
         if word != first {
             out.written.insert(node, format!("{word}{rest}"));
+        }
+        if why.is_none() && word != first && is_prefixed(first) {
+            let prefix = first.split_once('/').expect("it has a prefix").0;
+            let of = match self.sight.library.contains_key(prefix) {
+                true => Prefix::OfTheLibrary,
+                false => Prefix::OfTheProgram,
+            };
+            out.prefixes.insert(node, of);
+        }
+        if is_of_an_input {
+            return;
         }
         let is_sought = match why {
             Some(why) => why == Why::Hidden,
@@ -1883,13 +1911,6 @@ impl<'a> Within<'_, '_, 'a> {
         is_seen.then_some(word)
     }
 
-    /// Whether this is a name behind the prefix of a module of the library, which holds it.
-    fn is_of_the_library(&self, node: usize) -> bool {
-        let prefix = self.prefixed(node).map(|(prefix, _)| prefix);
-        prefix.is_some_and(|prefix| self.sight.library.contains_key(prefix))
-            && (self.view.path(node)).is_some_and(|word| self.meaning(word).1.is_none())
-    }
-
     /// The prefix of the word at this node, and what stands behind it.
     fn prefixed(&self, node: usize) -> Option<(&'a str, &'a str)> {
         let text = self.view.tree.leaf(node).filter(|text| is_prefixed(text))?;
@@ -1941,11 +1962,22 @@ impl<'a> Within<'_, '_, 'a> {
 /// The entries `(name Typ :from i …)` in the vectors of the head of an island or of a device: each vector stands
 /// behind its word.
 fn entries(tree: &Tree<'_>, children: &[usize]) -> Vec<usize> {
+    entries_behind(tree, children, &[":in", ":out"])
+}
+
+/// Those in the vectors behind one of these words.
+fn entries_behind(tree: &Tree<'_>, children: &[usize], words: &[&str]) -> Vec<usize> {
     let pairs = children.windows(2);
-    let vectors = pairs.filter(|pair| matches!(tree.leaf(pair[0]), Some(":in" | ":out")));
+    let vectors = pairs.filter(|pair| tree.leaf(pair[0]).is_some_and(|word| words.contains(&word)));
     let entries = vectors.filter_map(|pair| tree.square(pair[1])).flatten();
     let is_an_entry = |entry: &usize| !tree.children(*entry).is_empty();
     entries.copied().filter(is_an_entry).collect()
+}
+
+/// The names of the entries behind this word.
+fn names_of_entries(tree: &Tree<'_>, children: &[usize], word: &str) -> Vec<usize> {
+    let entries = entries_behind(tree, children, &[word]).into_iter();
+    entries.map(|entry| tree.children(entry)[0]).collect()
 }
 
 /// The brackets under a form that are no call, whatever their first word is: a branch, a field, a case, a payload, an

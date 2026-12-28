@@ -286,11 +286,6 @@ impl<'s, 'a> Runs<'s, 'a> {
         places
     }
 
-    /// Of these the calls alone.
-    pub(crate) fn calls_of(&mut self, node: usize) -> Vec<usize> {
-        self.program.goes_to(node, &mut Vec::new()).0
-    }
-
     pub(crate) fn is_large(&self) -> bool {
         self.program.is_large()
     }
