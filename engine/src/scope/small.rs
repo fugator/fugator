@@ -55,6 +55,8 @@ pub(crate) struct Small<'x, 'a> {
     circles: OnceCell<Circles>,
     /// How many methods lie around the one that is looked at.
     depth: Cell<usize>,
+    /// Whether something is small to the model that is not ([`Within::misses`]).
+    misses: Cell<bool>,
 }
 
 /// The operators and the methods that lie in a circle of calls.
@@ -147,6 +149,12 @@ struct Within {
     least: usize,
     /// Those that ended before that.
     waiting: Vec<usize>,
+    /// Those of a circle that goes through a form, once it ended. Nothing more is known of them: from elsewhere the walk
+    /// may come to the form first, and then that comes back to itself.
+    unknown: HashSet<usize>,
+    /// Whether the walk came to such a circle from outside. That is not small (INCR-15), but the model looks into each
+    /// function once, and finds nothing there (#1016).
+    misses: bool,
 }
 
 impl Within {
@@ -156,6 +164,8 @@ impl Within {
             begun: HashMap::new(),
             least: usize::MAX,
             waiting: Vec::new(),
+            unknown: HashSet::new(),
+            misses: false,
         };
         if let Some(function) = function {
             within.begin(function);
@@ -165,6 +175,9 @@ impl Within {
 
     /// Whether the walk goes into this function: a second time it adds nothing.
     fn begin(&mut self, function: usize) -> bool {
+        if self.unknown.contains(&function) {
+            return false;
+        }
         if let Some(&place) = self.begun.get(&function) {
             self.least = self.least.min(place);
             return false;
@@ -174,21 +187,21 @@ impl Within {
         true
     }
 
-    /// Ends the innermost function: all that are known now. Where a circle goes through a form, none of them is: from
-    /// elsewhere the walk may come to the form first, and then that comes back to itself.
+    /// Ends the innermost function: all that are known now to compute nothing that is not small.
     fn end(&mut self, is_a_form: impl Fn(usize) -> bool) -> Vec<usize> {
         self.waiting.extend(self.open.pop());
         if self.least < self.open.len() {
             return Vec::new();
         }
         let is_a_circle = std::mem::replace(&mut self.least, usize::MAX) != usize::MAX;
-        let waiting = std::mem::take(&mut self.waiting);
-        match is_a_circle && waiting.iter().any(|&id| is_a_form(id)) {
+        let ended = std::mem::take(&mut self.waiting);
+        self.misses |= is_a_circle && ended.iter().any(|&id| is_a_form(id));
+        match self.misses {
             true => {
-                self.begun.retain(|id, _| !waiting.contains(id));
+                self.unknown.extend(ended);
                 Vec::new()
             }
-            false => waiting,
+            false => ended,
         }
     }
 }
@@ -266,7 +279,13 @@ impl<'x, 'a> Small<'x, 'a> {
             functions: RefCell::default(),
             circles: OnceCell::new(),
             depth: Cell::new(0),
+            misses: Cell::new(false),
         }
+    }
+
+    /// Whether the model took something for small that is not.
+    pub(crate) fn takes_for_small(&self) -> bool {
+        self.misses.get()
     }
 
     /// Where this function is named.
@@ -426,6 +445,9 @@ impl<'x, 'a> Small<'x, 'a> {
     fn look(&self, body: &[usize], function: Option<usize>) -> Result<bool, &'static str> {
         let mut within = Within::new(function);
         let found = self.look_through(body, &mut within);
+        if within.misses && found == Ok(false) {
+            self.misses.set(true);
+        }
         let mut functions = self.functions.borrow_mut();
         functions.extend(within.open.into_iter().map(|function| (function, found)));
         found
@@ -459,8 +481,11 @@ impl<'x, 'a> Small<'x, 'a> {
             match self.size_of(id)? {
                 Size::Small => {}
                 Size::NotSmall => return Ok(true),
-                // What comes back to itself is not small (INCR-18).
-                Size::OfThese(_) if within.open.contains(&id) => return Ok(true),
+                // What comes back to itself is not small (INCR-18). Of what the walk went through on the way that says nothing.
+                Size::OfThese(_) if let Some(at) = within.open.iter().position(|&of| of == id) => {
+                    within.open.truncate(at + 1);
+                    return Ok(true);
+                }
                 Size::OfThese(computed) => {
                     if within.begin(id) {
                         todo.push(Part::End);

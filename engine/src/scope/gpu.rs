@@ -4,6 +4,7 @@
 
 use std::collections::HashSet;
 
+use super::collections::without_a_type;
 use super::{Given, Kinds, Role, Scoped, Walk};
 use crate::collection::Operation;
 use crate::leaf::{self, Kind};
@@ -41,8 +42,17 @@ impl Walk<'_, '_> {
         };
         if self.out.roles.iter().any(is_there) {
             // Before the types are known, each `for-each` counts as if its body gave a value.
+            let kinds = super::kinds(self.tree, &self.out, |_| true);
             let sides = super::sides_of_pools(self.tree, &self.out, None);
-            let is_there = |pool: usize| sides[pool].only() == Some(Kinds::GPU_POOL);
+            let without_a_type = without_a_type(self.tree, &self.out);
+            // The sides say it only of what has the type of a pool.
+            let is_there = |pool: usize| {
+                let of = match without_a_type[pool] {
+                    true => kinds[pool],
+                    false => sides[pool],
+                };
+                of.only() == Some(Kinds::GPU_POOL)
+            };
             self.out.may_be_on_the_gpu = self.out.inside(&self.out.written_bodies(is_there));
         }
         // An operator that is not chosen yet may make a GPU body of what it gets (FIND-17).

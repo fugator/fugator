@@ -386,10 +386,13 @@ impl Checker<'_, '_> {
                 None if is_a_function => runs.goes_to(node),
                 None => vec![node],
             };
-            let is_large = runs.is_large();
             let on_top = places.into_iter().filter(|&place| runs.is_on_top(place));
             let on_top: Vec<usize> = on_top.collect();
-            let is_used_on_top = runs.is_on_top(used);
+            let is_used_on_top = match self.types.is_function(self.typ(used)) {
+                true => runs.goes_to(used).into_iter().any(|at| runs.is_on_top(at)),
+                false => runs.is_on_top(used),
+            };
+            let is_large = runs.is_large();
             self.places.runs = Some(runs);
             if is_large {
                 self.unstated.get_or_insert(LARGE);

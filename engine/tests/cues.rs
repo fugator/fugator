@@ -972,3 +972,40 @@ fn a_performance_tells_what_gave_nothing() {
     dropped.sort();
     assert_eq!(dropped, [at("(half)"), at("(raise \"{none}\")")]);
 }
+
+/// A fade mixes with the instance of `Lerp` of the type (CUE-24). Where that gives no value, nothing says what the Control
+/// does, and the program stops there instead of asking for ever (#1015, #1016).
+#[test]
+fn a_fade_that_gives_no_value_ends() {
+    let stop = |mixed: &str| {
+        let text = format!(
+            "(defrecord Lage (x Float))
+(instance Lerp Lage (lerp [a b w] {mixed}))
+(Control lage :default (Lage :x 0.0))
+(Cues M (Cue 1 :set {{lage (Lage :x 1.0)}} :fade 0.05))
+(let [l (control lage)] l.x)
+;; @ 0 (Go M)"
+        );
+        match run(&Program::new(&text), &Recording::of_block(&text, 6)) {
+            Outcome::Stop { reason, .. } => Some(reason),
+            Outcome::Values { .. } => None,
+            Outcome::Error { findings } => panic!("{text}: {findings:?}"),
+        }
+    };
+    for mixed in ["b", "(Lage :x (* w b.x))"] {
+        assert_eq!(stop(mixed), None, "{mixed}");
+    }
+    for nothing in ["_", "(raise \"nothing\")", "(at! [a] 4)"] {
+        for mixed in [
+            nothing.to_string(),
+            format!("(if (< w 0.5) {nothing} b)"),
+            format!("(if (< w 0.5) a {nothing})"),
+        ] {
+            assert_eq!(
+                stop(&mixed).as_deref(),
+                Some("fault of the model"),
+                "{mixed}"
+            );
+        }
+    }
+}

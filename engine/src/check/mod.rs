@@ -544,15 +544,7 @@ impl<'t, 'a> Checker<'t, 'a> {
         starts: HashMap<usize, Type>,
     ) -> Checker<'t, 'a> {
         let nodes = tree.nodes().len();
-        let mut counts: HashMap<(usize, &str), u32> = HashMap::new();
-        let place = |k: usize| {
-            let of = &scoped.bindings[k];
-            (of.form(), tree.leaf(of.name).unwrap_or(""))
-        };
         let bindings = scoped.bindings.len();
-        for k in 0..bindings {
-            *counts.entry(place(k)).or_insert(0) += 1;
-        }
         let form = |binding: usize| scoped.bindings[binding].form();
         let bound = scoped
             .uses
@@ -572,7 +564,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             bound: (0..bindings)
                 .map(|k| (scoped.bindings[k].expression, k))
                 .collect(),
-            twice: (0..bindings).map(|k| counts[&place(k)] > 1).collect(),
+            twice: scoped.bound_twice(tree),
             own: vec![None; bindings],
             names: Vec::new(),
             met: vec![false; bindings],

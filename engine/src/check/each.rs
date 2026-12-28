@@ -694,7 +694,7 @@ impl Checker<'_, '_> {
             }
         }
         let every_tick = rates::every_tick(&small);
-        if is_unstated || small.follows_one_of_two() {
+        if is_unstated || small.follows_one_of_two() || small.takes_for_small() {
             self.unstated.get_or_insert(FAULT);
         }
         if every_tick.is_large {
