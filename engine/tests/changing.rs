@@ -737,12 +737,15 @@ fn a_recording_is_no_module() {
     }
 }
 
+/// Files of a folder, each with its name and its text.
+type Beside<'a> = &'a [(&'a str, &'a str)];
+
 /// Which files a program gets beside its own, from a folder with these.
 #[test]
 fn a_file_is_the_module_that_it_is_whole() {
     let bild = "(module bild)\n(defenum Sky (Night) (Dawn))";
     let ton = "(module ton)\n(def laut 1.0)";
-    let cases: &[(&str, &[(&str, &str)], &[&str])] = &[
+    let cases: &[(&str, Beside, &[&str])] = &[
         // What divides a block divides no file, and a string is no form.
         (
             "(use bild ton)",
