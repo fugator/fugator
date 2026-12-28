@@ -1,4 +1,4 @@
-# Scratch, never to be merged: drawing on the GPU on Windows, for #1089.
+# Scratch, never to be merged: drawing on the GPU on Windows, for #1112.
 name: gpu-probe
 on:
   push:
@@ -29,5 +29,6 @@ jobs:
           for f in dreiecke500 striche20 verlauf20 tiefe20; do TIMES=1 timeout 300 $p ../../../probe/$f.fuga 1280 720 4 | cut -c 1-300; done
           timeout 600 $p scenes 100 180 | cut -c 1-3000; REFUSED=1 NET=colors timeout 400 $p scenes 300 900 | cut -c 1-3000
           for net in 1 level floor groups deep rims tiny; do NET=$net timeout 300 $p scenes 1 150 | cut -c 1-3000; done
+          NET=texts timeout 600 $p scenes 1 700 | tail -2 | cut -c 1-3000
           for mode in mesh scale far; do MODE=$mode timeout 300 $p scenes 1 80 | cut -c 1-3000; done
           for f in near noise noisemove a5 stands-still-084 stands-still-117; do timeout 300 $p ../../../probe/rev2/$f.fuga 320 180 2 | cut -c 1-300; done
