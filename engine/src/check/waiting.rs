@@ -282,6 +282,12 @@ pub(super) enum Later<'a> {
         of: Type,
         node: usize,
     },
+    /// What a cue or a preset gives to a Control of this type (CUE-10).
+    Stands {
+        want: Type,
+        got: Type,
+        node: usize,
+    },
     /// What `texel` and `sample` read of a raster.
     TexelOf {
         got: Type,
@@ -451,6 +457,7 @@ impl Later<'_> {
                 | Later::Heard { .. }
                 | Later::Told { .. }
                 | Later::Argument { .. }
+                | Later::Stands { .. }
                 | Later::Chosen { .. }
                 | Later::NoFunction { .. }
                 | Later::Kept { .. }
@@ -514,6 +521,7 @@ impl<'a> Checker<'_, 'a> {
                 }
             }
             Later::Chosen { got: of, .. }
+            | Later::Stands { want: of, .. }
             | Later::NoFunction { of, .. }
             | Later::Place { of, .. }
             | Later::Events { of, .. }
@@ -986,6 +994,7 @@ impl<'a> Checker<'_, 'a> {
             Later::Mixed { of, node, call } => self.mixes(of, node, call),
             Later::PartsOfAMix { of } => self.parts_of_a_mix(of),
             Later::Presented { of, node } => self.is_shown(of, node),
+            Later::Stands { want, got, node } => _ = self.expect(want, got, node, MISFIT),
             Later::Shown { of, node } => self.has_a_text(of, node),
             Later::Place { of, node } => self.is_a_place(of, node),
             Later::Events { of, node } => self.are_events(of, node),

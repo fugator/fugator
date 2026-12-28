@@ -254,6 +254,11 @@ pub trait Host {
     /// (DEVICE-12).
     fn passes_by(&mut self, _device: &str, _message: &Message) {}
 
+    /// Cues or controls of the desk that turn, and no line of their own since, have moved the faders of these Controls to
+    /// these values since the last tick of `main` (CUE-23, CUE-24, CUE-40): a desk that shows where its faders stand
+    /// shows them there. Each comes with its name, before the next such tick is given.
+    fn moves(&mut self, _faders: Vec<(&str, Value)>) {}
+
     /// The entries of the `Serial` of this name do not take a line: it has more words than there are entries, or
     /// fewer, or one does not fit (DEVICE-07).
     fn leaves_out(&mut self, _device: &str, _line: &str) {}
@@ -374,7 +379,7 @@ pub fn play(
         });
         let happens = happens.map_err(|halt| halt.reason)?;
         let mut happens = happens.into_iter();
-        happens.try_for_each(|of| show.take(of, &version.scoped, &version.checked))
+        happens.try_for_each(|of| show.take(of, version))
     };
     let mut takes = |version: &Version<'_>, show: &mut Show, k: u64, incoming: &Incoming| {
         let mut one = |line: String| {
@@ -421,7 +426,7 @@ pub fn play(
                 let output = device.output(entry).ok_or(NO_LINE);
                 let judged = output.and_then(|output| {
                     let happens = Happens::delivered(k, number, output, value);
-                    show.take(happens, scoped, &version.checked)
+                    show.take(happens, version)
                 });
                 Some((line, judged))
             }
@@ -555,7 +560,7 @@ fn stands(
         let (says, judged) = match line {
             Ok((says, value)) => {
                 let happens = Happens::stands(k, number, content, value);
-                (says, show.take(happens, scoped, &version.checked))
+                (says, show.take(happens, version))
             }
             Err(reason) => ("what stands in its file".to_string(), Err(reason)),
         };
@@ -608,7 +613,7 @@ fn shows(
     let says = medium.map_or_else(|| ":unreadable".to_string(), Medium::line);
     let value = medium.map(|medium| Value::Medium(Arc::new(medium.clone())));
     let happens = Happens::stands(k, number, content, value);
-    let judged = show.take(happens, &version.scoped, &version.checked);
+    let judged = show.take(happens, version);
     Some(Judged::Lines(vec![(format!("{name} {says}"), judged)]))
 }
 
@@ -627,7 +632,7 @@ fn sees(
     let judged = line.and_then(|line| {
         let value = Value::Medium(Arc::new(Medium::seen(Arc::clone(picture))));
         let happens = Happens::delivered(k, number, output, value);
-        show.take(happens, &version.scoped, &version.checked)?;
+        show.take(happens, version)?;
         Ok(line)
     });
     Some(Judged::Lines(vec![match judged {
