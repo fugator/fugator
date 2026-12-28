@@ -89,6 +89,13 @@ impl Areas {
         *self = Areas::default();
     }
 
+    /// Brings an area to the front, if it lies behind another one.
+    pub fn brings(&mut self, area: Area) {
+        if let Some(tree) = &mut self.tree {
+            tree.make_active(|_, tile| matches!(tile, Tile::Pane(of) if *of == area));
+        }
+    }
+
     /// Shows each of these areas where it is, and takes what one does with them. Any other has nothing to show just now:
     /// it is not seen, and comes back where it was.
     pub fn show(&mut self, ui: &mut Ui, seen: &[Area], mut shows: impl FnMut(Area, &mut Ui)) {

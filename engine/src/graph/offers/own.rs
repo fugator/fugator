@@ -8,6 +8,7 @@ use super::{Input, Item};
 use crate::edit::module_at;
 use crate::leaf::{Initial, initial};
 use crate::meaning::{Meaning, Meanings};
+use crate::module::carried;
 use crate::read::{self, Tree, is_space};
 
 /// What reads a declaration with this head: the node with its name.
@@ -38,7 +39,8 @@ fn modules(text: &str) -> Option<Vec<(Range<usize>, Module<'_>)>> {
         let own = &text[range.clone()];
         let tree = read::read(own).ok()?;
         let names = tree.tops().iter().filter_map(|&top| match tree.head(top) {
-            Some("module") => tree.name(*tree.children(top).get(1)?),
+            // It can have points in it.
+            Some("module") => tree.leaf(*tree.children(top).get(1)?),
             _ => None,
         });
         let name = names.into_iter().next();
@@ -66,6 +68,23 @@ pub(super) fn items(text: &str, at: usize) -> Vec<Item> {
 /// All nodes that the program defines, those of the module first in which this byte of its text stands.
 pub(super) fn all(text: &str, at: usize) -> Vec<Item> {
     gathered(text, at, false)
+}
+
+/// The names of what the other modules define that the one of this place uses, as it writes them: those of declarations and
+/// types, too, which are no node.
+pub(super) fn names(text: &str, at: usize) -> Vec<String> {
+    let modules = modules(text).unwrap_or_default();
+    let is_there = |(range, _): &&(Range<usize>, _)| range.start <= at && at <= range.end;
+    let own = modules.iter().find(is_there);
+    let mut found = Vec::new();
+    for used in own.iter().flat_map(|(_, of)| of.uses()) {
+        for (_, module) in used.of(&modules) {
+            let names = module.names().into_iter();
+            let names = names.filter(|name| used.shows(name));
+            found.extend(names.map(|name| format!("{}{name}", used.prefix)));
+        }
+    }
+    found
 }
 
 /// These nodes, with those or without that lead back to the operator around the place.
@@ -251,6 +270,21 @@ impl<'t> Module<'t> {
             }
         }
         names
+    }
+
+    /// The names of all that it defines and declares and that other modules can see, but for those of signs, which stand in
+    /// no module. A case or a method is hidden with what it belongs to (MOD-28, MOD-29).
+    fn names(&self) -> Vec<&'t str> {
+        let private = self.private();
+        let tops = self.tree.tops().iter();
+        let named = tops.flat_map(|&top| carried(&self.tree, top));
+        let shown = named.filter(|(name, owner)| {
+            let is_hidden = |of: &str| private.contains(of);
+            name.starts_with(char::is_alphabetic)
+                && !is_hidden(name)
+                && !owner.is_some_and(is_hidden)
+        });
+        shown.map(|(name, _)| name).collect()
     }
 
     /// The nodes that it defines, as far as their names are among these.
