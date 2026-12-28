@@ -774,12 +774,13 @@ impl<'x, 'a> Small<'x, 'a> {
                 return false;
             }
             if self.out.has_two_definitions(node) {
-                // Such a call may have handed the native operator to a GPU body (GPU-88).
-                let has_a_native = || {
-                    let mut roles = self.out.roles.iter();
-                    roles.any(|role| matches!(role, Role::Native(_)))
+                // Such a call may have handed the native operator to a pool on the GPU (GPU-88).
+                let has = |is_one: fn(&Role) -> bool| self.out.roles.iter().any(is_one);
+                let is_handed_on = || {
+                    has(|role| matches!(role, Role::Native(_)))
+                        && has(|role| matches!(role, Role::Pool { .. }))
                 };
-                let is_there = is_looked_for || !self.bodies.is_empty() || has_a_native();
+                let is_there = is_looked_for || !self.bodies.is_empty() || is_handed_on();
                 return is_there || self.defined_as(node).any(matters);
             }
             // A second definition stands in the first one: a body there gets what the call hands over.
