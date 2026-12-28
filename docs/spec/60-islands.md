@@ -296,8 +296,11 @@ class Clock:
 >>> samples.begins(300), samples.begun(samples.time(300)), samples.begun(samples.time(511)), samples.begun(samples.time(512))
 (1354752000, 512, 512, 768)
 >>> late = Clock(100, block=4, stands=((SECOND // 25, SECOND // 10),))     # the block of ticks 4 to 7 waits until the one of 8 to 11 is due
->>> [late.next_run(k) for k in range(3, 13)], late.left_out(8), raster.catchup
-([3, 8, 8, 8, 8, 8, 9, 10, 11, 12], 4, 0)
+>>> [late.next_run(k) for k in range(3, 13)], late.left_out(8), late.left_out(7), raster.catchup
+([3, 8, 8, 8, 8, 8, 9, 10, 11, 12], 4, 4, 0)
+>>> asleep = Clock(120, stands=((0, SECOND // 20),))                       # it stands from its first tick on
+>>> [asleep.begun(asleep.time(k)) for k in (0, 5, 6)]
+[0, 0, 7]
 ```
 
 ![[ISLAND-20]]

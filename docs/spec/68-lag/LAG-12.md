@@ -33,6 +33,19 @@ Ein nachgeholter Tick vor T rechnet noch die alte Fassung. `welt` hat hier 120 H
 (port welt n)
 ```
 
+Was vor T ausfiel, holt auch eine neue Fassung nicht nach, die weiter zurück aufholen darf. `welt` steht hier ab ihrem Tick 2 mit allem anderen für eine Zehntelsekunde, und der Swap fällt auf ihren Tick 6. Die alte Fassung holte höchstens zwei Ticks nach; die neue rechnet die Ticks ab 6, und 2 bis 5 fehlen:
+
+```fuga clean value=0,10,12,14
+(defisland welt :tick 120 :max-catchup 0.02 :out [(n Int :init 0)]
+  (let [n (+ (prev n 0) 1)] (send n -> n)))
+(port welt n)
+;; @ 2 :stands 0.1
+;; === swap 3
+(defisland welt :tick 120 :max-catchup 1.0 :out [(n Int :init 0)]
+  (let [n (+ (prev n 0) 1)] (send n -> n)))
+(port welt n)
+```
+
 Was die alte Fassung gelesen hat, liest die neue nicht noch einmal, auch wenn sie in einem anderen Takt rechnet. Das eine Go zählt einmal:
 
 ```fuga clean value=0,0,0,1,1,1

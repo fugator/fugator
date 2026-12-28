@@ -109,3 +109,10 @@ def display_clock(islands, text=None):
 
 BEGUN.append(display_clock)
 ```
+
+Steht die Rate von Anfang an fest, beginnt der Bildtakt mit ihr und wechselt nicht erst zu ihr:
+
+```pycon
+>>> islands_of(read('(Venue Foyer (Output wand :display 1 :rate 30)) (output wand (pixels 1 1))')).clock('main')
+Clock(rate=30, step=1, block=1, turns=(), stands=(), catchup=0, screen=True)
+```

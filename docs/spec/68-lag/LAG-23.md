@@ -57,7 +57,7 @@ def picture_rate(written, screen):
         num, den = written or screen or (DISPLAY.rate, DISPLAY.step)
     else:
         pictures, ticks = screen[0] * written[1], written[0] * screen[1]     # over one denominator
-        times = (2 * pictures + ticks - 1) // (2 * ticks)
+        times = round(pictures / ticks)
         num, den = (screen[0], screen[1] * times) if times and 100 * abs(pictures - times * ticks) <= pictures else written
     return num // math.gcd(num, den), den // math.gcd(num, den)
 ```

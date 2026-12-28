@@ -35,7 +35,7 @@ Es gilt für den ganzen Weg, auch wenn die Zahl in einem `*` davor steht:
 
 In ein Loch daneben kann sie noch kommen ([[FIND-17]]):
 
-```fuga unfinished=1
+```fuga clean unfinished=1
 (let [x (max 0.1 (* 0.9 _ (prev x 1.0)))] x)
 ```
 

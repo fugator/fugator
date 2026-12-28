@@ -106,3 +106,14 @@ Das gilt auch ohne Rückstand, wo eine Periode länger ist als `:max-dt`: In ein
 >>> island_values('(defisland a :tick 5 [(seconds tick-dt) (round-int (* 5.0 (seconds (time-true true))))])', 'a', 4)
 [(0.10000000149011612, 0), (0.10000000149011612, 1), (0.10000000149011612, 2), (0.10000000149011612, 3)]
 ```
+
+Auch eine Island mit `:resume true`, die ein Neustart weiterrechnen lässt, zählt von ihrem letzten Tick an ([[STORE-26]]). `a` steht hier bis genau zu ihm und rechnet dann ihren Tick 4:
+
+```pycon
+>>> [value for value, effects in run_session("""(defisland a :tick 60 :resume true :max-catchup 0 :out [(t Int :init 0)]
+...   (send (round-int (* 60.0 (seconds (time-true true)))) -> t))
+... (port a t)
+... ;; @ 2 a :stands 0.05
+... ;; === restart 4""", 7)]
+[0, 0, 0, 0, 0, 4, 5]
+```

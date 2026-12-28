@@ -60,7 +60,7 @@ Schreibt `main` noch an gar keinen, ist nichts falsch: Wer mit der `Venue` begin
 
 In ein Loch vor dem ersten kann noch ein `output` kommen, das ihm zuvorkommt, und in eines danach der Aufruf eines Operators, der weiter oben schreibt; dann ist noch offen, welcher der erste wird ([[FIND-17]]):
 
-```fuga unfinished=4
+```fuga clean unfinished=4
 (Venue Foyer
   (Output wand :display 1)
   (Output boden :display 2 :rate 30))
@@ -76,7 +76,7 @@ _
 (output wand (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
 ```
 
-```fuga unfinished=6
+```fuga clean unfinished=6
 (Venue Foyer
   (Output wand :display 1)
   (Output boden :display 2 :rate 30))
@@ -146,6 +146,6 @@ def rate_of_the_first(facts):
             continue
         if not is_rate(written):
             yield Finding('E-GERAET-02', node.line, f'hinter :rate steht eine Zahl über 0, nicht {text_of(written)}')
-        elif first is not None and not is_blank(node.items[1]) and node.items[1].text != first and not may_write_first(facts):
+        elif first is not None and node.items[1].text != first and not may_write_first(facts):
             yield Finding('E-GERAET-02', node.line, f':rate gibt den Bildtakt nur am ersten Output, an den main schreibt, nicht an {node.items[1].text}')
 ```
