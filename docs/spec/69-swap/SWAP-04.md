@@ -170,7 +170,116 @@ Wandern zwei desselben Namens, findet der Swap jeden zuerst über seinen Text, w
 (defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) s)] n))
 ```
 
-Hat Fassung B den Operator noch in seinem Modul und dazu einen gleichnamigen in einem anderen, ist der andere nicht derselbe. Die Zelle ist verloren ([[SWAP-12]]), und ohne `confirm` lehnt der Swap ab:
+Haben beide denselben Text, entscheidet, wie sie aufgerufen werden. `(x/zaehler t)` und `(y/zaehler 1)` stehen unverändert in Fassung B, also hält jeder seine Zelle, 6 und 3:
+
+```fuga clean value=101,203,306,100410,100515
+(module haupt)
+(use a :as x)
+(use c :as y)
+(let [t (+ (prev t 0) 1)]
+  (+ (x/zaehler t) (* 100 (y/zaehler 1))))
+;; ---
+(module a)
+(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) s)] n))
+;; ---
+(module c)
+(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) s)] n))
+;; === swap 3
+(module haupt)
+(use b :as x)
+(use d :as y)
+(let [t (+ (prev t 0) 1)]
+  (+ (x/zaehler t) (* 100 (y/zaehler 1)) 100000))
+;; ---
+(module d)
+(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) s)] n))
+;; ---
+(module b)
+(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) s)] n))
+```
+
+Hier wird aus beiden einer, und jeder Aufruf behält seine Zelle:
+
+```fuga clean value=11,22,33,144,155
+(module haupt)
+(use a :as x)
+(use c :as y)
+(+ (x/zaehler 1) (y/zaehler 10))
+;; ---
+(module a)
+(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) s)] n))
+;; ---
+(module c)
+(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) s)] n))
+;; === swap 3
+(module haupt)
+(use c)
+(+ (zaehler 1) (zaehler 10) 100)
+;; ---
+(module c)
+(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) s)] n))
+```
+
+Steht unter dem alten Namen in Fassung B ein anderer Operator, ist er nicht der gewanderte. `a` definiert hier `zaehler` und `Stand` neu, und beide aus `b` sind die alten. So bleibt es auch beim nächsten Swap:
+
+```fuga clean value=1,2,30,40,500,600
+(module haupt)
+(use a)
+(zaehler 1)
+;; ---
+(module a)
+(defrecord Stand (n Int))
+(defop zaehler [(s Int)] -> Int
+  (let [z (Stand :n (+ (let [v (prev z (Stand :n 0))] v.n) s))] z.n))
+;; === swap 2
+(module haupt)
+(use b)
+(use a :as x)
+(* 10 (zaehler 1))
+;; ---
+(module b)
+(defrecord Stand (n Int))
+(defop zaehler [(s Int)] -> Int
+  (let [z (Stand :n (+ (let [v (prev z (Stand :n 0))] v.n) s))] z.n))
+;; ---
+(module a)
+(defrecord Stand (n Int) (m Int))
+(defop zaehler [(s Int)] -> Stand (Stand :n s :m 0))
+;; === swap 4
+(module haupt)
+(use b)
+(use a :as x)
+(* 100 (zaehler 1))
+;; ---
+(module b)
+(defrecord Stand (n Int))
+(defop zaehler [(s Int)] -> Int
+  (let [z (Stand :n (+ (let [v (prev z (Stand :n 0))] v.n) s))] z.n))
+;; ---
+(module a)
+(defrecord Stand (n Int) (m Int))
+(defop zaehler [(s Int)] -> Stand (Stand :n s :m 0))
+```
+
+Ein `defop`, der sich ändert und wandert, ist ein anderer. Die Zelle ist verloren ([[SWAP-12]]), und ohne `confirm` lehnt der Swap ab:
+
+```fuga clean value=1,2,3,4,5
+(module haupt)
+(use a)
+(zaehler 1)
+;; ---
+(module a)
+(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) s)] n))
+;; === swap 3
+(module haupt)
+(use b)
+(zaehler 1)
+;; ---
+(module b)
+(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) (* 10 s))] n))
+```
+
+Hat Fassung B den Operator noch, wie er war, in seinem Modul und dazu einen gleichnamigen in einem anderen, ist der andere eine Kopie und nicht derselbe. Auch hier ist die Zelle verloren:
 
 ```fuga clean value=1,2,3,4,5,6
 (module haupt)

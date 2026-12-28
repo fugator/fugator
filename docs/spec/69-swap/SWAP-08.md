@@ -85,7 +85,7 @@ Eine Instanz unter `_` hat keine Bindung, die ihre Stelle nennen könnte; ihre S
   2)
 ```
 
-Kommt in ein Modul eine Definition dazu, ändert das keine Stelle. Das `let` in der Island bindet `k` wie vorher, auch wenn `buehne` jetzt einen `defop` dieses Namens hat, und ebenso heißt ein Eingang, wie er hieß:
+Dass ein Modul dazukommt oder in ein Modul eine Definition, ändert keine Stelle. Das `let` in der Island bindet `k` wie vorher, auch wenn `buehne` jetzt einen `defop` dieses Namens hat, und ebenso heißt ein Eingang, wie er hieß:
 
 ```fuga clean value=0,1,2,3,40,50
 (module haupt)
@@ -146,6 +146,58 @@ Ebenso bleibt eine Typvariable, was sie ist ([[TYPE-08]]):
 (module buehne)
 (defop s [] -> Int 1)
 (defop erster [(x s)] -> s (let [y (prev y x)] y))
+```
+
+Hier steht ein neues Modul vor dem alten, und `fx.summe` und sein Record sind dieselben:
+
+```fuga clean value=1,3,6,100,150,210
+(module haupt)
+(use fx.summe)
+(let [j (+ (prev j 0) 1)
+      p (summe j)]
+  p.n)
+;; ---
+(module fx.summe)
+(defrecord P (n Int))
+(defop summe [(x Int)] -> P
+  (let [q (P :n (+ (let [r (prev q (P :n 0))] r.n) x))] q))
+;; === swap 3
+(module haupt)
+(use neu fx.summe)
+(let [j (+ (prev j 0) 1)
+      p (summe j)]
+  (* 10 p.n))
+;; ---
+(module neu)
+(defop k [] -> Int 1)
+;; ---
+(module fx.summe)
+(defrecord P (n Int))
+(defop summe [(x Int)] -> P
+  (let [q (P :n (+ (let [r (prev q (P :n 0))] r.n) x))] q))
+```
+
+Und hier bekommt ein Programm aus einem Modul sein zweites:
+
+```fuga clean value=1,3,6,100,150,210
+(defrecord P (n Int))
+(defop summe [(x Int)] -> P
+  (let [q (P :n (+ (let [r (prev q (P :n 0))] r.n) x))] q))
+(let [j (+ (prev j 0) 1)
+      p (summe j)]
+  p.n)
+;; === swap 3
+(module haupt)
+(use neu)
+(defrecord P (n Int))
+(defop summe [(x Int)] -> P
+  (let [q (P :n (+ (let [r (prev q (P :n 0))] r.n) x))] q))
+(let [j (+ (prev j 0) 1)
+      p (summe j)]
+  (* 10 p.n))
+;; ---
+(module neu)
+(defop k [] -> Int 1)
 ```
 
 ## Modell
