@@ -119,6 +119,7 @@ impl<'t> Walk<'t, '_, '_> {
             branch,
             reader,
             slower: self.slower(instance, id),
+            name: None,
         };
         let given = self.given(instance, args, active);
         self.enter(at, callee, given, active)?;

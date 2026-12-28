@@ -335,6 +335,7 @@ impl<'t> Walk<'t, '_, '_> {
             branch: None,
             reader: None,
             slower: frame.slower().cloned(),
+            name: None,
         };
         let callee = self.make(place, of, lanes.len())?;
         self.calls(place, callee);

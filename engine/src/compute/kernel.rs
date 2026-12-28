@@ -167,7 +167,7 @@ pub(super) struct Callee {
     pub(super) around: Around,
     pub(super) entered: Entered,
     pub(super) slower: Option<Slower>,
-    /// The call that calls it here, where that is no delegate and no function of an operation.
+    /// The call that calls it here, or the bare name of an operator, which stands for one there (RAND-11).
     pub(super) call: Option<Caller>,
 }
 
@@ -188,7 +188,7 @@ pub(super) struct Body {
     pub(super) around: Around,
     pub(super) entered: Entered,
     pub(super) slower: Option<Slower>,
-    /// The call of the operator that it is the body of; none for a `fn` and where none leads to it.
+    /// The call of the operator that it is the body of, or the bare name of that; none for a `fn`.
     pub(super) call: Option<Caller>,
     /// Where it has state for each element of a pool; none for any other body.
     pub(super) state: Option<State>,
@@ -416,7 +416,7 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
             around: Around::Outside(of.origin.instance, of.lane),
             entered: Entered::Outside(context.map(|of| of.map(|(key, lanes)| (key, lanes[0])))),
             slower: (callee.slower).map(|(key, lanes)| Slower::Outside(key, lanes[0])),
-            call: None,
+            call: (callee.name).map(|name| Caller::Outside((of.origin.instance, name))),
         })
     }
 }
@@ -1809,14 +1809,15 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         (base, types): (usize, Types),
         (branch, reader): (Option<usize>, Option<usize>),
     ) -> Callee {
-        let (body, _) = at;
+        let (body, node) = at;
+        let is_a_name = matches!(self.walk.scoped.roles[node], Role::Bare { .. });
         Callee {
             base,
             types: Rc::new(types),
             around: Around::Body(body),
             entered: self.context(body, branch, reader),
             slower: self.slower(at),
-            call: None,
+            call: is_a_name.then_some(Caller::Body(at)),
         }
     }
 
