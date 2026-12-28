@@ -1130,6 +1130,49 @@ fn a_voice_goes_on_with_and_without_a_place() {
     assert!(both.clone().count() > 2 && both.clone().all(is_one));
 }
 
+/// Under `Panic` an output for sound gets the same voices, each of which goes on where it is, and none is heard (CUE-49,
+/// CUE-50).
+#[test]
+fn panic_silences_every_voice() {
+    let folder = Folder::new("panic");
+    folder.write("a.wav", "Sound 30.0");
+    let text = "(Sound a :file \"a.wav\")\n(AudioOut boxen)\n(output boxen (* 0.5 (audio a)))";
+    let is_on = |tick: &Told| matches!(tick, Told::Tick { shown, .. } if shown.is_dark);
+    let told = folder.performed_with(text, LONG, |told, lines, _| {
+        let line = match told
+            .iter()
+            .filter(|of| matches!(of, Told::Tick { .. }))
+            .count()
+        {
+            4 | 9 => "(Panic)",
+            14 => END,
+            _ => return,
+        };
+        if matches!(told.last(), Some(Told::Tick { .. })) {
+            lines.send(Ok(line.to_string())).unwrap();
+        }
+    });
+    let dark: Vec<bool> = told
+        .iter()
+        .filter(|of| matches!(of, Told::Tick { .. }))
+        .map(is_on)
+        .collect();
+    assert_eq!(dark.chunk_by(|a, b| a == b).count(), 3, "{dark:?}");
+    let played = folder.media.played.lock().unwrap();
+    let voices: Vec<_> = played.iter().map(|of| &of.voices[0]).collect();
+    // In its first tick the voice only waits.
+    assert!(
+        voices[1..]
+            .iter()
+            .all(|of| of.does == Does::Plays && of.voice == voices[0].voice)
+    );
+    let mut goes_on = voices[1..].windows(2);
+    assert!(goes_on.all(|two| two[1].place > two[0].place));
+    let silent: Vec<bool> = voices.iter().map(|of| of.factor[1] == 0.0).collect();
+    // From the tick of `show` on in which the line comes, which may lie between two of `main`.
+    assert_eq!(silent.chunk_by(|a, b| a == b).count(), 3, "{silent:?}");
+}
+
 /// DEVICE-98, FILE-23: in a tick in which one voice has a factor that is not finite all of them become silent, and
 /// louder again behind it, as they do where the program says so.
 #[test]

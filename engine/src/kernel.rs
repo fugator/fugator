@@ -704,4 +704,12 @@ impl<'d> By<'d> {
             By::Device(device) => device.takes_channels(),
         }
     }
+
+    /// How the CPU computes what does not go to the device.
+    pub(crate) fn on_the_cpu(&self) -> Blocks {
+        match self {
+            By::Cpu(blocks) => *blocks,
+            By::Device(_) => Blocks::default(),
+        }
+    }
 }

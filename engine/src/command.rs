@@ -16,7 +16,7 @@ use crate::light::Falls;
 use crate::lighting::Devices;
 use crate::media::Played;
 use crate::message::words;
-use crate::midi::{Keys, Synths};
+use crate::midi::{Desks, Keys, Synths};
 use crate::mode::Mode;
 use crate::osc::Message;
 use crate::picture::{NO_RASTER, NO_VALUE, Picture};
@@ -25,7 +25,7 @@ use crate::play::{
     begins_at,
 };
 use crate::project::Project;
-use crate::shown::{readable_value, shortened_value, tame};
+use crate::shown::{readable_value, shortened_value, shown_value, tame};
 use crate::typeface::{Face, Faces};
 use crate::unfinished::{Lacking, Unfinished, unfinished};
 use crate::zone::follows::{self, Follows};
@@ -139,11 +139,35 @@ pub struct Shown {
     /// The output that got this picture in this tick, where one was to be taken: `main` for the value of a program that
     /// gives nothing to an output. None where a picture of before still stands there.
     pub given: Option<String>,
+    /// Whether `Panic` is on, so that the picture is black (CUE-49).
+    pub is_dark: bool,
 }
 
 /// What keeps the picture of a tick, by the number of the tick, counted from 1: it says where the
 /// picture is, if the answer is to name it, or why it cannot be kept.
-pub type Keep<'k> = &'k mut dyn FnMut(usize, Picture) -> Result<Option<String>, String>;
+pub type Keep<'k> = &'k mut dyn FnMut(usize, Taken) -> Result<Option<String>, String>;
+
+/// The picture of a tick.
+#[derive(Clone, Debug)]
+pub struct Taken {
+    picture: Picture,
+    is_dark: bool,
+}
+
+impl Taken {
+    /// What is to be seen of it: black while `Panic` is on (CUE-49).
+    pub fn seen(self) -> Picture {
+        match self.is_dark {
+            true => Picture::black(self.picture.size()),
+            false => self.picture,
+        }
+    }
+
+    /// The picture itself, for whoever knows of `Panic` and shows black in its place.
+    pub fn given(self) -> Picture {
+        self.picture
+    }
+}
 
 /// Opens the device on which the rasters and pools of a program compute in the place of the CPU, or says
 /// why there is none. What it lacks never moves to the CPU by itself (GPU-09).
@@ -255,7 +279,8 @@ impl Screen {
     }
 }
 
-/// What a tick gives, as text, with its picture kept, or why it has none: what an output shows, or else the value.
+/// What a tick gives, as text, with its picture kept, or why it has none: what an output shows, or else the value. Under
+/// `Panic` it is black, as the engine stops at the only output that would stay bright, one with a `:role` (CUE-49).
 /// Beside it stands why the picture cannot be kept.
 fn shown(
     number: usize,
@@ -268,6 +293,7 @@ fn shown(
         value,
         lack,
         effects,
+        is_dark,
     } = tick;
     // Before the pictures, which take the values with them: that way none is copied.
     let mut shown = Shown {
@@ -282,6 +308,7 @@ fn shown(
         picture: None,
         no_picture: None,
         given: None,
+        is_dark,
     };
     let mut kept = Ok(());
     if let Some(keep) = keep {
@@ -293,7 +320,7 @@ fn shown(
         match given.unwrap_or_else(|| value.map_or_else(nothing, Picture::try_from)) {
             Ok(picture) => {
                 shown.given = is_new.then(|| output.unwrap_or_else(|| "main".to_string()));
-                match keep(number, picture) {
+                match keep(number, Taken { picture, is_dark }) {
                     Ok(at) => shown.picture = at,
                     Err(problem) => kept = Err(problem),
                 }
@@ -416,6 +443,16 @@ pub enum Told {
         after: usize,
         reason: String,
     },
+    /// A cue or a control of the desk that turns has moved the fader of this Control to this value (CUE-23, CUE-24,
+    /// CUE-40), as the tick that is told next finds it.
+    Moved { control: String, value: String },
+    /// This expression gave a cue, a control of the desk or a `Send` nothing that it could use, so what it was for did not
+    /// happen (CUE-65).
+    Dropped {
+        expression: String,
+        file: String,
+        line: u32,
+    },
     /// What a tick gives, with its number, counted from 1.
     Tick {
         number: usize,
@@ -505,6 +542,7 @@ pub fn perform_and_look(
         microphones: Microphones::of(project.media().cloned()),
         cameras: Cameras::of(project.media().cloned()),
         keys: Keys::of(project.media().cloned()),
+        desks: Desks::of(project.media().cloned()),
         synths: Synths::of(project.media().cloned()),
         clock: WallClock::default(),
         screen: Screen::default(),
@@ -641,6 +679,7 @@ struct Stage<'s, 'k, 'l, 'h> {
     microphones: Microphones,
     cameras: Cameras,
     keys: Keys,
+    desks: Desks,
     synths: Synths,
     clock: WallClock,
     screen: Screen,
@@ -796,6 +835,8 @@ impl Host for Stage<'_, '_, '_, '_> {
         self.tell_all(told);
         let told = self.keys.opens(devices);
         self.tell_all(told);
+        let told = self.desks.opens(devices);
+        self.tell_all(told);
         let told = self.synths.opens(devices);
         self.tell_all(told);
         if is_first {
@@ -848,6 +889,7 @@ impl Host for Stage<'_, '_, '_, '_> {
             self.microphones.comes_in(),
             self.cameras.comes_in(),
             self.keys.comes_in(),
+            self.desks.comes_in(),
             self.synths.comes_in(),
         ];
         for (come, told) in all {
@@ -882,6 +924,9 @@ impl Host for Stage<'_, '_, '_, '_> {
             }
             (Err(reason), Incoming::Says(device, says)) => {
                 return self.miss(device, reason, says.clone(), reason);
+            }
+            (Err(reason), Incoming::Turns(device, control, _)) => {
+                return self.miss(device, reason, format!("(midi-cc {control})"), reason);
             }
             (Err(reason), Incoming::Picture(device, _)) => {
                 return self.miss(device, reason, "a picture".to_string(), reason);
@@ -946,6 +991,27 @@ impl Host for Stage<'_, '_, '_, '_> {
     fn shines(&mut self, lamps: Vec<Falls>, lights: &[(&str, Levels)]) {
         let told = self.network.now().gives(lamps, lights);
         self.tell_all(told);
+    }
+
+    fn moves(&mut self, faders: Vec<(&str, Value)>) {
+        let moved = faders.into_iter().map(|(name, value)| Told::Moved {
+            control: name.to_string(),
+            value: shown_value(&value),
+        });
+        self.tell_all(moved.collect());
+    }
+
+    fn drops(&mut self, expressions: Vec<Place>) {
+        let project = self.project;
+        let dropped = expressions.into_iter().map(|of| {
+            let (file, line) = project.place(of.line);
+            Told::Dropped {
+                expression: of.word.unwrap_or_default(),
+                file: file.name.clone(),
+                line,
+            }
+        });
+        self.tell_all(dropped.collect());
     }
 
     fn falls_back(&mut self, lamps: Vec<Falls>) {
@@ -1162,6 +1228,7 @@ impl Shown {
                 .as_deref()
                 .map(|why| ("no_picture", why.into())),
         );
+        entries.extend(self.is_dark.then_some(("dark", Json::Bool(true))));
         entries
     }
 }
@@ -1236,6 +1303,19 @@ impl Told {
                 ("lost", name.as_str().into()),
                 ("after", number(*after as u128)),
                 ("reason", reason.as_str().into()),
+            ],
+            Told::Moved { control, value } => vec![
+                ("moved", control.as_str().into()),
+                ("to", value.as_str().into()),
+            ],
+            Told::Dropped {
+                expression,
+                file,
+                line,
+            } => vec![
+                ("dropped", expression.as_str().into()),
+                ("file", file.as_str().into()),
+                ("line", Json::Int((*line).into())),
             ],
             Told::Tick {
                 number: tick,
