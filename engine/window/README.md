@@ -146,8 +146,8 @@ nodes of the library by topic and the `defop` of the program and its modules, ea
 stand the types of the marked one and the comment above its definition. One types to search, goes through it with the
 arrows, and takes one with Enter or a click; Escape or a click beside it closes it. For a wire it holds only the nodes
 with which the checker finds no new error at this place, and the input that the wire goes into is bright. To find that
-out takes some tenths of a second, and in the largest programs up to two seconds on four slow cores; meanwhile one can
-type, and half of the processor stays for the program that performs.
+out takes some tenths of a second on four slow cores, and in the largest programs one second, or three before an input
+with a value; meanwhile one can type, and half of the processor stays for the program that performs.
 
 The node goes where the list was opened, with a hole `_` at each other input, and what lay there makes room. On a wire
 it goes between the two nodes, and into an input with a value it takes that along. On free ground it gets a name from

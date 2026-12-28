@@ -10,7 +10,10 @@ pub(crate) use cluster::Clusters;
 
 /// Whether Unicode leads the character as a digit; 0 to 9 are among them (READ-13, READ-22).
 pub(crate) fn is_digit(c: char) -> bool {
-    holds(&DIGITS, c)
+    match c.is_ascii() {
+        true => c.is_ascii_digit(),
+        false => holds(&DIGITS, c),
+    }
 }
 
 /// Whether the character is one of which the model does not know if it is a digit (box `unicode` of
@@ -18,7 +21,7 @@ pub(crate) fn is_digit(c: char) -> bool {
 /// Unicode 14.0. Where the model is not determined the engine says nothing (ADR-0054 sentence 4),
 /// also where its own table knows the character. Every character of ASCII is known.
 pub(crate) fn is_unsure(c: char) -> bool {
-    holds(&UNSURE, c)
+    !c.is_ascii() && holds(&UNSURE, c)
 }
 
 /// U+200D, which joins pictures to one.

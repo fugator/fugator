@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
 use super::{Item, Offer, Spot, library};
+use crate::check::TypeAt;
 use crate::edit::{Change, Refusal};
 use crate::graph::wrong::{Wrong, judged};
 use crate::leaf::{self, Initial, initial};
@@ -44,31 +45,21 @@ pub(super) fn library() -> &'static [Item] {
 
 /// Writes to each of these nodes what the checker knows of the types of its inputs and of what it gives. `put` gives the
 /// text of a program with a node in it.
-fn find_types(items: &mut [Item], size: Size, name: &str, put: impl Fn(&str) -> Option<String>) {
-    for items in items.chunks_mut(AT_ONCE) {
-        let mut node = "(let [".to_string();
-        let mut places = Vec::new();
-        for (k, item) in items.iter().enumerate() {
-            let (text, holes) = item.with_all();
-            node += &format!("{name}-{k} ");
-            let at = node.len();
-            places.push(at..at + text.len());
-            places.extend(holes.into_iter().map(|hole| at + hole..at + hole + 1));
-            node += &format!("{text} ");
-        }
-        node += "] 0)";
-        let known = || {
-            let text = put(&node)?;
-            let begin = text.find(&node)?;
-            let places = places.iter();
-            let places = places.map(|of| of.start + begin..of.end + begin);
-            let mut types = Vec::new();
-            let program = Program { text: &text, size };
-            findings_and_types(&program, |_| (places.collect(), &mut types))?;
-            Some(types)
-        };
-        let known = known().unwrap_or_default();
-        let mut known = known.into_iter().map(|of| of.and_then(written));
+fn find_types(
+    items: &mut [Item],
+    size: Size,
+    name: &str,
+    put: impl Fn(&str) -> Option<String> + Sync,
+) {
+    let known = {
+        let parts: Vec<&[Item]> = items.chunks(AT_ONCE).collect();
+        on_threads(parts.len(), |k| types(parts[k], size, name, &put))
+    };
+    for (items, known) in items.chunks_mut(AT_ONCE).zip(known) {
+        let known = known.unwrap_or_default();
+        let mut known = known
+            .into_iter()
+            .map(|of| of.and_then(|of| written(of.taken)));
         for item in items {
             let gives = known.next().flatten();
             item.gives = item.gives.take().or(gives);
@@ -79,6 +70,34 @@ fn find_types(items: &mut [Item], size: Size, name: &str, put: impl Fn(&str) -> 
             }
         }
     }
+}
+
+/// The types of these nodes, all of them in one text: of each what it gives, and what goes into it.
+fn types(
+    items: &[Item],
+    size: Size,
+    name: &str,
+    put: impl Fn(&str) -> Option<String>,
+) -> Option<Vec<Option<TypeAt>>> {
+    let mut node = "(let [".to_string();
+    let mut places = Vec::new();
+    for (k, item) in items.iter().enumerate() {
+        let (text, holes) = item.with_all();
+        node += &format!("{name}-{k} ");
+        let at = node.len();
+        places.push(at..at + text.len());
+        places.extend(holes.into_iter().map(|hole| at + hole..at + hole + 1));
+        node += &format!("{text} ");
+    }
+    node += "] 0)";
+    let text = put(&node)?;
+    let begin = text.find(&node)?;
+    let places = places.iter();
+    let places = places.map(|of| of.start + begin..of.end + begin);
+    let mut types = Vec::new();
+    let program = Program { text: &text, size };
+    findings_and_types(&program, |_| (places.collect(), &mut types))?;
+    Some(types)
 }
 
 fn written(of: Expected) -> Option<String> {
@@ -157,6 +176,9 @@ struct Place {
     gives_way: bool,
     /// The type of what the wire carries, as far as it is known.
     carries: Option<String>,
+    /// The same as far as the program says it, where it leaves several types open: only by that a node can be left out
+    /// before the checker is asked.
+    fits_by: Option<String>,
     /// The codes of the errors that this has itself, wherever it goes.
     own: BTreeSet<String>,
 }
@@ -175,6 +197,7 @@ impl Place {
                 has_a_wire: false,
                 gives_way: true,
                 carries: None,
+                fits_by: None,
                 own: BTreeSet::new(),
             });
         }
@@ -187,20 +210,26 @@ impl Place {
         let end = begin + text[begin..end].trim_end().len();
         let mut types = Vec::new();
         let size = program.size;
-        findings_and_types(&Program { text: &text, size }, |_| {
+        // Of its type nothing is said by what goes on from here: a new node can give any other.
+        let on = text.replacen(&back, "] _)", 1);
+        findings_and_types(&Program { text: &on, size }, |_| {
             (Vec::from_iter(Some(begin..end)), &mut types)
         });
-        let carries = types.into_iter().next().flatten().and_then(written);
+        let known: Option<TypeAt> = types.into_iter().next().flatten();
+        let fits_by = known.as_ref().and_then(|of| written(of.said.clone()));
+        // A number of the text can be of more than one type.
+        let is_a_value = leaf::is_value(&text[begin..end]);
+        let known = known.filter(|_| !is_a_value);
+        let carries = known.and_then(|of| written(of.taken));
         let errors = judged(&Program { text: &text, size }).map_or(Vec::new(), |of| of.errors);
         let own = errors.into_iter().filter(|of| of.range == (begin..end));
         let is_before = matches!(spot, Spot::Before(_));
-        let is_a_value = leaf::is_value(&text[begin..end]);
         let is_a_hole = &text[begin..end] == "_";
         Ok(Place {
             has_a_wire: !is_a_hole,
             gives_way: is_before && (is_a_value || is_a_hole),
-            // A number of the text can be of more than one type.
-            carries: carries.filter(|_| !is_a_value),
+            carries,
+            fits_by,
             own: own.map(|of| of.code).collect(),
         })
     }
@@ -209,7 +238,7 @@ impl Place {
     /// is the node without a wire.
     fn tries(&self, item: &Item) -> Vec<Option<usize>> {
         let takes = item.takes().into_iter().filter(|_| self.has_a_wire);
-        let takes = takes.filter(|&input| can_be(&self.carries, &item.input(input).of));
+        let takes = takes.filter(|&input| can_be(&self.fits_by, &item.input(input).of));
         let without = self.gives_way.then_some(None);
         takes.map(Some).chain(without).collect()
     }
@@ -541,13 +570,12 @@ mod tests {
         spots
     }
 
-    /// The types only spare the checker questions: without them the list has the same nodes. The names in it are those of
-    /// the nodes with which no error comes, as each of them is asked for by itself; of some it is asked again when one has
-    /// taken them.
-    #[test]
-    fn the_types_hide_nothing() {
+    /// Without the types the list has the same nodes at every so many of the spots of these programs, and how many it has.
+    /// The names in it are those of the nodes with which no error comes, as each of them is asked for by itself; of some it
+    /// is asked again when one has taken them.
+    fn without_types(programs: &[&str], step: usize) -> usize {
         let mut found = 0;
-        for text in PROGRAMS {
+        for &text in programs {
             let (program, graph) = (
                 Program {
                     text,
@@ -555,9 +583,9 @@ mod tests {
                 },
                 of_text(text).unwrap(),
             );
-            // Without the types each spot asks the checker about every node, so not all of them do. A value can be a word
-            // that no node can stand for, such as the name of a Control; into a wire that is to have a list one goes.
-            for spot in spots(&graph).into_iter().step_by(3) {
+            // A value can be a word that no node can stand for, such as the name of a Control; into a wire that is to have a
+            // list one goes.
+            for spot in spots(&graph).into_iter().step_by(step) {
                 let is_a_wire = !matches!(spot, Spot::Before(to) if graph.wire_into(to).is_none());
                 let offers = match graph.offers(text, Size::Unknown, spot) {
                     Ok(offers) => offers,
@@ -587,6 +615,26 @@ mod tests {
                 found += offers.len();
             }
         }
+        found
+    }
+
+    /// The types only spare the checker questions.
+    #[test]
+    fn the_types_hide_nothing() {
+        // Without the types each spot asks the checker about every node, so not all of them do.
+        let found = without_types(&PROGRAMS, 3);
+        assert!(found > 700, "{found}");
+    }
+
+    /// Where the program leaves open what a wire carries, the checker takes one type of several, and a node that needs
+    /// another one of them fits as well.
+    #[test]
+    fn what_is_open_hides_nothing() {
+        let programs = [
+            "(let [wahl (or-else _ _) paar (if _ wahl wahl)] (* 2.0 _))",
+            "(for-each [x [_] y [1 2]] (+ x y))",
+        ];
+        let found = without_types(&programs, 1);
         assert!(found > 700, "{found}");
     }
 }

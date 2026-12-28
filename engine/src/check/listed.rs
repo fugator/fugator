@@ -33,6 +33,20 @@ pub(super) struct Listed {
     /// For each form with patterns that lacks a branch a pattern for each case that none fits; none where the engine does
     /// not follow them to their end.
     cases: BTreeMap<usize, Option<Vec<String>>>,
+    /// The expressions of which one asks for the type.
+    asked: Vec<usize>,
+    /// Of those among them whose type is open to the end what the program says of it.
+    open: HashMap<usize, Expected>,
+}
+
+impl Listed {
+    /// Nothing found yet, for the next round.
+    pub(super) fn anew(self) -> Listed {
+        Listed {
+            asked: self.asked,
+            ..Listed::default()
+        }
+    }
 }
 
 /// What is unfinished in a program, the holes first, in the order of the text; or why the engine cannot say it.
@@ -107,24 +121,57 @@ pub(crate) fn unfinished(
     Ok(found)
 }
 
-/// What the checker knows of these expressions: of a hole what its place expects, of any other its type.
-pub(crate) fn expected_at(tree: &Tree<'_>, scoped: &Scoped, nodes: &[usize]) -> Vec<Expected> {
+/// What the checker knows of an expression: of a hole what its place expects, of any other its type.
+pub(crate) struct TypeAt {
+    /// Where the program leaves it open, as with `(* 2.0 _)`, this is the one of several that the checker takes.
+    pub(crate) taken: Expected,
+    /// What the program says of it.
+    pub(crate) said: Expected,
+}
+
+/// What the checker knows of these expressions.
+pub(crate) fn types_at(tree: &Tree<'_>, scoped: &Scoped, nodes: &[usize]) -> Vec<TypeAt> {
     let checker = Checker {
-        listed: Some(Listed::default()),
+        listed: Some(Listed {
+            asked: nodes.to_vec(),
+            ..Listed::default()
+        }),
         ..Checker::new(tree, scoped, None, Types::new(), HashMap::new())
     };
     let mut checker = checker.rounds();
-    let holes = checker.listed.take().unwrap_or_default().holes;
+    let Listed { holes, open, .. } = checker.listed.take().unwrap_or_default();
     let is_large = checker.types.is_large();
-    let at = |&node: &usize| match checker.missing_at(node, &holes) {
-        _ if is_large => Expected::Unsaid(LARGE_TYPES.to_string()),
-        Lacking::Expression(of) if scoped.blanks.contains(&node) => of,
-        _ => checker.expected(checker.typ(node)),
+    let at = |&node: &usize| {
+        let taken = match checker.missing_at(node, &holes) {
+            _ if is_large => Expected::Unsaid(LARGE_TYPES.to_string()),
+            Lacking::Expression(of) if scoped.blanks.contains(&node) => of,
+            _ => checker.expected(checker.typ(node)),
+        };
+        TypeAt {
+            said: open.get(&node).unwrap_or(&taken).clone(),
+            taken,
+        }
     };
     nodes.iter().map(at).collect()
 }
 
 impl Checker<'_, '_> {
+    /// Notes the types that are still open where all that reads an expression has said what it takes. A number of which
+    /// one does not know whether it is an `Int` or a `Float` is none of them.
+    pub(super) fn note_what_is_open(&mut self) {
+        let asked = self.listed.as_ref().map(|of| of.asked.clone());
+        for node in asked.unwrap_or_default() {
+            let of = self.typ(node);
+            if self.types.open_but_numbers(of).is_empty() {
+                continue;
+            }
+            let expected = self.expected(of);
+            if let Some(listed) = &mut self.listed {
+                listed.open.insert(node, expected);
+            }
+        }
+    }
+
     /// What is missing where this `_` stands, with the types of the holes.
     fn missing_at(&self, hole: usize, types: &HashMap<usize, Type>) -> Lacking {
         let tree = self.tree;

@@ -117,6 +117,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use block::Versions;
+use check::TypeAt;
 use civil::Setting;
 use column::Names;
 use kernel::{Blocks, By};
@@ -127,7 +128,6 @@ use port::{Position, Post};
 use read::{Item, Tree, apart};
 use session::Version;
 use source::{Halt, Script};
-use unfinished::Expected;
 
 /// The code of a text that cannot be read (READ-04, READ-05, READ-10, READ-17, READ-19).
 const UNREADABLE: &str = "E-READ-01";
@@ -792,7 +792,7 @@ fn findings_of(program: &Program<'_>) -> Option<Vec<Finding>> {
 /// bytes of the text, a hole or any other; none where the engine cannot say all of it.
 fn findings_and_types<'o>(
     program: &Program<'_>,
-    wants: impl FnOnce(Vec<Finding>) -> (Vec<Range<usize>>, &'o mut Vec<Option<Expected>>),
+    wants: impl FnOnce(Vec<Finding>) -> (Vec<Range<usize>>, &'o mut Vec<Option<TypeAt>>),
 ) -> Option<()> {
     let Program { text, size } = *program;
     let tree = match read_as_far(text).ok()? {
@@ -814,7 +814,7 @@ fn findings_and_types<'o>(
         let nodes = nodes.map(|(node, of)| (of.range(), node));
         let nodes: HashMap<Range<usize>, usize> = nodes.collect();
         let known: Vec<usize> = at.iter().filter_map(|of| nodes.get(of).copied()).collect();
-        let mut known = check::expected_at(tree, scoped, &known).into_iter();
+        let mut known = check::types_at(tree, scoped, &known).into_iter();
         types.extend(at.iter().map(|of| nodes.get(of).and_then(|_| known.next())));
     }
     Some(())

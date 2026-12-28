@@ -20,6 +20,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
+use std::sync::OnceLock;
 
 use crate::desk::{Board, is_of_the_desk};
 use crate::leaf::{self, Kind};
@@ -121,11 +122,15 @@ const INTERFACES: &str = "Eq Ord Hash Lerp";
 /// The types that decided text gives the library without saying in which module they lie (REC-14).
 const TYPES: &str = "GpuValue Texture Volume Pool Retained Curve Mesh Camera OscMessage";
 
-/// Whether a name is one of the library.
+/// Whether a name is one of the library. Each version of a program asks it of nearly every word, so they stand in a set.
 fn is_of_the_library(name: &str) -> bool {
-    OF_THE_LIBRARY.iter().any(|(_, names)| holds(names, name))
-        || holds(INTERFACES, name)
-        || holds(TYPES, name)
+    static NAMES: OnceLock<HashSet<&str>> = OnceLock::new();
+    let names = NAMES.get_or_init(|| {
+        let of_modules = OF_THE_LIBRARY.iter().map(|(_, names)| *names);
+        let names = of_modules.chain([INTERFACES, TYPES]);
+        names.flat_map(|names| names.split(' ')).collect()
+    });
+    names.contains(name)
 }
 
 /// All names that a node could have which no program defines.
@@ -138,7 +143,12 @@ pub(crate) fn names_of_nodes() -> std::collections::BTreeSet<&'static str> {
 
 /// Whether every module sees the name without a `use` (MOD-05).
 pub(crate) fn is_given(name: &str) -> bool {
-    holds(GIVEN, name) || is_of_the_library(name) || holds(IN_NO_MODULE, name) || is_built_in(name)
+    static NAMES: OnceLock<HashSet<&str>> = OnceLock::new();
+    let names = NAMES.get_or_init(|| {
+        let names = [GIVEN, IN_NO_MODULE, BUILT_IN].into_iter();
+        names.flat_map(|names| names.split(' ')).collect()
+    });
+    names.contains(name) || is_of_the_library(name)
 }
 
 /// Whether it is a built-in type or a case of one (MOD-31).
