@@ -106,6 +106,7 @@ use crate::part::FAULT;
 use crate::read::{Item, Tree};
 use crate::scope::{Common, Declared, Given, Hole, Kinds, Role, Scoped, Status, Stays};
 use crate::sign::Calls;
+use holes::OnBothSides;
 use operators::Call;
 use places::Places;
 use sequence::{InSequence, Sequences};
@@ -1759,7 +1760,7 @@ impl<'t, 'a> Checker<'t, 'a> {
         let beside_a_hole = self.cells_beside(&under);
         self.never_fit(&under);
         self.either_number(&free);
-        let (wrong, mut floats) = self.on_both_sides(&free);
+        let OnBothSides { wrong, mut floats } = self.on_both_sides(&free);
         if floats
             .iter()
             .all(|&(id, _)| self.is_the_same_as_a_float(id))

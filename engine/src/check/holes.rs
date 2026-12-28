@@ -21,6 +21,15 @@ use crate::scope::{Dimensions, Geometry, Role, name_before};
 /// What the definition of a type that the program does not name yet can heal: a field `pos` or `t` that is missing.
 const BROUGHT: [&str; 2] = ["E-ZEICHNEN-01", "E-ANIMATION-01"];
 
+/// What is so on whichever side a value lies.
+#[derive(Default)]
+pub(super) struct OnBothSides {
+    /// The findings, each with its line.
+    pub(super) wrong: Vec<(u32, &'static str)>,
+    /// The number literals that are a `Float`, each with its type.
+    pub(super) floats: Vec<(usize, Type)>,
+}
+
 /// Who tries this shape for a hole. All the parameters of a function have one type where the model tries one, though each
 /// has its own (TYPE-35): a fault of the model ([`FAULT`]), so the engine stops where it makes a difference.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -300,21 +309,17 @@ impl Checker<'_, '_> {
     }
 
     /// Of a value out of a GPU body a hole can leave open on which side it lies, though the type of its texel is known. What
-    /// is wrong on both sides is wrong whatever stands in the hole (TYPE-35), and a number that is a `Float` on both is one:
-    /// gives both.
-    pub(super) fn on_both_sides(
-        &mut self,
-        types: &[Type],
-    ) -> (Vec<(u32, &'static str)>, Vec<(usize, Type)>) {
+    /// is wrong on both sides is wrong whatever stands in the hole (TYPE-35), and a number that is a `Float` on both is one.
+    pub(super) fn on_both_sides(&mut self, types: &[Type]) -> OnBothSides {
         let either = types.iter().flat_map(|&of| self.types.open_rasters(of));
         let mut either: Vec<u32> = either.collect();
         either.retain(|&v| self.types.is_near(v));
         if either.is_empty() || self.fault == Some(Fault::TriesFirst) {
-            return Default::default();
+            return OnBothSides::default();
         }
         self.run_waiting();
-        let mut numbers = self.literals.clone();
-        numbers.retain(|&(_, of)| self.types.is_open(of));
+        let mut floats = self.literals.clone();
+        floats.retain(|&(_, of)| self.types.is_open(of));
         let [one, raster] = [false, true].map(|is_a_raster| {
             let trial = self.try_out();
             for &v in &either {
@@ -326,11 +331,14 @@ impl Checker<'_, '_> {
                 self.types.unify(Type::Var(v), side);
             }
             self.run_waiting();
-            numbers.retain(|&(_, of)| self.types.now(of) == FLOAT);
+            floats.retain(|&(_, of)| self.types.now(of) == FLOAT);
             self.go_back(trial)
         });
         let wrong = one.into_keys().filter(|at| raster.contains_key(at));
-        (wrong.collect(), numbers)
+        OnBothSides {
+            wrong: wrong.collect(),
+            floats,
+        }
     }
 
     /// Whether what comes out is the same whether this number is an `Int` or a `Float`: it is compared, or goes with a
