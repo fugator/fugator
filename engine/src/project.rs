@@ -180,12 +180,19 @@ impl Project {
     /// The file in which a piece of what is [written](Project::written) stands, and where it stands there; none where it is
     /// in several files or in none.
     pub fn placed(&self, piece: Range<usize>) -> Option<(&File, Range<usize>)> {
-        let mut begins = 0;
-        self.files().find_map(|file| {
-            let own = begins..begins + file.text.len();
-            begins = own.end + BETWEEN.len();
+        self.files().zip(self.places()).find_map(|(file, own)| {
             let is_there = own.start <= piece.start && piece.end <= own.end;
             is_there.then(|| (file, piece.start - own.start..piece.end - own.start))
+        })
+    }
+
+    /// Where each file stands in what is [written](Project::written).
+    pub(crate) fn places(&self) -> impl Iterator<Item = Range<usize>> {
+        let mut begins = 0;
+        self.files().map(move |file| {
+            let own = begins..begins + file.text.len();
+            begins = own.end + BETWEEN.len();
+            own
         })
     }
 
@@ -193,13 +200,7 @@ impl Project {
     /// stand in several files or in none.
     pub fn after(&self, splices: &[Splice]) -> Option<After> {
         let first = splices.first()?.range.start;
-        let mut begins = 0;
-        let own = self.files().map(|file| {
-            let own = begins..begins + file.text.len();
-            begins = own.end + BETWEEN.len();
-            own
-        });
-        let own: Vec<Range<usize>> = own.collect();
+        let own: Vec<Range<usize>> = self.places().collect();
         let file = own.partition_point(|own| own.end + BETWEEN.len() <= first);
         let own = own.get(file)?;
         // What comes behind the last line of a file stands before the line between it and the next one.

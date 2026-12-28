@@ -4,17 +4,16 @@ use std::panic::catch_unwind;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
-use egui::text::{LayoutJob, TextFormat};
 use egui::{
     Area, FontId, Frame, Id, Key, Modifiers, Order, Pos2, Rect, ScrollArea, Sense, TextEdit, Ui,
     Vec2,
 };
 use fugator::Size;
-use fugator::graph::look::CHOSEN;
 use fugator::graph::offers::{Offer, Spot};
 
 use super::wire::Drags;
-use super::{Drawn, PATIENCE, colour};
+use super::{Drawn, PATIENCE};
+use crate::listed::{LETTERS, Line as Listed, all_of};
 
 /// How wide the list is and how high at most, in points, and how high a line of it is.
 const WIDTH: f32 = 380.0;
@@ -23,9 +22,6 @@ const LINE: f32 = 20.0;
 
 /// How high the field above the lines is with what stands below them.
 const AROUND: f32 = 70.0;
-
-/// How large its letters are.
-const LETTERS: f32 = 13.0;
 
 /// A list that is open.
 pub(super) struct List {
@@ -229,7 +225,7 @@ impl List {
                             ui.painter()
                                 .rect_filled(at, 3.0, visuals.widgets.hovered.bg_fill);
                         }
-                        written(&self.offers[k], is_searched, at, ui);
+                        listed(&self.offers[k], is_searched).paints(at, ui);
                         let says = &self.offers[k].says;
                         if line_response.clicked() {
                             picked = Some(k);
@@ -245,7 +241,7 @@ impl List {
         if let Some(k) = marked {
             let of = &self.offers[k];
             ui.separator();
-            ui.add(egui::Label::new(full(of, ui)).truncate());
+            ui.add(egui::Label::new(all_of(of, ui)).truncate());
             if !of.says.is_empty() {
                 ui.add(egui::Label::new(&of.says).wrap());
             }
@@ -288,76 +284,19 @@ fn found(offers: &[Offer], typed: &str) -> Vec<usize> {
     ranks.into_iter().map(|(_, k)| k).collect()
 }
 
-/// A line of the list: the name, what it takes and what it gives.
-fn written(of: &Offer, with_topic: bool, at: Rect, ui: &Ui) {
-    let (strong, weak) = (
-        ui.visuals().strong_text_color(),
-        ui.visuals().weak_text_color(),
-    );
-    let mut line = LayoutJob::default();
-    let format = |font, color| TextFormat {
-        font_id: font,
-        color,
-        ..TextFormat::default()
-    };
-    let small = FontId::proportional(LETTERS - 1.0);
-    line.append(&of.name, 0.0, format(FontId::monospace(LETTERS), strong));
-    for (k, input) in of.inputs.iter().enumerate() {
-        let is_the_one = of.wire == Some(k);
-        if input.can_be_left_out && !is_the_one {
-            continue;
-        }
-        let colour = if is_the_one { colour(CHOSEN) } else { weak };
-        line.append(&input.name, 7.0, format(small.clone(), colour));
+/// A line of the list: the name, what it takes, and what it gives or its topic.
+fn listed(of: &Offer, with_topic: bool) -> Listed<'_> {
+    let inputs = of.inputs.iter().enumerate();
+    let inputs = inputs.map(|(k, input)| (input, of.wire == Some(k)));
+    let inputs = inputs.filter(|(input, is_the_one)| !input.can_be_left_out || *is_the_one);
+    Listed {
+        name: &of.name,
+        inputs: inputs
+            .map(|(of, is_the_one)| (of.name.as_str(), is_the_one))
+            .collect(),
+        right: match with_topic {
+            true => &of.topic,
+            false => of.gives.as_deref().unwrap_or_default(),
+        },
     }
-    let right = match with_topic {
-        true => of.topic.clone(),
-        false => of.gives.clone().unwrap_or_default(),
-    };
-    let right = ui.painter().layout_no_wrap(right, small, weak);
-    let left = ui.painter().layout_job(line);
-    let end = at.right() - right.size().x - 4.0;
-    let middle = |height: f32| at.center().y - height / 2.0;
-    let room = Rect::from_min_max(at.min, Pos2::new(end - 6.0, at.max.y));
-    let begin = Pos2::new(at.left() + 6.0, middle(left.size().y));
-    ui.painter()
-        .with_clip_rect(room.intersect(ui.clip_rect()))
-        .galley(begin, left, strong);
-    ui.painter()
-        .galley(Pos2::new(end, middle(right.size().y)), right, weak);
-}
-
-/// All that there is to say about a node in a line: its inputs with their types, and the type of what it gives.
-fn full(of: &Offer, ui: &Ui) -> LayoutJob {
-    let (strong, weak) = (ui.visuals().text_color(), ui.visuals().weak_text_color());
-    let mut line = LayoutJob::default();
-    let font = FontId::monospace(LETTERS - 1.0);
-    let mut put = |text: &str, color| {
-        let format = TextFormat {
-            font_id: font.clone(),
-            color,
-            ..TextFormat::default()
-        };
-        line.append(text, 0.0, format);
-    };
-    put(&of.name, strong);
-    for (k, input) in of.inputs.iter().enumerate() {
-        let word = input.word.as_ref().map(|word| format!("{word} "));
-        let name = format!(" {}{}", word.unwrap_or_default(), input.name);
-        put(
-            &name,
-            if of.wire == Some(k) {
-                colour(CHOSEN)
-            } else {
-                strong
-            },
-        );
-        if let Some(of) = &input.of {
-            put(&format!(" {of}"), weak);
-        }
-    }
-    if let Some(gives) = &of.gives {
-        put(&format!("  →  {gives}"), weak);
-    }
-    line
 }

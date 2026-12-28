@@ -14,7 +14,7 @@ const TYPE_HEADS: [&str; 15] = [
 ];
 
 /// The words that name an option of a pool (COLL-14).
-const OF_A_POOL: [&str; 4] = [":capacity", ":init", ":domain", ":overflow"];
+pub(super) const OF_A_POOL: [&str; 4] = [":capacity", ":init", ":domain", ":overflow"];
 
 /// The arguments of a call, and its options, each with the leaf of its keyword and its value.
 pub(crate) type Parts = (Vec<usize>, Vec<(usize, usize)>);

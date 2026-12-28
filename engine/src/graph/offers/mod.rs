@@ -7,6 +7,7 @@
 mod library;
 mod own;
 mod trial;
+pub mod words;
 
 use std::ops::Range;
 
