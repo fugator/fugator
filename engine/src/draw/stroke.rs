@@ -186,12 +186,12 @@ mod tests {
     /// Also where a stroke has so many pieces that several threads share them, and where it changes its colour.
     #[test]
     fn several_threads_build_as_one_does() {
-        let rays = Rays::new(View::CANVAS, 160, 90);
+        let rays = Rays::new(View::CANVAS, 640, 360);
         let point = |n: usize| {
             let angle = n as f32 * 0.7;
             Point {
                 place: [angle.sin(), (1.3 * angle).cos(), 0.0],
-                width: 0.1,
+                width: 0.03,
                 color: [1.0, 0.5, 0.0, 1.0],
                 length: 0.0,
             }
@@ -229,7 +229,7 @@ mod tests {
             // The words before those of the device say where the lists begin and end: they are so long that several
             // threads write them.
             let long = sheet.words[FOR_THE_DEVICE - 1] - sheet.words[FOR_THE_DEVICE - 2];
-            assert!(long > 1 << 15, "{long}");
+            assert!(long > 1 << 17, "{long}");
             sheet.words
         };
         assert_eq!(format!("{strokes:?}"), format!("{:?}", built(4)));

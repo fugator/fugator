@@ -72,7 +72,7 @@ const AT_ONCE: usize = 4096;
 const OF_A_PIECE_ALONE: usize = 8;
 
 /// So many words of the lists are worth a thread.
-const FOR_A_THREAD: usize = 1 << 15;
+const FOR_A_THREAD: usize = 1 << 17;
 
 /// How many words the lists may take. Each texel of a tile goes through the list of its tile, and a system may take a device
 /// away that computes for seconds at once: what is more the CPU draws, which counts its steps.
@@ -770,10 +770,17 @@ fn lists(parts: &[Part], tiles: usize, words: &mut Vec<u32>, threads: usize) -> 
     let threads = threads.min(all / FOR_A_THREAD + 1);
     let turns = || turns::parts(tiles, tiles.div_ceil(threads).max(1));
     // The same twice: first how long the lists are, then what stands in them.
-    let lists = each(turns().collect(), threads, |tiles| {
+    let of_turns = each(turns().collect(), threads, |tiles| {
         Some(entries(parts, &tiles, |_| {}))
     })?;
-    let lists: Vec<List> = lists.concat();
+    let mut lists: Vec<List> = Vec::new();
+    for of_a_turn in of_turns {
+        // The first one stays where it is: often there is no other.
+        match lists.is_empty() {
+            true => lists = of_a_turn,
+            false => lists.extend(of_a_turn),
+        }
+    }
     let first = words.len() + tiles + 1;
     let mut begins = Vec::with_capacity(tiles + 1);
     begins.push(first);
