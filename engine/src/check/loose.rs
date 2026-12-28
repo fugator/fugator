@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use super::Checker;
 use crate::calls;
-use crate::scope::{Hole, Role};
+use crate::scope::Role;
 
 /// How many expressions the comparison looks at before it takes sizes for different.
 const MOST_LOOKED_AT: usize = 1 << 18;
@@ -121,6 +121,8 @@ struct Sizes<'c, 't, 'a> {
     bindings: HashMap<usize, usize>,
     /// The binding of each leaf that is a use of one.
     used: HashMap<usize, usize>,
+    /// Where the name of a definition of the program is a value or the head of a call.
+    defined: HashSet<usize>,
     /// For each node the innermost function around it.
     around: Vec<Option<usize>>,
     /// The functions in which a `fn` stands, which reads what they are given.
@@ -209,8 +211,6 @@ fn builds_a_value(role: &Role) -> bool {
             | Role::Case { .. }
             | Role::BareBuilder
             | Role::Is { case: Some(_), .. }
-            // Of one that is written wrong the text names it all the same.
-            | Role::Hole { of: Hole::Builder, .. }
     )
 }
 
@@ -239,6 +239,7 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
             as_the_model,
             bindings: bindings.map(|(k, binding)| (binding.name, k)).collect(),
             used: scoped.uses.iter().map(|of| (of.node, of.binding)).collect(),
+            defined: scoped.defined.iter().copied().collect(),
             around,
             holds_another,
             calls: HashMap::new(),
@@ -457,13 +458,14 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
         }
         let (tree, scoped) = (self.checker.tree, self.checker.scoped);
         let role = &scoped.roles[node];
-        let is_of_the_program = matches!(role, Role::Call { .. } | Role::Bare { .. })
-            || matches!(role, Role::Record { .. } | Role::Case { .. });
+        let is_of_the_program = self.defined.contains(&node);
+        // Of a definition that is written wrong the text names it all the same.
+        let is_like_a_hole = is_of_the_program && matches!(role, Role::Hole { .. });
         // What no text says of it: the model looks at the names that the program defines.
         let beside = match self.as_the_model {
             true => is_of_the_program.then_some(Shown::Unsaid),
             false if is_unsaid(role) => Some(Shown::Unsaid),
-            false => builds_a_value(role).then_some(Shown::Made),
+            false => (is_like_a_hole || builds_a_value(role)).then_some(Shown::Made),
         };
         let Some(bracket) = tree.bracket(node) else {
             let is_a_path = !tree.fields(node).is_empty();

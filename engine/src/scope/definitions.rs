@@ -227,6 +227,41 @@ impl<'t, 'a> Walk<'t, 'a> {
         only_once.chain(twice).collect()
     }
 
+    /// Notes to which operators or methods the model follows the names that are like holes: to the first `defop` of that
+    /// name, if it is well written and stands on the top level, or else to the methods of that name in all instances.
+    pub(super) fn what_the_model_follows(&mut self) {
+        if self.out.of_holes.is_empty() {
+            return;
+        }
+        let mut first: HashMap<&str, usize> = HashMap::new();
+        for of in &self.definitions.all {
+            if of.sort == Sort::Operator {
+                first
+                    .entry(self.leaf(of.name).expect("a name"))
+                    .or_insert(of.node);
+            }
+        }
+        let mut methods: HashMap<&str, Vec<usize>> = HashMap::new();
+        let mut operators = HashMap::new();
+        for (number, of) in self.out.defops.iter().enumerate() {
+            let word = self.tree.children(of.node).first();
+            match word.and_then(|&word| self.leaf(word)) {
+                Some(name) if of.free => methods.entry(name).or_default().push(number),
+                _ => _ = operators.insert(of.node, number),
+            }
+        }
+        let led = |node: usize| {
+            let word = self.tree.children(node).first().copied().unwrap_or(node);
+            let name = module::without_fields(self.leaf(word)?);
+            match first.get(name) {
+                Some(form) => operators.get(form).map(|&number| vec![number]),
+                None => methods.get(name).cloned(),
+            }
+        };
+        let nodes = self.out.of_holes.keys();
+        self.out.followed = nodes.filter_map(|&node| Some((node, led(node)?))).collect();
+    }
+
     fn is_well_written(&self, of: &Definition) -> bool {
         let children = self.tree.children(of.node);
         match of.sort {

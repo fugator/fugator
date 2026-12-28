@@ -2,7 +2,7 @@
 //! once something has fixed a type, those that wait for it run in the order in which they came.
 
 use std::collections::hash_map::Entry;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use super::operators::Call;
@@ -10,7 +10,7 @@ use super::raster::ByRaster;
 use super::types::{Shape, Type, Types, UNIT};
 use super::{Checker, MISFIT};
 use crate::library::Generic;
-use crate::scope::{Dimensions, Geometry, Limited};
+use crate::scope::{Common, Dimensions, Geometry, Limited};
 
 /// A check that may have to wait for a type.
 #[derive(Clone)]
@@ -729,6 +729,29 @@ impl<'a> Checker<'_, 'a> {
                 tried.mixed.push(node);
             }
         }
+    }
+
+    /// The places that mix values of a type that is not known yet, each with this type and with what is open in it.
+    pub(super) fn open_where_it_mixes(&mut self) -> Vec<(usize, Type, HashSet<u32>)> {
+        let lerp = self.scoped.common(Common::Lerp);
+        let checks = self.waiting.checks.values();
+        let waiting = checks.filter_map(|(check, _)| match *check {
+            Later::Needs {
+                interface,
+                of,
+                node,
+            } if interface == lerp => Some((node, of)),
+            _ => None,
+        });
+        // Of rasters the texels wait once the place is noted.
+        let waiting = waiting.filter(|(node, _)| !self.mixed.contains_key(node));
+        let noted = self.mixed.iter().map(|(&node, &of)| (node, of));
+        let mixed: Vec<(usize, Type)> = noted.chain(waiting).collect();
+        let mixed = mixed.into_iter().map(|(node, of)| {
+            let open: HashSet<u32> = self.types.open(of).into_iter().collect();
+            (node, of, open)
+        });
+        mixed.filter(|(.., open)| !open.is_empty()).collect()
     }
 
     /// This step of a call is one of the own sign that is this form on the top level.
