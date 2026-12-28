@@ -1663,7 +1663,7 @@ impl View {
     }
 }
 
-fn colour(Colour(red, green, blue): Colour) -> Color32 {
+pub(crate) fn colour(Colour(red, green, blue): Colour) -> Color32 {
     Color32::from_rgb(red, green, blue)
 }
 

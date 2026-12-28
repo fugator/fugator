@@ -22,7 +22,7 @@ const FAST: &str = "faster clocks than the engine counts";
 
 /// The words of the head of an island (ISLAND-09, ISLAND-11, ISLAND-12), each with the box of the
 /// model where another package says what it does.
-const WORDS: [(&str, Option<&str>); 15] = [
+pub(super) const WORDS: [(&str, Option<&str>); 15] = [
     (":tick", None),
     (":block", None),
     (":in", None),

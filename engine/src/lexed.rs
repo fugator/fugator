@@ -65,6 +65,11 @@ pub fn pieces(text: &str) -> Vec<(Range<usize>, Sort)> {
     found
 }
 
+/// Whether a word can have this sign in it.
+pub fn is_in_a_word(c: char) -> bool {
+    is_in_an_atom(c)
+}
+
 /// How long the string is with which a text begins; none where it has no end.
 fn string(text: &str) -> Option<usize> {
     let mut is_escaped = true;

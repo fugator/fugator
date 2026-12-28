@@ -6,7 +6,10 @@ use std::time::{Duration, Instant};
 
 use egui::epaint::TextShape;
 use egui::text::CCursor;
-use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Shape, Vec2};
+use egui::{
+    Event, ImeEvent, Key, Modifiers, MouseWheelSource, MouseWheelUnit, PointerButton, Pos2,
+    RawInput, Rect, Shape, TouchPhase, Vec2,
+};
 use fugator::Size;
 use fugator::command::Placed;
 use fugator::files::{Root, gathered};
@@ -14,7 +17,7 @@ use fugator::project::Project;
 use fugator_window::areas::Areas;
 use fugator_window::desk::Desk;
 use fugator_window::performer::News;
-use fugator_window::text::{BOTH, KEEPS, Marked, TAKES, TORN, Text, UNSENT};
+use fugator_window::text::{ALL, BOTH, KEEPS, Marked, ONE, TAKES, TORN, Text, UNSENT, WHOLE};
 
 /// A folder with these files, that is gone again behind the test.
 struct Folder(PathBuf);
@@ -53,8 +56,8 @@ impl Drop for Folder {
 
 /// What is shown: the area of the text alone, or a whole desk.
 enum Shows {
-    Text(Text),
-    Desk(Box<Desk>, Areas),
+    Text(Box<Text>),
+    Desk(Box<Desk>, Box<Areas>),
 }
 
 struct Field {
@@ -71,7 +74,7 @@ impl Field {
     fn of(project: &Project) -> Field {
         let mut text = Text::default();
         text.has(project);
-        Field::with(Shows::Text(text))
+        Field::with(Shows::Text(Box::new(text)))
     }
 
     fn with(shows: Shows) -> Field {
@@ -160,6 +163,33 @@ impl Field {
     fn types(&mut self, text: &str) {
         self.frame(vec![Event::Text(text.to_string())]);
         self.frame(Vec::new());
+    }
+
+    /// Types as with fingers, one sign after the other.
+    fn writes(&mut self, text: &str) {
+        for sign in text.chars() {
+            self.types(&sign.to_string());
+        }
+    }
+
+    /// Waits until it is known what the library takes and gives.
+    fn learns(&mut self) {
+        let begin = Instant::now();
+        while let Shows::Text(text) = &self.shows
+            && !text.knows_the_words()
+        {
+            assert!(begin.elapsed() < Duration::from_secs(60));
+            std::thread::sleep(Duration::from_millis(5));
+            self.frame(Vec::new());
+        }
+    }
+
+    /// The list of words below the cursor: the marked one, and all.
+    fn list(&self) -> Option<(&str, Vec<&str>)> {
+        match &self.shows {
+            Shows::Text(text) => text.list(),
+            Shows::Desk(..) => None,
+        }
     }
 
     fn sends(&mut self) {
@@ -606,7 +636,7 @@ fn nothing_typed_is_lost_unasked() {
     let mut desk = Desk::new("a.fuga".to_string(), Size::Unknown);
     desk.hears(News::Begins(project.performing()));
     assert!(desk.lets_go(), "nothing is typed");
-    let mut field = Field::with(Shows::Desk(Box::new(desk), Areas::default()));
+    let mut field = Field::with(Shows::Desk(Box::new(desk), Box::default()));
     field.goes_before("1.0");
     field.types("1");
     let typed = PROGRAM.replace("1.0", "11.0");
@@ -710,7 +740,7 @@ fn a_node_of_the_graph_is_found() {
     let project = folder.project("show.fuga");
     let mut desk = Desk::new("show.fuga".to_string(), Size::Unknown);
     desk.hears(News::Begins(project.performing()));
-    let mut field = Field::with(Shows::Desk(Box::new(desk), Areas::default()));
+    let mut field = Field::with(Shows::Desk(Box::new(desk), Box::default()));
     let begin = Instant::now();
     let place = loop {
         let Shows::Desk(desk, _) = &field.shows else {
@@ -744,4 +774,500 @@ fn a_file_that_is_gone_is_not_written() {
     assert!(field.text().contains("11.0"), "what is typed stays");
     let says = |of: &(TextShape, Rect)| of.0.galley.text().contains("a.fuga: ");
     assert!(field.texts.iter().any(says));
+}
+
+/// Below the word that one types stand those that begin like it, and Tab takes the marked one. One step back brings what
+/// one has typed.
+#[test]
+fn a_word_is_taken_from_the_list() {
+    let folder = Folder::of("words", &[("a.fuga", PROGRAM)]);
+    let mut field = Field::of(&folder.project("a.fuga"));
+    field.learns();
+    field.goes_before("\n      b");
+    field.writes(" (s");
+    assert!(field.list().is_none(), "a letter alone opens none");
+    field.writes("mo");
+    let (marked, all) = field.list().expect("some words begin so");
+    assert!(all.contains(&"smoothstep") && all.iter().all(|of| of.starts_with("smo")));
+    let first = marked.to_string();
+    field.presses(Modifiers::NONE, Key::Tab);
+    assert!(field.list().is_none());
+    assert_eq!(
+        field.text(),
+        PROGRAM.replace("1.0", &format!("1.0 ({first}"))
+    );
+    field.presses(Modifiers::COMMAND, Key::Z);
+    assert_eq!(field.text(), PROGRAM.replace("1.0", "1.0 (smo"));
+
+    // One goes down to another one, which Enter takes then.
+    let mut field = Field::of(&folder.project("a.fuga"));
+    field.learns();
+    field.goes_before("\n      b");
+    field.writes(" (smo");
+    field.presses(Modifiers::NONE, Key::ArrowDown);
+    let second = field.list().unwrap().0.to_string();
+    assert_ne!(first, second);
+    field.presses(Modifiers::NONE, Key::Enter);
+    let typed = PROGRAM.replace("1.0", &format!("1.0 ({second}"));
+    assert_eq!(field.text(), typed);
+    // And one writes on behind it.
+    field.writes(" b ");
+    let typed = typed.replace(&second, &format!("{second} b "));
+    assert_eq!(field.text(), typed);
+}
+
+/// One can click on a word of the list, and the hand is in the text again behind that.
+#[test]
+fn a_click_takes_a_word() {
+    let folder = Folder::of("click", &[("a.fuga", PROGRAM)]);
+    let mut field = Field::of(&folder.project("a.fuga"));
+    field.learns();
+    field.goes_before("\n      b");
+    field.writes(" (smo");
+    let mut lines = field.texts.iter();
+    let line = lines.find(|of| of.0.galley.text().starts_with("smoothstep"));
+    let line = line.expect("it is in the list").0.clone();
+    let line = line.galley.rect.translate(line.pos.to_vec2());
+    let word = field.place("smo\n");
+    assert!(line.top() > word.bottom(), "the list stands below the word");
+    field.clicks(line.center());
+    assert!(field.list().is_none());
+    field.writes(" ");
+    assert_eq!(field.text(), PROGRAM.replace("1.0", "1.0 (smoothstep "));
+}
+
+/// Who does not look at the list writes as if there was none.
+#[test]
+fn the_list_disturbs_nobody() {
+    let folder = Folder::of("writes", &[("a.fuga", "\n")]);
+    let mut field = Field::of(&folder.project("a.fuga"));
+    field.learns();
+    field.frame(Vec::new());
+    let (of, _) = field.field();
+    let at = of.pos + Vec2::new(2.0, 4.0);
+    field.clicks(at);
+    let typed = "(let [abc (smooth now 1.0)\n      de  2.0]\n  abc)";
+    for sign in typed
+        .replace("\n      ", "\n")
+        .replace("\n  abc", "\nabc")
+        .chars()
+    {
+        match sign {
+            // What one begins behind a bracket goes to where the form goes on by itself.
+            '\n' => field.presses(Modifiers::NONE, Key::Enter),
+            sign => field.types(&sign.to_string()),
+        }
+    }
+    assert_eq!(field.text(), format!("{typed}\n"));
+    // Escape closes the list alone, and the next one lets go of the text.
+    field.writes(" (smo");
+    assert!(field.list().is_some());
+    field.presses(Modifiers::NONE, Key::Escape);
+    assert!(field.list().is_none());
+    field.writes("o");
+    assert!(
+        field.list().is_some(),
+        "typing goes on, and the list is there again"
+    );
+    assert_eq!(field.text(), format!("{typed} (smoo\n"));
+    // Where the cursor leaves the word, or Shift chooses, the list has nothing to say.
+    field.presses(Modifiers::NONE, Key::ArrowLeft);
+    assert!(field.list().is_none());
+    field.presses(Modifiers::NONE, Key::ArrowRight);
+    assert!(field.list().is_none());
+    field.presses(Modifiers::CTRL, Key::Space);
+    assert!(field.list().is_some(), "one asks for it");
+    field.presses(Modifiers::SHIFT, Key::ArrowUp);
+    assert!(field.list().is_none());
+    // Without a list Tab moves on.
+    for key in [Key::ArrowDown, Key::ArrowDown, Key::Tab] {
+        field.presses(Modifiers::NONE, key);
+    }
+    assert_eq!(field.text(), format!("{typed} (smoo\n  "));
+}
+
+/// What comes from elsewhere while the list is open changes nothing in the wrong place.
+#[test]
+fn a_list_is_of_the_text_that_one_sees() {
+    let folder = Folder::of("other", &[("a.fuga", PROGRAM)]);
+    let mut field = Field::of(&folder.project("a.fuga"));
+    field.learns();
+    field.goes_before("\n     b)");
+    field.writes(" smo");
+    assert!(field.list().is_some());
+    let changed = format!("; Noch eine Zeile\n{PROGRAM}");
+    folder.writes("a.fuga", &changed);
+    field.rests();
+    field.presses(Modifiers::NONE, Key::Tab);
+    // The list is closed, or it takes the word where it stands by now.
+    let before = changed.find("\n     b)").unwrap();
+    assert!(field.text().starts_with(&changed[..before]));
+    assert!(field.text().ends_with("\n     b))\n"));
+}
+
+/// One finds what stands in the text, goes from one place to the next, and puts something else there.
+#[test]
+fn one_finds_and_replaces() {
+    const TEXT: &str = "(let [ton 1.0\n      tonne 2.0]\n  (+ ton tonne ton))\n";
+    let folder = Folder::of("finds", &[("a.fuga", TEXT)]);
+    let mut field = Field::of(&folder.project("a.fuga"));
+    field.goes_before("(let");
+    field.presses(Modifiers::COMMAND, Key::F);
+    field.writes("ton");
+    let says = |field: &Field, says: &str| {
+        let texts: Vec<&str> = field.texts.iter().map(|of| of.0.galley.text()).collect();
+        assert!(field.beside(says).is_some(), "{says}: {texts:?}");
+    };
+    says(&field, "1 of 5");
+    for of in ["2 of 5", "3 of 5"] {
+        field.presses(Modifiers::NONE, Key::Enter);
+        says(&field, of);
+    }
+    field.presses(Modifiers::SHIFT, Key::Enter);
+    says(&field, "2 of 5");
+    field.presses(Modifiers::NONE, Key::F3);
+    says(&field, "3 of 5");
+    // A word alone is not found in a longer one.
+    field.clicks_on(WHOLE);
+    says(&field, "2 of 3");
+    assert_eq!(field.text(), TEXT);
+    // What one replaces is that one, and the next one is chosen.
+    let by = field
+        .beside("replace with")
+        .expect("there is a field for it");
+    field.clicks(by.center());
+    field.writes("klang");
+    field.clicks_on(ONE);
+    let once = TEXT.replace("(+ ton", "(+ klang");
+    assert_eq!(field.text(), once);
+    says(&field, "2 of 2");
+    field.clicks_on(ALL);
+    let all = "(let [klang 1.0\n      tonne 2.0]\n  (+ klang tonne klang))\n";
+    assert_eq!(field.text(), all);
+    says(&field, "none");
+    // Each of them is one step back.
+    field.presses(Modifiers::COMMAND, Key::Z);
+    assert_eq!(field.text(), once);
+    field.presses(Modifiers::COMMAND, Key::Z);
+    assert_eq!(field.text(), TEXT);
+    // Nothing of that is in the file as long as one does not send it.
+    assert_eq!(folder.holds("a.fuga"), TEXT);
+}
+
+/// What one looks for is what is chosen, and what is found is chosen when one goes back into the text.
+#[test]
+fn what_is_found_is_chosen() {
+    const TEXT: &str = "(let [ton 1.0]\n  (+ ton\n     ton))\n";
+    let folder = Folder::of("chosen", &[("a.fuga", TEXT)]);
+    let mut field = Field::of(&folder.project("a.fuga"));
+    field.goes_before("ton 1.0");
+    for _ in "ton".chars() {
+        field.presses(Modifiers::SHIFT, Key::ArrowRight);
+    }
+    field.presses(Modifiers::COMMAND, Key::F);
+    assert!(field.beside("1 of 3").is_some());
+    field.presses(Modifiers::NONE, Key::Enter);
+    assert!(field.beside("2 of 3").is_some());
+    field.presses(Modifiers::NONE, Key::Escape);
+    assert!(field.beside("2 of 3").is_none(), "the line is closed");
+    field.writes("a");
+    assert_eq!(field.text(), TEXT.replace("(+ ton", "(+ a"));
+    // Enter in the second field replaces one after the other, and all others stay.
+    field.presses(Modifiers::COMMAND, Key::F);
+    field.writes("ton");
+    let by = field
+        .beside("replace with")
+        .expect("there is a field for it");
+    field.clicks(by.center());
+    field.writes("ton2");
+    field.presses(Modifiers::NONE, Key::Enter);
+    let one = TEXT
+        .replace("(+ ton", "(+ a")
+        .replace("     ton", "     ton2");
+    assert_eq!(field.text(), one);
+    field.presses(Modifiers::NONE, Key::Enter);
+    assert_eq!(field.text(), one.replace("[ton", "[ton2"));
+    // Nothing is found where nothing is sought, and nobody replaces it.
+    field.presses(Modifiers::COMMAND, Key::F);
+    field.presses(Modifiers::NONE, Key::Backspace);
+    field.clicks_on(ALL);
+    assert_eq!(field.text(), one.replace("[ton", "[ton2"));
+}
+
+/// Another file takes the place of the one in which a list is open, or in which one has found something.
+#[test]
+fn another_file_has_nothing_of_the_one_before() {
+    let long = "(use kurz)\n(let [a 1.0\n      b 2.0]\n  (+ a\n     b))\n";
+    let files = [("a.fuga", long), ("kurz.fuga", "(module kurz)\n")];
+    let folder = Folder::of("another", &files);
+    let mut field = Field::of(&folder.project("a.fuga"));
+    field.learns();
+    field.goes_before("\n     b)");
+    field.writes(" smo");
+    assert!(field.list().is_some());
+    field.clicks_on("kurz");
+    assert!(field.list().is_none());
+    field.clicks_on("a *");
+    field.goes_before("b 2.0");
+    field.presses(Modifiers::COMMAND, Key::F);
+    field.writes("b");
+    field.presses(Modifiers::NONE, Key::Enter);
+    field.clicks_on("kurz");
+    field.presses(Modifiers::NONE, Key::F3);
+    field.frame(Vec::new());
+}
+
+/// What one has typed is not chosen because something was found there before.
+#[test]
+fn what_is_typed_over_a_found_place_stays() {
+    const TEXT: &str = "(let [ton 1.0]\n  (+ ton\n     ton))\n";
+    for typed in ["abc", "\u{e4}bc", "ton"] {
+        let folder = Folder::of("over", &[("a.fuga", TEXT)]);
+        let mut field = Field::of(&folder.project("a.fuga"));
+        field.goes_before("(let");
+        field.presses(Modifiers::COMMAND, Key::F);
+        field.writes("ton");
+        field.presses(Modifiers::NONE, Key::Escape);
+        field.writes(typed);
+        field.presses(Modifiers::COMMAND, Key::F);
+        field.presses(Modifiers::NONE, Key::Escape);
+        field.writes("x");
+        let text = TEXT.replace("[ton", &format!("[{typed}x"));
+        assert_eq!(field.text(), text);
+    }
+}
+
+/// What is chosen from its end to its beginning is the same place.
+#[test]
+fn one_chooses_from_either_side() {
+    const TEXT: &str = "(+ ton\n   ton\n   ton)\n";
+    let folder = Folder::of("side", &[("a.fuga", TEXT)]);
+    let mut field = Field::of(&folder.project("a.fuga"));
+    field.goes_before("\n   ton\n");
+    for _ in "ton".chars() {
+        field.presses(Modifiers::SHIFT, Key::ArrowLeft);
+    }
+    field.presses(Modifiers::COMMAND, Key::F);
+    assert!(field.beside("1 of 3").is_some());
+    field.presses(Modifiers::NONE, Key::Enter);
+    assert!(field.beside("2 of 3").is_some());
+}
+
+/// What was found or marked can be gone in the same moment in which one sees it.
+#[test]
+fn a_place_can_be_gone_already() {
+    const TEXT: &str = "1.0\n2.0\n3.0";
+    let folder = Folder::of("gone", &[("a.fuga", TEXT)]);
+    let project = folder.project("a.fuga");
+    let mut field = Field::of(&project);
+    let Shows::Text(text) = &mut field.shows else {
+        unreachable!();
+    };
+    let marked = Marked {
+        file: project.program().name.clone(),
+        text: TEXT.to_string(),
+        piece: 8..11,
+    };
+    text.marks(Some(marked), true);
+    field.rests();
+    field.goes_before("1.0");
+    field.presses(Modifiers::COMMAND, Key::F);
+    field.writes("3.0");
+    field.presses(Modifiers::NONE, Key::Escape);
+    field.goes_before("1.0");
+    for key in [Key::ArrowDown, Key::ArrowDown, Key::End] {
+        field.presses(Modifiers::NONE, key);
+    }
+    let key = |key| Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    let events = [Key::F3, Key::Backspace, Key::Backspace, Key::Backspace];
+    field.frame(events.map(key).to_vec());
+    field.frame(Vec::new());
+    assert_eq!(field.text(), "1.0\n2.0\n");
+}
+
+/// A list that has nothing to offer takes no key, and neither does one that nobody sees.
+#[test]
+fn a_list_takes_only_keys_that_mean_something_there() {
+    let folder = Folder::of("keys", &[("a.fuga", PROGRAM)]);
+    let project = folder.project("a.fuga");
+    let written = |typed: &str, keys: &[Key]| {
+        let mut field = Field::of(&project);
+        field.learns();
+        field.goes_before("\n      b");
+        field.writes(typed);
+        assert!(field.list().is_some(), "{typed}");
+        for key in keys {
+            field.presses(Modifiers::NONE, *key);
+        }
+        field.text().to_string()
+    };
+    // One word that is typed already, and one beside a name of one's own: Tab, down and Enter do what they always do.
+    let tab = written(" now", &[Key::Tab]);
+    assert_eq!(tab, PROGRAM.replace("1.0", "1.0 now  "));
+    let line = written(" ab", &[Key::ArrowDown, Key::Enter]);
+    assert!(line.contains("1.0 ab\n") && line.lines().count() == PROGRAM.lines().count() + 1);
+    // Up and down in the list, and out of it again.
+    let one = written(
+        " smo",
+        &[Key::ArrowDown, Key::ArrowUp, Key::ArrowUp, Key::Enter],
+    );
+    assert!(one.contains("1.0 smo\n") && one.lines().count() == PROGRAM.lines().count() + 1);
+
+    // Where one has scrolled the word away.
+    let long = format!("{PROGRAM}{}", "; Noch eine Zeile\n".repeat(200));
+    let folder = Folder::of("sight", &[("a.fuga", &long)]);
+    let mut field = Field::of(&folder.project("a.fuga"));
+    field.learns();
+    field.goes_before("\n      b");
+    field.writes(" smo");
+    let at = field.place("1.0 smo").center();
+    field.frame(vec![Event::PointerMoved(at)]);
+    for _ in 0..40 {
+        field.frame(vec![Event::MouseWheel {
+            unit: MouseWheelUnit::Line,
+            delta: Vec2::new(0.0, -5.0),
+            phase: TouchPhase::Move,
+            source: MouseWheelSource::Unknown,
+            modifiers: Modifiers::NONE,
+        }]);
+    }
+    assert!(field.place("1.0 smo").bottom() < 0.0, "it is out of sight");
+    field.presses(Modifiers::NONE, Key::Tab);
+    assert_eq!(field.text(), long.replace("1.0", "1.0 smo  "));
+}
+
+/// A name is a whole word also where a field of it begins, and a number not where its point stands.
+#[test]
+fn a_field_ends_a_word() {
+    const TEXT: &str = "(+ p\n   p.uv\n   a.p\n   pp\n   -1\n   -1.5)\n";
+    let folder = Folder::of("whole", &[("a.fuga", TEXT)]);
+    let mut field = Field::of(&folder.project("a.fuga"));
+    field.goes_before("(+");
+    field.presses(Modifiers::COMMAND, Key::F);
+    field.writes("p");
+    field.clicks_on(WHOLE);
+    assert!(field.beside("1 of 2").is_some());
+    let by = field
+        .beside("replace with")
+        .expect("there is a field for it");
+    field.clicks(by.center());
+    field.writes("q");
+    field.clicks_on(ALL);
+    let text = TEXT.replace("(+ p", "(+ q").replace("p.uv", "q.uv");
+    assert_eq!(field.text(), text);
+    field.presses(Modifiers::COMMAND, Key::F);
+    field.writes("-1");
+    assert!(field.beside("1 of 1").is_some());
+}
+
+/// The line leaves the cursor and what is chosen in the text as they are, however one comes and goes.
+#[test]
+fn the_line_moves_no_cursor() {
+    const TEXT: &str = "(let [ton 1.0]\n  (+ ton\n     2.0))\n";
+    let folder = Folder::of("cursor", &[("a.fuga", TEXT)]);
+    let project = folder.project("a.fuga");
+    // Once more the key that opens it.
+    let mut field = Field::of(&project);
+    field.goes_before("2.0");
+    for key in [Key::F, Key::F] {
+        field.presses(Modifiers::COMMAND, key);
+    }
+    field.presses(Modifiers::NONE, Key::Escape);
+    field.writes("z");
+    assert_eq!(field.text(), TEXT.replace("2.0", "z2.0"));
+
+    // Whoever puts the cursor behind a found place has not chosen that.
+    for goes_over_the_field in [false, true] {
+        let mut field = Field::of(&project);
+        field.goes_before("(let");
+        field.presses(Modifiers::COMMAND, Key::F);
+        field.writes("ton");
+        field.goes_before(" 1.0]");
+        if goes_over_the_field {
+            let by = field
+                .beside("replace with")
+                .expect("there is a field for it");
+            field.clicks(by.center());
+        }
+        field.clicks_on("x");
+        field.writes("2");
+        assert_eq!(field.text(), TEXT.replace("[ton", "[ton2"));
+    }
+}
+
+/// What was found is not chosen any more when another editor has written something else there.
+#[test]
+fn what_was_found_can_be_another_text() {
+    for (before, after) in [
+        ("; xton\n1.0\n2.0\n", "; \u{fc}be\n1.0\n2.0\n"),
+        ("(+ a ton)\n", "(+ abc d)\n"),
+    ] {
+        let folder = Folder::of("outside", &[("a.fuga", before)]);
+        let mut field = Field::of(&folder.project("a.fuga"));
+        let first: String = before.chars().take(3).collect();
+        field.goes_before(&first);
+        field.presses(Modifiers::COMMAND, Key::F);
+        field.writes("ton");
+        folder.writes("a.fuga", after);
+        field.rests();
+        field.presses(Modifiers::NONE, Key::Escape);
+        field.writes("z");
+        assert_eq!(field.text().replacen('z', "", 1), after);
+    }
+}
+
+/// A click on what stands below the words changes nothing, and one types on.
+#[test]
+fn a_click_beside_the_words_changes_nothing() {
+    let folder = Folder::of("beside", &[("a.fuga", PROGRAM)]);
+    let mut field = Field::of(&folder.project("a.fuga"));
+    field.learns();
+    field.goes_before("\n      b");
+    field.writes(" (smo");
+    let (marked, _) = field.list().unwrap();
+    let marked = format!("{marked} ");
+    let below = |of: &&(TextShape, Rect)| of.0.galley.text().starts_with(&marked);
+    let of = &field
+        .texts
+        .iter()
+        .rfind(below)
+        .expect("it says what it takes")
+        .0;
+    let at = of.galley.rect.translate(of.pos.to_vec2()).center();
+    field.clicks(at);
+    assert!(field.list().is_some());
+    field.writes("ot");
+    assert_eq!(field.text(), PROGRAM.replace("1.0", "1.0 (smoot"));
+}
+
+/// What a method of writing with several keys to a sign gives is typed, too, and a word that changes in the same moment is
+/// not taken.
+#[test]
+fn a_list_follows_what_is_typed() {
+    let folder = Folder::of("follows", &[("a.fuga", PROGRAM)]);
+    let mut field = Field::of(&folder.project("a.fuga"));
+    field.learns();
+    field.goes_before("\n      b");
+    field.writes(" (");
+    for sign in ["s", "m", "o"] {
+        field.frame(vec![Event::Ime(ImeEvent::Commit(sign.to_string()))]);
+        field.frame(Vec::new());
+    }
+    assert!(field.list().is_some());
+    let key = |key| Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    field.frame(vec![key(Key::Backspace), key(Key::Tab)]);
+    field.frame(Vec::new());
+    assert_eq!(field.text(), PROGRAM.replace("1.0", "1.0 (sm  "));
 }

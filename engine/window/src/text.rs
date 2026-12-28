@@ -1,27 +1,37 @@
 //! The text of the program, as an area of the window. One types in it as in any editor. What one types performs once one
 //! sends it: it is written into its file, and goes on from there like what any other editor writes. A gesture in the graph
-//! is seen here at once, and so is the node on which one clicks there.
+//! is seen here at once, and so is the node on which one clicks there. Below the word that one types stand those that begin
+//! like it, and a line above the text finds and replaces.
 
+mod find;
 mod lines;
+mod list;
 mod page;
 
 use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::Arc;
+use std::sync::mpsc::{Receiver, channel};
 
 use egui::text::{CCursor, CCursorRange, LayoutJob, TextFormat};
 use egui::{
-    Align, Align2, Color32, Context, Event, FontId, Frame, Galley, Id, Key, KeyboardShortcut,
-    Margin, Modifiers, Pos2, Rect, Stroke, StrokeKind, TextBuffer, TextEdit, TextStyle, Ui, Vec2,
+    Align, Align2, Color32, Context, Event, EventFilter, FontId, Frame, Galley, Id, ImeEvent, Key,
+    KeyboardShortcut, Margin, Modifiers, Pos2, Rect, Stroke, StrokeKind, TextBuffer, TextEdit,
+    TextStyle, Ui, Vec2,
 };
 use fugator::command::{At, Placed};
+use fugator::graph::offers::words::Words;
 use fugator::lexed::{Sort, partner, pieces};
 use fugator::project::Project;
 
+pub use find::{ALL, BEFORE, BY, FINDS, NEXT, ONE, SOUGHT, WHOLE};
+pub use list::ASKS;
 pub use page::{BOTH, TORN};
 /// What the window says when it is to close with something in it that is not sent, behind the names of the files.
 pub const UNSENT: &str = "What is typed here is not sent. Close the window once more to let it go.";
+use find::{Does, Find};
 use lines::{Counts, hunks, moved};
+use list::{Heard, List, Picked};
 use page::Page;
 
 /// The buttons with which one says what counts in the same place, beside [`TORN`].
@@ -62,9 +72,32 @@ pub struct Text {
     marked: Option<Marked>,
     /// Whether it still has to come into sight.
     goes_there: bool,
-    painted: Option<Painted>,
+    field: Field,
+    /// What each file knows of words, and where that comes from while somebody still gathers it.
+    words: BTreeMap<String, Words>,
+    coming: Option<Receiver<BTreeMap<String, Words>>>,
     /// Where it stands; none where it is not seen.
     place: Option<Rect>,
+}
+
+/// The field in which one types, and what is there beside it.
+#[derive(Default)]
+struct Field {
+    painted: Option<Painted>,
+    list: Option<List>,
+    find: Find,
+    /// What is chosen in the text and has to come into sight.
+    goes: Option<Range<usize>>,
+    /// What is to be chosen in the text when one goes on there now.
+    hand: Option<Range<usize>>,
+}
+
+/// What there is to say about the text of a file.
+struct Said {
+    notes: BTreeMap<usize, Note>,
+    marked: Option<Range<usize>>,
+    /// Whether that has to come into sight.
+    goes_there: bool,
 }
 
 /// A piece of a file of the program.
@@ -90,6 +123,15 @@ impl Text {
         let is_open = |of: &Page| Some(&of.name) == open.as_ref();
         let open = self.pages.iter().position(is_open);
         self.open = open.unwrap_or_default();
+        let (out, coming) = channel();
+        let project = project.clone();
+        // What the library takes and gives is asked of the checker, the first time.
+        std::thread::spawn(move || {
+            let files = project.files().enumerate();
+            let words = files.map(|(k, of)| (of.name.clone(), Words::of(&project, k)));
+            let _ = out.send(words.collect());
+        });
+        self.coming = Some(coming);
     }
 
     /// What is typed and not sent, for the area of another program.
@@ -140,6 +182,16 @@ impl Text {
         self.place
     }
 
+    /// The words of the list below the cursor, the marked one first of the two; none where no list is open.
+    pub fn list(&self) -> Option<(&str, Vec<&str>)> {
+        self.field.list.as_ref().map(List::names)
+    }
+
+    /// Whether what the program and the library say of words is there by now.
+    pub fn knows_the_words(&self) -> bool {
+        self.coming.is_none()
+    }
+
     /// Shows the file that is open. The findings are those of the program that was judged last, and `kept` is where the
     /// engine says why that does not perform.
     pub fn show(&mut self, ui: &mut Ui, findings: &[Placed], kept: Option<(&At, &str)>) {
@@ -153,13 +205,18 @@ impl Text {
             }
             if let Some(before) = page.looks(now) {
                 stays(ui.ctx(), id, &before, &page.text);
+                self.field.find.forgets();
             }
+        }
+        if let Some(Ok(words)) = self.coming.as_ref().map(Receiver::try_recv) {
+            (self.words, self.coming) = (words, None);
         }
         let Some(page) = self.pages.get(self.open) else {
             ui.weak("There is no text.");
             return;
         };
-        let mut is_sent = ui.memory(|of| of.has_focus(id(page)))
+        let has_the_hand = ui.memory(|of| of.has_focus(id(page)));
+        let mut is_sent = has_the_hand
             && ui
                 .input_mut(|input| input.consume_shortcut(&SENDS) | input.consume_shortcut(&SAVES));
         ui.add_space(4.0);
@@ -194,7 +251,9 @@ impl Text {
         }
         if let Some(before) = before {
             stays(ui.ctx(), id(page), &before, &page.text);
+            self.field.find.forgets();
         }
+        self.field.finds(page, has_the_hand, ui);
         let findings = findings.iter().filter(|of| of.file == page.name);
         let findings = findings.map(|of| (of.line, of.code.as_str(), of.error));
         let kept = kept.filter(|(at, _)| at.file == page.name);
@@ -212,80 +271,212 @@ impl Text {
         let marked = marked.and_then(|of| places.piece(&of.text, of.piece.clone()));
         // As long as the program has another text than the file, its place is not known.
         let goes_there = marked.is_some() && std::mem::take(&mut self.goes_there);
-        types(page, &mut self.painted, &notes, marked, goes_there, ui);
+        let said = Said {
+            notes,
+            marked,
+            goes_there,
+        };
+        let words = self.words.get(&page.name);
+        let picked = self.field.shows(page, &said, words, ui);
+        match picked {
+            Some(Picked::Word(word)) => self.field.hand = self.field.takes(page, word, ui),
+            Some(Picked::Beside) => self.field.hand = chosen(ui.ctx(), id(page), &page.text),
+            None => {}
+        }
+        // The field lets go of the hand and of what is chosen when one clicks beside it, so it gets them back behind that.
+        if let Some(place) = self.field.hand.take() {
+            chooses(ui.ctx(), id(page), &page.text, &place);
+            ui.memory_mut(|of| of.request_focus(id(page)));
+        }
     }
 }
 
-/// The field in which one types.
-fn types(
-    page: &mut Page,
-    painted: &mut Option<Painted>,
-    notes: &BTreeMap<usize, Note>,
-    marked: Option<Range<usize>>,
-    goes_there: bool,
-    ui: &mut Ui,
-) {
-    let id = id(page);
-    if ui.memory(|of| of.has_focus(id)) {
-        indents(&page.text, id, ui);
-    }
-    let font = TextStyle::Monospace.resolve(ui.style());
-    let lines = page.text.matches('\n').count() + 1;
-    let digits = lines.to_string().len().max(3);
-    let wide = ui.fonts_mut(|fonts| fonts.glyph_width(&font, '0'));
-    // The numbers, with a sign of space on each side.
-    let beside = ((digits + 2) as f32 * wide).ceil().min(f32::from(i8::MAX));
-    let size = ui.available_size();
-    let area = egui::ScrollArea::both().id_salt(id);
-    area.auto_shrink([false, false]).show(ui, |ui| {
-        let mut layout = |ui: &Ui, text: &dyn TextBuffer, _: f32| -> Arc<Galley> {
-            let text = text.as_str();
-            let there = painted.take().filter(|of| of.is(text, &font, ui));
-            let job = painted.insert(there.unwrap_or_else(|| Painted::of(text, &font, ui)));
-            ui.fonts_mut(|fonts| fonts.layout_job(job.job.clone()))
-        };
-        let field = TextEdit::multiline(&mut page.text)
-            .id(id)
-            .code_editor()
-            .frame(Frame::NONE.inner_margin(Margin {
-                left: beside as i8,
-                right: 0,
-                top: 2,
-                bottom: 2,
-            }))
-            .desired_width(size.x)
-            .min_size(size)
-            .layouter(&mut layout);
-        let shown = field.show(ui);
-        page.is_told &= !shown.response.changed();
-        let seen = Seen {
-            text: &page.text,
-            galley: &shown.galley,
-            corner: shown.galley_pos.to_vec2(),
-            clip: ui.clip_rect(),
-            wide,
-            font: &font,
-        };
-        seen.says(notes, ui);
-        if let Some(marked) = marked {
-            let first = seen.marks(&marked, ui);
-            if goes_there && !seen.clip.shrink(beside).contains_rect(first) {
-                ui.scroll_to_rect(first, Some(Align::Center));
+impl Field {
+    /// The line in which one says what to find, and what comes of it.
+    fn finds(&mut self, page: &mut Page, has_the_hand: bool, ui: &mut Ui) {
+        let id = id(page);
+        let chosen = || chosen(ui.ctx(), id, &page.text);
+        let is_here = has_the_hand || self.find.has_the_hand(ui);
+        if is_here && ui.input_mut(|input| input.consume_shortcut(&FINDS)) {
+            let of = chosen().filter(|_| has_the_hand).unwrap_or_default();
+            self.find.opens(&page.text, &of, ui);
+        }
+        if !self.find.is_open() {
+            return;
+        }
+        let mut chosen = chosen().unwrap_or_default();
+        match has_the_hand {
+            true => self.find.goes_to(id, chosen.clone()),
+            false => chosen = self.find.chosen(id, chosen),
+        }
+        let (place, is_done) = match self.find.shows(&page.text, &chosen, has_the_hand, ui) {
+            Some(Does::Chooses(place)) => (place, false),
+            Some(Does::Leaves) => (chosen, true),
+            Some(Does::Writes(text, place, is_done)) => {
+                becomes(page, text, &place, ui.ctx());
+                (place, is_done)
             }
+            None => return,
+        };
+        chooses(ui.ctx(), id, &page.text, &place);
+        self.goes = Some(place.clone());
+        self.hand = is_done.then(|| place.clone());
+        self.find.goes_to(id, place);
+    }
+
+    /// What the keys mean here, before the field gets them. It says whether one asks for the words that can stand there.
+    fn hears(&mut self, page: &mut Page, ui: &Ui) -> bool {
+        let at = chosen(ui.ctx(), id(page), &page.text);
+        let at = at.filter(Range::is_empty).map(|of| of.end);
+        self.list = self.list.take().filter(|of| of.is_of(&page.text, at));
+        match self.list.as_mut().and_then(|of| of.hears(ui)) {
+            Some(Heard::Closes) => self.list = None,
+            Some(Heard::Takes(word)) => drop(self.takes(page, word, ui)),
+            None => {}
         }
-        let cursor = shown.cursor_range.filter(|_| shown.response.has_focus());
-        let pair = cursor.zip(painted.as_ref()).and_then(|(of, painted)| {
-            let at = byte(&page.text, of.primary.index.0);
-            painted.pair(&page.text, at)
+        indents(&page.text, id(page), ui);
+        ui.input_mut(|input| input.consume_shortcut(&ASKS))
+    }
+
+    /// Puts this word of the list in the place of the one that is typed, and gives the place of the cursor behind it.
+    fn takes(&mut self, page: &mut Page, word: usize, ui: &Ui) -> Option<Range<usize>> {
+        let (text, end) = self.list.take()?.takes(&page.text, word);
+        becomes(page, text, &(end..end), ui.ctx());
+        Some(end..end)
+    }
+
+    /// Shows the field, and says where one clicks in the list.
+    fn shows(
+        &mut self,
+        page: &mut Page,
+        said: &Said,
+        words: Option<&Words>,
+        ui: &mut Ui,
+    ) -> Option<Picked> {
+        let id = id(page);
+        let has_the_hand = ui.memory(|of| of.has_focus(id));
+        if !has_the_hand {
+            // It is that of another file, or nobody types here.
+            self.list = None;
+        }
+        let is_asked = has_the_hand && self.hears(page, ui);
+        let is_typed = |of: &Event| match of {
+            Event::Text(of) | Event::Ime(ImeEvent::Commit(of)) => !of.trim().is_empty(),
+            _ => false,
+        };
+        let is_typed = ui.input(|input| input.events.iter().any(is_typed));
+        let font = TextStyle::Monospace.resolve(ui.style());
+        let lines = page.text.matches('\n').count() + 1;
+        let digits = lines.to_string().len().max(3);
+        let wide = ui.fonts_mut(|fonts| fonts.glyph_width(&font, '0'));
+        // The numbers, with a sign of space on each side.
+        let beside = ((digits + 2) as f32 * wide).ceil().min(f32::from(i8::MAX));
+        let size = ui.available_size();
+        let area = egui::ScrollArea::both().id_salt(id);
+        let area = area.auto_shrink([false, false]).show(ui, |ui| {
+            let painted = &mut self.painted;
+            let mut layout = |ui: &Ui, text: &dyn TextBuffer, _: f32| -> Arc<Galley> {
+                let text = text.as_str();
+                let there = painted.take().filter(|of| of.is(text, &font, ui));
+                let job = painted.insert(there.unwrap_or_else(|| Painted::of(text, &font, ui)));
+                ui.fonts_mut(|fonts| fonts.layout_job(job.job.clone()))
+            };
+            let field = TextEdit::multiline(&mut page.text)
+                .id(id)
+                .code_editor()
+                .frame(Frame::NONE.inner_margin(Margin {
+                    left: beside as i8,
+                    right: 0,
+                    top: 2,
+                    bottom: 2,
+                }))
+                .desired_width(size.x)
+                .min_size(size)
+                .layouter(&mut layout);
+            let shown = field.show(ui);
+            let is_changed = shown.response.changed();
+            page.is_told &= !is_changed;
+            if is_changed {
+                self.find.forgets();
+                self.goes = None;
+            }
+            let seen = Seen {
+                text: &page.text,
+                galley: &shown.galley,
+                corner: shown.galley_pos.to_vec2(),
+                clip: ui.clip_rect(),
+                wide,
+                font: &font,
+            };
+            seen.says(&said.notes, ui);
+            let comes = |place: Rect| {
+                if !seen.clip.shrink(beside).contains_rect(place) {
+                    ui.scroll_to_rect(place, Some(Align::Center));
+                }
+            };
+            if let Some(marked) = &said.marked {
+                let first = seen.marks(marked, ui);
+                if said.goes_there {
+                    comes(first);
+                }
+            }
+            if let Some(of) = self.goes.take() {
+                comes(seen.place(of.start));
+            }
+            let cursor = shown.cursor_range;
+            let chosen = cursor.or(shown.state.cursor.char_range());
+            let chosen = chosen.map(|of| match has_the_hand {
+                true => bytes(&page.text, of),
+                false => self.find.chosen(id, bytes(&page.text, of)),
+            });
+            seen.finds(&self.find.places(&page.text), chosen.as_ref(), ui);
+            let cursor = cursor.filter(|_| shown.response.has_focus());
+            let at = cursor.map(|of| byte(&page.text, of.primary.index.0));
+            let pieces = self.painted.as_ref();
+            let pair = at.zip(pieces).and_then(|(at, of)| of.pair(&page.text, at));
+            for at in pair.into_iter().flatten() {
+                let place = seen.place(at);
+                let of = Rect::from_min_size(place.min, Vec2::new(wide, place.height()));
+                let line = Stroke::new(1.0, ui.visuals().text_color());
+                ui.painter().rect_stroke(of, 1.0, line, StrokeKind::Outside);
+            }
+            seen.counts(&said.notes, beside, ui);
+            // Words stand there while one types one, and as long as one stays with it.
+            if is_asked || is_changed && (is_typed || self.list.is_some()) {
+                let none = Words::default();
+                let at = at.filter(|_| cursor.is_some_and(|of| of.is_empty()));
+                let found = at.zip(self.painted.as_ref()).and_then(|(at, painted)| {
+                    let words = words.unwrap_or(&none);
+                    words.at(&page.text, &painted.pieces, at)
+                });
+                self.list = found.and_then(|of| List::of(&page.text, of, is_asked));
+            }
+            let place = self.list.as_ref().map(|of| seen.place(of.begins()));
+            (place, seen.clip)
         });
-        for at in pair.into_iter().flatten() {
-            let place = seen.place(at);
-            let of = Rect::from_min_size(place.min, Vec2::new(wide, place.height()));
-            let line = Stroke::new(1.0, ui.visuals().text_color());
-            ui.painter().rect_stroke(of, 1.0, line, StrokeKind::Outside);
+        let (place, clip) = area.inner;
+        let (list, place) = self.list.as_mut().zip(place)?;
+        // Where one has scrolled the word away the list waits, and hears nothing.
+        let picked = if clip.intersects(place) {
+            list.shows(place, ui)
+        } else {
+            list.hides();
+            None
+        };
+        let has_the_hand = ui.memory(|of| of.has_focus(id));
+        if !has_the_hand && picked.is_none() {
+            self.list = None;
         }
-        seen.counts(notes, beside, ui);
-    });
+        // Escape closes the list then, and leaves the hand where it is.
+        let filter = EventFilter {
+            tab: true,
+            horizontal_arrows: true,
+            vertical_arrows: true,
+            escape: self.list.as_ref().is_some_and(List::is_seen),
+        };
+        ui.memory_mut(|of| of.set_focus_lock_filter(id, filter));
+        picked
+    }
 }
 
 /// The text of a file as it is seen just now.
@@ -308,9 +499,12 @@ impl Seen<'_> {
         lines.filter(|(_, of)| of.bottom() >= self.clip.top() && of.top() <= self.clip.bottom())
     }
 
-    /// Where a sign of the text stands, without its width.
+    /// Where a sign of the text stands, without its width. What was known of the text before somebody typed in this moment
+    /// can stand behind its end by now.
     fn place(&self, at: usize) -> Rect {
-        let before = self.text[..at].chars().count();
+        let before = self.text[..self.text.floor_char_boundary(at)]
+            .chars()
+            .count();
         let place = self.galley.pos_from_cursor(CCursor::new(before));
         place.translate(self.corner)
     }
@@ -323,6 +517,35 @@ impl Seen<'_> {
                 let (says, font) = (note.says.join("  "), self.font.clone());
                 let painter = ui.painter();
                 painter.text(at, Align2::LEFT_TOP, says, font, note.colour(ui));
+            }
+        }
+    }
+
+    /// Marks what is found, and with a line around it what of that is chosen.
+    fn finds(&self, places: &[Range<usize>], chosen: Option<&Range<usize>>, ui: &Ui) {
+        if places.is_empty() {
+            return;
+        }
+        let begins = page::begins(self.text);
+        for (k, line) in self.lines() {
+            let begin = begins[k];
+            let end = begins.get(k + 1).copied().unwrap_or(self.text.len() + 1);
+            let first = places.partition_point(|of| of.start < begin);
+            let there = places[first..].iter().take_while(|of| of.start < end);
+            let x = |at: usize| {
+                let before = self.text[begin..at].chars().count();
+                line.left() + self.galley.rows[k].x_offset(before.into())
+            };
+            for of in there {
+                let place = Rect::from_x_y_ranges(x(of.start)..=x(of.end), line.y_range());
+                let colour = ui.visuals().warn_fg_color;
+                let ground = colour.gamma_multiply(0.25);
+                ui.painter().rect_filled(place, 2.0, ground);
+                if chosen == Some(of) {
+                    let line = Stroke::new(1.0, colour);
+                    ui.painter()
+                        .rect_stroke(place, 2.0, line, StrokeKind::Outside);
+                }
             }
         }
     }
@@ -484,6 +707,52 @@ fn byte(text: &str, sign: usize) -> usize {
     text.char_indices()
         .nth(sign)
         .map_or(text.len(), |(at, _)| at)
+}
+
+/// The bytes that are chosen by a cursor.
+fn bytes(text: &str, cursor: CCursorRange) -> Range<usize> {
+    let [first, last] = cursor.sorted_cursors().map(|of| byte(text, of.index.0));
+    first..last
+}
+
+/// The cursor by which these bytes are chosen.
+fn cursor(text: &str, chosen: &Range<usize>) -> CCursorRange {
+    let there = |at: usize| CCursor::new(text[..at].chars().count());
+    CCursorRange::two(there(chosen.start), there(chosen.end))
+}
+
+/// What is chosen in the text of this field; none where nobody has been in there yet.
+fn chosen(context: &Context, id: Id, text: &str) -> Option<Range<usize>> {
+    let state = TextEdit::load_state(context, id)?;
+    Some(bytes(text, state.cursor.char_range()?))
+}
+
+/// Chooses this in the text of a field.
+fn chooses(context: &Context, id: Id, text: &str, place: &Range<usize>) {
+    let mut state = TextEdit::load_state(context, id).unwrap_or_default();
+    state.cursor.set_char_range(Some(cursor(text, place)));
+    TextEdit::store_state(context, id, state);
+}
+
+/// The page has this text from now on, as if one had typed it, with this chosen in it. One step back brings the one before.
+fn becomes(page: &mut Page, text: String, place: &Range<usize>, context: &Context) {
+    let id = id(page);
+    let mut state = TextEdit::load_state(context, id).unwrap_or_default();
+    let mut steps = state.undoer();
+    let before = state.cursor.char_range().unwrap_or_default();
+    let before = (before, std::mem::replace(&mut page.text, text));
+    // Where only the cursor is another one than at the last step, a step more would bring nothing back.
+    let is_there = steps
+        .clone()
+        .undo(&before)
+        .is_some_and(|of| of.1 == before.1);
+    if !is_there {
+        steps.add_undo(&before);
+    }
+    state.set_undoer(steps);
+    TextEdit::store_state(context, id, state);
+    chooses(context, id, &page.text, place);
+    page.is_told = false;
 }
 
 /// Leaves the cursor where it is in what stands there, when the text around it is another one by now. What the field knows of

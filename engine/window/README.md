@@ -20,7 +20,9 @@ src/sheet.rs        the graph of the program, laid on a sheet that one moves and
 src/sheet/          the wires that one draws in it, the list of new nodes, the parts of a score that one moves, and the
                     text that all of them change
 src/text.rs         the text of the program, in which one types
-src/text/           a file of it: what is typed there and not sent yet, and how that and a change of others become one
+src/text/           a file of it: what is typed there and not sent yet, and how that and a change of others become one;
+                    the list of words below the cursor, and the line that finds and replaces
+src/listed.rs       how a node stands in a list, in the graph and in the text
 src/areas.rs        its areas, and where one has put them
 src/kept.rs         what it still knows of them after a restart
 src/performer.rs    the program that performs, on a thread of its own
@@ -255,6 +257,20 @@ the file. What the engine says about a line stands behind it, and its number has
 cursor and the other one that belongs to it have a frame. A node on which one clicks in the graph is marked in the text
 and comes into sight there, in whichever file.
 
+Below a word that one types stand those that begin like it, from its second letter on: first the names in the same form,
+then what the program defines, then the library with what each node takes and gives. Behind a colon they are the keywords
+that the engine knows of the form around it, but for those that it has. Tab takes the marked one. Up and down go through
+them, and Enter takes one only behind that: else it begins a line, as without a list. Where the marked one is what one has
+typed already, these keys do what they do without a list. Escape closes it, and Ctrl and space open it wherever a word can
+stand. What a node of the program takes is known once it is sent.
+
+Ctrl and F open a line above the text for what one looks for, which is at first what is chosen there. All places have a
+colour, the line counts them, and Enter or F3 goes to the next one, with Shift to the one before. "whole words" leaves
+out what stands within a longer one, but not a name of which a field stands there: `p` is one in `p.uv`, and none in
+`a.p`. "replace" puts what stands in the second field in the chosen place and goes on to the next, "all" does so
+everywhere in this file, and one step back takes back all of that. Large and small letters are not the same, as in a
+program.
+
 A gesture in the graph writes into the same file, and so may another editor. The area looks at its files ten times a
 second. What has changed there is seen at once, and the cursor stays where it is in the text. What one has typed meanwhile
 stands in the new text, too, if both are in different lines, and the area says so. Where they are in the same, nothing is
@@ -295,13 +311,16 @@ those of the computer (Segoe UI and Consolas with Windows), and `clipboard` of e
 window can only be pasted there.
 
 The text is cut into its colours by the engine (`../src/lexed.rs`), which does so also where nobody can read it, as while
-one types a string. With 2100 lines in it a frame took less than a millisecond here, and about 3 while one types, on one
-slow core and without what draws it on the graphics card.
+one types a string. With 2100 lines in it a frame took less than a millisecond here, and about 5 while one types, on one
+slow core and without what draws it on the graphics card. The engine finds the words, too
+(`../src/graph/offers/words.rs`), by those colours alone. What the library takes and gives it asks of the checker the
+first time, on a thread of its own.
 
 ## Not there yet
 
-In the text: completing words, finding and replacing, changing several places at once, and pasting what comes from
-another program (see above). One step back goes only up to the last change that came from outside.
+In the text: finding in all files at once, going from a name to its definition, giving it another name everywhere,
+changing several places at once, and pasting what comes from another program (see above). One step back goes only up to
+the last change that came from outside.
 
 In the graph: deleting a node, and typing its values and any name. In the list of nodes: effects such as `send` and
 `output`, forms with branches or names of their own such as `match`, `cond` and `let`, a short sentence to each node

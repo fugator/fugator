@@ -60,20 +60,35 @@ fn modules(text: &str) -> Option<Vec<(Range<usize>, Module<'_>)>> {
 /// The nodes that the program defines, those of the module first in which this byte of its text stands, but for an operator
 /// that leads to the one in whose body that is.
 pub(super) fn items(text: &str, at: usize) -> Vec<Item> {
+    gathered(text, at, true)
+}
+
+/// All nodes that the program defines, those of the module first in which this byte of its text stands.
+pub(super) fn all(text: &str, at: usize) -> Vec<Item> {
+    gathered(text, at, false)
+}
+
+/// These nodes, with those or without that lead back to the operator around the place.
+fn gathered(text: &str, at: usize, leads_nowhere: bool) -> Vec<Item> {
     let modules = modules(text).unwrap_or_default();
     let is_there = |(range, _): &(Range<usize>, _)| range.start <= at && at <= range.end;
     let Some(own) = modules.iter().position(is_there) else {
         return Vec::new();
     };
     let (range, here) = &modules[own];
-    let around = here.operator_around(at - range.start);
+    let around = here
+        .operator_around(at - range.start)
+        .filter(|_| leads_nowhere);
     let leads = leading_to(&modules, around.map(|name| (own, name)));
     let leads = |module: usize, name: &str| leads.iter().any(|&of| of == (module, name));
     let mut found = here.items("", |name| !leads(own, name));
     let mut names: HashSet<String> = found.iter().map(|of| of.name.clone()).collect();
     for used in here.uses() {
         for (k, module) in used.of(&modules) {
-            let items = module.items(&used.prefix, |name| used.shows(name) && !leads(k, name));
+            let private = module.private();
+            let is_one =
+                |name: &str| used.shows(name) && !private.contains(name) && !leads(k, name);
+            let items = module.items(&used.prefix, is_one);
             let items = items.into_iter();
             found.extend(items.filter(|of| names.insert(of.name.clone())));
         }
@@ -213,6 +228,29 @@ impl<'t> Module<'t> {
             }));
         }
         found
+    }
+
+    /// What it keeps from other modules: the names behind `:private`, and the cases of an enumeration among them (MOD-26,
+    /// MOD-28).
+    fn private(&self) -> HashSet<&'t str> {
+        let tree = &self.tree;
+        let tops = |head: &'static str| {
+            let tops = tree.tops().iter().copied();
+            tops.filter(move |&top| tree.head(top) == Some(head))
+        };
+        let parts = tops("module").flat_map(|top| tree.children(top).windows(2));
+        let named = parts.filter(|of| tree.keyword(of[0]) == Some(":private"));
+        let named = named.flat_map(|of| tree.children(of[1]));
+        let mut names: HashSet<&str> = named.filter_map(|&of| tree.leaf(of)).collect();
+        for top in tops("defenum") {
+            let parts = tree.children(top);
+            let name = parts.get(1).and_then(|&of| tree.leaf(of));
+            if name.is_some_and(|of| names.contains(of)) {
+                let case = |&of: &usize| tree.leaf(of).or(tree.head(of));
+                names.extend(parts[2..].iter().filter_map(case));
+            }
+        }
+        names
     }
 
     /// The nodes that it defines, as far as their names are among these.

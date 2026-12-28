@@ -1465,6 +1465,10 @@ wires and places as data. Without it the page goes to standard output.
   of them in it, on up to half of the processor: a node fits where no error comes with it and it has none itself. The
   types of what a node takes and gives come from the checker, too; the list itself says only the names of the inputs.
   They spare it the questions about nodes that cannot fit.
+- It says with which words one can go on that somebody types (`src/graph/offers/words.rs`), also where nobody can read
+  the text yet: the names in the same form, what the program defines, the library, and behind a `:` the keywords of the
+  form around it, but no values. Those that neither the checker nor a device nor the list of nodes says by itself stand
+  in a table there.
 - It says where each error of the checker stands in it (`src/graph/wrong.rs`): at the wire that comes in there, at
   those of a circle (CYCLE-01), or at a node. The checker names a line, so it is asked about a text in which each
   expression begins a line of its own.
