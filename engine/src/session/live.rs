@@ -173,6 +173,8 @@ struct Again<'v> {
     /// What they had still to compute before the others can begin: what goes out then, and what was saved.
     ahead: GoesOut,
     files: Vec<File>,
+    /// What is found between the version that has left it and the program that has taken its place.
+    findings: Vec<Finding>,
     /// The version that has left it, where the program that begins is another one and cannot take its place.
     stays: Option<(Version<'v>, Refused)>,
 }
@@ -213,12 +215,22 @@ fn begins_again<'v>(
     let ahead = session.computed(of, now, by.again())?;
     let ahead = of.goes_out(ahead.out.unwrap_or_default(), now);
     let files = kept.takes(&of.scoped.outside.stored, &mut session.post.store);
+    let between = |before| -> Result<Vec<Finding>, &'static str> {
+        let mut findings = crate::renamed([before, version])?;
+        findings.extend(crate::hinted_between([before, version]).unwrap_or_default());
+        crate::in_order(&mut findings);
+        Ok(findings)
+    };
+    let mut findings = between(of)?;
     let mut stays = None;
     if let Some(before) = before {
         match session.swapped([&before, version], confirm) {
             Ok(Some(after)) => session = after,
             Ok(None) => stays = Some((before, Refused::Loses)),
             Err(reason) => stays = Some((before, Refused::For(reason))),
+        }
+        if stays.is_some() {
+            findings.clear();
         }
     }
     Ok(Again {
@@ -228,6 +240,7 @@ fn begins_again<'v>(
         found,
         ahead,
         files,
+        findings,
         stays,
     })
 }
@@ -270,6 +283,9 @@ pub(crate) fn play<'v>(
             host.goes_on(&again.islands, lasts(again.session.now()));
             for island in again.unkept {
                 host.forgets(&island, UNKEPT);
+            }
+            if !again.findings.is_empty() {
+                host.follows(&again.findings);
             }
             if !again.files.is_empty() {
                 host.keeps(again.files);

@@ -28,6 +28,9 @@ pub(super) enum Kept {
 /// Such a cell in the calls around it, by their number in [`super::Ways`].
 type At = (usize, Kept);
 
+/// Cells of the new version, each with whether what a hint names stands in it.
+type Hits = Vec<(At, bool)>;
+
 /// Where a value is computed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct End {
@@ -339,11 +342,8 @@ impl<'v> Swap<'v, '_> {
 
     /// Whether what a hint names stands in this cell of the old version and gives its value, and the cells of the new one
     /// that hold what it names there, each with whether that stands in it.
-    fn held_by_a_hint(
-        &mut self,
-        (calls, cell): At,
-    ) -> Result<(bool, Vec<(At, bool)>), &'static str> {
-        let mut hits: [Vec<(At, bool)>; 2] = Default::default();
+    fn held_by_a_hint(&mut self, (calls, cell): At) -> Result<(bool, Hits), &'static str> {
+        let mut hits: [Hits; 2] = Default::default();
         let mut is_around = false;
         let Some(value) = self.value_kept(cell) else {
             return Ok((false, Vec::new()));
@@ -380,7 +380,7 @@ impl<'v> Swap<'v, '_> {
         body: usize,
         (around, end): (usize, End),
         whole: In,
-        hits: &mut [Vec<(At, bool)>; 2],
+        hits: &mut [Hits; 2],
         is_around: &mut bool,
     ) -> Result<(), &'static str> {
         let part = std::rc::Rc::clone(&self.guides.parts[body]);
@@ -529,7 +529,7 @@ impl<'v> Swap<'v, '_> {
             let at = (visit.lying.calls, cell);
             let (is_around, there) = self.held_by_a_hint(at)?;
             let there = there.into_iter().filter(|(at, _)| self.is_kept(*at));
-            let there: Vec<(At, bool)> = there.collect();
+            let there: Hits = there.collect();
             let is_hinted = is_around || !there.is_empty();
             let (node, what) = cell.asked(side);
             if is_hinted && side.is_in_a_sequence(node) {

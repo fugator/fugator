@@ -411,19 +411,27 @@ fn a_start_value_is_that_of_the_version_that_plays() {
     }
 }
 
-/// STORE-19: what is found only between two versions stands beside the new one.
+/// STORE-19, SWAP-44, SWAP-45: what is found only between two versions stands beside the new one.
 #[test]
 fn a_version_has_the_findings_of_its_change() {
     let stored = |name: &str| {
         format!("(Stored {name} :type Int :else 0)\n(let [n (stored {name})] (Save {name} n) n)")
     };
-    let (one, other) = (stored("s"), stored("t"));
-    let (stage, _) = played(&one, &[(2, &other, true)], &[], 5);
+    found_between(&stored("s"), &stored("t"));
+    let hints = "(Moved [main n] [main m])\n(Moved [main o] [main m])\n";
+    let renamed = COUNTS.replace("[n (+ (prev n 0) 1)] n", "[m (+ (prev m 0) 1)] m");
+    found_between(COUNTS, &format!("{hints}{renamed}"));
+    found_between(COUNTS, &format!("{hints}{COUNTS}"));
+}
+
+/// Plays `one` and then `other`, and holds what is told of that against what is found in the block of both.
+fn found_between(one: &str, other: &str) {
+    let (stage, _) = played(one, &[(2, other, true)], &[], 5);
     let found = |text: &str| match run(&Program::new(text), &Recording::ticks(1)) {
         Outcome::Values { findings, .. } => findings,
         other => panic!("{other:?}"),
     };
-    let whole = found(&block(&one, &[(2, &other, true)]));
+    let whole = found(&block(one, &[(2, other, true)]));
     let lines = one.lines().count() as u32 + 1;
     let own: Vec<Finding> = whole
         .into_iter()
@@ -433,8 +441,9 @@ fn a_version_has_the_findings_of_its_change() {
             ..of
         })
         .collect();
+    assert!(!own.is_empty(), "{other}");
     assert_eq!(stage.came[0].1, own);
-    assert!(own.len() > found(&other).len());
+    assert!(own.len() > found(other).len());
 }
 
 fn project(text: &str) -> Project {

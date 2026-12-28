@@ -8,8 +8,13 @@
 //! which it can stand, or before which it can (STEP-30, STEP-31), is a body of its own, and so is all that lies between
 //! these (STEP-41); where one stands that goes on, [`steps`] says.
 //!
+//! What a `Moved` names goes before all of that (SWAP-36): [`hints`] finds it in both versions, [`guide`] makes a pair of the
+//! two expressions, and [`kept`] says which cells get the values of which.
+//!
 //! What finds no place is a loss (SWAP-12). The reasons to stop beside that:
 //!
+//! - [`HINTS`]: a `Moved` names one element of a `for-each` by its key, or something for some calls of an operator only that
+//!   an `every-when` calls, or it brings a raster to an input with another type of texel (#1057).
 //! - [`SHAPES`]: the type of a cell changes, or it is not told how many places a pool gets ([`pools`], box
 //!   `shapes`).
 //! - [`GPU_STATE`]: it is not told on which side the pool of a cell lies in the new version, or to which element a value on

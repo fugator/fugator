@@ -504,6 +504,7 @@ pub fn perform_and_look(
         begun: None,
         ticks: 0,
         performs: project.clone(),
+        found: Vec::new(),
         coming: None,
         losing: None,
         network: Devices::of(project),
@@ -642,6 +643,8 @@ struct Stage<'s, 'k, 'l, 'h> {
     begun: Option<Instant>,
     ticks: usize,
     performs: Project,
+    /// What was found when it began.
+    found: Vec<Finding>,
     /// The version that is on its way, whether a loss is confirmed, and what is missing of its files.
     coming: Option<(Project, bool, Vec<Finding>)>,
     /// The one that was not taken because of a loss, and when that was told.
@@ -746,7 +749,8 @@ impl Host for Stage<'_, '_, '_, '_> {
 
     fn begins(&mut self, findings: &[Finding]) {
         let missing = missing_files(self.project, self.performance.size, &mut self.disk);
-        let findings = all_placed(self.project, findings, &missing);
+        self.found = [findings, &missing].concat();
+        let findings = all_placed(self.project, &self.found, &[]);
         let _ = self.tell(Told::Findings(findings));
         self.clock.is_for(self.project.text());
         self.clock.is_decided(true);
@@ -792,6 +796,11 @@ impl Host for Stage<'_, '_, '_, '_> {
             let island = island.clone();
             let _ = self.tell(Told::Resumed { island });
         }
+    }
+
+    fn follows(&mut self, findings: &[Finding]) {
+        let findings = all_placed(self.project, &self.found, findings);
+        let _ = self.tell(Told::Findings(findings));
     }
 
     fn stays_with(&mut self, text: &str, change: Change<'_>) {

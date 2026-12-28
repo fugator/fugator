@@ -324,6 +324,15 @@ fn counts(name: &str, times: usize, behind: &str) -> String {
 
 /// The ticks of a rehearsal in which the host starts anew after each so many ticks with the next text.
 fn rehearsed(texts: &[&str], ticks: usize, confirm: &str) -> Vec<Tick> {
+    rehearsed_with_findings(texts, ticks, confirm).0
+}
+
+/// The same, with what is found in all of it.
+fn rehearsed_with_findings(
+    texts: &[&str],
+    ticks: usize,
+    confirm: &str,
+) -> (Vec<Tick>, Vec<Finding>) {
     let mut block = texts[0].to_string();
     for (k, text) in texts.iter().enumerate().skip(1) {
         block += &format!("\n;; === restart {}{confirm}\n{text}", k * ticks);
@@ -333,7 +342,7 @@ fn rehearsed(texts: &[&str], ticks: usize, confirm: &str) -> Vec<Tick> {
         size: SIZE,
     };
     match run(&program, &Recording::ticks(texts.len() * ticks)) {
-        Outcome::Values { ticks, .. } => ticks,
+        Outcome::Values { ticks, findings } => (ticks, findings),
         outcome => panic!("{outcome:?}\n{block}"),
     }
 }
@@ -812,6 +821,78 @@ fn the_version_before_performs_until_a_loss_is_confirmed() {
         !told.iter().any(|of| matches!(of, Told::Kept { .. })),
         "{told:?}"
     );
+}
+
+/// SWAP-35, SWAP-44, SWAP-45, STORE-29: a cell that has another name now goes on where a hint says so, and which of the
+/// hints is of no use is told beside what else is found.
+#[test]
+fn a_hint_leads_from_the_run_before() {
+    let hints = "(Moved [a n] [a m])\n(Moved [a o] [a m])\n";
+    let first = &counts("n", 1, "");
+    let second = &format!("{hints}{}", counts("m", 1, ""));
+    let folder = Folder::new("hints");
+    folder.performed(first, 12);
+    let mut before = first;
+    for _ in 0..2 {
+        let told = folder.performed(second, 12);
+        assert_eq!(goes_on(&told), (vec!["a"], vec![]), "{told:?}");
+        let (ticks, found) = rehearsed_with_findings(&[before, second], 12, "");
+        let expected: Vec<String> = ticks[12..]
+            .iter()
+            .map(|tick| in_short(tick.value.as_ref().unwrap()))
+            .collect();
+        if before == first {
+            assert_eq!(values(&told), expected);
+        }
+        let lines = before.lines().count() as u32 + 1;
+        let own: Vec<(String, u32)> = found
+            .into_iter()
+            .filter(|of| of.line > lines)
+            .map(|of| (of.code, of.line - lines))
+            .collect();
+        let last = told.iter().rev().find_map(|of| match of {
+            Told::Findings(findings) => Some(findings),
+            _ => None,
+        });
+        let last: Vec<(String, u32)> = last
+            .unwrap()
+            .iter()
+            .map(|of| (of.code.clone(), of.line))
+            .collect();
+        assert!(!own.is_empty());
+        assert_eq!(last, own);
+        before = second;
+    }
+}
+
+/// SWAP-67, STORE-23: when each element of a `for-each` has computed something last lies in what is left, too. So the
+/// program goes on alike, whether an operator that only one of them still calls is written out meanwhile or not.
+#[test]
+fn what_was_computed_last_goes_over_a_restart() {
+    let island = |alone: usize, body: &str| {
+        format!(
+            "(defisland a :tick 60 :resume true :out [(o Int :init 0)]\n\
+             \u{20} (let [t (+ (prev t 0) 1) a (* t t)\n\
+             \u{20}       xs (for-each [x [1 2 3]] (if (or (= x {alone}) (< t 2)) {body} 0))]\n\
+             \u{20}   (send (fold 0 xs (fn [y z] (+ y z))) -> o)))\n\
+             (port a o)"
+        )
+    };
+    let hint = "(Moved [a xs for-each (then) g d] [a xs for-each (then) d])";
+    for alone in 1..=3 {
+        let operator = "(defop g [(p Int)] -> Int (let [d (- p (prev p 0))] d))";
+        let first = format!("{operator}\n{}", island(alone, "(g a)"));
+        let second = format!("{hint}\n{}", island(alone, "(let [d (- a (prev a 0))] d)"));
+        let goes_on_as = |text: &str| {
+            let (before, _) = runs(&first, SIZE, 5, Runs::default());
+            let (run, _) = runs(text, SIZE, 6, before);
+            assert_eq!((run.forgets, run.stays), (vec![], None));
+            run.ticks
+        };
+        let expected = goes_on_as(&first);
+        assert!(expected[1..].iter().any(|of| *of != expected[1]));
+        assert_eq!(goes_on_as(&second), expected, "{second}");
+    }
 }
 
 /// STORE-24: a program that is ended at any time goes on where it was a moment before.

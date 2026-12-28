@@ -21,7 +21,8 @@ to 30, and its work comes as issues of the kind `engine`.
 
 The engine has the parts of Fuga that the model has, but for these, at which it stops:
 
-- what a `Moved` or a `Keep` tells a swap (`69-swap`, SWAP-35 to SWAP-52, SWAP-56, SWAP-67; #827).
+- a `Moved` that names one element of a `for-each` by its key, or something in an operator that an `every-when` calls for
+  some of its calls only (`69-swap`, SWAP-42, SWAP-46; #1057).
 
 It checks a program, gives the findings, and computes `main` for each tick (`20-expressions`, "Der
 Tick"); where `main` has no expression, a tick has no value (TICK-04). It computes a binding only where
@@ -259,6 +260,14 @@ Where the new version writes another size for a raster in a start value, a `prev
 converted when it reads it (SWAP-64; `src/compute/resized.rs`). Only the raster that lay there at the swap: one that
 is computed later is another, also where it has the same texels, but one that is passed on is the same. That is what the
 model does; no rule says it in so many words (#857).
+
+A `(Moved [old] [new])` in the new version tells a swap what a place of the old one is now (SWAP-35 to SWAP-52). That goes
+before all of this: what it names goes there with all that stands in it, also into an operator and out of it, in each
+element and in each instance, and what an input of such an operator held goes to the wire that it reads (SWAP-56); of
+several values the one that was computed last (SWAP-67). Two texts are the same where they differ only in names that a hint
+gives (SWAP-46), so an `every-when` does not run again for a new name. A hint that has no effect says so (`W-SWAP-01`), and
+one that the version before had already can go (`W-HINWEIS-28`). A `hold-when` and a `try` with `:hold` find their value
+again whatever others stand around them (SWAP-53).
 
 **Rasters.** The engine computes the texels each from its place `p` (RASTER-09 to RASTER-11), some at a
 time, so that a large raster takes no more memory than its texels. An operator, a name of the library over
@@ -560,9 +569,9 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
 - `island-rasters` (#773): a size at the head of an island, in which the model finds errors though it stops there;
 - `cues` (#814): `Presets`, `Cues` and `Bindings`, what reads them, and a line of a script that calls a cue or presses
   a key (`99-cues`);
-- `hint for a swap` (#827): what a `Moved` or a `Keep` tells a swap (SWAP-35 to SWAP-52, SWAP-56, SWAP-67);
-- `a hold-when at a swap` (#827): a swap that puts one `hold-when` or `try` with `:hold` around another, or takes it
-  away (SWAP-53);
+- `hint for a swap` (#1057): a swap with a `Moved` that names one element of a `for-each` by its key (SWAP-42), one that
+  names something for some calls of an operator only where an `every-when` calls this operator (SWAP-46), or one that brings
+  what a `prev` reads of a raster to an input with another type of texel (SWAP-56);
 - `structure` (#796): a swap where a form could go to two places, by whether a literal counts there, which no rule says
   (SWAP-27). The model stops there as well, but not where one of the literals stands behind a `:resize`: it gives what
   stands there no type;
@@ -901,7 +910,9 @@ Beside them:
   `compute/swap/` what another version takes over of it, in `steps.rs` where a sequence goes on there, in
   `called.rs` what the body of an `every-when` calls, with `handed.rs` for how the model reads that, in
   `fleeting.rs` what of the state on the GPU may be lost, in `content.rs` where it goes by its content, and in
-  `readbacks.rs` what a `readback` waits for.
+  `readbacks.rs` what a `readback` waits for. What a `Moved` says is read in `src/moved.rs`; `hints.rs` finds what it names,
+  `guide.rs` which pairs of bodies that makes, `kept.rs` which cells get which values, and `reads.rs` what is the same
+  text.
 - `compute/vertex.rs` makes numbers of vertices, `compute/triangles.rs`, `compute/strokes.rs` and `compute/texts.rs`
   what `src/draw/` covers of them, and `compute/target.rs` holds the raster that is painted.
 - `src/lettering.rs` sets a text without knowing of anything else but its fonts, with `src/lettering/order.rs` for the
@@ -1421,7 +1432,7 @@ the reason, and the next time a file is saved is the next try:
 - The new version has an error: its findings stand behind the reason. A file that cannot be read, or that has
   become empty, is no version either.
 - It has no place for something that the old one holds, such as a counter whose name is gone (SWAP-12,
-  SWAP-14). It waits: the line `;; confirm` on standard input takes it and lets go what is lost, and
+  SWAP-14) without a `Moved` that says which name it has now. It waits: the line `;; confirm` on standard input takes it and lets go what is lost, and
   `--confirm` says so beforehand for every version of this run, also for the one with which it begins. A line that came before the loss was told is
   refused. The agent that changes a program does not decide this for the one who plays it.
 - The engine stops at it, in the swap or in its first tick. It does so where the model that judges it

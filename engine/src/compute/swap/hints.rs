@@ -92,6 +92,9 @@ struct Within<'v> {
     branches: Vec<(Spotted<'v>, usize)>,
 }
 
+/// A body behind a step of a way, with the way there and the segments that are left for it.
+type Behind<'v, 's, 't> = (Body<'v>, Vec<Step>, &'s [Segment<'t>]);
+
 /// One version, in which places are looked for.
 struct Version<'v> {
     side: Side<'v>,
@@ -358,7 +361,7 @@ impl<'v> Version<'v> {
         node: usize,
         segments: &'s [Segment<'t>],
         way: &[Step],
-    ) -> Result<Option<(Body<'v>, Vec<Step>, &'s [Segment<'t>])>, &'static str> {
+    ) -> Result<Option<Behind<'v, 's, 't>>, &'static str> {
         let scoped = self.side.scoped;
         let mut segments = segments;
         let (body, into) = match &scoped.roles[node] {

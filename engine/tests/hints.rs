@@ -1,0 +1,192 @@
+//! Relations between two versions of a program of which the later one says with `Moved` what a place of the one before is
+//! now (AGENTS.md rule 30). What a program gives is not stated here; the comparison with the model judges that.
+
+use fugator::{Outcome, Program, Recording, Tick, run};
+
+const TICKS: usize = 9;
+
+fn ticks(text: &str) -> Vec<Tick> {
+    match run(&Program::new(text), &Recording::ticks(TICKS)) {
+        Outcome::Values { ticks, .. } => ticks,
+        other => panic!("{text}: {other:?}"),
+    }
+}
+
+/// Two ways to write one program, each with the hints that lead to it from the other one. Each shows the number `K`, too.
+const TWO_WAYS: &[[[&str; 2]; 2]] = &[
+    // Another name, which an `every-when` reads and does not run again for (SWAP-36, SWAP-46).
+    [
+        [
+            "(Moved [main summe] [main n])",
+            "(let [t (+ (prev t 0) 1) n (+ (prev n 0) t) h (every-when (= t 2) (* 10 n))] [K n h])",
+        ],
+        [
+            "(Moved [main n] [main summe])",
+            "(let [t (+ (prev t 0) 1) summe (+ (prev summe 0) t) h (every-when (= t 2) (* 10 summe))] [K summe h])",
+        ],
+    ],
+    // Two that have the name of the other one (SWAP-36).
+    [
+        [
+            "(Moved [main a] [main b])\n(Moved [main b] [main a])",
+            "(let [a (+ (prev a 0) 1) b (+ (prev b 5) 100)] [K a b])",
+        ],
+        [
+            "(Moved [main a] [main b])\n(Moved [main b] [main a])",
+            "(let [b (+ (prev b 0) 1) a (+ (prev a 5) 100)] [K b a])",
+        ],
+    ],
+    // What stands in it goes along (SWAP-37).
+    [
+        [
+            "(Moved [main zwei] [main x zaehler])",
+            "(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) s)] n))\n(let [x (* 2 (zaehler 3))] [K x])",
+        ],
+        [
+            "(Moved [main x zaehler] [main zwei])",
+            "(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) s)] n))\n\
+             (let [zwei (zaehler 3) x (* 2 zwei)] [K x])",
+        ],
+    ],
+    // An operator around it, with the wire that it reads (SWAP-37, SWAP-56).
+    [
+        [
+            "(Moved [main tempo g tempo] [main tempo])",
+            "(let [t (+ (prev t 0) 1) ort (* t t) tempo (- ort (prev ort 0))] [K tempo])",
+        ],
+        [
+            "(Moved [main tempo] [main tempo g tempo])",
+            "(defop g [(wert Int)] -> Int (let [tempo (- wert (prev wert 0))] tempo))\n\
+             (let [t (+ (prev t 0) 1) ort (* t t) tempo (g ort)] [K tempo])",
+        ],
+    ],
+    // One in each instance of an operator (SWAP-47).
+    [
+        [
+            "(Moved [zaehler stand] [zaehler n])",
+            "(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) s)] n))\n[K (zaehler 1) (zaehler 10)]",
+        ],
+        [
+            "(Moved [zaehler n] [zaehler stand])",
+            "(defop zaehler [(s Int)] -> Int (let [stand (+ (prev stand 0) s)] stand))\n[K (zaehler 1) (zaehler 10)]",
+        ],
+    ],
+    // One in each element, also where these come and go, and with an operator around it (SWAP-49).
+    [
+        [
+            "(Moved [main xs for-each a g a] [main xs for-each n])",
+            "(let [t (+ (prev t 0) 1)\n\
+             \x20     xs (for-each [x (if (< (mod t 3) 2) [1 2] [2 3]) :key x] (let [n (+ (prev n 0) x)] n))]\n\
+             \x20 (append [K] xs))",
+        ],
+        [
+            "(Moved [main xs for-each n] [main xs for-each a g a])",
+            "(defop g [(x Int)] -> Int (let [a (+ (prev a 0) x)] a))\n\
+             (let [t (+ (prev t 0) 1)\n\
+             \x20     xs (for-each [x (if (< (mod t 3) 2) [1 2] [2 3]) :key x] (let [a (g x)] a))]\n\
+             \x20 (append [K] xs))",
+        ],
+    ],
+    // What holds, in an operator and without one (SWAP-37, SWAP-53).
+    [
+        [
+            "(Moved [main h g h] [main h])",
+            "(let [t (+ (prev t 0) 1) h (hold-when (= (mod t 3) 1) (try (at! [4 5 6] (mod t 5)) :hold 1) :init 7)] [K h])",
+        ],
+        [
+            "(Moved [main h] [main h g h])",
+            "(defop g [(t Int)] -> Int (let [h (hold-when (= (mod t 3) 1) (try (at! [4 5 6] (mod t 5)) :hold 1) :init 7)] h))\n\
+             (let [t (+ (prev t 0) 1) h (g t)] [K h])",
+        ],
+    ],
+];
+
+/// The program that shows this number, too.
+fn shows(text: &str, number: u32) -> String {
+    text.replace('K', &number.to_string())
+}
+
+/// SWAP-36, SWAP-37, SWAP-46, SWAP-47, SWAP-49, SWAP-56: a program that is only written in another way goes on, whenever the
+/// hints that say so come, and nothing is lost. Without them it does not.
+#[test]
+fn a_program_that_is_written_in_another_way_goes_on() {
+    for both in TWO_WAYS {
+        for [[_, from], [hints, to]] in [*both, [both[1], both[0]]] {
+            let (before, after) = (shows(from, 0), shows(to, 1));
+            let expected = [ticks(&before), ticks(&after)];
+            let mut matters = false;
+            for k in 1..TICKS {
+                let with = |hints: &str, confirm: &str| {
+                    ticks(&format!(
+                        "{before}\n;; === swap {k}{confirm}\n{hints}\n{after}"
+                    ))
+                };
+                let taken = with(hints, "");
+                assert_eq!(taken[..k], expected[0][..k], "{before}\n{k}\n{after}");
+                assert_eq!(taken[k..], expected[1][k..], "{before}\n{k}\n{after}");
+                matters |= with("", " confirm")[k..] != expected[1][k..];
+            }
+            assert!(matters, "{before}\n{after}");
+        }
+    }
+}
+
+/// SWAP-53: a `hold-when` keeps its value when another one that lets everything through comes to stand around it, or goes.
+#[test]
+fn a_hold_when_is_found_whatever_stands_around_it() {
+    let inside = "(hold-when (= (mod t 4) 1) t :init 0)";
+    let holds = |what: &str| format!("(let [t (+ (prev t 0) 1)] [K {what}])");
+    let ways = [
+        inside.to_string(),
+        format!("(hold-when (< 0 t) {inside} :init 9)"),
+        format!("(try (+ (at! [0] 0) (hold-when (< 0 t) {inside} :init 9)) :hold 8)"),
+    ];
+    let ways = ways.map(|of| holds(&of));
+    for from in &ways {
+        for to in &ways {
+            let (before, after) = (shows(from, 0), shows(to, 1));
+            let expected = [ticks(&before), ticks(&after)];
+            for k in 1..TICKS {
+                let taken = ticks(&format!("{before}\n;; === swap {k} confirm\n{after}"));
+                assert_eq!(taken[..k], expected[0][..k], "{before}\n{k}\n{after}");
+                assert_eq!(taken[k..], expected[1][k..], "{before}\n{k}\n{after}");
+            }
+        }
+    }
+}
+
+/// SWAP-67: where an operator that each element calls is written out, and only one of the elements still computes, the wire
+/// that takes the place of its input goes on with what that one had, whichever it is and however many versions came between.
+#[test]
+fn the_value_that_was_computed_last_goes_over() {
+    let program = |alone: usize, body: &str, number: u32| {
+        format!(
+            "(let [t (+ (prev t 0) 1) a (* t t)]\n\
+             \x20 [{number} (fold 0 (for-each [x [1 2 3]] (if (or (= x {alone}) (< t 2)) {body} 0)) (fn [y z] (+ y z)))])"
+        )
+    };
+    let operator = "(defop g [(p Int)] -> Int (let [d (- p (prev p 0))] d))";
+    let hint = "(Moved [main for-each (then) g d] [main for-each (then) d])";
+    for alone in 1..=3 {
+        let before = |number| format!("{operator}\n{}", program(alone, "(g a)", number));
+        let after = format!(
+            "{hint}\n{}",
+            program(alone, "(let [d (- a (prev a 0))] d)", 2)
+        );
+        let expected = [0, 1, 2].map(|number| ticks(&before(number)));
+        for k in 3..TICKS {
+            let text = format!("{}\n;; === swap {k}\n{after}", before(0));
+            let taken = ticks(&text);
+            assert_eq!(taken[..k], expected[0][..k], "{text}");
+            assert_eq!(taken[k..], expected[2][k..], "{text}");
+            let other = before(1);
+            let text = format!(
+                "{}\n;; === swap 2\n{other}\n;; === swap {k}\n{after}",
+                before(0)
+            );
+            let taken = ticks(&text);
+            assert_eq!(taken[2..k], expected[1][2..k], "{text}");
+            assert_eq!(taken[k..], expected[2][k..], "{text}");
+        }
+    }
+}

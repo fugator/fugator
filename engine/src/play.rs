@@ -282,6 +282,10 @@ pub trait Host {
     /// with this one. Every other time that the host is told is counted from the begin of the run.
     fn goes_on(&mut self, _islands: &[String], _at: Duration) {}
 
+    /// Beside its own findings this is found between the program that goes on and the one that stopped (STORE-29): which hint
+    /// for a swap has no effect or can go, and which `Stored` may have another name now.
+    fn follows(&mut self, _findings: &[Finding]) {}
+
     /// The program does not begin, as this became of it: the version performs that has computed what is left (STORE-30).
     fn stays_with(&mut self, _text: &str, _change: Change<'_>) {}
 
@@ -438,7 +442,12 @@ pub fn play(
         if let Some(before) = before {
             findings.extend(crate::renamed([before, &version]).map_err(nothing)?);
         }
-        let findings = crate::passed(std::slice::from_ref(&version), findings)?;
+        let mut findings = crate::passed(std::slice::from_ref(&version), findings)?;
+        if let Some(before) = before {
+            // Where it is not known what a hint names, the swap says so itself.
+            findings.extend(crate::hinted_between([before, &version]).unwrap_or_default());
+            crate::in_order(&mut findings);
+        }
         if let Some(node) = version.checked.hanging.filter(|_| mode != Mode::Develop) {
             version.scoped.stops_at(node, UNFINISHED);
             return Err(crate::stop(version.stopped(UNFINISHED), findings));
