@@ -2,9 +2,10 @@
 //! what a program gives: a score is what the text says, whether or not it runs.
 
 use fugator::graph::drawing::{Mark, Piece, Step, Way, drawing};
+use fugator::graph::put::New;
 use fugator::graph::score::{Score, told};
 use fugator::graph::slide::{Goal, Part};
-use fugator::graph::timeline::{Goes, Timeline, Track};
+use fugator::graph::timeline::{Ease, Goes, Stretch, Timeline, Track};
 use fugator::graph::{Graph, Inside, Layout, Point, Rect, of_text};
 
 /// How many scores the tests are held against.
@@ -703,6 +704,84 @@ fn numbers(timeline: &Timeline) -> Vec<(Part, f64, Option<f64>)> {
     numbers.collect()
 }
 
+/// How the score is once a part of it stands there, and all else is as before: what goes along is what the rules say. A Clip
+/// without an end of its own ends where the next one has come (LINE-15).
+fn moved_to(timeline: &Timeline, part: Part, goal: Goal) -> Timeline {
+    let mut then = timeline.clone();
+    let by = goal.time - timeline.stands(part).expect("it is one of them").time;
+    match part {
+        Part::Key(track, k) => {
+            let key = &mut then.tracks[track].keys[k];
+            (key.at, key.number) = (goal.time, goal.value);
+        }
+        Part::Clip(track, k) => {
+            let clip = &mut then.tracks[track].clips[k];
+            clip.from = goal.time;
+            clip.until = clip.until.map(|until| until + by);
+        }
+        Part::ClipBegin(track, k) => {
+            let clip = &mut then.tracks[track].clips[k];
+            (clip.from, clip.starts) = (goal.time, clip.starts + by);
+        }
+        Part::ClipEnd(track, k) => then.tracks[track].clips[k].until = Some(goal.time),
+        Part::FadeIn(track, k) => then.tracks[track].clips[k].fade_in += by,
+        Part::FadeOut(track, k) => then.tracks[track].clips[k].fade_out -= by,
+        Part::Loop(k) => {
+            then.loops[k].from += by;
+            then.loops[k].to += by;
+        }
+        Part::LoopBegin(k) => then.loops[k].from = goal.time,
+        Part::LoopEnd(k) => then.loops[k].to = goal.time,
+        Part::Marker(k) => then.markers[k].at = goal.time,
+        Part::Track(_) => panic!("it has no time"),
+    }
+    ends(&mut then);
+    then
+}
+
+fn ends(timeline: &mut Timeline) {
+    for track in &mut timeline.tracks {
+        let nexts = track.clips.iter().skip(1);
+        let nexts: Vec<f64> = nexts.map(|next| next.from + next.fade_in).collect();
+        for (k, clip) in track.clips.iter_mut().enumerate() {
+            if !clip.has_an_end {
+                clip.until = nexts.get(k).copied();
+            }
+        }
+    }
+}
+
+/// The two scores say the same times, values and ways.
+fn are_the_same(is: &Timeline, ought: &Timeline, text: &str) {
+    let (is_there, wanted) = (numbers(is), numbers(ought));
+    assert_eq!(is_there.len(), wanted.len(), "{text}");
+    let near = |a: f64, b: f64| (a - b).abs() < 1e-5;
+    for ((part, time, value), (of, at, number)) in is_there.into_iter().zip(wanted) {
+        assert_eq!(part, of, "{text}");
+        assert!(near(time, at), "{part:?} {time} {at} in {text}");
+        assert_eq!(value.is_some(), number.is_some(), "{text}");
+        assert!(value.zip(number).is_none_or(|(a, b)| near(a, b)), "{text}");
+    }
+    for (is, ought) in is.tracks.iter().zip(&ought.tracks) {
+        assert_eq!(is.name, ought.name);
+        let eases = |of: &Track| of.keys.iter().map(|key| key.ease).collect::<Vec<_>>();
+        assert_eq!(eases(is), eases(ought), "{text}");
+        for (is, ought) in is.clips.iter().zip(&ought.clips) {
+            assert!(
+                is.source == ought.source && near(is.starts, ought.starts),
+                "{text}"
+            );
+        }
+    }
+    let names = |of: &Timeline| {
+        of.markers
+            .iter()
+            .map(|of| of.name.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(names(is), names(ought));
+}
+
 /// A hand moves only what it holds, to where it holds it, and what goes along with that; it leaves no other place than one
 /// that the text can say (LINE-06, LINE-25).
 #[test]
@@ -716,7 +795,7 @@ fn a_hand_moves_what_it_holds() {
         let layout = Layout::of(&graph);
         let (_, of) = layout.score(node).expect("it is open");
         let before = numbers(timeline);
-        let (part, time, _) = before[chance.below(before.len())];
+        let (part, ..) = before[chance.below(before.len())];
         let by = |chance: &mut Chance, wide: usize| chance.below(2 * wide) as f64 - wide as f64;
         let from = Point { x: 300.0, y: 40.0 };
         let to = Point {
@@ -734,35 +813,11 @@ fn a_hand_moves_what_it_holds() {
         for part in timeline.parts() {
             assert_eq!(timeline.follows(part, &change, then), Some(part), "{text}");
         }
-        for ((part_of, at, value), now) in before.iter().zip(numbers(then)) {
-            assert_eq!(*part_of, now.0);
-            let goes_along = match (part, part_of) {
-                (Part::Clip(a, b), Part::ClipEnd(c, d)) => (a, b) == (*c, *d),
-                (Part::Loop(a), Part::LoopBegin(b) | Part::LoopEnd(b)) => a == *b,
-                (Part::LoopBegin(a), Part::Loop(b)) => a == *b,
-                _ => part == *part_of,
-            };
-            let ought = if goes_along {
-                at + goal.time - time
-            } else {
-                *at
-            };
-            assert!(
-                (now.1 - ought).abs() < 1e-6,
-                "{part_of:?} in {}",
-                change.text
-            );
-            let ought = if part == *part_of { goal.value } else { *value };
-            let is_near = ought.zip(now.2).is_none_or(|(a, b)| (a - b).abs() < 1e-6);
-            assert!(
-                is_near && ought.is_some() == now.2.is_some(),
-                "{}",
-                change.text
-            );
-        }
+        are_the_same(then, &moved_to(timeline, part, goal), &change.text);
         for track in &then.tracks {
             assert!(track.keys.is_sorted_by_key(|key| key.at));
             assert!(track.clips.is_sorted_by_key(|clip| clip.from));
+            assert!(track.clips.iter().all(|clip| clip.starts >= 0.0));
         }
         moved += usize::from(change.text != text);
     }
@@ -774,6 +829,7 @@ fn a_hand_moves_what_it_holds() {
 fn a_hand_passes_nothing() {
     let text = "\
 (Timeline stueck (Track wind (Key 0 0.0) (Key 0.4615384 1.0) (Key 13.8461538 0.5) (Key 13.8461538 1.0))
+  (Track film (Clip a 0.4615384 :from 0.3333333) (Clip b 1.2307692 :until 5.5384615) (Clip c 5.5384615))
   (Loop 0 5.0) (Loop 5.5384615 11.0769231) (Loop 12 13))";
     let graph = of_text(text).expect("a text");
     let (node, timeline) = score(&graph);
@@ -795,6 +851,12 @@ fn a_hand_passes_nothing() {
                     "{part:?} by {by}: {then}"
                 );
                 assert!(after.loops.iter().all(|of| of.from < of.to), "{then}");
+                let mut clips = after.tracks.iter().flat_map(|of| &of.clips);
+                let is_one = clips.all(|of| {
+                    let takes = of.until.map_or(f64::INFINITY, |until| until - of.from);
+                    takes > 0.0 && of.starts >= 0.0 && of.fade_in.max(of.fade_out) <= takes
+                });
+                assert!(is_one, "{part:?} by {by}: {then}");
             }
         }
     }
@@ -848,8 +910,34 @@ fn a_hand_finds_what_is_drawn() {
         let (_, of) = layout.score(node).expect("it is open");
         let finds = |x: f64, y: f64| of.part_at(timeline, Point { x, y }, 2.0);
         for part in timeline.parts() {
-            let at = of.place_of(part).expect("it is drawn");
-            assert!(finds(at.x, at.y).is_some(), "{part:?} in {text}");
+            let at = of.place_of(timeline, part).expect("it is drawn");
+            let found = finds(at.x, at.y);
+            assert!(found.is_some(), "{part:?} in {text}");
+            // The corners and the edges of a Clip that is wide enough are its own.
+            if let Part::ClipBegin(track, k) | Part::FadeIn(track, k) | Part::FadeOut(track, k) =
+                part
+                && of.clips[track][k].width > 24.0
+            {
+                let bars = of.clips[track].iter().enumerate();
+                let others = bars.filter(|(other, _)| *other != k);
+                let is_there = |bar: &Rect| {
+                    let is_beside = bar.x < at.x && at.x < bar.x + bar.width;
+                    is_beside && bar.y <= at.y && at.y <= bar.y + bar.height
+                };
+                assert!(!others.map(|(_, bar)| bar).any(is_there), "{text}");
+                let clip = &timeline.tracks[track].clips[k];
+                let (comes, goes) = (Part::FadeIn(track, k), Part::FadeOut(track, k));
+                // Where it goes as soon as it has come there is one corner.
+                let is_one = clip.fade_in > 0.0 && found == Some(comes) && part == goes;
+                assert!(
+                    found == Some(part) || is_one,
+                    "{part:?} {found:?} in {text}"
+                );
+            }
+        }
+        for (track, row) in of.rows.iter().enumerate() {
+            let found = finds(3.0, row.y + 3.0);
+            assert_eq!(found, Some(Part::Track(track)), "{text}");
         }
         for (track, points) in of.keys.iter().enumerate() {
             for at in points {
@@ -879,52 +967,357 @@ fn a_hand_finds_what_is_drawn() {
     }
 }
 
-/// A Key that one puts in is one more at its time, and without it the score is as before.
+/// What one puts in is one more at its time, all else is as before, and so is the score without it.
 #[test]
-fn a_key_comes_and_goes() {
+fn a_part_comes_and_goes() {
     let mut chance = Chance(41);
-    let mut put = 0;
-    for _ in 0..SCORES {
+    let mut put = [0; 5];
+    for _ in 0..2 * SCORES {
         let (text, ..) = timeline(&mut chance);
         let graph = of_text(&text).expect("a text");
         let (node, timeline) = score(&graph);
         let layout = Layout::of(&graph);
         let (_, of) = layout.score(node).expect("it is open");
         let row = of.rows[chance.below(of.rows.len())];
-        let at = Point {
+        let along = |chance: &mut Chance, y: f64| Point {
             x: row.x + chance.below(row.width as usize) as f64,
-            y: row.y + row.height / 2.0,
+            y,
         };
-        let Some((track, goal)) = of.free_at(timeline, at, 1.0) else {
-            assert!(timeline.tracks.iter().any(|track| track.keys.is_empty()));
+        let new = match chance.below(4) {
+            0 => {
+                let way = (along(&mut chance, 5.0), along(&mut chance, 5.0));
+                of.spans(timeline, way, 1.0).map(New::Loop)
+            }
+            1 => of.free_at(timeline, along(&mut chance, 5.0), 1.0),
+            2 => {
+                let middle = row.y + row.height / 2.0;
+                of.free_at(timeline, along(&mut chance, middle), 1.0)
+            }
+            _ => of.adds_at(Point { x: 3.0, y: 5.0 }).then_some(New::Track),
+        };
+        let Some(new) = new else {
+            // Where a loop is there is no room for another one, and none is without an end.
             continue;
         };
-        let change = graph.put_key(&text, node, track, goal);
-        let (change, new) = change.unwrap_or_else(|why| panic!("{goal:?}: {why} in {text}"));
+        let change = graph.put_in(&text, node, &new);
+        let (change, part) = change.unwrap_or_else(|why| panic!("{new:?}: {why} in {text}"));
         let then = of_text(&change.text).expect("a text");
         let (there, with) = score(&then);
-        let Goal { time, value } = with.stands(new).expect("it is there");
-        assert!((time - goal.time).abs() < 1e-6, "{}", change.text);
-        let is_near = value
-            .zip(goal.value)
-            .is_none_or(|(a, b)| (a - b).abs() < 1e-6);
-        assert!(
-            is_near && value.is_some() == goal.value.is_some(),
-            "{}",
-            change.text
-        );
-        assert!(with.tracks[track].keys.is_sorted_by_key(|key| key.at));
+        assert_eq!(with.others, [""; 0], "{}", change.text);
+        let stands = with.stands(part);
+        let near = |a: f64, b: f64| (a - b).abs() < 1e-6;
+        let (kind, is_there) = match (&new, part) {
+            (New::Key(track, goal), Part::Key(of, _)) => {
+                let Goal { time, value } = stands.expect("it is there");
+                let is_near = value.zip(goal.value).is_none_or(|(a, b)| near(a, b));
+                let is_one = value.is_some() == goal.value.is_some();
+                (
+                    0,
+                    *track == of && near(time, goal.time) && is_near && is_one,
+                )
+            }
+            (New::Clip(track, time), Part::Clip(of, _)) => (
+                1,
+                *track == of && near(stands.expect("it is there").time, *time),
+            ),
+            (New::Marker(time), Part::Marker(k)) => {
+                let name = &with.markers[k].name;
+                let markers = with.markers.iter().map(|of| &of.name);
+                let names = markers.chain(with.tracks.iter().map(|of| &of.name));
+                let is_free = names.filter(|of| *of == name).count() == 1;
+                (2, is_free && near(with.markers[k].at, *time))
+            }
+            (New::Loop(of), Part::Loop(k)) => {
+                let is = &with.loops[k];
+                let others = with.loops.iter().enumerate().filter(|(of, _)| *of != k);
+                let is_apart = others
+                    .map(|(_, of)| of)
+                    .all(|of| of.to <= is.from || is.to <= of.from);
+                (3, near(is.from, of.from) && near(is.to, of.to) && is_apart)
+            }
+            (New::Track, Part::Track(k)) => (4, with.tracks[k].keys.len() == 1),
+            (new, part) => panic!("{new:?} is {part:?}"),
+        };
+        assert!(is_there, "{new:?} in {}", change.text);
+        for track in &with.tracks {
+            assert!(track.keys.is_sorted_by_key(|key| key.at));
+            assert!(track.clips.is_sorted_by_key(|clip| clip.from));
+        }
         // All others are still there, only one place further where they stand behind it.
-        let follows = |part| timeline.follows(part, &change, with);
-        let others = timeline.parts().into_iter().map(follows);
-        let others = others.collect::<Option<Vec<Part>>>().expect("they stay");
-        assert!(with.parts().into_iter().filter(|of| *of != new).eq(others));
-        let change = then.drop_part(&change.text, there, new);
-        let back = of_text(&change.expect("it can go again").text).expect("a text");
-        assert_eq!(numbers(score(&back).1), numbers(timeline), "{text}");
-        put += 1;
+        let before = timeline.parts().into_iter();
+        let stay = before.filter(|part| with_the_next(part).is_none());
+        for part in stay {
+            let now = timeline.follows(part, &change, with).expect("it stays");
+            let (was, is) = (timeline.stands(part), with.stands(now));
+            assert_eq!(was, is, "{part:?} in {}", change.text);
+        }
+        let change = then.drop_part(&change.text, there, part);
+        let change = change.expect("it can go again");
+        let back = of_text(&change.text).expect("a text");
+        are_the_same(score(&back).1, timeline, &text);
+        put[kind] += 1;
     }
-    assert!(put > SCORES / 4, "{put}");
+    assert!(put.iter().all(|count| *count > SCORES / 8), "{put:?}");
+}
+
+/// Beside a Clip or a Key that nobody has finished yet a gesture leaves all of them in their order, as one sees once it is
+/// finished (LINE-06).
+#[test]
+fn an_unfinished_one_keeps_its_place() {
+    let mut chance = Chance(61);
+    let (mut put, mut moved) = (0, 0);
+    let words = [("(Clip film ", "(Clip _ "), (" :ease :in)", " :ease _)")];
+    for _ in 0..4 * SCORES {
+        let (text, ..) = timeline(&mut chance);
+        let (whole, part) = words[chance.below(2)];
+        let places: Vec<usize> = text.match_indices(whole).map(|(at, _)| at).collect();
+        if places.is_empty() {
+            continue;
+        }
+        let at = places[chance.below(places.len())];
+        let begun = format!("{}{part}{}", &text[..at], &text[at + whole.len()..]);
+        let graph = of_text(&begun).expect("a text");
+        let (node, timeline) = score(&graph);
+        assert!(!timeline.others.is_empty(), "{begun}");
+        let layout = Layout::of(&graph);
+        let (_, of) = layout.score(node).expect("it is open");
+        let along = |chance: &mut Chance| of.rows[0].x + chance.below(560) as f64;
+        let parts = timeline.parts();
+        let change = if chance.below(2) == 0 {
+            let row = of.rows[chance.below(of.rows.len())];
+            let (x, y) = (along(&mut chance), row.y + row.height / 2.0);
+            let Some(new) = of.free_at(timeline, Point { x, y }, 1.0) else {
+                continue;
+            };
+            put += 1;
+            graph.put_in(&begun, node, &new).map(|(change, _)| change)
+        } else if parts.is_empty() {
+            continue;
+        } else {
+            let part = parts[chance.below(parts.len())];
+            let from = Point { x: 300.0, y: 40.0 };
+            let to = Point {
+                x: along(&mut chance),
+                y: 40.0,
+            };
+            let goal = of.goal(timeline, part, (from, to), 1.0);
+            moved += 1;
+            graph.slide(&begun, node, part, goal.expect("it can be moved"))
+        };
+        // Where one before it is the last by now, it cannot go out any more.
+        let change = change.unwrap_or_else(|why| panic!("{why} in {begun}"));
+        let then = change.text.replace(part, whole);
+        let graph = of_text(&then).expect("a text");
+        assert_eq!(score(&graph).1.others, [""; 0], "{then} from {begun}");
+    }
+    assert!(put > SCORES / 4 && moved > SCORES / 4, "{put} {moved}");
+}
+
+/// A picture that stands still has no beginning of its own: one can draw that of its Clip to either side, and `:from` says
+/// nothing of it (LINE-16).
+#[test]
+fn a_picture_begins_anywhere() {
+    let text = "(Image titel \"titel.png\")
+(Timeline s (Track v (Clip titel 0:10 :until 0:20) (Clip film 0:30 :until 0:40)))";
+    let graph = of_text(text).expect("a text");
+    let (node, timeline) = score(&graph);
+    let slid = |k: usize, by: f64| {
+        let part = Part::ClipBegin(0, k);
+        let time = timeline.moved(part, by, 0.5).expect("it can be moved");
+        let change = graph.slide(text, node, part, Goal { time, value: None });
+        change.expect("it can be moved").text
+    };
+    assert_eq!(slid(0, -4.0), text.replace("0:10", "0:06"));
+    assert_eq!(slid(0, 4.0), text.replace("0:10", "0:14"));
+    assert_eq!(slid(1, -4.0), text);
+    let later = text.replace("0:30 :until 0:40", "0:34 :until 0:40 :from 0:04");
+    assert_eq!(slid(1, 4.0), later);
+}
+
+/// To either side of a place on the scale one draws the same loop, also up to the edge of another one (LINE-25).
+#[test]
+fn a_loop_ends_at_the_next() {
+    for (begin, end) in [(0.7, 1.2), (1.4, 2.0), (3.0, 4.0), (0.3, 0.9)] {
+        let text = format!("(Timeline s (Loop {begin} {end}) (Marker m 10))");
+        let graph = of_text(&text).expect("a text");
+        let (node, timeline) = score(&graph);
+        let layout = Layout::of(&graph);
+        let (_, of) = layout.score(node).expect("it is open");
+        let at = |time: f64| Point {
+            x: of.x_of(time),
+            y: 5.0,
+        };
+        for (edge, other) in [(begin, 0.1), (end, 5.0)] {
+            let there = of.spans(timeline, (at(edge), at(other)), 1.0);
+            let back = of.spans(timeline, (at(other), at(edge)), 1.0);
+            assert!(
+                there.is_some() && there == back,
+                "{there:?} {back:?} in {text}"
+            );
+        }
+    }
+}
+
+/// Beside what is out of order already a part goes to where one draws it, or stays, and never to the other side.
+#[test]
+fn a_part_goes_the_way_of_the_hand() {
+    for text in [
+        "(Timeline s (Track v (Key 10 0.0) (Key 5 1.0)))",
+        "(Timeline s (Track v (Clip a 0:10) (Clip _ 0:05)))",
+        "(Timeline s (Track v (Clip a 10 :until 20 :from 2) (Clip _ 3)))",
+        "(Timeline s (Track v (Clip _ 30) (Clip a 10 :until 20 :from 2)))",
+        "(Timeline s (Loop 5 10) (Loop 8 12) (Marker m 20))",
+    ] {
+        let graph = of_text(text).expect("a text");
+        let (_, timeline) = score(&graph);
+        for part in timeline.parts() {
+            let time = timeline.stands(part).expect("it is there").time;
+            for by in [-40.0, -1.0, 1.0, 40.0] {
+                let goal = timeline.moved(part, by, 0.5).expect("it can be moved");
+                assert!(
+                    (goal - time) * by >= 0.0,
+                    "{part:?} by {by} to {goal} in {text}"
+                );
+            }
+        }
+    }
+}
+
+/// A loop that has only one time yet is one all the same: none goes over that time (LINE-25).
+#[test]
+fn no_loop_goes_over_an_unfinished_one() {
+    for lone in ["(Loop 10 _)", "(Loop _ 10)", "(Loop 10)"] {
+        let text = format!("(Timeline s (Loop 0 5) {lone} (Marker m 60))");
+        let graph = of_text(&text).expect("a text");
+        let (node, timeline) = score(&graph);
+        let layout = Layout::of(&graph);
+        let (_, of) = layout.score(node).expect("it is open");
+        let at = |time: f64| Point {
+            x: of.x_of(time),
+            y: 5.0,
+        };
+        for (from, to) in [(6.0, 15.0), (15.0, 6.0)] {
+            let new = of.spans(timeline, (at(from), at(to)), 1.0);
+            let new = new.expect("there is room beside it");
+            assert!(new.to <= 10.0 || new.from >= 10.0, "{new:?} in {text}");
+        }
+        assert_eq!(timeline.moved(Part::LoopEnd(0), 20.0, 0.5), Some(10.0));
+        assert_eq!(timeline.moved(Part::Loop(0), 20.0, 0.5), Some(5.0));
+    }
+}
+
+/// What the program reads stays, and so does a comment within what goes, and a word never comes close to another one.
+#[test]
+fn nothing_else_goes() {
+    let drops = |text: &str, part: Part| {
+        let graph = of_text(text).expect("a text");
+        let node = graph.nodes.iter().position(|of| of.opens.is_some());
+        let change = graph.drop_part(text, node.expect("a score"), part);
+        change
+            .map(|change| change.text)
+            .map_err(|why| why.to_string())
+    };
+    let text = "(Timeline s (Track w (Key 0 0.0)) (Track v (Key 0 0.0)) (Marker m 4) (Marker n 5))
+(if (passed? s.m (playhead s)) 1.0 (track s.w (playhead s)))";
+    for (part, name) in [(Part::Track(0), "s.w"), (Part::Marker(0), "s.m")] {
+        let why = drops(text, part).expect_err("it is read");
+        assert!(why.ends_with(name), "{why}");
+    }
+    assert!(drops(text, Part::Track(1)).is_ok() && drops(text, Part::Marker(1)).is_ok());
+    let text = "(Timeline s (Loop 0 1)_ (Marker m 4))";
+    assert_eq!(
+        drops(text, Part::Loop(0)).as_deref(),
+        Ok("(Timeline s _ (Marker m 4))")
+    );
+    let text = "(Timeline s(Loop 0 1)_ (Track v(Key 0 0.0)_ (Key 1 1.0)))";
+    let without = text.replace("s(Loop 0 1)_", "s _");
+    assert_eq!(drops(text, Part::Loop(0)), Ok(without));
+    let without = text.replace("v(Key 0 0.0)_", "v _");
+    assert_eq!(drops(text, Part::Key(0, 0)), Ok(without));
+    // Without the last one the one before it would go out nowhere, also where that is not finished yet (LINE-20).
+    let text = "(Timeline s (Track v (Clip a 0) (Clip _ 5 :fade-out 2.0) (Clip b 9)))";
+    assert!(drops(text, Part::Clip(0, 1)).is_err() && drops(text, Part::Clip(0, 0)).is_ok());
+    // An unfinished one is another one, and what a comment names nobody reads.
+    let text = "(Timeline s (Track v (Clip a 0) (Clip _ 9)) (Track w (Key 0 0.0))) ; siehe s.w";
+    assert!(drops(text, Part::Clip(0, 0)).is_ok() && drops(text, Part::Track(1)).is_ok());
+    let text = "(Timeline s (Track v (Clip a 0 :fade-in ; wie\n 2.0) (Clip b 9)))";
+    let without = "(Timeline s (Track v (Clip a 0 ; wie\n ) (Clip b 9)))";
+    assert_eq!(drops(text, Part::FadeIn(0, 0)).as_deref(), Ok(without));
+    assert!(drops(text, Part::FadeIn(0, 1)).is_err());
+    let text = "(Timeline s (Track w (Key 0 0.0) (Key 1 1.0 :ease ; wort\n :in-out)))";
+    let graph = of_text(text).expect("a text");
+    let turned = graph.turn(text, score(&graph).0, Part::Key(0, 1));
+    let without = "(Timeline s (Track w (Key 0 0.0) (Key 1 1.0 ; wort\n )))";
+    assert_eq!(turned.expect("it has a way").text, without);
+    // Two versions would come of this comment, if it stood alone.
+    let text = "(Timeline s ; eins\n(Loop 0 1) ;; ---\n(Marker m 4))";
+    let why = drops(text, Part::Loop(0)).expect_err("it would stand alone");
+    assert!(why.contains("divide"), "{why}");
+}
+
+/// Of a Clip, where it begins to go: for one without an end of its own that lies at the next one.
+fn with_the_next(part: &Part) -> Option<usize> {
+    match part {
+        Part::FadeOut(_, k) => Some(*k),
+        _ => None,
+    }
+}
+
+/// The way to a Key goes through all its curves back to the first one, and nothing else changes (LINE-13). To the first Key
+/// of a track no way leads, and between values that jump none has a curve (LINE-12).
+#[test]
+fn a_way_turns() {
+    let mut chance = Chance(53);
+    let mut turned = 0;
+    for _ in 0..SCORES {
+        let (text, ..) = timeline(&mut chance);
+        let graph = of_text(&text).expect("a text");
+        let (node, timeline) = score(&graph);
+        for part in timeline.parts() {
+            let has_a_way = match part {
+                Part::Key(track, k) => k > 0 && timeline.tracks[track].goes() != Goes::Jumps,
+                _ => false,
+            };
+            let first = graph.turn(&text, node, part);
+            assert_eq!(first.is_ok(), has_a_way, "{part:?} in {text}");
+            let (Part::Key(track, k), true) = (part, has_a_way) else {
+                continue;
+            };
+            let mut ought = timeline.clone();
+            let mut then = first.expect("it has a way").text;
+            let mut eases = Vec::new();
+            for step in 0..4 {
+                let graph = of_text(&then).expect("a text");
+                let (node, now) = score(&graph);
+                let ease = now.tracks[track].keys[k].ease;
+                eases.push(ease);
+                ought.tracks[track].keys[k].ease = ease;
+                are_the_same(now, &ought, &then);
+                if step < 3 {
+                    then = graph.turn(&then, node, part).expect("it has a way").text;
+                }
+            }
+            assert_eq!(then, text);
+            for ease in [Ease::Straight, Ease::In, Ease::Out, Ease::InOut] {
+                assert!(eases.contains(&ease), "{eases:?}");
+            }
+            turned += 1;
+        }
+    }
+    assert!(turned > SCORES / 2, "{turned}");
+    // What one sees to be a text, a truth or a case of an enum jumps, and of what is computed one does not see it.
+    for (value, has_a_way) in [
+        ("\"text\"", false),
+        ("true", false),
+        ("(Aus)", false),
+        ("(* 2.0 k)", true),
+        ("k", true),
+    ] {
+        let text = format!("(Timeline s (Track w (Key 0 {value}) (Key 1 {value})))");
+        let graph = of_text(&text).expect("a text");
+        let turned = graph.turn(&text, score(&graph).0, Part::Key(0, 1));
+        assert_eq!(turned.is_ok(), has_a_way, "{value}");
+    }
 }
 
 /// Of the text only the numbers change, each written as it was, and a comment stays where it stands.
@@ -962,14 +1355,58 @@ fn a_number_stays_written_as_it_was() {
             "1:01:40.25",
         ),
         (Part::Marker(0), 0.125, None, "sturm 4", "sturm 0.125"),
+        (
+            Part::ClipBegin(1, 0),
+            3601.5,
+            None,
+            "1:00:00 :until 1:00:10.5 :from 0:03",
+            "1:00:01.5 :until 1:00:10.5 :from 0:04.5",
+        ),
+        // From its own beginning on it needs no word for it.
+        (
+            Part::ClipBegin(1, 0),
+            3597.0,
+            None,
+            "1:00:00 :until 1:00:10.5 :from 0:03",
+            "0:59:57 :until 1:00:10.5",
+        ),
+        (
+            Part::FadeIn(1, 0),
+            3601.5,
+            None,
+            ":from 0:03",
+            ":from 0:03 :fade-in 1.5",
+        ),
+        (
+            Part::FadeOut(1, 0),
+            3608.5,
+            None,
+            ":from 0:03",
+            ":from 0:03 :fade-out 2.0",
+        ),
     ] {
         assert_eq!(slid(part, time, value), text.replace(was, is));
     }
-    // A new one stands apart as the others do, and behind the comment of the one before it.
-    let put = |time: f64| {
-        let change = graph.put_key(text, node, 0, goal(time, Some(0.5)));
+    let put_in = |new: New| {
+        let change = graph.put_in(text, node, &new);
         change.expect("it can be put in").0.text
     };
+    let stretch = Stretch {
+        from: 1.0,
+        to: 2.5,
+        range: 0..0,
+    };
+    let track = "\n  (Track track-1 (Key 0 0.0)) (Marker";
+    for (new, was, is) in [
+        (New::Marker(5.0), "sturm 4)", "sturm 4) (Marker marker-1 5)"),
+        (New::Loop(stretch), "sturm 4)", "sturm 4) (Loop 1 2.5)"),
+        (New::Track, " (Marker", track),
+        (New::Clip(1, 3600.0), "0:03)", "0:03) (Clip nacht 1:00:00)"),
+    ] {
+        assert_eq!(put_in(new), text.replace(was, is));
+    }
+    // A new one stands apart as the others do, and behind the comment of the one before it.
+    let put = |time: f64| put_in(New::Key(0, goal(time, Some(0.5))));
     let line = "\n    (Key 2.5 1 :ease :in))";
     let middle = text.replace(line, &format!("\n    (Key 0:01 0.5){line}"));
     assert_eq!(put(1.0), middle);
@@ -980,4 +1417,32 @@ fn a_number_stays_written_as_it_was() {
     let gone = gone.expect("there is another one").text;
     assert_eq!(gone, text.replace("\n    (Key 0:00 0.0)", ""));
     assert!(graph.drop_part(text, node, Part::Clip(1, 0)).is_err());
+    let gone = graph.drop_part(text, node, Part::Track(0));
+    let gone = gone.expect("there are others").text;
+    let without = "(Timeline stueck ; der Abend\n  ; laut\n  (Track film ";
+    assert!(gone.starts_with(without), "{gone}");
+}
+
+/// The last part of all stays, and a `Timeline` without a track gets one.
+#[test]
+fn a_score_begins_with_little() {
+    let text = "(Timeline stueck (Marker sturm 4.0))";
+    let graph = of_text(text).expect("a text");
+    let (node, _) = score(&graph);
+    let layout = Layout::of(&graph);
+    let (_, of) = layout.score(node).expect("it is open");
+    assert!(of.adds_at(Point { x: 3.0, y: 5.0 }));
+    let change = graph.put_in(text, node, &New::Track);
+    let (change, part) = change.expect("there is room");
+    let with = "(Timeline stueck (Marker sturm 4.0) (Track track-1 (Key 0.0 0.0)))";
+    assert_eq!(change.text, with);
+    let with = change.text;
+    let then = of_text(&with).expect("a text");
+    let (node, _) = score(&then);
+    let change = then.drop_part(&with, node, part);
+    assert_eq!(change.expect("there is another one").text, text);
+    let text = "(Timeline stueck (Track wind (Key 0 0.0)))";
+    let graph = of_text(text).expect("a text");
+    let (node, _) = score(&graph);
+    assert!(graph.drop_part(text, node, Part::Track(0)).is_err());
 }
