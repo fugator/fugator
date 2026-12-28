@@ -179,22 +179,16 @@ Hier steht ein neues Modul vor dem alten. `summe` aus `fx.summe` ist derselbe Op
 
 Und hier bekommt ein Programm aus einem Modul sein zweites:
 
-```fuga clean value=1,3,6,140,240,360
-(defrecord P (n Int))
-(defop summe [(x Int)] -> P
-  (let [q (P :n (+ (let [r (prev q (P :n 0))] r.n) x))] q))
-(let [j (+ (prev j 0) 1)
-      p (summe j)]
-  p.n)
+```fuga clean value=1,3,6,14,24,36
+(defop summe [(x Int)] -> Int (let [q (+ (prev q 0) x)] q))
+(let [j (+ (prev j 0) 1)]
+  (summe j))
 ;; === swap 3
 (module haupt)
 (use neu)
-(defrecord P (n Int))
-(defop summe [(x Int)] -> P
-  (let [q (P :n (+ (let [r (prev q (P :n 0))] r.n) (* 2 x)))] q))
-(let [j (+ (prev j 0) 1)
-      p (summe j)]
-  (* 10 p.n))
+(defop summe [(x Int)] -> Int (let [q (+ (prev q 0) (* 2 x))] q))
+(let [j (+ (prev j 0) 1)]
+  (summe j))
 ;; ---
 (module neu)
 (defop k [] -> Int 1)

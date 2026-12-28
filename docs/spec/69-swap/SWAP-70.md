@@ -129,33 +129,7 @@ Hat Fassung B den Typ noch in seinem Modul und dazu einen gleichen in einem ande
 (defenum Licht (An) (Aus))
 ```
 
-Nur wo beide Fassungen genau einen haben, ist klar, welcher welcher ist. Hier wird aus zwei gleichen Typen einer, und `l` hielt den, den es nicht mehr gibt; das Modell hält an:
-
-```fuga clean open=shapes ticks=4
-(module haupt)
-(use a :as x)
-(use b :as y)
-(let [k (prev k (x/An))
-      l (prev l (y/An))]
-  [(= k (x/An)) (= l (y/An))])
-;; ---
-(module a)
-(defenum Licht (An) (Aus))
-;; ---
-(module b)
-(defenum Licht (An) (Aus))
-;; === swap 2
-(module haupt)
-(use a)
-(let [k (prev k (An))
-      l (prev l (An))]
-  [(= k (An)) (= l (An))])
-;; ---
-(module a)
-(defenum Licht (An) (Aus))
-```
-
-Hier werden aus einem zwei:
+Gewandert ist ein Typ nur, wo jede Fassung genau einen solchen hat. Werden aus einem zwei, sind es zwei Typen ([[MOD-04]]), und keiner ist der alte:
 
 ```fuga clean open=shapes ticks=4
 (module haupt)
@@ -180,9 +154,35 @@ Hier werden aus einem zwei:
 (defenum Licht (An) (Aus))
 ```
 
+Und fällt einer von zweien weg, bleibt der andere, was er war. `zaehler` zählt weiter:
+
+```fuga clean value=1,2,3,40,50
+(module haupt)
+(use a)
+(use b :as y)
+(zaehler 1)
+;; ---
+(module a)
+(defrecord Stand (n Int))
+(defop zaehler [(s Int)] -> Int
+  (let [z (Stand :n (+ (let [v (prev z (Stand :n 0))] v.n) s))] z.n))
+;; ---
+(module b)
+(defrecord Stand (n Int))
+;; === swap 3
+(module haupt)
+(use a)
+(* 10 (zaehler 1))
+;; ---
+(module a)
+(defrecord Stand (n Int))
+(defop zaehler [(s Int)] -> Int
+  (let [z (Stand :n (+ (let [v (prev z (Stand :n 0))] v.n) s))] z.n))
+```
+
 ## Modell
 
-Ein Wert trägt im Modell den Namen seines Typs, und eine Zelle hält ihn über den Swap. Deshalb gibt `typed_as_before` nicht den Werten andere Namen, sondern der neuen Fassung die, die ihre Werte tragen: Ein Typ, der gewandert ist, heißt in ihr weiter wie vorher, und ein anderer, der jetzt so heißt, bekommt einen freien Namen. `Session.types` merkt sich, welcher Name im Text zu welchem gehört, für den nächsten Swap.
+Ein Wert trägt im Modell den Namen seines Typs, und eine Zelle hält ihn über den Swap. Deshalb gibt `typed_as_before` nicht den Werten andere Namen, sondern der neuen Fassung die, die ihre Werte tragen: Ein Typ, der gewandert ist, heißt in ihr weiter wie vorher, und ein anderer, der im Text jetzt so heißt, bekommt einen freien Namen. `Session.types` merkt sich, welcher Name im Text zu welchem gehört, für den nächsten Swap.
 
 ```python
 def renamed_words(trees, names):
@@ -211,9 +211,7 @@ def typed_as_before(trees, s):
     same = same_code(old, new, [(x, y) for x in old for y in new])
     kept = {}
     for x, y in same:
-        if (x, x) not in same:
-            if sum(x == v or y == w for v, w in same) > 1:
-                raise Unspecified('shapes', f'welcher von mehreren gleichen Typen {written_name(x)} der in Zeile {old[x].line} ist')
+        if sum(x == v or y == w for v, w in same) == 1:
             kept |= zip(names_given(new[y]), names_given(old[x]))
     names = {name: kept.get(now) or (free(now, used + [*kept.values()]) if now in kept.values() else now) for name, now in names.items()}
     return renamed_words(trees, names), {name: now for name, now in names.items() if name != now}
