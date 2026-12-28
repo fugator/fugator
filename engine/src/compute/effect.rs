@@ -15,7 +15,7 @@ use super::collections::Loop;
 use super::each::Each;
 use super::instances::TOP;
 use super::reading::on_the_gpu;
-use super::taken::{has_a_sound_for_samples, sent};
+use super::taken::sent;
 use crate::check::LARGE_TYPES;
 use crate::column::{Column, Data, Mask};
 use crate::device::Shows;
@@ -107,16 +107,8 @@ impl Walk<'_, '_, '_> {
             }
             None => None,
         };
-        // To the model `(silence)` is a sound in the start value of an output, also where that has samples (FILE-19). It
-        // is of another type than the port then (PORT-17), and the model takes it until someone reads it.
-        let types = &self.scoped.types;
-        if let Some(start) = &start
-            && has_a_sound_for_samples(&Data::of(value, 1, types), start)
-        {
-            return Err(FAULT);
-        }
         let last = before.or_else(|| self.turn.post.went(output));
-        Ok(sent(value, last, start.as_ref(), types))
+        Ok(sent(value, last, start.as_ref(), &self.scoped.types))
     }
 
     /// The place of the effect of this node in each lane.
