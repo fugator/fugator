@@ -218,8 +218,9 @@ impl Dice {
         (text, sides.map(|side| side as u32))
     }
 
-    /// What draws, with its shapes, and often with a slot that gives the value of a texel: always, where that is no colour.
-    fn shapes(&mut self, axes: usize, gives: Gives) -> String {
+    /// What draws, with its shapes, and where a slot may give the value of a texel, often with that: always, where that is no
+    /// colour.
+    fn shapes(&mut self, axes: usize, slot: Option<Gives>) -> String {
         let is_a_mesh = self.one_in(2);
         let mut drawn = match is_a_mesh {
             true => format!("draw {}", self.mesh(axes)),
@@ -236,7 +237,9 @@ impl Dice {
         } else {
             numbers.extend(["f.u", "f.normal.x", "f.normal.y", "i.width", "(float i.id)"]);
         }
-        if gives != Gives::Color || self.one_in(2) {
+        if let Some(gives) = slot
+            && (gives != Gives::Color || self.one_in(2))
+        {
             let value = self.value_of_a_texel(gives, &numbers, is_a_mesh);
             let _ = write!(drawn, " :fragment (fn [f i] {value})");
         }
@@ -392,7 +395,13 @@ impl Dice {
         (program(3, &drawn), sides.map(|side| side as u32))
     }
 
-    /// A program that draws, and the size that it is for.
+    /// A program that draws shapes with their own colours, and the size that it is for.
+    pub fn colors(&mut self) -> (String, [u32; 2]) {
+        let axes = 2 + self.below(2);
+        self.drawn(axes, None)
+    }
+
+    /// One that draws also with `:fragment`, and onto other fields than colours.
     pub fn scene(&mut self) -> (String, [u32; 2]) {
         let axes = 2 + self.below(2);
         let gives = match self.below(2) {
@@ -410,7 +419,12 @@ impl Dice {
                 Gives::All,
             ]),
         };
-        let drawn = self.shapes(axes, gives);
+        self.drawn(axes, Some(gives))
+    }
+
+    fn drawn(&mut self, axes: usize, slot: Option<Gives>) -> (String, [u32; 2]) {
+        let drawn = self.shapes(axes, slot);
+        let gives = slot.unwrap_or(Gives::Color);
         let mut more = String::new();
         if self.one_in(2) {
             let _ = write!(more, " :camera {}", self.camera());
@@ -444,7 +458,7 @@ impl Dice {
             5 => write!(more, " :depth true"),
             // Two drawings whose depths meet.
             6 => {
-                let other = format!("({}{more} :depth true)", self.shapes(axes, gives));
+                let other = format!("({}{more} :depth true)", self.shapes(axes, slot));
                 write!(more, " :depth true :into {other}")
             }
             _ => write!(

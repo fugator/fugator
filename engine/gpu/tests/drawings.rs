@@ -18,16 +18,17 @@ use fugator_gpu::{Compared, open_telling};
 use gpus::gpus;
 use scenes::Dice;
 
-/// How many random programs each test draws.
+/// How many random programs each test draws; and how many with a `:fragment`, which has a shader of its own each time.
 const SCENES: u64 = 250;
+const WITH_A_SLOT: u64 = 48;
 
 /// Draws all of these on every GPU; the GPU leaves none to the CPU and gives no texel another colour that nothing explains,
 /// and one made of software none with another last digit, but where `:fragment` takes a sine (AN-03).
-fn compared(scenes: impl Fn(u64) -> (String, [u32; 2])) -> Vec<Compared> {
+fn compared(count: u64, scenes: impl Fn(u64) -> (String, [u32; 2])) -> Vec<Compared> {
     let gpus = gpus().into_iter().map(|gpu| {
         let is_software = gpu.is_software();
         let mut compared = Compared::on(gpu);
-        for seed in 1..=SCENES {
+        for seed in 1..=count {
             let (text, [width, height]) = scenes(seed);
             let program = Program {
                 text: &text,
@@ -51,11 +52,19 @@ fn compared(scenes: impl Fn(u64) -> (String, [u32; 2])) -> Vec<Compared> {
     gpus.collect()
 }
 
-/// GPU-90, DRAW-35, DRAW-40 to DRAW-43, DRAW-53, DRAW-58: only a texel with a probe near an edge can have another colour,
-/// and few do.
+/// GPU-90, DRAW-35, DRAW-40 to DRAW-43, DRAW-47, DRAW-53, DRAW-58: only a texel with a probe near an edge can have another
+/// colour, and few do.
 #[test]
 fn a_gpu_draws_what_the_cpu_draws() {
-    for Compared { drawn, .. } in compared(|seed| Dice::new(seed).scene()) {
+    for Compared { drawn, .. } in compared(SCENES, |seed| Dice::new(seed).colors()) {
+        assert!(drawn.near_an_edge * 1000 < drawn.texels, "{drawn:?}");
+    }
+}
+
+/// DRAW-34, DRAW-44, DRAW-65: the same with `:fragment`, onto any fields.
+#[test]
+fn a_gpu_draws_what_a_slot_gives() {
+    for Compared { drawn, .. } in compared(WITH_A_SLOT, |seed| Dice::new(seed).scene()) {
         assert!(drawn.near_an_edge * 1000 < drawn.texels, "{drawn:?}");
     }
 }
@@ -65,7 +74,7 @@ fn a_gpu_draws_what_the_cpu_draws() {
 #[test]
 fn there_is_no_gap_at_a_common_edge() {
     for net in [Dice::closed_net, Dice::floor, Dice::level] {
-        for Compared { drawn, .. } in compared(|seed| net(&mut Dice::new(seed))) {
+        for Compared { drawn, .. } in compared(SCENES, |seed| net(&mut Dice::new(seed))) {
             assert_eq!(drawn.near_an_edge, 0, "{drawn:?}");
         }
     }
@@ -74,7 +83,7 @@ fn there_is_no_gap_at_a_common_edge() {
 /// DRAW-58: of a shape that covers a whole tile something before it still shows where its last part there lets that through.
 #[test]
 fn what_shows_through_a_part_of_a_group_is_there() {
-    for Compared { drawn, .. } in compared(|seed| Dice::new(seed).groups()) {
+    for Compared { drawn, .. } in compared(SCENES, |seed| Dice::new(seed).groups()) {
         assert_eq!(drawn.near_an_edge, 0, "{drawn:?}");
     }
 }

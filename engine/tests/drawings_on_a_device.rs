@@ -154,6 +154,7 @@ fn asked(text: &str, size: Size, ticks: usize) -> Vec<Asked> {
 #[test]
 fn a_device_draws_triangles_and_strokes() {
     let scenes = (1..=160).map(|seed| Dice::new(seed).scene());
+    let scenes = scenes.chain((1..=40).map(|seed| Dice::new(seed).colors()));
     let others = [Dice::closed_net, Dice::floor, Dice::level, Dice::groups];
     let others = others
         .into_iter()
