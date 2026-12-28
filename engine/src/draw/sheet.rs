@@ -400,67 +400,80 @@ struct List {
     to: usize,
 }
 
-/// Adds for each tile where its list lies, and the lists: of each only what is not hidden by a part that covers the
-/// whole tile.
-fn lists(parts: &[Part], tiles: usize, words: &mut Vec<u32>) -> Option<()> {
+/// What the list of a tile says of one part.
+struct Entry<'a> {
+    tile: usize,
+    /// Where it stands in the list.
+    at: usize,
+    part: &'a Part,
+    /// Whether it is the first one of its shape there.
+    is_first: bool,
+    /// Its pieces there; none where it covers the whole tile.
+    pieces: Option<&'a [u32]>,
+}
+
+/// Goes over the entries of all lists, and gives where each list begins and ends.
+fn entries(parts: &[Part], tiles: usize, mut put: impl FnMut(Entry<'_>)) -> Vec<List> {
     let empty = List {
         shape: u32::MAX,
         begins: 0,
         from: 0,
         to: 0,
     };
-    // The same twice: first how long they are, then what stands in them.
-    let go =
-        |lists: &mut [List],
-         mut write: Box<dyn FnMut(usize, usize, &Part, bool, Option<&[u32]>) + '_>| {
-            for part in parts {
-                for (tile, pieces) in part.reached.each() {
-                    let list = &mut lists[tile];
-                    let is_first = list.shape != part.shape;
-                    if is_first {
-                        (list.shape, list.begins) = (part.shape, list.to);
-                    }
-                    if pieces.is_none() && part.hides {
-                        list.from = list.begins;
-                    }
-                    write(tile, list.to, part, is_first, pieces);
-                    list.to += 2 + pieces.map_or(0, <[u32]>::len);
-                }
+    let mut lists = vec![empty; tiles];
+    for part in parts {
+        for (tile, pieces) in part.reached.each() {
+            let list = &mut lists[tile];
+            let is_first = list.shape != part.shape;
+            if is_first {
+                (list.shape, list.begins) = (part.shape, list.to);
             }
-        };
-    let mut ends = vec![empty; tiles];
-    go(&mut ends, Box::new(|_, _, _, _, _| {}));
-    let mut at = words.len() + tiles + 1;
-    let begins = ends.iter().map(|list| {
-        let begins = at;
-        at += list.to - list.from;
+            if pieces.is_none() && part.hides {
+                list.from = list.begins;
+            }
+            put(Entry {
+                tile,
+                at: list.to,
+                part,
+                is_first,
+                pieces,
+            });
+            list.to += 2 + pieces.map_or(0, <[u32]>::len);
+        }
+    }
+    lists
+}
+
+/// Adds for each tile where its list lies, and the lists: of each only what is not hidden by a part that covers the
+/// whole tile.
+fn lists(parts: &[Part], tiles: usize, words: &mut Vec<u32>) -> Option<()> {
+    // The same twice: first how long the lists are, then what stands in them.
+    let lists = entries(parts, tiles, |_| {});
+    let mut end = words.len() + tiles + 1;
+    let begins = lists.iter().map(|list| {
+        let begins = end;
+        end += list.to - list.from;
         begins
     });
-    let begins_there: Vec<usize> = begins.collect();
-    if at - words.len() > MOST {
+    let begins: Vec<usize> = begins.collect();
+    if end - words.len() > MOST {
         return None;
     }
-    words.extend(
-        begins_there
-            .iter()
-            .chain([&at])
-            .map(|&begins| begins as u32),
-    );
-    words.resize(at, 0);
-    let write = |tile: usize, to: usize, part: &Part, is_first: bool, pieces: Option<&[u32]>| {
-        let Some(behind) = to.checked_sub(ends[tile].from) else {
+    words.extend(begins.iter().chain([&end]).map(|&begins| begins as u32));
+    words.resize(end, 0);
+    entries(parts, tiles, |entry| {
+        let Some(behind) = entry.at.checked_sub(lists[entry.tile].from) else {
             return;
         };
-        let begins = if is_first { BEGINS } else { 0 };
-        let whole = if pieces.is_none() { WHOLE } else { 0 };
-        let pieces = pieces.unwrap_or_default();
-        let here = &mut words[begins_there[tile] + behind..][..2 + pieces.len()];
-        here[0] = part.at | begins | whole;
+        let is_first = if entry.is_first { BEGINS } else { 0 };
+        let whole = if entry.pieces.is_none() { WHOLE } else { 0 };
+        let pieces = entry.pieces.unwrap_or_default();
+        let here = &mut words[begins[entry.tile] + behind..][..2 + pieces.len()];
+        here[0] = entry.part.at | is_first | whole;
         here[1] = pieces.len() as u32;
         for (word, piece) in here[2..].iter_mut().zip(pieces) {
-            *word = part.pieces + OF_A_PIECE * piece;
+            *word = entry.part.pieces + OF_A_PIECE * piece;
         }
-    };
-    go(&mut vec![empty; tiles], Box::new(write));
+    });
     Some(())
 }
