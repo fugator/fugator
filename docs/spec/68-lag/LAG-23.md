@@ -34,8 +34,8 @@ Genau ein Hundertstel zählt noch dazu. Passen zwei Vielfache, gilt das nähere,
 ```pycon
 >>> picture_rate((99, 1), (100, 1)), picture_rate((98, 1), (100, 1)), picture_rate((101, 1), (100, 1))
 ((100, 1), (98, 1), (100, 1))
->>> picture_rate((2, 1), (101, 1)), picture_rate((1000, 1), (60, 1))
-((101, 50), (1000, 1))
+>>> picture_rate((2, 1), (101, 1)), picture_rate((2, 1), (103, 1)), picture_rate((3, 1), (299, 1)), picture_rate((1000, 1), (60, 1))
+((101, 50), (103, 51), (299, 100), (1000, 1))
 ```
 
 Im Lauf, als Hundertstel gezeigt:
@@ -57,7 +57,7 @@ def picture_rate(written, screen):
         num, den = written or screen or (DISPLAY.rate, DISPLAY.step)
     else:
         pictures, ticks = screen[0] * written[1], written[0] * screen[1]     # over one denominator
-        times = round(pictures / ticks)
+        times = -((ticks - 2 * pictures) // (2 * ticks))                     # the nearest, of two the smaller one
         num, den = (screen[0], screen[1] * times) if times and 100 * abs(pictures - times * ticks) <= pictures else written
     return num // math.gcd(num, den), den // math.gcd(num, den)
 ```

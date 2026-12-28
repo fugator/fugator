@@ -132,7 +132,13 @@ Ein Operator zählt dort, wo ihn jemand aufruft; ruft ihn nur eine Island auf de
 Kommt in ein Loch vielleicht noch das `:rate` des Bildtakts oder der `output`, der ihn festlegt, steht der Hinweis nicht da ([[FIND-17]]), sonst schon ([[FIND-18]]):
 
 ```fuga clean open=library unfinished=1
-(Venue Foyer (Output wand :display 1) _)
+(Venue Foyer _)
+(output wand (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
+(let [x (max 0.1 (* 0.9 (prev x 1.0)))] x)
+```
+
+```fuga clean open=library unfinished=1
+(Venue Foyer (Output _ :display 1 :rate 60))
 (output wand (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
 (let [x (max 0.1 (* 0.9 (prev x 1.0)))] x)
 ```
@@ -151,7 +157,25 @@ _
 (let [x (max 0.1 (* 0.9 (prev x 1.0)))] x)
 ```
 
-Ein Loch in einem anderen Teil des Programms ändert daran nichts:
+Steht der erste `output` schon fest und sein `Output` ohne `:rate` da, ändert ein Loch an einer anderen Stelle daran nichts:
+
+```fuga finding=W-HINWEIS-39@3 open=library unfinished=1
+(Venue Foyer (Output wand :display 1) _)
+(output wand (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
+(let [x (max 0.1 (* 0.9 (prev x 1.0)))] x)
+```
+
+```fuga finding=W-HINWEIS-39@3 open=holes unfinished=1
+(Venue Foyer (Output wand :display _))
+(output wand (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
+(let [x (max 0.1 (* 0.9 (prev x 1.0)))] x)
+```
+
+```fuga finding=W-HINWEIS-39@3 open=library unfinished=1
+(Venue Foyer (Output wand :display 1) (Output _ :display 2 :rate 60))
+(output wand (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
+(let [x (max 0.1 (* 0.9 (prev x 1.0)))] x)
+```
 
 ```fuga finding=W-HINWEIS-39@4 unfinished=1
 (defop f [(x Float)] -> Float _)
@@ -192,11 +216,20 @@ def numbers_below_one(x, calls, form, facts, seen=()):
     return found
 
 
+def rate_may_come(first, facts):
+    """May the output main writes to first have a :rate once the holes are filled (FIND-17): another one that comes before it, or
+    one it names before it whose Output comes into a hole or whose name does?"""
+    names = [text_of(n.items[1]) for n in sorted(computed_by_main(facts.notes.get('outputs', []), facts), key=lambda n: n.path)]
+    before = names[:names.index(first)] if first in names else names
+    another, missing = may_write_first(facts), any(name not in island_heads(facts.top).sinks for name in before)
+    outputs = [n for tree in facts.top if is_call(tree) and tree.items[0].text == 'Venue' for n in tree.items[2:]]
+    return any(another or missing if is_blank(n) else ':rate' in map(text_of, n.items) and (another or missing and is_blank(n.items[1])) for n in outputs)
+
+
 @rule('STATE-55')
 def fades_with_each_picture(facts):
-    first, venues = first_output(facts.top), [n for tree in facts.top if is_call(tree) and tree.items[0].text == 'Venue' for n in inside(tree)]
-    rate_may_come = any(is_blank(n) for n in venues) or may_write_first(facts) and any(text_of(n) == ':rate' for n in venues)
-    if rate_may_come or first is not None and rate_written(first, facts.top) is not None:
+    first = first_output(facts.top)
+    if first is not None and rate_written(first, facts.top) is not None or rate_may_come(first, facts):
         return
     found = {}
     for p in facts.notes.get('prevs', []):

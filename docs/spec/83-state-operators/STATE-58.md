@@ -8,7 +8,7 @@ decisions:
 ---
 # STATE-58 Kein Hinweis, wo mit der Zeit gerechnet wird
 
-> Durch ein `*`, in dem ein anderer Faktor mit `tick-dt` oder `tick-rate` rechnet, verfolgt der Prüfer den Wert eines `prev` für diesen Hinweis nicht.
+> Durch ein `*` oder `/`, in dem ein anderer Faktor oder der Teiler mit `tick-dt` oder `tick-rate` rechnet, verfolgt der Prüfer den Wert eines `prev` für diesen Hinweis nicht.
 
 Satz H4 ([[ADR-0181]]). Eine Schwingung und ein Wachstum, die mit der Zeit rechnen, sind auf jedem Schirm gleich schnell, auch mit einer festen Zahl daneben:
 
@@ -25,6 +25,24 @@ Satz H4 ([[ADR-0181]]). Eine Schwingung und ein Wachstum, die mit der Zeit rechn
 
 ```fuga clean
 (let [x (+ (prev x 0.1) (* 0.8 (/ (prev x 0.1) 2.0) (/ 1.0 tick-rate)))] x)
+```
+
+Durch `tick-rate` zu teilen ist dasselbe, wie mit `tick-dt` malzunehmen:
+
+```fuga clean
+(let [x (+ (prev x 0.1) (/ (* 0.8 (prev x 0.1)) tick-rate))
+      y (+ (prev y 0.1) (* 0.8 (/ (prev y 0.1) tick-rate)))]
+  (+ x y))
+```
+
+Rechnet der andere Faktor oder der Teiler nicht mit der Zeit, bleibt der Hinweis:
+
+```fuga finding=W-HINWEIS-39@2,W-HINWEIS-39@3,W-HINWEIS-39@4
+(let [bremse 0.02
+      x (max 0.1 (* 0.98 (- 1.0 bremse) (prev x 1.0)))
+      y (max 0.1 (* 0.9 (if (< x 0.5) 1.0 0.5) (prev y 1.0)))
+      z (max 0.1 (/ (* 0.9 (prev z 1.0)) (+ bremse 1.0)))]
+  (+ x y z))
 ```
 
 Es gilt für den ganzen Weg, auch wenn die Zahl in einem `*` davor steht:
@@ -60,5 +78,5 @@ Auch durch einen Aufruf gilt, was dieser Aufruf hineingibt:
 def by_the_time(node, calls, facts):
     """Does this expression, in the body these calls run, compute with the time a tick takes, in each run of it, or may it
     still do so once its holes are filled (FIND-17)?"""
-    return met_in(node, calls, facts, lambda n: is_name(n) and n.text in ('tick-dt', 'tick-rate') or nobody_knows(n, facts), all)
+    return met_in(node, calls, facts, lambda n: is_name(n) and n.text in ('tick-dt', 'tick-rate') or is_blank(n) or unchecked(n, facts), all)
 ```
