@@ -219,6 +219,14 @@ impl Kept {
         }
     }
 
+    /// The same for a run that goes on after this one, of which an `Id` can be somewhere, too.
+    pub(crate) fn run_after(&mut self, before: u64) -> u64 {
+        let run = self.run().max(before + 1);
+        // What is saved in it gets a greater number, and so does the run that finds that.
+        self.number = self.number.max(run);
+        run
+    }
+
     /// Lets the `Stored` of a version begin with what lies here, unless this run knows better, and says in which file each
     /// has found something.
     pub(crate) fn fills(

@@ -21,8 +21,8 @@ use crate::mode::Mode;
 use crate::osc::Message;
 use crate::picture::{NO_RASTER, NO_VALUE, Picture};
 use crate::play::{
-    self, Change, Computed, Contents, Host, Incoming, New, Peripheral, Seen, Sent, Unreadable,
-    begins_at,
+    self, Change, Computed, Contents, Host, Incoming, New, Peripheral, Seen, Sent, Snapshot,
+    Unreadable, begins_at,
 };
 use crate::project::Project;
 use crate::shown::{readable_value, shortened_value, tame};
@@ -360,6 +360,9 @@ pub struct Performance<'r> {
     pub lines: &'r Receiver<Result<String, String>>,
     /// Whether the program writes files into its folder.
     pub writes: bool,
+    /// Whether what the islands of the program left may get lost where the program has another place for it now
+    /// (STORE-30).
+    pub confirm: bool,
     /// Other versions of the program, each of which is to take the place of the one that plays. Of those
     /// that came in one after the other only the last counts.
     pub changes: Option<&'r Receiver<Changed>>,
@@ -391,6 +394,8 @@ pub enum Told {
     /// This `Stored` begins with what a run before has left in this file, which the path names from the folder of the
     /// program on. No line of a recording says so.
     Found { stored: String, file: String },
+    /// This island goes on where it was when the program stopped the last time (STORE-23). No line of a recording says so.
+    Resumed { island: String },
     /// In this file lies something for a `Stored` of this name, and none of the program reads it.
     Left { stored: String, file: String },
     /// A line was taken in this tick of the island `show`, behind the tick of the program with this number,
@@ -425,7 +430,8 @@ pub enum Told {
     },
     /// Another version of the program performs.
     Swapped {
-        /// The number of the first tick that it gives.
+        /// The number of the first tick that it gives: 1 where the version before goes on, and the program that is to
+        /// begin cannot take its place, which [`Told::Kept`] says then (STORE-30).
         from: usize,
         findings: Vec<Placed>,
         project: Project,
@@ -497,6 +503,7 @@ pub fn perform_and_look(
         hear,
         begun: None,
         ticks: 0,
+        performs: project.clone(),
         coming: None,
         losing: None,
         network: Devices::of(project),
@@ -522,7 +529,10 @@ pub fn perform_and_look(
             reason,
             findings,
             at,
-        } => (findings, Some(Reason::of(project, &reason, at.as_ref()))),
+        } => {
+            let project = &stage.performs;
+            (findings, Some(Reason::of(project, &reason, at.as_ref())))
+        }
     };
     if stage.begun.is_none() {
         let missing = missing_files(project, performance.size, &mut stage.disk);
@@ -631,6 +641,7 @@ struct Stage<'s, 'k, 'l, 'h> {
     hear: Hear<'h>,
     begun: Option<Instant>,
     ticks: usize,
+    performs: Project,
     /// The version that is on its way, whether a loss is confirmed, and what is missing of its files.
     coming: Option<(Project, bool, Vec<Finding>)>,
     /// The one that was not taken because of a loss, and when that was told.
@@ -767,12 +778,47 @@ impl Host for Stage<'_, '_, '_, '_> {
         });
     }
 
-    fn forgets(&mut self, island: &str) {
+    fn snapshot(&mut self) -> Option<Result<Snapshot, String>> {
+        self.disk.snapshot()
+    }
+
+    fn confirms(&self) -> bool {
+        self.performance.confirm
+    }
+
+    fn goes_on(&mut self, islands: &[String], at: Duration) {
+        self.disk.show.goes_on(at);
+        for island in islands {
+            let island = island.clone();
+            let _ = self.tell(Told::Resumed { island });
+        }
+    }
+
+    fn stays_with(&mut self, text: &str, change: Change<'_>) {
+        // As if the program had begun with the version before and this one came at once.
+        self.clock.is_for(text);
+        self.coming = Some((self.project.as_it_was(text), false, Vec::new()));
+        self.changed(Change::Swapped { after: 0 }, &[]);
+        let missing = missing_files(self.project, self.performance.size, &mut self.disk);
+        self.coming = Some((self.project.clone(), self.performance.confirm, missing));
+        self.changed(change, &[]);
+    }
+
+    fn forgets(&mut self, island: &str, why: &str) {
         let _ = self.tell(Told::Missed {
             device: island.to_string(),
             message: "its state".to_string(),
-            reason: "the engine does not keep it for the next start yet".to_string(),
+            reason: why.to_string(),
         });
+    }
+
+    fn keeps_snapshots(&self) -> bool {
+        self.disk.keeps_snapshots()
+    }
+
+    fn snaps(&mut self, snapshot: Option<Snapshot>) {
+        let told = self.disk.snaps(snapshot);
+        self.tell_all(told.into_iter().collect());
     }
 
     fn keeps(&mut self, files: Vec<File>) {
@@ -1035,6 +1081,7 @@ impl Host for Stage<'_, '_, '_, '_> {
         let findings = all_placed(&project, findings, &missing);
         let reason = match change {
             Change::Swapped { after } => {
+                self.performs = project.clone();
                 let _ = self.tell(Told::Swapped {
                     from: usize::try_from(after + 1).unwrap_or(usize::MAX),
                     findings,
@@ -1169,7 +1216,7 @@ impl Shown {
 impl Told {
     /// What is told as JSON, with the names of [`Answer::json`]: `findings`, `took` with the tick `at`
     /// which it was, `found` with the name of a `Stored` and the `file` in which a run before has left it something,
-    /// `left` with the same where no `Stored` of the program has the name,
+    /// `resumed` with the name of an island that goes on where it was, `left` with the same where no `Stored` of the program has the name,
     /// `refused` with its `reason`, the name of a `device` with how it is `open`, with the reason why it
     /// is `gone`, or `closed`, what was `heard` of one, as `took`, and `missed` with the message that nothing was taken of and the
     /// `reason`, `lost` with the name of what can no longer be written, the number of the last tick in it and the
@@ -1191,6 +1238,7 @@ impl Told {
                     ("file", file.as_str().into()),
                 ]
             }
+            Told::Resumed { island } => vec![("resumed", island.as_str().into())],
             Told::Left { stored, file } => {
                 vec![
                     ("left", stored.as_str().into()),

@@ -188,6 +188,24 @@ impl Project {
         self
     }
 
+    /// The project when its program had this text, as [`Project::text`] gave it: which files it had then, nobody knows any
+    /// more, so that all of it stands in the one that is the program.
+    pub(crate) fn as_it_was(&self, text: &str) -> Project {
+        let of = |text: &str| {
+            let name = self.program().name.clone();
+            let text = text.to_string();
+            Project {
+                text: text.clone(),
+                written: text.len(),
+                files: vec![(1, File { name, text })],
+                ..self.clone()
+            }
+        };
+        let written = text.rfind(BETWEEN).map(|end| of(&text[..end]).performing());
+        let written = written.filter(|written| written.text == text);
+        written.unwrap_or_else(|| of(text))
+    }
+
     /// The project of this folder: from it on count the paths in the program (FILE-74).
     pub fn in_folder(self, folder: &Path) -> Project {
         let here = folder.as_os_str().is_empty();

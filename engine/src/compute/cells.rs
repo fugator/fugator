@@ -279,7 +279,7 @@ pub(crate) struct Holding {
 #[derive(Clone, Default)]
 pub(crate) struct Cells {
     /// The number of the instance at the end of each way; 0 is the top level and at no end.
-    ways: BTreeMap<Way, usize>,
+    pub(super) ways: BTreeMap<Way, usize>,
     /// For the instance of a `for-each`, the element in each of its lanes; none in a free one.
     pub(super) elements: BTreeMap<usize, Vec<Option<Element>>>,
     /// Of the elements that a swap gave to a `for-each` with a value that it found by its content the lanes: to the new

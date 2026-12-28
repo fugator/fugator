@@ -326,6 +326,14 @@ impl Record {
         if self.is_over {
             return Ok(None);
         }
+        if let Told::Swapped {
+            from: 1, project, ..
+        } = of
+        {
+            // The program does not begin: this one does.
+            self.program = as_recorded(project)?;
+            return Ok(None);
+        }
         let after = self.ticks;
         if let Told::Tick { number, .. } = of {
             self.ticks = *number;

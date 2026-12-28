@@ -88,6 +88,7 @@ impl Room {
             ticks: Some(LONG),
             lines: &lines,
             writes: false,
+            confirm: false,
             changes: Some(&changes),
         };
         let mut told = Vec::new();

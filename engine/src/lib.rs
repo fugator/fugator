@@ -23,6 +23,7 @@ mod arithmetic;
 mod audio;
 mod beside;
 mod block;
+mod bytes;
 mod calls;
 mod came;
 mod camera;
@@ -870,6 +871,7 @@ fn version<'b>(
         Some(reason) => Err(at_its_place(&tree, &scoped, &checked, reason)),
         None => Ok(Version {
             text,
+            size: given.program.size,
             written,
             modules: &program.modules,
             tree,

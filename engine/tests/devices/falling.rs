@@ -91,6 +91,7 @@ fn swapped(first: &str, ticks: usize, versions: &[(usize, String)], mut hears: i
         ticks: Some(ticks),
         lines: &lines,
         writes: false,
+        confirm: false,
         changes: Some(&changing),
     };
     let mut swaps = 0;

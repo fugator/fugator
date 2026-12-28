@@ -16,6 +16,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 use std::sync::Arc;
 
+use crate::bytes::in_bytes;
 use crate::carried;
 use crate::check;
 use crate::civil::Setting;
@@ -481,6 +482,12 @@ pub(crate) struct Position {
     /// The number of the message among all that were sent.
     number: u64,
 }
+
+in_bytes!(Position {
+    sender,
+    sent,
+    number
+});
 
 impl Events {
     /// The events of all of these in the order of their messages, at one position that of the earlier one first
@@ -952,15 +959,23 @@ impl Post {
         self.last(output).or_else(|| self.went.get(&output))
     }
 
-    /// The outputs of these islands go on over a restart after what has gone out there last (PORT-53); its messages do not
-    /// arrive (STORE-28).
-    pub(crate) fn goes_on(&mut self, before: &Post, outside: &Outside, islands: &[Owner]) {
-        for (output, of) in outside.outputs.iter().enumerate() {
-            let is_one = !of.events && islands.contains(&of.owner);
-            if let Some(last) = before.went(output).filter(|_| is_one) {
-                self.went.insert(output, last.clone());
-            }
-        }
+    /// What went out last at each output for values of this owner, by the number of the output.
+    pub(crate) fn went_out(
+        &self,
+        outside: &Outside,
+        by: Owner,
+    ) -> impl Iterator<Item = (usize, &Value)> {
+        let outputs = outside.outputs.iter().enumerate();
+        let of_it = outputs.filter(move |(_, of)| !of.events && of.owner == by);
+        of_it.filter_map(|(output, _)| Some((output, self.went(output)?)))
+    }
+
+    /// These outputs go on over a restart after what has gone out there last (PORT-53); its messages do not arrive
+    /// (STORE-28). None where one of them is not there.
+    pub(crate) fn goes_on(&mut self, went: Vec<(usize, Value)>) -> Option<()> {
+        let are_there = went.iter().all(|&(output, _)| output < self.letters.len());
+        self.went.extend(went);
+        are_there.then_some(())
     }
 
     /// Whether of each output at most one message is left that left before this time, and this island has read it.

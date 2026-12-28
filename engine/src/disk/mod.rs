@@ -2,9 +2,11 @@
 //! when it changes, and what a `CsvLog` and a `Folder` write.
 //!
 //! What was read last of each file is kept in a hidden folder beside them, so that it holds where the file cannot be
-//! read when the program begins again (FILE-47). In another one lies what the `Stored` hold (STORE-20).
+//! read when the program begins again (FILE-47). In another one lies what the `Stored` hold (STORE-20), and in a third
+//! one what the islands leave that go on over a restart (STORE-24).
 
 mod media;
+mod snapshots;
 mod stored;
 mod watch;
 mod writer;
@@ -24,7 +26,7 @@ use crate::leaf::text_of;
 use crate::media::{Media, Opened, Show};
 use crate::mode::Mode;
 use crate::picture::Picture;
-use crate::play::{self, Contents, Incoming, Peripheral, Sent, Unreadable};
+use crate::play::{self, Contents, Incoming, Peripheral, Sent, Snapshot, Unreadable};
 use crate::project::Project;
 use crate::shown::shown_value;
 use crate::typeface::Face;
@@ -37,6 +39,10 @@ use writer::{Content, Files, Lines, When};
 const KEPT: &str = ".fugator/last-read";
 /// Where the data folders of the programs lie that a folder holds, each of which has the name of its program (STORE-10).
 const STORED: &str = ".fugator/stored";
+/// The same for what their islands leave to the next start.
+const LEFT: &str = ".fugator/snapshots";
+/// Why something is not kept.
+const NO_PLACE: &str = "the program lies in no folder where it could be kept";
 /// How often at most that is written down of a file that never rests.
 const KEEPS: Duration = Duration::from_secs(2);
 /// How long the end of a run waits at most until all is written.
@@ -87,6 +93,11 @@ pub(crate) struct Disk {
     saves: Option<stored::Keeper>,
     /// Whether it was told that this has no place.
     has_no_place: bool,
+    /// What lay there of what the islands left, and what writes it down.
+    before: snapshots::Before,
+    leaves: Option<snapshots::Keeper>,
+    /// Whether that has no place, which was told.
+    leaves_nothing: bool,
 }
 
 /// Where the files of a `Folder` lie, and what writes them.
@@ -306,6 +317,9 @@ impl Disk {
             keeper: None,
             saves: None,
             has_no_place: false,
+            before: snapshots::Before::default(),
+            leaves: None,
+            leaves_nothing: false,
         }
     }
 
@@ -424,15 +438,20 @@ impl Disk {
         place.is_in_reach().then_some(place)
     }
 
-    /// The data folder of the program.
-    fn stored(&self) -> Option<Place> {
+    /// The folder that belongs to the program in this one.
+    fn own(&self, folder: &str) -> Option<Place> {
         // It is called by the way to it from wherever the command was given.
         let program = self.program.rsplit(['/', '\\']).next()?;
         Some(Place {
             folder: self.folder.clone()?,
-            path: format!("{STORED}/{program}"),
+            path: format!("{folder}/{program}"),
             is_confined: self.is_confined,
         })
+    }
+
+    /// The data folder of the program.
+    fn stored(&self) -> Option<Place> {
+        self.own(STORED)
     }
 
     /// What lies in it.
@@ -457,9 +476,8 @@ impl Disk {
         }
         let place = self.stored().filter(Place::is_in_reach);
         let Some(place) = place else {
-            let reason = "the program lies in no folder where it could be kept".to_string();
             let is_first = !std::mem::replace(&mut self.has_no_place, true);
-            return is_first.then(|| is_now(STORED, State::Gone(reason)));
+            return is_first.then(|| is_now(STORED, State::Gone(NO_PLACE.to_string())));
         };
         let saves = self
             .saves
@@ -479,6 +497,46 @@ impl Disk {
             is_now(&self.path_of_stored(&file), state)
         });
         told.collect()
+    }
+
+    /// What the islands of the program left to its next start, or why that is of no use.
+    pub(crate) fn snapshot(&mut self) -> Option<Result<Snapshot, String>> {
+        let folder = self.own(LEFT).filter(Place::is_in_reach)?;
+        let (left, before) = snapshots::reads(&folder);
+        self.before = before;
+        left
+    }
+
+    /// Whether what they leave is written down.
+    pub(crate) fn keeps_snapshots(&self) -> bool {
+        self.writes && !self.leaves_nothing
+    }
+
+    /// This is what they leave from now on, or nothing is any more.
+    pub(crate) fn snaps(&mut self, snapshot: Option<Snapshot>) -> Option<Told> {
+        let is_there = self.leaves.is_some() || self.before.is_any();
+        if snapshot.is_none() && !is_there {
+            return None;
+        }
+        if self.leaves.is_none() {
+            let place = self.own(LEFT).filter(Place::is_in_reach);
+            self.leaves = place.map(|place| snapshots::Keeper::into(place, self.before));
+        }
+        let Some(leaves) = &self.leaves else {
+            self.leaves_nothing = true;
+            return Some(is_now(LEFT, State::Gone(NO_PLACE.to_string())));
+        };
+        leaves.takes(snapshot);
+        None
+    }
+
+    /// That it cannot be written, or can be again, if that has changed.
+    fn told_of_snapshots(&mut self) -> Option<Told> {
+        let state = match self.leaves.as_mut()?.changes()? {
+            Ok(()) => State::Open("it is written again".to_string()),
+            Err(reason) => State::Gone(reason),
+        };
+        Some(is_now(&self.own(LEFT)?.path, state))
     }
 
     /// The last content of a file that this run could read: it may still be on its way to where it is kept.
@@ -767,6 +825,7 @@ impl Disk {
     /// What has happened to the files since the last tick, and what there is to tell of it.
     pub(crate) fn comes_in(&mut self) -> (Vec<Incoming>, Vec<Told>) {
         let (mut incoming, mut told) = (Vec::new(), self.told_of_stored());
+        told.extend(self.told_of_snapshots());
         let mut to_keep = Vec::new();
         for source in &mut self.sources {
             let name = &source.of.name;
@@ -959,6 +1018,8 @@ impl Disk {
         folders.append(&mut self.past_folders);
         let keeper = self.keeper.take();
         self.saves.iter().for_each(stored::Keeper::ends);
+        let leaves = self.leaves.take();
+        leaves.iter().for_each(snapshots::Keeper::ends);
         let lines = logs.iter().flat_map(|log| &log.by);
         lines.for_each(|lines| lines.ends(true));
         let files = folders.iter().flat_map(|folder| &folder.by);
@@ -993,6 +1054,12 @@ impl Disk {
                 reason: "the file could not be written".to_string(),
             }));
         }
+        let left = leaves.map_or(Ok(()), |leaves| leaves.left(left()));
+        told.extend(left.err().map(|reason| Told::Missed {
+            device: self.own(LEFT).map_or_else(String::new, |of| of.path),
+            message: "what its islands left last".to_string(),
+            reason,
+        }));
         told
     }
 }

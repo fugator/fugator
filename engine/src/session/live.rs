@@ -3,17 +3,21 @@
 
 use std::collections::HashSet;
 use std::ops::ControlFlow;
+use std::sync::Arc;
 
+use super::left::{GoesOn, Left, UNKEPT};
 use super::{Given, Out, Running, Session, Ticked, Told, Version};
 use crate::device::{self, Declaration, Ports, Shows};
 use crate::dmx::Levels;
 use crate::island::{Clock, SECOND};
-use crate::kept::{Kept, Unfit};
+use crate::kept::{File, Kept, Unfit};
 use crate::kernel::By;
+use crate::media::Played;
 use crate::medium::Look;
 use crate::module::as_written;
 use crate::play::{
-    self, Change, Computed, Head, Held, Host, Incoming, Peripheral, Seen, Sent, Unreadable, lasts,
+    self, Change, Computed, Head, Held, Host, Incoming, Peripheral, Seen, Sent, Snapshot,
+    Unreadable, lasts,
 };
 use crate::scope::{Declared, Parts, Role};
 use crate::source::Show;
@@ -55,6 +59,182 @@ struct Waiting<'v> {
     loaded: Option<Vec<Incoming>>,
 }
 
+/// How many bytes of what the islands leave to the next start a tick of `show` has time for: what is larger is written
+/// down more rarely, so that it takes a tick neither long nor often, and a disk not much more than 4 MB in a second.
+const EACH: usize = 1 << 15;
+
+/// How many ticks of `show` there are in a second.
+const SECOND_OF_SHOW: u64 = 120;
+
+/// What of a run the next start is to find.
+#[derive(Default)]
+struct Leaves {
+    /// Whether the version has islands that go on over a restart; none before that has been looked at.
+    is_any: Option<bool>,
+    text: Arc<str>,
+    /// Before which tick of `show` that was written down last, and how many ticks of these islands had begun then.
+    last: Option<(u64, u64)>,
+    /// How many bytes it took.
+    size: usize,
+    /// The tick of `show` from which on it is time again.
+    due: u64,
+    /// The islands of which the host was told that their state is not kept.
+    unkept: HashSet<String>,
+}
+
+impl Leaves {
+    fn of(text: &str) -> Leaves {
+        Leaves {
+            text: Arc::from(text),
+            ..Leaves::default()
+        }
+    }
+
+    /// Another version performs from now on.
+    fn is_of(&mut self, text: &str) {
+        self.text = Arc::from(text);
+        (self.is_any, self.last, self.due) = (None, None, 0);
+    }
+
+    /// Tells the host what there is to find where the run stops now, before this tick of `show`, if it is time for that or
+    /// the run is over.
+    fn tell(
+        &mut self,
+        host: &mut dyn Host,
+        (session, version): (&Session, &Version<'_>),
+        k: u64,
+        is_over: bool,
+    ) {
+        let is_any = *self.is_any.get_or_insert_with(|| {
+            let is_any = version.to_resume().next().is_some();
+            if !is_any {
+                host.snaps(None);
+            }
+            is_any
+        });
+        if !is_any {
+            return;
+        }
+        let begun = session.resuming(version).map(|island| island.begun).sum();
+        let is_time = self.last.is_none_or(|(last, before)| match is_over {
+            true => last < k,
+            // Where no tick began, only the show time has gone on.
+            false => self.due <= k && (before != begun || last + SECOND_OF_SHOW <= k),
+        });
+        if !is_time {
+            return;
+        }
+        let at = Clock::SHOW.begins(k);
+        let Left { state, unkept } = session.leaves(version, at, self.size);
+        for (island, why) in unkept {
+            if self.unkept.insert(island.to_string()) {
+                host.forgets(island, why);
+            }
+        }
+        (self.last, self.size) = (Some((k, begun)), state.len());
+        self.due = k + (state.len() / EACH) as u64;
+        let text = Arc::clone(&self.text);
+        host.snaps(Some(Snapshot { text, state }));
+    }
+}
+
+/// What goes out to the devices of the host.
+struct GoesOut {
+    heard: Vec<(String, Played)>,
+    sent: Vec<Sent>,
+    computed: Vec<Computed>,
+}
+
+impl GoesOut {
+    fn tell(self, host: &mut dyn Host) {
+        for (output, tick) in self.heard {
+            host.sounds(&output, tick);
+        }
+        host.sends(self.sent);
+        host.computes(self.computed);
+    }
+}
+
+/// Tells the host which `Stored` have found something of a run before, each with the file.
+fn tells_of_stored(found: Vec<(String, String)>, host: &mut dyn Host) {
+    for (stored, file) in found {
+        host.finds(&stored, &file);
+    }
+}
+
+/// How a program begins after it has left something.
+struct Again<'v> {
+    session: Session,
+    /// Those that go on, and those that should and were not kept.
+    islands: Vec<String>,
+    unkept: Vec<String>,
+    /// Which `Stored` of the version that has left it have found something, each with the file.
+    found: Vec<(String, String)>,
+    /// What they had still to compute before the others can begin: what goes out then, and what was saved.
+    ahead: GoesOut,
+    files: Vec<File>,
+    /// The version that has left it, where the program that begins is another one and cannot take its place.
+    stays: Option<(Version<'v>, Refused)>,
+}
+
+/// Why a program cannot take the place of the version that goes on.
+enum Refused {
+    /// Something would be lost, and that is not confirmed (STORE-30).
+    Loses,
+    /// The engine cannot go over to it.
+    For(&'static str),
+}
+
+/// Lets a program begin after what it has left (STORE-22 to STORE-24): where it was another version, that goes on and is
+/// swapped (STORE-29). Else it says why it begins anew.
+fn begins_again<'v>(
+    version: &Version<'v>,
+    left: &Snapshot,
+    kept: &mut Kept,
+    (mut by, confirm): (By<'_>, bool),
+    loads: Loads<'_, 'v>,
+) -> Result<Again<'v>, String> {
+    let before = match *left.text == *version.text {
+        true => None,
+        false => Some(loads(left.text.to_string(), None)),
+    };
+    let before = before.transpose().map_err(|_| BEFORE)?;
+    let before = before.map(|(before, _)| before);
+    let of = before.as_ref().unwrap_or(version);
+    let after = Session::after(of, &left.state, |run| kept.run_after(run))?;
+    let GoesOn {
+        mut session,
+        islands,
+        unkept,
+    } = after;
+    let found = kept.fills(&mut session.post.store, of);
+    let found = found.map_err(|unfit| format!("{}: {}", unfit.reason, unfit.why))?;
+    let now = session.now();
+    let ahead = session.computed(of, now, by.again())?;
+    let ahead = of.goes_out(ahead.out.unwrap_or_default(), now);
+    let files = kept.takes(&of.scoped.outside.stored, &mut session.post.store);
+    let mut stays = None;
+    if let Some(before) = before {
+        match session.swapped([&before, version], confirm) {
+            Ok(Some(after)) => session = after,
+            Ok(None) => stays = Some((before, Refused::Loses)),
+            Err(reason) => stays = Some((before, Refused::For(reason))),
+        }
+    }
+    Ok(Again {
+        session,
+        islands,
+        unkept,
+        found,
+        ahead,
+        files,
+        stays,
+    })
+}
+
+/// Why nothing goes on.
+const BEFORE: &str = "the version of the program that left it cannot be performed";
+
 /// Computes a program without an error until the host ends the run: with each tick of `show` every
 /// tick that begins before the next one. A version that the host brings then takes the place of the one
 /// that plays before the next tick of `main`; what comes in with that tick is for the new one.
@@ -66,10 +246,36 @@ pub(crate) fn play<'v>(
     takes: Takes<'_>,
 ) -> Result<(), Stopped> {
     let mut kept = Kept::of(host.kept());
-    let session = Session::begin(&version, kept.run(), 0, true);
-    let mut session = session.map_err(|reason| version.stopped(reason))?;
-    let found = begins_with(&kept, &mut session, &mut version, host);
-    let found = found.map_err(|reason| version.stopped(reason))?;
+    let again = host.snapshot().map(|left| {
+        let by = (by.again(), host.confirms());
+        begins_again(&version, &left?, &mut kept, by, loads)
+    });
+    let (mut found, mut ahead, mut stays) = (Vec::new(), None, None);
+    let mut session = match again {
+        Some(Ok(again)) => {
+            host.goes_on(&again.islands, lasts(again.session.now()));
+            for island in again.unkept {
+                host.forgets(&island, UNKEPT);
+            }
+            if !again.files.is_empty() {
+                host.keeps(again.files);
+            }
+            if let Some((before, refused)) = again.stays {
+                stays = Some((std::mem::replace(&mut version, before), refused));
+            }
+            (found, ahead) = (again.found, Some(again.ahead));
+            again.session
+        }
+        again => {
+            if let Some(Err(why)) = again {
+                version.begins_anew(&why, host);
+            }
+            let session = Session::begin(&version, kept.run(), 0, true);
+            session.map_err(|reason| version.stopped(reason))?
+        }
+    };
+    let more = begins_with(&kept, &mut session, &mut version, host);
+    found.extend(more.map_err(|reason| version.stopped(reason))?);
     let falls = session.lights.fall_as(&mut version);
     falls.map_err(|reason| version.stopped(reason))?;
     host.loads(&version.sources(None));
@@ -82,13 +288,34 @@ pub(crate) fn play<'v>(
     for (stored, file) in kept.unread(&version) {
         host.leaves(&stored, &file);
     }
-    let mut forgotten = HashSet::new();
-    version.is_told_what_stays(found, &mut forgotten, host);
+    tells_of_stored(found, host);
+    if let Some((new, refused)) = stays {
+        let at = match refused {
+            Refused::Loses => None,
+            Refused::For(reason) => new.stopped(reason).at,
+        };
+        let change = match refused {
+            Refused::Loses => Change::Loses,
+            Refused::For(reason) => Change::Kept {
+                reason,
+                at: at.as_ref(),
+            },
+        };
+        host.stays_with(version.text, change);
+    }
+    if let Some(ahead) = ahead {
+        ahead.tell(host);
+    }
     let mut waiting: Option<Waiting<'v>> = None;
+    // The show time goes on where it stood, and the host counts from the begin of the run.
+    let begins = session.now();
+    let (from, first) = (Clock::SHOW.first_from(begins), session.ticks_of_main());
+    let mut leaves = Leaves::of(version.text);
+    let mut done = from;
     let mut k = 0;
     while let Some(come) = host.comes_in(k) {
         let incoming = with_loaded(std::mem::take(&mut loaded), come);
-        let end = Clock::SHOW.begins(k + 1);
+        let end = Clock::SHOW.begins(from + k + 1);
         let mut take = |session: &mut Session, version: &Version<'_>, incoming: &[Incoming]| {
             if !incoming.is_empty() {
                 let islands: Vec<_> = session.running.iter().map(Running::reads).collect();
@@ -96,7 +323,7 @@ pub(crate) fn play<'v>(
                 session.show.has_room(room);
             }
             let show = &mut session.show;
-            let judged = incoming.iter().map(|of| takes(version, show, k, of));
+            let judged = incoming.iter().map(|of| takes(version, show, from + k, of));
             judged.collect::<Vec<Judged>>()
         };
         let tell = |host: &mut dyn Host, incoming: &[Incoming], judged: Vec<Judged>| {
@@ -126,7 +353,7 @@ pub(crate) fn play<'v>(
             }
         };
         let mut given = None;
-        let is_with_main = k > 0 && session.now() == Clock::SHOW.begins(k);
+        let is_with_main = k > 0 && session.now() == Clock::SHOW.begins(from + k);
         let mut is_loaded = |new: &mut Waiting<'_>| {
             new.loaded = new.loaded.take().or_else(|| host.loaded(false));
             new.loaded.is_some()
@@ -179,13 +406,14 @@ pub(crate) fn play<'v>(
             match swapped {
                 Ok(Some((after, judged, computed, found))) => {
                     let change = Change::Swapped {
-                        after: session.ticks_of_main(),
+                        after: session.ticks_of_main() - first,
                     };
                     host.changed(change, &new.findings);
                     host.opens(&new.version.peripherals());
-                    new.version.is_told_what_stays(found, &mut forgotten, host);
+                    tells_of_stored(found, host);
                     tell(host, &come, judged);
                     (session, version, given) = (after, new.version, Some(computed));
+                    leaves.is_of(version.text);
                 }
                 Ok(None) => host.changed(Change::Loses, &new.findings),
                 Err(reason) => {
@@ -208,6 +436,10 @@ pub(crate) fn play<'v>(
         if !files.is_empty() {
             host.keeps(files);
         }
+        done = from + k + 1;
+        if host.keeps_snapshots() {
+            leaves.tell(host, (&session, &version), done, false);
+        }
         if !ticks.is_empty() && host.looks() {
             host.sees(session.seen(&version));
         }
@@ -225,16 +457,8 @@ pub(crate) fn play<'v>(
         }
         let lights = session.lights(&version, end - 1);
         host.shines(session.lights.falls(), &lights);
-        let Out {
-            told,
-            ticked,
-            heard,
-        } = out.unwrap_or_default();
-        for (output, tick) in heard {
-            host.sounds(&output, tick);
-        }
-        host.sends(version.sent(told));
-        host.computes(version.computed(ticked));
+        let out = out.unwrap_or_default();
+        version.goes_out(out, begins).tell(host);
         if waiting.is_none()
             && let Some(new) = host.changes()
         {
@@ -264,6 +488,9 @@ pub(crate) fn play<'v>(
             }
         }
         k += 1;
+    }
+    if host.keeps_snapshots() && done > from {
+        leaves.tell(host, (&session, &version), done, true);
     }
     Ok(())
 }
@@ -337,22 +564,10 @@ impl Session {
 }
 
 impl Version<'_> {
-    /// Tells the host which `Stored` have found something of a run before, and once for each island that its state is not
-    /// kept, though it is to go on after a restart (STORE-22, STORE-24).
-    fn is_told_what_stays(
-        &self,
-        found: Vec<(String, String)>,
-        forgotten: &mut HashSet<String>,
-        host: &mut dyn Host,
-    ) {
-        for (stored, file) in found {
-            host.finds(&stored, &file);
-        }
-        for island in &self.scoped.outside.islands {
-            if island.resumes(&self.tree) && forgotten.insert(island.name.clone()) {
-                host.forgets(&island.name);
-            }
-        }
+    /// Tells the host that no island goes on over this restart, though some should.
+    fn begins_anew(&self, why: &str, host: &mut dyn Host) {
+        self.to_resume()
+            .for_each(|island| host.forgets(island, why));
     }
 
     /// The devices of the program, of two with one name the first.
@@ -411,14 +626,30 @@ impl Version<'_> {
             .collect()
     }
 
+    /// What goes out to devices in a run that has begun at this time.
+    fn goes_out(&self, out: Out, begins: i128) -> GoesOut {
+        let Out {
+            told,
+            ticked,
+            mut heard,
+        } = out;
+        heard.iter_mut().for_each(|(_, tick)| tick.at -= begins);
+        GoesOut {
+            heard,
+            sent: self.sent(told, begins),
+            computed: self.computed(ticked),
+        }
+    }
+
     /// What was sent to devices that take messages, each with the name of its device.
-    fn sent(&self, told: Vec<Told>) -> Vec<Sent> {
+    fn sent(&self, told: Vec<Told>, begins: i128) -> Vec<Sent> {
         let sent = told.into_iter().filter_map(|mut of| {
             as_written(&mut of.message);
             Some(Sent {
                 device: self.takes_messages(of.sink)?.to_string(),
                 island: of.island,
-                at: play::lasts(of.leaves),
+                // What was still to compute from before the begin goes with it.
+                at: play::lasts((of.leaves - begins).max(0)),
                 wall_clock: of.wall_clock,
                 message: of.message,
             })

@@ -362,6 +362,7 @@ impl Call {
             ticks: self.ticks,
             lines: &incoming(send.clone()),
             writes: true,
+            confirm: self.confirm,
             changes: Some(&changes),
         };
         watched.tells(send, self.confirm);
@@ -477,6 +478,13 @@ impl<W: Write> Teller<W> {
                     false => "",
                 };
                 format!("found    {stored} in {file}{missing}\n")
+            }
+            Told::Resumed { island } => {
+                let missing = match self.records {
+                    true => "; the recording does not have its state",
+                    false => "",
+                };
+                format!("resumed  {island} goes on where it was{missing}\n")
             }
             Told::Left { stored, file } => {
                 format!("left     {stored} in {file}: no Stored of the program reads it\n")

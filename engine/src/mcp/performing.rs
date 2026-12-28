@@ -28,6 +28,8 @@ struct Known {
     picture: Option<Picture>,
     /// How it is with each device that is open or gone, in the order they came.
     devices: Vec<Told>,
+    /// The islands that go on where a run before has left them.
+    resumed: Vec<Told>,
     /// The messages that no device took.
     missed: Vec<Told>,
     /// What can no longer be written.
@@ -107,6 +109,7 @@ impl Performing {
                 ticks: None,
                 lines: &lines,
                 writes: false,
+                confirm: false,
                 changes: Some(&changed),
             };
             // It is there before its tick is told.
@@ -129,6 +132,7 @@ impl Performing {
                         Told::Took { .. } | Told::Refused { .. } => known.judged.push(of),
                         Told::Device { name, state } => known.is_with_a_device(name, state),
                         Told::Missed { .. } => known.missed.push(of),
+                        Told::Resumed { .. } => known.resumed.push(of),
                         Told::Lost { .. } => known.lost.push(of),
                         Told::Begins
                         | Told::Found { .. }
@@ -176,9 +180,19 @@ impl Performing {
 
     /// What the checker says, and whether the program plays.
     pub(super) fn begun(&self) -> Given {
-        let known = self.shared.wait(|known| known.tick.is_some());
+        let mut known = self.shared.wait(|known| known.tick.is_some());
         let findings = known.findings.as_ref().map(Told::entries);
         let mut entries = findings.unwrap_or_default();
+        entries.extend(
+            known
+                .resumed
+                .first()
+                .map(|_| ("resumed", Json::list(&known.resumed, Told::json))),
+        );
+        // Where the version that has left something performs instead, why.
+        let kept = known.changed.take().filter(|_| known.tick.is_some());
+        let kept = kept.as_ref().map(Told::entries).unwrap_or_default();
+        entries.extend(kept.into_iter().filter(|(name, _)| *name != "findings"));
         entries.extend(known.beside_the_ticks());
         known.given(entries)
     }

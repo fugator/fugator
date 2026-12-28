@@ -7,7 +7,7 @@ use std::fmt::Debug;
 use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use crate::medium::{Fit, Medium, Placed};
@@ -75,18 +75,34 @@ pub struct Opening<'o> {
 
 /// How long the show goes on. All that have it see when it begins.
 #[derive(Clone, Debug, Default)]
-pub struct Show(Arc<Mutex<Option<Instant>>>);
+pub struct Show(Arc<Mutex<Begins>>);
+
+/// When a show begins, and with which time: with another one than 0 where it goes on after one before.
+#[derive(Clone, Copy, Debug, Default)]
+struct Begins {
+    at: Option<Instant>,
+    time: Duration,
+}
 
 impl Show {
+    fn known(&self) -> MutexGuard<'_, Begins> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// It began then.
     pub fn begins(&self, at: Instant) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(at);
+        self.known().at = Some(at);
+    }
+
+    /// It begins with this time.
+    pub(crate) fn goes_on(&self, time: Duration) {
+        self.known().time = time;
     }
 
     /// Its time at this instant; none before it has begun.
     pub fn time(&self, now: Instant) -> Option<Duration> {
-        let begun = *self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        Some(now.saturating_duration_since(begun?))
+        let Begins { at, time } = *self.known();
+        Some(time + now.saturating_duration_since(at?))
     }
 }
 

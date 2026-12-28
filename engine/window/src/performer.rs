@@ -296,6 +296,7 @@ impl Stage {
             lines: &self.lines,
             writes: true,
             changes: Some(&self.changes),
+            confirm: self.call.confirm,
         };
         let taken = RefCell::new(None);
         let mut keep = |_, picture| {

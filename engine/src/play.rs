@@ -24,6 +24,7 @@ use std::ops::ControlFlow;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::bytes::ENGINE;
 use crate::civil::{Setting, WallClock};
 use crate::content::reading::{Fails, value_in_file};
 use crate::device::PICTURE;
@@ -219,6 +220,20 @@ pub struct Peripheral {
     pub goes_by_the_clock: bool,
 }
 
+/// What the islands of a program that go on over a restart (STORE-22, STORE-24) leave to its next start.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Snapshot {
+    /// The version of the program that has computed them.
+    pub text: Arc<str>,
+    /// How they stand. Only the engine that has written it can read it.
+    pub state: Vec<u8>,
+}
+
+impl Snapshot {
+    /// What tells the engine that has written one from every other.
+    pub const ENGINE: &str = ENGINE;
+}
+
 /// What stands around a program that plays: it has the clock, and it knows what happens outside.
 pub trait Host {
     /// The mode in which the program performs.
@@ -252,9 +267,36 @@ pub trait Host {
     /// looks there, the program does not play, and a version to come does not take the place of the one that does.
     fn cannot_take(&mut self, _file: &str, _why: &str) {}
 
+    /// What the program left when it stopped, if there is something, or why that is of no use. This is asked once, before
+    /// the first tick.
+    fn snapshot(&mut self) -> Option<Result<Snapshot, String>> {
+        None
+    }
+
+    /// Whether what its islands left may get lost where the program that begins has no place for it (STORE-30).
+    fn confirms(&self) -> bool {
+        false
+    }
+
+    /// These islands go on where they were when the program stopped (STORE-23), and with them the show time: it begins
+    /// with this one. Every other time that the host is told is counted from the begin of the run.
+    fn goes_on(&mut self, _islands: &[String], _at: Duration) {}
+
+    /// The program does not begin, as this became of it: the version performs that has computed what is left (STORE-30).
+    fn stays_with(&mut self, _text: &str, _change: Change<'_>) {}
+
     /// The state of the island of this name is to be there again when the program begins the next time (STORE-22,
-    /// STORE-24), and the engine does not keep it.
-    fn forgets(&mut self, _island: &str) {}
+    /// STORE-24), and for this reason it is not, or will not be.
+    fn forgets(&mut self, _island: &str, _why: &str) {}
+
+    /// Whether someone keeps what the program leaves to its next start. If not, nobody gathers it.
+    fn keeps_snapshots(&self) -> bool {
+        false
+    }
+
+    /// The next start is to find this; none where nothing goes on over a restart any more. It is said behind the ticks that
+    /// change it, for a large one only now and then, and at the end of the run.
+    fn snaps(&mut self, _snapshot: Option<Snapshot>) {}
 
     /// These files are to stand in the data folder from now on, so that the program finds there what was saved last. It is
     /// said behind the ticks that save something.

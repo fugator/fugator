@@ -342,6 +342,7 @@ impl Desk {
             // The ticks come another way, and what a device delivers the program shows.
             Told::Begins
             | Told::Found { .. }
+            | Told::Resumed { .. }
             | Told::Left { .. }
             | Told::Tick { .. }
             | Told::Heard { .. } => {}

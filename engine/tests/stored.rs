@@ -103,6 +103,7 @@ fn performed(
         ticks: Some(ticks),
         lines: &lines,
         writes,
+        confirm: false,
         changes: Some(&changes),
     };
     let mut told = Vec::new();

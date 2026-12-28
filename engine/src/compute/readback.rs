@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, HashSet};
 use super::cells::{Key, off};
 use super::taken::{lanes_with_never, settled};
 use super::{Task, Walk, add, both};
+use crate::bytes::in_bytes;
 use crate::column::{Column, Data, Mask};
 use crate::scope::Target;
 
@@ -26,6 +27,8 @@ pub(super) struct Held {
     /// The place in the circle whose value comes back next, in each lane.
     next: Vec<usize>,
 }
+
+in_bytes!(Held { start, older, next });
 
 /// What a tick writes there.
 pub(super) struct Written {

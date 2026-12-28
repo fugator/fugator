@@ -11,6 +11,7 @@
 //! A line `;; === restart k` or `;; === swap k` of a block takes effect before the next tick of `main`
 //! begins; what other islands begin before that belongs to the run before it.
 
+mod left;
 mod live;
 mod swap;
 
@@ -34,8 +35,9 @@ use crate::row;
 use crate::scope::Scoped;
 use crate::sound::Sounds;
 use crate::source::{Halt, Happens, Show};
-use crate::{Input, Recording, Tick, Value};
+use crate::{Input, Recording, Size, Tick, Value};
 
+use left::Rest;
 pub(crate) use live::{Judged, play};
 
 /// The box of the model where an island would begin after a restart at another time than the restart.
@@ -44,6 +46,8 @@ const TIME_VALUES: &str = "time-values";
 /// A program that the checker has passed.
 pub(crate) struct Version<'b> {
     pub(crate) text: &'b str,
+    /// How large its picture is.
+    pub(crate) size: Size,
     /// The modules of the program as one tree, before any `|>` in it is written out.
     pub(crate) written: Tree<'b>,
     pub(crate) modules: &'b Modules,
@@ -356,28 +360,12 @@ impl Session {
     fn restarted(self, version: &Version<'_>) -> Result<Self, &'static str> {
         let now = self.now();
         let mut session = Session::begin(version, self.number + 1, now, true)?;
-        let resumed = |island: &Running| match island.owner {
-            Owner::Island(index) => version.scoped.outside.islands[index].resumes(&version.tree),
-            _ => false,
-        };
-        let go_on = self.running.iter().filter(|island| resumed(island));
-        let go_on: Vec<Owner> = go_on.map(|island| island.owner).collect();
-        (session.post).goes_on(&self.post, &version.scoped.outside, &go_on);
+        let islands = self.resuming(version);
+        let rests = islands.map(|island| Rest::of(island, &self.post, version));
+        let taken = session.takes_up(rests.collect());
+        taken.expect("they are the islands of this version");
         session.post.store = self.post.store.left();
-        for (island, before) in session.running.iter_mut().zip(self.running) {
-            if go_on.contains(&island.owner) {
-                *island = before;
-                island.resumed = true;
-                // No message of the run before arrives.
-                island.before = Before::Nothing;
-            } else if island.begins() != now {
-                // Where its ticks lie then, no sentence says.
-                return Err(TIME_VALUES);
-            }
-        }
-        if session.show.begins() != now {
-            return Err(TIME_VALUES);
-        }
+        session.begins_at(now)?;
         Ok(session)
     }
 }
