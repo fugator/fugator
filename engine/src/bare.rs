@@ -32,6 +32,8 @@ pub(crate) enum Bare {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Numbers {
     pub(crate) least: usize,
+    /// Of fewer it is not known whether it takes them, from so many on: no rule says what a `merge` of nothing is.
+    unknown_from: usize,
     /// Whether it takes any more, too.
     pub(crate) are_several: bool,
 }
@@ -39,7 +41,7 @@ pub(crate) struct Numbers {
 impl Numbers {
     pub(crate) fn hold(self, count: usize) -> bool {
         match self.are_several {
-            true => count >= self.least,
+            true => count >= self.unknown_from,
             false => count == self.least,
         }
     }
@@ -97,6 +99,7 @@ fn asked(name: &str) -> Result<Bare, &'static str> {
         _ if counts.len() > ASKED && right.is_empty() => Bare::Form,
         [least, ..] => Bare::Operator(Numbers {
             least,
+            unknown_from: possible.first().map_or(least, |&first| first.min(least)),
             are_several: counts.len() > 1,
         }),
     })

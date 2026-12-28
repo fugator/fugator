@@ -411,7 +411,7 @@ impl Checker<'_, '_> {
     /// Whether a number, a vector, a time or a sound is of this type.
     fn is_computed_with(&self, of: Type) -> bool {
         match self.types.name(of) {
-            Some(Name::Option) => false,
+            Some(Name::Option | Name::Layout) => false,
             Some(Name::Civil(of)) => of.is_computed_with(),
             _ => self.types.is_number(of) || self.is_of_the_library(of),
         }
