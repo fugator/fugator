@@ -913,7 +913,7 @@ Beside them:
   `fleeting.rs` what of the state on the GPU may be lost, in `content.rs` where it goes by its content, and in
   `readbacks.rs` what a `readback` waits for. What a `Moved` says is read in `src/moved.rs`; `hints.rs` finds what it names,
   `guide.rs` which pairs of bodies that makes, `kept.rs` which cells get which values, and `reads.rs` what is the same
-  text.
+  text. `ahead.rs` gathers beforehand what the texts of two versions alone say, so that the tick of the swap need not.
 - `compute/vertex.rs` makes numbers of vertices, `compute/triangles.rs`, `compute/strokes.rs` and `compute/texts.rs`
   what `src/draw/` covers of them, and `compute/target.rs` holds the raster that is painted.
 - `src/lettering.rs` sets a text without knowing of anything else but its fonts, with `src/lettering/order.rs` for the
@@ -1446,10 +1446,13 @@ the reason, and the next time a file is saved is the next try:
 - It brings a `Stored` that finds something that it cannot take, of this run or of one before ("What it keeps from one run to the
   next").
 
-The run itself reads and checks a version, between two ticks, and computes its first tick before it takes it.
-One of 600 lines costs about 15 ms, once, and that tick, so the ticks behind it can be late; a version whose
-first tick takes long holds up the old one, also when it is refused then. Each version that was read stays
-in memory, about 30 to 50 KB for one of 20 KB.
+A thread of its own reads and checks a version while the old one plays on, looks for its files, and gets ready what
+the swap has to know of the two texts. One of 965 lines (52 KB) takes its place about 70 ms after that began; what is
+saved meanwhile comes behind it. The tick of the swap itself takes what the old one holds and computes the first tick of
+the new one before it takes it. That is half a tick more than otherwise here: with `play` on four cores one tick was up to
+20 ms late, where it was up to 190 ms late when the ticks waited for all of it. A version whose first tick takes long
+holds up the old one, also when it is refused then. Each version that was read stays in memory, about 30 to 50 KB for
+one of 20 KB.
 
 The command looks at the files 20 times a second and reads one once it stands still between two looks. A
 program that writes a file in pieces, with a pause between them, had better write another file and give that

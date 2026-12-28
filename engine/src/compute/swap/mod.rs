@@ -584,8 +584,14 @@ pub(crate) fn carried<'v, 't: 'v>(
     let common = OnceCell::new();
     let mut read = |reading: Reading| {
         let texts = ahead.read(sides, reading);
-        let mut taken =
-            |from: &Cells| Taken::over(sides, roots, from, exact, reading, hints, texts);
+        let between = Between {
+            sides,
+            roots,
+            exact,
+            reading,
+            hints,
+        };
+        let mut taken = |from: &Cells| Taken::over(between, from, texts);
         match taken(from) {
             Err(OTHER_LANES) => taken(common.get_or_init(|| from.with_common_lanes())),
             taken => taken,
@@ -666,6 +672,17 @@ pub(crate) fn ended(side: Side<'_>, island: usize, cells: &Cells) -> Firm {
     }
 }
 
+/// An island in two versions, and how they are read.
+#[derive(Clone, Copy)]
+struct Between<'a, 'v> {
+    sides: [Side<'v>; 2],
+    roots: [Roots<'v>; 2],
+    /// Whether it is one with `:replicate :exact`.
+    exact: bool,
+    reading: Reading,
+    hints: &'a Rc<Hints>,
+}
+
 /// What a swap has taken over.
 struct Taken {
     to: Cells,
@@ -677,25 +694,12 @@ struct Taken {
 impl Taken {
     /// Finds a place for all that `from` holds.
     fn over<'v, 't: 'v>(
-        sides: [Side<'v>; 2],
-        roots: [Roots<'v>; 2],
+        between: Between<'_, 'v>,
         from: &Cells,
-        exact: bool,
-        reading: Reading,
-        hints: &Rc<Hints>,
         texts: &mut Texts<'t>,
     ) -> Result<Taken, &'static str> {
         let taken = |left: &Cells, is_a_loss: bool, texts: &mut Texts<'t>| {
-            let of = Swap::of(
-                sides,
-                roots,
-                [from, left],
-                exact,
-                reading,
-                hints,
-                false,
-                texts,
-            )?;
+            let of = Swap::of(between, [from, left], false, texts)?;
             Ok(Taken {
                 to: of.to,
                 lost: if is_a_loss { Firm::Yes } else { of.lost },
@@ -706,7 +710,7 @@ impl Taken {
         if from.steps.is_empty() {
             return taken(from, false, texts);
         }
-        let looked = Swap::of(sides, roots, [from; 2], exact, reading, hints, true, texts)?;
+        let looked = Swap::of(between, [from; 2], true, texts)?;
         let Undone { sequences, held } = looked.undone;
         if sequences.is_empty() && held.is_empty() {
             return taken(from, false, texts);
@@ -716,7 +720,7 @@ impl Taken {
             !sequences.is_empty() || held.iter().any(|(at, _)| from.steps.contains_key(at));
         let mut left = from.clone();
         for ((instance, sequence), lanes) in sequences {
-            let range = sequence..sides[OLD].scoped.ends[sequence];
+            let range = sequence..between.sides[OLD].scoped.ends[sequence];
             left.begin_anew(instance, range, &lanes);
         }
         for (at, lanes) in held {
@@ -730,15 +734,18 @@ impl<'v, 'c> Swap<'v, 'c> {
     /// Finds a place for all that the old version holds, and for what is left of that where sequences do not go on with
     /// all of it; where it only looks, for the steps of the sequences.
     fn of<'t: 'v>(
-        sides: [Side<'v>; 2],
-        roots: [Roots<'v>; 2],
+        between: Between<'_, 'v>,
         [whole, from]: [&'c Cells; 2],
-        exact: bool,
-        reading: Reading,
-        hints: &Rc<Hints>,
         looks: bool,
         texts: &'c mut Texts<'t>,
     ) -> Result<Self, &'static str> {
+        let Between {
+            sides,
+            roots,
+            exact,
+            reading,
+            hints,
+        } = between;
         let versions = Rc::new(texts.versions(sides));
         let plain = Reads {
             versions: Rc::clone(&versions),

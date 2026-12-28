@@ -98,7 +98,7 @@ impl<'v> Swap<'v, '_> {
         for side in [OLD, NEW] {
             for begin in &begins[side] {
                 let from = (begin.start, pair.calls[side]);
-                let size = self.ways[side].size(&mut self.codes, &versions[side], from);
+                let size = self.ways[side].size(self.codes, &versions[side], from);
                 let measured = size.measured(versions[NEW].side.scoped.size)?;
                 let of_the_path = sizes[side].entry(begin.fields).or_default();
                 of_the_path.insert(size.code, measured);
@@ -187,7 +187,7 @@ impl<'v> Swap<'v, '_> {
             let of = begins[side].iter().filter(|begin| begin.fields == fields);
             let codes = of.map(|begin| {
                 let from = (begin.start, calls[side]);
-                let size = self.ways[side].size(&mut self.codes, &versions[side], from);
+                let size = self.ways[side].size(self.codes, &versions[side], from);
                 size.code
             });
             codes.collect::<BTreeSet<u32>>()
