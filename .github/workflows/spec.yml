@@ -266,7 +266,7 @@ jobs:
     timeout-minutes: 360
     env:
       LABEL: selftest (${{ matrix.os }}, ${{ matrix.python }}, part ${{ matrix.part }} of 2)
-      BUDGET: 30
+      BUDGET: 60
     steps:
       - *begin
       - *checkout
