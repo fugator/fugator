@@ -59,10 +59,10 @@ Kommt die Zahl erst mit einem Aufruf hinein, steht der Hinweis an ihm; steht sie
 ```
 
 ```fuga finding=W-HINWEIS-39@4
-(defop halo [(x Float) :k (k Float :default 0.95)] -> Float
+(defop halo [(x Float) :von (von Float :default 1.0) :k (k Float :default 0.95)] -> Float
   (let [g (max x
                ;; k steht im Kopf
-               (* k (prev g 0.0)))] g))
+               (* k (prev g von)))] g))
 (halo 1.0)
 ```
 
@@ -123,6 +123,37 @@ Ein Operator zählt dort, wo ihn jemand aufruft; ruft ihn nur eine Island auf de
 1
 ```
 
+Kommt in ein Loch vielleicht noch das `:rate` des Bildtakts oder der `output`, der ihn festlegt, steht der Hinweis nicht da ([[FIND-17]]), sonst schon ([[FIND-18]]):
+
+```fuga clean open=library unfinished=1
+(Venue Foyer (Output wand :display 1) _)
+(output wand (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
+(let [x (max 0.1 (* 0.9 (prev x 1.0)))] x)
+```
+
+```fuga clean unfinished=2
+(Venue Foyer (Output wand :display 1) (Output boden :display 2 :rate 60))
+_
+(output wand (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
+(let [x (max 0.1 (* 0.9 (prev x 1.0)))] x)
+```
+
+```fuga finding=W-HINWEIS-39@4 unfinished=2
+(Venue Foyer (Output wand :display 1))
+_
+(output wand (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
+(let [x (max 0.1 (* 0.9 (prev x 1.0)))] x)
+```
+
+Ein Loch in einem anderen Teil des Programms ändert daran nichts:
+
+```fuga finding=W-HINWEIS-39@4 unfinished=1
+(defop f [(x Float)] -> Float _)
+(Venue Foyer (Output wand :display 1))
+(output wand (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
+(let [x (max 0.1 (* 0.9 (prev x 1.0)))] x)
+```
+
 ## Modell
 
 ```python
@@ -133,9 +164,8 @@ def once_a_picture(path, facts, seen=()):
     if unit.path in seen or any(lies_in(path, body.path) for n in facts.notes.get('every-whens', []) for body in n.items[2:]):
         return False
     head = unit.items[0].text if is_call(unit) else None
-    if head in ('defop', 'instance'):
-        calls = [call for form in (unit, node_at(facts, path[:2])) for call in calls_into(form, facts)]
-        return any(once_a_picture(call.path, facts, seen + (unit.path,)) for call in calls)
+    if head == 'defop':                                   # a method has no state (PURE-22)
+        return any(once_a_picture(call.path, facts, seen + (unit.path,)) for call in calls_into(unit, facts))
     if head == 'defisland':
         return clock_written(island_head(unit).get(':tick')) == ('display',)
     return any(unit is tree for tree in expressions(facts.top))
@@ -159,7 +189,7 @@ def numbers_below_one(x, calls, form, facts, seen=()):
 @rule('STATE-55')
 def fades_with_each_picture(facts):
     first, venues = first_output(facts.top), [n for tree in facts.top if is_call(tree) and tree.items[0].text == 'Venue' for n in inside(tree)]
-    rate_may_come = any(is_blank(n) for n in venues) or may_write_first(facts) and any(is_name(n) and n.text == ':rate' for n in venues)
+    rate_may_come = any(is_blank(n) for n in venues) or may_write_first(facts) and any(text_of(n) == ':rate' for n in venues)
     if rate_may_come or first is not None and rate_written(first, facts.top) is not None:
         return
     found = {}
@@ -168,8 +198,8 @@ def fades_with_each_picture(facts):
         if held is None or not once_a_picture(p.place, facts):
             continue
         for place, calls in arriving(node_at(facts, p.place), facts, faded_on):
-            times = node_at(facts, place[:-1]) if len(place) > 1 else None
-            if times is not None and built_in(times, facts) == '*' and faded_on(place, calls, facts) and any(q == held.path for q, inside in arriving(times, facts, faded_on)):
+            times = place[:-1] and node_at(facts, place[:-1])
+            if times and built_in(times, facts) == '*' and faded_on(place, calls, facts) and any(q == held.path for q, inside in arriving(times, facts, faded_on)):
                 for i, x in enumerate(times.items):
                     if i not in (0, place[-1]):
                         found |= {form.path: (form, number) for form, number in numbers_below_one(x, calls, times, facts) if once_a_picture(form.path, facts)}

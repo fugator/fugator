@@ -384,8 +384,8 @@ class Head:
     whether it runs, and whether :leave was true in this tick."""
     at: int
     leaves: bool
-    runs: bool = True
-    leave: bool = False
+    runs: bool = None     # eval_playhead says these two at the end of a tick
+    leave: bool = None
 
 
 def holding_a_place(head, sig, what):
@@ -412,13 +412,11 @@ def through(head, time, loops):
     it round (LAG-18)."""
     at, leaves, end = head.at, head.leaves, head.at + time
     for begins, ends in sorted(loops):
-        if begins <= at < ends and leaves and end >= ends:
+        if at < ends <= end:
+            if not (leaves and begins <= at):
+                return Head(begins + (end - begins) % (ends - begins), False)
             at, leaves = ends, False                      # out at its end (LINE-24)
-        elif at < ends and end >= ends:
-            return replace(head, at=begins + (end - begins) % (ends - begins), leaves=False)
-        elif begins <= end < ends:
-            return replace(head, at=end, leaves=leaves and begins <= at)
-    return replace(head, at=end, leaves=False)
+    return head_at(end, loops, leaves and around(end, loops) == around(at, loops))
 
 
 @form('playhead')
