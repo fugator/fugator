@@ -103,7 +103,7 @@ Der Typ steht auch dort für ein Loch ([[HOLE-02]]) und für die Fälle eines `m
 
 ## Modell
 
-`declare_stored` liest vor dem Rest des Programms den Typ jedes `Stored` aus seinem `:type`; einen Funktionstyp meldet es nach [[STORE-08]], `Events` und was auf der GPU liegt nach [[STORE-07]], und an beiden Stellen gilt danach jeder Typ, damit kein zweiter Befund folgt.
+`declare_stored` liest vor dem Rest des Programms den Typ jedes `Stored` aus seinem `:type`; einen Funktionstyp meldet es nach [[STORE-08]], `Events`, was auf der GPU liegt und was ohne eine Datei nichts wert ist nach [[STORE-07]], und an beiden Stellen gilt danach jeder Typ, damit kein zweiter Befund folgt.
 
 ```python
 def declare_stored(t):

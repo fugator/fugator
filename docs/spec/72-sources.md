@@ -904,7 +904,7 @@ def lay_there(islands, line):
     if text_of(typ) == 'Float' and is_number(line.written):
         value = finite_in_script(line, as_float(line.written))
     if holds(value, typ, program_types(islands.trees)) is not True:
-        not_modelled('signatures', f'Zeile {line.line}: {show_value(value)} im Stored {name} vom Typ {text_of(typ)}')
+        raise Unspecified('shapes', f'Zeile {line.line}: im Stored {name} lag {show_value(value)}, kein Wert vom Typ {text_of(typ)}')
     islands.kept[line.word] = saved_type(islands.trees, name), value
 
 

@@ -24,8 +24,8 @@ Zu #971, Punkt 2 ([[ADR-0183]]). Was man an ein Gerät sendet, das nicht da ist,
 ['(NoteOn 60 1.0)', '(NoteOff 60)', '(NoteOn 60 0.5)']
 >>> kommt_an({0: 'NoteOn 60 1.0', 2: 'NoteOff 60', 3: 'NoteOff 60'}, weg)          # zweimal verloren
 ['(NoteOn 60 1.0)', '(NoteOff 60)']
->>> kommt_an({0: 'NoteOn 60 1.0, NoteOff 60', 2: 'NoteOff 60, NoteOn 67 1.0', 3: 'NoteOff 67, ControlChange :number 7 :value 1.0'}, weg)
-['(NoteOn 60 1.0)', '(NoteOff 60)']
+>>> kommt_an({0: 'NoteOn 60 1.0, NoteOff 60, NoteOn 64 1.0', 2: 'NoteOff 60, NoteOn 67 1.0', 3: 'NoteOff 67, ControlChange :number 7 :value 1.0'}, weg)
+['(NoteOn 60 1.0)', '(NoteOff 60)', '(NoteOn 64 1.0)']
 >>> kommt_an({0: 'NoteOn 60 1.0', 2: 'NoteOff 60', 4: 'NoteOn 60 0.5'}, weg + '\n;; @ 9 synth :gone\n;; @ 11 synth :back')
 ['(NoteOn 60 1.0)', '(NoteOff 60)', '(NoteOn 60 0.5)']
 ```

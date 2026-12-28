@@ -67,9 +67,9 @@ Die Zeile darf in einem Block mit Trennzeilen stehen und nennt, was vor dem erst
   (- v 1))
 ```
 
-Wer sie anders schreibt, bekommt vom Werkzeug den Grund ([[72-sources]]): Später als am Anfang lag nichts „vorher“ da, und ein Name, den kein `Stored` und kein `:was` nennt, ist wohl verschrieben. Einen Wert mit einem anderen Typ kann dort niemand gespeichert haben; das Modell hält an wie an einem falschen Wert für einen Port ([[72-sources]]):
+Wer sie anders schreibt, bekommt vom Werkzeug den Grund ([[72-sources]]): Später als am Anfang lag nichts „vorher“ da, und ein Name, den kein `Stored` der ersten Fassung und keines ihrer `:was` nennt, ist wohl verschrieben. Was unter einem Namen lag, den erst eine spätere Fassung hat, sagt noch keine Zeile. Ein Wert mit einem anderen Typ stammt aus einer früheren Fassung des Programms; was dann gilt, sagt E17 ([[STORE-14]]), und dort hält das Modell an (Kasten `shapes`):
 
-```fuga clean open=signatures ticks=1
+```fuga clean open=shapes ticks=1
 (Stored n :type Int :else 0)
 (stored n)
 ;; @ 0 n :stored "viel"

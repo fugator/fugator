@@ -72,6 +72,52 @@ Das `audio` darf auch in einem Operator oder einem `fn` stehen, den der Körper 
 ;; @ 0 summen (Sound :duration 9.0)
 ```
 
+Auch unter einem zweiten Namen findet `check` es, mit `:key` und ohne:
+
+```fuga clean value=Ton[summen@0.5|summen@1.0]
+(Sound summen :file "summen.wav")
+(defop klang [(b Int)] -> Audio (audio summen (seconds (* 0.5 (float b)))))
+(let [f klang
+      g f]
+  (fold (silence)
+    (for-each [b [1 2] :key b] (g b))
+    (fn [a b] (+ a b))))
+;; @ 0 summen (Sound :duration 9.0)
+```
+
+```fuga finding=W-ZUSTAND-02@6 value=Ton[summen@0.5|summen@1.0],Ton[summen@1.0]
+(Sound summen :file "summen.wav")
+(let [n (+ (prev n -1) 1)
+      f (fn [b] (audio summen (seconds (* 0.5 (float b)))))
+      g f]
+  (fold (silence)
+    (for-each [b (if (< n 1) [1 2] [2])] (g b))
+    (fn [a b] (+ a b))))
+;; @ 0 summen (Sound :duration 9.0)
+```
+
+Kommt das `fn` als Argument herein, zählt, was die Aufrufe des Operators ihm geben:
+
+```fuga finding=W-ZUSTAND-02@4 value=Ton[summen@0.5|summen@1.0],Ton[summen@1.0]
+(Sound summen :file "summen.wav")
+(defop je [(f (Fn [Int] Audio)) (xs (List Int))] -> Audio
+  (fold (silence)
+    (for-each [x xs] (f x))
+    (fn [a b] (+ a b))))
+(let [n (+ (prev n -1) 1)]
+  (je (fn [k] (audio summen (seconds (* 0.5 (float k))))) (if (< n 1) [1 2] [2])))
+;; @ 0 summen (Sound :duration 9.0)
+```
+
+```fuga clean value=Ton[],Ton[]
+(defop je [(f (Fn [Int] Audio)) (xs (List Int))] -> Audio
+  (fold (silence)
+    (for-each [x xs] (f x))
+    (fn [a b] (+ a b))))
+(let [n (+ (prev n -1) 1)]
+  (je (fn [k] (silence)) (if (< n 1) [1 2] [2])))
+```
+
 Eine Island im Sample-Takt liest Samples, keine Stimme ([[FILE-19]]). Dort ändert `:key` nichts, und der Hinweis bleibt:
 
 ```fuga finding=W-HINWEIS-01@5
@@ -96,13 +142,18 @@ Steht das `audio` nicht im Körper, sondern in der Sammlung oder hinter `:key`, 
 
 ## Modell
 
+Was der Körper rechnet, findet `bodies_reached` ([[66-gpu]]) auch hinter einem zweiten Namen und hinter einem Parameter, für jeden Weg, auf dem das Programm zu diesem `for-each` kommt.
+
 ```python
+def gives_voice(node, facts):
+    """Is this an audio that gives a voice? On the clock of the sound it gives samples (FILE-19)."""
+    return is_call(node) and text_of(node.items[0]) == 'audio' and not {'sample', 'block'} & clocks_at(node, facts)
+
+
 def plays(node, facts):
-    """Does an audio that gives a voice compute in the body of this for-each, also in what it calls? On the clock of the
-    sound it gives samples (FILE-19)."""
-    parts = [node_at(facts, part) for b in each_parts(node)[2] for part in reach(b.path, facts, called_bodies)]
-    return any(is_call(n) and text_of(n.items[0]) == 'audio' and not {'sample', 'block'} & clocks_at(n, facts)
-               for part in parts for n in nodes_in(part))
+    """Does an audio that gives a voice compute in the body of this for-each, also in what it calls there?"""
+    inside = [(b.path, worth, 'CPU') for place, worth in bodies_computed(facts) if lies_in(node.path, place) for b in each_parts(node)[2]]
+    return any(gives_voice(n, facts) for place, _, _ in bodies_reached(list(dict.fromkeys(inside)), facts) for n in nodes_in(node_at(facts, place)))
 
 
 LIKE_STATE.append(plays)

@@ -2,7 +2,7 @@
 type: rule
 id: MEDIA-01
 title: "Ein Ton über einen Swap"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0165]]"
   - "[[ADR-0183]]"

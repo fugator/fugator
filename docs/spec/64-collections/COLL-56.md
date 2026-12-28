@@ -23,6 +23,8 @@ Ebenso `take` aus der Bibliothek ([[INCR-17]]):
 (let [xs [1 2 3]] (for-each [x [1 2] :key x] (take xs x)))
 ```
 
+Ebenso steht die Stimme eines `audio` je Element: Ohne `:key` spränge sie, wenn ein anderes geht ([[MEDIA-09]]).
+
 Ohne `:key` gibt es den Hinweis nicht:
 
 ```fuga clean value=[0|1]

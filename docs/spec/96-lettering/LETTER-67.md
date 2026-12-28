@@ -8,11 +8,11 @@ decisions:
 ---
 # LETTER-67 Eine Schriftdatei, die halb gespeichert ist
 
-> Lässt sich eine neue Fassung einer Schriftdatei nicht lesen, bleibt die Schrift, die zuletzt zu lesen war.
+> Lässt sich eine neue Fassung einer Schriftdatei nicht lesen, gilt die Schrift weiter, die davor galt.
 
 Zu #1008, Punkt 1 ([[ADR-0183]]), wie bei einem Bild oder Film ([[FILE-24]]): „ein fehlgeschlagenes Neuladen behält das Alte“ (E18 Regel 9). Jemand arbeitet an `titel.ttf`, und der Rechner liest die Datei, während sie erst halb gespeichert ist. Der Titel an der Wand springt dann nicht in eine andere Schrift und zurück. [[LETTER-03]] sagt, was gilt, solange noch nie eine Schrift zu lesen war, und wenn die Datei fehlt.
 
-`font_that_holds` bekommt, was der Host nacheinander in der Datei fand: eine Schrift, `None`, wo keine Datei war, und `UNREADABLE`, wo sich der Inhalt nicht als Schrift lesen ließ:
+`font_that_holds` bekommt, was der Host nacheinander in der Datei fand: eine Schrift, `None`, wo keine Datei war, und `UNREADABLE`, wo sich der Inhalt nicht als Schrift lesen ließ. War die Datei dazwischen weg, galt davor die mitgebrachte Schrift, und die gilt dann weiter:
 
 ```pycon
 >>> font_that_holds(['alt', UNREADABLE]), font_that_holds(['alt', UNREADABLE, 'neu'])
