@@ -175,7 +175,6 @@ pub(super) struct Walker<'v, 't, 'c> {
     pub(super) cells: &'c HashSet<usize>,
     /// The steps in which a sequence can stand, where the body is what lies between these.
     pub(super) steps: Option<&'c HashSet<usize>>,
-    /// Modules are told apart by their names and not by their numbers in the block.
     pub(super) branches: &'c mut Branches,
     pub(super) led: Led,
 }

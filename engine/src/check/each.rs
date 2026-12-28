@@ -764,6 +764,12 @@ impl Checker<'_, '_> {
         self.side_of_the_pool(pool)?.lies_there()
     }
 
+    /// Whether a pool on the GPU can come here where a hole leaves the side of the pool open ([`Self::pool_on_the_gpu`]).
+    pub(super) fn may_run_over_one_on_the_gpu(&mut self, pool: usize) -> bool {
+        let sides = self.sides_of_pools().at(pool);
+        sides.holds(Kinds::GPU_POOL) && !self.arriving_at(pool).is_only_a_hole()
+    }
+
     /// The kind of the pool here, also where only its type says that it is one; none for what is none, and
     /// [`Kinds::UNKNOWN`] where the text does not show the side and a hole may bring a pool of either here (FIND-17).
     pub(super) fn kind_of_the_pool(&mut self, node: usize) -> Option<Kinds> {
