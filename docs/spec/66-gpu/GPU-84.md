@@ -6,6 +6,7 @@ status: decided
 diagnostic: E-TYP-09
 decisions:
   - "[[ADR-0111]]"
+  - "[[ADR-0182]]"
 implementation: "`lists_as_texels`, `only_texels` und `texels_written` hier, `raster_made` in [[67-rasters]] und `fixed_size` in [[54-types]]; bis auf die Listen gibt der Prüfer der Typen den Befund."
 ---
 # GPU-84 Ein Raster und ein Pool auf der GPU aus etwas anderem
@@ -151,11 +152,37 @@ Auch er ist ein Befund der Typen, und je Zeile gibt es davon einen ([[TYPE-21]])
 [(generate (rel 1.0) (fn [p] (range 1))) (generate (rel 1.0) (fn [p] (range 2)))]
 ```
 
-Ebenso jeder Delegate, dessen Funktion der Text am `generate` nicht zeigt:
+Bekommt ein `generate` seine Funktion von woanders, steht der Fehler, wo er stünde, wenn sie direkt am `generate` stünde ([[ADR-0182]]). Den String meldet also [[GPU-41]] an der Funktion, und am `generate` steht keiner:
+
+```fuga finding=E-GPU-04@2 size=2x1
+(let [h (fn [f] (generate (rel 1.0) f))]
+  (h (fn [p] "a")))
+```
+
+Eine Folge ist im GPU-Körper erlaubt und nur als Texel falsch. Ihr Fehler steht auch hier am `generate`:
 
 ```fuga finding=E-TYP-09@1 size=2x1
 (let [h (fn [f] (generate (rel 1.0) f))]
-  (h (fn [p] "a")))
+  (h (fn [p] (range 2))))
+```
+
+Kommen zwei Funktionen dorthin, zählt jede für sich, hier eine Liste, die der Körper anlegt, und eine mit fester Länge von außen:
+
+```fuga finding=E-TYP-09@1,E-GPU-04@3 size=2x1
+(let [h (fn [f] (generate (rel 1.0) f))
+      xs [1.0 2.0]
+      a (h (fn [p] (append [p.uv.x] [1.0])))
+      b (h (fn [p] xs))]
+  1)
+```
+
+Gibt die zweite eine Zahl, passt sie nicht zur ersten. Der String hat seinen Fehler schon an der ersten, und am `generate` steht keiner:
+
+```fuga finding=E-GPU-04@2,E-TYP-10@3 size=2x1
+(let [h (fn [f] (generate (rel 1.0) f))
+      a (h (fn [p] "a"))
+      b (h (fn [p] 1.0))]
+  1)
 ```
 
 Ist der Delegate der Name eines Operators, zählt, was dessen Aufruf gibt, nicht das `:default` seines Parameters. Den String meldet auch hier [[GPU-41]], einmal:
@@ -164,6 +191,14 @@ Ist der Delegate der Name eines Operators, zählt, was dessen Aufruf gibt, nicht
 (defop matt [(p a) :k (k Float :default 1.0)] -> String
   "a")
 (generate (rel 1.0) matt)
+```
+
+Ebenso, wo der String erst durch den Aufruf eines Operators mit einer Typvariable kommt:
+
+```fuga finding=E-GPU-04@2 size=2x1
+(defop fest [(x t)] -> (Fn [a] t)
+  (fn [p] x))
+(generate (rel 1.0) (fest "a"))
 ```
 
 Aus Texel-Typen geht beides:
@@ -195,10 +230,10 @@ def texels_given(delegate, facts):
 
 
 def has_a_code(node, facts):
-    """Does another rule report the String or the list that this expression in a GPU body gives: GPU-41 a String and a list
-    of no fixed length, GPU-28 a field, GPU-29 what is made there?"""
+    """Does another rule report the list that this expression in a GPU body gives: GPU-41 one of no fixed length, GPU-28 a
+    field, GPU-29 what is made there?"""
     made, unknown = behind_names(node, facts), []
-    if (final_type(node, typing(facts)) == STRING or is_field_path(node) or loose_lists(facts, unknown)(node) != set()
+    if (is_field_path(node) or loose_lists(facts, unknown)(node) != set()
             or is_made(made, facts) and reported(made, gpu_bodies(facts)) != []):
         return True
     if unknown:
@@ -209,6 +244,12 @@ def has_a_code(node, facts):
     return False
 
 
+def may_give(node, wrong, t):
+    """Is what this expression gives the wrong texel? A type variable can stand for it; a number beside it is another fault."""
+    typ = final_type(node, t)
+    return is_variable(typ) or typ.name == wrong.name
+
+
 @rule('GPU-84')
 def lists_as_texels(facts):
     """One per line, and none where the checker of the types has one there (TYPE-21)."""
@@ -217,9 +258,9 @@ def lists_as_texels(facts):
         fn = final_type(node.items[2], t) if len(node.items) > 2 else ANY
         gives = fn.args[-1] if isinstance(fn, Con) and fn.name == 'Fn' else ANY
         if isinstance(gives, Con) and gives.name in ('String', 'List') and ('E-TYP-09', node.line) not in t.found:
-            given = texels_given(node.items[2], facts)
+            given = [e for e in texels_given(node.items[2], facts) if may_give(e, gives, t)]
             with place(facts):
-                if not given or not all(has_a_code(e, facts) for e in given):
+                if not given or gives != STRING and not all(has_a_code(e, facts) for e in given):     # GPU-41 reports a String
                     found.setdefault(node.line, NO_TEXEL + show_type(gives))
     for line, text in sorted(found.items()):
         yield Finding('E-TYP-09', line, text)
