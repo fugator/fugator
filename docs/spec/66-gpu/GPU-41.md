@@ -286,6 +286,12 @@ Steht der GPU-Körper selbst in einem Operator mit Typvariablen, hat er die Type
 (zeig (Some "a"))
 ```
 
+```fuga finding=E-GPU-04@2 size=2x1
+(defop zeig [(xs (List t)) (s t)] -> (Texture Float) :where [(Eq t)]
+  (generate (rel 1.0) (fn [p] (if (contains? (bounded xs 2) s) 1.0 2.0))))
+(zeig [(Some "a") (Some "b")] (Some "a"))
+```
+
 ```fuga clean value=2x1[1.0;1.0] size=2x1
 (defop zeig [(s t)] -> (Texture Float) :where [(Eq t)]
   (generate (rel 1.0) (fn [p] (if (= s s) 1.0 2.0))))
