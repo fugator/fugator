@@ -98,7 +98,7 @@ Ohne `:key` hängt der Zähler am Index (das Beispiel kam mit [[ADR-0080]] von [
 def index_with_state(facts):
     for node in facts.notes.get('for-eachs', []):
         pairs, options, body = each_parts(node)
-        if ':key' in options or None not in [fixed_length(c, facts, unknown=math.inf) for name, c in pairs] or not has_state(node, facts):
+        if ':key' in options or None not in [fixed_length(c, facts, unknown=math.inf) for name, c in pairs] or not lasts_per_element(node, facts):
             continue
         with place(facts):
             kind, typ = known(node, kinds_in(node, facts), facts)[0], resolved(typing(facts).types.get(pairs[0][1].path, ANY))
