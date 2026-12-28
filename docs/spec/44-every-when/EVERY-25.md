@@ -5,7 +5,7 @@ title: "Eine weitergegebene Funktion ist Code des Körpers"
 status: proposed
 decisions:
   - "[[ADR-0168]]"
-implementation: "`is_called` und `functions_at` in [[69-swap]]; welcher Aufruf einem Parameter die Funktion gibt, sagt `call_around`"
+implementation: "`code_at`, `is_taken` und `functions_at` in [[69-swap]]; welcher Aufruf einem Parameter die Funktion gibt, sagt `call_around`"
 ---
 # EVERY-25 Eine weitergegebene Funktion ist Code des Körpers
 
@@ -191,6 +191,50 @@ Bekommt sie ein Operator, der sie nicht aufruft, zählt sie nicht, auch nicht ü
 (defop erst [(f (Fn [Int Int] Int)) (g (Fn [Int Int] Int))] -> (Fn [Int Int] Int) f)
 (let [t (+ (prev t 0) 1)]
   (every-when (= t 1) (fold 0 [1 2] (erst (fn [a x] (+ a x)) summe))))
+```
+
+Ist der Operator, der sie bekommt, selbst ein Parameter, sagt der Aufruf, was er tut. `(fn [h] 3)` ruft nichts auf, und der Körper läuft nicht noch einmal; `(fn [h] (h 1))` ruft auf, was es bekommt:
+
+```fuga clean value=4,4,4,4,4
+(defop reicht [(g (Fn [(Fn [Int] Int)] Int)) (f (Fn [Int] Int))] -> Int (g f))
+(let [t (+ (prev t 0) 1)
+      f (fn [x] (* 1 x))]
+  (every-when (= t 1) (+ t (reicht (fn [h] 3) f))))
+;; === swap 3
+(defop reicht [(g (Fn [(Fn [Int] Int)] Int)) (f (Fn [Int] Int))] -> Int (g f))
+(let [t (+ (prev t 0) 1)
+      f (fn [x] (* 10 x))]
+  (every-when (= t 1) (+ t (reicht (fn [h] 3) f))))
+```
+
+```fuga clean value=2,2,2,14,14
+(defop reicht [(g (Fn [(Fn [Int] Int)] Int)) (f (Fn [Int] Int))] -> Int (g f))
+(let [t (+ (prev t 0) 1)
+      f (fn [x] (* 1 x))]
+  (every-when (= t 1) (+ t (reicht (fn [h] (h 1)) f))))
+;; === swap 3
+(defop reicht [(g (Fn [(Fn [Int] Int)] Int)) (f (Fn [Int] Int))] -> Int (g f))
+(let [t (+ (prev t 0) 1)
+      f (fn [x] (* 10 x))]
+  (every-when (= t 1) (+ t (reicht (fn [h] (h 1)) f))))
+```
+
+Und von einer Methode in einem Operator mit Typvariable zählt nur die Instanz, die dieser Aufruf nimmt ([[IFACE-11]]). Die für `Int` ruft ihre Funktion nicht auf, die für `Float` schon:
+
+```fuga clean value=5,5,5,5,5
+(definterface Mische [t] (mische [(a t) (f (Fn [t] t))] -> t))
+(instance Mische Int (mische [a f] a))
+(instance Mische Float (mische [a f] (f a)))
+(defop gib [(a t) (f (Fn [t] t))] -> t :where [(Mische t)] (mische a f))
+(let [t (+ (prev t 0) 1) doppelt (fn [x] (* 2 x))]
+  (every-when (= t 1) (+ t (gib 4 doppelt))))
+;; === swap 3
+(definterface Mische [t] (mische [(a t) (f (Fn [t] t))] -> t))
+(instance Mische Int (mische [a f] a))
+(instance Mische Float (mische [a f] (f a)))
+(defop gib [(a t) (f (Fn [t] t))] -> t :where [(Mische t)] (mische a f))
+(let [t (+ (prev t 0) 1) doppelt (fn [x] (* 3 x))]
+  (every-when (= t 1) (+ t (gib 4 doppelt))))
 ```
 
 Der Körper kann sie auch von dem Operator haben, in dem er steht. Zu jedem Aufruf gehört ein eigener Lauf, und es zählt, was dieser Aufruf ihm gibt. Der Swap ändert `summe`, und nur der erste läuft noch einmal:

@@ -509,6 +509,34 @@ Eine Bindung oder ein Eingang in einem Operator, den der Körper aufruft, heißt
   (+ 100 (every-when (= t 1) (y t))))
 ```
 
+Eine Funktion, die der Körper von außen bekommt ([[EVERY-25]]), liest Namen von dort, wo sie steht. Für sie gilt, was ein Zuordnungshinweis dort nennt. `halte` holt nichts neu, wenn in `main` das `k` umbenannt wird:
+
+```fuga clean value=4,4,104,104
+(defop halte [(t Int) (q (Fn [Int] Int))] -> Int (every-when (= t 1) (+ t (q 1))))
+(let [t (+ (prev t 0) 1) k 2]
+  (halte t (fn [x] (+ x k))))
+;; === swap 2
+(Moved [main k] [main l])
+(defop halte [(t Int) (q (Fn [Int] Int))] -> Int (every-when (= t 1) (+ t (q 1))))
+(let [t (+ (prev t 0) 1) l 2]
+  (+ 100 (halte t (fn [x] (+ x l)))))
+```
+
+Steht sie in einem Element, gilt der Hinweis für dieses. Das zweite holt seinen Wert neu:
+
+```fuga clean value=[4|6],[4|6],[4|8],[4|8]
+(defop halte [(t Int) (q (Fn [Int] Int))] -> Int (every-when (= t 1) (+ t (q 1))))
+(let [t (+ (prev t 0) 1)]
+  (for-each [y [1 2]]
+    (let [k (* 2 y)] (halte t (fn [x] (+ x k))))))
+;; === swap 2
+(Moved [main for-each (key 0) k] [main for-each (key 0) l])
+(defop halte [(t Int) (q (Fn [Int] Int))] -> Int (every-when (= t 1) (+ t (q 1))))
+(let [t (+ (prev t 0) 1)]
+  (for-each [y [1 2]]
+    (let [l (* 2 y)] (halte t (fn [x] (+ x l))))))
+```
+
 Nennt die Stelle nur einen der beiden Aufrufe, ist es im anderen ein anderer Name, und dessen Wert wird neu geholt:
 
 ```fuga clean value=[3|21],[3|21],[3|61],[3|61]

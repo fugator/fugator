@@ -1111,13 +1111,14 @@ def code_at(places, side, read=lambda node, body: node):
     facts = side.facts
 
     def calls(p):
-        here = [place_beside(p, q) for q in side.nodes if lies_in(q, written(p))]
+        fns = [fn.path for fn, owner in facts.notes.get('fns', []) if fn.path != written(p) and lies_in(fn.path, written(p))]
+        here = [place_beside(p, q) for q in side.nodes if lies_in(q, written(p)) and not any(q != f and lies_in(q, f) for f in fns)]
         runs = [(side.nodes[written(q)], run_there(q, side, lambda place: functions_at(place, side))) for q in here]
         known = [part.path for call, forms in runs if forms for part in call.items]       # what stands there, the body it runs calls
         found = ([(call.path, inside + form.path) for call, forms in runs for form, inside in forms]
                  + [(written(q), f) for q in here if written(q) not in known and is_taken(written(q), facts)
-                    for f in functions_at(q, side) if written(f) != written(q)]
-                 + [(use.path, place) for use, place in instances_taken(p, side.program) if is_call(use)])
+                    for f in functions_at(q, side)]
+                 + [(use.path, place) for use, place in instances_taken(p, side.program) if is_call(use) and place_beside(p, use.path) in here])
         return [(call, place) for call, place in found if not comes_again(place, side)]
     return Code(places, lambda p: as_code(read(side.nodes[written(p)], place_beside(p, ()))), calls, side.program, lambda p: beside_calls(p, side))
 
