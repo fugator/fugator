@@ -321,9 +321,13 @@ struct Walk<'t, 'a, 'r> {
     most: Limits,
     /// How many steps the texels that a device computes make at most.
     on_the_device: u64,
+    /// How many the CPU has made to say what the texts cover that a device draws ([`Drawing::sheet`]). They have a limit of
+    /// their own, as many as the tick may make: beyond that the CPU draws the texts, and stops where it does without a device.
+    for_the_sheets: u64,
     /// How long the CPU may still draw in the place of a device that is not ready ([`Drawing::is_light`]).
     ///
     /// [`Drawing::is_light`]: crate::drawing::Drawing::is_light
+    /// [`Drawing::sheet`]: crate::drawing::Drawing::sheet
     in_its_place: f64,
     /// How many more the CPU may make for those that it computes in blocks, and how many for the elements of a
     /// `for-each`: what those take, the walk still has for the rasters and loops in them if it computes them after all.
@@ -525,6 +529,7 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
             elements: 0,
             most: Limits::OF_A_TICK,
             on_the_device: 0,
+            for_the_sheets: 0,
             in_its_place: A_SECOND,
             in_blocks: blocks::MOST_STEPS,
             of_elements: blocks::MOST_STEPS,

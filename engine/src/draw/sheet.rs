@@ -11,7 +11,7 @@ use std::sync::{Mutex, PoisonError};
 
 use super::bound::Certain;
 use super::letters::Letters;
-use super::paint::{Blend, MANY, ONE, Shape, shared, work_of_a_text};
+use super::paint::{Blend, MANY, ONE, Shape, shared, work_of_the_signs};
 use super::stroke::Stroke;
 use super::triangle::Triangle;
 use super::tube::Tube;
@@ -215,12 +215,17 @@ impl Drawn<'_> {
         })
     }
 
-    /// How many steps of the engine the CPU makes to say what the texts cover: as many as where it draws them. What other
+    /// How many steps of the engine the CPU makes to say what the texts cover: about as many as where it draws them. What other
     /// shapes cover a device asks itself.
     pub(crate) fn steps(&self) -> usize {
+        let every_row = 0..self.rays.height;
         let of_a_shape = |shape: &Shape| match shape {
             Shape::Triangle(_) | Shape::Strokes(_) => 0,
-            Shape::Letters(text) => work_of_a_text(self.rays, text, self.wanted()),
+            Shape::Letters(text) => {
+                let [columns, rows] = text.reach(self.rays, &every_row);
+                let of_the_signs = work_of_the_signs(self.rays, text, self.wanted());
+                of_the_signs.saturating_add(columns.len() * rows.len())
+            }
         };
         let steps = self.shapes.iter().map(of_a_shape);
         steps.fold(0, usize::saturating_add)

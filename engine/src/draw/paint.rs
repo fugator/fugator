@@ -165,8 +165,8 @@ pub(crate) fn rows_of_a_band(width: usize) -> usize {
     (IN_A_BAND / width).max(1)
 }
 
-/// How much work it is to cover a target by a text, each sign in the bands that it reaches, in steps of the engine.
-pub(crate) fn work_of_a_text(rays: &Rays, text: &Letters, wanted: u32) -> usize {
+/// How much work it is to cover a target by the signs of a text, each in the bands that it reaches, in steps of the engine.
+pub(crate) fn work_of_the_signs(rays: &Rays, text: &Letters, wanted: u32) -> usize {
     let at_once = rows_of_a_band(rays.width);
     let signs = text.seen.iter().map(|seen| {
         let [_, rows] = seen.reach(rays);

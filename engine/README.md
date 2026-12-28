@@ -340,10 +340,11 @@ never leave a gap (GPU-94). How far away a shape is under `:depth true`, which p
 point of its curve a texel belongs, the device computes with the steps that the CPU takes; one that rounds each to the
 nearest number gets the same digits, so that of two shapes the same one is in front. A colour may have another last
 digit on a graphics card (AN-03). What the picture is drawn into and the picture stay on the device. To cover a texel
-there counts no steps, so with a device a picture can come out where the CPU alone stops at its steps; only what the
-CPU does to see what a text covers counts as many as without a device. What a device gets has an end of its own, eight
-million words of lists for the tiles, where one for a piece of a stroke counts as sixteen with `:depth true` and as
-three where its colour changes, and a tile that a text covers only in part takes 64; what needs more, the CPU draws.
+there counts no steps, so with a device a picture can come out where the CPU alone stops at its steps. What the CPU
+does to see what the texts of a tick cover counts apart, up to as many steps as a tick may make; the texts beyond that
+the CPU draws, and stops where it does without a device. What a device gets has an end of its own, eight million words
+of lists for the tiles, where one for a piece of a stroke counts as sixteen with `:depth true` and as three where its
+colour changes, and a tile that a text covers only in part takes 64; what needs more, the CPU draws.
 All other drawings the CPU draws, too: those whose `:fragment` is nothing for a device, such as one with a `readback`,
 what is too large for the device or for a number of binary32, or too small for all its digits, and any that comes for
 the first time, until the device has its shader ready, if all such drawings of a tick take the CPU less than about a

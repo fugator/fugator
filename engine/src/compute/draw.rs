@@ -8,7 +8,7 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 
 use super::cells::Key;
-use super::collections::ELEMENTS;
+use super::collections::{ELEMENTS, MOST_STEPS};
 use super::fragment::{Fragment, Hits, Learns, Made};
 use super::lifted::one_of;
 use super::limits::Aside;
@@ -690,7 +690,7 @@ impl<'t> Walk<'t, '_, '_> {
             numbers: current.scene.of_a_hit(),
             most: self.steps_left_on_the_device(),
             made: Cell::new(0),
-            most_for_the_sheet: self.steps_left(),
+            most_for_the_sheet: MOST_STEPS.saturating_sub(self.for_the_sheets),
             for_the_sheet: Cell::new(0),
             left: self.in_its_place,
             takes: Cell::new(0.0),
@@ -714,7 +714,9 @@ impl<'t> Walk<'t, '_, '_> {
         let By::Device(device) = &mut self.turn.by else {
             unreachable!("a device draws it")
         };
-        let parts = match device.draw(&drawing) {
+        let drawn = device.draw(&drawing);
+        self.for_the_sheets += steps.for_the_sheet.get();
+        let parts = match drawn {
             Ok(parts) => parts,
             Err(Refusal::TooLarge | Refusal::NotFinite(_)) => return Ok(OnADevice::Not),
             Err(Refusal::NotYet) => {
@@ -724,7 +726,6 @@ impl<'t> Walk<'t, '_, '_> {
             Err(Refusal::Lost(_)) => return Err(LOST),
         };
         self.on_the_device = self.on_the_device.saturating_add(steps.made.get());
-        self.more_steps(steps.for_the_sheet.get())?;
         let parts = parts.into_iter().map(Data::computed).collect();
         current.target.is_drawn(parts);
         Ok(OnADevice::IsDrawn)

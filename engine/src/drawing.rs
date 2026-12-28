@@ -101,9 +101,9 @@ pub(crate) struct Steps {
     /// How many all of them may make, and how many they make at most, once the [`Sheet`] is there.
     pub(crate) most: u64,
     pub(crate) made: Cell<u64>,
-    /// How many the CPU may still make in this tick, and how many of them it makes for the [`Sheet`].
-    pub(crate) most_for_the_sheet: usize,
-    pub(crate) for_the_sheet: Cell<usize>,
+    /// How many the CPU may still make in this tick for the [`Sheet`]s of its drawings, and how many it makes for this one.
+    pub(crate) most_for_the_sheet: u64,
+    pub(crate) for_the_sheet: Cell<u64>,
     /// How many the CPU may still make in this tick in the place of a device, and how many it makes for this drawing, once
     /// the device has asked.
     pub(crate) left: f64,
@@ -156,7 +156,7 @@ impl<'a> Drawing<'a> {
 
     /// The shapes in numbers; none where a device that computes in binary32 leaves the drawing to the CPU.
     pub fn sheet(&self) -> Option<Sheet> {
-        let steps = self.drawn.steps();
+        let steps = self.drawn.steps() as u64;
         if steps > self.steps.most_for_the_sheet {
             return None;
         }
@@ -204,5 +204,49 @@ impl<'a> Drawing<'a> {
     /// the other side (GPU-90).
     pub fn is_near_an_edge(&self, texel: [usize; 2]) -> bool {
         self.drawn.is_near_an_edge(texel)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Drawing;
+    use crate::kernel::{Computed, Device, Given, Kernel, Outside, Refusal};
+    use crate::{Outcome, Program, Recording, Size, run_on};
+
+    /// A device that leaves each drawing to the CPU once it has its shapes. It keeps how many steps the CPU might make for them
+    /// and how many it made.
+    #[derive(Default)]
+    struct Leaves(Vec<[u64; 2]>);
+
+    impl Device for Leaves {
+        fn texels(&mut self, _: &Kernel, _: &[u32], _: Outside<'_>) -> Result<Given, Refusal> {
+            Err(Refusal::TooLarge)
+        }
+
+        fn draw(&mut self, drawing: &Drawing<'_>) -> Result<Vec<Computed>, Refusal> {
+            assert!(drawing.sheet().is_some());
+            let steps = drawing.steps;
+            self.0
+                .push([steps.most_for_the_sheet, steps.for_the_sheet.get()]);
+            Err(Refusal::TooLarge)
+        }
+    }
+
+    /// What one text takes, the next ones of the tick no longer have, also where the CPU draws it after all.
+    #[test]
+    fn the_texts_of_a_tick_share_their_steps() {
+        let program = Program {
+            text: "(text \"a\" :into (text \"bc\" :size 0.5 :into (text \"def\")))",
+            size: Size::Of(64, 36),
+        };
+        let mut device = Leaves::default();
+        let outcome = run_on(&program, &Recording::ticks(1), &mut device);
+        assert!(matches!(outcome, Outcome::Values { .. }), "{outcome:?}");
+        let of_each = &device.0;
+        assert_eq!(of_each.len(), 3);
+        assert!(of_each.iter().all(|&[_, made]| made > 0), "{of_each:?}");
+        for both in of_each.windows(2) {
+            assert_eq!(both[1][0], both[0][0] - both[0][1], "{of_each:?}");
+        }
     }
 }

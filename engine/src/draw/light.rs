@@ -16,7 +16,8 @@ use super::view::MIDDLE;
 /// a triangle or of a tube, whether one probe lies on them, how deep it lies there, which place of its centre line is the
 /// nearest one of a stroke, to mark a texel in the box of a sign, where the contour of a sign passes a row of probes, to look
 /// at a texel around all signs of a text and at one that some of them cover, to see whether a sign reaches a band of the
-/// target, and to bring a texel of that from the device and back. Measured with 54 drawings: most took the CPU between half and twice as long as this says.
+/// target, and to bring a texel of that from the device and back. Measured with 54 drawings: most took the CPU between half
+/// and twice as long as this says.
 const TEXEL_OF_A_TRIANGLE: f64 = 32.0;
 const PROBE_OF_A_TRIANGLE: f64 = 32.0;
 const DEPTH_OF_A_TRIANGLE: f64 = 4.0;

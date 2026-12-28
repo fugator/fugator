@@ -301,24 +301,29 @@ fn no_limit_stops_what_the_cpu_draws_for_a_device() {
     }
 }
 
-/// LETTER-38: signs that lie over each other the CPU goes through for a device, too, and stops there at as many steps as
-/// without one.
+/// LETTER-38: what a text covers the CPU goes through for a device, too: signs that lie over each other, and what lies between
+/// signs that are far apart. Where that is too much, no device draws the text, and the CPU stops as without one.
 #[test]
-fn a_text_of_too_many_signs_stops_with_a_device_too() {
-    let signs = "a\\n".repeat(60000);
-    let text = format!("(text \"{signs}\" :size 2.0 :line 0.0)");
-    let program = Program {
-        text: &text,
-        size: Size::Of(1920, 1080),
-    };
-    let mut device = Draws::default();
-    let with = run_on(&program, &Recording::ticks(1), &mut device);
-    assert!(matches!(with, Outcome::Stop { .. }), "{with:?}");
-    assert_eq!(run(&program, &Recording::ticks(1)), with);
-    let [asked] = &device.asked[..] else {
-        panic!("{:?}", device.asked);
-    };
-    assert_eq!(asked.tiles, None);
+fn too_many_signs_stop_with_a_device_too() {
+    let over_each_other = format!("(text \"{}\" :size 2.0 :line 0.0)", "a\\n".repeat(60000));
+    let far_apart = format!(
+        "(let [far (layout \"a{}a\" :size 0.1)] (draw-text (range 50000) :text far))",
+        " ".repeat(33)
+    );
+    for text in [over_each_other, far_apart] {
+        let program = Program {
+            text: &text,
+            size: Size::Of(1920, 1080),
+        };
+        let mut device = Draws::default();
+        let with = run_on(&program, &Recording::ticks(1), &mut device);
+        assert!(matches!(with, Outcome::Stop { .. }), "it draws");
+        assert_eq!(run(&program, &Recording::ticks(1)), with);
+        let [asked] = &device.asked[..] else {
+            panic!("{:?}", device.asked);
+        };
+        assert_eq!(asked.tiles, None);
+    }
 }
 
 /// GPU-09: what would take the CPU too long it does not draw in the place of a device, also not a part of it.
@@ -367,6 +372,9 @@ fn only_what_is_light_the_cpu_draws_for_a_device() {
             "{drawing}"
         );
     }
+    // It takes long to look at so large a picture and at so many signs, although they cover next to nothing.
+    let tiny = format!("(text \"{}\" :size 0.0001)", "a".repeat(20000));
+    assert_eq!(weighed(&tiny, Size::Of(16384, 2000)), [false]);
     // Each of these for itself is light, but not all of them: the engine counts the steps of the branch that no texel takes.
     let branch = "(fold 0.0 (range 4000) (fn [sum n] (sin (+ sum f.pos.x))))";
     let draw = |onto: &str| {
