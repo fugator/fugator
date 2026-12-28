@@ -241,6 +241,12 @@ Vergleicht der Körper zwei Werte, die einen String tragen, vergleicht er auch d
   (generate (rel 1.0) (fn [p] (if (nimm s) 1.0 2.0))))
 ```
 
+```fuga finding=E-GPU-04@3 size=2x1
+(defop nimm [(a (Option t))] -> Bool :where [(Eq t)] true)
+(let [s (Some "a")]
+  (generate (rel 1.0) (fn [p] (if (nimm s) 1.0 2.0))))
+```
+
 Ebenso, wenn ein `let` außerhalb des GPU-Körpers den Operator an einen Namen bindet; verglichen wird, wo der Körper ihn ruft ([[FN-05]]):
 
 ```fuga finding=E-GPU-04@4 size=2x1
