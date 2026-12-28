@@ -19,7 +19,7 @@ src/desk.rs         what stands in it and what one does there
 src/sheet.rs        the graph of the program, laid on a sheet that one moves and enlarges
 src/sheet/          the wires that one draws in it, the list of new nodes, and the text that they change
 src/text.rs         the text of the program, in which one types
-src/text/           a file of it: what stands there, and what is typed and not sent yet
+src/text/           a file of it: what is typed there and not sent yet, and how that and a change of others become one
 src/areas.rs        its areas, and where one has put them
 src/kept.rs         what it still knows of them after a restart
 src/performer.rs    the program that performs, on a thread of its own
@@ -239,7 +239,8 @@ and comes into sight there, in whichever file.
 A gesture in the graph writes into the same file, and so may another editor. The area looks at its files ten times a
 second. What has changed there is seen at once, and the cursor stays where it is in the text. What one has typed meanwhile
 stands in the new text, too, if both are in different lines, and the area says so. Where they are in the same, nothing is
-sent until one says which of them counts. Every line that nobody has touched stays as it is in the file, to the byte.
+sent until one says which of them counts there; in all other lines both stay, whatever one says. Every line that nobody
+has touched stays as it is in the file, to the byte.
 
 What is typed and not sent stays when another program takes the place of this one: its file stands beside those of that
 program until it is sent. When one closes the window, that says first what would be lost, and closes with the next time.

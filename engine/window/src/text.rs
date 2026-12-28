@@ -2,6 +2,7 @@
 //! sends it: it is written into its file, and goes on from there like what any other editor writes. A gesture in the graph
 //! is seen here at once, and so is the node on which one clicks there.
 
+mod lines;
 mod page;
 
 use std::collections::BTreeMap;
@@ -20,7 +21,12 @@ use fugator::project::Project;
 pub use page::{BOTH, TORN};
 /// What the window says when it is to close with something in it that is not sent, behind the names of the files.
 pub const UNSENT: &str = "What is typed here is not sent. Close the window once more to let it go.";
-use page::{Hunk, Page};
+use lines::{Counts, hunks, moved};
+use page::Page;
+
+/// The buttons with which one says what counts in the same place, beside [`TORN`].
+pub const TAKES: &str = "take the file there";
+pub const KEEPS: &str = "keep what is typed there";
 
 /// Send what is typed.
 pub const SENDS: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Enter);
@@ -90,6 +96,8 @@ impl Text {
     pub fn unsent(mut self) -> Text {
         self.pages.retain(Page::is_typed);
         Text {
+            // None of them is open then, so the program that comes is seen.
+            open: self.pages.len(),
             pages: self.pages,
             ..Text::default()
         }
@@ -175,10 +183,10 @@ impl Text {
         if page.is_torn {
             ui.horizontal_wrapped(|ui| {
                 ui.colored_label(ui.visuals().warn_fg_color, TORN);
-                if ui.button("take the file").clicked() {
-                    before = page.takes_the_file();
-                } else if ui.button("keep what is typed").clicked() {
-                    page.keeps_its_own();
+                for (says, counts) in [(TAKES, Counts::Theirs), (KEEPS, Counts::Mine)] {
+                    if ui.button(says).clicked() {
+                        before = page.comes(Some(counts));
+                    }
                 }
             });
         } else if let Some(says) = &page.says {
@@ -485,13 +493,13 @@ fn stays(context: &Context, id: Id, before: &str, after: &str) {
         return;
     };
     state.clear_undoer();
-    let cursor = state.cursor.char_range();
-    if let Some((cursor, hunk)) = cursor.zip(Hunk::between(before, after)) {
-        let moved = |of: CCursor| {
-            let at = hunk.moved(byte(before, of.index.0));
+    if let Some(cursor) = state.cursor.char_range() {
+        let hunks = hunks(before, after);
+        let there = |of: CCursor| {
+            let at = moved(&hunks, byte(before, of.index.0));
             CCursor::new(after[..at].chars().count())
         };
-        let cursor = CCursorRange::two(moved(cursor.secondary), moved(cursor.primary));
+        let cursor = CCursorRange::two(there(cursor.secondary), there(cursor.primary));
         state.cursor.set_char_range(Some(cursor));
     }
     TextEdit::store_state(context, id, state);
