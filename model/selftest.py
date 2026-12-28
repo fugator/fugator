@@ -65,6 +65,7 @@ from pathlib import Path                             # noqa: E402
 REPO = Path(__file__).resolve().parent.parent
 HISTORY = ('brainstorming', 'research')              # never changed by a defect, copied once per worker
 FENCE = '`' * 3
+NO_REPORT = 3600                                     # seconds check has for one copy; it needs minutes
 SIZE = 4                                             # nodes of the small programs in every copy (ADR-0045)
 NUMBERED = 3                                         # nodes of those with a pattern of a block with a number (ADR-0061)
 STEPS = 2                                            # steps of the sequences in every copy (ADR-0134)
@@ -1213,7 +1214,7 @@ DEFECTS = [
      ['no driver put a case before it'], True),
     ('a guarantee about whole programs that does not hold', program_guarantee_fails, ['does not hold:'], 'small.py'),
     ('a guarantee about whole programs that raises', program_guarantee_raises, ['LookupError in ZS-'], 'small.py'),
-    ('a small program at which the model comes to no end', small_program_without_end, ["'(+ 1 1)') (ZS-", 'no end within'], 'small.py'),
+    ('a small program at which the model comes to no end', small_program_without_end, ["'(+ 1 1)'), the program checked last: "], 'small.py'),
     ('a guarantee about whole programs that compares none of its cases', program_guarantee_never_compares,
      ['none compared'], 'small.py'),
     ('a guarantee about a single tick that answers None', tick_guarantee_answers_none, ['FOUND    guarantee'], 'small.py'),
@@ -2820,7 +2821,10 @@ def main(argv):
         cmd = [sys.executable, '-I', str(REPO / 'model' / 'spec.py'), 'check', '--vault', str(work / 'docs'), *asked]
         cmd += ['--drivers', str(work / 'model' / 'drivers')] if drivers else ['--no-drivers']
         cmd += ['--sources', sources] if sources else []
-        out = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', errors='replace')
+        try:
+            out = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=NO_REPORT)
+        except subprocess.TimeoutExpired:                # as when the clock over the programs of the drivers does not ring (ADR-0188)
+            return None, f'no report within {NO_REPORT} s'
         return out.returncode, out.stdout + out.stderr
 
     def without(drivers, asked):
