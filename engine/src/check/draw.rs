@@ -629,18 +629,9 @@ impl<'t> Checker<'t, '_> {
     /// (TYPE-36), but the model takes one of them for it: so the engine says nothing where neither has one.
     fn what_is_wrong_with_a_target(&mut self, node: usize, drawing: &Drawing, value: Type) {
         let values = self.with_this_name(value);
-        let mut has_two = !values.is_empty();
+        let has_two = !values.is_empty();
         let mut is_wrong = false;
-        for of in values
-            .into_iter()
-            .chain((!has_two).then_some(value))
-            .collect::<Vec<_>>()
-        {
-            for part in self.parts_of(of).unwrap_or_default() {
-                let all = self.with_this_name(part);
-                has_two |= !all.is_empty();
-                is_wrong |= all.into_iter().any(|of| !self.is_plain(of));
-            }
+        for of in values.into_iter().chain((!has_two).then_some(value)) {
             let before = self.there.len();
             self.fields_of_a_target(node, drawing, of);
             self.value_of_a_target(node, drawing, of);
@@ -665,11 +656,6 @@ impl<'t> Checker<'t, '_> {
         let all = all.filter(|(_, of)| one.has_two && of.names.name == one.names.name);
         all.map(|(number, _)| self.types.atom(Name::Defined(number)))
             .collect()
-    }
-
-    /// Whether it is an enum without a payload.
-    fn is_plain(&self, of: Type) -> bool {
-        self.is_an_enum(of) && self.has_a_raster_of(of)
     }
 
     /// DRAW-45, DRAW-90, LETTER-39: nothing is drawn in a GPU body.

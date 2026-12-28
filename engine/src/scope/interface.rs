@@ -351,27 +351,30 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
     }
 
+    /// Whether a method names the type parameter in the type of a parameter or in its result (IFACE-19).
+    pub(super) fn names_its_type(&self, method: &WrittenMethod, parameter: &str) -> bool {
+        let types = method.params.iter().map(|&(_, of)| of);
+        let mut types = types.chain([method.result]);
+        types.any(|of| self.names_within(of).any(|name| name == parameter))
+    }
+
     /// Reads the signatures of an interface.
     fn define_interface(&mut self, written: WrittenInterface<'a>, parameter: &'a str) {
         let interface = self.out.interfaces.len();
         let mut methods = Vec::new();
-        for WrittenMethod {
-            node,
-            name,
-            params,
-            result,
-        } in written.methods
-        {
+        for method in written.methods {
+            if !self.names_its_type(&method, parameter) {
+                self.found("E-FORM-03", self.line(method.node));
+            }
+            let WrittenMethod {
+                node,
+                name,
+                params,
+                result,
+            } = method;
             let mut reading = Reading::signature([parameter]);
             let types = params.iter().map(|&(_, of)| of).chain([result]);
             let types: Vec<usize> = types.collect();
-            // IFACE-19.
-            if !types
-                .iter()
-                .any(|&of| self.names_within(of).any(|name| name == parameter))
-            {
-                self.found("E-FORM-03", self.line(node));
-            }
             // A name with a capital letter is a type wherever a type stands (TYPE-08). Where the type parameter has
             // such a name, the model takes it for the parameter instead.
             let is_named_as = |node: usize| {

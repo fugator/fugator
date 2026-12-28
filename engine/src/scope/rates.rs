@@ -11,7 +11,8 @@
 //! Where a parameter gets something that has a rate at one call and at another nothing, only an instance knows:
 //! there the engine stops as the model does.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::hash_map::Entry;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 
 use super::names::circles;
@@ -27,6 +28,9 @@ const RATES: &str = "rates";
 /// Beside a hole: how many ways of calls to a function, by the functions with a hole or on a circle that they go through, are
 /// looked at, one for each function of the program aside.
 const MOST_WAYS: usize = 1 << 12;
+
+/// The same where each step looks ahead: how many functions are looked at.
+const MOST_AHEAD: usize = 1 << 19;
 
 /// The heads of what is another value in every tick, beside the name `now` (INCR-13, RAND-07).
 const RATED: [&str; 4] = ["random", "random2", "random3", "new-id"];
@@ -279,7 +283,7 @@ impl<'x, 'a> Program<'x, 'a> {
         let (mut todo, mut met) = (vec![function], HashSet::from([function]));
         let mut here = 0;
         // Those that nothing calls, each with the holes that may.
-        let mut firsts: HashMap<usize, Vec<usize>> = HashMap::new();
+        let mut firsts: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
         while let Some(of) = todo.pop() {
             let places = self.small.named(of);
             if places.is_empty() {
@@ -294,49 +298,69 @@ impl<'x, 'a> Program<'x, 'a> {
             }
             todo.extend(self.callers(of).filter(|&caller| met.insert(caller)));
         }
-        let ends = &self.small.out.ends;
-        let holds = |of: usize, hole: usize| (of..ends[of]).contains(&hole);
-        let can_be_met = |hole: &usize| met.iter().any(|&of| holds(of, *hole));
-        firsts.retain(|_, holes| holes.iter().all(can_be_met));
+        // For each hole the functions on the way that hold it.
+        let mut holders: HashMap<usize, Vec<usize>> = HashMap::new();
+        for &hole in firsts.values().flatten() {
+            holders.entry(hole).or_insert_with(|| {
+                let around = self.small.out.functions_around(self.small.tree, hole);
+                around.filter(|of| met.contains(of)).collect()
+            });
+        }
+        firsts.retain(|_, holes| holes.iter().all(|hole| !holders[hole].is_empty()));
         if firsts.values().any(Vec::is_empty) {
             return Some(here | OUT);
         }
-        let holding: HashSet<usize> = met
-            .iter()
-            .copied()
-            .filter(|&of| firsts.values().flatten().any(|&hole| holds(of, hole)))
-            .collect();
+        let holding = firsts.values().flatten().flat_map(|hole| &holders[hole]);
+        let holding: HashSet<usize> = holding.copied().collect();
         // Where not even a way that goes through a function twice meets all holes, none does.
         let has_circles = met.iter().any(|of| in_circles.contains(of));
-        let is_met = !firsts.is_empty()
-            && self.meets_the_holes(function, &firsts, &holding, most)?
+        let ways = Ways { firsts, holders };
+        let is_met = !ways.firsts.is_empty()
+            && self.meets_the_holes(function, &ways, &holding, most)?
             && (!has_circles || {
                 let once = holding.union(in_circles).copied().collect();
-                self.meets_the_holes(function, &firsts, &once, most)?
+                self.meets_the_holes(function, &ways, &once, most)?
             });
         Some(if is_met { here | OUT } else { here })
     }
 
-    /// Whether a way of calls leads from this function to one of the `firsts` through functions that hold all its holes. It
-    /// goes through none of the functions `once` twice. None where it is not found in `most` steps.
+    /// Whether a way of calls leads from this function to one of the first ones through functions that hold all its holes.
+    /// It goes through none of the functions `once` twice. None where it is not found in `most` steps, nor with a look ahead
+    /// at each, which takes longer.
     fn meets_the_holes(
         &self,
         function: usize,
-        firsts: &HashMap<usize, Vec<usize>>,
+        ways: &Ways,
         once: &HashSet<usize>,
         most: usize,
+    ) -> Option<bool> {
+        let quick = self.finds_a_way(function, ways, once, most, false);
+        quick.or_else(|| self.finds_a_way(function, ways, once, MOST_AHEAD, true))
+    }
+
+    fn finds_a_way(
+        &self,
+        function: usize,
+        ways: &Ways,
+        once: &HashSet<usize>,
+        most: usize,
+        looks_ahead: bool,
     ) -> Option<bool> {
         let mut todo: Vec<(usize, Vec<usize>)> = vec![(function, Vec::new())];
         let mut seen: HashSet<(usize, Vec<usize>)> = todo.iter().cloned().collect();
         let mut left = most;
         while let Some((of, mut through)) = todo.pop() {
             left = left.checked_sub(1)?;
-            if firsts.contains_key(&of) && self.small.calling_holes(of, &through).is_empty() {
+            let holes = ways.firsts.get(&of);
+            if holes.is_some_and(|holes| holes.iter().all(|hole| ways.is_met(hole, &through))) {
                 return Some(true);
             }
             if once.contains(&of) {
                 through.push(of);
                 through.sort_unstable();
+                if looks_ahead && !self.can_go_on(of, &through, ways, &mut left)? {
+                    continue;
+                }
             }
             for caller in self.callers(of) {
                 let next = (caller, through.clone());
@@ -346,6 +370,50 @@ impl<'x, 'a> Program<'x, 'a> {
             }
         }
         Some(false)
+    }
+
+    /// Whether a first one can still be reached from here by none of the functions gone `through`, and by one that holds it
+    /// each hole that is not met yet: else no way leads on. None where more than what is `left` is looked at.
+    fn can_go_on(
+        &self,
+        of: usize,
+        through: &[usize],
+        ways: &Ways,
+        left: &mut usize,
+    ) -> Option<bool> {
+        let ahead = self.ahead(of, through, left)?;
+        let mut behind: HashMap<usize, HashSet<usize>> = HashMap::new();
+        'firsts: for (first, holes) in &ways.firsts {
+            if !ahead.contains(first) {
+                continue;
+            }
+            for hole in holes.iter().filter(|hole| !ways.is_met(hole, through)) {
+                let mut leads_on = false;
+                for &holder in ways.holders[hole].iter().filter(|of| ahead.contains(of)) {
+                    let behind = match behind.entry(holder) {
+                        Entry::Occupied(known) => known.into_mut(),
+                        Entry::Vacant(new) => new.insert(self.ahead(holder, through, left)?),
+                    };
+                    leads_on |= behind.contains(first);
+                }
+                if !leads_on {
+                    continue 'firsts;
+                }
+            }
+            return Some(true);
+        }
+        Some(false)
+    }
+
+    /// The functions that lead to this one by calls, but for those gone `through`.
+    fn ahead(&self, of: usize, through: &[usize], left: &mut usize) -> Option<HashSet<usize>> {
+        let (mut ahead, mut next) = (HashSet::new(), vec![of]);
+        while let Some(of) = next.pop() {
+            *left = left.checked_sub(1)?;
+            let callers = self.callers(of);
+            next.extend(callers.filter(|of| !through.contains(of) && ahead.insert(*of)));
+        }
+        Some(ahead)
     }
 
     /// Whether a hole may call one of the `fn`s or the `defop`s around this node.
@@ -734,6 +802,19 @@ pub(crate) struct EveryTick {
     pub(crate) misread: Option<usize>,
     /// Too many ways lead to a function to say it of all.
     pub(crate) is_large: bool,
+}
+
+/// The functions that nothing calls, each with the holes outside of it that may call it, and for each of these the
+/// functions that hold it.
+struct Ways {
+    firsts: BTreeMap<usize, Vec<usize>>,
+    holders: HashMap<usize, Vec<usize>>,
+}
+
+impl Ways {
+    fn is_met(&self, hole: &usize, through: &[usize]) -> bool {
+        self.holders[hole].iter().any(|of| through.contains(of))
+    }
 }
 
 /// What is not small and runs in every tick by the rates, outside of the body of an `every-when` (INCR-30).

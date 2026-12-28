@@ -253,4 +253,10 @@ fn operators_in_a_ring_keep_their_hints_beside_a_hole() {
     let alone = hints(&format!("{text}(+ (f0 1) 1)"));
     assert!(!alone.is_empty());
     assert_eq!(hints(&format!("{text}(+ (f0 1) _)")), alone);
+    // Nor where the hole stands in one of them and may call what calls into the ring: from each a way leads through that
+    // one to it, by none twice.
+    let beside = text.replace("(+ (f2 (- x 1))", "(+ _ (f2 (- x 1))");
+    let beside = format!("{beside}(defop g [(x Int)] -> Int (+ (f0 x) (f9 x)))\n");
+    let in_the_ring: Vec<_> = alone.into_iter().filter(|&line| line <= last).collect();
+    assert_eq!(hints(&format!("{beside}1")), in_the_ring);
 }

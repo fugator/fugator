@@ -68,32 +68,27 @@ impl Checker<'_, '_> {
 
     /// The start values of what refuses a number that is not finite: of each `prev` and `readback` but for those that
     /// only islands with `:nan-guard false` compute (ISLAND-43), and what counts like one (FINITE-18). Each with whether
-    /// the model misses that: of two islands with one name it reads the head of the first alone.
+    /// the model says otherwise: of two islands with one name it reads the first alone.
     fn written_starts(&self) -> Result<Vec<(usize, bool)>, &'static str> {
         let (scoped, outside) = (self.scoped, &self.scoped.outside);
-        let without = scoped.without_a_guard(self.tree)?;
-        let is_guarded = |node: usize| without.as_ref().is_none_or(|without| !without[node]);
-        let mut islands = outside.islands.iter().enumerate();
-        let is_misread =
-            islands.any(|(k, of)| of.takes_everything(self.tree) && outside.is_a_second_one(k));
-        // Not so what stands in an island whose head the model reads.
-        let is_in = |body: &[usize], node: usize| {
-            let mut body = body.iter();
-            body.any(|&of| (of..scoped.ends[of]).contains(&node))
+        let without = scoped.without_a_guard(self.tree, |_| true)?;
+        let has_a_second = (0..outside.islands.len()).any(|k| outside.is_a_second_one(k));
+        let in_the_model = match has_a_second {
+            true => scoped.without_a_guard(self.tree, |k| !outside.is_a_second_one(k))?,
+            false => without.clone(),
         };
-        let is_misread = |node: usize| {
-            let mut islands = outside.islands.iter().enumerate();
-            is_misread
-                && !islands.any(|(k, of)| !outside.is_a_second_one(k) && is_in(&of.body, node))
+        let is_guarded = |without: &Option<Vec<bool>>, node: usize| {
+            without.as_ref().is_none_or(|without| !without[node])
         };
         let cells = scoped.roles.iter().enumerate();
         let cells = cells.filter_map(|(node, role)| match role {
-            Role::Prev { start, .. } => match is_guarded(node) {
-                true => start.map(|start| (start, false)),
-                false => start
-                    .map(|start| (start, true))
-                    .filter(|_| is_misread(node)),
-            },
+            Role::Prev { start, .. } => {
+                let is_guarded = [&without, &in_the_model].map(|of| is_guarded(of, node));
+                let is_one = is_guarded.contains(&true);
+                start
+                    .filter(|_| is_one)
+                    .map(|start| (start, is_guarded[0] != is_guarded[1]))
+            }
             _ => None,
         });
         let readers = outside.reads.iter().filter(|read| !read.is_input);

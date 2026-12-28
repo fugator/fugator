@@ -473,11 +473,10 @@ impl<'t, 'a> Walk<'t, 'a> {
                 line,
             };
             let is_read = matches!(self.out.roles[of.node], Role::Definition);
-            // The model looks for the prefix only where a value or a function has the name (MOD-24). One that begins small
-            // has a finding all the same (REC-13).
-            let is_a_value = matches!(of.sort, Sort::Operator | Sort::Record);
-            is_unseen |=
-                is_read && !is_a_value && module::is_prefixed(text) && !leaf::begins_small(text);
+            // The model looks for the prefix only where a value or a function has the name (MOD-24). One that begins with no
+            // capital has a finding all the same (REC-13), and in an interface that is written wrong nothing is checked
+            // (FIND-10).
+            let begins_well = module::is_prefixed(text) && leaf::begins_with_a_capital(text);
             let children = self.tree.children(of.node);
             match of.sort {
                 Sort::Operator => {
@@ -490,6 +489,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 }
                 Sort::Enum => {
                     types.push(own);
+                    is_unseen |= is_read && begins_well;
                     let cases = self.tree.enum_parts(children).filter(|_| is_read);
                     for (case, _) in cases.into_iter().flat_map(|parts| parts.parts) {
                         let name = self.leaf(case).expect("a leaf");
@@ -507,6 +507,12 @@ impl<'t, 'a> Walk<'t, 'a> {
                     types.push(own);
                     let parts = self.tree.interface_parts(of.node, &children[1..]);
                     let parts = parts.filter(|parts| is_read && parts.parameter.is_some());
+                    is_unseen |= begins_well
+                        && parts.as_ref().is_some_and(|parts| {
+                            let parameter = parts.parameter.expect("a type parameter");
+                            let mut methods = parts.methods.iter();
+                            methods.all(|method| self.names_its_type(method, parameter))
+                        });
                     for method in parts.into_iter().flat_map(|parts| parts.methods) {
                         let name = self.leaf(method.name).expect("a name");
                         functions.push((method.node, true, name, self.line(method.node)));

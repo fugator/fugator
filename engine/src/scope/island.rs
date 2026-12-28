@@ -233,18 +233,23 @@ impl Walk<'_, '_> {
 
 impl Scoped {
     /// For each node whether islands compute it, but only such with `:nan-guard false` (ISLAND-43); none where the program
-    /// has no such island.
+    /// has no such island. Only `those` islands count.
     pub(crate) fn without_a_guard(
         &self,
         tree: &Tree<'_>,
+        those: impl Fn(usize) -> bool,
     ) -> Result<Option<Vec<bool>>, &'static str> {
-        let islands = &self.outside.islands;
-        if !islands.iter().any(|island| island.takes_everything(tree)) {
+        let islands = self.outside.islands.iter().enumerate();
+        let islands: Vec<_> = islands.filter(|&(k, _)| those(k)).collect();
+        if !islands
+            .iter()
+            .any(|(_, island)| island.takes_everything(tree))
+        {
             return Ok(None);
         }
         let mut paths = Paths::new(self);
         let [mut without, guarded] = [true, false].map(|is_without| {
-            let islands = islands.iter();
+            let islands = islands.iter().map(|&(_, island)| island);
             let islands = islands.filter(|island| island.takes_everything(tree) == is_without);
             let mut places: Vec<usize> = islands.flat_map(|island| &island.body).copied().collect();
             if !is_without {
