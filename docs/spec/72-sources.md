@@ -239,7 +239,7 @@ def numbers_of(node, facts):
 
 
 def written_options(node):
-    """What stands behind :default, :range and :slew of a control, and whether it is computed: whether not all of it is a number."""
+    """What stands behind :default, :range and :slew of a control, and whether the checker computes a part of it that is no number."""
     pairs = read_parts(node, 1)[1]
     default, bounds, slew = (option(pairs, word) for word in OPTIONS[:3])
     return default, bounds, slew, not all(is_number(x) for x in (default, slew) + bounds_of(bounds) if x is not None)
