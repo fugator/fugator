@@ -232,6 +232,26 @@ fn a_long_note_goes_on() {
     assert!(lasted(&room).unwrap() > Duration::from_secs(1));
 }
 
+/// FALLBACK-13, CUE-33: a note that a cue has begun goes on as well, for `show` computes in each of its ticks.
+#[test]
+fn a_note_of_a_cue_goes_on() {
+    let text = "(MidiOut synth :device \"K3\")\n\
+        (Cues M (Cue 1 :do [(Send synth (NoteOn 60 0.5))]) (Cue 2 :do [(Send synth (NoteOff 60))]))\n\
+        0";
+    let room = Room::default();
+    room.performed(text, |ticks, _| match ticks {
+        5 => Next::Hears("(Go M)"),
+        125 => {
+            assert_eq!((room.sent().len(), lasted(&room)), (1, None));
+            Next::Hears("(Go M)")
+        }
+        _ if lasted(&room).is_some() => Next::Ends,
+        _ => Next::Plays,
+    });
+    assert!(lasted(&room).unwrap() > Duration::from_millis(1500));
+    assert_eq!(room.sent().len(), 2);
+}
+
 /// FALLBACK-13: where another version has the island no more, or it computes too seldom, its note ends.
 #[test]
 fn a_note_ends_where_its_island_does_not_compute() {

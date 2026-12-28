@@ -28,6 +28,7 @@
 //! - [`port`]: `port`, and what goes in and out of an island (`61-ports`);
 //! - [`events`]: where a value is events (`61-ports`);
 //! - [`source`]: Controls and triggers, `control` and `fired?` (`72-sources`);
+//! - [`desk`]: `Presets`, `Cues` and `Bindings` (`99-cues`);
 //! - [`device`]: devices, the outputs for a picture, `ok?`, `ready?` and `age` (`86-devices`);
 //! - [`stored`]: `Stored`, `stored` and `Save` (`65-stored`);
 //! - [`stateful`]: the operators with state of the library, such as `rising` (`83-state-operators`);
@@ -50,6 +51,7 @@ mod collections;
 mod cond;
 mod definitions;
 mod defop;
+mod desk;
 mod device;
 mod draw;
 mod each;
@@ -1540,7 +1542,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             "Save" => self.save_call(node, children, context),
             // They are declarations on the top level alone.
             "Stored" => self.stored_elsewhere(node, children),
-            _ if source::is_source(head) || part::of_declaration(head).is_some() => {
+            _ if source::is_source(head) => {
                 // What stands behind the `:else` of a file is an expression, also here (FILE-41).
                 let is_a_file =
                     crate::device::Kind::of(head).is_some_and(crate::device::Kind::has_a_path);
@@ -1855,6 +1857,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.stateful_in_branches();
         self.readers();
         self.sources();
+        self.desk();
         self.devices();
         self.types_at_devices();
         self.holes_in_declarations();
