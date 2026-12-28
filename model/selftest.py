@@ -2674,7 +2674,7 @@ CALLS = [
      ['mutation.py', '--only', 'SELFTEST-04'], 'Changes: 8 in 1 notes, noticed: 6, survived: 2', cache_of_an_earlier_chapter),
     ('mutation counts no change as noticed by an example that on its own fails unchanged, does not end or needs what loading '
      'put into a cache, and loads the model anew only for what no example shows in the model loaded once (ADR-0140)',
-     ['mutation.py', '--only', 'SELFTEST-10', '--least', '3'], 'Changes: 9 in 1 notes, noticed: 6, survived: 3\n'
+     ['mutation.py', '--only', 'SELFTEST-10'], 'Changes: 9 in 1 notes, noticed: 6, survived: 3\n'
      f'Loaded anew: {7 if hasattr(os, "fork") else 9} of 9, {2 if hasattr(os, "fork") else 0} of these noticed by an example of '
      'their chapter; all not loaded anew were noticed in the model loaded once, by an example that reaches them',
      value_an_example_leaves),
