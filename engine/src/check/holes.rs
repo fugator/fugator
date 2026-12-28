@@ -15,7 +15,7 @@ use super::{Checker, Fault};
 use crate::leaf::{self, Kind};
 use crate::library::Vector;
 use crate::part::FAULT;
-use crate::scope::{Dimensions, Geometry};
+use crate::scope::{Dimensions, Geometry, name_before};
 
 /// What the definition of a type that the program does not name yet can heal: a field `pos` or `t` that is missing.
 const BROUGHT: [&str; 2] = ["E-ZEICHNEN-01", "E-ANIMATION-01"];
@@ -78,6 +78,7 @@ impl Checker<'_, '_> {
             listed.holes.insert(id, of);
             self.raised.push(of);
         }
+        self.its_place_says_it(id, of);
         of
     }
 
@@ -101,12 +102,21 @@ impl Checker<'_, '_> {
     pub(super) fn apart(&mut self, id: usize, parts: &[usize]) -> Type {
         self.unplaced.extend(parts);
         let of = self.hole(id);
-        // What begins like a number and is none may be of any type, as an expression in a hole.
-        let word = self.tree.leaf(id);
-        if self.listed.is_some() && word.is_some_and(|word| leaf::kind(word) == Kind::NoNumber) {
+        self.its_place_says_it(id, of);
+        of
+    }
+
+    /// What a leaf that is no number and begins with no name should be, its place says in the list, as it does of a hole
+    /// (HOLE-02).
+    fn its_place_says_it(&mut self, id: usize, of: Type) {
+        let is_one = |leaf| match leaf::kind(leaf) {
+            Kind::NoNumber => true,
+            Kind::FieldPath => name_before(leaf).is_none(),
+            _ => false,
+        };
+        if self.listed.is_some() && self.tree.leaf(id).is_some_and(is_one) {
             self.raised.push(of);
         }
-        of
     }
 
     /// Whether one of these types is any: then the call is not checked further, and what that one turns out to be may

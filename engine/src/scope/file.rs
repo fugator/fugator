@@ -82,6 +82,9 @@ impl<'a> Walk<'_, 'a> {
                 return Some(());
             }
             Look::Count if is_bound || kind.is_none() => return None,
+            Look::Count if name.is_some_and(|name| self.tree.nodes()[name].is_of_the_library()) => {
+                return None;
+            }
             _ => {}
         }
         let written = written.filter(|(args, options)| {

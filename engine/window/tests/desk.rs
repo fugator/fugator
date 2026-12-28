@@ -1026,6 +1026,28 @@ fn a_fader_goes_along_with_a_cue() {
     assert_eq!(by_a_cue.texts, by_hand.texts);
 }
 
+/// What gave a cue nothing stands at the desk with its line, while the faders stay where they are (CUE-65).
+#[test]
+fn what_gives_a_cue_nothing_is_told_with_its_line() {
+    let mut table = Table::new(SHOW);
+    let before = table.texts.clone();
+    let expression = "(at! [0.5] 4)";
+    table.is_told(Told::Dropped {
+        expression: expression.to_string(),
+        file: "a.fuga".to_string(),
+        line: 7,
+    });
+    let has = |texts: &[(String, Rect)], text: &str| texts.iter().any(|of| of.0 == text);
+    let mut new = table.texts.iter().filter(|of| !has(&before, &of.0));
+    let told = &new.next().expect("something is told").0;
+    assert!(
+        told.contains(expression) && told.contains("line 7"),
+        "{told}"
+    );
+    assert_eq!(new.next(), None);
+    assert!(before.iter().all(|of| has(&table.texts, &of.0)));
+}
+
 /// A Control with neither a slider nor a box says in words where a cue or a line has taken it (CUE-27).
 #[test]
 fn a_control_that_is_typed_says_where_it_stands() {

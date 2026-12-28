@@ -13,6 +13,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use super::Checker;
 use super::loose::Loose;
 use crate::calls::{self, LARGE};
+use crate::desk;
 use crate::device::Ports;
 use crate::effect::Goal;
 use crate::hints;
@@ -101,8 +102,7 @@ impl Checker<'_, '_> {
     pub(super) fn what_may_fail(&mut self) {
         let is_met = |role: &Role| matches!(role, Role::Catch(_)) || fails(role);
         let sizes = self.sizes_that_may_differ();
-        let are_loose =
-            sizes.is_large || !(sizes.by_the_rules.is_empty() && sizes.by_the_model.is_empty());
+        let are_loose = !sizes.calls.is_empty() || sizes.is_misread;
         let devices = self.scoped.outside.sources.devices.iter();
         let lamps = devices.flat_map(|of| of.values_of_chains(self.tree));
         let lamps: Vec<usize> = lamps.map(|(_, value)| value).collect();
@@ -119,7 +119,7 @@ impl Checker<'_, '_> {
         is_wrong |= program.falls_back_to_what_fails(&lamps, &mut found);
         is_wrong |= program.is_handed_on;
         let is_large = program.calls.is_large() || sizes.is_large;
-        if is_wrong {
+        if is_wrong || sizes.is_misread {
             self.unstated.get_or_insert(FAULT);
         }
         if is_large {
@@ -267,6 +267,18 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
             ports.extend(entries.map(|entry| entry.node));
         }
         ports.extend(outside.stored.all.iter().map(|of| of.node));
+        // What a cue brings a Control to, and what a `Send` sends (CUE-62, CUE-64).
+        ports.extend(outside.sources.board.pairs().map(|(_, value)| value));
+        ports.extend(
+            outside
+                .sources
+                .board
+                .actions()
+                .filter_map(|of| match of.what {
+                    desk::What::Send { value, .. } => Some(value),
+                    _ => None,
+                }),
+        );
         values.extend(ports.into_iter().map(|node| (node, EFFECT)));
         // Where a sequence waits or asks, its place stays (STEP-30).
         for sequence in &scoped.sequences.all {
@@ -692,12 +704,12 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
         let mut by_the_model = Vec::new();
         // What the rules say: sizes that may differ, a circle of calls, and a native operator that does not say that it
         // cannot fail (NATIVE-29).
-        let mut by_the_rules = sizes.by_the_rules.clone();
+        let mut by_the_rules = Vec::new();
         by_the_rules.extend(scoped.all(|role| matches!(role, Role::Native(of) if !of.total)));
         // The model takes a case that the program defines for what a parameter calls, and so a method without an instance.
         let is_built = |role: &Role| matches!(*role, Role::Case { of, .. } if of < scoped.option);
         let mut called: Vec<usize> = scoped.all(is_built);
-        called.extend(&sizes.by_the_model);
+        first.extend(&sizes.calls);
         let comes_back = |part: usize, node: usize| part <= node && node < scoped.ends[part];
         for (node, role) in scoped.roles.iter().enumerate() {
             // The run sees which keyword comes there (DRAW-96, LETTER-22).
@@ -708,16 +720,13 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
                 is_a_choice && tree.keyword(pair[1]).is_none()
             };
             let lacks = match role {
-                Role::Apart(_) => tree.leaf(node).is_none(),
-                Role::Hole { .. } => scoped.is_a_written_hole(tree, node),
+                _ if scoped.is_unfinished(tree, node) => true,
+                Role::Apart(_) | Role::Hole { .. } | Role::Prev { start: None, .. } => false,
                 // What a parameter calls, only its call says.
                 Role::Apply(used) => {
                     let form = scoped.bindings[scoped.uses[*used].binding].form();
                     !scoped.roles[form].is_let()
                 }
-                // Written wrong it is like a hole (FIND-12, PREV-16).
-                Role::Prev { start: None, .. } => tree.head(node) == Some("prev"),
-                _ if scoped.miswritten.contains(&node) => true,
                 // What is no built-in form can have a keyword of that name for something else.
                 Role::Call { .. } | Role::Record { .. } | Role::Case { .. } => false,
                 Role::List(_) | Role::Map(_) => false,
@@ -869,16 +878,7 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
     ) -> bool {
         let (calls, unsaid) = self.failing();
         let mut is_wrong = false;
-        let by_the_model = |of: &usize| sizes.by_the_model.binary_search(of).is_ok();
-        let (agreed, mut only): (Vec<_>, Vec<_>) =
-            (sizes.by_the_rules.iter().copied()).partition(by_the_model);
-        only.extend(
-            sizes
-                .by_the_model
-                .iter()
-                .filter(|of| agreed.binary_search(of).is_err()),
-        );
-        for (nodes, reach) in [(&calls, AT_A_CALL), (&agreed, AT_SIZES)] {
+        for (nodes, reach) in [(&calls, AT_A_CALL), (&sizes.calls, AT_SIZES)] {
             let stays = self.stays_after(nodes, reach);
             for &node in nodes {
                 match stays[&Place::Node(node)] {
@@ -890,10 +890,8 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
                 }
             }
         }
-        for (nodes, reach) in [(&unsaid, AT_A_CALL), (&only, AT_SIZES)] {
-            let stays = self.stays_after(nodes, reach);
-            is_wrong |= nodes.iter().any(|&node| stays[&Place::Node(node)] != 0);
-        }
+        let stays = self.stays_after(&unsaid, AT_A_CALL);
+        is_wrong |= unsaid.iter().any(|&node| stays[&Place::Node(node)] != 0);
         is_wrong
     }
 

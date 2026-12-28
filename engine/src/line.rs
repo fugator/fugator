@@ -349,6 +349,22 @@ impl Call {
                     eprintln!("missed   {device} {message}: {reason}");
                     Ok(())
                 }
+                (
+                    Told::Dropped {
+                        expression,
+                        file,
+                        line,
+                    },
+                    _,
+                ) => {
+                    let file = if many {
+                        format!("{file} ")
+                    } else {
+                        String::new()
+                    };
+                    eprintln!("dropped  {file}line {line}: {expression}");
+                    Ok(())
+                }
                 (Told::Refused { line, reason }, _) => {
                     eprintln!("refused  {line}: {reason}");
                     Ok(())
