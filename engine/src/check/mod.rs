@@ -116,7 +116,7 @@ pub(crate) use ways::{Counted, Ways};
 
 pub(crate) use draw::BLENDS;
 pub(crate) use each::DOMAINS;
-pub(crate) use listed::unfinished;
+pub(crate) use listed::{expected_at, unfinished};
 pub(crate) use result::{FromOutside, check, takes_from_main};
 pub(crate) use signs::own_calls;
 pub(crate) use sizes::shown_behind;
