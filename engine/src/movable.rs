@@ -1,17 +1,29 @@
-//! What one moves of a program while it plays: its Controls and its triggers (`72-sources`), for whoever
-//! shows them, such as a window. A line with the name of one, as [`play`](crate::play) takes it, moves it.
+//! What one moves of a program while it plays: its Controls and its triggers (`72-sources`), its lists of cues and the
+//! keys of its desk (`99-cues`), for whoever shows them, such as a window. A line with the name of one, as
+//! [`play`](crate::play) takes it, moves it.
 
+use std::collections::BTreeMap;
+
+use crate::desk::Source;
+use crate::module::as_written;
 use crate::port::Post;
 use crate::read::apart;
+use crate::scope::{Parts, declared_name};
+use crate::session::Version;
 use crate::typeface::Faces;
 use crate::{Given, Program, Value, compute, module, passed, read_as_far, version};
 
-/// The Controls and the triggers of a program, each in the order of the text.
+/// What one can move of a program, the Controls, the triggers and the lists each in the order of the text.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Movable {
     pub controls: Vec<Control>,
     /// Their names.
     pub triggers: Vec<String>,
+    /// The names of the lists of cues: `(Go l)` goes on in one (CUE-15).
+    pub lists: Vec<String>,
+    /// The keys that do something, by the name that `KeyboardEvent.key` has for each, in lower case and `space` for the
+    /// space bar, each with the line that says it was pressed, such as `Desk (key :t)` (CUE-41, CUE-42).
+    pub keys: BTreeMap<String, String>,
 }
 
 /// A Control of a program.
@@ -23,6 +35,50 @@ pub struct Control {
     pub default: Option<Value>,
     /// The bounds of its `:range`, of the type of the `:default` (SRC-10); none where they have no value.
     pub range: Option<[Value; 2]>,
+    /// Every value it can take, in the order of the text, where the `:default` is an enum of the program of which no
+    /// case holds anything (ENUM-02); otherwise none, also where a line cannot name one of its cases.
+    pub choices: Vec<Choice>,
+}
+
+/// One of the values that a Control can take.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Choice {
+    pub value: Value,
+    /// How a line says it, as [`play`](crate::play) takes it: `(Sturm)`, or `(wetter/Sturm)` out of a module.
+    pub text: String,
+}
+
+impl Choice {
+    /// Those of a Control with this `:default`, as [`Control::choices`] has them.
+    fn all(version: &Version<'_>, default: &Value) -> Vec<Choice> {
+        let Value::Case { name, .. } = default else {
+            return Vec::new();
+        };
+        let types = version.scoped.types.iter();
+        let mut of_the_type = types.filter_map(|of| match &of.parts {
+            Parts::Enum(payloads) => {
+                let cases = of.names.parts.iter().zip(payloads).enumerate();
+                let own = cases.filter(|(case, _)| !of.meant_elsewhere.contains(case));
+                let own: Vec<(&String, &Vec<_>)> = own.map(|(_, of)| of).collect();
+                own.iter().any(|&(case, _)| case == name).then_some(own)
+            }
+            Parts::Record(_) => None,
+        });
+        let choices = of_the_type.next().and_then(|cases| {
+            let choices = cases.into_iter().map(|(case, holds)| {
+                let word = version.modules.types.get(case)?;
+                let mut value = Value::Case {
+                    name: case.clone(),
+                    payload: Vec::new(),
+                };
+                as_written(&mut value);
+                let text = format!("({word})");
+                holds.is_empty().then_some(Choice { value, text })
+            });
+            choices.collect()
+        });
+        choices.unwrap_or_default()
+    }
 }
 
 impl Movable {
@@ -57,22 +113,40 @@ impl Movable {
                 },
                 None => None,
             };
+            let mut default = match control.default {
+                Some(default) => computed(default)?.ok(),
+                None => None,
+            };
+            let choices = default.as_ref().map(|of| Choice::all(&version, of));
+            default.iter_mut().for_each(as_written);
             Some(Control {
                 name: control.name.clone(),
-                default: match control.default {
-                    Some(default) => computed(default)?.ok(),
-                    None => None,
-                },
+                default,
                 range,
+                choices: choices.unwrap_or_default(),
             })
         });
         let controls = controls.collect::<Option<_>>()?;
         let mut triggers: Vec<(&String, &usize)> = sources.triggers.iter().collect();
         triggers.sort_by_key(|&(_, output)| output);
         let triggers = triggers.into_iter().map(|(name, _)| name.clone());
+        let board = &sources.board;
+        let mut keys = BTreeMap::new();
+        for bind in &board.binds {
+            let Source::Key(key) = &bind.source else {
+                continue;
+            };
+            let mut tops = tree.tops().iter();
+            let desk = tops.find(|&&top| tree.children(top).contains(&bind.node))?;
+            let (_, desk) = declared_name(tree, *desk)?;
+            let name = key.strip_prefix(':')?;
+            keys.insert(name.to_string(), format!("{desk} (key {key})"));
+        }
         Some(Movable {
             controls,
             triggers: triggers.collect(),
+            lists: board.lists.iter().map(|of| of.name.clone()).collect(),
+            keys,
         })
     }
 }

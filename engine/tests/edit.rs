@@ -4,7 +4,9 @@
 
 use std::ops::Range;
 
-use fugator::edit::{Change, Gesture, Input, Place, Refusal, change};
+use fugator::edit::{Change, Gesture, Input, Place, Refusal, change, change_at};
+use fugator::files::rewrite;
+use fugator::project::{File, Project};
 use fugator::read::{Item, Tree, read};
 use fugator::{Outcome, Program, Recording, Value, run};
 
@@ -76,8 +78,8 @@ fn comments(text: &str) -> Vec<&str> {
     out
 }
 
-/// What holds for every change: the text can be read, all between its splices is as it was, and the
-/// ways of what moved lead to nodes.
+/// What holds for every change: the text can be read, all between its splices is as it was, the ways of
+/// what moved lead to nodes, and a name that the tool chose is bound where the change says it.
 fn keeps(old: &str, change: &Change) {
     let (mut again, mut at) = (String::new(), 0);
     for splice in &change.splices {
@@ -99,6 +101,20 @@ fn keeps(old: &str, change: &Change) {
             let nodes = tree(text);
             assert!(nodes.nodes().iter().any(|n| n.range() == *range), "{way:?}");
         }
+    }
+    let mut at = 0;
+    for kept in &change.kept {
+        assert!(at <= kept.to, "{:?}", change.kept);
+        at = kept.to + kept.from.len();
+        assert_eq!(old[kept.from.clone()], change.text[kept.to..at]);
+    }
+    let new = tree(&change.text);
+    for range in &change.named {
+        let binder = new.nodes().iter().position(|n| n.range() == *range);
+        let binder = new.place(binder.expect("a node"));
+        let name = &change.text[range.clone()];
+        assert!(binder.len() > 1, "{name} is bound in\n{}", change.text);
+        assert!(!tree(old).nodes().iter().any(|n| &old[n.range()] == name));
     }
 }
 
@@ -157,10 +173,18 @@ fn connect(from: &'static str, to: &'static str) -> Step {
     })
 }
 
+fn moves(from: &'static str, to: &'static str) -> Step {
+    step(move |text| Gesture::Move {
+        at: at(text, from),
+        to: input(text, to),
+    })
+}
+
 fn insert(marked: &'static str, node: &'static str) -> Step {
     step(move |text| Gesture::Insert {
         at: at(text, marked),
         node: node.into(),
+        hole: 0,
     })
 }
 
@@ -903,6 +927,42 @@ fn the_cases_of_a_cond_are_changed_as_they_are_written() {
     holds(SCENES, table);
 }
 
+/// A comment behind an expression that is gone stays in a line of its own. Where it would divide the text there, the
+/// gesture is refused, since nobody could read the text after it.
+#[test]
+fn no_comment_comes_to_divide_the_text() {
+    for (comment, is_refused) in [
+        (";; so", false),
+        (";;;; ===", false),
+        (";; ---- ", false),
+        (";; --- so", false),
+        (";; ---", true),
+        (";; ===", true),
+        (";;  === zweiter Teil ===", true),
+        (";; === swap 3", true),
+    ] {
+        let text = format!(
+            "(let [a (abs [0.5 {comment}\n              1.0])\n      b (cos 1.0)]\n  (list a b))"
+        );
+        let gesture = Gesture::Connect {
+            from: at(&text, "«(cos 1.0)»"),
+            to: input(&text, &format!("«[0.5 {comment}\n              1.0]»")),
+        };
+        match change(&text, &gesture) {
+            Ok(change) => {
+                assert!(!is_refused, "{}", change.text);
+                assert!(
+                    change
+                        .text
+                        .lines()
+                        .any(|line| line.trim() == comment.trim())
+                );
+            }
+            Err(why) => assert!(is_refused && why == Refusal::Divides, "{comment}: {why}"),
+        }
+    }
+}
+
 /// A gesture that would change what another name means, or that no text says, is refused.
 #[test]
 fn what_cannot_be_written_is_refused() {
@@ -954,8 +1014,19 @@ fn what_cannot_be_written_is_refused() {
         Gesture::Insert {
             at: at(LIGHT, "(weich «ziel»)"),
             node: "(sqrt 2.0)".into(),
+            hole: 0,
         },
         Refusal::Text("(sqrt 2.0)".into()),
+    );
+    refused(
+        LIGHT,
+        Gesture::Grow {
+            from: at(LIGHT, "\n      «ziel»  "),
+            at: at(LIGHT, "\n  «licht»)"),
+            node: "(sqrt _)".into(),
+            hole: 1,
+        },
+        Refusal::Text("(sqrt _)".into()),
     );
     let unname = |text: &str, marked: &str| Gesture::Unname {
         node: at(text, marked),
@@ -1498,7 +1569,7 @@ fn any(text: &str, chance: &mut Chance) -> Gesture {
         _ => None,
     });
     let types = names.map(|name| (name.to_string(), "Float".to_string()));
-    match chance.below(14) {
+    match chance.below(16) {
         0 => Gesture::Set {
             input: to,
             text: "(f 1.0 ; so\n   b)".into(),
@@ -1515,10 +1586,15 @@ fn any(text: &str, chance: &mut Chance) -> Gesture {
             name: None,
             node: chance.of(&["(* 0.5 _)", "(output wand _)"]).into(),
         },
-        6 => Gesture::Insert {
-            at: node,
-            node: chance.of(&["(sqrt _)", "(if a _ 0.0)"]).into(),
-        },
+        6 => {
+            let (new, hole) = NEW[chance.below(NEW.len())];
+            let new = new.into();
+            Gesture::Insert {
+                at: node,
+                node: new,
+                hole,
+            }
+        }
         7 => Gesture::Delete {
             node,
             through: [None, Some(1), Some(2)][chance.below(3)],
@@ -1536,10 +1612,297 @@ fn any(text: &str, chance: &mut Chance) -> Gesture {
             result: "Float".into(),
         },
         12 => Gesture::Dissolve { call: node },
+        13 => Gesture::Move { at: node, to },
+        14 => {
+            let (new, hole) = NEW[chance.below(NEW.len())];
+            let new = new.into();
+            Gesture::Grow {
+                from: node,
+                at: other,
+                node: new,
+                hole,
+            }
+        }
         _ => Gesture::Remark {
             node,
             text: "so".into(),
         },
+    }
+}
+
+/// New nodes, each with the hole that gets the wire.
+const NEW: [(&str, usize); 4] = [
+    ("(sqrt _)", 0),
+    ("(if a _ 0.0)", 0),
+    ("(mix _ _ 0.5)", 1),
+    ("(f (fn [x] _) _ :t _)", 2),
+];
+
+/// A new node into which a wire goes comes into the body where one lets go of the wire, and what was nested at the other
+/// end of it has a name afterwards. The wire goes into any hole of the node, and the others stay open.
+#[test]
+fn a_wire_leads_to_a_new_node() {
+    let grow = |from: &'static str, node: &'static str, hole| {
+        step(move |text| Gesture::Grow {
+            from: at(text, from),
+            at: at(text, "\n  «licht»)"),
+            node: node.into(),
+            hole,
+        })
+    };
+    let last = "licht  (* 8.0 (weich ziel))";
+    holds(
+        LIGHT,
+        vec![
+            case(
+                "from a node with a name",
+                &[(
+                    last,
+                    "licht  (* 8.0 (weich ziel))\n      max1   (max ziel _)",
+                )],
+                vec![grow("\n      «ziel»  ", "(max _ _)", 0)],
+            ),
+            case(
+                "into the second hole",
+                &[(
+                    last,
+                    "licht  (* 8.0 (weich ziel))\n      if1    (if _ nah 0.0)",
+                )],
+                vec![grow("«nah»    (<", "(if _ _ 0.0)", 1)],
+            ),
+            case(
+                "from a nested node",
+                &[(
+                    last,
+                    "weich1 (weich ziel)\n      licht  (* 8.0 weich1)\n      sqrt1  (sqrt weich1)",
+                )],
+                vec![grow("«(weich ziel)»", "(sqrt _)", 0)],
+            ),
+        ],
+    );
+}
+
+/// Where the new node goes into a body that stands before what it reads, that is bound before it, with what it needs.
+#[test]
+fn a_wire_leads_to_a_new_node_inside() {
+    let before = "\
+(let [a    (sin 0.5)
+      ys   (for-each [x (range 3)] (+ a 1.0))
+      half (* a 0.5)
+      b    (+ (cos half) 0.25)]
+  (+ b (sum ys)))
+";
+    let grow = |from: &'static str| {
+        step(move |text| Gesture::Grow {
+            from: at(text, from),
+            at: at(text, "«(+ a 1.0)»"),
+            node: "(max _ _)".into(),
+            hole: 0,
+        })
+    };
+    let rest = "\n      half (* a 0.5)\n      b    (+ (cos half) 0.25)]";
+    holds(
+        before,
+        vec![
+            case(
+                "from one before",
+                &[("(+ a 1.0)", "(let [max1 (max a _)] (+ a 1.0))")],
+                vec![grow("«a»    (")],
+            ),
+            case(
+                "from a name behind",
+                &[
+                    (rest, "]"),
+                    (
+                        "      ys ",
+                        "      half (* a 0.5)\n      b    (+ (cos half) 0.25)\n      ys ",
+                    ),
+                    ("(+ a 1.0)", "(let [max1 (max b _)] (+ a 1.0))"),
+                ],
+                vec![grow("«b»    (")],
+            ),
+            case(
+                "from a nested one behind",
+                &[
+                    (rest, "\n      b    (+ cos1 0.25)]"),
+                    (
+                        "      ys ",
+                        "      half (* a 0.5)\n      cos1 (cos half)\n      ys ",
+                    ),
+                    ("(+ a 1.0)", "(let [max1 (max cos1 _)] (+ a 1.0))"),
+                ],
+                vec![grow("«(cos half)»")],
+            ),
+        ],
+    );
+}
+
+/// A node on a wire takes it at any of its holes.
+#[test]
+fn a_wire_goes_through_any_hole() {
+    let through = |node: &'static str, hole| {
+        step(move |text| Gesture::Insert {
+            at: at(text, "(weich «ziel»)"),
+            node: node.into(),
+            hole,
+        })
+    };
+    holds(
+        LIGHT,
+        vec![
+            case(
+                "the second",
+                &[("weich ziel)", "weich (- 1.0 ziel))")],
+                vec![through("(- 1.0 _)", 0)],
+            ),
+            case(
+                "one behind others",
+                &[("weich ziel)", "weich (mix _ ziel (f _)))")],
+                vec![through("(mix _ _ (f _))", 1)],
+            ),
+        ],
+    );
+}
+
+/// A wire that is taken off one input goes in at another one with all that it takes of the value, and what was nested at
+/// the first is a node with a name afterwards. A `prev` looks back at whatever has a name, also at a later one (LET-03).
+#[test]
+fn a_wire_goes_from_one_input_to_another() {
+    let text = "(let [a (vec2 0.5 0.25)\n      b (* a.x (cos 0.5)) ; so\n      c (prev d 0.0)\n      d (+ b _)]\n  d)";
+    let case = |name, pieces: &[_], step| case(name, pieces, vec![step]);
+    holds(
+        text,
+        vec![
+            case(
+                "with what it takes",
+                &[("a.x", "_"), ("+ b _", "+ b a.x")],
+                moves("(* «a.x»", "(+ b «_»)"),
+            ),
+            case(
+                "over another one",
+                &[("a.x", "_"), ("+ b _", "+ a.x _")],
+                moves("(* «a.x»", "(+ «b» _)"),
+            ),
+            case(
+                "a nested node",
+                &[
+                    (
+                        "b (* a.x (cos 0.5)) ; so",
+                        "cos1 (cos 0.5)\n      b (* a.x _) ; so",
+                    ),
+                    ("+ b _", "+ b cos1"),
+                ],
+                moves("«(cos 0.5)»", "(+ b «_»)"),
+            ),
+            case(
+                "to a `prev`",
+                &[("+ b _", "+ _ _"), ("prev d", "prev b")],
+                moves("(+ «b» _)", "(prev «d» 0.0)"),
+            ),
+            case(
+                "off a `prev`",
+                &[("+ b _", "+ b d"), ("prev d", "prev _")],
+                moves("(prev «d» 0.0)", "(+ b «_»)"),
+            ),
+            case(
+                "a new wire to a `prev`, from a node without a name",
+                &[
+                    ("prev d", "prev cos1"),
+                    ("(cos 0.5)) ; so", "cos1) ; so"),
+                    ("\n      b", "\n      cos1 (cos 0.5)\n      b"),
+                ],
+                connect("«(cos 0.5)»", "(prev «d» 0.0)"),
+            ),
+        ],
+    );
+    // Nothing else than a name can stand there.
+    let field = moves("(* «a.x»", "(prev «d» 0.0)")(text);
+    assert_eq!(change(text, &field), Err(Refusal::Name("a.x".into())));
+    // The name goes, and what only stood for it has a hole.
+    let text = "(let [a (cos 0.5)\n      b a]\n  (+ b _))";
+    let of_a_name = moves("b «a»", "(+ b «_»)")(text);
+    let new = change(text, &of_a_name).expect("a change");
+    assert_eq!(
+        new.text,
+        text.replace("b a", "b _").replace("+ b _", "+ b a")
+    );
+}
+
+/// A value that one draws to where it stands stays there, without a name.
+#[test]
+fn what_is_there_already_changes_nothing() {
+    let text = "(+ (sin 1.0) _)";
+    for marked in ["(+ «(sin 1.0)»", "«_»)"] {
+        for gesture in [connect(marked, marked), moves(marked, marked)] {
+            let change = change(text, &gesture(text)).expect("a change");
+            assert_eq!((&change.text[..], change.splices.len()), (text, 0));
+        }
+    }
+}
+
+/// A name that nothing in the text binds, such as one of a `Control`, means the same where a wire takes it. Where another
+/// thing has that name, the gesture is refused.
+#[test]
+fn a_name_from_outside_is_not_caught() {
+    let text = "(list (+ licht 1) (let [licht 2] (+ _ licht)) (+ _ 3))";
+    let to = |end| connect("(+ «licht» 1)", end)(text);
+    let caught = change(text, &to("(+ «_» licht)"));
+    assert_eq!(caught, Err(Refusal::Taken("licht".into())));
+    let free = change(text, &to("(+ «_» 3)")).expect("a change");
+    assert_eq!(free.text, text.replace("(+ _ 3)", "(+ licht 3)"));
+}
+
+/// A gesture in one module of a text is the gesture in that module alone: the others stay as they are, and all that the
+/// change names stands in the whole text. In a text of several versions nothing is written.
+#[test]
+fn a_gesture_counts_in_its_module() {
+    let modules = [
+        "(module a)\n(defop f [(x Float)] -> Float (sin x)) ; ä\n",
+        LIGHT,
+        "(sin (cos 0.5))",
+    ];
+    let text = modules.join("\n;; ---\n");
+    let mut chance = Chance(3);
+    let (mut written, mut named) = (0, 0);
+    for (k, module) in modules.iter().enumerate() {
+        let begins: usize = modules[..k]
+            .iter()
+            .map(|of| of.len() + "\n;; ---\n".len())
+            .sum();
+        for _ in 0..200 {
+            let gesture = any(module, &mut chance);
+            let within = begins + chance.below(module.len());
+            let (alone, whole) = (change(module, &gesture), change_at(&text, within, &gesture));
+            let (alone, whole) = match (alone, whole) {
+                (Ok(alone), Ok(whole)) => (alone, whole),
+                (alone, whole) => {
+                    assert_eq!(alone, whole);
+                    continue;
+                }
+            };
+            let mut others = modules.map(String::from);
+            others[k].clone_from(&alone.text);
+            // What a gesture puts behind the last line of a module stands before the line between the two.
+            assert_eq!(
+                whole.text.replace("\n\n;; ---", "\n;; ---"),
+                others.join("\n;; ---\n").replace("\n\n;; ---", "\n;; ---")
+            );
+            keeps(&text, &whole);
+            assert_eq!(ways(module, &alone), ways(&text, &whole));
+            let names = |of: &Change| {
+                let names = of.named.iter().map(|at| of.text[at.clone()].to_string());
+                names.collect::<Vec<_>>()
+            };
+            assert_eq!(names(&alone), names(&whole));
+            named += whole.named.len();
+            written += 1;
+        }
+    }
+    assert!(written > 150 && named > 20, "{written} {named}");
+    let versions = text.replacen(";; ---", ";; === swap 3", 1);
+    let gesture = Gesture::Disconnect { at: vec![0, 1] };
+    for at in [0, versions.len() - 1] {
+        assert_eq!(change_at(&versions, at, &gesture), Err(Refusal::Several));
     }
 }
 
@@ -1574,6 +1937,67 @@ fn no_gesture_breaks_a_text() {
         }
     }
     assert!(written > 1000, "{written} gestures were written");
+}
+
+/// The same in a file of a module, where a comment such as `;; ===` divides nothing: it keeps its words wherever it goes,
+/// and what the file holds after a gesture is what the project holds that shows it, so that the next one can be written.
+#[test]
+fn a_file_of_a_module_takes_one_gesture_after_another() {
+    let folder = std::env::temp_dir().join(format!("fugator-edit-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("farben.fuga");
+    let project = |text: &str| {
+        let file = |name: &str, text: &str| File {
+            name: name.into(),
+            text: text.into(),
+        };
+        let show = file("show.fuga", "(use farben)\n(sin 0.5)");
+        Project::new(show, vec![file("farben.fuga", text)]).unwrap()
+    };
+    let shown = |of: &Project| of.files().map(|of| of.text.clone()).collect::<Vec<_>>();
+    let mut chance = Chance(5);
+    let mut written = 0;
+    for start in [LIGHT, DESK, COUNTERS, CLOSE] {
+        let mut start = format!("(module farben)\n{start}");
+        let own = comments(&start).into_iter().map(String::from);
+        for (k, comment) in own.collect::<Vec<_>>().iter().enumerate() {
+            let words = [";; ===", ";; ---", ";; === swap 3"][k % 3];
+            start = start.replacen(comment, words, 1);
+        }
+        start = start.replacen("(let [", "(let [;; ---\n ", 1);
+        start = start.replacen("\n  (", "\n  ;; === so\n  (", 3);
+        for _ in 0..20 {
+            std::fs::write(&path, &start).unwrap();
+            let mut now = project(&start);
+            for _ in 0..30 {
+                let files = shown(&now);
+                let begins = now.written().len() - files[1].len();
+                let gesture = any(&files[1], &mut chance);
+                let Ok(change) = change_at(now.written(), begins, &gesture) else {
+                    continue;
+                };
+                let Some(after) = now.after(&change.splices) else {
+                    continue;
+                };
+                let (was, is) = rewrite(&path, &files[1], &after.splices).unwrap();
+                let mut left = comments(&is);
+                for comment in comments(&was) {
+                    let place = left.iter().position(|other| *other == comment);
+                    let is_gone = matches!(gesture, Gesture::Remark { .. });
+                    if let Some(place) = place {
+                        left.swap_remove(place);
+                    } else {
+                        assert!(is_gone, "{gesture:?} loses {comment} in\n{was}\n{is}");
+                    }
+                }
+                assert_eq!(shown(&project(&is)), shown(&after.project), "{gesture:?}");
+                now = after.project;
+                written += 1;
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&folder);
+    assert!(written > 300, "{written} gestures were written");
 }
 
 /// A program whose brackets touch, with a chain, lists, a binding without a name, and a definition

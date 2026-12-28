@@ -21,7 +21,7 @@ use crate::stored::Stored;
 const JOURNAL: &str = "journal";
 
 /// The words of a declaration `Stored` (STORE-11).
-const WORDS: [&str; 4] = [":type", ":else", ":file", ":was"];
+pub(super) const WORDS: [&str; 4] = [":type", ":else", ":file", ":was"];
 
 impl Walk<'_, '_> {
     /// Notes the name in a `Stored` on the top level before the walk begins: a `(stored x)` may stand
