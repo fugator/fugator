@@ -199,14 +199,17 @@ impl Tube {
         self.bound.is_there()
     }
 
-    /// This piece where every step with it gives a number. One so short that its ends are the same but for the last digits
-    /// of the steps to them, as in a stroke that is a point, has them in one place. None for any other one.
+    /// This piece where every step with it gives a number. One that is shorter than the last digit of the way there from the
+    /// eye, as in a stroke that is nearly a point, has its ends in one place. None for any other one.
     pub(super) fn or_a_point(&self, rays: &Rays) -> Option<Tube> {
         if self.is_certain() {
             return Some(self.clone());
         }
         let ([place, other], widths) = (self.piece.ends, self.piece.widths);
-        if !is_short(place, other) {
+        let away = vector::minus(place, rays.view.eye).map(f32::abs);
+        let digit = away[0].max(away[1]).max(away[2]) * (f32::EPSILON / 2.0);
+        let along = vector::minus(other, place);
+        if !is_short(place, other) || along.iter().any(|x| x.abs() > digit) {
             return None;
         }
         let point = Piece {
@@ -261,8 +264,8 @@ impl Tube {
         self.piece.least(&self.fixed.gap(ray), view, ray).gap <= 0.0
     }
 
-    /// Whether the least gap of a ray is so near 0 that the steps to it may give another sign: the places that these compute
-    /// with are off by at most `off` of their size.
+    /// Whether the least gap of a ray is so near 0 that it may have another sign where the places are off by at most `off` of
+    /// their size, as in [`Tube::or_a_point`].
     pub(super) fn is_near_the_edge(&self, view: &View, ray: V3, off: f64) -> bool {
         let gap = f64::from(self.piece.least(&self.fixed.gap(ray), view, ray).gap);
         let [a, b] = self.piece.ends;

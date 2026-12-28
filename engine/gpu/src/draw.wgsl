@@ -1,5 +1,8 @@
 // Which probes of a texel the shapes of a drawing cover (DRAW-40, DRAW-41, DRAW-53), and how their values mix there
 // (DRAW-42 to DRAW-44). `fugator::drawing::Sheet` says how the numbers lie that this reads. A workgroup computes a tile.
+//
+// Only whole vectors are written, no component that is a number the shader computes: the compiler of Windows then writes out
+// each loop around it round by round, and gives up at the lists.
 
 // The probes that mix, and the middle of the texel, which is one more where a field of the target asks for it.
 const SIXTEEN = 0xffffu;
@@ -20,7 +23,10 @@ fn color_at(at: u32) -> vec4f { return vec4f(three(at), number(at + 3u)); }
 fn column_at(texel: vec2u, n: u32) -> u32 { return RAYS + 4u * (PLACES * texel.x + n); }
 fn row_at(texel: vec2u, n: u32) -> u32 { return RAYS + 4u * (PLACES * (given[2] + texel.y) + n); }
 fn ray(texel: vec2u, probe: vec2u) -> vec3f {
-  return three(column_at(texel, probe.x) + 1u) + three(row_at(texel, probe.y) + 1u);
+  return stays(three(column_at(texel, probe.x) + 1u) + three(row_at(texel, probe.y) + 1u));
+}
+fn place(texel: vec2u, probe: vec2u) -> vec2f {
+  return vec2f(number(column_at(texel, probe.x)), number(row_at(texel, probe.y)));
 }
 fn in_texel(n: u32) -> vec2u { return select(vec2u(n % 4u, n / 4u), vec2u(4u, 4u), n == 16u); }
 
@@ -29,29 +35,24 @@ fn in_texel(n: u32) -> vec2u { return select(vec2u(n % 4u, n / 4u), vec2u(4u, 4u
 // with the sum would round one of them and not the other, and that keeps `rounded` from it.
 fn height_over(edge: u32, at: vec2f) -> f32 {
   let normal = vec2f(number(edge), number(edge + 1u));
-  let a = at - vec2f(number(edge + 2u), number(edge + 3u));
-  let b = at - vec2f(number(edge + 4u), number(edge + 5u));
+  // The ways from two places at the edge, each with what lies between that place and the edge.
+  let a = vec3f(at - vec2f(number(edge + 2u), number(edge + 3u)), number(edge + 4u));
+  let b = vec3f(at - vec2f(number(edge + 5u), number(edge + 6u)), number(edge + 7u));
   let way = select(a, b, abs(b.x) + abs(b.y) < abs(a.x) + abs(a.y));
-  return rounded(normal.x * way.x) + rounded(normal.y * way.y);
+  return rounded(rounded(normal.x * way.x) + rounded(normal.y * way.y)) + way.z;
 }
 
 // The probes that a triangle covers.
 fn by_a_triangle(part: u32, texel: vec2u) -> u32 {
-  var xs: array<f32, PLACES>;
-  var ys: array<f32, PLACES>;
-  for (var n = 0u; n < PLACES; n++) {
-    xs[n] = number(column_at(texel, n));
-    ys[n] = number(row_at(texel, n));
-  }
-  let middle = vec2f(xs[4], ys[4]);
+  let middle = place(texel, vec2u(4u));
   // Half a texel.
-  let room = (vec2f(xs[3], ys[3]) - vec2f(xs[0], ys[0])) * (2.0 / 3.0);
+  let room = (place(texel, vec2u(3u)) - place(texel, vec2u(0u))) * (2.0 / 3.0);
   var probes = ALL;
   let edges = given[part + 1u];
   for (var k = 0u; k < edges && probes != 0u; k++) {
-    let edge = part + 28u + 7u * k;
-    let is_turned = (given[edge + 6u] & 1u) != 0u;
-    let holds = (given[edge + 6u] & 2u) != 0u;
+    let edge = part + 28u + 9u * k;
+    let is_turned = (given[edge + 8u] & 1u) != 0u;
+    let holds = (given[edge + 8u] & 2u) != 0u;
     // The probes lie within 3/8 of a texel from its middle, so they lie on one side with it where it is farther away.
     let height = height_over(edge, middle);
     if abs(height) > abs(number(edge)) * room.x + abs(number(edge + 1u)) * room.y {
@@ -60,8 +61,7 @@ fn by_a_triangle(part: u32, texel: vec2u) -> u32 {
     }
     var here = 0u;
     for (var n = 0u; n < PROBES; n++) {
-      let at = in_texel(n);
-      let height = height_over(edge, vec2f(xs[at.x], ys[at.y]));
+      let height = height_over(edge, place(texel, in_texel(n)));
       if select((height > 0.0) != is_turned, holds, height == 0.0) { here |= 1u << n; }
     }
     probes &= here;
@@ -69,16 +69,30 @@ fn by_a_triangle(part: u32, texel: vec2u) -> u32 {
   return probes;
 }
 
+// With a normal as short as this, of a triangle with sides of some 10⁻⁷, products get lost that count for its colour and its
+// depth.
+const LEAST_SQUARE = 8.0779357e-28;
+
+// How deep a ray meets the plane of a triangle (DRAW-47).
+fn depth_in(part: u32, ray: vec3f) -> f32 {
+  is_lost |= number(part + 6u) < LEAST_SQUARE;
+  return ratio(number(part + 2u), product(three(part + 3u), ray));
+}
+
 // The shares of the corners of a triangle where the ray through the middle of a texel meets its plane (DRAW-35).
 fn shares_of(part: u32, texel: vec2u) -> vec3f {
   let middle = ray(texel, vec2u(4u, 4u));
   let normal = three(part + 3u);
-  let at = three(6u) + middle * (number(part + 2u) / dot(normal, middle));
+  let at = seen_at(middle, depth_in(part, middle));
   let whole = number(part + 6u);
-  let a = three(part + 7u) - at;
-  let b = three(part + 10u) - at;
-  let c = three(part + 13u) - at;
-  return vec3f(dot(normal, cross(b, c)), dot(normal, cross(c, a)), dot(normal, cross(a, b))) / whole;
+  let a = stays(three(part + 7u) - at);
+  let b = stays(three(part + 10u) - at);
+  let c = stays(three(part + 13u) - at);
+  return vec3f(
+    ratio(product(normal, crossed(b, c)), whole),
+    ratio(product(normal, crossed(c, a)), whole),
+    ratio(product(normal, crossed(a, b)), whole),
+  );
 }
 
 // A straight piece of a stroke: its ends as seen from the eye, and its widths there.
@@ -87,44 +101,6 @@ struct Piece {
   b: vec3f,
   wide_a: f32,
   wide_b: f32,
-}
-
-// The gap between the piece and the ray at these places on them (DRAW-52).
-fn gap_at(piece: Piece, ray: vec3f, s: f32, t: f32) -> f32 {
-  let from_eye = piece.a + (piece.b - piece.a) * s - three(6u);
-  let apart = from_eye - ray * t;
-  let half = (piece.wide_a + (piece.wide_b - piece.wide_a) * s) * 0.5;
-  return dot(apart, apart) - half * half;
-}
-
-// Whether the least gap is at most 0 (DRAW-53, ADR-0094 P22 no. 5).
-fn meets(piece: Piece, ray: vec3f) -> bool {
-  let near = number(9u);
-  let far = number(10u);
-  let to = piece.a - three(6u);
-  let along = piece.b - piece.a;
-  let half = piece.wide_a * 0.5;
-  let grows = (piece.wide_b - piece.wide_a) * 0.5;
-  let ss = dot(along, along) - grows * grows;
-  let gs = dot(to, along) - half * grows;
-  let st = -dot(along, ray);
-  let tt = dot(ray, ray);
-  let gt = -dot(to, ray);
-  if ss > 0.0 {
-    let whole = ss * tt - st * st;
-    if whole > 0.0 {
-      let s = (st * gt - tt * gs) / whole;
-      let t = (st * gs - ss * gt) / whole;
-      if s >= 0.0 && s <= 1.0 && t >= near && t <= far { return gap_at(piece, ray, s, t) <= 0.0; }
-    }
-  }
-  if gap_at(piece, ray, 0.0, clamp(-gt / tt, near, far)) <= 0.0 { return true; }
-  if gap_at(piece, ray, 1.0, clamp(-(st + gt) / tt, near, far)) <= 0.0 { return true; }
-  if ss > 0.0 {
-    if gap_at(piece, ray, clamp(-(st * near + gs) / ss, 0.0, 1.0), near) <= 0.0 { return true; }
-    if gap_at(piece, ray, clamp(-(st * far + gs) / ss, 0.0, 1.0), far) <= 0.0 { return true; }
-  }
-  return false;
 }
 
 fn piece_at(at: u32) -> Piece { return Piece(three(at), three(at + 4u), number(at + 3u), number(at + 7u)); }
@@ -155,7 +131,8 @@ fn by_a_piece(at: u32, texel: vec2u, middle: vec3f, open: u32) -> u32 {
   }
   var probes = 0u;
   for (var n = 0u; n < PROBES; n++) {
-    if (open & (1u << n)) != 0u && meets(piece, ray(texel, in_texel(n))) { probes |= 1u << n; }
+    if (open & (1u << n)) == 0u { continue; }
+    if is_met(piece, ray(texel, in_texel(n))) { probes |= 1u << n; }
   }
   return probes;
 }
@@ -212,14 +189,14 @@ fn point_of(entry: Entry, middle: vec3f) -> Point {
   let piece = piece_at(given[nearest]);
   let s = least.y;
   let away = stays(seen_at(middle, depth) - on_the_way(piece.a, piece.b, s));
-  let far = length(away);
+  let far = square_root(product(away, away));
   let at = entry.part + 4u + 5u * ((given[nearest] - given[entry.part + 1u]) / OF_A_PIECE);
-  let way = number(at + 4u) + (number(at + 9u) - number(at + 4u)) * s;
+  let way = rounded(number(at + 4u) + times(rounded(number(at + 9u) - number(at + 4u)), s));
   let whole = number(entry.part + 3u);
   var point: Point;
-  point.color = color_at(at) + (color_at(at + 5u) - color_at(at)) * s;
-  if whole != 0.0 { point.share = way / whole; }
-  if far != 0.0 { point.normal = away / far; }
+  point.color = all_stay(color_at(at) + all_stay(all_stay(color_at(at + 5u) - color_at(at)) * s));
+  if whole != 0.0 { point.share = ratio(way, whole); }
+  if far != 0.0 { point.normal = vec3f(ratio(away.x, far), ratio(away.y, far), ratio(away.z, far)); }
   return point;
 }
 
@@ -253,8 +230,10 @@ var<private> last: array<vec4u, SOME_LASTS>;
 fn mixed(field: u32, onto: vec4f) -> vec4f {
   let mixes = value[field];
   switch given[5] {
-    case 0u: { return select(mixes, mixes + onto * (1.0 - mixes.a), field < COLORS); }
-    case 1u: { return onto + mixes; }
+    case 0u: {
+      return select(mixes, all_stay(mixes + all_stay(onto * rounded(1.0 - mixes.a))), field < COLORS);
+    }
+    case 1u: { return all_stay(onto + mixes); }
     case 2u: { return select(mixes, onto, mixes < onto); }
     default: { return mixes; }
   }
@@ -281,7 +260,7 @@ fn mean(field: u32) -> vec4f {
   // The sum of sixteen times the same number of binary16 is exact, and that of others is not.
   if is_one && field < COLORS { return all[field]; }
   var sum = select(each[field][0], all[field], is_one);
-  for (var n = 1u; n < 16u; n++) { sum += select(each[field][n], all[field], is_one); }
+  for (var n = 1u; n < 16u; n++) { sum = all_stay(sum + select(each[field][n], all[field], is_one)); }
   return sum * 0.0625;
 }
 
@@ -328,10 +307,9 @@ fn nearer_shape(first: u32, end: u32, texel: vec2u, middle: vec3f) -> u32 {
     if given[entry.part] == 1u {
       probes = ALL;
       if (given[at] & WHOLE) == 0u { probes = by_a_triangle(entry.part, texel); }
-      let normal = three(entry.part + 3u);
       for (var n = 0u; n < PROBES; n++) {
         if (probes & (1u << n)) != 0u {
-          least[n] = ratio(number(entry.part + 2u), product(normal, ray(texel, in_texel(n))));
+          least[n] = depth_in(entry.part, ray(texel, in_texel(n)));
         }
       }
     } else {
@@ -427,4 +405,5 @@ fn compute(
     mix_into(probes);
   }
   give(lane, lanes);
+  if is_lost { atomicStore(&said[0], 1u); }
 }

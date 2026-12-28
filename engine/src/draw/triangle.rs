@@ -65,12 +65,6 @@ impl Triangle {
         [&both[..1], &normal, &both[1..], self.corners.as_flattened()].concat()
     }
 
-    /// Whether its corners span a plane, by the steps to its normal.
-    pub(super) fn has_a_plane(&self) -> bool {
-        let normal = self.plane.normal;
-        vector::dot(normal, normal).is_normal()
-    }
-
     /// The share of each corner in the value of a texel, where the ray through its middle meets the plane:
     /// that of the triangle opposite the corner (DRAW-35).
     pub(crate) fn shares(&self, texel: [usize; 2], rays: &Rays) -> [f32; 3] {

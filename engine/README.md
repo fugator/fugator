@@ -323,8 +323,10 @@ of it (`src/draw/sheet.rs`). The device asks only for probes near an edge, and m
 may lie on the other side of an edge than on the CPU (GPU-90), but two triangles at one edge never leave a gap (GPU-94).
 How far away a shape is under `:depth true`, and to which point of its curve a texel belongs, the device computes with the
 digits that the CPU has, so that of two shapes the same one is in front. What the picture is drawn into and the picture
-stay on the device. All other drawings the CPU draws, too: texts, those whose `:fragment` is nothing for a device, such as
-one with a `readback`, and what is too large for the device or for a number of binary32. Then what is drawn into comes from
+stay on the device. To cover a texel there counts no steps, so with a device a picture can come out where the CPU alone
+stops at its steps. What a device gets has an end of its own, eight million words of lists for the tiles; what needs more,
+the CPU draws. All other drawings the CPU draws, too: texts, those whose `:fragment` is nothing for a device, such as one
+with a `readback`, and what is too large for the device or for a number of binary32. Then what is drawn into comes from
 the device before that, and so does a raster that a slot reads, and the picture goes to the device where a kernel reads it.
 That way costs time for each picture; [gpu/README.md](gpu/README.md) says how much.
 

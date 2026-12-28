@@ -485,7 +485,7 @@ fn find_value(entry: Entry, texel: vec2u, middle: vec3f) {
   }
   let shares = shares_of(entry.part, texel);
   let at = entry.part + 16u;
-  value[0] = color_at(at) * shares.x + color_at(at + 4u) * shares.y + color_at(at + 8u) * shares.z;
+  value[0] = between(shares, color_at(at), color_at(at + 4u), color_at(at + 8u));
 }
 ";
 
@@ -493,7 +493,7 @@ fn find_value(entry: Entry, texel: vec2u, middle: vec3f) {
 pub(crate) fn taken(raster: usize, takes: Takes) -> What {
     let begins = in_the_table(raster, 0);
     match takes {
-        Takes::Between => What::Rounded(format!("rounded(dot(three({begins} + first), shares))")),
+        Takes::Between => What::Rounded(format!("product(shares, three({begins} + first))")),
         Takes::First => What::Word(format!("given[{begins} + first]")),
         Takes::Element => What::Word(format!("given[{begins} + element]")),
         Takes::Point(part @ ..4) => What::Computed(format!("there.color[{part}]")),
