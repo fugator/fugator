@@ -186,7 +186,7 @@ impl Loud {
 
     fn kernel(&mut self, from: u32) -> Arc<Kernel> {
         let kernel = self.kernels.entry(from);
-        Arc::clone(kernel.or_insert_with(|| Arc::new(Kernel::of(from, self.rate))))
+        Arc::clone(kernel.or_insert_with(|| Kernel::between(from, self.rate)))
     }
 }
 

@@ -354,6 +354,18 @@ fn a_microphone_that_is_gone_is_silent_for_an_island() {
     }
 }
 
+/// PORT-03: as events a port brings one for each `send`, and a microphone sends nothing; so it makes no difference to that
+/// whether it hears.
+#[test]
+fn a_microphone_brings_no_events() {
+    let counted = "(* 0.5 (float (count audio)))";
+    let text = hears(CLOCK, "", counted).replace(":from mic", ":from mic :read :all");
+    assert!(text.contains(":read :all"));
+    let hears = heard(&hummed_at(&text, &[], None, 24), "boxen");
+    assert!(!hears.is_empty());
+    assert_eq!(hears, heard(&played(&text, &[], None, 24), "boxen"));
+}
+
 /// Over a swap an island hears on without a gap; a microphone that is another one now says nothing before the host has
 /// opened it (DEVICE-54).
 #[test]

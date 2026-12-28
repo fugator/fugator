@@ -1,9 +1,14 @@
 //! Samples between the samples of a file: a sound of one rate at a device of another one, and a little faster or slower.
 
 use std::f64::consts::PI;
+use std::sync::{Arc, Mutex, Weak};
+
+use crate::locked;
 
 /// How many samples count on each side of a place, of a sound that has no more of them than the device.
 const HALF: usize = 16;
+/// And how many at the most. So for a rate lower than one in 128 samples some of what is too high for it is left.
+const LONGEST: usize = 2_048;
 /// For how many places between two samples the weights are computed; between these they go in a straight line.
 const PHASES: usize = 512;
 /// How steep the window of Kaiser is: what does not belong there is more than 90 dB below.
@@ -16,7 +21,8 @@ pub(crate) struct Kernel {
     pub(crate) half: usize,
     /// The other rate is no lower, so that at a sample of the first one stands just that.
     pub(crate) keeps: bool,
-    /// For each place between two samples the weights of `2 * half` of them; the last row is that of the next one.
+    /// For so many places between two samples the weights of `2 * half` of them; a last row is that of the next one.
+    phases: usize,
     weights: Vec<f32>,
 }
 
@@ -24,11 +30,14 @@ impl Kernel {
     /// From a rate to another one, both in samples per second.
     pub(crate) fn of(from: u32, to: u32) -> Kernel {
         // A device with fewer samples does not play what lies above half its rate.
-        let part = (f64::from(to) / f64::from(from)).min(1.0);
+        let part = f64::from(to) / f64::from(from);
+        let part = part.clamp(HALF as f64 / LONGEST as f64, 1.0);
         let half = (HALF as f64 / part).ceil() as usize;
-        let mut weights = Vec::with_capacity((PHASES + 1) * 2 * half);
-        for phase in 0..=PHASES {
-            let place = phase as f64 / PHASES as f64;
+        // The more samples count, the less their weights change from one place to the next.
+        let phases = (PHASES as f64 * part).ceil() as usize;
+        let mut weights = Vec::with_capacity((phases + 1) * 2 * half);
+        for phase in 0..=phases {
+            let place = phase as f64 / phases as f64;
             let weight = |k: usize| {
                 let far = k as f64 + 1.0 - half as f64 - place;
                 sinc(far * part) * window(far / half as f64)
@@ -40,15 +49,30 @@ impl Kernel {
         Kernel {
             half,
             keeps: from <= to,
+            phases,
             weights,
         }
+    }
+
+    /// The same, computed once for all who have it at the same time.
+    pub(crate) fn between(from: u32, to: u32) -> Arc<Kernel> {
+        static KERNELS: Mutex<Vec<([u32; 2], Weak<Kernel>)>> = Mutex::new(Vec::new());
+        let mut kernels = locked(&KERNELS);
+        kernels.retain(|(_, kernel)| kernel.strong_count() > 0);
+        let here = kernels.iter().find(|(rates, _)| *rates == [from, to]);
+        if let Some(kernel) = here.and_then(|(_, kernel)| kernel.upgrade()) {
+            return kernel;
+        }
+        let kernel = Arc::new(Kernel::of(from, to));
+        kernels.push(([from, to], Arc::downgrade(&kernel)));
+        kernel
     }
 
     /// The sample at this part of the way from the sample `half - 1` of these to the next one.
     pub(crate) fn at(&self, samples: &[[f32; 2]], place: f64) -> [f32; 2] {
         let count = 2 * self.half;
-        let phase = place * PHASES as f64;
-        let row = (phase as usize).min(PHASES - 1);
+        let phase = place * self.phases as f64;
+        let row = (phase as usize).min(self.phases - 1);
         let on = (phase - row as f64) as f32;
         let (first, second) = self.weights[row * count..][..2 * count].split_at(count);
         let mut sums = [[0.0f32; 2]; 8];
@@ -101,7 +125,7 @@ mod tests {
     fn far(from: u32, to: u32, hertz: f64) -> f64 {
         let kernel = Kernel::of(from, to);
         let sine = |seconds: f64| (2.0 * PI * hertz * seconds).sin();
-        let samples: Vec<[f32; 2]> = (0..20_000)
+        let samples: Vec<[f32; 2]> = (0..24_000)
             .map(|k| [sine(f64::from(k) / f64::from(from)) as f32, 0.0])
             .collect();
         let mut far = 0.0f64;
@@ -128,6 +152,20 @@ mod tests {
         let kernel = Kernel::of(48_000, 48_000);
         let samples: Vec<[f32; 2]> = (0..32).map(|k| [k as f32, 1.0]).collect();
         assert_eq!(kernel.at(&samples, 0.0), [15.0, 1.0]);
+    }
+
+    /// An island may have very few ticks in a second, and it computes with the others of the show.
+    #[test]
+    fn a_rate_much_lower_takes_no_more_room() {
+        let most = Kernel::of(48_000, 48_000).weights.len();
+        for rate in [1, 7, 60, 480, 8_000] {
+            let kernel = Kernel::of(48_000, rate);
+            assert!(kernel.half <= LONGEST && kernel.weights.len() <= 2 * most);
+            assert!((kernel.at(&vec![[1.0; 2]; 2 * kernel.half], 0.3)[0] - 1.0).abs() < 1e-5);
+        }
+        assert!(far(48_000, 4_800, 440.0) < 1e-4);
+        let kernel = Kernel::between(7, 8);
+        assert!(Arc::ptr_eq(&kernel, &Kernel::between(7, 8)));
     }
 
     #[test]

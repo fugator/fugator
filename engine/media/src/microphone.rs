@@ -158,8 +158,9 @@ impl Microphone for Open {
 
     fn samples(&mut self, of: Stretch) -> Vec<[f32; 2]> {
         let at_once = self.at_once();
+        let island = (of.rate, of.block);
         self.later
-            .samples(seconds(of.at), of.rate, of.count, at_once)
+            .samples(seconds(of.at), of.count, island, at_once)
     }
 
     fn problem(&mut self) -> Option<String> {

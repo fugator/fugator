@@ -1385,11 +1385,14 @@ impl Turn<'_> {
     }
 
     /// The sample that this tick reads of a microphone, if this output brings those of one that hears (DEVICE-20). One
-    /// that is gone for the program is silent (DEVICE-43).
-    fn hears_now(&self, scoped: &Scoped, output: usize, owner: Owner) -> Option<Value> {
-        let Owner::Device(device) = owner else {
+    /// that is gone for the program is silent (DEVICE-43), and as events there is none, as nobody sends one (PORT-03).
+    fn hears_now(&self, scoped: &Scoped, read: &Read, output: usize) -> Option<Value> {
+        let Owner::Device(device) = scoped.outside.outputs[output].owner else {
             return None;
         };
+        if read.events {
+            return None;
+        }
         let is_stereo = matches!(self.elements[output], Some(Declared::Vector(_)));
         let heard = &self.post.microphones;
         let sample = heard.at(self.owner, output, self.k, is_stereo);
@@ -1407,7 +1410,7 @@ impl Turn<'_> {
     ) -> Result<Option<Column>, &'static str> {
         let output = read.output.expect("the checker saw the output");
         let of = &scoped.outside.outputs[output];
-        if let Some(sample) = self.hears_now(scoped, output, of.owner) {
+        if let Some(sample) = self.hears_now(scoped, read, output) {
             return Ok(Some(Column::of(&sample, active, &[])));
         }
         let letters = &self.post.letters[output];

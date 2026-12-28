@@ -1,6 +1,7 @@
 //! What a microphone hears, for the islands that compute with its samples (DEVICE-20). They ask for the next ones tick by
 //! tick, a little ahead of their time, and the device brings many at once. So each comes a little later than it was
-//! heard: as late as it takes for none to be missing, and no later.
+//! heard: as late as it takes for none to be missing, and no later. That is another time for one that computes many at
+//! once than for one that computes few.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
@@ -16,44 +17,56 @@ const LOOKS: usize = 20;
 /// that is a thirtieth of a semitone.
 const EVENS: f64 = 2.0;
 const TURNS: f64 = 0.002;
-/// Where it is later than it takes by so many seconds, it does not catch up but jumps.
+/// Where it has been later than it takes by so many seconds for a while, it does not catch up but jumps.
 const FAR: f64 = 0.1;
+const WHILE: usize = 4;
 /// A device from which nothing has come for so many seconds is silent.
 const WAITS: f64 = 0.05;
 /// How many seconds of samples it keeps: a tick may be late.
 const KEEPS: f64 = 10.0;
 
-/// The samples of a microphone.
+/// The samples of a microphone, and who listens to them.
 pub(crate) struct Later {
+    heard: Heard,
+    /// The islands, by their rate and by how many samples they compute at once: those with the same ones hear the same.
+    ears: HashMap<(u32, usize), Ear>,
+}
+
+/// What it has heard, and how many samples before these are gone.
+struct Heard {
     /// How many it hears in a second.
     rate: f64,
-    /// What it has heard, and how many samples before these are gone.
     samples: VecDeque<[f32; 2]>,
     gone: u64,
-    /// Which of them belong to which time, the ways that come later behind the others.
+}
+
+/// What an island hears of it.
+struct Ear {
+    kernel: Arc<Kernel>,
+    /// Which samples belong to which time, the ways that come later behind the others.
     ways: VecDeque<Way>,
-    /// Up to which time an island has asked.
+    /// Up to which time it has asked, what it got last, and up to where it had asked when the last samples came.
     reach: f64,
-    /// Up to where an island had asked when the last samples came.
+    last: [f32; 2],
     fresh: f64,
+    /// The first sample since the device was silent last.
+    since: f64,
     /// How many seconds of samples were there more than of the time that was asked for, at the least: since the current
     /// second has begun, and in those before it.
     lead: f64,
     leads: VecDeque<f64>,
     second: f64,
-    kernels: HashMap<u32, Arc<Kernel>>,
 }
 
 /// From this time on this sample belongs to it, and the next ones follow.
 #[derive(Clone, Copy, Debug)]
 struct Way {
     from: f64,
-    /// None where nothing is heard.
+    /// None where nothing is heard that changes, but this.
     place: Option<f64>,
+    holds: [f32; 2],
     /// How many of them belong to a second.
     by: f64,
-    /// It does not go on where the one before was, and that fades over into it.
-    fades: bool,
 }
 
 impl Way {
@@ -65,193 +78,69 @@ impl Way {
 impl Later {
     pub(crate) fn of(rate: u32) -> Later {
         Later {
-            rate: f64::from(rate),
-            samples: VecDeque::new(),
-            gone: 0,
-            ways: VecDeque::new(),
-            reach: f64::NEG_INFINITY,
-            fresh: f64::NEG_INFINITY,
-            lead: f64::INFINITY,
-            leads: VecDeque::new(),
-            second: f64::NEG_INFINITY,
-            kernels: HashMap::new(),
+            heard: Heard {
+                rate: f64::from(rate),
+                samples: VecDeque::new(),
+                gone: 0,
+            },
+            ears: HashMap::new(),
         }
     }
 
     /// Takes what the device has heard.
     pub(crate) fn hears(&mut self, samples: &[[f32; 2]]) {
-        if !samples.is_empty() {
-            self.fresh = self.reach;
-            self.samples.extend(samples);
-        }
-        let most = (KEEPS * self.rate) as usize;
-        let gone = self.samples.len().saturating_sub(most);
-        self.samples.drain(..gone);
-        self.gone += gone as u64;
-        if self.reach - self.second >= 1.0 {
-            self.second = self.reach;
-            self.leads
-                .push_back(std::mem::replace(&mut self.lead, f64::INFINITY));
-            if self.leads.len() > LOOKS {
-                self.leads.pop_front();
+        let heard = &mut self.heard;
+        heard.samples.extend(samples);
+        let most = (KEEPS * heard.rate) as usize;
+        let gone = heard.samples.len().saturating_sub(most);
+        heard.samples.drain(..gone);
+        heard.gone += gone as u64;
+        for ear in self.ears.values_mut() {
+            if !samples.is_empty() {
+                ear.fresh = ear.reach;
             }
-            self.evens();
+            ear.seconds(&self.heard);
         }
     }
 
-    /// The samples for this time, so many of them of this rate; the same ones where it is asked again. `at_once` says how
-    /// many come from the device at once.
+    /// The samples from this time on, so many of them for an island of this rate that computes so many at once; the same
+    /// ones where it asks again. `at_once` says how many come from the device at once.
     pub(crate) fn samples(
         &mut self,
         at: f64,
-        rate: u32,
         count: usize,
+        island: (u32, usize),
         at_once: usize,
     ) -> Vec<[f32; 2]> {
-        let own = self.rate as u32;
-        let kernel = self.kernels.entry(rate);
-        let kernel = Arc::clone(kernel.or_insert_with(|| Arc::new(Kernel::of(own, rate))));
+        let (rate, _) = island;
+        if !self.ears.contains_key(&island) {
+            // One that asks no more is gone.
+            self.ears.retain(|_, ear| ear.reach + KEEPS > at);
+        }
+        let device = self.heard.rate as u32;
+        let ear = self.ears.entry(island);
+        let ear = ear.or_insert_with(|| Ear::of(device, rate));
         let end = at + count as f64 / f64::from(rate);
-        self.looks([at, end], kernel.half, at_once);
-        while self
-            .ways
-            .get(1)
-            .is_some_and(|next| next.from + 1.0 < self.reach)
-        {
-            self.ways.pop_front();
+        ear.looks(&self.heard, [at, end], at_once);
+        while ear.ways.get(1).is_some_and(|next| next.from + 1.0 < at) {
+            ear.ways.pop_front();
         }
         let mut around = Vec::new();
         let times = (0..count).map(|k| at + k as f64 / f64::from(rate));
-        times
-            .map(|time| self.sample(time, &kernel, &mut around))
-            .collect()
+        let samples: Vec<[f32; 2]> = times
+            .map(|time| ear.sample(&self.heard, time, &mut around))
+            .collect();
+        if end >= ear.reach {
+            ear.last = samples.last().copied().unwrap_or(ear.last);
+        }
+        samples
     }
+}
 
+impl Heard {
     /// How many samples it has heard in all.
-    fn heard(&self) -> f64 {
+    fn count(&self) -> f64 {
         self.gone as f64 + self.samples.len() as f64
-    }
-
-    /// Looks whether everything is there that belongs to this time, and goes another way otherwise.
-    fn looks(&mut self, [at, end]: [f64; 2], half: usize, at_once: usize) {
-        let there = self.heard() - half as f64;
-        let lead = there / self.rate - end;
-        // What was asked for already stays as it is.
-        let from = at.max(self.reach);
-        self.lead = self.lead.min(lead);
-        self.reach = self.reach.max(end);
-        let last = self.ways.back();
-        let place = last.and_then(|last| last.at(end));
-        let bundle = at_once as f64 / self.rate;
-        let is_silent = from - self.fresh > WAITS + 2.0 * bundle;
-        let goes = |place: f64| Some((place - (end - from) * self.rate).round());
-        let place = match place {
-            // Nothing was heard as yet. The next samples may come only as late as this device brings any.
-            None if is_silent => return,
-            None => {
-                let place = there - (bundle + SPARE) * self.rate;
-                if place < self.gone as f64 {
-                    return;
-                }
-                self.leads.clear();
-                (self.lead, self.second) = (lead, self.reach);
-                goes(place)
-            }
-            Some(place) if place <= there => {
-                let first = last.and_then(|last| last.at(from)).unwrap_or(place);
-                if self.gone == 0 || first - half as f64 >= self.gone as f64 {
-                    return;
-                }
-                goes(there - (bundle + SPARE) * self.rate)
-            }
-            Some(_) if is_silent => None,
-            Some(_) => goes(there - SPARE * self.rate),
-        };
-        self.ways.push_back(Way {
-            from,
-            place,
-            by: self.rate,
-            fades: true,
-        });
-    }
-
-    /// Goes a little faster or slower, so that the samples come no later than it takes.
-    fn evens(&mut self) {
-        let Some(last) = self.ways.back().copied() else {
-            return;
-        };
-        let Some(place) = last.at(self.reach) else {
-            return;
-        };
-        let late = self.reach - place / self.rate;
-        let least = |of: usize| {
-            let leads = self.leads.iter().rev().take(of);
-            leads.fold(f64::INFINITY, |least, lead| least.min(*lead)) + late - SPARE
-        };
-        let far = least(4);
-        if self.leads.len() >= 4 && far > FAR && far.is_finite() {
-            self.ways.push_back(Way {
-                from: self.reach,
-                place: Some((place + far * self.rate).round()),
-                by: self.rate,
-                fades: true,
-            });
-            return;
-        }
-        let over = least(LOOKS);
-        // Once it does so, it goes on until almost nothing is left of that.
-        let goes_its_way = last.by == self.rate;
-        let enough = if goes_its_way { 2.0 } else { 8.0 };
-        let faster = match over.is_finite() && over.abs() > SPARE / enough {
-            true => (over / EVENS).clamp(-TURNS, TURNS),
-            false => 0.0,
-        };
-        let by = self.rate * (1.0 + faster);
-        if by != last.by {
-            // Then the samples are again those of the device as they are.
-            let is_back = faster == 0.0;
-            self.ways.push_back(Way {
-                from: self.reach,
-                place: Some(if is_back { place.round() } else { place }),
-                by,
-                fades: is_back,
-            });
-        }
-    }
-
-    /// The sample for this time.
-    fn sample(&self, time: f64, kernel: &Kernel, around: &mut Vec<[f32; 2]>) -> [f32; 2] {
-        // The times are counted from the first sample of a tick on, and rounded.
-        let is_on = |way: &Way| way.from <= time + 1e-7;
-        let Some(on) = self.ways.iter().rposition(is_on) else {
-            return [0.0; 2];
-        };
-        let way = &self.ways[on];
-        let new = self.on(way, time, kernel, around);
-        let gone = (time - way.from) / FADE;
-        if !way.fades || gone >= 1.0 {
-            return new;
-        }
-        let before = on.checked_sub(1).map(|before| &self.ways[before]);
-        let old = before.map_or([0.0; 2], |way| self.on(way, time, kernel, around));
-        let gone = gone.max(0.0) as f32;
-        std::array::from_fn(|k| old[k] + (new[k] - old[k]) * gone)
-    }
-
-    /// What belongs to this time on this way.
-    fn on(&self, way: &Way, time: f64, kernel: &Kernel, around: &mut Vec<[f32; 2]>) -> [f32; 2] {
-        let Some(place) = way.at(time) else {
-            return [0.0; 2];
-        };
-        // For the same rate or a higher one a sample of the device stays as it is; for a lower one what is too high for that
-        // is taken out of it.
-        if kernel.keeps && (place - place.round()).abs() < 1e-4 {
-            return self.near(place.round() as i64);
-        }
-        let first = place.floor() as i64 + 1 - kernel.half as i64;
-        around.clear();
-        around.extend((first..first + 2 * kernel.half as i64).map(|k| self.near(k)));
-        kernel.at(around, place - place.floor())
     }
 
     /// This sample, or the one that is nearest to it.
@@ -259,6 +148,178 @@ impl Later {
         let k = usize::try_from(k - self.gone as i64).unwrap_or(0);
         let last = self.samples.len().saturating_sub(1);
         self.samples.get(k.min(last)).copied().unwrap_or_default()
+    }
+}
+
+impl Ear {
+    fn of(device: u32, rate: u32) -> Ear {
+        Ear {
+            kernel: Kernel::between(device, rate),
+            ways: VecDeque::new(),
+            reach: f64::NEG_INFINITY,
+            last: [0.0; 2],
+            fresh: f64::NEG_INFINITY,
+            since: 0.0,
+            lead: f64::INFINITY,
+            leads: VecDeque::new(),
+            second: f64::NEG_INFINITY,
+        }
+    }
+
+    /// Looks whether everything is there that belongs to this time, and goes another way otherwise.
+    fn looks(&mut self, heard: &Heard, [at, end]: [f64; 2], at_once: usize) {
+        // What was asked for already stays as it is.
+        if end <= self.reach {
+            return;
+        }
+        let from = at.max(self.reach);
+        let half = self.kernel.half as f64;
+        let there = heard.count() - half;
+        let lead = there / heard.rate - end;
+        self.lead = self.lead.min(lead);
+        self.reach = self.reach.max(end);
+        let last = self.ways.back();
+        let place = last.and_then(|last| last.at(end));
+        let bundle = at_once as f64 / heard.rate;
+        let is_silent = from - self.fresh > WAITS + 2.0 * bundle;
+        let begins = |place: f64| (place - (end - from) * heard.rate).round();
+        let anew = begins(there - (bundle + SPARE) * heard.rate);
+        let place = match place {
+            // Nothing was heard as yet, or since the device was silent. The next samples may come only as late as this
+            // device brings any.
+            None => {
+                let first = self.since.max(heard.gone as f64) + half;
+                if is_silent || anew < first {
+                    return;
+                }
+                self.leads.clear();
+                (self.lead, self.second) = (lead, self.reach);
+                Some(anew)
+            }
+            Some(place) if place <= there => {
+                let first = last.and_then(|last| last.at(from)).unwrap_or(place);
+                if heard.gone == 0 || first - half >= heard.gone as f64 {
+                    return;
+                }
+                // What it would come over from is gone as well.
+                self.ways.clear();
+                self.goes(from - FADE, None, 0.0);
+                self.ways[0].holds = self.last;
+                Some(anew)
+            }
+            Some(_) if is_silent => {
+                self.since = heard.count();
+                None
+            }
+            Some(_) => Some(begins(there - SPARE * heard.rate)),
+        };
+        self.goes(from, place, heard.rate);
+    }
+
+    /// Goes another way from this time on.
+    fn goes(&mut self, from: f64, place: Option<f64>, by: f64) {
+        self.ways.push_back(Way {
+            from,
+            place,
+            holds: [0.0; 2],
+            by,
+        });
+    }
+
+    /// Looks once in a second how tight it was.
+    fn seconds(&mut self, heard: &Heard) {
+        if self.reach - self.second < 1.0 {
+            return;
+        }
+        self.second = self.reach;
+        let lead = std::mem::replace(&mut self.lead, f64::INFINITY);
+        self.leads.push_back(lead);
+        if self.leads.len() > LOOKS {
+            self.leads.pop_front();
+        }
+        self.evens(heard);
+    }
+
+    /// Goes a little faster or slower, so that the samples come no later than it takes.
+    fn evens(&mut self, heard: &Heard) {
+        let Some(last) = self.ways.back().copied() else {
+            return;
+        };
+        let Some(place) = last.at(self.reach) else {
+            return;
+        };
+        let late = self.reach - place / heard.rate;
+        let least = |of: usize| {
+            let leads = self.leads.iter().rev().take(of);
+            leads.fold(f64::INFINITY, |least, lead| least.min(*lead)) + late - SPARE
+        };
+        let mut leads = self.leads.iter().rev().copied();
+        let (lead, before) = (leads.next(), leads.nth(WHILE - 2));
+        // A program that was late and comes back to its time will need what is there now.
+        let less = before.zip(lead).map(|(before, lead)| before - lead);
+        let comes_back = less.is_some_and(|less| less > TURNS * WHILE as f64);
+        let far = least(WHILE);
+        if before.is_some() && far > FAR && far.is_finite() {
+            if !comes_back {
+                let place = (place + far * heard.rate).round();
+                self.goes(self.reach, Some(place), heard.rate);
+            }
+            return;
+        }
+        let over = least(LOOKS);
+        let over = if comes_back { over.min(0.0) } else { over };
+        // Once it does so, it goes on until almost nothing is left of that.
+        let goes_its_way = last.by == heard.rate;
+        let enough = if goes_its_way { 2.0 } else { 8.0 };
+        let faster = match over.is_finite() && over.abs() > SPARE / enough {
+            true => (over / EVENS).clamp(-TURNS, TURNS),
+            false => 0.0,
+        };
+        let by = heard.rate * (1.0 + faster);
+        if by != last.by {
+            // Then the samples are again those of the device as they are.
+            let place = if faster == 0.0 { place.round() } else { place };
+            self.goes(self.reach, Some(place), by);
+        }
+    }
+
+    /// The sample for this time.
+    fn sample(&self, heard: &Heard, time: f64, around: &mut Vec<[f32; 2]>) -> [f32; 2] {
+        // The times are counted from the first sample of a tick on, and rounded.
+        let way = self.ways.iter().rposition(|way| way.from <= time + 1e-7);
+        way.map_or([0.0; 2], |way| self.fades(heard, way, time, around))
+    }
+
+    /// The sample for this time on the way of this number: it fades in, over what was heard before.
+    fn fades(&self, heard: &Heard, k: usize, time: f64, around: &mut Vec<[f32; 2]>) -> [f32; 2] {
+        let way = &self.ways[k];
+        let new = self.on(heard, way, time, around);
+        let part = ((time - way.from) / FADE) as f32;
+        if part >= 1.0 {
+            return new;
+        }
+        let before = match k {
+            0 => [0.0; 2],
+            _ => self.fades(heard, k - 1, time, around),
+        };
+        let part = part.max(0.0);
+        std::array::from_fn(|k| before[k] + (new[k] - before[k]) * part)
+    }
+
+    /// What belongs to this time on this way.
+    fn on(&self, heard: &Heard, way: &Way, time: f64, around: &mut Vec<[f32; 2]>) -> [f32; 2] {
+        let Some(place) = way.at(time) else {
+            return way.holds;
+        };
+        // For the same rate or a higher one a sample of the device stays as it is; for a lower one what is too high for that
+        // is taken out of it.
+        if self.kernel.keeps && (place - place.round()).abs() < 1e-4 {
+            return heard.near(place.round() as i64);
+        }
+        let first = place.floor() as i64 + 1 - self.kernel.half as i64;
+        around.clear();
+        around.extend((first..first + 2 * self.kernel.half as i64).map(|k| heard.near(k)));
+        self.kernel.at(around, place - place.floor())
     }
 }
 
@@ -313,15 +374,16 @@ mod tests {
                 self.ticks += 1;
                 let (rate, block) = self.island;
                 let until = self.ticks as f64 / SHOW * f64::from(rate);
-                let count = (until.ceil() as usize - self.asked).div_ceil(block) * block;
+                let count = (until.ceil() as usize).saturating_sub(self.asked);
+                let count = count.div_ceil(block) * block;
+                if count == 0 {
+                    continue;
+                }
                 let at = self.asked as f64 / f64::from(rate);
-                let samples = self.later.samples(at, rate, count, self.at_once);
+                let samples = self.later.samples(at, count, self.island, self.at_once);
                 assert_eq!(samples.len(), count);
-                assert_eq!(
-                    samples,
-                    self.later.samples(at, rate, count, self.at_once),
-                    "asked again"
-                );
+                let again = self.later.samples(at, count, self.island, self.at_once);
+                assert!(samples == again, "asked again");
                 self.asked += count;
                 self.heard.extend(samples);
             }
@@ -329,6 +391,17 @@ mod tests {
 
         fn left(&self) -> Vec<f32> {
             self.heard.iter().map(|sides| sides[0]).collect()
+        }
+
+        fn ear(&self) -> &Ear {
+            &self.later.ears[&self.island]
+        }
+
+        /// How much later than the device what it hears is, in seconds, by the clock of the device.
+        fn late(&self) -> f64 {
+            let ear = self.ear();
+            let last = ear.ways.back().unwrap().at(ear.reach).unwrap();
+            (self.later.heard.count() - last) / self.later.heard.rate
         }
     }
 
@@ -397,16 +470,13 @@ mod tests {
             let most = (2.0 * PI * 40.0 / 8_000.0) as f32 * (1.01 + 0.5 / 40.0);
             assert!(step(left) <= most, "{drift}: {}", step(left));
             // It neither stops nor falls back.
-            let ways = &plays.later.ways;
+            let ways = &plays.ear().ways;
             let jumps = ways.iter().zip(ways.iter().skip(1)).map(|(before, next)| {
                 let goes_on = before.at(next.from).expect("it is heard");
                 (next.at(next.from).expect("it is heard") - goes_on).abs()
             });
             assert!(jumps.fold(0.0, f64::max) <= 0.5);
-            let last = plays.later.ways.back().unwrap();
-            let late = plays.later.reach - last.at(plays.later.reach).unwrap() / 8_000.0;
-            let late = late + (plays.later.heard() / 8_000.0 - plays.later.reach);
-            assert!(late < 0.045, "{drift}: {late}");
+            assert!(plays.late() < 0.045, "{drift}: {}", plays.late());
         }
     }
 
@@ -416,7 +486,7 @@ mod tests {
         // At first the ticks are up to 20 ms late, later no more.
         plays.ticks(240, |k| (k % 5) as f64 * 0.005, |k| k as f32);
         plays.ticks(3_600, |_| 0.0, |k| k as f32);
-        let turned = plays.later.ways.back().unwrap().from;
+        let turned = plays.ear().ways.back().unwrap().from;
         assert!((4.0..28.0).contains(&turned), "{turned}");
         let left = plays.left();
         let on = &left[left.len() - 96_000..];
@@ -444,6 +514,32 @@ mod tests {
         let most = (2.0 * PI * 200.0 / 48_000.0) as f32 + 2.0 / 240.0;
         assert!(step(left) <= most * 1.01, "{}", step(left));
         assert!(left[left.len() - 48_000..].iter().any(|of| *of > 0.999));
+    }
+
+    /// Where it goes another way before it has quite come over to the last one, it goes on from what is heard there.
+    #[test]
+    fn ways_close_behind_each_other_are_heard_as_no_stroke() {
+        let mut later = Later::of(48_000);
+        let hears = sine(200.0, 48_000.0);
+        let all: Vec<[f32; 2]> = (0..9_600).map(|k| [hears(k); 2]).collect();
+        later.hears(&all);
+        let mut ear = Ear::of(48_000, 48_000);
+        for (from, place) in [
+            (0.0, 480),
+            (0.02, 1_560),
+            (0.021, 1_480),
+            (0.021, 1_700),
+            (0.0235, 1_500),
+        ] {
+            ear.goes(from, Some(f64::from(place)), 48_000.0);
+        }
+        let times = (480..2_400).map(|k| f64::from(k) / 48_000.0);
+        let left: Vec<f32> = times
+            .map(|time| ear.sample(&later.heard, time, &mut Vec::new())[0])
+            .collect();
+        let most = (2.0 * PI * 200.0 / 48_000.0) as f32 + 2.0 / 240.0;
+        assert!(step(&left) <= most, "{}", step(&left));
+        assert!(left.iter().any(|of| *of > 0.999));
     }
 
     #[test]
@@ -476,33 +572,113 @@ mod tests {
     fn it_does_not_stay_behind() {
         let mut plays = Plays::of(48_000, 256, (48_000, 256));
         plays.ticks(1_200, |k| k as f64 / 2_000.0, sine(200.0, 48_000.0));
-        let lead = plays.later.heard() / 48_000.0 - plays.later.reach;
-        let last = plays.later.ways.back().unwrap();
-        let late = plays.later.reach - last.at(plays.later.reach).unwrap() / 48_000.0 + lead;
+        let late = plays.late();
         assert!((0.0..0.5).contains(&late), "{late}");
         let most = (2.0 * PI * 200.0 / 48_000.0) as f32 + 2.0 / 240.0;
         assert!(step(&plays.left()[9_600..]) <= most * 1.01);
     }
 
+    /// What was heard before the pause does not come again.
     #[test]
-    fn two_islands_hear_the_same() {
+    fn after_a_pause_it_begins_with_what_is_heard_then() {
+        for pause in [20, 60, 1_500] {
+            let mut plays = Plays::of(48_000, 480, (48_000, 256));
+            plays.ticks(240, |_| 0.0, sine(200.0, 48_000.0));
+            // What the device would have heard in the pause it does not bring either.
+            let (gone, came) = (plays.ticks, plays.came);
+            plays.ticks(pause, |k| (gone as f64 - k as f64) / SHOW, |_| 0.0);
+            plays.came = (plays.ticks as f64 / SHOW * 48_000.0) as usize / 480 * 480;
+            plays.ticks(240, |_| 0.0, |_| 0.0);
+            assert!(plays.came > came);
+            let left = plays.left();
+            let end = left.iter().rposition(|of| *of != 0.0).unwrap();
+            let silent =
+                gone as f64 / SHOW + WAITS + 2.0 * 0.01 + 2.0 * (1.0 / SHOW + 256.0 / 48_000.0);
+            assert!((end as f64) < (silent + FADE) * 48_000.0, "{pause}: {end}");
+            let most = (2.0 * PI * 200.0 / 48_000.0) as f32 + 2.0 / 240.0;
+            assert!(step(&left[9_600..]) <= most * 1.01, "{pause}");
+        }
+    }
+
+    /// A program that hangs for long and catches up slowly needs what is there still.
+    #[test]
+    fn who_catches_up_misses_nothing() {
+        for pace in [0.02, 0.1, 0.5] {
+            let mut plays = Plays::of(8_000, 80, (8_000, 64));
+            plays.ticks(240, |_| 0.0, |k| k as f32);
+            let hangs = |k: u64| (4.0 - (k - 240) as f64 / SHOW * pace).max(0.0);
+            plays.ticks((5.0 / pace * SHOW) as u64, hangs, |k| k as f32);
+            let left = &plays.left()[1_600..];
+            // It neither jumps nor falls back; at 2 million a number has eight steps to the next.
+            let far = left.windows(2).map(|two| (two[1] - two[0] - 1.0).abs());
+            let far = far.fold(0.0, f32::max);
+            assert!(far <= 0.25, "{pace}: {far}");
+            assert!(plays.late() < 0.045, "{pace}: {}", plays.late());
+        }
+    }
+
+    /// What it has kept no longer cannot fade out either.
+    #[test]
+    fn who_hangs_longer_than_it_keeps_goes_on_without_a_stroke() {
+        let mut plays = Plays::of(8_000, 80, (8_000, 64));
+        plays.ticks(240, |_| 0.0, sine(40.0, 8_000.0));
+        let hangs = |k: u64| (KEEPS + 2.0 - (k - 240) as f64 / SHOW).max(0.0);
+        plays.ticks(1_800, hangs, sine(40.0, 8_000.0));
+        let most = (2.0 * PI * 40.0 / 8_000.0) as f32 + 2.0 / 40.0;
+        assert!(step(&plays.left()[1_600..]) <= most * 1.01);
+        assert!(plays.late() < 0.045, "{}", plays.late());
+    }
+
+    #[test]
+    fn an_island_with_few_samples_hears_too() {
+        for island in [(4_800, 32), (480, 4), (60, 1), (8, 1), (1, 1)] {
+            let mut plays = Plays::of(48_000, 480, island);
+            plays.ticks(600, |_| 0.0, |_| 0.5);
+            let left = plays.left();
+            let last = left[left.len() - 1];
+            assert!((last - 0.5).abs() < 1e-4, "{island:?}: {last}");
+        }
+    }
+
+    /// One that computes many samples at once makes the others no later, and each hears without a stroke.
+    #[test]
+    fn two_islands_hear_beside_each_other() {
+        let hears = sine(200.0, 48_000.0);
+        let islands = [(48_000, 32), (48_000, 1_024), (48_000, 32)];
+        let mut alone = Later::of(48_000);
         let mut later = Later::of(48_000);
-        let (mut a, mut b) = (Vec::new(), Vec::new());
-        for tick in 0..600_usize {
-            let new: Vec<[f32; 2]> = (tick * 400..tick * 400 + 400)
-                .map(|k| [k as f32, 0.0])
-                .collect();
+        let mut heard = [const { Vec::new() }; 4];
+        let mut came = 0;
+        for tick in 0..960 {
+            // Now and then a bundle comes some ticks late.
+            let late = if tick % 240 > 230 { tick % 10 } else { 0 };
+            let until = ((tick - late) * 400).max(came);
+            let new: Vec<[f32; 2]> = (came..until).map(|k| [hears(k), 0.0]).collect();
+            came = until;
+            alone.hears(&new);
             later.hears(&new);
-            for (heard, block) in [(&mut a, 32), (&mut b, 1_024)] {
-                let count = ((tick + 1) * 400 - heard.len().min((tick + 1) * 400)).div_ceil(block);
+            for (k, heard) in heard.iter_mut().enumerate() {
+                let (of, island) = match k {
+                    3 => (&mut alone, islands[0]),
+                    _ => (&mut later, islands[k]),
+                };
+                let count = ((tick + 1) * 400_usize).saturating_sub(heard.len());
+                let count = count.div_ceil(island.1) * island.1;
                 let at = heard.len() as f64 / 48_000.0;
-                heard.extend(later.samples(at, 48_000, count * block, 400));
+                heard.extend(of.samples(at, count, island, 400));
             }
         }
-        let count = a.len().min(b.len());
-        let far = |k: &usize| (a[*k][0] - b[*k][0]).abs() > 0.1;
-        assert_eq!((9_600..count).find(far), None);
-        let steps = a[9_600..count].windows(2).map(|two| two[1][0] - two[0][0]);
-        assert!(steps.into_iter().all(|step| (step - 1.0).abs() < 0.25));
+        let [a, b, c, d] = heard.map(|of| of.iter().map(|sides| sides[0]).collect::<Vec<f32>>());
+        assert!(a == c, "with the same block they hear the same");
+        assert!(a == d, "one with another block changes nothing");
+        let most = (2.0 * PI * 200.0 / 48_000.0) as f32 + 2.0 / 240.0;
+        for left in [a, b] {
+            assert!(
+                step(&left[9_600..]) <= most * 1.01,
+                "{}",
+                step(&left[9_600..])
+            );
+            assert!(left[left.len() - 48_000..].iter().any(|of| *of > 0.999));
+        }
     }
 }

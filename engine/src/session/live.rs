@@ -903,9 +903,14 @@ impl Session {
                 }
                 // What a block computes that is longer than all sense is no reason to fill the memory.
                 let count = (next - first).min(LONGEST * u64::from(rate)) as usize;
-                let at = clock.time(first) - begins;
+                let ticks = Stretch {
+                    at: clock.time(first) - begins,
+                    rate,
+                    count,
+                    block: clock.block() as usize,
+                };
                 if count > 0
-                    && let Some(samples) = host.hears(&of.name, Stretch { at, rate, count })
+                    && let Some(samples) = host.hears(&of.name, ticks)
                 {
                     heard.takes(island.owner, output, first, samples);
                 }

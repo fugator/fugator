@@ -1430,7 +1430,8 @@ cameras. What the engine does with them is the same for whoever reads them:
   earlier, as those of that time are still to come ([media/](media/README.md), "What it hears"); no sentence says how
   much, and a program cannot ask for it. Where the microphone is gone for the program, it is silent there (DEVICE-43), and
   so it is in the first tick after a swap that opens another one in its place (DEVICE-54). In the model it always is, and
-  a line of a script has no sound. So the recording does not hold what was heard, no more than the pictures of a
+  a line of a script has no sound. With `:read :all` it brings no events, there as here, as nobody sends a sample
+  (PORT-03). So the recording does not hold what was heard, no more than the pictures of a
   camera, and `run` gives of it what the program makes of silence.
 - `play` says of each source whether it is open, how large and how long it is, or why it cannot be read, and of
   each output for sound, microphone, instrument and camera, which device it is and how it goes.
