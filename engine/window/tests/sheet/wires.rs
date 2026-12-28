@@ -44,6 +44,12 @@ impl Desk {
         std::fs::read_to_string(&self.file).unwrap()
     }
 
+    /// The program performs as it stands in its file, but its graph is not there yet.
+    pub fn is_told(&mut self) {
+        let (project, _) = Watched::gathered(&self.file, &[], None).unwrap();
+        self.table.sheet.has(project);
+    }
+
     /// The program performs as it stands in its file.
     pub fn performs(&mut self) {
         let (project, _) = Watched::gathered(&self.file, &[], None).unwrap();

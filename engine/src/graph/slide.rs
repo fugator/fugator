@@ -151,7 +151,10 @@ impl Timeline {
             }
             Part::Loop(k) => {
                 let (least, most) = is_beside(k);
-                (least, most - (self.loops[k].to - self.loops[k].from))
+                (
+                    least,
+                    written(most, f64::floor) - (self.loops[k].to - self.loops[k].from),
+                )
             }
             Part::LoopBegin(k) => (is_beside(k).0, time.max(self.loops[k].to - step)),
             Part::LoopEnd(k) => (time.min(self.loops[k].from + step), is_beside(k).1),
@@ -169,7 +172,13 @@ impl Timeline {
         }
         let reach = self.reach(part, step)?;
         let goal = ((time + by) / step).round() * step;
-        Some(goal.clamp(*reach.start(), *reach.end()))
+        // A time beside it can be written more exactly than this one will be, and it is not to pass that.
+        let least = written(*reach.start(), f64::ceil);
+        let most = written(*reach.end(), f64::floor);
+        Some(match least <= most {
+            true => goal.clamp(least, most),
+            false => time,
+        })
     }
 }
 
@@ -378,14 +387,15 @@ impl Graph {
                 return Err(Refusal::Last);
             }
         }
-        // The space before it goes with it, but not the end of a comment.
+        // The space before it goes with it, but not the end of a comment where nothing else ends its line.
         let before = pieces(&text[..range.start]).pop();
+        let behind = text[range.end..].trim_start_matches(' ');
+        let ends_a_line = behind.starts_with(['\r', '\n']);
         match before {
-            Some((before, sort)) if sort != Sort::Comment => range.start = before.end,
-            _ => {
-                let behind = text[range.end..].trim_start_matches(' ');
-                range.end = text.len() - behind.len();
+            Some((before, sort)) if sort != Sort::Comment || ends_a_line => {
+                range.start = before.end;
             }
+            _ => range.end = text.len() - behind.len(),
         }
         let nothing = String::new();
         let splice = Splice {
@@ -395,8 +405,8 @@ impl Graph {
         self.as_a_score(text, node, vec![splice])
     }
 
-    /// The change that replaces these pieces, if all of the `Timeline` is still what it has to be: what it says in another
-    /// way than the rules is as much as before.
+    /// The change that replaces these pieces, if all of the `Timeline` is still what it has to be: it says no more in another
+    /// way than the rules than before.
     fn as_a_score(
         &self,
         text: &str,
@@ -411,9 +421,9 @@ impl Graph {
         let begins = |of: &read::Node| of.range().start + module.start == begin;
         let top = tree.nodes().iter().position(begins).ok_or(Refusal::Place)?;
         let others = |of: &Timeline| of.others.len();
-        let before = self.timeline(node).map(others);
-        let is_one = Some(others(&Timeline::of(&tree, top))) == before;
-        is_one.then_some(change).ok_or(Refusal::Place)
+        let before = self.timeline(node).map_or(0, others);
+        let is_one = others(&Timeline::of(&tree, top)) <= before;
+        is_one.then_some(change).ok_or(Refusal::Beside)
     }
 }
 
@@ -452,15 +462,25 @@ impl Form<'_> {
     }
 }
 
-/// How exactly a time and a value are written, in parts of a second or of 1.
+/// How exactly a time is written, in parts of a second.
 const EXACT: f64 = 1e6;
+
+/// The time nearest to this one, on this side of it, that is written as it is.
+fn written(time: f64, side: fn(f64) -> f64) -> f64 {
+    let near = (time * EXACT).round() / EXACT;
+    let is_it = (near - time).abs() <= 4.0 * f64::EPSILON * time.abs();
+    match is_it || time.is_infinite() {
+        true => time,
+        false => side(time * EXACT) / EXACT,
+    }
+}
 
 /// A time as the text writes another one: as one of the clock, or in seconds (LINE-03).
 fn time_like(time: f64, was: &str) -> String {
     let parts = (time * EXACT).round();
     let colons = was.matches(':').count();
     if colons == 0 || parts < 0.0 {
-        let of = format!("{}", exactly(time));
+        let of = format!("{}", parts / EXACT + 0.0);
         let is_whole = was.contains('.') && !of.contains('.');
         return if is_whole { of + ".0" } else { of };
     }
@@ -479,9 +499,9 @@ fn time_like(time: f64, was: &str) -> String {
     }
 }
 
-/// A number as exactly as it is written.
+/// A value as exactly as it is written, with twelve digits.
 pub(super) fn exactly(value: f64) -> f64 {
-    (value * EXACT).round() / EXACT + 0.0
+    format!("{value:.11e}").parse().unwrap_or(value) + 0.0
 }
 
 /// A number as the text writes another one: with a point where that has one, or where it needs one.

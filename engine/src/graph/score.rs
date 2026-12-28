@@ -250,7 +250,6 @@ impl Score {
         down(x, self.line, self.bottom - BETWEEN)
     }
 
-    /// What is drawn of it.
     /// What a hand takes hold of at this place, where it can miss it by so much: a Key before the Clip under it, and an end
     /// before the whole.
     pub fn part_at(&self, timeline: &Timeline, at: Point, near: f64) -> Option<Part> {
@@ -342,10 +341,9 @@ impl Score {
         let value = match part {
             Part::Key(track, k) => timeline.tracks[track].keys[k].number.map(|was| {
                 let up = up * self.a_point_is(timeline, track);
-                let step = self.value_step(timeline, track, fine);
-                match up.abs() < step / 2.0 {
+                match up.abs() < self.value_step(timeline, track, fine) / 2.0 {
                     true => was,
-                    false => ((was + up) / step).round() * step,
+                    false => self.in_steps(timeline, track, was + up, fine),
                 }
             }),
             _ => None,
@@ -367,9 +365,8 @@ impl Score {
         let keys = timeline.tracks[track].keys.iter().zip(&self.keys[track]);
         let like = keys.clone().find_map(|(key, at)| Some((key.number?, at)));
         let value = like.map(|(number, of)| {
-            let step = self.value_step(timeline, track, fine);
             let value = number + (of.y - at.y) * self.a_point_is(timeline, track);
-            (value / step).round() * step
+            self.in_steps(timeline, track, value, fine)
         });
         Some((track, Goal { time, value }))
     }
@@ -397,9 +394,19 @@ impl Score {
         let step = steps.into_iter().find(|step| *step >= least);
         let step = step.unwrap_or(least);
         match timeline.tracks[track].goes() {
-            Goes::Jumps => step.max(1.0).round(),
-            _ => step,
+            Goes::Along => step,
+            Goes::Jumps | Goes::Unknown => step.max(1.0).round(),
         }
+    }
+
+    /// A value in whole steps, as far as the numbers of its type go (NUM-12).
+    fn in_steps(&self, timeline: &Timeline, track: usize, value: f64, fine: f64) -> f64 {
+        let step = self.value_step(timeline, track, fine);
+        let (least, most) = match timeline.tracks[track].goes() {
+            Goes::Along => (-3.4e38, 3.4e38),
+            Goes::Jumps | Goes::Unknown => (i32::MIN.into(), i32::MAX.into()),
+        };
+        ((value / step).round() * step).clamp(least, most)
     }
 
     /// A part where a hand holds it, over the score as the text has it.
@@ -469,6 +476,7 @@ impl Score {
         out
     }
 
+    /// What is drawn of it.
     pub(super) fn marks(&self, timeline: &Timeline) -> Vec<Mark> {
         let mut out = Vec::new();
         let bottom = self.bottom - BETWEEN;

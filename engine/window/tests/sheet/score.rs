@@ -215,3 +215,58 @@ fn a_free_place_moves_the_sheet() {
     let now = desk.part(Part::Key(0, 1));
     assert!(now.distance(a + Vec2::new(30.0, 20.0)) < 1.0, "{a} {now}");
 }
+
+/// Presses at this place, does something else, and only then moves the hand and lets go.
+fn moves_after(desk: &mut Desk, from: Pos2, meanwhile: impl Fn(&mut Desk)) {
+    desk.table.frame(vec![Event::PointerMoved(from)]);
+    desk.table.frame(vec![button(from, true)]);
+    meanwhile(desk);
+    for k in 1..5 {
+        let at = from + Vec2::new(10.0 * k as f32, 0.0);
+        desk.table.frame(vec![Event::PointerMoved(at)]);
+    }
+    desk.table
+        .frame(vec![button(from + Vec2::new(40.0, 0.0), false)]);
+    desk.table.settles();
+}
+
+/// Whoever has pressed on a part moves none once the text is another one, whether its graph is there already or not: what
+/// stands in the same place by now is something else.
+#[test]
+fn another_text_lets_go_of_a_part() {
+    // So many nodes that the graph takes longer than a frame.
+    let many: Vec<String> = (0..300).map(|k| format!("(sin {k}.0)")).collect();
+    let long = format!("{SCORE}\n(+ {})", many.join(" "));
+    let key = "(Key 0:20 0.25)\n    (Key 0:40";
+    for (name, program) in [("part-other", SCORE), ("part-other-long", &long)] {
+        for (k, other) in [
+            program.replace("(Timeline", "; Für später, übrigens\n(Timeline"),
+            program.replace("(Key 0:40", key),
+        ]
+        .iter()
+        .enumerate()
+        {
+            for waits in [true, false] {
+                let mut desk = Desk::open(&format!("{name}-{k}-{waits}"), program);
+                let from = desk.part(Part::Key(0, 1));
+                moves_after(&mut desk, from, |desk| {
+                    std::fs::write(&desk.file, other).unwrap();
+                    match waits {
+                        true => desk.performs(),
+                        false => desk.is_told(),
+                    }
+                });
+                assert_eq!(&desk.text(), other, "{name} {waits}");
+            }
+        }
+        // The same with one hand alone, which takes out what it has pressed on.
+        let mut desk = Desk::open(&format!("{name}-out"), program);
+        let from = desk.part(Part::Key(0, 1));
+        desk.table.clicks(from);
+        moves_after(&mut desk, from, |desk| {
+            desk.table.taps(Modifiers::NONE, Key::Delete)
+        });
+        let without = "\n    (Key 0:40 1.0 :ease :in)";
+        assert_eq!(desk.text(), program.replace(without, ""), "{name}");
+    }
+}

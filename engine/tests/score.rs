@@ -769,6 +769,73 @@ fn a_hand_moves_what_it_holds() {
     assert!(moved > SCORES / 2, "{moved}");
 }
 
+/// However exactly the times beside it are written, such as those of beats, a part does not pass them (LINE-06, LINE-25).
+#[test]
+fn a_hand_passes_nothing() {
+    let text = "\
+(Timeline stueck (Track wind (Key 0 0.0) (Key 0.4615384 1.0) (Key 13.8461538 0.5) (Key 13.8461538 1.0))
+  (Loop 0 5.0) (Loop 5.5384615 11.0769231) (Loop 12 13))";
+    let graph = of_text(text).expect("a text");
+    let (node, timeline) = score(&graph);
+    for part in timeline.parts() {
+        for by in [-20.0, -0.5, 0.25, 0.5, 6.0, 20.0] {
+            for step in [0.001, 0.1, 1.0] {
+                let time = timeline.moved(part, by, step).expect("it is there");
+                let value = timeline.stands(part).expect("it is there").value;
+                let change = graph.slide(text, node, part, Goal { time, value });
+                let then = change
+                    .unwrap_or_else(|why| panic!("{part:?} by {by}: {why}"))
+                    .text;
+                let after = of_text(&then).expect("a text");
+                let (_, after) = score(&after);
+                assert!(after.others.is_empty(), "{then}");
+                let ends = after.loops.windows(2).map(|of| of[1].from - of[0].to);
+                assert!(
+                    ends.into_iter().all(|apart| apart >= 0.0),
+                    "{part:?} by {by}: {then}"
+                );
+                assert!(after.loops.iter().all(|of| of.from < of.to), "{then}");
+            }
+        }
+    }
+}
+
+/// A value stays one that the type of its track has: a whole one where nothing says that it is a `Float` (LINE-07), and
+/// none beyond its range (NUM-12).
+#[test]
+fn a_value_stays_in_its_type() {
+    for (keys, is_whole, most) in [
+        ("(Key 0 1) (Key 10 5) (Key 20 (drei))", true, 2147483647.0),
+        ("(Key 0 2100000000) (Key 10 5)", true, 2147483647.0),
+        ("(Key 0 1.5) (Key 10 5)", false, 3.41e38),
+        (&*format!("(Key 0 {}.0) (Key 10 5)", 3.0e38), false, 3.41e38),
+        ("(Key 0 0.0000001) (Key 10 0.0000003)", false, 1.0),
+    ] {
+        let text = format!("(Timeline stueck (Track wind {keys}))");
+        let graph = of_text(&text).expect("a text");
+        let (node, timeline) = score(&graph);
+        let layout = Layout::of(&graph);
+        let (_, of) = layout.score(node).expect("it is open");
+        let from = Point { x: 0.0, y: 0.0 };
+        for up in [17.0, 400.0] {
+            let to = Point { y: -up, ..from };
+            let goal = of.goal(timeline, Part::Key(0, 0), (from, to), 1.0);
+            let goal = goal.expect("it can be moved");
+            let change = graph.slide(&text, node, Part::Key(0, 0), goal);
+            let then = of_text(&change.expect("it can be moved").text).expect("a text");
+            let key = &score(&then).1.tracks[0].keys[0];
+            let value = key.number.expect("a number");
+            let before = timeline.tracks[0].keys[0].number.expect("a number");
+            assert!(value > before && value <= most, "{keys}: {}", key.value);
+            assert!(
+                !is_whole || !key.value.contains('.'),
+                "{keys}: {}",
+                key.value
+            );
+        }
+    }
+}
+
 /// Where a part is drawn a hand finds it, or another one that lies there, too, and beside all of them none.
 #[test]
 fn a_hand_finds_what_is_drawn() {

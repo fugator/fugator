@@ -114,8 +114,8 @@ pub struct Sheet {
     drags: Option<Drags>,
     /// The part of an open score that is chosen.
     part: Option<score::Of>,
-    /// The part on which one has pressed, until one drags it.
-    taken: Option<score::Of>,
+    /// The part on which one has pressed, until one drags it, in the text of this version.
+    taken: Option<(usize, score::Of)>,
     /// The part that one holds.
     slides: Option<Slides>,
     /// The part that the last gesture has put in, by the node before that gesture.
@@ -1145,7 +1145,8 @@ impl Sheet {
             self.pressed = pressed.and_then(wire);
             let part = |at| score::part_at(drawn, on_the_sheet(before, at), before.scale);
             let is_free = is_ready && self.pressed.is_none();
-            self.taken = pressed.filter(|_| is_free).and_then(part);
+            let taken = pressed.filter(|_| is_free).and_then(part);
+            self.taken = taken.map(|of| (drawn.version, of));
         }
         // One wire after the other: as long as one waits for the graph, there is no other one.
         let is_waiting = self.drags.as_ref().is_some_and(|of| of.is_let_go);
@@ -1153,8 +1154,10 @@ impl Sheet {
             self.drags = Some(drags);
             (self.chosen, self.part) = (None, None);
             self.fits = Fits::Moved(before);
-        } else if let Some(of) = self.taken.take_if(|_| begins)
+        } else if let Some((version, of)) = self.taken.take_if(|_| begins)
             && let Some(from) = from.filter(|_| self.slides.is_none())
+            && is_ready
+            && drawn.version == version
         {
             self.slides = Some(Slides::from(of, from));
             (self.chosen, self.part) = (Some(drawn.chosen(of.0)), Some(of));
@@ -1364,7 +1367,9 @@ impl Sheet {
             return;
         };
         let (node, part) = slides.of;
-        let Some(goal) = slides.done(&drawn.graph) else {
+        // A gesture is one in the graph of the text.
+        let is_ready = drawn.version == self.written.version();
+        let Some(goal) = slides.done(&drawn.graph).filter(|_| is_ready) else {
             self.slides = None;
             return;
         };

@@ -291,6 +291,8 @@ pub enum Refusal {
     Divides,
     /// Nothing else stands in the form, which would be none without it.
     Last,
+    /// Something that stands beside it would no longer be what it is.
+    Beside,
 }
 
 impl fmt::Display for Refusal {
@@ -316,6 +318,7 @@ impl fmt::Display for Refusal {
             Refusal::Arguments => write!(f, "the arguments do not fit the definition"),
             Refusal::Divides => write!(f, "a comment there would divide the text"),
             Refusal::Last => write!(f, "it is the only one there, and one has to stay"),
+            Refusal::Beside => write!(f, "what stands beside it would not fit any more"),
         }
     }
 }

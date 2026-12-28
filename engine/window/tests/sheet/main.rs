@@ -161,6 +161,12 @@ impl Table {
     }
 
     fn presses(&mut self, modifiers: Modifiers, key: Key) {
+        self.taps(modifiers, key);
+        self.settles();
+    }
+
+    /// Presses a key and does not wait for what comes of it.
+    fn taps(&mut self, modifiers: Modifiers, key: Key) {
         self.frame(vec![Event::Key {
             key,
             physical_key: None,
@@ -168,7 +174,6 @@ impl Table {
             repeat: false,
             modifiers,
         }]);
-        self.settles();
     }
 
     /// Turns the wheel, or moves two fingers on a pad.
