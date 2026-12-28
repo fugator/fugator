@@ -250,6 +250,27 @@ fn a_new_node_goes_between_two_without_a_name() {
     }
 }
 
+/// Beside a node that is open, which takes more room than when it is closed, the new one lies where one wants it, too.
+#[test]
+fn a_new_node_lies_beside_an_open_one() {
+    let program = "\
+(let [first (states (Aus) ((Aus) (to (Standby) :after 2.0)))
+      then (sin 0.5)]
+  (list first then))";
+    for by in [[70.0, -35.0], [30.0, 15.0], [-185.0, 40.0]] {
+        let mut desk = Desk::new("beside an open one", program);
+        let opener = desk.table.sheet.opener_of("states").expect("a sign");
+        desk.table.clicks(opener);
+        desk.table.settles();
+        let at = desk.table.node("states").right_bottom() + Vec2::from(by);
+        desk.table.clicks_twice(at);
+        desk.offers();
+        desk.takes("fbm");
+        let node = desk.table.node("fbm");
+        assert!((node.center_top() - at).length() < 2.0, "{node} and {at}");
+    }
+}
+
 /// A wire through the edge of a region takes no node, and the line below says so; one in the region does.
 #[test]
 fn a_wire_through_an_edge_has_no_list() {

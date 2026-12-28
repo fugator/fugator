@@ -523,7 +523,7 @@ impl Desk {
                     let kept = kept.and_then(|of| Some((of.at.as_ref()?, of.says.as_str())));
                     self.text.show(ui, &self.findings, kept);
                     if let Some(at) = self.text.points() {
-                        self.sheet.points_at(&at);
+                        self.sheet.points_at(at);
                         ui.ctx().request_repaint();
                     }
                 }
@@ -647,6 +647,7 @@ impl Desk {
         });
         if let Some((file, line)) = goes {
             self.text.goes_to(file, line);
+            areas.brings(Area::Text);
         }
         let now = ui.input(|of| of.time);
         let per_second = self.rate.at(now, self.latest.as_ref().map(|of| of.number));

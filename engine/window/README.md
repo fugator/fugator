@@ -126,10 +126,10 @@ sheet and its wheel enlarges what lies under the pointer. A trackpad moves it wi
 pinch where the system tells it from a wheel, as macOS does; with Windows two fingers enlarge it, too. The button
 "whole", or two clicks beside the graph, shows all of it until one moves it again, and "100%" makes it as large as it is
 meant to be read, where what is chosen stays where one sees it, or else what is in the middle. Of a program in several
-files each has its part of the graph, with its name above that. A click on a node lights it with the wires at it, and
-below stand its line, with the name of its file where there are several, what it keeps, reads and does, and its text.
-When a file is saved, the graph follows as soon as the new version performs, and a sheet that was moved stays where it
-is.
+files each has its part of the graph, and above those behind the first stands the name of the file. A click on a node
+lights it with the wires at it, and below stand its line, with the name of its file where there are several, what it
+keeps, reads and does, and its text. When a file is saved, the graph follows as soon as the new version performs, and a
+sheet that was moved stays where it is.
 
 One draws a wire from a pin to another one, in either direction, or lets go of it on a value that stands in a node, or
 on the node itself, where it goes to the first input that is open or is one more, as with `+`. Where a wire goes in
@@ -291,8 +291,9 @@ five seconds it takes the first that draws into it, be it one made of software, 
 
 Below stand the findings, how it is with each device of the program and the last message it did not take, the effects of
 the last tick, how many pictures were shown within the last second, and how many ticks have been late. A click on a
-finding, or on the reason why the program before plays on, leads to its line in the text and to the node there, and the
-name of a file with an error is red while another one is open.
+finding, or on the reason why the program before plays on, leads to its line in the text, also where that lies behind
+the graph, and to the node there, unless the graph is still that of the text before. The name of a file with an error is
+red while another one is open.
 
 ## How it is built
 

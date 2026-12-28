@@ -522,18 +522,21 @@ fn its_own_size_stays_where_one_is() {
 }
 
 /// Who points at a place of a file sees its node: it is chosen, and comes into sight where it is not. What one sees already
-/// goes nowhere. The line between two files says which one begins there.
+/// goes nowhere.
 #[test]
 fn a_place_of_a_file_has_its_node() {
     let show = format!("(module show)\n(use farben)\n{}", chain(60));
     let farben =
         "(module farben)\n; Noch eine Zeile\n(defop hell [(x Float)] -> Float\n  (cos (sqrt x)))";
     let mut table = Table::on(&show, Vec2::new(900.0, 400.0));
-    let files = vec![file("abend/farben.fuga", farben)];
-    table.performs(Project::new(file("show.fuga", &show), files).unwrap());
+    let with = |farben: &str| {
+        let files = vec![file("abend/farben.fuga", farben)];
+        Project::new(file("show.fuga", &show), files).unwrap()
+    };
+    table.performs(with(farben));
     let points = |table: &mut Table, name: &str, text: &str, piece: &str| {
         let at = text.find(piece).unwrap();
-        table.sheet.points_at(&Marked {
+        table.sheet.points_at(Marked {
             file: name.to_string(),
             text: text.to_string(),
             piece: at..at,
@@ -552,7 +555,6 @@ fn a_place_of_a_file_has_its_node() {
         table.words
     );
     assert!(table.lit > 0);
-    assert!(table.shows("farben.fuga"));
     // Who has pointed there knows where that stands in the text.
     assert_eq!(table.sheet.choice(), Some((None, false)));
     points(&mut table, "abend/farben.fuga", farben, "(cos");
@@ -561,12 +563,34 @@ fn a_place_of_a_file_has_its_node() {
     // The name of a binding means its node.
     points(&mut table, "show.fuga", &show, "a7 ");
     assert!(table.shows("named a7"), "{:?}", table.words);
-    // A comment has no node, and neither has a text that the graph does not show.
-    points(&mut table, "abend/farben.fuga", farben, "Noch");
-    assert_eq!(table.lit, 0);
+    // Where the graph shows another text, what is chosen stays.
     let other = farben.replace("sqrt", "exp");
     points(&mut table, "abend/farben.fuga", &other, "exp");
+    assert!(table.shows("named a7"), "{:?}", table.words);
+    // A comment has no node.
+    points(&mut table, "abend/farben.fuga", farben, "Noch");
     assert_eq!(table.lit, 0);
+    // One points there before the graph of the new text is seen.
+    table.sheet.has(with(&other));
+    points(&mut table, "abend/farben.fuga", &other, "exp");
+    table.settles();
+    assert!(table.shows("line 4:  (exp x)"), "{:?}", table.words);
+}
+
+/// The line between the parts of two files says which one begins there.
+#[test]
+fn a_file_has_its_name_above_its_part() {
+    let mut table = Table::new("1.0");
+    let show = file("show.fuga", "(module show)\n(use ton)\n(sin (laut 1.0))");
+    let ton = "(module ton)\n(defop laut [(x Float)] -> Float (cos x))";
+    let project = Project::new(show, vec![file("abend/ton.fuga", ton)]);
+    table.performs(project.unwrap());
+    let name = table.word("ton.fuga");
+    let (above, below) = (table.node("sin"), table.node("cos"));
+    assert!(
+        above.bottom() < name.top() && name.bottom() < below.top(),
+        "{name}"
+    );
 }
 
 /// When another version performs, the sheet stays where one has put it, and the node one had chosen is still that, if it

@@ -72,6 +72,8 @@ pub struct Text {
     marked: Option<Marked>,
     /// Whether it still has to come into sight.
     goes_there: bool,
+    /// The file and its line to which one wants to go, until the text is seen.
+    asked: Option<(String, u32)>,
     /// Where one has just clicked, or what one has asked for, until the graph hears of it.
     points: Option<Marked>,
     field: Field,
@@ -176,8 +178,15 @@ impl Text {
         }
     }
 
-    /// Goes to a line of a file, counted from 1, as far as there is one.
+    /// Goes to a line of a file, counted from 1, once the text is seen, as far as there is one then.
     pub fn goes_to(&mut self, file: &str, line: u32) {
+        self.asked = Some((file.to_string(), line));
+    }
+
+    fn goes(&mut self) {
+        let Some((file, line)) = self.asked.take() else {
+            return;
+        };
         let Some(k) = self.pages.iter().position(|of| of.name == file) else {
             return;
         };
@@ -238,6 +247,7 @@ impl Text {
         if let Some(Ok(words)) = self.coming.as_ref().map(Receiver::try_recv) {
             (self.words, self.coming) = (words, None);
         }
+        self.goes();
         let Some(page) = self.pages.get(self.open) else {
             ui.weak("There is no text.");
             return;

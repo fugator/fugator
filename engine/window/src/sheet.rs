@@ -134,6 +134,8 @@ pub struct Sheet {
     refused: Option<String>,
     /// What stays where one sees it when the next graph comes; none where that is what one looks at.
     stays: Option<Stays>,
+    /// The place of a file at which one has pointed, until the graph is seen.
+    pointed: Option<Marked>,
     /// Whether the node that is chosen still has to come into sight.
     comes: bool,
     /// The nodes that are open, by their names.
@@ -352,13 +354,10 @@ impl Drawn {
         Vec2::from(sides.map(|side| (side as f32).max(1.0)))
     }
 
-    /// The innermost node whose text or name stands at this place of a file, if the graph is that of this text.
-    fn written_at(&self, at: &Marked) -> Option<usize> {
-        let (file, _) = self
-            .project
-            .files()
-            .zip(0..)
-            .find(|(of, _)| of.name == at.file)?;
+    /// The innermost node whose text or name stands at this place of a file, if there is one; nothing where the graph is not
+    /// that of this text.
+    fn written_at(&self, at: &Marked) -> Option<Option<usize>> {
+        let file = self.project.files().find(|of| of.name == at.file)?;
         let place = self.project.written_at(&at.file, at.piece.start)?;
         if !text::is_the_same(&file.text, &at.text) {
             return None;
@@ -371,7 +370,7 @@ impl Drawn {
             let wide = ranges.filter(|of| is_there(of)).map(|of| of.len()).min()?;
             Some((wide, Reverse(node)))
         });
-        there.min().map(|(_, Reverse(node))| node)
+        Some(there.min().map(|(_, Reverse(node))| node))
     }
 
     /// The innermost node at this place of the sheet. What lies in a region stands behind it in the list. `main` is
@@ -1081,12 +1080,22 @@ impl Sheet {
         Some((marked, is_new))
     }
 
-    /// Somebody points at this place of a file: its node is chosen, and comes into sight if it is not there.
-    pub fn points_at(&mut self, at: &Marked) {
-        let Some(Ok(drawn)) = &self.drawn else {
+    /// Somebody points at this place of a file: once the graph is seen, its node is chosen, and comes into sight if it is
+    /// not there. Where the graph is that of another text, what is chosen stays.
+    pub fn points_at(&mut self, at: Marked) {
+        self.pointed = Some(at);
+    }
+
+    fn lights(&mut self) {
+        if self.coming.is_some() {
+            return;
+        }
+        let (Some(at), Some(Ok(drawn))) = (self.pointed.take(), &self.drawn) else {
             return;
         };
-        let node = drawn.written_at(at);
+        let Some(node) = drawn.written_at(&at) else {
+            return;
+        };
         self.chosen = node.map(|node| Chosen {
             is_pointed: true,
             ..drawn.chosen(node)
@@ -1099,6 +1108,7 @@ impl Sheet {
     /// Shows it, and below it what there is to say about the node that is chosen, or else what the colours mean.
     pub fn show(&mut self, ui: &mut Ui) {
         self.takes(ui);
+        self.lights();
         let ground = Frame::NONE.fill(colour(GROUND));
         let below = egui::Panel::bottom("graph says");
         let asked = below.show(ui, |ui| self.says(ui)).inner;
@@ -1320,6 +1330,7 @@ impl Sheet {
         if let Some(at) = clicked.filter(|_| opens.is_none()) {
             let node = drawn.at(on_the_sheet(view, at));
             self.chosen = node.map(|node| drawn.chosen(node));
+            self.pointed = None;
             self.part = score::chosen_at(drawn, on_the_sheet(view, at), view.scale);
             self.is_unheard = Some(true);
             let is_twice = hand.double_clicked() && is_ready;

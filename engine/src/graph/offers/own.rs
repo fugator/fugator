@@ -8,6 +8,7 @@ use super::{Input, Item};
 use crate::edit::module_at;
 use crate::leaf::{Initial, initial};
 use crate::meaning::{Meaning, Meanings};
+use crate::module::carried;
 use crate::read::{self, Tree, is_space};
 
 /// What reads a declaration with this head: the node with its name.
@@ -78,9 +79,8 @@ pub(super) fn names(text: &str, at: usize) -> Vec<String> {
     let mut found = Vec::new();
     for used in own.iter().flat_map(|(_, of)| of.uses()) {
         for (_, module) in used.of(&modules) {
-            let private = module.private();
             let names = module.names().into_iter();
-            let names = names.filter(|name| used.shows(name) && !private.contains(name));
+            let names = names.filter(|name| used.shows(name));
             found.extend(names.map(|name| format!("{}{name}", used.prefix)));
         }
     }
@@ -272,26 +272,19 @@ impl<'t> Module<'t> {
         names
     }
 
-    /// The names of all that it defines and declares, the cases of its enumerations among them.
+    /// The names of all that it defines and declares and that other modules can see, but for those of signs, which stand in
+    /// no module. A case or a method is hidden with what it belongs to (MOD-28, MOD-29).
     fn names(&self) -> Vec<&'t str> {
-        let tree = &self.tree;
-        let mut names = Vec::new();
-        for &top in tree.tops() {
-            let is_one = |head: &str| {
-                let is_a_declaration = initial(head) == Initial::Capital;
-                is_a_declaration || head.starts_with("def")
-            };
-            if !tree.head(top).is_some_and(is_one) {
-                continue;
-            }
-            let parts = &tree.children(top)[1..];
-            names.extend(parts.first().and_then(|&of| tree.leaf(of)));
-            if tree.head(top) == Some("defenum") {
-                let cases = parts.iter().skip(1);
-                names.extend(cases.filter_map(|&of| tree.leaf(of).or(tree.head(of))));
-            }
-        }
-        names
+        let private = self.private();
+        let tops = self.tree.tops().iter();
+        let named = tops.flat_map(|&top| carried(&self.tree, top));
+        let shown = named.filter(|(name, owner)| {
+            let is_hidden = |of: &str| private.contains(of);
+            name.starts_with(char::is_alphabetic)
+                && !is_hidden(name)
+                && !owner.is_some_and(is_hidden)
+        });
+        shown.map(|(name, _)| name).collect()
     }
 
     /// The nodes that it defines, as far as their names are among these.

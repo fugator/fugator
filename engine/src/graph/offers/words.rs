@@ -653,10 +653,13 @@ mod tests {
             text: text.to_string(),
         };
         let program = "(module stadt)\n(use abend.licht :as l)\n(use ton :only [laut])\n1.0\n";
-        let licht = "(module abend.licht :private [lager]) (Control lampe :default 1.0)
+        let licht = "(module abend.licht :private [lager Geheim]) (Control lampe :default 1.0)
 (Timeline ablauf (Track licht (Key 0:00 1.0))) (defrecord Farbe (rot Float))
-(defenum Art Hell (Dunkel (tiefe Float))) (Control lager :default 1.0)
-(defisland leuchten [] 1.0) (defop hell [(x Float)] -> Float x)";
+(defenum Art (Hell) (Dunkel (tiefe Float))) (Control lager :default 1.0)
+(defisland leuchten [] 1.0) (defop hell [(x Float)] -> Float x)
+(defop + [(a Farbe) (b Farbe)] -> Farbe a) (MidiIn :device \"x\")
+(definterface Form [T] (groesse [(of T)] -> Float)) (definterface Geheim [T] (leise [(of T)] -> Float))
+(Venue halle (Output wand))";
         let ton = "(module ton) (Control laut :default 1.0) (Control lauter :default 1.0)";
         let others = vec![file("licht.fuga", licht), file("ton.fuga", ton)];
         let project = Project::new(file("stadt.fuga", program), others).unwrap();
@@ -664,7 +667,8 @@ mod tests {
         let mut found = names(&words, &format!("{program}(l/|"));
         found.sort_unstable();
         let has = [
-            "Art", "Dunkel", "Farbe", "Hell", "ablauf", "hell", "lampe", "leuchten",
+            "Art", "Dunkel", "Farbe", "Form", "Hell", "ablauf", "groesse", "halle", "hell",
+            "lampe", "leuchten", "wand",
         ];
         assert_eq!(found, has.map(|of| format!("l/{of}")));
         assert_eq!(names(&words, &format!("{program}(lau|")), ["laut"]);
