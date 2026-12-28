@@ -1700,7 +1700,8 @@ impl<'a> Within<'_, '_, 'a> {
                 let mut names = Vec::new();
                 // Only a definition of the program could have this name, which it may not have (DEFOP-12).
                 let is_taken = self.is_taken(head, bound.as_deref());
-                if head == DEFNATIVE && !is_no_call && !is_taken {
+                // On the top level it always defines an operator (NATIVE-23).
+                if head == DEFNATIVE && !is_no_call && (!is_taken || node == form) {
                     kept.insert(children[0]);
                 }
                 // The name of a field is no form.

@@ -1020,16 +1020,14 @@ impl<'t, 'a> Walk<'t, 'a> {
     }
 
     /// Whether the language means a form with this head of a step, and not a name of the program: a core form is never
-    /// bound, the head of a rewrite may be (LET-10, LET-11). No definition hides `defnative`.
+    /// bound, the head of a rewrite may be (LET-10, LET-11), and `defnative`.
     fn is_a_form_in_a_chain(&self, head: &str) -> bool {
         let is_bound = || {
             self.definitions.meanings.contains_key(head)
                 || self.sight.get(head).is_some_and(|of| !of.is_empty())
         };
-        match head {
-            DEFNATIVE => !self.has_a_binding(head),
-            _ => KERN_FORMS.contains(&head) && (CORE_FORMS.contains(&head) || !is_bound()),
-        }
+        (head == DEFNATIVE || KERN_FORMS.contains(&head))
+            && (CORE_FORMS.contains(&head) || !is_bound())
     }
 
     /// The value and what the steps hold, also in a step that is a chain itself. What binds names or defines something is

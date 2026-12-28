@@ -1487,14 +1487,14 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.out.roles[node] = Role::Apply(used);
                 return self.children(node, &children[1..], context);
             }
-            // No definition hides `defnative`: it is no name of the library and none that kern 1.3 names (DEFOP-08).
-            if head == DEFNATIVE {
+            // On the top level it always defines an operator (NATIVE-23), elsewhere a definition of this name hides it.
+            let is_top = tree.tops().binary_search(&node).is_ok();
+            if head == DEFNATIVE && (is_top || self.defined(children[0], head).is_none()) {
                 self.out.natives.push(node);
                 return self.apart(node, &[], context);
             }
             // A definition hides what is built in and what the library names (DEFOP-08, MOD-30).
             if let Some(meaning) = self.defined(children[0], head) {
-                let is_top = tree.tops().binary_search(&node).is_ok();
                 if is_top && unknown::declares(tree, node) {
                     self.out.defined.push(node);
                     // What the declaration of a record or a case means, no rule says (REC-15); an operator with such a
