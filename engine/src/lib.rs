@@ -859,7 +859,7 @@ fn version<'b>(
     given: Given<'b>,
     read: &read::Tree<'b>,
     program: &'b module::Written,
-    names: Option<&mut Vec<Rc<Names>>>,
+    names: Option<&mut Vec<Arc<Names>>>,
 ) -> Result<Version<'b>, Stopped> {
     let text = given.program.text;
     let written = program.tree(read);

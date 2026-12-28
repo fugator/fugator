@@ -93,6 +93,7 @@ mod ways;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::ops::Range;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::Finding;
 use crate::civil::ZoneReads;
@@ -162,7 +163,7 @@ pub(crate) struct Checked {
     /// The sequences that surely give other values than `()` (STEP-20).
     pub(crate) with_values: HashSet<usize>,
     /// Which functions its calls run.
-    pub(crate) meant: Rc<Meant>,
+    pub(crate) meant: Arc<Meant>,
     /// The number literals of which a hole leaves open whether they are an `Int` (TYPE-39), where the program is a
     /// version among others.
     pub(crate) open_numbers: HashSet<usize>,
@@ -497,7 +498,7 @@ struct Checker<'t, 'a> {
     /// Where the names of methods lead, once the types are known.
     ways: Rc<Ways>,
     /// Which functions each call runs, once the types are known.
-    meant: Rc<Meant>,
+    meant: Arc<Meant>,
     /// For each `defop` its calls and its bare names, once something asks for them.
     calls_of: Option<HashMap<usize, Vec<usize>>>,
     /// How many calls were followed for the types that they give.
@@ -626,7 +627,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             of_unread_signs: HashSet::new(),
             lifts: HashSet::new(),
             ways: Rc::default(),
-            meant: Rc::default(),
+            meant: Arc::default(),
             calls_of: None,
             followed: 0,
             drawn: Vec::new(),

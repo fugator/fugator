@@ -42,7 +42,7 @@ use crate::osc::Message;
 use crate::port::Load;
 use crate::read::apart;
 use crate::scope::Declared;
-use crate::session::{Judged, Version};
+use crate::session::{Judged, Loaded, Version};
 use crate::shelf::Shelf;
 use crate::source::{self, Happens, NO_LINE, Script, Show, Written};
 use crate::typeface::{Face, Faces};
@@ -383,10 +383,16 @@ pub trait Host {
     fn computes(&mut self, _ticks: Vec<Computed>) {}
 
     /// Another version of the program, if there is one. It is asked for behind the ticks that begin with
-    /// one of `show`, so that the version is read and checked in what is left until the next; and not
-    /// while one waits for its tick.
+    /// one of `show`, and not while one is read and checked or waits for its tick.
     fn changes(&mut self) -> Option<New> {
         None
+    }
+
+    /// Whether the ticks go on while another version is read and checked, so that it takes the place of the one that plays a
+    /// little later and none of them is late. If not, they wait for it, and the tick from which on it plays depends on no
+    /// computer.
+    fn goes_on_beside(&self) -> bool {
+        false
     }
 
     /// What became of the version it gave last. This is said before the lines of its tick are judged.
@@ -415,17 +421,17 @@ pub fn play(
     let (texts, pairs, modules) = (Shelf::new(), Shelf::new(), Shelf::new());
     let mut names = Vec::new();
     // The program, or the version that comes after another one, with its findings.
-    let mut load = |text: String, before: Option<&Version<'_>>| {
+    let mut load = |text: String, before: Option<&Version<'_>>| -> Loaded<'_> {
         let nothing = |reason: &'static str| crate::stop(reason, Vec::new());
         let text: &str = texts.keep(text);
         if !matches!(block::versions(text), Ok(None)) {
-            return Err(nothing(VERSIONS));
+            return Err(nothing(VERSIONS).into());
         }
         let read = match crate::read_as_far(text).map_err(nothing)? {
             Ok(read) => read,
             Err(finding) => {
                 let findings = vec![finding];
-                return Err(Outcome::Error { findings });
+                return Err(Outcome::Error { findings }.into());
             }
         };
         let pairs = pairs.keep(apart::Names::of(&read));
@@ -449,13 +455,13 @@ pub fn play(
         }
         if let Some(node) = version.checked.hanging.filter(|_| mode != Mode::Develop) {
             version.scoped.stops_at(node, UNFINISHED);
-            return Err(crate::stop(version.stopped(UNFINISHED), findings));
+            return Err(crate::stop(version.stopped(UNFINISHED), findings).into());
         }
         Ok((version, findings))
     };
     let (version, mut findings) = match load(program.text.to_string(), None) {
         Ok(loaded) => loaded,
-        Err(outcome) => return outcome,
+        Err(of) => return of.into(),
     };
     let judged = |version: &Version<'_>, show: &mut Show, k: u64, line: &str| {
         let line = Input::Script {

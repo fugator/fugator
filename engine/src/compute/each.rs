@@ -14,6 +14,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use super::cells::{CaseName, Element, ElementKey, Key, Quick};
 use super::collections::Loop;
@@ -145,7 +146,7 @@ pub(super) fn keys_of(values: &Data) -> Vec<ElementKey> {
                 there.into_iter().map(|case| (case, of(case))).collect();
             let key = |(lane, &case): (usize, &usize)| {
                 let parts = payloads[&case].iter().map(|part| part[lane].clone());
-                let of = Rc::clone(names);
+                let of = Arc::clone(names);
                 ElementKey::Case(CaseName { of, case }, parts.collect())
             };
             cases.iter().enumerate().map(key).collect()

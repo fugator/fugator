@@ -22,6 +22,7 @@ use std::hash;
 use std::ops::Range;
 use std::rc::{Rc, Weak};
 use std::slice;
+use std::sync::Arc;
 
 use crate::civil::Civil;
 use crate::collection::PoolKind;
@@ -101,7 +102,7 @@ pub(crate) const LOST: &str = "lost GPU";
 pub(crate) struct Away {
     there: Rc<dyn There>,
     /// The names of the enum, where they are the numbers of its cases.
-    pub(crate) cases: Option<Rc<Names>>,
+    pub(crate) cases: Option<Arc<Names>>,
     here: OnceCell<Data>,
 }
 
@@ -115,9 +116,9 @@ impl Away {
     }
 
     /// The same as the numbers of the cases of this enum.
-    pub(crate) fn of_an_enum(&self, names: &Rc<Names>) -> Away {
+    pub(crate) fn of_an_enum(&self, names: &Arc<Names>) -> Away {
         Away {
-            cases: Some(Rc::clone(names)),
+            cases: Some(Arc::clone(names)),
             ..Away::new(Rc::clone(&self.there))
         }
     }
@@ -166,16 +167,16 @@ pub(crate) enum Of {
 }
 
 impl Names {
-    pub(crate) fn of_a_camera() -> Rc<Names> {
-        Rc::new(Names {
+    pub(crate) fn of_a_camera() -> Arc<Names> {
+        Arc::new(Names {
             name: String::from("Camera"),
             parts: FIELDS_OF_A_CAMERA.map(String::from).to_vec(),
             of: Of::Named,
         })
     }
 
-    pub(crate) fn of_a_pair() -> Rc<Names> {
-        Rc::new(Names {
+    pub(crate) fn of_a_pair() -> Arc<Names> {
+        Arc::new(Names {
             name: String::from("Pair"),
             parts: FIELDS_OF_A_PAIR.map(String::from).to_vec(),
             of: Of::Pair,
@@ -189,7 +190,7 @@ pub(crate) const FIELDS_OF_A_PAIR: [&str; 2] = ["first", "second"];
 /// The values of a record, for each field those of all lanes in a row.
 #[derive(Debug)]
 pub(crate) struct Record {
-    names: Rc<Names>,
+    names: Arc<Names>,
     fields: Vec<Data>,
     lanes: usize,
     size: usize,
@@ -202,7 +203,7 @@ pub(crate) struct Record {
 /// case has a value of no meaning there.
 #[derive(Debug)]
 pub(crate) struct Cases {
-    names: Rc<Names>,
+    names: Arc<Names>,
     case: Vec<usize>,
     payloads: Vec<(usize, Vec<Data>)>,
     size: usize,
@@ -211,7 +212,7 @@ pub(crate) struct Cases {
 }
 
 impl Record {
-    pub(crate) fn names(&self) -> &Rc<Names> {
+    pub(crate) fn names(&self) -> &Arc<Names> {
         &self.names
     }
 
@@ -230,7 +231,7 @@ impl Record {
 }
 
 impl Cases {
-    pub(crate) fn names(&self) -> &Rc<Names> {
+    pub(crate) fn names(&self) -> &Arc<Names> {
         &self.names
     }
 
@@ -607,7 +608,9 @@ impl Data {
         };
         // Of a map the list of its entries.
         let entries = match of {
-            Some(Declared::Map(of)) => Some(Declared::List(Rc::new(Declared::Pair(Rc::clone(of))))),
+            Some(Declared::Map(of)) => {
+                Some(Declared::List(Arc::new(Declared::Pair(Arc::clone(of)))))
+            }
             _ => None,
         };
         let in_parts = |parts: &[Data], lanes: &[usize], of: Option<&[Declared]>| {
@@ -905,7 +908,7 @@ impl Data {
     }
 
     /// Pieces of the values of one record, field by field.
-    fn joined_records(names: &Rc<Names>, pieces: &[Piece<'_>]) -> Data {
+    fn joined_records(names: &Arc<Names>, pieces: &[Piece<'_>]) -> Data {
         let mut records = Vec::new();
         for &(data, begin, length) in pieces.iter().filter(|&&(_, _, n)| n > 0) {
             let Data::Record(of) = data else {
@@ -924,7 +927,7 @@ impl Data {
 
     /// Pieces of the values of one enum: the cases, and for each case that one of them has its
     /// payload, part by part.
-    fn joined_cases(names: &Rc<Names>, pieces: &[Piece<'_>]) -> Data {
+    fn joined_cases(names: &Arc<Names>, pieces: &[Piece<'_>]) -> Data {
         let mut enums = Vec::new();
         for &(data, begin, length) in pieces.iter().filter(|&&(_, _, n)| n > 0) {
             let Data::Case(of) = data else {
@@ -1213,7 +1216,7 @@ impl Data {
                     .iter()
                     .filter(|of| matches!(of.parts, Parts::Record(_)));
                 // A type of the program may be called as the one of the library.
-                let is_of = |of: &&Rc<Names>| {
+                let is_of = |of: &&Arc<Names>| {
                     of.name == *name && of.parts.iter().eq(fields.iter().map(|(name, _)| name))
                 };
                 let names = records.map(|of| &of.names).find(is_of);
@@ -1304,7 +1307,7 @@ impl Data {
                 Data::Raster(vec![Raster::new(Extent::of(size), texels); lanes])
             }
             Value::Layers(fields) => {
-                let names = Rc::new(Names {
+                let names = Arc::new(Names {
                     name: String::new(),
                     parts: fields.iter().map(|(name, _)| name.clone()).collect(),
                     of: Of::Rasters,
@@ -1341,7 +1344,7 @@ impl Data {
     }
 
     /// The values of a record in so many lanes, whose fields have these values.
-    pub(crate) fn record(names: &Rc<Names>, fields: Vec<Data>, lanes: usize) -> Data {
+    pub(crate) fn record(names: &Arc<Names>, fields: Vec<Data>, lanes: usize) -> Data {
         Data::Record(Rc::new(Record {
             names: names.clone(),
             size: size(&fields),
@@ -1364,7 +1367,7 @@ impl Data {
             parts: vec![String::from("entries")],
             of: Of::Map,
         };
-        Data::record(&Rc::new(names), vec![entries], lanes)
+        Data::record(&Arc::new(names), vec![entries], lanes)
     }
 
     /// The lists of the entries of maps.
@@ -1382,7 +1385,7 @@ impl Data {
             parts: vec![String::from("vertices")],
             of: Of::Geometry(of),
         };
-        Data::record(&Rc::new(names), vec![vertices], lanes)
+        Data::record(&Arc::new(names), vec![vertices], lanes)
     }
 
     /// The lists of the vertices of curves or meshes, or of the keys of animations.
@@ -1397,14 +1400,14 @@ impl Data {
     }
 
     /// The values of an enum, in every lane this case with these values as its payload.
-    pub(crate) fn case(names: &Rc<Names>, case: usize, payload: Vec<Data>, lanes: usize) -> Data {
+    pub(crate) fn case(names: &Arc<Names>, case: usize, payload: Vec<Data>, lanes: usize) -> Data {
         Data::of_cases(names, vec![case; lanes], vec![(case, payload)])
     }
 
     /// The values of an enum with in each lane a case of its own, and for each case that a lane has its
     /// payload.
     pub(crate) fn of_cases(
-        names: &Rc<Names>,
+        names: &Arc<Names>,
         case: Vec<usize>,
         payloads: Vec<(usize, Vec<Data>)>,
     ) -> Data {
@@ -1501,7 +1504,7 @@ impl Data {
     }
 
     /// The names of a vector and its components, where these are vectors (LIB-32).
-    pub(crate) fn vector(&self) -> Option<&Rc<Names>> {
+    pub(crate) fn vector(&self) -> Option<&Arc<Names>> {
         match self {
             Data::Record(of) if of.names.of == Of::Vector => Some(&of.names),
             _ => None,
@@ -1544,7 +1547,7 @@ impl Data {
     }
 
     /// The names of an enum and its cases, where these are its values.
-    pub(crate) fn names_of_cases(&self) -> Option<&Rc<Names>> {
+    pub(crate) fn names_of_cases(&self) -> Option<&Arc<Names>> {
         match self {
             Data::Case(of) => Some(&of.names),
             _ => None,
@@ -2352,7 +2355,7 @@ impl Data {
     }
 
     /// The values of an enum whose cases have no payload.
-    pub(crate) fn without_payload(names: &Rc<Names>, cases: Vec<usize>) -> Data {
+    pub(crate) fn without_payload(names: &Arc<Names>, cases: Vec<usize>) -> Data {
         let numbers: BTreeSet<usize> = cases.iter().copied().collect();
         let payloads = numbers.into_iter().map(|number| (number, Vec::new()));
         Data::of_cases(names, cases, payloads.collect())
@@ -2707,7 +2710,7 @@ mod tests {
         let floats =
             || Data::Float(vec![f32::NAN, f32::MAX, -0.0, -f32::NAN, 0.0, f32::MIN].into());
         assert_eq!(floats().ranks(), [3, 2, 1, 3, 1, 0]);
-        let names = Rc::new(Names {
+        let names = Arc::new(Names {
             name: String::from("Key"),
             parts: vec![String::from("a"), String::from("b")],
             of: Of::Named,

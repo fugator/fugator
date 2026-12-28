@@ -12,6 +12,7 @@
 //! is handed on where maybe no one goes over it has a loop of its own for that.
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use super::held::{Among, Held, What};
 use super::kernel::{At, Builder, Callee, NO_KERNEL, Round};
@@ -1268,7 +1269,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 self.also(&mut making, element.held.step, is_there)?;
                 let components = vector.fields.iter().map(|field| self.number(field));
                 (
-                    Some(Rc::clone(&vector.names)),
+                    Some(Arc::clone(&vector.names)),
                     components.collect::<Result<Vec<_>, _>>()?,
                 )
             }

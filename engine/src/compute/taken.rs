@@ -8,6 +8,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use super::Walk;
 use super::cells::{Cells, Key};
@@ -663,7 +664,7 @@ impl Cells {
                     let Data::Record(of) = &column.data else {
                         continue;
                     };
-                    let (names, mut fields) = (Rc::clone(of.names()), of.fields().to_vec());
+                    let (names, mut fields) = (Arc::clone(of.names()), of.fields().to_vec());
                     if let Some(result) = fields.last_mut() {
                         looks_at(at, result);
                     }

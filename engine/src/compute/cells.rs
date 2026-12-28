@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use super::each::Arranged;
 use super::formula::Known;
@@ -37,7 +38,7 @@ type Way = (usize, usize);
 /// another place.
 #[derive(Clone, Debug)]
 pub(super) struct CaseName {
-    pub(super) of: Rc<Names>,
+    pub(super) of: Arc<Names>,
     pub(super) case: usize,
 }
 
@@ -49,7 +50,7 @@ impl CaseName {
 
 impl PartialEq for CaseName {
     fn eq(&self, other: &CaseName) -> bool {
-        match Rc::ptr_eq(&self.of, &other.of) {
+        match Arc::ptr_eq(&self.of, &other.of) {
             true => self.case == other.case,
             false => self.name() == other.name(),
         }

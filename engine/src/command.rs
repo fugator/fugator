@@ -1066,6 +1066,10 @@ impl Host for Stage<'_, '_, '_, '_> {
         }
     }
 
+    fn goes_on_beside(&self) -> bool {
+        true
+    }
+
     fn changed(&mut self, change: Change<'_>, findings: &[Finding]) {
         let Some((project, confirm, mut missing)) = self.coming.take() else {
             return;

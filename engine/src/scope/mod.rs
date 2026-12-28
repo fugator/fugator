@@ -94,7 +94,7 @@ mod unknown;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::civil::{self, Dated, Language, ZoneReads};
 use crate::collection::{Operation, PoolKind};
@@ -1033,12 +1033,12 @@ impl Scoped {
 
     /// Takes over the names of the types that the programs before it define alike, so that a value of
     /// one is a value of the other, and adds those that none of them has.
-    pub(crate) fn name_as(&mut self, before: &mut Vec<Rc<Names>>) {
+    pub(crate) fn name_as(&mut self, before: &mut Vec<Arc<Names>>) {
         let mut own = Vec::new();
         for of in &mut self.types {
             match before.iter().find(|&names| *names == of.names) {
-                Some(names) => of.names = Rc::clone(names),
-                None => own.push(Rc::clone(&of.names)),
+                Some(names) => of.names = Arc::clone(names),
+                None => own.push(Arc::clone(&of.names)),
             }
         }
         before.append(&mut own);

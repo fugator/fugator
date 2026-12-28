@@ -1,7 +1,7 @@
 //! Calls of the eight operators (`20-expressions`), lane by lane; over a raster they are lifted
 //! (`compute/lifted.rs`), and over vectors and colours they compute per component.
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::civil::over_civil;
 use super::components::over_all;
@@ -186,7 +186,7 @@ fn over_sounds(op: Op, args: &[&Column], active: Mask) -> Column {
 /// What this gives over vectors, colours or records: for each component by itself, a number beside them with
 /// each (LIB-33, LIB-34, LIB-43).
 fn per_component(
-    names: &Rc<Names>,
+    names: &Arc<Names>,
     args: &[&Column],
     active: Mask,
     of_one: impl Fn(&[&Column], Mask) -> Column,

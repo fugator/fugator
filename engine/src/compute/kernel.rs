@@ -20,6 +20,7 @@
 use std::collections::BTreeMap;
 use std::ops::Range;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use super::cells::Key;
 use super::held::{Held, What, number_of};
@@ -658,7 +659,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             return self.with(held, ways);
         }
         let vector = args.iter().find_map(|arg| match &arg.what {
-            What::Record(of) => Some(Rc::clone(&of.names)),
+            What::Record(of) => Some(Arc::clone(&of.names)),
             _ => None,
         });
         if let Some(names) = vector {
@@ -1295,7 +1296,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 self.selected(&args)?
             }
             Role::Record { of, values, .. } => {
-                let names = Rc::clone(&walk.scoped.types[*of].names);
+                let names = Arc::clone(&walk.scoped.types[*of].names);
                 let values = values_of(values);
                 let fields = values.iter().map(|&value| self.given((body, value)));
                 let fields = fields.collect();
@@ -1353,7 +1354,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                                 number.expect("the checker passes only fields of the record");
                             fields[number] = self.given((body, value));
                         }
-                        let names = Rc::clone(&of.names);
+                        let names = Arc::clone(&of.names);
                         let changed = self.record(names, fields)?;
                         let elements = self.steps_of_elements(body, &values_of(values));
                         self.with(changed, held.step.into_iter().chain(elements))?

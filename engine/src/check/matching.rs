@@ -9,7 +9,7 @@ use crate::library::BuiltIn;
 use crate::scope::{Common, Declared, Parts, Role};
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::sync::Arc;
 
 /// How many patterns the engine looks at to tell whether every value fits a branch.
 pub(super) const MOST_LOOKED_AT: usize = 1 << 22;
@@ -328,9 +328,9 @@ impl Checker<'_, '_> {
             }
             let of = match (name, held) {
                 (Some(Name::Defined(of)), _) => Declared::Named(of),
-                (Some(Name::Option), &[held]) => Declared::Option(Rc::new(known[&held].clone())),
+                (Some(Name::Option), &[held]) => Declared::Option(Arc::new(known[&held].clone())),
                 (Some(Name::Result), &[value, error]) => {
-                    Declared::Result(Rc::new([value, error].map(|of| known[&of].clone())))
+                    Declared::Result(Arc::new([value, error].map(|of| known[&of].clone())))
                 }
                 _ => Declared::Untyped,
             };

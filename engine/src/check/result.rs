@@ -9,7 +9,7 @@
 
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::types::{BOOL, FLOAT, INT, Name, Type, Types};
 use super::{Checked, Checker, Compared, Fault, SIGNATURES, Typed, sources};
@@ -90,10 +90,10 @@ fn without_open_numbers(of: &Declared) -> Declared {
     match of {
         Declared::Int => Declared::Untyped,
         Declared::Pair(parts) => {
-            Declared::Pair(Rc::new([0, 1].map(|k| without_open_numbers(&parts[k]))))
+            Declared::Pair(Arc::new([0, 1].map(|k| without_open_numbers(&parts[k]))))
         }
         Declared::Raster(dimensions, texel) => {
-            Declared::Raster(*dimensions, Rc::new(without_open_numbers(texel)))
+            Declared::Raster(*dimensions, Arc::new(without_open_numbers(texel)))
         }
         _ => of.clone(),
     }
@@ -735,7 +735,7 @@ impl Checker<'_, '_> {
             let of = match self.types.vector(held).filter(|_| is_a_list) {
                 Some(of) => Some(FromOutside::Vectors(of)),
                 None => self.types.written(held).map(|held| match is_a_list {
-                    true => FromOutside::Of(Declared::List(Rc::new(held))),
+                    true => FromOutside::Of(Declared::List(Arc::new(held))),
                     false => FromOutside::Of(held),
                 }),
             };

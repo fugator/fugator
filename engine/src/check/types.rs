@@ -8,7 +8,7 @@
 //! so the walks are counted ([`Types::is_large`]).
 
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::civil::Civil;
 use crate::library::Vector;
@@ -1051,21 +1051,21 @@ impl Types {
             Name::OscMessage => Declared::OscMessage,
             Name::Civil(of) => Declared::Civil(of),
             Name::Vector(of) => Declared::Vector(of),
-            Name::Events => Declared::Events(Rc::new(part(0)?)),
+            Name::Events => Declared::Events(Arc::new(part(0)?)),
             Name::Defined(of) => Declared::Named(of),
             Name::Rigid(of) => Declared::Variable(of),
-            Name::List => Declared::List(Rc::new(part(0)?)),
-            Name::Option => Declared::Option(Rc::new(part(0)?)),
-            Name::Result => Declared::Result(Rc::new([part(0)?, part(1)?])),
-            Name::Pair => Declared::Pair(Rc::new([part(0)?, part(1)?])),
-            Name::Map => Declared::Map(Rc::new([part(0)?, part(1)?])),
-            Name::Raster(of) => Declared::Raster(of, Rc::new(part(0)?)),
-            Name::Geometry(of) => Declared::Geometry(of, Rc::new(part(0)?)),
+            Name::List => Declared::List(Arc::new(part(0)?)),
+            Name::Option => Declared::Option(Arc::new(part(0)?)),
+            Name::Result => Declared::Result(Arc::new([part(0)?, part(1)?])),
+            Name::Pair => Declared::Pair(Arc::new([part(0)?, part(1)?])),
+            Name::Map => Declared::Map(Arc::new([part(0)?, part(1)?])),
+            Name::Raster(of) => Declared::Raster(of, Arc::new(part(0)?)),
+            Name::Geometry(of) => Declared::Geometry(of, Arc::new(part(0)?)),
             Name::Camera => Declared::Camera,
             Name::Function => {
                 let last = self.args(t).len() - 1;
                 let params: Option<Vec<Declared>> = (0..last).map(part).collect();
-                Declared::Function(Rc::new((params?, part(last)?)))
+                Declared::Function(Arc::new((params?, part(last)?)))
             }
             _ => return None,
         })

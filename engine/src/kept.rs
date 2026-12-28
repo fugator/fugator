@@ -13,7 +13,6 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write;
-use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::civil::{Civil, DAY};
@@ -287,7 +286,7 @@ impl Kept {
                     return Err(unfit(UNREADABLE, path, why));
                 };
                 let held = Held {
-                    of: Rc::clone(&stored.spelled),
+                    of: Arc::clone(&stored.spelled),
                     value: Arc::new(value),
                 };
                 store.begins_with(name, held);

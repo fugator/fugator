@@ -13,6 +13,7 @@
 
 use std::collections::BTreeMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use super::cells::Key;
 use super::collections::Loop;
@@ -853,7 +854,7 @@ impl Builder<'_, '_, '_, '_> {
                 let fields = ways.iter().zip(x.fields.iter().zip(&y.fields));
                 let fields = fields.map(|(way, (a, b))| self.mixed_by(way, [a, b], share));
                 let fields = fields.collect::<Result<_, _>>()?;
-                let held = self.record(Rc::clone(&x.names), fields)?;
+                let held = self.record(Arc::clone(&x.names), fields)?;
                 self.with(held, a.step.into_iter().chain(b.step))
             }
             Way::Own(method) => {
