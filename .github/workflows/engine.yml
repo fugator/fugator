@@ -15,6 +15,8 @@
 # (model.py, damage.py, voices.py, kept.jsonl and files.jsonl), so a commit that changes none of them finds it there.
 # Each system then reads that file and runs only the engine.
 name: engine
+# As in spec.yml, a run says what it was computed against: .github/actions/passed/ asks for it.
+run-name: "${{ github.event_name == 'pull_request' && format('against {0}: {1}', github.base_ref, github.event.pull_request.title) || '' }}"
 
 on:
   pull_request:
@@ -35,8 +37,30 @@ defaults:
     shell: bash
 
 jobs:
+  # On a shared pull request (ADR-0116): a run that passed on the same tree, if there is one (ADR-0189). Then the jobs
+  # that work are skipped. On every other pull request this job is skipped, so that none waits for it.
+  known:
+    if: ${{ github.event_name == 'pull_request' && startsWith(github.head_ref, 'merge/') && !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      run: ${{ steps.passed.outputs.run }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/actions
+      - id: passed
+        continue-on-error: true
+        uses: ./.github/actions/passed
+        with:
+          workflow: engine.yml
+
   model:
-    if: ${{ !github.event.pull_request.draft }}
+    needs: known
+    if: ${{ !cancelled() && !github.event.pull_request.draft && !needs.known.outputs.run }}
     name: what the model says
     runs-on: ubuntu-latest
     timeout-minutes: 360
@@ -102,7 +126,7 @@ jobs:
       asked: ${{ steps.asked.outputs.asked }}
 
   engine:
-    if: github.event_name == 'pull_request' && !github.event.pull_request.draft
+    if: ${{ !cancelled() && needs.model.result == 'success' && github.event_name == 'pull_request' }}
     needs: model
     name: engine (${{ matrix.os }})
     strategy:
@@ -175,13 +199,15 @@ jobs:
   # The name a ruleset can require: it passes only if the engine passed on all five systems.
   check-engine:
     if: ${{ always() && github.event_name == 'pull_request' && !github.event.pull_request.draft }}
-    needs: [model, engine]
+    needs: [known, model, engine]
     runs-on: ubuntu-latest
     steps:
       - env:
+          KNOWN: ${{ needs.known.outputs.run }}
           MODEL: ${{ needs.model.result }}
           ENGINE: ${{ needs.engine.result }}
         run: |
+          if [ -n "$KNOWN" ]; then echo "The same tree passed in $KNOWN (ADR-0189)."; exit 0; fi
           echo "the model: $MODEL; the engine on the five systems: $ENGINE"
           test "$MODEL" = success && test "$ENGINE" = success
 

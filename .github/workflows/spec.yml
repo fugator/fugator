@@ -46,8 +46,8 @@
 # whether the tree of the new commit is the one the pull request passed this workflow with. If so, the jobs that
 # work are skipped, and check and mutation pass and name that run; if not, or if it cannot tell, everything runs.
 #
-# A pull request whose tree has passed on another one is not checked again either (ADR-0189): the shared pull request
-# of ADR-0116 has the tree of the one at the top of its row, which ran through all of this before Johannes was asked.
+# A shared pull request (ADR-0116) whose tree has passed this workflow on another pull request against the same main is
+# not checked again either (ADR-0189); the workflows of the engine do the same (.github/actions/passed/).
 name: spec
 # The name of a run says what a pull request was compared with, since the job `known` asks for it: changing the
 # base of a pull request starts no new run. On main it is empty, and GitHub takes the message of the commit.
@@ -76,10 +76,11 @@ jobs:
   # The pull request checked its head merged with main, which its run names. Where its head contains the commit
   # before the push, that is the tree of the head, and it was compared with the same main. Any answer that is
   # missing leaves the output empty, and then everything runs.
-  # On a pull request: a run that passed on a head with the same tree (ADR-0189). Both heads contain the last commit of
-  # main, so each is what its run checked, and what risk said there names that commit as its base; it is said again here.
+  # On a shared pull request (ADR-0116), whose branch is merge/<date>-<slug>: a run that passed on the same tree against
+  # the same main, if there is one, and what risk said there (ADR-0189). On every other pull request this job is
+  # skipped, so that none waits for it.
   known:
-    if: ${{ github.event_name == 'push' || !github.event.pull_request.draft }}
+    if: ${{ github.event_name == 'push' || startsWith(github.head_ref, 'merge/') && !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -90,34 +91,17 @@ jobs:
       run: ${{ steps.known.outputs.run || steps.passed.outputs.run }}
       risk: ${{ steps.passed.outputs.risk }}
     steps:
+      - if: github.event_name == 'pull_request'
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/actions
       - id: passed
-        if: github.event_name == 'pull_request' && github.base_ref == 'main'
+        if: github.event_name == 'pull_request'
         continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
-        run: |
-          say() { echo "$1" | tee -a "$GITHUB_STEP_SUMMARY"; }
-          main=$(gh api "repos/$REPO/git/ref/heads/main" --jq .object.sha)
-          contains_main() { [ "$(gh api "repos/$REPO/compare/$main...$1" --jq .behind_by)" = 0 ]; }
-          if ! contains_main "$HEAD"; then say "The head does not contain the last commit of main: everything runs."; exit 0; fi
-          tree=$(gh api "repos/$REPO/git/commits/$HEAD" --jq .tree.sha)
-          gh api "repos/$REPO/actions/workflows/spec.yml/runs?event=pull_request&status=success&per_page=100" \
-            --jq '.workflow_runs[] | select(.display_title | startswith("against main: "))
-                  | "\(.head_commit.tree_id) \(.head_sha) \(.id) \(.html_url)"' > runs.txt
-          while read -r its head id url; do
-            if [ "$its" != "$tree" ] || ! contains_main "$head"; then continue; fi
-            job=$(gh api "repos/$REPO/actions/runs/$id/jobs?per_page=100" \
-              --jq '[.jobs[] | select(.name == "risk" and .conclusion == "success")][0].id // empty')
-            if [ -z "$job" ]; then continue; fi
-            gh api "repos/$REPO/actions/jobs/$job/logs" | sed 's/\r$//; s/^[^ ]*Z //' | sed -n '/^Risk against /,/^Class: /p' > risk.txt
-            if ! head -n 1 risk.txt | grep -qF "(${main:0:10})" || ! tail -n 1 risk.txt | grep -q '^Class: '; then continue; fi
-            say "The same tree passed in $url against the same main: nothing runs again."
-            { echo "run=$url"; echo "risk<<END_OF_RISK"; cat risk.txt; echo "END_OF_RISK"; } >> "$GITHUB_OUTPUT"
-            exit 0
-          done < runs.txt
-          say "No run passed on this tree against this main: everything runs."
+        uses: ./.github/actions/passed
+        with:
+          workflow: spec.yml
+          risk: risk
       - id: known
         if: github.event_name == 'push'
         continue-on-error: true
@@ -314,8 +298,8 @@ jobs:
   # 3.13): each passes only if spec.py check and the self-test passed on both systems, since GitHub gives
   # one result for all the runs of a matrix job. The 3.13 in the names is the Python of the self-test and of
   # spec.py check on both systems (ADR-0142, ADR-0148). Only from Python 3.12 on does check count the
-  # lines that the examples reach (ADR-0187), so this run counts them and all-platforms.yml does not. On main they
-  # pass at once where the pull request passed with the same tree.
+  # lines that the examples reach (ADR-0187), so this run counts them and all-platforms.yml does not. On main and
+  # on a shared pull request they pass at once where a pull request passed with the same tree.
   check:
     if: ${{ always() && !github.event.pull_request.draft }}
     needs: [known, spec-check, spec-check-windows, selftest]

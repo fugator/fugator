@@ -9,6 +9,8 @@
 #
 # As in engine.yml, the pull request is checked as its head merged with main as main is when the job starts.
 name: engine-window
+# As in spec.yml, a run says what it was computed against: .github/actions/passed/ asks for it.
+run-name: "${{ github.event_name == 'pull_request' && format('against {0}: {1}', github.base_ref, github.event.pull_request.title) || '' }}"
 
 on:
   pull_request:
@@ -36,8 +38,30 @@ defaults:
     working-directory: engine/window
 
 jobs:
+  # On a shared pull request (ADR-0116): a run that passed on the same tree, if there is one (ADR-0189). Then the jobs
+  # that work are skipped. On every other pull request this job is skipped, so that none waits for it.
+  known:
+    if: ${{ github.event_name == 'pull_request' && startsWith(github.head_ref, 'merge/') && !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      run: ${{ steps.passed.outputs.run }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/actions
+      - id: passed
+        continue-on-error: true
+        uses: ./.github/actions/passed
+        with:
+          workflow: engine-window.yml
+
   window:
-    if: ${{ !github.event.pull_request.draft }}
+    needs: known
+    if: ${{ !cancelled() && !github.event.pull_request.draft && !needs.known.outputs.run }}
     name: engine in a window (${{ matrix.os }})
     strategy:
       fail-fast: false
