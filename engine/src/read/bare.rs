@@ -25,7 +25,9 @@ impl<'a> Tree<'a> {
         self.written_out((), |node, ()| {
             let &count = names.get(&node)?;
             let parameters = || (0..count).map(|k| Part::Word(parameter(k), node));
-            let call = [Part::Within(node, Vec::new())].into_iter().chain(parameters());
+            let call = [Part::Within(node, Vec::new())]
+                .into_iter()
+                .chain(parameters());
             let parts = vec![
                 Part::Word("fn", node),
                 Part::New(Bracket::Square, node, parameters().collect()),

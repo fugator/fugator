@@ -39,11 +39,12 @@ use crate::media::{Played, Samples, Stretch};
 use crate::medium::{Medium, Placed};
 use crate::message::Heard;
 use crate::mode::Mode;
+use crate::module::Called;
 use crate::osc::Message;
 use crate::port::Load;
 use crate::read::apart;
 use crate::scope::Declared;
-use crate::session::{Judged, Loaded, Version};
+use crate::session::{After, Judged, Loaded, Version};
 use crate::shelf::Shelf;
 use crate::source::{self, Happens, NO_LINE, Script, Show, Written};
 use crate::typeface::{Face, Faces};
@@ -452,7 +453,7 @@ pub fn play(
     let (texts, pairs, modules) = (Shelf::new(), Shelf::new(), Shelf::new());
     let mut names = Vec::new();
     // The program, or the version that comes after another one, with its findings.
-    let mut load = |text: String, before: Option<&Version<'_>>| -> Loaded<'_> {
+    let mut load = |text: String, after: After<'_, '_>| -> Loaded<'_> {
         let nothing = |reason: &'static str| crate::stop(reason, Vec::new());
         let text: &str = texts.keep(text);
         if !matches!(block::versions(text), Ok(None)) {
@@ -467,7 +468,18 @@ pub fn play(
         };
         let pairs = pairs.keep(apart::Names::of(&read));
         let read = read.with_pairs_apart(pairs);
-        let program = modules.keep(module::read(text, &read, None).map_err(nothing)?);
+        let mut program = module::read(text, &read, None).map_err(nothing)?;
+        let before = match after {
+            After::Run(called) => {
+                program.call(&read, called);
+                None
+            }
+            After::Version(before) => {
+                before.calls(&read, &mut program);
+                Some(before)
+            }
+        };
+        let program = modules.keep(program);
         let given = Given {
             program: Program { text, size },
             faces: Some(&faces),
@@ -490,10 +502,11 @@ pub fn play(
         }
         Ok((version, findings))
     };
-    let (version, mut findings) = match load(program.text.to_string(), None) {
-        Ok(loaded) => loaded,
-        Err(of) => return of.into(),
-    };
+    let (version, mut findings) =
+        match load(program.text.to_string(), After::Run(Called::default())) {
+            Ok(loaded) => loaded,
+            Err(of) => return of.into(),
+        };
     let judged = |version: &Version<'_>, show: &mut Show, k: u64, line: &str| {
         let line = Input::Script {
             line: script_line(k, line).ok_or(NO_LINE)?,

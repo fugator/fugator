@@ -49,7 +49,7 @@ pub(crate) fn unpacked(
     // They come two by two.
     let pairs = numbers.len().div_ceil(2);
     let bytes = 8 * pairs as u64;
-    let (across, down) = groups(device, pairs).ok_or(Error::TooLarge)?;
+    let (across, down) = groups(device, pairs.div_ceil(WORKGROUP)).ok_or(Error::TooLarge)?;
     let halves = card.lend(BufferUsages::STORAGE | BufferUsages::COPY_DST, bytes / 2)?;
     card.write_halves(&halves, numbers);
     let words = card.lend(BufferUsages::STORAGE | BufferUsages::COPY_SRC, bytes)?;

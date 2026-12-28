@@ -41,6 +41,7 @@ mod device;
 mod disk;
 pub mod dmx;
 mod draw;
+pub mod drawing;
 mod earlier;
 pub mod edit;
 mod effect;
@@ -743,13 +744,16 @@ fn of_versions(
     let programs = trees
         .iter()
         .map(|(k, tree)| module::read(texts[*k], tree, None));
-    let programs = programs.collect::<Result<Vec<_>, _>>().map_err(nothing)?;
+    let mut programs = programs.collect::<Result<Vec<_>, _>>().map_err(nothing)?;
     let mut script = Script::default();
-    let mut versions = Vec::new();
+    let mut versions: Vec<Version<'_>> = Vec::new();
     // Why its script cannot be read, which matters only beside no error.
     let mut unread = None;
     let mut names = Vec::new();
-    for ((k, read), program) in trees.iter().zip(&programs) {
+    for ((k, read), program) in trees.iter().zip(&mut programs) {
+        if let Some(before) = versions.last() {
+            before.calls(read, program);
+        }
         let names = (texts.len() > 1).then_some(&mut names);
         let version = version(given.with(texts[*k]), read, program, names);
         let version = version.map_err(|of| stop(of, Vec::new()))?;
@@ -852,9 +856,16 @@ fn errors_of(text: &str) -> Result<Option<HashSet<String>>, &'static str> {
         return Ok(None);
     };
     let written = module::read(text, &tree, None)?;
-    let program = Program { text, size: Size::Without };
+    let program = Program {
+        text,
+        size: Size::Without,
+    };
     let version = version(Given::new(program), &tree, &written, None).map_err(|of| of.reason)?;
-    let errors = version.checked.findings.into_iter().filter(Finding::is_error);
+    let errors = version
+        .checked
+        .findings
+        .into_iter()
+        .filter(Finding::is_error);
     let errors = errors.map(|of| of.code).collect();
     Ok(version.checked.open.is_none().then_some(errors))
 }
@@ -1077,6 +1088,21 @@ fn passed(versions: &[Version<'_>], mut findings: Vec<Finding>) -> Result<Vec<Fi
 }
 
 impl Version<'_> {
+    /// Gives what wandered between the modules of a program that comes after this one the names that a run has for it.
+    fn calls(&self, read: &read::Tree<'_>, program: &mut module::Written) {
+        let new = program.tree(read);
+        let both = [(&self.written, self.modules), (&new, &program.modules)];
+        let (called, twins) = compute::called(both);
+        program.call(read, called);
+        program.modules.twins = twins;
+    }
+
+    /// Whether something in it stands in another module of this version, which does not call it so yet.
+    fn has_what_wanders_to(&self, version: &Version<'_>) -> bool {
+        let both = [self, version].map(|of| (&of.written, of.modules));
+        compute::called(both).0 != version.modules.called
+    }
+
     /// Why it stops, before a tick or in one, and the first place that gives this reason, if one does.
     fn stopped(&self, reason: &'static str) -> Stopped {
         at_its_place(&self.tree, &self.scoped, &self.checked, reason)
@@ -1109,10 +1135,11 @@ fn at_its_place(
     Stopped { reason, at }
 }
 
-/// Resolves a program, or names the reason to stop: a part of it that the engine lacks. Which names a program
-/// binds says where the head of a rewrite is one and where a name is that of an operator of the library, and the types say which calls of `+`, `-`, `*` and `/` are ones of
-/// an own sign (SIGN-05), of which the type that such a call gives can tell what the next one means: the tree that
-/// comes back has every rewrite written out (REWRITE-02) and names all these calls.
+/// Resolves a program, or names the reason to stop: a part of it that the engine lacks. Which names a program binds says
+/// where the head of a rewrite is one and where a name is that of an operator of the library, and the types say which
+/// calls of `+`, `-`, `*` and `/` are ones of an own sign (SIGN-05), of which the type that such a call gives can tell what
+/// the next one means: the tree that comes back has every rewrite written out (REWRITE-02), has the `fn` that calls an
+/// operator in the place of its bare name (LIB-63) and names all these calls.
 fn resolved<'a>(
     mut tree: read::Tree<'a>,
     modules: &'a module::Modules,
@@ -1177,7 +1204,8 @@ fn value_beside(
     let read = module::written_out(&behind, read, Some(module))?;
     let pairs = apart::Names::of(&read);
     let read = read.with_pairs_apart(&pairs);
-    let program = module::read(&behind, &read, Some(module))?;
+    let mut program = module::read(&behind, &read, Some(module))?;
+    program.call(&read, version.modules.called.clone());
     let tree = program.tree(&read);
     let tree = tree.with_values_behind(forms);
     let (tree, mut scoped) = resolved(tree, &program.modules, size)?;

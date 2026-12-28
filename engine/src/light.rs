@@ -20,8 +20,8 @@ use crate::read::Tree;
 use crate::session::Version;
 use crate::{Value, compute, finite};
 
-/// A chain of a lamp that begins with something else than `:hold`: no rule says whether that holds from the moment on at
-/// which a value comes, so that none is ever seen.
+/// A chain of a lamp that begins with something else than `:hold`, before which the engine does not hold yet as FALLBACK-14
+/// says.
 const FALLS_AT_ONCE: &str = "a lamp that does not hold first";
 
 /// The lamps, each by its name.

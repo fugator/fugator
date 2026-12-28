@@ -2,6 +2,8 @@
 //! `tick-rate`, and what `random`, `new-id`, `id-of`, `event-id`, `hash` and `hash-float` take (RAND-05)
 //! and give.
 
+use std::collections::HashSet;
+
 use super::places::Side;
 use super::types::{ANY, Name, SHOW_TIME, Type};
 use super::waiting::Later;
@@ -17,6 +19,9 @@ const EVENT_IDS: &str = "event-ids";
 /// The operators that repeat, and the forms that read what may change while the show runs (STATE-53, STATE-54).
 const WAVES: [&str; 5] = ["sin", "cos", "tan", "fract", "mod"];
 const CHANGING: [&str; 4] = ["control", "port", "fired?", "track"];
+
+/// What only says how two numbers lie to each other: neither goes any further there (STATE-52).
+const COMPARING: [&str; 5] = ["=", "<", "<=", ">", ">="];
 
 impl<'a> Checker<'_, 'a> {
     /// The engine stops where the number of the seconds of the show may go into a wave (STATE-53), or into a product or a
@@ -34,8 +39,22 @@ impl<'a> Checker<'_, 'a> {
                 head.is_some_and(|head| words.contains(&head))
             })
         };
-        let mut nodes = 0..scoped.roles.len();
-        if !nodes.any(|node| scoped.form_at(tree, node) == Some("seconds") && is_one(node)) {
+        let is_a_comparison = |node: &usize| {
+            let form = scoped.form_at(tree, *node);
+            form.is_some_and(|form| COMPARING.contains(&form))
+        };
+        let nodes = 0..scoped.roles.len();
+        let comparisons = nodes.clone().filter(is_a_comparison);
+        let compared: HashSet<usize> = comparisons
+            .flat_map(|node| tree.children(node))
+            .copied()
+            .collect();
+        let goes_on = |node: usize| {
+            scoped.form_at(tree, node) == Some("seconds")
+                && !compared.contains(&node)
+                && is_one(node)
+        };
+        if !nodes.clone().any(goes_on) {
             return;
         }
         let mut islands = scoped.outside.islands.iter();

@@ -44,9 +44,9 @@ fn rehearsed(text: &str, device: Option<&mut (dyn Device + 'static)>) -> Answer 
     rehearse(&project(text), rehearsal, device, in_short, None).unwrap()
 }
 
-/// ADR-0119 sentence 3, ADR-0153 sentence 3: nothing draws on the device yet, and beside one the CPU does.
+/// ADR-0184 sentence 2: what a device does not draw the CPU draws, as this one draws nothing.
 #[test]
-fn a_device_does_not_draw() {
+fn what_a_device_does_not_draw_the_cpu_draws() {
     for text in [
         "(defrecord V (pos Vec2) (color Color))\n(draw (mesh [(V :pos (vec2 0.0 0.0) :color (rgb 1.0 1.0 1.0))]))",
         "(defrecord S (curve (Curve Vec2)) (width Float) (color Color))\n(draw-strokes (list S))",

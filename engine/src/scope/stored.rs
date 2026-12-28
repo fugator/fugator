@@ -100,6 +100,7 @@ impl Walk<'_, '_> {
             of,
             written,
             spelled: Arc::default(),
+            on_disk: Arc::default(),
             start,
             file: file.and_then(|file| leaf::text_of(tree.leaf(file)?)),
             was,
@@ -166,13 +167,24 @@ impl Walk<'_, '_> {
     pub(super) fn stored(&mut self) {
         let tree = self.tree;
         let all = &self.out.outside.stored.all;
+        let modules = self.modules;
         let spelled = all.iter().map(|stored| {
             let (text, named) = (tree.text(stored.written), stored.of.named());
-            Arc::new(self.out.spelled(tree, self.modules, &text, &named))
+            let spelled = Arc::new(self.out.spelled(tree, modules, &text, &named));
+            let on_disk = match modules.called.types.is_empty() {
+                true => Arc::clone(&spelled),
+                false => {
+                    let out = &self.out;
+                    let of =
+                        out.spelled_as(tree, |word| modules.told_in_the_text(word), &text, &named);
+                    Arc::new(of)
+                }
+            };
+            (spelled, on_disk)
         });
-        let spelled: Vec<Arc<Spelling>> = spelled.collect();
+        let spelled: Vec<(Arc<Spelling>, Arc<Spelling>)> = spelled.collect();
         for (stored, spelled) in self.out.outside.stored.all.iter_mut().zip(spelled) {
-            stored.spelled = spelled;
+            (stored.spelled, stored.on_disk) = spelled;
         }
         let (mut found, mut unknown, mut saves) = (Vec::new(), Vec::new(), Vec::new());
         let stored = &self.out.outside.stored;

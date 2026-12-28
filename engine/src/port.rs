@@ -1007,6 +1007,7 @@ impl Post {
         }
         let [here, there] = [old, new].map(|side| &side.scoped.outside);
         self.store = before.store.clone();
+        self.store.has_come_over = true;
         self.clock.clone_from(&before.clock);
         self.gone = before.gone.clone();
         for (to, output) in there.outputs.iter().enumerate() {

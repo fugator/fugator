@@ -308,19 +308,28 @@ impl Scoped {
         text: &str,
         named: &[usize],
     ) -> Spelling {
+        self.spelled_as(tree, |word| modules.told(word), text, named)
+    }
+
+    /// The same with this for each name.
+    pub(crate) fn spelled_as(
+        &self,
+        tree: &Tree<'_>,
+        told: impl for<'w> Fn(&'w str) -> Cow<'w, str>,
+        text: &str,
+        named: &[usize],
+    ) -> Spelling {
         // A type variable is none of the names that a module defines.
-        fn told<'w>(modules: &Modules, word: &'w str) -> Cow<'w, str> {
-            match leaf::initial(word) {
-                Initial::Small => module::without_a_mark(word),
-                _ => modules.told(word),
-            }
-        }
+        let told = |word| match leaf::initial(word) {
+            Initial::Small => module::without_a_mark(word),
+            _ => told(word),
+        };
         let definitions = self.definitions(tree, named).into_iter();
-        let definitions = definitions.map(|node| tree.text_as(node, |_, word| told(modules, word)));
+        let definitions = definitions.map(|node| tree.text_as(node, |_, word| told(word)));
         let is_between = |c: char| "()[] ".contains(c);
         let words = text.split_inclusive(is_between).map(|part| {
             let word = part.trim_end_matches(is_between);
-            format!("{}{}", told(modules, word), &part[word.len()..])
+            format!("{}{}", told(word), &part[word.len()..])
         });
         Spelling {
             text: words.collect(),

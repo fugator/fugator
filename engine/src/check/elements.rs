@@ -14,6 +14,7 @@ use super::ways::Counted;
 use crate::calls::LARGE;
 use crate::hints::gives_its_last;
 use crate::meant;
+use crate::part::FAULT;
 use crate::scope::{GpuBody, Role};
 
 /// How many places, each once for what the names are worth there, the engine looks at before it stops, and how deep one
@@ -89,6 +90,10 @@ struct Elements<'c, 't, 'a> {
     deep: usize,
     looked_at: usize,
     is_large: bool,
+    /// Whether it keeps a function that holds itself apart from what it holds, as the model does where the types do not fit.
+    apart: bool,
+    /// Whether a function that holds itself came to a parameter, as far as that is asked.
+    holds_itself: Option<bool>,
 }
 
 impl Checker<'_, '_> {
@@ -96,17 +101,23 @@ impl Checker<'_, '_> {
     /// gives it, or the node itself where it is a body; and where they are asked for, those that compute texel by texel because
     /// a call is lifted or because the library mixes so. None where there is more to follow than the engine does.
     pub(super) fn per_element(&mut self, nodes: &[usize], with_the_lifted: bool) -> Vec<Computed> {
+        let is_on_a_circle = self.scoped.on_circle.contains(&true);
+        let is_wrong = is_on_a_circle || !self.found.is_empty();
         let mut elements = Elements::new(self);
-        let computed = elements.computed();
-        let mut found = match with_the_lifted {
-            true => elements.lifted(&computed),
-            false => Vec::new(),
-        };
-        found.extend(elements.bodies_at(nodes, &computed));
-        let found = elements.with_reached(found);
+        elements.holds_itself = is_wrong.then_some(false);
+        let found = elements.all_there(nodes, with_the_lifted);
         if elements.is_large {
             self.unstated.get_or_insert(LARGE);
             return Vec::new();
+        }
+        if elements.holds_itself == Some(true) {
+            let mut elements = Elements::new(self);
+            elements.apart = true;
+            let by_the_model = elements.all_there(nodes, with_the_lifted);
+            let bodies = |of: &[Computed]| of.iter().map(|of| of.body).collect::<HashSet<_>>();
+            if elements.is_large || bodies(&by_the_model) != bodies(&found) {
+                self.unstated.get_or_insert(FAULT);
+            }
         }
         found
     }
@@ -209,6 +220,8 @@ impl<'c, 't, 'a> Elements<'c, 't, 'a> {
             deep: 0,
             looked_at: 0,
             is_large: false,
+            apart: false,
+            holds_itself: None,
         }
     }
 
@@ -400,6 +413,13 @@ impl<'c, 't, 'a> Elements<'c, 't, 'a> {
         found
     }
 
+    /// Whether this function holds itself, whatever the names are worth there.
+    fn is_within_itself(&self, function: usize) -> bool {
+        let Function { form, worth, .. } = self.functions[function];
+        let mut within = self.within(worth).into_iter();
+        within.any(|of| self.functions[of].form == form)
+    }
+
     /// These for an operator that may call itself: one that holds functions from here comes beside them instead of around
     /// them. Otherwise each call could put one more around the others, for ever.
     fn unwound(&mut self, functions: BTreeSet<usize>, worth: usize) -> BTreeSet<usize> {
@@ -455,7 +475,12 @@ impl<'c, 't, 'a> Elements<'c, 't, 'a> {
                 }
                 _ => continue,
             };
-            if in_a_circle {
+            let is_asked = self.apart || self.holds_itself == Some(false);
+            let holds_itself = is_asked && functions.iter().any(|&of| self.is_within_itself(of));
+            if holds_itself {
+                self.holds_itself = Some(true);
+            }
+            if in_a_circle || self.apart && holds_itself {
                 functions = self.unwound(functions, worth.unwrap_or(NOTHING));
             }
             if let Some(&binding) = self.bindings.get(param)
@@ -623,6 +648,17 @@ impl<'c, 't, 'a> Elements<'c, 't, 'a> {
             self.reached(&mut found, followed);
         }
         found.into_iter().map(|(body, _)| body).collect()
+    }
+
+    /// What [`Checker::per_element`] finds.
+    fn all_there(&mut self, nodes: &[usize], with_the_lifted: bool) -> Vec<Computed> {
+        let computed = self.computed();
+        let mut found = match with_the_lifted {
+            true => self.lifted(&computed),
+            false => Vec::new(),
+        };
+        found.extend(self.bodies_at(nodes, &computed));
+        self.with_reached(found)
     }
 
     /// The bodies that compute texel by texel because a call is lifted, or because the library mixes so.

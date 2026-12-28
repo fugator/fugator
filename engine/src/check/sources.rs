@@ -253,6 +253,11 @@ fn codes_of_lamps(tree: &Tree<'_>, scoped: &Scoped, checked: &Checked) -> Vec<(u
 
 /// The code of the finding on this value of a lamp, if it has one. What has an error or a hole the checker does not compute.
 fn code_of_a_lamp(tree: &Tree<'_>, scoped: &Scoped, checked: &Checked, value: usize) -> Found {
+    // What the lamp shows then has nothing to do with what else stands there (FALLBACK-16).
+    let mut inside = scoped.blanks.range(value..scoped.ends[value]);
+    if inside.next().is_some() {
+        return Ok(Vec::new());
+    }
     match is_faulty(tree, scoped, checked, value, &[value]) {
         Some(true) => return Ok(Vec::new()),
         Some(false) => {}

@@ -76,6 +76,7 @@ mod fade;
 mod fading;
 mod failing;
 mod formula;
+mod fragment;
 mod function;
 mod generic;
 mod grain;
@@ -88,6 +89,7 @@ mod lacking;
 mod lettering;
 mod library;
 mod lifted;
+mod limits;
 mod lists;
 mod literal;
 mod long;
@@ -137,6 +139,7 @@ use std::rc::Rc;
 
 use crate::check::{LARGE_TYPES, Typed};
 use crate::column::{Column, Data, Mask, Pools};
+use crate::drawing::A_SECOND;
 use crate::effect::{Goal, SIGNATURES};
 use crate::half::in_format;
 use crate::kernel::{By, Scalar};
@@ -158,6 +161,7 @@ use formula::Known;
 use function::Applied;
 use instances::{Frames, Lanes, TOP};
 use lacking::Lacks;
+use limits::Limits;
 use mixing::mixes;
 use raster::Generated;
 use reading::{Aggregates, on_the_gpu};
@@ -168,8 +172,8 @@ use taken::{has_never, lies_never, taken};
 pub(crate) use cells::Cells;
 pub(crate) use mixing::{ToMix, mixed_alone};
 pub(crate) use swap::{
-    Ahead, Firm, Roots, Side, SideOf, carried, define_the_same, ended, has_one_wandered,
-    is_one_open, said, same_type,
+    Ahead, Firm, Roots, Side, SideOf, called, carried, define_the_same, ended, is_one_open, said,
+    same_type,
 };
 pub(crate) use taken::{a_start_of, sent_by_show};
 pub use trace::Traced;
@@ -313,8 +317,14 @@ struct Walk<'t, 'a, 'r> {
     /// How many steps it has made, and how many elements of lists.
     steps: u64,
     elements: usize,
+    /// How much of all that it may have.
+    most: Limits,
     /// How many steps the texels that a device computes make at most.
     on_the_device: u64,
+    /// How long the CPU may still draw in the place of a device that is not ready ([`Drawing::is_light`]).
+    ///
+    /// [`Drawing::is_light`]: crate::drawing::Drawing::is_light
+    in_its_place: f64,
     /// How many more the CPU may make for those that it computes in blocks, and how many for the elements of a
     /// `for-each`: what those take, the walk still has for the rasters and loops in them if it computes them after all.
     in_blocks: u64,
@@ -515,7 +525,9 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
             sent: 0,
             steps: 0,
             elements: 0,
+            most: Limits::OF_A_TICK,
             on_the_device: 0,
+            in_its_place: A_SECOND,
             in_blocks: blocks::MOST_STEPS,
             of_elements: blocks::MOST_STEPS,
             to_look_at: Cell::new(usize::MAX),
@@ -793,7 +805,7 @@ impl<'t> Walk<'t, '_, '_> {
         }
         let size = column.data.size();
         if size > MOST_IN_A_VALUE
-            || self.parts > MOST_IN_A_TICK
+            || self.parts > self.most.parts
             || column.data.depth() > DEEPEST_VALUE
         {
             return Err(LARGE_VALUES);

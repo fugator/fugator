@@ -16,7 +16,7 @@
 //! - [`HINTS`]: a `Moved` names one element of a `for-each` by its key, or something for some calls of an operator only that
 //!   an `every-when` calls and beside whose code nothing differs in its body (#1057), or two of them bring different values
 //!   of the same tick to one cell, of which no rule says which one counts (SWAP-67, #1065).
-//! - A definition stands in another module than before ([`wander`], [`WANDERED`]).
+//! - Of a definition that stands in another module than before it is not told what it is now ([`wander`], [`WANDERED`]).
 //! - [`SHAPES`]: the type of a cell changes, or it is not told how many places a pool gets ([`pools`], box
 //!   `shapes`).
 //! - [`GPU_STATE`]: it is not told on which side the pool of a cell lies in the new version, or to which element a value on
@@ -53,6 +53,7 @@ mod steps;
 mod structure;
 mod wander;
 
+use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::{Range, RangeInclusive};
@@ -66,7 +67,7 @@ use super::renew::OUTERMOST;
 use crate::check::{Checked, LARGE_TYPES, Written};
 use crate::column::Column;
 use crate::module::{self, Modules};
-use crate::part::{FAULT, HINTS};
+use crate::part::{FAULT, HINTS, WANDERED};
 use crate::read::{Tree, is_of_a_hold};
 use crate::scope::{Declared, Role, Scoped, Spelling, Target, What};
 use crate::stored::SHAPES;
@@ -88,7 +89,7 @@ use readbacks::Waiting;
 use sizes::Resized;
 use steps::{Both, Since};
 use structure::Origins;
-pub(crate) use wander::has_one_wandered;
+pub(crate) use wander::called;
 
 /// The reason to stop at state on the GPU where the model leaves open what becomes of it.
 pub(super) const GPU_STATE: &str = "gpu-state";
@@ -372,6 +373,13 @@ impl<'t> SideOf<'_, 't> {
         module::written(self.tree.leaf(node).expect("the leaf of a name"))
     }
 
+    /// What a swap calls the operator or the island whose definition this is.
+    fn called(&self, definition: usize) -> Cow<'t, str> {
+        let name = self.tree.children(definition)[1];
+        self.modules
+            .told(self.tree.leaf(name).expect("the leaf of a name"))
+    }
+
     /// The steps in which a sequence can stand or before which it can, and what it asks: all but the forms through
     /// which it goes.
     fn steps(&self) -> HashSet<usize> {
@@ -418,6 +426,7 @@ impl<'v, 't> VersionOf<'v, 't> {
         VersionOf {
             told: Rc::new(told),
             code,
+            left: None,
             number: 0,
         }
     }
@@ -463,12 +472,16 @@ impl<'v> Version<'v> {
     /// The same with these words in its code instead of those that stand at these nodes; what follows a point there is
     /// told, too. That code has this number.
     fn told_as(&self, codes: &mut Codes, words: &HashMap<usize, String>, number: usize) -> Self {
-        let code = code_of(self.side, codes, &self.steps, words);
         VersionOf {
             told: Rc::clone(&self.told),
-            code: Arc::new(code),
+            code: self.code_with(codes, words),
+            left: None,
             number,
         }
+    }
+
+    fn code_with(&self, codes: &mut Codes, words: &HashMap<usize, String>) -> Arc<Code> {
+        Arc::new(code_of(self.side, codes, &self.steps, words))
     }
 }
 
@@ -521,6 +534,20 @@ pub(crate) fn same_type(
     };
     if same != as_seen || same && (old.function || old.variable && varied) {
         return Err(FAULT);
+    }
+    let twins = &sides[NEW].modules.twins;
+    let spelled = |side: usize, of: &Written| {
+        let Side { tree, modules, .. } = sides[side];
+        let (scoped, twins) = (sides[side].scoped, &twins[side]);
+        scoped.spelled_as(
+            tree,
+            |word| modules.told_with(twins, word),
+            &of.text,
+            &of.named,
+        )
+    };
+    if !same && !twins[OLD].is_empty() && spelled(OLD, old) == spelled(NEW, new) {
+        return Err(WANDERED);
     }
     Ok(same)
 }

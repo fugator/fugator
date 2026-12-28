@@ -83,6 +83,8 @@ fn cells(side: Side<'_>, held: &HashSet<usize>) -> HashSet<usize> {
 pub(super) struct VersionOf<'v, 't> {
     pub(super) told: Rc<Told<'v, 't>>,
     pub(super) code: Arc<Code>,
+    /// Its code for the calls that are left when those of what wandered are found, where that is another one (SWAP-71).
+    pub(super) left: Option<Arc<Code>>,
     /// The number of its code: 0 where that is as it is written.
     pub(super) number: usize,
 }
@@ -612,8 +614,6 @@ impl<'v> Found<'v> {
         forms: &Forms<'v>,
         pairs: &Pairs,
     ) -> Result<HashMap<usize, usize>, &'static str> {
-        let (mut calls, mut unnamed) = ([Vec::new(), Vec::new()], [Vec::new(), Vec::new()]);
-        let mut classes = HashMap::new();
         // The instances of two calls that a hint names are the same, whatever they call (SWAP-37).
         let given = self.given.filter(|of| {
             let is_one = |side: usize| {
@@ -624,10 +624,46 @@ impl<'v> Found<'v> {
             };
             !of.are_values && is_one(OLD) && is_one(NEW)
         });
+        let mut found: HashMap<usize, usize> = given
+            .map(|of| (of.nodes[OLD], of.nodes[NEW]))
+            .into_iter()
+            .collect();
+        let Some(left) = &versions[OLD].left else {
+            found.extend(self.calls_but_for(&found, codes, versions, (forms, pairs), true)?);
+            return Ok(found);
+        };
+        // First by the names of what has wandered to another module, and then by those that the operators had there.
+        found.extend(self.calls_but_for(&found, codes, versions, (forms, pairs), false)?);
+        let old = VersionOf {
+            code: Arc::clone(left),
+            left: None,
+            ..versions[OLD].clone()
+        };
+        let versions = [&old, versions[NEW]];
+        found.extend(self.calls_but_for(&found, codes, versions, (forms, pairs), true)?);
+        Ok(found)
+    }
+
+    /// The calls but for these with the ones that the swap finds for them; `at_a_binding` as well by nothing but that.
+    fn calls_but_for(
+        &self,
+        found: &HashMap<usize, usize>,
+        codes: &mut Codes,
+        versions: [&VersionOf<'_, 'v>; 2],
+        (forms, pairs): (&Forms<'v>, &Pairs),
+        at_a_binding: bool,
+    ) -> Result<Vec<(usize, usize)>, &'static str> {
+        let (mut calls, mut unnamed) = ([Vec::new(), Vec::new()], [Vec::new(), Vec::new()]);
+        let mut classes = HashMap::new();
+        let taken: HashSet<usize> = found.values().copied().collect();
         for side in [OLD, NEW] {
             let version = versions[side];
             for (k, place) in self.bodies[side].inside() {
-                if place.is_led || given.is_some_and(|of| of.nodes[side] == place.node) {
+                let is_found = match side {
+                    OLD => found.contains_key(&place.node),
+                    _ => taken.contains(&place.node),
+                };
+                if place.is_led || is_found {
                     continue;
                 }
                 let Some(of) = version.operator(place.node) else {
@@ -654,15 +690,12 @@ impl<'v> Found<'v> {
             calls[OLD][a].around == calls[NEW][b].around
         };
         let lists = unnamed.each_ref().map(Vec::as_slice);
-        let found = alike::paired(codes, versions, false, lists, at_home, |texts| {
-            calls_by(&calls, &unnamed, texts)
-        });
-        found.map(|pairs| {
-            let found = unnamed[OLD].iter().zip(&pairs.to);
-            let found = found.filter_map(|(call, to)| Some((call.node, unnamed[NEW][(*to)?].node)));
-            let given = given.map(|of| (of.nodes[OLD], of.nodes[NEW]));
-            found.chain(given).collect()
-        })
+        let pairs = alike::paired(codes, versions, false, lists, at_home, |texts| {
+            calls_by(&calls, &unnamed, texts, at_a_binding)
+        })?;
+        let pairs = unnamed[OLD].iter().zip(&pairs.to);
+        let pairs = pairs.filter_map(|(call, to)| Some((call.node, unnamed[NEW][(*to)?].node)));
+        Ok(pairs.collect())
     }
 
     /// The calls and the `for-each` of the old version whose instances can hold something, also a bit where these operators
@@ -778,9 +811,14 @@ impl<'v> Found<'v> {
     }
 }
 
-/// Pairs these calls by these texts, and then those of which one is left on each side at a binding,
-/// whatever operator they call (SWAP-06).
-fn calls_by(calls: &[Vec<Call<'_>>; 2], unnamed: &[Vec<Unnamed>; 2], texts: [&[u32]; 2]) -> Pairs {
+/// Pairs these calls by these texts, and then `at_a_binding` those of which one is left on each side there, whatever
+/// operator they call (SWAP-06).
+fn calls_by(
+    calls: &[Vec<Call<'_>>; 2],
+    unnamed: &[Vec<Unnamed>; 2],
+    texts: [&[u32]; 2],
+    at_a_binding: bool,
+) -> Pairs {
     let mut pairs = Pairs::new(calls[OLD].len(), calls[NEW].len());
     let all = [OLD, NEW].map(|side| (0..calls[side].len()).collect::<Vec<_>>());
     let all = all.each_ref().map(Vec::as_slice);
@@ -790,6 +828,9 @@ fn calls_by(calls: &[Vec<Call<'_>>; 2], unnamed: &[Vec<Unnamed>; 2], texts: [&[u
             let text = same_text.then_some(texts[side][k]);
             (unnamed[side][k].class, around, text)
         });
+    }
+    if !at_a_binding {
+        return pairs;
     }
     let mut left: HashMap<_, [Vec<usize>; 2]> = HashMap::new();
     for (side, of) in calls.iter().enumerate() {

@@ -96,6 +96,32 @@ impl Stroke {
         })
     }
 
+    /// Its colour, if it has only one.
+    pub(super) fn one_color(&self) -> Option<[f32; 4]> {
+        let first = self.points.first()?.color;
+        let mut others = self
+            .points
+            .iter()
+            .map(|point| point.color.map(f32::to_bits));
+        let is_one = others.all(|other| other == first.map(f32::to_bits));
+        (is_one && vector::is_finite(first)).then_some(first)
+    }
+
+    /// For each of its points the colour there and the length of the way to it; none where one is not finite.
+    pub(super) fn colors_and_lengths(&self) -> Option<Vec<[f32; 5]>> {
+        let points = self.points.iter().map(|point| {
+            let [r, g, b, a] = point.color;
+            let numbers = [r, g, b, a, point.length];
+            vector::is_finite(numbers).then_some(numbers)
+        });
+        points.collect()
+    }
+
+    /// The length of the whole curve.
+    pub(super) fn whole(&self) -> f32 {
+        self.whole
+    }
+
     fn point(&self, passed: &Passed) -> Point {
         self.points[passed.piece].toward(&self.points[passed.piece + 1], passed.s)
     }

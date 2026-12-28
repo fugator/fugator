@@ -65,7 +65,9 @@ fn asked(name: &str) -> Result<Bare, &'static str> {
     let found: Vec<Option<HashSet<String>>> = (0..=ASKED)
         .map(|count| {
             let arguments: String = (0..count).map(|k| format!(" x{k}")).collect();
-            crate::errors_of(&format!("(let [f (fn [{arguments}] ({name}{arguments}))] 1)"))
+            crate::errors_of(&format!(
+                "(let [f (fn [{arguments}] ({name}{arguments}))] 1)"
+            ))
         })
         .collect::<Result<_, _>>()?;
     let has = |count: usize, codes: &[&str]| {
@@ -74,7 +76,11 @@ fn asked(name: &str) -> Result<Bare, &'static str> {
     };
     let is_right = |&count: &usize| {
         let found = found[count].as_ref();
-        found.is_some_and(|found| found.iter().all(|code| IN_ITS_PLACE.contains(&code.as_str())))
+        found.is_some_and(|found| {
+            found
+                .iter()
+                .all(|code| IN_ITS_PLACE.contains(&code.as_str()))
+        })
     };
     let may_be = |&count: &usize| !has(count, &MISCALLED);
     let right: Vec<usize> = (0..=ASKED).filter(is_right).collect();

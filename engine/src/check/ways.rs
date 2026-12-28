@@ -250,7 +250,8 @@ impl Checker<'_, '_> {
                     tree.head(form) == Some("xfade") && !scoped.mixes(tree, form)
                 })
             }
-            (Some("lerp" | "mix" | "smooth" | "xfade"), Role::Hole { .. }) => true,
+            (Some("lerp" | "mix" | "smooth"), Role::Hole { .. }) => true,
+            (Some("xfade"), Role::Apart(_)) => true,
             _ => false,
         };
         let mut uses = HashMap::new();

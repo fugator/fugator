@@ -172,7 +172,9 @@ pub(crate) fn numbers_of_names(tree: &Tree<'_>, scoped: &Scoped) -> HashMap<usiz
         .rounds()
     });
     let wanted = |node: usize| {
-        let checker = looked.as_ref().expect("one of the operators takes several numbers");
+        let checker = looked
+            .as_ref()
+            .expect("one of the operators takes several numbers");
         checker.numbers_wanted(node)
     };
     let numbers = scoped.bare.iter().filter_map(|&(node, may_have)| {
@@ -181,7 +183,10 @@ pub(crate) fn numbers_of_names(tree: &Tree<'_>, scoped: &Scoped) -> HashMap<usiz
         }
         let mut wanted = wanted(node).into_iter();
         let first = wanted.next().filter(|&count| may_have.hold(count));
-        wanted.next().is_none().then_some((node, first.unwrap_or(may_have.least)))
+        wanted
+            .next()
+            .is_none()
+            .then_some((node, first.unwrap_or(may_have.least)))
     });
     numbers.collect()
 }
@@ -224,7 +229,9 @@ impl Checker<'_, '_> {
     fn bound_to(&self, node: usize) -> Option<usize> {
         let place = value_place(self.tree, self.scoped, node);
         let of = self.bound.get(&place)?;
-        self.scoped.roles[self.scoped.bindings[*of].form()].is_let().then_some(*of)
+        self.scoped.roles[self.scoped.bindings[*of].form()]
+            .is_let()
+            .then_some(*of)
     }
 
     /// Notes the types that are still open where all that reads an expression has said what it takes. A number of which

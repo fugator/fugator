@@ -257,14 +257,19 @@ impl Walk<'_, '_> {
         if !matches!(part, part::UNKNOWN | part::LIBRARY) {
             return self.is_lacking(node, part);
         }
-        let is_an_operator = |name: &str| {
-            let is_given = module::is_given(name)
-                || KERN_FORMS.contains(&name)
-                || matches!(name, "to" | "back-to" | "defnative");
-            is_given && !name.starts_with(|first: char| first.is_ascii_uppercase())
-        };
+        let is_a_form =
+            KERN_FORMS.contains(&name) || matches!(name, "to" | "back-to" | "defnative" | "is");
+        let is_an_operator =
+            module::is_given(name) && !name.starts_with(|first: char| first.is_ascii_uppercase());
         match self.leaf(node) {
-            Some(path) if is_an_operator(name) => self.bare_operator(node, name, path != name),
+            Some(_) if is_a_form => self.bare_operator(node, Bare::Form, false),
+            Some(path) if is_an_operator => match bare::of(name) {
+                Ok(of) => self.bare_operator(node, of, path != name),
+                Err(part) => {
+                    self.unstated_at(node, part);
+                    self.no_value(node);
+                }
+            },
             Some(_) => self.hole(node, part),
             None => self.nobody_knows(node, part),
         }
@@ -272,27 +277,23 @@ impl Walk<'_, '_> {
 
     /// The name of an operator or of a form of the library that stands where a value does, perhaps in the path of a field:
     /// that of an operator stands for the `fn` that calls it (LIB-63), any other is wrong (LIB-64).
-    fn bare_operator(&mut self, node: usize, name: &str, has_a_field: bool) {
+    fn bare_operator(&mut self, node: usize, of: Bare, has_a_field: bool) {
         let line = self.line(node);
-        match bare::of(name) {
-            Err(part) => {
-                self.unstated_at(node, part);
-                return self.no_value(node);
-            }
-            Ok(Bare::Operator(numbers)) if !has_a_field => {
+        match of {
+            Bare::Operator(numbers) if !has_a_field => {
                 self.out.bare.push((node, numbers));
                 self.out.roles[node] = Role::BareOperator;
                 return self.out.order.push(node);
             }
-            Ok(Bare::Operator(_)) => self.found("E-TYP-11", line),
+            Bare::Operator(_) => self.of_a_type("E-TYP-11", line),
             // It fits no type of a function (FN-31).
-            Ok(Bare::WantsAWord { has_state }) => {
-                self.found("E-TYP-09", line);
+            Bare::WantsAWord { has_state } => {
+                self.of_a_type("E-TYP-09", line);
                 if has_state {
-                    self.found("E-REIN-01", line);
+                    self.of_a_type("E-REIN-01", line);
                 }
             }
-            Ok(Bare::Form) => self.found("E-FORM-03", line),
+            Bare::Form => self.of_a_type("E-FORM-03", line),
         }
         self.out.roles[node] = Role::Apart(Vec::new());
         self.out.of_any_type.insert(node);

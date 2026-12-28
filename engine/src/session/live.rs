@@ -19,7 +19,7 @@ use crate::kept::{File, Kept, Unfit};
 use crate::kernel::By;
 use crate::media::{Played, Samples, Stretch};
 use crate::medium::Look;
-use crate::module::as_written;
+use crate::module::{Called, as_written};
 use crate::play::{
     self, Change, Comes, Computed, Head, Held, Host, Incoming, Peripheral, Seen, Sent, Snapshot,
     Unreadable, lasts,
@@ -31,10 +31,16 @@ use crate::{Civil, Finding, Outcome, Place, Stopped};
 /// For how many seconds at most the host says at once what a microphone has heard.
 const LONGEST: u64 = 10;
 
-/// Reads and checks a program, with the version it is to come after, and gives it with its findings; or
+/// Reads and checks a program, with what it is to come after, and gives it with its findings; or
 /// says what the engine says to it. Another thread can do so.
-pub(crate) type Loads<'l, 'v> =
-    &'l mut (dyn FnMut(String, Option<&Version<'v>>) -> Loaded<'v> + Send);
+pub(crate) type Loads<'l, 'v> = &'l mut (dyn FnMut(String, After<'_, 'v>) -> Loaded<'v> + Send);
+
+/// What a program comes after.
+pub(crate) enum After<'a, 'v> {
+    /// A run that calls what wandered in it so; it had this program before.
+    Run(Called),
+    Version(&'a Version<'v>),
+}
 
 /// What came of it.
 pub(crate) type Loaded<'v> = Result<(Version<'v>, Vec<Finding>), NotLoaded>;
@@ -217,6 +223,8 @@ fn tells_of_stored(found: Vec<(String, String)>, host: &mut dyn Host) {
 /// How a program begins after it has left something.
 struct Again<'v> {
     session: Session,
+    /// The program that begins, where the run calls something in it otherwise than its text.
+    version: Option<Version<'v>>,
     /// Those that go on, and those that should and were not kept.
     islands: Vec<String>,
     unkept: Vec<String>,
@@ -246,14 +254,18 @@ fn begins_again<'v>(
     left: &Snapshot,
     kept: &mut Kept,
     (mut by, confirm): (By<'_>, bool),
-    loads: &dyn Fn(String) -> Loaded<'v>,
+    loads: &dyn Fn(String, After<'_, 'v>) -> Loaded<'v>,
 ) -> Result<Again<'v>, String> {
-    let before = match *left.text == *version.text {
-        true => None,
-        false => Some(loads(left.text.to_string())),
+    let loads = |text: &str, after: After<'_, 'v>| {
+        let loaded = loads(text.to_string(), after);
+        loaded.map(|(version, _)| version).map_err(|_| BEFORE)
     };
-    let before = before.transpose().map_err(|_| BEFORE)?;
-    let before = before.map(|(before, _)| before);
+    let called = Session::called(&left.state)?;
+    let is_the_same = *left.text == *version.text;
+    let before = match is_the_same && called.is_empty() {
+        true => None,
+        false => Some(loads(&left.text, After::Run(called))?),
+    };
     let of = before.as_ref().unwrap_or(version);
     let after = Session::after(of, &left.state, |run| kept.run_after(run))?;
     let GoesOn {
@@ -269,15 +281,24 @@ fn begins_again<'v>(
     let files = kept.takes(&of.scoped.outside.stored, &mut session.post.store);
     let mut findings = crate::renamed([of, version]);
     findings.extend(crate::hinted_between([of, version]).unwrap_or_default());
-    let mut stays = None;
+    let (mut now, mut stays) = (None, None);
     if let Some(before) = before {
-        match session.swapped([&before, version], confirm, &mut Ahead::default()) {
-            Ok(Some(after)) => session = after,
-            Ok(None) => stays = Some((before, Refused::Loses)),
-            Err(reason) => stays = Some((before, Refused::For(reason))),
+        if is_the_same {
+            now = Some(before);
+        } else {
+            if before.has_what_wanders_to(version) {
+                now = Some(loads(version.text, After::Version(&before))?);
+            }
+            let version = now.as_ref().unwrap_or(version);
+            match session.swapped([&before, version], confirm, &mut Ahead::default()) {
+                Ok(Some(after)) => session = after,
+                Ok(None) => stays = Some((before, Refused::Loses)),
+                Err(reason) => stays = Some((before, Refused::For(reason))),
+            }
         }
     }
     Ok(Again {
+        version: now,
         session,
         islands,
         unkept,
@@ -318,7 +339,7 @@ fn plays<'s, 'v: 's, 'l: 's>(
     mut loads: Beside<'s, '_, Loads<'l, 'v>, Result<Box<Waiting<'v>>, NotLoaded>>,
     takes: Takes<'_>,
 ) -> Result<(), Stopped> {
-    let at_once = |text: String| loads.here(|loads| loads(text, None));
+    let at_once = |text: String, after: After<'_, 'v>| loads.here(|loads| loads(text, after));
     let mut kept = Kept::of(host.kept());
     let mut why = None;
     let mut again = loop {
@@ -352,6 +373,9 @@ fn plays<'s, 'v: 's, 'l: 's>(
             }
             if !again.files.is_empty() {
                 host.keeps(again.files);
+            }
+            if let Some(now) = again.version {
+                *version = now;
             }
             if let Some((before, refused)) = again.stays {
                 stays = Some((std::mem::replace(&mut version, Box::new(before)), refused));
@@ -587,7 +611,7 @@ fn plays<'s, 'v: 's, 'l: 's>(
             let (before, gone, looks) = (Arc::clone(&version), gone.take(), host.looks_at_it());
             loads.begins(move |loads| {
                 drop(gone);
-                let next = loads(new.text.clone(), Some(&before));
+                let next = loads(new.text.clone(), After::Version(&before));
                 if let Some(looks) = looks {
                     looks(&Comes {
                         text: &new.text,

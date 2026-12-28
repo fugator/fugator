@@ -4,10 +4,10 @@
 use std::rc::Rc;
 
 use super::{Running, Session, Version};
-use crate::compute::{Ahead, Firm, Roots, SideOf, carried, ended, has_one_wandered, said};
+use crate::compute::{Ahead, Firm, Roots, SideOf, carried, ended, said};
 use crate::device;
 use crate::earlier::{Before, Earlier, Reads};
-use crate::part::{FAULT, WANDERED};
+use crate::part::FAULT;
 use crate::port::Owner;
 
 impl<'v> Version<'v> {
@@ -121,9 +121,6 @@ impl Session {
         ahead: &mut Ahead<'v>,
     ) -> Result<Option<Self>, &'static str> {
         let sides = [from.side(), to.side()];
-        if has_one_wandered(sides) {
-            return Err(WANDERED);
-        }
         let hints = Rc::new(said(sides)?.hints);
         self.post.fits(sides)?;
         let mut session = Session::begin(to, self.number, self.now(), true)?;
