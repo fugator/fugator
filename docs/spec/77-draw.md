@@ -158,7 +158,7 @@ PLACING = []              # functions(points, element, options, run, node): the 
 def draw_options(node, env, run):
     """The values of the options of a call of draw or draw-strokes, by keyword."""
     values = {word: evaluate(value, env, run) for word, value in call_parts(node)[1].items()}
-    whole_kernel(node, run)
+    whole_kernel(node, run, *(value for word, value in values.items() if SLOTS[node.items[0].text].get(word, 'cpu') != 'cpu'))
     return values
 
 
@@ -387,6 +387,20 @@ class Part:
 ![[DRAW-82]]
 
 ![[DRAW-83]]
+
+## Zeichnen auf der GPU
+
+Beim Zeichnen vergleicht nicht das Programm, sondern die Engine: ob ein Probepunkt in einem Dreieck oder in einem Strich liegt. Wie weit eine Grafikkarte dabei von der Bedeutung abweichen darf, sagen diese fünf:
+
+![[GPU-90]]
+
+![[GPU-91]]
+
+![[GPU-92]]
+
+![[GPU-93]]
+
+![[GPU-94]]
 
 ## `fit-curve`
 

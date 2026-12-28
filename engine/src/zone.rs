@@ -14,7 +14,7 @@ mod rule;
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use crate::civil::{self, Civil, DAY, MICROS, Told};
+use crate::civil::{self, DAY, MICROS, Told};
 use crate::read::is_space;
 
 /// The clocks of this zone show the same at all times.
@@ -67,11 +67,6 @@ impl Zone {
             0 => self.first,
             k => self.changes[k - 1].1,
         }
-    }
-
-    /// What its clocks show at this moment, as in `2026-12-22 18:00:03`.
-    pub(crate) fn text(&self, moment: SystemTime) -> String {
-        civil::text(Civil::WallTime, point_of(moment), self)
     }
 
     /// The day and the time of day that its clocks show at a point (TIME-23).
@@ -153,7 +148,7 @@ impl Zone {
 }
 
 /// The point of the wall clock that this moment is.
-fn point_of(moment: SystemTime) -> i64 {
+pub(crate) fn point_of(moment: SystemTime) -> i64 {
     match moment.duration_since(UNIX_EPOCH) {
         Ok(since) => micros_of(since),
         Err(before) => -micros_of(before.duration()),
@@ -166,7 +161,10 @@ fn micros_of(of: Duration) -> i64 {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::*;
+    use crate::civil::WallClock;
 
     /// Zones as different as the engine meets them: without a change, with summer time in the north and in the south,
     /// with one of half an hour, with a clock that is behind in winter, and west of Greenwich.
@@ -237,17 +235,19 @@ mod tests {
     /// FILE-78: the column `time` of a log says what the clocks of the computer show.
     #[test]
     fn a_moment_has_the_text_of_its_point() {
-        let berlin = rule::zone("CET-1CEST,M3.5.0,M10.5.0/3").unwrap();
+        let [zone, berlin] =
+            ["UTC0", "CET-1CEST,M3.5.0,M10.5.0/3"].map(|rule| Arc::new(rule::zone(rule).unwrap()));
         for (seconds, utc, there) in [
             // `date -u -d @1797965243`
             (1_797_965_243, "2026-12-22 18:47:23", "2026-12-22 19:47:23"),
             (1_782_864_000, "2026-07-01 00:00:00", "2026-07-01 02:00:00"),
         ] {
             let moment = UNIX_EPOCH + Duration::from_millis(1000 * seconds + 999);
-            assert_eq!([&UTC, &berlin].map(|of| of.text(moment)), [utc, there]);
+            let texts = [&zone, &berlin].map(|zone| WallClock::at(moment, zone).text());
+            assert_eq!(texts, [utc, there]);
         }
         let before = UNIX_EPOCH - Duration::from_secs(1);
-        assert_eq!(UTC.text(before), "1969-12-31 23:59:59");
+        assert_eq!(WallClock::at(before, &zone).text(), "1969-12-31 23:59:59");
     }
 
     /// A line of the vault that names one distance, or none, says that the clocks never change.

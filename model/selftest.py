@@ -18,10 +18,18 @@ what a report counts in what was planted must not.
 --part K/N makes every N-th of the cases, defects, changes and command lines in this order, starting with the
 K-th; the N parts together make each case once (ADR-0102).
 
-A copy whose model code and examples are those of the unchanged copy gives the verdicts of its examples and
-the lines they reach that the unchanged copy gives, for the model is determined. So check runs there with
---no-examples, and risk with --no-verdicts where both of its copies read what the other reads; `spec.py
-unchanged` tells which. The unchanged copy itself runs everything, in every part that has a defect (ADR-0102).
+A copy with a defect computes only what the defect can touch (ADR-0185). Where its model code and examples are
+those of the copy without the defect, or where a driver must find it, check runs there with --no-examples;
+otherwise with --examples-in, for the notes the two copies have otherwise, with the notes of a chapter among them,
+and for those of the fixture. One defect, a line no example reaches, needs every example. Whatever check is asked
+about a copy with a defect, it is also asked, once for all cases that ask the same, about the copy without it:
+that one must pass, and only a line it does not get counts as the report of the defect. Where a case runs one
+driver alone, the copy without the defect does not pass either, for guarantees go without a case; there only the
+line counts. A case of risk that compares verdicts, and a call of mutation.py, keeps in its copies the examples of
+the notes in which they differ and of the fixture; two calls about the limits of a change keep also those of the
+first FOLDERS chapters, for there the examples must take much longer than loading. The unchanged copy itself runs all
+drivers in every part that has a defect, and risk runs with --no-verdicts where both of its copies read the same;
+`spec.py unchanged` tells which (ADR-0102).
 
 What every vault holds is taken from the vault, the first note that fits (the first rule with a
 diagnostic, the first sealed decision, …), so the defects keep working while the specification
@@ -33,9 +41,10 @@ shows that check accepts it. What only the running model shows (its verdicts on 
 programs, the delivery between islands, a code a finding carries) still comes from the model; a
 stop the small programs reach is planted by the case that removes it. In every copy the small
 programs go up to SIZE nodes only, never more than model/drivers/small.py names, and those with a
-pattern of a block with a number up to NUMBERED nodes, never more than that number: enough for every
-case to show what it must, and a case that needs more is reported as missed. `check` itself runs
-them all, as many nodes as small.py and the blocks name. The copies live in the temporary folder of the
+pattern of a block with a number up to NUMBERED nodes, never more than that number; the blocks small stay
+only in the first BLOCKS chapters that have one and in the first with a definition, and of the corpus only the
+files a case needs (ADR-0185). That is enough for every case to show what it must, and a case that needs more
+is reported as missed. `check` itself runs them all, as many nodes as small.py and the blocks name. The copies live in the temporary folder of the
 system and are removed afterwards; nothing is written into the repository. Standard library only.
 """
 import sys
@@ -50,16 +59,19 @@ import stat                                          # noqa: E402
 import subprocess                                    # noqa: E402
 import tempfile                                      # noqa: E402
 import threading                                     # noqa: E402
-from concurrent.futures import ThreadPoolExecutor    # noqa: E402
+from concurrent.futures import Future, ThreadPoolExecutor    # noqa: E402
 from pathlib import Path                             # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
 HISTORY = ('brainstorming', 'research')              # never changed by a defect, copied once per worker
 FENCE = '`' * 3
+NO_REPORT = 3600                                     # seconds check has for one copy; it needs minutes
 SIZE = 4                                             # nodes of the small programs in every copy (ADR-0045)
 NUMBERED = 3                                         # nodes of those with a pattern of a block with a number (ADR-0061)
 STEPS = 2                                            # steps of the sequences in every copy (ADR-0134)
 LINES = 1                                            # lines of the automata in every copy (ADR-0145)
+FOLDERS = 8                                          # chapters whose examples a copy keeps in which they must take long (ADR-0185)
+BLOCKS = 5                                           # chapters whose blocks small every copy keeps (ADR-0185)
 
 
 class NotApplicable(Exception):
@@ -245,11 +257,47 @@ def small_world(root):
     small.py that names fewer nodes than a case needs still fails the self-test. Those with a pattern of a block
     with a number go up to NUMBERED nodes; small.py keeps them below the number of the block (ADR-0061). The
     sequences of its sequences.py have up to STEPS steps, or fewer where it names fewer, and the automata of its
-    states.py up to LINES lines."""
+    states.py up to LINES lines. The blocks small stay in the first BLOCKS chapters that have one and in the first with
+    a definition, and of the corpus stays what few_files leaves (ADR-0185)."""
     sub(root / 'model' / 'drivers' / 'small.py', r'^SIZE = (\d+)', lambda m: f'SIZE = {min(SIZE, int(m.group(1)))}')
     sub(root / 'model' / 'drivers' / 'small.py', r'^NUMBERED = \w+', f'NUMBERED = {NUMBERED}')
     sub(root / 'model' / 'drivers' / 'sequences.py', r'^SIZE = (\d+)', lambda m: f'SIZE = {min(STEPS, int(m.group(1)))}')
     sub(root / 'model' / 'drivers' / 'states.py', r'^SIZE = (\d+)', lambda m: f'SIZE = {min(LINES, int(m.group(1)))}')
+
+
+    kept, tops = 0, 0
+    for chapter in notes(root, 'chapter', rf'^{FENCE}small'):
+        top = re.search(rf'^{FENCE}small top', chapter.read_text(encoding='utf-8'), re.M) is not None
+        if kept < BLOCKS or top and not tops:
+            kept, tops = kept + 1, tops + top
+        else:
+            drop_blocks(chapter, r'small\b')
+    few_files(root)
+
+
+def few_files(root):
+    """Leave of the corpus in the copy the files a case names: the first program, the last one and those before the
+    thirteenth that no entry under expects names, the error cases, and the file that finds something in a module it uses,
+    with every module it reaches. The entries of the others go with them (ADR-0185)."""
+    home = root / 'docs' / 'brainstorming'
+    texts = {path.relative_to(home).as_posix(): path.read_text(encoding='utf-8')
+             for folder in ('korpus', 'probe') for path in (home / folder).rglob('*.fuga')}
+    kept = {name for name in texts if name.startswith('korpus/fehler/')} | {PROGRAM, HINTED, LAST, *unnamed_programs(REPO)[:13]}
+    todo, seen = [USED[1]], set()
+    while todo:
+        name = todo.pop()
+        if name in texts and name not in seen:
+            seen.add(name)
+            uses = set(re.findall(r'[^\s()\[\]]+', ' '.join(re.findall(r'^\(use ([^\n]*)', texts[name], re.M))))
+            todo += [other for other, text in texts.items() if uses & set(re.findall(r'^\(module ([^\s()]+)', text, re.M))]
+    for name in texts.keys() - kept - seen:
+        (home / name).unlink()
+    for path in (root / 'docs' / 'decisions').glob('ADR-*.md'):
+        text = path.read_text(encoding='utf-8')
+        entries = re.search(r'^expects:\n((?:  - [^\n]*\n)+)', text, re.M)
+        if entries:
+            held = [line for line in entries.group(1).splitlines(True) if line.split('"')[1].split(' ')[0] in kept | seen]
+            path.write_text(text.replace(entries.group(0), 'expects:\n' + ''.join(held) if held else ''), encoding='utf-8')
 
 
 def append(path, text):
@@ -803,6 +851,11 @@ def program_guarantee_raises(root):
     after_def(one(root, 'guarantee', r"^@guarantee\('ZS-\d\d', 'program'\)"), 'guarantee', "    raise LookupError('planted')\n")
 
 
+def small_program_without_end(root):
+    after_def(one(root, 'guarantee', r"^@guarantee\('ZS-\d\d', 'program'\)"), 'guarantee',
+              "    while {0} == '(+ 1 1)':\n        pass\n")
+
+
 def program_guarantee_never_compares(root):
     after_def(one(root, 'guarantee', r"^@guarantee\('ZS-\d\d', 'program'\)"), 'guarantee', '    return None\n')
 
@@ -1123,7 +1176,7 @@ DEFECTS = [
      ['outside kern 2 Nr. 1, which covers names too'], False),
     ('a syntax error in model code', syntax_error, ['not valid Python', 'does not load'], False),
     ('a rule that raises an error', rule_raises, ['CRASH'], False),
-    ('model code no example reaches', line_unreached, ['UNREACHED'], False),
+    *([('model code no example reaches', line_unreached, ['UNREACHED'], False)] if hasattr(sys, 'monitoring') else []),    # an older Python does not count them (ADR-0187)
     ('a forbidden import', forbidden_import, ["import 'os' is not allowed"], False),
     ('a question deleted while the code stops at it', question_deleted, ["open_question('NR-98') without a note or box"], False),
     ('a question deleted while the checker leaves a program open at it', question_deleted,
@@ -1161,6 +1214,7 @@ DEFECTS = [
      ['no driver put a case before it'], True),
     ('a guarantee about whole programs that does not hold', program_guarantee_fails, ['does not hold:'], 'small.py'),
     ('a guarantee about whole programs that raises', program_guarantee_raises, ['LookupError in ZS-'], 'small.py'),
+    ('a small program at which the model comes to no end', small_program_without_end, ["'(+ 1 1)'), the program checked last: "], 'small.py'),
     ('a guarantee about whole programs that compares none of its cases', program_guarantee_never_compares,
      ['none compared'], 'small.py'),
     ('a guarantee about a single tick that answers None', tick_guarantee_answers_none, ['FOUND    guarantee'], 'small.py'),
@@ -2298,6 +2352,13 @@ def another_tool(root):
     path.write_text(path.read_text(encoding='utf-8') + '\n# selftest\n', encoding='utf-8')
 
 
+def another_self_test(root):
+    """The self-test and the server of the copy have a comment more; neither the drivers nor mutation.py read them (ADR-0185)."""
+    unchanged_base(root)
+    for name in ('selftest.py', 'mcp_server.py'):
+        append(root / 'model' / name, '# selftest')
+
+
 def shares_of_a_driver(root, tool=REPO / 'model' / 'spec.py'):
     """A driver that spreads seven numbers over the cores, twice, and shows their squares and how many came back, and the
     files of its two shares, in which the square of 3 is 10: whoever shows a 10 has it from there (ADR-0142)."""
@@ -2555,6 +2616,20 @@ CALLS = [
      'Inputs of the drivers, mutation and the verdicts of risk: changed: corpus', another_corpus),
     ('unchanged calls a change of a file under model/ a change of the tools', ['unchanged', '--base', '{work}/unchanged-base-selftest'],
      'Inputs of the drivers, mutation and the verdicts of risk: changed: tools', another_tool),
+    ('unchanged calls a change of selftest.py and mcp_server.py the same, for neither a driver nor mutation reads them (ADR-0185)',
+     ['unchanged', '--base', '{work}/unchanged-base-selftest'],
+     'Inputs of the drivers, mutation and the verdicts of risk: the same', another_self_test),
+    ('check --examples-in runs the examples of the notes named and says so, also where one of them fails (ADR-0185)',
+     ['check', '--no-drivers', '--examples-in', 'SELFTEST-01', '--examples-in', 'SELFTEST-02'],
+     'Examples: 1 FAIL, 2 ok, only those in SELFTEST-01, SELFTEST-02 (--examples-in)', failing_example),
+    ('check --examples-in runs no example of a note it does not name, also not one that fails (ADR-0185)',
+     ['check', '--no-drivers', '--examples-in', 'SELFTEST-02'], 'Result: ok', failing_example),
+    ('check --examples-in refuses a note the vault does not have (ADR-0185)',
+     ['check', '--no-drivers', '--examples-in', 'SELFTEST-01', '--examples-in', 'SELFTEST-99'],
+     '--examples-in names a note the vault does not have: SELFTEST-99', failing_example),
+    ('check --examples-in does not go with --no-examples (ADR-0185)',
+     ['check', '--no-drivers', '--no-examples', '--examples-in', 'SELFTEST-01'],
+     '--examples-in goes neither with --no-examples nor with --with: it runs the examples of the notes it names, and no others', None),
     ('check --no-examples runs no example, also not one that fails, and says so (ADR-0102)',
      ['check', '--no-drivers', '--no-examples'], 'Examples: not run (--no-examples)', failing_example),
     ('check --no-examples is ok where only an example that did not run fails (ADR-0102)',
@@ -2599,7 +2674,7 @@ CALLS = [
      ['mutation.py', '--only', 'SELFTEST-04'], 'Changes: 8 in 1 notes, noticed: 6, survived: 2', cache_of_an_earlier_chapter),
     ('mutation counts no change as noticed by an example that on its own fails unchanged, does not end or needs what loading '
      'put into a cache, and loads the model anew only for what no example shows in the model loaded once (ADR-0140)',
-     ['mutation.py', '--only', 'SELFTEST-10', '--least', '3'], 'Changes: 9 in 1 notes, noticed: 6, survived: 3\n'
+     ['mutation.py', '--only', 'SELFTEST-10'], 'Changes: 9 in 1 notes, noticed: 6, survived: 3\n'
      f'Loaded anew: {7 if hasattr(os, "fork") else 9} of 9, {2 if hasattr(os, "fork") else 0} of these noticed by an example of '
      'their chapter; all not loaded anew were noticed in the model loaded once, by an example that reaches them',
      value_an_example_leaves),
@@ -2630,7 +2705,7 @@ CALLS = [
      '  0 of 5 numbered sentences of kern.md have no rule yet (python model/spec.py sources)', kern_outside_the_model),
     ('sources counts no entry under outside of a proposal', ['sources', '--sources', '{work}/kern-selftest'],
      '| 99 | 5 | 1 | 3 | 0 | 0 | 3 |', kern_not_outside_the_model),
-    ('check takes a question whose number has three digits', ['check', '--no-drivers'], 'Result: ok', question_three_digits),
+    ('check takes a question whose number has three digits', ['check', '--no-drivers', '--no-examples'], 'Result: ok', question_three_digits),
     ('register puts a question with three digits after one with two, by the value of the number', ['register'],
      '| NR-98 | open | Eine Frage, die nur der Selbsttest stellt | 99-selftest |  |  |  |\n'
      '| NR-800 | open | Eine Frage mit anderer Nummer | 99-selftest |  |  |  |', question_three_digits),
@@ -2658,25 +2733,46 @@ def clear(path):
             shutil.rmtree(path)
 
 
-def fresh(work, history=True):
-    """Bring the copy back to the state of the repository and plant the fixture; the history folders are copied only once, or left out."""
+def specified(root):
+    """The text of each note under docs/spec of the copy, by its path."""
+    return {path.relative_to(root).as_posix(): path.read_text(encoding='utf-8') for path in (root / 'docs' / 'spec').rglob('*.md')}
+
+
+def touched(here, there):
+    """The notes one copy has otherwise than another or alone, both as specified gives them, with the notes in the folder
+    of a chapter among them: only their examples can show what lies between the two copies (ADR-0185)."""
+    changed = {rel for rel, text in here.items() if there.get(rel) != text}
+    return changed | {rel for rel in here if Path(rel).parent.as_posix() + '.md' in changed}
+
+
+def few_examples(work, kept):
+    """Take the examples out of every note that is neither among those kept nor in the fixture (ADR-0185)."""
+    for path in (work / 'docs' / 'spec').rglob('*.md'):
+        if path.relative_to(work).as_posix() not in kept | FIXTURE.keys():
+            text = path.read_text(encoding='utf-8')
+            path.write_text(re.sub(rf'^{FENCE}(?:fuga|pycon)\b[^\n]*\n(?:(?!{FENCE})[^\n]*\n)*{FENCE}\n?', '', text, flags=re.M), encoding='utf-8')
+
+
+def fresh(work, history=True, source=REPO):
+    """Bring the copy back to the state of the repository and plant the fixture, or to that of another copy; the history
+    folders are copied only once, or left out."""
     for child in work.iterdir():
         if child.name != 'docs':                         # also what a call planted beside it, such as kern-selftest/
             clear(child)
     for name in ('AGENTS.md', 'CLAUDE.md', 'README.md', 'THIRD-PARTY.md', '.gitattributes', '.gitignore'):
-        if (REPO / name).is_file():
-            shutil.copy(REPO / name, work / name)
+        if (source / name).is_file():
+            shutil.copy(source / name, work / name)
     for name in ('.claude', '.github', 'model'):
-        if (REPO / name).is_dir():
-            shutil.copytree(REPO / name, work / name, ignore=shutil.ignore_patterns('__pycache__', 'worktrees', 'settings.local.json'))
+        if (source / name).is_dir():
+            shutil.copytree(source / name, work / name, ignore=shutil.ignore_patterns('__pycache__', 'worktrees', 'settings.local.json'))
     for name in ('engine', 'spikes'):                # without what Cargo built
-        if (REPO / name).is_dir():
-            shutil.copytree(REPO / name, work / name, ignore=lambda folder, names, top=REPO / name: ['target'] if Path(folder) == top else [])
+        if (source / name).is_dir():
+            shutil.copytree(source / name, work / name, ignore=lambda folder, names, top=source / name: ['target'] if Path(folder) == top else [])
     (work / 'docs').mkdir(exist_ok=True)
     for child in (work / 'docs').iterdir():
         if child.name not in HISTORY or not history:
             clear(child)
-    for child in (REPO / 'docs').iterdir():
+    for child in (source / 'docs').iterdir():
         if child.name.startswith('.') or (child.name in HISTORY and (not history or (work / 'docs' / child.name).exists())):
             continue
         if child.is_dir():
@@ -2702,8 +2798,9 @@ def main(argv):
         return 2
     local = threading.local()
     roots = []
-    reference = Path(tempfile.mkdtemp(prefix='fugator-selftest-'))   # the unchanged copy, which a copy is compared with
-    taken, same = [], []                             # the defects checked with --no-examples, the changes without verdicts
+    reference = Path(tempfile.mkdtemp(prefix='fugator-selftest-'))   # the unchanged small copy, which the others are made of
+    ran, same = [], []                               # how each copy with a defect ran its examples, the changes without verdicts
+    controls, lock = {}, threading.Lock()
     roots.append(reference)
 
     def unchanged_parts(base, vault):
@@ -2715,34 +2812,67 @@ def main(argv):
             return None
         return found.group(1).split(', ') if found.group(1) else []
 
+    def checked(work, drivers, asked):
+        """(exit code, report) of check on a copy, with all drivers, none or the one named."""
+        if isinstance(drivers, str):
+            for other in (work / 'model' / 'drivers').glob('*.py'):
+                if other.name != drivers:
+                    other.unlink()
+        cmd = [sys.executable, '-I', str(REPO / 'model' / 'spec.py'), 'check', '--vault', str(work / 'docs'), *asked]
+        cmd += ['--drivers', str(work / 'model' / 'drivers')] if drivers else ['--no-drivers']
+        cmd += ['--sources', sources] if sources else []
+        try:
+            out = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=NO_REPORT)
+        except subprocess.TimeoutExpired:                # as when the clock over the programs of the drivers does not ring (ADR-0188)
+            return None, f'no report within {NO_REPORT} s'
+        return out.returncode, out.stdout + out.stderr
+
+    def without(drivers, asked):
+        """What check says to the copy without a defect, asked the same; computed once for all defects that ask it."""
+        key = (drivers, *asked)
+        with lock:
+            mine = key not in controls
+            answer = controls.setdefault(key, Future())
+        if mine:
+            work = Path(tempfile.mkdtemp(prefix='fugator-selftest-'))
+            roots.append(work)
+            try:
+                fresh(work, source=reference)
+                answer.set_result(checked(work, drivers, asked))
+            except BaseException as e:                   # noqa: BLE001 (those that wait for it must not wait for ever)
+                answer.set_exception(e)
+        return answer.result()
+
     def trial(defect):
         name, build, expect, drivers = defect
         if not hasattr(local, 'work'):
             local.work = Path(tempfile.mkdtemp(prefix='fugator-selftest-'))
             roots.append(local.work)
         work = local.work
-        fresh(work)
+        fresh(work, source=reference)
         try:
-            small_world(work)
             build(work)
         except NotApplicable as reason:
             return name, 'SKIPPED', str(reason)
-        if isinstance(drivers, str):
-            for other in (work / 'model' / 'drivers').glob('*.py'):
-                if other.name != drivers:
-                    other.unlink()
-        cmd = [sys.executable, '-I', str(REPO / 'model' / 'spec.py'), 'check', '--vault', str(work / 'docs')]
-        cmd += ['--drivers', str(work / 'model' / 'drivers')] if drivers else ['--no-drivers']
-        cmd += ['--sources', sources] if sources else []
-        changed = None if build is unchanged else unchanged_parts(reference, work / 'docs')
-        if changed is not None and 'model code and examples' not in changed:
-            cmd += ['--no-examples']                     # its examples give what those of the unchanged copy give
-            taken.append(name)
-        out = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', errors='replace')
-        text = out.stdout + out.stderr
-        hits = [line.strip() for line in text.split('\n') if any(e in line for e in expect)]
-        good = out.returncode == 0 if build is unchanged else out.returncode == 1
-        if hits and good:
+        changed = unchanged_parts(reference, work / 'docs')
+        if build is line_unreached:
+            asked = []                                   # which lines the examples reach shows only when all of them run
+        elif build is not unchanged and (drivers or changed is not None and 'model code and examples' not in changed):
+            asked = ['--no-examples']                    # a driver must find it, or every example is as in the copy without it
+        else:
+            here, there = specified(work), specified(reference)
+            asked = [word for rel in sorted((touched(here, there) | FIXTURE.keys()) & here.keys() & there.keys())
+                     for word in ('--examples-in', Path(rel).stem)]
+        ran.append(asked[:1])
+        code, text = checked(work, drivers, asked)
+        if build is unchanged:
+            return name, 'reported' if code == 0 else 'MISSED', 'Result: ok' if code == 0 else text.strip()[-900:]
+        usual_code, usual = without(drivers, asked)
+        if usual_code != 0 and not isinstance(drivers, str):    # one driver alone leaves guarantees without a case
+            return name, 'MISSED', 'the same copy without the defect does not pass:\n' + usual.strip()[-900:]
+        seen = set(usual.split('\n'))
+        hits = [line.strip() for line in text.split('\n') if line not in seen and any(e in line for e in expect)]
+        if hits and code == 1:
             return name, 'reported', hits[0]
         return name, 'MISSED', text.strip()[-900:]
 
@@ -2752,11 +2882,9 @@ def main(argv):
             local.base, local.head = (Path(tempfile.mkdtemp(prefix='fugator-selftest-')) for _ in range(2))
             roots.extend([local.base, local.head])
         base, head = local.base, local.head
-        fresh(base, history=False)                       # two copies without the history: a risk case never touches the real one
-        fresh(head, history=False)
+        fresh(base, history=False, source=reference)     # two copies without the history: a risk case never touches the real one
+        fresh(head, history=False, source=reference)
         try:
-            small_world(base)
-            small_world(head)
             if both:
                 both(base)
                 if change:
@@ -2765,6 +2893,11 @@ def main(argv):
                 change(head)
         except NotApplicable as reason:
             return name, 'SKIPPED', str(reason)
+        if compare:
+            here, there = specified(head), specified(base)
+            kept = touched(here, there) | touched(there, here)
+            few_examples(base, kept)
+            few_examples(head, kept)
         cmd = [sys.executable, '-I', str(REPO / 'model' / 'spec.py'), 'risk', '--base', str(base), '--vault', str(head / 'docs')]
         if compare and unchanged_parts(base, head / 'docs') == []:
             compare = False                              # both copies read the same: the verdicts cannot differ (ADR-0101)
@@ -2784,11 +2917,19 @@ def main(argv):
                 local.work = Path(tempfile.mkdtemp(prefix='fugator-selftest-'))
                 roots.append(local.work)
             work = local.work
-            fresh(work)
+            fresh(work, source=reference)
             try:
                 build(work)
             except NotApplicable as reason:
                 return name, 'MISSED', f'cannot plant what the call needs: {reason}'
+            if words[0] in ('mutation.py', 'risk'):      # they run every example the copy and its base have
+                here = specified(work)
+                kept = touched(here, specified(reference))
+                if build in (value_an_earlier_chapter_leaves, kept_value):    # there the examples must take much longer than loading
+                    first = sorted({str(Path(rel).parent) for rel in here if Path(rel).parent.name != 'spec'})[:FOLDERS]
+                    kept |= {rel for rel in here if str(Path(rel).parent) in first}
+                for copy in (work, *work.glob('*-base-selftest')):
+                    few_examples(copy, kept)
         written = ''.join(word + '\n' for word in words if word.startswith('{"'))    # what a client writes to mcp_server.py
         words = [word.replace('{work}', str(work)) for word in words if not word.startswith('{"')]
         if words[0].endswith('.py'):                     # another tool than spec.py
@@ -2805,7 +2946,7 @@ def main(argv):
             return name, 'reported', line
         return name, 'MISSED', f'expected the line {line!r}\n' + text.strip()[-900:]
 
-    control = [d for d in DEFECTS if d[1] is unchanged]   # it shows that the unchanged copy passes, which --no-examples rests on
+    control = [d for d in DEFECTS if d[1] is unchanged]   # it shows that the unchanged copy passes with all drivers
     cases = [('defect', d) for d in DEFECTS if only in d[0] and d[1] is not unchanged] + \
         [('risk', r) for r in RISKS if only in r[0]] + [('call', c) for c in CALLS if only in c[0]]
     mine = cases[part - 1::parts]
@@ -2813,14 +2954,14 @@ def main(argv):
     chosen = control + chosen if chosen or any(only in d[0] for d in control) else chosen
     risks = [c for kind, c in mine if kind == 'risk']
     calls = [c for kind, c in mine if kind == 'call']
-    if chosen:
-        fresh(reference)
-        small_world(reference)
+    timed = [c for c in calls if c[1][0] == 'mutation.py']    # it gives each change some seconds, so it has the cores for itself
+    fresh(reference)
+    small_world(reference)
     try:
         with ThreadPoolExecutor(int(option('--jobs', '6'))) as pool:
-            results = list(pool.map(trial, chosen))
-            classes = list(pool.map(classed, risks))
-            answers = list(pool.map(answered, calls))
+            waiting = [pool.map(work, cases) for work, cases in ((trial, chosen), (classed, risks), (answered, [c for c in calls if c not in timed]))]
+            results, classes, answers = (list(done) for done in waiting)
+        answers += [answered(c) for c in timed]
     finally:
         for root in roots:
             clear(root)
@@ -2849,9 +2990,10 @@ def main(argv):
     skipped = len(classes) - right - wrong
     print(f'Self-test of risk: {len(classes)} changes, {right} in the right class, {wrong} in the wrong one, {skipped} skipped')
     compared = sum(1 for kind, c in mine if kind == 'risk' and c[4])
-    print(f'Not computed again (ADR-0102): the examples in {len(taken)} of {sum(1 for kind, _ in mine if kind == "defect")} copies with a defect, '
-          f'which have the model code and examples of the unchanged copy; the verdicts in {len(same)} of {compared} changes '
-          'that compare them, whose two sides read the same')
+    none, some, every = (sum(1 for asked in ran if asked == word) for word in (['--no-examples'], ['--examples-in'], []))
+    print(f'Examples (ADR-0102, ADR-0185): {none} copies with a defect ran none of them, {some} those of the notes between them and the copy '
+          f'without the defect, {every} all; the verdicts of {len(same)} of {compared} changes that compare them are not computed, '
+          'for their two sides read the same')
     heard = sum(1 for _, verdict, _ in answers if verdict == 'reported')
     print(f'Self-test of the command line: {len(answers)} calls, {heard} answered as they must, {len(answers) - heard} not')
     ok = tally['MISSED'] == 0 and tally['SKIPPED'] == 0 and wrong == 0 and skipped == 0 and heard == len(answers)

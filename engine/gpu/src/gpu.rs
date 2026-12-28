@@ -1,17 +1,23 @@
 //! A device that wgpu finds, and kernels run on it.
 
+use std::any::Any;
 use std::collections::HashMap;
+use std::panic::resume_unwind;
 use std::pin::pin;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::task::{Context, Poll, Wake};
-use std::thread::{self, Thread};
+use std::thread::{self, JoinHandle, Thread};
 
 use fugator::Texels;
-use fugator::kernel::{self, Computed, Device, Given, Kept, Outside, Raster, Refusal, Slice};
+use fugator::drawing::{Drawing, FOR_THE_DEVICE};
+use fugator::kernel::{
+    self, Channel, Computed, Device, Given, Kept, Outside, Raster, Refusal, Slice, There,
+};
 use wgpu::BufferUsages;
 
-use crate::card::{Card, OnTheCard, Travelled, lanes_of, texels_of};
+use crate::came;
+use crate::card::{Card, Lent, OnTheCard, Travelled, lanes_of, texels_of};
 use crate::kernel::{Kernel, bits};
 use crate::lanes::{Kind, Lanes};
 use crate::wgsl::{self, IN_THE_TABLE, LARGEST_SIDE, WORKGROUP};
@@ -27,6 +33,27 @@ pub struct Gpu {
     /// How the buffers of every kernel lie, and the shaders so far, each by its text.
     layout: wgpu::BindGroupLayout,
     pipelines: HashMap<String, wgpu::ComputePipeline>,
+    /// The one that a thread compiles for a drawing, beside the work.
+    begun: Option<Begun>,
+    /// Whether a drawing waits for its shader.
+    waits: bool,
+    /// What makes words of a channel of a picture that came from outside, once there was one.
+    unpacks: Option<wgpu::ComputePipeline>,
+}
+
+/// A shader that a thread compiles.
+struct Begun {
+    shader: String,
+    thread: JoinHandle<Result<wgpu::ComputePipeline, Error>>,
+}
+
+/// A driver that still compiles while the program ends can break down.
+impl Drop for Gpu {
+    fn drop(&mut self) {
+        if let Some(begun) = self.begun.take() {
+            let _ = begun.thread.join();
+        }
+    }
 }
 
 /// What one pass computes.
@@ -36,6 +63,8 @@ struct Pass<'a> {
     given: &'a [u32],
     /// The rasters among the words behind them, each with the first word where it goes.
     rasters: &'a [(Slice<'a>, usize)],
+    /// How many workgroups compute it.
+    groups: usize,
     lanes: usize,
     /// The types of the words that it gives for each lane: the first of all lanes come first.
     results: &'a [Kind],
@@ -106,7 +135,17 @@ impl Gpu {
             info: adapter.get_info(),
             layout,
             pipelines: HashMap::new(),
+            begun: None,
+            waits: false,
+            unpacks: None,
         })
+    }
+
+    /// The same GPU, but it draws also while its shader is not compiled yet, in place of leaving that to the CPU: for one who
+    /// asks what the GPU gives.
+    pub fn that_waits(mut self) -> Gpu {
+        self.waits = true;
+        self
     }
 
     /// Lets go of the device: it computes nothing more, as where its driver breaks down.
@@ -169,6 +208,7 @@ impl Gpu {
             shader: wgsl::shader(kernel, 0),
             given: &given,
             rasters: &[],
+            groups: lanes.div_ceil(WORKGROUP),
             lanes,
             results: &[kind],
             together: 1,
@@ -194,21 +234,15 @@ impl Gpu {
     fn pass(&mut self, pass: Pass<'_>) -> Result<(Results, Vec<u32>), Error> {
         let Pass { lanes, results, .. } = pass;
         let device = &self.card.device;
-        let row = device.limits().max_compute_workgroups_per_dimension;
-        let groups = lanes.div_ceil(WORKGROUP) as u64;
-        let (across, down) = match groups <= row.into() {
-            true => (groups as u32, 1),
-            false => (row, groups.div_ceil(row.into())),
-        };
         let ends = pass.rasters.iter().map(|(of, first)| first + of.len());
         let given = 4 * ends.fold(pass.given.len(), usize::max) as u64;
         let bytes = 4 * (lanes as u64).saturating_mul(results.len() as u64);
         let more = 4 * (pass.together as u64 + 1);
         let too_large = [given, bytes].map(|bytes| self.is_too_large(bytes));
         let read_back = bytes.saturating_add(more) > device.limits().max_buffer_size;
-        if too_large.contains(&true) || read_back || down > row.into() {
-            return Err(Error::TooLarge);
-        }
+        let groups =
+            groups(device, pass.groups).filter(|_| !read_back && !too_large.contains(&true));
+        let (across, down) = groups.ok_or(Error::TooLarge)?;
         let mut work = device.create_command_encoder(&Default::default());
         let to_read = BufferUsages::STORAGE | BufferUsages::COPY_DST;
         let there = self.card.lend(to_read, given)?;
@@ -243,19 +277,16 @@ impl Gpu {
             layout: &self.layout,
             entries: &entries,
         });
-        if self.pipelines.len() >= MOST_PIPELINES && !self.pipelines.contains_key(&pass.shader) {
-            self.pipelines.clear();
+        if !self.pipelines.contains_key(&pass.shader) {
+            let pipeline = compiled(device, &self.layout, &pass.shader);
+            self.has_compiled(pass.shader.clone(), pipeline);
         }
-        let compiled = |shader: &String| compiled(device, &self.layout, shader);
-        let pipeline = self
-            .pipelines
-            .entry(pass.shader)
-            .or_insert_with_key(compiled);
+        let pipeline = &self.pipelines[&pass.shader];
         {
             let mut pass = work.begin_compute_pass(&Default::default());
             pass.set_pipeline(pipeline);
             pass.set_bind_group(0, &group, &[]);
-            pass.dispatch_workgroups(across, down as u32, 1);
+            pass.dispatch_workgroups(across, down, 1);
         }
         let of_all =
             |words: &[[u8; 4]]| words.iter().map(|&word| u32::from_le_bytes(word)).collect();
@@ -282,6 +313,75 @@ impl Gpu {
         })
     }
 
+    /// Computes with other shaders in the place of those that it has compiled.
+    #[cfg(test)]
+    pub(crate) fn takes_instead(&mut self, other: impl Fn(&str) -> String) {
+        for (shader, pipeline) in &mut self.pipelines {
+            *pipeline = compiled(&self.card.device, &self.layout, &other(shader));
+        }
+    }
+
+    /// The words that a shader gives for so many lanes, each a `Float`.
+    #[cfg(test)]
+    pub(crate) fn numbers(&mut self, shader: String, given: &[u32], lanes: usize) -> Vec<f32> {
+        let passed = self.run(Pass {
+            shader,
+            given,
+            rasters: &[],
+            groups: lanes.div_ceil(WORKGROUP),
+            lanes,
+            results: &[Kind::Float],
+            together: 1,
+            stay: false,
+        });
+        let (results, _) = passed.expect("the GPU computes them");
+        match &results.computed()[..] {
+            [Computed::Here(Texels::Float(numbers))] => numbers.clone(),
+            _ => unreachable!("they do not stay there"),
+        }
+    }
+
+    fn has_compiled(&mut self, shader: String, pipeline: wgpu::ComputePipeline) {
+        if self.pipelines.len() >= MOST_PIPELINES {
+            self.pipelines.clear();
+        }
+        self.pipelines.insert(shader, pipeline);
+    }
+
+    /// Whether the shader of a drawing may run now. If it is not compiled, a thread begins with it, once it has none before
+    /// it: the compiler of Direct3D 12 can take seconds, in which no tick may stand still. One that the CPU cannot draw
+    /// meanwhile is waited for.
+    fn has_ready(&mut self, shader: &str, is_light: impl FnOnce() -> bool) -> Result<bool, Error> {
+        let is_there = self.pipelines.contains_key(shader);
+        let must = self.waits || !is_there && !is_light();
+        // Nobody compiles the same twice.
+        let is_done =
+            |begun: &mut Begun| begun.thread.is_finished() || must && begun.shader == shader;
+        if let Some(begun) = self.begun.take_if(is_done) {
+            let pipeline = begun
+                .thread
+                .join()
+                .unwrap_or_else(|fault| resume_unwind(fault))?;
+            self.has_compiled(begun.shader, pipeline);
+        }
+        if must || self.pipelines.contains_key(shader) {
+            return Ok(true);
+        }
+        if self.begun.is_none() {
+            let (card, layout) = (Arc::clone(&self.card), self.layout.clone());
+            let shader = shader.to_string();
+            let text = shader.clone();
+            let work = move || card.ask(|| Ok(compiled(&card.device, &layout, &text)));
+            let thread = thread::Builder::new().spawn(work);
+            // Without a thread it is compiled where it is needed.
+            let Ok(thread) = thread else {
+                return Ok(true);
+            };
+            self.begun = Some(Begun { shader, thread });
+        }
+        Ok(false)
+    }
+
     /// The texels that a kernel gives, which stay there or not.
     fn raster(
         &mut self,
@@ -298,34 +398,18 @@ impl Gpu {
         // A word for each lane, where a buffer counts its bytes with 32 bits; all rasters from outside
         // lie in one buffer, one that is there twice only once.
         let lanes = usize::try_from(lanes).map_err(|_| Refusal::TooLarge)?;
-        let (begins, words) = one_after_another(outside.rasters);
+        let (_, words) = one_after_another(outside.rasters);
         if self.is_too_large((lanes.max(words) as u64).saturating_mul(4)) {
             return Err(Refusal::TooLarge);
         }
         let of = Kernel::of_a_raster(kernel, outside);
-        let of_three = |sides: &[u32]| {
-            let side = |k: usize| sides.get(k).copied().unwrap_or(1);
-            [0, 1, 2].map(side)
-        };
         let mut given = vec![0, 0];
         given.extend(of_three(sides));
         given.extend(outside.values.iter().map(|&value| bits(value)));
-        let texels = given.len() + IN_THE_TABLE * outside.rasters.len();
-        let mut rasters = Vec::new();
-        let mut end = texels;
-        for (raster, begin) in outside.rasters.iter().zip(begins) {
-            let first = texels + begin;
-            given.push(u32::try_from(first).map_err(|_| Refusal::TooLarge)?);
-            given.extend(of_three(raster.sides));
-            // One that is there twice goes there once.
-            if first >= end {
-                end = first + raster.texels.len();
-                rasters.push((raster.texels, first));
-            }
-        }
-        let read = self.read_elsewhere(&rasters)?;
-        for (place, texels) in &read {
-            rasters[*place].0 = slice(texels);
+        let mut rasters = laid_out(outside.rasters, 0, &mut given)?;
+        let brought = self.brought(&rasters)?;
+        for (place, texels) in &brought {
+            rasters[*place].0 = slice_of(texels);
         }
         let shader = wgsl::shader(&of, outside.values.len());
         let results = of.results().into_iter().map(|(_, kind)| kind);
@@ -333,21 +417,172 @@ impl Gpu {
             shader,
             given: &given,
             rasters: &rasters,
+            groups: lanes.div_ceil(WORKGROUP),
             lanes,
             results: &results.collect::<Vec<_>>(),
             together: 1 + of.asks().len(),
             stay,
         });
-        let (results, said) = passed.map_err(|error| match error {
-            Error::Lost(why) => Refusal::Lost(why),
-            Error::TooLarge => Refusal::TooLarge,
-            Error::NoDevice(_) => unreachable!("there is one"),
-        })?;
+        let (results, said) = passed.map_err(refused)?;
         let needed = said[1..].iter().map(|&said| said != 0).collect();
         if said[0] != 0 {
             return Err(Refusal::NotFinite(needed));
         }
-        let texels = match results {
+        let texels = results.computed();
+        Ok(Kept { texels, needed })
+    }
+
+    /// The colours of a drawing, which stay there.
+    fn drawn(&mut self, drawing: &Drawing<'_>) -> Result<Vec<Computed>, Refusal> {
+        let [width, height] = drawing.sides.map(|side| side as usize);
+        let lanes = width.checked_mul(height).ok_or(Refusal::TooLarge)?;
+        // Nobody lays out what has no room there.
+        let kinds = drawing.fields.iter();
+        let kinds = kinds.flat_map(|field| vec![field.kind(); field.parts()]);
+        let depths = drawing.has_depths().then_some(Kind::Float);
+        let kinds: Vec<Kind> = kinds.chain(depths).collect();
+        if self.is_too_large((lanes * 4 * kinds.len()) as u64) {
+            return Err(Refusal::TooLarge);
+        }
+        let read = drawing.fragment.iter();
+        let mut read =
+            read.flat_map(|of| of.outside.rasters.iter().flat_map(|raster| raster.sides));
+        if read.any(|&side| side > LARGEST_SIDE) {
+            return Err(Refusal::TooLarge);
+        }
+        let kernel = drawing.fragment.as_ref();
+        let kernel = kernel.map(|of| (Kernel::of_a_fragment(of), of.takes));
+        let kernel = kernel.as_ref().map(|(kernel, takes)| (kernel, *takes));
+        // What has none the CPU draws also once the shader is ready, and then it counts.
+        let mut sheet = drawing.sheet().ok_or(Refusal::TooLarge)?;
+        let shader = wgsl::drawing(drawing, kernel);
+        let is_ready = self.has_ready(&shader, || drawing.is_light());
+        if !is_ready.map_err(refused)? {
+            return Err(Refusal::NotYet);
+        }
+        let before = drawing.before.iter().enumerate();
+        let before = before.map(|(part, &texels)| (texels, sheet.words.len() + part * lanes));
+        let mut rasters: Vec<_> = before.collect();
+        // Behind them lies what the kernel takes from outside: its values, the table of its rasters and these.
+        let outside = drawing.fragment.map(|of| of.outside);
+        let (table, others) = match outside {
+            Some(outside) => {
+                let first = sheet.words.len() + rasters.len() * lanes;
+                let values = outside.values.iter().map(|&value| bits(value));
+                let mut table: Vec<u32> = values.collect();
+                let places = [first, first + table.len()];
+                for (word, place) in sheet.words[FOR_THE_DEVICE..].iter_mut().zip(places) {
+                    *word = u32::try_from(place).map_err(|_| Refusal::TooLarge)?;
+                }
+                let others = laid_out(outside.rasters, first, &mut table)?;
+                (table, others)
+            }
+            None => (Vec::new(), Vec::new()),
+        };
+        let table: Vec<i32> = table.into_iter().map(u32::cast_signed).collect();
+        rasters.push((
+            Slice::Int(&table),
+            sheet.words.len() + rasters.len() * lanes,
+        ));
+        rasters.extend(others);
+        let brought = self.brought(&rasters)?;
+        for (place, texels) in &brought {
+            rasters[*place].0 = slice_of(texels);
+        }
+        let passed = self.run(Pass {
+            shader,
+            given: &sheet.words,
+            rasters: &rasters,
+            groups: sheet.tiles,
+            lanes,
+            results: &kinds,
+            together: 1,
+            stay: true,
+        });
+        let (results, said) = passed.map_err(refused)?;
+        match said[0] {
+            0 => Ok(results.computed()),
+            _ => Err(Refusal::NotFinite(Vec::new())),
+        }
+    }
+
+    /// The texels of those rasters that lie on another device or have come from outside, each with its place among these.
+    fn brought(
+        &mut self,
+        rasters: &[(Slice<'_>, usize)],
+    ) -> Result<Vec<(usize, Computed)>, Refusal> {
+        let mut brought = Vec::new();
+        for (place, (of, _)) in rasters.iter().enumerate() {
+            let Slice::There(of) = of else {
+                continue;
+            };
+            let known = of.as_any().downcast_ref::<OnTheCard>();
+            if known.is_some_and(|known| known.is_on(&self.card)) {
+                continue;
+            }
+            let texels = match of.as_any().downcast_ref::<Channel>() {
+                Some(channel) => Computed::There(Rc::new(self.of_a_picture(channel)?)),
+                None => Computed::Here(of.read().map_err(Refusal::Lost)?),
+            };
+            brought.push((place, texels));
+        }
+        Ok(brought)
+    }
+
+    /// A channel of a picture that came from outside, on this card. It goes there once, as it came, for all kernels that
+    /// read it.
+    fn of_a_picture(&mut self, channel: &Channel) -> Result<OnTheCard, Refusal> {
+        let kept = channel.kept().and_then(|kept| kept.downcast::<Lent>().ok());
+        let result = match kept.filter(|kept| kept.is_on(&self.card)) {
+            Some(kept) => kept,
+            None => {
+                let card = Arc::clone(&self.card);
+                let made = card.ask(|| came::unpacked(&card, &mut self.unpacks, channel.halves()));
+                let made = Rc::new(made.map_err(refused)?);
+                channel.keep(Rc::clone(&made) as Rc<dyn Any>);
+                made
+            }
+        };
+        Ok(OnTheCard {
+            result,
+            first: 0,
+            len: channel.len(),
+            kind: Kind::Float,
+        })
+    }
+}
+
+/// Why a kernel is not computed.
+fn refused(error: Error) -> Refusal {
+    match error {
+        Error::Lost(why) => Refusal::Lost(why),
+        Error::TooLarge => Refusal::TooLarge,
+        Error::NoDevice(_) => unreachable!("there is one"),
+    }
+}
+
+/// How many groups of lanes are computed beside each other in each of two directions, so that there are so many groups;
+/// none where the device does not take as many.
+pub(crate) fn groups(device: &wgpu::Device, groups: usize) -> Option<(u32, u32)> {
+    let row = device.limits().max_compute_workgroups_per_dimension;
+    let groups = groups as u64;
+    let (across, down) = match groups <= row.into() {
+        true => (groups as u32, 1),
+        false => (row, groups.div_ceil(row.into())),
+    };
+    let down = u32::try_from(down).ok()?;
+    (down <= row).then_some((across, down))
+}
+
+/// What a pass gives, for each result the values of all lanes.
+enum Results {
+    Here(Vec<Lanes>),
+    There(Vec<OnTheCard>),
+}
+
+impl Results {
+    fn computed(self) -> Vec<Computed> {
+        match self {
             Results::Here(results) => {
                 let results = results.into_iter().map(texels_of);
                 results.map(Computed::Here).collect()
@@ -356,32 +591,16 @@ impl Gpu {
                 let results = results.into_iter();
                 results.map(|of| Computed::There(Rc::new(of))).collect()
             }
-        };
-        Ok(Kept { texels, needed })
-    }
-
-    /// The texels of those rasters that lie on another device, each with its place among these.
-    fn read_elsewhere(
-        &self,
-        rasters: &[(Slice<'_>, usize)],
-    ) -> Result<Vec<(usize, Texels)>, Refusal> {
-        let elsewhere = rasters.iter().enumerate();
-        let elsewhere = elsewhere.filter_map(|(place, (of, _))| match of {
-            Slice::There(of) => {
-                let known = of.as_any().downcast_ref::<OnTheCard>();
-                let is_here = known.is_some_and(|known| known.is_on(&self.card));
-                (!is_here).then(|| of.read().map(|texels| (place, texels)))
-            }
-            _ => None,
-        });
-        elsewhere.collect::<Result<_, _>>().map_err(Refusal::Lost)
+        }
     }
 }
 
-/// What a pass gives, for each result the values of all lanes.
-enum Results {
-    Here(Vec<Lanes>),
-    There(Vec<OnTheCard>),
+/// What was brought here, as a pass reads it.
+fn slice_of(texels: &Computed) -> Slice<'_> {
+    match texels {
+        Computed::Here(texels) => slice(texels),
+        Computed::There(there) => Slice::There(there),
+    }
 }
 
 /// These texels as a kernel reads them.
@@ -448,6 +667,41 @@ impl Device for Gpu {
     ) -> Result<Kept, Refusal> {
         self.raster(kernel, sides, outside, true)
     }
+
+    fn draw(&mut self, drawing: &Drawing<'_>) -> Result<Vec<Computed>, Refusal> {
+        self.drawn(drawing)
+    }
+
+    fn takes_channels(&self) -> bool {
+        true
+    }
+}
+
+/// The three sides of a raster of two directions or three.
+fn of_three(sides: &[u32]) -> [u32; 3] {
+    [0, 1, 2].map(|k| sides.get(k).copied().unwrap_or(1))
+}
+
+/// Adds the table of these rasters to words that begin at this place, and gives the rasters with the places of their
+/// texels, which come behind it. One that is there twice goes there once.
+fn laid_out<'r>(
+    rasters: &[Raster<'r>],
+    place: usize,
+    words: &mut Vec<u32>,
+) -> Result<Vec<(Slice<'r>, usize)>, Refusal> {
+    let texels = place + words.len() + IN_THE_TABLE * rasters.len();
+    let (begins, _) = one_after_another(rasters);
+    let (mut there, mut end) = (Vec::new(), texels);
+    for (raster, begin) in rasters.iter().zip(begins) {
+        let first = texels + begin;
+        words.push(u32::try_from(first).map_err(|_| Refusal::TooLarge)?);
+        words.extend(of_three(raster.sides));
+        if first >= end {
+            end = first + raster.texels.len();
+            there.push((raster.texels, first));
+        }
+    }
+    Ok(there)
 }
 
 /// Where the texels of each raster begin once they lie one after another, those that are the same ones

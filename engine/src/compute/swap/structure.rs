@@ -7,6 +7,8 @@
 //! of structure, and which of them are, no rule says.
 
 use std::collections::{HashMap, HashSet};
+use std::ops::Deref;
+use std::sync::Arc;
 
 use super::Side;
 use crate::read::Tree;
@@ -44,7 +46,20 @@ pub(super) enum Sure {
 
 /// Where the names and the operators of a version get their values.
 pub(super) struct Origins<'v> {
-    side: Side<'v>,
+    pub(super) side: Side<'v>,
+    pub(super) names: Arc<Names>,
+}
+
+impl Deref for Origins<'_> {
+    type Target = Names;
+
+    fn deref(&self) -> &Names {
+        &self.names
+    }
+}
+
+/// What the names of a version mean, and where each is used.
+pub(super) struct Names {
     /// The binding that the leaf of a name means.
     bindings: HashMap<usize, usize>,
     /// The leaves that mean each binding.
@@ -68,11 +83,10 @@ pub(super) enum Depends {
     OnAll,
 }
 
-impl<'v> Origins<'v> {
-    pub(super) fn of(side: Side<'v>) -> Origins<'v> {
+impl Names {
+    pub(super) fn of(side: Side<'_>) -> Names {
         let scoped = side.scoped;
-        let mut out = Origins {
-            side,
+        let mut out = Names {
             bindings: scoped.uses.iter().map(|of| (of.node, of.binding)).collect(),
             uses: vec![Vec::new(); scoped.bindings.len()],
             operators: HashMap::new(),
@@ -97,7 +111,9 @@ impl<'v> Origins<'v> {
         }
         out
     }
+}
 
+impl<'v> Origins<'v> {
     /// The head of a call of a built-in form.
     pub(super) fn built_in(&self, node: usize) -> Option<&'v str> {
         let tree: &'v Tree<'v> = self.side.tree;

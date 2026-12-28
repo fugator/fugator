@@ -16,6 +16,7 @@ use super::slower::told_apart;
 use crate::compute::instances::Types;
 use crate::compute::mixing;
 use crate::library::Generic;
+use crate::part::HINTS;
 use crate::scope::Role;
 
 /// The number of [`Runs`] that stands for the top level.
@@ -484,11 +485,14 @@ impl<'r, 'v> Runs<'r, 'v> {
 }
 
 /// Whether the bodies of these two `every-when` are the same code, each where it runs in these calls, the outermost first:
-/// each has the same text, and call by call the same code is called. None where that is open.
+/// each has the same text, and call by call the same code is called. None where that is open. In the
+/// operators that are `apart` a hint names something for some of their calls only: the texts of these do not tell, and that
+/// is the reason to stop where nothing else differs.
 pub(super) fn are_the_same(
     versions: &[Version<'_>; 2],
     everies: [usize; 2],
     around: &[Vec<usize>; 2],
+    apart: &[Vec<usize>; 2],
 ) -> Result<Option<bool>, &'static str> {
     let (old, before) = Runs::of(&versions[0], &around[0]);
     let (new, after) = Runs::of(&versions[1], &around[1]);
@@ -499,31 +503,42 @@ pub(super) fn are_the_same(
     }
     let pairs = a.iter().zip(b);
     let bodies: Vec<[In; 2]> = pairs.map(|(&a, &b)| [(a, before), (b, after)]).collect();
-    let are_same = compare(&mut runs, &bodies, Asked::Called)?;
+    let are_same = compare(&mut runs, &bodies, Asked::Called, apart)?;
     // The model counts a function that a method calls in any instance (#837).
     let others = versions.each_ref().map(Version::hands_to_other_methods);
     if are_same == Some(false) || are_same.is_some() && others == [false; 2] {
         return Ok(are_same);
     }
-    let is_all_same = compare(&mut runs, &bodies, Asked::Reached)?;
+    let is_all_same = compare(&mut runs, &bodies, Asked::Reached, apart)?;
     Ok(is_all_same.filter(|&same| same && others[0] == others[1]))
+}
+
+/// Whether one of these operators, or functions, of the two versions is `apart`.
+fn is_apart(versions: [&Version<'_>; 2], codes: [usize; 2], apart: &[Vec<usize>; 2]) -> bool {
+    let mut all = versions.iter().zip(codes).zip(apart);
+    all.any(|((of, code), apart)| {
+        matches!(&of.side.scoped.roles[code], Role::Defop(operator) if apart.contains(operator))
+    })
 }
 
 fn compare(
     runs: &mut [Runs<'_, '_>; 2],
     bodies: &[[In; 2]],
     asked: Asked,
+    apart: &[Vec<usize>; 2],
 ) -> Result<Option<bool>, &'static str> {
     // What is called first comes first: an operator that calls itself may hand on ever another function.
     let mut todo: VecDeque<[In; 2]> = bodies.iter().copied().collect();
     let mut seen = HashSet::new();
-    let mut is_open = false;
+    let (mut is_open, mut is_told) = (false, true);
     while let Some([a, b]) = todo.pop_front() {
         let [old, new] = runs;
         if !seen.insert([(a.0, old.sort(a.1, 0)?), (b.0, new.sort(b.1, 0)?)]) {
             continue;
         }
-        if old.version.code.whole[a.0] != new.version.code.whole[b.0] {
+        if is_apart([old.version, new.version], [a.0, b.0], apart) {
+            is_told = false;
+        } else if old.version.code.whole[a.0] != new.version.code.whole[b.0] {
             return Ok(Some(false));
         }
         let (called, others) = (old.called(a, asked)?, new.called(b, asked)?);
@@ -538,5 +553,8 @@ fn compare(
         let both = called.into_iter().zip(others);
         todo.extend(both.filter_map(|((_, a), (_, b))| Some([a?, b?])));
     }
-    Ok((!is_open).then_some(true))
+    match is_open || is_told {
+        true => Ok((!is_open).then_some(true)),
+        false => Err(HINTS),
+    }
 }

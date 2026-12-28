@@ -24,6 +24,13 @@ Ein Record mit `pos` vom Typ `Vec3`, auch mit weiteren Feldern, etwa dem Druck d
 (eins (curve [(Punkt :pos (vec3 0.0 0.0 1.0) :druck 1.0)]))
 ```
 
+Auch ein Record, der gegen [[REC-13]] klein heißt, ist ein Typ und kein Typparameter; ohne `pos` ist er kein Eckpunkt:
+
+```fuga finding=E-NAME-04@1,E-ZEICHNEN-01@2
+(defrecord punkt (x Int))
+(let [k (curve [(punkt :x 1)])] 1)
+```
+
 Ein Typparameter steht für den Eckpunkt, den der Aufruf bringt:
 
 ```fuga clean value=1
@@ -39,7 +46,7 @@ Der Prüfer liest das Feld `pos` aus der Definition des Records: Eine Signatur k
 def vertex_named(typ, t):
     """Is this type a vertex of a curve or a mesh (DRAW-17), or does it stand for one a call brings (a type variable)?"""
     typ = seen(typ, t)
-    if typ == ANY or typ in (VEC2, VEC3) or isinstance(typ, Con) and small(typ.name):
+    if typ == ANY or typ in (VEC2, VEC3) or stands_for_any(typ, t):
         return True
     if is_record(typ, t):
         return any(f.text == 'pos' and is_name(written) and seen(type_from(written, t), t) in (VEC2, VEC3)

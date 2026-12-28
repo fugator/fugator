@@ -63,6 +63,34 @@ Die Stelle zählt vor dem Text: Wer vor dem Loch am Ende weiterschreibt, will, d
 (sequence (send 9 -> p) (send 1 -> p) (send 5 -> p) (send 2 -> p))
 ```
 
+Steht das Loch in der neuen Fassung in einer Handlung, steht der Ablauf vor ihr, und sie wartet als Ganze ([[STEP-31]]); hat sie ihren Wert sofort, geschieht sie sofort, und was daneben in einem `together` läuft, läuft weiter:
+
+```fuga clean effects=-,-,-,8->p;7->p;5->p,- unfinished=1,3
+(sequence _ (send 5 -> p))
+;; === swap 1
+(sequence (do (send 8 -> p) _) (send 5 -> p))
+;; === swap 3
+(sequence (do (send 8 -> p) (send 7 -> p)) (send 5 -> p))
+```
+
+```fuga clean effects=-,8->p;9->p,-,5->p,- unfinished=2,5
+(let [n (+ (prev n 0) 1)]
+  (sequence (together (wait 0.05) _) (send 5 -> p)))
+;; === swap 1
+(let [n (+ (prev n 0) 1)]
+  (sequence (together (do (send 8 -> p) (if (< n 1) _ (send 9 -> p))) (wait 0.05)) (send 5 -> p)))
+```
+
+Was hinter ihr steht, kommt wie hinter jeder anderen, auch wenn der Swap davor etwas ändert und das Loch über seinen Text findet:
+
+```fuga clean effects=1->p,5->p,- unfinished=2,5
+(let [n (+ (prev n 0) 1)]
+  (sequence (send 1 -> p) _ (send 5 -> p)))
+;; === swap 1
+(let [n (+ (prev n 0) 1)]
+  (sequence (send 3 -> p) (send 1 -> p) (when (< n 1) _) (send 5 -> p)))
+```
+
 Ändert er davor etwas und füllt zugleich das Loch, ist die Stelle verloren, und die alte Fassung läuft weiter ([[SWAP-14]]):
 
 ```fuga clean effects=1->p,-,-,- unfinished=1

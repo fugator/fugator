@@ -21,8 +21,9 @@ to 30, and its work comes as issues of the kind `engine`.
 
 The engine has the parts of Fuga that the model has, but for these, at which it stops:
 
-- stereo (`97-stereo`; #829);
-- what a `Moved` or a `Keep` tells a swap (`69-swap`, SWAP-35 to SWAP-52, SWAP-56, SWAP-67; #827).
+- a `Moved` that names one element of a `for-each` by its key, or something in an operator that an `every-when` calls for
+  some of its calls only, where nothing else in the body of the `every-when` differs, and two that bring different values
+  of the same tick to one name (`69-swap`, SWAP-42, SWAP-46, SWAP-67; #1057, #1065).
 
 It checks a program, gives the findings, and computes `main` for each tick (`20-expressions`, "Der
 Tick"); where `main` has no expression, a tick has no value (TICK-04). It computes a binding only where
@@ -35,7 +36,8 @@ ANIM-14, ANIM-15) it does not give yet, and the model does not show them either.
 **Vectors and colours.** A vector and a colour are records of their components (LIB-30, LIB-32, LIB-42),
 so what computes over them per component runs over a column for each (LIB-33, LIB-34, LIB-43, COLL-71), and
 a colour holds its channels multiplied with its opacity (RASTER-53). `lerp` and `mix`, which is the same
-(LIB-29), go step by step as FADE-18 writes it, over `Vec2`, `Vec3` and `Color` per component (LIB-40).
+(LIB-29), go step by step as FADE-18 writes it, over `Vec2`, `Vec3` and `Color` per component (LIB-40). A `Stereo` is
+such a record too, of its two sides (STEREO-56 to STEREO-59), but no texel.
 
 **Mathematics.** `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `exp`, `log` and `pow` give their
 exact result, rounded once (NUM-20), so the same bits on every computer (`src/exact.rs`): binary64 finds it,
@@ -238,9 +240,13 @@ file (`src/medium.rs`, `src/scope/file.rs`): it comes in at `show` like a messag
 script knows no more than the size, the rate, the length and the names, and the texels of the k-th picture are
 the number k; whoever plays gives the pictures themselves (`Inside` in `src/medium.rs`). `texture` lays a picture
 on a raster of the size that its declaration says (FILE-26 to FILE-29), and the time since an event (FILE-17) is
-state of the place where the call stands. A sound is no samples but voices, each with its source, its time and
-its factor (FILE-07, FILE-20); each keeps the way that leads to its `audio`, over calls and over the elements of a
-`for-each` by their keys, by which it goes on in the next tick (FILE-12). What a program gives to `AudioOut`, `CsvLog` and `Folder` is an effect of the tick.
+state of the place where the call stands. A sound is no samples but voices, each with its source, its time, its factor
+and the places where `pan` has put it (FILE-07, FILE-20, STEREO-52); each keeps the way that leads to its `audio`,
+over calls and over the elements of a `for-each` by their keys, by which it goes on in the next tick (FILE-12). In an
+island on the sample clock a sound is a `Stereo`, the sample at the time of the tick (FILE-07, FILE-19), and silent as
+long as nobody has read the file; `pan` puts it at its place (STEREO-60). With which factors, `src/pan.rs` says for
+both, each rounded once (STEREO-50).
+What a program gives to `AudioOut`, `CsvLog` and `Folder` is an effect of the tick.
 
 **Timeline.** What a `Timeline` says is read from its text once (`src/timeline.rs`), its times exact and not as a
 `Float` (LINE-35). A `track` finds the Keys around its place in each lane, and only their values are computed, once for
@@ -274,6 +280,14 @@ converted when it reads it (SWAP-64; `src/compute/resized.rs`). Only the raster 
 is computed later is another, also where it has the same texels, but one that is passed on is the same (SWAP-69). Where
 a pool in a cell changes from the CPU to the GPU or back without a swap, the engine stops as the model does (NR-247;
 `src/compute/sides.rs`).
+
+A `(Moved [old] [new])` in the new version tells a swap what a place of the old one is now (SWAP-35 to SWAP-52). That goes
+before all of this: what it names goes there with all that stands in it, also into an operator and out of it, in each
+element and in each instance, and what an input of such an operator held goes to the wire that it reads (SWAP-56); of
+several values the one that was computed last (SWAP-67). Two texts are the same where they differ only in names that a hint
+gives (SWAP-46), so an `every-when` does not run again for a new name. A hint that has no effect says so (`W-SWAP-01`), and
+one that the version before had already can go (`W-HINWEIS-28`). A `hold-when` and a `try` with `:hold` find their value
+again whatever others stand around them (SWAP-53).
 
 **Rasters.** The engine computes the texels each from its place `p` (RASTER-09 to RASTER-11), some at a
 time, so that a large raster takes no more memory than its texels. An operator, a name of the library over
@@ -312,10 +326,28 @@ which lists, records and cells hold like any other; there `points` gives the ver
 `length-of` its length (DATA-40). What a drawing costs counts as steps of the engine, and what it holds on
 the way, such as the vertices of all instances and the points of all strokes, as elements, before it arises;
 so one that is too much stops at one of these two limits, with about a million points of strokes in one
-drawing. There is no pen yet. Where a device computes the rasters, in the window and in `fugator-gpu`, the CPU
-draws all the same, as no kernel does (ADR-0119 sentence 3, ADR-0153 sentence 3): what is drawn into comes from the
-device before that, and so does a raster that a slot reads, and the picture goes to the device where a kernel reads it.
-That way costs time for each picture; [gpu/README.md](gpu/README.md) says how much.
+drawing. There is no pen yet.
+
+Where a device computes the rasters, in the window and in `fugator-gpu`, it also draws triangles and strokes
+(ADR-0184). The CPU still computes where they are, with all slots but `:fragment`, and cuts curves into pieces; then
+it says for each tile of 8 × 8 texels which triangles and which pieces can cover something there, by the bounds above,
+and which cover all of it (`src/draw/sheet.rs`). The device asks only for probes near an edge, and mixes, into each
+field of the target. `:fragment` is a kernel there like the body of a `generate`, and each texel that a shape covers
+is a lane of it (`src/compute/fragment.rs`): what it learns of the vertex or of the point of the stroke, the device
+computes. There a probe may lie on the other side of an edge than on the CPU (GPU-90), but two triangles at one edge
+never leave a gap (GPU-94). How far away a shape is under `:depth true`, which probes a stroke covers and to which
+point of its curve a texel belongs, the device computes with the steps that the CPU takes; one that rounds each to the
+nearest number gets the same digits, so that of two shapes the same one is in front. A colour may have another last
+digit on a graphics card (AN-03). What the picture is drawn into and the picture stay on the device. To cover a texel
+there counts no steps, so with a device a picture can come out where the CPU alone stops at its steps. What a device
+gets has an end of its own, eight million words of lists for the tiles, where one for a piece of a stroke counts as
+sixteen with `:depth true` and as three where its colour changes; what needs more, the CPU draws. All other drawings
+the CPU draws, too: texts, those whose `:fragment` is nothing for a device, such as one with a `readback`, what is too
+large for the device or for a number of binary32, or too small for all its digits, and any that comes for the first
+time, until the device has its shader ready, if all such drawings of a tick take the CPU less than about a second, which
+it guesses before (`src/draw/light.rs`). Then what is drawn into comes from the device before that, and so does a raster
+that a slot reads, and the picture goes to the device where a kernel reads it. That way costs time for each picture;
+[gpu/README.md](gpu/README.md) says how much.
 
 **Text in a picture.** `layout` sets a text (`96-lettering`): it cuts it into signs as Unicode does, ends its lines
 at `:width`, orders the signs of each line from left to right (LETTER-25), and gives each its box, with every place
@@ -572,11 +604,10 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
 - `default that is no literal` (#435): a default of a parameter that is no literal;
 - `value of a broken operator` (#435): a Control whose numbers call an operator that has a finding, or in
   which something stands that no rule explains; the model computes it all the same;
-- `island-rasters` (#773): a size at the head of an island, in which the model finds errors though it stops there;
-- `stereo` and `sound-types` (#829): a `Stereo` and what else `97-stereo` brings;
-- `hint for a swap` (#827): what a `Moved` or a `Keep` tells a swap (SWAP-35 to SWAP-52, SWAP-56, SWAP-67);
-- `a hold-when at a swap` (#827): a swap that puts one `hold-when` or `try` with `:hold` around another, or takes it
-  away (SWAP-53);
+- `hint for a swap` (#1057): a swap with a `Moved` that names one element of a `for-each` by its key (SWAP-42), one that
+  names something for some calls of an operator only where an `every-when` calls this operator and nothing but the code of
+  the operator differs in its body (SWAP-46), or two that bring different values to one name which the same tick computed:
+  which of them counts no rule says (SWAP-67, #1065);
 - `fault of the model` (#796): the model says something else than a rule. The issue names the faults, each with the
   issue that says at which programs, and the comments in the code name each place; the largest groups are in
   `src/compute/swap/mod.rs`, `src/module.rs` and `src/scope/`. So it is
@@ -622,7 +653,9 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
     `pool`; at a native operator, an instance and a hint on what can fail; at a case of a `states` whose name a case of
     another enum has, too (STATES-23, STATES-35); and at the head of the second of two islands (FINITE-19, FAIL-37,
     ISLAND-43). And at an enum or an interface whose own name has a prefix that begins with a capital
-    (MOD-24; all #1066).
+    (MOD-24; all #1066);
+  - where the start value of an output of samples is `(silence)` and an island without samples needs it, and where a
+    reader of a microphone has a start value of its own that is not silent (FILE-19, PORT-09, #1026).
 
 In the list of what is unfinished the engine stops for these reasons only at what it does not know: a program with such a
 part has no list, and one with a fault of the model at a hole says that at this hole. So it is at a hole behind the
@@ -759,7 +792,8 @@ src/compute/          one tick: a column for each expression, the instances of t
                       what computes on the GPU as a kernel
 src/kernel.rs         a kernel, and what a device has to do that computes one and may keep what comes of it
 src/draw/             drawing as computing with numbers: the camera, triangles, curves, tubes, the probes
-                      they cover, how values mix there, and fit-curve
+                      they cover, how values mix there, and fit-curve; in sheet.rs the same for a device that draws
+src/drawing.rs        what a device draws, and what it has to know for that
 src/typeface.rs       what a font says of a text: its measures, its pictures, and how they join
 src/lettering.rs      a text that is set; in lettering/ which font has a sign, the order of the signs of a line, and
                       places that are rounded once
@@ -804,6 +838,8 @@ src/effect.rs, src/time.rs, src/identity.rs
                       what the three folders share of effects, of times and of ids and `random`
 src/shown.rs          a value and an effect as text, as the model shows them
 src/lexed.rs          the text in pieces of a colour, also where nobody can read it, and which brackets belong together
+src/bytes.rs          values as bytes, for what an island leaves to the next start; `column/bytes.rs` and
+                      `compute/bytes.rs` have the columns and the cells, `session/left.rs` puts it together
 src/project.rs        a program out of several files, and in which of them a line of it stands
 src/picture.rs        a value as a picture, and that as a PNG
 src/movable.rs        the Controls, triggers, lists of cues and keys of a program, for whoever shows them
@@ -814,11 +850,15 @@ src/files.rs          what the commands read from files, also when they change, 
 src/content/          what stands in the file of a program: text, JSON, tables, and the lines of a `CsvLog`
 src/disk/             the files of a program that plays, on the disk: reads, watches and writes them
 src/medium.rs         what stands in a picture, a film or a sound, and how a picture lies on a raster
+src/came.rs           a picture of a file or a camera as it came, for a GPU
 src/late.rs           which pictures were not there yet when a tick read them, and what stood instead
 src/sound.rs          the voices that a program gives to its outputs, from tick to tick
+src/sampled.rs        the samples that islands in the clock of samples give to them, from tick to tick
+src/pan.rs            how loud a sound or a sample is on the left and on the right where `pan` puts it
 src/media.rs          what the engine asks for a file and for an output for sound: `media/` answers
 src/audio.rs          the outputs for sound and the microphones of a program that plays
 src/level.rs          how loud it is at a microphone in each tick of `show`
+src/heard.rs          the samples of a microphone for the islands in the clock of samples
 src/timeline.rs       a `Timeline` as its text writes it: tracks, loops, markers, and the times in it
 src/mcp.rs, src/mcp/  the commands for a client of MCP
 src/meaning.rs        what each node of a text is and what each name in it means, also of a program
@@ -908,7 +948,9 @@ Beside them:
   `compute/swap/` what another version takes over of it, in `steps.rs` where a sequence goes on there, in
   `called.rs` what the body of an `every-when` calls, with `handed.rs` for how the model reads that, in
   `fleeting.rs` what of the state on the GPU may be lost, in `content.rs` where it goes by its content, and in
-  `readbacks.rs` what a `readback` waits for.
+  `readbacks.rs` what a `readback` waits for. What a `Moved` says is read in `src/moved.rs`; `hints.rs` finds what it names,
+  `guide.rs` which pairs of bodies that makes, `kept.rs` which cells get which values, and `reads.rs` what is the same
+  text. `ahead.rs` gathers beforehand what the texts of two versions alone say, so that the tick of the swap need not.
 - `compute/vertex.rs` makes numbers of vertices, `compute/triangles.rs`, `compute/strokes.rs` and `compute/texts.rs`
   what `src/draw/` covers of them, and `compute/target.rs` holds the raster that is painted.
 - `src/lettering.rs` sets a text without knowing of anything else but its fonts, with `src/lettering/order.rs` for the
@@ -971,7 +1013,7 @@ the names that the model uses over MCP (`model/mcp_server.py`):
 
 - `picture` stands only where one was written, and `no_picture` only where `--pictures` asks for one and the
   value is none: it says why, such as that the texels are `Int`. As text that is one line, `picture  none from
-  tick 1 on: …`, until a tick has a picture or another reason.
+  tick 1 on: …`, until a tick has another reason or a picture, `picture  again from tick 9 on`.
 - `stops` stands only where the engine stopped, with its reason; the ticks before that are those of a shorter
   run. `where` names the word and the line that gives the reason, if it is one place that the engine knows: a
   name that nobody knows, a type, the head of a form, a line of the script or one between two versions. As
@@ -1042,7 +1084,8 @@ cmd 7` for an input without `:from`.
 
 - A tick of `main` begins every sixtieth of a second and one of `show` every 120th (ISLAND-23, PORT-27),
   and none of them begins before its time; the ticks of a faster island are computed together, with the
-  tick of `show` before them. A line goes to the next tick of `show`; the end of the input ends nothing.
+  tick of `show` before them. A line goes to the next tick of `show`, behind what the devices say in it, so a line
+  `tasten :back` that waits as the program begins counts; the end of the input ends nothing.
 - A value is an expression over the definitions of the program, as in a script. A line of a script lies in the text of
   the last module, which reads its names (`72-sources`). So `play` puts one more module behind the others of a
   program of several, `(module outside)`, with a `use` of each module that the program reaches and a prefix for it:
@@ -1064,6 +1107,18 @@ cmd 7` for an input without `:from`.
   gives the same run again, to the bit (ZS-10); what `fugator-gpu` has recorded, `fugator-gpu` gives again
   on the same GPU. In this way a film of an evening can be computed the day
   after with `--pictures`.
+- What can no longer be written ends no show. Where the disk of a recording is full, the recording ends with its last
+  whole line, and the command says so once (`lost`) and tries no more: with a hole in it `run` would give another
+  evening. Up to the tick that this line names it gives the same, as far as `run` takes the recording: one with several
+  versions and a line of a script it does not take yet (#810). Where standard output takes nothing any more, as its disk
+  is full, too, or its reader has gone, the ticks go nowhere from then on, and with `--json` what else there is to tell
+  goes to standard error as text. A reader that is there and does not read holds the show up. A picture that cannot be
+  written is missing, and the next tick tries again. At its end such a show says once more what is not whole, and the
+  command ends with 2. Only a recording that cannot even begin, as its folder is not there or a new file cannot be made,
+  ends the command at once.
+- A tick is a line on standard output. Where a file takes them, they are more than 60 MB a day even for a single
+  number, so `--quiet` leaves them out. A recording grows with what comes in: two sensors that say something 60 times a
+  second make some 340 MB a day.
 - A program in which `wall-clock`, `wall-time`, `parse-wall-time` or `WallTime` stands gets the clock of the computer
   and the time zone that it is set to (TIME-22, TIME-23): a line `wall-clock 2026-12-24T18:29:50+01:00, …` with the
   first tick, and again once the two clocks lie more than 20 milliseconds apart, because someone has set that of the
@@ -1219,6 +1274,9 @@ The paths of a program count from the folder in which its file lies (FILE-74):
   Windows-1252. `play` is where one develops, so it reads a file again when it changes, but for one with
   `:watch false` (FILE-66): once the file has rested for half a second, or each time while it changes for longer
   than two (FILE-63, FILE-64).
+- A row can hold days, times of day and points of the wall clock, too, those in the time zone of the clock beside
+  the run (TIME-41), and what may be missing as an `Option` (FILE-55, FILE-57). With `(List (Result Werk))` a row that
+  cannot be read is an `Err`, whose text says which line and why, and the others hold (FILE-46).
 - What stands in a file becomes the line of a script that says the same, such as `werke [(Werk :name "A" :hell 0.5)]`.
   So `--record` writes it down, and `run` gives the same evening again without the files (ZS-10).
 - What cannot be read changes nothing for the program but `ok?` (FILE-43, FILE-44), and the command says which file
@@ -1226,7 +1284,7 @@ The paths of a program count from the folder in which its file lies (FILE-74):
   engine keeps a copy of each file in the hidden folder `.fugator/last-read` beside the program, of a file that never
   rests every other second. Who deletes it loses only that.
 - A file with more in it than the engine takes counts as one that cannot be read: values more than 512 deep in one
-  another, or more than about a million numbers, letters and rows together. A table with a name of ten letters and
+  another, a map as three of them and each `Some`, `Ok` and `Err` as one, or more than about a million numbers, letters and rows together. A table with a name of ten letters and
   three numbers in each row can have some 70 000 of them. A file that cannot be opened is tried again each second.
 - The source of a program that a swap brings along is read before the swap, and the first tick sees what stands there,
   as at the begin of a program (MEDIA-02).
@@ -1235,8 +1293,9 @@ The paths of a program count from the folder in which its file lies (FILE-74):
   write, or the disk has not answered for two seconds, `ok?` is false, and it holds the last 10 000 lines and tries
   again once a second (FILE-86); the command says how many went before them. A message with a number that is not finite
   comes into no line (DEVICE-99), and the command says so once for each log. Lines that wait are written also where a
-  swap gives the log another file or takes it away. The column `time` is the clock of the computer in its own time
-  zone, or in the one that the variable `TZ` names.
+  swap gives the log another file or takes it away. The column `time` is what `wall-clock` shows in the tick that sends
+  (FILE-78), also where a line has set that clock for a rehearsal. A program that reads no clock is told none; there it is the clock
+  of the computer in its own time zone, or in the one that the variable `TZ` names, unless such a line has come.
 - A `Folder` writes a text or a PNG, which takes the place of the old file only once it is all there (FILE-90). The
   command says which file it could not write and why. The program hears of it at `results` (FILE-89). A picture has greys alone (#327). What waits to be written can be as
   large as 512 MB, some fifteen pictures of 1920 to 1080 texels; what comes on top is missed, and the command says so.
@@ -1285,12 +1344,56 @@ What a program saves in a `Stored` is there again when `play` begins the next ti
   holds for a path that leads out of the folder or through more than eight others. When the run ends, it waits up to
   three seconds, and says what could not be written (`missed`). A program without a folder and `run` keep nothing; one
   that a language model plays begins with what lies there and writes nothing.
-- The state of an island with `:resume true` or `:replicate :exact` begins anew with each run (STORE-22, STORE-24):
-  the engine does not keep it yet, and says so for each. Neither does it keep a picture, a sound, a text that is set,
-  a pool, a message of OSC or what a `Folder` takes: a file with one in it cannot be written, and what else lies there
-  with the same `:file` neither.
+- The engine keeps no sound, no text that is set and no `WriteImage`, as no sentence says what these are worth at the
+  next start (#1108): a file with one in it cannot be written, and what else lies there with the same `:file` neither.
+  A raster lies on the GPU, and no `Stored` holds it (STORE-07); a pool has no type that can stand behind `:type`.
 - A recording does not say what lay there when it began, as no rule says how a script does: `run` gives the evening
   again with each `Stored` at its `:else`. The command says so at what it has found.
+
+#### What goes on after a restart
+
+An island with `:resume true` or `:replicate :exact` goes on where it was when the program stopped (STORE-22 to
+STORE-24), also when the engine or the computer broke off: with every cell and what its operators remember. `main` and the
+other islands begin anew. Whoever reads a port of it gets the `:init` until it sends again, and a lamp is dark until
+something sets it.
+
+```
+(defisland zaehler :tick 60 :resume true :out [(n Int :init 0)]
+  (let [k (+ (prev k 0) 1)] (send k -> n)))
+(port zaehler n)
+```
+
+- The command says of each such island that it has `resumed`. The show time goes on where it stood, not where it would
+  be by now: `now` has not run while the program did not. Where nothing goes on, it begins at 0.
+- No sentence says where the ticks of an island lie that begins anew while others go on (#1048). So the show goes on with
+  the first tick of `main` with which all of these have one, as if the program had stopped that much later: what the
+  others have to compute until then they compute at once, and what they send goes out once the devices are open. With
+  `main` alone that is one tick of `show` at most, with a block of 512 at 48 000 Hz a quarter of a second. Where it is
+  more than two seconds, as it mostly is with such a block at 44 100 Hz, all islands begin anew, and the command says so
+  (`missed`).
+- It lies beside the program in the hidden folder `.fugator/snapshots`, for each program under the name of its file, in
+  three files by turns, so that one is always whole. It is written behind each tick of `show` as long as it is small.
+  One that is larger than 32 kB takes a tick for each 32 kB, so that no more than 4 MB go to the disk in a second: 1 MB
+  goes there four times in a second, and with the end of a run in any case. Every ten seconds the last one is brought
+  onto the disk itself. So a crash of the engine loses the last tick or two of a small state, and one of the computer
+  up to ten seconds. The island computes them once more, with what comes in then, and what they had sent it sends again.
+  And a `Stored` that is saved again and again is written once a second, so that after a crash it can be that much
+  behind the island. A journal of what came in is still to come, with which neither happens (STORE-27, #1049). With the
+  end of a run all of it is written.
+- What lies there is the state as the engine has it, to the bit. Only the same engine reads it: another version begins
+  these islands anew and says so for each (`missed`). What is to outlive that belongs into a `Stored`. The islands begin
+  anew, too, with another `--size`, where nothing whole lies there, and one that holds a text set in a font or what
+  stands in a file, as the engine does not keep these.
+- A start that can do nothing with what lies there sets the last of it aside, in the file `aside`, and a later one that
+  can goes on with that. So one start with another `--size` or another engine destroys nothing.
+- A program that has changed goes on as well: the version before computes what it had still to compute, and the new one
+  takes its place as in a swap, at the begin (STORE-29). Where it has no place for something, or the engine cannot go
+  over to it, the version before performs (STORE-30): the command says that it is `swapped` from tick 1 on and why it
+  has `kept` it, and `;; confirm` or `--confirm` lets go what is lost.
+- Who takes the folder of the program there away begins anew. That is also the way out for a program that breaks off at
+  the same tick again and again.
+- A recording does not have that state, for the reason above. Where the version before performs, it begins with that one.
+- A program that a language model plays goes on from what lies there and writes nothing; `resumed` says so at `play`.
 
 #### Pictures, films and sound
 
@@ -1322,6 +1425,21 @@ cameras. What the engine does with them is the same for whoever reads them:
 - A voice at an `AudioOut` is what one `audio` of the program gives, the n-th time for the n-th voice (FILE-12,
   FILE-96). Over a swap it goes on where the new version gives the same sound to the same output, each in its order
   (MEDIA-01). Where the name now stands for another file, the voice ends and a new one begins.
+- A picture of a file, a film or a camera is held in binary16, as it was unpacked, and becomes rows of `Float` only where
+  the CPU computes with it: 3 to 4 ms for one of 1920 x 1080 texels with four threads, measured beside other work. A GPU
+  takes it as it came ([gpu/](gpu/README.md), "What goes up and what comes back").
+- What an island in the clock of samples gives to an `AudioOut` is heard sample by sample (DEVICE-76): `play` hands on
+  what it has computed for the time from one tick of `show` to the next as soon as the tick has it, and says when each
+  sample lies. Where a tick of the island gives nothing to the output, it is silent there (DEVICE-64). Under `Panic`
+  the samples go on in silence, from the middle of a block on if it begins there (CUE-49). An output with
+  `:tick (block n :of f)` is not modelled (box `sound-types` in `86-devices`).
+- `(audio q)`, `(audio q t)` and the `audio` of a track give such an island one sample in each tick, on the left and on
+  the right (FILE-19, LINE-18): the one at the time `t`, which may go on at any pace, back, or stand still, and of two
+  the earlier one (FILE-07). They are counted at the rate of the island, so a file with another one is first brought
+  to that, as a device does it for a voice; no sentence says whose rate counts, nor whether it is silent where `t`
+  stands still, as a voice is (#1107). In the model all of this is silent, and `run` and a recording have only the
+  length of a sound. So `run` gives what the program makes of silence. What is not unpacked in time is silent too
+  ([media/](media/README.md), "What it plays").
 - A film of 1920 x 1080 texels that a program shows as it is keeps its time on four processors, with
   `fugator-media play` as long as nobody asks for the pictures, and in the window but for a tick here and there, not
   counting what it takes to draw there, which was not measured. What computes over all its texels does not keep its
@@ -1332,8 +1450,16 @@ cameras. What the engine does with them is the same for whoever reads them:
   DEVICE-19). A device hands on many samples at once, some every ten milliseconds, and so the engine keeps as many
   back: `level` comes some 10 to 20 milliseconds later by that, but in every tick, also in one that is late. Only where a
   program stays behind for more than four seconds does one tick take all that is left over, so that `level` is of now
-  again. The recording holds each `level`, 120 lines in a second (ZS-10). The output
-  `audio` is for an island in the clock of samples (DEVICE-21) and silent as yet.
+  again. The recording holds each `level`, 120 lines in a second (ZS-10).
+- At the output `audio` of an `AudioIn` each tick of an island in the clock of samples reads a sample of its own
+  (DEVICE-20, DEVICE-21), and so `(output boxen (* 0.5 (port mic audio)))` is a microphone at half its loudness. Before the
+  ticks of the island that begin with a tick of `show` the engine asks for their samples. They were heard a little
+  earlier, as those of that time are still to come ([media/](media/README.md), "What it hears"); no sentence says how
+  much, and a program cannot ask for it. Where the microphone is gone for the program, it is silent there (DEVICE-43), and
+  so it is in the first tick after a swap that opens another one in its place (DEVICE-54). In the model it always is, and
+  a line of a script has no sound. So the recording does not hold what was heard, no more than the pictures of a
+  camera, and `run` gives of it what the program makes of silence. With `:read :all` it brings no events, there as here,
+  as nobody sends a sample (PORT-03).
 - `play` says of each source whether it is open, how large and how long it is, or why it cannot be read, and of
   each output for sound, microphone, instrument and camera, which device it is and how it goes.
 
@@ -1362,7 +1488,7 @@ lost GPU is opened again (GPU-87), where the engine stops now in every mode.
 
 #### Changing it while it plays
 
-Save one of its files, and the program goes on as the new version from the next tick of `main` on: with
+Save one of its files, and the program goes on as the new version once that has been read, from a tick of `main` on: with
 its state, as a swap keeps it (chapter `69-swap`), and with each Control where it was moved to (SRC-16) and
 what `show` sent of it last (SRC-24). A file that comes into a folder that was named, or leaves it, counts as
 well. This is the swap that a block with a line `;; === swap k` rehearses, and `run` gives such a block the
@@ -1374,8 +1500,8 @@ the reason, and the next time a file is saved is the next try:
 - The new version has an error: its findings stand behind the reason. A file that cannot be read, or that has
   become empty, is no version either.
 - It has no place for something that the old one holds, such as a counter whose name is gone (SWAP-12,
-  SWAP-14). It waits: the line `;; confirm` on standard input takes it and lets go what is lost, and
-  `--confirm` says so beforehand for every version of this run. A line that came before the loss was told is
+  SWAP-14) without a `Moved` that says which name it has now. It waits: the line `;; confirm` on standard input takes it and lets go what is lost, and
+  `--confirm` says so beforehand for every version of this run, also for the one with which it begins. A line that came before the loss was told is
   refused. The agent that changes a program does not decide this for the one who plays it.
 - The engine stops at it, in the swap or in its first tick. It does so where the model that judges it
   (`spec-commit`) does, and at what its list of reasons names, such as a program that brings back an island that a swap
@@ -1386,11 +1512,16 @@ the reason, and the next time a file is saved is the next try:
   many messages.
 - It brings a `Stored` that finds something that it cannot take, of this run or of one before ("What it keeps from one run to the
   next").
+- The program ends while it is read. Or the engine itself fails at it, which is a fault of the engine; what it says of
+  that goes to standard error.
 
-The run itself reads and checks a version, between two ticks, and computes its first tick before it takes it.
-One of 600 lines costs about 15 ms, once, and that tick, so the ticks behind it can be late; a version whose
-first tick takes long holds up the old one, also when it is refused then. Each version that was read stays
-in memory, about 30 to 50 KB for one of 20 KB.
+A thread of its own reads and checks a version while the old one plays on, looks for its files, and gets ready what
+the swap has to know of the two texts. One of 965 lines (52 KB) takes its place about 70 ms after that began; what is
+saved meanwhile comes behind it. The tick of the swap itself takes what the old one holds and computes the first tick of
+the new one before it takes it. That is half a tick more than otherwise here: with `play` on four cores one tick was up to
+20 ms late, where it was up to 190 ms late when the ticks waited for all of it. A version whose first tick takes long
+holds up the old one, also when it is refused then. Each version that was read stays in memory, about 30 to 50 KB for
+one of 20 KB.
 
 The command looks at the files 20 times a second and reads one once it stands still between two looks. A
 program that writes a file in pieces, with a pause between them, had better write another file and give that
@@ -1415,8 +1546,10 @@ With `--json` each thing that is told is one line of data, in the order it happe
 {"device", "open" | "gone" | "closed"}
 {"heard", "at", "after"}
 {"found", "file"}
+{"resumed"}
 {"left", "file"}
 {"missed", "device", "reason"}
+{"lost", "after", "reason"}
 {"dropped", "file", "line"}
 {"moved", "to"}
 {"tick", "value", "effects", "picture", "no_picture", "dark", "late"}
@@ -1425,20 +1558,23 @@ With `--json` each thing that is told is one line of data, in the order it happe
 {"stops", "where"}
 ```
 
-`findings` stands first and once; where one is an error, nothing follows. `at` is the tick of `show`, 120 in
+`findings` stands first and once, with what a hint for a swap or a `Stored` with another name says of the program that a
+restart goes on from (STORE-29); where one is an error, nothing follows. `at` is the tick of `show`, 120 in
 a second, and `after` the number of the last tick of `main` before it, 0 before the first. `device` is the
 name of one, with what it is `open` as, why it is `gone`, or that the program no longer has it, `closed`.
 `heard` is a line that came from a device or from the clock of the computer, or one that says that a picture was not there
 in time, as `took` is one that was typed. `found` is the name of a `Stored` with the `file` in which a run before has
-left something for it, `left` one that the program does not have, and `missed` a message that nothing was taken of.
+left something for it, `left` one that the program does not have, `resumed` an island that goes on, and `missed` a message that nothing was taken of.
+`lost` is the file of the recording once nothing can be written into it any more, and `after` the last tick in it; that
+standard output is lost can only stand on standard error.
 `dropped` is an expression that had no value, or one that is not finite, when a cue, a control of the desk or a `Send`
 asked for it, so nothing came of it, and where it stands (CUE-65). `moved` is a Control whose fader a cue has moved
 since the last tick, and `to` where it stands now. `dark` stands at a tick only while `Panic` is on, whose picture is
 black then. `tick` is the number of the tick of `main`, counted from 1, 60 in a second, and `late`
 stands there in milliseconds, only where the tick was late. `swapped` is the number of the first tick of a new version and `kept` the reason
 why the old one plays on; the findings beside them are those of the new one, and `where` is a place in it.
-Without `--json` the ticks are the lines that `run` prints, and what was refused, missed, dropped, swapped, kept or
-late, how it is with a device, and why there is no picture, stands on standard error; what was heard does not, nor
+Without `--json` the ticks are the lines that `run` prints, and what was refused, missed, lost, dropped, swapped, kept
+or late, how it is with a device, and why there is no picture, stands on standard error; what was heard does not, nor
 what a cue has moved. The
 same comes from `fugator::command::perform`, and without a clock from `fugator::play`.
 
@@ -1466,9 +1602,11 @@ output, and call the same things by the same names.
   on. `no_picture` stands at the ticks whose picture was asked for, and else at a raster that is none, such
   as one of `Int`.
 - A program that plays opens its devices, as `fugator play` does. `devices` says at `play` and at `look` how it
-  is with each, and `missed` which messages came that nothing was taken of, and which expressions gave a cue nothing.
+  is with each, `missed` which messages came that nothing was taken of and which expressions gave a cue nothing,
+  `resumed` at `play` which islands go on, and `lost` that the recording has ended, as its file takes no more; the
+  program goes on.
 - `plays` says whether the program goes on. Where it does not, `stops` says what the engine lacks for it,
-  and `problem` what else ended it, such as a recording that cannot be written.
+  and `problem` what else ended it, such as a recording that cannot begin.
 - A `program` is the text itself. A `file` and the `others` are named in the folder that the command was
   given, and so is the new file of a `record`; what lies outside of it, also behind a link, is neither
   read nor written. That is asked each time before a file is opened, also for a film or a sound that plays.
@@ -1592,7 +1730,7 @@ stand in the arm itself. In this order:
    needs (`needs_of_…`) and is computed (`compute_…`). `begin`, `needs` and `compute` in
    `compute/mod.rs` get an arm each, as far as the part has something to say there; the compiler
    does not ask for these. A new kind of value is a variant of `Data` (`src/column.rs`); the
-   compiler asks for it wherever lanes are taken apart, and at `=`, all in that file. What lives
+   compiler asks for it wherever lanes are taken apart, and at `=`, all in that file, and in `src/column/bytes.rs`. What lives
    from one tick to the next is a map of `Cells` (`compute/cells.rs`), found by instance and place
    and taken away in `Cells::take_away`; `compute/swap/` says where it goes in another version.
 4. `src/part.rs`: the heads that the engine now has leave their reason to stop. What the part still

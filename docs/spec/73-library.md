@@ -672,7 +672,7 @@ Hat ein Argument einen Typ, den nur die Bibliothek kennt, sagt sie, was der Aufr
 
 ## `merge`
 
-`merge` ist eingebaut und in keinem Modul ([[LIB-02]]); was er tut, sagt [[EACH-33]] in [[48-for-each]]. Dazu tragen Events die Position jedes Werts in der Tick-Ordnung ([[ISLAND-08]]): die Nachricht, aus der er kommt ([[PORT-04]]), oder im Ergebnis eines `for-each` die seines Elements ([[EACH-03]]). Der Prüfer prüft nicht, dass die Argumente Events sind, und was `merge` ergibt, hat für ihn jeden Typ (Kasten `signatures` in [[20-expressions]]). Wo der Typ der Argumente dort etwas änderte, hält das Modell an, wie an dem, was `main` sendet ([[61-ports]]); ihn sagt das erste, dessen Typ der Prüfer kennt. Was er von den Typen der Argumente weiß, muss gleich sein, sonst entscheidet die Signatur von `merge`, und die kennt das Modell nicht. Ob `merge` neben einem `Float` einen erwartet, sagt sie auch nicht: Bleibt ein Literal ohne Punkt dort ein `Int` ([[NUM-08]]), sind es zwei Typen, auch wenn ein Loch noch einen `Float` daraus machen kann (`as_it_runs`). Ebenso ohne Argument und über anderes als Events. Das Modell ordnet die Werte nach ihrer Position und an derselben Position nach dem Argument; zwei Werte eines Arguments stehen nie an derselben Position, denn jede Nachricht und jedes Element hat seine eigene.
+`merge` ist eingebaut und in keinem Modul ([[LIB-02]]); was er tut, sagt [[EACH-33]] in [[48-for-each]]. Dazu tragen Events die Position jedes Werts in der Tick-Ordnung ([[ISLAND-08]]): die Nachricht, aus der er kommt ([[PORT-04]]), oder im Ergebnis eines `for-each` die seines Elements ([[EACH-03]]). Der Prüfer prüft nicht, dass die Argumente Events sind, und was `merge` ergibt, hat für ihn jeden Typ (Kasten `signatures` in [[20-expressions]]). Wo der Typ der Argumente dort etwas änderte, hält das Modell an, wie an dem, was `main` sendet ([[61-ports]]); was er von dem Typ des einen nicht weiß, sagt ihm ein anderes. Was er von den Typen der Argumente weiß, muss gleich sein, sonst entscheidet die Signatur von `merge`, und die kennt das Modell nicht. Ein Befund, den es nicht gäbe, wenn alle Argumente von einem Typ wären, hängt deshalb an ihr ([[61-ports]]). Ob `merge` neben einem `Float` einen erwartet, sagt sie auch nicht: Bleibt ein Literal ohne Punkt dort ein `Int` ([[NUM-08]]), sind es zwei Typen, auch wenn ein Loch noch einen `Float` daraus machen kann (`as_it_runs`). Ebenso ohne Argument und über anderes als Events. Das Modell ordnet die Werte nach ihrer Position und an derselben Position nach dem Argument; zwei Werte eines Arguments stehen nie an derselben Position, denn jede Nachricht und jedes Element hat seine eigene.
 
 ```python
 @scanner('merge')
@@ -695,13 +695,32 @@ def type_merge(node, t):
         if any(not fits(a, b, t.trail) for a in given for b in given):
             leave_open(t.facts, 'signatures', f'merge in Zeile {node.line} über ' + ' und '.join(map(show_type, given)))
     t.soon(check, lambda: not any(open_vars(seen(k, t)) for k in kinds))
-    known = sorted(kinds, key=lambda k: ANY.name in show_type(k))         # one whose type is open says nothing
-    return unseen_type(('merge', node.path), known[0], False, t) if kinds else ANY
+    return unseen_type(('merge', node.path), lambda: of_one_type(kinds, t), False, t) if kinds else ANY
+
+
+def of_one_type(kinds, t):
+    """The type of the first of these, all of them being of one type, as with one signature. What the checker does not know
+    of one of them another may say, but it says nothing about the others."""
+    fresh = []
+
+    def opened(typ):
+        typ = resolved(typ)
+        if typ == ANY:
+            fresh.append(t.var(None))
+            return fresh[-1]
+        return typ if isinstance(typ, Var) else Con(typ.name, tuple(map(opened, typ.args)))
+
+    first, *others = map(opened, kinds)
+    t.at_end.append(lambda: t.give_up(*fresh))
+    for kind in others:
+        if not unify(first, kind, t.trail):
+            t.give_up(first, *others)
+    return first
 
 
 def as_it_runs(typ, t):
     """The type, but an Int where a hole may still make a Float of a number without a point: the run has an Int (NUM-08)."""
-    if isinstance(resolved(typ), Con) and resolved(typ).args:
+    if resolved(typ).args:
         return Con(resolved(typ).name, tuple(as_it_runs(a, t) for a in resolved(typ).args))
     return INT if resolved(typ) == ANY and last_open(typ) in [last_open(v) for node, v in t.literals] else typ
 
@@ -731,6 +750,14 @@ Von welchem Typ die Events eines Stifts sind, weiß der Prüfer nicht; dann sagt
 (for-each [x (merge (port stift pen) (port main b :read :all))] (+ x 1))
 ```
 
+Auch eine Zahl, die ein Loch daneben noch zu einem `Float` machen kann, passt nicht zu einem Text, und der Prüfer sagt es auch im Zweig, der nicht läuft ([[IF-03]]):
+
+```fuga clean open=signatures unfinished=2
+(let [a 1
+      b (max a _)]
+  (if true 0 (count (merge [a] ["x"]))))
+```
+
 Ein Literal neben Events von `Float`:
 
 ```fuga clean open=signatures ticks=2
@@ -757,6 +784,53 @@ Das gilt auch in einer Liste:
   (merge es (for-each [x es] [n])))
 ```
 
+Was in einem Argument offen ist, sagt vielleicht ein anderes, hier den Typ der leeren Liste; passen sie nicht zusammen, wäre der Fehler ein anderer. In beiden Fällen hält das Modell an:
+
+```fuga clean open=signatures
+(defisland takt :tick 60 :out [(e (Events (List Int)))] (send [1] -> e))
+(let [es (port takt e)]
+  (merge es (for-each [x es] [])))
+```
+
+```fuga clean open=signatures
+(defisland takt :tick 60 :out [(e (Events Int))] (send 1 -> e))
+(let [es (port takt e)]
+  (merge es (for-each [x es] [])))
+```
+
+Was der Prüfer von einem Argument nicht kennt, wie die Events eines Stifts, sagt über die anderen nichts. Hier sagt erst der Aufruf, dass `a` Events von `Bool` sind, und mit denen wäre das `+` ein Fehler:
+
+```fuga clean open=signatures
+(Pen stift)
+(defisland takt :tick 60 :out [(e (Events Bool))] (send true -> e))
+(let [f (fn [a] (for-each [x (merge a (port stift pen))] (+ x 1)))]
+  (f (port takt e)))
+```
+
+Auch hier legt nur der Typ des Stifts fest, wovon die leere Liste eine ist, und den kennt der Prüfer nicht:
+
+```fuga clean open=signatures
+(Pen stift)
+(merge (port stift pen) (for-each [x (port stift pen)] []))
+```
+
+Ein Fehler, der mit jedem Typ einer ist, bleibt auch neben einem Loch einer ([[FIND-18]]):
+
+```fuga finding=E-TYP-09@4 unfinished=2
+(Pen stift)
+(let [h _
+      n (count (merge h (port stift pen)))]
+  (+ n (count (for-each [x h] (+ (if x 1 2) x)))))
+```
+
+Sagt es keines, legt nichts den Typ fest ([[TYPE-13]]):
+
+```fuga finding=E-TYP-01@3
+(defisland takt :tick 60 :out [(e (Events Int))] (send 1 -> e))
+(let [es (port takt e)]
+  (merge (for-each [x es] []) (for-each [x es] [])))
+```
+
 Sagt ein anderer Gebrauch, dass es ein `Float` ist, sind es Events von einem Typ:
 
 ```fuga clean value=[],[0.5|1.0]
@@ -767,6 +841,159 @@ Sagt ein anderer Gebrauch, dass es ein `Float` ist, sind es Events von einem Typ
       f (+ n 0.5)]
   m)
 ```
+
+## Der bloße Name eines Operators
+
+Der bloße Name eines Operators steht für den `fn`, der den Operator an diesem Ort aufruft (`nf-abschluss.md` Abschnitt 3 Punkt 2, [[FN-05]], [[FN-16]]). Bei einem Operator der Bibliothek schreibt der Leser diesen `fn` aus, bevor ein Prüfer den Text sieht: Aus `sin` wird `(fn [x] (sin x))`, mit einem Parameternamen, den kein Text schreiben kann. Eine Meldung nennt weiter den Namen, der dasteht, und den Parameter nach seinem Platz:
+
+```pycon
+>>> [f.text for f in typing(gather(read('[sin]'))).found.values()]
+['sin gibt eine Funktion']
+>>> [f.text for f in typing(gather(read('(fold [0] [3 1 2] append)'))).found.values()]
+['das Argument 2 von append ist keine Sammlung']
+```
+
+Jede Regel über einen `fn` gilt damit auch für den Namen: wo er stehen darf, dass er keinen Zustand hat ([[FN-15]]), wo er liest und wann `check` darauf hinweist ([[FN-20]]).
+
+Mit wie vielen Argumenten ein Operator aufgerufen werden darf, sagen die Regeln seines Kapitels; der Leser fragt den Prüfer, ob ein Aufruf mit so vielen Namen falsch ist, und zwar für jede Zahl bis acht. Verlangt der Ort mehr ([[LIB-63]]), fragt er auch danach.
+
+```pycon
+>>> numbers_right('sin'), numbers_right('clamp'), numbers_right('+'), numbers_right('if')
+([1], [3], [2, 3, 4, 5, 6, 7, 8], [])
+```
+
+Eine Funktion hat kein Feld:
+
+```fuga finding=E-TYP-11@1
+(let [f sin.x] 1)
+```
+
+```python
+IN_ITS_PLACE = {'E-REIN-01', 'E-REIN-02', 'E-GROESSE-02'}    # what a call has because of where it stands, whatever its arguments
+MISCALLED = {'E-AUFRUF-01', 'E-SAMMLUNG-01', 'E-SCHLEIFE-01'}    # another number of arguments, or a word that is missing: :else of min-of, :max of iterate-until
+ASKED = range(9)      # the numbers of arguments the checker is asked about: no operator of the library has to have more than eight
+
+
+@functools.lru_cache(maxsize=None)
+def wrong_with(name, n):
+    """The codes of the errors in a call of this name with n arguments of which nothing is known; None where the model stops."""
+    names = ' '.join(f'x{k}' for k in range(n))
+    facts = gather(read(f'(let [f (fn [{names}] ({name} {names}))] 1)'))
+    codes = {f.code for rule in RULES.values() for f in rule(facts) if is_error(f)}
+    return None if facts.undetermined else codes
+
+
+def may_have(name, n):
+    """May a call of this name have n arguments, whatever else is wrong with it or stops the model, such as a pattern of
+    format that is no text?"""
+    return not MISCALLED & (wrong_with(name, n) or set())
+
+
+@functools.lru_cache(maxsize=None)
+def numbers_right(name):
+    """With how many arguments a call of this operator of the library may be written, up to eight. None of them for a word
+    that is no operator: a form, a value, a type, a case, and one that takes a word as it stands, such as port."""
+    if not given(name) or name in (*KERN_FORMS, *LAST, *GIVEN) or capital(name):
+        return []
+    right = [n for n in ASKED if (codes := wrong_with(name, n)) is not None and codes <= IN_ITS_PLACE]
+    some = [n for n in ASKED if may_have(name, n)]
+    return right or (some if len(some) < len(ASKED) else [])
+
+
+def wants_a_word(name):
+    """Is every call of this operator of the library without a named argument wrong, such as one of history without :max?"""
+    return not any(may_have(name, n) for n in ASKED)
+
+
+def bare_names(facts):
+    """The places where an operator of the library stands and is no head of a call: function values (kern 3 Nr. 4)."""
+    heads = {id(head) for head in facts.notes.get('called', [])}
+    return [u.path for u in facts.uses if u.binding is None and id(u) not in heads and is_name(node_at(facts, u.path)) and numbers_right(u.name)]
+
+
+def words_alone(node):
+    """The leaves under a node that stand at no head of a call."""
+    if isinstance(node, Atom):
+        return [node.text]
+    return [w for i, item in enumerate(node.items) if i or not is_call(node) for w in words_alone(item)]
+
+
+def in_places(trees, trees_at):
+    """The program with these trees in the place of the nodes there."""
+    def over(node):
+        if node.path in trees_at:
+            return trees_at[node.path]
+        return node if isinstance(node, Atom) else Seq(node.open, tuple(over(item) for item in node.items), node.line, node.path)
+    return written_anew(trees, [over(tree) for tree in trees])
+
+
+PARAMETER = 'das Argument'
+
+
+def name_written(node):
+    """The bare name for which the reader wrote this fn; None for any other tree, and for a fn without parameters."""
+    first = node.items[1].items[0] if len(node.items) == 3 and isinstance(node.items[1], Seq) and node.items[1].items else None
+    written = isinstance(first, Atom) and first.text.startswith(PARAMETER)
+    return replace(node.items[2].items[0], text=first.text.split(' ')[-1]) if written else None      # the head may be an own sign by now (84-own-signs)
+
+
+AS_WRITTEN.append(name_written)
+
+
+def calling(name, n):
+    """The fn that calls the operator with its n arguments, at the place of its bare name. The names of its parameters say
+    in a message what they are; they have a space in them, so no text writes them (READ-01)."""
+    names = [f'{PARAMETER} {k + 1} von {name.text}' for k in range(n)]
+    return rewriting(name, '(', 'fn', rewriting(name, '[', *names), rewriting(name, '(', name, *names))
+
+
+def operators_called(trees):
+    """The program with the fn that calls it in the place of each bare name of an operator of the library."""
+    if not any(numbers_right(word) for tree in trees for word in words_alone(tree)):
+        return trees
+    facts = scanned(trees)
+    bare = {path: node_at(facts, path) for path in bare_names(facts)}
+    several = [name for name in bare.values() for first, *more in [numbers_right(name.text)] if more]
+    wanted = numbers_wanted(trees, several)
+    fns = {path: calling(name, next((n for n in wanted.get(path, ()) if may_have(name.text, n)), numbers_right(name.text)[0]))
+           for path, name in bare.items() if len(wanted.get(path, ())) < 2}
+    return in_places(trees, fns) if fns else trees
+
+
+def fits_nowhere(node, t):
+    """E-TYP-09 at the bare name of an operator of the library that wants a word: like that of a defop with a named
+    parameter without a default, it fits no function type (FN-31). One that the reader left as it is may be any function
+    until its uses meet (LIB-63); it has no field (E-TYP-11)."""
+    name, *path = node.text.split('.')
+    if wants_a_word(name):
+        t.report('E-TYP-09', node.line, f'{name} passt an keinen Funktionstyp: sein Aufruf braucht ein benanntes Argument')
+        return ANY
+    if path and numbers_right(name):
+        t.report('E-TYP-11', node.line, f'{name} ist eine Funktion und hat kein Feld {path[0]}')
+        return ANY
+    if numbers_right(name):
+        return t.var(node.line)
+    if name in (*KERN_FORMS, 'to', 'back-to') or given(name) and not capital(name):
+        t.report('E-FORM-03', node.line, f'{node.text} ist kein Operator und steht nicht allein (LIB-64)')
+        return ANY
+    return None
+
+
+def with_state(use):
+    """What to say of a bare name of an operator of the library that wants a word and has state (FN-15)."""
+    if wants_a_word(use.name) and all('E-REIN-01' in wrong_with(use.name, n) for n in ASKED):
+        return f'der Name {use.name} steht als Funktionswert für einen Operator mit Zustand'
+
+
+UNBOUND.append(fits_nowhere)
+UNBOUND_STATE.append(with_state)
+```
+
+![[LIB-63]]
+
+![[NR-248]]
+
+![[LIB-64]]
 
 ## Records und Enums der Bibliothek
 

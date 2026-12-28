@@ -16,14 +16,14 @@ Antwort 3 auf [[NR-165]] ([[ADR-0168]]). `(value x)` ist, was eine Lampe leuchte
 Eine Nebelmaschine soll nach zwei Sekunden auf einen Wert aus einer Liste gehen, und die Liste hat ihn nicht:
 
 ```fuga finding=E-GERAET-02@2
-(DmxOut buehne :universe 0 :in [(nebel Float :at 40
+(DmxOut buehne :universe 1 :in [(nebel Float :at 40
   :fallback [:hold 2.0 (value (at! [1.0] 3))])])
 ```
 
 Mit einem `try` steht fest, was sie tut:
 
 ```fuga clean
-(DmxOut buehne :universe 0 :in [(nebel Float :at 40
+(DmxOut buehne :universe 1 :in [(nebel Float :at 40
   :fallback [:hold 2.0 (value (try (at! [1.0] 3) :else 0.0))])])
 ```
 
@@ -31,13 +31,13 @@ Es zählt auch, was ein eigener Operator ruft:
 
 ```fuga finding=E-GERAET-02@3
 (defop erster [(xs (List Float))] -> Float (first! xs))
-(DmxOut buehne :universe 0 :in [(nebel Float :at 40
+(DmxOut buehne :universe 1 :in [(nebel Float :at 40
   :fallback [(value (erster [0.5]))])])
 ```
 
 ```fuga clean
 (defop erster [(xs (List Float))] -> Float (try (first! xs) :else 0.0))
-(DmxOut buehne :universe 0 :in [(nebel Float :at 40
+(DmxOut buehne :universe 1 :in [(nebel Float :at 40
   :fallback [(value (erster [0.5]))])])
 ```
 
@@ -46,13 +46,13 @@ Ob ein Kreis endet, weiß der Prüfer nicht. Er meldet ihn auch dort, wo er hier
 ```fuga finding=E-GERAET-02@4
 (defop halb [(n Int)] -> Float (if (< n 1) 1.0 (* 0.5 (halb (- n 1)))))
 (defop viertel [] -> Float (halb 2))
-(DmxOut buehne :universe 0 :in [(nebel Float :at 40
+(DmxOut buehne :universe 1 :in [(nebel Float :at 40
   :fallback [(value (viertel))])])
 ```
 
 ```fuga clean
 (defop halb [(n Int)] -> Float (if (< n 1) 1.0 (* 0.5 (halb (- n 1)))))
-(DmxOut buehne :universe 0 :in [(nebel Float :at 40
+(DmxOut buehne :universe 1 :in [(nebel Float :at 40
   :fallback [(value (try (halb 2) :else 0.0))])])
 ```
 
@@ -60,7 +60,7 @@ Auch der Kreis selbst kann es fangen:
 
 ```fuga clean
 (defop halb [(n Int)] -> Float (if (< n 1) 1.0 (* 0.5 (try (halb (- n 1)) :else 0.0))))
-(DmxOut buehne :universe 0 :in [(nebel Float :at 40
+(DmxOut buehne :universe 1 :in [(nebel Float :at 40
   :fallback [(value (halb 2))])])
 ```
 
@@ -70,7 +70,7 @@ Läuft er durch eine Methode, ist es dasselbe. `teile` ruft hier `halb`, und `ha
 (definterface Teil [t] (teile [(x t)] -> Float))
 (defop halb [(n Int)] -> Float (if (< n 1) 1.0 (* 0.5 (teile (- n 1)))))
 (instance Teil Int (teile [x] (halb x)))
-(DmxOut buehne :universe 0 :in [(nebel Float :at 40
+(DmxOut buehne :universe 1 :in [(nebel Float :at 40
   :fallback [(value (teile 2))])])
 ```
 
@@ -80,7 +80,7 @@ Ruft eine Methode die gleichnamige für einen anderen Typ, ist das kein Kreis:
 (definterface Teil [t] (teile [(x t)] -> Float))
 (instance Teil Float (teile [x] (* 0.5 x)))
 (instance Teil Int (teile [x] (teile (float x))))
-(DmxOut buehne :universe 0 :in [(nebel Float :at 40
+(DmxOut buehne :universe 1 :in [(nebel Float :at 40
   :fallback [(value (teile 2))])])
 ```
 
@@ -88,7 +88,7 @@ Ein Ersatz, der einfach rechnet, bleibt richtig, und was anderswo im Programm sc
 
 ```fuga clean
 (defop halb [(x Float)] -> Float (* 0.5 x))
-(DmxOut buehne :universe 0 :in [(nebel Float :at 40
+(DmxOut buehne :universe 1 :in [(nebel Float :at 40
   :fallback [(value (halb 0.5))])])
 (at! [1.0] 0)
 ```

@@ -549,7 +549,7 @@ class Case:
 
 
 def written_name(name):
-    """The name as the program writes it: in a program of several modules without the number of its module, which
+    """The name as the program writes it: in a program of several modules without the mark of its module, which
     only the model gives it (70-modules); in the name of an own sign, at each of its types (84-own-signs)."""
     first, *rest = name.split('{')
     return first + ''.join(part.partition('}')[2] for part in rest)
@@ -569,11 +569,13 @@ class Builder:
 
 
 def define_types(trees, env):
-    found = defined(trees)
+    found, types = defined(trees), Env({}, {})
     for name, (node, fields) in found.records.items():
-        env.values[name], env.places[name] = Builder(name, tuple(f.text for f, typ, options in fields)), node.path
+        types.values[name], types.places[name] = Builder(name, tuple(f.text for f, typ, options in fields)), node.path
     for case, enum in found.cases.items():
-        env.values[case], env.places[case] = Builder(case, None), found.enums[enum][0].path
+        types.values[case], types.places[case] = Builder(case, None), found.enums[enum][0].path
+    env.values.update({**types.values, TYPES: types})
+    env.places.update(types.places)
 
 
 DEFINED.append(define_types)

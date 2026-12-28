@@ -1,0 +1,360 @@
+//! What a GPU draws beside what the CPU draws (ADR-0184 sentence 3). What a drawing shows is not stated here (AGENTS.md
+//! rule 30), only how far the two may lie apart: a probe near an edge may lie on its other side (GPU-90), and a colour may
+//! have another last digit (AN-03). A GPU made of software gives each colour to the bit, as every step to it rounds alike.
+
+#[path = "shared/gpus.rs"]
+mod gpus;
+#[path = "../../tests/shared/scenes.rs"]
+mod scenes;
+
+use std::thread::sleep;
+use std::time::Duration;
+
+use fugator::command::Opened;
+use fugator::drawing::Drawing;
+use fugator::kernel::{Computed, Device, Given, Kept, Kernel, Outside, Refusal};
+use fugator::{Outcome, Program, Recording, Size, run, run_on};
+use fugator_gpu::{Compared, open_telling};
+use gpus::gpus;
+use scenes::Dice;
+
+/// How many random programs each test draws; and how many with a `:fragment`, which has a shader of its own each time.
+const SCENES: u64 = 250;
+const WITH_A_SLOT: u64 = 48;
+
+/// Draws all of these on every GPU; the GPU leaves none to the CPU and gives no texel another colour that nothing explains,
+/// and one made of software none with another last digit, but where `:fragment` takes a sine (AN-03).
+fn compared(count: u64, scenes: impl Fn(u64) -> (String, [u32; 2])) -> Vec<Compared> {
+    let gpus = gpus().into_iter().map(|gpu| {
+        let is_software = gpu.is_software();
+        let mut compared = Compared::on(gpu);
+        for seed in 1..=count {
+            let (text, [width, height]) = scenes(seed);
+            let program = Program {
+                text: &text,
+                size: Size::Of(width, height),
+            };
+            let rounded = compared.drawn.rounded;
+            let outcome = run_on(&program, &Recording::ticks(1), &mut compared);
+            let is_drawn = matches!(outcome, Outcome::Values { .. });
+            assert!(is_drawn, "{seed}: {outcome:?}\n{text}");
+            // Some draw twice.
+            let is_there = compared.drawn.drawings as u64 >= seed && compared.drawn.refused == 0;
+            assert!(is_there, "{text}");
+            assert_eq!(compared.drawn.other, 0, "{seed}, {width}x{height}: {text}");
+            let is_exact = is_software && !text.contains("(sin ");
+            assert!(
+                !is_exact || compared.drawn.rounded == rounded,
+                "{seed}, {width}x{height}: {text}"
+            );
+        }
+        println!("{}", compared.counted());
+        compared
+    });
+    gpus.collect()
+}
+
+/// GPU-90, DRAW-35, DRAW-40 to DRAW-43, DRAW-47, DRAW-53, DRAW-58: only a texel with a probe near an edge can have another
+/// colour, and few do.
+#[test]
+fn a_gpu_draws_what_the_cpu_draws() {
+    for Compared { drawn, .. } in compared(SCENES, |seed| Dice::new(seed).colors()) {
+        assert!(drawn.near_an_edge * 1000 < drawn.texels, "{drawn:?}");
+    }
+}
+
+/// DRAW-34, DRAW-44, DRAW-65: the same with `:fragment`, onto any fields.
+#[test]
+fn a_gpu_draws_what_a_slot_gives() {
+    for Compared { drawn, .. } in compared(WITH_A_SLOT, |seed| Dice::new(seed).scene()) {
+        assert!(drawn.near_an_edge * 1000 < drawn.texels, "{drawn:?}");
+    }
+}
+
+/// DRAW-35, DRAW-44, DRAW-47, DRAW-49, DRAW-72: which shape is the nearest one, how deep it is and what it has there.
+#[test]
+fn a_gpu_draws_what_is_nearest() {
+    for Compared { drawn, .. } in compared(SCENES, |seed| Dice::new(seed).deep()) {
+        assert!(drawn.near_an_edge * 1000 < drawn.texels, "{drawn:?}");
+    }
+}
+
+/// DRAW-53: which probes a stroke covers the GPU says as the CPU does, also where one lies at its edge.
+#[test]
+fn a_probe_at_the_edge_of_a_stroke_lies_on_the_same_side() {
+    for Compared { drawn, .. } in compared(SCENES, |seed| Dice::new(seed).rims()) {
+        assert_eq!(drawn.near_an_edge, 0, "{drawn:?}");
+    }
+}
+
+/// GPU-94: between two triangles at one edge there is no gap, and no probe that both cover. With one colour for all of them
+/// either would show, though every probe near an edge may lie on its other side.
+#[test]
+fn there_is_no_gap_at_a_common_edge() {
+    for net in [Dice::closed_net, Dice::floor, Dice::level] {
+        for Compared { drawn, .. } in compared(SCENES, |seed| net(&mut Dice::new(seed))) {
+            assert_eq!(drawn.near_an_edge, 0, "{drawn:?}");
+        }
+    }
+}
+
+/// DRAW-58: of a shape that covers a whole tile something before it still shows where its last part there lets that through.
+#[test]
+fn what_shows_through_a_part_of_a_group_is_there() {
+    for Compared { drawn, .. } in compared(SCENES, |seed| Dice::new(seed).groups()) {
+        assert_eq!(drawn.near_an_edge, 0, "{drawn:?}");
+    }
+}
+
+/// DRAW-47, DRAW-66, DRAW-72: in a scene so small that products of its places have too few digits the CPU draws the strokes, and
+/// the GPU in any other one as the CPU does.
+#[test]
+fn strokes_that_are_too_small_the_cpu_draws() {
+    for gpu in gpus() {
+        let is_software = gpu.is_software();
+        let mut compared = Compared::on(gpu);
+        for seed in 1..=SCENES {
+            let (text, [width, height]) = Dice::new(seed).tiny();
+            let program = Program {
+                text: &text,
+                size: Size::Of(width, height),
+            };
+            let outcome = run_on(&program, &Recording::ticks(1), &mut compared);
+            assert!(matches!(outcome, Outcome::Values { .. }), "{outcome:?}");
+            let drawn = compared.drawn;
+            assert_eq!(drawn.other, 0, "{seed}: {text}");
+            assert!(!is_software || drawn.rounded == 0, "{seed}: {text}");
+        }
+        let drawn = compared.drawn;
+        println!("{}", compared.counted());
+        assert!(drawn.near_an_edge * 1000 < drawn.texels, "{drawn:?}");
+        assert!(drawn.drawings > 50 && drawn.refused > 50, "{drawn:?}");
+    }
+}
+
+/// DRAW-35: where the colour of a triangle needs a number that is none, or one that is too small to have all its digits, the
+/// CPU draws.
+#[test]
+fn what_has_no_number_there_the_cpu_draws() {
+    let (large, small, tiny) = (3e9, 1e-10, 3e-8);
+    // Three corners, and `near` and `far` of a camera in the origin that looks along -z.
+    let triangles = [
+        // As seen from its first corner the other two lie in one place.
+        [
+            [-1e6, 7e5, -4.0],
+            [-0.5, -0.5, -4.0],
+            [-0.48, -0.52, -4.0],
+            [0.01, 1e9, 0.0],
+        ],
+        // A floor up to the horizon, where the rays through the middle row go.
+        [
+            [-1e4, -1.0, 1e4],
+            [1e4, -1.0, 1e4],
+            [0.0, -1.0, -1e4],
+            [0.1, 1e3, 0.0],
+        ],
+        [
+            [-large, -large, -large],
+            [large, -large, -large],
+            [0.0, large, -large],
+            [1.0, 1e11, 0.0],
+        ],
+        [
+            [-small, -small, -small],
+            [small, -small, -small],
+            [0.0, small, -small],
+            [1e-11, 1.0, 0.0],
+        ],
+        // Products of its sides have too few digits.
+        [
+            [-tiny, -tiny, -tiny],
+            [tiny, -tiny, -tiny],
+            [0.0, tiny, -tiny],
+            [1e-9, 1.0, 0.0],
+        ],
+    ];
+    for [corners @ .., [near, far, _]] in triangles {
+        let corners = corners.map(|[x, y, z]| {
+            format!("(V :pos (vec3 {x:.12} {y:.12} {z:.12}) :color (rgba 0.5 0.25 1.0 0.5))")
+        });
+        let text = format!(
+            "(defrecord V (pos Vec3) (color Color))
+             (draw (mesh [{}]) :camera (camera :eye (vec3 0.0 0.0 0.0) :target (vec3 0.0 0.0 -1.0) :up (vec3 0.0 1.0 0.0)
+                                               :fov 60.0 :near {near:.12} :far {far:.12}))",
+            corners.join(" ")
+        );
+        let program = Program {
+            text: &text,
+            size: Size::Of(65, 65),
+        };
+        for gpu in gpus() {
+            let mut compared = Compared::on(gpu);
+            let outcome = run_on(&program, &Recording::ticks(1), &mut compared);
+            assert!(matches!(outcome, Outcome::Values { .. }), "{outcome:?}");
+            assert_eq!(compared.drawn.drawings, 0, "{text}");
+            assert_eq!(compared.drawn.refused, 1, "{text}");
+        }
+    }
+}
+
+/// A `:fragment` that reads a raster with a longer side than the shader finds a texel in: the CPU draws, as with a shader that
+/// knows only shorter ones.
+#[test]
+fn from_a_raster_that_is_too_wide_the_cpu_draws() {
+    for (wide, is_drawn) in [(1 << 23, true), ((1 << 23) + 1, false)] {
+        let text = format!(
+            "(defrecord V (pos Vec2) (color Color))
+             (let [gray (rgb 0.5 0.5 0.5) wide (fill (pixels {wide} 1) 0.5)]
+              (draw (mesh [(V :pos (vec2 -9.0 -9.0) :color gray) (V :pos (vec2 9.0 -9.0) :color gray) (V :pos (vec2 0.0 99.0) :color gray)])
+               :fragment (fn [f i] (* f.color (sample wide (vec2 0.3 0.5))))))"
+        );
+        let program = Program {
+            text: &text,
+            size: Size::Of(40, 30),
+        };
+        for gpu in gpus() {
+            let mut compared = Compared::on(gpu);
+            let outcome = run_on(&program, &Recording::ticks(1), &mut compared);
+            assert!(matches!(outcome, Outcome::Values { .. }), "{outcome:?}");
+            let drawn = compared.drawn;
+            let count = [drawn.drawings, drawn.refused, drawn.other];
+            assert_eq!(count, [is_drawn.into(), (!is_drawn).into(), 0], "{wide}");
+        }
+    }
+}
+
+/// A device, how often it has drawn, and how often it was not ready for it.
+struct Counted {
+    device: Opened,
+    waits: bool,
+    drawings: usize,
+    not_yet: usize,
+}
+
+impl Counted {
+    fn opened(waits: bool) -> Counted {
+        Counted {
+            device: open_telling(|_| {}).expect("there is a GPU"),
+            waits,
+            drawings: 0,
+            not_yet: 0,
+        }
+    }
+}
+
+impl Device for Counted {
+    fn texels(
+        &mut self,
+        kernel: &Kernel,
+        sides: &[u32],
+        outside: Outside<'_>,
+    ) -> Result<Given, Refusal> {
+        self.device.texels(kernel, sides, outside)
+    }
+
+    fn keep(
+        &mut self,
+        kernel: &Kernel,
+        sides: &[u32],
+        outside: Outside<'_>,
+    ) -> Result<Kept, Refusal> {
+        self.device.keep(kernel, sides, outside)
+    }
+
+    fn draw(&mut self, drawing: &Drawing<'_>) -> Result<Vec<Computed>, Refusal> {
+        let drawn = loop {
+            match self.device.draw(drawing) {
+                Err(Refusal::NotYet) => self.not_yet += 1,
+                given => break given?,
+            }
+            if !self.waits {
+                return Err(Refusal::NotYet);
+            }
+            sleep(Duration::from_millis(5));
+        };
+        self.drawings += 1;
+        let is_there = |of: &Computed| matches!(of, Computed::There(_));
+        assert!(drawn.iter().all(is_there), "the texels stay there");
+        Ok(drawn)
+    }
+}
+
+/// GPU-09, DRAW-22: what is drawn stays on the GPU that the engine opens, where the next drawing and the next kernel read
+/// it, as they read it on the CPU. No probe lies near an edge here, and each number has few enough digits for binary16, so
+/// that no step rounds it.
+#[test]
+fn what_is_drawn_stays_there_for_the_next_one() {
+    let scene = "
+        (defrecord V (pos Vec2) (color Color))
+        (defrecord S (curve (Curve Vec2)) (width Float) (color Color))
+        (let [zeit (+ (prev zeit 0.0) 0.25)
+              strich [(S :curve (curve [(vec2 -3.5 -0.5) (vec2 -3.5 -0.5) (vec2 3.5 -0.5) (vec2 3.5 -0.5)]) :width 1.0
+                         :color (rgba 0.5 zeit 0.0 0.5))]
+              flaeche (mesh [(V :pos (vec2 -9.0 -0.75) :color (rgba 0.0 0.25 0.5 0.5))
+                             (V :pos (vec2 9.0 -0.75) :color (rgba 0.0 0.25 0.5 0.5))
+                             (V :pos (vec2 0.0 99.0) :color (rgba 0.0 0.25 0.5 0.5))])
+              grund (generate (rel 1.0) (fn [p] (rgba 0.25 0.5 zeit 0.5)))";
+    let gives = [
+        // Nothing at all, with a slot that nobody asks.
+        "bild (draw-strokes (filter strich (fn [s] (> zeit 9.0))) :fragment (fn [s h] s.color) :into grund)]
+           (generate (rel 1.0) (fn [p] (* 2.0 (texel bild p.px))))",
+        // Into what a kernel gives, and into what was drawn.
+        "bild (draw-strokes strich :into grund)] (generate (rel 1.0) (fn [p] (* 2.0 (texel bild p.px))))",
+        "] (draw flaeche :into (draw-strokes strich :blend :add) :blend :max)",
+        // Into the picture of the tick before.
+        "bild (draw-strokes strich :into (* (prev bild grund) 0.5))] bild",
+        "bild (draw-strokes strich :into (prev bild grund) :blend :replace)] (generate (rel 0.5) (fn [p] (texel bild p.px)))",
+    ];
+    for gives in gives {
+        let text = format!("{scene}\n              {gives})");
+        let program = Program {
+            text: &text,
+            size: Size::Of(8, 4),
+        };
+        let recording = Recording::ticks(3);
+        let mut counted = Counted::opened(true);
+        let with = run_on(&program, &recording, &mut counted);
+        let without = run(&program, &recording);
+        assert!(matches!(without, Outcome::Values { .. }), "{without:?}");
+        // By what is shown, so that 0.0 and -0.0 are two.
+        assert_eq!(format!("{with:?}"), format!("{without:?}"), "{gives}");
+        assert!(counted.drawings >= 3, "{gives}: {}", counted.drawings);
+    }
+}
+
+/// GPU-09: while the shader of a drawing is not compiled yet, the CPU draws the same, and no tick waits for it.
+#[test]
+fn until_the_shader_is_there_the_cpu_draws() {
+    let program = Program {
+        text: "(defrecord S (curve (Curve Vec2)) (width Float) (color Color))
+               (draw-strokes [(S :curve (curve [(vec2 -3.0 -0.5) (vec2 -3.0 -0.5) (vec2 3.0 -0.5) (vec2 3.0 -0.5)]) :width 1.0
+                                 :color (rgba 0.5 0.25 0.0 0.5))])",
+        size: Size::Of(8, 4),
+    };
+    let tick = Recording::ticks(1);
+    let without = run(&program, &tick);
+    assert!(matches!(without, Outcome::Values { .. }), "{without:?}");
+    let mut counted = Counted::opened(false);
+    while counted.drawings == 0 {
+        let with = run_on(&program, &tick, &mut counted);
+        assert_eq!(with, without);
+        sleep(Duration::from_millis(5));
+    }
+    assert!(counted.not_yet > 0);
+    // What takes the CPU too long, waits for the shader.
+    let long = Program {
+        text: "(defrecord V (pos Vec2) (color Color))
+               (draw (mesh [(V :pos (vec2 -9.0 -9.0) :color (rgb 0.5 0.5 0.5)) (V :pos (vec2 9.0 -9.0) :color (rgb 0.5 0.5 0.5))
+                            (V :pos (vec2 0.0 99.0) :color (rgb 0.5 0.5 0.5))])
+                 :fragment (fn [f i] (* f.color (fold 0.0 (range 20) (fn [sum n] (sin (+ sum f.pos.x)))))))",
+        size: Size::Of(1920, 1080),
+    };
+    let mut other = Counted::opened(false);
+    let outcome = run_on(&long, &tick, &mut other);
+    assert!(matches!(outcome, Outcome::Values { .. }), "{outcome:?}");
+    assert_eq!((other.not_yet, other.drawings), (0, 1));
+    // A device that goes meanwhile ends its work first.
+    let mut other = Counted::opened(false);
+    assert_eq!(run_on(&program, &tick, &mut other), without);
+    assert_eq!((other.not_yet, other.drawings), (1, 0));
+}

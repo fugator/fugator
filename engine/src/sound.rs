@@ -10,6 +10,7 @@ use crate::island::SECOND;
 use crate::media::{Does, Played, Sounding};
 use crate::port::{Outside, Owner, Turn};
 use crate::read::Tree;
+use crate::sampled::{Blocks, Sampled};
 use crate::scope::Scoped;
 use crate::{Effect, Step, Value, Voice};
 
@@ -24,6 +25,8 @@ pub(crate) struct Sounds {
     last: BTreeMap<String, Played>,
     /// How many voices there were.
     voices: u64,
+    /// What islands in the clock of samples gave to them.
+    blocks: Blocks,
     /// `Panic` is on: each voice goes on, and none is heard (CUE-49, CUE-50).
     is_silent: bool,
 }
@@ -42,6 +45,8 @@ struct Run {
     place: i128,
     /// How loud it was in the tick before, and is in this one.
     factor: [f32; 2],
+    /// Where each `pan` had put it then, and has now.
+    places: [Vec<f32>; 2],
 }
 
 /// Who gives a voice to its output, and so with what it goes on in the next tick there.
@@ -55,17 +60,41 @@ enum Given {
     Elsewhere,
 }
 
+/// How much a sound holds: each voice counts, and each `pan` around it.
+pub(crate) fn size(voices: &[Voice]) -> usize {
+    1 + voices
+        .iter()
+        .map(|voice| 1 + voice.places.len())
+        .sum::<usize>()
+}
+
 impl Sounds {
     /// Whether `Panic` is on from this time on. Where that changes while a tick of an island sounds, the rest of it does
-    /// so silently, or is heard again (CUE-49): this comes to the outputs, each with its name.
-    pub(crate) fn go_on_in_silence(&mut self, is_silent: bool, at: i128) -> Vec<(String, Played)> {
+    /// so silently, or is heard again (CUE-49): this comes to the outputs, each with its name, and so does the rest of a
+    /// block of samples.
+    pub(crate) fn go_on_in_silence(
+        &mut self,
+        is_silent: bool,
+        at: i128,
+    ) -> (Vec<(String, Played)>, Vec<Sampled>) {
         if std::mem::replace(&mut self.is_silent, is_silent) == is_silent {
-            return Vec::new();
+            return Default::default();
         }
         let sounds = |of: &&Played| of.at < at && at < of.at + of.lasts && !of.voices.is_empty();
         let rest = self.last.iter().filter(|(_, of)| sounds(of));
-        rest.map(|(name, of)| (name.clone(), self.told(of.rest(at))))
-            .collect()
+        let rest = rest.map(|(name, of)| (name.clone(), self.told(of.rest(at))));
+        (rest.collect(), self.blocks.again(is_silent, at))
+    }
+
+    /// Takes what a tick of an island in the clock of samples gives to outputs for sound, for the host.
+    pub(crate) fn takes_samples(
+        &mut self,
+        outside: &Outside,
+        turn: &Turn<'_>,
+        sent: &[(Goal, Effect)],
+        out: &mut Vec<Sampled>,
+    ) {
+        self.blocks.takes(outside, turn, sent, self.is_silent, out);
     }
 
     /// What an output gets of this.
@@ -129,6 +158,7 @@ impl Sounds {
                 place: run.place,
                 time: run.time,
                 factor: run.factor,
+                places: run.places.clone(),
             }
         };
         let mut heard: Vec<(String, Played)> = Vec::new();
@@ -217,6 +247,7 @@ impl Run {
             does: Does::Waits,
             place: of.time,
             factor: [factor; 2],
+            places: [of.places.clone(), of.places.clone()],
         }
     }
 
@@ -232,6 +263,7 @@ impl Run {
         } else {
             (Does::Jumps, of.time)
         };
+        let [_, before] = self.places;
         Run {
             given: Given::By(of.call.clone()),
             name: self.name,
@@ -242,6 +274,7 @@ impl Run {
             place,
             // FILE-23.
             factor: [self.factor[1], factor],
+            places: [before, of.places.clone()],
         }
     }
 }
@@ -273,8 +306,20 @@ impl Played {
     }
 }
 
-/// The voices that a tick gives to an output: of several times the last counts (DEVICE-65).
+/// The voices that a tick gives to an output.
 fn last_to<'s>(outside: &Outside, sink: usize, sent: &'s [(Goal, Effect)]) -> &'s [Voice] {
+    match last_value_to(outside, sink, sent) {
+        Some(Value::Audio(voices)) => voices,
+        _ => &[],
+    }
+}
+
+/// What a tick gives to an output: of several times the last counts (DEVICE-65).
+pub(crate) fn last_value_to<'s>(
+    outside: &Outside,
+    sink: usize,
+    sent: &'s [(Goal, Effect)],
+) -> Option<&'s Value> {
     let goes_there = |goal: Goal| match goal {
         Goal::Shown(to) => to == sink,
         // PORT-45.
@@ -282,14 +327,5 @@ fn last_to<'s>(outside: &Outside, sink: usize, sent: &'s [(Goal, Effect)]) -> &'
         Goal::Told(_) | Goal::Stored(_) | Goal::None => false,
     };
     let last = sent.iter().rev().find(|(goal, _)| goes_there(*goal));
-    match last {
-        Some((
-            _,
-            Effect {
-                value: Value::Audio(voices),
-                ..
-            },
-        )) => voices,
-        _ => &[],
-    }
+    last.map(|(_, effect)| &effect.value)
 }

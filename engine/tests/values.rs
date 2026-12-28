@@ -173,6 +173,7 @@ fn a_value_is_of_the_kind_of_its_operator() {
                     Value::Map(_) => "Map",
                     Value::Record { .. } => "Record",
                     Value::Vector(_) => "a vector",
+                    Value::Stereo(_) => "a sample",
                     Value::Case { .. } => "Case",
                     Value::Unit => "Unit",
                     Value::ShowTime(_) => "ShowTime",

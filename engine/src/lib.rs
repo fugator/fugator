@@ -23,7 +23,9 @@ mod arithmetic;
 mod audio;
 mod beside;
 mod block;
+mod bytes;
 mod calls;
+mod came;
 mod camera;
 mod carried;
 mod check;
@@ -38,6 +40,7 @@ mod device;
 mod disk;
 pub mod dmx;
 mod draw;
+pub mod drawing;
 mod earlier;
 pub mod edit;
 mod effect;
@@ -47,6 +50,7 @@ pub mod files;
 mod finite;
 pub mod graph;
 mod half;
+mod heard;
 mod hints;
 mod identity;
 mod inlet;
@@ -74,12 +78,14 @@ mod midi;
 pub mod mode;
 mod module;
 pub mod movable;
+mod moved;
 mod native;
 mod network;
 mod nodes;
 mod noise;
 mod op;
 pub mod osc;
+mod pan;
 mod part;
 pub mod picture;
 pub mod play;
@@ -88,6 +94,7 @@ pub mod project;
 pub mod read;
 pub mod reading;
 mod row;
+mod sampled;
 mod scope;
 mod serial;
 mod session;
@@ -108,13 +115,14 @@ mod unicode;
 pub mod wall;
 mod zone;
 
-pub use civil::Civil;
+pub use civil::{Civil, WallClock};
 pub use identity::Id;
 pub use library::Head;
 pub use op::Op;
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
+use std::iter;
 use std::ops::{ControlFlow, Range};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -129,6 +137,7 @@ use medium::Medium;
 use native::DEFNATIVE;
 use port::{Position, Post};
 use read::{Item, Tree, apart};
+use scope::Declared;
 use session::Version;
 use source::{Halt, Script};
 use typeface::Faces;
@@ -298,6 +307,8 @@ pub enum Value {
     /// A vector: its components, in the order of their names (LIB-30, LIB-32). Four are the channels of a
     /// `Color`, multiplied with its opacity (LIB-42, RASTER-53).
     Vector(Vec<Value>),
+    /// A `Stereo`, a sample for two loudspeakers: its `left` and its `right` (STEREO-56).
+    Stereo(Vec<Value>),
     /// A value of an enum of the program.
     Case {
         /// The name of the case.
@@ -366,6 +377,8 @@ pub struct Voice {
     pub time: i128,
     /// How loud (FILE-20).
     pub factor: f32,
+    /// Where each `pan` has put it, from -1.0 on the left to 1.0 on the right, the inner one first (STEREO-47, STEREO-51).
+    pub places: Vec<f32>,
     /// Which `audio` gives it (FILE-12): the way there from outside. Voices of one tick with the same way are the
     /// same `audio` several times, in this order (FILE-96). It holds for one version of the program: in the next one
     /// the nodes have other numbers.
@@ -654,14 +667,16 @@ fn run_by(
         Err((line, reason)) => Err(stop(at_a_line(program.text, line, reason), Vec::new())),
         Ok(None) => {
             let text = program.text;
-            of_versions(&[text], given, recording, |versions, script, _| {
+            of_versions(&[text], &[], given, recording, |versions, script, _| {
                 let version = &versions[0];
                 let script = script.happens(version, None, |value, clock| {
-                    value_beside(version, program.size, value, clock)
+                    value_beside(version, program.size, value, None, clock)
                 });
-                script
-                    .and_then(|script| session::run(versions, &[], recording, script, by, each))
-                    .map_err(|halt| in_a_script(text, recording, halt))
+                let ran = script.and_then(|script| {
+                    let (inputs, came) = (&mut recording.inputs().iter(), &mut Vec::new());
+                    session::run(versions, &[], inputs, script, by, came, each)
+                });
+                ran.map_err(|halt| in_a_script(text, recording, halt))
             })
         }
         Ok(Some(Versions { texts, stages })) => {
@@ -678,10 +693,12 @@ fn run_by(
                 }
                 false => {
                     let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
-                    of_versions(&texts, given, recording, |versions, _, _| {
-                        let script = Vec::new();
-                        let ran = session::run(versions, &stages, recording, script, by, each);
-                        ran.map_err(|halt| halt.reason.into())
+                    of_versions(&texts, &stages, given, recording, |versions, _, _| {
+                        let (inputs, script) = (&mut recording.inputs().iter(), Vec::new());
+                        let mut came = Vec::new();
+                        let ran =
+                            session::run(versions, &stages, inputs, script, by, &mut came, each);
+                        ran.map_err(|halt| at_a_stage(versions, &stages, came.len(), halt.reason))
                     })
                 }
             }
@@ -700,9 +717,10 @@ fn as_written(mut tick: Tick) -> Tick {
 
 /// Reads and checks each version of a program on its own (ADR-0076) and, where none has an error,
 /// computes them in this way, with the script of the recording and the findings. What it cannot
-/// compute comes back as the error.
+/// compute comes back as the error. The stages say which version comes when.
 fn of_versions(
     texts: &[&str],
+    stages: &[block::Stage],
     given: Given<'_>,
     recording: &Recording,
     computed: impl FnOnce(&[Version<'_>], &Script<'_>, &[Finding]) -> Result<(), Stopped>,
@@ -751,6 +769,10 @@ fn of_versions(
             findings.extend(renamed([&pair[0], &pair[1]]).map_err(nothing)?);
         }
     }
+    let are_readable = trees.iter().zip(0..).take_while(|((k, _), at)| k == at);
+    let readable = &versions[..are_readable.count()];
+    let of_hints = hinted(readable, stages).map_err(|of| stop(of, Vec::new()))?;
+    findings.extend(of_hints);
     let findings = passed(&versions, findings)?;
     if let Some(of) = unread {
         return Err(stop(of, findings));
@@ -760,13 +782,27 @@ fn of_versions(
             findings,
             ticks: Vec::new(),
         }),
-        Err(of) if of.at.is_some() => Err(stop(of, findings)),
+        Err(of) if of.at.is_some() || of.reason == part::HINTS => Err(stop(of, findings)),
         // In a tick: of several versions the first that has such a place.
         Err(of) => {
             let mut stopped = versions.iter().map(|version| version.stopped(of.reason));
             let of = stopped.find(|of| of.at.is_some()).unwrap_or(of);
             Err(stop(of, findings))
         }
+    }
+}
+
+/// Why a run over versions stops after so many stages have come. Only the version that came last has the hint at which its
+/// swap stops, whatever hints stand in others.
+fn at_a_stage(
+    versions: &[Version<'_>],
+    stages: &[block::Stage],
+    came: usize,
+    reason: &'static str,
+) -> Stopped {
+    match stages[..came].last() {
+        Some(stage) if reason == part::HINTS => versions[stage.version].stopped(reason),
+        _ => reason.into(),
     }
 }
 
@@ -876,7 +912,7 @@ fn version<'b>(
     given: Given<'b>,
     read: &read::Tree<'b>,
     program: &'b module::Written,
-    names: Option<&mut Vec<Rc<Names>>>,
+    names: Option<&mut Vec<Arc<Names>>>,
 ) -> Result<Version<'b>, Stopped> {
     let text = given.program.text;
     let written = program.tree(read);
@@ -913,6 +949,7 @@ fn version<'b>(
         Some(reason) => Err(at_its_place(&tree, &scoped, &checked, reason)),
         None => Ok(Version {
             text,
+            size: given.program.size,
             written,
             modules: &program.modules,
             tree,
@@ -925,6 +962,94 @@ fn version<'b>(
 /// What is found between a version and the next one (STORE-19).
 fn renamed(versions: [&Version<'_>; 2]) -> Result<Vec<Finding>, &'static str> {
     stored::renamed(versions.map(|of| (&of.written, of.modules)))
+}
+
+/// What is found at the hints of each version that a stage brings, seen from the version that runs when it comes: where a
+/// swap was refused that is the one before (SWAP-48). Behind a version that does not run nothing is found, and nothing
+/// where the engine does not know what a hint names, as the swap itself stops there.
+fn hinted(versions: &[Version<'_>], stages: &[block::Stage]) -> Result<Vec<Finding>, Stopped> {
+    let runs = |of: &Version<'_>| {
+        !of.checked.findings.iter().any(Finding::is_error) && of.checked.open.is_none()
+    };
+    if !versions.first().is_some_and(runs) {
+        return Ok(Vec::new());
+    }
+    let stages = stages.iter();
+    let stages = stages.take_while(|stage| versions.get(stage.version).is_some_and(runs));
+    let stages: Vec<block::Stage> = stages.cloned().collect();
+    let has_a_hint = |of: &Version<'_>| {
+        let mut tops = of.tree.tops().iter();
+        tops.any(|&top| moved::is_one(&of.tree, top))
+    };
+    let of = |running: usize, k: usize| {
+        let (before, to) = (&versions[running], &versions[stages[k].version]);
+        hinted_between([before, to])
+    };
+    // Which version runs takes a run to that tick to say. Mostly it is all the same for what is found.
+    let is_open = |k: usize| {
+        let before = iter::once(0).chain(stages[..k].iter().map(|stage| stage.version));
+        let mut before: Vec<usize> = before.collect();
+        before.sort_unstable();
+        before.dedup();
+        before.len() > MOST_BEFORE || {
+            let mut found = before.into_iter().map(|running| of(running, k));
+            let first = found.next();
+            !found.all(|of| Some(of) == first)
+        }
+    };
+    let with_hints = (0..stages.len()).filter(|&k| has_a_hint(&versions[stages[k].version]));
+    let with_hints: Vec<(usize, bool)> = with_hints.map(|k| (k, is_open(k))).collect();
+    let (mut running, mut ran) = (Vec::new(), Ok(()));
+    if let Some(&(last, _)) = with_hints.iter().rev().find(|(_, is_open)| *is_open) {
+        let stages = &stages[..=last];
+        let inputs = &mut iter::repeat_n(&Input::Tick, stages[last].after.saturating_add(1));
+        let go_on = &mut |_| ControlFlow::Continue(());
+        let by = By::of(None);
+        ran = session::run(
+            versions,
+            stages,
+            inputs,
+            Vec::new(),
+            by,
+            &mut running,
+            go_on,
+        );
+    }
+    let mut out = Vec::new();
+    for (k, is_open) in with_hints {
+        let running = match (is_open, running.get(k)) {
+            (true, Some(&running)) => running,
+            (true, None) => {
+                let halt = ran.expect_err("the run did not come so far");
+                return Err(at_a_stage(versions, &stages, running.len(), halt.reason));
+            }
+            (false, _) => 0,
+        };
+        let Some(found) = of(running, k) else {
+            break;
+        };
+        let new: Vec<Finding> = found.into_iter().filter(|of| !out.contains(of)).collect();
+        out.extend(new);
+    }
+    Ok(out)
+}
+
+/// With so many versions of which one can run a run says it sooner than what is found from each.
+const MOST_BEFORE: usize = 8;
+
+/// What is found at the hints of a version that comes after the first one: one that this has taken already can go
+/// (W-HINWEIS-28, SWAP-48), and one that has no effect says so (W-SWAP-01, SWAP-45). None where the engine does not know
+/// what a hint names.
+fn hinted_between(versions: [&Version<'_>; 2]) -> Option<Vec<Finding>> {
+    let said = compute::said(versions.map(Version::side)).ok()?;
+    let tree = &versions[1].tree;
+    let finding = |code: &str, node: usize| Finding {
+        code: code.to_string(),
+        line: tree.nodes()[node].line,
+    };
+    let old = said.old.iter().map(|&node| finding("W-HINWEIS-28", node));
+    let idle = said.idle.iter().map(|&node| finding("W-SWAP-01", node));
+    Some(old.chain(idle).collect())
 }
 
 fn in_order(findings: &mut [Finding]) {
@@ -963,7 +1088,12 @@ fn at_its_place(
     reason: &'static str,
 ) -> Stopped {
     let of_a_type = checked.place.filter(|of| of.0 == reason);
+    let of_a_hint = || match reason {
+        part::HINTS => moved::at_which_it_stops(tree),
+        _ => None,
+    };
     let node = scoped.place(reason).or(of_a_type.map(|of| of.1));
+    let node = node.or_else(of_a_hint);
     let at = node.map(|node| Place {
         // A text in quotes is no word, and it can hold more than one line.
         word: tree
@@ -1007,13 +1137,14 @@ fn resolved<'a>(
     }
 }
 
-/// The value of an expression that a script writes, while the wall clock stands like this. It is checked and
-/// computed with the definitions of the program, which has this text and no error, as one more expression behind
-/// it, whose names its module reads (MOD-01).
+/// The value of an expression that a script writes, or one of this type that stands in a definition, while the wall clock
+/// stands like this. It is checked and computed with the definitions of the program, which has this text and no error, as
+/// one more expression behind it, whose names its module reads (MOD-01).
 fn value_beside(
     version: &Version<'_>,
     size: Size,
     value: &source::Written<'_>,
+    of: Option<&Declared>,
     clock: Option<&Setting>,
 ) -> Result<Value, &'static str> {
     let source::Written {
@@ -1022,7 +1153,8 @@ fn value_beside(
     } = *value;
     // To read a large program again can take longer than a tick.
     let hides = (module == block::last_module(version.text)).then_some(&version.modules.hides);
-    let (text, forms, module) = match is_the_same_anywhere(value, hides) {
+    let needs_a_definition = of.is_some_and(Declared::names_a_definition);
+    let (text, forms, module) = match !needs_a_definition && is_the_same_anywhere(value, hides) {
         true => ("", 0, 0),
         false => (version.text, version.tree.tops().len(), module),
     };
@@ -1036,6 +1168,8 @@ fn value_beside(
     let tree = tree.with_values_behind(forms);
     let (tree, mut scoped) = resolved(tree, &program.modules, size)?;
     scoped.faces = version.scoped.faces.clone();
+    // The same definitions have the same numbers beside the value.
+    scoped.of_a_value = of.cloned();
     let (scoped, checked) = check::check(&tree, &program.modules, scoped);
     let node = tree.values()[0];
     // What has a finding, reads, acts or has state is no value of a script. That nothing fixes the type of a `Result`

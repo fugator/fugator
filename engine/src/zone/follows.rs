@@ -56,6 +56,8 @@ impl Says {
 pub(crate) struct Follows {
     /// The zones that the computer says, or why it says none.
     zones: Receiver<Result<Zone, String>>,
+    /// What it has said first, for which somebody has waited already.
+    first: Option<Result<Zone, String>>,
     zone: Option<Zone>,
     /// Whether the last line that set the clock named another one.
     is_new: bool,
@@ -87,6 +89,7 @@ impl Follows {
         });
         Follows {
             zones,
+            first: None,
             zone: None,
             is_new: false,
             set: None,
@@ -94,12 +97,18 @@ impl Follows {
         }
     }
 
+    /// The same once the computer has said its zone, so that no line waits for it.
+    pub(crate) fn once_known(mut self) -> Follows {
+        self.first = self.zones.recv().ok();
+        self
+    }
+
     /// What the line says that sets the wall clock with tick `k` of `show`, if one is to, where the run has begun at
     /// this moment; or why the computer says no zone.
     pub(crate) fn line(&mut self, k: u64, begun: Instant) -> Option<Result<String, String>> {
         // The first time it waits until the computer has said it.
         let first = match self.zone {
-            None => self.zones.recv().ok(),
+            None => self.first.take().or_else(|| self.zones.recv().ok()),
             Some(_) => None,
         };
         for zone in first.into_iter().chain(self.zones.try_iter()) {
@@ -169,6 +178,7 @@ mod tests {
         let (looks, _) = channel();
         let follows = Follows {
             zones,
+            first: None,
             zone: None,
             is_new: false,
             set: None,
@@ -220,6 +230,17 @@ mod tests {
         follows.is_refused();
         assert_eq!(set(&mut follows, &mut ticks, begun).1, Zone::fixed(-7200));
         assert_eq!(follows.line(ticks.next().unwrap(), begun), None);
+    }
+
+    /// Who has waited for its zone beside the ticks holds up no line.
+    #[test]
+    fn a_zone_that_is_known_is_not_waited_for() {
+        let (says, follows) = follows();
+        says.send(Ok(Zone::fixed(3600))).unwrap();
+        let mut follows = follows.once_known();
+        drop(says);
+        let (_, zone) = set(&mut follows, &mut (0..), Instant::now());
+        assert_eq!(zone, Zone::fixed(3600));
     }
 
     #[test]

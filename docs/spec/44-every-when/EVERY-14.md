@@ -108,9 +108,9 @@ def scan_pulse_every(node, scope, owner, facts):
         facts.note('miscounted', node)                   # E-FORM-03 (EVERY-21)
     if wrong_phase:
         facts.note('misphased', node)                    # E-FORM-03 (EVERY-24)
+    facts.note('pulses', node)
     if wrong_count or wrong_phase:
         return apart(node, node.items[1:], scope, owner, facts)
-    facts.note('pulses', node)
     for item in node.items[1:]:
         scan(item, scope, owner, facts)
 

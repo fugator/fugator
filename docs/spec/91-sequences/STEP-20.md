@@ -86,6 +86,42 @@ Ist ein Schritt falsch geschrieben oder dem Prüfer unbekannt, kann er der sein,
 (sequence (stay 1 :for 0.05) (punkte 1))
 ```
 
+An der Stelle eines Lochs könnte ebenfalls einer stehen, aber nur auf dem Weg, auf dem es steht:
+
+```fuga clean value=1,1,1,_ unfinished=1
+(sequence (stay 1 :for 0.05) _)
+```
+
+```fuga finding=E-ABLAUF-03@1 unfinished=1
+(sequence (stay 1 :for 0.02) (if true (stay 2 :for 0.02) _))
+```
+
+```fuga finding=E-ABLAUF-03@1 unfinished=1
+(sequence (stay 1 :for 0.02) (if true _ (send 1 -> p)))
+```
+
+```fuga finding=E-ABLAUF-03@1 unfinished=1
+(sequence (stay 1 :for 0.02) (when true _))
+```
+
+```fuga clean value=1,1,1,_ unfinished=1
+(sequence (stay 1 :for 0.05) (if true _ (stay 2)))
+```
+
+Ist das Loch der Wert, sagt, wer ihn nimmt, ob `()` daraus werden darf ([[TYPE-35]]):
+
+```fuga clean value=_,(),() unfinished=1
+(sequence (stay _ :for 0.02))
+```
+
+```fuga finding=E-ABLAUF-03@1 unfinished=1
+(+ 1 (sequence (stay _ :for 0.02)))
+```
+
+```fuga finding=E-ABLAUF-03@1 unfinished=1
+(count (sequence (stay _ :for 0.02)))
+```
+
 Ist die Zahl hinter `:times` ein Loch, weiß der Ablauf nicht, ob er weitergehen soll, und bleibt vor dem `repeat` ([[STEP-58]]):
 
 ```fuga clean value=_ unfinished=1
@@ -99,7 +135,7 @@ def never_ends(node, facts, hole=False, seen=()):
     """Does every way through this step come to a (stay k) or a repeat without :times, behind which nothing comes? hole is
     the answer at a step that is like a hole."""
     what = role(node, facts)
-    if what == 'unknown':
+    if what == 'unknown' and ways(node, facts) is None:
         return hole
     if what == 'waits':
         return node.items[0].text == 'stay' and not {':for', ':until'} & set(waiting_parts(node)[1])
@@ -123,7 +159,11 @@ def steps_of(place, facts):
 
 @rule('STEP-20')
 def value_sequence_ends(facts):
-    for s, steps in sequences(facts):
-        if type_given(s, facts) not in (UNIT_TYPE, ANY) and not any(never_ends(e, facts, True) for e in s.items[1:]):
-            yield Finding('E-ABLAUF-03', s.line, 'der Ablauf gibt Werte und kann enden; welcher Wert gilt danach?')
+    return typed_findings(facts, 'E-ABLAUF-03')
+
+
+def value_that_ends(s, typ, t):
+    """The type of a sequence is known, or the checker tries what a hole may be (TYPE-35)."""
+    if seen(typ, t) not in (UNIT_TYPE, ANY) and not any(never_ends(e, t.facts, True) for e in s.items[1:]):
+        t.found['E-ABLAUF-03', s.path] = Finding('E-ABLAUF-03', s.line, 'der Ablauf gibt Werte und kann enden; welcher Wert gilt danach?')
 ```

@@ -80,3 +80,11 @@ Ohne den Aufruf liest die Methode nichts und ist umgebungsfrei; `(pruef 1)` ergi
   (pruef [x] (< 0 x)))
 (pruef 1)
 ```
+
+Liest sie das Bit eines Elements ([[EACH-39]]), ist es ein Fehler und nicht zwei:
+
+```fuga finding=E-FREI-01@2
+(definterface M [t] (l [(x t)] -> Bool))
+(instance M Float (l [x] (first! (for-each [k [1.0 2.0]] (entered?)))))
+1
+```

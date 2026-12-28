@@ -1,6 +1,7 @@
 //! What `draw` draws (`77-draw`): the triangles of a mesh, once for each instance (DRAW-26, DRAW-29).
 
-use super::vertex::{between, places};
+use super::fragment::{Hits, Learns};
+use super::vertex::{between, numbers, places};
 use crate::column::Data;
 use crate::draw::{self, Band, Hit, Rays, Shape, Triangle};
 use crate::scope::Says;
@@ -102,6 +103,23 @@ impl Triangles {
 
     /// What `:fragment` gets for these texels: the vertex there and the instance (DRAW-34, DRAW-35).
     pub(super) fn fragments(&self, band: &Band, shapes: &[Shape], rays: &Rays) -> Vec<Data> {
+        let hits = self.hits(band, shapes, rays);
+        vec![
+            between(&self.vertices, &hits.corners),
+            self.instances.pick(&hits.elements),
+        ]
+    }
+
+    /// The vertices from which a device computes that, how many each instance has, and the instances.
+    pub(super) fn for_a_device(&self) -> (Learns<'_>, usize, &Data) {
+        (
+            Learns::AVertex(&self.vertices),
+            self.of_each,
+            &self.instances,
+        )
+    }
+
+    pub(super) fn hits(&self, band: &Band, shapes: &[Shape], rays: &Rays) -> Hits {
         let of_each = self.of_each / 3;
         let shape = |hit: &Hit| hit.shape as usize;
         let row = |hit: &Hit| {
@@ -112,12 +130,28 @@ impl Triangles {
             let first = instance * self.of_each + 3 * triangle_there;
             (first, triangle.shares(band.texel(hit), rays))
         };
-        let rows: Vec<_> = band.hits.iter().map(row).collect();
-        let instances: Vec<usize> = band.hits.iter().map(|hit| shape(hit) / of_each).collect();
-        vec![
-            between(&self.vertices, &rows),
-            self.instances.pick(&instances),
-        ]
+        let instances = band.hits.iter().map(|hit| shape(hit) / of_each);
+        Hits {
+            corners: band.hits.iter().map(row).collect(),
+            points: Vec::new(),
+            elements: instances.collect(),
+        }
+    }
+
+    /// For each triangle in their order the colours of its corners, which mix to that of a texel without `:fragment`
+    /// (DRAW-39).
+    pub(super) fn colors_of_the_corners(&self) -> Vec<[[f32; 4]; 3]> {
+        if self.count == 0 || self.of_each == 0 {
+            // What has no vertex has no colours either.
+            return Vec::new();
+        }
+        let colors = self.vertices.field("color").and_then(numbers);
+        let colors = colors.expect("the checker sees it (DRAW-39)");
+        let color = |vertex: usize| std::array::from_fn(|part| colors[part][vertex]);
+        let instances = (0..self.count).map(|instance| instance * self.of_each);
+        let first = |begin| (0..self.of_each / 3).map(move |triangle| begin + 3 * triangle);
+        let corners = |first| [first, first + 1, first + 2].map(color);
+        instances.flat_map(first).map(corners).collect()
     }
 
     /// The value of a texel without `:fragment` (DRAW-39).

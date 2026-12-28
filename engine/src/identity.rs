@@ -6,6 +6,7 @@ use std::hash::Hasher;
 use std::sync::Arc;
 
 use crate::Value;
+use crate::bytes::{In, InBytes, Out, Puts, in_bytes};
 use crate::civil::Civil;
 use crate::library::Vector;
 use crate::scope::Declared;
@@ -58,10 +59,7 @@ impl Maker {
     pub(crate) fn declared(self) -> Declared {
         match self {
             Maker::Random | Maker::HashFloat => Declared::Float,
-            Maker::RandomVector(count) => Declared::Vector(Vector {
-                of_int: false,
-                count,
-            }),
+            Maker::RandomVector(count) => Declared::Vector(Vector::new(false, count)),
             Maker::NewId | Maker::IdOf | Maker::EventId => Declared::Id,
             Maker::Hash => Declared::Int,
         }
@@ -134,6 +132,25 @@ impl Id {
     /// What it comes from: where and when it was made, and the arguments.
     pub(crate) fn parts(&self) -> (Option<&Made>, &[Value]) {
         (self.0.made.as_ref(), &self.0.from)
+    }
+}
+
+in_bytes!(Made {
+    run,
+    site,
+    tick,
+    elements
+});
+in_bytes!(Parts { made, from });
+
+/// An `Id` that is made of others holds them, and these others, and so on: each once.
+impl InBytes for Id {
+    fn puts(&self, out: &mut Out) -> Puts {
+        out.once(Arc::as_ptr(&self.0), |out| self.0.puts(out))
+    }
+
+    fn takes(from: &mut In<'_>) -> Option<Id> {
+        from.once(|from| Parts::takes(from).map(|parts| Id(Arc::new(parts))))
     }
 }
 
@@ -241,6 +258,7 @@ pub(crate) fn words_of(value: &Value, word: &mut dyn FnMut(u32)) {
         // A vector is its components, one after the other.
         Value::Vector(components) => components.iter().for_each(|of| words_of(of, word)),
         Value::Unit
+        | Value::Stereo(_)
         | Value::Id(_)
         | Value::Events(_)
         | Value::List(_)
