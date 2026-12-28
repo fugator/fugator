@@ -89,19 +89,36 @@ impl Edge {
         // A power of two changes no digit.
         let size = way[0].abs().max(way[1].abs());
         let scale = 2.0f64.powi(-(size.log2().floor() as i32));
+        // An end lies on the edge, and any other place only as near as its digits go.
+        let beside = |place: Place, end: Place| {
+            let [x, y] = [0, 1].map(|n| f64::from(place[n]) - f64::from(end[n]));
+            ((way[0] * y - way[1] * x) * scale) as f32
+        };
+        let ends = [(from, meets[0]), (to, meets[1])];
+        let places = ends.map(|(end, meets)| {
+            let [x, y] = near(end, meets);
+            [x, y, beside([x, y], end)]
+        });
         Halves::Both(Half {
             normal: [-way[1] * scale, way[0] * scale].map(|x| x as f32),
-            places: [near(from, meets[0]), near(to, meets[1])],
+            places,
             is_turned,
             holds: self.holds,
         })
     }
 
-    /// How far a place lies from it, nearly, along the side of the target that lies more across it.
-    fn apart(&self, [x, y]: Place) -> f64 {
-        let [across, down, rest] = self.near;
-        let of = across * f64::from(x) + down * f64::from(y) + rest;
-        (of / across.abs().max(down.abs())).abs()
+    /// Whether a place lies so near it that the steps of GPU-92 in binary32 may see it on the other side: each of its two
+    /// products may be off by the last digit of both its factors and by its own, and so may their difference.
+    fn is_near(&self, [x, y]: Place) -> bool {
+        let before = |a: Place, b: Place| a[0] < b[0] || a[0] == b[0] && a[1] < b[1];
+        let (a, b) = match before(self.to, self.from) {
+            true => (self.to, self.from),
+            false => (self.from, self.to),
+        };
+        let way = |n: usize, to: f32| f64::from(to) - f64::from(a[n]);
+        let products = [way(0, b[0]) * way(1, y), way(1, b[1]) * way(0, x)];
+        let size = products[0].abs() + products[1].abs();
+        (products[0] - products[1]).abs() <= size * 4.0 * f64::from(f32::EPSILON)
     }
 
     /// Nearly where a level line through this row meets it.
@@ -160,13 +177,14 @@ pub(super) enum Halves {
 }
 
 /// An edge that parts the target. A place lies on its inner side where the product of `normal` with the way there from the
-/// nearer one of `places` is above 0, or below it where the edge is turned; where it is 0, `holds` says it. For two
-/// triangles at one edge the numbers are the same: they come from its ends in the same order.
+/// nearer one of `places`, and what that one has more, are above 0 together, or below it where the edge is turned; where they
+/// are 0, `holds` says it. For two triangles at one edge the numbers are the same: they come from its ends in the same order.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Half {
     pub(super) normal: Place,
-    /// Two places on it, its ends as far as they lie near the target.
-    pub(super) places: [Place; 2],
+    /// Two places at it, its ends as far as they lie near the target, and for each the product of `normal` with the way from
+    /// the edge to it.
+    pub(super) places: [[f32; 3]; 2],
     pub(super) is_turned: bool,
     pub(super) holds: bool,
 }
@@ -269,10 +287,11 @@ impl Polygon {
         (!self.edges.is_empty()).then_some(halves)
     }
 
-    /// Whether a place lies so near one of the edges, but on the inner side of all others or as near to them.
-    pub(super) fn is_near_an_edge(&self, at: Place, near: f64) -> bool {
+    /// Whether a place lies so near one of the edges that rounding may bring it to the other side, but on the inner side of
+    /// all others or as near to them (GPU-90, GPU-92).
+    pub(super) fn is_near_an_edge(&self, at: Place) -> bool {
         let mut edges = self.edges.iter();
-        let is_near = |edge: &Edge| edge.apart(at) <= near;
+        let is_near = |edge: &Edge| edge.is_near(at);
         self.edges.iter().any(is_near)
             && edges.all(|edge| is_near(edge) || edge.inside(at[0], at[1]))
     }

@@ -100,13 +100,24 @@ impl Dice {
     }
 
     fn mesh(&mut self, axes: usize) -> String {
+        if self.one_in(40) {
+            return "(mesh (list V))".to_string();
+        }
         let mut corners = Vec::new();
         if self.one_in(2) {
             let sides = [self.between(0.5, 4.0), self.between(0.5, 3.0)];
             corners = self.net(axes, sides);
         } else {
-            for _ in 0..3 * (1 + self.below(9)) {
-                corners.push((self.point(axes), self.color()));
+            for _ in 0..1 + self.below(9) {
+                let [a, b, mut c] = [0; 3].map(|_| self.point(axes));
+                if self.one_in(3) {
+                    // A thin one: its third corner lies nearly on the line through the others.
+                    let (s, off) = (self.between(-1.0, 2.0), self.one_of(&[1e-6, 1e-4, 1e-2]));
+                    for (n, x) in c.iter_mut().enumerate() {
+                        *x = a[n] + (b[n] - a[n]) * s + self.between(-off, off);
+                    }
+                }
+                corners.extend([a, b, c].map(|at| (at, self.color())));
             }
             if self.one_in(6) {
                 // One without an area.
@@ -193,6 +204,51 @@ impl Dice {
         let corners = self.triangles(&points, cells);
         let text = program(2, &format!("(draw {} :blend :add)", mesh(&corners)));
         (text, sides.map(|side| side as u32))
+    }
+
+    /// Lines across the whole target, some of them wider than it, in groups of one shape each, of which some parts let
+    /// through what others cover. With the size that it is for.
+    pub fn groups(&mut self) -> (String, [u32; 2]) {
+        let mut lines = String::from("[");
+        for _ in 0..2 + self.below(6) {
+            let ends = [-9.0, 9.0].map(|x| vector(&[x, self.between(-1.2, 1.2)]));
+            let [from, to] = &ends;
+            let width = self.between(0.2, 1.5) * self.one_of(&[1.0, 5.0]);
+            let (color, id) = (self.color(), self.below(3));
+            let _ = write!(
+                lines,
+                " (S :curve (curve [{from} {from} {to} {to}]) :width {width:.6} :color {color} :id {id})"
+            );
+        }
+        let text = program(2, &format!("(draw-strokes {lines}])"));
+        let sides = [40 + self.below(80), 40 + self.below(80)];
+        (text, sides.map(|side| side as u32))
+    }
+
+    /// A floor of triangles with one colour under a camera that sees nothing else, though some of them go on behind it. With
+    /// the size that it is for.
+    pub fn floor(&mut self) -> (String, [u32; 2]) {
+        const CELLS: usize = 7;
+        let color = self.color();
+        let mut points = Vec::new();
+        for z in 0..=CELLS {
+            for x in 0..=CELLS {
+                let place = [x, z].map(|n| 3.0 * (n as f64 - CELLS as f64 / 2.0));
+                let [x, z] = place.map(|at| at + self.between(-0.7, 0.7));
+                points.push((vec![x, 0.0, z], color.clone()));
+            }
+        }
+        let corners = self.triangles(&points, [CELLS; 2]);
+        let target = [self.between(-1.0, 1.0), 0.0, self.between(0.2, 1.0)];
+        let camera = format!(
+            "(camera :eye (vec3 0.0 1.0 0.0) :target {} :up (vec3 0.0 1.0 0.0) :fov {:.6} :near {:.6} :far 30.0)",
+            vector(&target),
+            self.between(5.0, 30.0),
+            self.between(0.1, 0.8)
+        );
+        let drawn = format!("(draw {} :blend :add :camera {camera})", mesh(&corners));
+        let sides = [20 + self.below(60), 20 + self.below(40)];
+        (program(3, &drawn), sides.map(|side| side as u32))
     }
 
     /// A program that draws, and the size that it is for.

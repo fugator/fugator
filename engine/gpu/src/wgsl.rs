@@ -340,8 +340,8 @@ fn beyond(x: f32) -> bool { return (bitcast<u32>(x) & 0x7f800000u) == 0x7f800000
 /// The shader that draws a [`fugator::drawing::Sheet`]. Its results are a colour in binary16 for each texel, first the red
 /// of all of them.
 pub(crate) fn drawing() -> String {
-    let shader = include_str!("draw.wgsl");
-    format!("{BUFFERS}const TILE = {TILE}u;\n{HALF}{shader}")
+    let [exact, shader] = [include_str!("exact.wgsl"), include_str!("draw.wgsl")];
+    format!("{BUFFERS}const TILE = {TILE}u;\n{HALF}{exact}{shader}")
 }
 
 /// A shader that computes the kernel for every lane. One buffer holds first two 0, then the values

@@ -26,10 +26,11 @@ fn in_texel(n: u32) -> vec2u { return vec2u(n % 4u, n / 4u); }
 // with the sum would round one of them and not the other, and that keeps `rounded` from it.
 fn height_over(edge: u32, at: vec2f) -> f32 {
   let normal = vec2f(number(edge), number(edge + 1u));
-  let a = at - vec2f(number(edge + 2u), number(edge + 3u));
-  let b = at - vec2f(number(edge + 4u), number(edge + 5u));
+  // The ways from two places at the edge, each with what lies between that place and the edge.
+  let a = vec3f(at - vec2f(number(edge + 2u), number(edge + 3u)), number(edge + 4u));
+  let b = vec3f(at - vec2f(number(edge + 5u), number(edge + 6u)), number(edge + 7u));
   let way = select(a, b, abs(b.x) + abs(b.y) < abs(a.x) + abs(a.y));
-  return rounded(normal.x * way.x) + rounded(normal.y * way.y);
+  return rounded(rounded(normal.x * way.x) + rounded(normal.y * way.y)) + way.z;
 }
 
 // The probes that a triangle covers.
@@ -46,9 +47,9 @@ fn by_a_triangle(part: u32, texel: vec2u) -> u32 {
   var probes = ALL;
   let edges = given[part + 1u];
   for (var k = 0u; k < edges && probes != 0u; k++) {
-    let edge = part + 30u + 7u * k;
-    let is_turned = (given[edge + 6u] & 1u) != 0u;
-    let holds = (given[edge + 6u] & 2u) != 0u;
+    let edge = part + 30u + 9u * k;
+    let is_turned = (given[edge + 8u] & 1u) != 0u;
+    let holds = (given[edge + 8u] & 2u) != 0u;
     // The probes lie within 3/8 of a texel from its middle, so they lie on one side with it where it is farther away.
     let height = height_over(edge, middle);
     if abs(height) > abs(number(edge)) * room.x + abs(number(edge + 1u)) * room.y {
@@ -68,17 +69,21 @@ fn by_a_triangle(part: u32, texel: vec2u) -> u32 {
 
 // The colour of a triangle where the ray through the middle of a texel meets its plane (DRAW-35).
 fn of_a_triangle(part: u32, texel: vec2u) -> vec4f {
-  let middle = ray(texel, vec2u(4u, 4u));
+  let middle = stays(ray(texel, vec2u(4u, 4u)));
   let normal = three(part + 5u);
   let eye = three(6u);
-  let depth = dot(normal, three(part + 2u) - eye) / dot(normal, middle);
-  let at = eye + middle * depth;
+  let depth = ratio(product(normal, stays(three(part + 2u) - eye)), product(normal, middle));
+  let at = stays(eye + stays(middle * depth));
   let whole = number(part + 8u);
-  let a = three(part + 9u) - at;
-  let b = three(part + 12u) - at;
-  let c = three(part + 15u) - at;
-  let shares = vec3f(dot(normal, cross(b, c)), dot(normal, cross(c, a)), dot(normal, cross(a, b))) / whole;
-  return four(part + 18u) * shares.x + four(part + 22u) * shares.y + four(part + 26u) * shares.z;
+  let a = stays(three(part + 9u) - at);
+  let b = stays(three(part + 12u) - at);
+  let c = stays(three(part + 15u) - at);
+  let shares = vec3f(
+    ratio(product(normal, crossed(b, c)), whole),
+    ratio(product(normal, crossed(c, a)), whole),
+    ratio(product(normal, crossed(a, b)), whole),
+  );
+  return between(shares, four(part + 18u), four(part + 22u), four(part + 26u));
 }
 
 // A straight piece of a stroke: its ends as seen from the eye, and its widths there.
@@ -87,44 +92,6 @@ struct Piece {
   b: vec3f,
   wide_a: f32,
   wide_b: f32,
-}
-
-// The gap between the piece and the ray at these places on them (DRAW-52).
-fn gap_at(piece: Piece, ray: vec3f, s: f32, t: f32) -> f32 {
-  let from_eye = piece.a + (piece.b - piece.a) * s - three(6u);
-  let apart = from_eye - ray * t;
-  let half = (piece.wide_a + (piece.wide_b - piece.wide_a) * s) * 0.5;
-  return dot(apart, apart) - half * half;
-}
-
-// Whether the least gap is at most 0 (DRAW-53, ADR-0094 P22 no. 5).
-fn meets(piece: Piece, ray: vec3f) -> bool {
-  let near = number(9u);
-  let far = number(10u);
-  let to = piece.a - three(6u);
-  let along = piece.b - piece.a;
-  let half = piece.wide_a * 0.5;
-  let grows = (piece.wide_b - piece.wide_a) * 0.5;
-  let ss = dot(along, along) - grows * grows;
-  let gs = dot(to, along) - half * grows;
-  let st = -dot(along, ray);
-  let tt = dot(ray, ray);
-  let gt = -dot(to, ray);
-  if ss > 0.0 {
-    let whole = ss * tt - st * st;
-    if whole > 0.0 {
-      let s = (st * gt - tt * gs) / whole;
-      let t = (st * gs - ss * gt) / whole;
-      if s >= 0.0 && s <= 1.0 && t >= near && t <= far { return gap_at(piece, ray, s, t) <= 0.0; }
-    }
-  }
-  if gap_at(piece, ray, 0.0, clamp(-gt / tt, near, far)) <= 0.0 { return true; }
-  if gap_at(piece, ray, 1.0, clamp(-(st + gt) / tt, near, far)) <= 0.0 { return true; }
-  if ss > 0.0 {
-    if gap_at(piece, ray, clamp(-(st * near + gs) / ss, 0.0, 1.0), near) <= 0.0 { return true; }
-    if gap_at(piece, ray, clamp(-(st * far + gs) / ss, 0.0, 1.0), far) <= 0.0 { return true; }
-  }
-  return false;
 }
 
 // Those of these probes that a piece covers. What the ray through the middle says of all of them, `bound.rs` says why.
@@ -149,7 +116,8 @@ fn by_a_piece(at: u32, texel: vec2u, middle: vec3f, open: u32) -> u32 {
   }
   var probes = 0u;
   for (var n = 0u; n < 16u; n++) {
-    if (open & (1u << n)) != 0u && meets(piece, ray(texel, in_texel(n))) { probes |= 1u << n; }
+    if (open & (1u << n)) == 0u { continue; }
+    if is_met(piece, ray(texel, in_texel(n))) { probes |= 1u << n; }
   }
   return probes;
 }
@@ -157,7 +125,7 @@ fn by_a_piece(at: u32, texel: vec2u, middle: vec3f, open: u32) -> u32 {
 // How a colour mixes into what a probe holds (DRAW-43).
 fn mixed(onto: vec4f, value: vec4f) -> vec4f {
   switch given[5] {
-    case 0u: { return value + onto * (1.0 - value.a); }
+    case 0u: { return all_stay(value + all_stay(onto * rounded(1.0 - value.a))); }
     case 1u: { return onto + value; }
     case 2u: { return select(value, onto, value < onto); }
     default: { return value; }

@@ -320,6 +320,8 @@ all slots but `:fragment`, and cuts curves into pieces; then it says for each ti
 which pieces can cover something there, by the bounds above, and which cover all of it (`src/draw/sheet.rs`). The device
 asks only for probes near an edge, and mixes. There a probe may lie on the other side of an edge than on the CPU (GPU-90),
 but two triangles at one edge never leave a gap (GPU-94). What the picture is drawn into and the picture stay on the device.
+To cover a texel there counts no steps, so with a device a picture can come out where the CPU alone stops at its steps.
+What a device gets has an end of its own, eight million words of lists for the tiles; what needs more, the CPU draws.
 All other drawings the CPU draws, too: those with `:fragment` or `:depth`, texts, strokes whose colour changes, and what
 is too large for the device or for a number of binary32. Then what is drawn into comes from the device before that, and so
 does a raster that a slot reads, and the picture goes to the device where a kernel reads it. That way costs time for each

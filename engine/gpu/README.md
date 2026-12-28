@@ -23,6 +23,7 @@ Cargo.toml          wgpu with Vulkan, Direct3D 12 and Metal; no other crate from
 src/kernel.rs       a kernel: the steps every lane goes through, each with its type
 src/wgsl.rs         a kernel as WGSL
 src/draw.wgsl       the shader that draws
+src/exact.wgsl      its steps to the edge of a stroke, each rounded as on the CPU
 src/watch.rs        where the shader looks whether a number that a texel needs is finite
 src/gpu.rs          the devices wgpu finds, and one kernel or one drawing run on one of them
 src/card.rs         what lies on a device: buffers that are used again, and rasters that stay there
@@ -85,11 +86,11 @@ with the driver of Mesa in software, whose GPU is the same processors; bringing 
 
 | | 1280 × 720 | with the GPU | 1920 × 1080 | with the GPU |
 | --- | --- | --- | --- | --- |
-| 500 triangles | 69 ms | 45 ms | 147 ms | 77 ms |
-| 20 strokes of 100 points | 134 ms | 100 ms | 240 ms | 159 ms |
+| 500 triangles | 71 ms | 55 ms | 148 ms | 98 ms |
+| 20 strokes of 100 points | 135 ms | 126 ms | 240 ms | 204 ms |
 
-200 such strokes at 1920 × 1080 take half a second on both, on the GPU nearly all of it in the shader. No graphics card
-was measured yet (ADR-0118).
+200 such strokes at 1920 × 1080 take half a second on the CPU, and 0.8 seconds with the GPU, nearly all of it in the shader.
+About a seventh of the time goes into rounding as the CPU does. No graphics card was measured yet (ADR-0118).
 
 The engine holds a raster by what the device gave for it and never by a place in memory, and as long as one
 holds it, its buffer is given to no other pass. After that the buffer is free, and the next pass that needs
@@ -167,6 +168,13 @@ more, since Windows made `1` of `(/ x x)`, also where `x` is 0. A literal and a 
 in two ways, since Mesa sees through two that are alike in the branches of an `if`: it made `-0.0` of the
 `(float 0)` in `(if c (float 0) -1.0)`. What that costs on a graphics card is not measured.
 
+The shader that draws hides the steps that say on which side of an edge a probe lies, which colour a triangle has in a
+texel, and how colours mix (`src/exact.wgsl`, and `height_over` and `mixed` in `src/draw.wgsl`). It also divides as the CPU
+does, which WGSL lets be off by some last digits. So a colour has the bits of the CPU, and a probe at the edge of a stroke
+lies on the same side as there. Two hidings in a row take each other back: Mesa made `b` of `a + (b - a) * 1.0`, so a number
+that the shader itself names is hidden, too. What is not hidden only says that a whole texel is far from an edge, and the
+bounds for that have room for it.
+
 ## The comparison with the CPU
 
 `tests/operators.rs` gives each computation, over the operators and the names of the library, to the GPU
@@ -184,11 +192,11 @@ Of a function that the CPU rounds exactly the GPU has to give the bits of its ow
 computes in Rust; the run goes on with what the CPU gives. `tests/functions.rs` gives each of these functions
 half a million numbers.
 
-`tests/drawings.rs` draws random triangles and strokes on the GPU and on the CPU. There the same bits are not asked for:
-a texel may be another one where one of its probes lies within 2⁻²⁰ of the picture from an edge (GPU-90), a channel may
-have another last digit, and nothing else. `Compared` counts these by themselves. With the driver of Mesa in software 3
-of 4 217 422 texels had a probe on the other side of an edge, and 369 another last digit. A net of triangles that share
-their edges has no texel of the first kind.
+`tests/drawings.rs` draws random triangles and strokes (`../tests/shared/scenes.rs`) on the GPU and on the CPU. There a
+texel may be another one where one of its probes lies so near the edge of a triangle that GPU-92 lets it flip, on a graphics
+card a channel may have another last digit, and nothing else. `Compared` counts these by themselves. Of
+10.8 million texels, in 2 500 scenes, 1 000 groups, 500 nets and 500 floors, the driver of Mesa in software gave 3 another
+colour, each near the edge of a triangle, and all others the same bits.
 
 `compare` says how many programs reach the GPU, and at which reasons the engine stops before. A stop that
 only the GPU has counts as a difference, but for the parts it still lacks, which `compare` names with

@@ -123,6 +123,10 @@ impl Triangles {
     /// For each triangle in their order the colours of its corners, which mix to that of a texel without `:fragment`
     /// (DRAW-39).
     pub(super) fn colors_of_the_corners(&self) -> Vec<[[f32; 4]; 3]> {
+        if self.count == 0 || self.of_each == 0 {
+            // What has no vertex has no colours either.
+            return Vec::new();
+        }
         let colors = self.vertices.field("color").and_then(numbers);
         let colors = colors.expect("the checker sees it (DRAW-39)");
         let color = |vertex: usize| std::array::from_fn(|part| colors[part][vertex]);

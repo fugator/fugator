@@ -1,6 +1,6 @@
 //! What a GPU draws beside what the CPU draws (ADR-0184 sentence 3). What a drawing shows is not stated here (AGENTS.md
 //! rule 30), only how far the two may lie apart: a probe near an edge may lie on its other side (GPU-90), and a colour may
-//! have another last digit (AN-03).
+//! have another last digit (AN-03). A GPU made of software gives each colour to the bit, as every step to it rounds alike.
 
 #[path = "shared/gpus.rs"]
 mod gpus;
@@ -18,9 +18,11 @@ use scenes::Dice;
 /// How many random programs each test draws.
 const SCENES: u64 = 250;
 
-/// Draws all of these on every GPU; the GPU leaves none to the CPU and gives no texel another colour that nothing explains.
+/// Draws all of these on every GPU; the GPU leaves none to the CPU and gives no texel another colour that nothing explains,
+/// and one made of software none with another last digit.
 fn compared(scenes: impl Fn(u64) -> (String, [u32; 2])) -> Vec<Compared> {
     let gpus = gpus().into_iter().map(|gpu| {
+        let is_software = gpu.is_software();
         let mut compared = Compared::on(gpu);
         for seed in 1..=SCENES {
             let (text, [width, height]) = scenes(seed);
@@ -35,6 +37,7 @@ fn compared(scenes: impl Fn(u64) -> (String, [u32; 2])) -> Vec<Compared> {
             assert_eq!(compared.drawn.other, 0, "{seed}, {width}x{height}: {text}");
         }
         println!("{}", compared.counted());
+        assert!(!is_software || compared.drawn.rounded == 0);
         compared
     });
     gpus.collect()
@@ -53,7 +56,17 @@ fn a_gpu_draws_what_the_cpu_draws() {
 /// either would show, though every probe near an edge may lie on its other side.
 #[test]
 fn there_is_no_gap_at_a_common_edge() {
-    for Compared { drawn, .. } in compared(|seed| Dice::new(seed).closed_net()) {
+    for net in [Dice::closed_net, Dice::floor] {
+        for Compared { drawn, .. } in compared(|seed| net(&mut Dice::new(seed))) {
+            assert_eq!(drawn.near_an_edge, 0, "{drawn:?}");
+        }
+    }
+}
+
+/// DRAW-58: of a shape that covers a whole tile something before it still shows where its last part there lets that through.
+#[test]
+fn what_shows_through_a_part_of_a_group_is_there() {
+    for Compared { drawn, .. } in compared(|seed| Dice::new(seed).groups()) {
         assert_eq!(drawn.near_an_edge, 0, "{drawn:?}");
     }
 }

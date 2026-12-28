@@ -6,6 +6,7 @@
 
 use std::borrow::Cow;
 use std::ops::Range;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use super::bound::Certain;
@@ -29,7 +30,8 @@ const BEFORE_ALL: usize = 16;
 ///   rays there: four numbers each;
 /// - the parts of all shapes, of which a tile says where they begin. A triangle: 1, how many edges it has, a point of its
 ///   plane, the normal, the square of its length, its three corners, their three colours, and each edge with its normal, two
-///   places, and in one word whether it is turned and whether it holds. A stroke: 0 and its colour;
+///   places with what lies between each and the edge, and in one word whether it is turned and whether it holds. A stroke:
+///   0 and its colour;
 /// - its straight pieces, of which a tile says where they begin: eleven numbers each ([`super::tube::Tube::numbers`]);
 /// - for each tile the word where its list begins, and one where the last one ends;
 /// - these lists. For each part that can cover something in a tile, one shape after the other and of one shape the last part
@@ -49,11 +51,14 @@ const WHOLE: u32 = 1 << 30;
 /// away that computes for seconds at once: what is more the CPU draws, which counts its steps.
 const MOST: usize = 1 << 23;
 
+/// How many words a list takes for a part beside those for its pieces.
+const OF_AN_ENTRY: usize = 2;
+
 /// Beyond this a place in the space of the target has no digits left for a texel.
 const FARTHEST: f32 = 16777216.0;
 
-/// Sixteen times what a number of binary32 is off by when it is rounded: more than the steps of a device to a place near
-/// an edge add up to (AN-03).
+/// Sixteen times what a number of binary32 is off by when it is rounded: more than a piece moves whose ends come to lie in
+/// one place ([`Tube::or_a_point`]).
 const OFF: f64 = 1.0 / 1048576.0;
 
 /// What is drawn, and onto what.
@@ -66,6 +71,18 @@ pub(crate) struct Drawn<'a> {
     pub(crate) blend: Blend,
     /// The colour of all texels before, if they have one.
     pub(crate) before: Option<[f32; 4]>,
+}
+
+/// What is left of the words that the lists may take, for all threads together.
+struct Room(AtomicUsize);
+
+impl Room {
+    /// Takes so many of them; none where they are not there.
+    fn take(&self, words: usize) -> Option<()> {
+        let rest = |left: usize| left.checked_sub(words);
+        let all = Ordering::Relaxed;
+        self.0.try_update(all, all, rest).ok().map(|_| ())
+    }
 }
 
 /// The tiles that a part of a shape can cover something in.
@@ -131,14 +148,14 @@ impl Drawn<'_> {
             let mut waiting = waiting.lock().unwrap_or_else(PoisonError::into_inner);
             waiting.next()
         };
+        let room = Room(AtomicUsize::new(MOST));
         let work = || -> Option<Vec<(usize, Vec<Reached>)>> {
             let mut all = Vec::new();
-            let mut left = MOST;
             while let Some((number, shape)) = next() {
                 let reached = match shape {
-                    Shape::Triangle(triangle) => vec![self.by_a_triangle(triangle)?],
+                    Shape::Triangle(triangle) => vec![self.by_a_triangle(triangle, &room)?],
                     Shape::Strokes(strokes) => {
-                        let reached = strokes.iter().map(|of| self.by_a_stroke(of, &mut left));
+                        let reached = strokes.iter().map(|of| self.by_a_stroke(of, &room));
                         reached.collect::<Option<_>>()?
                     }
                     Shape::Letters(_) => return None,
@@ -170,12 +187,14 @@ impl Drawn<'_> {
             (0..MIDDLE).map(|probe| (rays.place(texel, probe), rays.ray(texel, probe)));
         probes.any(|(place, ray)| {
             self.shapes.iter().any(|shape| match shape {
-                Shape::Triangle(triangle) => triangle.seen.is_near_an_edge(place, OFF),
+                Shape::Triangle(triangle) => triangle.seen.is_near_an_edge(place),
                 Shape::Strokes(strokes) => {
                     let mut tubes = strokes.iter().flat_map(|stroke| &stroke.tubes);
                     let is_here = |of: Range<usize>, n: usize| of.contains(&texel[n]);
+                    // With any other piece the device takes the steps of the CPU.
                     tubes.any(|tube| {
-                        is_here(tube.columns(), 0)
+                        !tube.is_certain()
+                            && is_here(tube.columns(), 0)
                             && is_here(tube.rows(), 1)
                             && tube.is_near_the_edge(&rays.view, ray, OFF)
                     })
@@ -185,7 +204,7 @@ impl Drawn<'_> {
         })
     }
 
-    fn by_a_triangle(&self, triangle: &Triangle) -> Option<Reached> {
+    fn by_a_triangle(&self, triangle: &Triangle, room: &Room) -> Option<Reached> {
         let mut reached = Reached::default();
         let seen = &triangle.seen;
         if !seen.lies_within(FARTHEST) {
@@ -198,6 +217,7 @@ impl Drawn<'_> {
                 None => reached.tiles.push((tile, Some(0))),
             }
         }
+        room.take(OF_AN_ENTRY * reached.tiles.len())?;
         Some(reached)
     }
 
@@ -227,7 +247,7 @@ impl Drawn<'_> {
         tubes.collect::<Option<_>>().map(Cow::Owned)
     }
 
-    fn by_a_stroke(&self, stroke: &Stroke, left: &mut usize) -> Option<Reached> {
+    fn by_a_stroke(&self, stroke: &Stroke, room: &Room) -> Option<Reached> {
         let mut reached = Reached::default();
         let all = self.tubes(stroke)?;
         let tubes = || {
@@ -251,6 +271,7 @@ impl Drawn<'_> {
                 continue;
             }
             let certain = tube.of_a_tile(self.rays, TILE);
+            let before = found.len();
             for row in of_rows {
                 for column in of_columns.clone() {
                     let tile = (row - rows.start) * across + column - columns.start;
@@ -267,11 +288,8 @@ impl Drawn<'_> {
                     }
                 }
             }
-            if found.len() > *left {
-                return None;
-            }
+            room.take(found.len() - before)?;
         }
-        *left -= found.len();
         // Where the pieces of each tile begin.
         let mut next = vec![0; counts.len()];
         let mut sum = 0;
@@ -285,6 +303,7 @@ impl Drawn<'_> {
                 reached.tiles.push((tile as u32, *count));
             }
         }
+        room.take(OF_AN_ENTRY * reached.tiles.len())?;
         reached.pieces = vec![0; sum as usize];
         for (tile, piece) in found {
             if counts[tile as usize].is_some() {
@@ -333,7 +352,7 @@ impl Drawn<'_> {
                     words.extend(numbers.map(|x| x.to_bits()));
                     for half in halves {
                         let [a, b] = half.places;
-                        let numbers = [half.normal, a, b].concat();
+                        let numbers = [&half.normal[..], &a, &b].concat();
                         words.extend(numbers.into_iter().map(f32::to_bits));
                         words.push(u32::from(half.is_turned) | u32::from(half.holds) << 1);
                     }
@@ -395,6 +414,8 @@ struct List {
     /// The shape whose parts come now, and where they begin in it.
     shape: u32,
     begins: usize,
+    /// Whether something shows through one of its parts so far.
+    shows: bool,
     /// Where the last shape begins that hides all before it, and where the list ends.
     from: usize,
     to: usize,
@@ -417,6 +438,7 @@ fn entries(parts: &[Part], tiles: usize, mut put: impl FnMut(Entry<'_>)) -> Vec<
     let empty = List {
         shape: u32::MAX,
         begins: 0,
+        shows: false,
         from: 0,
         to: 0,
     };
@@ -427,10 +449,13 @@ fn entries(parts: &[Part], tiles: usize, mut put: impl FnMut(Entry<'_>)) -> Vec<
             let is_first = list.shape != part.shape;
             if is_first {
                 (list.shape, list.begins) = (part.shape, list.to);
+                list.shows = false;
             }
-            if pieces.is_none() && part.hides {
+            // Where a part behind this one in the shape shows something through, that lies before the shape (DRAW-58).
+            if pieces.is_none() && part.hides && !list.shows {
                 list.from = list.begins;
             }
+            list.shows |= !part.hides;
             put(Entry {
                 tile,
                 at: list.to,
@@ -438,7 +463,7 @@ fn entries(parts: &[Part], tiles: usize, mut put: impl FnMut(Entry<'_>)) -> Vec<
                 is_first,
                 pieces,
             });
-            list.to += 2 + pieces.map_or(0, <[u32]>::len);
+            list.to += OF_AN_ENTRY + pieces.map_or(0, <[u32]>::len);
         }
     }
     lists
@@ -468,12 +493,42 @@ fn lists(parts: &[Part], tiles: usize, words: &mut Vec<u32>) -> Option<()> {
         let is_first = if entry.is_first { BEGINS } else { 0 };
         let whole = if entry.pieces.is_none() { WHOLE } else { 0 };
         let pieces = entry.pieces.unwrap_or_default();
-        let here = &mut words[begins[entry.tile] + behind..][..2 + pieces.len()];
+        let here = &mut words[begins[entry.tile] + behind..][..OF_AN_ENTRY + pieces.len()];
         here[0] = entry.part.at | is_first | whole;
         here[1] = pieces.len() as u32;
-        for (word, piece) in here[2..].iter_mut().zip(pieces) {
+        for (word, piece) in here[OF_AN_ENTRY..].iter_mut().zip(pieces) {
             *word = entry.part.pieces + OF_A_PIECE * piece;
         }
     });
     Some(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::view::View;
+    use super::*;
+
+    /// What a device is asked for has an end, and what the CPU holds until it knows that, too: many triangles that each
+    /// fill the target are left to the CPU, which counts its steps.
+    #[test]
+    fn too_much_is_left_to_the_cpu() {
+        let rays = Rays::new(View::CANVAS, 1920, 1080);
+        let corners = [[-9.0, -9.0, 0.0], [9.0, -9.0, 0.0], [0.0, 9.0, 0.0]];
+        let sheet = |many: usize, threads: usize| {
+            let shapes = vec![Shape::Triangle(Triangle::new(corners, &rays)); many];
+            let colors = vec![[[0.5; 4]; 3]; many];
+            let drawn = Drawn {
+                rays: &rays,
+                shapes: &shapes,
+                corners: &colors,
+                blend: Blend::Over,
+                before: Some([0.0; 4]),
+            };
+            drawn.sheet(threads)
+        };
+        assert!(sheet(20, 1).is_some());
+        for threads in [1, 3] {
+            assert!(sheet(20_000, threads).is_none());
+        }
+    }
 }
