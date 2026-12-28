@@ -21,8 +21,12 @@ impl Plane {
 
     /// Where a ray meets it.
     pub(super) fn depth(&self, view: &View, ray: V3) -> f32 {
-        let above = vector::dot(self.normal, vector::minus(self.at, view.eye));
-        above / vector::dot(self.normal, ray)
+        self.above(view) / vector::dot(self.normal, ray)
+    }
+
+    /// How far it lies before the eye along its normal, as long as that is.
+    fn above(&self, view: &View) -> f32 {
+        vector::dot(self.normal, vector::minus(self.at, view.eye))
     }
 }
 
@@ -53,12 +57,18 @@ impl Triangle {
         }
     }
 
-    /// What a device needs to compute [`Triangle::shares`]: a point of the plane, the normal, the square of its length and
-    /// the corners.
-    pub(super) fn numbers(&self) -> Vec<f32> {
-        let Plane { at, normal } = self.plane;
-        let square = [vector::dot(normal, normal)];
-        [&at[..], &normal, &square, self.corners.as_flattened()].concat()
+    /// What a device needs to compute [`Triangle::shares`] and [`Plane::depth`]: how far the plane lies before the eye, by
+    /// its normal, the normal, the square of its length and the corners.
+    pub(super) fn numbers(&self, view: &View) -> Vec<f32> {
+        let normal = self.plane.normal;
+        let both = [self.plane.above(view), vector::dot(normal, normal)];
+        [&both[..1], &normal, &both[1..], self.corners.as_flattened()].concat()
+    }
+
+    /// Whether its corners span a plane, by the steps to its normal.
+    pub(super) fn has_a_plane(&self) -> bool {
+        let normal = self.plane.normal;
+        vector::dot(normal, normal).is_normal()
     }
 
     /// The share of each corner in the value of a texel, where the ray through its middle meets the plane:

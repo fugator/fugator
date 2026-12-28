@@ -310,13 +310,13 @@ impl Device for Compared {
 
     /// Goes on with the colours of the CPU, too.
     fn draw(&mut self, drawing: &Drawing<'_>) -> Result<Vec<Computed>, Refusal> {
-        let before = drawing.before.map(|parts| {
-            parts.map(|texels| match texels {
-                Slice::There(there) => Slice::There(&both(there).gpu),
-                _ => texels,
-            })
+        let before = drawing.before.iter().map(|&texels| match texels {
+            Slice::There(there) => Slice::There(&both(there).gpu),
+            _ => texels,
         });
-        let gpu = match self.gpu.draw(&drawing.onto(before)) {
+        let rasters = drawing.fragment.map_or(&[][..], |of| of.outside.rasters);
+        let rasters = each(rasters, |both| Slice::There(&both.gpu));
+        let gpu = match self.gpu.draw(&drawing.with(before.collect(), &rasters)) {
             Ok(gpu) => gpu,
             Err(refusal) => {
                 self.drawn.refused += 1;
@@ -350,9 +350,12 @@ impl Drawn {
                 continue;
             }
             // A colour of a drawing has a channel of 1 at some corner in general.
-            let largest = parts.clone().flatten().map(|x| f32::from_bits(x).abs());
+            let largest = parts.clone().take(4).flatten().map(|x| f32::from_bits(x).abs());
             let largest = largest.fold(1.0, f32::max);
-            let count = if parts.all(|both| is_the_same_but_for_rounding(both, largest)) {
+            // Of the depths every step is the one of the CPU.
+            let mut colors = parts.by_ref().take(4);
+            let is_near = colors.all(|both| is_the_same_but_for_rounding(both, largest));
+            let count = if is_near && parts.all(|[cpu, gpu]| cpu == gpu) {
                 &mut self.rounded
             } else if drawing.is_near_an_edge([texel % width, texel / width]) {
                 &mut self.near_an_edge

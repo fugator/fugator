@@ -75,6 +75,7 @@ mod fade;
 mod fading;
 mod failing;
 mod formula;
+mod fragment;
 mod function;
 mod generic;
 mod grain;

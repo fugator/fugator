@@ -8,7 +8,7 @@ use std::task::{Context, Poll, Wake};
 use std::thread::{self, Thread};
 
 use fugator::Texels;
-use fugator::drawing::Drawing;
+use fugator::drawing::{Drawing, FOR_THE_DEVICE};
 use fugator::kernel::{self, Computed, Device, Given, Kept, Outside, Raster, Refusal, Slice};
 use wgpu::BufferUsages;
 
@@ -302,31 +302,15 @@ impl Gpu {
         // A word for each lane, where a buffer counts its bytes with 32 bits; all rasters from outside
         // lie in one buffer, one that is there twice only once.
         let lanes = usize::try_from(lanes).map_err(|_| Refusal::TooLarge)?;
-        let (begins, words) = one_after_another(outside.rasters);
+        let (_, words) = one_after_another(outside.rasters);
         if self.is_too_large((lanes.max(words) as u64).saturating_mul(4)) {
             return Err(Refusal::TooLarge);
         }
         let of = Kernel::of_a_raster(kernel, outside);
-        let of_three = |sides: &[u32]| {
-            let side = |k: usize| sides.get(k).copied().unwrap_or(1);
-            [0, 1, 2].map(side)
-        };
         let mut given = vec![0, 0];
         given.extend(of_three(sides));
         given.extend(outside.values.iter().map(|&value| bits(value)));
-        let texels = given.len() + IN_THE_TABLE * outside.rasters.len();
-        let mut rasters = Vec::new();
-        let mut end = texels;
-        for (raster, begin) in outside.rasters.iter().zip(begins) {
-            let first = texels + begin;
-            given.push(u32::try_from(first).map_err(|_| Refusal::TooLarge)?);
-            given.extend(of_three(raster.sides));
-            // One that is there twice goes there once.
-            if first >= end {
-                end = first + raster.texels.len();
-                rasters.push((raster.texels, first));
-            }
-        }
+        let mut rasters = laid_out(outside.rasters, 0, &mut given)?;
         let read = self.read_elsewhere(&rasters)?;
         for (place, texels) in &read {
             rasters[*place].0 = slice(texels);
@@ -360,21 +344,43 @@ impl Gpu {
         if self.is_too_large((lanes as u64).saturating_mul(16)) {
             return Err(Refusal::TooLarge);
         }
-        let sheet = drawing.sheet().ok_or(Refusal::TooLarge)?;
-        let before = drawing.before.iter().flatten().enumerate();
+        let mut sheet = drawing.sheet().ok_or(Refusal::TooLarge)?;
+        let before = drawing.before.iter().enumerate();
         let before = before.map(|(part, &texels)| (texels, sheet.words.len() + part * lanes));
-        let mut before: Vec<_> = before.collect();
-        let read = self.read_elsewhere(&before)?;
+        let mut rasters: Vec<_> = before.collect();
+        // Behind them lies what the kernel takes from outside: its values, the table of its rasters and these.
+        let outside = drawing.fragment.map(|of| of.outside);
+        let (table, others) = match outside {
+            Some(outside) => {
+                let first = sheet.words.len() + rasters.len() * lanes;
+                let values = outside.values.iter().map(|&value| bits(value));
+                let mut table: Vec<u32> = values.collect();
+                let places = [first, first + table.len()];
+                for (word, place) in sheet.words[FOR_THE_DEVICE..].iter_mut().zip(places) {
+                    *word = u32::try_from(place).map_err(|_| Refusal::TooLarge)?;
+                }
+                let others = laid_out(outside.rasters, first, &mut table)?;
+                (table, others)
+            }
+            None => (Vec::new(), Vec::new()),
+        };
+        let table: Vec<i32> = table.into_iter().map(u32::cast_signed).collect();
+        rasters.push((Slice::Int(&table), sheet.words.len() + rasters.len() * lanes));
+        rasters.extend(others);
+        let read = self.read_elsewhere(&rasters)?;
         for (place, texels) in &read {
-            before[*place].0 = slice(texels);
+            rasters[*place].0 = slice(texels);
         }
+        let kernel = drawing.fragment.as_ref();
+        let kernel = kernel.map(|of| (Kernel::of_a_fragment(of), of.takes));
+        let kernel = kernel.as_ref().map(|(kernel, takes)| (kernel, *takes));
         let passed = self.run(Pass {
-            shader: wgsl::drawing(),
+            shader: wgsl::drawing(drawing.has_depths(), kernel),
             given: &sheet.words,
-            rasters: &before,
+            rasters: &rasters,
             groups: sheet.tiles,
             lanes,
-            results: &[Kind::Float; 4],
+            results: &[Kind::Float; 5][..4 + usize::from(drawing.has_depths())],
             together: 1,
             stay: true,
         });
@@ -501,6 +507,33 @@ impl Device for Gpu {
     fn draw(&mut self, drawing: &Drawing<'_>) -> Result<Vec<Computed>, Refusal> {
         self.drawn(drawing)
     }
+}
+
+/// The three sides of a raster of two directions or three.
+fn of_three(sides: &[u32]) -> [u32; 3] {
+    [0, 1, 2].map(|k| sides.get(k).copied().unwrap_or(1))
+}
+
+/// Adds the table of these rasters to words that begin at this place, and gives the rasters with the places of their
+/// texels, which come behind it. One that is there twice goes there once.
+fn laid_out<'r>(
+    rasters: &[Raster<'r>],
+    place: usize,
+    words: &mut Vec<u32>,
+) -> Result<Vec<(Slice<'r>, usize)>, Refusal> {
+    let texels = place + words.len() + IN_THE_TABLE * rasters.len();
+    let (begins, _) = one_after_another(rasters);
+    let (mut there, mut end) = (Vec::new(), texels);
+    for (raster, begin) in rasters.iter().zip(begins) {
+        let first = texels + begin;
+        words.push(u32::try_from(first).map_err(|_| Refusal::TooLarge)?);
+        words.extend(of_three(raster.sides));
+        if first >= end {
+            end = first + raster.texels.len();
+            there.push((raster.texels, first));
+        }
+    }
+    Ok(there)
 }
 
 /// Where the texels of each raster begin once they lie one after another, those that are the same ones

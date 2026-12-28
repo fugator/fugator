@@ -107,6 +107,21 @@ impl Stroke {
         (is_one && vector::is_finite(first)).then_some(first)
     }
 
+    /// For each of its points the colour there and the length of the way to it; none where one is not finite.
+    pub(super) fn colors_and_lengths(&self) -> Option<Vec<[f32; 5]>> {
+        let points = self.points.iter().map(|point| {
+            let [r, g, b, a] = point.color;
+            let numbers = [r, g, b, a, point.length];
+            vector::is_finite(numbers).then_some(numbers)
+        });
+        points.collect()
+    }
+
+    /// The length of the whole curve.
+    pub(super) fn whole(&self) -> f32 {
+        self.whole
+    }
+
     fn point(&self, passed: &Passed) -> Point {
         self.points[passed.piece].toward(&self.points[passed.piece + 1], passed.s)
     }

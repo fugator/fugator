@@ -216,6 +216,26 @@ impl Tube {
         Some(Tube::of(point, rays)).filter(Tube::is_certain)
     }
 
+    /// How wide it is where it is widest.
+    pub(super) fn widest(&self) -> f64 {
+        let [a, b] = self.piece.widths;
+        f64::from(a.abs().max(b.abs()))
+    }
+
+    /// How far a ray through a probe lies at most from the one through the middle of its texel, as deep as it lies.
+    pub(super) fn apart(&self) -> f64 {
+        self.bound.apart()
+    }
+
+    /// The same as wide as this everywhere; none where not every step with it gives a number.
+    pub(super) fn as_wide_as(&self, width: f64, rays: &Rays) -> Option<Tube> {
+        let piece = Piece {
+            widths: [width as f32; 2],
+            ..self.piece
+        };
+        Some(Tube::of(piece, rays)).filter(Tube::is_certain)
+    }
+
     /// What the ray through the middle of a texel says of the probes of this texel.
     pub(super) fn certain(&self, view: &View, middle: V3) -> Option<Certain> {
         self.bound.certain(&self.piece, view, middle)

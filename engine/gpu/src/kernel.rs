@@ -3,6 +3,7 @@
 //! ([`fugator::kernel`]), and here each texel of its raster is a lane.
 
 use fugator::Op;
+use fugator::drawing::Fragment;
 use fugator::kernel::{self, Loop, Need, Note, Outside, Scalar};
 
 use crate::lanes::{Kind, Lanes};
@@ -77,6 +78,25 @@ impl Kernel {
     /// The kernel of a raster: step by step the one the part for the CPU gives, with what comes from
     /// outside of these types. Its inputs are the rasters.
     pub(crate) fn of_a_raster(kernel: &kernel::Kernel, outside: Outside<'_>) -> Kernel {
+        let texel = |raster| What::Word(wgsl::texel_of_the_lane(raster));
+        Kernel::with_texels(kernel, outside, &texel)
+    }
+
+    /// The kernel of `:fragment` in the shader that draws.
+    pub(crate) fn of_a_fragment(fragment: &Fragment<'_>) -> Kernel {
+        let texel = |raster: usize| {
+            let takes = fragment.takes[raster].expect("a step reads it");
+            wgsl::taken(raster, takes)
+        };
+        Kernel::with_texels(fragment.kernel, fragment.outside, &texel)
+    }
+
+    /// The same, where this stands for the texel of a raster in a lane.
+    fn with_texels(
+        kernel: &kernel::Kernel,
+        outside: Outside<'_>,
+        texel: &dyn Fn(usize) -> What,
+    ) -> Kernel {
         let mut of = Kernel::new();
         of.inputs = (outside.rasters.iter())
             .map(|raster| raster.texels.kind())
@@ -91,7 +111,7 @@ impl Kernel {
                     of.push(What::Same(*k), kind(outside.values[*k]));
                 }
                 kernel::Step::Texel(k) => {
-                    of.push(What::Word(wgsl::texel_of_the_lane(*k)), of.inputs[*k]);
+                    of.push(texel(*k), of.inputs[*k]);
                 }
                 kernel::Step::Side(k, direction) => {
                     let side = format!("f32({})", wgsl::side(*k, *direction));

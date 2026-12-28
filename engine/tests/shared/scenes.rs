@@ -118,6 +118,7 @@ impl Dice {
 
     fn strokes(&mut self, axes: usize) -> String {
         let ids = self.one_of(&[1, 3, 100]);
+        let has_colors = self.one_in(2);
         let mut strokes = String::from("[");
         for number in 0..1 + self.below(5) {
             let handles = 1 + 3 * (1 + self.below(3));
@@ -127,7 +128,14 @@ impl Dice {
                 let last = points[handles - 1].clone();
                 points[1..].fill(last);
             }
-            let points: Vec<_> = points.iter().map(|of| vector(of)).collect();
+            let points = points.iter().map(|of| match has_colors {
+                true => {
+                    let (width, color) = (self.between(0.5, 1.5), self.color());
+                    format!("(P :pos {} :width {width:.6} :color {color})", vector(of))
+                }
+                false => vector(of),
+            });
+            let points: Vec<_> = points.collect();
             let width = match self.below(6) {
                 0 => 0.0,
                 1 => self.between(0.0, 0.01),
@@ -137,9 +145,10 @@ impl Dice {
             let id = if ids == 100 { number } else { self.below(ids) };
             let color = self.color();
             let points = points.join(" ");
+            let of = if has_colors { "T" } else { "S" };
             let _ = write!(
                 strokes,
-                " (S :curve (curve [{points}]) :width {width:.6} :color {color} :id {id})"
+                " ({of} :curve (curve [{points}]) :width {width:.6} :color {color} :id {id})"
             );
         }
         strokes + "]"
@@ -195,22 +204,91 @@ impl Dice {
         (text, sides.map(|side| side as u32))
     }
 
+    /// What draws, with its shapes, and often with a slot that gives the colour of a texel.
+    fn shapes(&mut self, axes: usize) -> String {
+        let is_a_mesh = self.one_in(2);
+        let mut drawn = match is_a_mesh {
+            true => format!("draw {}", self.mesh(axes)),
+            false => format!("draw-strokes {}", self.strokes(axes)),
+        };
+        // What the slot reads: numbers between others, and those of a corner, an instance or an element.
+        let mut numbers = vec!["outside", "f.color.r", "f.color.a"];
+        if is_a_mesh {
+            numbers.extend(["f.uv.x", "f.uv.y", "f.pos.x", "(float f.k)"]);
+            if self.one_in(3) {
+                drawn += " :instances [0.25 1.0 0.5]";
+                numbers.push("i");
+            }
+        } else {
+            numbers.extend(["f.u", "f.normal.x", "f.normal.y", "i.width", "(float i.id)"]);
+        }
+        if self.one_in(2) {
+            let color = self.color_of_a_texel(&numbers, is_a_mesh);
+            let _ = write!(drawn, " :fragment (fn [f i] {color})");
+        }
+        drawn
+    }
+
+    /// A colour from these numbers. Nothing in it jumps where one of them differs by a last digit.
+    fn color_of_a_texel(&mut self, numbers: &[&str], is_a_mesh: bool) -> String {
+        let is_that = match is_a_mesh {
+            true => self.one_of(&["f.on", "(< f.k 2)"]),
+            false => self.one_of(&["(= i.id 1)", "(< i.width 0.3)"]),
+        };
+        let [a, b, c, d] = [(); 4].map(|()| self.number(numbers, 2));
+        match self.below(8) {
+            0 => "f.color".to_string(),
+            1 => "(rgba 1.0 0.5 0.25 0.5)".to_string(),
+            2 => format!("(sample picture (vec2 {a} {b}))"),
+            3 => format!("(* f.color {a})"),
+            4 => format!("(if {is_that} f.color (rgba {a} {b} {c} 1.0))"),
+            5 => {
+                format!("(rgba (fold {a} (range 4) (fn [sum n] (+ sum (* 0.25 {b})))) {c} {d} 0.5)")
+            }
+            _ => format!("(rgba {a} {b} {c} (clamp {d} 0.0 1.0))"),
+        }
+    }
+
+    fn number(&mut self, of: &[&str], depth: usize) -> String {
+        if depth == 0 || self.one_in(3) {
+            return match self.one_in(4) {
+                true => format!("{:.6}", self.between(-1.0, 1.0)),
+                false => self.one_of(of).to_string(),
+            };
+        }
+        let [a, b] = [(); 2].map(|()| self.number(of, depth - 1));
+        match self.below(6) {
+            0 => format!("(+ {a} {b})"),
+            1 => format!("(- {a} {b})"),
+            2 => format!("(* {a} {b})"),
+            3 => format!("(min {a} {b})"),
+            4 => format!("(sin (* 2.0 {a}))"),
+            _ => format!("(mix {a} {b} 0.25)"),
+        }
+    }
+
     /// A program that draws, and the size that it is for.
     pub fn scene(&mut self) -> (String, [u32; 2]) {
         let axes = 2 + self.below(2);
-        let is_a_mesh = self.one_in(2);
-        let shapes = if is_a_mesh {
-            self.mesh(axes)
-        } else {
-            self.strokes(axes)
-        };
-        let by = if is_a_mesh { "draw" } else { "draw-strokes" };
+        let drawn = self.shapes(axes);
         let mut more = String::new();
         if self.one_in(2) {
             let _ = write!(more, " :camera {}", self.camera());
         }
-        let _ = match self.below(5) {
+        let has_depths = self.one_in(3);
+        let onto = if has_depths {
+            5 + self.below(2)
+        } else {
+            self.below(5)
+        };
+        let _ = match onto {
             0 => Ok(()),
+            5 => write!(more, " :depth true"),
+            // Two drawings whose depths meet.
+            6 => {
+                let other = format!("({}{more} :depth true)", self.shapes(axes));
+                write!(more, " :depth true :into {other}")
+            }
             1 => write!(
                 more,
                 " :into (generate (rel 1.0) (fn [p] {}))",
@@ -229,7 +307,7 @@ impl Dice {
             " :blend :max",
             " :blend :replace",
         ]);
-        let text = program(axes, &format!("({by} {shapes}{more})"));
+        let text = program(axes, &format!("({drawn}{more})"));
         let sides = match self.below(4) {
             0 => [1 + self.below(9), 1 + self.below(9)],
             _ => [1 + self.below(90), 1 + self.below(60)],
@@ -242,16 +320,25 @@ impl Dice {
 type Corner = (Vec<f64>, String);
 
 fn mesh(corners: &[Corner]) -> String {
-    let corners = corners.iter();
-    let corners = corners.map(|(at, color)| format!("(V :pos {} :color {color})", vector(at)));
+    let corners = corners.iter().enumerate();
+    let corners = corners.map(|(n, (at, color))| {
+        let (u, v) = ((7 * n % 5) as f64 / 4.0, (3 * n % 7) as f64 / 6.0);
+        let (pos, uv) = (vector(at), vector(&[u, v]));
+        let (k, is_on) = (n / 3 % 4, n / 3 % 3 == 0);
+        format!("(V :pos {pos} :color {color} :uv {uv} :k {k} :on {is_on})")
+    });
     format!("(mesh [{}])", corners.collect::<Vec<_>>().join(" "))
 }
 
 fn program(axes: usize, gives: &str) -> String {
     format!(
-        "(defrecord V (pos Vec{axes}) (color Color))\n\
+        "(defrecord V (pos Vec{axes}) (color Color) (uv Vec2) (k Int) (on Bool))\n\
+         (defrecord P (pos Vec{axes}) (width Float) (color Color))\n\
          (defrecord S (curve (Curve Vec{axes})) (width Float) (color Color) (id Int))\n\
-         {gives}"
+         (defrecord T (curve (Curve P)) (width Float) (color Color) (id Int))\n\
+         (let [outside 0.75\n\
+         picture (generate (rel 0.5) (fn [p] (rgba p.uv.x p.uv.y 0.5 1.0)))]\n\
+         {gives})"
     )
 }
 

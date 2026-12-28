@@ -2,24 +2,64 @@
 //! with its own colours, onto a raster of `Color`. The CPU has built the shapes; the device says which probes they cover
 //! and mixes their colours there.
 
+use std::cell::Cell;
 use std::fmt;
 
 use crate::Texels;
 use crate::draw::Drawn;
-use crate::kernel::Slice;
+use crate::kernel::{Kernel, Outside, Raster, Slice};
 
-pub use crate::draw::{Sheet, TILE};
+pub use crate::draw::{FOR_THE_DEVICE, Sheet, TILE};
 
 /// A drawing before a device draws it.
 pub struct Drawing<'a> {
     /// How many texels the target has to each side.
     pub sides: [u32; 2],
-    /// The texels of the target before: a raster of `Float` for each part of their colours. None where all have one
-    /// colour, which stands in the [`Sheet`].
-    pub before: Option<[Slice<'a>; 4]>,
+    /// The texels of the target before: a raster of `Float` for each part of their colours, and then one for their depths
+    /// where it has some. Those of which all texels have the same stand in the [`Sheet`] in place of here.
+    pub before: Vec<Slice<'a>>,
+    /// What gives the value of a shape in a texel, where the program says it.
+    pub fragment: Option<Fragment<'a>>,
     drawn: Drawn<'a>,
     threads: usize,
+    steps: &'a Steps,
     on_the_cpu: &'a dyn Fn() -> Result<Vec<Texels>, String>,
+}
+
+/// `:fragment` (DRAW-34, DRAW-65): a kernel, of which each texel that a shape covers is a lane. It gives the parts of the
+/// value that mixes into the target there.
+#[derive(Clone, Copy, Debug)]
+pub struct Fragment<'a> {
+    pub kernel: &'a Kernel,
+    pub outside: Outside<'a>,
+    /// For the first rasters from outside what stands for the texel of the lane ([`crate::kernel::Step::Texel`]); none for one
+    /// of which no such texel is read, and all behind these are such.
+    pub takes: &'a [Option<Takes>],
+}
+
+/// What stands for the texel of a raster in a texel that a shape covers. The raster has a number for each vertex of all
+/// instances of a mesh, or one for each instance or element; what of them belongs to a shape, its numbers in the [`Sheet`]
+/// say.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Takes {
+    /// The number between those of the three corners (DRAW-35).
+    Between,
+    /// That of the first corner, of a field that does not mix.
+    First,
+    /// A part of the point of a stroke (DRAW-65): four of its colour, the share, and three of the normal.
+    Point(usize),
+    /// That of the instance or the element.
+    Element,
+}
+
+/// The steps that `:fragment` makes.
+#[derive(Debug)]
+pub(crate) struct Steps {
+    /// How many a texel makes at most for each shape that covers it.
+    pub(crate) of_a_hit: u64,
+    /// How many all of them may make, and how many they make at most, once the [`Sheet`] is there.
+    pub(crate) most: u64,
+    pub(crate) made: Cell<u64>,
 }
 
 impl fmt::Debug for Drawing<'_> {
@@ -31,35 +71,55 @@ impl fmt::Debug for Drawing<'_> {
 
 impl<'a> Drawing<'a> {
     pub(crate) fn new(
-        drawn: Drawn<'a>,
-        (sides, before): ([u32; 2], Option<[Slice<'a>; 4]>),
+        (drawn, fragment): (Drawn<'a>, Option<Fragment<'a>>),
+        (sides, before): ([u32; 2], Vec<Slice<'a>>),
         threads: usize,
+        steps: &'a Steps,
         on_the_cpu: &'a dyn Fn() -> Result<Vec<Texels>, String>,
     ) -> Drawing<'a> {
         Drawing {
             sides,
             before,
+            fragment,
             drawn,
             threads,
+            steps,
             on_the_cpu,
         }
     }
 
-    /// The same onto these texels.
-    pub fn onto(&self, before: Option<[Slice<'a>; 4]>) -> Drawing<'a> {
+    /// The same onto these texels, and with these rasters for what `:fragment` takes from outside.
+    pub fn with(&self, before: Vec<Slice<'a>>, rasters: &'a [Raster<'a>]) -> Drawing<'a> {
+        let fragment = self.fragment.map(|of| Fragment {
+            outside: Outside {
+                rasters,
+                ..of.outside
+            },
+            ..of
+        });
         Drawing {
             sides: self.sides,
             before,
+            fragment,
             ..*self
         }
     }
 
     /// The shapes in numbers; none where a device that computes in binary32 leaves the drawing to the CPU.
     pub fn sheet(&self) -> Option<Sheet> {
-        self.drawn.sheet(self.threads)
+        let sheet = self.drawn.sheet(self.threads)?;
+        let hits = (sheet.entries * TILE * TILE) as u64;
+        let made = hits.saturating_mul(self.steps.of_a_hit);
+        self.steps.made.set(made);
+        (made <= self.steps.most).then_some(sheet)
     }
 
-    /// What the CPU gives, which a comparison asks for: a raster for each part of the colours.
+    /// Whether the target has depths (DRAW-47). Then the device gives them, too, behind the parts of the colours.
+    pub fn has_depths(&self) -> bool {
+        self.drawn.depth.is_some()
+    }
+
+    /// What the CPU gives, which a comparison asks for: a raster for each part of the colours, and then the depths.
     pub fn on_the_cpu(&self) -> Result<Vec<Texels>, String> {
         (self.on_the_cpu)()
     }

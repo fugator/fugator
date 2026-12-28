@@ -265,6 +265,14 @@ impl Bound {
         self.beyond.is_finite()
     }
 
+    /// How far apart the rays of a texel are at most where the tube lies; 0 where no ray comes there.
+    pub(super) fn apart(&self) -> f64 {
+        match self.apart.is_finite() {
+            true => f64::from(self.apart),
+            false => 0.0,
+        }
+    }
+
     /// The same for one who computes [`Bound::certain`] in binary32: its steps move a place by less than `off` more, and
     /// half a width by less than 2⁻²² of itself. All three numbers are finite.
     pub(super) fn in_binary32(&self, piece: &Piece, view: &View) -> [f32; 3] {

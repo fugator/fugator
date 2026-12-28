@@ -91,6 +91,18 @@ impl After {
 struct DepthsOfAll {
     before: Before,
     after: Vec<f32>,
+    /// Those that a device has drawn, in the place of `after`.
+    there: Option<Data>,
+}
+
+impl DepthsOfAll {
+    fn new(before: Before) -> DepthsOfAll {
+        DepthsOfAll {
+            before,
+            after: Vec::new(),
+            there: None,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -107,6 +119,24 @@ impl Before {
         }
     }
 
+    /// The parts of its values, which are made of numbers.
+    fn holds<const PARTS: usize>(&self) -> Holds<'_, PARTS> {
+        match self {
+            Before::All(value) => {
+                let parts = numbers(value).expect("it is made of numbers");
+                Holds::One(std::array::from_fn(|n| parts[n][0]))
+            }
+            Before::Each(raster) => {
+                let texels = raster.texels();
+                let parts = match texels {
+                    Data::Record(record) => record.fields(),
+                    one => std::slice::from_ref(one),
+                };
+                Holds::Each(std::array::from_fn(|n| parts[n].slice()))
+            }
+        }
+    }
+
     /// The components of its numbers, and where in them the texel at this place of the target lies.
     fn numbers(&self) -> (Vec<&[f32]>, impl Fn(usize) -> usize) {
         let (of, is_one) = match self {
@@ -118,12 +148,18 @@ impl Before {
     }
 }
 
-/// The colours that a target has before.
-pub(super) enum Colors<'t> {
-    /// This one everywhere.
-    One([f32; 4]),
-    /// Each texel its own, a raster for each part of it.
-    Each([Slice<'t>; 4]),
+/// What a target has before, of which a device draws all fields.
+pub(super) struct Content<'t> {
+    pub(super) color: Holds<'t, 4>,
+    pub(super) depth: Option<Holds<'t, 1>>,
+}
+
+/// What the texels of a field hold.
+pub(super) enum Holds<'t, const PARTS: usize> {
+    /// This everywhere.
+    One([f32; PARTS]),
+    /// Each its own, a raster for each part of it.
+    Each([Slice<'t>; PARTS]),
 }
 
 /// Some rows of the target while the shapes cover them.
@@ -283,29 +319,30 @@ impl Target {
         Ok(())
     }
 
-    /// What a device draws onto: the one field, if that has a colour and there are no depths.
-    pub(super) fn colors(&self) -> Option<Colors<'_>> {
-        let ([field], None) = (&self.fields[..], &self.depths) else {
+    /// What a device draws onto: the one field, if that has a colour, and the depths.
+    pub(super) fn content(&self) -> Option<Content<'_>> {
+        let [field] = &self.fields[..] else {
             return None;
         };
-        if field.kind != Kind::Vector(Vector::COLOR) {
-            return None;
-        }
-        Some(match &field.before {
-            Before::All(value) => {
-                let parts = numbers(value).expect("a colour is made of numbers");
-                Colors::One(std::array::from_fn(|n| parts[n][0]))
-            }
-            Before::Each(raster) => {
-                let parts = raster.texels().fields();
-                Colors::Each(std::array::from_fn(|n| parts[n].slice()))
-            }
+        (field.kind == Kind::Vector(Vector::COLOR)).then(|| Content {
+            color: field.before.holds(),
+            depth: self.depths.as_ref().map(|depths| depths.before.holds()),
         })
     }
 
-    /// Takes the texels that a device has drawn onto [`Target::colors`], a raster for each part of a colour.
-    pub(super) fn is_drawn(&mut self, parts: Vec<Data>) {
+    /// The names of the fields into which a value mixes.
+    pub(super) fn drawn(&self) -> Vec<Option<String>> {
+        let names = self.fields.iter().map(|field| field.name.clone());
+        names.collect()
+    }
+
+    /// Takes the texels that a device has drawn onto [`Target::content`], a raster for each part of a colour and then the
+    /// depths.
+    pub(super) fn is_drawn(&mut self, mut parts: Vec<Data>) {
         let texels = self.width * self.height;
+        if let Some(depths) = &mut self.depths {
+            depths.there = parts.pop();
+        }
         let texels = Data::record(&Vector::COLOR.names(), parts, texels);
         self.fields[0].after = After::There(texels);
     }
@@ -316,10 +353,8 @@ impl Target {
             .fields
             .iter()
             .map(|field| Field::new(field.name.clone(), field.kind, field.before.clone()));
-        let depths = self.depths.as_ref().map(|depths| DepthsOfAll {
-            before: depths.before.clone(),
-            after: Vec::new(),
-        });
+        let depths = self.depths.as_ref();
+        let depths = depths.map(|depths| DepthsOfAll::new(depths.before.clone()));
         let (kept, gives) = (self.kept.clone(), self.gives.clone());
         Target::of(self.size, self.blend, fields.collect(), depths, kept, gives)
     }
@@ -355,10 +390,8 @@ impl Target {
                 of: Of::Rasters,
             })),
         };
-        let depths = far.map(|far| DepthsOfAll {
-            before: Before::All(Data::Float(vec![far].into())),
-            after: Vec::new(),
-        });
+        let far = far.map(|far| Before::All(Data::Float(vec![far].into())));
+        let depths = far.map(DepthsOfAll::new);
         Target::of(size, blend, fields, depths, Vec::new(), gives)
     }
 
@@ -403,9 +436,9 @@ impl Target {
                 .position(|(other, _)| other.as_deref() == name);
             Some(rasters.remove(place?).1)
         };
-        let depths = has_depth.then(|| DepthsOfAll {
-            before: Before::Each(take(Some(DEPTH)).expect("the checker sees it (DRAW-51)")),
-            after: Vec::new(),
+        let depths = has_depth.then(|| {
+            let raster = take(Some(DEPTH)).expect("the checker sees it (DRAW-51)");
+            DepthsOfAll::new(Before::Each(raster))
         });
         let field = |(name, kind): &FieldDrawn| {
             let kind = kind.expect("the checker lets no other be drawn (DRAW-93)");
@@ -627,21 +660,21 @@ impl Target {
         }
     }
 
-    /// The one field once all bands are drawn, a raster for each part of its colours.
+    /// The one field once all bands are drawn, a raster for each part of its colours, and then the depths.
     pub(super) fn painted(self) -> Vec<Texels> {
         let mut fields = self.fields.into_iter().map(|field| field.after);
         let Some(After::Many(parts)) = fields.next() else {
-            unreachable!("it has colours ([`Target::colors`])")
+            unreachable!("it has colours ([`Target::content`])")
         };
-        parts
-            .iter()
-            .map(|part| Texels::Float(part.to_vec()))
-            .collect()
+        let parts = parts.iter().map(|part| part.to_vec());
+        let depths = self.depths.map(|depths| depths.after);
+        parts.chain(depths).map(Texels::Float).collect()
     }
 
     /// What comes out once all bands are drawn, in one lane.
     pub(super) fn done(self) -> Data {
-        let mut depths = self.depths.map(|depths| Data::Float(depths.after.into()));
+        let depths = |of: DepthsOfAll| of.there.unwrap_or_else(|| Data::Float(of.after.into()));
+        let mut depths = self.depths.map(depths);
         let size = self.size;
         let mut fields: Vec<(Option<String>, Raster)> = self
             .fields

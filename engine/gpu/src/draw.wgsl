@@ -7,17 +7,18 @@ const WHOLE = 0x40000000u;
 const PLACE = 0x3fffffffu;
 // How many places a texel has to each side, with its middle, and how many words each takes.
 const PLACES = 5u;
-const RAYS = 16u;
+const RAYS = 18u;
+const OF_A_PIECE = 11u;
 
 fn number(at: u32) -> f32 { return bitcast<f32>(given[at]); }
 fn three(at: u32) -> vec3f { return vec3f(number(at), number(at + 1u), number(at + 2u)); }
-fn four(at: u32) -> vec4f { return vec4f(three(at), number(at + 3u)); }
+fn color_at(at: u32) -> vec4f { return vec4f(three(at), number(at + 3u)); }
 
 // The place of a column or a row of probes: of a texel its first four, then its middle.
-fn across(texel: vec2u, n: u32) -> u32 { return RAYS + 4u * (PLACES * texel.x + n); }
-fn down(texel: vec2u, n: u32) -> u32 { return RAYS + 4u * (PLACES * (given[2] + texel.y) + n); }
+fn column_at(texel: vec2u, n: u32) -> u32 { return RAYS + 4u * (PLACES * texel.x + n); }
+fn row_at(texel: vec2u, n: u32) -> u32 { return RAYS + 4u * (PLACES * (given[2] + texel.y) + n); }
 fn ray(texel: vec2u, probe: vec2u) -> vec3f {
-  return three(across(texel, probe.x) + 1u) + three(down(texel, probe.y) + 1u);
+  return three(column_at(texel, probe.x) + 1u) + three(row_at(texel, probe.y) + 1u);
 }
 fn in_texel(n: u32) -> vec2u { return vec2u(n % 4u, n / 4u); }
 
@@ -37,16 +38,16 @@ fn by_a_triangle(part: u32, texel: vec2u) -> u32 {
   var xs: vec4f;
   var ys: vec4f;
   for (var n = 0u; n < 4u; n++) {
-    xs[n] = number(across(texel, n));
-    ys[n] = number(down(texel, n));
+    xs[n] = number(column_at(texel, n));
+    ys[n] = number(row_at(texel, n));
   }
-  let middle = vec2f(number(across(texel, 4u)), number(down(texel, 4u)));
+  let middle = vec2f(number(column_at(texel, 4u)), number(row_at(texel, 4u)));
   // Half a texel.
   let room = (vec2f(xs[3], ys[3]) - vec2f(xs[0], ys[0])) * (2.0 / 3.0);
   var probes = ALL;
   let edges = given[part + 1u];
   for (var k = 0u; k < edges && probes != 0u; k++) {
-    let edge = part + 30u + 7u * k;
+    let edge = part + 28u + 7u * k;
     let is_turned = (given[edge + 6u] & 1u) != 0u;
     let holds = (given[edge + 6u] & 2u) != 0u;
     // The probes lie within 3/8 of a texel from its middle, so they lie on one side with it where it is farther away.
@@ -66,19 +67,16 @@ fn by_a_triangle(part: u32, texel: vec2u) -> u32 {
   return probes;
 }
 
-// The colour of a triangle where the ray through the middle of a texel meets its plane (DRAW-35).
-fn of_a_triangle(part: u32, texel: vec2u) -> vec4f {
+// The shares of the corners of a triangle where the ray through the middle of a texel meets its plane (DRAW-35).
+fn shares_of(part: u32, texel: vec2u) -> vec3f {
   let middle = ray(texel, vec2u(4u, 4u));
-  let normal = three(part + 5u);
-  let eye = three(6u);
-  let depth = dot(normal, three(part + 2u) - eye) / dot(normal, middle);
-  let at = eye + middle * depth;
-  let whole = number(part + 8u);
-  let a = three(part + 9u) - at;
-  let b = three(part + 12u) - at;
-  let c = three(part + 15u) - at;
-  let shares = vec3f(dot(normal, cross(b, c)), dot(normal, cross(c, a)), dot(normal, cross(a, b))) / whole;
-  return four(part + 18u) * shares.x + four(part + 22u) * shares.y + four(part + 26u) * shares.z;
+  let normal = three(part + 3u);
+  let at = three(6u) + middle * (number(part + 2u) / dot(normal, middle));
+  let whole = number(part + 6u);
+  let a = three(part + 7u) - at;
+  let b = three(part + 10u) - at;
+  let c = three(part + 13u) - at;
+  return vec3f(dot(normal, cross(b, c)), dot(normal, cross(c, a)), dot(normal, cross(a, b))) / whole;
 }
 
 // A straight piece of a stroke: its ends as seen from the eye, and its widths there.
@@ -127,23 +125,29 @@ fn meets(piece: Piece, ray: vec3f) -> bool {
   return false;
 }
 
-// Those of these probes that a piece covers. What the ray through the middle says of all of them, `bound.rs` says why.
-fn by_a_piece(at: u32, texel: vec2u, middle: vec3f, open: u32) -> u32 {
-  let piece = Piece(three(at), three(at + 4u), number(at + 3u), number(at + 7u));
-  let to = piece.a - three(6u);
-  let along = piece.b - piece.a;
-  let square = dot(middle, middle);
-  let start = cross(to, middle);
-  let way = cross(along, middle);
+fn piece_at(at: u32) -> Piece { return Piece(three(at), three(at + 4u), number(at + 3u), number(at + 7u)); }
+
+// How a piece lies to the ray through the middle of a texel: where on it that comes nearest, and the square of how near.
+fn passes(piece: Piece, middle: vec3f) -> vec2f {
+  let start = cross(piece.a - three(6u), middle);
+  let way = cross(piece.b - piece.a, middle);
   let ways = dot(way, way);
   let s = select(0.0, clamp(-dot(start, way) / ways, 0.0, 1.0), ways > 0.0);
   let nearest = start + s * way;
-  let distance = dot(nearest, nearest) / square;
+  return vec2f(s, dot(nearest, nearest) / dot(middle, middle));
+}
+
+// Those of these probes that a piece covers. What the ray through the middle says of all of them, `bound.rs` says why.
+fn by_a_piece(at: u32, texel: vec2u, middle: vec3f, open: u32) -> u32 {
+  let piece = piece_at(at);
+  let there = passes(piece, middle);
+  let distance = there.y;
   if distance > number(at + 8u) { return 0u; }
-  let half = (piece.wide_a + (piece.wide_b - piece.wide_a) * s) * 0.5;
+  let half = (piece.wide_a + (piece.wide_b - piece.wide_a) * there.x) * 0.5;
   let room = half * half - number(at + 10u);
+  let along = piece.b - piece.a;
   let deep = dot(along, middle);
-  if room > 0.0 && 8.001 * deep * deep <= dot(along, along) * square {
+  if room > 0.0 && 8.001 * deep * deep <= dot(along, along) * dot(middle, middle) {
     let within = sqrt(room) - number(at + 9u);
     if within > 0.0 && distance < within * within { return open; }
   }
@@ -152,6 +156,85 @@ fn by_a_piece(at: u32, texel: vec2u, middle: vec3f, open: u32) -> u32 {
     if (open & (1u << n)) != 0u && meets(piece, ray(texel, in_texel(n))) { probes |= 1u << n; }
   }
   return probes;
+}
+
+// What the list of a tile says of a part: where its pieces are named, up to where, and where it lies itself.
+struct Entry {
+  pieces: u32,
+  end: u32,
+  part: u32,
+}
+
+fn entry_at(at: u32) -> Entry {
+  return Entry(at + 2u, at + 2u + given[at + 1u], given[at] & PLACE);
+}
+
+// The point of a stroke (DRAW-65).
+struct Point {
+  color: vec4f,
+  share: f32,
+  normal: vec3f,
+}
+
+// The point to which a texel belongs, on the centre line of a stroke whose value is not the same everywhere: the nearest
+// one to where the ray through the middle meets the stroke, and else to that ray (DRAW-66 to DRAW-68).
+fn point_of(entry: Entry, middle: vec3f) -> Point {
+  var depth = NOWHERE;
+  for (var n = entry.pieces; n < entry.end; n++) {
+    let at = given[n];
+    let piece = piece_at(at);
+    if passes(piece, middle).y <= number(at + 8u) { depth = min(depth, depth_of(piece, middle)); }
+  }
+  let is_met = depth < NOWHERE;
+  var nearest = entry.pieces;
+  var least = vec2f(0.0);
+  for (var n = entry.pieces; n < entry.end; n++) {
+    var piece = piece_at(given[n]);
+    var there: vec2f;
+    var deep = depth;
+    if is_met {
+      there = nearest_to(piece, seen_at(middle, depth));
+    } else {
+      piece.wide_a = 0.0;
+      piece.wide_b = 0.0;
+      let found = least_of(piece, gap_of(piece, middle), middle);
+      there = vec2f(found.gap, found.s);
+      deep = found.t;
+    }
+    if n == entry.pieces || there.x < least.x {
+      nearest = n;
+      least = there;
+      depth = deep;
+    }
+  }
+  let piece = piece_at(given[nearest]);
+  let s = least.y;
+  let away = stays(seen_at(middle, depth) - on_the_way(piece.a, piece.b, s));
+  let far = length(away);
+  let at = entry.part + 4u + 5u * ((given[nearest] - given[entry.part + 1u]) / OF_A_PIECE);
+  let way = number(at + 4u) + (number(at + 9u) - number(at + 4u)) * s;
+  let whole = number(entry.part + 3u);
+  var point: Point;
+  point.color = color_at(at) + (color_at(at + 5u) - color_at(at)) * s;
+  if whole != 0.0 { point.share = way / whole; }
+  if far != 0.0 { point.normal = away / far; }
+  return point;
+}
+
+fn any_point_of(entry: Entry, middle: vec3f) -> Point {
+  if given[entry.part] == 2u { return point_of(entry, middle); }
+  var point: Point;
+  point.color = color_at(entry.part + 1u);
+  return point;
+}
+
+// The number of the instance of a triangle, or of the element of a stroke.
+fn element_of(part: u32) -> u32 {
+  switch given[part] {
+    case 0u: { return given[part + 5u]; }
+    case 1u: { return given[part + 17u]; }
+    default: { return given[part + 2u]; }
+  }
 }
 
 // How a colour mixes into what a probe holds (DRAW-43).
@@ -164,6 +247,87 @@ fn mixed(onto: vec4f, value: vec4f) -> vec4f {
   }
 }
 
+// What the probes of the texel hold: all of them the same, until a shape covers only some of them.
+var<private> all: vec4f;
+var<private> each: array<vec4f, 16>;
+var<private> is_one: bool;
+
+// Mixes a colour into these probes.
+fn mix_into(probes: u32, color: vec4f) {
+  if probes == ALL && is_one {
+    all = mixed(all, color);
+    return;
+  }
+  if is_one {
+    is_one = false;
+    for (var n = 0u; n < 16u; n++) { each[n] = all; }
+  }
+  for (var n = 0u; n < 16u; n++) {
+    if (probes & (1u << n)) != 0u { each[n] = mixed(each[n], color); }
+  }
+}
+
+// How deep the probes of the texel are.
+var<private> depths: array<f32, 16>;
+
+// Goes over the parts of a shape, the last one first, and mixes them where the shape is nearer than what is there: its
+// depth is the least of its parts, its colour that of the last one (DRAW-47, DRAW-58, DRAW-72). Gives where the next begins.
+fn nearer_shape(first: u32, end: u32, texel: vec2u, middle: vec3f) -> u32 {
+  var least: array<f32, 16>;
+  var last: array<u32, 16>;
+  var met = 0u;
+  var at = first;
+  loop {
+    let entry = entry_at(at);
+    var probes = 0u;
+    if given[entry.part] == 1u {
+      probes = ALL;
+      if (given[at] & WHOLE) == 0u { probes = by_a_triangle(entry.part, texel); }
+      let normal = three(entry.part + 3u);
+      for (var n = 0u; n < 16u; n++) {
+        if (probes & (1u << n)) != 0u {
+          least[n] = ratio(number(entry.part + 2u), product(normal, ray(texel, in_texel(n))));
+        }
+      }
+    } else {
+      for (var n = entry.pieces; n < entry.end; n++) {
+        let piece = piece_at(given[n]);
+        if passes(piece, middle).y > number(given[n] + 8u) { continue; }
+        for (var k = 0u; k < 16u; k++) {
+          let depth = depth_of(piece, ray(texel, in_texel(k)));
+          if depth >= NOWHERE { continue; }
+          let is_first = ((met | probes) & (1u << k)) == 0u;
+          if is_first || depth < least[k] { least[k] = depth; }
+          probes |= 1u << k;
+        }
+      }
+    }
+    for (var n = 0u; n < 16u; n++) {
+      if (probes & ~met & (1u << n)) != 0u { last[n] = at; }
+    }
+    met |= probes;
+    at = entry.end;
+    if at >= end || (given[at] & BEGINS) != 0u { break; }
+  }
+  var nearer = 0u;
+  for (var n = 0u; n < 16u; n++) {
+    if (met & (1u << n)) != 0u && least[n] < depths[n] {
+      depths[n] = least[n];
+      nearer |= 1u << n;
+    }
+  }
+  while nearer != 0u {
+    let part = last[firstTrailingBit(nearer)];
+    var probes = 0u;
+    for (var n = 0u; n < 16u; n++) {
+      if (nearer & (1u << n)) != 0u && last[n] == part { probes |= 1u << n; }
+    }
+    nearer &= ~probes;
+    mix_into(probes, value_of(entry_at(part), texel, middle));
+  }
+  return at;
+}
+
 @compute @workgroup_size(TILE, TILE)
 fn compute(
   @builtin(local_invocation_id) here: vec3u,
@@ -171,6 +335,9 @@ fn compute(
   @builtin(num_workgroups) groups: vec3u,
 ) {
   nothing = given[0];
+  zero = given[1];
+  values = given[16];
+  rasters = given[17];
   let sides = vec2u(given[2], given[3]);
   let tile = group.x + group.y * groups.x;
   let texel = vec2u(tile % given[4], tile / given[4]) * TILE + here.xy;
@@ -178,49 +345,39 @@ fn compute(
   let lanes = sides.x * sides.y;
   let lane = texel.y * sides.x + texel.x;
   let middle = ray(texel, vec2u(4u, 4u));
-  let before = given[12];
-  // What all probes hold, until a shape covers only some of them.
-  var all: vec4f;
-  for (var n = 0u; n < 4u; n++) { all[n] = number(before + select(n * lanes + lane, n, given[13] != 0u)); }
-  var each: array<vec4f, 16>;
-  var is_one = true;
-  // The probes that no part of this shape covers yet: the last one of its parts counts (DRAW-58).
-  var open = 0u;
+  for (var n = 0u; n < 4u; n++) { all[n] = number(given[12] + select(n * lanes + lane, n, given[13] != 0u)); }
+  is_one = true;
   var next = given[given[11] + tile];
   let end = given[given[11] + tile + 1u];
+  if HAS_DEPTHS {
+    let before = number(given[14] + select(lane, 0u, given[15] != 0u));
+    for (var n = 0u; n < 16u; n++) { depths[n] = before; }
+    while next < end { next = nearer_shape(next, end, texel, middle); }
+    var least = depths[0];
+    for (var n = 1u; n < 16u; n++) { least = min(least, depths[n]); }
+    result[4u * lanes + lane] = bitcast<u32>(least);
+  }
+  // The probes that no part of this shape covers yet: the last one of its parts counts (DRAW-58).
+  var open = 0u;
   while next < end {
     let head = given[next];
-    let pieces = next + 2u;
-    next = pieces + given[next + 1u];
+    let entry = entry_at(next);
+    next = entry.end;
     if (head & BEGINS) != 0u { open = ALL; }
     if open == 0u { continue; }
-    let part = head & PLACE;
-    let is_a_triangle = given[part] != 0u;
     var probes = 0u;
     if (head & WHOLE) != 0u {
       probes = open;
-    } else if is_a_triangle {
-      probes = by_a_triangle(part, texel);
+    } else if given[entry.part] == 1u {
+      probes = by_a_triangle(entry.part, texel);
     } else {
-      for (var piece = pieces; piece < next && probes != open; piece++) {
+      for (var piece = entry.pieces; piece < entry.end && probes != open; piece++) {
         probes |= by_a_piece(given[piece], texel, middle, open & ~probes);
       }
     }
     if probes == 0u { continue; }
     open &= ~probes;
-    var color: vec4f;
-    if is_a_triangle { color = of_a_triangle(part, texel); } else { color = four(part + 1u); }
-    if probes == ALL && is_one {
-      all = mixed(all, color);
-      continue;
-    }
-    if is_one {
-      is_one = false;
-      for (var n = 0u; n < 16u; n++) { each[n] = all; }
-    }
-    for (var n = 0u; n < 16u; n++) {
-      if (probes & (1u << n)) != 0u { each[n] = mixed(each[n], color); }
-    }
+    mix_into(probes, value_of(entry, texel, middle));
   }
   if !is_one {
     all = each[0];

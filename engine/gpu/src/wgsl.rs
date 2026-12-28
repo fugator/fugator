@@ -1,7 +1,9 @@
 //! WGSL for a kernel. What an operator means is the same as on the CPU (GPU-16); where WGSL alone
 //! would give another `Int`, the text says what the CPU gives.
 
-use fugator::drawing::TILE;
+use std::collections::BTreeMap;
+
+use fugator::drawing::{TILE, Takes};
 use fugator::kernel::{Edge, Field, Read, Scalar};
 use fugator::{Head, Op};
 
@@ -337,11 +339,87 @@ fn rounded(x: f32) -> f32 { return bitcast<f32>(bitcast<u32>(x) ^ nothing); }
 fn beyond(x: f32) -> bool { return (bitcast<u32>(x) & 0x7f800000u) == 0x7f800000u; }
 ";
 
+/// What the operators over a `Float` or an `Int` call beside [`LIBRARY`]: see [`shader`].
+const OPERATORS: &str = "
+fn other(x: f32) -> f32 { return bitcast<f32>(bitcast<u32>(x) ^ zero); }
+fn of_int(x: i32) -> f32 { return rounded(f32(bitcast<i32>(bitcast<u32>(x) ^ nothing))); }
+fn quotient(a: i32, b: i32) -> i32 { return select(a / b, 0, b == 0); }
+";
+
 /// The shader that draws a [`fugator::drawing::Sheet`]. Its results are a colour in binary16 for each texel, first the red
-/// of all of them.
-pub(crate) fn drawing() -> String {
-    let shader = include_str!("draw.wgsl");
-    format!("{BUFFERS}const TILE = {TILE}u;\n{HALF}{shader}")
+/// of all of them, and then a depth where the target has some. The kernel of `:fragment` gives the colour of a shape in a
+/// texel, where there is one ([`Kernel::of_a_fragment`]).
+pub(crate) fn drawing(has_depths: bool, fragment: Option<(&Kernel, &[Option<Takes>])>) -> String {
+    let [exact, shader] = [include_str!("exact.wgsl"), include_str!("draw.wgsl")];
+    let value = match fragment {
+        Some((kernel, takes)) => of_a_fragment(kernel, takes),
+        None => WITHOUT_A_FRAGMENT.to_string(),
+    };
+    format!(
+        "{BUFFERS}
+var<private> values: u32;
+var<private> rasters: u32;
+const TILE = {TILE}u;
+const HAS_DEPTHS = {has_depths};
+{HALF}{exact}{shader}{value}"
+    )
+}
+
+/// The colour of a part of a shape in a texel (DRAW-39, DRAW-69).
+const WITHOUT_A_FRAGMENT: &str = "
+fn value_of(entry: Entry, texel: vec2u, middle: vec3f) -> vec4f {
+  if given[entry.part] != 1u { return any_point_of(entry, middle).color; }
+  let shares = shares_of(entry.part, texel);
+  let at = entry.part + 16u;
+  return color_at(at) * shares.x + color_at(at + 4u) * shares.y + color_at(at + 8u) * shares.z;
+}
+";
+
+/// What stands for the texel of a raster in a texel that a shape covers.
+pub(crate) fn taken(raster: usize, takes: Takes) -> What {
+    let begins = in_the_table(raster, 0);
+    match takes {
+        Takes::Between => What::Rounded(format!("rounded(dot(three({begins} + first), shares))")),
+        Takes::First => What::Word(format!("given[{begins} + first]")),
+        Takes::Element => What::Word(format!("given[{begins} + element]")),
+        Takes::Point(part @ ..4) => What::Computed(format!("there.color[{part}]")),
+        Takes::Point(4) => What::Computed("there.share".to_string()),
+        Takes::Point(part) => What::Computed(format!("there.normal[{}]", part - 5)),
+    }
+}
+
+/// The value of `:fragment` for a part of a shape in a texel.
+fn of_a_fragment(kernel: &Kernel, takes: &[Option<Takes>]) -> String {
+    let has = |of: fn(&Takes) -> bool| takes.iter().flatten().any(of);
+    let mut before = String::new();
+    if has(|of| matches!(of, Takes::Between | Takes::First)) {
+        before += "  let first = given[entry.part + 16u];\n";
+    }
+    if has(|of| *of == Takes::Between) {
+        before += "  let shares = shares_of(entry.part, texel);\n";
+    }
+    if has(|of| matches!(of, Takes::Point(_))) {
+        before += "  let there = any_point_of(entry, middle);\n";
+    }
+    if has(|of| *of == Takes::Element) {
+        before += "  let element = element_of(entry.part);\n";
+    }
+    let same = |n| format!("given[values + {n}u]");
+    let Written {
+        functions, body, ..
+    } = written(kernel, &same, &|_| unreachable!("it has no inputs"));
+    let results = kernel.results().into_iter().map(|(result, _)| match result {
+        Gives::Of(k) => name(k),
+        _ => unreachable!("it has no notes"),
+    });
+    let results = results.collect::<Vec<_>>().join(", ");
+    format!(
+        "{OPERATORS}{functions}
+fn value_of(entry: Entry, texel: vec2u, middle: vec3f) -> vec4f {{
+{before}{body}  return vec4f({results});
+}}
+"
+    )
 }
 
 /// A shader that computes the kernel for every lane. One buffer holds first two 0, then the values
@@ -373,18 +451,77 @@ pub(crate) fn drawing() -> String {
 /// WGSL lets a compiler take for granted that no number leaves them; the bits that `beyond` reads come
 /// out of `rounded`, so it cannot tell which number they are of.
 pub(crate) fn shader(kernel: &Kernel, same: usize) -> String {
-    let mut body = String::new();
+    let mut before = String::new();
     if kernel.raster.is_some() {
-        body += "  let sides = vec3u(given[2], given[3], given[4]);
+        before += "  let sides = vec3u(given[2], given[3], given[4]);
   let texel = vec3u(lane % sides.x, lane / sides.x % sides.y, lane / sides.x / sides.y);
 ";
     }
     let same_before = if kernel.raster.is_some() { 5 } else { 2 };
     let inputs = same_before + same;
-    let mut functions = String::from(LIBRARY);
+    let mut rasters = String::new();
     if !kernel.inputs.is_empty() && kernel.raster.is_some() {
-        functions += &format!("\nconst rasters = {inputs}u;\n");
+        rasters = format!("\nconst rasters = {inputs}u;\n");
     }
+    let same = |n| format!("given[{}]", same_before + n);
+    let input = |n| format!("given[{inputs}u + {n}u * lanes + lane]");
+    let Written {
+        functions,
+        mut body,
+        needed,
+    } = written(kernel, &same, &input);
+    let results = kernel.results();
+    for (n, (result, kind)) in results.iter().enumerate() {
+        let of_step = |k: usize| match kind {
+            Kind::Bool => format!("u32({})", name(k)),
+            _ => format!("bitcast<u32>({})", name(k)),
+        };
+        let bits = match *result {
+            Gives::Of(k) => of_step(k),
+            Gives::Needs(mark) => format!("u32({})", needed[&mark]),
+            Gives::Where(mark, k) => format!("select(0u, {}, {})", of_step(k), needed[&mark]),
+        };
+        body += &format!("  result[{n}u * lanes + lane] = {bits};\n");
+    }
+    for (n, mark) in kernel.asks().iter().enumerate() {
+        let needed = &needed[mark];
+        body += &format!("  if {needed} {{ atomicStore(&said[{}u], 1u); }}\n", n + 1);
+    }
+    let results = results.len();
+    format!(
+        "{BUFFERS}{OPERATORS}{functions}{rasters}{HALF}
+@compute @workgroup_size({WORKGROUP})
+fn compute(
+  @builtin(global_invocation_id) place: vec3u,
+  @builtin(num_workgroups) groups: vec3u,
+) {{
+  nothing = given[0];
+  zero = given[1];
+  let lane = place.x + place.y * groups.x * {WORKGROUP}u;
+  let lanes = arrayLength(&result) / {results}u;
+  if lane >= lanes {{ return; }}
+{before}{body}}}
+"
+    )
+}
+
+/// The steps of a kernel in WGSL.
+struct Written {
+    /// What they call.
+    functions: String,
+    body: String,
+    /// For each mark whether a lane needs it.
+    needed: BTreeMap<usize, String>,
+}
+
+/// Writes them down with the words where a value that is the same in every lane lies, and where an input does.
+fn written(
+    kernel: &Kernel,
+    same: &dyn Fn(usize) -> String,
+    input: &dyn Fn(usize) -> String,
+) -> Written {
+    let mut body = String::new();
+    let mut functions = String::from(LIBRARY);
     if kernel.reads {
         functions += READING;
     }
@@ -400,8 +537,8 @@ pub(crate) fn shader(kernel: &Kernel, same: usize) -> String {
                 body += &format!("  let {} = {text};\n", name(k));
                 continue;
             }
-            What::Same(n) => format!("given[{}]", same_before + n),
-            What::Input(n) => format!("given[{inputs}u + {n}u * lanes + lane]"),
+            What::Same(n) => same(*n),
+            What::Input(n) => input(*n),
             What::Word(word) => word.clone(),
             What::Loop(first) => {
                 body += &watch.map_or(String::new(), |watch| watch.before(k));
@@ -440,40 +577,9 @@ pub(crate) fn shader(kernel: &Kernel, same: usize) -> String {
     functions += &near::called(&body);
     let (end, needed) = watch.map_or_else(Default::default, Watch::at_the_end);
     body += &end;
-    let results = kernel.results();
-    for (n, (result, kind)) in results.iter().enumerate() {
-        let of_step = |k: usize| match kind {
-            Kind::Bool => format!("u32({})", name(k)),
-            _ => format!("bitcast<u32>({})", name(k)),
-        };
-        let bits = match *result {
-            Gives::Of(k) => of_step(k),
-            Gives::Needs(mark) => format!("u32({})", needed[&mark]),
-            Gives::Where(mark, k) => format!("select(0u, {}, {})", of_step(k), needed[&mark]),
-        };
-        body += &format!("  result[{n}u * lanes + lane] = {bits};\n");
+    Written {
+        functions,
+        body,
+        needed,
     }
-    for (n, mark) in kernel.asks().iter().enumerate() {
-        let needed = &needed[mark];
-        body += &format!("  if {needed} {{ atomicStore(&said[{}u], 1u); }}\n", n + 1);
-    }
-    let results = results.len();
-    format!(
-        "{BUFFERS}fn other(x: f32) -> f32 {{ return bitcast<f32>(bitcast<u32>(x) ^ zero); }}
-fn of_int(x: i32) -> f32 {{ return rounded(f32(bitcast<i32>(bitcast<u32>(x) ^ nothing))); }}
-fn quotient(a: i32, b: i32) -> i32 {{ return select(a / b, 0, b == 0); }}
-{functions}{HALF}
-@compute @workgroup_size({WORKGROUP})
-fn compute(
-  @builtin(global_invocation_id) place: vec3u,
-  @builtin(num_workgroups) groups: vec3u,
-) {{
-  nothing = given[0];
-  zero = given[1];
-  let lane = place.x + place.y * groups.x * {WORKGROUP}u;
-  let lanes = arrayLength(&result) / {results}u;
-  if lane >= lanes {{ return; }}
-{body}}}
-"
-    )
 }
