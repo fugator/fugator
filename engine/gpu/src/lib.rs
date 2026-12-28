@@ -8,6 +8,8 @@
 //! leaves them to the GPU.
 
 mod card;
+#[cfg(test)]
+mod coarse;
 mod compared;
 mod gpu;
 mod kernel;

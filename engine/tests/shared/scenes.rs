@@ -425,7 +425,25 @@ impl Dice {
         let is_a_mesh = self.one_in(2);
         let number = |x: f64| format!("{x:.6}");
         let mut shapes = String::from("[");
-        for id in 0..2 + self.below(6) {
+        let is_around_the_eye = !is_a_mesh && self.one_in(4);
+        if is_around_the_eye {
+            // It stands in one place, and so near the eye of the view without a camera that this lies in the last of its balls, but
+            // often in none before that.
+            let wide = self.between(0.1, 2.0);
+            let way = [(); 3].map(|()| self.between(-1.0, 1.0));
+            let long = way.iter().map(|x| x * x).sum::<f64>().sqrt().max(0.01);
+            let far = 0.5 * wide * self.between(0.8, 1.02) / long;
+            let at = vector(&[way[0] * far, way[1] * far, 8.0 + way[2] * far]);
+            let widths = [0.1, 0.1, 0.1, wide].map(|x| format!("{x:.6}"));
+            let points =
+                widths.map(|x| format!("(P :pos {at} :width {x} :color {})", self.color()));
+            let points = points.join(" ");
+            let _ = write!(
+                shapes,
+                " (T :curve (curve [{points}]) :width 1.0 :color (rgb 1.0 1.0 1.0) :id 0)"
+            );
+        }
+        for id in 1..2 + self.below(6) {
             // One that stands across the view, leans to it or goes along it.
             let deep = self.between(-3.0, 1.0);
             let lean = self.one_of(&[0.0, 0.3, 3.0]);
@@ -470,7 +488,7 @@ impl Dice {
                 "(A :nr i.id :on (= i.id 1) :color f.color :cell (ivec2 i.id 1) :wide f.u :tone (Rot))",
             ),
         };
-        let more = match self.one_in(2) {
+        let more = match !is_around_the_eye && self.one_in(2) {
             true => format!(" :camera {}", self.camera()),
             false => String::new(),
         };

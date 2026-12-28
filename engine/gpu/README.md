@@ -31,6 +31,7 @@ src/lanes.rs        values of one type, one for each lane
 src/opened.rs       the GPU as the device of a command, which tells what becomes of it
 src/main.rs         the command fugator-gpu
 src/compared.rs     a device that lets the GPU and the CPU compute every raster and compares them
+src/coarse.rs       a test in which the GPU divides as inexactly as a graphics card may
 src/bin/compare.rs  the programs of the comparison with the model, their rasters compared
 tests/operators.rs  the same computations on the GPU and on the CPU, compared bit by bit
 tests/rasters.rs    the same for whole programs with rasters
@@ -176,7 +177,7 @@ in two ways, since Mesa sees through two that are alike in the branches of an `i
 The shader that draws hides the steps that say on which side of an edge a probe lies, which colour a triangle has in a
 texel, and how colours mix (`src/exact.wgsl`, and `height_over` and `mixed` in `src/draw.wgsl`). It also divides as the CPU
 does, which WGSL lets be off by some last digits. So a colour gets the bits of the CPU, and a probe at the edge of a stroke
-lies on the same side as there. Where one of these steps has no number, or loses digits because it is too small, the CPU
+lies on the same side as there; `src/coarse.rs` draws with quotients and roots that are off. Where one of these steps has no number, or loses digits because it is too small, the CPU
 draws the picture. Two hidings in a row take each other back: Mesa made `b` of `a + (b - a) * 1.0`, so a number that the
 shader itself names is hidden, too. The steps that are not hidden say that a whole texel is far from an edge, and the
 bounds for that have room for them.

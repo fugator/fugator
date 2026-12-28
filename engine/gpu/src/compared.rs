@@ -72,6 +72,11 @@ impl Compared {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn gpu_mut(&mut self) -> &mut Gpu {
+        &mut self.gpu
+    }
+
     pub fn gpu(&self) -> &Gpu {
         &self.gpu
     }

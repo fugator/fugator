@@ -182,9 +182,10 @@ fn is_met(piece: Piece, ray: vec3f) -> bool {
 // Deeper than anything: there is no such place.
 const NOWHERE = 3.0e38;
 
-// The least of these t that a ray has, from those that are there.
+// The least of these t that a ray has, from those that are there. One beyond the end of the ray counts for nobody: before that
+// lies the place where the gap is the least.
 fn first_of(t: vec4f, is_there: vec4<bool>) -> f32 {
-  let has = is_there & (t >= vec4f(number(9u))) & (t <= vec4f(number(10u)));
+  let has = is_there & (t >= vec4f(number(9u)));
   let those = select(vec4f(NOWHERE), t, has);
   return min(min(those.x, those.y), min(those.z, those.w));
 }

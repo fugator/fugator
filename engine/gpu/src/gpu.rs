@@ -312,6 +312,14 @@ impl Gpu {
         })
     }
 
+    /// Computes with other shaders in the place of those that it has compiled.
+    #[cfg(test)]
+    pub(crate) fn takes_instead(&mut self, other: impl Fn(&str) -> String) {
+        for (shader, pipeline) in &mut self.pipelines {
+            *pipeline = compiled(&self.card.device, &self.layout, &other(shader));
+        }
+    }
+
     fn has_compiled(&mut self, shader: String, pipeline: wgpu::ComputePipeline) {
         if self.pipelines.len() >= MOST_PIPELINES {
             self.pipelines.clear();
