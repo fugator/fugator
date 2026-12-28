@@ -222,8 +222,10 @@ pub(crate) const KERN_FORMS: [&str; 32] = [
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Hole {
     Anything,
-    /// The name of a record or a case, or a call of one: no function runs in it (INCR-20).
+    /// The name of a record, or a call of one: no function runs in it (INCR-20).
     Builder,
+    /// The same of a case, where no record and no operator has its name.
+    Case,
     /// The name of a `defop` with `:gpu` before its body (box `options`): nothing says what type it has, but each
     /// use of it is one of some type.
     Defop,

@@ -425,6 +425,9 @@ impl Checker<'_, '_> {
             } else if is_used_on_top {
                 // The use is wrong (GPU-82), but the model asks only where the place is that fixed its type (#1016).
                 self.unstated.get_or_insert(FAULT);
+            } else if scoped.is_one_followed_by_the_model() && scoped.defop_around(node).is_some() {
+                // The model may find a way there through a name with two definitions (TYPE-33).
+                self.unstated.get_or_insert(FAULT);
             }
         }
     }

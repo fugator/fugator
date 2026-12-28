@@ -21,7 +21,7 @@ use crate::leaf;
 use crate::library::Generic;
 use crate::part::FAULT;
 use crate::read::{Tree, is_of_a_try};
-use crate::scope::{Given, KERN_FORMS, Role, Scoped, Sets, Target, What};
+use crate::scope::{Given, Hole, KERN_FORMS, Role, Scoped, Sets, Target, What};
 use crate::timeline::{Timeline, Track};
 
 /// What stays as it was, one bit for each kind: a cell, an effect or a port, and a `send` to a port for events.
@@ -126,8 +126,25 @@ impl Checker<'_, '_> {
             self.unstated.get_or_insert(LARGE);
         }
         for (code, node) in found {
-            self.found_there(code, self.line(node));
+            match self.is_in_a_second_head(node) {
+                true => {
+                    self.unstated.get_or_insert(FAULT);
+                }
+                false => self.found_there(code, self.line(node)),
+            }
         }
+    }
+
+    /// Whether it stands in an `:init` of an island whose name an island before it has, too ([`Outside::is_a_second_one`]).
+    ///
+    /// [`Outside::is_a_second_one`]: crate::port::Outside::is_a_second_one
+    fn is_in_a_second_head(&self, node: usize) -> bool {
+        let (outside, ends) = (&self.scoped.outside, &self.scoped.ends);
+        let mut islands = outside.islands.iter().enumerate();
+        islands.any(|(k, island)| {
+            let is_in_it = |init: usize| (init..ends[init]).contains(&node);
+            island.inits().any(is_in_it) && outside.is_a_second_one(k)
+        })
     }
 }
 
@@ -351,8 +368,12 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
         let Some(form) = tree.parent(node) else {
             return (Vec::new(), stays); // Nobody needs the value of `main` (TICK-01).
         };
-        // What comes there may need no value from it (FIND-17).
+        let is_an_argument = tree.children(form).first() != Some(&node);
+        // What comes there may need no value from it (FIND-17); the model goes on from a method that two interfaces have.
         if self.checker.meant.is_not_chosen(form) {
+            let called = self.called_at(form).map(|of| &scoped.roles[of]);
+            let is_a_method = |role: &Role| matches!(role, Role::Hole { of, .. } if *of == Hole::Method);
+            self.is_handed_on |= is_an_argument && called.is_some_and(is_a_method);
             return (Vec::new(), stays);
         }
         let of_the_form = self.of_a_form.get(&form).copied().unwrap_or_default();
@@ -361,7 +382,7 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
         let is_first = children.get(1) == Some(&node);
         let is_last = children.last() == Some(&node);
         let is_followed = !self.followed_at(form).is_empty();
-        self.is_handed_on |= is_followed && children.first() != Some(&node);
+        self.is_handed_on |= is_followed && is_an_argument;
         match &scoped.roles[form] {
             Role::Waits(waiting) if waiting.value == Some(node) => {
                 let sequence = self.sequences.get(&form);
@@ -583,14 +604,19 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
         of.body.iter().copied().chain(left_out).collect()
     }
 
-    /// To which definitions the model follows the name of one that is like a hole, also under a second name.
-    fn followed_at(&self, node: usize) -> &'c [usize] {
+    /// What says which function a call runs: itself, or what stands behind the name at its head.
+    fn called_at(&self, node: usize) -> Option<usize> {
         let (tree, scoped) = (self.checker.tree, self.checker.scoped);
-        let behind = match scoped.roles[node] {
+        match scoped.roles[node] {
             Role::Apply(used) => scoped.place_behind(tree, used),
             _ => Some(node),
-        };
-        behind.map_or(&[], |of| scoped.followed_by_the_model(of))
+        }
+    }
+
+    /// To which definitions the model follows the name of one that is like a hole, also under a second name.
+    fn followed_at(&self, node: usize) -> &'c [usize] {
+        let called = self.called_at(node);
+        called.map_or(&[], |of| self.checker.scoped.followed_by_the_model(of))
     }
 
     /// The parts that the name of a definition runs which is like a hole, also under a second name, as the model has it.

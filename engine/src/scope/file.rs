@@ -4,6 +4,8 @@
 //! The model is not determined at a read that is not written as its chapter says and at a word behind an option
 //! that the chapter does not name ([`SIGNATURES`]), and at a `texture` that names no source (box `library`).
 
+use std::collections::HashSet;
+
 use super::device::{CALENDAR, is_a_type_of_the_library};
 use super::timeline::Reader;
 use super::{Context, Given, Role, Walk};
@@ -189,8 +191,11 @@ impl<'a> Walk<'_, 'a> {
         of.kind.has_a_path() && !of.options.iter().all(|(word, node)| known(word, *node))
     }
 
-    /// What the checker finds on the declarations of files.
-    pub(super) fn files(&self, devices: &[Declaration], found: &mut Found) {
+    /// What the checker finds on the declarations of files. Whether the model finds more: it takes a name with two
+    /// definitions for that of the record, or else for that of the first enum, and what hangs on one has no second finding
+    /// (TYPE-33, TYPE-36).
+    pub(super) fn files(&self, devices: &[Declaration], found: &mut Found) -> bool {
+        let before = found.len();
         let tree = self.tree;
         let reading = self.reading_or_acting();
         for of in devices.iter().filter(|of| of.kind.has_a_path()) {
@@ -257,6 +262,30 @@ impl<'a> Walk<'_, 'a> {
         };
         let shared = logs.iter().filter(is_shared);
         found.extend(shared.map(|(node, _)| ("E-GERAET-04", *node)));
+        let mut unsure = devices.iter().filter(|of| {
+            let typ = of.option(":type").filter(|_| of.kind.has_a_path());
+            typ.is_some_and(|typ| self.hangs_on_two_definitions(typ))
+        });
+        let found = &found[before..];
+        unsure.any(|of| found.contains(&("E-DATEI-01", of.node)))
+    }
+
+    /// Whether a name with two definitions stands in this type, or in a type that it names.
+    fn hangs_on_two_definitions(&self, typ: usize) -> bool {
+        let (mut todo, mut met) = (vec![typ], HashSet::new());
+        while let Some(typ) = todo.pop() {
+            for node in typ..self.tree.end(typ) {
+                let name = self.name(node);
+                let Some(name) = name.filter(|name| leaf::begins_with_a_capital(name)) else {
+                    continue;
+                };
+                if self.definitions.holes.get(name) == Some(&true) {
+                    return true;
+                }
+                todo.extend(self.node_of_the_type(name).filter(|&of| met.insert(of)));
+            }
+        }
+        false
     }
 
     /// What is wrong at the type of a `File` (FILE-48, FILE-50, FILE-51).
@@ -447,10 +476,14 @@ impl Fields {
 }
 
 impl Walk<'_, '_> {
-    /// Where the program defines the type of this name; none for one of the library.
+    /// Where the program defines the type of this name; none for one of the library. Of a record and an enum with one name
+    /// that is the record.
     fn node_of_the_type(&self, name: &str) -> Option<usize> {
-        let &of = self.definitions.types.get(name)?;
-        self.out.types[of].node
+        let &first = self.definitions.types.get(name)?;
+        let types = &self.out.types;
+        let mut all = types.iter().filter(|of| of.names.name == name);
+        let record = all.find(|of| of.node.is_some() && !of.is_an_enum());
+        record.unwrap_or(&types[first]).node
     }
 
     /// The fields of the record of this name, of the program or of the library.

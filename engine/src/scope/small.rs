@@ -592,7 +592,9 @@ impl<'x, 'a> Small<'x, 'a> {
             _ if self.out.mixes(self.tree, id) => return self.size_of_a_method(id),
             Role::Call { .. } | Role::Apply(_) => self.function_named(id)?,
             // Which function it is that is wrong, nobody says.
-            Role::Hole { of, .. } if *of != Hole::Builder && self.tree.leaf(id).is_none() => {
+            Role::Hole { of, .. }
+                if !matches!(of, Hole::Builder | Hole::Case) && self.tree.leaf(id).is_none() =>
+            {
                 return Err(INSTANCES);
             }
             // Whether what nobody knows is small, nobody knows either, also where the checker does not look.
@@ -772,7 +774,12 @@ impl<'x, 'a> Small<'x, 'a> {
                 return false;
             }
             if self.out.has_two_definitions(node) {
-                let is_there = is_looked_for || !self.bodies.is_empty();
+                // Such a call may have handed the native operator to a GPU body (GPU-88).
+                let has_a_native = || {
+                    let mut roles = self.out.roles.iter();
+                    roles.any(|role| matches!(role, Role::Native(_)))
+                };
+                let is_there = is_looked_for || !self.bodies.is_empty() || has_a_native();
                 return is_there || self.defined_as(node).any(matters);
             }
             // A second definition stands in the first one: a body there gets what the call hands over.

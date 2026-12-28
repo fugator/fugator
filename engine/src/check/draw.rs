@@ -11,6 +11,7 @@ use super::{Checker, MISFIT, raster::ByRaster};
 use crate::draw::{FieldDrawn, Kind};
 use crate::leaf;
 use crate::library::{Spatial, Vector};
+use crate::part::FAULT;
 use crate::scope::{
     Declared, Dimensions, Drawing, Draws, FIELDS_OF_A_CAMERA, Geometry, Parts, Role, Says,
 };
@@ -611,8 +612,13 @@ impl<'t> Checker<'t, '_> {
                 unreachable!("something is drawn")
             };
             let value = self.types.off_the_gpu(drawn.value);
-            self.fields_of_a_target(drawn.node, drawing, value);
-            self.value_of_a_target(drawn.node, drawing, value);
+            if self.has_two_definitions(value) {
+                // What hangs on that type has no finding of its own (TYPE-36), but the model takes one of them for it.
+                self.unstated.get_or_insert(FAULT);
+            } else {
+                self.fields_of_a_target(drawn.node, drawing, value);
+                self.value_of_a_target(drawn.node, drawing, value);
+            }
             match drawn.over {
                 Over::Mesh => {}
                 Over::Strokes(element, vertex) => {
@@ -623,6 +629,16 @@ impl<'t> Checker<'t, '_> {
                 }
             }
         }
+    }
+
+    /// Whether the type, or that of one of its fields, has the name of another definition, too.
+    fn has_two_definitions(&mut self, value: Type) -> bool {
+        let mut parts = self.parts_of(value).unwrap_or_default();
+        parts.push(value);
+        parts.into_iter().any(|of| match self.types.name(of) {
+            Some(Name::Defined(number)) => self.scoped.types[number].has_two,
+            _ => false,
+        })
     }
 
     /// DRAW-45, DRAW-90, LETTER-39: nothing is drawn in a GPU body.

@@ -136,7 +136,8 @@ impl Walk<'_, '_> {
     }
 
     /// For each node, whether it stands in a form where the checker does not look. In a form of which it knows the head
-    /// but not what the rest says it finds the names that the module does not see.
+    /// but not what the rest says it finds the names that the module does not see, though not in a definition there: that
+    /// one has a name which nobody reads (FIND-10).
     fn hidden(&self) -> Vec<bool> {
         let ends = &self.out.ends;
         let mut hidden = vec![false; ends.len()];
@@ -149,6 +150,15 @@ impl Walk<'_, '_> {
                 hidden[node + 1..ends[node]].fill(true);
                 for &part in parts {
                     hidden[part..ends[part]].fill(around);
+                }
+            }
+            if let (Role::Other, Some(&[head, name, ..])) =
+                (&self.out.roles[node], self.tree.call_of(node))
+            {
+                let head = self.tree.leaf(head);
+                let is_one = matches!(head, Some("defop" | "defnative" | "defrecord"));
+                if is_one && self.tree.name(name).is_some() {
+                    hidden[node + 1..ends[node]].fill(true);
                 }
             }
         }

@@ -14,10 +14,10 @@
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
+use super::names::circles;
 use super::purity::spread;
 use super::small::Small;
 use super::{Hole, Role};
-use crate::part;
 use crate::time::Moment;
 
 /// The box of the model where only an instance knows whether something runs in every tick.
@@ -242,15 +242,42 @@ impl<'x, 'a> Program<'x, 'a> {
         runs
     }
 
+    /// The functions on a circle of calls.
+    fn in_circles(&self) -> HashSet<usize> {
+        let functions = self.small.out.roles.iter().enumerate();
+        let functions = functions
+            .filter(|(_, role)| matches!(role, Role::Fn { .. } | Role::Defop(_)))
+            .map(|(function, _)| function);
+        let functions: Vec<usize> = functions.collect();
+        let at = |function: usize| functions.binary_search(&function).ok();
+        let callers = |&function: &usize| -> Vec<usize> {
+            let calls = self.small.named(function).iter();
+            let around = calls.filter_map(|&place| match self.around[self.calling(place)?.0] {
+                Around::Function(caller) => at(caller),
+                Around::Runs(_) => None,
+            });
+            around.collect()
+        };
+        let callers: Vec<Vec<usize>> = functions.iter().map(callers).collect();
+        let found = functions.iter().zip(circles(&callers));
+        let found = found.filter(|(_, circle)| circle.is_some());
+        found.map(|(&function, _)| function).collect()
+    }
+
     /// The same for one function where holes stand that may call another one (FIND-17): one that nothing calls computes as
     /// it is written only where no hole outside of it and of those it was reached through may call it. None where
-    /// more ways lead there than `most`.
-    fn runs_beside_holes(&self, function: usize, most: usize) -> Option<Runs> {
+    /// more ways lead there than `most`. No way goes through a function twice.
+    fn runs_beside_holes(
+        &self,
+        function: usize,
+        in_circles: &HashSet<usize>,
+        most: usize,
+    ) -> Option<Runs> {
         let out = self.small.out;
         let holds_one = |of: usize| out.blanks.range(of..out.ends[of]).next().is_some();
         let with = |through: &[usize], of: usize| {
             let mut through = through.to_vec();
-            if holds_one(of) && !through.contains(&of) {
+            if (holds_one(of) || in_circles.contains(&of)) && !through.contains(&of) {
                 through.push(of);
                 through.sort_unstable();
             }
@@ -271,7 +298,7 @@ impl<'x, 'a> Program<'x, 'a> {
                     Some(Around::Runs(runs)) => here |= runs,
                     Some(Around::Function(caller)) => {
                         let next = (caller, with(&through, of));
-                        if seen.insert(next.clone()) {
+                        if !next.1.contains(&caller) && seen.insert(next.clone()) {
                             todo.push(next);
                         }
                     }
@@ -664,6 +691,8 @@ pub(crate) struct EveryTick {
     pub(crate) lines: Vec<u32>,
     /// Why the model is not determined, each with the expression.
     pub(crate) open: Vec<(usize, &'static str)>,
+    /// The first of which the model says something else than its rules.
+    pub(crate) misread: Option<usize>,
     /// Too many ways lead to a function to say it of all.
     pub(crate) is_large: bool,
 }
@@ -689,13 +718,17 @@ pub(crate) fn every_tick(small: &Small<'_, '_>) -> EveryTick {
     let runs = program.runs();
     let is_a_function = |role: &&Role| matches!(role, Role::Fn { .. } | Role::Defop(_));
     let most = MOST_WAYS + out.roles.iter().filter(is_a_function).count();
+    let in_circles = match out.blanks.is_empty() {
+        true => HashSet::new(),
+        false => program.in_circles(),
+    };
     let mut beside_holes: HashMap<usize, Option<Runs>> = HashMap::new();
     let mut runs_of = |node: usize| {
         let runs = match program.around[node] {
             Around::Runs(runs) => return Some(runs),
             Around::Function(of) if !out.blanks.is_empty() => {
                 let runs = beside_holes.entry(of);
-                (*runs.or_insert_with(|| program.runs_beside_holes(of, most)))?
+                (*runs.or_insert_with(|| program.runs_beside_holes(of, &in_circles, most)))?
             }
             Around::Function(of) => runs.get(&of).copied().unwrap_or_default(),
         };
@@ -722,7 +755,7 @@ pub(crate) fn every_tick(small: &Small<'_, '_>) -> EveryTick {
     let taken: Vec<usize> = taken.collect();
     for node in costly {
         if taken.iter().any(|&of| (of..out.ends[of]).contains(&node)) {
-            found.open.push((node, part::FAULT));
+            found.misread.get_or_insert(node);
             continue;
         }
         let Some(runs) = runs_of(node) else {
@@ -750,7 +783,7 @@ pub(crate) fn every_tick(small: &Small<'_, '_>) -> EveryTick {
             }
         }
         match is_sure {
-            _ if differs => found.open.push((node, part::FAULT)),
+            _ if differs => _ = found.misread.get_or_insert(node),
             true => found.lines.push(tree.nodes()[node].line),
             false => found.open.push((node, RATES)),
         }

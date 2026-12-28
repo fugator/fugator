@@ -3,6 +3,7 @@
 
 use std::collections::HashSet;
 
+use super::record::Defined;
 use super::{Declared, Scoped, Walk};
 
 /// How many dimensions a raster has, or a size or a place in one.
@@ -74,10 +75,19 @@ impl Walk<'_, '_> {
 
 impl Scoped {
     /// Whether this holds values of the type. A type that holds itself has its finding already (TYPE-11),
-    /// and a type variable stands for any type.
-    pub(crate) fn is_held(&self, by: Holder, of: &Declared) -> bool {
-        let (mut todo, mut met) = (vec![of], HashSet::new());
-        while let Some(of) = todo.pop() {
+    /// and a type variable stands for any type. None where only one of two definitions with one name says that it does not:
+    /// then the repair shows it (TYPE-33).
+    pub(crate) fn is_held(&self, by: Holder, of: &Declared) -> Option<bool> {
+        let (mut todo, mut unsure, mut met) = (vec![of], Vec::new(), HashSet::new());
+        while let Some((of, is_sure)) = todo
+            .pop()
+            .map(|of| (of, true))
+            .or_else(|| unsure.pop().map(|of| (of, false)))
+        {
+            let into = match is_sure {
+                true => &mut todo,
+                false => &mut unsure,
+            };
             match of {
                 Declared::Int
                 | Declared::Float
@@ -87,22 +97,34 @@ impl Scoped {
                 Declared::Id if by != Holder::Raster => {}
                 Declared::Unit | Declared::Duration | Declared::ShowTime | Declared::StrokeId
                     if by == Holder::Pool => {}
-                Declared::Option(of) if by == Holder::Pool => todo.push(of),
-                Declared::Result(of) if by == Holder::Pool => todo.extend(of.iter()),
+                Declared::Option(of) if by == Holder::Pool => into.push(of),
+                Declared::Result(of) if by == Holder::Pool => into.extend(of.iter()),
                 Declared::Named(of) => {
                     if !met.insert(*of) {
                         continue;
                     }
                     let of = &self.types[*of];
-                    if of.is_an_enum() && by != Holder::Pool && of.held().next().is_some() {
-                        return false;
+                    let has_a_payload = |of: &Defined| {
+                        of.is_an_enum() && by != Holder::Pool && of.held().next().is_some()
+                    };
+                    if of.has_two {
+                        let all = self.types.iter().filter(|all| all.names.name == of.names.name);
+                        let all: Vec<&Defined> = all.collect();
+                        if all.iter().any(|of| has_a_payload(of)) {
+                            return None;
+                        }
+                        unsure.extend(all.iter().flat_map(|of| of.held()));
+                        continue;
                     }
-                    todo.extend(of.held());
+                    if has_a_payload(of) {
+                        return is_sure.then_some(false);
+                    }
+                    into.extend(of.held());
                 }
-                _ => return false,
+                _ => return is_sure.then_some(false),
             }
         }
-        true
+        Some(true)
     }
 
     /// Whether a call of the definition computes over rasters texel by texel: what it takes and gives are
@@ -116,7 +138,7 @@ impl Scoped {
             if of.method.is_some() {
                 written = written.with(of.variables.start, &Declared::Float);
             }
-            self.is_held(Holder::Raster, &written)
+            self.is_held(Holder::Raster, &written) != Some(false)
         })
     }
 }

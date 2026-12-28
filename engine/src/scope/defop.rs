@@ -981,11 +981,19 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.out.order.push(node);
             }
             (Meaning::Builder(builder), _) => self.build(node, builder, &children[1..], context),
-            (Meaning::Hole | Meaning::HoleOfAMethod | Meaning::Unbuilt | Meaning::Unread, _) => {
+            (
+                Meaning::Hole
+                | Meaning::HoleOfAMethod
+                | Meaning::Unbuilt
+                | Meaning::UnbuiltCase
+                | Meaning::Unread,
+                _,
+            ) => {
                 let args = children.get(1..).unwrap_or(&[]).to_vec();
                 self.children(node, &args, context);
                 let of = match meaning {
                     Meaning::Unbuilt => Hole::Builder,
+                    Meaning::UnbuiltCase => Hole::Case,
                     Meaning::Unread => Hole::Defop,
                     Meaning::HoleOfAMethod => Hole::Method,
                     _ => Hole::Anything,
@@ -1004,7 +1012,10 @@ impl<'t, 'a> Walk<'t, 'a> {
             return false;
         };
         match self.definitions.meanings.get(name) {
-            Some(meaning) => matches!(meaning, Meaning::Builder(_) | Meaning::Unbuilt),
+            Some(meaning) => matches!(
+                meaning,
+                Meaning::Builder(_) | Meaning::Unbuilt | Meaning::UnbuiltCase
+            ),
             None => super::is_built_by_the_library(name) || OF_THE_CORE.contains(&name),
         }
     }

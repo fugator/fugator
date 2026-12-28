@@ -3,6 +3,7 @@
 use super::Checker;
 use super::types::FLOAT;
 use crate::leaf::{self, Kind};
+use crate::part;
 use crate::read::{Bracket, Item};
 use crate::scope::Role;
 
@@ -22,12 +23,19 @@ impl Checker<'_, '_> {
                 return;
             }
         };
-        while let Some(node) = todo.pop() {
+        while let Some((node, is_missed)) = todo.pop() {
+            let each = |children: &[usize]| -> Vec<(usize, bool)> {
+                children.iter().map(|&child| (child, is_missed)).collect()
+            };
             match &self.tree.nodes()[node].item {
                 Item::Leaf(text) if leaf::kind(text) == Kind::Number => {
                     let is_endless = text.parse::<f32>().is_ok_and(f32::is_infinite);
-                    if is_endless && self.types.now(self.typ(node)) == FLOAT {
-                        self.found_there("E-ZUSTAND-03", self.line(node));
+                    match is_endless && self.types.now(self.typ(node)) == FLOAT {
+                        true if is_missed => {
+                            self.unstated.get_or_insert(part::FAULT);
+                        }
+                        true => self.found_there("E-ZUSTAND-03", self.line(node)),
+                        false => {}
                     }
                 }
                 Item::Seq {
@@ -35,10 +43,10 @@ impl Checker<'_, '_> {
                     children,
                 } => {
                     if self.builds_a_value(node) {
-                        todo.extend(children.iter().skip(1));
+                        todo.extend(each(&children[1..]));
                     }
                 }
-                Item::Seq { children, .. } => todo.extend(children),
+                Item::Seq { children, .. } => todo.extend(each(children)),
                 Item::Leaf(_) => {}
             }
         }
@@ -59,26 +67,37 @@ impl Checker<'_, '_> {
     }
 
     /// The start values of what refuses a number that is not finite: of each `prev` and `readback` but for those that
-    /// only islands with `:nan-guard false` compute (ISLAND-43), and what counts like one (FINITE-18).
-    fn written_starts(&self) -> Result<Vec<usize>, &'static str> {
+    /// only islands with `:nan-guard false` compute (ISLAND-43), and what counts like one (FINITE-18). Each with whether
+    /// the model misses that: of two islands with one name it reads the head of the first alone.
+    fn written_starts(&self) -> Result<Vec<(usize, bool)>, &'static str> {
         let (scoped, outside) = (self.scoped, &self.scoped.outside);
         let without = scoped.without_a_guard(self.tree)?;
         let is_guarded = |node: usize| without.as_ref().is_none_or(|without| !without[node]);
+        let mut islands = outside.islands.iter().enumerate();
+        let is_misread =
+            islands.any(|(k, of)| of.takes_everything(self.tree) && outside.is_a_second_one(k));
         let cells = scoped.roles.iter().enumerate();
         let cells = cells.filter_map(|(node, role)| match role {
-            Role::Prev { start, .. } if is_guarded(node) => *start,
+            Role::Prev { start, .. } => match is_guarded(node) {
+                true => start.map(|start| (start, false)),
+                false => start.map(|start| (start, true)).filter(|_| is_misread),
+            },
             _ => None,
         });
         let readers = outside.reads.iter().filter(|read| !read.is_input);
-        let entries = outside.islands.iter();
-        let entries = entries.flat_map(|island| island.inputs.iter().chain(&island.outputs));
+        let entries = outside.islands.iter().enumerate();
+        let entries = entries.flat_map(|(k, island)| {
+            let is_missed = outside.is_a_second_one(k);
+            island.inits().map(move |init| (init, is_missed))
+        });
         let controls = outside.sources.controls.iter();
         let stored = outside.stored.all.iter();
+        let starts = controls.filter_map(|control| control.default);
+        let starts = starts.chain(stored.filter_map(|stored| stored.start));
         let starts = cells
-            .chain(readers.filter_map(|read| read.init))
-            .chain(entries.filter_map(|entry| entry.init))
-            .chain(controls.filter_map(|control| control.default))
-            .chain(stored.filter_map(|stored| stored.start));
+            .chain(readers.filter_map(|read| read.init).map(|init| (init, false)))
+            .chain(entries)
+            .chain(starts.map(|start| (start, false)));
         Ok(starts.collect())
     }
 }

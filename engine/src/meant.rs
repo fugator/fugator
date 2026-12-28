@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use crate::hints::{gives_its_last, value_place};
 use crate::leaf::{self, Kind};
 use crate::read::{Bracket, Item, Tree};
-use crate::scope::{Role, Scoped};
+use crate::scope::{Hole, Role, Scoped};
 
 /// The functions of a program and their calls.
 #[derive(Default)]
@@ -154,7 +154,8 @@ impl Scoped {
 
 /// The forms that may call what they get, or leave it be (FIND-17): one that is written wrong itself (FIND-12), and a
 /// call whose operator is not chosen yet, with a hole at its head, with what is like one, with what such a call gives,
-/// or with a name that a `let` binds to one of them.
+/// or with a name that a `let` binds to one of them. A case is none, also one of a name that two enums have: whichever is
+/// meant, it holds what it gets.
 pub(crate) fn not_chosen(tree: &Tree<'_>, scoped: &Scoped) -> HashSet<usize> {
     let mut uses: HashMap<usize, Vec<usize>> = HashMap::new();
     for used in &scoped.uses {
@@ -165,7 +166,9 @@ pub(crate) fn not_chosen(tree: &Tree<'_>, scoped: &Scoped) -> HashSet<usize> {
     let bound: HashMap<usize, usize> = bound.map(|(k, of)| (of.expression, k)).collect();
     let is_open = |&node: &usize| {
         let is_a_form = tree.leaf(node).is_none() && scoped.is_known_by_nobody(tree, node);
-        tree.is_blank(node) || scoped.is_of_a_definition(node) || is_a_form
+        let is_a_case = matches!(scoped.roles[node], Role::Hole { of: Hole::Case, .. });
+        let is_like_a_hole = scoped.is_of_a_definition(node) && !is_a_case;
+        tree.is_blank(node) || is_like_a_hole || is_a_form
     };
     let mut todo: Vec<usize> = (0..scoped.roles.len()).filter(is_open).collect();
     let mut found: HashSet<usize> = todo.iter().copied().collect();

@@ -111,12 +111,13 @@ impl<'a> Walk<'_, 'a> {
     }
 
     /// The outputs of `main` (PORT-32): what its expressions send to, unless that is an island, a
-    /// declaration, an output for a picture, `show` or `system`.
+    /// declaration, an output for a picture, `show` or `system`. Where the arrow is missing, nobody reads what the
+    /// `send` sends.
     fn outputs_of_main(&mut self) {
         let tree = self.tree;
         for main in self.out.main(tree) {
             for node in main..self.out.ends[main] {
-                let Some(&[_, value, _, target]) = tree.call_of(node) else {
+                let Some(&[_, value, arrow, target]) = tree.call_of(node) else {
                     continue;
                 };
                 let Some(target) = tree
@@ -131,8 +132,10 @@ impl<'a> Walk<'_, 'a> {
                     || outside.sink(target).is_some()
                     || outside.written.contains(target);
                 if !is_taken && outside.of_main(target).is_none() {
+                    let is_unread = tree.leaf(arrow) != Some("->");
                     let output = Output {
-                        first: Some(value),
+                        first: Some(value).filter(|_| !is_unread),
+                        is_unread,
                         ..Output::new(Owner::Main, target)
                     };
                     outside.add("main", output);

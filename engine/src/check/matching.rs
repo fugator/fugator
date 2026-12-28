@@ -128,8 +128,12 @@ impl Checker<'_, '_> {
         if let Some((number, case)) = case {
             let (whole, _) = self.payload(number, case, self.line(form));
             self.expect(of, whole, form, "E-MUSTER-02");
-        } else if self.scoped.no_cases.contains(&id) {
-            self.report("E-MUSTER-02", self.line(form));
+        } else {
+            // Its name stands there, but for a `became?` in its own place.
+            let name = self.tree.children(id).last().copied().unwrap_or(id);
+            if self.scoped.no_cases.contains(&name) {
+                self.report("E-MUSTER-02", self.line(form));
+            }
         }
         BOOL
     }

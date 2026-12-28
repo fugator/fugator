@@ -706,6 +706,10 @@ impl Checker<'_, '_> {
         if is_unstated || small.follows_one_of_two() || small.takes_for_small() {
             self.unstated.get_or_insert(FAULT);
         }
+        if let Some(node) = every_tick.misread {
+            self.place.get_or_insert((FAULT, node));
+            self.unstated.get_or_insert(FAULT);
+        }
         if every_tick.is_large {
             self.unstated.get_or_insert(LARGE);
         }

@@ -517,7 +517,7 @@ impl Checker<'_, '_> {
     }
 
     /// Whether a pool on the CPU holds it.
-    fn is_held_here(&self, of: Type) -> bool {
+    fn is_held_here(&mut self, of: Type) -> bool {
         let held = self.types.behind_the_built_in(of);
         held.into_iter().all(|of| self.is_held(Holder::Pool, of))
     }

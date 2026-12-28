@@ -5,6 +5,7 @@ use super::defop::Reading;
 use super::{Context, Declared, Given, Role, Scoped, Step, Walk};
 use crate::collection::{Operation, PoolKind};
 use crate::leaf::{self, Kind};
+use crate::part::FAULT;
 use crate::read::{Bracket, Item, Tree};
 
 /// The heads of the types that are written with others in brackets.
@@ -477,6 +478,16 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
     }
 
+    /// Whether a record and an operator have the name that stands here.
+    fn is_a_record_and_an_operator(&self, node: usize) -> bool {
+        let Some(name) = self.name(node) else {
+            return false;
+        };
+        let has_it = |&of: &usize| self.leaf(of) == Some(name);
+        let is_a_record = self.definitions.types.contains_key(name);
+        is_a_record && self.operators().any(|of| self.tree.children(of).get(1).is_some_and(has_it))
+    }
+
     fn type_written(&mut self, node: usize) -> Declared {
         let mut reading = Reading::default();
         let of = self.declared(node, 0, &mut reading);
@@ -545,6 +556,10 @@ impl<'t, 'a> Walk<'t, 'a> {
             };
             return self.children_with(node, &rest, init, context);
         };
+        if first.is_some_and(|first| self.is_a_record_and_an_operator(first)) {
+            // Which one is meant shows only the repair (TYPE-33); the model says that no type stands there.
+            self.unstated_at(node, FAULT);
+        }
         // What stands there and is neither the type nor a word the checker looks at alone.
         let words = words.into_iter().flatten();
         let no_type = given.first().copied().filter(|_| written.is_none());

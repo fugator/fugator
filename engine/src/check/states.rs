@@ -8,6 +8,7 @@ use super::types::{BOOL, DURATION, FLOAT, Name, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT, Step};
 use crate::library::{BuiltIn, ERR, SOME};
+use crate::part;
 use crate::scope::{Line, Role};
 
 /// What is to do in a `states`.
@@ -212,9 +213,15 @@ impl Checker<'_, '_> {
         [start].into_iter().chain(aims).collect()
     }
 
-    /// The case that an expression builds, where the text says it.
-    fn written_case(&self, aim: usize) -> Option<(usize, usize)> {
+    /// The case that an expression builds, where the text says it: also by a name that something else has, too, if this
+    /// enum, that of the `states`, has the case.
+    fn written_case(&self, aim: usize, states: usize) -> Option<(usize, usize)> {
         match &self.scoped.roles[aim] {
+            Role::Hole { .. } => {
+                let mut cases = self.scoped.types[states].names.parts.iter();
+                let head = self.tree.head(aim)?;
+                Some((states, cases.position(|case| case == head)?))
+            }
             Role::Case { of, case, .. } => Some((*of, *case)),
             Role::Generic { of, .. } => {
                 let (of, case) = of.case()?;
@@ -237,10 +244,19 @@ impl Checker<'_, '_> {
             };
             let mut holding = Vec::new();
             for case in 0..scoped.types[of].names.parts.len() {
-                let payload = self.payload_of(typ, of, case);
-                let mut parts = payload.into_iter();
-                if parts.any(|part| self.carries_events(part)) {
+                if self.brings_events(typ, of, case) {
                     holding.push((of, case));
+                }
+            }
+            // Of a case that an enum before it has, too, the model reads what that one holds.
+            let elsewhere = scoped.types[of].meant_elsewhere.iter();
+            let elsewhere: Vec<_> = elsewhere
+                .filter_map(|&case| Some((case, scoped.first_of_a_case(of, case)?)))
+                .collect();
+            for (case, (of_first, first)) in elsewhere {
+                let first = self.brings_events(typ, of_first, first);
+                if first != holding.contains(&(of, case)) {
+                    self.unstated.get_or_insert(part::FAULT);
                 }
             }
             if holding.is_empty() {
@@ -248,7 +264,7 @@ impl Checker<'_, '_> {
             }
             let built = self.states_built(*start, groups);
             let brings = |&state: &usize| {
-                self.written_case(state)
+                self.written_case(state, of)
                     .is_none_or(|case| holding.contains(&case))
             };
             let mut bringing: Vec<usize> = built.iter().copied().filter(brings).collect();
@@ -261,6 +277,12 @@ impl Checker<'_, '_> {
                 self.found_there("E-ZUSTAND-01", line);
             }
         }
+    }
+
+    /// Whether a case holds events, also deeper in its payload.
+    fn brings_events(&mut self, typ: Type, of: usize, case: usize) -> bool {
+        let mut parts = self.payload_of(typ, of, case).into_iter();
+        parts.any(|part| self.carries_events(part))
     }
 
     /// The types of the payload of a case of an enum of this type.
@@ -283,6 +305,15 @@ impl Checker<'_, '_> {
         DURATION
     }
 
+    /// The first case with this name in the text of the program.
+    fn first_case_named(&self, name: &str) -> Option<usize> {
+        let tree = self.tree;
+        let enums = tree.tops().iter();
+        let enums = enums.filter(|&&top| tree.head(top) == Some("defenum"));
+        let mut cases = enums.flat_map(|&top| tree.children(top).iter().skip(2));
+        cases.find(|&&case| tree.head(case) == Some(name)).copied()
+    }
+
     /// W-HINWEIS-29 at each case of the enum to which neither the `start` nor an aim leads, where the text of each
     /// says which case it is (STATES-23).
     pub(super) fn states_without_a_way(&mut self) {
@@ -295,18 +326,31 @@ impl Checker<'_, '_> {
                 continue;
             };
             let built = self.states_built(*start, groups);
-            let written: Option<Vec<_>> = built.iter().map(|&of| self.written_case(of)).collect();
+            let written: Option<Vec<_>> = built.iter().map(|&aim| self.written_case(aim, of)).collect();
             let Some(written) = written else {
                 continue;
             };
-            for case in 0..scoped.types[of].names.parts.len() {
-                if !written.contains(&(of, case)) {
+            let names = &scoped.types[of].names.parts;
+            let is_led_to = |case: usize| {
+                let mut written = written.iter();
+                written.any(|&(to, there)| to == of && names[there] == names[case])
+            };
+            for case in 0..names.len() {
+                // Of two cases of one name only one counts.
+                if !is_led_to(case) && !names[..case].contains(&names[case]) {
                     // One of the library stands nowhere in the program.
                     let defined = scoped.types[of]
                         .node
                         .map(|node| tree.children(node)[2 + case]);
                     let at = defined.unwrap_or(id);
-                    self.found_there("W-HINWEIS-29", self.line(at));
+                    // The model puts it at the first case of this name, of whatever enum that is.
+                    let first = self.first_case_named(&names[case]);
+                    match first.is_none_or(|first| self.line(first) == self.line(at)) {
+                        true => self.found_there("W-HINWEIS-29", self.line(at)),
+                        false => {
+                            self.unstated.get_or_insert(part::FAULT);
+                        }
+                    }
                 }
             }
         }

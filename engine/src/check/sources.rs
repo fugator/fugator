@@ -439,12 +439,18 @@ fn is_faulty(
         match there.next() {
             Some(&at) if at == control.node && is_of_a_module(error) => {}
             Some(_) => return Some(true),
-            // An operator beside it or another track says nothing of it, but a type, an instance or a method may.
+            // An operator beside it or another track says nothing of it, but a type, an instance or a method may, and so an
+            // operator with the name of a type.
             None => {
                 let mut tops = tree.tops().iter();
                 let top = tops.find(|&&top| (top..scoped.ends[top]).contains(&node));
                 let head = top.and_then(|&top| tree.head(top));
-                is_unsure |= !matches!(head, Some("defop" | "Timeline"));
+                let name = top.and_then(|&top| tree.leaf(*tree.children(top).get(1)?));
+                let is_a_type = scoped
+                    .types
+                    .iter()
+                    .any(|of| of.node.is_some() && name == Some(of.names.name.as_str()));
+                is_unsure |= is_a_type || !matches!(head, Some("defop" | "Timeline"));
             }
         }
     }

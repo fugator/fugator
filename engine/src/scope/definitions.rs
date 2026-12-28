@@ -26,9 +26,10 @@ pub(super) enum Meaning {
     Hole,
     /// The same of a method.
     HoleOfAMethod,
-    /// A record or a case that is like a hole: what it gives, the checker cannot say, but no function runs
-    /// in it (INCR-20).
+    /// A record that is like a hole: what it gives, the checker cannot say, but no function runs in it (INCR-20).
     Unbuilt,
+    /// The same of a case.
+    UnbuiltCase,
     /// A `defop` with an option that no rule explains: each use of the name has some type, which nothing says.
     Unread,
 }
@@ -322,9 +323,10 @@ impl<'t, 'a> Walk<'t, 'a> {
             };
             meanings.entry(name).or_insert(meaning);
         }
-        let built = |name, builder| match holes.contains_key(name) {
-            true => Meaning::Unbuilt,
-            false => Meaning::Builder(builder),
+        let built = |name, builder: Builder| match (holes.contains_key(name), builder.case) {
+            (true, None) => Meaning::Unbuilt,
+            (true, Some(_)) => Meaning::UnbuiltCase,
+            (false, _) => Meaning::Builder(builder),
         };
         let types = self.out.types.iter().enumerate();
         let types: HashMap<usize, usize> =
@@ -353,7 +355,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             meanings.entry(name).or_insert(meaning);
         }
         for name in of_a_second {
-            meanings.entry(name).or_insert(Meaning::Unbuilt);
+            meanings.entry(name).or_insert(Meaning::UnbuiltCase);
         }
         for (k, defop) in self.out.defops.iter().enumerate() {
             let Some((interface, number)) = defop.method else {
@@ -511,6 +513,11 @@ impl<'t, 'a> Walk<'t, 'a> {
             self.unstated(part::FAULT);
         }
         types.sort_by_key(|of| of.node);
+        // The model looks for the prefix only where a value or a function has the name (MOD-24).
+        let mut unseen = types.iter().filter(|of| of.case_of.is_none());
+        if unseen.any(|of| module::is_prefixed(of.text) && !self.is_a_record(of.node)) {
+            self.unstated(part::FAULT);
+        }
         self.what_is_no_case(&types);
         functions.sort_unstable();
         // For each name whether an operator, and whether a method had it before.
@@ -537,11 +544,24 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
     }
 
+    /// Whether this is the name of a record.
+    fn is_a_record(&self, name: usize) -> bool {
+        let form = self.tree.parent(name);
+        form.is_some_and(|form| self.tree.head(form) == Some("defrecord"))
+    }
+
     /// The heads of patterns that name no case: a type or an interface of the program, or a field path (MATCH-12).
     /// Beyond these it may be a case of the library: how many parts one has, the engine does not know (MATCH-04).
     fn what_is_no_case(&mut self, types: &[TypeName<'a>]) {
         for (node, case) in std::mem::take(&mut self.unknown_cases) {
-            if leaf::kind(case) == leaf::Kind::FieldPath || types.iter().any(|of| of.text == case) {
+            let named: Vec<_> = types.iter().filter(|of| of.text == case).collect();
+            if !named.is_empty() && named.iter().all(|of| of.case_of.is_some()) {
+                // Only the second of two enums with one name has it, so it is like a hole (TYPE-33); the model says that
+                // it is none.
+                self.unstated_at(node, part::FAULT);
+                continue;
+            }
+            if leaf::kind(case) == leaf::Kind::FieldPath || !named.is_empty() {
                 self.out.no_cases.insert(node);
                 continue;
             }
@@ -603,7 +623,9 @@ impl<'t, 'a> Walk<'t, 'a> {
             None => true,
             Some(Meaning::Operator(_) | Meaning::Unread) => false,
             Some(Meaning::Builder(builder)) => builder.case.is_none(),
-            Some(Meaning::Hole | Meaning::HoleOfAMethod | Meaning::Unbuilt) => {
+            Some(
+                Meaning::Hole | Meaning::HoleOfAMethod | Meaning::Unbuilt | Meaning::UnbuiltCase,
+            ) => {
                 let mut all = self.definitions.all.iter();
                 let is_of = |of: &&Definition| {
                     self.leaf(of.name) == Some(name)

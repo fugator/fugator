@@ -169,7 +169,7 @@ pub(crate) struct Output {
     /// Two outputs of its island have its name: then its type says nothing.
     pub(crate) is_double: bool,
     pub(crate) events: bool,
-    /// [`Entry::is_unread`].
+    /// [`Entry::is_unread`], or the `send` that brings it to `main` is not written as one.
     pub(crate) is_unread: bool,
     /// A hole stands for its type, which may still become events (FIND-17).
     pub(crate) is_of_a_hole: bool,
@@ -337,6 +337,13 @@ impl Outside {
     pub(crate) fn is_of_the_show(&self, port: &str) -> bool {
         let mut outputs = self.outputs.iter();
         outputs.any(|output| output.owner == Owner::Show && output.name == port)
+    }
+
+    /// Whether an island before this one in the program has its name, too. Of the two the model finds the head of the
+    /// first alone wherever it looks for an island by its name.
+    pub(crate) fn is_a_second_one(&self, island: usize) -> bool {
+        let before = &self.islands[..island];
+        before.iter().any(|of| of.name == self.islands[island].name)
     }
 
     /// The first `:init` in the head of an island at or before a node.
@@ -1424,7 +1431,7 @@ impl Turn<'_> {
             Some(element) if takes(element) => Ok(()),
             None if of.owner == Owner::Show && of.first.is_none() => Ok(()),
             // Nothing is sent there yet.
-            None if of.may_come => Ok(()),
+            None if of.may_come || of.is_unread => Ok(()),
             _ => Err(TYPE_AT_A_PORT),
         }
     }
