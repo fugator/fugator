@@ -191,6 +191,53 @@ Eine Methode ruft selbst auf, was in ihr steht. Hier ruft die für `Float` die f
 (every-when false (stufe 5.0))
 ```
 
+Wandert ein `defop` in ein anderes Modul, bleibt „sein Code […] unverändert, solange seine Namen dasselbe meinen“ (Dokument des Pakets, P15; [[ADR-0074]]). `summe` meint in `zeug` dasselbe `plus` wie vorher, und der Körper läuft nicht:
+
+```fuga clean value=3,3,3,3,3
+(defop plus [(a Int)] -> Int (+ a 1))
+(defop summe [(a Int)] -> Int (+ a (plus 0)))
+(let [t (+ (prev t 0) 1)]
+  (every-when (= t 1) (+ t (summe 1))))
+;; === swap 3
+(module haupt)
+(use zeug)
+(let [t (+ (prev t 0) 1)]
+  (every-when (= t 1) (+ t (summe 1))))
+;; ---
+(module zeug)
+(defop plus [(a Int)] -> Int (+ a 1))
+(defop summe [(a Int)] -> Int (+ a (plus 0)))
+```
+
+Hier meint es nach dem Umzug ein anderes, und der Körper läuft in Tick 4:
+
+```fuga clean value=3,3,3,15,15
+(module haupt)
+(use a)
+(let [t (+ (prev t 0) 1)]
+  (every-when (= t 1) (+ t (summe 1))))
+;; ---
+(module a)
+(use b)
+(defop summe [(a Int)] -> Int (+ a (plus 0)))
+;; ---
+(module b)
+(defop plus [(a Int)] -> Int (+ a 1))
+;; === swap 3
+(module haupt)
+(use b)
+(let [t (+ (prev t 0) 1)]
+  (every-when (= t 1) (+ t (summe 1))))
+;; ---
+(module b)
+(use c)
+(defop summe [(a Int)] -> Int (+ a (plus 0)))
+(defop noch [] -> Int (plus 1))
+;; ---
+(module c)
+(defop plus [(a Int)] -> Int (+ a 10))
+```
+
 Ein `:where` ruft nichts auf. `eins` verlangt `Stufe` und benutzt keine seiner Methoden:
 
 ```fuga clean value=1,1,1,1,1

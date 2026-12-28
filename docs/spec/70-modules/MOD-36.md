@@ -28,6 +28,25 @@ N41 zu P3 ([[ADR-0073]]).
 1
 ```
 
+Gemeldet wird nur der Name des Moduls, nicht, was es definiert:
+
+```fuga finding=E-MODUL-02@4
+(use fx/licht)
+(hell 2)
+;; ---
+(module fx/licht)
+(defop hell [(x Int)] -> Int x)
+```
+
+```fuga finding=E-MODUL-02@5
+(use 0)
+(defop hell [(x Int)] -> Int x)
+(hell 2)
+;; ---
+(module 0)
+(defop hell [(x Int)] -> Int x)
+```
+
 So heißen die Module des Korpus:
 
 ```fuga clean value=1
