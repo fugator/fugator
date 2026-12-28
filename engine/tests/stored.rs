@@ -227,6 +227,12 @@ fn what_is_saved_is_there_at_the_next_start() {
         ),
         ("(Option Id)", "(None)", "(Some (id-of n :a 0.1 \"b\"))"),
         ("(List Id)", "[]", "(flatten [x [(new-id)]])"),
+        (
+            "OscMessage",
+            "(osc \"/a\")",
+            "(osc \"/b \\\"c\\\"\" n 0.1 (> n 1) \"ä\" (vec2 0.3 -0.0))",
+        ),
+        ("(List OscMessage)", "[]", "(flatten [x [(osc \"/a\" n)]])"),
     ];
     // Each spends most of its time waiting for its next tick.
     std::thread::scope(|scope| {

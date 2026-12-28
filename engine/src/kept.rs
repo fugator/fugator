@@ -499,6 +499,10 @@ fn begins<'v>(
             });
             all(('(', &format!("id [{made}]"), ')'), from);
         }
+        Value::OscMessage { address, arguments } => {
+            let address = shown_value(&Value::String(address.clone()));
+            all(('(', &format!("osc {address}"), ')'), arguments);
+        }
         Value::Pool { .. }
         | Value::Events(_)
         | Value::Size(_)
@@ -507,7 +511,6 @@ fn begins<'v>(
         | Value::Audio(_)
         | Value::Layout(_)
         | Value::ToWrite { .. }
-        | Value::OscMessage { .. }
         | Value::Medium(_) => return Err(NO_TEXT),
     }
     Ok(())
@@ -782,6 +785,7 @@ impl<'t> Text<'t> {
             "anim" => What::Anim,
             "pair" => What::Pair,
             "id" => What::Id(self.made()?),
+            "osc" => What::Osc(self.text()?),
             "record" => What::Record(self.text()?),
             "case" => What::Case(self.text()?),
             name => {
@@ -851,6 +855,8 @@ enum What<'t> {
     Case(String),
     Record(String),
     Id(Option<Made>),
+    /// By its address.
+    Osc(String),
 }
 
 /// A value that waits for those in it.
@@ -931,6 +937,21 @@ impl Begun<'_> {
                 }
             }
             What::Id(made) => Value::Id(Id::new(made, values)),
+            What::Osc(address) => {
+                let goes_out = |of: &Value| {
+                    matches!(
+                        of,
+                        Value::Int(_) | Value::Float(_) | Value::Bool(_) | Value::String(_)
+                    )
+                };
+                match values.iter().all(goes_out) {
+                    true => Value::OscMessage {
+                        address,
+                        arguments: values,
+                    },
+                    false => return Err("a message with a value that OSC does not know"),
+                }
+            }
         })
     }
 }
@@ -1074,6 +1095,10 @@ mod tests {
         let text = |text: &str| Value::String(text.to_string());
         let keyword = || Value::Keyword(":a.b/c-ä\u{2003}".to_string());
         let vector = |of: &[f32]| Value::Vector(of.iter().copied().map(Value::Float).collect());
+        let message = |address: &str, arguments: Vec<Value>| Value::OscMessage {
+            address: address.to_string(),
+            arguments,
+        };
         let texts = [
             "",
             "\"",
@@ -1136,6 +1161,16 @@ mod tests {
             record("A{1}", vec![("x", keyword()), ("id", Value::Unit)]),
             record("id", vec![("x", record("B", vec![("y", Value::Int(1))]))]),
             Value::Id(Id::new(Some(of_a_run), Vec::new())),
+            message("/cue/3/go", Vec::new()),
+            message(
+                "/a \"b\"\n",
+                vec![
+                    Value::Float(-0.0),
+                    Value::Int(-7),
+                    Value::Bool(true),
+                    text("ä"),
+                ],
+            ),
         ];
         all.extend(texts.map(text));
         all.extend(floats.map(Value::Float));
