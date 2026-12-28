@@ -42,7 +42,7 @@ pub(super) const CALENDAR: [&str; 3] = ["WallTime", "Date", "TimeOfDay"];
 /// The enums of the library.
 const ENUMS: [&str; 2] = ["NoteEvent", "Weekday"];
 /// The other types with a name of their own, none of which a message fills.
-const OTHERS: [&str; 14] = [
+const OTHERS: [&str; 15] = [
     "Keyword",
     "Unit",
     "Id",
@@ -54,6 +54,7 @@ const OTHERS: [&str; 14] = [
     "Pose",
     "Hit",
     "Audio",
+    "Layout",
     "OscMessage",
     "WriteText",
     "WriteImage",

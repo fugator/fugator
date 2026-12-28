@@ -39,7 +39,7 @@ pub struct File {
     pub text: String,
 }
 
-/// What reads the pictures, films and sounds of a project.
+/// What reads the pictures, films, sounds and fonts of a project.
 #[derive(Clone, Debug)]
 struct MediaOf(Arc<dyn Media>);
 
@@ -206,8 +206,8 @@ impl Project {
         }
     }
 
-    /// The same project, whose pictures, films and sounds this reads, and whose sound it plays. Without it, they are as
-    /// ones that no one can read.
+    /// The same project, whose pictures, films, sounds and fonts this reads, and whose sound it plays. Without it, they
+    /// are as ones that no one can read.
     pub fn with_media(self, media: Option<Arc<dyn Media>>) -> Project {
         Project {
             media: media.map(MediaOf),

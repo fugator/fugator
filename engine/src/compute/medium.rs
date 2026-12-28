@@ -1,4 +1,5 @@
-//! What a tick reads of the pictures, films and sounds of a program (`87-files`), and what it makes for a `Folder`.
+//! What a tick reads of the pictures, films, sounds and fonts of a program (`87-files`), and what it makes for a
+//! `Folder`.
 
 use std::rc::Rc;
 

@@ -398,6 +398,8 @@ impl<'t> Walk<'t, '_, '_> {
             } => needed.1 != *k,
             // It says why there is none.
             Role::Catch(_) => false,
+            // LETTER-45.
+            Role::Hud { text, .. } => needed.1 != *text,
             Role::Hole { .. } => false,
             Role::Call { .. } | Role::Apply(_) | Role::Generic { .. } if needed.0 != instance => {
                 self.gives_the_value(needed)

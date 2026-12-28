@@ -207,6 +207,7 @@ pub(super) fn is_a_word_for_a_loop(head: &str) -> bool {
     head == "generate"
         || is_over_a_collection(head)
         || goes_over_a_text(head)
+        || matches!(head, "layout" | "hud")
         || Stateful::of(head).is_some_and(Stateful::is_not_small)
         || matches!(
             head,
@@ -225,6 +226,8 @@ fn is_over_a_collection(head: &str) -> bool {
                 | "mesh"
                 | "draw"
                 | "draw-strokes"
+                | "draw-text"
+                | "text"
                 | "anim"
                 | "fit-anim"
         )
@@ -932,20 +935,30 @@ impl<'x, 'a> Small<'x, 'a> {
             _ if is_in_a_body() => return Err(GPU_WORK),
             _ => return Ok(None),
         };
+        self.computed_by(delegate).map(Some)
+    }
+
+    /// Whether something that is not small stands in this function, which native code calls for each element (INCR-31).
+    pub(crate) fn costs_each_element(&self, function: usize) -> Result<bool, &'static str> {
+        self.is_not_small(&self.computed_by(function)?)
+    }
+
+    /// What a function computes that a form gets: the body of the `fn` there, or of the function that its name names.
+    fn computed_by(&self, delegate: usize) -> Result<Vec<usize>, &'static str> {
         let body = |of: &Role| match of {
             Role::Fn { body, .. } => body.clone(),
             Role::Defop(defop) => self.out.defops[*defop].body.clone(),
             _ => Vec::new(),
         };
         let role = &self.out.roles[delegate];
-        Ok(Some(match role {
+        Ok(match role {
             Role::Fn { .. } => body(role),
             Role::Bare { .. } | Role::Name(_) => {
                 let function = self.function_named(delegate)?;
                 body(&self.out.roles[function])
             }
             _ => Vec::new(),
-        }))
+        })
     }
 
     /// The function that the name at the head of a call, or a name alone, means: a `defop`, or what a `let`
