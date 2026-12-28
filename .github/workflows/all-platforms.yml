@@ -1,4 +1,4 @@
-# A throwaway for #1091: which of the small programs hangs under PyPy 8.0.1? Never merged.
+# A throwaway for #1091 and #1092: the calls of mutation.py in the self-test on Windows. Never merged.
 name: all-platforms
 
 on:
@@ -8,21 +8,15 @@ permissions:
   contents: read
 
 jobs:
-  hunt:
-    runs-on: ubuntu-latest
-    timeout-minutes: 110
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [1, 2, 3, 4]
+  timed:
+    runs-on: windows-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: a1d9851d2016a6325faae9f429234f75cd7eff13
+          fetch-depth: 0
       - uses: actions/setup-python@v7
         with:
-          python-version: pypy3.11
-      - run: |
-          python --version; nproc; free -m
-          for k in 0 1 2 3; do bash hunt/share.sh ${{ matrix.part }} $k & done
-          (while sleep 300; do echo "$(date -u +%H:%M) $(free -m | sed -n 2,3p | tr -s ' ' | tr '\n' ' ') $(tail -qn1 $RUNNER_TEMP/out-* | tr '\n' '|')"; done) &
-          wait %1 %2 %3 %4; kill %5
-          tail -n 60 $RUNNER_TEMP/out-*
+          python-version: "3.13"
+      - run: python model/selftest.py -v --only mutation
