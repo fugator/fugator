@@ -1123,10 +1123,18 @@ impl Scoped {
             && text.is_some_and(|text| leaf::kind(text) == Kind::Blank)
     }
 
-    /// Whether the node stands under `:init` in the head of an island.
+    /// Whether the node stands under `:init` or behind `:size` in the head of an island.
     pub(crate) fn is_in_a_head(&self, node: usize) -> bool {
-        let init = self.outside.head_at(node);
-        init.is_some_and(|init| node < self.ends[init])
+        let expression = self.outside.head_at(node);
+        expression.is_some_and(|of| node < self.ends[of])
+    }
+
+    /// Whether the node stands behind `:resize` (RASTER-70) or behind `:size` at the head of an island (RASTER-67). There
+    /// the checker of the model does not look at the types, and says that any fits.
+    pub(crate) fn is_passed_over(&self, node: usize) -> bool {
+        let sizes = self.outside.islands.iter().filter_map(|of| of.size);
+        let mut unseen = self.resizes.values().copied().chain(sizes);
+        unseen.any(|of| (of..self.ends[of]).contains(&node))
     }
 
     /// Whether the node is the default of a parameter, which stands in the definition and not in

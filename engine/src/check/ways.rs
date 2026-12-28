@@ -162,6 +162,11 @@ impl Ways {
         ways.flat_map(|way| way.forms.iter().copied()).collect()
     }
 
+    /// Every method that it can mean, whatever the types say.
+    pub(crate) fn may_lead_to(&self, node: usize) -> &[usize] {
+        self.uses.get(&node).map_or(&[], |of| &of.forms)
+    }
+
     /// What the name leads to where there is one way, and nothing where there is none; none where there are several.
     pub(crate) fn one(
         &self,

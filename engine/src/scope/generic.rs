@@ -39,7 +39,11 @@ impl Walk<'_, '_> {
         let edge = edge.filter(|edge| matches!(edge, Edge::Clamp | Edge::Wrap));
         if edge.is_none() {
             args.extend(rule);
-            self.no_word(rule);
+            // Another rule, or none, is one of another type, but a hole may become one of the two.
+            match self.out.is_passed_over(node) {
+                true => _ = rule.map(|rule| self.is_to_come(rule)),
+                false => self.no_word(rule),
+            }
         }
         self.out.roles[node] = Role::Generic {
             of: Generic::At(edge),

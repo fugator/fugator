@@ -567,7 +567,6 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
 - `default that is no literal` (#435): a default of a parameter that is no literal;
 - `value of a broken operator` (#435): a Control whose numbers call an operator that has a finding, or in
   which something stands that no rule explains; the model computes it all the same;
-- `island-rasters` (#773): a size at the head of an island, in which the model finds errors though it stops there;
 - `cues` (#814): `Presets`, `Cues` and `Bindings`, what reads them, and a line of a script that calls a cue or presses
   a key (`99-cues`);
 - `hint for a swap` (#1057): a swap with a `Moved` that names one element of a `for-each` by its key (SWAP-42), one that

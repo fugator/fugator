@@ -287,7 +287,7 @@ pub(crate) struct Outside {
     /// Each output by who has it and its name; of two the first.
     names: HashMap<(String, String), usize>,
     pub(crate) reads: Vec<Read>,
-    /// What stands under `:init` in the heads of the islands, in reading order.
+    /// What stands under `:init` and behind `:size` in the heads of the islands, in reading order.
     pub(crate) heads: Vec<usize>,
     pub(crate) sources: Sources,
     pub(crate) stored: Declarations,
@@ -361,7 +361,7 @@ impl Outside {
         outputs.any(|output| output.owner == Owner::Show && output.name == port)
     }
 
-    /// The first `:init` in the head of an island at or before a node.
+    /// The last of these expressions in the heads of islands that begins at a node or before it.
     pub(crate) fn head_at(&self, node: usize) -> Option<usize> {
         let after = self.heads.partition_point(|&init| init <= node);
         after.checked_sub(1).map(|k| self.heads[k])

@@ -209,7 +209,7 @@ impl Walk<'_, '_> {
     /// What a target means where this `send` stands.
     fn goal(&mut self, node: usize, target: usize, name: &str) -> Goal {
         let top = top_of(self.tree, node);
-        // Under `:init` in the head of an island it acts where nothing may (PORT-22), for no island.
+        // Under `:init` in the head of an island it acts where nothing may (PORT-22), and behind `:size` for no island.
         let is_in_a_head = self.out.is_in_a_head(node);
         let island = self.out.outside.island_at(top).filter(|_| !is_in_a_head);
         let takes_none = self.takes_no_message(name);

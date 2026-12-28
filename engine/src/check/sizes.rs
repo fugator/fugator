@@ -67,7 +67,16 @@ impl Checker<'_, '_> {
     /// For each node whether an island other than `main` reaches it, or the declaration of a Control.
     fn in_other_islands(&self) -> Vec<bool> {
         let is_one = |role: &Role| matches!(role, Role::Island | Role::Source(Some(_)));
-        self.reached(self.scoped.all(is_one))
+        let mut places = self.scoped.all(is_one);
+        // The checker does not look at the types behind the `:size` of an island, so that a method there may be each.
+        let sizes = self.scoped.outside.islands.iter();
+        let sizes: Vec<usize> = sizes.filter_map(|island| island.size).collect();
+        if !sizes.is_empty() {
+            let inside = self.reached(sizes);
+            let there = self.ways.places().filter(|&node| inside[node]);
+            places.extend(there.flat_map(|node| self.ways.may_lead_to(node)));
+        }
+        self.reached(places)
     }
 
     /// RASTER-22, RASTER-26, RASTER-79: rasters that are lifted together and whose sizes the text shows to

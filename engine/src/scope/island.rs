@@ -151,7 +151,7 @@ impl Walk<'_, '_> {
         })
     }
 
-    /// A `defisland` where the walk meets it: first what stands under `:init` in its head, which
+    /// A `defisland` where the walk meets it: first what stands under `:init` and behind `:size` in its head, which
     /// sees no input, then its inputs and its body.
     pub(super) fn island_form(&mut self, node: usize, context: Context) {
         if let Some(name) = self.tree.children(node).get(1).and_then(|&k| self.name(k)) {
@@ -203,9 +203,10 @@ impl Walk<'_, '_> {
         }
         self.output_entries(index);
         self.steps.push(Step::Inputs(node, index));
-        let entries = island.inputs.iter().chain(&island.outputs).rev();
-        for init in entries.filter_map(|entry| entry.init) {
-            self.steps.push(Step::Enter(init, Context::default()));
+        let entries = island.inputs.iter().chain(&island.outputs);
+        let of_its_head = entries.filter_map(|entry| entry.init).chain(island.size);
+        for expression in of_its_head.collect::<Vec<_>>().into_iter().rev() {
+            self.steps.push(Step::Enter(expression, Context::default()));
         }
     }
 
