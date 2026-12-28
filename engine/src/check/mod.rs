@@ -479,6 +479,9 @@ struct Checker<'t, 'a> {
     /// The type of each hole and of what is like one, with what stands beside a type that nobody knows: what an
     /// expression there may fix (TYPE-35).
     holes: Vec<Type>,
+    /// For each expression whose type only what stands in a hole fixes (TYPE-35) the open type that it had: two with the same
+    /// one have one type.
+    on_a_hole: HashMap<usize, u32>,
     /// For an expression in which a hole stands for a word the only types that it may get (TYPE-35).
     choices: HashMap<usize, Vec<Type>>,
     /// For each `or-else` the types of its arguments and its own: which signature it has shows the first one, so what a
@@ -646,6 +649,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             unseen: Vec::new(),
             unread: VecDeque::new(),
             holes: Vec::new(),
+            on_a_hole: HashMap::new(),
             choices: HashMap::new(),
             followers: Vec::new(),
             fields: Vec::new(),
@@ -1823,9 +1827,12 @@ impl<'t, 'a> Checker<'t, 'a> {
         self.note_what_is_open();
         // What a name stands for that is used in a hole or where nothing is checked, and what stands where nothing is
         // expected, an expression there may fix (FIND-04, FIND-13, TYPE-35).
+        let own_of = |&k: &usize| self.own[k].unwrap_or(ANY);
         let under = self.scoped.under_unknown.iter().chain(&self.unseen);
-        let mut holes: Vec<Type> = under.map(|&k| self.own[k].unwrap_or(ANY)).collect();
-        holes.extend(&self.holes);
+        let unknown: Vec<Type> = under.map(own_of).collect();
+        let beside = self.scoped.beside_holes.iter().map(own_of);
+        let holes = unknown.iter().copied().chain(beside);
+        let holes = holes.chain(self.holes.iter().copied()).collect();
         let around = self.beside(holes);
         let under = match self.listed {
             // There nothing is left to an expression that is still to come.
@@ -1834,7 +1841,7 @@ impl<'t, 'a> Checker<'t, 'a> {
         };
         let unplaced: Vec<Type> = self.unplaced.iter().filter_map(|&k| self.of[k]).collect();
         let around: Vec<Type> = around.into_iter().chain(unplaced.clone()).collect();
-        let free: Vec<Type> = under.iter().copied().chain(unplaced).collect();
+        let free: Vec<Type> = under.iter().copied().chain(unplaced.clone()).collect();
         let beside_a_hole = self.cells_beside(&under);
         self.never_fit(&under);
         self.whatever_there(&free);
@@ -1846,7 +1853,10 @@ impl<'t, 'a> Checker<'t, 'a> {
         let cells: Vec<Type> = self.cells.iter().map(|of| of.own).collect();
         let cells: Vec<Type> = cells.into_iter().map(|of| self.types.closed(of)).collect();
         let mixed = self.open_where_it_mixes();
+        let open = self.open_without(unknown.into_iter().chain(unplaced).collect());
         self.give_up_with_calls(free);
+        let is_any = |node: &usize| self.of[*node].is_some_and(|of| self.types.is_any(of));
+        self.on_a_hole = open.into_iter().filter(|(node, _)| is_any(node)).collect();
         self.give_up_beside_any();
         self.raised_beside(0, &HashSet::new());
         let known: Vec<Type> = self.of.iter().chain(&self.own).copied().flatten().collect();

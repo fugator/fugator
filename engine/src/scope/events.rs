@@ -1,6 +1,8 @@
 //! Where a value is events (`61-ports`): the text shows it through names, `let` and `if`, and of any other call its
 //! type. Events live one tick: no `prev` carries them (PREV-13), and no body of an `every-when` reads them (EVERY-11).
 
+use std::collections::HashMap;
+
 use super::{Declared, Defop, Role, Scoped, What};
 use crate::calls::LARGE;
 use crate::effect::SIGNATURES;
@@ -83,8 +85,15 @@ pub(crate) enum Shown {
 /// For each node what shows of its value: that of a name is what is bound to it, that of an `if` or a `match` is what
 /// one of its branches gives, and any other call gives none where nothing in it is events, and else its type says it
 /// (`by_type`). Of a name in a pattern it shows only where the value that is matched is none. A name that comes back to
-/// itself brings nothing but what the rest gives.
-fn shown(tree: &Tree<'_>, scoped: &Scoped, mut by_type: impl FnMut(usize) -> Shown) -> Vec<Shown> {
+/// itself brings nothing but what the rest gives. What only a hole says of a value is no events (TYPE-35): an element of
+/// collections that are none, what a function in the hole gives, and what a call gives that has the type of an argument
+/// that is none; `on_a_hole` holds the open type of each such expression.
+fn shown(
+    tree: &Tree<'_>,
+    scoped: &Scoped,
+    on_a_hole: &HashMap<usize, u32>,
+    mut by_type: impl FnMut(usize) -> Shown,
+) -> Vec<Shown> {
     let count = scoped.roles.len();
     let mut shown = vec![Shown::Nothing; count];
     // For each node those whose value comes from it, and how.
@@ -99,9 +108,16 @@ fn shown(tree: &Tree<'_>, scoped: &Scoped, mut by_type: impl FnMut(usize) -> Sho
             Role::BareBuilder => shown[node] = Shown::Unsaid,
             Role::Bare { defop, .. } => shown[node] = scoped.shown_by_its_name(*defop),
             Role::Name(used) if tree.name(node).is_some() => {
-                match scoped.bound_to(scoped.uses[*used].binding) {
-                    Some((value, way)) => leads[value].push((node, way)),
-                    None => shown[node] = Shown::Unsaid,
+                let binding = scoped.uses[*used].binding;
+                let gives_it = &scoped.roles[scoped.bindings[binding].form()];
+                match (scoped.bound_to(binding), gives_it) {
+                    (Some((value, way)), _) => leads[value].push((node, way)),
+                    (None, Role::ForEach { pairs, .. }) if on_a_hole.contains_key(&node) => {
+                        for &(_, collection) in pairs {
+                            leads[collection].push((node, Way::Part));
+                        }
+                    }
+                    _ => shown[node] = Shown::Unsaid,
                 }
             }
             Role::Match { branches, .. } => {
@@ -127,6 +143,19 @@ fn shown(tree: &Tree<'_>, scoped: &Scoped, mut by_type: impl FnMut(usize) -> Sho
             },
         }
     }
+    let mut by_type = |call: usize, shown: &[Shown]| {
+        let is_none = on_a_hole.get(&call).is_some_and(|of| {
+            let (head, args) = tree.children(call).split_first().expect("a call has a head");
+            let is_the_same = |arg: &usize| on_a_hole.get(arg) == Some(of);
+            let mut args = args.iter();
+            scoped.blanks.contains(head)
+                || args.any(|arg| is_the_same(arg) && shown[*arg] == Shown::Nothing)
+        });
+        match is_none {
+            true => Shown::Nothing,
+            false => by_type(call),
+        }
+    };
     let is_some = |&node: &usize| shown[node] != Shown::Nothing;
     let first: Vec<usize> = (0..count).filter(is_some).collect();
     let mut all = shown.clone();
@@ -149,7 +178,7 @@ fn shown(tree: &Tree<'_>, scoped: &Scoped, mut by_type: impl FnMut(usize) -> Sho
     let mut later = Vec::new();
     for (node, of) in of.iter().enumerate() {
         if of.is_some_and(|of| shown[of] != Shown::Nothing) {
-            let value = by_type(node);
+            let value = by_type(node, &shown);
             if value > shown[node] {
                 shown[node] = value;
                 later.push(node);
@@ -165,13 +194,13 @@ fn spread(
     shown: &mut [Shown],
     mut todo: Vec<usize>,
     leads: &[Vec<(usize, Way)>],
-    mut by_type: impl FnMut(usize) -> Shown,
+    mut by_type: impl FnMut(usize, &[Shown]) -> Shown,
     goes: impl Fn(usize, usize) -> bool,
 ) {
     while let Some(node) = todo.pop() {
         for &(to, way) in leads[node].iter().filter(|&&(to, _)| goes(node, to)) {
             let value = match way {
-                Way::Call => by_type(to),
+                Way::Call => by_type(to, shown),
                 way => passed_on(shown[node], way),
             };
             if value > shown[to] {
@@ -243,9 +272,10 @@ impl Scoped {
     pub(crate) fn no_events(
         &self,
         tree: &Tree<'_>,
+        on_a_hole: &HashMap<usize, u32>,
         by_type: impl FnMut(usize) -> Shown,
     ) -> Vec<bool> {
-        let shown = shown(tree, self, by_type);
+        let shown = shown(tree, self, on_a_hole, by_type);
         shown.into_iter().map(|of| of == Shown::Nothing).collect()
     }
 
@@ -290,6 +320,7 @@ impl Scoped {
     pub(crate) fn events_elsewhere(
         &self,
         tree: &Tree<'_>,
+        on_a_hole: &HashMap<usize, u32>,
         by_type: impl FnMut(usize) -> Shown,
     ) -> Elsewhere {
         let scoped = self;
@@ -309,7 +340,7 @@ impl Scoped {
         {
             return out;
         }
-        let shown = shown(tree, scoped, by_type);
+        let shown = shown(tree, scoped, on_a_hole, by_type);
         for (node, role) in roles() {
             if let Role::Prev { target, .. } = role
                 && shown[scoped.looked_at(*target)] == Shown::Events
@@ -348,7 +379,11 @@ impl Scoped {
         let names = scoped.uses.iter().filter(|of| tree.name(of.node).is_some());
         let names = names.map(|of| {
             let value = scoped.bound_to(of.binding);
-            let shown = value.map_or(Shown::Unsaid, |(value, way)| passed_on(shown[value], way));
+            let shown = match value {
+                Some((value, way)) => passed_on(shown[value], way),
+                None if on_a_hole.contains_key(&of.node) => shown[of.node],
+                None => Shown::Unsaid,
+            };
             (of.node, shown)
         });
         // The name of an operator, or of what builds a value.

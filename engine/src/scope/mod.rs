@@ -123,7 +123,7 @@ use effect::Effects;
 use purity::Site;
 use record::Builder;
 
-pub(crate) use collections::{Kinds, kinds, sides_of_pools};
+pub(crate) use collections::{Kinds, kinds, sides_besides, sides_of_pools};
 pub(crate) use cond::Cases;
 pub(crate) use defop::{Declared, Defop};
 pub(crate) use device::{SOUND_TYPES, Status};
@@ -843,6 +843,8 @@ pub(crate) struct Scoped {
     places: Vec<(&'static str, usize)>,
     /// The names in the forms where the checker does not look (FIND-04, FIND-14).
     pub(crate) under_unknown: Vec<usize>,
+    /// The bindings of the names that an expression in a hole can use, whose type that one may fix (TYPE-35).
+    pub(crate) beside_holes: Vec<usize>,
     /// Each `fn` in the expression of a binding, and that binding (FN-08).
     pub(crate) functions: Vec<(usize, usize)>,
     /// For each `fn` the expressions of the names from outside that it reads (FN-03): it needs them like arguments
@@ -1806,6 +1808,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 open: None,
                 places: Vec::new(),
                 under_unknown: Vec::new(),
+                beside_holes: Vec::new(),
                 functions: Vec::new(),
                 captures: HashMap::new(),
                 functions_of_nobody: Vec::new(),

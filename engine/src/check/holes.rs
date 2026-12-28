@@ -277,6 +277,25 @@ impl Checker<'_, '_> {
         }
     }
 
+    /// The expressions of which nobody knows the type yet, but for those that these types leave open where nothing fixes
+    /// them; each with the open type that it has.
+    pub(super) fn open_without(&mut self, types: Vec<Type>) -> Vec<(usize, u32)> {
+        if self.holes.is_empty() {
+            return Vec::new();
+        }
+        let typed = self.of.iter().enumerate();
+        let open = typed.filter_map(|(node, &of)| Some((node, self.types.root(of?)?)));
+        let mut open: Vec<(usize, u32)> = open.collect();
+        if !(types.is_empty() || open.is_empty()) {
+            let trial = self.try_out();
+            self.run_waiting();
+            self.give_up_with_calls(types);
+            open.retain(|&(_, was)| !self.types.is_any(Type::Var(was)));
+            self.go_back(trial);
+        }
+        open
+    }
+
     /// Where nothing is expected, a number may be an `Int` or a `Float`: what is wrong with both is wrong
     /// whatever it is (FIND-04).
     pub(super) fn either_number(&mut self, types: &[Type]) {

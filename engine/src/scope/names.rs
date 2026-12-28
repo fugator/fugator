@@ -247,7 +247,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             !(self.out.roles[of.form].is_let() && value.contains(&node))
         });
         bindings.sort_unstable();
-        self.out.under_unknown.extend(bindings);
+        self.out.beside_holes.extend(bindings);
     }
 
     /// The pairs and the body of a `let` that is written as one (LET-01, LET-13).

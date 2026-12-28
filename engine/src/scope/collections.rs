@@ -186,6 +186,15 @@ fn find_kinds(
 /// (GPU-03), with [`Kinds::UNKNOWN`] where it does not, and none where nobody knows it. This goes further than [`kinds`],
 /// which tells a pool from a list: also through what gives the value of its last expression, and through a `match`.
 pub(crate) fn sides_of_pools(tree: &Tree<'_>, scoped: &Scoped) -> Vec<Kinds> {
+    sides_besides(tree, scoped, None)
+}
+
+/// The same without the pools that this `prev` gives.
+pub(crate) fn sides_besides(
+    tree: &Tree<'_>,
+    scoped: &Scoped,
+    left_out: Option<usize>,
+) -> Vec<Kinds> {
     let mut of = vec![Kinds::UNKNOWN; scoped.roles.len()];
     let uses = scoped.uses.iter().filter(|used| is_plain(tree, used.node));
     let read = uses.map(|used| (used.node, scoped.bindings[used.binding].expression));
@@ -203,7 +212,10 @@ pub(crate) fn sides_of_pools(tree: &Tree<'_>, scoped: &Scoped) -> Vec<Kinds> {
             of[name] = of[expression];
         }
         for &id in &scoped.order {
-            let side = side_here(tree, scoped, &of, id);
+            let side = match left_out == Some(id) {
+                true => Kinds::NONE,
+                false => side_here(tree, scoped, &of, id),
+            };
             is_settled &= of[id] == side;
             of[id] = side;
         }

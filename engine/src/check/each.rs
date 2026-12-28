@@ -15,7 +15,7 @@ use crate::leaf;
 use crate::part::FAULT;
 use crate::read::Tree;
 use crate::scope::{
-    self, Declared, Elsewhere, Given, Kinds, Role, Scoped, Shown, Small, Target, rates,
+    self, Elsewhere, Given, Kinds, Role, Scoped, Shown, Small, Target, rates,
 };
 use crate::stateful::Stateful;
 
@@ -425,7 +425,8 @@ impl Checker<'_, '_> {
     fn shown_events(&mut self) -> Vec<Option<bool>> {
         let scoped = self.scoped;
         let mut of = vec![Some(false); scoped.roles.len()];
-        let mut no_events: Option<Vec<bool>> = None;
+        let on_a_hole = std::mem::take(&mut self.on_a_hole);
+        let mut without: Option<Vec<bool>> = None;
         for &id in &scoped.order {
             of[id] = match &scoped.roles[id] {
                 Role::Read(read) => Some(scoped.outside.reads[*read].seen),
@@ -448,17 +449,17 @@ impl Checker<'_, '_> {
                 }
                 Role::ForEach { pairs, .. } => of[pairs[0].1],
                 role => self.events_by_type(id, role, &of).or_else(|| {
-                    let Role::Name(used) = role else {
-                        return None;
-                    };
-                    // A name in a pattern, where the value that is matched is none.
-                    let form = scoped.bindings[scoped.uses[*used].binding].form();
-                    let is_matched = matches!(scoped.roles[form], Role::Branch { .. });
-                    let none = || scoped.no_events(self.tree, |node| self.shown_by_type(node));
-                    (is_matched && no_events.get_or_insert_with(none)[id]).then_some(false)
+                    // That a hole does not say it is no fault (TYPE-35).
+                    let mut holes = scoped.blanks.range(id..scoped.ends[id]);
+                    let is_beside = on_a_hole.contains_key(&id) || holes.next().is_some();
+                    let tree = self.tree;
+                    let none =
+                        || scoped.no_events(tree, &on_a_hole, |node| self.shown_by_type(node));
+                    (is_beside && without.get_or_insert_with(none)[id]).then_some(false)
                 }),
             };
         }
+        self.on_a_hole = on_a_hole;
         of
     }
 
@@ -476,11 +477,13 @@ impl Checker<'_, '_> {
     pub(super) fn events_elsewhere(&mut self) {
         let (tree, scoped) = (self.tree, self.scoped);
         self.events_in_a_delay();
+        let on_a_hole = std::mem::take(&mut self.on_a_hole);
         let Elsewhere {
             found,
             open,
             unstated,
-        } = scoped.events_elsewhere(tree, |node| self.shown_by_type(node));
+        } = scoped.events_elsewhere(tree, &on_a_hole, |node| self.shown_by_type(node));
+        self.on_a_hole = on_a_hole;
         for (code, node) in found {
             self.found_there(code, self.line(node));
         }
@@ -511,36 +514,20 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// The same of a name, and of what only its type shows.
+    /// The same of a name that a `let` binds, and of what only its type shows.
     fn events_by_type(&self, id: usize, role: &Role, of: &[Option<bool>]) -> Option<bool> {
         let scoped = self.scoped;
-        let name = match role {
-            Role::Name(used) if !self.is_a_path(id) => {
-                let binding = &scoped.bindings[scoped.uses[*used].binding];
-                Some((&scoped.roles[binding.form()], of[binding.expression]))
-            }
-            _ => None,
-        };
-        if let Some((form, value)) = name
-            && form.is_let()
+        if let Role::Name(used) = role
+            && !self.is_a_path(id)
         {
-            return value;
+            let binding = &scoped.bindings[scoped.uses[*used].binding];
+            if scoped.roles[binding.form()].is_let() {
+                return of[binding.expression];
+            }
         }
         let typ = self.typ(id);
-        if !self.types.is_any(typ) {
-            return Some(self.types.name(typ) == Some(Name::Events));
-        }
-        // That a hole does not say it is no fault (TYPE-07).
-        if scoped.blanks.range(id..scoped.ends[id]).next().is_some() {
-            return Some(false);
-        }
-        match (role, name) {
-            (_, Some((Role::Island, value))) => value,
-            (Role::Bare { defop, .. }, _) => {
-                Some(matches!(scoped.defops[*defop].result, Declared::Events(_)))
-            }
-            _ => None,
-        }
+        let is_known = !self.types.is_any(typ);
+        is_known.then(|| self.types.name(typ) == Some(Name::Events))
     }
 
     /// EACH-31, EACH-32: no state in the body of a `for-each` over events, which live one tick. The cell of a
