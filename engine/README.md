@@ -331,8 +331,8 @@ drawing. There is no pen yet.
 Where a device computes the rasters, in the window and in `fugator-gpu`, it also draws triangles, strokes and
 texts (ADR-0184). The CPU still computes where they are, with all slots but `:fragment`, and cuts curves into pieces; then
 it says for each tile of 8 × 8 texels which triangles and which pieces can cover something there, by the bounds above,
-and which cover all of it (`src/draw/sheet.rs`). The device asks only for probes near an edge, and mixes, into each
-field of the target. Of a text it gets the probes that this covers in a tile, as a sign can have hundreds of edges,
+and which cover all of it, where there are many on all threads (`src/draw/sheet.rs`). The device asks only for probes
+near an edge, and mixes, into each field of the target. Of a text it gets the probes that this covers in a tile, as a sign can have hundreds of edges,
 and the CPU goes along them. `:fragment` is a kernel there like the body of a `generate`, and each texel that a shape covers
 is a lane of it (`src/compute/fragment.rs`): what it learns of the vertex or of the point of the stroke, the device
 computes. There a probe may lie on the other side of an edge than on the CPU (GPU-90), but two triangles at one edge

@@ -43,6 +43,43 @@ const SQUARE: f32 = 1.0 / 1208925819614629174706176.0;
 /// How far the rays of a texel may lie apart at depth 1 where one of them speaks for all ([`slack`]).
 const NEAR_ONE_ANOTHER: f64 = 1.0 / 20.0;
 
+/// What the bounds of all pieces for the rays of one target have in common.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Sight {
+    /// The directions by which the products with a point give its parts along the view, to the right and up:
+    /// these three are at right angles only as far as their steps were exact. None where they hardly span
+    /// the space. With each how long it is.
+    dual: Option<[(Exact, f64); 3]>,
+    /// A bound of the parts of the rays.
+    slopes: f64,
+    /// How far apart the rays through two texels beside each other are at depth 1, to the side and up together.
+    of_a_texel: f64,
+}
+
+impl Sight {
+    pub(super) fn new(view: &View, [width, height]: [usize; 2], aspect: f32) -> Sight {
+        let [f, r, u] = [view.forward, view.right, view.up].map(exact);
+        let across = [cross(r, u), cross(u, f), cross(f, r)];
+        let whole = dot(f, across[0]);
+        let dual = (whole.abs() >= 0.5).then(|| across.map(|v| v.map(|x| x / whole)));
+        let texel = |unit: V3, side: usize| length(exact(unit)) * f64::from(view.k) / side as f64;
+        Sight {
+            dual: dual.map(|dual| dual.map(|v| (v, length(v)))),
+            slopes: 1.0 + f64::from(view.k) * (1.0 + f64::from(aspect)) / 2.0,
+            of_a_texel: texel(view.right, width) * f64::from(aspect) + texel(view.up, height),
+        }
+    }
+
+    /// How far the ray through a probe can lie from that through the middle of its texel, or of its tile of so many texels
+    /// to each side, at depth 1.
+    fn apart(&self, side: usize) -> f64 {
+        // Each probe lies at most three eighths of a texel from the middle of its texel to each side, as far as its steps
+        // were exact.
+        let farthest = (side as f64 - 1.0) / 2.0 + 0.375;
+        farthest * self.of_a_texel * 1.001 + self.slopes / 262144.0
+    }
+}
+
 /// Whether every step to the least gap of a piece gives a number, for every ray of a target: only then [`bound`]
 /// can say which rays do not meet it.
 ///
@@ -58,45 +95,18 @@ pub(super) fn is_certain(piece: &Piece, rays: &Rays) -> bool {
     let view = &rays.view;
     let [a, b] = piece.ends;
     let mut places = a.iter().chain(&b).chain(&view.eye).chain(&piece.widths);
-    let slopes = slopes(rays);
+    let sight = &rays.sight;
     if !places.all(|x| x.abs() <= PLACES)
         || ![view.near, view.far].iter().all(|x| x.abs() <= DEPTHS)
-        || slopes.is_nan()
-        || slopes > SLOPES
-        || dual(view).is_none()
+        || sight.slopes.is_nan()
+        || sight.slopes > SLOPES
+        || sight.dual.is_none()
     {
         return false;
     }
     let along = vector::minus(b, a);
     let square = vector::dot(along, along);
     square == 0.0 || square >= SQUARE
-}
-
-/// A bound of the parts of the rays of a target.
-fn slopes(rays: &Rays) -> f64 {
-    1.0 + f64::from(rays.view.k) * (1.0 + f64::from(rays.aspect)) / 2.0
-}
-
-/// How far the ray through a probe can lie from that through the middle of its texel, or of its tile of so many texels to
-/// each side, at depth 1.
-fn apart(rays: &Rays, side: usize) -> f64 {
-    let view = &rays.view;
-    let texel = |unit: V3, side: usize| length(exact(unit)) * f64::from(view.k) / side as f64;
-    let across = texel(view.right, rays.width) * f64::from(rays.aspect);
-    // Each probe lies at most three eighths of a texel from the middle of its texel to each side, as far as its steps were
-    // exact.
-    let farthest = (side as f64 - 1.0) / 2.0 + 0.375;
-    farthest * (across + texel(view.up, rays.height)) * 1.001 + slopes(rays) / 262144.0
-}
-
-/// The directions by which the products with a point give its parts along the view, to the right and up:
-/// these three are at right angles only as far as their steps were exact. None where they hardly span
-/// the space.
-fn dual(view: &View) -> Option<[Exact; 3]> {
-    let [f, r, u] = [view.forward, view.right, view.up].map(exact);
-    let across = [cross(r, u), cross(u, f), cross(f, r)];
-    let whole = dot(f, across[0]);
-    (whole.abs() >= 0.5).then(|| across.map(|v| v.map(|x| x / whole)))
 }
 
 fn exact(of: V3) -> Exact {
@@ -138,68 +148,130 @@ fn size(of: V3) -> f64 {
 /// rounding: those of the two balls around its ends, both as wide as the wider one and a little wider,
 /// and of all that lies between them. And what the middle of a texel says of its probes.
 pub(super) fn bound(piece: &Piece, rays: &Rays) -> ([Range<usize>; 2], Bound) {
-    bound_for(piece, rays, 1)
+    let Some(lies) = Lies::of(piece, rays) else {
+        return ([0..rays.width, 0..rays.height], Bound::NONE);
+    };
+    (lies.texels(rays), lies.bound(piece, rays, 1))
 }
 
-/// The same with what the middle of a tile of so many texels to each side says of all probes in it.
-pub(super) fn bound_for(piece: &Piece, rays: &Rays, side: usize) -> ([Range<usize>; 2], Bound) {
-    let view = &rays.view;
-    let whole = [0..rays.width, 0..rays.height];
-    let Some(dual) = dual(view) else {
-        return (whole, Bound::NONE);
-    };
-    let [a, b] = piece.ends;
-    let half = f64::from(piece.widths[0].abs().max(piece.widths[1].abs())) / 2.0;
-    let sizes = size(a) + size(b) + size(view.eye);
-    // Each step is off by at most 2⁻²⁴ of what it computes with, and below 2⁻⁷⁵ a square is lost.
-    let off = (sizes + half) * slopes(rays) / 262144.0 + 1e-21;
-    let wide = half + off;
-    let reaches = dual.map(|v| wide * length(v));
-    let parts = piece.ends.map(|end| {
-        let to = from_eye(view, end);
-        dual.map(|v| dot(v, to))
-    });
-    let near = parts[0][0].min(parts[1][0]) - reaches[0];
-    let far = parts[0][0].max(parts[1][0]) + reaches[0];
-    if far < f64::from(view.near) {
-        return ([0..0, 0..0], Bound::NOWHERE);
-    }
-    let spread = apart(rays, side);
-    // A point of a ray is as deep as it is far along the ray, but for the rounding of its direction.
-    let apart = spread * far * 1.001;
-    let beyond = up((wide + apart) * (wide + apart) * 1.000001);
-    let is_between = near > f64::from(view.near) * 1.001 && far * 1.001 < f64::from(view.far);
-    let bound = Bound {
-        beyond,
-        apart: up(apart),
-        more: match is_between && spread <= NEAR_ONE_ANOTHER {
-            true => up(2.0 * half * slack(piece, view, half, sizes)),
-            false => f32::INFINITY,
-        },
-    };
-    if near <= 0.0 {
-        return (whole, bound);
-    }
-    let k = f64::from(view.k);
-    let scales = [k * f64::from(rays.aspect), -k];
-    if scales.iter().any(|scale| scale.abs() < 1e-20) {
-        return (whole, bound);
-    }
-    let sides = [rays.width, rays.height];
-    let reached = std::array::from_fn(|n| {
-        let slopes = parts.iter().flat_map(|part| {
-            [-1.0, 1.0].into_iter().flat_map(move |by| {
-                [-1.0, 1.0]
-                    .map(|deep| (part[n + 1] + by * reaches[n + 1]) / (part[0] + deep * reaches[0]))
-            })
+/// What the middle of a tile of so many texels to each side says of all probes in it.
+pub(super) fn bound_of_a_tile(piece: &Piece, rays: &Rays, side: usize) -> Bound {
+    let lies = Lies::of(piece, rays);
+    lies.map_or(Bound::NONE, |lies| lies.bound(piece, rays, side))
+}
+
+/// Where a piece lies for a view, with all that the rounding of the steps to it can move.
+struct Lies {
+    /// Half its width where it is widest, and with what is lost.
+    half: f64,
+    wide: f64,
+    /// The sizes of the places of its ends and the eye, all together.
+    sizes: f64,
+    /// Of each end how deep it lies, how far to the right and how far up.
+    parts: [Exact; 2],
+    /// How far the ball around an end reaches in each of these directions.
+    reaches: Exact,
+    /// The least and the greatest depth.
+    near: f64,
+    far: f64,
+}
+
+impl Lies {
+    fn of(piece: &Piece, rays: &Rays) -> Option<Lies> {
+        let (view, dual) = (&rays.view, rays.sight.dual?);
+        let [a, b] = piece.ends;
+        let half = f64::from(piece.widths[0].abs().max(piece.widths[1].abs())) / 2.0;
+        let sizes = size(a) + size(b) + size(view.eye);
+        // Each step is off by at most 2⁻²⁴ of what it computes with, and below 2⁻⁷⁵ a square is lost.
+        let off = (sizes + half) * rays.sight.slopes / 262144.0 + 1e-21;
+        let wide = half + off;
+        let reaches = dual.map(|(_, length)| wide * length);
+        let parts = piece.ends.map(|end| {
+            let to = from_eye(view, end);
+            dual.map(|(v, _)| dot(v, to))
         });
-        let places = slopes.map(|slope| 0.5 + slope / scales[n]);
-        let (least, greatest) = places.fold((f64::INFINITY, f64::NEG_INFINITY), |(l, g), x| {
-            (l.min(x), g.max(x))
-        });
-        texels(least, greatest, sides[n])
-    });
-    (reached, bound)
+        Some(Lies {
+            half,
+            wide,
+            sizes,
+            parts,
+            reaches,
+            near: parts[0][0].min(parts[1][0]) - reaches[0],
+            far: parts[0][0].max(parts[1][0]) + reaches[0],
+        })
+    }
+
+    fn is_behind(&self, rays: &Rays) -> bool {
+        self.far < f64::from(rays.view.near)
+    }
+
+    fn bound(&self, piece: &Piece, rays: &Rays, side: usize) -> Bound {
+        if self.is_behind(rays) {
+            return Bound::NOWHERE;
+        }
+        let view = &rays.view;
+        let spread = rays.sight.apart(side);
+        // A point of a ray is as deep as it is far along the ray, but for the rounding of its direction.
+        let apart = spread * self.far * 1.001;
+        let is_between =
+            self.near > f64::from(view.near) * 1.001 && self.far * 1.001 < f64::from(view.far);
+        Bound {
+            beyond: up((self.wide + apart) * (self.wide + apart) * 1.000001),
+            apart: up(apart),
+            more: match is_between && spread <= NEAR_ONE_ANOTHER {
+                true => up(2.0 * self.half * slack(piece, view, self.half, self.sizes)),
+                false => f32::INFINITY,
+            },
+        }
+    }
+
+    fn texels(&self, rays: &Rays) -> [Range<usize>; 2] {
+        if self.is_behind(rays) {
+            return [0..0, 0..0];
+        }
+        let sides = [rays.width, rays.height];
+        let k = f64::from(rays.view.k);
+        let scales = [k * f64::from(rays.aspect), -k];
+        if self.near <= 0.0 || scales.iter().any(|scale| scale.abs() < 1e-20) {
+            return sides.map(|side| 0..side);
+        }
+        std::array::from_fn(|n| {
+            let (mut least, mut greatest) = (f64::INFINITY, f64::NEG_INFINITY);
+            let reach = self.reaches[n + 1];
+            for part in &self.parts {
+                for beside in [part[n + 1] - reach, part[n + 1] + reach] {
+                    for deep in [part[0] - self.reaches[0], part[0] + self.reaches[0]] {
+                        let place = 0.5 + beside / deep / scales[n];
+                        (least, greatest) = (least.min(place), greatest.max(place));
+                    }
+                }
+            }
+            texels(least, greatest, sides[n])
+        })
+    }
+}
+
+/// A piece as its bound asks for it.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Stands {
+    /// The way from the eye to its start, and from there to its end, with the square of the length of that.
+    to: Exact,
+    along: Exact,
+    square: f64,
+    widths: [f64; 2],
+}
+
+impl Stands {
+    pub(super) fn of(piece: &Piece, view: &View) -> Stands {
+        let [to, end] = piece.ends.map(|end| from_eye(view, end));
+        let along: Exact = std::array::from_fn(|n| end[n] - to[n]);
+        Stands {
+            to,
+            along,
+            square: dot(along, along),
+            widths: piece.widths.map(f64::from),
+        }
+    }
 }
 
 fn from_eye(view: &View, point: V3) -> Exact {
@@ -288,16 +360,14 @@ impl Bound {
     /// Where one of these meets the tube, it comes as near to the centre line as `wide` in [`bound`], and the ray through
     /// the middle is at most `apart` farther away at that depth. Where the middle is nearer to a point of the centre line
     /// than half the width there by more than `apart` and the slack, so is each of the others by more than the slack.
-    pub(super) fn certain(&self, piece: &Piece, view: &View, middle: V3) -> Option<Certain> {
+    pub(super) fn certain(&self, piece: &Stands, middle: V3) -> Option<Certain> {
         if !self.is_there() {
             return None;
         }
         let ray = exact(middle);
-        let [to, end] = piece.ends.map(|end| from_eye(view, end));
-        let along: Exact = std::array::from_fn(|n| end[n] - to[n]);
         let square = dot(ray, ray);
         // The distances from the ray, as long as the ray.
-        let (from, way) = (cross(to, ray), cross(along, ray));
+        let (from, way) = (cross(piece.to, ray), cross(piece.along, ray));
         let ways = dot(way, way);
         let s = match ways > 0.0 {
             true => (-dot(from, way) / ways).clamp(0.0, 1.0),
@@ -308,11 +378,11 @@ impl Bound {
         if distance > f64::from(self.beyond) {
             return Some(Certain::Outside);
         }
-        let [a, b] = piece.widths.map(f64::from);
+        let [a, b] = piece.widths;
         let half = (a + (b - a) * s) / 2.0;
         let room = half * half - f64::from(self.more);
         // The piece stands across the ray, far from along it, and so it does across the others.
-        let is_across = 8.0 * dot(along, ray).powi(2) <= dot(along, along) * square;
+        let is_across = 8.0 * dot(piece.along, ray).powi(2) <= piece.square * square;
         if room > 0.0 && is_across {
             let within = room.sqrt() - f64::from(self.apart);
             if within > 0.0 && distance < within * within {

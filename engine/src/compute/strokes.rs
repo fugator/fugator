@@ -281,15 +281,14 @@ impl Strokes {
         }
     }
 
-    pub(super) fn shapes(&mut self, rays: &Rays) -> Vec<Shape> {
+    pub(super) fn shapes(&mut self, rays: &Rays, threads: usize) -> Vec<Shape> {
         let points = std::mem::take(&mut self.points);
-        let mut strokes: HashMap<usize, Stroke> = HashMap::new();
-        for (&lane, (points, whole)) in self.whole.iter().zip(points) {
-            // What a slot has moved can lie there no more.
-            if draw::is_finite(&points) {
-                strokes.insert(lane, Stroke::new(points, whole, rays));
-            }
-        }
+        // What a slot has moved can lie there no more.
+        let there = self.whole.iter().zip(points);
+        let there = there.filter(|(_, (points, _))| draw::is_finite(points));
+        let (lanes, points): (Vec<usize>, Vec<_>) = there.unzip();
+        let strokes = Stroke::all(points, rays, threads);
+        let mut strokes: HashMap<usize, Stroke> = lanes.into_iter().zip(strokes).collect();
         // An element without such a stroke covers nothing.
         for group in &mut self.groups {
             group.retain(|lane| strokes.contains_key(lane));

@@ -7,7 +7,6 @@
 use std::borrow::Cow;
 use std::ops::Range;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, PoisonError};
 
 use super::bound::Certain;
 use super::letters::Letters;
@@ -15,6 +14,7 @@ use super::paint::{Blend, MANY, ONE, Shape, shared, work_of_the_signs};
 use super::stroke::Stroke;
 use super::triangle::Triangle;
 use super::tube::Tube;
+use super::turns::{self, each};
 use super::vector;
 use super::view::{MIDDLE, PROBES, Rays};
 
@@ -61,6 +61,15 @@ pub struct Sheet {
 /// In the word of a part: it is the first one of its shape in this tile; and it covers all of the tile.
 const BEGINS: u32 = 1 << 31;
 const WHOLE: u32 = 1 << 30;
+
+/// The first word of a stroke that says something of each of its points. In the second one it names its pieces.
+const WITH_POINTS: u32 = 2;
+
+/// So many triangles or pieces of strokes one thread looks at at once.
+const PIECES_AT_ONCE: usize = 256;
+
+/// So many words of the lists are worth a thread.
+const FOR_A_THREAD: usize = 1 << 15;
 
 /// How many words the lists may take. Each texel of a tile goes through the list of its tile, and a system may take a device
 /// away that computes for seconds at once: what is more the CPU draws, which counts its steps.
@@ -142,13 +151,19 @@ struct Reached {
     tiles: Vec<(u32, bool, u32)>,
     /// The pieces in the first of these tiles, then those in the next one.
     pieces: Vec<u32>,
+    /// Of a stroke that reaches some the numbers of all its pieces ([`super::tube::Tube::numbers`]).
+    numbers: Vec<u32>,
     /// Of a text the pieces themselves: for each texel of a tile the probes that it covers.
     probes: Vec<[u32; TILE * TILE]>,
 }
 
-/// What one looks at at once: the shape with this number, at the rows with this one where it is a text; and what that
-/// reaches.
-type OfATurn = ((usize, usize), Vec<Reached>);
+/// What one thread lays out at once: some words, and the parts that lie in them, with places that count from the first of
+/// these words.
+#[derive(Default)]
+struct Laid {
+    words: Vec<u32>,
+    parts: Vec<Part>,
+}
 
 /// A part of a shape, once it is laid out.
 struct Part {
@@ -170,12 +185,9 @@ impl Drawn<'_> {
         let [across, down] = sides.map(|side| side.div_ceil(TILE));
         let mut words = vec![0; BEFORE_ALL];
         words.extend(self.rays.numbers().flatten().map(f32::to_bits));
-        let mut parts = Vec::with_capacity(self.shapes.len());
-        for (number, reached) in self.reached(threads)?.into_iter().enumerate() {
-            self.lay_out(number, reached, &mut words, &mut parts)?;
-        }
+        let parts = self.parts(&mut words, threads)?;
         let tiles = words.len();
-        let entries = lists(&parts, across * down, &mut words)?;
+        let entries = lists(&parts, across * down, &mut words, threads)?;
         let one_depth = self.before.last().copied().flatten();
         let one_depth = one_depth.filter(|_| self.has_depths).map(f32::from_bits);
         if one_depth.is_some_and(|depth| !depth.is_finite()) {
@@ -263,30 +275,12 @@ impl Drawn<'_> {
         }
     }
 
-    /// For each part of each shape the tiles that it reaches.
-    fn reached(&self, threads: usize) -> Option<Vec<Vec<Reached>>> {
-        let every_row = 0..self.rays.height;
-        // One thread looks at a shape, but of a text only at some rows.
-        let in_turns = |shape: &Shape| match shape {
-            Shape::Triangle(_) | Shape::Strokes(_) => 0..1,
-            Shape::Letters(letters) => {
-                let [_, rows] = letters.reach(self.rays, &every_row);
-                rows.start / ROWS_OF_A_TEXT..rows.end.div_ceil(ROWS_OF_A_TEXT)
-            }
-        };
-        let turns = self.shapes.iter().enumerate();
-        let turns = turns.flat_map(|(number, shape)| in_turns(shape).map(move |n| (number, n)));
-        let turns: Vec<(usize, usize)> = turns.collect();
-        let threads = threads.min(turns.len()).max(1);
-        let waiting = Mutex::new(turns.into_iter());
-        let next = || {
-            let mut waiting = waiting.lock().unwrap_or_else(PoisonError::into_inner);
-            waiting.next()
-        };
+    /// Adds what the tiles say of the shapes, and gives where the parts of them lie, one shape after the other.
+    fn parts(&self, words: &mut Vec<u32>, threads: usize) -> Option<Vec<Part>> {
         let room = Room(AtomicUsize::new(MOST));
-        let work = || -> Option<Vec<OfATurn>> {
-            let mut all = Vec::new();
-            while let Some((number, turn)) = next() {
+        let all = each(self.turns(), threads, |(shapes, rows)| {
+            let mut laid = Laid::default();
+            for number in shapes {
                 let reached = match &self.shapes[number] {
                     Shape::Triangle(triangle) => vec![self.by_a_triangle(triangle, &room)?],
                     Shape::Strokes(strokes) => {
@@ -294,31 +288,62 @@ impl Drawn<'_> {
                         reached.collect::<Option<_>>()?
                     }
                     Shape::Letters(letters) => {
-                        let first = turn * ROWS_OF_A_TEXT;
-                        vec![self.by_a_text(letters, first..first + ROWS_OF_A_TEXT, &room)?]
+                        vec![self.by_a_text(letters, rows.clone(), &room)?]
                     }
                 };
-                all.push(((number, turn), reached));
+                self.lay_out(number, reached, &mut laid)?;
             }
-            Some(all)
-        };
-        let mut all = std::thread::scope(|scope| {
-            let others =
-                (1..threads).map(|_| std::thread::Builder::new().spawn_scoped(scope, work));
-            let others: Vec<_> = others.collect();
-            let mut all = work()?;
-            // Without one of these threads the others do its work.
-            for other in others.into_iter().flatten() {
-                all.extend(other.join().ok()??);
-            }
-            Some(all)
+            Some(laid)
         })?;
-        all.sort_unstable_by_key(|&(turn, _)| turn);
-        let mut of_shapes: Vec<_> = self.shapes.iter().map(|_| Vec::new()).collect();
-        for ((number, _), reached) in all {
-            of_shapes[number].extend(reached);
+        words.reserve(all.iter().map(|laid| laid.words.len()).sum());
+        let mut parts = Vec::with_capacity(all.iter().map(|laid| laid.parts.len()).sum());
+        for laid in all {
+            let begin = words.len();
+            words.extend(&laid.words);
+            for mut part in laid.parts {
+                part.pieces += begin as u32;
+                part.at += begin as u32;
+                if words[part.at as usize] == WITH_POINTS {
+                    words[part.at as usize + 1] = part.pieces;
+                }
+                parts.push(part);
+            }
         }
-        Some(of_shapes)
+        Some(parts)
+    }
+
+    /// What one thread looks at at once: these shapes, as many as have some pieces together; or one text, and of that only
+    /// these rows.
+    fn turns(&self) -> Vec<(Range<usize>, Range<usize>)> {
+        let every_row = 0..self.rays.height;
+        let mut turns: Vec<(Range<usize>, Range<usize>)> = Vec::new();
+        let mut pieces = PIECES_AT_ONCE;
+        for (number, shape) in self.shapes.iter().enumerate() {
+            pieces += match shape {
+                Shape::Triangle(_) => 1,
+                Shape::Strokes(strokes) => {
+                    1 + strokes.iter().map(|of| of.tubes.len()).sum::<usize>()
+                }
+                Shape::Letters(letters) => {
+                    let [_, rows] = letters.reach(self.rays, &every_row);
+                    let parts = rows.start / ROWS_OF_A_TEXT..rows.end.div_ceil(ROWS_OF_A_TEXT);
+                    turns.extend(parts.map(|part| {
+                        let first = part * ROWS_OF_A_TEXT;
+                        (number..number + 1, first..first + ROWS_OF_A_TEXT)
+                    }));
+                    pieces = PIECES_AT_ONCE;
+                    continue;
+                }
+            };
+            match turns.last_mut() {
+                Some((shapes, _)) if pieces < PIECES_AT_ONCE => shapes.end = number + 1,
+                _ => {
+                    turns.push((number..number + 1, every_row.clone()));
+                    pieces = 0;
+                }
+            }
+        }
+        turns
     }
 
     /// Whether some probe of a texel lies so near an edge of a triangle that the steps in binary32 may put it on the other
@@ -401,8 +426,10 @@ impl Drawn<'_> {
         };
         let [columns, rows] = [columns, rows].map(in_tiles);
         let across = columns.len();
-        // For each of these tiles whether one piece covers all of it, and how many a device needs to know there.
+        // For each of these tiles whether one piece covers all of it, and how many a device needs to know there. Most strokes
+        // are thin, and come only to few of them.
         let mut counts = vec![(false, 0u32); across * rows.len()];
+        let mut touched: Vec<u32> = Vec::new();
         let mut found: Vec<(u32, u32)> = Vec::new();
         for (piece, (tube, near)) in all.iter().zip(around.iter()).enumerate() {
             let [of_columns, of_rows] = [near.columns(), near.rows()].map(in_tiles);
@@ -421,11 +448,15 @@ impl Drawn<'_> {
                     }
                     let middle = self.rays.through_a_tile([column, row], TILE);
                     let of_the_piece = certain(middle);
-                    *is_whole |= of_the_piece == Some(Certain::Inside);
                     let is_out = match &nearly {
                         Some(nearly) => nearly(middle) == Some(Certain::Outside),
                         None => of_the_piece == Some(Certain::Outside),
                     };
+                    let covers_all = of_the_piece == Some(Certain::Inside);
+                    if (*is_whole, *count) == (false, 0) && (covers_all || !is_out) {
+                        touched.push(tile as u32);
+                    }
+                    *is_whole |= covers_all;
                     if !is_out {
                         *count += 1;
                         found.push((tile as u32, piece as u32));
@@ -434,24 +465,28 @@ impl Drawn<'_> {
             }
             room.take(each_counts * (found.len() - before))?;
         }
-        if !needs_all {
-            let wholes = counts.iter_mut().filter(|(is_whole, _)| *is_whole);
-            wholes.for_each(|(_, count)| *count = 0);
-        }
+        touched.sort_unstable();
         // Where the pieces of each tile begin.
         let mut next = vec![0; counts.len()];
         let mut sum = 0;
         let tiles_across = self.rays.width.div_ceil(TILE);
-        for (tile, &(is_whole, count)) in counts.iter().enumerate() {
-            next[tile] = sum;
-            sum += count;
-            if is_whole || count > 0 {
-                let (column, row) = (columns.start + tile % across, rows.start + tile / across);
-                let tile = row * tiles_across + column;
-                reached.tiles.push((tile as u32, is_whole, count));
+        for tile in touched {
+            let tile = tile as usize;
+            let (is_whole, count) = &mut counts[tile];
+            if *is_whole && !needs_all {
+                *count = 0;
             }
+            next[tile] = sum;
+            sum += *count;
+            let (column, row) = (columns.start + tile % across, rows.start + tile / across);
+            let number = row * tiles_across + column;
+            reached.tiles.push((number as u32, *is_whole, *count));
         }
         room.take(OF_AN_ENTRY * reached.tiles.len())?;
+        if !reached.tiles.is_empty() {
+            let numbers = all.iter().flat_map(|tube| tube.numbers(&self.rays.view));
+            reached.numbers = numbers.map(f32::to_bits).collect();
+        }
         reached.pieces = vec![0; sum as usize];
         for (tile, piece) in found {
             if counts[tile as usize].1 > 0 {
@@ -495,13 +530,8 @@ impl Drawn<'_> {
     }
 
     /// Lays out what the tiles say of a shape, the last of its parts first.
-    fn lay_out(
-        &self,
-        number: usize,
-        reached: Vec<Reached>,
-        words: &mut Vec<u32>,
-        parts: &mut Vec<Part>,
-    ) -> Option<()> {
+    fn lay_out(&self, number: usize, reached: Vec<Reached>, laid: &mut Laid) -> Option<()> {
+        let Laid { words, parts } = laid;
         let has_a_slot = matches!(
             self.values,
             Values::FromVertices(_) | Values::FromPoints { .. }
@@ -572,7 +602,7 @@ impl Drawn<'_> {
                     };
                     let is_hiding = if self.needs_the_place(stroke) {
                         let points = stroke.colors_and_lengths()?;
-                        words.extend([2, (at + 4 + 5 * points.len()) as u32, element]);
+                        words.extend([WITH_POINTS, 0, element]);
                         words.push(stroke.whole().to_bits());
                         words.extend(points.as_flattened().iter().map(|x| x.to_bits()));
                         let alphas = points.iter().map(|point| point[3]);
@@ -585,9 +615,7 @@ impl Drawn<'_> {
                         hides(&color[3..])
                     };
                     let pieces = words.len();
-                    let tubes = stroke.tubes.iter();
-                    let numbers = tubes.flat_map(|tube| tube.numbers(&self.rays.view));
-                    words.extend(numbers.into_iter().map(f32::to_bits));
+                    words.extend(&reached.numbers);
                     parts.push(part(at, (pieces, OF_A_PIECE), is_hiding, reached));
                 }
             }
@@ -673,8 +701,8 @@ struct Entry<'a> {
     pieces: &'a [u32],
 }
 
-/// Goes over the entries of all lists, and gives where each list begins and ends.
-fn entries(parts: &[Part], tiles: usize, mut put: impl FnMut(Entry<'_>)) -> Vec<List> {
+/// Goes over the entries of the lists of these tiles, and gives where each list begins and ends.
+fn entries(parts: &[Part], tiles: &Range<usize>, mut put: impl FnMut(Entry<'_>)) -> Vec<List> {
     let empty = List {
         shape: u32::MAX,
         begins: 0,
@@ -682,10 +710,13 @@ fn entries(parts: &[Part], tiles: usize, mut put: impl FnMut(Entry<'_>)) -> Vec<
         from: 0,
         to: 0,
     };
-    let mut lists = vec![empty; tiles];
+    let mut lists = vec![empty; tiles.len()];
     for part in parts {
         for (tile, is_whole, pieces) in part.reached.each() {
-            let list = &mut lists[tile];
+            if !tiles.contains(&tile) {
+                continue;
+            }
+            let list = &mut lists[tile - tiles.start];
             let is_first = list.shape != part.shape;
             if is_first {
                 (list.shape, list.begins) = (part.shape, list.to);
@@ -712,38 +743,59 @@ fn entries(parts: &[Part], tiles: usize, mut put: impl FnMut(Entry<'_>)) -> Vec<
 
 /// Adds for each tile where its list lies, and the lists: of each only what is not hidden by a part that covers the
 /// whole tile. Gives how many parts they name.
-fn lists(parts: &[Part], tiles: usize, words: &mut Vec<u32>) -> Option<usize> {
+fn lists(parts: &[Part], tiles: usize, words: &mut Vec<u32>, threads: usize) -> Option<usize> {
+    let of_a_part =
+        |part: &Part| OF_AN_ENTRY * part.reached.tiles.len() + part.reached.pieces.len();
+    let all: usize = parts.iter().map(of_a_part).sum();
+    // Each thread writes the lists of some tiles that lie one after the other.
+    let threads = threads.min(all / FOR_A_THREAD + 1);
+    let turns = || turns::parts(tiles, tiles.div_ceil(threads).max(1));
     // The same twice: first how long the lists are, then what stands in them.
-    let lists = entries(parts, tiles, |_| {});
-    let mut end = words.len() + tiles + 1;
-    let begins = lists.iter().map(|list| {
-        let begins = end;
-        end += list.to - list.from;
-        begins
-    });
-    let begins: Vec<usize> = begins.collect();
+    let lists = each(turns().collect(), threads, |tiles| {
+        Some(entries(parts, &tiles, |_| {}))
+    })?;
+    let lists: Vec<List> = lists.concat();
+    let first = words.len() + tiles + 1;
+    let mut begins = Vec::with_capacity(tiles + 1);
+    begins.push(first);
+    begins.extend(lists.iter().scan(first, |end, list| {
+        *end += list.to - list.from;
+        Some(*end)
+    }));
+    let end = begins[tiles];
     if end - words.len() > MOST {
         return None;
     }
-    words.extend(begins.iter().chain([&end]).map(|&begins| begins as u32));
+    words.extend(begins.iter().map(|&begins| begins as u32));
     words.resize(end, 0);
-    let mut named = 0;
-    entries(parts, tiles, |entry| {
-        let Some(behind) = entry.at.checked_sub(lists[entry.tile].from) else {
-            return;
-        };
-        named += 1;
-        let is_first = if entry.is_first { BEGINS } else { 0 };
-        let whole = if entry.is_whole { WHOLE } else { 0 };
-        let pieces = entry.pieces;
-        let here = &mut words[begins[entry.tile] + behind..][..OF_AN_ENTRY + pieces.len()];
-        here[0] = entry.part.at | is_first | whole;
-        here[1] = pieces.len() as u32;
-        for (word, piece) in here[OF_AN_ENTRY..].iter_mut().zip(pieces) {
-            *word = entry.part.pieces + entry.part.of_a_piece * piece;
-        }
+    let mut rest = &mut words[first..];
+    let turns = turns().map(|tiles| {
+        let long = begins[tiles.end] - begins[tiles.start];
+        let (here, behind) = std::mem::take(&mut rest).split_at_mut(long);
+        rest = behind;
+        (tiles, here)
     });
-    Some(named)
+    let named = each(turns.collect(), threads, |(tiles, words)| {
+        let mut named = 0;
+        entries(parts, &tiles, |entry| {
+            let Some(behind) = entry.at.checked_sub(lists[entry.tile].from) else {
+                return;
+            };
+            named += 1;
+            let is_first = if entry.is_first { BEGINS } else { 0 };
+            let whole = if entry.is_whole { WHOLE } else { 0 };
+            let pieces = entry.pieces;
+            let at = begins[entry.tile] - begins[tiles.start] + behind;
+            let here = &mut words[at..][..OF_AN_ENTRY + pieces.len()];
+            here[0] = entry.part.at | is_first | whole;
+            here[1] = pieces.len() as u32;
+            for (word, piece) in here[OF_AN_ENTRY..].iter_mut().zip(pieces) {
+                *word = entry.part.pieces + entry.part.of_a_piece * piece;
+            }
+        });
+        Some(named)
+    })?;
+    Some(named.iter().sum())
 }
 
 #[cfg(test)]

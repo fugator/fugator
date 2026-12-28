@@ -9,6 +9,9 @@ use crate::scope::Says;
 /// The slots, in the order in which one needs what the others give; last that of a pixel.
 pub(super) const SLOTS: [Says; 3] = [Says::Order, Says::Vertex, Says::Fragment];
 
+/// So many triangles are worth a thread.
+const FOR_A_THREAD: usize = 256;
+
 pub(super) struct Triangles {
     /// The instances in the order in which they are drawn, and how many they are.
     instances: Data,
@@ -90,15 +93,21 @@ impl Triangles {
 
     /// The triangles of each instance, one instance after the other: a vertex or two that are left belong to
     /// none (DRAW-20).
-    pub(super) fn shapes(&self, rays: &Rays) -> Vec<Shape> {
+    pub(super) fn shapes(&self, rays: &Rays, threads: usize) -> Vec<Shape> {
         if self.vertices() == 0 {
             return Vec::new();
         }
         let places = places(&self.vertices);
         let instances = places.chunks(self.of_each);
-        let triangles = instances.flat_map(|of| of.as_chunks::<3>().0);
-        let triangle = |of: &[_; 3]| Shape::Triangle(Triangle::new(*of, rays));
-        triangles.map(triangle).collect()
+        let triangles: Vec<_> = instances.flat_map(|of| of.as_chunks::<3>().0).collect();
+        let turns = triangles.chunks(FOR_A_THREAD).collect();
+        let threads = threads.min(triangles.len() / FOR_A_THREAD + 1);
+        let shapes = |of: &[&[_; 3]]| -> Option<Vec<Shape>> {
+            let shape = |of: &&[_; 3]| Shape::Triangle(Triangle::new(**of, rays));
+            Some(of.iter().map(shape).collect())
+        };
+        let shapes = draw::each(turns, threads, shapes).expect("each has its shapes");
+        shapes.into_iter().flatten().collect()
     }
 
     /// What `:fragment` gets for these texels: the vertex there and the instance (DRAW-34, DRAW-35).
