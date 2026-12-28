@@ -742,13 +742,16 @@ fn of_versions(
     let programs = trees
         .iter()
         .map(|(k, tree)| module::read(texts[*k], tree, None));
-    let programs = programs.collect::<Result<Vec<_>, _>>().map_err(nothing)?;
+    let mut programs = programs.collect::<Result<Vec<_>, _>>().map_err(nothing)?;
     let mut script = Script::default();
-    let mut versions = Vec::new();
+    let mut versions: Vec<Version<'_>> = Vec::new();
     // Why its script cannot be read, which matters only beside no error.
     let mut unread = None;
     let mut names = Vec::new();
-    for ((k, read), program) in trees.iter().zip(&programs) {
+    for ((k, read), program) in trees.iter().zip(&mut programs) {
+        if let Some(before) = versions.last() {
+            before.calls(read, program);
+        }
         let names = (texts.len() > 1).then_some(&mut names);
         let version = version(given.with(texts[*k]), read, program, names);
         let version = version.map_err(|of| stop(of, Vec::new()))?;
@@ -1063,6 +1066,21 @@ fn passed(versions: &[Version<'_>], mut findings: Vec<Finding>) -> Result<Vec<Fi
 }
 
 impl Version<'_> {
+    /// Gives what wandered between the modules of a program that comes after this one the names that a run has for it.
+    fn calls(&self, read: &read::Tree<'_>, program: &mut module::Written) {
+        let new = program.tree(read);
+        let both = [(&self.written, self.modules), (&new, &program.modules)];
+        let (called, twins) = compute::called(both);
+        program.call(read, called);
+        program.modules.twins = twins;
+    }
+
+    /// Whether something in it stands in another module of this version, which does not call it so yet.
+    fn has_what_wanders_to(&self, version: &Version<'_>) -> bool {
+        let both = [self, version].map(|of| (&of.written, of.modules));
+        compute::called(both).0 != version.modules.called
+    }
+
     /// Why it stops, before a tick or in one, and the first place that gives this reason, if one does.
     fn stopped(&self, reason: &'static str) -> Stopped {
         at_its_place(&self.tree, &self.scoped, &self.checked, reason)
@@ -1152,7 +1170,8 @@ fn value_beside(
     let read = module::written_out(&behind, read, Some(module))?;
     let pairs = apart::Names::of(&read);
     let read = read.with_pairs_apart(&pairs);
-    let program = module::read(&behind, &read, Some(module))?;
+    let mut program = module::read(&behind, &read, Some(module))?;
+    program.call(&read, version.modules.called.clone());
     let tree = program.tree(&read);
     let tree = tree.with_values_behind(forms);
     let (tree, mut scoped) = resolved(tree, &program.modules, size)?;

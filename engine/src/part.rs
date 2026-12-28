@@ -36,8 +36,8 @@ pub(crate) const WANDERED: &str = "definition that wanders to another module";
 /// What a name of the library is where no rule says it, though the engine has the name: one that stands where a
 /// value does, a declaration of it, or what an operator does at values that are no numbers.
 pub(crate) const LIBRARY: &str = "library";
-/// The bare name of an operator or of a form of the library, which stands for the `fn` that calls the operator (LIB-63) or
-/// is an error (LIB-64): what the engine does not say yet (#958).
+/// The bare name of an operator of the library, which stands for the `fn` that calls it (LIB-63): what the engine does not
+/// say yet (#958).
 pub(crate) const BARE: &str = "bare name of the library";
 /// What `time-scaled` is, and what the checker says of the seconds of the show (STATE-48 to STATE-54): what the engine
 /// does not say yet (#994).

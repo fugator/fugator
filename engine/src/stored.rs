@@ -30,6 +30,9 @@ pub(crate) struct Stored {
     pub(crate) of: Declared,
     pub(crate) written: usize,
     pub(crate) spelled: Arc<Spelling>,
+    /// The same as it stands in the text, where the run calls a type otherwise ([`crate::module::Called`]): the next one
+    /// that finds the value on the disk does not know of that.
+    pub(crate) on_disk: Arc<Spelling>,
     /// The expression after `:else`.
     pub(crate) start: Option<usize>,
     /// The path after `:file` (STORE-10).
@@ -120,6 +123,8 @@ pub(crate) struct Store {
     /// What was there when the run began, by its name.
     kept: HashMap<String, Held>,
     saves: HashMap<String, Saves>,
+    /// It comes from another version, and the disk does not know of that yet.
+    pub(crate) has_come_over: bool,
     /// How many `Save` it holds, and how much is in them.
     held: Load,
 }

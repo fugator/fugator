@@ -393,3 +393,128 @@ fn a_line_of_a_script_is_read_by_its_module() {
         );
     }
 }
+
+/// Definitions with state, and types of which cells hold values.
+const COUNTS: &str = "(defrecord Stand (n Int) (lage Lage))\n(defenum Lage (Aus) (An Int))\n\
+    (definterface Zahl [t] (zahl [(x t)] -> Int))\n(instance Zahl Int (zahl [x] x))\n\
+    (defop weiter [(s Stand) (k Int)] -> Stand (Stand :n (+ s.n k) :lage (An s.n)))\n\
+    (defop zaehler [(k Int)] -> Int\n\
+    \u{20} (let [s (weiter (prev s (Stand :n 0 :lage (Aus))) k)] s.n))\n\
+    (defop summe [(x a)] -> Int :where [(Zahl a)] (let [n (+ (prev n 0) (zahl x))] n))";
+
+/// What `main` computes with them.
+const WITH_THEM: &str = "(let [k (Stand :n (+ (let [v (prev k (Stand :n 0 :lage (Aus)))] v.n) 1)\n\
+    \u{20}                :lage (An 7))\n\
+    \u{20}     l (prev l (An 3))\n\
+    \u{20}     e (every-when (= k.n 1) (let [s (Stand :n k.n :lage (Aus))] s.n))]\n\
+    \u{20} [k.n (zaehler 2) (summe 3) (match l ((An n) n) ((Aus) 0)) e (match k.lage ((An n) n) ((Aus) 0))])";
+
+/// P15 of ADR-0074, SWAP-04, SWAP-70: what a swap finds as it was in another module stays what it was, wherever it goes from
+/// there and whatever comes in its place: nothing gets lost, and no `every-when` runs again.
+#[test]
+fn what_wanders_to_another_module_stays_what_it_was() {
+    let (types, others) = COUNTS.split_at(COUNTS.find("(definterface").unwrap());
+    let root = |uses: &str| format!("(module haupt)\n{uses}\n{WITH_THEM}");
+    let module = |name: &str, of: &str| format!("(module {name})\n{of}");
+    let others = format!("(use t.u)\n{others}");
+    let alike =
+        "(defrecord Stand (x Float))\n(defenum Lage (An) (Weg))\n(defop zaehler [] -> Int 1)";
+    let ways = [
+        format!("{COUNTS}\n{WITH_THEM}"),
+        block(&[&root("(use a)"), &module("a", COUNTS)]),
+        block(&[&root("(use b)"), &module("b", COUNTS)]),
+        block(&[
+            &root("(use b)\n(use a :as x)"),
+            &module("a", alike),
+            &module("b", COUNTS),
+        ]),
+        block(&[
+            &root("(use t.u b)"),
+            &module("t.u", types),
+            &module("b", &others),
+        ]),
+    ];
+    let plain = ticks(&ways[0]);
+    for (k, first) in ways.iter().enumerate() {
+        for (j, second) in ways.iter().enumerate() {
+            let third = &ways[(k + j) % ways.len()];
+            let text = format!("{first}\n;; === swap 2\n{second}\n;; === swap 4\n{third}");
+            assert_eq!(ticks(&text), plain, "{text}");
+        }
+    }
+}
+
+/// SWAP-04, SWAP-05, SWAP-71: a counter goes on where its code changes, and nothing takes its state away: no copy of what it
+/// was in another module, and none that was there and goes.
+#[test]
+fn a_copy_in_another_module_takes_nothing() {
+    let counter =
+        |by: &str| format!("(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) {by})] n))");
+    let of = |calls: [&str; 2], modules: &[(&str, &str)]| {
+        let uses: String = modules
+            .iter()
+            .map(|(name, _)| format!("(use {name} :as {name})"))
+            .collect();
+        let main = format!(
+            "(let [t (+ (prev t 0) 1)] [({} t) ({} 10)])",
+            calls[0], calls[1]
+        );
+        let modules = modules
+            .iter()
+            .map(|(name, by)| format!("(module {name})\n{}", counter(by)));
+        let all: Vec<String> = [format!("(module haupt)\n{uses}\n{main}")]
+            .into_iter()
+            .chain(modules)
+            .collect();
+        block(&all.iter().map(String::as_str).collect::<Vec<_>>())
+    };
+    let swapped = |first: &str, second: &str| ticks(&format!("{first}\n;; === swap 3\n{second}"));
+    let (is, was) = ("(* 5 s)", "s");
+    let one = ["a/zaehler"; 2];
+    let first = of(one, &[("a", was)]);
+    let plain = swapped(&first, &of(one, &[("a", is)]));
+    for modules in [
+        [("a", is), ("b", was)],
+        [("b", was), ("a", is)],
+        [("a", is), ("b", is)],
+    ] {
+        assert_eq!(swapped(&first, &of(one, &modules)), plain, "{modules:?}");
+    }
+
+    let both = [("a", was), ("b", was)];
+    let stays = swapped(&first, &first);
+    for (calls, then) in [
+        (["a/zaehler", "b/zaehler"], one),
+        (["b/zaehler", "b/zaehler"], one),
+        (["b/zaehler", "a/zaehler"], ["b/zaehler"; 2]),
+    ] {
+        let left = &both[usize::from(then != one)];
+        let swapped = swapped(&of(calls, &both), &of(then, &[*left]));
+        assert_eq!(swapped, stays, "{calls:?}");
+    }
+
+    // Each has the code of the other one now, and so its counts.
+    let two = of(["a/zaehler", "b/zaehler"], &[("a", was), ("b", is)]);
+    let crossed = of(["b/zaehler", "a/zaehler"], &[("a", is), ("b", was)]);
+    assert_eq!(swapped(&two, &crossed), swapped(&two, &two));
+}
+
+/// EVERY-16: a text in quotes is no name, whatever stands in it: at a swap another one is another code, also where it looks
+/// like a name with the mark of a module.
+#[test]
+fn a_text_in_quotes_is_no_name() {
+    let of = |text: &str| {
+        let main = "(module haupt)\n(use teile)\n\
+                    (let [t (+ (prev t 0) 1)] (every-when (= t 1) (wert t \"<text>\")))";
+        let part =
+            "(module teile)\n(defop wert [(t Int) (of String)] -> Int (if (= of \"x\") 0 t))";
+        block(&[&main.replace("<text>", text), part])
+    };
+    let swapped = |from: &str, to: &str| ticks(&format!("{}\n;; === swap 3\n{}", of(from), of(to)));
+    let stays = swapped("a", "a");
+    assert_ne!(swapped("a", "b"), stays);
+    for (from, to) in [("a{0}", "a{1}"), ("a{haupt}", "a{teile}"), ("{0}", "")] {
+        assert_eq!(swapped(from, to), swapped("a", "b"), "{from} {to}");
+        assert_eq!(swapped(from, from), stays, "{from}");
+    }
+}

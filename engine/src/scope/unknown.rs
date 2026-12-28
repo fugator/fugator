@@ -256,14 +256,18 @@ impl Walk<'_, '_> {
         if !matches!(part, part::UNKNOWN | part::LIBRARY) {
             return self.is_lacking(node, part);
         }
-        let is_an_operator = |name: &str| {
-            let is_given = module::is_given(name)
-                || KERN_FORMS.contains(&name)
-                || matches!(name, "to" | "back-to" | "defnative");
-            is_given && !name.starts_with(|first: char| first.is_ascii_uppercase())
-        };
+        let is_a_form =
+            KERN_FORMS.contains(&name) || matches!(name, "to" | "back-to" | "defnative" | "is");
+        let is_an_operator =
+            module::is_given(name) && !name.starts_with(|first: char| first.is_ascii_uppercase());
         match self.leaf(node) {
-            Some(_) if is_an_operator(name) => {
+            // LIB-64: no `fn` calls a form.
+            Some(_) if is_a_form => {
+                self.of_a_type("E-FORM-03", self.line(node));
+                self.out.roles[node] = Role::Apart(Vec::new());
+                self.out.of_any_type.insert(node);
+            }
+            Some(_) if is_an_operator => {
                 self.unstated_at(node, part::BARE);
                 self.no_value(node);
             }

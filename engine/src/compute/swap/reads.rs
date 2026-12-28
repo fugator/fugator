@@ -2,10 +2,11 @@
 //! names is itself. Two others are the same if by a hint both name the same, or what has just the value of that. So the
 //! code of a version is another one in each pair of bodies, by the hints that can be seen from there.
 
-use std::collections::{HashMap, HashSet};
+use std::borrow::Cow;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
-use super::forms::Version;
+use super::forms::{Version, VersionOf};
 use super::guide::{Reads, Seen, WHOLE};
 use super::hints::{Into, Start};
 use super::{NEW, NO_CALL, OLD, Swap};
@@ -57,10 +58,17 @@ impl<'v> Swap<'v, '_> {
                 self.tells(side, homes_of[side], (of, &[]), &others, &mut told);
                 self.sets_apart(side, of, &others, &mut apart[side]);
             }
-            self.tells_the_operators(side, &mut told);
             // The two before are the one that only the island tells.
             let number = self.guides.read.len() + 2;
-            self.told_as(side, &told, number)
+            let hints = Rc::clone(&self.guides.hints);
+            let left = (side == OLD && !hints.kin.left.is_empty()).then(|| {
+                let mut told = told.clone();
+                self.tells_the_operators(side, &mut told, &hints.kin.left);
+                self.plain.versions[side].code_with(self.codes, &told)
+            });
+            self.tells_the_operators(side, &mut told, &BTreeSet::new());
+            let version = self.told_as(side, &told, number);
+            VersionOf { left, ..version }
         });
         let reads = Reads {
             versions: Rc::new(versions),
@@ -106,7 +114,7 @@ impl<'v> Swap<'v, '_> {
                 &others,
                 &mut told,
             );
-            self.tells_the_operators(side, &mut told);
+            self.tells_the_operators(side, &mut told, &BTreeSet::new());
             self.told_as(side, &told, 1)
         });
         let versions = Rc::new(versions);
@@ -164,7 +172,7 @@ impl<'v> Swap<'v, '_> {
         &self,
         side: usize,
         near: &[Near],
-    ) -> HashSet<(Option<&'v str>, &'v str)> {
+    ) -> HashSet<(Option<Cow<'v, str>>, &'v str)> {
         let moves = self.guides.hints.moves.iter();
         let mut named: HashSet<usize> = moves.filter_map(|of| of.named[side].binding).collect();
         let near = near.iter().filter_map(|of| of[side]);
@@ -181,19 +189,15 @@ impl<'v> Swap<'v, '_> {
     }
 
     /// The name of an operator or of an island, as the new version has it; none for `main`.
-    fn called(&self, side: usize, home: Start) -> Option<&'v str> {
-        let name = |side: usize, node: usize| {
-            let of = self.versions[side].side;
-            of.local(of.tree.children(node)[1])
-        };
+    fn called(&self, side: usize, home: Start) -> Option<Cow<'v, str>> {
+        let name = |side: usize, node: usize| self.versions[side].side.called(node);
         let scoped = |side: usize| self.versions[side].side.scoped;
         match home {
             Start::Main => None,
             Start::Island(k) => Some(name(side, scoped(side).outside.islands[k].node)),
             Start::Defop(k) => {
-                let same = self.guides.hints.same.iter();
-                let mut same = same.filter(|of| side == OLD && of[OLD] == k);
-                let (side, k) = same.next().map_or((side, k), |of| (NEW, of[NEW]));
+                let goes_by = self.guides.hints.goes_by(side, k);
+                let (side, k) = goes_by.map_or((side, k), |of| (NEW, of));
                 Some(name(side, scoped(side).defops[k].node))
             }
         }
@@ -206,7 +210,7 @@ impl<'v> Swap<'v, '_> {
         side: usize,
         home: Start,
         (of, calls): (&Numbered, &[usize]),
-        others: &HashSet<(Option<&'v str>, &'v str)>,
+        others: &HashSet<(Option<Cow<'v, str>>, &'v str)>,
         told: &mut HashMap<usize, String>,
     ) {
         if of.named[side].is_empty() {
@@ -252,7 +256,7 @@ impl<'v> Swap<'v, '_> {
         &self,
         side: usize,
         of: &Numbered,
-        others: &HashSet<(Option<&'v str>, &'v str)>,
+        others: &HashSet<(Option<Cow<'v, str>>, &'v str)>,
         apart: &mut Vec<usize>,
     ) {
         let version = self.versions[side].side;
@@ -279,18 +283,33 @@ impl<'v> Swap<'v, '_> {
         }
     }
 
-    /// Notes the names of the operators that are the same under two names (SWAP-43).
-    fn tells_the_operators(&self, side: usize, told: &mut HashMap<usize, String>) {
+    /// Notes the names of the operators that are the same under two names (SWAP-43, SWAP-71), but for these.
+    fn tells_the_operators(
+        &self,
+        side: usize,
+        told: &mut HashMap<usize, String>,
+        but_for: &BTreeSet<usize>,
+    ) {
         let version = self.versions[side].side;
-        let same = self.guides.hints.same.iter();
-        let same: HashMap<usize, usize> = same.map(|of| (of[side], of[NEW])).collect();
+        let hints = &self.guides.hints;
+        if !hints.kin.types[side].is_empty() {
+            for node in 0..version.scoped.roles.len() {
+                let word = version.tree.leaf(node);
+                let word = word.and_then(|word| hints.kin.of_a_type(side, word));
+                told.extend(word.map(|word| (node, word)));
+            }
+        }
+        let defops = 0..version.scoped.defops.len();
+        let defops = defops.filter(|defop| !but_for.contains(defop));
+        let same: HashMap<usize, usize> = defops
+            .filter_map(|defop| Some((defop, hints.goes_by(side, defop)?)))
+            .collect();
         if same.is_empty() {
             return;
         }
         let name = |defop: usize| {
             let new = self.versions[NEW].side;
-            let node = new.scoped.defops[defop].node;
-            format!(" {}", new.local(new.tree.children(node)[1]))
+            format!(" {}", new.called(new.scoped.defops[defop].node))
         };
         for (&defop, &new) in &same {
             let node = version.scoped.defops[defop].node;

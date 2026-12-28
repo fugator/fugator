@@ -195,9 +195,10 @@ pub(crate) fn is_prefixed(word: &str) -> bool {
 /// The mark of the root ([`Module::mark`]).
 const OF_THE_ROOT: &str = "0";
 
-/// The parts of a name with the mark of a module: the name itself, the mark, and a path of fields behind them.
+/// The parts of a name with the mark of a module: the name itself, the mark, and a path of fields behind them. A text in
+/// quotes is no name, whatever stands in it.
 fn marked(word: &str) -> Option<(&str, &str, &str)> {
-    let (name, behind) = word.split_once('{')?;
+    let (name, behind) = word.split_once('{').filter(|_| !word.starts_with('"'))?;
     let (mark, path) = behind.split_once('}')?;
     Some((name, mark, path))
 }
@@ -224,6 +225,36 @@ pub(crate) fn without_a_mark(word: &str) -> Cow<'_, str> {
         Some((name, _, path)) => format!("{name}{path}").into(),
         None => word.into(),
     }
+}
+
+/// A word with the name of its module, and one of the root with none: so two versions of a program write alike what is the
+/// same definition, whether they have several modules or not.
+pub(crate) fn told(word: &str) -> Cow<'_, str> {
+    match marked(word) {
+        // The place of a module stands where it has no name of its own.
+        Some((_, mark, _)) if mark.bytes().all(|byte| byte.is_ascii_digit()) => {
+            without_a_mark(word)
+        }
+        Some((name, mark, path)) => format!("{name}{{{}}}{path}", mark.replace(';', ".")).into(),
+        None => word.into(),
+    }
+}
+
+/// A word up to its first point, behind which a path of fields begins, and what stands from there on.
+pub(crate) fn before_its_fields(word: &str) -> (&str, &str) {
+    word.split_at(word.find('.').unwrap_or(word.len()))
+}
+
+/// This name of a program, or one like it that is not taken.
+pub(crate) fn free(name: &str, is_taken: impl Fn(&str) -> bool) -> String {
+    let mut free = name.to_string();
+    while is_taken(&free) {
+        free = match marked(&free) {
+            Some((name, mark, _)) => format!("{name}{{{mark}'}}"),
+            None => format!("{name}{{{OF_THE_ROOT}'}}"),
+        };
+    }
+    free
 }
 
 /// Gives the records and cases in a value the names that the program writes.
@@ -454,13 +485,32 @@ impl Sight<'_> {
 struct Known {
     /// Its number in the block.
     number: usize,
-    /// The mark that the names in the program carry.
-    mark: String,
     /// None is empty.
     name: String,
     /// Whether what it sees is unsure.
     unsure: bool,
 }
+
+/// What a run calls the definitions of a program that wandered there from another module, and those that have the names of
+/// these now, by their names in the program (SWAP-70, SWAP-71).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Called {
+    /// The records, the enums and their cases: the values of the run hold these names, and so they stand in the tree.
+    pub(crate) types: BTreeMap<String, String>,
+    /// The operators, the interfaces and their methods, as [`Modules::told`] has them.
+    pub(crate) others: BTreeMap<String, String>,
+}
+
+impl Called {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.types.is_empty() && self.others.is_empty()
+    }
+}
+
+/// The names of the types and their cases that are the same in the version before a program and in this one though the run
+/// calls them otherwise: of several with the same code no name tells which one is which (SWAP-70). For each name of either
+/// version one that stands for all of these.
+pub(crate) type Twins = [BTreeMap<String, String>; 2];
 
 /// What the rest of the engine asks about the modules of a program.
 #[derive(Debug, Default)]
@@ -485,6 +535,8 @@ pub(crate) struct Modules {
     pub(crate) unstated: Option<&'static str>,
     /// The names of the cells of its `hold-when` and `try`.
     pub(crate) names_of_cells: read::Cells,
+    pub(crate) called: Called,
+    pub(crate) twins: Twins,
 }
 
 impl Modules {
@@ -509,6 +561,8 @@ impl Modules {
             of: tops.map(|&top| self.of(tree, top)).collect(),
             modules: self.modules.clone(),
             are_many: self.are_many,
+            called: self.called.clone(),
+            twins: self.twins.clone(),
             ..Modules::default()
         }
     }
@@ -521,6 +575,8 @@ impl Modules {
             of: nodes.map(around).map(|top| self.of(tree, top)).collect(),
             modules: self.modules.clone(),
             are_many: self.are_many,
+            called: self.called.clone(),
+            twins: self.twins.clone(),
             ..Modules::default()
         }
     }
@@ -534,16 +590,34 @@ impl Modules {
         self.are_many
     }
 
-    /// A word with the name of its module, and one of the root with none: so two versions of a program write alike what is
-    /// the same definition, whether they have several modules or not.
+    /// The same as [`told`], and what wandered as the run calls it.
     pub(crate) fn told<'w>(&self, word: &'w str) -> Cow<'w, str> {
-        let Some((name, mark, path)) = marked(word) else {
-            return word.into();
-        };
-        let mut modules = self.modules.iter().skip(1);
-        match modules.find(|of| of.mark == mark && !of.name.is_empty()) {
-            Some(of) => format!("{name}{{{}}}{path}", of.name).into(),
-            None => without_a_mark(word),
+        let (name, fields) = before_its_fields(word);
+        match self.called.others.get(name) {
+            Some(name) => format!("{name}{fields}").into(),
+            None => told(word),
+        }
+    }
+
+    /// The same as [`Self::told`], and of twins the name that stands for all.
+    pub(crate) fn told_with<'w>(
+        &self,
+        twins: &BTreeMap<String, String>,
+        word: &'w str,
+    ) -> Cow<'w, str> {
+        let (name, fields) = before_its_fields(word);
+        match twins.get(name) {
+            Some(name) => format!("{name}{fields}").into(),
+            None => self.told(word),
+        }
+    }
+
+    /// The same as [`told`] of what stands in the text, whatever the run calls it.
+    pub(crate) fn told_in_the_text<'w>(&self, word: &'w str) -> Cow<'w, str> {
+        let mut types = self.called.types.iter();
+        match types.find(|(_, name)| *name == word) {
+            Some((name, _)) => told(name).into_owned().into(),
+            None => told(word),
         }
     }
 
@@ -585,6 +659,30 @@ impl Written {
             };
             (word, marks)
         })
+    }
+
+    /// Gives the types of the program in this tree the names that the values of a run hold for them.
+    pub(crate) fn call(&mut self, tree: &Tree<'_>, called: Called) {
+        if !called.types.is_empty() {
+            for node in self.tops.iter().flat_map(|&top| top..tree.end(top)) {
+                let written = self.words.written.get(&node).map(String::as_str);
+                let Some(word) = written.or(tree.leaf(node)) else {
+                    continue;
+                };
+                let (name, fields) = before_its_fields(word);
+                if let Some(name) = called.types.get(name) {
+                    let word = format!("{name}{fields}");
+                    self.words.written.insert(node, word);
+                }
+            }
+            let types = std::mem::take(&mut self.modules.types).into_iter();
+            let types = types.map(|(name, word)| match called.types.get(&name) {
+                Some(name) => (name.clone(), word),
+                None => (name, word),
+            });
+            self.modules.types = types.collect();
+        }
+        self.modules.called = called;
     }
 }
 
@@ -791,7 +889,6 @@ fn read_with(
         }
         out.modules.modules.push(Known {
             number: m.index,
-            mark: m.mark.clone(),
             name: m.name.unwrap_or("").to_string(),
             unsure: sight.unsure,
         });
@@ -821,7 +918,6 @@ fn read_with(
         if place.is_none() {
             out.modules.modules.push(Known {
                 number: module.index,
-                mark: module.mark.clone(),
                 name: module.name.unwrap_or("").to_string(),
                 unsure: sight.unsure,
             });

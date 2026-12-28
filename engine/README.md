@@ -580,13 +580,14 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
 - `default that is no literal` (#435): a default of a parameter that is no literal;
 - `value of a broken operator` (#435): a Control whose numbers call an operator that has a finding, or in
   which something stands that no rule explains; the model computes it all the same;
-- `bare name of the library` (#958): a name of the library that stands where a value does, as in `(let [f sin] (f 1.0))`
-  (LIB-63, LIB-64);
+- `bare name of the library` (#958): the name of an operator of the library that stands where a value does, as in
+  `(let [f sin] (f 1.0))` (LIB-63);
 - `time with a tempo of its own` and `longer times than the engine counts` (#994): `time-scaled` (STATE-48), a hint on the
   seconds of the show in a `sin` or under a factor (STATE-53, STATE-54), and what counts a time after about 420 days
   (TIME-49);
-- `definition that wanders to another module` (#1113): a swap after which something of the same name stands in another module
-  (SWAP-70, SWAP-71);
+- `definition that wanders to another module` (#1113): a swap at which something wanders to another module and its names
+  alone do not tell so, because something else has its old name now, or because that module had the same already (SWAP-70,
+  SWAP-71): where it is an interface, or a type of which a value or a port would have to come over;
 - `side of a pool beside a hole` (#1053): a number that is counted over a pool on the GPU, where a hole behind the `:domain`
   of another pool leaves open which of the two comes there (GPU-03, GPU-61);
 - `hint for a swap` (#1057): a swap with a `Moved` that names one element of a `for-each` by its key (SWAP-42), one that
@@ -646,7 +647,7 @@ Some reasons have no line, although beyond the compared programs the engine meet
 verdict: `no line of a script`, where the model never comes to the script; `unicode`, where a newer Python
 than 3.11 runs the model, which needs no issue as long as `.github/workflows/engine.yml` judges with 3.11, and
 at a letter of the scripts of India and its neighbours in the pattern of a `format-time`, where the engine
-does not tell letters from marks (TIME-46, #745); `a lamp that does not hold first` (#895), where a program is to
+does not tell letters from marks (TIME-46, #745); `a lamp that does not hold first` (#957), where a program is to
 play, as the comparison does not see what goes out as light; and the limits of the engine, below. And `what goes out hangs
 on something unfinished` is no part that is missing: outside of `develop` the engine has to say so ("In which mode").
 
@@ -1172,14 +1173,14 @@ The engine opens each `OscIn`, each `OscOut`, each `DmxOut` and each `Serial` th
   last (FALLBACK-04), so also while a tick takes long or the GPU does not answer, and also where another version brings
   the chain only later. Light goes out then as before, and the devices of Art-Net are asked as before. When the program
   ends, by itself or because the engine stops, `play` ends too, and sends nothing any more: a receiver of sACN hears
-  that, but one of Art-Net leaves every channel where it stood, also a fog machine at 255 (#895). In the window the light
+  that, but one of Art-Net leaves every channel where it stood, also a fog machine at 255 (FALLBACK-19, #957). In the window the light
   goes on after the end of a program, also on the page where one chooses the next, until the show of another one begins,
   whose lamps are dark before it gives them something (DEVICE-88), or until the window is closed (`src/lighting.rs`). A
   device that the next program, or the next version, does not have gets nothing more from then on.
 - The value behind `(value x)` is computed when a version comes, once, unless it stands behind a step without an end and
-  never shines. What a lamp shines where that hangs on a hole or is not finite no rule says, and neither whether a chain
-  that does not begin with `:hold` lets a value of the program be seen at all (#895): there the engine stops before the
-  first tick, for `holes`, `non-finite` or `a lamp that does not hold first`, and at a swap the version before plays on.
+  never shines. Where it hangs on a hole the lamp is dark in that step (FALLBACK-16). Before a chain that does not begin
+  with `:hold` the engine does not hold yet (FALLBACK-14), and it does not begin while a `_` stands in one (#957): there it
+  stops before the first tick, for `a lamp that does not hold first` or `holes`, and at a swap the version before plays on.
 - A device that cannot be opened, as another program has its port or the network is not there, is gone for the
   program: `ok?` is false (DEVICE-52). Once a second the engine tries again. A device that lacks its `:port` or
   its `:universe` is not opened (W-HINWEIS-23). A swap opens one again only where something else than its

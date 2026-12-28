@@ -168,8 +168,8 @@ use taken::{has_never, lies_never, taken};
 pub(crate) use cells::Cells;
 pub(crate) use mixing::{ToMix, mixed_alone};
 pub(crate) use swap::{
-    Ahead, Firm, Roots, Side, SideOf, carried, define_the_same, ended, has_one_wandered,
-    is_one_open, said, same_type,
+    Ahead, Firm, Roots, Side, SideOf, called, carried, define_the_same, ended, is_one_open, said,
+    same_type,
 };
 pub(crate) use taken::{a_start_of, sent_by_show};
 pub use trace::Traced;

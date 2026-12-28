@@ -11,7 +11,7 @@
 //! No word in a value means something of the program, so that it can be read whatever the program defines, and a list
 //! takes no longer to read than it is long.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
 use std::slice::from_ref;
 use std::sync::Arc;
@@ -259,7 +259,7 @@ impl Kept {
                 if let Some(held) = store.held(name) {
                     let path = self.last(name, &own).map_or(own.as_str(), |last| last.0);
                     if held.of != stored.spelled {
-                        let why = of_another_type(name, &held.of, stored);
+                        let why = of_another_type(name, &held.of, &stored.spelled);
                         return Err(unfit(ANOTHER_TYPE, path, why));
                     }
                     let path = come.get(name);
@@ -270,8 +270,8 @@ impl Kept {
                 let Some((path, entry)) = self.last(name, &own) else {
                     continue;
                 };
-                if entry.of != stored.spelled {
-                    let why = of_another_type(name, &entry.of, stored);
+                if entry.of != stored.on_disk {
+                    let why = of_another_type(name, &entry.of, &stored.on_disk);
                     return Err(unfit(ANOTHER_TYPE, path, why));
                 }
                 // No `Save` leaves a number that is not finite (STORE-32); in a message the model finds none (#1097).
@@ -317,9 +317,23 @@ impl Kept {
     /// two can be written, and nothing goes that someone has laid there.
     pub(crate) fn takes(&mut self, stored: &Declarations, store: &mut Store) -> Vec<File> {
         let mut changed = BTreeSet::new();
-        for (name, held) in store.news() {
-            let Some(of) = stored.of(name) else { continue };
-            let (path, of) = (stored.all[of].path(), &held.of);
+        let saved: HashSet<String> = store.news().map(|(name, _)| name.to_string()).collect();
+        // After a swap the text can call the type of what lies here otherwise (SWAP-70).
+        let has_come_over = std::mem::take(&mut store.has_come_over);
+        let lies_here = |of: &&Stored| self.lies.get(&of.name) == Some(&of.path());
+        let others = stored.all.iter().filter(|_| has_come_over);
+        let others = others.filter(lies_here).map(|of| of.name.clone());
+        let others: Vec<String> = others.filter(|name| !saved.contains(name)).collect();
+        for name in saved.iter().chain(&others) {
+            let (Some(of), Some(held)) = (stored.of(name), store.held(name)) else {
+                continue;
+            };
+            let stored = &stored.all[of];
+            let path = stored.path();
+            let of = match held.of == stored.spelled {
+                true => &stored.on_disk,
+                false => &held.of,
+            };
             let lies = self.lies.get(name).filter(|lies| **lies == path);
             let last = lies.map(|path| &self.files[path].entries[name]);
             if last.is_some_and(|last| last.of == *of && carried::same(&last.value, &held.value)) {
@@ -342,9 +356,9 @@ impl Kept {
     }
 }
 
-/// Why this `Stored` cannot take what was saved under this name.
-fn of_another_type(name: &str, was: &Spelling, stored: &Stored) -> String {
-    match was.text == stored.spelled.text {
+/// Why a `Stored` of this type cannot take what was saved under this name.
+fn of_another_type(name: &str, was: &Spelling, is: &Spelling) -> String {
+    match was.text == is.text {
         true => format!(
             "{name} was saved with another definition of its type {}",
             was.text

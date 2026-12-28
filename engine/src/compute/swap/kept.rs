@@ -749,20 +749,16 @@ impl<'v> Swap<'v, '_> {
         held: &[(Lying, Kept)],
     ) -> Result<(), &'static str> {
         let sides = self.versions.each_ref().map(|of| of.side);
-        let same = &self.guides.hints.same;
-        let name = |side: usize, defop: usize| {
-            let node = sides[side]
-                .tree
-                .children(sides[side].scoped.defops[defop].node)[1];
-            sides[side].local(node)
-        };
+        let hints = &self.guides.hints;
+        let name =
+            |side: usize, defop: usize| sides[side].called(sides[side].scoped.defops[defop].node);
         let names = [OLD, NEW].map(|side| {
-            let names = crossed[side].iter().map(|&(_, defop)| {
-                match same.iter().find(|of| side == OLD && of[OLD] == defop) {
-                    Some(&[_, new]) => name(NEW, new),
+            let names = crossed[side]
+                .iter()
+                .map(|&(_, defop)| match hints.goes_by(side, defop) {
+                    Some(new) => name(NEW, new),
                     None => name(side, defop),
-                }
-            });
+                });
             names.collect::<Vec<_>>()
         });
         for side in [OLD, NEW] {
