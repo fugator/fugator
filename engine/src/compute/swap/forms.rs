@@ -20,7 +20,7 @@ use super::slower::Slower;
 use super::structure::{self, Origins, Sure};
 use super::{NEW, OLD, Side};
 use crate::part::FAULT;
-use crate::read::is_of_a_hold;
+use crate::read::{is_of_a_hold, is_of_a_try};
 use crate::scope::{Role, Target};
 use crate::stateful::Stateful;
 
@@ -40,9 +40,6 @@ const HOLDING: [&str; 12] = [
     "playhead",
     "passed?",
 ];
-
-/// The reason to stop where a swap changes how many `hold-when` stand around another at a binding (SWAP-53).
-const NESTED_HOLDS: &str = "a hold-when at a swap";
 
 /// The forms with branches: these are also forms of their own where they are the whole value of a
 /// binding.
@@ -402,6 +399,8 @@ pub(super) struct Found<'v> {
     forms: Result<HashMap<(usize, Kind<'v>), usize>, &'static str>,
     /// The node of each call and each `for-each` that is found again, and that of the new one.
     calls: Result<HashMap<usize, usize>, &'static str>,
+    /// The place in the new body of each `hold-when` and each `try` with `:hold` of the old one (SWAP-53).
+    holds: Result<HashMap<usize, usize>, &'static str>,
     given: Option<Given>,
     by_module: bool,
 }
@@ -420,9 +419,11 @@ impl<'v> Found<'v> {
             bodies,
             forms: Err(FAULT),
             calls: Err(FAULT),
+            holds: Err(FAULT),
             given,
             by_module,
         };
+        out.holds = out.found_holds(codes, versions, is_between);
         let forms = match out.forms_inside(codes, versions, is_between) {
             Ok(forms) => forms,
             Err(reason) => {
@@ -487,6 +488,58 @@ impl<'v> Found<'v> {
         }
         let bodies = self.bodies.each_ref().map(|body| &**body);
         Ok(Forms::of(versions, bodies, all, unnamed))
+    }
+
+    /// The `hold-when` and the `try` with `:hold` with the ones that the swap finds for them: at the same place the one that
+    /// is unchanged, then the next one, however many others stand around it (SWAP-53).
+    fn found_holds(
+        &self,
+        codes: &mut Codes,
+        versions: [&Version<'v>; 2],
+        is_between: bool,
+    ) -> Result<HashMap<usize, usize>, &'static str> {
+        let (mut places, mut unnamed) = ([Vec::new(), Vec::new()], [Vec::new(), Vec::new()]);
+        let mut classes = HashMap::new();
+        for side in [OLD, NEW] {
+            let (body, version) = (&self.bodies[side], versions[side]);
+            let masked = match is_between && !version.steps.is_empty() {
+                true => &version.code.between,
+                false => &version.code.masked,
+            };
+            for &(k, name) in &body.holds {
+                let place = &body.places[k];
+                if place.is_a_step || place.is_led {
+                    continue;
+                }
+                places[side].push(k);
+                unnamed[side].push(Unnamed {
+                    node: place.node,
+                    class: number(&mut classes, (is_of_a_try(name), place.seen)),
+                    masked: codes.of_a_form(version.side, place.node, |node| masked[node]),
+                });
+            }
+        }
+        if unnamed.iter().any(Vec::is_empty) {
+            return Ok(HashMap::new());
+        }
+        let lists = unnamed.each_ref().map(Vec::as_slice);
+        let stand_alike = |_: &dyn Fn([usize; 2]) -> bool, _: [usize; 2]| true;
+        let pairs = alike::paired(codes, versions, is_between, lists, stand_alike, |texts| {
+            let mut pairs = Pairs::new(places[OLD].len(), places[NEW].len());
+            let all = places
+                .each_ref()
+                .map(|of| (0..of.len()).collect::<Vec<_>>());
+            for same_text in [true, false] {
+                pairs.step(all.each_ref().map(Vec::as_slice), |side, k| {
+                    let text = same_text.then_some(texts[side][k]);
+                    (unnamed[side][k].class, text)
+                });
+            }
+            pairs
+        })?;
+        let pairs = places[OLD].iter().zip(&pairs.to);
+        let pairs = pairs.filter_map(|(&place, to)| Some((place, places[NEW][(*to)?])));
+        Ok(pairs.collect())
     }
 
     /// The spot in the new body of a name that the old one binds at this spot: the same, or that of the
@@ -590,38 +643,25 @@ impl<'v> Found<'v> {
         name: &'v str,
         of: Names,
     ) -> Result<Option<usize>, &'static str> {
-        let there = self.place_that_binds(versions, place, name, of)?;
-        // Another `hold-when` was put around this one, or was taken from it. The model asks only which ones stand
-        // anywhere in the binding, and so it answers the question where others lie in each other beside this one.
-        if let (Some(there), true) = (there, is_of_a_hold(name)) {
-            let [old, new] = &self.bodies;
-            let deepest = |body: &Body<'v>, version: &Version<'v>, place: usize| {
-                version.side.deepest_hold(body.places[place].node)
-            };
-            if deepest(old, versions[OLD], place) != deepest(new, versions[NEW], there) {
-                return Err(FAULT);
-            }
-        }
-        Ok(there)
-    }
-
-    fn place_that_binds(
-        &self,
-        versions: [&Version<'v>; 2],
-        place: usize,
-        name: &'v str,
-        of: Names,
-    ) -> Result<Option<usize>, &'static str> {
         let [old, new] = &self.bodies;
         let here = old.places[place];
         let spot = here.spot(name);
         let found = self.spot(spot, of)?;
         let there = found.map_or(&[][..], |spot| new.binders(spot, of));
-        let nests_the_same = |found| old.held(spot, of) == new.held(found, of);
-        let is_elsewhere =
-            || there.is_empty() && is_of_a_hold(name) && new.holds_elsewhere(name, of);
-        if !there.is_empty() && !found.is_none_or(nests_the_same) || is_elsewhere() {
-            return Err(NESTED_HOLDS);
+        if is_of_a_hold(name) {
+            let holds = self.holds.as_ref().map_err(|reason| *reason)?;
+            if let Some(&there) = holds.get(&place) {
+                return Ok(Some(there));
+            }
+            // By its spot or its name it finds only one that is no other's.
+            let mut free = there
+                .iter()
+                .filter(|&there| holds.values().all(|of| of != there));
+            let is_one = old.binders(spot, of).len() == 1;
+            return Ok(match (free.next(), free.next()) {
+                (Some(&there), None) if is_one => Some(there),
+                _ => None,
+            });
         }
         if let ([_], &[there]) = (old.binders(spot, of), there) {
             return Ok(Some(there));

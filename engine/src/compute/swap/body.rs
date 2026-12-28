@@ -1,12 +1,12 @@
 //! The body of an island, of an operator or of a `for-each`, and where in it each form stands: the
 //! branches around it (SWAP-09, SWAP-21, SWAP-22) and the binding in whose expression it is (SWAP-08).
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 use super::Side;
 use crate::module;
 use crate::moved::Branch;
-use crate::read::{is_of_a_hold, is_of_a_try};
+use crate::read::is_of_a_hold;
 use crate::scope::{Binding, Role};
 
 /// The numbers of the lists of branches around a place, the same in both versions; 0 is the empty one.
@@ -73,6 +73,14 @@ pub(super) enum Part {
     Other,
 }
 
+/// Where something stands if no `hold-when` and no `try` with `:hold` around it counts (SWAP-53): the number of the branches
+/// that the text shows, and the outermost binding that it names, with the branches around that.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(super) struct Seen<'v> {
+    branches: usize,
+    bound: Option<(usize, &'v str)>,
+}
+
 /// A node in its body.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Place<'v> {
@@ -81,6 +89,7 @@ pub(super) struct Place<'v> {
     /// The binding in whose expression it stands; one at `_` is none (SWAP-23).
     pub(super) bound: Option<Spot<'v>>,
     pub(super) part: Part,
+    pub(super) seen: Seen<'v>,
     /// The place around it, by its number in the body.
     pub(super) around: Option<usize>,
     /// It stands in a `fn`, in a line of a `states` with `:on` or behind the `:key` of a `for-each`, where nothing has
@@ -99,6 +108,7 @@ impl<'v> Place<'v> {
             branches: 0,
             bound: None,
             part: Part::Other,
+            seen: Seen::default(),
             around: None,
             is_stateless: false,
             is_a_step: false,
@@ -125,6 +135,8 @@ pub(super) struct Body<'v> {
     at: HashMap<usize, usize>,
     /// Its names: all, and those with a cell.
     names: [Bound<'v>; 2],
+    /// The places of the `hold-when` and the `try` with `:hold`, each with the name of its cell.
+    pub(super) holds: Vec<(usize, &'v str)>,
     /// The expression that a `let` binds to a name.
     values: HashMap<(usize, &'v str), usize>,
     /// The name of the operator whose body it is.
@@ -152,8 +164,6 @@ struct Bound<'v> {
     at: HashMap<Spot<'v>, Vec<usize>>,
     /// How often each name is bound, and the first spot of that.
     by_name: HashMap<&'v str, (usize, Spot<'v>)>,
-    /// The names of the cells of `hold-when` by the outermost binding in whose expression each stands.
-    held: HashMap<Option<&'v str>, BTreeSet<&'v str>>,
 }
 
 /// What a body is walked with.
@@ -188,6 +198,10 @@ impl<'v> Walker<'v, '_> {
         let root = Place {
             bound: Some(spot),
             part: Part::Value,
+            seen: Seen {
+                branches: 0,
+                bound: Some((0, name)),
+            },
             ..Place::top(node)
         };
         self.walk_on(out, vec![root])
@@ -286,9 +300,9 @@ impl<'v> Walker<'v, '_> {
             for (names, _) in out.names.iter_mut().zip(holds).filter(|(_, holds)| *holds) {
                 names.at.entry(spot).or_default().push(number);
                 names.by_name.entry(name).or_insert((0, spot)).0 += 1;
-                if is_of_a_hold(name) {
-                    names.held.entry(spot.outer).or_default().insert(name);
-                }
+            }
+            if is_of_a_hold(name) {
+                out.holds.push((number, name));
             }
         }
         number
@@ -327,9 +341,14 @@ impl<'v> Walker<'v, '_> {
                     "_" => inside,
                     _ => {
                         out.values.entry((place.node, name)).or_insert(pair[1]);
+                        let named = || (!is_of_a_hold(name)).then_some((place.seen.branches, name));
                         Place {
                             bound: Some(place.spot(name)),
                             part: Part::Value,
+                            seen: Seen {
+                                bound: place.seen.bound.or_else(named),
+                                ..place.seen
+                            },
                             ..inside
                         }
                     }
@@ -353,6 +372,9 @@ impl<'v> Walker<'v, '_> {
             Some(Role::ForEach { key, .. }) => *key,
             _ => None,
         };
+        // No text shows the `if` that a `hold-when` stands for, nor what a `try` with `:hold` does.
+        let is_a_hold = |around: usize| out.holds.binary_search_by_key(&around, |of| of.0).is_ok();
+        let is_shown = place.part != Part::Value || !place.around.is_some_and(is_a_hold);
         for (k, &node) in read.iter().enumerate() {
             let branch = match head {
                 Some("if" | "when") if k > 1 => Some(Branch::Argument(k)),
@@ -368,11 +390,21 @@ impl<'v> Walker<'v, '_> {
             };
             todo.push(match branch {
                 None => inside,
-                Some(branch) => Place {
-                    branches: self.branches.with(place.branches, branch),
-                    part: Part::Branch,
-                    ..inside
-                },
+                Some(branch) => {
+                    let shown = match is_shown {
+                        true => self.branches.with(place.seen.branches, branch.clone()),
+                        false => place.seen.branches,
+                    };
+                    Place {
+                        branches: self.branches.with(place.branches, branch),
+                        part: Part::Branch,
+                        seen: Seen {
+                            branches: shown,
+                            ..place.seen
+                        },
+                        ..inside
+                    }
+                }
             });
         }
     }
@@ -454,22 +486,6 @@ impl<'v> Body<'v> {
     /// The places of the forms that bind a name at this spot.
     pub(super) fn binders(&self, spot: Spot<'v>, of: Names) -> &[usize] {
         self.names(of).at.get(&spot).map_or(&[], Vec::as_slice)
-    }
-
-    /// The names of the cells of `hold-when` in the binding in which this spot stands and in that of its name:
-    /// each says how many others stand around it (REWRITE-03).
-    pub(super) fn held(&self, spot: Spot<'v>, of: Names) -> BTreeSet<&'v str> {
-        let held = &self.names(of).held;
-        let of = [spot.outer, Some(spot.name)];
-        let of = of.iter().filter_map(|binding| held.get(binding));
-        of.flatten().copied().collect()
-    }
-
-    /// Whether the cell of a `hold-when` or a `try` with this name can be one of these that lies deeper or less deep in
-    /// others: then it has another name here.
-    pub(super) fn holds_elsewhere(&self, name: &str, of: Names) -> bool {
-        let mut held = self.names(of).held.values().flatten();
-        held.any(|other| *other != name && is_of_a_try(other) == is_of_a_try(name))
     }
 
     /// The expression that the `let` at this node binds to this name.

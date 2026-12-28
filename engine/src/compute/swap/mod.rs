@@ -360,14 +360,6 @@ impl<'v> Side<'v> {
         }
     }
 
-    /// How long the longest name of a cell of a `hold-when` in this form is: each has a letter for every other one
-    /// around it.
-    fn deepest_hold(&self, node: usize) -> usize {
-        let leaves = (node..self.tree.end(node)).filter_map(|inside| self.tree.leaf(inside));
-        let names = leaves.filter(|leaf| is_of_a_hold(leaf));
-        names.map(str::len).max().unwrap_or(0)
-    }
-
     /// Whether a `prev` over a hole stands in it.
     fn looks_back_at_a_hole(&self) -> bool {
         let mut roles = self.scoped.roles.iter();
@@ -984,7 +976,11 @@ impl<'v, 'c> Swap<'v, 'c> {
         let there = found.binder(self.versions.each_ref(), place, name, Names::Kept)?;
         Ok(there.map(|there| {
             let form = found.bodies[NEW].places[there].node;
-            let there = new.binding(form, name, by_module);
+            let there = match is_of_a_hold(name) {
+                // Its name says how many others stand around it.
+                true => new.forms.get(&form).and_then(|of| of.first().copied()),
+                false => new.binding(form, name, by_module),
+            };
             there.expect("it binds the name")
         }))
     }
