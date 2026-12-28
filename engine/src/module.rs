@@ -63,7 +63,7 @@ const OF_THE_LIBRARY: [(&str, &str); 16] = [
          invert place rotate turn Pair Map pair get entries keys values put remove from-entries \
          group-by sort-by sort reverse drop set-at contains? distinct points length-of is-none at at! \
          str format upper lower trim join split chars graphemes drop-last-grapheme parse-int \
-         parse-float starts-with? pulse-every pulse-rate changed? first? rising falling time-true \
+         parse-float starts-with? pulse-every pulse-rate changed? first? rising falling time-true time-scaled \
          since-enter added removed history smooth debounce gather ease-in ease-out ease-in-out \
          and-then delay first! get! last! oks raise is-nan finite? finite",
     ),

@@ -734,6 +734,7 @@ impl<'t, 'a> Checker<'t, 'a> {
         self.find_ways();
         self.find_meant();
         self.find_places();
+        self.seconds_of_the_show();
         self.find_what_is_unfinished();
         self.two_types();
         self.of_sequences();

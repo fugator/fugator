@@ -39,6 +39,9 @@ pub(crate) const LIBRARY: &str = "library";
 /// The bare name of an operator or of a form of the library, which stands for the `fn` that calls the operator (LIB-63) or
 /// is an error (LIB-64): what the engine does not say yet (#958).
 pub(crate) const BARE: &str = "bare name of the library";
+/// What `time-scaled` is, and what the checker says of the seconds of the show (STATE-48 to STATE-54): what the engine
+/// does not say yet (#994).
+pub(crate) const TEMPO: &str = "time with a tempo of its own";
 /// A name that nothing binds and that is no name of a part.
 pub(crate) const UNKNOWN: &str = "unknown name";
 
@@ -54,6 +57,7 @@ pub(crate) const FAULT: &str = "fault of the model";
 pub(crate) fn of_head(head: &str) -> &'static str {
     match head {
         "Keep" => HINTS,
+        "time-scaled" => TEMPO,
         ">" | ">=" | "<=" | "not=" | "and" | "or" | "abs" | "min" | "max" | "clamp" | "fract"
         | "round" | "ceil" | "floor" | "int" | "round-int" | "ceil-int" | "floor-int" | "float"
         | "mix" | "sqrt" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "atan2" | "exp"

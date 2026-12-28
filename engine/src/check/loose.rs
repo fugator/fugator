@@ -7,8 +7,9 @@ use std::rc::Rc;
 
 use super::Checker;
 use crate::calls;
-use crate::device::Before;
+use crate::device::{self, Before};
 use crate::leaf::{self, Kind};
+use crate::port::Owner;
 use crate::read::Tree;
 use crate::scope::Role;
 
@@ -661,10 +662,13 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
         let Role::Read(read) = scoped.roles[node] else {
             return None;
         };
-        let output = &scoped.outside.outputs[scoped.outside.reads[read].output?];
-        let Some(Before::NoPicture(size)) = output.before else {
+        let outside = &scoped.outside;
+        let output = &outside.outputs[outside.reads[read].output?];
+        let (Some(Before::NoPicture(_)), Owner::Device(of)) = (&output.before, output.owner) else {
             return None;
         };
+        let size = outside.sources.devices[of].option(":size");
+        let size = device::size_of_the_picture(self.checker.tree, size)?;
         let sides = size.map(|side| Shown::text(&side.to_string()));
         let parts: Vec<Shown> = [Shown::text("pixels")].into_iter().chain(sides).collect();
         Some(Shown::Made(First::Text("(".into()), parts.into()))

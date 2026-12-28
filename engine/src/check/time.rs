@@ -3,18 +3,48 @@
 //! and give.
 
 use super::places::Side;
-use super::types::{ANY, Name, Type};
+use super::types::{ANY, Name, SHOW_TIME, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT};
 use crate::identity::Maker;
-use crate::part::LIBRARY;
+use crate::part::{LIBRARY, TEMPO};
 use crate::scope::{Common, Dimensions};
 use crate::time::Moment;
 
 /// The box of the model at `event-id`: what an event is, it does not know.
 const EVENT_IDS: &str = "event-ids";
 
+/// The operators that repeat, and the forms that read what may change while the show runs (STATE-53, STATE-54).
+const WAVES: [&str; 5] = ["sin", "cos", "tan", "fract", "mod"];
+const CHANGING: [&str; 4] = ["control", "port", "fired?", "track"];
+
 impl<'a> Checker<'_, 'a> {
+    /// The engine stops where the number of the seconds of the show may go into a wave (STATE-53), or into a product or a
+    /// quotient with something that may change (STATE-54): it does not follow that number yet (STATE-52).
+    pub(super) fn seconds_of_the_show(&mut self) {
+        let (tree, scoped) = (self.tree, self.scoped);
+        let is_one = |node: usize| {
+            let time = tree.children(node).get(1);
+            time.is_some_and(|&time| self.types.now(self.typ(time)) == SHOW_TIME)
+        };
+        let is_called = |words: &[&str]| {
+            let mut nodes = 0..scoped.roles.len();
+            nodes.any(|node| {
+                let head = scoped.form_at(tree, node);
+                head.is_some_and(|head| words.contains(&head))
+            })
+        };
+        let mut nodes = 0..scoped.roles.len();
+        if !nodes.any(|node| scoped.form_at(tree, node) == Some("seconds") && is_one(node)) {
+            return;
+        }
+        let mut islands = scoped.outside.islands.iter();
+        let is_changing = is_called(&CHANGING) || islands.any(|of| !of.inputs.is_empty());
+        if is_called(&WAVES) || is_changing && is_called(&["*", "/"]) {
+            self.unstated.get_or_insert(TEMPO);
+        }
+    }
+
     /// One of the names the language gives a value, or a field path on it: no time holds a field.
     pub(super) fn moment(&mut self, id: usize, moment: Moment) -> Type {
         let of = self.declared(&moment.declared());
