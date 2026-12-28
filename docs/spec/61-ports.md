@@ -1114,7 +1114,7 @@ def has_events(node, facts, heads, seen=()):
     if is_name(node):
         b = next((u.binding for u in facts.uses if u.path == node.path), None)
         found = False if b is None else bound_events(b, facts, heads, seen)
-        return False if found is None and out_of_a_hole(node, b, facts, heads) else found
+        return False if found is None and out_of_a_hole(node, b, facts, heads, seen) else found
     if head == 'if':
         return either([has_events(x, facts, heads, seen) for x in node.items[2:]])
     if head == 'match':
@@ -1132,11 +1132,11 @@ def has_events(node, facts, heads, seen=()):
     return typ.name == 'Events'
 
 
-def out_of_a_hole(node, b, facts, heads):
+def out_of_a_hole(node, b, facts, heads, seen):
     """Is this an element of what a for-each goes over, and nothing but a hole says of which type? It may be none that holds events."""
     owner = tree_at(facts, b.place)
     return node.path in typing(facts).hangs and is_call(owner) and owner.items[0].text == 'for-each' and all(
-        has_events(c, facts, heads) is False for name, c in each_parts(owner)[0])
+        has_events(c, facts, heads, seen) is False for name, c in each_parts(owner)[0])
 
 
 def bound_events(b, facts, heads, seen):
