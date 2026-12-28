@@ -179,7 +179,7 @@ impl Stroke {
 #[cfg(test)]
 mod tests {
     use super::super::paint::{Blend, Shape};
-    use super::super::sheet::{Drawn, Values};
+    use super::super::sheet::{Drawn, FOR_THE_DEVICE, Values};
     use super::super::view::View;
     use super::*;
 
@@ -208,7 +208,10 @@ mod tests {
         let whole: Vec<f32> = strokes.iter().map(Stroke::whole).collect();
         assert_eq!(whole, lengths.map(|length| length as f32));
         let sheet = |strokes: Vec<Stroke>, threads: usize| {
-            let shapes = [Shape::Strokes(strokes)];
+            let shapes: Vec<Shape> = strokes
+                .into_iter()
+                .map(|stroke| Shape::Strokes(vec![stroke]))
+                .collect();
             let drawn = Drawn {
                 rays: &rays,
                 shapes: &shapes,
@@ -219,8 +222,10 @@ mod tests {
                 asks_the_middle: false,
             };
             let sheet = drawn.sheet(threads).expect("it is not too much");
-            // So many that several threads write the lists.
-            assert!(sheet.entries > 1 << 14, "{}", sheet.entries);
+            // The words before those of the device say where the lists begin and end: they are so long that several
+            // threads write them.
+            let long = sheet.words[FOR_THE_DEVICE - 1] - sheet.words[FOR_THE_DEVICE - 2];
+            assert!(long > 1 << 15, "{long}");
             sheet.words
         };
         assert_eq!(format!("{strokes:?}"), format!("{:?}", built(4)));
