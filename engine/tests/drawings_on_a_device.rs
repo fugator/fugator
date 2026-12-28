@@ -156,10 +156,11 @@ fn asked(text: &str, size: Size, ticks: usize) -> Vec<Asked> {
     device.asked
 }
 
-/// DRAW-22, DRAW-34, DRAW-39, DRAW-43, DRAW-44, DRAW-47, DRAW-65, DRAW-69, DRAW-91: a device gets every drawing of triangles
-/// or strokes, with the values of the shapes or of a slot, onto one field or several, with depths and without.
+/// DRAW-22, DRAW-34, DRAW-39, DRAW-43, DRAW-44, DRAW-47, DRAW-65, DRAW-69, DRAW-91, LETTER-31, LETTER-43: a device gets every
+/// drawing of triangles, strokes or texts, with the values of the shapes or of a slot, onto one field or several, with depths
+/// and without.
 #[test]
-fn a_device_draws_triangles_and_strokes() {
+fn a_device_draws_triangles_strokes_and_texts() {
     let scenes = (1..=160).map(|seed| Dice::new(seed).scene());
     let scenes = scenes.chain((1..=40).map(|seed| Dice::new(seed).colors()));
     let others = [
@@ -174,7 +175,8 @@ fn a_device_draws_triangles_and_strokes() {
     let others = others
         .into_iter()
         .flat_map(|of| (1..=5).map(move |seed| of(&mut Dice::new(seed))));
-    for (text, sides) in scenes.chain(others) {
+    let texts = (1..=80).map(|seed| Dice::new(seed).texts());
+    for (text, sides) in scenes.chain(others).chain(texts) {
         let [width, height] = sides;
         let tiles = (width.div_ceil(8) * height.div_ceil(8)) as usize;
         let due = |has_rasters| Asked {
@@ -182,25 +184,25 @@ fn a_device_draws_triangles_and_strokes() {
             has_rasters,
             tiles: Some(tiles),
         };
-        let due = match text.split_once(":into (") {
+        let mut due = match text.split_once(":into (") {
             None => vec![due(false)],
             Some((_, of)) if of.starts_with("generate") => vec![due(true)],
             // Onto another drawing with depths.
             Some(_) => vec![due(false), due(true)],
         };
+        if text.contains("(hud ") {
+            due.push(Asked {
+                has_rasters: true,
+                ..due[0]
+            });
+        }
         assert_eq!(asked(&text, Size::Of(width, height), 1), due, "{text}");
     }
 }
 
-/// The CPU draws what no device can yet: letters.
+/// GPU-09: a device draws again in each tick, whatever the shapes and the target come from.
 #[test]
-fn the_cpu_draws_letters() {
-    let is_drawn = |text: &str| {
-        let asked = asked(text, Size::Of(16, 9), 2);
-        let is_drawn = asked.iter().any(|asked| asked.tiles.is_some());
-        assert!(!is_drawn || asked.len() >= 2, "{text}");
-        is_drawn
-    };
+fn a_device_draws_in_each_tick() {
     for gives in [
         "] (draw drei)",
         "] (draw drei :into grund)",
@@ -215,14 +217,14 @@ fn the_cpu_draws_letters() {
         "] (draw drei :instances orte :vertex (fn [v o] (with v :pos (+ v.pos o))) :into grund)",
         "] (draw-strokes striche :width (fn [s] zeit) :offset (fn [s p u] (* 0.1 u)))",
         "spur (draw-strokes striche :into (* (prev spur grund) 0.75))] spur",
+        "] (text (str zeit) :size 0.5 :into grund)",
+        "] (draw-text [\"ab\" \"c\"] :text (fn [s] (layout s :size zeit)) :into grund)",
+        "] (hud grund (str zeit))",
     ] {
-        assert!(is_drawn(&drawings::behind_the_scene(gives)), "{gives}");
-    }
-    for gives in [
-        "] (text \"ab\" :size 0.5 :into grund)",
-        "] (hud grund \"a\")",
-    ] {
-        assert!(!is_drawn(&drawings::behind_the_scene(gives)), "{gives}");
+        let text = drawings::behind_the_scene(gives);
+        let asked = asked(&text, Size::Of(16, 9), 2);
+        let drawn = asked.iter().filter(|asked| asked.tiles.is_some());
+        assert_eq!(drawn.count(), 2, "{gives}");
     }
 }
 

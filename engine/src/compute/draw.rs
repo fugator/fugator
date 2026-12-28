@@ -307,11 +307,7 @@ impl<'t> Walk<'t, '_, '_> {
                     self.drawn.insert(at, drawings);
                     return Ok(false);
                 }
-                if let Some(aside) = current.aside.take() {
-                    self.counts_again(aside);
-                    current.elements = current.lasting;
-                }
-                self.elements -= current.elements;
+                self.no_longer_counts(&mut current);
                 if current.why.is_some() {
                     let mut why = vec![None; active.len()];
                     why[current.lane] = current.why;
@@ -443,7 +439,7 @@ impl<'t> Walk<'t, '_, '_> {
                 break;
             }
         }
-        self.elements -= current.elements;
+        self.no_longer_counts(&mut current);
         Ok(current.target.done())
     }
 
@@ -555,6 +551,15 @@ impl<'t> Walk<'t, '_, '_> {
             current.slots += usize::from(is_over);
         }
         Ok(true)
+    }
+
+    /// Nothing of a drawing that is done counts any more but what it gives.
+    fn no_longer_counts(&mut self, current: &mut Current) {
+        if let Some(aside) = current.aside.take() {
+            self.counts_again(aside);
+            current.elements = current.lasting;
+        }
+        self.elements -= current.elements;
     }
 
     /// Counts what a drawing makes and holds while it goes on, before it makes it.
@@ -669,7 +674,7 @@ impl<'t> Walk<'t, '_, '_> {
                 reads_the_color: fragment.reads_the_color(),
                 reads_the_place: fragment.reads_the_place(),
             },
-            (Scene::Texts(_), _) => return Ok(OnADevice::Not),
+            (Scene::Texts(of), _) => Values::OfTheTexts(of.colors_of_all()),
         };
         let drawn = Drawn {
             rays,

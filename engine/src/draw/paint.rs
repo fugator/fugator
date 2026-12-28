@@ -292,25 +292,8 @@ impl Band {
     }
 
     fn cover_by_letters(&mut self, rays: &Rays, shape: u32, letters: &Letters) {
-        let [across, down] = self.reached(rays, letters);
-        let mut there = vec![0; across.len() * down.len()];
-        for seen in &letters.seen {
-            let seen = match seen {
-                Seen::Box(seen) => seen,
-                Seen::Picture(seen) => {
-                    seen.cover(rays, [&across, &down], self.wanted, &mut there);
-                    continue;
-                }
-            };
-            let [columns, rows] = seen.reach(rays);
-            for row in shared(&rows, &down) {
-                for column in columns.clone() {
-                    let place = (row - down.start) * across.len() + column - across.start;
-                    let probes = &mut there[place];
-                    *probes |= covered(seen, rays, [column, row], self.wanted & !*probes);
-                }
-            }
-        }
+        let [across, down] = letters.reach(rays, &self.rows);
+        let there = letters.cover(rays, [&across, &down], self.wanted);
         for (place, probes) in there.into_iter().enumerate().filter(|(_, of)| *of != 0) {
             let texel = [
                 across.start + place % across.len(),
@@ -318,18 +301,6 @@ impl Band {
             ];
             self.hit(rays, shape, &letters.plane, texel, probes);
         }
-    }
-
-    /// The columns and the rows of the band in which all signs of a text lie.
-    fn reached(&self, rays: &Rays, letters: &Letters) -> [Range<usize>; 2] {
-        let here = letters.seen.iter().map(|seen| {
-            let [columns, rows] = seen.reach(rays);
-            [columns, shared(&rows, &self.rows)]
-        });
-        let here = here.filter(|sides| sides.iter().all(|side| !side.is_empty()));
-        let both = |a: Range<usize>, b: Range<usize>| a.start.min(b.start)..a.end.max(b.end);
-        let all = here.reduce(|[a, b], [c, d]| [both(a, c), both(b, d)]);
-        all.unwrap_or([0..0, 0..0])
     }
 
     fn cover_by_strokes(&mut self, rays: &Rays, shape: u32, strokes: &[Stroke]) {
@@ -430,7 +401,7 @@ impl Band {
         match shape {
             Shape::Triangle(triangle) => of_a_polygon(&triangle.seen),
             Shape::Letters(letters) => {
-                let [across, down] = self.reached(rays, letters);
+                let [across, down] = letters.reach(rays, &self.rows);
                 let texels = 1 + across.len() * down.len();
                 let work = letters.seen.iter().map(|seen| match seen {
                     Seen::Box(seen) => of_a_polygon(seen),
@@ -479,7 +450,7 @@ impl Band {
 }
 
 /// Which of these probes of a texel lie on what is seen of a shape.
-fn covered(seen: &Polygon, rays: &Rays, texel: [usize; 2], probes: u32) -> u32 {
+pub(super) fn covered(seen: &Polygon, rays: &Rays, texel: [usize; 2], probes: u32) -> u32 {
     match seen.covers_all(rays.texel(texel)) {
         Some(true) => probes,
         Some(false) => 0,

@@ -10,7 +10,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use super::bound::Certain;
-use super::paint::{Blend, Shape};
+use super::letters::Letters;
+use super::paint::{Blend, MANY, ONE, Shape, shared};
 use super::stroke::Stroke;
 use super::triangle::Triangle;
 use super::tube::Tube;
@@ -39,8 +40,10 @@ pub const FOR_THE_DEVICE: usize = 13;
 ///   it holds. Its value are the colours of the corners, or for `:fragment` the numbers of the first vertex and of the
 ///   instance. A stroke whose value is the same everywhere: 0, its colour and the number of its element. Any other one: 2,
 ///   where its pieces begin, the number of the element, the length of its whole curve, and for each of its points the colour
-///   there and the length up to it;
-/// - its straight pieces, of which a tile says where they begin: eleven numbers each ([`super::tube::Tube::numbers`]);
+///   there and the length up to it. Of a text those rows in which one thread has looked for its signs: 3, 0, the numbers of
+///   its plane as a triangle has them, and its colour;
+/// - the pieces of a stroke, of which a tile says where they begin: eleven numbers each ([`super::tube::Tube::numbers`]). A
+///   text has in their place, for each tile that it covers only a part of, the probes that it covers in each texel;
 /// - for each tile the word where its list begins, and one where the last one ends;
 /// - these lists. For each part that can cover something in a tile, one shape after the other and of one shape the last part
 ///   first: where it lies, with [`BEGINS`] and [`WHOLE`], then of how many pieces it needs to know, then where these lie;
@@ -67,6 +70,9 @@ const MOST: usize = 1 << 23;
 /// for these it takes every step with it, for the depth in each of its probes. So much longer took the driver of Mesa.
 const WITH_PLACES: usize = 3;
 const WITH_DEPTHS: usize = 16;
+
+/// How many rows of texels of a text one looks at at once. No tile lies in two such parts of it.
+const ROWS_OF_A_TEXT: usize = 8 * TILE;
 
 /// How many words a list takes for a part beside those for its pieces.
 const OF_AN_ENTRY: usize = 2;
@@ -96,6 +102,8 @@ pub(crate) enum Values<'a> {
     OfTheCorners(&'a [[[f32; 4]; 3]]),
     /// The colours of the strokes themselves.
     OfTheStrokes,
+    /// For each text its colour.
+    OfTheTexts(&'a [[f32; 4]]),
     /// From `:fragment`: of triangles, each instance of which has so many vertices.
     FromVertices(usize),
     /// From `:fragment`: of strokes, for the parts of each shape the numbers of their elements, and whether it reads the
@@ -105,6 +113,14 @@ pub(crate) enum Values<'a> {
         reads_the_color: bool,
         reads_the_place: bool,
     },
+}
+
+/// What the shapes of a drawing are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Are {
+    Triangles,
+    Strokes,
+    Texts,
 }
 
 /// What is left of the words that the lists may take, for all threads together.
@@ -126,13 +142,16 @@ struct Reached {
     tiles: Vec<(u32, bool, u32)>,
     /// The pieces in the first of these tiles, then those in the next one.
     pieces: Vec<u32>,
+    /// Of a text the pieces themselves: for each texel of a tile the probes that it covers.
+    probes: Vec<[u32; TILE * TILE]>,
 }
 
 /// A part of a shape, once it is laid out.
 struct Part {
-    /// Where it lies among the words, and its first piece.
+    /// Where it lies among the words, and its first piece, and how many words each of these takes.
     at: u32,
     pieces: u32,
+    of_a_piece: u32,
     shape: u32,
     /// Whether nothing shows through it of what was there before.
     hides: bool,
@@ -192,11 +211,17 @@ impl Drawn<'_> {
         })
     }
 
-    pub(crate) fn is_of_triangles(&self) -> bool {
-        matches!(
-            self.values,
-            Values::OfTheCorners(_) | Values::FromVertices(_)
-        )
+    /// The probes that some field of the target uses.
+    pub(super) fn wanted(&self) -> u32 {
+        MANY | if self.asks_the_middle { ONE } else { 0 }
+    }
+
+    pub(crate) fn are(&self) -> Are {
+        match self.values {
+            Values::OfTheCorners(_) | Values::FromVertices(_) => Are::Triangles,
+            Values::OfTheStrokes | Values::FromPoints { .. } => Are::Strokes,
+            Values::OfTheTexts(_) => Are::Texts,
+        }
     }
 
     pub(crate) fn needs_places(&self) -> bool {
@@ -220,25 +245,40 @@ impl Drawn<'_> {
 
     /// For each part of each shape the tiles that it reaches.
     fn reached(&self, threads: usize) -> Option<Vec<Vec<Reached>>> {
-        let threads = threads.min(self.shapes.len()).max(1);
-        let waiting = Mutex::new(self.shapes.iter().enumerate());
+        let every_row = 0..self.rays.height;
+        // One thread looks at a shape, but of a text only at some rows.
+        let in_turns = |shape: &Shape| match shape {
+            Shape::Triangle(_) | Shape::Strokes(_) => 0..1,
+            Shape::Letters(letters) => {
+                let [_, rows] = letters.reach(self.rays, &every_row);
+                rows.start / ROWS_OF_A_TEXT..rows.end.div_ceil(ROWS_OF_A_TEXT)
+            }
+        };
+        let turns = self.shapes.iter().enumerate();
+        let turns = turns.flat_map(|(number, shape)| in_turns(shape).map(move |n| (number, n)));
+        let turns: Vec<(usize, usize)> = turns.collect();
+        let threads = threads.min(turns.len()).max(1);
+        let waiting = Mutex::new(turns.into_iter());
         let next = || {
             let mut waiting = waiting.lock().unwrap_or_else(PoisonError::into_inner);
             waiting.next()
         };
         let room = Room(AtomicUsize::new(MOST));
-        let work = || -> Option<Vec<(usize, Vec<Reached>)>> {
+        let work = || -> Option<Vec<((usize, usize), Vec<Reached>)>> {
             let mut all = Vec::new();
-            while let Some((number, shape)) = next() {
-                let reached = match shape {
+            while let Some((number, turn)) = next() {
+                let reached = match &self.shapes[number] {
                     Shape::Triangle(triangle) => vec![self.by_a_triangle(triangle, &room)?],
                     Shape::Strokes(strokes) => {
                         let reached = strokes.iter().map(|of| self.by_a_stroke(of, &room));
                         reached.collect::<Option<_>>()?
                     }
-                    Shape::Letters(_) => return None,
+                    Shape::Letters(letters) => {
+                        let first = turn * ROWS_OF_A_TEXT;
+                        vec![self.by_a_text(letters, first..first + ROWS_OF_A_TEXT, &room)?]
+                    }
                 };
-                all.push((number, reached));
+                all.push(((number, turn), reached));
             }
             Some(all)
         };
@@ -253,8 +293,12 @@ impl Drawn<'_> {
             }
             Some(all)
         })?;
-        all.sort_unstable_by_key(|&(number, _)| number);
-        Some(all.into_iter().map(|(_, reached)| reached).collect())
+        all.sort_unstable_by_key(|&(turn, _)| turn);
+        let mut of_shapes: Vec<_> = self.shapes.iter().map(|_| Vec::new()).collect();
+        for ((number, _), reached) in all {
+            of_shapes[number].extend(reached);
+        }
+        Some(of_shapes)
     }
 
     /// Whether some probe of a texel lies so near an edge of a triangle that the steps in binary32 may put it on the other
@@ -399,6 +443,37 @@ impl Drawn<'_> {
         Some(reached)
     }
 
+    /// What a text covers in these rows. Its signs have more edges than a device could look at in each texel, so it gets what
+    /// they cover.
+    fn by_a_text(&self, letters: &Letters, rows: Range<usize>, room: &Room) -> Option<Reached> {
+        let mut reached = Reached::default();
+        let [across, down] = letters.reach(self.rays, &rows);
+        let there = letters.cover(self.rays, [&across, &down], self.wanted());
+        for (tile, [first, last]) in self.tiles([across.clone(), down.clone()]) {
+            let [columns, rows] = [0, 1].map(|n| first[n]..last[n] + 1);
+            let texels = columns.len() * rows.len();
+            let columns = shared(&columns, &across);
+            let mut probes = [0; TILE * TILE];
+            for row in shared(&rows, &down) {
+                let from = (row - down.start) * across.len() + columns.start - across.start;
+                let to = (row - first[1]) * TILE + columns.start - first[0];
+                let of_the_row = &there[from..][..columns.len()];
+                probes[to..][..columns.len()].copy_from_slice(of_the_row);
+            }
+            let all = probes.iter().filter(|&&of| of == self.wanted()).count();
+            if all == texels {
+                reached.tiles.push((tile, true, 0));
+            } else if probes != [0; TILE * TILE] {
+                reached.tiles.push((tile, false, 1));
+                reached.pieces.push(reached.probes.len() as u32);
+                reached.probes.push(probes);
+            }
+        }
+        let words = OF_AN_ENTRY * reached.tiles.len() + TILE * TILE * reached.probes.len();
+        room.take(words)?;
+        Some(reached)
+    }
+
     /// Lays out what the tiles say of a shape, the last of its parts first.
     fn lay_out(
         &self,
@@ -419,9 +494,10 @@ impl Drawn<'_> {
             Blend::Replace => true,
             Blend::Add | Blend::Max => false,
         };
-        let part = |at: usize, pieces: usize, hides, reached| Part {
+        let part = |at: usize, (pieces, of_a_piece): (usize, u32), hides, reached| Part {
             at: at as u32,
             pieces: pieces as u32,
+            of_a_piece,
             shape: number as u32,
             hides,
             reached,
@@ -443,7 +519,7 @@ impl Drawn<'_> {
                         values[0] = u32::try_from(instance * of_each + 3 * there).ok()?;
                         values[1] = instance as u32;
                     }
-                    _ => unreachable!("strokes are no triangles"),
+                    _ => unreachable!("only triangles have corners"),
                 }
                 for reached in reached {
                     let Some(halves) = triangle.seen.halves() else {
@@ -461,7 +537,7 @@ impl Drawn<'_> {
                         words.push(u32::from(half.is_turned) | u32::from(half.holds) << 1);
                     }
                     // Three shares of an opacity of 1 are not always 1.
-                    parts.push(part(at, 0, hides(&[0.0]), reached));
+                    parts.push(part(at, (0, 0), hides(&[0.0]), reached));
                 }
             }
             Shape::Strokes(strokes) => {
@@ -492,10 +568,27 @@ impl Drawn<'_> {
                     let tubes = stroke.tubes.iter();
                     let numbers = tubes.flat_map(|tube| tube.numbers(&self.rays.view));
                     words.extend(numbers.into_iter().map(f32::to_bits));
-                    parts.push(part(at, pieces, is_hiding, reached));
+                    parts.push(part(at, (pieces, OF_A_PIECE), is_hiding, reached));
                 }
             }
-            Shape::Letters(_) => return None,
+            Shape::Letters(letters) => {
+                let Values::OfTheTexts(colors) = self.values else {
+                    unreachable!("a text has its colour")
+                };
+                let color = colors[number];
+                if !vector::is_finite(color) {
+                    return None;
+                }
+                let numbers = letters.plane.numbers(&self.rays.view);
+                for reached in reached {
+                    let at = words.len();
+                    words.extend([3, 0]);
+                    words.extend(numbers.iter().chain(&color).map(|x| x.to_bits()));
+                    let pieces = (words.len(), (TILE * TILE) as u32);
+                    words.extend(reached.probes.as_flattened());
+                    parts.push(part(at, pieces, hides(&color[3..]), reached));
+                }
+            }
         }
         Some(())
     }
@@ -627,7 +720,7 @@ fn lists(parts: &[Part], tiles: usize, words: &mut Vec<u32>) -> Option<usize> {
         here[0] = entry.part.at | is_first | whole;
         here[1] = pieces.len() as u32;
         for (word, piece) in here[OF_AN_ENTRY..].iter_mut().zip(pieces) {
-            *word = entry.part.pieces + OF_A_PIECE * piece;
+            *word = entry.part.pieces + entry.part.of_a_piece * piece;
         }
     });
     Some(named)

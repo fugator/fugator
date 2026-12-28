@@ -1,5 +1,5 @@
-//! What a device draws in the place of the CPU (ADR-0184): the shapes of a `draw` or a `draw-strokes` (`77-draw`) onto the
-//! fields of a target. The CPU has built the shapes; the device says which probes they cover and mixes their values there.
+//! What a device draws in the place of the CPU (ADR-0184): the shapes of a `draw` or a `draw-strokes` (`77-draw`) and
+//! texts (`96-lettering`) onto the fields of a target. The CPU has built the shapes; the device says which probes they cover and mixes their values there.
 
 use std::cell::Cell;
 use std::fmt;
@@ -8,7 +8,7 @@ use crate::Texels;
 use crate::draw::Drawn;
 use crate::kernel::{Kernel, Kind, Outside, Raster, Slice};
 
-pub use crate::draw::{FOR_THE_DEVICE, Sheet, TILE};
+pub use crate::draw::{Are, FOR_THE_DEVICE, Sheet, TILE};
 
 /// So many steps for the values of texels the CPU makes in about a second, and no longer than that it draws in a tick in the
 /// place of a device ([`Drawing::is_light`]).
@@ -176,9 +176,9 @@ impl<'a> Drawing<'a> {
         self.drawn.has_depths
     }
 
-    /// Whether its shapes are triangles; else they are strokes.
-    pub fn is_of_triangles(&self) -> bool {
-        self.drawn.is_of_triangles()
+    /// What its shapes are.
+    pub fn are(&self) -> Are {
+        self.drawn.are()
     }
 
     /// Whether the value of some stroke hangs on the place of its centre line to which a texel belongs (DRAW-65).

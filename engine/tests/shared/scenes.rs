@@ -1,5 +1,5 @@
-//! Random programs that draw triangles or strokes, each with its own colours or other values, for the tests that let a device
-//! draw them.
+//! Random programs that draw triangles, strokes or texts, each with its own colours or other values, for the tests that let a
+//! device draw them.
 
 use std::fmt::Write;
 
@@ -608,6 +608,88 @@ impl Dice {
             _ => [1 + self.below(90), 1 + self.below(60)],
         };
         (text, sides.map(|side| side as u32))
+    }
+}
+
+impl Dice {
+    /// One text or several, seen from anywhere, onto nothing or onto another picture, and sometimes over that a line of a `hud`.
+    /// With the size that it is for.
+    pub fn texts(&mut self) -> (String, [u32; 2]) {
+        let is_alone = self.one_in(3);
+        let mut text = match is_alone {
+            true => {
+                let (layout, at) = (self.layout(), self.at_a_place());
+                let opacity = self.one_of(&["0.0", "0.4", "1.0"]);
+                let (pose, color) = (self.pose(), self.color());
+                format!("text {layout} :at {at} :pose {pose} :color {color} :opacity {opacity}")
+            }
+            false => {
+                let signs = (0..1 + self.below(9)).map(|_| {
+                    let (layout, at) = (self.layout(), self.at_a_place());
+                    let (pose, color) = (self.pose(), self.color());
+                    format!("(Schild :text (layout {layout}) :at {at} :pose {pose} :color {color})")
+                });
+                format!("draw-text [{}]", signs.collect::<Vec<_>>().join(" "))
+            }
+        };
+        if self.one_in(2) {
+            let _ = write!(text, " :camera {}", self.camera());
+        }
+        text += self.one_of(&["", " :blend :add", " :blend :max", " :blend :replace"]);
+        let before = "(generate (rel 1.0) (fn [p] (rgba p.uv.x p.uv.y 0.5 0.75)))";
+        // A `text` has no depths.
+        text = match self.below(if is_alone { 3 } else { 5 }) {
+            0 | 1 => format!("({text})"),
+            2 => format!("({text} :into {before})"),
+            3 => format!("(let [b ({text} :depth true)] b.color)"),
+            // A net goes through the texts.
+            _ => {
+                let net = self.net(3, [3.0, 2.0]);
+                let net = format!("(draw {} :depth true)", mesh(&net));
+                format!("(let [b ({text} :depth true :into {net})] b.color)")
+            }
+        };
+        if self.one_in(3) {
+            text = format!("(hud {text} \"fps 60\\nms 16\")");
+        }
+        let sides = [1 + self.below(120), 1 + self.below(80)].map(|side| side as u32);
+        let schild = "(defrecord Schild (text Layout) (at Vec3) (pose Pose) (color Color))";
+        (format!("{schild}\n{}", program(3, &text)), sides)
+    }
+
+    /// The signs of a text and how it is set.
+    fn layout(&mut self) -> String {
+        let of = self.one_of(&[
+            "a",
+            "ab c",
+            "wo ist es\\nhier",
+            "",
+            " ",
+            "lange Zeile mit Text",
+        ]);
+        let size = match self.below(6) {
+            0 => self.between(0.001, 0.05),
+            1 => self.between(2.0, 30.0),
+            _ => self.between(0.05, 1.5),
+        };
+        let align = self.one_of(&[":left", ":center", ":right"]);
+        format!("\"{of}\" :size {size:.6} :align {align}")
+    }
+
+    fn at_a_place(&mut self) -> String {
+        let point = self.point(3);
+        vector(&point)
+    }
+
+    /// Often one that changes nothing, and otherwise one that turns what lies in it, too.
+    fn pose(&mut self) -> String {
+        if self.one_in(2) {
+            return "(pose)".to_string();
+        }
+        let axis: Vec<f64> = (0..3).map(|_| self.between(0.1, 1.0)).collect();
+        let (angle, scale) = (self.between(-3.0, 3.0), self.between(0.2, 2.0));
+        let (pos, axis) = (self.at_a_place(), vector(&axis));
+        format!("(pose :pos {pos} :rot (turn {axis} {angle:.6}) :scale {scale:.6})")
     }
 }
 
