@@ -107,18 +107,24 @@ pub(super) fn eager(tree: &Tree<'_>, scoped: &Scoped) -> Vec<bool> {
         cells[id] = most;
     }
     let mut eager = vec![false; nodes.len()];
-    for role in &scoped.roles {
-        if let Role::Body { bound, .. } = role {
-            for &expression in bound {
-                eager[expression] = cells[expression] > expression;
-            }
-        }
+    for expression in that_wait(scoped) {
+        eager[expression] = cells[expression] > expression;
     }
     for binding in &scoped.bindings {
         eager[binding.expression] |= binding.looked;
     }
     through_calls(tree, scoped, &mut eager);
     eager
+}
+
+/// The expressions that a tick computes only where something needs them, unless state runs with them: those of the
+/// bindings, and what stands behind the `:resize` of a `prev` (SWAP-64).
+fn that_wait(scoped: &Scoped) -> impl Iterator<Item = usize> {
+    let bound = scoped.roles.iter().filter_map(|role| match role {
+        Role::Body { bound, .. } => Some(bound),
+        _ => None,
+    });
+    bound.flatten().chain(scoped.resizes.values()).copied()
 }
 
 /// The model computes a binding that writes a bit, needed or not (#377). It counts as such one that
@@ -181,57 +187,52 @@ fn through_calls(tree: &Tree<'_>, scoped: &Scoped, eager: &mut [bool]) {
         &names[first..last]
     };
     let mut steps = 0;
-    for role in &scoped.roles {
-        let Role::Body { bound, .. } = role else {
+    for expression in that_wait(scoped) {
+        if eager[expression] || of(expression).is_empty() {
             continue;
-        };
-        for &expression in bound {
-            if eager[expression] || of(expression).is_empty() {
+        }
+        let itself = expression..scoped.ends[expression];
+        // The operators whose bodies are computed with it, and for each those that name it there.
+        let mut todo: Vec<usize> = of(expression).iter().map(|&(_, d, _)| d).collect();
+        let mut reached = vec![false; defops.len()];
+        let mut in_branch = vec![false; defops.len()];
+        let mut named_in = vec![Vec::new(); defops.len()];
+        while let Some(d) = todo.pop() {
+            if std::mem::replace(&mut reached[d], true) {
                 continue;
             }
-            let itself = expression..scoped.ends[expression];
-            // The operators whose bodies are computed with it, and for each those that name it there.
-            let mut todo: Vec<usize> = of(expression).iter().map(|&(_, d, _)| d).collect();
-            let mut reached = vec![false; defops.len()];
-            let mut in_branch = vec![false; defops.len()];
-            let mut named_in = vec![Vec::new(); defops.len()];
-            while let Some(d) = todo.pop() {
-                if std::mem::replace(&mut reached[d], true) {
-                    continue;
-                }
-                for &(node, named, inner) in of(defops[d].node) {
-                    todo.push(named);
-                    if !itself.contains(&node) {
-                        named_in[named].push(d);
-                        in_branch[named] |= inner;
-                    }
-                }
-                steps += 1 + of(defops[d].node).len();
-            }
-            steps += defops.len();
-            if steps > MOST_STEPS {
-                // The engine may then stop where the model does not come so far.
-                eager[expression] = true;
-                continue;
-            }
-            let circles = circles(&named_in);
-            let mut seen = vec![false; defops.len()];
-            for d in (0..defops.len()).filter(|&d| reached[d]) {
-                let node = defops[d].node;
-                let first = bits.partition_point(|&(bit, _)| bit < node);
-                let last = bits.partition_point(|&(bit, _)| bit < scoped.ends[node]);
-                steps += last - first;
-                let inside = bits[first..last].iter();
-                for &(_, inner) in inside.filter(|(bit, _)| !itself.contains(bit)) {
-                    eager[expression] |= inner;
-                    todo.push(d);
+            for &(node, named, inner) in of(defops[d].node) {
+                todo.push(named);
+                if !itself.contains(&node) {
+                    named_in[named].push(d);
+                    in_branch[named] |= inner;
                 }
             }
-            while let Some(d) = todo.pop() {
-                if !std::mem::replace(&mut seen[d], true) {
-                    eager[expression] |= circles[d].is_some() || in_branch[d];
-                    todo.extend(&named_in[d]);
-                }
+            steps += 1 + of(defops[d].node).len();
+        }
+        steps += defops.len();
+        if steps > MOST_STEPS {
+            // The engine may then stop where the model does not come so far.
+            eager[expression] = true;
+            continue;
+        }
+        let circles = circles(&named_in);
+        let mut seen = vec![false; defops.len()];
+        for d in (0..defops.len()).filter(|&d| reached[d]) {
+            let node = defops[d].node;
+            let first = bits.partition_point(|&(bit, _)| bit < node);
+            let last = bits.partition_point(|&(bit, _)| bit < scoped.ends[node]);
+            steps += last - first;
+            let inside = bits[first..last].iter();
+            for &(_, inner) in inside.filter(|(bit, _)| !itself.contains(bit)) {
+                eager[expression] |= inner;
+                todo.push(d);
+            }
+        }
+        while let Some(d) = todo.pop() {
+            if !std::mem::replace(&mut seen[d], true) {
+                eager[expression] |= circles[d].is_some() || in_branch[d];
+                todo.extend(&named_in[d]);
             }
         }
     }

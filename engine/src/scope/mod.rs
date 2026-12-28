@@ -28,6 +28,7 @@
 //! - [`port`]: `port`, and what goes in and out of an island (`61-ports`);
 //! - [`events`]: where a value is events (`61-ports`);
 //! - [`source`]: Controls and triggers, `control` and `fired?` (`72-sources`);
+//! - [`desk`]: `Presets`, `Cues` and `Bindings` (`99-cues`);
 //! - [`device`]: devices, the outputs for a picture, `ok?`, `ready?` and `age` (`86-devices`);
 //! - [`stored`]: `Stored`, `stored` and `Save` (`65-stored`);
 //! - [`stateful`]: the operators with state of the library, such as `rising` (`83-state-operators`);
@@ -50,6 +51,7 @@ mod collections;
 mod cond;
 mod definitions;
 mod defop;
+mod desk;
 mod device;
 mod draw;
 mod each;
@@ -121,7 +123,7 @@ use effect::Effects;
 use purity::Site;
 use record::Builder;
 
-pub(crate) use collections::{Kinds, kinds};
+pub(crate) use collections::{Kinds, kinds, sides_of_pools};
 pub(crate) use cond::Cases;
 pub(crate) use defop::{Declared, Defop};
 pub(crate) use device::{SOUND_TYPES, Status};
@@ -142,6 +144,17 @@ pub(crate) use states::{Line, Timing};
 pub(crate) use stay::{Stay, Stays, stays};
 pub(crate) use texel::{Dimensions, Holder};
 pub(crate) use timeline::{Reader, TimelineRead};
+
+/// The keywords that a form with this head knows, where the checker has a list of them.
+pub(crate) fn keywords(head: &str) -> Vec<&'static str> {
+    match head {
+        "defisland" => island::WORDS.iter().map(|of| of.0).collect(),
+        "Control" => source::WORDS.to_vec(),
+        "Stored" => stored::WORDS.to_vec(),
+        "pool" => collections::OF_A_POOL.to_vec(),
+        _ => Operation::of(head).map_or(Vec::new(), |of| of.options().to_vec()),
+    }
+}
 
 /// The names of the nineteen core forms, which no program binds (LET-10, STEP-01, STATES-01).
 pub(crate) const CORE_FORMS: [&str; 19] = [
@@ -221,8 +234,10 @@ pub(crate) const KERN_FORMS: [&str; 32] = [
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Hole {
     Anything,
-    /// The name of a record or a case, or a call of one: no function runs in it (INCR-20).
+    /// The name of a record, or a call of one: no function runs in it (INCR-20).
     Builder,
+    /// The same of a case, where no record and no operator has its name.
+    Case,
     /// The name of a `defop` with `:gpu` before its body (box `options`): nothing says what type it has, but each
     /// use of it is one of some type.
     Defop,
@@ -902,6 +917,12 @@ pub(crate) struct Scoped {
     /// For each node whether it stands in a body that is written to compute on the GPU, or may; empty where there is
     /// none.
     may_be_on_the_gpu: Vec<bool>,
+    /// The pools on the GPU over which a `for-each` runs and that have no type, as their name is wrong itself, where only
+    /// more than the name shows the side: the model takes these for pools on the CPU (#1016).
+    pub(crate) missed_pools: HashSet<usize>,
+    /// What each `for-each` goes over of which the text alone does not say whether its body computes on the GPU, with the
+    /// nodes of that body. One over a pool there or here, or over a list, is not among them.
+    pub(crate) unsure_loops: Vec<(usize, Range<usize>)>,
     /// Each `prev` that looks back at a name that no form of the program binds, whose cell belongs to nothing here, or at a
     /// hole: it has no cell and gives its first value (HOLE-04). A `readback` has its cell where it stands (GPU-54).
     pub(crate) unbound: HashSet<usize>,
@@ -1119,6 +1140,16 @@ impl Scoped {
         let text = tree.leaf(node).or_else(|| tree.head(node));
         matches!(self.roles[node], Role::Hole { .. })
             && text.is_some_and(|text| leaf::kind(text) == Kind::Blank)
+    }
+
+    /// Whether a hole stands here, or a form that is not written as it must be, which is like one (FIND-12, PREV-16).
+    pub(crate) fn is_unfinished(&self, tree: &Tree<'_>, node: usize) -> bool {
+        match self.roles[node] {
+            Role::Apart(_) => tree.leaf(node).is_none(),
+            Role::Hole { .. } => self.is_a_written_hole(tree, node),
+            Role::Prev { start: None, .. } => tree.head(node) == Some("prev"),
+            _ => self.miswritten.contains(&node),
+        }
     }
 
     /// Whether the node stands under `:init` in the head of an island.
@@ -1543,7 +1574,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             "Save" => self.save_call(node, children, context),
             // They are declarations on the top level alone.
             "Stored" => self.stored_elsewhere(node, children),
-            _ if source::is_source(head) || part::of_declaration(head).is_some() => {
+            _ if source::is_source(head) => {
                 // What stands behind the `:else` of a file is an expression, also here (FILE-41).
                 let is_a_file =
                     crate::device::Kind::of(head).is_some_and(crate::device::Kind::has_a_path);
@@ -1650,7 +1681,7 @@ fn is_built_by_the_library(name: &str) -> bool {
 }
 
 /// The name before the first point of a field path (LET-07); none where no name stands there.
-fn name_before(path: &str) -> Option<&str> {
+pub(crate) fn name_before(path: &str) -> Option<&str> {
     let before = path.split('.').next().unwrap_or("");
     (!before.is_empty() && leaf::kind(before) == Kind::Name).then_some(before)
 }
@@ -1782,6 +1813,8 @@ impl<'t, 'a> Walk<'t, 'a> {
                 size,
                 delegates: HashSet::new(),
                 may_be_on_the_gpu: Vec::new(),
+                missed_pools: HashSet::new(),
+                unsure_loops: Vec::new(),
                 scales: HashMap::new(),
                 resizes: HashMap::new(),
                 blanks: BTreeSet::new(),
@@ -1859,6 +1892,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.stateful_in_branches();
         self.readers();
         self.sources();
+        self.desk();
         self.devices();
         self.types_at_devices();
         self.holes_in_declarations();

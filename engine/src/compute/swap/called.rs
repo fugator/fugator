@@ -38,6 +38,8 @@ enum Meant {
     Function(Function),
     /// Something else, which comes from here.
     Other(In),
+    /// Nothing: the operator that would give it calls itself for it, whatever it gets.
+    Never,
     /// Maybe a function, but nobody knows which.
     Lost,
 }
@@ -248,6 +250,8 @@ impl<'r, 'v> Runs<'r, 'v> {
         let (tree, scoped) = (self.version.side.tree, self.version.side.scoped);
         let mut at = from;
         let mut steps = 0;
+        // The calls on the way since the last step that hangs on what a run gets.
+        let mut calls = HashSet::new();
         let meant = loop {
             self.visit()?;
             steps += 1;
@@ -259,6 +263,9 @@ impl<'r, 'v> Runs<'r, 'v> {
                 let shape = self.shape(binding);
                 if shape == Shape::Other || !tree.fields(node).is_empty() {
                     break Meant::Other(at);
+                }
+                if self.version.origins.bound(binding).is_none() {
+                    calls.clear();
                 }
                 match self.given(binding, run) {
                     Some(value) => at = value,
@@ -274,14 +281,20 @@ impl<'r, 'v> Runs<'r, 'v> {
                     break self.operator(at).map_or(Meant::Lost, Meant::Function);
                 }
                 Role::Body { .. } => at.0 = *tree.children(node).last().expect("a body"),
-                Role::Call { .. } => match self.operator(at) {
+                Role::Call { defop, .. } => match self.operator(at) {
+                    // Of a method the types say which one runs.
+                    Some(_) if scoped.defops[*defop].method.is_none() && !calls.insert(node) => {
+                        break Meant::Never;
+                    }
                     Some(function) => at = self.end_of(function, at),
                     None => break Meant::Lost,
                 },
                 Role::Apply(used) => {
+                    calls.clear();
                     let used = &scoped.uses[*used];
                     match self.meant((used.node, run), deep + 1)? {
                         Meant::Function(function) => at = self.end_of(function, at),
+                        Meant::Never => break Meant::Never,
                         _ if self.shape(used.binding) == Shape::Function => break Meant::Other(at),
                         _ => break Meant::Lost,
                     }
@@ -357,6 +370,7 @@ impl<'r, 'v> Runs<'r, 'v> {
                         Meant::Function(function) => {
                             push(Some((function.code, self.run(function, at))));
                         }
+                        Meant::Never => {}
                         _ => push(None),
                     }
                 }
@@ -365,7 +379,7 @@ impl<'r, 'v> Runs<'r, 'v> {
                     args,
                 } if asked == Asked::Called => {
                     for &arg in args {
-                        if !matches!(self.meant((arg, run), 0)?, Meant::Other(_)) {
+                        if !matches!(self.meant((arg, run), 0)?, Meant::Other(_) | Meant::Never) {
                             push(None);
                         }
                     }
@@ -409,7 +423,7 @@ impl<'r, 'v> Runs<'r, 'v> {
                     Meant::Function(function) => {
                         push(Some((function.code, self.run(function, at))));
                     }
-                    Meant::Other(_) => {}
+                    Meant::Other(_) | Meant::Never => {}
                     Meant::Lost => push(None),
                 }
             }
@@ -453,7 +467,7 @@ impl<'r, 'v> Runs<'r, 'v> {
                 Meant::Other((node, by)) if self.shape(value.0) == Shape::More => {
                     Sort::From(node, self.sort(by, deep + 1)?)
                 }
-                Meant::Other(_) => Sort::Other,
+                Meant::Other(_) | Meant::Never => Sort::Other,
                 Meant::Lost => Sort::Lost,
             });
         }
@@ -486,11 +500,13 @@ pub(super) fn are_the_same(
     let pairs = a.iter().zip(b);
     let bodies: Vec<[In; 2]> = pairs.map(|(&a, &b)| [(a, before), (b, after)]).collect();
     let are_same = compare(&mut runs, &bodies, Asked::Called)?;
-    if are_same.is_some() {
+    // The model counts a function that a method calls in any instance (#837).
+    let others = versions.each_ref().map(Version::hands_to_other_methods);
+    if are_same == Some(false) || are_same.is_some() && others == [false; 2] {
         return Ok(are_same);
     }
     let is_all_same = compare(&mut runs, &bodies, Asked::Reached)?;
-    Ok(is_all_same.filter(|&same| same))
+    Ok(is_all_same.filter(|&same| same && others[0] == others[1]))
 }
 
 fn compare(

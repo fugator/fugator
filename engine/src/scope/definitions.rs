@@ -26,9 +26,10 @@ pub(super) enum Meaning {
     Hole,
     /// The same of a method.
     HoleOfAMethod,
-    /// A record or a case that is like a hole: what it gives, the checker cannot say, but no function runs
-    /// in it (INCR-20).
+    /// A record that is like a hole: what it gives, the checker cannot say, but no function runs in it (INCR-20).
     Unbuilt,
+    /// The same of a case.
+    UnbuiltCase,
     /// A `defop` with an option that no rule explains: each use of the name has some type, which nothing says.
     Unread,
 }
@@ -322,9 +323,10 @@ impl<'t, 'a> Walk<'t, 'a> {
             };
             meanings.entry(name).or_insert(meaning);
         }
-        let built = |name, builder| match holes.contains_key(name) {
-            true => Meaning::Unbuilt,
-            false => Meaning::Builder(builder),
+        let built = |name, builder: Builder| match (holes.contains_key(name), builder.case) {
+            (true, None) => Meaning::Unbuilt,
+            (true, Some(_)) => Meaning::UnbuiltCase,
+            (false, _) => Meaning::Builder(builder),
         };
         let types = self.out.types.iter().enumerate();
         let types: HashMap<usize, usize> =
@@ -353,7 +355,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             meanings.entry(name).or_insert(meaning);
         }
         for name in of_a_second {
-            meanings.entry(name).or_insert(Meaning::Unbuilt);
+            meanings.entry(name).or_insert(Meaning::UnbuiltCase);
         }
         for (k, defop) in self.out.defops.iter().enumerate() {
             let Some((interface, number)) = defop.method else {
@@ -446,6 +448,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         // The names that are bound, each with its line.
         let mut bound: Vec<(&'a str, u32)> = Vec::new();
         let mut in_no_definition = false;
+        let mut is_unseen = false;
         for of in &self.definitions.all {
             let text = self.leaf(of.name).expect("a name");
             if !self.is_met(of.node) {
@@ -470,6 +473,10 @@ impl<'t, 'a> Walk<'t, 'a> {
                 line,
             };
             let is_read = matches!(self.out.roles[of.node], Role::Definition);
+            // The model looks for the prefix only where a value or a function has the name (MOD-24). One that begins with no
+            // capital has a finding all the same (REC-13), and in an interface that is written wrong nothing is checked
+            // (FIND-10).
+            let begins_well = module::is_prefixed(text) && leaf::begins_with_a_capital(text);
             let children = self.tree.children(of.node);
             match of.sort {
                 Sort::Operator => {
@@ -482,6 +489,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 }
                 Sort::Enum => {
                     types.push(own);
+                    is_unseen |= is_read && begins_well;
                     let cases = self.tree.enum_parts(children).filter(|_| is_read);
                     for (case, _) in cases.into_iter().flat_map(|parts| parts.parts) {
                         let name = self.leaf(case).expect("a leaf");
@@ -499,6 +507,12 @@ impl<'t, 'a> Walk<'t, 'a> {
                     types.push(own);
                     let parts = self.tree.interface_parts(of.node, &children[1..]);
                     let parts = parts.filter(|parts| is_read && parts.parameter.is_some());
+                    is_unseen |= begins_well
+                        && parts.as_ref().is_some_and(|parts| {
+                            let parameter = parts.parameter.expect("a type parameter");
+                            let mut methods = parts.methods.iter();
+                            methods.all(|method| self.names_its_type(method, parameter))
+                        });
                     for method in parts.into_iter().flat_map(|parts| parts.methods) {
                         let name = self.leaf(method.name).expect("a name");
                         functions.push((method.node, true, name, self.line(method.node)));
@@ -507,7 +521,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 }
             }
         }
-        if in_no_definition {
+        if in_no_definition || is_unseen {
             self.unstated(part::FAULT);
         }
         types.sort_by_key(|of| of.node);
@@ -541,7 +555,14 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// Beyond these it may be a case of the library: how many parts one has, the engine does not know (MATCH-04).
     fn what_is_no_case(&mut self, types: &[TypeName<'a>]) {
         for (node, case) in std::mem::take(&mut self.unknown_cases) {
-            if leaf::kind(case) == leaf::Kind::FieldPath || types.iter().any(|of| of.text == case) {
+            let named: Vec<_> = types.iter().filter(|of| of.text == case).collect();
+            if !named.is_empty() && named.iter().all(|of| of.case_of.is_some()) {
+                // Only the second of two enums with one name has it, so it is like a hole (TYPE-33); the model says that
+                // it is none.
+                self.unstated_at(node, part::FAULT);
+                continue;
+            }
+            if leaf::kind(case) == leaf::Kind::FieldPath || !named.is_empty() {
                 self.out.no_cases.insert(node);
                 continue;
             }
@@ -603,7 +624,9 @@ impl<'t, 'a> Walk<'t, 'a> {
             None => true,
             Some(Meaning::Operator(_) | Meaning::Unread) => false,
             Some(Meaning::Builder(builder)) => builder.case.is_none(),
-            Some(Meaning::Hole | Meaning::HoleOfAMethod | Meaning::Unbuilt) => {
+            Some(
+                Meaning::Hole | Meaning::HoleOfAMethod | Meaning::Unbuilt | Meaning::UnbuiltCase,
+            ) => {
                 let mut all = self.definitions.all.iter();
                 let is_of = |of: &&Definition| {
                     self.leaf(of.name) == Some(name)
