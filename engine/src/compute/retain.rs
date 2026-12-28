@@ -12,6 +12,7 @@ use super::Walk;
 use super::cells::{ElementKey, Entry, Key, Retained};
 use super::collections::Loop;
 use super::each::keys_of;
+use super::taken::{as_the_first, is_finite, lies_never, settled, taken_beside};
 use crate::column::{Column, Data, Lists, Names, Of, Piece};
 use crate::time;
 
@@ -73,16 +74,25 @@ impl Walk<'_, '_, '_> {
         let mut keys = keys.into_iter();
         let mut pieces: Vec<Piece<'_>> = Vec::new();
         let mut entries: Vec<Vec<Entry>> = Vec::new();
+        // Which of the values that were held each one comes beside: the one with its key (STATE-45).
+        let mut places: Vec<Option<usize>> = Vec::new();
         for lane in 0..active.len() {
             let held = held(lane);
             if !active[lane] {
-                pieces.extend(held.map(|(piece, _)| piece));
+                if let Some((piece @ (_, begin, length), _)) = held {
+                    pieces.push(piece);
+                    places.extend((begin..begin + length).map(Some));
+                }
                 entries.push(held.map_or_else(Vec::new, |(_, entries)| entries.clone()));
                 continue;
             }
             let own = keys.by_ref().take(lists.length(lane));
             let mut own = there(own);
             pieces.push(lists.piece(lane));
+            places.extend(match held {
+                Some(((_, begin, _), held)) => held_ones(&own, held, begin),
+                None => vec![None; own.len()],
+            });
             if let Some(((values, begin, _), held)) = held {
                 let step = time::in_seconds(length[lane]) / time[lane];
                 let mut missing = missing(held, &own, (length[lane], step), time[lane]);
@@ -90,6 +100,7 @@ impl Walk<'_, '_, '_> {
                 missing.sort_by_key(|(_, entry)| Reverse(entry.missing));
                 for (k, entry) in missing {
                     pieces.push((values, begin + k, 1));
+                    places.push(Some(begin + k));
                     own.push(entry);
                 }
             }
@@ -102,10 +113,29 @@ impl Walk<'_, '_, '_> {
             parts: ["value", "alive", "weight"].map(String::from).to_vec(),
             of: Of::Named,
         };
-        let values = Data::joined(&pieces);
-        let kept = values.laid(self.cells.ticks);
+        let mut values = Data::joined(&pieces);
+        let mut taken = None;
+        if self.is_guarded && !is_finite(&values, &vec![true; values.len()]) {
+            let held = before.as_ref().map(|before| match &before.values.data {
+                Data::List(lists) => &lists.of,
+                _ => unreachable!("they are kept as a list"),
+            });
+            let kept = match held {
+                Some(held) => taken_beside(&values, held, &places)?,
+                None => as_the_first(values.clone()),
+            };
+            if lies_never(&kept) {
+                self.cells.partly.insert(at);
+            }
+            taken = Some(kept);
+        }
+        if self.cells.partly.contains(&at) {
+            values = settled(values);
+        }
+        let taken = taken.unwrap_or_else(|| values.clone());
+        let kept = taken.laid(self.cells.ticks);
         let fields = vec![
-            values.clone(),
+            values,
             Data::Bool(of_each().map(|entry| entry.missing == 0).collect()),
             Data::Float(of_each().map(|entry| entry.weight).collect()),
         ];
@@ -113,7 +143,7 @@ impl Walk<'_, '_, '_> {
         let mut given = Lists::of_lengths(entries.iter().map(Vec::len), record);
         let kept = Lists {
             spans: given.spans.clone(),
-            of: Rc::new(kept.unwrap_or(values)),
+            of: Rc::new(kept.unwrap_or(taken)),
         };
         for (span, _) in given.spans.iter_mut().zip(&*active).filter(|(_, on)| !**on) {
             *span = (0, 0);
@@ -145,6 +175,16 @@ pub(super) fn there(keys: impl Iterator<Item = ElementKey>) -> Vec<Entry> {
     .collect()
 }
 
+/// For each of these elements the number of the held one with its key and its rank, if there is one; the first of the
+/// held ones has this number.
+pub(super) fn held_ones(own: &[Entry], held: &[Entry], first: usize) -> Vec<Option<usize>> {
+    let held = held.iter().enumerate();
+    let held = held.map(|(k, entry)| ((&entry.key, entry.rank), first + k));
+    let held: HashMap<(&ElementKey, usize), usize> = held.collect();
+    let own = own.iter().map(|entry| held.get(&(&entry.key, entry.rank)));
+    own.map(Option::<&usize>::copied).collect()
+}
+
 /// The held elements that are not there and stay all the same, each with its number: their time is
 /// longer by this tick and still shorter than this one, which alone says that they stay (FADE-43, FADE-50).
 /// Their weight is less by this step, and never below 0 (FADE-44, FADE-51).
@@ -162,7 +202,7 @@ fn missing(
             continue;
         }
         let missing = entry.missing + length;
-        if time <= 0.0 || !time::is_shorter(missing, time) {
+        if !time::is_shorter(missing, time) {
             continue;
         }
         let entry = Entry {

@@ -549,7 +549,7 @@ pub(crate) fn written(of: &Value) -> String {
     match of {
         Value::Float(x) => {
             let digits = x.to_string();
-            match digits.contains('.') {
+            match digits.contains('.') || !x.is_finite() {
                 true => digits,
                 false => digits + ".0",
             }

@@ -30,6 +30,9 @@ const PROGRAM: &str = "\
 /// The picture in the file `foto.png`.
 const PHOTO: &str = "(generate (rel 1.0) (fn [p] p.uv.x))";
 
+/// A number at which the engine stops: it holds no list of so many.
+const MANY: &str = "(float (sum (range 2000000000)))";
+
 /// How long a test waits for what is to come.
 const PATIENCE: Duration = Duration::from_secs(20);
 
@@ -251,11 +254,15 @@ fn a_program_with_an_error_waits_for_the_next() {
     );
 }
 
+/// [`PROGRAM`], at which the engine stops after a few ticks.
+fn stopping() -> String {
+    PROGRAM.replace("(* l (+", &format!("(* (if (> n 3) {MANY} l) (+"))
+}
+
 /// Where the engine stops, the next program that is saved begins, and has a recording of its own.
 #[test]
 fn after_a_stop_another_one_begins() {
-    // The engine lacks what stands in the branch, or the number leaves the finite ones there.
-    let stops = PROGRAM.replace("(* l (+", "(* (if (> n 3) (/ l 0.0) l) (+");
+    let stops = stopping();
     let mut performance = Performance::of("stops", &stops);
     performance.until(|news, _| matches!(news.last(), Some(News::Ended(_))));
     performance.saves(PROGRAM);
@@ -274,7 +281,7 @@ fn after_a_stop_another_one_begins() {
 /// Where the engine has stopped, the program can also begin anew without a change.
 #[test]
 fn a_program_begins_anew_when_asked() {
-    let stops = PROGRAM.replace("(* l (+", "(* (if (> n 3) (/ l 0.0) l) (+");
+    let stops = stopping();
     let mut performance = Performance::of("again", &stops);
     performance.until(|news, _| matches!(news.last(), Some(News::Ended(_))));
     performance.news.clear();
@@ -382,7 +389,8 @@ fn played(call: &Call, count: usize) -> Vec<Picture> {
 #[test]
 fn films_photos_and_sounds_are_there_in_every_performance() {
     let later = WITH_FILES.replace("(seconds 0.0)", "(seconds 1.0)");
-    let stops = WITH_FILES.replace("(seconds 0.0)", "(seconds (if (> n 9) (/ 0.0 0.0) 0.0))");
+    let stopping = format!("(seconds (if (> n 9) {MANY} 0.0))");
+    let stops = WITH_FILES.replace("(seconds 0.0)", &stopping);
     // Without that part of the engine nobody reads them.
     let mut without = Performance::with("no-files", WITH_FILES, true, Parts::default());
     let nothing = without.until(|_, latest| latest.is_some()).unwrap();
@@ -552,7 +560,7 @@ fn a_wall_without_new_pictures_falls_back() {
         media: Some(files),
         ..Parts::default()
     };
-    let stops = of("(if (> n 9) (/ 1.0 0.0) 1.0)");
+    let stops = of(&format!("(if (> n 9) {MANY} 1.0)"));
     let mut performance = Performance::in_mode(Mode::Show, "wall", &stops, true, parts);
     let shown = |of: &str| rehearsed(of, 1).remove(0).unwrap().rgba();
     let [white, black] =

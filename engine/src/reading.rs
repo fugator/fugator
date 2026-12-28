@@ -75,11 +75,9 @@ impl Reading {
     }
 }
 
-/// In one direction the texel that lies under the place `u`, ⌊u · n⌋ in binary32 (RASTER-61); none
-/// where the product is no finite number.
-pub(crate) fn under(u: f32, side: u32) -> Option<i64> {
-    let at = u * side as f32;
-    at.is_finite().then(|| index(at.floor()))
+/// In one direction the texel that lies under the place `u`, ⌊u · n⌋ in binary32 (RASTER-61).
+pub(crate) fn under(u: f32, side: u32) -> i64 {
+    index((u * side as f32).floor())
 }
 
 /// The number of the texel that an index in each direction means, counted along the rows and then the
@@ -97,17 +95,16 @@ pub(crate) fn texel(
     Some(texel)
 }
 
-/// The index that this whole number says: beyond the range of an `Int` its nearer end (RASTER-94).
+/// The index that this whole number says: beyond the range of an `Int` its nearer end, and 0 for NaN (RASTER-94).
 pub(crate) fn index(whole: f32) -> i64 {
     i64::from(arithmetic::whole(whole))
 }
 
 /// In one direction the texel before the place `u` and how far it is on the way to the next one:
-/// t = u · n − 0.5, i = ⌊t⌋, f = t − i, all in binary32 (RASTER-49); none where a step is no finite
-/// number.
-pub(crate) fn between(u: f32, side: u32) -> Option<(i64, f32)> {
+/// t = u · n − 0.5, i = ⌊t⌋, f = t − i, all in binary32 (RASTER-49). At infinity f is NaN (NUM-22).
+pub(crate) fn between(u: f32, side: u32) -> (i64, f32) {
     let t = u * side as f32 - 0.5;
-    t.is_finite().then(|| (index(t.floor()), t - t.floor()))
+    (index(t.floor()), t - t.floor())
 }
 
 /// `a · (1 − f) + b · f`, each step in binary32 (RASTER-49).

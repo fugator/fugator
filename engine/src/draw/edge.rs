@@ -6,6 +6,7 @@ use std::cmp::Ordering;
 use std::ops::Range;
 
 use super::tube::texels;
+use super::vector::is_finite;
 use super::view::Rays;
 
 /// A place in the space of the target: to the right and down.
@@ -117,8 +118,12 @@ impl Polygon {
             .map(|(n, side)| texels(f64::from(self.least[n]), f64::from(self.greatest[n]), side))
     }
 
-    /// The polygon with these corners, in either order; without an area it covers nothing.
+    /// The polygon with these corners, in either order; without an area, or with a corner that is not finite
+    /// (FINITE-20), it covers nothing.
     pub(super) fn new(corners: &[Place]) -> Polygon {
+        if !corners.iter().all(|&corner| is_finite(corner)) {
+            return Polygon::default();
+        }
         let edges = || {
             corners
                 .iter()
