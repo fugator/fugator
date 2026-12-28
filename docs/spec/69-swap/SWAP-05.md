@@ -182,6 +182,35 @@ Ein Loch ist kein Literal, also ist die Form mit `_` hier eine andere als die be
 (defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) s)] n))
 ```
 
+Zieht zugleich um, was im Aufruf steht, bleibt der Aufruf unverändert. `mal` steht in Fassung B in `b`, und die beiden halten 12 und 60:
+
+```fuga clean value=[20|2],[40|6],[60|12],[52|160],[102|260]
+(module haupt)
+(use a)
+(let [t (+ (prev t 0) 1)]
+  [(zaehler (mal 10)) (zaehler (mal t))])
+;; ---
+(module a)
+(defop mal [(x Int)] -> Int (* 2 x))
+(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) s)] n))
+;; === swap 3
+(module haupt)
+(use a)
+(use b)
+(use c :as y)
+(let [t (+ (prev t 0) 1)]
+  [(zaehler (mal t)) (zaehler (mal 10))])
+;; ---
+(module a)
+(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) (* 5 s))] n))
+;; ---
+(module b)
+(defop mal [(x Int)] -> Int (* 2 x))
+;; ---
+(module c)
+(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) s)] n))
+```
+
 ## Modell
 
 `assigned` führt die Schritte einer Zuordnung aus, für Instanzen ([[SWAP-04]]) wie für Formen ([[SWAP-19]]): In jedem Schritt findet, was auf beiden Seiten denselben Schlüssel hat, einander, der Reihe nach oder nur, wo es auf jeder Seite genau eines ist. `by_text` gibt die Schritte für das, was sonst nur eine Nummer unterscheidet: erst der unveränderte Aufruf, dann die Reihenfolge, beides zuerst unter dem, was in derselben Form steht ([[SWAP-20]]). `texts_of` sagt, welche Aufrufe unverändert sind. Zwei Literale vergleicht es, wo sie am selben Platz zweier Formen stehen, die bis auf ihre Literale gleich sind. Ist an diesem Platz nicht klar, ob sie zählen, gibt es eine Lesart für jede Möglichkeit, und `mated` ordnet nur zu, wo alle Lesarten dasselbe ergeben.
