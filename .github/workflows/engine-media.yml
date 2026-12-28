@@ -47,7 +47,8 @@ jobs:
     outputs:
       run: ${{ steps.passed.outputs.run }}
     steps:
-      - uses: actions/checkout@v7
+      - continue-on-error: true
+        uses: actions/checkout@v7
         with:
           sparse-checkout: .github/actions
       - id: passed
