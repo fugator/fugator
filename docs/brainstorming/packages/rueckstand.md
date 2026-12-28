@@ -499,3 +499,5 @@ SZ-06, die Zeile mit der Spur, wie sie heute dasteht:
 **Warum doch, gegen die Gegenposition oben.** Dort steht, der Hinweis träfe „fast jedes `prev` mit einem Faktor, auch wo es gewollt ist“. H1 ist enger: Es verlangt, dass der Wert in sich selbst zurückgeht und dabei kleiner wird, und genau das sieht auf jedem Schirm anders aus. Er träfe heute SZ-06, SZ-10 und 29, die ich ohnehin umschreibe, und ältere Programme des Korpus wie `projekt/szenen/sturm`.
 
 **Der Preis.** Wer nur auf einem Schirm spielt, liest einen Hinweis, der ihm nichts nützt. Mit `:rate 60` in der `Venue` ist er weg.
+
+**Berichtigung, 28.12.2026, 09:41 Uhr UTC.** Nachtrag 1 stand schon um 09:38 Uhr UTC im Dokument, nicht erst um 09:45; Karte K4 ging danach hinaus.
