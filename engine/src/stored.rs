@@ -6,7 +6,6 @@
 //! not determined where the `Stored` that reads it names another ([`SHAPES`]).
 
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::Finding;
@@ -30,7 +29,7 @@ pub(crate) struct Stored {
     /// The type after its `:type`, where that stands, and how it is written.
     pub(crate) of: Declared,
     pub(crate) written: usize,
-    pub(crate) spelled: Rc<Spelled>,
+    pub(crate) spelled: Arc<Spelled>,
     /// The expression after `:else`.
     pub(crate) start: Option<usize>,
     /// The path after `:file` (STORE-10).
@@ -63,7 +62,7 @@ impl Declarations {
 /// What lies in a `Stored`: the type as it was written where it was saved, and the value.
 #[derive(Clone, Debug)]
 pub(crate) struct Held {
-    pub(crate) of: Rc<Spelled>,
+    pub(crate) of: Arc<Spelled>,
     pub(crate) value: Arc<Value>,
 }
 
@@ -143,7 +142,7 @@ impl Store {
             sent,
             leaves,
             held: Held {
-                of: Rc::clone(&into.spelled),
+                of: Arc::clone(&into.spelled),
                 value: Arc::new(value.clone()),
             },
             size,

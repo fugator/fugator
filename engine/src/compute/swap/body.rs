@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::Side;
+use super::{Side, SideOf};
 use crate::module;
 use crate::moved::Branch;
 use crate::read::is_of_a_hold;
@@ -167,8 +167,8 @@ struct Bound<'v> {
 }
 
 /// What a body is walked with.
-pub(super) struct Walker<'v, 'c> {
-    pub(super) side: Side<'v>,
+pub(super) struct Walker<'v, 't, 'c> {
+    pub(super) side: SideOf<'v, 't>,
     /// The bindings of each form.
     pub(super) forms: &'c HashMap<usize, Vec<usize>>,
     /// Which bindings have a cell.
@@ -181,10 +181,10 @@ pub(super) struct Walker<'v, 'c> {
     pub(super) led: Led,
 }
 
-impl<'v> Walker<'v, '_> {
+impl<'t> Walker<'_, 't, '_> {
     /// The body of the expression at this node, the value of a binding that a hint names and that has this name in the new
     /// version (SWAP-37).
-    pub(super) fn walk_a_value(self, node: usize, name: &'v str) -> Body<'v> {
+    pub(super) fn walk_a_value(self, node: usize, name: &'t str) -> Body<'t> {
         let mut out = Body::default();
         let spot = Spot {
             branches: 0,
@@ -209,7 +209,7 @@ impl<'v> Walker<'v, '_> {
 
     /// The body of these expressions, each of which is this; `head` is the `defisland` or the `for-each` whose names
     /// they see.
-    pub(super) fn walk(self, head: Option<usize>, roots: &[usize], part: Part) -> Body<'v> {
+    pub(super) fn walk(self, head: Option<usize>, roots: &[usize], part: Part) -> Body<'t> {
         let mut out = Body::default();
         if let Some(head) = head {
             let part = Part::Head;
@@ -228,7 +228,7 @@ impl<'v> Walker<'v, '_> {
     }
 
     /// The body with what lies in these places, the first of which is the last one here.
-    fn walk_on(mut self, mut out: Body<'v>, mut todo: Vec<Place<'v>>) -> Body<'v> {
+    fn walk_on(mut self, mut out: Body<'t>, mut todo: Vec<Place<'t>>) -> Body<'t> {
         while let Some(place) = todo.pop() {
             if let Some(&is_a_branch) = self.led.nodes.get(&place.node) {
                 if place.part == Part::Branch && !is_a_branch {
@@ -264,7 +264,7 @@ impl<'v> Walker<'v, '_> {
     }
 
     /// Whether anything asks for this place.
-    fn is_told(&self, place: &Place<'v>) -> bool {
+    fn is_told(&self, place: &Place<'t>) -> bool {
         self.side.tree.leaf(place.node).is_none()
             || place.part != Part::Other
             || matches!(
@@ -274,13 +274,13 @@ impl<'v> Walker<'v, '_> {
     }
 
     /// The name of a binding.
-    fn name(&self, binding: &Binding) -> &'v str {
+    fn name(&self, binding: &Binding) -> &'t str {
         self.side.local(binding.name, self.by_module)
     }
 
     /// Notes a place and the names that the form there binds.
-    fn enter(&self, out: &mut Body<'v>, place: Place<'v>) -> usize {
-        let Side { tree, scoped, .. } = self.side;
+    fn enter(&self, out: &mut Body<'t>, place: Place<'t>) -> usize {
+        let SideOf { tree, scoped, .. } = self.side;
         let number = out.places.len();
         out.places.push(place);
         out.at.insert(place.node, number);
@@ -312,12 +312,12 @@ impl<'v> Walker<'v, '_> {
     /// of its own, and so is each step in which a sequence can stand, and all that lies between these.
     fn inside(
         &mut self,
-        out: &mut Body<'v>,
-        place: Place<'v>,
+        out: &mut Body<'t>,
+        place: Place<'t>,
         number: usize,
-        todo: &mut Vec<Place<'v>>,
+        todo: &mut Vec<Place<'t>>,
     ) {
-        let Side { tree, scoped, .. } = self.side;
+        let SideOf { tree, scoped, .. } = self.side;
         let (children, role) = (tree.children(place.node), &scoped.roles[place.node]);
         if matches!(role, Role::Sequence(_)) {
             return;

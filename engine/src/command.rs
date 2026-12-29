@@ -2,7 +2,7 @@
 //! an editor (ADR-0120 sentence 4). A command takes data and answers with data.
 
 use std::ops::ControlFlow;
-use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
 use crate::audio::{Microphones, Speakers};
@@ -21,8 +21,8 @@ use crate::mode::Mode;
 use crate::osc::Message;
 use crate::picture::{NO_RASTER, NO_VALUE, Picture};
 use crate::play::{
-    self, Change, Computed, Contents, Host, Incoming, New, Peripheral, Seen, Sent, Snapshot,
-    Unreadable, begins_at,
+    self, Change, Comes, Computed, Contents, Host, Incoming, Looks, New, Peripheral, Seen, Sent,
+    Snapshot, Unreadable, begins_at,
 };
 use crate::project::Project;
 use crate::shown::{readable_value, shortened_value, shown_value, tame};
@@ -331,17 +331,46 @@ fn shown(
     (shown, kept)
 }
 
-/// A hint at each source of a program whose file is missing or cannot be read (FILE-72).
-fn missing_files(project: &Project, size: Size, disk: &mut Disk) -> Vec<Finding> {
-    let mut missing = Vec::new();
-    play::sources(project.text(), size, &mut |source| {
-        if !disk.can_read(source) {
-            let code = "W-HINWEIS-24".to_string();
-            let line = source.line;
-            missing.push(Finding { code, line });
-        }
+/// A source of a program that reads from a file.
+struct Reads {
+    /// The line of its declaration.
+    line: u32,
+    of: Peripheral,
+    /// Whether that file is missing or cannot be read.
+    is_missing: bool,
+}
+
+/// The sources of a program that read from files.
+fn sources(program: &Comes<'_>, disk: &mut Disk) -> Vec<Reads> {
+    let mut sources = Vec::new();
+    program.sources(&mut |source| {
+        sources.push(Reads {
+            line: source.line,
+            of: source.of.clone(),
+            is_missing: !disk.can_read(source),
+        });
     });
-    missing
+    sources
+}
+
+/// A hint at each source whose file is missing or cannot be read (FILE-72).
+fn missing(sources: &[Reads]) -> Vec<Finding> {
+    let missing = sources.iter().filter(|source| source.is_missing);
+    let hint = |source: &Reads| Finding {
+        code: "W-HINWEIS-24".to_string(),
+        line: source.line,
+    };
+    missing.map(hint).collect()
+}
+
+/// The same hints at a program that nobody has read yet.
+fn missing_files(project: &Project, size: Size, disk: &mut Disk) -> Vec<Finding> {
+    let program = Comes {
+        text: project.text(),
+        size,
+        version: None,
+    };
+    missing(&sources(&program, disk))
 }
 
 /// These findings and those at the files of a program, each in its file.
@@ -542,6 +571,7 @@ pub fn perform_and_look(
         ticks: 0,
         performs: project.clone(),
         coming: None,
+        known: None,
         losing: None,
         network: Devices::of(project),
         disk: Disk::of(project, performance.size, performance.writes),
@@ -556,6 +586,12 @@ pub fn perform_and_look(
         failed: None,
     };
     let outcome = play::play(&program, device, &mut stage);
+    if stage.coming.take().is_some() {
+        let _ = stage.tell(Told::Kept {
+            reason: ENDED.into(),
+            findings: Vec::new(),
+        });
+    }
     let told = stage.disk.ends();
     stage.tell_all(told);
     if let Some(problem) = stage.failed {
@@ -594,6 +630,9 @@ pub const CONFIRM: &str = ";; confirm";
 /// The line that ends a performance, as the last of its ticks does: what a device waits for is said.
 pub const END: &str = ";; end";
 
+/// Why a version is not taken that was on its way when the program ended.
+pub const ENDED: &str = "the program has ended before it could take its place";
+
 /// Why a version is not taken that would lose something.
 pub const LOSS: &str = "something that the program holds would get lost";
 
@@ -625,11 +664,22 @@ struct WallClock {
 impl WallClock {
     /// This version of the program is on its way.
     fn is_for(&mut self, text: &str) {
-        let next = follows::Says::of(text);
-        if matches!(self.goes, Goes::Unread) && next.reads {
-            self.goes = Goes::With(Follows::begin());
+        let says = follows::Says::of(text);
+        let follows = (self.is_unread() && says.reads).then(Follows::begin);
+        self.is_said(says, follows);
+    }
+
+    /// The same where it is known already what it has to do with the clock, and something follows the one of the computer
+    /// if this is the first that can read it.
+    fn is_said(&mut self, next: follows::Says, follows: Option<Follows>) {
+        if let Some(follows) = follows.filter(|_| self.is_unread()) {
+            self.goes = Goes::With(follows);
         }
         self.next = Some(next);
+    }
+
+    fn is_unread(&self) -> bool {
+        matches!(self.goes, Goes::Unread)
     }
 
     /// The version that was on its way performs now, or the one before still does.
@@ -669,6 +719,14 @@ impl WallClock {
     }
 }
 
+/// What is found out about a version beside the ticks.
+struct Known {
+    clock: follows::Says,
+    /// What follows the clock of the computer, for the first version that can read it.
+    follows: Option<Follows>,
+    sources: Vec<Reads>,
+}
+
 /// Where a program performs.
 struct Stage<'s, 'k, 'l, 'h> {
     project: &'s Project,
@@ -680,8 +738,10 @@ struct Stage<'s, 'k, 'l, 'h> {
     begun: Option<Instant>,
     ticks: usize,
     performs: Project,
-    /// The version that is on its way, whether a loss is confirmed, and what is missing of its files.
-    coming: Option<(Project, bool, Vec<Finding>)>,
+    /// The version that is on its way, whether a loss is confirmed, and its sources, once they are known.
+    coming: Option<(Project, bool, Vec<Reads>)>,
+    /// Says what was found out about it beside the ticks.
+    known: Option<Receiver<Known>>,
     /// The one that was not taken because of a loss, and when that was told.
     losing: Option<(Project, Instant)>,
     network: Devices,
@@ -743,6 +803,23 @@ impl Stage<'_, '_, '_, '_> {
             message: in_part(message),
             reason: reason.to_string(),
         });
+    }
+
+    /// Takes what was found out about the version that is on its way.
+    fn hears_of_it(&mut self) {
+        let known = self.known.take().and_then(|known| known.try_recv().ok());
+        let Some(Known {
+            clock,
+            follows,
+            sources,
+        }) = known
+        else {
+            return;
+        };
+        self.clock.is_said(clock, follows);
+        if let Some(coming) = &mut self.coming {
+            coming.2 = sources;
+        }
     }
 
     fn begins_now(&mut self) {
@@ -838,8 +915,13 @@ impl Host for Stage<'_, '_, '_, '_> {
         self.clock.is_for(text);
         self.coming = Some((self.project.as_it_was(text), false, Vec::new()));
         self.changed(Change::Swapped { after: 0 }, &[]);
-        let missing = missing_files(self.project, self.performance.size, &mut self.disk);
-        self.coming = Some((self.project.clone(), self.performance.confirm, missing));
+        let program = Comes {
+            text: self.project.text(),
+            size: self.performance.size,
+            version: None,
+        };
+        let sources = sources(&program, &mut self.disk);
+        self.coming = Some((self.project.clone(), self.performance.confirm, sources));
         self.changed(change, findings);
     }
 
@@ -895,6 +977,7 @@ impl Host for Stage<'_, '_, '_, '_> {
     }
 
     fn loads(&mut self, sources: &[Peripheral]) {
+        self.hears_of_it();
         self.disk.loads(sources);
     }
 
@@ -1117,9 +1200,7 @@ impl Host for Stage<'_, '_, '_, '_> {
         match project {
             Ok(project) => {
                 let text = project.text().to_string();
-                self.clock.is_for(&text);
-                let missing = missing_files(&project, self.performance.size, &mut self.disk);
-                self.coming = Some((project, confirm, missing));
+                self.coming = Some((project, confirm, Vec::new()));
                 Some(New { text, confirm })
             }
             Err(problem) => {
@@ -1132,13 +1213,36 @@ impl Host for Stage<'_, '_, '_, '_> {
         }
     }
 
+    fn looks_at_it(&mut self) -> Option<Looks> {
+        let (says, known) = channel();
+        self.known = Some(known);
+        let mut disk = self.disk.beside(self.project);
+        let is_unread = self.clock.is_unread();
+        Some(Box::new(move |program| {
+            let clock = follows::Says::of(program.text);
+            let follows = (is_unread && clock.reads).then(|| Follows::begin().once_known());
+            // Where the performance is over no one hears it.
+            let _ = says.send(Known {
+                clock,
+                follows,
+                sources: sources(program, &mut disk),
+            });
+        }))
+    }
+
+    fn goes_on_beside(&self) -> bool {
+        true
+    }
+
     fn changed(&mut self, change: Change<'_>, findings: &[Finding]) {
-        let Some((project, confirm, mut missing)) = self.coming.take() else {
+        self.hears_of_it();
+        let Some((project, confirm, mut sources)) = self.coming.take() else {
             return;
         };
-        if self.disk.has_unreadable() {
-            missing = missing_files(&project, self.performance.size, &mut self.disk);
+        for source in &mut sources {
+            source.is_missing |= self.disk.is_unreadable(&source.of);
         }
+        let missing = missing(&sources);
         let is_swapped = matches!(change, Change::Swapped { .. });
         if !is_swapped {
             self.disk.stays();

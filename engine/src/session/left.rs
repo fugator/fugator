@@ -3,7 +3,7 @@
 //! the same as a program that plays, stops and begins again.
 
 use std::collections::BTreeSet;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::{Running, Session, TIME_VALUES, Version};
 use crate::bytes::{In, InBytes, Out, Puts, in_bytes};
@@ -128,7 +128,7 @@ impl Rest {
 impl Version<'_> {
     /// Reads what the values of this version were written as.
     fn reads<'b>(&self, bytes: &'b [u8]) -> In<'b> {
-        let names = self.scoped.types.iter().map(|of| Rc::clone(&of.names));
+        let names = self.scoped.types.iter().map(|of| Arc::clone(&of.names));
         In::of(bytes, names.collect())
     }
 

@@ -4,6 +4,7 @@
 
 use std::ops::Range;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use super::Walk;
 use super::cells::Key;
@@ -44,9 +45,9 @@ enum Gives {
     /// A raster whose texels are no records.
     Raster,
     /// A record of rasters with these fields.
-    Rasters(Rc<Names>),
+    Rasters(Arc<Names>),
     /// A raster of such records.
-    Records(Rc<Names>),
+    Records(Arc<Names>),
 }
 
 struct Field {
@@ -253,7 +254,7 @@ impl Target {
     fn new(
         size: Extent,
         far: Option<f32>,
-        (drawn, record): (&[FieldDrawn], Option<&Rc<Names>>),
+        (drawn, record): (&[FieldDrawn], Option<&Arc<Names>>),
         blend: Blend,
         empty: impl Fn(Kind) -> Data,
     ) -> Target {
@@ -269,8 +270,8 @@ impl Target {
         let gives = match record {
             _ if is_a_raster => Gives::Raster,
             // LAYER-01.
-            Some(record) if far.is_none() => Gives::Records(Rc::clone(record)),
-            _ => Gives::Rasters(Rc::new(Names {
+            Some(record) if far.is_none() => Gives::Records(Arc::clone(record)),
+            _ => Gives::Rasters(Arc::new(Names {
                 name: String::new(),
                 parts: names.collect(),
                 of: Of::Rasters,
@@ -296,7 +297,7 @@ impl Target {
             Data::Raster(rasters) => rasters[lane].clone(),
             _ => unreachable!("the checker gives a target its rasters"),
         };
-        let of_these = |names: &Rc<Names>, raster: &dyn Fn(usize) -> Raster| {
+        let of_these = |names: &Arc<Names>, raster: &dyn Fn(usize) -> Raster| {
             let names = names.parts.iter().cloned().enumerate();
             names.map(|(k, name)| (Some(name), raster(k))).collect()
         };
@@ -306,7 +307,7 @@ impl Target {
                 let whole = raster(of);
                 match whole.texels() {
                     Data::Record(record) if whole.texels().vector().is_none() => {
-                        let names = Rc::clone(record.names());
+                        let names = Arc::clone(record.names());
                         (of_these(&names, &|k| whole.part(k)), Gives::Records(names))
                     }
                     _ => (vec![(None, whole)], Gives::Raster),
@@ -314,7 +315,7 @@ impl Target {
             }
             Data::Record(record) => {
                 let fields = |k: usize| raster(&of.fields()[k]);
-                let names = Rc::clone(record.names());
+                let names = Arc::clone(record.names());
                 (of_these(&names, &fields), Gives::Rasters(names))
             }
             _ => unreachable!("the checker gives a target its rasters"),

@@ -5,7 +5,7 @@
 //! the names over values of any type of [`Generic`]: an `Option` (LIB-44) with `or-else`, and the functions over
 //! lists (LIB-46 to LIB-55).
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::Value;
 use crate::civil::WEEKDAYS;
@@ -125,8 +125,8 @@ impl Vector {
     }
 
     /// The names that its values are held with: they are records of their components (LIB-32).
-    pub(crate) fn names(self) -> Rc<Names> {
-        Rc::new(Names {
+    pub(crate) fn names(self) -> Arc<Names> {
+        Arc::new(Names {
             name: self.name().to_string(),
             parts: self.fields().iter().map(ToString::to_string).collect(),
             of: Of::Vector,
@@ -322,14 +322,14 @@ impl Spatial {
     }
 
     /// The names that its values are held with.
-    pub(crate) fn names(self) -> Rc<Names> {
+    pub(crate) fn names(self) -> Arc<Names> {
         let fields: &[&str] = match self {
             Spatial::Quat => &["w", "x", "y", "z"],
             Spatial::Pose => &["pos", "rot", "scale"],
             Spatial::Hit => &["pos", "scale"],
             Spatial::Text => &["text"],
         };
-        Rc::new(Names {
+        Arc::new(Names {
             name: self.name().to_string(),
             parts: fields.iter().map(ToString::to_string).collect(),
             of: Of::Named,

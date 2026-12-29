@@ -3,7 +3,7 @@
 //! looked at when they come, as the model does, which knows no events there.
 
 use std::collections::HashSet;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::identity::bits;
 use crate::library::{ERR, Generic, OK, Vector};
@@ -116,19 +116,19 @@ impl Declared {
             Value::Keyword(_) | Value::Id(_) => return Ok(None),
             Value::List(values) => {
                 let of = of_all(values.iter(), types)?;
-                return Ok(of.map(|of| Declared::List(Rc::new(of))));
+                return Ok(of.map(|of| Declared::List(Arc::new(of))));
             }
             Value::Pair(parts) => {
                 let of = [&parts[0], &parts[1]].map(|part| Declared::of_value(part, types));
                 let [first, second] = of;
                 let both = first?.zip(second?);
-                return Ok(both.map(|(a, b)| Declared::Pair(Rc::new([a, b]))));
+                return Ok(both.map(|(a, b)| Declared::Pair(Arc::new([a, b]))));
             }
             Value::Map(entries) => {
                 let keys = of_all(entries.iter().map(|(key, _)| key), types)?;
                 let values = of_all(entries.iter().map(|(_, value)| value), types)?;
                 let both = keys.zip(values);
-                return Ok(both.map(|(k, v)| Declared::Map(Rc::new([k, v]))));
+                return Ok(both.map(|(k, v)| Declared::Map(Arc::new([k, v]))));
             }
             Value::Case { name, payload } => match Generic::of(name) {
                 Some(of @ (Generic::Some | Generic::None | Generic::Ok | Generic::Err)) => {
@@ -136,9 +136,9 @@ impl Declared {
                         return Ok(None);
                     };
                     match of {
-                        Generic::Ok => Declared::Result(Rc::new([held, Declared::Untyped])),
-                        Generic::Err => Declared::Result(Rc::new([Declared::Untyped, held])),
-                        _ => Declared::Option(Rc::new(held)),
+                        Generic::Ok => Declared::Result(Arc::new([held, Declared::Untyped])),
+                        Generic::Err => Declared::Result(Arc::new([Declared::Untyped, held])),
+                        _ => Declared::Option(Arc::new(held)),
                     }
                 }
                 _ => return Ok(named(name)),
@@ -152,13 +152,13 @@ impl Declared {
     fn together_with(&self, other: &Declared) -> Option<Declared> {
         let two = |a: &[Declared; 2], b: &[Declared; 2]| {
             let first = a[0].together_with(&b[0])?;
-            Some(Rc::new([first, a[1].together_with(&b[1])?]))
+            Some(Arc::new([first, a[1].together_with(&b[1])?]))
         };
         Some(match (self, other) {
             (Declared::Untyped, of) | (of, Declared::Untyped) => of.clone(),
-            (Declared::List(a), Declared::List(b)) => Declared::List(Rc::new(a.together_with(b)?)),
+            (Declared::List(a), Declared::List(b)) => Declared::List(Arc::new(a.together_with(b)?)),
             (Declared::Option(a), Declared::Option(b)) => {
-                Declared::Option(Rc::new(a.together_with(b)?))
+                Declared::Option(Arc::new(a.together_with(b)?))
             }
             (Declared::Result(a), Declared::Result(b)) => Declared::Result(two(a, b)?),
             (Declared::Pair(a), Declared::Pair(b)) => Declared::Pair(two(a, b)?),

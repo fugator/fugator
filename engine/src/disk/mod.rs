@@ -13,8 +13,8 @@ mod writer;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::command::{State, Told, in_part};
@@ -48,6 +48,9 @@ const KEEPS: Duration = Duration::from_secs(2);
 /// How long the end of a run waits at most until all is written.
 const ENDS: Duration = Duration::from_secs(3);
 
+/// Of each source how its file looked, the types as which it was read, and whether it can be.
+type Known = HashMap<String, ((Look, String), bool)>;
+
 /// The files of a program that plays.
 pub(crate) struct Disk {
     /// The folder of the project; without one no file is read or written.
@@ -65,8 +68,8 @@ pub(crate) struct Disk {
     size: Size,
     /// The clock of the show.
     pub(crate) show: Show,
-    /// Of each source whose file was looked at how it looked, the types as which it was read, and whether it can be.
-    known: HashMap<String, ((Look, String), bool)>,
+    /// Of each source whose file was looked at what was found.
+    known: Arc<Mutex<Known>>,
     /// Whether the program plays already, whose ticks nothing may hold up.
     is_playing: bool,
     /// What was read for that and can be of use for the version that is to come.
@@ -302,7 +305,7 @@ impl Disk {
             media: project.media().cloned(),
             size,
             show: Show::default(),
-            known: HashMap::new(),
+            known: Arc::default(),
             is_playing: false,
             opened: Vec::new(),
             faces: HashMap::new(),
@@ -323,6 +326,16 @@ impl Disk {
             left_read: 0,
             leaves: None,
             leaves_nothing: false,
+        }
+    }
+
+    /// The same files as they are looked at beside the ticks: whether the sources of the version that comes next can be read.
+    /// What it finds out this one knows too.
+    pub(crate) fn beside(&self, project: &Project) -> Disk {
+        Disk {
+            known: Arc::clone(&self.known),
+            is_playing: self.is_playing,
+            ..Disk::of(project, self.size, false)
         }
     }
 
@@ -351,52 +364,71 @@ impl Disk {
     /// program names no file.
     pub(crate) fn can_read(&mut self, source: &play::Source<'_>) -> bool {
         let of = &source.of;
+        if media::is_one(of.kind) {
+            return self.can_read_medium(of);
+        }
         if !self.has(of) {
             return false;
         }
-        let reader = self.reader(of).ok().filter(|_| media::is_one(of.kind));
-        let look = match (&reader, self.place(of)) {
-            (Some(reader), _) => reader.look(),
-            (None, Ok(place)) if of.kind == "File" => place.look(),
+        let place = match self.place(of) {
+            Ok(place) if of.kind == "File" => place,
             _ => return true,
         };
         // A large file is not read again for each version of the program that comes.
-        let known = match &reader {
-            Some(_) => (look, format!("{of:?}")),
-            None => (look, source.types()),
-        };
-        if let Some((last, can_read)) = self.known.get(&of.name)
-            && *last == known
-        {
-            return *can_read;
+        let known = (place.look(), source.types());
+        if let Some(can_read) = self.is_known(of, &known) {
+            return can_read;
         }
-        let can_read = match reader {
-            // It takes too long beside the ticks, and will be known when the version is loaded.
-            Some(_) if self.is_playing => return true,
-            Some(reader) => {
-                let opened = reader.reads().and_then(Result::ok);
-                let can_read = opened.is_some();
-                self.opened.retain(|opened| opened.0.name != of.name);
-                let face = opened.as_ref().and_then(|of| of.medium.face());
-                self.faces
-                    .extend(face.map(|face| (of.name.clone(), face.clone())));
-                let opened = opened.filter(|_| !media::is_for_later(of));
-                self.opened
-                    .extend(opened.map(|opened| (of.clone(), look, opened)));
-                Some(can_read)
-            }
-            None => {
-                let read = self.place(of).ok().and_then(|place| place.read());
-                let Some(Ok(bytes)) = read else {
-                    return false;
-                };
-                source.takes(&bytes)
-            }
+        let Some(Ok(bytes)) = place.read() else {
+            return false;
         };
+        let can_read = source.takes(&bytes);
         if let Some(can_read) = can_read {
-            self.known.insert(of.name.clone(), (known, can_read));
+            self.knows(of, known, can_read);
         }
         can_read.unwrap_or(true)
+    }
+
+    /// The same of a picture, a film, a sound or a font.
+    fn can_read_medium(&mut self, of: &Peripheral) -> bool {
+        if !self.has(of) {
+            return false;
+        }
+        let Ok(reader) = self.reader(of) else {
+            return true;
+        };
+        let look = reader.look();
+        let known = (look, format!("{of:?}"));
+        if let Some(can_read) = self.is_known(of, &known) {
+            return can_read;
+        }
+        if self.is_playing {
+            // It takes too long beside the ticks, and will be known when the version is loaded.
+            return true;
+        }
+        let opened = reader.reads().and_then(Result::ok);
+        let can_read = opened.is_some();
+        self.opened.retain(|opened| opened.0.name != of.name);
+        let face = opened.as_ref().and_then(|of| of.medium.face());
+        self.faces
+            .extend(face.map(|face| (of.name.clone(), face.clone())));
+        let opened = opened.filter(|_| !media::is_for_later(of));
+        self.opened
+            .extend(opened.map(|opened| (of.clone(), look, opened)));
+        self.knows(of, known, can_read);
+        can_read
+    }
+
+    /// Whether the file of a source that looks so and is read as this can be, if that was found out before.
+    fn is_known(&self, of: &Peripheral, known: &(Look, String)) -> Option<bool> {
+        let all = self.known.lock().unwrap_or_else(PoisonError::into_inner);
+        let (last, can_read) = all.get(&of.name)?;
+        (last == known).then_some(*can_read)
+    }
+
+    fn knows(&self, of: &Peripheral, known: (Look, String), can_read: bool) {
+        let mut all = self.known.lock().unwrap_or_else(PoisonError::into_inner);
+        all.insert(of.name.clone(), (known, can_read));
     }
 
     /// Whether what a source reads is there and can be opened, also where the program names no file.
@@ -637,22 +669,22 @@ impl Disk {
             self.loading = None;
             for Loaded { of, what } in &self.coming {
                 if let Read::Medium(Ok((_, look, Some(read)))) = what {
-                    let known = (*look, format!("{of:?}"));
-                    self.known.insert(of.name.clone(), (known, read.is_ok()));
+                    self.knows(of, (*look, format!("{of:?}")), read.is_ok());
                 }
             }
         }
         Some(self.coming.iter().filter_map(Loaded::comes_in).collect())
     }
 
-    /// Whether one of the pictures, films, sounds and fonts that were read for the version to come cannot be read: that
-    /// was not known before.
-    pub(crate) fn has_unreadable(&self) -> bool {
+    /// Whether this picture, film, sound or font was read for the version to come and cannot be: that was not known
+    /// before.
+    pub(crate) fn is_unreadable(&self, of: &Peripheral) -> bool {
         let is_unreadable = |loaded: &Loaded| match &loaded.what {
             Read::Medium(Ok((_, _, read))) => matches!(read, Some(Err(_))),
             _ => false,
         };
-        self.coming.iter().any(is_unreadable)
+        let mut coming = self.coming.iter().filter(|loaded| loaded.of == *of);
+        coming.any(is_unreadable)
     }
 
     /// The version that was to come does not.
