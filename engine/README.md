@@ -598,9 +598,6 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
   the GPU can lie, where the text does not show that all of it is made in the body, as at `(with r :g x)` with `r` from
   outside. The body reads a single value of the GPU as its number (GPU-79), and only one that lies in a value from
   outside is one of the GPU still, which it does not compare (STATE-41);
-- `definition that wanders to another module` (#1113): a swap at which something wanders to another module and its names
-  alone do not tell so, because something else has its old name now, or because that module had the same already (SWAP-70,
-  SWAP-71): where it is an interface, or a type of which a value or a port would have to come over;
 - `side of a pool beside a hole` (#1053): a number that is counted over a pool on the GPU, where a hole behind the `:domain`
   of another pool leaves open which of the two comes there (GPU-03, GPU-61);
 - `hint for a swap` (#1057): a swap with a `Moved` that names one element of a `for-each` by its key (SWAP-42), one that
@@ -641,7 +638,8 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
     definition has the name that a `texture` or a `count` reads as a source, or a `texture` or an `audio` as a
     `Timeline` (ADR-0133), and where an island or a `Timeline` has the name of a Control and a number that this
     computes, or that a cue or a preset sets, does not fit (FIND-02; all #1097); where, in a program of several modules,
-    the type parameter of an interface has the name of a definition that its module sees (#1097); where the default of a
+    the type parameter of an interface has the name of a definition that its module sees, or the enums of two modules have a
+    case of one name that begins with a small letter (E-NAME-02; both #1097); where the default of a
     parameter leads to a call of its own operator, which the model follows also where that call gives the parameter: at a
     list in a GPU body, at an `append` or a `:key` in a program with a `range` or a `bounded`, and at the value to which a
     lamp falls back (DEFOP-33, FAIL-43, #1097); and where a raster has its size from an operator that is written wrong

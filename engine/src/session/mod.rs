@@ -37,6 +37,7 @@ use crate::read::Tree;
 use crate::row;
 use crate::sampled::Sampled;
 use crate::scope::Scoped;
+use crate::shelf::Shelf;
 use crate::sound::Sounds;
 use crate::source::{Halt, Happens, Show};
 use crate::{Input, Size, Tick, Value};
@@ -170,19 +171,35 @@ struct Session {
     sounds: Sounds,
 }
 
+/// Reads the version with this number once more, as one that comes after this other version.
+pub(crate) type Anew<'r, 'v> =
+    &'r mut dyn FnMut(usize, &Version<'v>) -> Result<Version<'v>, &'static str>;
+
+/// The versions of a program, each read as one that comes after the one before it, and which one comes when.
+pub(crate) struct Block<'r, 'v> {
+    pub(crate) versions: &'r [Version<'v>],
+    pub(crate) stages: &'r [Stage],
+    pub(crate) anew: Anew<'r, 'v>,
+}
+
 /// Computes programs without an error for each tick of the recording: the first, and then as the
 /// stages say. The ticks of `main` are those of the inputs; the other islands go along. `each`
 /// gets what `main` does in a tick as soon as it is computed, and can break the run off. `found` gets the number of the
 /// version that runs when a stage comes.
 pub(crate) fn run(
-    versions: &[Version<'_>],
-    stages: &[Stage],
+    block: Block<'_, '_>,
     inputs: &mut dyn Iterator<Item = &Input>,
     script: Vec<Happens>,
     mut by: By<'_>,
     found: &mut Vec<usize>,
     each: &mut dyn FnMut(Tick) -> ControlFlow<()>,
 ) -> Result<(), Halt> {
+    let Block {
+        versions,
+        stages,
+        anew,
+    } = block;
+    let read_again = Shelf::new();
     let (mut version, mut number) = (&versions[0], 0);
     let mut session = Session::begin(version, 0, 0, !stages.is_empty())?;
     let show = &mut session.show;
@@ -197,7 +214,7 @@ pub(crate) fn run(
         }
         if let Some(stage) = stages.next_if(|stage| stage.after < wanted) {
             found.push(number);
-            let to = &versions[stage.version];
+            let mut to = &versions[stage.version];
             let changes = match stage.kind {
                 Kind::Swap => true,
                 // Then a swap leads to the version the host starts with, if it is another one
@@ -208,6 +225,10 @@ pub(crate) fn run(
                 }
             };
             if changes {
+                // Where a swap was refused it comes after another version than the one before it in the text.
+                if version.has_what_wanders_to(to) {
+                    to = read_again.keep(anew(stage.version, version)?);
+                }
                 // As where a program plays, so that this shows what comes of it there.
                 let mut ahead = swap::ahead([version, to]);
                 if let Some(after) = session.swapped([version, to], stage.confirm, &mut ahead)? {

@@ -3,30 +3,33 @@
 //! compares the code of two versions with those of the operators.
 //!
 //! Where another operator has the old name of one, where several of the same code wander, and where the other module had it
-//! already, names alone do not tell that: the swap gives them one ([`Kin`]). The values of a run cannot change the names of
-//! their types so, and the swap stops where it would have to bring one over whose type is called otherwise then
-//! ([`Twins`]), and at an interface of which one of these holds.
+//! already, names alone do not tell that: the swap gives them one ([`Kin`]). A value of a type of which one of the last two
+//! holds keeps the name that it has: no rule says which one of the new version it is, and there its cell has another type
+//! (SWAP-70).
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::{NEW, OLD, Side};
-use crate::module::{self, Called, Modules, Twins};
-use crate::part::WANDERED;
+use crate::module::{self, Called, Modules};
 use crate::read::Tree;
 use crate::scope::declared_name;
-
-/// The definitions of types, of which values hold the names.
-const TYPES: [&str; 2] = ["defrecord", "defenum"];
-const OTHERS: [&str; 2] = ["defop", "definterface"];
 
 /// With more pairs than that nothing is found: so many definitions of one text are none of a show.
 const MOST_PAIRS: usize = 1 << 14;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum What {
+    /// A record or an enum, of which values hold the names.
+    Type,
+    Operator,
+    Interface,
+}
+
 /// A definition whose code another module may hold.
 struct Definition<'t> {
     node: usize,
-    is_a_type: bool,
+    what: What,
     /// The names it gives as they stand in the tree: its own, those of the cases of an enum and of the methods of an
     /// interface.
     names: Vec<&'t str>,
@@ -46,10 +49,12 @@ fn definitions<'t>(tree: &Tree<'t>, told: impl Fn(&'t str) -> Cow<'t, str>) -> V
             return None;
         };
         let head = tree.leaf(head)?;
-        let is_a_type = TYPES.contains(&head);
-        if !is_a_type && !OTHERS.contains(&head) {
-            return None;
-        }
+        let what = match head {
+            "defrecord" | "defenum" => What::Type,
+            "defop" => What::Operator,
+            "definterface" => What::Interface,
+            _ => return None,
+        };
         let mut names = vec![tree.leaf(name)?];
         if matches!(head, "defenum" | "definterface") {
             let each = parts.iter().filter_map(|&part| tree.call_of(part)?.first());
@@ -60,7 +65,7 @@ fn definitions<'t>(tree: &Tree<'t>, told: impl Fn(&'t str) -> Cow<'t, str>) -> V
         let words = words.map(|word| told(module::before_its_fields(word).0).into_owned());
         Some(Definition {
             node: top,
-            is_a_type,
+            what,
             told: names.iter().map(|name| told(name).into_owned()).collect(),
             names,
             code: tree.text_as(top, code),
@@ -105,10 +110,14 @@ fn same(old: &[Definition<'_>], new: &[Definition<'_>]) -> Vec<[usize; 2]> {
     }
 }
 
+fn is_called_so(old: &[Definition<'_>], new: &[Definition<'_>], [a, b]: [usize; 2]) -> bool {
+    old[a].told[0] == new[b].told[0]
+}
+
 /// Those of these pairs whose names differ, of which neither one is the same as before under its own name.
 fn gone(old: &[Definition<'_>], new: &[Definition<'_>], pairs: &[[usize; 2]]) -> Vec<[usize; 2]> {
-    let is_called_so = |&&[a, b]: &&[usize; 2]| old[a].told[0] == new[b].told[0];
-    let stay: Vec<[usize; 2]> = pairs.iter().filter(is_called_so).copied().collect();
+    let stay = pairs.iter().filter(|&&of| is_called_so(old, new, of));
+    let stay: Vec<[usize; 2]> = stay.copied().collect();
     let stays = |side: usize| stay.iter().map(|of| of[side]).collect::<HashSet<_>>();
     let [here, there] = [stays(0), stays(1)];
     let gone = pairs
@@ -119,7 +128,7 @@ fn gone(old: &[Definition<'_>], new: &[Definition<'_>], pairs: &[[usize; 2]]) ->
 
 /// What the run calls the definitions of a version that comes after another one: each in its tree, the new one as it
 /// stands in the text.
-pub(crate) fn called([(was, before), (is, now)]: [(&Tree<'_>, &Modules); 2]) -> (Called, Twins) {
+pub(crate) fn called([(was, before), (is, now)]: [(&Tree<'_>, &Modules); 2]) -> Called {
     let known = &before.called;
     if !before.are_many() && !now.are_many() && known.is_empty() {
         return Default::default();
@@ -134,7 +143,7 @@ pub(crate) fn called([(was, before), (is, now)]: [(&Tree<'_>, &Modules); 2]) -> 
     let mut names: HashMap<&str, String> = HashMap::new();
     for of in definitions(is, |word| word.into()) {
         for name in of.names {
-            let known = match of.is_a_type {
+            let known = match of.what == What::Type {
                 true => &known.types,
                 false => &known.others,
             };
@@ -155,7 +164,7 @@ pub(crate) fn called([(was, before), (is, now)]: [(&Tree<'_>, &Modules); 2]) -> 
     for &[a, b] in &pairs {
         let is_the_only_one = pairs.iter().filter(|of| of[0] == a || of[1] == b).count() == 1;
         let (a, b) = (&old[a], &new[b]);
-        if !is_the_only_one || !a.is_a_type && !can_be_told(is, &new, (a, b)) {
+        if !is_the_only_one || a.what != What::Type && !can_be_told(is, &new, (a, b)) {
             continue;
         }
         let its = a
@@ -163,7 +172,7 @@ pub(crate) fn called([(was, before), (is, now)]: [(&Tree<'_>, &Modules); 2]) -> 
             .iter()
             .copied()
             .zip(a.told.iter().map(String::as_str));
-        let its = its.map(|(name, told)| if a.is_a_type { name } else { told });
+        let its = its.map(|(name, told)| if a.what == What::Type { name } else { told });
         kept.extend(b.names.iter().copied().zip(its));
     }
     let taken: HashSet<Cow<'_, str>> = kept.values().map(|name| module::told(name)).collect();
@@ -180,7 +189,7 @@ pub(crate) fn called([(was, before), (is, now)]: [(&Tree<'_>, &Modules); 2]) -> 
                 None if taken.contains(&module::told(now)) => module::free(name, is_taken),
                 None => now.clone(),
             };
-            let (called, is_as_ever) = match of.is_a_type {
+            let (called, is_as_ever) = match of.what == What::Type {
                 true => (&mut out.types, now == name),
                 false => (&mut out.others, module::told(&now) == module::told(name)),
             };
@@ -189,27 +198,11 @@ pub(crate) fn called([(was, before), (is, now)]: [(&Tree<'_>, &Modules); 2]) -> 
             }
         }
     }
-    let there: HashSet<&String> = new.iter().flat_map(|of| &of.told).collect();
-    let into = into(&old, &new, &all, |of| !there.contains(&of.told[0]));
-    let mut twins = Twins::default();
-    for [a, b] in [&pairs[..], &into].concat() {
-        let (a, b) = (&old[a], &new[b]);
-        let names = a.names.iter().zip(&b.names).filter(|_| a.is_a_type);
-        for (&was, &is) in names {
-            let is = out.types.get(is).map_or(is, String::as_str);
-            let one = twins[NEW].get(is).or(twins[OLD].get(was));
-            let one = one.map_or(was, String::as_str).to_string();
-            if was != is || twins[NEW].contains_key(is) {
-                twins[OLD].insert(was.to_string(), one.clone());
-                twins[NEW].insert(is.to_string(), one);
-            }
-        }
-    }
-    (out, twins)
+    out
 }
 
-/// Those of these pairs of which the first one is gone and only one other module has it, where it was already, and that one
-/// with itself (SWAP-71).
+/// Those of these pairs of which the first one is gone, or one of its names, and only one other module has it, where it was
+/// already, and that one with itself (SWAP-71).
 fn into(
     old: &[Definition<'_>],
     new: &[Definition<'_>],
@@ -220,7 +213,7 @@ fn into(
     for of in pairs {
         *often.entry(of[OLD]).or_default() += 1;
     }
-    let is_called_so = |[a, b]: [usize; 2]| old[a].told[0] == new[b].told[0];
+    let is_called_so = |of| is_called_so(old, new, of);
     let stay: HashMap<usize, usize> = pairs
         .iter()
         .filter(|&&of| is_called_so(of))
@@ -253,66 +246,176 @@ fn can_be_told(
     !unmarked.any(|name| declared.contains(name))
 }
 
-/// The operators that go on under one name though the two versions call them otherwise (SWAP-71): what the names alone do
-/// not tell, since another one has the old name, or several have the same code.
+/// Operators, by their numbers, and names of types and interfaces.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Left {
+    pub(super) operators: BTreeSet<usize>,
+    pub(super) words: BTreeSet<String>,
+}
+
+impl Left {
+    pub(super) fn is_empty(&self) -> bool {
+        self.operators.is_empty() && self.words.is_empty()
+    }
+}
+
+/// By which name something goes in the code of a version.
+#[derive(Clone, Debug)]
+struct GoesBy {
+    one: String,
+    /// Whether it is another word behind a prefix, as every name of a program is (MOD-21). The model gives an interface its
+    /// old name where no other one of the same code has wandered, and all else here a name without a prefix.
+    with_a_prefix: bool,
+}
+
+/// The definitions that go on under one name though the two versions call them otherwise (SWAP-70, SWAP-71): what the names
+/// alone do not tell, since another one has the old name, or several have the same code; and an operator of which that is
+/// so only since it stands behind a prefix in one of the versions and without one in the other.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Kin {
     /// For each of them in a version the one of the new version by whose name it goes, by their numbers.
     pub(super) alike: [BTreeMap<usize, usize>; 2],
+    /// The names of the types and interfaces in a version, and of their cases and methods, each with the one of the new
+    /// version by which it goes.
+    words: [BTreeMap<String, GoesBy>; 2],
     /// Those of the old version whose name another one has now: the calls that are left go by that.
-    pub(super) left: BTreeSet<usize>,
-    /// The types that are the same though the run calls them otherwise.
-    pub(super) types: Twins,
+    pub(super) left: Left,
 }
 
 impl Kin {
-    /// Those of these versions; or the reason to stop: an interface has wandered that the new version does not call as before.
-    pub(super) fn of(sides: [Side<'_>; 2]) -> Result<Kin, &'static str> {
+    /// Those of these versions.
+    pub(super) fn of(sides: [Side<'_>; 2]) -> Kin {
         let mut out = Kin::default();
         let is_alone = |side: &Side<'_>| !side.modules.are_many() && side.modules.called.is_empty();
         if sides.iter().all(is_alone) {
-            return Ok(out);
+            return out;
         }
-        let all = sides.map(|side| definitions(side.tree, |word| side.modules.told(word)));
+        let numbers = sides.map(|side| {
+            let defops = side.scoped.defops.iter().enumerate();
+            let defops = defops.map(|(k, defop)| (defop.node, k));
+            defops.collect::<HashMap<usize, usize>>()
+        });
+        // An operator has the name of the text here, whatever the run calls it.
+        let all = sides.map(|side| {
+            let tops = side.tree.tops().iter();
+            let names = tops.filter(|&&top| side.tree.head(top) == Some("defop"));
+            let names = names.filter_map(|&top| side.tree.leaf(*side.tree.call_of(top)?.get(1)?));
+            let names: HashSet<&str> = names.collect();
+            definitions(side.tree, |word| match names.contains(word) {
+                true => module::told(word),
+                false => side.modules.told(word),
+            })
+        });
         let [old, new] = &all;
         let pairs = same(old, new);
         let went = gone(old, new, &pairs);
-        // What has its name in the text now may be called otherwise by the run. An operator has that name in the tree, too.
-        let there = new.iter().filter(|of| !of.is_a_type);
-        let there = there.map(|of| &of.names[0]);
-        let there: HashSet<Cow<'_, str>> = there.map(|name| module::told(name)).collect();
-        let is_there = |of: &Definition<'_>| there.contains(&module::told(of.names[0]));
-        let into = into(old, new, &pairs, |of| !is_there(of));
-        let mut alike = [&went[..], &into].concat();
-        alike.retain(|of| !old[of[OLD]].is_a_type);
-        let operator = |side: usize, of: usize| {
-            let mut defops = sides[side].scoped.defops.iter();
-            let found = defops.position(|defop| defop.node == all[side][of].node);
-            found.ok_or(WANDERED)
+        let there: HashSet<&String> = new.iter().flat_map(|of| &of.told).collect();
+        let is_there = |of: &Definition<'_>, k: usize| there.contains(&of.told[k]);
+        let into = into(old, new, &pairs, |of| match of.what {
+            What::Operator => !is_there(of, 0),
+            What::Type | What::Interface => (0..of.told.len()).any(|k| !is_there(of, k)),
+        });
+        // Whether this name of such a pair is gone, or one that goes by it.
+        let goes_into = |[a, b]: [usize; 2], k: usize| {
+            let mut gone = into.iter().filter(|&&of| {
+                let is_from_there = !is_called_so(old, new, of);
+                of[NEW] == b && is_from_there && (of[OLD] == a || old[a].told[k] == new[b].told[k])
+            });
+            gone.any(|of| !is_there(&old[of[OLD]], k))
         };
+        let alike = [&went[..], &into].concat();
         for &[a, b] in &alike {
             let of_the_same = alike.iter().filter(|of| of[OLD] == a).map(|of| of[NEW]);
-            let name = operator(NEW, of_the_same.min().unwrap_or(b))?;
-            let [a_now, b_now] = [operator(OLD, a)?, operator(NEW, b)?];
+            let name = of_the_same.min().unwrap_or(b);
+            let is_gone = went.contains(&[a, b]);
+            if old[a].what != What::Operator {
+                let the_same = went.iter().filter(|of| of[OLD] == a || of[NEW] == b);
+                let is_the_only_one = the_same.count() == 1;
+                let names = old[a].told.iter().zip(&new[b].told).zip(&new[name].told);
+                for (k, ((was, is), one)) in names.enumerate() {
+                    if !is_gone && !goes_into([a, b], k) {
+                        continue;
+                    }
+                    let goes_by = GoesBy {
+                        one: one.clone(),
+                        with_a_prefix: is_the_only_one,
+                    };
+                    out.words[OLD].insert(was.clone(), goes_by.clone());
+                    out.words[NEW].insert(is.clone(), goes_by);
+                    // The model gives the only one its old name, and none to another.
+                    if is_gone && !is_the_only_one && there.contains(was) {
+                        out.left.words.insert(was.clone());
+                    }
+                }
+                continue;
+            }
+            let both = [(OLD, a), (NEW, b)];
+            let is_told = {
+                let [was, is] =
+                    both.map(|(side, of)| sides[side].modules.told(all[side][of].names[0]));
+                was == is
+            };
+            if is_gone
+                && is_told
+                && !is_written_otherwise(both.map(|(side, of)| (sides[side].tree, &all[side][of])))
+            {
+                continue;
+            }
+            let number = |side: usize, of: usize| numbers[side].get(&all[side][of].node).copied();
+            let [a_now, b_now] = both.map(|(side, of)| number(side, of));
+            let (Some(a_now), Some(b_now), Some(name)) = (a_now, b_now, number(NEW, name)) else {
+                continue;
+            };
             out.alike[OLD].insert(a_now, name);
             out.alike[NEW].insert(b_now, name);
-            if went.contains(&[a, b]) && is_there(&old[a]) {
-                out.left.insert(a_now);
+            if is_gone && there.contains(&old[a].told[0]) {
+                out.left.operators.insert(a_now);
             }
         }
-        out.types = sides[NEW].modules.twins.clone();
-        Ok(out)
+        out
     }
 
     pub(super) fn is_empty(&self) -> bool {
-        self.alike[OLD].is_empty() && self.types[OLD].is_empty()
+        self.alike[OLD].is_empty() && self.words[OLD].is_empty()
     }
 
-    /// What stands in the code of a version for this word, where that is the name of a type with a twin.
-    pub(super) fn of_a_type(&self, side: usize, word: &str) -> Option<String> {
-        let (name, fields) = module::before_its_fields(word);
-        let one = self.types[side].get(name)?;
-        // No text of a program has a space before it.
-        Some(format!(" {one}{fields}"))
+    pub(super) fn has_words(&self) -> bool {
+        !self.words[OLD].is_empty()
     }
+
+    /// What stands in the code of a version for this word, where that is the name of a type or of an interface that goes by
+    /// another one, but for these.
+    pub(super) fn word(
+        &self,
+        side: Side<'_>,
+        at: usize,
+        node: usize,
+        but_for: &Left,
+    ) -> Option<String> {
+        let (name, fields) = module::before_its_fields(side.tree.leaf(node)?);
+        let name = side.modules.told(name);
+        let GoesBy { one, with_a_prefix } = self.words[at].get(&*name)?;
+        if but_for.words.contains(&*name) {
+            return None;
+        }
+        // No text of a program has a space before it.
+        let word = format!(" {one}{fields}");
+        Some(match with_a_prefix {
+            true => side.tree.word_as_code(node, word.into()).into_owned(),
+            false => word,
+        })
+    }
+}
+
+/// Whether one of these versions names this operator behind a prefix, and the other one without.
+fn is_written_otherwise(both: [(&Tree<'_>, &Definition<'_>); 2]) -> bool {
+    let [old, new] = both.map(|(tree, of)| {
+        let name = tree.children(of.node)[1];
+        let mut has = [false; 2];
+        for (_, is_behind_one) in tree.named(of.names[0]).filter(|&(node, _)| node != name) {
+            has[usize::from(is_behind_one)] = true;
+        }
+        has
+    });
+    old[0] && new[1] || old[1] && new[0]
 }

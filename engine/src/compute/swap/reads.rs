@@ -3,12 +3,13 @@
 //! code of a version is another one in each pair of bodies, by the hints that can be seen from there.
 
 use std::borrow::Cow;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use super::forms::{Version, VersionOf};
 use super::guide::{Reads, Seen, WHOLE};
 use super::hints::{Into, Start};
+use super::wander::Left;
 use super::{NEW, NO_CALL, OLD, Swap};
 use crate::scope::Role;
 
@@ -66,7 +67,7 @@ impl<'v> Swap<'v, '_> {
                 self.tells_the_operators(side, &mut told, &hints.kin.left);
                 self.plain.versions[side].code_with(self.codes, &told)
             });
-            self.tells_the_operators(side, &mut told, &BTreeSet::new());
+            self.tells_the_operators(side, &mut told, &Left::default());
             let version = self.told_as(side, &told, number);
             VersionOf { left, ..version }
         });
@@ -114,7 +115,7 @@ impl<'v> Swap<'v, '_> {
                 &others,
                 &mut told,
             );
-            self.tells_the_operators(side, &mut told, &BTreeSet::new());
+            self.tells_the_operators(side, &mut told, &Left::default());
             self.told_as(side, &told, 1)
         });
         let versions = Rc::new(versions);
@@ -283,24 +284,20 @@ impl<'v> Swap<'v, '_> {
         }
     }
 
-    /// Notes the names of the operators that are the same under two names (SWAP-43, SWAP-71), but for these.
-    fn tells_the_operators(
-        &self,
-        side: usize,
-        told: &mut HashMap<usize, String>,
-        but_for: &BTreeSet<usize>,
-    ) {
+    /// Notes the names of what is the same under two names (SWAP-43, SWAP-70, SWAP-71), but for these.
+    fn tells_the_operators(&self, side: usize, told: &mut HashMap<usize, String>, but_for: &Left) {
         let version = self.versions[side].side;
         let hints = &self.guides.hints;
-        if !hints.kin.types[side].is_empty() {
-            for node in 0..version.scoped.roles.len() {
-                let word = version.tree.leaf(node);
-                let word = word.and_then(|word| hints.kin.of_a_type(side, word));
-                told.extend(word.map(|word| (node, word)));
-            }
+        if hints.kin.has_words() {
+            let locals = version.locals();
+            let nodes = (0..version.scoped.roles.len()).filter(|node| !locals.contains(node));
+            told.extend(
+                nodes
+                    .filter_map(|node| Some((node, hints.kin.word(version, side, node, but_for)?))),
+            );
         }
         let defops = 0..version.scoped.defops.len();
-        let defops = defops.filter(|defop| !but_for.contains(defop));
+        let defops = defops.filter(|defop| !but_for.operators.contains(defop));
         let same: HashMap<usize, usize> = defops
             .filter_map(|defop| Some((defop, hints.goes_by(side, defop)?)))
             .collect();
