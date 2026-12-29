@@ -184,7 +184,7 @@ impl<'t> Walk<'t, '_, '_> {
         let loops = declared.says(self.tree, ":loop", "true");
         let content = match active.contains(&true) {
             true => self.content_of(of),
-            false => self.turn.content(self.scoped, of),
+            false => self.turn.reads_content(self.scoped, of),
         };
         let content = content.as_ref();
         let lanes = active.len();
@@ -238,7 +238,7 @@ impl<'t> Walk<'t, '_, '_> {
 
     /// What stands in the file of this source. Where nothing does yet, someone is to open it.
     pub(super) fn content_of(&self, of: usize) -> Option<Arc<Medium>> {
-        let content = self.turn.content(self.scoped, of);
+        let content = self.turn.reads_content(self.scoped, of);
         if content.is_none() {
             self.turn.post.asked.borrow_mut().insert(of);
         }
@@ -500,7 +500,7 @@ impl Builder<'_, '_, '_, '_> {
             return Err(NO_KERNEL);
         }
         let of = reads.of.expect("the checker saw the source");
-        let content = walk.turn.content(walk.scoped, of);
+        let content = walk.turn.reads_content(walk.scoped, of);
         if content.is_none() {
             walk.turn.post.asked.borrow_mut().insert(of);
         }

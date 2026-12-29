@@ -942,6 +942,14 @@ impl Host for Stage<'_, '_, '_, '_> {
         self.tell_all(told.into_iter().collect());
     }
 
+    fn notes(&mut self, tick: Vec<u8>) {
+        self.disk.notes(tick);
+    }
+
+    fn stands(&mut self) {
+        self.disk.stands();
+    }
+
     fn keeps(&mut self, files: Vec<File>) {
         let told = self.disk.stores(files);
         self.tell_all(told.into_iter().collect());

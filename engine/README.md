@@ -1381,14 +1381,22 @@ something sets it.
   more than two seconds, as it mostly is with such a block at 44 100 Hz, all islands begin anew, and the command says so
   (`missed`).
 - It lies beside the program in the hidden folder `.fugator/snapshots`, for each program under the name of its file, in
-  three files by turns, so that one is always whole. It is written behind each tick of `show` as long as it is small.
-  One that is larger than 32 kB takes a tick for each 32 kB, so that no more than 4 MB go to the disk in a second: 1 MB
-  goes there four times in a second, and with the end of a run in any case. Every ten seconds the last one is brought
-  onto the disk itself. So a crash of the engine loses the last tick or two of a small state, and one of the computer
-  up to ten seconds. The island computes them once more, with what comes in then, and what they had sent it sends again.
-  And a `Stored` that is saved again and again is written once a second, so that after a crash it can be that much
-  behind the island. A journal of what came in is still to come, with which neither happens (STORE-27, #1049). With the
-  end of a run all of it is written.
+  four files by turns, so that one is always whole. It is written behind each tick of `show` as long as it is small. One
+  that is larger than 32 kB is written down more rarely, once in a second or, from 4 MB on, a tick for each 32 kB, so that
+  a disk has no more than 4 MB to do in a second. Between two of these a journal goes behind the last one (STORE-22,
+  STORE-27): what the island has read in each tick from ports, devices, the wall clock and each `Stored`, where that has
+  changed. The next start computes these ticks once more with it, to the same bit, and sends nothing of them.
+- So where the engine breaks off, an island goes on with the tick behind its last one, and what it had sent it does not
+  send again. Before a message goes out the tick waits until its journal is written, for two milliseconds at most: a disk
+  that takes longer holds nothing up, and then what is still on its way to it can be lost. Of the messages of one tick
+  some can have gone out and others not. A journal takes no more than the state itself: where an island reads more than
+  that in a second, or what stands in the file of a sound or a film, the state goes there as often as the disk has time,
+  and after a crash the ticks since then are computed anew, with what comes in then.
+- Every ten seconds the last file is brought onto the disk itself, beside the ticks. So when the computer breaks off, up to
+  ten seconds are lost, and an island computes them anew.
+- What was saved into a `Stored` within the last ten seconds stands there, too, as its own file is written once a second
+  where it is saved again and again: after a crash it holds what the last tick has saved, and that comes into its file with
+  the first tick (STORE-28). With the end of a run all of it is written.
 - What lies there is the state as the engine has it, to the bit. Only the same engine reads it: another version begins
   these islands anew and says so for each (`missed`). What is to outlive that belongs into a `Stored`. The islands begin
   anew, too, with another `--size`, where nothing whole lies there, and one that holds a text set in a font or what

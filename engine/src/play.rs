@@ -234,6 +234,8 @@ pub struct Snapshot {
     pub text: Arc<str>,
     /// How they stand. Only the engine that has written it can read it.
     pub state: Vec<u8>,
+    /// What each tick of the island `show` since then has said of theirs, in its order ([`Host::notes`]).
+    pub journal: Vec<Vec<u8>>,
 }
 
 impl Snapshot {
@@ -307,6 +309,14 @@ pub trait Host {
     /// The next start is to find this; none where nothing goes on over a restart any more. It is said behind the ticks that
     /// change it, for a large one only now and then, and at the end of the run.
     fn snaps(&mut self, _snapshot: Option<Snapshot>) {}
+
+    /// With this the next start computes once more what the islands have computed in this tick of `show`. It goes behind all
+    /// that was said so since the last snapshot, which is too large to be written down behind each tick.
+    fn notes(&mut self, _tick: Vec<u8>) {}
+
+    /// Now messages go out that no start is to send once more: a host that keeps what the program leaves waits, for as long
+    /// as a tick has time for it, until what it was told last stands where the next start finds it.
+    fn stands(&mut self) {}
 
     /// These files are to stand in the data folder from now on, so that the program finds there what was saved last. It is
     /// said behind the ticks that save something.

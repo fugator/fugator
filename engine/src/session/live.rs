@@ -7,9 +7,10 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use super::beside::Beside;
-use super::left::{GoesOn, Left, NOT_TOGETHER, UNKEPT};
-use super::swap;
+use super::leaves::Leaves;
+use super::left::{GoesOn, NOT_TOGETHER, UNKEPT};
 use super::{Given, Out, Running, Session, Ticked, Told, Version};
+use super::{again, swap};
 use crate::compute::Ahead;
 use crate::desk::Source;
 use crate::device::{self, CAMERA_FILL, Declaration, Ports, Shows};
@@ -113,85 +114,6 @@ struct Waiting<'v> {
     loaded: Option<Vec<Incoming>>,
 }
 
-/// How many bytes of what the islands leave to the next start a tick of `show` has time for: what is larger is written
-/// down more rarely, so that it takes a tick neither long nor often, and a disk not much more than 4 MB in a second.
-const EACH: usize = 1 << 15;
-
-/// How many ticks of `show` there are in a second.
-const SECOND_OF_SHOW: u64 = 120;
-
-/// What of a run the next start is to find.
-#[derive(Default)]
-struct Leaves {
-    /// Whether the version has islands that go on over a restart; none before that has been looked at.
-    is_any: Option<bool>,
-    text: Arc<str>,
-    /// Before which tick of `show` that was written down last, and how many ticks of these islands had begun then.
-    last: Option<(u64, u64)>,
-    /// How many bytes it took.
-    size: usize,
-    /// The tick of `show` from which on it is time again.
-    due: u64,
-    /// The islands of which the host was told that their state is not kept.
-    unkept: HashSet<String>,
-}
-
-impl Leaves {
-    fn of(text: &str) -> Leaves {
-        Leaves {
-            text: Arc::from(text),
-            ..Leaves::default()
-        }
-    }
-
-    /// Another version performs from now on.
-    fn is_of(&mut self, text: &str) {
-        self.text = Arc::from(text);
-        (self.is_any, self.last, self.due) = (None, None, 0);
-    }
-
-    /// Tells the host what there is to find where the run stops now, before this tick of `show`, if it is time for that or
-    /// the run is over.
-    fn tell(
-        &mut self,
-        host: &mut dyn Host,
-        (session, version): (&Session, &Version<'_>),
-        k: u64,
-        is_over: bool,
-    ) {
-        let is_any = *self.is_any.get_or_insert_with(|| {
-            let is_any = version.to_resume().next().is_some();
-            if !is_any {
-                host.snaps(None);
-            }
-            is_any
-        });
-        if !is_any {
-            return;
-        }
-        let begun = session.resuming(version).map(|island| island.begun).sum();
-        let is_time = self.last.is_none_or(|(last, before)| match is_over {
-            true => last < k,
-            // Where no tick began, only the show time has gone on.
-            false => self.due <= k && (before != begun || last + SECOND_OF_SHOW <= k),
-        });
-        if !is_time {
-            return;
-        }
-        let at = Clock::SHOW.begins(k);
-        let Left { state, unkept } = session.leaves(version, at, self.size);
-        for (island, why) in unkept {
-            if self.unkept.insert(island.to_string()) {
-                host.forgets(island, why);
-            }
-        }
-        (self.last, self.size) = (Some((k, begun)), state.len());
-        self.due = k + (state.len() / EACH) as u64;
-        let text = Arc::clone(&self.text);
-        host.snaps(Some(Snapshot { text, state }));
-    }
-}
-
 /// What goes out to the devices of the host.
 struct GoesOut {
     heard: Vec<(String, Played)>,
@@ -267,7 +189,7 @@ fn begins_again<'v>(
         false => Some(loads(&left.text, After::Run(called))?),
     };
     let of = before.as_ref().unwrap_or(version);
-    let after = Session::after(of, &left.state, |run| kept.run_after(run))?;
+    let after = Session::after(of, left, |run| kept.run_after(run), by.again())?;
     let GoesOn {
         mut session,
         islands,
@@ -346,6 +268,12 @@ fn plays<'s, 'v: 's, 'l: 's>(
         let Some(left) = host.snapshot() else {
             break None;
         };
+        // What was saved last may not have come into its file; what was set aside is older than what lies there.
+        if let Ok(left) = &left
+            && why.is_none()
+        {
+            kept.comes_back(again::saved(left));
+        }
         let by = (by.again(), host.confirms());
         match left.and_then(|left| begins_again(&version, &left, &mut kept, by, &at_once)) {
             Ok(goes_on) => break Some(goes_on),
@@ -571,7 +499,7 @@ fn plays<'s, 'v: 's, 'l: 's>(
         }
         done = from + k + 1;
         if host.keeps_snapshots() {
-            leaves.tell(host, (&session, &version), done, false);
+            leaves.tell(host, (&mut session, &version), &kept, done);
         }
         if !ticks.is_empty() && host.looks() {
             host.sees(session.seen(&version));
@@ -603,7 +531,11 @@ fn plays<'s, 'v: 's, 'l: 's>(
         host.shines(session.lights.falls(), &lights);
         let out = out.unwrap_or_default();
         let at = Clock::SHOW.time(from + k);
-        version.goes_out(out, begins, at).tell(host);
+        let out = version.goes_out(out, begins, at);
+        if !out.sent.is_empty() {
+            host.stands();
+        }
+        out.tell(host);
         if waiting.is_none()
             && !loads.is_busy()
             && let Some(new) = host.changes()
@@ -651,7 +583,7 @@ fn plays<'s, 'v: 's, 'l: 's>(
         k += 1;
     }
     if host.keeps_snapshots() && done > from {
-        leaves.tell(host, (&session, &version), done, true);
+        leaves.ends(host, (&mut session, &version), &kept, done);
     }
     Ok(())
 }

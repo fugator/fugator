@@ -2,15 +2,18 @@
 //! goes on after it (STORE-23). It is written as bytes, for a rehearsal with a line `;; === restart k`, too: so that shows
 //! the same as a program that plays, stops and begins again.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;
 
 use super::{Running, Session, TIME_VALUES, Version};
-use crate::bytes::{In, InBytes, Out, Puts, in_bytes};
+use crate::bytes::{In, InBytes, Out, Puts, in_bytes, puts_all};
 use crate::compute::Cells;
 use crate::earlier::Before;
 use crate::island::Clock;
+use crate::kept::Saved;
+use crate::kernel::By;
 use crate::module::Called;
+use crate::play::Snapshot;
 use crate::port::{Outside, Owner, Post};
 use crate::{Size, Value};
 
@@ -30,10 +33,11 @@ pub(super) const NOT_TOGETHER: &str =
 in_bytes!(Size: 0 Of(width, height), 1 Without, 2 Unknown);
 
 /// What stands before all islands: the size, the number of the run, the time, and what it calls what wandered from one
-/// module to another ([`Called`]).
+/// module to another ([`Called`]). Behind it stands what was saved not long ago ([`Saved`]).
 type Head = ((Size, (u64, i128)), [BTreeMap<String, String>; 2]);
 
 /// An island as the run before has left it.
+#[derive(Clone)]
 pub(super) struct Rest {
     name: String,
     /// How many of its ticks have begun, and how many it has computed.
@@ -47,6 +51,8 @@ pub(super) struct Rest {
 /// What a run leaves that stops now.
 pub(super) struct Left<'s> {
     pub(super) state: Vec<u8>,
+    /// The numbers of the islands whose state stands there.
+    pub(super) islands: HashSet<usize>,
     /// The islands whose state the engine does not keep, each with the reason: they begin anew.
     pub(super) unkept: Vec<(&'s str, &'static str)>,
 }
@@ -132,7 +138,7 @@ impl Rest {
 
 impl Version<'_> {
     /// Reads what the values of this version were written as.
-    fn reads<'b>(&self, bytes: &'b [u8]) -> In<'b> {
+    pub(super) fn reads<'b>(&self, bytes: &'b [u8]) -> In<'b> {
         let names = self.scoped.types.iter().map(|of| Arc::clone(&of.names));
         In::of(bytes, names.collect())
     }
@@ -165,22 +171,44 @@ impl Session {
         islands.filter(|island| island.resumes(version))
     }
 
-    /// What it leaves where it stops at this time, before which every tick that begins is computed; in about so many bytes.
-    pub(super) fn leaves(&self, version: &Version<'_>, at: i128, about: usize) -> Left<'_> {
+    /// What it leaves where it stops at this time, before which every tick that begins is computed, with what was saved not
+    /// long ago; in about so many bytes.
+    pub(super) fn leaves(
+        &self,
+        version: &Version<'_>,
+        at: i128,
+        saved: &[Saved],
+        about: usize,
+    ) -> Left<'_> {
         let mut out = Out::behind(Vec::with_capacity(about + about / 8));
         let called = &version.modules.called;
         let head = (version.size, (self.number, at));
         let head: Head = (head, [called.types.clone(), called.others.clone()]);
         head.puts(&mut out)
             .expect("numbers and texts can always be kept");
-        let (mut state, mut unkept) = (out.bytes, Vec::new());
+        // What cannot be written like this stands in its file alone.
+        let begin = out.bytes.len();
+        out.begins_anew();
+        if puts_all(saved, &mut out).is_err() {
+            out.bytes.truncate(begin);
+            puts_all::<Saved>(&[], &mut out).expect("numbers can always be kept");
+        }
+        let (mut state, mut islands, mut unkept) = (out.bytes, HashSet::new(), Vec::new());
         for island in self.resuming(version) {
             let outside = &version.scoped.outside;
-            if let Err(why) = island.puts_behind(&self.post, outside, &mut state) {
-                unkept.push((&*island.name, why));
+            match island.puts_behind(&self.post, outside, &mut state) {
+                Ok(()) => match island.owner {
+                    Owner::Island(number) => drop(islands.insert(number)),
+                    _ => unreachable!("only an island goes on over a restart"),
+                },
+                Err(why) => unkept.push((&*island.name, why)),
             }
         }
-        Left { state, unkept }
+        Left {
+            state,
+            islands,
+            unkept,
+        }
     }
 
     /// What the run before has called what wandered in it.
@@ -190,18 +218,28 @@ impl Session {
         Ok(Called { types, others })
     }
 
+    /// What it has saved not long before that.
+    pub(super) fn saved(state: &[u8]) -> Option<Vec<Saved>> {
+        let mut from = In::of(state, Vec::new());
+        Head::takes(&mut from)?;
+        InBytes::takes(&mut from.anew())
+    }
+
     /// The run of this version that goes on after what is left of the run before; `number` gives it a number after that of
     /// this one.
     pub(super) fn after(
         version: &Version<'_>,
-        state: &[u8],
+        Snapshot { state, journal, .. }: &Snapshot,
         number: impl FnOnce(u64) -> u64,
+        by: By<'_>,
     ) -> Result<GoesOn, &'static str> {
         let mut left = version.reads(state);
-        let ((size, (run, at)), _) = Head::takes(&mut left).ok_or(BROKEN)?;
+        let ((size, (run, mut at)), _) = Head::takes(&mut left).ok_or(BROKEN)?;
         if size != version.size {
             return Err(OTHER_SIZE);
         }
+        left = left.anew();
+        Vec::<Saved>::takes(&mut left).ok_or(BROKEN)?;
         let mut rests = Vec::new();
         while !left.is_at_its_end() {
             // Each island was written by itself.
@@ -211,6 +249,11 @@ impl Session {
         let islands: Vec<String> = rests.iter().map(|rest| rest.name.clone()).collect();
         if islands.is_empty() {
             return Err(UNKEPT);
+        }
+        if !journal.is_empty()
+            && let Some(now) = version.computes_again((run, at), rests.clone(), journal, by)
+        {
+            (rests, at) = now;
         }
         let go_on: BTreeSet<&str> = islands.iter().map(|name| &**name).collect();
         let now = version.begins_together(at, &go_on).ok_or(NOT_TOGETHER)?;

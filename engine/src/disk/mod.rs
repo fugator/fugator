@@ -566,12 +566,26 @@ impl Disk {
             let keeper = |place| snapshots::Keeper::into(place, self.before, is_of_use);
             self.leaves = place.map(keeper);
         }
-        let Some(leaves) = &self.leaves else {
+        let Some(leaves) = &mut self.leaves else {
             self.leaves_nothing = true;
             return Some(is_now(LEFT, State::Gone(NO_PLACE.to_string())));
         };
         leaves.takes(snapshot);
         None
+    }
+
+    /// This comes behind it.
+    pub(crate) fn notes(&mut self, tick: Vec<u8>) {
+        if let Some(leaves) = &mut self.leaves {
+            leaves.notes(tick);
+        }
+    }
+
+    /// Waits for a short time until what they leave now is written.
+    pub(crate) fn stands(&mut self) {
+        if let Some(leaves) = &mut self.leaves {
+            leaves.stands();
+        }
     }
 
     /// That it cannot be written, or can be again, if that has changed.
