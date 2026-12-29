@@ -376,15 +376,14 @@ Nennt der Aufruf `:f` nicht, bleibt die Vorgabe bei jeder Reparatur, die diesen 
 (sieb 2)
 ```
 
-Auch in einem Loch kann noch ein Aufruf stehen, der sie ersetzt ([[FIND-17]]):
-
-```fuga clean open=native-code unfinished=6
+```fuga finding=E-GPU-07@3,E-NAME-02@6 open=native-code
 (defnative hell [(x Float)] -> Bool
   :crate "fugator-test" :symbol "hell")
 (defop sieb [(n Int) :f (f (Fn [Float] Bool) :default hell)] -> Int
   (let [ps (filter (pool Float :capacity 2) f)]
     n))
-(+ 1 _)
+(defop sieb [(n Int) (k Int)] -> Int k)
+(+ (sieb 2) (sieb 2 :f (fn [x] true)))
 ```
 
 ## Modell

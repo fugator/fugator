@@ -924,6 +924,16 @@ Haben zwei Operatoren einen Namen ([[TYPE-33]]), kann ein Aufruf den einen oder 
 (mk (range 2))
 ```
 
+Ein zweiter Aufruf, der passt, ändert am ersten nichts:
+
+```fuga finding=E-GPU-04@3,E-NAME-02@4
+(defop mk [(xs (List Int))] -> (Volume Int)
+  (let [ys (if true xs (range 2))]
+    (generate (vox 2 1 1) (fn [p] (sum ys)))))
+(defop mk [(x Float)] -> Float x)
+(let [a (mk [5 6]) b (mk (range 2))] 1)
+```
+
 Was ein Ausgang von zwei Islands eines Namens gibt, zeigt ebenso erst die Reparatur:
 
 ```fuga finding=E-NAME-02@2 size=2x1
@@ -966,18 +976,12 @@ def lines_unbounded(node, facts, unknown):
     def may_call(hole):                                  # what stands in the GPU body calls no function that has one
         return not any(lies_in(hole.path, place) for place in inside)
 
-    def may_bring(use):                                  # a Seq, or what the checker does not follow, to the one of two operators that it means (TYPE-33)
-        call = node_at(facts, use.path[:-1]) if len(use.path) > 1 else None
-        return not is_call(call) or use.path[-1] != 0 or any(
-            may_carry(s) or UNHEARD.kinds <= s.kinds for a in call.items[1:] for s in found.at.get(a.path, {}).values())
-
     def arrives(way):                                    # a Seq
         kinds = ways[way].kinds
         if False not in kinds:                           # else a list arrives in one branch that is none for sure
             part = Shape(of_parameters(kinds) or kinds)  # nor is a parameter one that no call gives anything
             may_come = part.kinds == of_parameters(kinds) and any(    # nothing calls the function here yet, and what comes into a hole may (FIND-17)
-                may_call(hole) for form in functions_around((*way, node.path)[0], facts)
-                for hole in naming_holes(form, facts) + [use for use in loose_names(form, facts) if may_bring(use)])
+                may_call(hole) for form in functions_around((*way, node.path)[0], facts) for hole in naming_holes(form, facts))
             if found.lost(node, ways[way] if may_come else part):
                 not_modelled('fn-flow', f'ob in Zeile {node.line} eine Seq ankommt')
             if may_come:

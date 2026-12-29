@@ -449,8 +449,8 @@ def ways_of(use, facts, texels=None, worth=None):
 
 
 def left_open(use, facts):
-    """Does a hole leave open which instance the name at this use takes (HOLE-03), or is the name like one (FIND-12)? Then it leads to none."""
-    return use.name in facts.notes.get('like-holes', ()) or any(ANY in parts_of(typ) for typ, calls in types_at_use(use, facts))
+    """Does a hole leave open which instance the name at this use takes (HOLE-03)? Then it leads to none."""
+    return any(ANY in parts_of(typ) for typ, calls in types_at_use(use, facts))
 
 
 def all_ways(use, facts):
@@ -562,11 +562,10 @@ def ways_led(use, worth, facts, texels=None):
     return [form for way in ways_of(use, facts, texels, worth) for form in way] if sure(use, facts) else []
 
 
-def bodies_of(function, facts, call=None, worth=None, words=()):
+def bodies_of(function, facts, call=None, worth=None):
     """What such a function computes when this call calls it, where the names are worth that, or, without a call, the library:
     the places of its body, that of its value first, with what the names are worth there, and each default that the call leaves in place.
-    worth: None where the functions that the call gives count already where they stand. words: of the named parameters for
-    which another call may give something."""
+    worth: None where the functions that the call gives count already where they stand."""
     place, there, line = function
     form = node_at(facts, place)
     params, given, defaults, begins = [b for b in facts.bindings if b.place == place], {}, {}, 2
@@ -574,7 +573,7 @@ def bodies_of(function, facts, call=None, worth=None, words=()):
         begins = 5
         positional, named = param_parts(defop_parts(form)[1]) or ((), ())
         given = dict(passed(call, form)) if call is not None and (positional or named) else {}
-        defaults = {p.items[0].text: p.items[3] for word, p in named if len(p.items) == 4 and p.items[0].text not in given and word.text not in words}
+        defaults = {p.items[0].text: p.items[3] for word, p in named if len(p.items) == 4 and p.items[0].text not in given}
     elif call is not None:
         given = {b.name: e for b in params for k, e in enumerate(call.items[1:]) if k == b.index}
     come = {b: functions_from(defaults[b.name].path, types_in(there), facts) if b.name in defaults else functions_from(given[b.name].path, worth, facts)
@@ -610,15 +609,12 @@ def bodies_reached(found, facts):
 
 def bodies_computed(facts):
     """What the program computes, once for each way it may be called: the forms at the top, and each body with what its
-    parameters and its type variables are worth there; of a defop that nothing calls, with its defaults, but for those that
-    a call may still replace: one in a hole (FIND-17), or one that means it or another of its name (TYPE-33)."""
+    parameters and its type variables are worth there; of a defop that nothing calls, with its defaults."""
     if 'computed' not in facts.notes:
         found = facts.notes['computed'] = bodies_reached([(form.path, frozenset(), 'CPU') for form in facts.top], facts)
         for defop, own in facts.notes.get('defops', []):
             if all(place != defop.items[-1].path for place, worth, line in found):
-                calls = facts.top if naming_holes(defop, facts) else [node_at(facts, use.path[:-1] or use.path) for use in loose_names(defop, facts)]
-                words = [a.text for call in calls for a in atoms(call)]
-                found += [(*body, 'CPU') for body in bodies_of((defop.path, frozenset(), None), facts, words=words)]
+                found += [(*body, 'CPU') for body in bodies_of((defop.path, frozenset(), None), facts)]
                 bodies_reached(found, facts)
     return [(place, worth) for place, worth, line in facts.notes['computed']]
 

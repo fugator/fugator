@@ -341,8 +341,7 @@ def given_to(call, form, given, facts, seen=()):
 
 
 def givens(path, facts, seen=()):
-    """What is given at this place, once for each way of calls that leads to it. Where nothing names a defop or a method yet, but
-    a hole may (FIND-17), or a name that means it or another (TYPE-33), the text says nothing of what it gets."""
+    """What is given at this place, once for each way of calls that leads to it."""
     around = [form for form in functions(facts) if lies_in(path, form.path) and path != form.path and form.path not in seen]
     if not around:
         return [{'known': {}}]
@@ -350,8 +349,6 @@ def givens(path, facts, seen=()):
     calls = calls_into(form, facts)
     if form.items[0].text == 'fn' and any(c not in [call.path for call in calls] for c, args in calls_of_fn(form, facts) or [(None, [])]):
         calls = []                                        # it goes to a call that does not say what it gives
-    if form.items[0].text != 'fn' and not uses_leading_to(form, facts) and (naming_holes(form, facts) or loose_names(form, facts)):
-        return [outer | {b: lambda fields, whole: None for b in facts.bindings if b.place == form.path} for outer in givens(form.path, facts, seen)]
     return [outer | given_to(call, form, outer, facts) for call in calls for outer in givens(call.path, facts, seen + (form.path,))] or givens(form.path, facts, seen)
 
 

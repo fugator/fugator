@@ -588,11 +588,6 @@ def naming_holes(function, facts):
     return [hole for hole in facts.notes.get('holes', []) if scope is not None and lies_in(hole.path, scope)]
 
 
-def loose_names(defop, facts):
-    """The uses of the name of this defop where another definition has it, too: each means this one or the other."""
-    return [use for use in loose_uses(facts) if use.name == text_of(defop.items[1])]
-
-
 def calling_holes(function, facts, through=()):
     """The holes whose content may call this function (FIND-17) from outside. A hole in one of the functions through which that
     call would go on calls none of them first."""

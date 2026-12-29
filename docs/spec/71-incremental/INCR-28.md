@@ -458,7 +458,7 @@ def sent(island, port, facts, joined):
     """What gives a port of an island of the program its value: what each send to it in the island sends, and what
     decides whether it runs. A defop sends to no port of an island (EFFECT-20)."""
     trees = expressions(facts.top) if island == 'main' else [
-        t for t in facts.notes.get('islands', []) if island_head(t).name.text == island and written_islands(facts.top).count(island) == 1]      # two of one name are like a hole (TYPE-33)
+        t for t in facts.notes.get('islands', []) if island_head(t).name.text == island]
     return [part for n, target in facts.notes.get('sends', []) if target == port and any(lies_in(n.path, t.path) for t in trees)
             for part in [n.items[1]] + deciding(n.path, facts, joined)]
 
@@ -491,7 +491,7 @@ def name_parts(b, facts, joined):
     if is_call(around) and around.items[0].text in ('match', 'xfade'):
         return [([around.items[1]], None)]
     if head == 'defop' and b.index is None:
-        return [([form], None)] if b.name not in facts.notes.get('like-holes', ()) else []      # one of two definitions (TYPE-33)
+        return [([form], None)]
     if head in ('defrecord', 'defenum', 'definterface'):
         return []
     if head == 'defisland':
@@ -551,7 +551,7 @@ def called_where(path, facts, seen):
         if head in ('fn', 'defop'):
             if form.path in seen:
                 return set()
-            places = named_at(form, facts) + [use.path for use in loose_names(form, facts)]
+            places = named_at(form, facts)
             return set().union(*(called_where(calling(p, facts).path, facts, seen + (form.path,))
                                  if calling(p, facts) is not None else {'value'} for p in places)) if places or calling_holes(form, facts, seen) else {'out'}
     return {'out'}

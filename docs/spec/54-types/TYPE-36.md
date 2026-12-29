@@ -5,7 +5,7 @@ title: "Kein zweiter Befund an einem ersten"
 status: proposed
 decisions:
   - "[[ADR-0150]]"
-implementation: "`of_name`, `give_up` und `still_open` in [[54-types]]: Was einen Befund hat und wie ein Loch gilt, hat den Typ `ANY`, der zu jedem passt"
+implementation: "`of_name`, `give_up` und `still_open` in [[54-types]]: Was einen Befund hat und wie ein Loch gilt, hat den Typ `ANY`, der zu jedem passt; `healed_by_a_name` in [[90-program]]: was an einem Namen mit zwei Definitionen hängt, zeigt jede Reparatur"
 ---
 # TYPE-36 Kein zweiter Befund an einem ersten
 
@@ -94,4 +94,22 @@ Ob `F` schon ein `Eq` hat ([[IFACE-05]]), hängt an `K`:
 (defrecord K (n Int))
 (defenum F (A K) (B))
 (derive Eq F)
+```
+
+Schreibt das Programm die Instanz zweimal, ist die zweite falsch, welches `K` auch bleibt:
+
+```fuga finding=E-NAME-02@2,E-TYP-14@5
+(defrecord K (n Int))
+(defrecord K (n Int))
+(defrecord F (a K))
+(derive Eq F)
+(derive Eq F)
+```
+
+Ein Befund, den die Reparatur wegnimmt, hängt am Namen. Hier gibt jedes der beiden `w` dem `fn` eine `Seq`, und neben ihr darf `(range 2)` stehen ([[GPU-41]]):
+
+```fuga finding=E-NAME-02@2
+(defop w [(f (Fn [(List Int)] (Volume Int)))] -> (Volume Int) (f (range 3)))
+(defop w [(f (Fn [(List Int)] (Volume Int)))] -> (Volume Int) (f (range 2)))
+(w (fn [xs] (generate (vox 2 1 1) (fn [p] (sum (if true xs (range 2)))))))
 ```

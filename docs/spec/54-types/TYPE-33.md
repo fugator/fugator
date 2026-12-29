@@ -168,12 +168,26 @@ Ebenso der Fall, den zwei Enums haben, neben dem Fall eines der beiden:
 (match (D) ((N) 1) (_ 2))
 ```
 
+Wie ein Loch gilt der Name für die Typen auch, wenn beide Definitionen dasselbe sagen:
+
+```fuga finding=E-NAME-02@2
+(defenum E (A Int) (B))
+(defenum F (A Int) (C))
+(match (B) ((A x) (+ x true)) (_ 2))
+```
+
 Ein solcher Name kann auch dort stehen, wo ein Typ steht, am Kopf eines Pools oder hinter `:type`:
 
 ```fuga finding=E-NAME-04@2
 (defrecord Teil (x Int))
 (defop Teil [] -> Int 1)
 (let [ps (pool Teil :capacity 4 :domain :cpu)] 1)
+```
+
+```fuga finding=E-NAME-02@2
+(defop teil [] -> Int 1)
+(defop teil [] -> Int 1)
+(count (pool teil :capacity 4 :domain :cpu))
 ```
 
 ```fuga finding=E-NAME-02@2

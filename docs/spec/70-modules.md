@@ -150,7 +150,6 @@ def carried(module):
 
 
 UNIQUE = ('island', 'declaration')     # the kinds whose names are unique in the program and stay as they are (MOD-15)
-HIDING = ('type', 'case', 'interface')     # those that may hide a name of the library or of the language (MOD-30, MOD-31)
 
 
 CARRIED = {'defop': 'defop', 'defisland': 'island', 'defrecord': 'type', 'defenum': 'type', 'definterface': 'interface'}
@@ -176,7 +175,7 @@ def in_program(module, name, kind, many):
     well as a type, a case or an interface that has the name of one of the library or of a function, which it hides
     (MOD-30), or of one of the language, from which the checker tells it by the mark (MOD-31). An island and a
     declaration keep their names (MOD-15), and so does what has the name of a core form (LET-10)."""
-    hides = kind in HIDING and (name in LIBRARY_NAMES or given(name) and not name[:1].isupper())
+    hides = kind in ('type', 'case', 'interface') and (name in LIBRARY_NAMES or given(name) and not name[:1].isupper())
     return name if kind in UNIQUE or name in CORE_FORMS or not (many or hides) else f'{name}{{{module.mark}}}'
 
 
@@ -196,7 +195,7 @@ def sight(m, program, many):
     taken = [(d.items[1].text, CARRIED[d.items[0].text], None) for d in definitions(m.forms, *CARRIED)
              if len(d.path) > 1 and d not in m.nameless]
     own = carried(m)
-    s = Sight({n: in_program(m, n, kind, many) for n, kind, owner in sorted(taken + own, key=lambda d: d[1] in HIDING) if kind not in UNIQUE}, {}, {},
+    s = Sight({n: in_program(m, n, kind, many) for n, kind, owner in taken + own if kind not in UNIQUE}, {}, {},
               {n for n, kind, owner in own if kind in UNIQUE})
     for use in uses_of(m):
         pairs = dict(options_of(use, 1 + len(named(use))) or ())

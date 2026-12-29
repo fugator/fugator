@@ -121,7 +121,7 @@ def with_sources(trees, heads):
         elif kind == 'Trigger' and len(t.items) == 2:
             triggers.setdefault(name.text, Entry(t, name, type_tree('(Events Unit)'), ()))
             outside.setdefault(('show', name.text), triggers[name.text])
-        elif kind in DEVICES and read_parts(t, 1) is not None and name.text not in {*devices, *written_islands(trees)}:
+        elif kind in DEVICES and read_parts(t, 1) is not None and name.text not in devices:
             devices[name.text] = t
             outside.update({(name.text, port): entry for port, entry in DEVICES[kind].delivers(t).items()})
             sinks.update(DEVICES[kind].takes(t))

@@ -234,11 +234,8 @@ def changes_in_the_show(node, calls, facts, seen=()):
 
 def value_given(use, calls, facts):
     """(the expression, the calls whose body it stands in) for what gives a name its value: what a let binds to it, the
-    argument of the call that runs this body, the text of a defop, the collections of a for-each, what a match compares.
-    Nothing where a name has two definitions (TYPE-33)."""
+    argument of the call that runs this body, the text of a defop, the collections of a for-each, what a match compares."""
     b = use.binding
-    if says_nothing(b, facts):
-        return []
     form = node_at(facts, b.place)
     head = form.items[0].text if is_call(form) else None
     if head in ('fn', 'defop') and b.index is not None:

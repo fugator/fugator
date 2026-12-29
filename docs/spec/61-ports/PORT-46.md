@@ -69,6 +69,24 @@ Gibt nur eine der beiden dorthin, sagt erst die Reparatur, ob es zwei bleiben:
 (defisland b :tick 60 (output licht.front 0.0))
 ```
 
+Gibt schon eine Island davor dorthin, bleibt der Befund an der ersten `a`, wie auch immer die Reparatur ausfällt, die sie behält:
+
+```fuga finding=E-PORT-01@3,E-NAME-02@4
+(DmxOut licht :universe 1 :in [(front Float :at 1)])
+(defisland b :tick 60 (output licht.front 0.0))
+(defisland a :tick 60 (output licht.front 0.5))
+(defisland a :tick 60 1)
+```
+
+Steht `b` zwischen ihnen, ist die zweite `a` nach jeder Reparatur, die sie behält, eine zu viel, und `b` nur, wenn die erste bleibt:
+
+```fuga finding=E-NAME-02@4,E-PORT-01@4
+(DmxOut licht :universe 1 :in [(front Float :at 1)])
+(defisland a :tick 60 (output licht.front 0.5))
+(defisland b :tick 60 (output licht.front 0.0))
+(defisland a :tick 60 (output licht.front 1.0))
+```
+
 ## Modell
 
 ```python
@@ -78,24 +96,22 @@ def gives_there(head, places, node, how):
 
 
 def writers(facts):
-    """target -> [(the island, line)] for each output for a picture, sound or light: where a tick of the island
-    gives to it, each of them if two have its name (TYPE-33); main has no head."""
-    out, islands = {}, island_bodies(facts.top, facts)
-    for head, bodies in islands:
+    """target -> [(the head of the island, line)] for each output for a picture, sound or light: where a tick of the island
+    gives to it; main has no head, and stands where its first expression does."""
+    out = {}
+    for head, bodies in island_bodies(facts.top, facts):
         places = reached(bodies, facts)
         for node, target, how in named_targets(facts):
             if how != 'send' and gives_there(head, places, node, how) and shows(target, facts):
                 out.setdefault(target, []).append((head, node.line))
-    return {target: [(name_of(head), line) for head, line in given
-                     if all(any(giving is other for giving, _ in given) for other, _ in islands if name_of(other) == name_of(head))]
-            for target, given in out.items()}
+    return out
 
 
 @rule('PORT-46')
 def two_writers(facts):
     for target, given in writers(facts).items():
-        for name, line in given:
-            first, _ = min(given, key=lambda w: w[1])
-            if name != first:
-                yield Finding('E-PORT-01', line, f'{first} gibt schon an {target} aus')
+        first, _ = min(given, key=lambda w: w[1])
+        for head, line in given:
+            if head is not first:
+                yield Finding('E-PORT-01', line, f'{name_of(first)} gibt schon an {target} aus')
 ```
