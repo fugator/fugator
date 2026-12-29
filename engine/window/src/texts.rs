@@ -46,12 +46,13 @@ pub fn of_a_finding(code: &str) -> Option<&'static Words> {
     texts().findings.get(code)
 }
 
-/// What is wrong, with its code behind it, for a place where only a line is free.
-pub fn finding_in_a_line(code: &str) -> String {
-    match of_a_finding(code) {
-        Some(of) => format!("{}  {code}", plain(&of.says)),
-        None => code.to_string(),
-    }
+/// These codes, and behind them what is wrong, for a place where only a line is free: where that is too short, the codes
+/// are still there (ADR-0191 sentence 3).
+pub fn in_a_line(codes: &[&str]) -> String {
+    let says = codes.iter().filter_map(|code| of_a_finding(code));
+    let says = says.map(|of| plain(&of.says));
+    let parts = std::iter::once(codes.join(", ")).chain(says);
+    parts.collect::<Vec<_>>().join("  ")
 }
 
 /// What there is to say about this reason why a program does not perform.
@@ -63,6 +64,11 @@ pub fn of_a_reason(reason: &Reason) -> Option<&'static Words> {
 /// What there is to say about the node of the library with this name.
 pub fn of_a_node(name: &str) -> Option<&'static Words> {
     texts().nodes.get(name)
+}
+
+/// Reads the files that lie beside the program, once and for all.
+pub fn read() {
+    texts();
 }
 
 fn texts() -> &'static Texts {

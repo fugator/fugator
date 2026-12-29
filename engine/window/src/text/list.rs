@@ -165,8 +165,8 @@ impl List {
         let area = Area::new(Id::unique("the list of words"))
             .order(Order::Foreground)
             .constrain_to(around);
-        // What stands below the lines takes about five more.
-        let is_below = place.bottom() + LINE * (lines + 5.0) < around.bottom();
+        // What stands below the lines takes about eight more at most.
+        let is_below = place.bottom() + LINE * (lines + 8.0) < around.bottom();
         let area = match is_below {
             true => area.fixed_pos(place.left_bottom()),
             false => area

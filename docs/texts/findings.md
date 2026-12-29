@@ -46,7 +46,7 @@ Schreib beide hin: `(if bedingung dann sonst)`. Soll nur manchmal etwas geschehe
 
 Das ist nicht so geschrieben, wie es diese Form verlangt.
 
-Oft fehlt ein Teil, oder eine Angabe mit Doppelpunkt ist unbekannt, steht zweimal oder hat keinen passenden Wert. Vergleiche es mit dem Beispiel in der Knotenliste.
+Oft fehlt ein Teil, oder eine Angabe mit Doppelpunkt ist unbekannt, steht zweimal oder hat keinen passenden Wert. Für viele Knoten zeigt die Knotenliste ein Beispiel.
 
 ### E-FORM-04
 
@@ -78,7 +78,7 @@ Gib einem der beiden einen anderen Namen.
 
 So darf das nicht heißen.
 
-Werte und Operatoren beginnen mit einem kleinen Buchstaben, Records, Enums und ihre Fälle mit einem großen. Wörter wie `let`, `if` und `prev` sind vergeben.
+Operatoren beginnen mit einem kleinen Buchstaben, Records, Enums und ihre Fälle mit einem großen. Wörter wie `let`, `if` und `prev` sind vergeben.
 
 ### E-NAME-05
 
@@ -104,7 +104,7 @@ Hol das andere Modul mit `use` herein. Ein Vorsatz wie in `farbe/mischen` brauch
 
 Hier braucht ein Wert sich selbst, um berechnet zu werden.
 
-Setz an einer Stelle des Kreises ein `prev` ein: Dann nimmt er dort den Wert vom letzten Tick.
+Setz an einer Stelle des Kreises ein `prev` ein: Dann nimmt er dort den Wert vom letzten Tick. Eine Funktion, die sich selbst aufruft, schreibst du als `defop` statt als `fn`.
 
 ### E-REKURSION-01
 
@@ -180,13 +180,13 @@ Vor dem letzten Ausdruck steht nur, was etwas tut, etwa `send`. Gib dem Wert mit
 
 Hier wird ein anderer Typ gebraucht, als ankommt.
 
-Oft steht eine ganze Zahl, wo eine Kommazahl hingehört: Schreib `1.0` statt `1`, oder `(float n)`. Beide Zweige eines `if` geben denselben Typ.
+Für eine Kommazahl schreib `1.0` statt `1` oder `(float n)`, für eine ganze Zahl `(int x)`, für einen Text `(str x)`. Hinter `if` steht zuerst etwas, das wahr oder falsch ist, und beide Zweige geben denselben Typ.
 
 ### E-TYP-10
 
 Dieser Name wird an zwei Stellen verschieden gebraucht, etwa einmal als Kommazahl und einmal als ganze Zahl.
 
-Leg ihn fest, etwa mit `1.0`, und wandle ihn an der anderen Stelle um, mit `int` oder `float`.
+Leg eine Zahl fest, etwa mit `1.0`, und wandle sie an der anderen Stelle um, mit `int` oder `float`. Eine Funktion für zwei Arten von Werten schreibst du als `defop` statt als `fn`.
 
 ### E-TYP-11
 
@@ -202,9 +202,9 @@ Mit diesem Typ geht das nicht.
 
 ### E-TYP-13
 
-Dieser Operator verlangt von seinem Typ mehr, als er ankündigt.
+Dieser Operator rechnet etwas, das nicht jeder Typ kann, und sagt das nicht dazu.
 
-Schreib es hinter `:where`, etwa `:where [(Lerp t)]`. Zum Vergleichen brauchst du `Eq`, zum Ordnen `Ord`.
+Wer `t` mischt, schreibt `:where [(Lerp t)]` dazu. Zum Vergleichen braucht es `Eq`, zum Ordnen `Ord`.
 
 ### E-TYP-14
 
@@ -240,9 +240,9 @@ Man kann sie nicht merken, speichern oder als Ergebnis zeigen. Ruf sie auf und n
 
 ### E-FUNKTION-03
 
-Hier kann der Typ keine Funktion sein.
+Eine Funktion geht hier nicht.
 
-Gib einen gewöhnlichen Wert hinein, oder ruf die Funktion schon hier auf.
+Gib einen gewöhnlichen Wert hinein, oder ruf die Funktion schon hier auf, wie in `(f 1.0)`.
 
 ### E-FUNKTION-04
 
@@ -280,9 +280,9 @@ Schreib den Fall in Klammern, etwa `(Malen)`, oder `_` für alle übrigen.
 
 ### E-ZUSTAND-01
 
-Ein Ereignis lässt sich nicht merken.
+Mit einzelnen Ereignissen lässt sich nichts merken, denn jedes kommt nur einmal.
 
-Merke dir, was es bewirkt: zählen, die Zeit nehmen, oder den letzten Wert mit `hold-when` halten.
+Merke dir außerhalb, was sie bewirken: zählen, die Zeit nehmen, oder den letzten Wert mit `hold-when` halten.
 
 ### E-ZUSTAND-02
 
@@ -316,15 +316,15 @@ Nimm eine feste Zahl oder einen Namen, der schon berechnet ist.
 
 ### E-REIN-06
 
-Dieser Operator ist mit `:pure` angekündigt, liest oder merkt sich aber etwas.
+Dieser Operator ist mit `:pure` angekündigt, merkt sich aber etwas oder sendet.
 
-Nimm `:pure` weg, oder gib das Gelesene als Parameter hinein.
+Nimm `:pure` weg, oder merk es dir außerhalb und gib es als Parameter hinein. Lesen darf er.
 
 ### E-FREI-01
 
-Dieser Wert steht fest, bevor die Show läuft, und kann deshalb nichts Laufendes lesen.
+Hier darf nichts gelesen, gemerkt oder gesendet werden, was sich mit der Show ändert.
 
-Schreib eine feste Zahl oder eine Rechnung aus festen Zahlen hin, ohne `now`, `prev`, `control` oder `port`.
+Das gilt für feste Werte wie hinter `:default` und für die Methoden einer `instance`. Rechne nur mit festen Zahlen und den eigenen Parametern, ohne `now`, `prev`, `control` oder `port`.
 
 ### E-TAKT-01
 
@@ -456,7 +456,7 @@ Leg es außerhalb an und lies es innen.
 
 Was scheitern kann, geht auf der Grafikkarte nicht.
 
-Nimm `/` statt `div!`. Alles andere, das auf `!` endet, rechnest du vorher aus.
+Rechne alles, was auf `!` endet, vorher aus, und ebenso `try`, `catch` und `raise`.
 
 ### E-GPU-06
 
@@ -658,7 +658,7 @@ Ein DMX-Kanal liegt zwischen 1 und 512 und gehört nur einer Lampe, ein Port im 
 
 Nach dem Zustand davon lässt sich nicht fragen.
 
-`ok?`, `ready?` und `age` gehen nur bei etwas, das von außen kommt: einem Gerät oder einer Datei.
+`ready?` und `age` gehen nur bei etwas, das Werte liefert, etwa einer Kamera oder einer Datei, und `ok?` auch bei einem Gerät, das nur ausgibt.
 
 ### E-GERAET-04
 
@@ -730,7 +730,7 @@ Setz es in ein `defop`, oder schreib es in das Hauptprogramm.
 
 An dieser Stelle kann ein Ablauf nicht stehen oder nicht warten.
 
-`wait`, `repeat` und `together` stehen als eigener Schritt in einem `sequence`, nicht mitten in einer Rechnung.
+`wait`, `repeat` und `together` stehen als eigener Schritt in einem `sequence`, ein `wait` auch in einem `let` oder `if`, das selbst ein Schritt ist. Mitten in einer Rechnung geht es nicht.
 
 ### E-ABLAUF-02
 
@@ -810,9 +810,9 @@ Er braucht `:deterministic` und, wenn er sich etwas merkt, `:snapshot`. Oder nim
 
 ### E-NATIV-01
 
-Der fremde Code passt nicht zu dem, was `defnative` über ihn sagt.
+Fugator hat den fremden Code zu diesem `defnative` nicht, oder der Code passt nicht zu dieser Zeile.
 
-Vergleiche seine Parameter und sein Ergebnis mit dieser Zeile.
+Fremder Code muss in Fugator eingebaut sein. Ist er es, vergleiche seinen Namen, seine Parameter und sein Ergebnis mit dieser Zeile.
 
 ### E-NATIV-02
 
@@ -836,9 +836,9 @@ Das ist erlaubt. Soll überall dasselbe gelten, schreib denselben Startwert hin.
 
 ### W-HINWEIS-03
 
-Diese Funktion liest etwas dort, wo sie steht, und nicht dort, wo sie aufgerufen wird.
+Diese Funktion läuft an einer anderen Stelle, als sie steht, und liest trotzdem, was an ihrem eigenen Platz gilt.
 
-Das trifft `tick-dt`, `entered?`, `random` und `new-id`. Soll es am Ort des Aufrufs gelten, gib es als Parameter hinein.
+Das trifft `tick-dt`, `entered?`, `random` und `new-id`: Ein `(entered?)` in `f` merkt nichts vom Zweig, in dem du `(f)` rufst. Soll es dort gelten, schreib es dort hin.
 
 ### W-HINWEIS-05
 
@@ -1036,7 +1036,7 @@ Er bräuchte `:snapshot`, damit es erhalten bleibt.
 
 Dieses `Stored` ist neu, und ein anderes ist verschwunden: Hast du es umbenannt?
 
-Schreib `:was` und den alten Namen dazu, dann bleibt das Gespeicherte erhalten.
+Schreib den alten Namen dazu, etwa `:was [besucher]`, dann bleibt das Gespeicherte erhalten.
 
 ### W-SWAP-01
 

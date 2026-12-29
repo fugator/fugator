@@ -21,7 +21,7 @@ const HEIGHT: f32 = 300.0;
 const LINE: f32 = 20.0;
 
 /// How high the field above the lines is with what stands below them.
-const AROUND: f32 = 130.0;
+const AROUND: f32 = 185.0;
 
 /// A list that is open.
 pub(super) struct List {

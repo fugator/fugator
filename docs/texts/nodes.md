@@ -36,7 +36,7 @@ Teilt `a` durch `b`. Zwei ganze Zahlen ergeben eine ganze.
 
 ### `mod`
 
-Der Rest beim Teilen: läuft von 0 bis `b` und beginnt dann von vorn.
+Der Rest beim Teilen zweier ganzer Zahlen. Damit zählt etwas im Kreis: 0, 1, 2, 0, 1, 2. Für Kommazahlen gibt es `fract` und `cycle`.
 
 `(mod 7 3)`
 
@@ -322,7 +322,7 @@ Drei ganze Zahlen zusammen.
 
 ### `length`
 
-Wie lang ein Vektor ist, also wie weit der Punkt von der Mitte weg ist.
+Wie lang ein Vektor ist, also wie weit ein Punkt vom Punkt 0, 0 weg ist.
 
 `(length (vec2 3.0 4.0))`
 
@@ -508,9 +508,9 @@ Läuft in der Zeit `length` von 0 bis 1 und beginnt dann von vorn, etwa alle vie
 
 ### `anim-at`
 
-Der Wert einer Animation zur Zeit `t`. Vor ihrem Anfang gibt es noch keinen.
+Der Wert einer Animation zur Zeit `t`. Sie geht durch Anker, und zwischen zweien ziehen zwei Griffe an ihr.
 
-`(defrecord Punkt (t Duration) (x Float)) (let [a (anim (list (Punkt :t (seconds 0) :x 0.0) (Punkt :t (seconds 2) :x 1.0)))] (match (anim-at a (seconds (* 2.0 (cycle now (seconds 2.0))))) ((Some k) k.x) ((None) 0.0)))`
+`(defrecord Punkt (t Duration) (x Float)) (let [a (anim (list (Punkt :t (seconds 0) :x 0.0) (Punkt :t (seconds 1) :x 0.0) (Punkt :t (seconds 1) :x 1.0) (Punkt :t (seconds 2) :x 1.0)))] (match (anim-at a (seconds (* 2.0 (cycle now (seconds 2.0))))) ((Some k) k.x) ((None) 0.0)))`
 
 ### `days-between`
 
@@ -612,7 +612,7 @@ Wie lange `x` schon ohne Unterbrechung wahr ist.
 
 ### `first?`
 
-Wahr im allerersten Tick, und wieder nach einem `reset-when`.
+Wahr im ersten Tick, und in einem Zweig in dem Tick, in dem er zum ersten Mal läuft. Nach einem `reset-when` gilt es wieder.
 
 `(first?)`
 
@@ -636,7 +636,7 @@ Lässt alles, was sich `x` gemerkt hat, von vorn beginnen, sobald `test` stimmt.
 
 ### `every-when`
 
-Rechnet `x` nur, wenn `test` stimmt, und hält dazwischen das letzte Ergebnis.
+Rechnet `x` ganz am Anfang und immer, wenn `test` stimmt, und hält dazwischen das letzte Ergebnis.
 
 `(every-when (pulse-rate 2.0) (random 1))`
 
@@ -698,7 +698,7 @@ Behält nur die Elemente, für die der Test stimmt.
 
 ### `fold`
 
-Macht aus einer Liste einen einzigen Wert: geht sie durch und rechnet mit dem Ergebnis bisher weiter.
+Macht aus einer Liste einen einzigen Wert: Sie beginnt mit `start` und rechnet Element für Element daraus den nächsten. Hier entsteht so eine Summe.
 
 `(fold 0 [1 2 3] (fn [so-far x] (+ so-far x)))`
 
@@ -890,7 +890,7 @@ Führt zwei Quellen von Ereignissen zusammen, etwa die Tasten zweier Keyboards.
 
 ### `gather`
 
-Sammelt Ereignisse, bis `test` stimmt, und gibt sie dann zusammen.
+Die Ereignisse seit dem letzten Mal, als `test` stimmte, als Liste. Danach beginnt sie leer von vorn.
 
 `(MidiIn a) (count (gather (pulse-rate 1.0) (port a notes)))`
 

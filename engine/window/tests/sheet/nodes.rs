@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use egui::{Event, Key, Pos2, Rect, Vec2};
 use fugator::Size;
-use fugator::graph::offers::Spot;
+use fugator::graph::offers::{Spot, names_of_the_library};
 use fugator::graph::{End, of_text};
 use fugator_window::texts::{of_a_node, plain};
 
@@ -366,6 +366,18 @@ fn the_list_stays_in_its_place() {
     desk.types("fbm");
     let line = desk.table.sheet.offer_of("fbm").expect("a line");
     assert!((line.bottom() - first.top()).abs() < 1.0, "{line} {first}");
+    // Also with the node about which there is the most to say.
+    let length = |name: &&str| of_a_node(name).map_or(0, |of| of.says.len() + of.more.len());
+    let longest = names_of_the_library().max_by_key(length).unwrap();
+    let mut desk = Desk::new("a list with a long word", PROGRAM);
+    desk.table.clicks_twice(desk.ground());
+    desk.types(longest);
+    desk.offers();
+    let long = desk.table.sheet.offer_of(longest).expect("a line");
+    assert!(
+        (long.top() - line.top()).abs() < 1.0,
+        "{longest}: {long} {line}"
+    );
 }
 
 /// A node, its words and a picture of nothing have no list.

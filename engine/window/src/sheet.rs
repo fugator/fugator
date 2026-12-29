@@ -499,8 +499,7 @@ impl Drawn {
         let codes = wires.map(|(_, codes)| codes);
         let codes = codes.chain(faults.nodes.get(&node)).flatten();
         let codes: BTreeSet<&str> = codes.map(String::as_str).collect();
-        let codes = codes.into_iter().map(texts::finding_in_a_line);
-        let codes = codes.collect::<Vec<_>>().join("  ");
+        let codes = texts::in_a_line(&codes.into_iter().collect::<Vec<_>>());
         let says = [self.line(of.line), codes, says, words];
         let says = says.into_iter().filter(|says| !says.is_empty());
         says.collect::<Vec<_>>().join("  ")
