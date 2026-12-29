@@ -840,7 +840,7 @@ def after_swap(held, cell, fields, begins, node, run, whole=None, resize=lambda:
     there when a swap changed the size in what the cell begins with, at the size it has there now (RASTER-77). It comes as
     another object, so that what was read once is no longer changed. begins gives the start value, resize what stands behind
     :resize; only a raster that is converted asks for that (INCR-04)."""
-    waits = run.island.islands and run.island.islands.resized.get(run.island.name, {}).get(cell) or ()
+    waits = run.island and run.island.islands and run.island.islands.resized.get(run.island.name, {}).get(cell) or ()
     if waits and isinstance(held, tuple):                # what an operator with state keeps, or a list
         after = [after_swap(v, cell, fields, begins, node, run, None, resize) for v in held]
         return held if all(a is v for a, v in zip(after, held)) else type(held)(after)

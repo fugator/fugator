@@ -43,6 +43,20 @@ Weil keine Zelle entsteht, ist es auch in einem Startwert und in einem `fn` erla
 (let [f (fn [x] (prev x 0))] (f 1))
 ```
 
+Ebenso dort, wo der Host außerhalb eines Ticks rechnet, wie die Grenzen eines Control ([[PORT-38]]):
+
+```fuga clean value=0.5 unfinished=1
+(defop grenze [] -> Float (prev _ 0.25))
+(Control hell :default 0.5 :range [(grenze) 1.0])
+(control hell)
+```
+
+```fuga finding=E-QUELLE-01@2 unfinished=1
+(defop grenze [] -> Float (prev _ 0.25))
+(Control hell :default 0.0 :range [(grenze) 1.0])
+(control hell)
+```
+
 Ein Körper, in dem nur ein solches `prev` steht, hat auch keinen Zustand: Ändert ihn ein Swap, läuft er noch einmal ([[EVERY-16]], [[EVERY-18]]), und ein `defop` mit diesem Körper nimmt auch ein Raster ([[RASTER-31]]):
 
 ```fuga clean value=3,3,3,4,4 unfinished=1,3
