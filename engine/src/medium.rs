@@ -11,6 +11,7 @@ use std::fmt::{self, Debug, Formatter};
 use std::rc::Rc;
 use std::sync::Arc;
 
+use crate::figure::Figure;
 use crate::Value;
 use crate::column::{Away, Data, Extent, Raster};
 use crate::half::{floats, from_bits, nearest};
@@ -42,6 +43,8 @@ pub(crate) enum Look {
     Count,
     /// What a `File` gives (FILE-41).
     File,
+    /// What stands in a model file (MODEL-01).
+    Model,
 }
 
 impl Look {
@@ -53,6 +56,7 @@ impl Look {
             "duration" => Look::Duration,
             "count" => Look::Count,
             "file" => Look::File,
+            "model" => Look::Model,
             _ => return None,
         })
     }
@@ -64,6 +68,7 @@ impl Look {
             Look::Audio | Look::Ended | Look::Duration => matches!(kind, "Video" | "Sound"),
             Look::Count => kind == "Images",
             Look::File => kind == "File",
+            Look::Model => kind == "Model",
         }
     }
 
@@ -77,7 +82,7 @@ impl Look {
         options: impl Iterator<Item = &'a str>,
     ) -> bool {
         let (least, most) = match self {
-            Look::Duration | Look::Count | Look::File => (1, 1),
+            Look::Duration | Look::Count | Look::File | Look::Model => (1, 1),
             Look::Texture if kind == Some("Image") => (1, 1),
             Look::Texture if kind == Some("Images") => (2, 2),
             Look::Texture | Look::Audio | Look::Ended => (1, 2),
@@ -267,7 +272,7 @@ impl Placed {
     }
 
     /// Its texels; as they came for a device that reads them so.
-    fn data(self: &Arc<Placed>, as_it_came: bool) -> Data {
+    pub(crate) fn data(self: &Arc<Placed>, as_it_came: bool) -> Data {
         let away = |channel| Data::Away(Rc::new(Away::new(Rc::new(channel))));
         let channels = match as_it_came {
             true => Channel::all_of(self).map(away),
@@ -582,6 +587,7 @@ pub struct Medium {
     inside: Option<Arc<dyn Inside>>,
     /// What a font was read as.
     face: Option<Face>,
+    figure: Option<Arc<Figure>>,
 }
 
 impl PartialEq for Medium {
@@ -593,6 +599,11 @@ impl PartialEq for Medium {
             _ => false,
         };
         let is_one = is_one && self.face == other.face;
+        let is_one = is_one
+            && match (&self.figure, &other.figure) {
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a == b,
+                (a, b) => a.is_none() && b.is_none(),
+            };
         is_one && whole(self) == whole(other) && self.names == other.names
     }
 }
@@ -608,6 +619,7 @@ impl Medium {
             names: Default::default(),
             inside: None,
             face: None,
+            figure: None,
         }
     }
 
@@ -684,6 +696,19 @@ impl Medium {
             face: Some(face),
             ..Medium::new("Font")
         }
+    }
+
+    /// A figure out of a model file.
+    pub fn figure(figure: Arc<Figure>) -> Medium {
+        Medium {
+            figure: Some(figure),
+            ..Medium::new("Model")
+        }
+    }
+
+    /// The figure in it; none where nobody has read one.
+    pub fn inside_a_model(&self) -> Option<&Arc<Figure>> {
+        self.figure.as_ref()
     }
 
     /// The font in which its texts are set; none where nobody has read it.
@@ -881,6 +906,10 @@ impl Medium {
                 format!("{width} x {height}, {rate} pictures a second, {seconds:.2} s")
             }
             "Font" => "a font".to_string(),
+            "Model" => match &self.figure {
+                Some(of) => of.says(),
+                None => "a model".to_string(),
+            },
             _ => format!("{seconds:.2} s"),
         }
     }

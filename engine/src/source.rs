@@ -16,6 +16,7 @@ use crate::civil::Setting;
 use crate::desk::{self, Around, Board, Desk, Does, Sent, Source, To};
 use crate::device::{self, Before, Declaration, HELD, NOTES, RELEASED, SAMPLES};
 use crate::effect::SIGNATURES;
+use crate::figure;
 use crate::finite;
 use crate::island::Clock;
 use crate::late::Late;
@@ -176,9 +177,9 @@ struct Line<'r> {
 }
 
 /// The value of a line, as it is written.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Written<'r> {
-    pub(crate) text: &'r str,
+    pub(crate) text: Cow<'r, str>,
     /// The number of the module that reads it ([`Input::Script`]).
     pub(crate) module: usize,
 }
@@ -223,12 +224,12 @@ impl<'r> Script<'r> {
             }
             let value = match &of.medium {
                 Some(medium) => medium.clone().map(|of| Value::Medium(Arc::new(of))),
-                None => of.value.map_or(Ok(Value::Unit), |written| {
+                None => of.value.as_ref().map_or(Ok(Value::Unit), |written| {
                     let number = match of.moves {
-                        Moves::Fader(control) => float_at(version, control, written.text),
+                        Moves::Fader(control) => float_at(version, control, &written.text),
                         _ => None,
                     };
-                    let value = number.map_or_else(|| value(&written, clock), Ok)?;
+                    let value = number.map_or_else(|| value(written, clock), Ok)?;
                     // SRC-33.
                     match finite::is_finite(&value) {
                         true => Ok(value),
@@ -353,6 +354,7 @@ fn line_of<'r>(tree: &Tree<'_>, scoped: &Scoped, line: &'r str, module: usize) -
     let outside = &scoped.outside;
     let sources = &outside.sources;
     let mut medium = None;
+    let mut out = None;
     let (moves, value, rest) = match kind {
         "Trigger" => {
             let output = sources.triggers.get(word).copied();
@@ -416,8 +418,12 @@ fn line_of<'r>(tree: &Tree<'_>, scoped: &Scoped, line: &'r str, module: usize) -
                         let &[top] = tree.tops() else {
                             return None;
                         };
-                        medium = Medium::written(device.kind.name, &tree, top).transpose();
-                        medium.as_ref()?;
+                        if Look::Model.is_given_by(kind) {
+                            out = Some(figure::written_out(&tree, top)?);
+                        } else {
+                            medium = Medium::written(device.kind.name, &tree, top).transpose();
+                            medium.as_ref()?;
+                        }
                     }
                     (Moves::Device(of, says), None, "")
                 }
@@ -442,6 +448,7 @@ fn line_of<'r>(tree: &Tree<'_>, scoped: &Scoped, line: &'r str, module: usize) -
         None if rest.is_empty() => {}
         _ => return None,
     }
+    let value = value.map(Cow::Borrowed).or(out.map(Cow::Owned));
     let value = value.map(|text| Written { text, module });
     Some(Line {
         k,
@@ -778,7 +785,8 @@ impl Show {
         if let Some(content) = declared.content {
             // Whatever it says, whether the source is there arrives too (FILE-65, FILE-69).
             let (is_there, is_gone) = (matches!(says, Says::Holds(_)), matches!(says, Says::Gone));
-            let is_a_file = Look::File.is_given_by(declared.kind.name);
+            let holds_the_last = [Look::File, Look::Model];
+            let holds_the_last = holds_the_last.iter().any(|of| of.is_given_by(declared.kind.name));
             device.is_there = is_there;
             device.is_unpacked =
                 matches!(&value, Value::Medium(medium) if medium.inside().is_some());
@@ -790,8 +798,8 @@ impl Show {
                 }
                 return Ok(());
             }
-            // What a `File` gave last still holds (FILE-43).
-            if is_there || is_gone && !is_a_file {
+            // What a `File` or a `Model` gave last still holds (FILE-43, MODEL-04).
+            if is_there || is_gone && !holds_the_last {
                 let value = if is_there { value } else { Value::Unit };
                 send(Sends::To(content, value));
             }

@@ -6,7 +6,7 @@ use super::types::{ANY, AUDIO, BOOL, DURATION, FLOAT, INT, Name, STRING, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT};
 use crate::device::Ports;
-use crate::library::{Input, Vector};
+use crate::library::{Figured, Input, Vector};
 use crate::medium::Look;
 use crate::op::Op;
 use crate::part::FAULT;
@@ -58,6 +58,7 @@ impl Checker<'_, '_> {
             Look::Ended => BOOL,
             Look::Duration => DURATION,
             Look::Count => INT,
+            Look::Model => self.types.atom(Name::Defined(self.scoped.figured(Figured::Model))),
             Look::File => ANY,
         }
     }

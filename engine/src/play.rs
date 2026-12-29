@@ -689,7 +689,7 @@ fn value_of(
     let mut computes = |node: usize, of: &Declared| {
         let value = Written {
             // Its module reads the names once more.
-            text: tree.nodes()[node].written(),
+            text: tree.nodes()[node].written().into(),
             module: version.modules.in_the_block(tree, node),
         };
         match crate::value_beside(version, size, &value, Some(of), clock) {

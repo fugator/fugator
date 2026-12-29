@@ -283,6 +283,9 @@ impl Walk<'_, '_> {
         context: Context,
     ) {
         match head {
+            "Model" if !names_a_source(self.tree, node) => {
+                self.nobody_knows(node, part::LIBRARY);
+            }
             _ if super::source::is_source(head) => self.source_form(node, children, context),
             "Stored" => self.stored_form(node, children, context),
             "Timeline" => self.timeline_form(node, context),
@@ -309,6 +312,12 @@ impl Walk<'_, '_> {
             _ => self.unknown_name(node, head),
         }
     }
+}
+
+/// Whether a source has its name behind this head, which is that of a record, too.
+pub(super) fn names_a_source(tree: &Tree<'_>, node: usize) -> bool {
+    let second = tree.children(node).get(1);
+    tree.head(node) == Some("Model") && second.is_some_and(|&name| tree.name(name).is_some())
 }
 
 /// Whether the checker looks for holes in a declaration with this head also where it is not written as its chapter says.

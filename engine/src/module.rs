@@ -35,9 +35,9 @@ use crate::{Events, Finding, Texels, Value};
 const UNREACHED: &str = "module without a name";
 
 /// The forms whose first word names an island or a declaration (MOD-14, MOD-21).
-const ASKING: [&str; 18] = [
+const ASKING: [&str; 19] = [
     "port", "control", "stored", "fired?", "Save", "output", "ok?", "ready?", "age", "texture",
-    "audio", "file", "ended?", "duration", "track", "playhead", "passed?", "Clip",
+    "audio", "file", "model", "ended?", "duration", "track", "playhead", "passed?", "Clip",
 ];
 
 /// The forms that name a declaration behind `:font`.
@@ -86,7 +86,7 @@ const OF_THE_LIBRARY: [(&str, &str); 16] = [
     (
         "media",
         "Image Images Video Sound Audio Timeline Stereo texture audio duration ended? silence track \
-         playhead passed? stereo pan",
+         playhead passed? stereo pan Model model Joint Motion Part Corner",
     ),
     ("view", ""),
     ("net", ""),

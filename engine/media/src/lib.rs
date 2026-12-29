@@ -8,6 +8,7 @@ mod camera;
 mod colours;
 mod container;
 mod device;
+mod figure;
 mod film;
 mod font;
 mod h264;
@@ -50,6 +51,7 @@ It reads
   Video              MP4 and MOV with H.264; MOV with HAP, HAP Alpha, HAP Q or HAP Q Alpha
   Sound              WAV, FLAC, MP3, Ogg with Vorbis, and AAC in MP4, M4A or ADTS, with one or two
                      channels; also beside a film
+  Model              FBX, and glTF 2.0 as .glb and as .gltf
   Font               TrueType and OpenType; what is written without one stands in Inter
 and play gives the sound of the program to its AudioOut, a device of this computer, and an AudioIn
 hears a microphone. A Camera sees with one of this computer, a MidiIn hears what is played on its
@@ -67,6 +69,7 @@ impl Media for Files {
             "Video" => self.films.film(of),
             "Sound" => sound::sound(of),
             "Font" => font::font(of),
+            "Model" => figure::figure(of),
             kind => Err(format!("no {kind} is read")),
         }
     }

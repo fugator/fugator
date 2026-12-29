@@ -1543,7 +1543,10 @@ impl<'t, 'a> Walk<'t, 'a> {
             "hud" => self.hud_form(node, children, context),
             _ if let Some(of) = Noise::of(head) => self.noise_call(node, of, children, context),
             "pose" | "project" => self.pose_call(node, head, children, context),
-            _ if let Some(of) = self.record_of_the_library(head) => {
+            // `(Model name …)` is the source, `(Model :field …)` the record (MODEL-12).
+            _ if let Some(of) = self.record_of_the_library(head)
+                && !unknown::names_a_source(self.tree, node) =>
+            {
                 self.library_record(node, of, children, context);
             }
             "Error" => self.library_record(node, self.out.error, children, context),
@@ -1567,7 +1570,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             "fired?" => self.fired_form(node, children),
             "merge" => self.merge_form(node, &children[1..], context),
             "ok?" | "ready?" | "age" => self.status_form(node, head, children),
-            "texture" | "audio" | "ended?" | "duration" | "count" | "file"
+            "texture" | "audio" | "ended?" | "duration" | "count" | "file" | "model"
                 if self.look_form(node, head, children, context).is_some() => {}
             "silence" => self.silence_form(node, children, context),
             "WriteText" | "WriteImage" => self.file_to_write(node, children, context),

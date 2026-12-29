@@ -74,6 +74,7 @@ mod effect;
 mod elements;
 mod fade;
 mod fading;
+mod figure;
 mod failing;
 mod formula;
 mod fragment;
