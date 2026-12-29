@@ -94,8 +94,8 @@ def writers(facts):
 @rule('PORT-46')
 def two_writers(facts):
     for target, given in writers(facts).items():
-        first, _ = min(given, key=lambda w: w[1], default=(None, 0))
         for name, line in given:
+            first, _ = min(given, key=lambda w: w[1])
             if name != first:
                 yield Finding('E-PORT-01', line, f'{first} gibt schon an {target} aus')
 ```
