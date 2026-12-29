@@ -13,7 +13,7 @@ use super::timeline::named_as;
 use super::types::{FLOAT, INT, Types};
 use super::{Checked, Checker};
 use crate::leaf::{self, Kind};
-use crate::module::Modules;
+use crate::module::{self, Modules, is_a_definition};
 use crate::part;
 use crate::port::Post;
 use crate::read::Tree;
@@ -101,7 +101,16 @@ pub(super) fn add_findings(
         if control.slew.is_some() && !control.has_range {
             codes.push("E-QUELLE-02");
         }
+        let is_computed = || control.computed().any(|value| !is_a_number(tree, value));
         match numbers.remove(&control.node) {
+            Some(Ok(found))
+                if !found.is_empty()
+                    && has_a_second_name(tree, scoped, control)
+                    && is_computed() =>
+            {
+                checked.place.get_or_insert((part::FAULT, control.node));
+                checked.unstated.get_or_insert(part::FAULT);
+            }
             Some(Ok(found)) => codes.extend(found),
             Some(Err(Stop::Open(reason))) => {
                 checked.place.get_or_insert((reason, control.node));
@@ -125,6 +134,24 @@ pub(super) fn add_findings(
     checked
         .findings
         .sort_by(|a, b| (a.line, &a.code).cmp(&(b.line, &b.code)));
+}
+
+/// Whether an island or a `Timeline` has the name of this Control, too, also an island that is not written as one
+/// (FIND-11). The finding on that (E-NAME-02) the model has at the Control where it stands beside the definitions alone, and
+/// so it computes none of its numbers: no rule says that what stands beside a declaration counts for them (FIND-02).
+fn has_a_second_name(tree: &Tree<'_>, scoped: &Scoped, control: &Control) -> bool {
+    let is_its_name = |&name: &usize| tree.name(name) == Some(&control.name);
+    let names_derive = module::names_derive(tree, tree.tops());
+    let definitions = tree.tops().iter().copied();
+    let definitions = definitions.filter(|&top| is_a_definition(tree, top, names_derive));
+    let none = module::no_definitions_in(tree, 0..tree.size());
+    let mut inside = definitions.flat_map(|top| top..tree.end(top));
+    let is_an_island = inside.any(|node| {
+        let is_one = tree.head(node) == Some("defisland") && !none.contains(&node);
+        is_one && tree.children(node).get(1).is_some_and(is_its_name)
+    });
+    let mut timelines = scoped.outside.timelines.iter();
+    is_an_island || timelines.any(|of| of.name == control.name)
 }
 
 /// The codes of the findings on the numbers of a Control, or why nobody knows them.
@@ -177,8 +204,16 @@ fn of_the_desk(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped, checked: &mu
             numbers.extend(found);
         }
     }
-    for (k, &(_, value)) in pairs.iter().enumerate() {
+    for (k, &(control, value)) in pairs.iter().enumerate() {
+        let is_named_twice = || {
+            let control = sources.controls.iter().find(|of| of.node == control);
+            control.is_some_and(|control| has_a_second_name(tree, scoped, control))
+        };
         match numbers.get(&k) {
+            Some(Ok(codes)) if codes.contains(&"E-QUELLE-01") && is_named_twice() => {
+                checked.place.get_or_insert((part::FAULT, value));
+                checked.unstated.get_or_insert(part::FAULT);
+            }
             Some(Ok(codes)) if codes.contains(&"E-QUELLE-01") => {
                 checked.findings.push(Finding {
                     code: "E-QUELLE-01".to_string(),

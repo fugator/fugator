@@ -65,7 +65,10 @@ impl Walk<'_, '_> {
     /// which types, nobody knows, so what a call gives is like a hole (FIND-12).
     fn unread_signs(&mut self) {
         let signs = &self.definitions.signs;
-        let of_signs = signs.iter().map(|(&node, sign)| (node, sign.is_some()));
+        // One in a pattern defines nothing (MATCH-01).
+        let none = &self.definitions.no_definitions;
+        let of_signs = signs.iter().filter(|(node, _)| !none.contains(node));
+        let of_signs = of_signs.map(|(&node, sign)| (node, sign.is_some()));
         let others = self.operators().map(|node| (node, true));
         let nodes: Vec<(usize, bool)> = of_signs.chain(others).collect();
         for (node, is_whole) in nodes {
