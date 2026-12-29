@@ -20,6 +20,7 @@
 extern crate self as fugator;
 
 mod arithmetic;
+mod asleep;
 mod audio;
 mod bare;
 pub mod behind;
@@ -99,6 +100,7 @@ mod port;
 pub mod project;
 pub mod read;
 pub mod reading;
+pub mod refresh;
 mod row;
 mod sampled;
 mod scope;

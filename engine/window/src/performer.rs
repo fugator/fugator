@@ -23,6 +23,7 @@ use fugator::mode::Mode;
 use fugator::picture::Picture;
 use fugator::play::Seen;
 use fugator::project::Project;
+use fugator::refresh::Refresh;
 use fugator::touch::{TouchScreen, Touched};
 use fugator::wall::{Outputs, Wall};
 
@@ -108,11 +109,12 @@ pub struct Performer {
 impl Performer {
     /// Reads the program and lets it perform with these parts of the engine. Each time there is something new, it
     /// wakes the window. The error says why there is nothing to perform. The light of the program before goes on until the
-    /// show begins, and that of this one after it has ended.
+    /// show begins, and that of this one after it has ended. It computes as many pictures as the screen shows (LAG-21).
     pub fn of(
         call: &Call,
         parts: Parts,
         lighting: &Lighting,
+        refresh: &Refresh,
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Result<Performer, String> {
         let device = parts.device.map(|opens| opens()).transpose()?;
@@ -140,6 +142,7 @@ impl Performer {
             changes: changes_in,
             keyboard: keyboard.clone(),
             touch_screen: touch_screen.clone(),
+            refresh: refresh.clone(),
             news: news_out,
             latest: Arc::clone(&latest),
             wall: Arc::clone(&wall),
@@ -242,6 +245,7 @@ struct Stage {
     changes: Receiver<Changed>,
     keyboard: Keyboard,
     touch_screen: TouchScreen,
+    refresh: Refresh,
     news: Sender<News>,
     latest: Arc<Mutex<Option<Latest>>>,
     wall: Arc<Mutex<Wall>>,
@@ -263,6 +267,7 @@ impl Stage {
             self.tell(News::Begins(project.clone()));
             project = project.with_keyboard(Some(self.keyboard.clone()));
             project = project.with_touch_screen(Some(self.touch_screen.clone()));
+            project = project.with_refresh(Some(self.refresh.clone()));
             project = project.with_lighting(Some(self.lighting.clone()));
             // Whatever breaks down in the engine, the window stays, and the program can begin anew.
             let performance = AssertUnwindSafe(|| {

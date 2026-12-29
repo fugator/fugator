@@ -357,9 +357,19 @@ pub trait Host {
         Duration::ZERO
     }
 
-    /// The computer has stood still from tick `k` of `show` on: this line says for how long (LAG-27), so that a rehearsal
-    /// leaves out the same ticks.
-    fn stood_still(&mut self, _k: u64, _line: &str) {}
+    /// How many pictures a second the screen shows on which this output is seen, as a line of a script says it (LAG-28);
+    /// none without a screen. That can change.
+    fn shows(&mut self, _output: &str) -> Option<String> {
+        None
+    }
+
+    /// The time of the run at which the tick of `main` begins that is given next, where that is later than the tick of
+    /// `show` with which it was computed: who shows it waits until then.
+    fn waits(&mut self, _until: Duration) {}
+
+    /// This line of a script says how the computer runs from tick `k` of `show` on, so that a rehearsal computes the same
+    /// ticks: for how long it has stood still (LAG-27), or how many pictures a second a screen shows (LAG-28).
+    fn runs_like(&mut self, _k: u64, _line: &str) {}
 
     /// In each of the last seconds this island has left out ticks (LAG-32).
     fn is_behind(&mut self, _of: Behind) {}

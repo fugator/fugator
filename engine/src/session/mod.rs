@@ -34,7 +34,7 @@ use crate::kernel::By;
 use crate::light::Lights;
 use crate::media::Played;
 use crate::module::Modules;
-use crate::pace::{Computer, Host};
+use crate::pace::{Computer, Host, Rate};
 use crate::port::{Owner, Post, Turn};
 use crate::read::Tree;
 use crate::row;
@@ -45,6 +45,7 @@ use crate::sound::Sounds;
 use crate::source::{Halt, Happens, Show};
 use crate::{Input, Size, Tick, Value};
 
+use again::Screen;
 use left::Rest;
 pub(crate) use live::{After, Judged, Loaded, play};
 
@@ -75,11 +76,16 @@ impl Version<'_> {
             .eq(those.map(|node| &node.item))
     }
 
+    /// How many pictures a second its text says for the display (LAG-22).
+    fn rate(&self) -> Option<Rate> {
+        self.checked.display.as_ref().and_then(|of| of.rate)
+    }
+
     /// The computer as this version begins to run on it at this time.
     fn on(&self, computer: &Computer, now: i128) -> Computer {
         let display = self.checked.display.as_ref();
         let output = display.map(|of| of.output.as_str());
-        computer.with(output, display.and_then(|of| of.rate), now)
+        computer.with(output, self.rate(), now)
     }
 
     /// How long ago a tick of this island may have been due and is still computed.
@@ -411,6 +417,12 @@ impl Session {
         self.main().pulse.begun()
     }
 
+    /// Whether no island has begun a tick that is due at this time or later.
+    fn has_begun_none_from(&self, time: i128) -> bool {
+        let mut islands = self.running.iter();
+        islands.all(|of| of.pulse.has_begun_none_from(time)) && self.show.has_begun_none_from(time)
+    }
+
     /// When the next tick begins of those that are due before the end, if there is one.
     fn next_before(&self, end: Option<i128>) -> Option<Moment> {
         let islands = self.running.iter().map(Running::moment);
@@ -440,6 +452,14 @@ impl Session {
             self.keeps_up(version);
         }
         is_one
+    }
+
+    /// From this time on the screen of the output to which `main` writes first shows so many pictures a second, or there is
+    /// none.
+    fn is_shown(&mut self, version: &Version<'_>, output: &str, (now, rate): Screen) {
+        self.computer.shows(output, rate, now);
+        self.computer.turns(version.rate(), rate, now);
+        self.keeps_up(version);
     }
 
     /// The clocks go on as the computer keeps up with them now.

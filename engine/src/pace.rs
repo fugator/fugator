@@ -40,7 +40,7 @@ const RECENT: i128 = 2 * SECOND;
 
 /// The words by which a line of a script says something of the computer.
 const STANDS: &str = ":stands";
-const SHOWS: &str = ":shows";
+pub(crate) const SHOWS: &str = ":shows";
 
 /// Whether a line of a script with this word says something of the computer, and not of the program.
 pub(crate) fn is_of_the_computer(word: &str) -> bool {
@@ -109,7 +109,7 @@ impl Host {
         }
         let rate = match is_nothing(number) {
             true => None,
-            false => Some(exactly(number).and_then(counted).ok_or(beyond(number))?),
+            false => Some(rate_of_a_screen(number).ok_or(beyond(number))?),
         };
         Ok(Host::Shows(now, name, rate))
     }
@@ -218,6 +218,17 @@ impl Computer {
         Rc::make_mut(&mut self.says).push(Host::Stands(None, from, to));
     }
 
+    /// The screen of this output shows so many pictures a second from this time on, or there is none.
+    pub(crate) fn shows(&mut self, output: &str, rate: Option<Rate>, now: i128) {
+        Rc::make_mut(&mut self.says).push(Host::Shows(now, output.to_string(), rate));
+    }
+
+    /// The display goes on with the rate of that screen, where the text says this one (LAG-26).
+    pub(crate) fn turns(&mut self, written: Option<Rate>, screen: Option<Rate>, now: i128) {
+        let rate = (rate_of_the_display(written, screen), now, now);
+        self.display = self.display.clone().turned(std::iter::once(rate));
+    }
+
     /// Lets go of the times in which it stood still so long ago that no tick to come is compared with them, and says whether
     /// there were any.
     pub(crate) fn forgets(&mut self, now: i128) -> bool {
@@ -267,6 +278,11 @@ pub(crate) fn beyond(number: &str) -> &'static str {
         true => SLOW,
         false => FAST,
     }
+}
+
+/// The rate of a screen that a line of a script says with this number; none where a clock does not count so.
+pub(crate) fn rate_of_a_screen(number: &str) -> Option<Rate> {
+    exactly(number).and_then(counted)
 }
 
 /// The rate that this number says, exactly as a program reads it (NUM-08 to NUM-10); none where it is too large or too small

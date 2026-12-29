@@ -21,15 +21,15 @@ use crate::kept::{File, Kept, Unfit};
 use crate::kernel::By;
 use crate::media::{Played, Samples, Stretch};
 use crate::medium::Look;
-use crate::module::{Called, as_written};
-use crate::pace::Computer;
+use crate::module::{Called, as_written, without_a_mark};
+use crate::pace::{Computer, Rate, SHOWS, rate_of_a_screen};
 use crate::play::{
     self, Change, Comes, Computed, Head, Held, Host, Incoming, Peripheral, Seen, Sent, Snapshot,
     Unreadable, lasts,
 };
 use crate::scope::{Declared, Parts, Role, declared_name};
 use crate::source::Show;
-use crate::{Civil, Finding, Outcome, Place, Stopped};
+use crate::{Civil, Finding, Outcome, Place, Stopped, Tick};
 
 /// The units of show time in a microsecond.
 const MICRO: i128 = SECOND / 1_000_000;
@@ -217,7 +217,13 @@ fn begins_again<'v>(
         false => Some(loads(&left.text, After::Run(called))?),
     };
     let of = before.as_ref().unwrap_or(version);
-    let after = Session::after(of, left, |run| kept.run_after(run), by.again())?;
+    let outputs = [of, version].map(|version| version.checked.display.as_ref());
+    let screens = outputs.into_iter().flatten().map(|of| {
+        let shows = host.shows(&of.output);
+        let shows = shows.and_then(|number| rate_of_a_screen(&number));
+        (of.output.clone(), shows)
+    });
+    let after = Session::after(of, left, |run| kept.run_after(run), screens, by.again())?;
     let GoesOn {
         mut session,
         islands,
@@ -431,10 +437,10 @@ fn plays<'s, 'v: 's, 'l: 's>(
     let (from, first) = (Clock::SHOW.first_from(begins), session.ticks_of_main());
     let mut done = from;
     let mut k = 0;
-    let mut watch = Watch::default();
+    let (mut watch, mut screens) = (Watch::default(), Screens::default());
     loop {
         if let Some(times) = session.falls_behind(&version, from + k, host.is_late(k)) {
-            host.stood_still(k, &standstill(times));
+            host.runs_like(k, &standstill(times));
             leaves.stood = Some(times);
             k = Clock::SHOW.first_from(times[1] + 1) - 1 - from;
         }
@@ -449,11 +455,20 @@ fn plays<'s, 'v: 's, 'l: 's>(
             break;
         };
         let mut incoming = with_loaded(std::mem::take(&mut loaded), come);
+        if let Some(display) = &version.checked.display
+            && let Some((rate, line)) = screens.asks(&display.output, host)
+        {
+            let shows = (Clock::SHOW.time(from + k), rate);
+            session.is_shown(&version, &display.output, shows);
+            leaves.shows = Some(shows);
+            line.into_iter().for_each(|line| host.runs_like(k, &line));
+        }
         let [start, end] = [from + k, from + k + 1].map(|k| Clock::SHOW.due(k));
         let mut given = None;
         // Another version comes with a tick of `main`, and on a display of its own rate that lies where it lies.
         let now = session.now();
-        let is_with_main = k > 0 && now < end;
+        // The clock of another screen can put it before what the others have computed already: then the next one it is.
+        let is_with_main = k > 0 && now < end && session.has_begun_none_from(now);
         let mut is_loaded = |new: &mut Waiting<'_>| {
             new.loaded = new.loaded.take().or_else(|| host.loaded(false));
             new.loaded.is_some()
@@ -536,6 +551,17 @@ fn plays<'s, 'v: 's, 'l: 's>(
                 }
                 false => vec![(first_of_show.max(from + k), with_loaded(loaded, come))],
             };
+            // It can write to another output first, which is seen on another screen. What the host says of this one holds from
+            // the next tick of `show` on.
+            let [before, display] =
+                [&*version, &*new.version].map(|version| version.checked.display.as_ref());
+            let display = display.filter(|of| before.is_none_or(|old| old.output != of.output));
+            let seen_on = display.and_then(|of| Some((of, screens.asks(&of.output, host)?)));
+            if let Some((of, (rate, _))) = &seen_on {
+                let at = Clock::SHOW.time(from + k);
+                session.computer.shows(&of.output, *rate, at);
+            }
+            let line = seen_on.and_then(|(_, (_, line))| line);
             let microphones = new.version.microphones().map(|(_, of)| of.name.as_str());
             let anew = microphones.filter(|name| is_opened_anew(name));
             let anew: HashSet<String> = anew.map(str::to_string).collect();
@@ -573,6 +599,7 @@ fn plays<'s, 'v: 's, 'l: 's>(
                         after: session.ticks_of_main() - first,
                     };
                     host.changed(change, &new.findings);
+                    line.into_iter().for_each(|line| host.runs_like(k, &line));
                     host.opens(&new.version.peripherals());
                     tells_of_stored(found, host);
                     for (k, come, judged) in judged {
@@ -584,8 +611,12 @@ fn plays<'s, 'v: 's, 'l: 's>(
                     watch.is_swapped(|island| session.running.iter().any(|of| of.name == island));
                     leaves.is_of(version.text);
                 }
-                Ok(None) => host.changed(Change::Loses, &new.findings),
+                Ok(None) => {
+                    screens.forgets(&new.version, &version);
+                    host.changed(Change::Loses, &new.findings);
+                }
                 Err(reason) => {
+                    screens.forgets(&new.version, &version);
                     let at = new.version.stopped(reason).at;
                     let at = at.as_ref();
                     host.changed(Change::Kept { reason, at }, &new.findings);
@@ -624,13 +655,16 @@ fn plays<'s, 'v: 's, 'l: 's>(
                 host.drops(dropped);
             }
         }
+        // Those that lie behind the begin of this tick of `show` are to be seen later.
+        let is_now = lie.partition_point(|&[at, _]| at <= start);
         let mut ticks = ticks.into_iter().zip(lie);
-        let goes_on = ticks.try_for_each(|(tick, lies)| {
+        let gives = |(tick, lies): (Tick, [i128; 2]), host: &mut dyn Host| {
             let [at, next] = lies.map(|time| lasts(time - begins));
             host.lies(at, next);
             host.gives(crate::as_written(tick))
-        });
-        if goes_on.is_break() {
+        };
+        let mut now = ticks.by_ref().take(is_now);
+        if now.try_for_each(|of| gives(of, host)).is_break() {
             break;
         }
         session.tells_of_media(&version, k, host);
@@ -646,6 +680,13 @@ fn plays<'s, 'v: 's, 'l: 's>(
             host.stands(is_the_first_time);
         }
         out.tell(host);
+        let goes_on = ticks.try_for_each(|of| {
+            host.waits(lasts(of.1[0] - begins));
+            gives(of, host)
+        });
+        if goes_on.is_break() {
+            break;
+        }
         if waiting.is_none()
             && !loads.is_busy()
             && let Some(new) = host.changes()
@@ -696,6 +737,46 @@ fn plays<'s, 'v: 's, 'l: 's>(
         leaves.ends(host, (&mut session, &version), &kept, done);
     }
     Ok(())
+}
+
+/// What the host has said last of the screen on which each output is seen.
+#[derive(Default)]
+struct Screens {
+    show: BTreeMap<String, Option<String>>,
+}
+
+impl Screens {
+    /// How many pictures a second the screen of this output shows from now on, none where there is no screen, and the line
+    /// that says so in a recording; nothing where that is as before.
+    fn asks(
+        &mut self,
+        output: &str,
+        host: &mut dyn Host,
+    ) -> Option<(Option<Rate>, Option<String>)> {
+        let shows = host.shows(output);
+        let shows = shows.and_then(|number| Some((rate_of_a_screen(&number)?, number)));
+        let (rate, number) = shows.unzip();
+        let before = self.show.insert(output.to_string(), number.clone());
+        if before.as_ref() == Some(&number) {
+            return None;
+        }
+        // Nobody has to be told that there is no screen where none was.
+        let number = number.or_else(|| Some(before??).map(|_| "0".to_string()));
+        let output = without_a_mark(output);
+        Some((
+            rate,
+            number.map(|number| format!("{output} {SHOWS} {number}")),
+        ))
+    }
+
+    /// This version has not taken the place of that one: what was said for it stands in no recording.
+    fn forgets(&mut self, version: &Version<'_>, stays: &Version<'_>) {
+        let [output, other] = [version, stays].map(|of| of.checked.display.as_ref());
+        let [output, other] = [output, other].map(|of| of.map(|of| &of.output));
+        if let Some(output) = output.filter(|_| output != other) {
+            self.show.remove(output);
+        }
+    }
 }
 
 /// The number of the second of a performance in which this lies.

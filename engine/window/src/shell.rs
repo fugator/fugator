@@ -21,6 +21,7 @@ use fugator::keys::Stroke;
 use fugator::lighting::Lighting;
 use fugator::line::aside;
 use fugator::mode::Mode;
+use fugator::refresh::Refresh;
 
 use crate::areas::Areas;
 use crate::desk::{Asked, Desk};
@@ -39,6 +40,9 @@ const PAUSE: Duration = Duration::from_millis(500);
 
 /// How long it waits for a GPU that still draws the last frame, before it looks what else there is to do.
 const MOMENT: Duration = Duration::from_millis(50);
+
+/// How long it goes on with what it knows of the screen on which the window is.
+const LOOKS: Duration = Duration::from_secs(1);
 
 /// How long the window waits for the GPU that it lost, before it takes any other. A driver that starts anew needs a
 /// moment, and the next one may be made of software, with which the window would stay.
@@ -96,6 +100,7 @@ pub fn show(wish: Wish, parts: Parts) -> Result<(), String> {
         wakes: events.create_proxy(),
         start,
         lighting: Lighting::default(),
+        refresh: Refresh::default(),
         stage: None,
         unsent: Text::default(),
         areas: kept.areas(),
@@ -108,6 +113,7 @@ pub fn show(wish: Wish, parts: Parts) -> Result<(), String> {
         drawing: None,
         is_alone: false,
         next: None,
+        looked: None,
         waits_until: None,
         lost: None,
         problem: None,
@@ -139,6 +145,8 @@ struct Shell {
     start: Start,
     /// The light of what performs or has performed last. It goes on also where one sees the page again.
     lighting: Lighting,
+    /// How many pictures a second the screen shows on which the window is.
+    refresh: Refresh,
     /// What performs; without it one sees the page on which a program is chosen.
     stage: Option<Stage>,
     /// What was typed there and not sent, until another program performs.
@@ -160,6 +168,8 @@ struct Shell {
     is_alone: bool,
     /// When egui wants the next frame, if nothing happens before.
     next: Option<Instant>,
+    /// When it has looked last on which screen the window is.
+    looked: Option<Instant>,
     /// Before that it looks for no other GPU.
     waits_until: Option<Instant>,
     /// The GPU that drew into the window and is gone, by its name, and since when, until one draws again.
@@ -330,7 +340,8 @@ impl Shell {
         // That one ends first, so that its recording is whole and its device is free.
         self.ends();
         let wakes = self.wakes.clone();
-        let performer = Performer::of(call, self.parts, &self.lighting, move || {
+        let (lighting, refresh) = (&self.lighting, &self.refresh);
+        let performer = Performer::of(call, self.parts, lighting, refresh, move || {
             // It fails only where the window is gone.
             let _ = wakes.send_event(());
         });
@@ -386,11 +397,23 @@ impl Shell {
         self.stage.as_ref().map_or("Fugator", |of| of.desk.name())
     }
 
+    /// Lets the program know how many pictures a second the screen shows on which the window is. It can be moved to
+    /// another one, and someone can set it anew.
+    fn looks_at_the_screen(&mut self, window: &Window) {
+        if self.looked.is_none_or(|at| at.elapsed() >= LOOKS) {
+            let screen = window.current_monitor();
+            let thousandths = screen.and_then(|of| of.refresh_rate_millihertz());
+            self.refresh.is(thousandths);
+            self.looked = Some(Instant::now());
+        }
+    }
+
     /// Shows the desk as it is now, or the page without one, and does what is asked for there.
     fn draws(&mut self) {
         let Some(window) = self.window.clone() else {
             return;
         };
+        self.looks_at_the_screen(&window);
         let size = window.inner_size();
         if size.width == 0 || size.height == 0 || !self.has_a_gpu(&window) {
             return;
@@ -662,6 +685,7 @@ impl ApplicationHandler<()> for Shell {
         let window = events.create_window(attributes);
         let window = window.map_err(|e| format!("no window opens here: {e}"));
         let opened = window.map(Arc::new).and_then(|window| {
+            self.looks_at_the_screen(&window);
             self.opens_a_gpu(&window)?;
             Ok(window)
         });

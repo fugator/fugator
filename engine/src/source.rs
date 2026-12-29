@@ -1156,6 +1156,11 @@ impl Show {
         self.pulse.would_leave_out(now, CATCHUP)
     }
 
+    /// Whether no tick has begun yet that is due at this time or later.
+    pub(crate) fn has_begun_none_from(&self, time: i128) -> bool {
+        self.pulse.has_begun_none_from(time)
+    }
+
     /// It computes no more what was due before this time.
     pub(crate) fn leaves_out(&mut self, end: i128) {
         self.pulse.leaves_out(end);

@@ -10,14 +10,19 @@ use crate::journal::{Journal, Reads, Row, Writes};
 use crate::kept::Saved;
 use crate::kernel::By;
 use crate::light::Lights;
-use crate::pace::Computer;
+use crate::pace::{Computer, Rate};
 use crate::play::Snapshot;
 use crate::port::Owner;
+
+/// From this time on the screen of the display shows so many pictures a second, or there is none.
+pub(super) type Screen = (i128, Option<Rate>);
 
 /// What stands above the rows of a tick of `show`.
 pub(super) struct Heading {
     /// From when to when the computer stood still before it.
     pub(super) stood: Option<[i128; 2]>,
+    /// From when on the screen shows so many pictures a second, or none, where that has changed.
+    pub(super) shows: Option<Screen>,
     /// The tick of `show` that comes next.
     pub(super) k: u64,
     /// How the wall clock is set, where that has changed.
@@ -27,6 +32,7 @@ pub(super) struct Heading {
 }
 in_bytes!(Heading {
     stood,
+    shows,
     k,
     clock,
     saved
@@ -67,8 +73,11 @@ impl Version<'_> {
         journal: &[Vec<u8>],
         mut by: By<'_>,
     ) -> Option<(Vec<Rest>, Stands)> {
-        let computer = Computer::with_display(display.clone());
+        let computer = Computer::with_display(display);
         let mut session = Session::begin(self, run, at, true, &computer).ok()?;
+        // The screen shows what it has shown in that run.
+        session.computer = computer;
+        session.keeps_up(self);
         session.takes_up(rests)?;
         let Session {
             running,
@@ -85,9 +94,14 @@ impl Version<'_> {
             let heading = Heading::takes(&mut from)?;
             if let Some(times) = heading.stood {
                 computer.stood(times);
+                next = Clock::SHOW.first_from(times[1] + 1) - 1;
+            }
+            if let Some((now, screen)) = heading.shows {
+                computer.turns(self.rate(), screen, now);
+            }
+            if heading.stood.is_some() || heading.shows.is_some() {
                 let islands = running.iter_mut().filter(|island| island.resumed);
                 islands.for_each(|island| island.keeps_up(self, computer));
-                next = Clock::SHOW.first_from(times[1] + 1) - 1;
             }
             // What stands behind a tick that is missing does not follow.
             if heading.k != next + 1 {
@@ -119,7 +133,7 @@ impl Version<'_> {
             run,
             at: Clock::SHOW.due(next),
             clock: post.clock.take(),
-            display,
+            display: computer.display(),
         };
         Some((rests, stands))
     }

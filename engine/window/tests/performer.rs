@@ -17,6 +17,7 @@ use fugator::lighting::Lighting;
 use fugator::media::Media;
 use fugator::mode::Mode;
 use fugator::picture::Picture;
+use fugator::refresh::Refresh;
 use fugator::touch::{Place, Touched};
 use fugator::{Outcome, Program, Recording, run};
 use fugator::{Size, Value};
@@ -97,7 +98,7 @@ impl Performance {
         }
         let (wake, woken) = channel();
         let lighting = Lighting::default();
-        let performer = Performer::of(&call, parts, &lighting, move || {
+        let performer = Performer::of(&call, parts, &lighting, &Refresh::default(), move || {
             let _ = wake.send(());
         });
         let performer = performer.unwrap();
@@ -453,7 +454,13 @@ fn what_cannot_begin_says_why() {
         mode: Mode::Develop,
     };
     let problem = |call: &Call| {
-        let performer = Performer::of(call, Parts::default(), &Lighting::default(), || {});
+        let performer = Performer::of(
+            call,
+            Parts::default(),
+            &Lighting::default(),
+            &Refresh::default(),
+            || {},
+        );
         performer.err().unwrap()
     };
     assert!(problem(&call).contains("a.fuga"));

@@ -5,6 +5,7 @@ use std::ops::ControlFlow;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
+use crate::asleep::Sleeps;
 use crate::audio::{Microphones, Speakers};
 use crate::behind::{Behind, in_ms};
 use crate::camera::Cameras;
@@ -582,6 +583,7 @@ pub fn perform_and_look(
         look,
         hear,
         begun: None,
+        sleeps: performance.keeps_up.then(Sleeps::begins).flatten(),
         ticks: 0,
         lies: [Duration::ZERO; 2],
         performs: project.clone(),
@@ -748,6 +750,8 @@ struct Stage<'s, 'k, 'l, 'h> {
     look: Option<Look<'l>>,
     hear: Hear<'h>,
     begun: Option<Instant>,
+    /// Who says for how long the computer has slept, where its clock does not.
+    sleeps: Option<Sleeps>,
     ticks: usize,
     /// When the last one of them begins, counted from the begin of the run, and when the next one does.
     lies: [Duration; 2],
@@ -781,10 +785,22 @@ pub(crate) fn in_part(mut message: String) -> String {
 }
 
 impl Stage<'_, '_, '_, '_> {
-    /// How long this time of the run is ago.
-    fn since(&self, at: Duration) -> Duration {
+    /// How long this time of the run is ago, without the time that the computer has slept since then.
+    fn since(&mut self, at: Duration) -> Duration {
+        let slept = self.sleeps.as_ref().map(Sleeps::since);
+        if let Some(slept) = slept.filter(|slept| *slept > Duration::ZERO) {
+            self.begins_later(slept);
+        }
         let begun = self.begun.map_or(Duration::ZERO, |begun| begun.elapsed());
         begun.saturating_sub(at)
+    }
+
+    /// The run has begun so much later than it did, as nothing of it went on meanwhile.
+    fn begins_later(&mut self, by: Duration) {
+        if let Some(begun) = &mut self.begun {
+            *begun += by;
+            self.disk.show.begins(*begun);
+        }
     }
 
     /// Tells it; after a problem nothing more.
@@ -963,10 +979,8 @@ impl Host for Stage<'_, '_, '_, '_> {
     fn stands(&mut self, is_the_first_time: bool) {
         let since = Instant::now();
         self.disk.stands(is_the_first_time);
-        if let Some(begun) = self.begun.filter(|_| is_the_first_time) {
-            let begun = begun + since.elapsed();
-            self.begun = Some(begun);
-            self.disk.show.begins(begun);
+        if is_the_first_time {
+            self.begins_later(since.elapsed());
         }
     }
 
@@ -1029,7 +1043,19 @@ impl Host for Stage<'_, '_, '_, '_> {
         }
     }
 
-    fn stood_still(&mut self, k: u64, line: &str) {
+    fn shows(&mut self, _: &str) -> Option<String> {
+        // There is one window at most, and all that is seen of the program is seen there.
+        self.project.refresh()?.says()
+    }
+
+    fn waits(&mut self, until: Duration) {
+        if let Some(begun) = self.begun {
+            let begins = begun + until;
+            std::thread::sleep(begins.saturating_duration_since(Instant::now()));
+        }
+    }
+
+    fn runs_like(&mut self, k: u64, line: &str) {
         let (at, after, line) = (k, self.ticks, line.to_string());
         let _ = self.tell(Told::Heard { at, after, line });
     }

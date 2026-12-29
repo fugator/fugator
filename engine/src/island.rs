@@ -457,6 +457,12 @@ impl Pulse {
         self.clock.due(self.begun)
     }
 
+    /// Whether no tick has begun yet that is due at this time or later.
+    pub(crate) fn has_begun_none_from(&self, time: i128) -> bool {
+        let last = self.begun.checked_sub(1);
+        last.is_none_or(|last| self.clock.due(last) < time)
+    }
+
     /// Whether the island leaves out a tick where it computes again at this time.
     pub(crate) fn would_leave_out(&self, now: i128, catchup: i128) -> bool {
         self.clock.catches_up(self.next, now, catchup) != self.next
