@@ -260,12 +260,21 @@ def computed_options(declaration, program):
         leave_open(program, 'library', f'der :default des Control in Zeile {declaration.line} ist keine Zahl, die :range oder :slew kennt')
         return None
     run = Run({}, {}, types=types_of(tuple(facts.top)))
-    value = lambda x: None if x is None else tried(evaluate, x, defined_env(tuple(facts.top)), run)
+    value = lambda x: None if x is None else tried(evaluate, x, definitions_with_holes(facts), run)
     try:
         numbers = [value(x) for x in (default, *(bounds_of(bounds) or (None, None)), slew)]
         return None if any(isinstance(x, NoValue) for x in numbers) else tuple(numbers)
     except (Unspecified, RecursionError) as stop:         # the stack of Python ends before the limit of PURE-59
         leave_open(program, getattr(stop, 'question', 'depth'), f'was das Modell für den Control in Zeile {declaration.line} rechnet')
+
+
+def definitions_with_holes(facts):
+    """What the definitions give. A name that is like a hole gives what a hole does (FIND-12), and so does one with a prefix
+    that the reader has left, as it means nothing the program names (unseen)."""
+    env = defined_env(tuple(facts.top))
+    left = {a.text for tree in facts.top for a in atoms(tree) if is_prefixed(a.text)}
+    bind_holes(left.union(facts.notes.get('like-holes', ())), env)
+    return env
 
 
 def faulty(place, facts):
@@ -383,6 +392,15 @@ Eine Angabe, die falsch geschrieben ist, rechnet das Modell nicht aus; der Befun
 
 ```fuga finding=E-FORM-03@1
 (Control w :default 0.25 :range [0 (every 1)])
+```
+
+Auch was nur über eine Methode einen falsch geschriebenen Operator braucht, rechnet es nicht aus ([[FIND-12]]):
+
+```fuga finding=E-FORM-03@3
+(definterface Teil [t] (teile [(x t)] -> Float))
+(instance Teil Float (teile [x] (halb x)))
+(defop halb [x] -> Float (* 0.5 x))
+(Control w :default (teile 1.0) :range [0 1])
 ```
 
 Ob eine Deklaration für sich stimmt, hängt nicht davon ab, was neben ihr steht, auch nicht in derselben Zeile ([[FIND-02]]):

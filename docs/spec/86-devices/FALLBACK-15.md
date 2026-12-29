@@ -53,7 +53,7 @@ Hat `x` schon einen anderen Fehler oder ein Loch, rechnet der Prüfer es nicht:
 (DmxOut buehne :universe 1 :in [(nebel Float :at 40 :fallback [:hold 2.0 (value (/ 1.0 _))])])
 ```
 
-Auch über einen Operator, der nicht so geschrieben ist, wie er es muss, rechnet er nicht. Der Befund steht dort und nur dort ([[FIND-07]]):
+Ein falsch geschriebener Operator gilt auch hier wie ein Loch ([[FIND-12]]). Braucht `x` ihn, weiß der Prüfer nicht, was `x` ist, und sagt nur, was an der Definition falsch ist:
 
 ```fuga finding=E-FORM-03@1
 (defop halb [x] -> Float (* 0.5 x))
@@ -67,13 +67,45 @@ Auch über einen Operator, der nicht so geschrieben ist, wie er es muss, rechnet
 
 ```fuga finding=E-FORM-03@1
 (defop halb [_] -> Float 0.5)
-(DmxOut buehne :universe 1 :in [(nebel Float :at 40 :fallback [(value (halb 0.5))])])
+(DmxOut buehne :universe 1 :in [(nebel Float :at 40 :fallback [(value (let [f halb] (f 0.5)))])])
 ```
+
+Das gilt auch, wo erst ein anderer Operator oder eine Methode ihn ruft:
 
 ```fuga finding=E-FORM-03@1
 (defop halb [x] -> Float (* 0.5 x))
 (defop viertel [(y Float)] -> Float (halb (halb y)))
 (DmxOut buehne :universe 1 :in [(nebel Float :at 40 :fallback [(value (viertel 0.5))])])
+```
+
+```fuga finding=E-FORM-03@3
+(definterface Teil [t] (teile [(x t)] -> Float))
+(instance Teil Float (teile [x] (halb x)))
+(defop halb [x] -> Float (* 0.5 x))
+(DmxOut buehne :universe 1 :in [(nebel Float :at 40 :fallback [(value (teile 1.0))])])
+```
+
+```fuga finding=E-FORM-03@3
+(defrecord Mass (w Float))
+(instance Lerp Mass (lerp [a b t] (Mass :w (halb a.w))))
+(defop halb [x] -> Float (* 0.5 x))
+(DmxOut buehne :universe 1 :in [(nebel Float :at 40
+  :fallback [(value (let [m (mix (Mass :w 1.0) (Mass :w 2.0) 0.5)] m.w))])])
+```
+
+Ein Name eines Moduls, das nicht zum Programm gehört, ist ebenso wenig zu rechnen ([[MOD-46]]):
+
+```fuga finding=E-MODUL-01@1
+(use fx)
+(defop viertel [(y Float)] -> Float (fx/halb y))
+(DmxOut buehne :universe 1 :in [(nebel Float :at 40 :fallback [(value (viertel 0.5))])])
+```
+
+Braucht `x` das Loch nicht, ändert es nichts daran, dass die Lampe unendlich hell wäre ([[FIND-18]]):
+
+```fuga finding=E-FORM-03@1,E-GERAET-02@2
+(defop halb [x] -> Float (* 0.5 x))
+(DmxOut buehne :universe 1 :in [(nebel Float :at 40 :fallback [(value (if true (/ 1.0 0.0) (halb 0.5)))])])
 ```
 
 Hält das Modell beim Rechnen an, sagt auch der Prüfer, dass er es nicht weiß:
@@ -88,10 +120,10 @@ Hält das Modell beim Rechnen an, sagt auch der Prüfer, dass er es nicht weiß:
 def value_of_chain(x, facts, program):
     """What x is worth, computed beside the definitions alone; None where the checker does not compute it. Where the model
     stops on the way, the checker says so."""
-    if faulty(x.path, facts) or incomplete(x, facts):
+    if faulty(x.path, facts):
         return None
     try:
-        value = tried(evaluate, x, defined_env(tuple(facts.top)), Run({}, {}, types=types_of(tuple(facts.top))))
+        value = tried(evaluate, x, definitions_with_holes(facts), Run({}, {}, types=types_of(tuple(facts.top))))
     except (Unspecified, RecursionError) as stop:         # the stack of Python ends before the limit of PURE-59
         return leave_open(program, getattr(stop, 'question', 'depth'), f'was {text_of(x)} in Zeile {x.line} wert ist')
     return None if isinstance(value, NoValue) else value

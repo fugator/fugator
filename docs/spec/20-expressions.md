@@ -956,6 +956,15 @@ def kept_in(cell, value, run):
 
 
 TYPES = '{types}'         # what the records and enums give; no word carries a curly bracket (READ-01)
+HOLES = '{holes}'         # the names bind_holes has bound
+
+
+def bind_holes(names, env):
+    """These names, which the definitions on the top level leave open, give what a hole does (FIND-12), also where something
+    begins anew with the definitions (IFACE-28)."""
+    for name in names:
+        env.values[name], env.places[name] = HOLE, ()
+    env.values[HOLES] = names
 
 
 def where_meant(atom, env):
