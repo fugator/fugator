@@ -594,7 +594,7 @@ impl Draft<'_, '_> {
     }
 
     /// Whether an expression is a step of a `sequence`, which can stand nowhere else.
-    fn is_a_step(&self, node: usize) -> bool {
+    pub(super) fn is_a_step(&self, node: usize) -> bool {
         let waits = self.meanings.form(node);
         if let Some("wait" | "wait-for" | "stay" | "repeat" | "together") = waits {
             return true;
@@ -610,7 +610,7 @@ impl Draft<'_, '_> {
     }
 
     /// Whether a step of a `sequence` stands there, also in a branch or a body with steps (STEP-05).
-    fn gives_a_step(&self, mut node: usize) -> bool {
+    pub(super) fn gives_a_step(&self, mut node: usize) -> bool {
         loop {
             if self.binding_of(node).is_some() {
                 return false;

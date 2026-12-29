@@ -1,10 +1,12 @@
 //! What one copies in the graph and puts in again, and what stands in the file of the program then. What a copy reads says
 //! `../../../tests/clip.rs`.
 
+use std::path::Path;
+
 use egui::{Event, Key, Modifiers, Pos2, Rect, Vec2};
 
-use super::is_near;
 use super::wires::{Desk, with};
+use super::{folder, is_near};
 
 const PROGRAM: &str = "\
 (defop halb [(x Float)] -> Float (* x 0.5))
@@ -141,6 +143,66 @@ fn a_key_puts_a_copy_beside() {
     let text = desk.text();
     assert!(text.contains("(defop halb2 [(x Float)]"), "{text}");
     assert!(desk.table.node("defop halb2").width() > 0.0);
+}
+
+/// A definition and a declaration go into the file in which the one lies that was copied, or into that of the nearest one
+/// where one puts them in: they need no body.
+#[test]
+fn a_definition_goes_into_its_file() {
+    let folder = folder("copied definition");
+    let write = |name: &str, text: &str| {
+        let file = folder.join(name);
+        std::fs::write(&file, text).unwrap();
+        file
+    };
+    let read = |of: &Path| std::fs::read_to_string(of).unwrap();
+    let show = "(use farben)\n(farben/hell (sin 0.5))\n";
+    let farben = "(module farben)\n(defop hell [(x Float)] -> Float (sqrt x))\n";
+    let files = [write("show.fuga", show), write("farben.fuga", farben)];
+    let mut desk = Desk::of(files[0].clone(), &files[1..]);
+    desk.takes_all(&["defop hell"]);
+    desk.clips(desk.beside(), Event::Copy);
+    desk.table.presses(Modifiers::COMMAND, Key::D);
+    desk.table.settles();
+    let once = format!("{farben}\n(defop hell2 [(x Float)] -> Float (sqrt x))\n");
+    assert_eq!(files.each_ref().map(|of| read(of)), [show, &once]);
+    let below = desk.table.node("defop hell2").center_bottom() + Vec2::new(0.0, 6.0);
+    desk.puts_in(below);
+    let twice = read(&files[1]);
+    assert_eq!(read(&files[0]), show);
+    assert!(
+        twice.starts_with(&once) && twice.contains("(defop hell3 "),
+        "{twice}"
+    );
+    // A program that has no body at all.
+    let only = "(Control pegel :range [0 1])\n(defop hell [(x Float)] -> Float (sqrt x))\n";
+    let mut desk = Desk::new("only definitions", only);
+    desk.takes_all(&["defop hell"]);
+    let copy = desk.table.word("copy").center();
+    desk.table.clicks(copy);
+    let paste = desk.table.word("paste").center();
+    desk.table.clicks(paste);
+    desk.table.settles();
+    let text = desk.text();
+    assert!(
+        text.starts_with(only) && text.contains("(defop hell2 "),
+        "{text}"
+    );
+}
+
+/// A string can go over several lines, and the clipboard of a computer ends them in its own way.
+#[test]
+fn the_clipboard_ends_lines_in_its_way() {
+    let program = "(let [a \"one\r\ntwo\"]\r\n  a)\r\n";
+    let mut desk = Desk::new("ends of lines", program);
+    let node = desk.table.word("a");
+    desk.table.clicks(node.center());
+    desk.clips(node.center(), Event::Copy);
+    let text = desk.clipboard();
+    let at = desk.free();
+    desk.clips(at, Event::Paste(text.replace("\r\n", "\n")));
+    let text = desk.text();
+    assert!(text.contains("a2 \"one\r\ntwo\""), "{text:?}");
 }
 
 /// The buttons do the same without a key: what comes in lies in the middle of what one sees.

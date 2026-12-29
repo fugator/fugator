@@ -15,8 +15,8 @@ use crate::op::Op;
 use crate::read::{self, Tree};
 use crate::{Finding, Named, Program, named};
 
-/// The forms of which no name says who would miss them.
-const STAY: [&str; 3] = ["module", "use", "instance"];
+/// The forms of which no name says who would miss them, and of which nobody needs another one of the same words.
+pub(super) const STAY: [&str; 3] = ["module", "use", "instance"];
 
 /// The one of which only the checker says it.
 const DERIVE: &str = "derive";

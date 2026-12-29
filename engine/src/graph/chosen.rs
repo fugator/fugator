@@ -36,11 +36,12 @@ impl Graph {
         self.inside(region).is_some()
     }
 
-    /// Puts copied nodes into a region, and what stands on the sheet into the file in which that is.
-    pub fn paste(&self, text: &str, region: usize, clip: &Clip) -> Result<Change, Refusal> {
-        let inside = self.inside(region);
-        let begins = &self.nodes[region].range;
-        let module = inside.as_ref().unwrap_or(begins).start;
+    /// Puts copied nodes into a region, and what stands on the sheet into the file in which that is, or into the first one.
+    /// For the sheet any node says which file is meant; it needs no body.
+    pub fn paste(&self, text: &str, region: Option<usize>, clip: &Clip) -> Result<Change, Refusal> {
+        let inside = region.and_then(|region| self.inside(region));
+        let begins = region.map(|region| &self.nodes[region].range);
+        let module = inside.as_ref().or(begins).map_or(0, |of| of.start);
         clip.put(text, module, inside.as_ref())
     }
 

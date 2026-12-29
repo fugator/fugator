@@ -3,14 +3,20 @@
 //! What was copied stands by itself: it holds the words of each node, and says of each name in them whether it is one of
 //! another node that was copied, too, or comes from outside. So the text can become another one before one puts it in.
 
+use std::collections::BTreeMap;
 use std::ops::Range;
 
 use super::draft::{Draft, Key, Piece, does_something, words};
+use super::everywhere::{Given, What};
 use super::gestures::{declared, one};
+use super::without::STAY;
 use super::{Change, Place, Refusal, in_its_module};
 use crate::leaf::{self, Kind};
+use crate::links::links;
 use crate::meaning::{Home, Meaning, Meanings, Slot, before_the_point};
+use crate::op::Op;
 use crate::read::{self, Item};
+use crate::{Finding, Program, named};
 
 /// Nodes, definitions and declarations that were copied, in the order of the text.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -37,7 +43,7 @@ enum Part {
     Text(String),
     /// The beginning of a line, so many columns to the right of where the first one begins.
     Line(usize),
-    /// A name that a node gives that was copied, too: the number of the node, and that among its names.
+    /// A name that a node or a form gives that was copied, too: the number of that, and the one among its names.
     Own { node: usize, name: usize },
     /// A name that comes from outside, what is taken of it, such as `.x`, and whether a `prev` looks back at it.
     Outside {
@@ -55,6 +61,7 @@ impl Clip {
     /// the top level. Says for each that was copied which of these it is; what stands in the words of another one goes with
     /// that.
     pub fn of(text: &str, nodes: Vec<Named>) -> Result<(Clip, Vec<usize>), Refusal> {
+        let given = given(text, &nodes)?;
         let mut nodes: Vec<(usize, Named)> = nodes.into_iter().enumerate().collect();
         nodes.sort_by_key(|(_, (of, _))| of.start);
         let mut order = Vec::new();
@@ -68,9 +75,18 @@ impl Clip {
                 (number, (within(of), named_at.collect()))
             });
             let own: Vec<(usize, Named)> = own.collect();
-            for (number, of) in of_a_module(&text[module], &own, copied.len())? {
+            for (number, of) in of_a_module(&text[module.clone()], &own, &given.within(module))? {
                 order.push(number);
                 copied.push(of);
+            }
+        }
+        // Until now each has the number under which one has asked for it.
+        let now = |number: usize| order.iter().position(|&of| of == number);
+        for of in &mut copied {
+            for part in of.binder.iter_mut().chain(&mut of.text) {
+                if let Part::Own { node, .. } = part {
+                    *node = now(*node).ok_or(Refusal::Place)?;
+                }
             }
         }
         Ok((Clip { copied }, order))
@@ -102,7 +118,9 @@ impl Clip {
 
     /// Puts it into the module of a text in which this byte stands: the nodes into the body in which the expression at
     /// these bytes stands, and the forms on the top level. Each gets the names it had, or others where those stand there
-    /// already. A name from outside stays where it is seen there, and is a hole else.
+    /// already, and the copies read each other under these. A name from outside stays where it is seen there, and is a hole
+    /// else. The checker may find no error that was not there: some forms can stand only once, and in another program an
+    /// operator can be missing.
     pub fn put(
         &self,
         text: &str,
@@ -110,26 +128,60 @@ impl Clip {
         inside: Option<&Range<usize>>,
     ) -> Result<Change, Refusal> {
         let mut change = Change::none(text);
-        let mut names = Vec::new();
-        for (k, of) in self
-            .copied
-            .iter()
-            .enumerate()
-            .filter(|(_, of)| of.is_a_form)
-        {
-            let at = place(&change, &(module..module + 1))?.start;
+        let mut names = self.names_in(text)?;
+        let forms = self.copied.iter().enumerate();
+        for (k, of) in forms.filter(|(_, of)| of.is_a_form) {
+            let at = match text.is_empty() {
+                true => 0,
+                false => place(&change, &(module..module + 1))?.start,
+            };
             let next = in_its_module(&change.text, at, |text| {
-                drafted(text, |draft| draft.puts_a_form(k, of))
+                drafted(text, |draft| draft.puts_a_form(k, of, &names))
             })?;
             change = change.then(next);
         }
-        for of in &self.copied {
-            names.push(of.names.clone());
+        if self.has_nodes() {
+            let inside = inside.ok_or(Refusal::Place)?;
+            change = self.puts_nodes(change, inside, &mut names)?;
         }
-        if !self.has_nodes() {
-            return Ok(change);
+        let known = |text: &str| named(&Program::new(text));
+        if let (Some(before), Some(after)) = (known(text), known(&change.text)) {
+            // An error that stands in what was copied stands in its copy, too.
+            let was = |of: &&Finding| before.errors().any(|other| other.code == of.code);
+            if let Some(of) = after.errors().find(|of| !was(of)) {
+                return Err(Refusal::Finds(of.code.clone()));
+            }
         }
-        let inside = inside.ok_or(Refusal::Place)?;
+        Ok(change)
+    }
+
+    /// The names of all that was copied, those of the forms as they can stand in this text.
+    fn names_in(&self, text: &str) -> Result<Vec<Vec<String>>, Refusal> {
+        let tree = read::read(text).map_err(|_| Refusal::Unread)?;
+        let meanings = Meanings::of(&tree);
+        let mut draft = Draft::new(text, &meanings);
+        let mut names: Vec<Vec<String>> = self.copied.iter().map(|of| of.names.clone()).collect();
+        let forms = || self.copied.iter().zip(0..).filter(|(of, _)| of.is_a_form);
+        // No new name may be one that stands in what comes in, unless that is this one.
+        let owns = |word: &String| forms().any(|(of, _)| of.names.contains(word));
+        for (of, _) in forms() {
+            let text = words_of(&of.text, &names, 0);
+            let read = read::read(&text).map_err(|_| Refusal::Unread)?;
+            draft.words.extend(words(&read).filter(|word| !owns(word)));
+        }
+        for (of, k) in forms() {
+            names[k] = of.names.iter().map(|name| draft.name_again(name)).collect();
+        }
+        Ok(names)
+    }
+
+    /// Puts the nodes into the body in which the expression at these bytes stands.
+    fn puts_nodes(
+        &self,
+        mut change: Change,
+        inside: &Range<usize>,
+        names: &mut [Vec<String>],
+    ) -> Result<Change, Refusal> {
         // First what gives a value, and then what does something, which can read that.
         let is_an_effect = |of: &Copied| of.binder.is_empty() && of.does_something();
         let (effects, values): (Vec<usize>, Vec<usize>) = (0..self.copied.len())
@@ -144,7 +196,7 @@ impl Clip {
                 let own = at.start - by..at.end - by;
                 drafted(text, |draft| {
                     let at = draft.standing(&own)?;
-                    given = draft.puts(&at, &self.copied, &numbers, &names)?;
+                    given = draft.puts(&at, &self.copied, &numbers, names)?;
                     Ok(())
                 })
             })?;
@@ -155,6 +207,78 @@ impl Clip {
         }
         Ok(change)
     }
+}
+
+/// The names that the forms among those that are copied give a program, and the words that mean one of them.
+struct Known {
+    /// Under the number of the form, where each of its names stands.
+    names: BTreeMap<usize, Vec<Range<usize>>>,
+    /// Where a word names one, with the number of the form and that of the name.
+    words: Vec<(Range<usize>, usize, usize)>,
+}
+
+impl Known {
+    /// The same for a module of the text, by its own bytes.
+    fn within(&self, module: Range<usize>) -> Known {
+        let within = |of: &Range<usize>| {
+            let is_in = module.start <= of.start && of.end <= module.end;
+            is_in.then(|| of.start - module.start..of.end - module.start)
+        };
+        let names = self.names.iter();
+        let names = names.map(|(&form, of)| (form, of.iter().filter_map(within).collect()));
+        let words = self.words.iter();
+        Known {
+            names: names.collect(),
+            words: words
+                .filter_map(|(at, form, name)| Some((within(at)?, *form, *name)))
+                .collect(),
+        }
+    }
+}
+
+/// What the forms give that stand at some of these bytes: a form can have more names than its own, such as those of the cases
+/// of an enum. An own sign goes on to be called so (SIGN-01).
+fn given(text: &str, nodes: &[Named]) -> Result<Known, Refusal> {
+    let mut known = Known {
+        names: BTreeMap::new(),
+        words: Vec::new(),
+    };
+    let tree = read::read(text).map_err(|_| Refusal::Unread)?;
+    let mut forms = Vec::new();
+    for (number, (range, _)) in nodes.iter().enumerate() {
+        let is_it = |&top: &usize| tree.nodes()[top].range() == *range;
+        let top = tree.tops().iter().copied().find(is_it);
+        match top.and_then(|top| Some((top, tree.head(top)?))) {
+            Some((_, head)) if STAY.contains(&head) => {
+                return Err(Refusal::Stays(head.to_string()));
+            }
+            Some((top, _)) if declared(&tree, top).is_some() => forms.push((number, top)),
+            _ => {}
+        }
+    }
+    if forms.is_empty() {
+        return Ok(known);
+    }
+    let links = links(text).ok_or(Refusal::Unread)?;
+    for (number, top) in forms {
+        let within = tree.nodes()[top].range();
+        let own = links.iter().filter(|link| link.at == link.to);
+        let own = own.filter(|link| within.contains(&link.at.start));
+        let names = own.filter(|link| {
+            let of = Given::of(text, &tree, &links, link.at.start);
+            let is_a_sign = Op::of_a_sign(&text[link.at.clone()]).is_some();
+            !is_a_sign && of.is_some_and(|of| of.what() == What::Whole)
+        });
+        let names: Vec<Range<usize>> = names.map(|link| link.at.clone()).collect();
+        for link in &links {
+            if let Some(name) = names.iter().position(|of| *of == link.to) {
+                known.words.push((link.at.clone(), number, name));
+            }
+        }
+        known.names.insert(number, names);
+    }
+    known.words.sort_by_key(|(at, ..)| at.start);
+    Ok(known)
 }
 
 /// Where a piece of the text before a change stands behind it.
@@ -175,11 +299,11 @@ fn drafted(
     draft.change()
 }
 
-/// Copies what stands at these bytes of a module, where so many were copied before.
+/// Copies what stands at these bytes of a module, each under its number.
 fn of_a_module(
     text: &str,
     ranges: &[(usize, Named)],
-    first: usize,
+    given: &Known,
 ) -> Result<Vec<(usize, Copied)>, Refusal> {
     let tree = super::gestures::alone(text)?;
     let meanings = Meanings::of(&tree);
@@ -193,6 +317,9 @@ fn of_a_module(
             Slot::Form => (draft.range(node), node, named_at, *number),
             _ => {
                 let node = draft.whole(draft.expression(&place)?);
+                if draft.is_a_step(node) || draft.gives_a_step(node) {
+                    return Err(Refusal::Step);
+                }
                 (draft.wire(node), node, named_at, *number)
             }
         });
@@ -209,11 +336,7 @@ fn of_a_module(
         others.push(named_at);
         numbers.push(number);
         if meanings.slot(node) == Slot::Form {
-            // A declaration has one name, and a definition can have others, such as those of its cases.
-            let name = declared(&tree, node).and_then(|_| tree.children(node).get(1).copied());
-            let others = (node..tree.end(node)).filter(|&k| meanings.gives_to_all(k));
-            let others = others.filter(|&k| Some(k) != name);
-            nodes.push((node, None, name.into_iter().chain(others).collect()));
+            nodes.push((node, None, Vec::new()));
             continue;
         }
         let binder = draft.binding_of(node);
@@ -231,50 +354,60 @@ fn of_a_module(
         let names = names.chain(around);
         nodes.push((node, binder, names.collect::<Vec<_>>()));
     }
-    // What a name in this form or node means of all these. That of a declaration is known by its word alone.
+    // What a word means of all these.
     let own = |leaf: usize, means: Meaning| {
-        let in_a_form = || {
-            let (_, _, names) = nodes.iter().find(|(node, ..)| {
-                meanings.slot(*node) == Slot::Form && (*node..tree.end(*node)).contains(&leaf)
-            })?;
-            let word = before_the_point(tree.leaf(leaf)?);
-            let is_one = |name: &&usize| tree.leaf(**name) == Some(word);
-            names.iter().find(is_one).copied()
+        let there = draft.range(leaf);
+        let mut words = given.words.iter();
+        if let Some((at, form, name)) = words.find(|(at, ..)| there.contains(&at.start)) {
+            // The copies stand in one module, and need no name of another one.
+            let before = &text[there.start..at.start];
+            let start = if before.ends_with('/') {
+                there.start
+            } else {
+                at.start
+            };
+            let (node, name) = (*form, *name);
+            return Some((start..at.end, Part::Own { node, name }));
+        }
+        let Meaning::Bound(binder) = means else {
+            return None;
         };
-        let binder = match means {
-            Meaning::Bound(binder) => binder,
-            _ => in_a_form()?,
-        };
-        let mut all = nodes.iter().zip(&others).enumerate();
-        let own = all.find_map(|(node, ((.., names), others))| {
+        let mut all = nodes.iter().zip(&others).zip(&numbers);
+        all.find_map(|(((.., names), others), number)| {
             // A name that only stands for another one of the node: the copy has that one alone.
             let is_another = || others.contains(&draft.range(binder)).then_some(0);
             let name = names.iter().position(|&name| name == binder);
-            let name = name.or_else(is_another)?;
-            Some((node + first, name))
-        });
-        own.map(|(node, name)| Part::Own { node, name })
+            let (node, name) = (*number, name.or_else(is_another)?);
+            let end = there.start + before_the_point(tree.leaf(leaf)?).len();
+            Some((there.start..end, Part::Own { node, name }))
+        })
     };
-    let copied = nodes.iter().map(|(node, binder, names)| {
-        let is_a_form = meanings.slot(*node) == Slot::Form;
-        let range = match is_a_form {
-            true => draft.range(*node),
-            false => draft.wire(*node),
-        };
-        let mut words = draft.parts(&range, &own);
-        if !is_a_form && draft.is_a_stage(*node) {
-            words.insert(0, Part::Text("(|> ".to_string()));
-            words.push(Part::Text(")".to_string()));
-        }
-        let called = |&name: &usize| tree.text(name).to_string();
-        Copied {
-            is_a_form,
-            binder: binder.map_or(Vec::new(), |of| draft.parts(&draft.range(of), &own)),
-            names: names.iter().map(called).collect(),
-            text: words,
-        }
-    });
-    Ok(numbers.into_iter().zip(copied).collect())
+    let copied = nodes
+        .iter()
+        .zip(&numbers)
+        .map(|((node, binder, names), number)| {
+            let is_a_form = meanings.slot(*node) == Slot::Form;
+            let range = match is_a_form {
+                true => draft.range(*node),
+                false => draft.wire(*node),
+            };
+            let mut words = draft.parts(&range, &own);
+            if !is_a_form && draft.is_a_stage(*node) {
+                words.insert(0, Part::Text("(|> ".to_string()));
+                words.push(Part::Text(")".to_string()));
+            }
+            let of_a_form = given.names.get(number).into_iter().flatten().cloned();
+            let names = names.iter().map(|&name| draft.range(name));
+            let names = names.chain(of_a_form.filter(|_| is_a_form));
+            let copied = Copied {
+                is_a_form,
+                binder: binder.map_or(Vec::new(), |of| draft.parts(&draft.range(of), &own)),
+                names: names.map(|of| text[of].to_string()).collect(),
+                text: words,
+            };
+            (*number, copied)
+        });
+    Ok(copied.collect())
 }
 
 /// Words in the lines that they had, which begin so many columns to the right.
@@ -325,11 +458,11 @@ impl Draft<'_, '_> {
         node.map(|node| self.tree.place(node)).ok_or(Refusal::Place)
     }
 
-    /// The words of a range, where `own` says which names are those of something that is copied, too.
+    /// The words of a range, where `own` says which of them name something that is copied, too, with the bytes of the name.
     fn parts(
         &self,
         range: &Range<usize>,
-        own: &impl Fn(usize, Meaning) -> Option<Part>,
+        own: &impl Fn(usize, Meaning) -> Option<(Range<usize>, Part)>,
     ) -> Vec<Part> {
         let mut out = Vec::new();
         let mut at = range.start;
@@ -341,24 +474,21 @@ impl Draft<'_, '_> {
             let Some(text) = self.tree.leaf(node) else {
                 continue;
             };
-            if !matches!(leaf::kind(text), Kind::Name | Kind::FieldPath) {
-                continue;
-            }
             let means = self.meanings.means(node);
-            let (name, field) = text.split_at(before_the_point(text).len());
-            let there = self.range(node);
-            let part = match means {
-                _ if let Some(own) = own(node, means) => {
-                    vec![own, Part::Text(field.to_string())]
-                }
+            let (there, part) = match means {
+                _ if let Some(own) = own(node, means) => own,
+                _ if !matches!(leaf::kind(text), Kind::Name | Kind::FieldPath) => continue,
                 Meaning::Bound(binder) if is_in(&binder) || self.meanings.gives_to_all(binder) => {
                     continue;
                 }
-                Meaning::Bound(_) | Meaning::Doubt => vec![self.outside(node, name, field)],
+                Meaning::Bound(_) | Meaning::Doubt => {
+                    let (name, field) = text.split_at(before_the_point(text).len());
+                    (self.range(node), self.outside(node, name, field))
+                }
                 Meaning::Free => continue,
             };
             self.lines(at..there.start, range.start, &mut out);
-            out.extend(part);
+            out.push(part);
             at = there.end;
         }
         self.lines(at..range.end, range.start, &mut out);
@@ -413,20 +543,20 @@ impl Draft<'_, '_> {
         self.free_name(base.trim_end_matches('-'), 2)
     }
 
-    /// Puts a form on the top level, under names of its own.
-    fn puts_a_form(&mut self, number: usize, of: &Copied) -> Result<(), Refusal> {
-        let tree = read::read(self.text).map_err(|_| Refusal::Unread)?;
-        self.words.extend(words(&tree));
-        let names: Vec<String> = of.names.iter().map(|name| self.name_again(name)).collect();
+    /// Puts a form on the top level, where all that was copied has these names.
+    fn puts_a_form(
+        &mut self,
+        number: usize,
+        of: &Copied,
+        names: &[Vec<String>],
+    ) -> Result<(), Refusal> {
         let named = |part: &Part| match part {
-            Part::Own { name, .. } => Piece::new(names[*name].clone()),
+            Part::Own { node, name } => Piece::new(names[*node][*name].clone()),
             Part::Outside { name, field, .. } => Piece::new(format!("{name}{field}")),
             part => part.as_it_is(),
         };
         let pieces = of.text.iter().map(named).collect();
-        let mut all = vec![Vec::new(); number];
-        all.push(names.clone());
-        let text = words_of(&of.text, &all, 0);
+        let text = words_of(&of.text, names, 0);
         self.declares(&text, |_| Piece::Block(number, pieces))
     }
 
@@ -468,6 +598,8 @@ impl Draft<'_, '_> {
                         let (name, key) = &given[k][*name];
                         Piece::Name(name.clone(), *key)
                     }
+                    // A form that was copied, too, has its name in all of the program.
+                    None if copied[*node].is_a_form => Piece::new(names[*node][*name].clone()),
                     None => self.seen(body, &names[*node][*name], "", false),
                 },
                 Part::Outside {

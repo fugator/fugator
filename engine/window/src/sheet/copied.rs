@@ -15,7 +15,7 @@ const TIMES: usize = 200;
 /// Nodes that one has copied.
 pub(super) struct Copied {
     clip: Clip,
-    /// What the clipboard of the computer got at the same time.
+    /// What the clipboard of the computer got at the same time, which ends lines as it wants.
     text: String,
     /// For each of them its box as it lay, from the middle of the upper edge of all; none for what stands on the sheet.
     lay: Vec<Option<Rect>>,
@@ -68,6 +68,15 @@ impl Drawn {
         region.or_else(|| nodes.iter().position(|of| of.kind == Kind::Main))
     }
 
+    /// What stands on the sheet nearest to a place, and says there into which file goes what one puts in beside it.
+    fn form_at(&self, at: Pos2) -> Option<usize> {
+        let far =
+            |&node: &usize| on_the_sheet(&self.layout.seen.boxes[node]).distance_sq_to_pos(at);
+        let forms =
+            (0..self.graph.nodes.len()).filter(|&node| self.graph.nodes[node].parent.is_none());
+        forms.min_by(|one, other| far(one).total_cmp(&far(other)))
+    }
+
     fn copied(&self, nodes: &[usize]) -> Result<Copied, String> {
         let text = self.project.written();
         let (clip, order) = (self.graph.copy(text, nodes)).map_err(|why| why.to_string())?;
@@ -80,7 +89,7 @@ impl Drawn {
             is_inner(&node).then_some(own)
         });
         Ok(Copied {
-            text: clip.text(),
+            text: clip.text().replace("\r\n", "\n"),
             lay: lay.collect(),
             clip,
         })
@@ -139,8 +148,11 @@ impl Sheet {
         let (Some(at), Some(Ok(drawn))) = (at, &self.drawn) else {
             return;
         };
-        let region = drawn.region_at(at);
         if let Some(copied) = self.copied.take() {
+            let region = match copied.clip.has_nodes() {
+                true => drawn.region_at(at),
+                false => drawn.form_at(at),
+            };
             self.puts_copies(&copied, region, at);
             self.copied = Some(copied);
         }
@@ -160,7 +172,11 @@ impl Sheet {
         };
         let is_inner = |node: &&usize| drawn.graph.nodes[**node].parent.is_some();
         let inner = nodes.iter().find(is_inner).copied();
-        let region = drawn.region_around(inner.and_then(|node| drawn.graph.nodes[node].parent));
+        // What stands on the sheet goes into its own file.
+        let region = match inner {
+            Some(node) => drawn.region_around(drawn.graph.nodes[node].parent),
+            None => nodes.first().copied(),
+        };
         let place = |&node: &usize| on_the_sheet(&drawn.layout.seen.boxes[node]);
         let all = nodes.iter().filter(is_inner).map(place);
         let all = all.reduce(Rect::union).unwrap_or(Rect::ZERO);
@@ -175,15 +191,18 @@ impl Sheet {
         if drawn.version != self.written.version() {
             return;
         }
-        let Some(region) = region else {
+        if region.is_none() && copied.clip.has_nodes() {
             self.refused = Some(NOWHERE.to_string());
             return;
-        };
+        }
         let change = (drawn.graph).paste(drawn.project.written(), region, &copied.clip);
-        let at = drawn.free_for(&copied.lay, region, at);
-        let lay = copied.lay.iter().enumerate();
-        let lay = lay.filter_map(|(k, of)| Some((k, at + of.as_ref()?.center_top().to_vec2())));
-        self.changes_with(change, None, Some((region, lay.collect())));
+        let puts = region.map(|region| {
+            let at = drawn.free_for(&copied.lay, region, at);
+            let lay = copied.lay.iter().enumerate();
+            let lay = lay.filter_map(|(k, of)| Some((k, at + of.as_ref()?.center_top().to_vec2())));
+            (region, lay.collect())
+        });
+        self.changes_with(change, None, puts);
     }
 
     /// Does what one has asked for with a key of the clipboard, where the hand is at this place of the sheet.
@@ -198,7 +217,7 @@ impl Sheet {
                 }
             }
             Clipped::Paste(text) => match &self.copied {
-                Some(copied) if copied.text == text => self.pastes(at),
+                Some(copied) if copied.text == text.replace("\r\n", "\n") => self.pastes(at),
                 _ => self.refused = Some(ELSEWHERE.to_string()),
             },
             Clipped::Beside => self.doubles(),

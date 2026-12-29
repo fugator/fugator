@@ -3,13 +3,18 @@
 
 use std::collections::BTreeSet;
 use std::ops::Range;
+use std::thread;
 
 use fugator::edit::{Change, Refusal};
 use fugator::graph::{End, Graph, Kind, Node, of_text};
+use fugator::{Finding, Outcome, Program, Recording, Value, run};
 use specs::programs;
 
 #[path = "shared/specs.rs"]
 mod specs;
+
+/// Of how many programs of the specification one is tried node by node.
+const EACH: usize = 12;
 
 /// The text without the signs around what is chosen in it, and the bytes between them.
 fn marked(text: &str, [begins, ends]: [char; 2]) -> (String, Vec<Range<usize>>) {
@@ -39,7 +44,7 @@ fn put(from: &str, into: &str, region: &str) -> Result<String, Refusal> {
     let (clip, _) = graph.copy(&text, &nodes)?;
     let graph = of_text(into).unwrap();
     let region = graph.nodes.iter().position(|of| of.title == region);
-    let change = graph.paste(into, region.expect("the region"), &clip)?;
+    let change = graph.paste(into, Some(region.expect("the region")), &clip)?;
     holds(into, &change);
     Ok(change.text)
 }
@@ -143,6 +148,17 @@ fn an_effect_happens_twice() {
         "main",
         "(let [a (sin 0.5)\n      a2 (sin 0.5)]\n  (send aus {:a a})\n  (send aus {:a a2})\n  (+ a 1))",
     );
+    // A `sequence` with a `stay` gives a value, and stands last.
+    assert_put(
+        "(let [a 1]\n  «(send a -> p)»\n  (sequence (stay 1 :for 0.03) (stay 2)))",
+        "main",
+        "(let [a 1]\n  (send a -> p)\n  (send a -> p)\n  (sequence (stay 1 :for 0.03) (stay 2)))",
+    );
+    assert_put(
+        "(let [a «(sequence (stay 1 :for 0.03) (stay 2))»]\n  a)",
+        "main",
+        "(let [a (sequence (stay 1 :for 0.03) (stay 2))\n      a2 (sequence (stay 1 :for 0.03) (stay 2))]\n  a)",
+    );
 }
 
 /// In another region a wire that came from outside goes on to come from there where the name is seen, and leaves a hole
@@ -166,20 +182,121 @@ fn a_copy_goes_somewhere_else() {
     }
 }
 
-/// A definition gets another name, also where it calls itself, and so does a declaration. What calls the one before goes on
-/// to do so.
+/// A definition gets another name, also where it calls itself, and so does a declaration. What was copied with it reads the
+/// copy, and all else goes on to read the one before.
 #[test]
 fn a_definition_is_copied() {
-    assert_put(
-        "(Control fader :range [0 1])\n\n«(defop halb [(x Float)] (* x 0.5))»\n\n(let [a «(halb fader)»] a)",
-        "main",
-        "(Control fader :range [0 1])\n\n(defop halb [(x Float)] (* x 0.5))\n\n(defop halb2 [(x Float)] (* x 0.5))\n\n(let [a (halb fader) a2 (halb fader)] a)",
-    );
-    assert_put(
-        "«(Control fader :range [0 1])»\nfader",
-        "main",
-        "(Control fader :range [0 1])\n(Control fader2 :range [0 1])\nfader",
-    );
+    for (from, wanted) in [
+        (
+            "(Control fader :range [0 1])\n\n«(defop halb [(x Float)] (* x 0.5))»\n\n(let [a (halb fader)] a)",
+            "(Control fader :range [0 1])\n\n(defop halb [(x Float)] (* x 0.5))\n\n(defop halb2 [(x Float)] (* x 0.5))\n\n(let [a (halb fader)] a)",
+        ),
+        (
+            "«(defop halb [(x Float)] (* x 0.5))»\n\n(let [a «(halb 1.0)»] a)",
+            "(defop halb [(x Float)] (* x 0.5))\n\n(defop halb2 [(x Float)] (* x 0.5))\n\n(let [a (halb 1.0) a2 (halb2 1.0)] a)",
+        ),
+        (
+            "«(Control fader :range [0 1])»\n(control fader)",
+            "(Control fader :range [0 1])\n(Control fader2 :range [0 1])\n(control fader)",
+        ),
+        (
+            "«(Control fader :range [0 1])»\n(let [a «(control fader)»] a)",
+            "(Control fader :range [0 1])\n(Control fader2 :range [0 1])\n(let [a (control fader) a2 (control fader2)] a)",
+        ),
+        // Two of which one calls the other one, and one that calls itself.
+        (
+            "«(defop halb [(x Float)] -> Float (* x 0.5))»\n«(defop viertel [(x Float)] -> Float (halb (halb x)))»\n(viertel 1.0)",
+            "(defop halb [(x Float)] -> Float (* x 0.5))\n(defop viertel [(x Float)] -> Float (halb (halb x)))\n(defop halb2 [(x Float)] -> Float (* x 0.5))\n\n(defop viertel2 [(x Float)] -> Float (halb2 (halb2 x)))\n\n(viertel 1.0)",
+        ),
+        (
+            "«(defop bis [(n Int)] -> Int (if (< n 1) 0 (bis (- n 1))))»\n(bis 2)",
+            "(defop bis [(n Int)] -> Int (if (< n 1) 0 (bis (- n 1))))\n(defop bis2 [(n Int)] -> Int (if (< n 1) 0 (bis2 (- n 1))))\n\n(bis 2)",
+        ),
+        // The cases of an enum have names of their own, too.
+        (
+            "«(defenum Farbe (Rot) (Blau (w Float)))»\n(let [a «(Blau 1.0)» b «(is a Rot)»] b)",
+            "(defenum Farbe (Rot) (Blau (w Float)))\n(defenum Farbe2 (Rot2) (Blau2 (w Float)))\n\n(let [a (Blau 1.0) b (is a Rot) a2 (Blau2 1.0) b2 (is a2 Rot2)] b)",
+        ),
+    ] {
+        assert_put(from, "main", wanted);
+    }
+}
+
+/// What stands on the top level needs no body to go into, and any node says into which file it goes.
+#[test]
+fn a_definition_goes_into_a_file() {
+    let text = "(defop halb [(x Float)] -> Float (* x 0.5))";
+    let graph = of_text(text).unwrap();
+    let (clip, _) = graph.copy(text, &[0]).unwrap();
+    let two = "(Control fader)\n\n;; ---\n(Control pegel)\n";
+    for (into, beside, wanted) in [
+        ("", None, "\n§"),
+        (";; nothing yet\n", None, ";; nothing yet\n\n§"),
+        (
+            "(Control fader)\n",
+            Some("(Control fader)"),
+            "(Control fader)\n\n§\n",
+        ),
+        (
+            two,
+            Some("(Control fader)"),
+            "(Control fader)\n\n§\n\n;; ---\n(Control pegel)\n",
+        ),
+        (
+            two,
+            Some("(Control pegel)"),
+            "(Control fader)\n\n;; ---\n(Control pegel)\n\n§\n",
+        ),
+    ] {
+        let graph = of_text(into).unwrap();
+        let is_it = |of: &str| {
+            graph
+                .nodes
+                .iter()
+                .position(|node| into[node.range.clone()] == *of)
+        };
+        let beside = beside.map(|of| is_it(of).unwrap());
+        let change = graph.paste(into, beside, &clip).unwrap();
+        assert_eq!(change.text, wanted.replace('§', text));
+    }
+}
+
+/// What cannot stand twice in a program is not put in again, and what belongs to a `sequence` not outside of it.
+#[test]
+fn what_stands_only_once_is_not_copied() {
+    let finds = |code: &str| Refusal::Finds(code.to_string());
+    let stays = |head: &str| Refusal::Stays(head.to_string());
+    for (from, why) in [
+        (
+            "(defrecord M (n Int))\n«(defop - [(a M) (b M)] -> M (M :n (- a.n b.n)))»\n(let [m (- (M :n 1) (M :n 2))] m.n)",
+            Refusal::Taken("-".to_string()),
+        ),
+        (
+            "(defrecord P (a Int))\n«(derive Eq P)»\n(sin 1.0)",
+            finds("E-TYP-14"),
+        ),
+        ("«(use farben)»\n(sin 1.0)", stays("use")),
+        (
+            "(|> hell «(Control :default 1)»)\n(control hell)",
+            stays("Control"),
+        ),
+        // Of a `raise` that nobody reads nothing says the type (FAIL-16).
+        ("(+ 1 «(raise \"x\")»)", finds("E-TYP-01")),
+        ("(sequence (wait 1.0) «(send 1.0 -> aus)»)", Refusal::Step),
+        ("(sequence «(wait 1.0)» (send 1.0 -> aus))", Refusal::Step),
+        (
+            "(sequence (let [a «(wait-for (> 2 1))»] (send 1.0 -> aus)))",
+            Refusal::Step,
+        ),
+    ] {
+        let (into, _) = marked(from, ['«', '»']);
+        assert_eq!(put(from, &into, "main"), Err(why), "{from}");
+    }
+    // In another program an own sign can be the only one.
+    let from = "(defrecord M (n Int))\n«(defop - [(a M) (b M)] -> M a)»\n(sin 1.0)";
+    let into = "(defrecord M (n Int))\n(sin 1.0)";
+    let wanted = "(defrecord M (n Int))\n(defop - [(a M) (b M)] -> M a)\n\n(sin 1.0)";
+    assert_eq!(put(from, into, "main").as_deref(), Ok(wanted));
 }
 
 /// The nodes that lie in a region and could be copied together.
@@ -188,14 +305,55 @@ fn within(graph: &Graph, region: usize) -> Vec<usize> {
     inner.filter(|&node| graph.is_one_to_choose(node)).collect()
 }
 
-/// In every program of the specification one can copy all nodes of a region and put them in beside themselves and into the
+/// In every third program of the specification one can copy all nodes of a region and put them in beside themselves and into the
 /// other regions. The text can be read then and holds all that it held, each copy is what it was copied from, and the wires
 /// between the copies are those between the nodes.
 #[test]
 fn copies_are_joined_as_the_nodes_are() {
+    let (counts, wrong) = tried(3, joined);
+    let some = wrong.iter().step_by(wrong.len().div_ceil(8).max(1));
+    let some: Vec<&str> = some.map(String::as_str).collect();
+    assert!(
+        wrong.is_empty(),
+        "{}: {}",
+        wrong.len(),
+        some.join("\n----\n")
+    );
+    let [put, others, wires] = counts;
+    assert!(
+        put > 300 && others > 50 && wires > 100,
+        "{put} {others} {wires}"
+    );
+}
+
+/// Counts what is tried with some of the programs, of each so many one, and collects what is wrong with them.
+fn tried(
+    each: usize,
+    tries: impl Fn(&mut dyn Iterator<Item = &String>) -> ([usize; 3], Vec<String>) + Sync,
+) -> ([usize; 3], Vec<String>) {
+    let programs = programs();
+    let (programs, tries) = (&programs, &tries);
+    let parts = thread::scope(|scope| {
+        let threads = (0..4).map(|part| {
+            let mut own = programs.iter().step_by(each).skip(part).step_by(4);
+            scope.spawn(move || tries(&mut own))
+        });
+        let threads: Vec<_> = threads.collect();
+        let parts = threads.into_iter().map(|of| of.join().expect("no panic"));
+        parts.collect::<Vec<_>>()
+    });
+    let (mut counts, mut wrong) = ([0; 3], Vec::new());
+    for (own, of) in parts {
+        (0..3).for_each(|k| counts[k] += own[k]);
+        wrong.extend(of);
+    }
+    (counts, wrong)
+}
+
+fn joined(programs: &mut dyn Iterator<Item = &String>) -> ([usize; 3], Vec<String>) {
     let (mut put, mut others, mut wires) = (0, 0, 0);
     let mut wrong: Vec<String> = Vec::new();
-    for text in programs().iter().step_by(3) {
+    for text in programs {
         let Ok(graph) = of_text(text) else { continue };
         for region in 0..graph.nodes.len() {
             let nodes = within(&graph, region);
@@ -209,7 +367,7 @@ fn copies_are_joined_as_the_nodes_are() {
                 if !graph.nodes[goal].region || goal != region && (goal + region) % 3 != 0 {
                     continue;
                 }
-                let Ok(change) = graph.paste(text, goal, &clip) else {
+                let Ok(change) = graph.paste(text, Some(goal), &clip) else {
                     continue;
                 };
                 let after = holds(text, &change);
@@ -269,8 +427,33 @@ fn copies_are_joined_as_the_nodes_are() {
             }
         }
     }
-    let some = wrong.iter().step_by(wrong.len().div_ceil(8).max(1));
-    let some: Vec<&str> = some.map(String::as_str).collect();
+    ([put, others, wires], wrong)
+}
+
+/// The value of each tick, and how many effects there are in all of them.
+type Ticks = (Vec<Option<Value>>, usize);
+
+/// What the engine says to a program: what it gives in some ticks and how many effects it has, or the errors.
+fn computed(text: &str) -> Option<Result<Ticks, Vec<Finding>>> {
+    match run(&Program::new(text), &Recording::ticks(3)) {
+        Outcome::Values { ticks, .. } => {
+            let effects = ticks.iter().map(|of| of.effects.len()).sum();
+            Some(Ok((
+                ticks.into_iter().map(|of| of.value).collect(),
+                effects,
+            )))
+        }
+        Outcome::Error { findings } => Some(Err(findings)),
+        _ => None,
+    }
+}
+
+/// A copy beside changes nothing of what is there: each node of a program by itself, and all that stands on the sheet at
+/// once, unless the copy does something, too.
+#[test]
+fn a_program_gives_the_same_beside_a_copy() {
+    let ([nodes, forms, refused], wrong) = tried(EACH, beside);
+    let some: Vec<&str> = wrong.iter().take(8).map(String::as_str).collect();
     assert!(
         wrong.is_empty(),
         "{}: {}",
@@ -278,7 +461,68 @@ fn copies_are_joined_as_the_nodes_are() {
         some.join("\n----\n")
     );
     assert!(
-        put > 300 && others > 50 && wires > 100,
-        "{put} {others} {wires}"
+        nodes > 1000 && forms > 100 && refused < 10,
+        "{nodes} {forms} {refused}"
     );
+}
+
+fn beside(programs: &mut dyn Iterator<Item = &String>) -> ([usize; 3], Vec<String>) {
+    let (mut nodes, mut forms, mut refused) = (0, 0, 0);
+    let mut wrong: Vec<String> = Vec::new();
+    for text in programs {
+        let (Ok(graph), Some(Ok(before))) = (of_text(text), computed(text)) else {
+            continue;
+        };
+        // A gesture knows one version of a program.
+        if text.contains(";; ===") {
+            continue;
+        }
+        let chosen = (0..graph.nodes.len()).filter(|&node| graph.is_one_to_choose(node));
+        let (sheet, inner): (Vec<usize>, Vec<usize>) =
+            chosen.partition(|&node| graph.nodes[node].parent.is_none());
+        // What an island sends is no effect of the program, and still another one reads it.
+        let sends = |node: &usize| {
+            let words = &text[graph.nodes[*node].range.clone()];
+            ["(send", "(emit"].iter().any(|word| words.contains(word))
+        };
+        let inner = inner.into_iter().filter(|node| !sends(node));
+        let mut all: Vec<Vec<usize>> = inner.chain(sheet.clone()).map(|node| vec![node]).collect();
+        all.push(sheet);
+        for of in all.into_iter().filter(|of| !of.is_empty()) {
+            // The innermost region that has a body, as the window does.
+            let parent = |&node: &usize| graph.nodes[node].parent;
+            let mut around = std::iter::successors(parent(&of[0]), parent);
+            let region = around.find(|&node| graph.has_a_body(node));
+            let copied = graph.copy(text, &of);
+            let change =
+                copied.and_then(|(clip, _)| graph.paste(text, region.or(Some(of[0])), &clip));
+            let change = match change {
+                Ok(change) => change,
+                // What can stand only once, or belongs to something else.
+                Err(Refusal::Finds(_) | Refusal::Taken(_) | Refusal::Stays(_) | Refusal::Step) => {
+                    continue;
+                }
+                Err(_) => {
+                    refused += 1;
+                    continue;
+                }
+            };
+            match region {
+                Some(_) => nodes += 1,
+                None => forms += 1,
+            }
+            let is_alike = match computed(&change.text) {
+                Some(Ok(after)) => {
+                    after.1 != before.1 || format!("{after:?}") == format!("{before:?}")
+                }
+                Some(Err(_)) => false,
+                // The engine does not know all that a program can have twice.
+                None => true,
+            };
+            if !is_alike {
+                wrong.push(format!("{text}\nbecomes\n{}", change.text));
+            }
+        }
+    }
+    ([nodes, forms, refused], wrong)
 }

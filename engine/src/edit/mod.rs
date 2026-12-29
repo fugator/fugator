@@ -316,8 +316,10 @@ pub enum Refusal {
     Read(String),
     /// Something outside of the program knows it by this name, such as who sends a message.
     Outside(String),
-    /// Nobody can say who would miss a form with this head.
+    /// Nobody can say who would miss a form with this head, or what another one of it would do.
     Stays(String),
+    /// It belongs to a step of a `sequence` and is something else outside of it.
+    Step,
 }
 
 impl fmt::Display for Refusal {
@@ -356,6 +358,12 @@ impl fmt::Display for Refusal {
                 write!(
                     f,
                     "this goes only in the text, as others may need it: {head}"
+                )
+            }
+            Refusal::Step => {
+                write!(
+                    f,
+                    "it belongs to a step of a sequence and cannot stand outside of it"
                 )
             }
         }

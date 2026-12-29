@@ -162,9 +162,12 @@ the keys take away only the part that is chosen there, and the node itself once 
 Ctrl+C copies what is chosen, or the button "copy", and Ctrl+X takes it out besides. Ctrl+V puts it in where the pointer
 is, into the region that lies there, and the button "paste" in the middle of what one sees; Ctrl+D puts a copy beside at
 once. Copies lie to each other as the nodes did, a little farther off where something lies already, and they are chosen, so
-that one can move them on. They are joined to each other like the nodes; a wire from elsewhere comes along where its name is
-seen, and else leaves a hole `_`. A copy of a definition gets a name of its own, and the calls go on calling the first one.
-The clipboard of the computer gets the same words, for the text area or another program. Once that holds something else,
+that one can move them on. They are joined to each other like the nodes. A wire from elsewhere comes along by its name: it
+comes from what is called so where the copy lies, which can be another node, and leaves a hole `_` where nothing is. A copy
+of a definition gets a name of its own. Calls that were copied with it call the copy, all others go on calling the first
+one. It lies in the file of the one it was copied from, and by Ctrl+V in that of the definition nearest to the pointer. The
+line below says why something does not go in, as a step of a `sequence` by itself or what a program can hold only once. The
+clipboard of the computer gets the same words, for the text area or another program. Once that holds something else,
 Ctrl+V over the graph says so and puts nothing in.
 
 Two clicks on a value in a node, on an open input `_`, or on a node that is itself a value open a field over it, in which

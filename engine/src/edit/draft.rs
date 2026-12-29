@@ -1181,10 +1181,8 @@ pub(super) fn does_something(of: &Meanings<'_, '_>, mut node: usize) -> bool {
     let tree = of.tree();
     loop {
         match of.form(node) {
-            Some(
-                "send" | "emit" | "output" | "Save" | "nothing" | "when" | "sequence" | "repeat"
-                | "wait",
-            ) => return true,
+            Some("send" | "emit" | "output" | "Save" | "nothing" | "when" | "wait") => return true,
+            Some("sequence" | "repeat") => return !gives_a_value(of, node),
             Some(
                 "let" | "do" | "if" | "cond" | "every-when" | "every" | "reset-when" | "for-each",
             ) => {
@@ -1194,6 +1192,17 @@ pub(super) fn does_something(of: &Meanings<'_, '_>, mut node: usize) -> bool {
             _ => return false,
         }
     }
+}
+
+/// Whether a `sequence` or a `repeat` gives the value of a `stay` in it (STEP-16). In a `together` it would be `()` (STEP-38).
+fn gives_a_value(of: &Meanings<'_, '_>, node: usize) -> bool {
+    let tree = of.tree();
+    let mut stays = (node..tree.end(node)).filter(|&k| of.form(k) == Some("stay"));
+    stays.any(|stay| {
+        let mut around = std::iter::successors(tree.around(stay), |&k| tree.around(k));
+        let ends = |k: usize| matches!(of.form(k), Some("sequence" | "together"));
+        around.find(|&k| k == node || ends(k)) == Some(node)
+    })
 }
 
 /// The word for what a node does, as a tool can name it.
