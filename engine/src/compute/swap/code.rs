@@ -42,6 +42,8 @@ pub(super) struct Code {
     pub(super) between: Vec<u32>,
     /// For each call of an own sign the word that tells it from others.
     signs: HashMap<usize, u32>,
+    /// For each word behind a prefix the name without it.
+    names: HashMap<usize, u32>,
 }
 
 impl Codes {
@@ -127,8 +129,15 @@ impl Codes {
             Some((id, self.word(&sign)))
         });
         let signs = signs.collect();
+        let mut names = HashMap::new();
         let words = nodes.map(|(id, node)| match &node.item {
-            Item::Leaf(text) => self.word(&told(id, text)),
+            Item::Leaf(text) => {
+                let word = told(id, text);
+                if let Some(name) = Tree::name_in_code(&word) {
+                    names.insert(id, self.word(name));
+                }
+                self.word(&word)
+            }
             Item::Seq { .. } => 0,
         });
         let words: Vec<u32> = words.collect();
@@ -156,6 +165,7 @@ impl Codes {
             masked,
             between,
             signs,
+            names,
         }
     }
 
@@ -279,10 +289,12 @@ impl Codes {
 }
 
 impl Code {
-    /// The word at the head of a call, or a bare name.
+    /// The name at the head of a call, or a bare one. Which operator is called does not hang on whether its module has a
+    /// prefix there (SWAP-04).
     pub(super) fn head(&self, tree: &Tree<'_>, node: usize) -> u32 {
         let word = tree.children(node).first().map_or(node, |&head| head);
-        self.signs.get(&node).copied().unwrap_or(self.whole[word])
+        let name = self.signs.get(&node).or(self.names.get(&word));
+        name.copied().unwrap_or(self.whole[word])
     }
 }
 
