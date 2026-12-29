@@ -29,6 +29,10 @@ pub(super) enum Piece {
     Copy(Range<usize>, Vec<(Range<usize>, Piece)>),
     /// A name, and what it is known by; where a field path is written, what it begins with.
     Name(String, Key),
+    /// Several pieces, with nothing between them.
+    Group(Vec<Piece>),
+    /// The words of what was copied, with its number. The columns of its lines count from where it begins.
+    Block(usize, Vec<Piece>),
 }
 
 impl Piece {
@@ -73,6 +77,8 @@ pub(super) struct Drawn {
     /// The pieces of the old text that were replaced, and where in the new one stands what is there
     /// now.
     replaced: Vec<(Range<usize>, Range<usize>)>,
+    /// Where the words stand of what was copied, by its number.
+    put: Vec<(usize, Range<usize>)>,
 }
 
 /// Which cuts count within a range.
@@ -104,7 +110,7 @@ pub(super) struct Draft<'t, 'a> {
     bindings: Vec<Binding>,
     named: HashMap<usize, Named>,
     /// The names that the tool chose.
-    chosen: Vec<String>,
+    pub(super) chosen: Vec<String>,
     keys: Key,
 }
 
@@ -744,17 +750,24 @@ impl<'t, 'a> Draft<'t, 'a> {
         }
     }
 
-    /// Puts a `let` around a body that has none.
-    fn lay_out_around(&mut self, first: usize, last: usize, own: Vec<Binding>) {
-        let body = self.range(first).start..self.range(last).end;
-        let broken = |piece: &Piece| match piece {
+    fn goes_over_a_line(&self, piece: &Piece) -> bool {
+        match piece {
             Piece::New(text) => text.contains('\n'),
             Piece::Old(range) | Piece::Around(range) | Piece::Copy(range, _) => {
                 self.is_broken(range.clone())
             }
             Piece::Line(_) => true,
             Piece::Name(..) => false,
-        };
+            Piece::Group(pieces) | Piece::Block(_, pieces) => {
+                pieces.iter().any(|piece| self.goes_over_a_line(piece))
+            }
+        }
+    }
+
+    /// Puts a `let` around a body that has none.
+    fn lay_out_around(&mut self, first: usize, last: usize, own: Vec<Binding>) {
+        let body = self.range(first).start..self.range(last).end;
+        let broken = |piece: &Piece| self.goes_over_a_line(piece);
         let lines = self.is_broken(body.clone()) || own.iter().any(|b| b.value.iter().any(broken));
         let column = self.column(body.start);
         let next = |by: usize| match lines {
@@ -847,6 +860,7 @@ impl<'t, 'a> Draft<'t, 'a> {
             kept,
             moved,
             named,
+            put: drawn.put,
             text: drawn.text,
         })
     }
@@ -1091,6 +1105,14 @@ impl Pen<'_> {
                 self.join(name.chars().next());
                 self.drawn.names.insert(self.drawn.text.len(), *key);
                 self.drawn.text.push_str(name);
+            }
+            Piece::Group(pieces) => pieces.iter().for_each(|piece| self.piece(piece, by)),
+            Piece::Block(number, pieces) => {
+                // A bracket or a leaf that stands before it would else be one with it.
+                let begins = column(&self.drawn.text) as isize;
+                let from = self.drawn.text.len();
+                pieces.iter().for_each(|piece| self.piece(piece, begins));
+                self.drawn.put.push((*number, from..self.drawn.text.len()));
             }
         }
     }

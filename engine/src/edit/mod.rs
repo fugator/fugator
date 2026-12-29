@@ -21,6 +21,7 @@
 //! a `Control`, and a port of an island are not renamed: [`everywhere`] does both.
 //! A gesture deletes neither a definition nor a declaration: [`without`] does, where nothing reads it.
 
+mod clip;
 mod draft;
 mod everywhere;
 mod gestures;
@@ -33,6 +34,7 @@ use std::ops::Range;
 
 use crate::block;
 
+pub use clip::Clip;
 pub use everywhere::{Beside, Renamed, everywhere, places};
 pub(crate) use gestures::declared;
 pub use without::without;
@@ -258,6 +260,8 @@ pub struct Change {
     /// Where in the new text the names are bound that the tool chose itself (ADR-0157), in the order
     /// in which it needed them.
     pub named: Vec<Range<usize>>,
+    /// Where in the new text the words of a [`Clip`] stand that was put in, each with its number there.
+    pub put: Vec<(usize, Range<usize>)>,
 }
 
 /// Why a gesture is not written.
@@ -365,6 +369,15 @@ pub fn change(text: &str, gesture: &Gesture) -> Result<Change, Refusal> {
 /// places of the gesture count in the tree of that module alone, and what comes back is of the whole
 /// text.
 pub fn change_at(text: &str, at: usize, gesture: &Gesture) -> Result<Change, Refusal> {
+    in_its_module(text, at, |module| change(module, gesture))
+}
+
+/// A change of the module in which this byte of a text stands, as one of the whole text.
+fn in_its_module(
+    text: &str,
+    at: usize,
+    changes: impl FnOnce(&str) -> Result<Change, Refusal>,
+) -> Result<Change, Refusal> {
     let module = module_at(text, at)?;
     let Change {
         text: written,
@@ -372,13 +385,15 @@ pub fn change_at(text: &str, at: usize, gesture: &Gesture) -> Result<Change, Ref
         mut kept,
         mut moved,
         mut named,
-    } = change(&text[module.clone()], gesture)?;
+        mut put,
+    } = changes(&text[module.clone()])?;
     let by = module.start;
     let shift = |range: &mut Range<usize>| *range = range.start + by..range.end + by;
     splices.iter_mut().for_each(|of| shift(&mut of.range));
     let sides = moved.iter_mut().flat_map(|of| [&mut of.from, &mut of.to]);
     sides.flatten().for_each(shift);
     named.iter_mut().for_each(shift);
+    put.iter_mut().for_each(|(_, of)| shift(of));
     for of in &mut kept {
         shift(&mut of.from);
         of.to += by;
@@ -394,6 +409,7 @@ pub fn change_at(text: &str, at: usize, gesture: &Gesture) -> Result<Change, Ref
         kept,
         moved,
         named,
+        put,
     })
 }
 
@@ -406,6 +422,7 @@ impl Change {
             kept: Vec::new(),
             moved: Vec::new(),
             named: Vec::new(),
+            put: Vec::new(),
         };
         let mut at = 0;
         let keeps = |change: &mut Change, from: Range<usize>| {

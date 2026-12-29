@@ -4,6 +4,7 @@
 //! a pin, and lets it go over an input; that changes the text (`written`), and so does what one moves in an open score.
 
 mod chosen;
+mod copied;
 mod list;
 mod score;
 mod typed;
@@ -45,6 +46,7 @@ use crate::fonts::bold_code;
 use crate::text::{self, Marked};
 use crate::texts;
 use chosen::{Chosen, Frames};
+use copied::{Clipped, Copied};
 use list::{List, Picked};
 use score::{Slides, Spans};
 use typed::{Typed, Typing};
@@ -79,6 +81,9 @@ const THROUGH: &str =
 const DELETES: &str = "the nodes that are chosen go, and a hole stays where one was read";
 const TAKES_OUT: &str =
     "the nodes that are chosen go, and what comes into one goes on to where that was read";
+
+const COPIES: &str = "copies the nodes that are chosen";
+const PASTES: &str = "puts in the nodes that one has copied, in the middle of what one sees";
 
 /// What the button for it does.
 const SNAPS: &str = "what one moves in a score snaps to what stands beside it: markers, loops, Keys, Clips, \
@@ -122,6 +127,8 @@ pub struct Sheet {
     chosen: Option<Chosen>,
     /// Whether nobody has heard yet which node is chosen, and whether one has just chosen it.
     is_unheard: Option<bool>,
+    /// The nodes that one has copied.
+    copied: Option<Copied>,
     /// The nodes that one holds.
     held: Option<InHand>,
     /// The frame that one draws around nodes.
@@ -184,9 +191,9 @@ struct Gesture {
     graph: Graph,
     layout: Opened,
     change: Change,
-    /// Where its new node comes to lie, with the middle of its upper edge so far from the corner of this other one; none
-    /// where it lies as the graph lays it out.
-    puts: Option<(usize, Vec2)>,
+    /// Where its new nodes come to lie, each with the middle of its upper edge so far from the corner of this other one, by
+    /// the number that they have in what was copied; none where they lie as the graph lays them out.
+    puts: Option<(usize, Vec<(usize, Vec2)>)>,
 }
 
 /// The file that keeps the places.
@@ -237,8 +244,8 @@ struct Drawn {
     open: HashSet<String>,
     /// For each node which one it was before the gesture behind which it was laid out, if it was one.
     same: Option<Vec<Option<usize>>>,
-    /// The node that the gesture has put into the text.
-    new: Option<usize>,
+    /// The nodes that the gesture has put into the text.
+    new: Vec<usize>,
 }
 
 /// The nodes that one holds, as they are seen until one lets them go.
@@ -273,6 +280,10 @@ enum Asked {
     Gone,
     /// The nodes that are chosen are to go, and what comes into them goes on.
     TakenOut,
+    /// What is chosen is to be copied.
+    Copied,
+    /// What one has copied is to come in.
+    Pasted,
     /// Parts of a score are to snap, or no longer.
     Snap,
 }
@@ -298,26 +309,37 @@ impl Drawn {
         let none = "The text cannot be read, so it has no graph.";
         let mut graph = of_text(project.written()).map_err(|_| none)?;
         let names = graph::names(&graph);
-        // The new node, and where the middle of its upper edge is to be, from the ground on which it lies.
-        let mut put = None;
+        // The new nodes, and where the middle of the upper edge of each is to be, from the ground on which they lie.
+        let (mut put, mut copies) = (Vec::new(), Vec::new());
         let same = gesture.map(|gesture| {
             let before = &gesture.graph;
             let same = same(before, &graph, &gesture.change);
             // With a new node every one of the region has its place, also one that gets its first name now.
             let all = (gesture.puts.is_some()).then(|| Opened::of(before, &places));
             let layout = all.as_ref().unwrap_or(&gesture.layout);
-            let new = gesture.puts.and_then(|(other, from)| {
-                let new = new_in(&graph, &same, &gesture.change)?;
-                let in_the = |layout: &Layout| {
-                    let of = &layout.boxes[other];
-                    let [x, y] = [of.x + f64::from(from.x), of.y + f64::from(from.y)];
-                    Point { x, y }
-                };
-                let (seen, ground) = (in_the(&layout.seen), layout.ground(before, other));
-                put = Some((new, [seen.x - ground.x, seen.y - ground.y]));
-                Some((new, in_the(layout.closed())))
-            });
-            places = places.follow((before, layout), &graph, &same, new);
+            copies = graph.copies(&gesture.change);
+            let new = |number: usize| match gesture.change.put.is_empty() {
+                true => new_in(&graph, &same, &gesture.change),
+                false => {
+                    let copy = copies.iter().find(|(of, _)| *of == number);
+                    copy.map(|(_, node)| *node)
+                }
+            };
+            let mut points = Vec::new();
+            if let Some((other, all)) = &gesture.puts {
+                for (number, from) in all {
+                    let Some(new) = new(*number) else { continue };
+                    let in_the = |layout: &Layout| {
+                        let of = &layout.boxes[*other];
+                        let [x, y] = [of.x + f64::from(from.x), of.y + f64::from(from.y)];
+                        Point { x, y }
+                    };
+                    let (seen, ground) = (in_the(&layout.seen), layout.ground(before, *other));
+                    put.push((new, [seen.x - ground.x, seen.y - ground.y]));
+                    points.push((new, in_the(layout.closed())));
+                }
+            }
+            places = places.follow((before, layout), &graph, &same, &points);
             let was = graph::names(before);
             let stays = names.iter().zip(&same);
             let stays = stays.filter(|(_, old)| old.is_some_and(|old| open.contains(&was[old])));
@@ -339,7 +361,7 @@ impl Drawn {
         }
         let mut layout = Opened::of(&graph, &places);
         // Beside a node that is open it may have to lie elsewhere so that one sees it there.
-        if let Some((node, [x, y])) = put {
+        for &(node, [x, y]) in &put {
             let (at, ground) = (&layout.seen.boxes[node], layout.ground(&graph, node));
             let by = Point {
                 x: ground.x + x - at.x - at.width / 2.0,
@@ -359,7 +381,10 @@ impl Drawn {
             places: layout.after(&graph, &places),
             open,
             same,
-            new: put.map(|(node, _)| node),
+            new: match copies.is_empty() {
+                true => put.into_iter().map(|(node, _)| node).collect(),
+                false => copies.into_iter().map(|(_, node)| node).collect(),
+            },
             graph,
             layout,
         })
@@ -875,10 +900,10 @@ impl Sheet {
             Some(drawn.held(nodes.collect::<Option<_>>()?, of.from, of.by))
         });
         // Where one has put nodes somewhere, what one looks at stays where one sees it.
-        if let Some(node) = drawn.new {
-            (self.chosen, self.part) = (Some(drawn.chosen(node)), None);
+        if let Some(chosen) = drawn.all_chosen(drawn.new.clone()) {
+            (self.chosen, self.part) = (Some(chosen), None);
         }
-        let is_new = drawn.new.is_some() || new.is_some();
+        let is_new = !drawn.new.is_empty() || new.is_some();
         self.is_unheard = Some(is_new || self.is_unheard == Some(true));
         let stays = self.stays.take().or_else(|| {
             let is_arranged = !(before.places.is_empty() && drawn.places.is_empty());
@@ -974,12 +999,12 @@ impl Sheet {
         self.changes_with(change, node, None);
     }
 
-    /// The same, for a gesture whose new node is to lie at this place of the sheet, on the ground of this region.
+    /// The same, for a gesture whose new nodes are to lie at these places of the sheet, on the ground of this region.
     fn changes_with(
         &mut self,
         change: Result<Change, Refusal>,
         node: Option<usize>,
-        puts: Option<(usize, Pos2)>,
+        puts: Option<(usize, Vec<(usize, Pos2)>)>,
     ) {
         let Some(Ok(drawn)) = &mut self.drawn else {
             return;
@@ -1000,20 +1025,22 @@ impl Sheet {
             }
         };
         let node = node.map(|node| drawn.names[node].clone());
-        // Of two names the last is that of the new node, if there is one.
-        let is_one = puts.is_some() || change.named.len() == 1;
+        // Of two names the last is that of the new node, if there is one. A copy keeps the one it got.
+        let is_one = change.put.is_empty() && (puts.is_some() || change.named.len() == 1);
         let named = change.named.last().filter(|_| is_one);
         self.typing = named.map(|at| Typing::of(&change.text, Field::Name(at.clone())));
         let places = self.places.clone();
         // All that lies in the region stays where one sees it, and the new one lies beside that.
-        let beside = puts.and_then(|(region, at)| Some((drawn.near(region, at)?, at)));
-        let puts = beside.map(|(other, at)| {
+        let puts = puts.and_then(|(region, all)| {
+            let other = drawn.near(region, all.first()?.1)?;
             self.places = drawn.layout.held(&drawn.graph, &places, other);
             let corner = on_the_sheet(&drawn.layout.seen.boxes[other]).min;
-            (other, at - corner)
+            let all = all.into_iter().map(|(number, at)| (number, at - corner));
+            Some((other, all.collect()))
         });
         // The other one may make room for the new one, but the ground stays.
-        let ground = || beside.map(|(other, _)| Stays::Ground(drawn.names[other].clone()));
+        let beside = puts.as_ref().map(|(other, _): &(usize, Vec<_>)| *other);
+        let ground = || beside.map(|other| Stays::Ground(drawn.names[other].clone()));
         let stays = node.map(Stays::Node).or_else(ground);
         self.gesture = Some(Arc::new(Gesture {
             graph: drawn.graph.clone(),
@@ -1171,8 +1198,14 @@ impl Sheet {
                         asked = Some(Asked::Snap);
                     }
                 }
-                // The keys for it are those of the program where this has a `Keyboard`.
+                // The keys for all these are those of the program where this has a `Keyboard`.
+                if self.has_copied() && ui.small_button("paste").on_hover_text(PASTES).clicked() {
+                    asked = Some(Asked::Pasted);
+                }
                 let is_node = self.goes().is_some();
+                if is_node && ui.small_button("copy").on_hover_text(COPIES).clicked() {
+                    asked = Some(Asked::Copied);
+                }
                 if is_node {
                     let take_out = ui.small_button("take out").on_hover_text(TAKES_OUT);
                     if take_out.clicked() {
@@ -1568,6 +1601,13 @@ impl Sheet {
                 self.deletes(true);
                 ui.ctx().request_repaint();
             }
+            Some(Asked::Copied) => {
+                self.copies(ui);
+            }
+            Some(Asked::Pasted) => {
+                self.pastes(None);
+                ui.ctx().request_repaint();
+            }
             _ => {}
         }
     }
@@ -1593,7 +1633,11 @@ impl Sheet {
             Spot::Before(End::Output(region)) => Some(region),
             Spot::Before(End::Input(node, _)) => drawn.graph.nodes[node].parent,
         };
-        self.changes_with(change, None, region.map(|region| (region, list.at)));
+        self.changes_with(
+            change,
+            None,
+            region.map(|region| (region, vec![(0, list.at)])),
+        );
     }
 
     /// Writes the time of a part of a score that one has let go, or puts a new one in, or gives the way to a Key its next
@@ -1740,6 +1784,11 @@ impl Sheet {
                 self.deletes(true);
             } else if is_one && deletes(Modifiers::NONE) != [false; 2] {
                 self.deletes(false);
+            } else if let Some(clipped) = Clipped::of(ui) {
+                let hand = hand.hover_pos().zip(self.view.zip(self.place));
+                let hand = hand
+                    .map(|(at, (view, place))| ((at - place.min - view.at) / view.scale).to_pos2());
+                self.is_clipped(clipped, hand, ui);
             } else if self.chosen.is_some() && is_pressed(Modifiers::NONE, Key::Escape) {
                 (self.chosen, self.part) = (None, None);
                 self.is_unheard = Some(true);

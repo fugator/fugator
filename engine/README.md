@@ -1021,6 +1021,10 @@ stand that it chose itself. `src/edit/mod.rs` lists the gestures and why one is 
   The comments in it go with it, and so do those in the lines directly above, unless the file begins with them.
 - `Graph::delete` takes out several nodes at once (`src/graph/chosen.rs`): the last in the text first, one gesture after
   the other, and `src/edit/series.rs` makes one change of them.
+- `edit::Clip` holds what one has copied, several nodes of any modules, also definitions and declarations, and writes it
+  into a program, as often as one wants (`src/edit/clip.rs`). The copies read each other as the nodes did, under names
+  that are free there. What they read besides goes by its name where that is seen, else a hole stands there. `Graph::copy`
+  and `Graph::paste` do it with the nodes and regions of a graph; `tests/clip.rs` tries it in the programs of `docs/spec`.
 - `edit::everywhere` gives any name another one in all modules at once: a definition, a declaration, a port, a cue, a
   module. It takes the places from `src/module/links.rs`, and afterwards every word has to lead to where it led and the
   checker to find what it found; else it writes nothing. So it refuses what only types know, as a field that `b.x` reads,

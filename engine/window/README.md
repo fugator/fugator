@@ -157,6 +157,14 @@ of a node goes on to where the node was read. A definition or a declaration goes
 it any more, else the line below says what is read. In an open `states` or `Timeline` the keys take away only the part
 that is chosen there, and the node itself once one has chosen it by its head.
 
+Ctrl+C copies what is chosen, or the button "copy", and Ctrl+X takes it out besides. Ctrl+V puts it in where the pointer
+is, into the region that lies there, and the button "paste" in the middle of what one sees; Ctrl+D puts a copy beside at
+once. Copies lie to each other as the nodes did, a little farther off where something lies already, and they are chosen, so
+that one can move them on. They are joined to each other like the nodes; a wire from elsewhere comes along where its name is
+seen, and else leaves a hole `_`. A copy of a definition gets a name of its own, and the calls go on calling the first one.
+The clipboard of the computer gets the same words, for the text area or another program. Once that holds something else,
+Ctrl+V over the graph says so and puts nothing in.
+
 Two clicks on a value in a node, on an open input `_`, or on a node that is itself a value open a field over it, in which
 one types something else: a number, a name, or a whole expression. It goes into the text with Enter, or as soon as one
 presses something else, and Escape leaves it as it was; a field that one leaves empty gives a hole. What is no
