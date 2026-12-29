@@ -268,6 +268,15 @@ impl Current {
         shapes
     }
 
+    /// Lets all of it be drawn where only a part was to be, with all strokes, built on so many threads. Whether that is new.
+    fn draws_all(&mut self, threads: usize) -> bool {
+        let Some(of) = self.of.as_mut().filter(|_| self.target.keeps_nothing()) else {
+            return false;
+        };
+        self.shapes = of.strokes().all(&self.rays, threads);
+        true
+    }
+
     /// Adds the bands behind the first one that several threads cover with it.
     fn look_ahead(&mut self) {
         let many = if self.threads > 1 {
@@ -389,7 +398,9 @@ impl<'t> Walk<'t, '_, '_> {
             (at, current.lane),
             (strokes, &current.rays, &current.target),
         );
-        match self.cells.pictures.find(at, drawn, self.cells.ticks) {
+        let by_a_device = self.turn.by.is_a_device();
+        let pictures = &mut self.cells.pictures;
+        match pictures.find(at, drawn, by_a_device, self.cells.ticks) {
             Found::Again(picture) => {
                 current.again = Some(picture);
                 current.is_drawn = true;
@@ -681,7 +692,13 @@ impl<'t> Walk<'t, '_, '_> {
                     return Ok(true);
                 }
             }
-            match self.drawn_by_a_device(current, slot)? {
+            let mut drawn = self.drawn_by_a_device(current, slot)?;
+            // It may have no room for the last picture beside this one. And the CPU never draws a part of what is the device's.
+            let is_refused = matches!(drawn, OnADevice::Not | OnADevice::NotYet);
+            if is_refused && self.turn.by.is_a_device() && current.draws_all(self.threads()) {
+                drawn = self.drawn_by_a_device(current, slot)?;
+            }
+            match drawn {
                 OnADevice::IsDrawn => {
                     current.is_drawn = true;
                     return Ok(true);
@@ -694,7 +711,7 @@ impl<'t> Walk<'t, '_, '_> {
                     current.aside = Some(self.counts_not());
                     current.of = None;
                 }
-                OnADevice::Not => {}
+                OnADevice::Not => current.of.iter_mut().for_each(Of::is_by_the_cpu),
             }
             current.target.bring()?;
             current.bands.extend(current.target.paint_from(0));
@@ -779,6 +796,7 @@ impl<'t> Walk<'t, '_, '_> {
             has_depths: content.has_depths,
             asks_the_middle: (content.fields.iter()).any(|field| matches!(field, Mixes::Never(..))),
             changes: content.last.as_ref().map(|&(_, changes)| changes),
+            has_colors: matches!(&current.scene, Scene::Strokes(of) if of.has_colors()),
         };
         let steps = Steps {
             of_a_hit: fragment.as_ref().map_or(0, |of| of.made()),

@@ -492,8 +492,7 @@ fn a_picture_of_which_a_part_is_drawn_is_the_whole_one() {
                     "{outcome:?}\n{text}"
                 );
                 // What it is drawn into is another picture in each tick.
-                let is_whole = is_anew && text.contains(":into");
-                assert!(!is_whole || keeping.parts == before, "{seed}: {text}");
+                assert!(!is_anew || keeping.parts == before, "{seed}: {text}");
                 if is_software {
                     let anew = run_in_blocks(&program, &recording, Blocks::NONE);
                     assert!(outcome == anew, "{seed}, {width}x{height}: {text}");

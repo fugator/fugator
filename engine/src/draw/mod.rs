@@ -46,7 +46,7 @@ pub(crate) use paint::{
 };
 pub use sheet::{Are, FOR_THE_DEVICE, Sheet, TILE};
 pub(crate) use sheet::{Drawn, Values};
-pub(crate) use stroke::{Passed, Stroke};
+pub(crate) use stroke::{Passed, Stroke, one_color};
 pub(crate) use triangle::Triangle;
 pub(crate) use turns::each;
 pub(crate) use vector::{V3, plus, times};

@@ -114,6 +114,9 @@ pub(crate) struct Drawn<'a> {
     pub(crate) asks_the_middle: bool,
     /// Where something changes, if all other tiles keep the last picture. Only strokes are drawn so.
     pub(crate) changes: Option<&'a Changes>,
+    /// Whether a stroke of the drawing has more than one colour, also if it stands and is not among the shapes. A device
+    /// has one shader for the whole drawing then and for each part of it.
+    pub(crate) has_colors: bool,
 }
 
 /// Where the value of a shape in a texel comes from.
@@ -282,10 +285,12 @@ impl Drawn<'_> {
     }
 
     pub(crate) fn needs_places(&self) -> bool {
-        self.shapes.iter().any(|shape| match shape {
-            Shape::Strokes(strokes) => strokes.iter().any(|of| self.needs_the_place(of)),
-            Shape::Triangle(_) | Shape::Letters(_) => false,
-        })
+        let mut shapes = self.shapes.iter();
+        self.has_colors
+            || shapes.any(|shape| match shape {
+                Shape::Strokes(strokes) => strokes.iter().any(|of| self.needs_the_place(of)),
+                Shape::Triangle(_) | Shape::Letters(_) => false,
+            })
     }
 
     /// Whether the value of a stroke in a texel hangs on the place of its centre line to which that belongs.
@@ -866,6 +871,7 @@ mod tests {
                 has_depths: false,
                 asks_the_middle: false,
                 changes: None,
+                has_colors: false,
             };
             drawn.sheet(threads)
         };

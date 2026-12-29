@@ -449,6 +449,11 @@ impl Target {
         });
     }
 
+    /// Lets all of it be drawn. Whether some tiles were to keep the last picture.
+    pub(super) fn keeps_nothing(&mut self) -> bool {
+        self.last.take().is_some()
+    }
+
     /// What a device draws onto.
     pub(super) fn content(&self) -> Content<'_> {
         let mixes = |field: &Field| match field.kind {

@@ -43,6 +43,8 @@ pub(super) struct Strokes {
     whole: Vec<usize>,
     /// The points of each of these, and the length of its whole curve.
     points: Vec<(Vec<Point>, f32)>,
+    /// Whether some curve has more than one colour, where only a part of the strokes is built.
+    has_colors: bool,
 }
 
 /// Strokes once all slots but `:fragment` have answered, to tell in a later tick which others are the same.
@@ -83,7 +85,8 @@ impl Stroked {
                 return None;
             }
         }
-        Some(partly)
+        // Also where there is no pair of them.
+        (partly.now.len().max(partly.then.len()) <= most).then_some(partly)
     }
 
     /// Whether these curves are those of the shape here.
@@ -97,6 +100,12 @@ impl Stroked {
                         .zip(&curve.0)
                         .all(|(a, b)| a.is(b))
             })
+    }
+
+    /// All shapes.
+    pub(super) fn all(&self, rays: &Rays, threads: usize) -> Vec<Shape> {
+        let numbers: Vec<usize> = (0..self.shapes.len()).collect();
+        self.shapes(&numbers, rays, threads)
     }
 
     /// The shapes with these numbers.
@@ -195,6 +204,7 @@ impl Strokes {
             widths: None,
             whole: Vec::new(),
             points: Vec::new(),
+            has_colors: false,
         }
     }
 
@@ -421,6 +431,11 @@ impl Strokes {
         }
     }
 
+    /// Whether some curve has more than one colour; asked only where a part of the strokes is built.
+    pub(super) fn has_colors(&self) -> bool {
+        self.has_colors
+    }
+
     pub(super) fn shapes(&mut self, rays: &Rays, threads: usize) -> Vec<Shape> {
         let points = std::mem::take(&mut self.points);
         in_shapes(
@@ -437,6 +452,8 @@ impl Strokes {
         (rays, threads): (&Rays, usize),
     ) -> (Vec<Shape>, Changes, Vec<Reach>) {
         let curves: Vec<Range<usize>> = self.curves_of_the_shapes().collect();
+        let mut points = self.points.iter();
+        self.has_colors = points.any(|(points, _)| draw::one_color(points).is_none());
         let mut points = std::mem::take(&mut self.points);
         let mut shapes = vec![Shape::Strokes(Vec::new()); curves.len()];
         let mut build = |numbers: &[usize], shapes: &mut [Shape]| {

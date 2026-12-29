@@ -547,8 +547,8 @@ impl Dice {
         self.drawn(axes, None)
     }
 
-    /// Strokes for several ticks, of which few are others in each than in the last one: onto nothing, or onto a picture. That
-    /// has the same texels in each tick, and stands or `is_anew`. With the size that it is for.
+    /// Strokes for several ticks, of which few are others in each than in the last one: onto nothing, or onto a picture that
+    /// stands; or, if it `is_anew`, onto another picture with the same texels in each tick. With the size that it is for.
     pub fn moving(&mut self, is_anew: bool) -> (String, [u32; 2]) {
         let axes = 2 + self.below(2);
         let (count, has_colors) = (4 + self.below(9), self.one_in(2));
@@ -585,12 +585,15 @@ impl Dice {
         if self.one_in(3) {
             let _ = write!(more, " :camera {}", self.camera());
         }
-        if self.one_in(2) {
-            let zero = if is_anew { "(* 0.0 (float n))" } else { "0.0" };
-            let _ = write!(
-                more,
-                " :into (generate (rel 1.0) (fn [p] (rgba p.uv.x p.uv.y {zero} 0.75)))"
-            );
+        let zero = if is_anew { "(* 0.0 (float n))" } else { "0.0" };
+        let has_ground = self.one_in(2);
+        // Where there is none, it is what has no colour and lets all through.
+        let ground = match has_ground {
+            true => format!("p.uv.x p.uv.y {zero} 0.75"),
+            false => format!("0.0 0.0 0.0 {zero}"),
+        };
+        if has_ground || is_anew {
+            let _ = write!(more, " :into (generate (rel 1.0) (fn [p] (rgba {ground})))");
         }
         let text = format!("(let [n (+ (prev n 0) 1)] (draw-strokes {strokes}{more}))");
         let sides = match self.below(3) {

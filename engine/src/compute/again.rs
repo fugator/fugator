@@ -33,13 +33,20 @@ pub(super) struct Of {
     strokes: Stroked,
     view: [u32; 15],
     target: Began,
+    /// Whether a device draws it. That may see a probe on the other side of an edge than the CPU (GPU-90), so of one picture
+    /// no tile comes from it and another one from the CPU.
+    by_a_device: bool,
     /// How many plain values it takes, and its picture.
     holds: usize,
 }
 
 impl Of {
     /// None where the target keeps more than what is drawn into, and where there is room for fewer plain values.
-    fn new((strokes, rays, target): (&Strokes, &Rays, &Target), room: usize) -> Option<Of> {
+    fn new(
+        (strokes, rays, target): (&Strokes, &Rays, &Target),
+        by_a_device: bool,
+        room: usize,
+    ) -> Option<Of> {
         let holds = target.values().saturating_add(strokes.size());
         if holds > room {
             return None;
@@ -48,6 +55,7 @@ impl Of {
             target: target.began()?,
             view: rays.bits_of_the_view(),
             strokes: strokes.stroked(),
+            by_a_device,
             holds,
         })
     }
@@ -56,6 +64,11 @@ impl Of {
     fn beside(&self, strokes: &Strokes, rays: &Rays, target: &Target) -> Option<Partly> {
         let is_the_same = self.view == rays.bits_of_the_view() && self.target.is_that_of(target);
         is_the_same.then(|| self.strokes.beside(strokes)).flatten()
+    }
+
+    /// The CPU draws it, as the device does not.
+    pub(super) fn is_by_the_cpu(&mut self) {
+        self.by_a_device = false;
     }
 
     /// The strokes, once they are built.
@@ -115,6 +128,7 @@ impl Pictures {
         &mut self,
         at: (Key, usize),
         drawn: (&Strokes, &Rays, &Target),
+        by_a_device: bool,
         tick: u64,
     ) -> Found {
         let last = self.last.entry(at).or_default();
@@ -129,7 +143,8 @@ impl Pictures {
                 return Found::Again(picture);
             }
             self.holds -= kept.of.holds;
-            match partly.filter(|_| drawn.2.may_keep_tiles()) {
+            let may_stay = kept.of.by_a_device == by_a_device && drawn.2.may_keep_tiles();
+            match partly.filter(|_| may_stay) {
                 Some(partly) => {
                     last.restless = Restless::default();
                     beside = Some(Box::new(Beside {
@@ -145,7 +160,7 @@ impl Pictures {
         if last.restless.rests(tick) {
             return Found::Alone;
         }
-        match Of::new(drawn, MOST - self.holds) {
+        match Of::new(drawn, by_a_device, MOST - self.holds) {
             Some(of) => Found::Another(of, beside),
             None => Found::Alone,
         }
