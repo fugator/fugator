@@ -6,7 +6,7 @@ use std::ops::Range;
 
 use super::hand::written;
 use super::{Entry, Graph, Kind, Node};
-use crate::edit::{Change, Clip, Gesture, Refusal, without};
+use crate::edit::{Change, Clip, Gesture, Refusal, declared_by_a_chain, without};
 
 impl Graph {
     /// Whether one can choose a node with others: not `main`, which is only where the others stand, nor a line that
@@ -19,6 +19,10 @@ impl Graph {
 
     /// Copies these nodes, and says which node each copy is of. What stands in the text of one, or lies in it, goes with it.
     pub fn copy(&self, text: &str, nodes: &[usize]) -> Result<(Clip, Vec<usize>), Refusal> {
+        let mut ranges = nodes.iter().map(|&node| &self.nodes[node].range);
+        if let Some(head) = ranges.find_map(|at| declared_by_a_chain(text, at)) {
+            return Err(Refusal::Stays(head));
+        }
         let all = nodes.iter().map(|&node| {
             let of = &self.nodes[node];
             (of.range.clone(), of.named_at.clone())
@@ -72,6 +76,10 @@ impl Graph {
             forms.iter().any(|form| of(form).range.contains(&own))
         };
         inner.retain(|node| !is_in_one(node));
+        let mut ranges = inner.iter().map(|node| &of(node).range);
+        if let Some(head) = ranges.find_map(|at| declared_by_a_chain(text, at)) {
+            return Err(Refusal::Stays(head));
+        }
         // The last first, and what is nested in another one before that.
         let from_the_end = |node: &usize| (Reverse(of(node).range.start), of(node).range.end);
         inner.sort_by_key(from_the_end);

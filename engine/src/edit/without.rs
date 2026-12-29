@@ -4,12 +4,14 @@ use std::collections::BTreeSet;
 use std::ops::Range;
 
 use super::everywhere::{Given, What};
+use super::gestures::declares;
 use super::{Change, Refusal, Splice};
 use crate::block;
 use crate::lexed::{Sort, pieces};
 use crate::links::{Link, links};
 use crate::meaning::defines_an_operator;
 use crate::module::without_fields;
+use crate::op::Op;
 use crate::read::{self, Tree};
 use crate::{Finding, Named, Program, named};
 
@@ -64,10 +66,22 @@ pub fn without(text: &str, forms: &[Range<usize>]) -> Result<Change, Refusal> {
     let change = Change::replacing(text, splices);
     let known = |text: &str| named(&Program::new(text));
     let (before, after) = (known(text), known(&change.text));
-    if let (Some(before), Some(after)) = (&before, &after)
-        && let Some(of) = new_error(before.errors(), after)
-    {
-        return Err(Refusal::Finds(of.code.clone()));
+    if let (Some(before), Some(after)) = (&before, &after) {
+        if let Some(of) = new_error(before.errors(), after) {
+            return Err(Refusal::Finds(of.code.clone()));
+        }
+        // Without one of them a call can take another own sign, as a number beside a value fits several types (SIGN-06).
+        let now = |at: usize| change.place_of(&(at..at + 1)).map(|of| of.start);
+        let staying = before.signs.iter();
+        let staying = staying.filter_map(|&(call, sign)| Some((now(call)?, now(sign))));
+        let signs = after.signs.iter();
+        if !staying.eq(signs.map(|&(call, sign)| (call, Some(sign)))) {
+            let names = gone.tops.iter().filter_map(|&top| gone.definition(top));
+            let sign = names
+                .map(|(_, name)| name)
+                .find(|name| Op::of_a_sign(name).is_some());
+            return Err(Refusal::Read(sign.unwrap_or_default().to_string()));
+        }
     }
     // An error that stands there, a hole or what the engine does not know can hide one.
     let is_sure = |of: &Named| !of.is_open && of.errors().next().is_none();
@@ -75,9 +89,29 @@ pub fn without(text: &str, forms: &[Range<usize>]) -> Result<Change, Refusal> {
         if heads.contains(&DERIVE) {
             return Err(Refusal::Stays(DERIVE.to_string()));
         }
+        gone.is_the_only_one()?;
         gone.is_nowhere_named()?;
     }
     Ok(change)
+}
+
+/// The head of a form on the top level that declares something as a chain, `(|> name (Control …))`, where these bytes are its
+/// last stage or all of it. Nothing says who reads that name.
+pub(crate) fn declared_by_a_chain(text: &str, at: &Range<usize>) -> Option<String> {
+    let tree = read::read(text).ok()?;
+    let range = |node: usize| tree.nodes()[node].range();
+    let mut tops = tree.tops().iter();
+    let top = *tops.find(|&&top| tree.head(top) == Some("|>") && range(top).contains(&at.start))?;
+    let &[_, first, .., last] = tree.children(top) else {
+        return None;
+    };
+    let is_it = [range(last), range(top)].contains(at) && tree.name(first).is_some();
+    let &head = tree.children(last).first().filter(|_| is_it)?;
+    let word = tree.leaf(head).filter(|word| declares(word))?;
+    // A record and a case of an enum have a capital letter, too.
+    let mut links = links(text)?.into_iter();
+    let is_given = links.any(|link| link.at.start == range(head).start);
+    (!is_given).then(|| word.to_string())
 }
 
 /// The first error that a program has beyond these.
@@ -122,15 +156,21 @@ impl<'t> Gone<'_, 't> {
                 }
             }
         }
-        // Of several definitions of one name types say which a call takes, and without one of them it can take another.
+        Ok(())
+    }
+
+    /// Refuses where a word that stays has the name of a definition of which another one stays: only types say which of
+    /// them a call takes, and without one of them it can take the other. An own sign holds in every module (SIGN-04).
+    fn is_the_only_one(&self) -> Result<(), Refusal> {
         for &top in &self.tops {
             let Some((_, name)) = self.definition(top) else {
                 continue;
             };
+            let is_a_sign = Op::of_a_sign(name).is_some();
             let mut others = self.tree.tops().iter();
             let has_another = others.any(|&other| {
                 !self.tops.contains(&other)
-                    && self.module(other) == self.module(top)
+                    && (is_a_sign || self.module(other) == self.module(top))
                     && self.definition(other).is_some_and(|(_, of)| of == name)
             });
             if has_another && self.is_named(name) {
@@ -235,7 +275,8 @@ fn with_what_is_said(text: &str, form: &Range<usize>, comments: &BTreeSet<usize>
         let above = line(start - 1);
         let said = &text[above..start];
         let is_of_it = comments.contains(&(above + said.len() - said.trim_start().len()));
-        if !is_of_it || block::divides(said) || block::is_of_a_script(said) {
+        // The place in an empty line is that where the next one begins.
+        if is_blank(said) || !is_of_it || block::divides(said) || block::is_of_a_script(said) {
             break;
         }
         start = above;

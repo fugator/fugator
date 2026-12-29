@@ -146,6 +146,23 @@ fn what_came_in_goes_on() {
             "(let [a (noise t)] «(output wand a)» (output boden a))",
             "(let [a (noise t)] (output boden a))",
         ),
+        // Nor does a step of a `sequence`, wherever it stands, and for a value there is no place.
+        (
+            "(sequence (stay 1 :for 1.0) «(stay a)»)",
+            "(sequence (stay 1 :for 1.0) _)",
+        ),
+        (
+            "(sequence (repeat :times 2 «(stay a :for 1.0)»))",
+            "(sequence (repeat :times 2 _))",
+        ),
+        (
+            "(sequence (if c (do (send 1 -> p) «(wait t)») (stay 2)))",
+            "(sequence (if c (do (send 1 -> p)) (stay 2)))",
+        ),
+        (
+            "(sequence (let [a «(wait-for (g x))»] (send a -> p)))",
+            "(sequence (let [a (g x)] (send a -> p)))",
+        ),
     ] {
         assert_eq!(deleted(marked, true).as_deref(), Ok(after), "{marked}");
     }
@@ -185,6 +202,31 @@ fn a_definition_goes_where_nothing_reads_it() {
             "«(defop f [] -> Float (g))»\n(defop g [] -> Float (f))\n(sin 1)",
             read("f"),
         ),
+        // What stands above an empty line is said of something else.
+        (
+            "(sin 1)\n; laut\n\n; leise\n\n; weich\n«(defop f [] -> Float 1.0)»\n(cos 1)",
+            Ok("(sin 1)\n; laut\n\n; leise\n\n(cos 1)"),
+        ),
+        (
+            "; Licht\n\n; weich\n«(defop f [] -> Float 1.0)»\n(cos 1)",
+            Ok("; Licht\n\n(cos 1)"),
+        ),
+        // A chain can declare something, too, and nothing says who reads it.
+        (
+            "(|> hell «(Control :default 1)»)\n(control hell)",
+            Err(Refusal::Stays("Control".to_string())),
+        ),
+        (
+            "(defrecord P (a Int))\n(|> pi «(P)»)",
+            Ok("(defrecord P (a Int))\n_"),
+        ),
+        // The checker says which `+` a call takes, and it is another one.
+        (
+            "(defrecord M (n Int))\n(defrecord S (n Int))\n«(defop + [(a M) (b M)] -> M a)»\n(defop + [(a S) (b S)] -> S b)\n(+ (S :n 1) (S :n (+ 1 1)))",
+            Ok(
+                "(defrecord M (n Int))\n(defrecord S (n Int))\n(defop + [(a S) (b S)] -> S b)\n(+ (S :n 1) (S :n (+ 1 1)))",
+            ),
+        ),
         // A string and a line of a script say nothing of what stands below them.
         (
             "(Control a :default \"x\n; y\")\n«(defop f [] -> Float 1.0)»\n(sin 1)",
@@ -214,6 +256,8 @@ fn what_types_need_stays() {
         // The second would take the call without a word.
         "«(defop f [(a Int)] -> Int 1)»\n(defop f [(a Float)] -> Int 2)\n(f 1)",
         "(defop f [(a Float)] -> Int 2)\n«(defop f [(a Int)] -> Int 1)»\n(f 1)",
+        // An own sign holds in every module (SIGN-04), and the 1 can be a `Float`, too (SIGN-06).
+        "(module b)\n(use d)\n«(defop + [(a Int) (b M)] -> M b)»\n(let [m (+ 1 (M :n 2))] m.n)\n;; ---\n(module d)\n(defrecord M (n Int))\n(defop + [(a Float) (b M)] -> M (M :n 0))",
         // With a hole in the program its errors do not say all.
         "(defrecord P (a Int))\n«(derive Eq P)»\n(= (P :a _) (P :a 1))",
         "(defrecord Meter (n Float))\n«(defop + [(a Meter) (b Meter)] -> Meter (Meter :n (+ a.n b.n)))»\n(+ (Meter :n _) (Meter :n 2.0))",
@@ -284,9 +328,14 @@ fn no_other_node_goes() {
             };
             holds(text, &change);
             // Where a hole stays it can lack what somebody needs, but no form comes to stand where it does not belong.
-            if !goes_on && errors(text) == Some(Vec::new()) {
-                asked += 1;
-                wrong += usize::from(errors(&change.text).is_some_and(|of| !of.is_empty()));
+            if errors(text) == Some(Vec::new()) {
+                let found = errors(&change.text).unwrap_or_default();
+                // What goes on can have another type, but no value stands for a step, and no step anywhere else.
+                let mut steps = found.iter();
+                let is_misplaced = steps.any(|of| ["E-ABLAUF-01", "E-ABLAUF-03"].contains(&&**of));
+                assert!(!is_misplaced, "{nodes:?} of\n{text}\n{}", change.text);
+                asked += usize::from(!goes_on);
+                wrong += usize::from(!goes_on && !found.is_empty());
             }
             let (before, after) = (heads(text), heads(&change.text));
             let is_within = |node: usize, others: &[usize]| {
