@@ -61,7 +61,9 @@ const OF_PARTS: [&str; 4] = [
 ];
 
 /// What the texel `p` reads of cells outside, where `x` is a number.
-const FROM_OUTSIDE: [&str; 25] = [
+const FROM_OUTSIDE: [&str; 27] = [
+    "(+ (sample r (vec2 x p.uv.y) :filter :nearest) (* 10.0 (sample r (vec2 x p.uv.y) :edge :zero :filter :nearest)))",
+    "(+ (sample r (vec2 p.uv.x x) :edge :wrap :filter :nearest) (sample r (vec2 x x) :edge :mirror :filter :nearest))",
     "(+ p.uv.x (prev x 5.0))",
     "(prev x p.uv.x)",
     "(prev x (/ 1.0 (float p.px.x)))",
@@ -121,7 +123,8 @@ const OF_ELEMENTS: [&str; 30] = [
        ((Lamp a) a) ((Pair a v) (+ a v.x)) ((Dark) 0.0))",
     "(xfade (if (< t 3) (Lamp y) (if (< t 5) (Dark) (Lamp x))) :time 0.05 ((Lamp a) (+ a (prev a 2.0))) (_ 0.5))",
     "(let [n (+ (prev n 0) (if (finite? y) 1 0))] n)",
-    "(let [a (+ (* 0.5 (prev a 1.0)) y)] (+ (fold 0.0 (range 3) (fn [s k] (+ s a))) a))",
+    "(let [a (+ (* 0.5 (prev a 1.0)) y)]
+       (+ (fold 0.0 (range (- t 5) :max 3) (fn [s k] (+ s a))) (fold 0.0 (range 2) (fn [s k] (+ s (* a 2.0))))))",
     "(+ x (every-when (= (mod t 2) 0) z))",
     "(+ x (smooth z 0.05))",
     "(let [c (if (< (mod t 3) 1) (Lamp y) (Pair x (vec2 y 1.0))) d (prev c (Lamp 1.0))

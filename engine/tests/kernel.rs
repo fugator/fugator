@@ -8,8 +8,8 @@ mod device;
 mod rasters;
 
 use device::StepByStep;
-use fugator::kernel::Kernel;
-use fugator::{Outcome, Program, Recording, run, run_on};
+use fugator::kernel::{Beyond, Kernel, NEVER};
+use fugator::{Outcome, Program, Recording, Texels, run, run_on};
 
 /// The bits of an outcome: two that look alike are the same, also 0.0 and -0.0.
 fn shown(outcome: &Outcome) -> String {
@@ -18,6 +18,26 @@ fn shown(outcome: &Outcome) -> String {
 
 /// RASTER-09, GPU-11 to GPU-13, NUM-22: the texels are the same, whether the delegate is computed or its
 /// kernel, also where a number is not finite.
+/// What a device says of texels that it keeps (FINITE-10, FINITE-12): whether a number among them is not finite, and whether
+/// one was never finite in a cell.
+#[test]
+fn texels_say_which_numbers_are_not_finite() {
+    let [nan, never] = [f32::NAN, f32::from_bits(NEVER)];
+    for (numbers, beyond) in [
+        ([1.0, f32::MAX], Beyond::Nothing),
+        ([1.0, nan], Beyond::Some),
+        ([f32::NEG_INFINITY, 0.0], Beyond::Some),
+        ([nan, never], Beyond::Never),
+    ] {
+        let of = Texels::Float(numbers.to_vec());
+        assert_eq!(Beyond::of(&of), beyond, "{numbers:?}");
+        let vector = Texels::Vector(vec![Texels::Float(vec![1.0; 2]), of]);
+        assert_eq!(Beyond::of(&vector), beyond, "{numbers:?}");
+    }
+    let bits = i32::from_ne_bytes(NEVER.to_ne_bytes());
+    assert_eq!(Beyond::of(&Texels::Int(vec![bits])), Beyond::Nothing);
+}
+
 #[test]
 fn a_kernel_gives_what_the_delegate_gives() {
     for text in rasters::all_programs() {
