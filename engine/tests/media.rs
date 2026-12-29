@@ -17,7 +17,7 @@ use fugator::command::{
 };
 use fugator::media::{
     Camera, Does, Input, Instruments, Lies, Media, Microphone, Opened, Opening, Output, Played,
-    Sight, Sounding, Speaker, Synth,
+    SECOND, Samples, Sight, Sounding, Speaker, Synth,
 };
 use fugator::medium::{Inside, Medium, Onto, Picture, Placed};
 use fugator::play::script_line;
@@ -43,6 +43,7 @@ struct Lines {
     /// The outputs that were opened, and for each a word when it is closed.
     outputs: Arc<Mutex<Vec<String>>>,
     played: Arc<Mutex<Vec<Played>>>,
+    samples: Arc<Mutex<Vec<Samples>>>,
     problem: Arc<Mutex<Option<String>>>,
     /// How loud it hums at every microphone, in billionths.
     hums: Arc<AtomicUsize>,
@@ -214,6 +215,7 @@ impl Media for Lines {
             says,
             outputs: Arc::clone(&self.outputs),
             played: Arc::clone(&self.played),
+            samples: Arc::clone(&self.samples),
             problem: Arc::clone(&self.problem),
         }))
     }
@@ -287,6 +289,7 @@ struct Writes {
     says: String,
     outputs: Arc<Mutex<Vec<String>>>,
     played: Arc<Mutex<Vec<Played>>>,
+    samples: Arc<Mutex<Vec<Samples>>>,
     problem: Arc<Mutex<Option<String>>>,
 }
 
@@ -297,6 +300,10 @@ impl Speaker for Writes {
 
     fn plays(&mut self, tick: Played) {
         self.played.lock().unwrap().push(tick);
+    }
+
+    fn samples(&mut self, samples: Samples) {
+        self.samples.lock().unwrap().push(samples);
     }
 
     fn problem(&mut self) -> Option<String> {
@@ -1092,6 +1099,27 @@ fn an_output_gets_the_voices_of_each_tick() {
     loud.dedup();
     assert_eq!(loud.len(), 2);
     assert!(played.last().unwrap().voices.is_empty());
+}
+
+/// DEVICE-76: what an island in the clock of samples computes comes there without a gap, in the clock of the show.
+#[test]
+fn an_output_gets_the_samples_of_an_island() {
+    let folder = Folder::new("samples");
+    let text = "\
+(AudioOut boxen :device \"Pult\")
+(defisland klang :tick 6000 :block 32
+  (let [n (+ (prev n 0) 1)] (output boxen (float (mod n 7)))))";
+    let told = folder.performed(text, 30);
+    assert!(matches!(states(&told, "boxen")[..], [State::Open(_)]));
+    let samples = folder.media.samples.lock().unwrap();
+    let of_all = |of: &Samples| of.samples.len() as i128;
+    assert!(samples.iter().map(of_all).sum::<i128>() >= 6_000 / 2);
+    assert!(samples.iter().all(|of| of.rate == 6_000 && !of.is_silent));
+    assert!(
+        samples
+            .windows(2)
+            .all(|two| two[1].at == two[0].at + of_all(&two[0]) * SECOND / 6_000)
+    );
 }
 
 /// STEREO-52, STEREO-54, STEREO-62: a voice goes on where a `pan` comes, moves or goes, and its factors from where they

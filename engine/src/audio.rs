@@ -7,7 +7,7 @@ use crate::Value;
 use crate::beside::{Beside, Devices, named, number};
 use crate::command::Told;
 use crate::level::Level;
-use crate::media::{Input, Media, Microphone, Output, Played, Speaker};
+use crate::media::{Input, Media, Microphone, Output, Played, Samples, Speaker};
 use crate::message::written;
 use crate::play::{Incoming, Peripheral};
 
@@ -102,6 +102,13 @@ impl Speakers {
     pub(crate) fn plays(&mut self, output: &str, tick: Played) {
         if let Some((_, speaker)) = self.open().find(|(name, _)| *name == output) {
             speaker.plays(tick);
+        }
+    }
+
+    /// Gives the output of this name what an island has computed for it.
+    pub(crate) fn samples(&mut self, output: &str, samples: Samples) {
+        if let Some((_, speaker)) = self.open().find(|(name, _)| *name == output) {
+            speaker.samples(samples);
         }
     }
 }

@@ -22,6 +22,7 @@ mod resample;
 mod sound;
 mod speaker;
 mod still;
+mod stream;
 
 use std::num::NonZero;
 use std::sync::{Mutex, MutexGuard, PoisonError};

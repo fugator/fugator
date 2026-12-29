@@ -153,6 +153,10 @@ pub trait Speaker: Send {
     /// What a tick gives it. It comes in the order of the ticks, and also late.
     fn plays(&mut self, tick: Played);
 
+    /// The samples that an island has computed for it from one tick of `show` to the next (DEVICE-76). They come in
+    /// their order, and also late.
+    fn samples(&mut self, samples: Samples);
+
     /// Why it does not play any more, if so.
     fn problem(&mut self) -> Option<String>;
 }
@@ -251,6 +255,27 @@ pub struct Played {
     pub lasts: i128,
     /// The voices that sound in it. One that sounded before and is not among them ends (FILE-12).
     pub voices: Vec<Sounding>,
+}
+
+/// Samples of an output for sound that follow each other, as an island in the clock of samples gives them (DEVICE-76).
+/// Where the next ones do not begin at their end, nobody gives anything between them (DEVICE-64); what is there already
+/// for a time that comes again does not count any more.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Samples {
+    /// When the tick of `show` lay with which they come, and when the first of them lies: how long after the begin of the
+    /// run, in units of show time.
+    pub given: i128,
+    pub at: i128,
+    /// How many of them last a second.
+    pub rate: u32,
+    /// How many of them the island computes at once: an output fades out in no more than that where nobody gives anything
+    /// any more (DEVICE-64).
+    pub block: u32,
+    /// `Panic` is on: they go on, and none is heard (CUE-49).
+    pub is_silent: bool,
+    /// Each for the left and the right, twice the same where it is one number (DEVICE-77), and none where a tick of the
+    /// island gives nothing. They may be beyond what a device plays, or not finite (DEVICE-79, DEVICE-98).
+    pub samples: Vec<Option<[f32; 2]>>,
 }
 
 /// A voice in a tick.

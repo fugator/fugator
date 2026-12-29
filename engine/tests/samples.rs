@@ -1,0 +1,238 @@
+//! What an island in the clock of samples gives to an output for sound (DEVICE-76), as a host gets it. What a program
+//! gives is not stated here (AGENTS.md rule 30): the samples of an output are held against the events that the same tick
+//! sends, against another program or against the same one without a line.
+
+use std::collections::BTreeMap;
+use std::ops::ControlFlow;
+use std::time::Duration;
+
+use fugator::media::{SECOND, Samples};
+use fugator::play::{Change, Host, Incoming, New, begins_at, play};
+use fugator::{Finding, Outcome, Program, Tick, Value};
+
+/// A host without a clock.
+#[derive(Default)]
+struct Stage<'l> {
+    lines: Vec<(u64, &'l str)>,
+    /// Another version, and the tick of `show` from which on it is there.
+    version: Option<(u64, String)>,
+    /// How many ticks of `show` there are, and the one that is computed.
+    ends: u64,
+    now: u64,
+    ticks: Vec<Tick>,
+    /// What the outputs for sound get, each by its name, and in which tick of `show`.
+    samples: Vec<(u64, String, Samples)>,
+}
+
+impl Host for Stage<'_> {
+    fn begins(&mut self, _: &[Finding]) {}
+
+    fn comes_in(&mut self, k: u64) -> Option<Vec<Incoming>> {
+        self.now = k;
+        let now = self.lines.iter().filter(|(of, _)| *of == k);
+        (k < self.ends).then(|| now.map(|of| Incoming::Line(of.1.to_string())).collect())
+    }
+
+    fn judged(&mut self, _: u64, _: &Incoming, line: &str, judged: Result<(), &'static str>) {
+        assert_eq!(judged, Ok(()), "{line}");
+    }
+
+    fn gives(&mut self, tick: Tick) -> ControlFlow<()> {
+        self.ticks.push(tick);
+        ControlFlow::Continue(())
+    }
+
+    fn samples(&mut self, output: &str, samples: Samples) {
+        self.samples.push((self.now, output.to_string(), samples));
+    }
+
+    fn changes(&mut self) -> Option<New> {
+        let now = self.now;
+        let (_, text) = self.version.take_if(|of| of.0 <= now)?;
+        let confirm = false;
+        Some(New { text, confirm })
+    }
+
+    fn changed(&mut self, change: Change<'_>, findings: &[Finding]) {
+        let is_there = matches!(change, Change::Swapped { .. });
+        assert!(is_there, "{change:?} {findings:?}");
+    }
+}
+
+/// Plays a program for so many ticks of `show`.
+fn played<'l>(
+    text: &str,
+    lines: &[(u64, &'l str)],
+    version: Option<(u64, &str)>,
+    ends: u64,
+) -> Stage<'l> {
+    let mut stage = Stage {
+        lines: lines.to_vec(),
+        version: version.map(|(k, text)| (k, text.to_string())),
+        ends,
+        ..Stage::default()
+    };
+    let outcome = play(&Program::new(text), None, &mut stage);
+    assert!(matches!(outcome, Outcome::Values { .. }), "{outcome:?}");
+    assert_eq!(stage.version, None);
+    stage
+}
+
+fn begins(k: u64) -> i128 {
+    i128::from(k) * SECOND / 120
+}
+
+/// What an output plays in the end: each sample by its number, and whether it is silent. What comes again counts.
+/// A sample that a tick did not give is not there.
+fn heard(stage: &Stage<'_>, output: &str) -> BTreeMap<i128, ([f32; 2], bool)> {
+    let mut heard = BTreeMap::new();
+    for (k, _, of) in stage.samples.iter().filter(|(_, name, _)| name == output) {
+        let rate = i128::from(of.rate);
+        assert_eq!(of.given, begins(*k), "it comes with a tick of show");
+        assert!(of.at >= of.given);
+        assert_eq!(of.at * rate % SECOND, 0);
+        let first = of.at * rate / SECOND;
+        heard.split_off(&first);
+        let samples = (first..).zip(&of.samples);
+        heard.extend(samples.filter_map(|(k, sample)| Some((k, ((*sample)?, of.is_silent)))));
+    }
+    heard
+}
+
+/// The numbers in the values of `main`, one tick after the other.
+fn events(stage: &Stage<'_>) -> Vec<f32> {
+    let ticks = stage.ticks.iter().filter_map(|tick| tick.value.as_ref());
+    let mut all = Vec::new();
+    for value in ticks {
+        let Value::Events(events) = value else {
+            panic!("{value:?}")
+        };
+        all.extend(events.values.iter().map(|event| match event {
+            Value::Float(x) => *x,
+            other => panic!("{other:?}"),
+        }));
+    }
+    all
+}
+
+/// An island that computes a sound `x` with this in its body, and sends events to `main`.
+fn island(clock: &str, gives: &str) -> String {
+    format!(
+        "\
+(AudioOut boxen)
+(AudioOut other :device \"other\")
+(defisland klang {clock} :out [(all (Events Float))]
+  (let [n (+ (prev n 0.0) 1.0)
+        x (- (fract (* n 0.0317)) 0.5)]
+    {gives}))
+(for-each [e (port klang all)] e)"
+    )
+}
+
+const CLOCK: &str = ":tick 6000 :block 32";
+
+/// DEVICE-76, DEVICE-77: each tick gives a sample, the same for both sides where it is a number. Of several times the last
+/// one counts (DEVICE-65).
+#[test]
+fn an_output_gets_each_sample_that_an_island_gives() {
+    let text = island(CLOCK, "(output boxen 2.0) (output boxen x) (send x -> all)");
+    let stage = played(&text, &[], None, 24);
+    let (heard, sent) = (heard(&stage, "boxen"), events(&stage));
+    assert!(sent.len() > 1_000, "{}", sent.len());
+    // They come without a gap, and no later than the time that they are for.
+    assert!(heard.keys().copied().eq(0..heard.len() as i128));
+    assert!(heard.len() >= 24 * 6_000 / 120);
+    let samples = heard.values().copied();
+    assert!(samples.zip(&sent).all(|(is, &x)| is == ([x; 2], false)));
+    assert!(
+        stage
+            .samples
+            .iter()
+            .all(|of| of.1 == "boxen" && (of.2.rate, of.2.block) == (6_000, 32))
+    );
+}
+
+/// STEREO-56.
+#[test]
+fn a_stereo_is_a_sample_for_two_sides() {
+    let one = island(CLOCK, "(output boxen x) (output other (* 0.5 x))");
+    let both = island(CLOCK, "(output boxen (stereo x (* 0.5 x)))");
+    let (one, both) = (played(&one, &[], None, 12), played(&both, &[], None, 12));
+    let [left, right] = ["boxen", "other"].map(|name| heard(&one, name));
+    let sides = left.values().zip(right.values());
+    let sides: Vec<_> = sides.map(|(left, right)| [left.0[0], right.0[0]]).collect();
+    let both = heard(&both, "boxen");
+    assert!(both.values().map(|of| of.0).eq(sides));
+}
+
+/// Where a tick gives nothing to an output, it has no sample there (DEVICE-64).
+#[test]
+fn a_tick_that_gives_nothing_has_no_sample() {
+    let text = island(CLOCK, "(output other x) (when (> x 0.1) (output boxen x))");
+    let stage = played(&text, &[], None, 24);
+    let mut all = heard(&stage, "other");
+    all.retain(|_, (sides, _)| sides[0] > 0.1);
+    assert!(all.len() > 100);
+    assert_eq!(heard(&stage, "boxen"), all);
+}
+
+/// However short its blocks are, and however many of them give nothing, an output gets what an island gives at once with each
+/// tick of `show`.
+#[test]
+fn what_a_tick_brings_comes_at_once() {
+    let gives = "(when (< (fract (* n 0.25)) 0.4) (output boxen x))";
+    for clock in [CLOCK, ":tick 6000 :block 1"] {
+        let stage = played(&island(clock, gives), &[], None, 24);
+        let ticks: Vec<u64> = stage.samples.iter().map(|of| of.0).collect();
+        assert!(ticks.is_sorted_by(|a, b| a < b), "{clock}: {ticks:?}");
+        let samples = heard(&stage, "boxen").len();
+        assert!((400..800).contains(&samples), "{samples}");
+    }
+}
+
+/// Over a swap an island goes on, and so does what it gives.
+#[test]
+fn samples_go_on_over_a_swap() {
+    let text = island(CLOCK, "(output boxen x)");
+    let other = text.replace("(for-each [e (port klang all)] e)", "1.0");
+    let with = played(&text, &[], Some((9, &other)), 24);
+    let without = played(&text, &[], None, 24);
+    assert_ne!(with.ticks, without.ticks);
+    assert_eq!(heard(&with, "boxen"), heard(&without, "boxen"));
+    // A version without it gives nothing.
+    let silent = other.replace("(output boxen x)", "(send x -> all)");
+    let ends = played(&text, &[], Some((9, &silent)), 24);
+    let last = ends.samples.last().unwrap().0;
+    assert!((9..12).contains(&last), "{last}");
+}
+
+/// From the tick of a `Panic` on every output for sound is silent, and from the next one on it is heard again (CUE-49);
+/// meanwhile the program computes the same (CUE-50).
+#[test]
+fn panic_is_silent_at_once() {
+    // A block lasts longer than two ticks of `show`, so that every `Panic` comes in the middle of one.
+    for clock in [CLOCK, ":tick 6000 :block 120"] {
+        let text = island(clock, "(output boxen x)");
+        let panics = [7, 8, 20, 31];
+        let lines = panics.map(|k| (k, "(Panic)"));
+        let with = heard(&played(&text, &lines, None, 48), "boxen");
+        let without = heard(&played(&text, &[], None, 48), "boxen");
+        assert_eq!(with.len(), without.len());
+        for (n, (sides, is_silent)) in with {
+            assert_eq!((sides, false), without[&n]);
+            let at = |k: &&u64| begins(**k) <= n * SECOND / 6_000;
+            let is_dark = panics.iter().filter(at).count() % 2 == 1;
+            assert_eq!(is_silent, is_dark, "{clock} {n}");
+        }
+    }
+}
+
+/// Each sample lies in the clock of its island, wherever the run begins its ticks.
+#[test]
+fn samples_have_the_rate_of_their_island() {
+    let text = island(":tick 44100 :block 256", "(output boxen x)");
+    let stage = played(&text, &[], None, 12);
+    assert!(stage.samples.iter().all(|of| of.2.rate == 44_100));
+    let lasts = Duration::from_secs_f64(heard(&stage, "boxen").len() as f64 / 44_100.0);
+    assert!(lasts >= begins_at(12) && lasts < begins_at(13));
+}

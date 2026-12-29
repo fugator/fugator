@@ -35,7 +35,7 @@ use crate::island::{Clock, SECOND};
 use crate::kept;
 use crate::kernel::{By, Device};
 pub use crate::light::Falls;
-use crate::media::Played;
+use crate::media::{Played, Samples};
 use crate::medium::{Medium, Placed};
 use crate::message::Heard;
 use crate::mode::Mode;
@@ -390,6 +390,10 @@ pub trait Host {
     /// What the output for sound of this name plays in a tick that can give something there (FILE-12): it is said after
     /// the tick of `show`, in the order of the ticks. What was heard there before goes on until then (FILE-11).
     fn sounds(&mut self, _output: &str, _tick: Played) {}
+
+    /// The samples that an island has computed for the output of this name in a tick of `show`, in their order
+    /// (DEVICE-76).
+    fn samples(&mut self, _output: &str, _samples: Samples) {}
 
     /// What the program has sent to devices that take messages, in its order, after each tick of `show`.
     fn sends(&mut self, _sent: Vec<Sent>) {}
