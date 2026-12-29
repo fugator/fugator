@@ -558,6 +558,9 @@ mod tests {
         let first = Picture::of_light(vec![vec![0.5; 2]], (2, 1));
         let second = Picture::lying(Arc::new(Gone), (2, 1)).behind(Some(&first));
         let third = Picture::lying(Arc::new(Gone), (2, 1)).behind(Some(&second));
+        // The CPU has it not yet, so it stays there.
+        second.leaves_its_device();
+        assert!(second.there().is_some());
         assert_eq!(
             (second.light(), third.light()),
             (first.light(), &[vec![0.0; 2]][..])

@@ -219,7 +219,6 @@ impl Wall {
     pub fn begins(&mut self, now: Instant) {
         self.outputs.clear();
         (self.output, self.last, self.shows) = (None, None, Seen::Last);
-        (self.saved, self.saves) = ([None, None], None);
         (self.begun, self.since, self.is_new) = (now, now, self.seen.is_some());
         self.is_dark = false;
         self.fade = self.seen.clone().map(|from| Fade {
@@ -272,7 +271,7 @@ impl Wall {
         }
         if self.output.as_deref() != Some(output) {
             self.output = Some(output.to_string());
-            self.saved = [None, None];
+            (self.saved, self.saves) = ([None, None], None);
         }
         let saved = self.saved.iter().flatten();
         let picture = picture.behind(saved.clone().find(|of| of.is_here()));
@@ -556,6 +555,9 @@ mod tests {
         // Neither another output nor another program has it.
         wall.takes("b", grey(1.0, (4, 2)), at(5.3));
         assert_eq!(seen(&mut wall, at(5.3)), Some(0.0));
+        // The CPU is to take the first one of it at once.
+        let [saved, last] = [&wall.saved[0], &wall.last].map(|of| of.as_ref().unwrap());
+        assert!(saved.is(last));
         is_gone.store(false, Ordering::Relaxed);
         comes(&gives(&mut wall, 0.25, 7.0));
         wall.begins(at(7.1));
