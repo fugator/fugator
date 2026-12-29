@@ -693,7 +693,7 @@ def circled(b, t):
 
 def bound_twice_there(b, t):
     """Does the same let, for-each or pattern, or the same list of parameters, bind the name more than once?"""
-    if b in t.schemes:                                   # a definition on the top level, such as a case of an enum
+    if b is None or b in t.schemes:                      # nothing binds it, or a definition on the top level, such as a case of an enum
         return False
     return sum(o.name == b.name and o.place == b.place and o.index is not None for o in t.facts.bindings) > 1
 
