@@ -36,9 +36,6 @@ pub(crate) const WANDERED: &str = "definition that wanders to another module";
 /// What a name of the library is where no rule says it, though the engine has the name: one that stands where a
 /// value does, a declaration of it, or what an operator does at values that are no numbers.
 pub(crate) const LIBRARY: &str = "library";
-/// What `time-scaled` is, and what the checker says of the seconds of the show (STATE-48 to STATE-54): what the engine
-/// does not say yet (#994).
-pub(crate) const TEMPO: &str = "time with a tempo of its own";
 /// A name that nothing binds and that is no name of a part.
 pub(crate) const UNKNOWN: &str = "unknown name";
 
@@ -54,7 +51,6 @@ pub(crate) const FAULT: &str = "fault of the model";
 pub(crate) fn of_head(head: &str) -> &'static str {
     match head {
         "Keep" => HINTS,
-        "time-scaled" => TEMPO,
         ">" | ">=" | "<=" | "not=" | "and" | "or" | "abs" | "min" | "max" | "clamp" | "fract"
         | "round" | "ceil" | "floor" | "int" | "round-int" | "ceil-int" | "floor-int" | "float"
         | "mix" | "sqrt" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "atan2" | "exp"
