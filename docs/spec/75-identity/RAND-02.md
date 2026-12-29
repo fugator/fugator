@@ -132,22 +132,14 @@ Ein `when` ist der Dann-Zweig; seine Bedingung liegt davor ([[EFFECT-18]]):
 [(1, '/a#0'), (1, '/a/then#0')]
 ```
 
-In einer anderen Definition als einem `defop` oder einer Island kennt das Modell die Aufrufstelle nicht: N46 nennt „Island oder Definition“, aber nicht, wie eine andere Definition im Weg steht. In der Methode einer `instance` fragt kein Lauf danach, denn dort ist `random` der Fehler `E-FREI-01` ([[PURE-22]], [[RAND-07]]).
+Der Name eines Operators, der nicht am Kopf eines Aufrufs steht, zählt wie ein Aufruf ([[RAND-11]]). Eine andere Definition als ein `defop` oder eine Island kommt in keinem Weg vor: N46 nennt nur diese beiden, und in jeder anderen ist `random` der Fehler `E-FREI-01`, in der Methode einer `instance` ([[PURE-22]], [[RAND-07]]) wie am `:default` eines Controls.
 
-> [!missing] call-sites
-> Die Aufrufstelle, wo ein Operator über seinen bloßen Namen läuft: Der Name steht für den `fn`, der den Operator dort aufruft ([[FN-05]]), aber N46 sagt nicht, ob er unter den Aufrufen derselben Art mitzählt. Das Modell hält an, wenn in einem solchen Operator `random` oder `new-id` rechnet, ebenso in jeder Definition, die kein `defop` und keine Island ist.
+Das gilt auch, wo ein Operator sich selbst so aufruft; die Aufrufstelle des zweiten Aufrufs von `f` ist hier die des Namens `f` an `g`:
 
-```fuga clean open=call-sites
-(defop wuerfel [(y Int)] -> Float (random y))
-(let [g wuerfel] (g 3))
-```
-
-Das gilt auch, wo ein Operator sich selbst so aufruft; der erste Aufruf von `f` hat hier eine Aufrufstelle, der zweite nicht:
-
-```fuga finding=W-KOSTEN-02@3 open=call-sites
+```fuga finding=W-HINWEIS-03@2,W-KOSTEN-02@3 value=true
 (defop f [(n Int)] -> Float
   (if (< n 1) (random) (let [g f] (g (- n 1)))))
-(f 1)
+(= (f 1) (hash-float 0 (hash "/main#0/f/else/g#0/f/then#0") 0 0))
 ```
 
 ## Modell
@@ -189,7 +181,7 @@ def sites_in(trees):
     defines, by its written place, as a text."""
     facts = gather(trees)
     kinds = {node.path: SITES[built_in(node, facts)] for node in calls_of(facts, lambda head: head in SITES)}
-    kinds.update({call.path: ('op', defop.items[1].text) for call, defop in operator_calls(facts)})
+    kinds.update({call.path: ('op', defop.items[1].text) for call, defop in calls_and_names(facts)})    # a bare name is the call of the fn it stands for (RAND-11)
     counted, out = {}, {}
     for path in sorted(kinds):
         frame = frame_of(facts.top[path[0]], facts)
@@ -206,8 +198,6 @@ def call_site(node, env):
     for place in way_to(node.path):
         if isinstance(place[-1], tuple):                # an element: its for-each lies in the same part as its body
             keys += (place[-1],)
-        elif place not in sites:
-            not_modelled('call-sites', f'die Aufrufstelle in Zeile {node.line}')
         else:
             text += sites[place]
     return text, keys

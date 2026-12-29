@@ -33,7 +33,7 @@ Ein Programm darf `+`, `-`, `*` und `/` für seine eigenen Typen festlegen, mit 
 
 ## Der Aufruf
 
-Welches `defop` ein Zeichen meint, hängt an den Typen seiner Argumente. Deshalb liest der Leser ein Programm mit eigenen Rechenzeichen mehrmals: Erst gibt er jedem seinen Namen, etwa `*(Meter Meter)`, und fragt den Prüfer der Typen ([[54-types]]) an jedem `+`, `-`, `*` und `/`, welches gemeint ist ([[SIGN-05]]). Dann schreibt er den Aufruf auf diesen Namen um. Danach ist er ein Aufruf eines `defop` wie jeder andere: Rekursion, Zustand, die GPU und die Tiefe lesen alle anderen Kapitel an ihm, wie sie es an jedem Aufruf tun. Ein Zeichen mit mehr als zwei Argumenten schreibt er dabei als die Schritte von links, die es ist ([[LIB-04]]); sonst bleibt alles, wie es geschrieben ist. So geht er vor, bis er keinen solchen Aufruf mehr findet, denn was einer ergibt, sagt manchmal erst, was der nächste meint.
+Welches `defop` ein Zeichen meint, hängt an den Typen seiner Argumente. Deshalb liest der Leser ein Programm mit eigenen Rechenzeichen mehrmals: Erst gibt er jedem seinen Namen, etwa `*(Meter Meter)`, und fragt den Prüfer der Typen ([[54-types]]) an jedem `+`, `-`, `*` und `/`, welches gemeint ist ([[SIGN-05]]). Dann schreibt er den Aufruf auf diesen Namen um. Danach ist er ein Aufruf eines `defop` wie jeder andere: Rekursion, Zustand, die GPU und die Tiefe lesen alle anderen Kapitel an ihm, wie sie es an jedem Aufruf tun. Ein Zeichen mit mehr als zwei Argumenten schreibt er dabei als die Schritte von links, die es ist ([[LIB-04]]); sonst bleibt alles, wie es geschrieben ist. So geht er vor, bis er keinen solchen Aufruf mehr findet, denn was einer ergibt, sagt manchmal erst, was der nächste meint. Davor steht für jeden bloßen Namen eines Operators der Bibliothek sein `fn` da ([[73-library]]), denn auch davon kann es abhängen.
 
 ```python
 from dataclasses import replace
@@ -78,7 +78,7 @@ def called(node, steps):
 
 
 def signs_read(text, trees):
-    """The program with a name for each own sign and with the calls of them."""
+    """The program with a name for each own sign."""
     types = {d.items[1].text for d in definitions(trees, 'defrecord', 'defenum')}    # also of one that is not written as it must be (FIND-11)
 
     def owned(word):
@@ -87,12 +87,13 @@ def signs_read(text, trees):
     if tuple(named) == tuple(trees):
         return trees
     named.modules = trees.modules
-    return signs_called(named)
+    return named
 
 
 def signs_called(trees):
     """The program with the calls of its own signs, again while there are any: the type one gives may tell what the next one means."""
-    while calls := own_calls(typing(gather(trees))):
+    named = any(d.items[1].text[1:2] == '(' for d in definitions(trees, 'defop'))
+    while named and (calls := own_calls(typing(gather(trees)))):
         trees = written_anew(trees, [called(tree, calls) for tree in trees])
     return trees
 
@@ -102,8 +103,14 @@ def own_calls(t):
     return {(path, k): name for (path, k), name in t.facts.notes.get('own-calls', {}).items() if path not in t.places.values()}
 
 
+def names_and_signs(trees):
+    """The program with a fn in the place of each bare name of an operator of the library (73-library) and then with the
+    calls of its own signs: which one a call means may depend on what such a name gives, and the fn may call one itself."""
+    return signs_called(operators_called(trees))
+
+
 PROGRAMS.append(signs_read)
-BESIDE.append(signs_called)
+WHOLE.append(names_and_signs)
 ```
 
 ![[SIGN-05]]
