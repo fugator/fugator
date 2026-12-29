@@ -575,6 +575,9 @@ impl<'t, 'a> Checker<'t, 'a> {
         let defined = scoped.defined.iter().map(|&node| (node, None));
         let mut uses: Vec<(usize, Option<usize>)> = bound.chain(defined).collect();
         uses.sort_unstable();
+        let brings_a_raster = |known: &Rc<result::Known>| known.brings_a_raster(&scoped.types);
+        let has_a_gpu =
+            raster::computes_on_the_gpu(scoped) || known.as_ref().is_some_and(brings_a_raster);
         Checker {
             tree,
             scoped,
@@ -637,7 +640,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             felt: BTreeMap::new(),
             loops_there: None,
             lists_by_default: Vec::new(),
-            has_a_gpu: raster::computes_on_the_gpu(scoped),
+            has_a_gpu,
             unknown_loops: BTreeSet::new(),
             alone: None,
             kinds: Vec::new(),
