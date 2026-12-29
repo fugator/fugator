@@ -1,6 +1,7 @@
 //! The graph on its sheet without a window: someone's mouse goes in, and what is drawn comes out. What the graph of a
 //! text has is no concern of these tests (`../../../tests/graph.rs`), nor what a program gives (AGENTS.md rule 30).
 
+mod chosen;
 mod nodes;
 mod score;
 mod wires;

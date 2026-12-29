@@ -19,12 +19,14 @@
 //! or `;; ===`, and [`change_at`] changes the module that a place of such a text stands in. Where a
 //! definition is used in another module, that one is not changed with it, and a declaration, such as
 //! a `Control`, and a port of an island are not renamed: [`everywhere`] does both.
-//! Neither a definition nor a declaration can be deleted here.
+//! A gesture deletes neither a definition nor a declaration: [`without`] does, where nothing reads it.
 
 mod draft;
 mod everywhere;
 mod gestures;
+mod series;
 mod ways;
+mod without;
 
 use std::fmt;
 use std::ops::Range;
@@ -32,6 +34,7 @@ use std::ops::Range;
 use crate::block;
 
 pub use everywhere::{Beside, Renamed, everywhere, places};
+pub use without::without;
 
 /// The place of a node in the tree of the text.
 pub type Place = Vec<usize>;
@@ -131,7 +134,7 @@ pub enum Gesture {
         hole: usize,
     },
     /// Deletes a node, an effect or a value. What was nested in it stays, as nodes that nobody
-    /// reads, but what stands in a body of its own, such as a branch or a `let`, goes with it.
+    /// reads, but what stands in a body of its own, such as a branch, a `let` or a `fn`, goes with it.
     /// The first input of a stage of `|>` is what the chain gives before it, and a chain is its
     /// last stage.
     Delete {
@@ -151,6 +154,11 @@ pub enum Gesture {
     /// Takes the name off a node that is read in one place, and nests it there.
     Unname {
         /// The node, or its name where it is bound.
+        node: Place,
+    },
+    /// Takes away a name that only stands for another one: who read it reads the other one.
+    Pass {
+        /// The name where it is bound, or what stands behind it.
         node: Place,
     },
     /// Puts a copy of a node beside it, under a name of its own; an effect happens twice then.
@@ -300,6 +308,8 @@ pub enum Refusal {
     Read(String),
     /// Something outside of the program knows it by this name, such as who sends a message.
     Outside(String),
+    /// Nobody can say who would miss a form with this head.
+    Stays(String),
 }
 
 impl fmt::Display for Refusal {
@@ -331,6 +341,12 @@ impl fmt::Display for Refusal {
                 write!(
                     f,
                     "something outside of the program knows it by this name: {name}"
+                )
+            }
+            Refusal::Stays(head) => {
+                write!(
+                    f,
+                    "this goes only in the text, as others may need it: {head}"
                 )
             }
         }

@@ -122,6 +122,7 @@ impl Draft<'_, '_> {
             Gesture::Delete { node, through } => self.delete(node, *through),
             Gesture::Name { node, name } => self.rename(node, name),
             Gesture::Unname { node } => self.unname(node),
+            Gesture::Pass { node } => self.pass(node),
             Gesture::Copy { node } => self.copy(node),
             Gesture::Parameter {
                 definition,
@@ -563,10 +564,13 @@ impl Draft<'_, '_> {
         Ok(())
     }
 
-    /// Keeps the nodes nested in one that goes.
+    /// Keeps the nodes nested in one that goes. A function without a name is there only for the call it is given to, and an
+    /// effect only for the body that it stands in.
     fn leave(&mut self, inputs: &[usize]) -> Result<(), Refusal> {
         for &child in inputs {
-            if self.holds_a_node(child) && self.meanings.slot(child) == Slot::Value {
+            let is_its_own =
+                self.meanings.form(child) == Some("fn") || self.is_an_effect(self.whole(child));
+            if !is_its_own && self.holds_a_node(child) && self.meanings.slot(child) == Slot::Value {
                 self.name(child, None, None)?;
             }
         }
@@ -792,6 +796,27 @@ impl Draft<'_, '_> {
             return Err(Refusal::Nested);
         }
         self.cut(self.range(reader), self.value(value));
+        self.unbind(form, number);
+        Ok(())
+    }
+
+    fn pass(&mut self, place: &Place) -> Result<(), Refusal> {
+        let node = self.expression(place)?;
+        let (form, number) = self.binding_of(node).ok_or(Refusal::Place)?;
+        let (binder, value) = self.pairs(form)[number];
+        if self.meanings.slot(binder) != Slot::Binder || !self.is_a_name(value) {
+            return Err(Refusal::Place);
+        }
+        let is_a_path = self.tree.name(value).is_none();
+        let readers = self.readers(binder);
+        // A `prev` looks back at a name, and one stands at the head of a call.
+        let is_no_expression = |&reader: &usize| !self.meanings.is_an_expression(reader);
+        if is_a_path && readers.iter().any(is_no_expression) {
+            return Err(Refusal::Nested);
+        }
+        for reader in readers {
+            self.cut(self.first_part(reader), vec![self.read_again(value)]);
+        }
         self.unbind(form, number);
         Ok(())
     }

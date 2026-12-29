@@ -1016,6 +1016,11 @@ stand that it chose itself. `src/edit/mod.rs` lists the gestures and why one is 
   vector has no name that a wire could take: such a wire is refused.
 - It takes one module at a time, `edit::change_at` that of a text of several in which a place stands. It
   deletes no definition and no declaration, and renames no declaration and no port.
+- `edit::without` takes a definition, an island or a declaration out of a program where nothing in any of its modules
+  reads a name of it, and refuses a `module`, a `use` and an `instance`, of which the names do not say who needs them.
+  The comments in it go with it, and so do those in the lines directly above, unless the file begins with them.
+- `Graph::delete` takes out several nodes at once (`src/graph/chosen.rs`): the last in the text first, one gesture after
+  the other, and `src/edit/series.rs` makes one change of them.
 - `edit::everywhere` gives any name another one in all modules at once: a definition, a declaration, a port, a cue, a
   module. It takes the places from `src/module/links.rs`, and afterwards every word has to lead to where it led and the
   checker to find what it found; else it writes nothing. So it refuses what only types know, as a field that `b.x` reads,
