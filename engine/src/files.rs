@@ -9,7 +9,28 @@ use crate::block;
 use crate::command::{Changed, Told};
 use crate::edit::Splice;
 use crate::play::{recorded, script_line, swap_line};
-use crate::project::{File, Project, replaced};
+use crate::project::{File, Project, Shelved, replaced};
+
+/// The folders beside Fugator whose modules every show finds, the first before the second: one's own, and those that come
+/// with Fugator, which a new version replaces.
+pub const SHELVES: [&str; 2] = ["my-nodes", "nodes"];
+
+/// Where the modules lie that every show finds: beside the program that runs, or beside its folder where only there is
+/// one of these folders, as the commands have a folder of their own. They need not be there.
+pub fn shelves() -> Vec<PathBuf> {
+    let itself = std::env::current_exe().and_then(|of| of.canonicalize());
+    let itself = itself.unwrap_or_default();
+    shelves_beside(&itself)
+}
+
+/// The [`shelves`] of a program in this file.
+pub fn shelves_beside(program: &Path) -> Vec<PathBuf> {
+    let folders = || program.ancestors().skip(1).take(2);
+    let has_one = |folder: &&Path| SHELVES.iter().any(|name| folder.join(name).is_dir());
+    let folder = folders().find(has_one).or(folders().next());
+    let folder = folder.unwrap_or(Path::new(""));
+    SHELVES.map(|name| folder.join(name)).to_vec()
+}
 
 /// Where the program itself comes from.
 #[derive(Clone, Debug)]
@@ -20,12 +41,24 @@ pub enum Root {
 }
 
 /// The program with the modules it reaches, which lie in these files, and in the files `*.fuga` of
-/// these folders but for its `record`. What an answer calls a file leaves out the folder `within`, and that is the
+/// these folders but for its `record`, or else on the [`shelves`]. What an answer calls a file leaves out the folder `within`, and that is the
 /// folder of a program that comes from no file. The error says which file cannot be read, or why they make no
 /// program.
 pub fn gathered(
     root: Root,
     others: &[PathBuf],
+    record: Option<&Path>,
+    within: Option<&Path>,
+) -> Result<Project, String> {
+    gathered_with(root, others, &shelves(), record, within)
+}
+
+/// The program as [`gathered`] reads it, with these folders as its shelves ([`Project::with_shelves`]). One that is not
+/// there holds nothing.
+pub fn gathered_with(
+    root: Root,
+    others: &[PathBuf],
+    shelves: &[PathBuf],
     record: Option<&Path>,
     within: Option<&Path>,
 ) -> Result<Project, String> {
@@ -53,7 +86,13 @@ pub fn gathered(
             others.push(file(&path, within)?);
         }
     }
-    let project = Project::new(program, others)?;
+    let mut on_shelves = Vec::new();
+    for shelf in shelves.iter().filter(|of| of.is_dir()) {
+        let files = files_of(std::slice::from_ref(shelf), record)?;
+        let files = files.into_iter().filter(|path| is_new(path));
+        on_shelves.push(files.map(|path| shelved(&path, within)).collect());
+    }
+    let project = Project::with_shelves(program, others, on_shelves)?;
     Ok(match folder {
         Some(folder) => project.in_folder(&folder),
         None => project,
@@ -117,13 +156,28 @@ fn programs_in(folder: &Path) -> io::Result<Vec<PathBuf>> {
 }
 
 fn file(path: &Path, within: Option<&Path>) -> Result<File, String> {
+    let of = shelved(path, within);
+    of.problem.map_or(Ok(of.file), Err)
+}
+
+/// A file with what can be read of it, and why that is not all of it.
+fn shelved(path: &Path, within: Option<&Path>) -> Shelved {
     let name = within.and_then(|within| path.strip_prefix(within).ok());
     let name = name.unwrap_or(path);
-    let text = std::fs::read_to_string(path).map_err(|e| told(name, &e))?;
-    Ok(File {
-        name: name.display().to_string(),
-        text,
-    })
+    let (text, problem) = match std::fs::read_to_string(path) {
+        Ok(text) => (text, None),
+        Err(e) => {
+            // The name of a module is to be read also where a letter beside it is not.
+            let bytes = std::fs::read(path).unwrap_or_default();
+            let text = String::from_utf8_lossy(&bytes).into_owned();
+            (text, Some(told(name, &e)))
+        }
+    };
+    let name = name.display().to_string();
+    Shelved {
+        file: File { name, text },
+        problem,
+    }
 }
 
 /// A program in files that can change while it plays. It is looked at again and again, as no file says by
@@ -132,6 +186,7 @@ fn file(path: &Path, within: Option<&Path>) -> Result<File, String> {
 pub struct Watched {
     program: PathBuf,
     others: Vec<PathBuf>,
+    shelves: Vec<PathBuf>,
     record: Option<PathBuf>,
     /// How the files were at the last look.
     looks: Vec<Look>,
@@ -159,9 +214,20 @@ impl Watched {
         others: &[PathBuf],
         record: Option<&Path>,
     ) -> Result<(Project, Watched), String> {
+        Watched::gathered_with(program, others, &shelves(), record)
+    }
+
+    /// The program as [`gathered_with`] reads it, and what looks at its files.
+    pub fn gathered_with(
+        program: &Path,
+        others: &[PathBuf],
+        shelves: &[PathBuf],
+        record: Option<&Path>,
+    ) -> Result<(Project, Watched), String> {
         let mut watched = Watched {
             program: program.to_path_buf(),
             others: others.to_vec(),
+            shelves: shelves.to_vec(),
             record: record.map(Path::to_path_buf),
             looks: Vec::new(),
             settles: Watched::SETTLES,
@@ -176,7 +242,8 @@ impl Watched {
 
     fn read(&self) -> Result<Project, String> {
         let root = Root::Path(self.program.clone());
-        let project = gathered(root, &self.others, self.record.as_deref(), None);
+        let record = self.record.as_deref();
+        let project = gathered_with(root, &self.others, &self.shelves, record, None);
         project.map(Project::performing)
     }
 
@@ -186,7 +253,8 @@ impl Watched {
             (path, of.map(|of| (of.len(), of.modified().ok())))
         };
         // A folder that cannot be read has none.
-        let files = self.others.iter().flat_map(|path| {
+        let shelves = self.shelves.iter().filter(|path| path.is_dir());
+        let files = self.others.iter().chain(shelves).flat_map(|path| {
             let path = std::slice::from_ref(path);
             files_of(path, self.record.as_deref()).unwrap_or_default()
         });

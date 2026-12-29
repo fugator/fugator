@@ -23,7 +23,7 @@ usage: fugator-window [PROGRAM [FILE | FOLDER]...] [--size WxH] [--record FILE] 
                  on as the new program, with what it holds; without one the window shows the programs that lie
                  beside it, to choose from
   FILE, FOLDER   where the modules lie that the program uses; of a folder its files *.fuga; without any the
-                 folder of the program
+                 folder of the program; each program finds those in my-nodes and nodes beside this one, too
   --size WxH     how large the picture of the program is, else 1280x720; the window shows it as large as it fits
   --record FILE  writes the program and what came in to a new file, which fugator run computes again
   --confirm      lets go what a new program has no place for; without it such a program waits for a word

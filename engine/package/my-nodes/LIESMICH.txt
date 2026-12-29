@@ -1,0 +1,20 @@
+Nodes für alle Shows
+
+Jede Datei *.fuga in diesem Ordner ist ein Modul, das jede Show benutzen kann, egal in welchem Ordner sie liegt. Oben
+in der Datei steht ein Name, darunter stehen die Nodes, zum Beispiel in farben.fuga:
+
+    ; Farben für meine Shows
+    (module meine.farben)
+
+    ; macht ein Bild wärmer, um 0 bis 1
+    (defop warm [(bild (Texture Color)) (um Float)] -> (Texture Color)
+      (generate (size-of bild) (fn [p]
+        (let [c (sample bild p.uv)]
+          (rgba (* c.r (+ 1.0 um)) c.g (* c.b (- 1.0 um)) c.a)))))
+
+In der Show steht dann oben (use meine.farben), und „warm“ ist dort ein Node wie jeder andere. Wird die Datei
+gespeichert, läuft jede Show, die sie benutzt, mit dem neuen Stand weiter.
+
+Der Name hinter „module“ zählt, nicht der Name der Datei. Liegt im Ordner der Show ein Modul mit demselben Namen, gilt
+dort jenes. So kann eine Show ihre eigene Fassung haben. Zwei Dateien mit demselben Namen hinter „module“ in diesem
+Ordner sind ein Fehler.

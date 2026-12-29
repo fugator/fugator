@@ -49,7 +49,8 @@ usage: fugator run PROGRAM [FILE | FOLDER]... [--ticks N] [--size WxH] [--pictur
   PROGRAM            a file, or - for standard input, which only run and graph can read
   GRAPH              the file for the graph: a page as .html, a picture as .svg or data as .json;
                      without it the page goes to standard output
-  FILE, FOLDER       where the modules lie that the program uses; of a folder its files *.fuga
+  FILE, FOLDER       where the modules lie that the program uses; of a folder its files *.fuga;
+                     each program finds those in my-nodes and nodes beside fugator, too
   --ticks N          how many ticks to compute; without it run computes four, and play goes on
   --size WxH         how large the picture of the program is, as in 640x360
   --pictures FOLDER  writes the picture of each tick there, as 000001.png and so on

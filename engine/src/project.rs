@@ -42,6 +42,14 @@ pub struct File {
     pub text: String,
 }
 
+/// A file from a folder whose modules every program finds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Shelved {
+    pub file: File,
+    /// Why its text is not the one that stands in it, where that is so. It counts only for a program that reaches it.
+    pub problem: Option<String>,
+}
+
 /// A project after a gesture (`edit`).
 #[derive(Clone, Debug)]
 pub struct After {
@@ -91,6 +99,18 @@ impl Project {
     /// that cannot be read and writes `module` before that name, or else one that has this module first of all: so its error
     /// is found, and not only that the module is missing.
     pub fn new(program: File, others: Vec<File>) -> Result<Project, String> {
+        Project::with_shelves(program, others, Vec::new())
+    }
+
+    /// The program as in [`Project::new`], with what lies on these shelves for every program. A `use` looks there only for
+    /// a module that neither the others nor the library have, on one shelf after the other, and a file that is broken and
+    /// writes `module` before that name keeps the place of its module: while someone types in it, no other module of this
+    /// name comes instead.
+    pub fn with_shelves(
+        program: File,
+        others: Vec<File>,
+        shelves: Vec<Vec<Shelved>>,
+    ) -> Result<Project, String> {
         // Each module with the number of its file, those of the program first.
         let mut modules: Vec<(usize, Named)> = Vec::new();
         let root = module::named(&program.text);
@@ -98,13 +118,28 @@ impl Project {
         modules.extend(root.into_iter().flatten().map(|of| (0, of)));
         let mut files = vec![program];
         let (mut broken, mut beside) = (Vec::new(), Vec::new());
-        for file in others {
-            match module::in_a_file(&file.text) {
-                Some(of) if of.is_whole => modules.push((files.len(), of.named)),
-                Some(of) => beside.push((files.len(), of.named)),
-                None => broken.push(files.len()),
+        let mut problems = HashMap::new();
+        // Which files are those of the program, and which lie on each shelf.
+        let mut places = Vec::new();
+        let others = others.into_iter().map(|file| (file, None)).collect();
+        let shelves = shelves.into_iter().map(|shelf| {
+            let files = shelf.into_iter().map(|of| (of.file, of.problem));
+            files.collect::<Vec<_>>()
+        });
+        for of in [others].into_iter().chain(shelves) {
+            let first = files.len();
+            for (file, problem) in of {
+                match module::in_a_file(&file.text) {
+                    Some(of) if of.is_whole => modules.push((files.len(), of.named)),
+                    Some(of) => beside.push((files.len(), of.named)),
+                    None => broken.push(files.len()),
+                }
+                problems.extend(problem.map(|of| (files.len(), of)));
+                files.push(file);
             }
-            files.push(file);
+            // The program itself stands among its own.
+            let first = if places.is_empty() { 0 } else { first };
+            places.push(first..files.len());
         }
         let mut reached = vec![0];
         let mut seen = vec![false; modules.len()];
@@ -117,24 +152,33 @@ impl Project {
                 reached.push(*file);
             }
             for name in of.uses.clone() {
-                let is_it = |of: &(usize, Named)| of.1.name.as_ref() == Some(&name);
-                let before = next.len();
-                next.extend((0..modules.len()).filter(|&k| is_it(&modules[k])));
-                if next.len() > before || module::is_a_library(&name) {
-                    continue;
-                }
-                let says_it = |file: &&usize| says(&files[**file].text, &name);
-                if let Some(&file) = broken.iter().find(says_it) {
-                    // It stands last: its brackets may reach into what is behind it.
-                    reached.push(file);
-                    break 'modules;
-                }
-                if let Some(at) = beside.iter().position(is_it) {
-                    next.push_back(modules.len());
-                    modules.push(beside.remove(at));
-                    seen.push(false);
+                for place in &places {
+                    let is_it = |of: &(usize, Named)| {
+                        place.contains(&of.0) && of.1.name.as_ref() == Some(&name)
+                    };
+                    let before = next.len();
+                    next.extend((0..modules.len()).filter(|&k| is_it(&modules[k])));
+                    if next.len() > before || module::is_a_library(&name) {
+                        break;
+                    }
+                    let says_it =
+                        |file: &&usize| place.contains(*file) && says(&files[**file].text, &name);
+                    if let Some(&file) = broken.iter().find(says_it) {
+                        // It stands last: its brackets may reach into what is behind it.
+                        reached.push(file);
+                        break 'modules;
+                    }
+                    if let Some(at) = beside.iter().position(is_it) {
+                        next.push_back(modules.len());
+                        modules.push(beside.remove(at));
+                        seen.push(false);
+                        break;
+                    }
                 }
             }
+        }
+        if let Some(problem) = reached.iter().find_map(|file| problems.remove(file)) {
+            return Err(problem);
         }
         if reached.len() > 1 && !matches!(block::versions(&files[0].text), Ok(None)) {
             return Err(format!(
