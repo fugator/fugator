@@ -294,6 +294,9 @@ impl<'t> Walk<'t, '_, '_> {
             [(picture, shares)] if shares.is_empty() => Ok(picture.clone()),
             _ => {
                 self.count(Extent::of(&size))?;
+                for (picture, _) in &pictures {
+                    picture.texels().bring()?;
+                }
                 let threads = self.turn.by.on_the_cpu().threads;
                 Ok(over_each_other(size, &pictures, threads))
             }

@@ -91,6 +91,10 @@ impl Device for Told {
         }
         kept
     }
+
+    fn takes_channels(&self) -> bool {
+        self.gpu.takes_channels()
+    }
 }
 
 /// Texels on such a GPU.
