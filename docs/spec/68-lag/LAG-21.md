@@ -103,9 +103,12 @@ def first_output(facts):
     bodies, found, met = {d.items[1].text: d for d in definitions(facts.top, 'defop')}, [], list(expressions(facts.top))
     for tree in met:                                      # it grows on the way
         for n in inside(tree):
-            if is_call(n) and n.items[0].text == 'output' and n.items[0].path not in own and len(n.items) > 1 and text_of(n.items[1]) in shown:
+            head = n.items[0] if is_call(n) else n
+            if head.path in own:                          # what the program binds is no operator (LET-08)
+                continue
+            if is_call(n) and head.text == 'output' and len(n.items) > 1 and text_of(n.items[1]) in shown:
                 found.append(n)
-            if is_name(n) and n.path not in own and n.text in bodies:
+            if is_name(n) and n.text in bodies:
                 met.append(bodies.pop(n.text))
     return min(found, key=lambda n: n.path).items[1].text if found else None
 ```
