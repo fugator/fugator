@@ -388,6 +388,7 @@ def type_sequence(node, t):
     if not stays:                                         # what the checker does not know may be a step with a value
         return ANY if any(what == 'unknown' for what, s in steps) else UNIT_TYPE
     whole = t.together(stays, STAYS_TEXT)
+    t.at_end.append(lambda: t.known(whole, lambda: value_that_ends(node, whole, t)))
     if any(what == 'unknown' or is_blank(s) and head_of(node_at(t.facts.top, s.path[:-1])) != 'repeat' for what, s in steps):
         t.holes.append(whole)                             # it may be a waiting step, which gives a value of this type too (TYPE-35)
     return no_function(whole, node, t)

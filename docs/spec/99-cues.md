@@ -136,7 +136,7 @@ def cues_of(tree):
 
 def source_of(node):
     """('midi-cc', n) or ('key', ':t'), what a Bind listens to; None where it is written otherwise."""
-    if is_form(node, 'midi-cc') and len(node.items) == 2 and text_of(node.items[1]).isdecimal() and int(node.items[1].text) < 128:
+    if is_form(node, 'midi-cc') and len(node.items) == 2 and of_digits(text_of(node.items[1])) and int(node.items[1].text) < 128:
         return 'midi-cc', int(node.items[1].text)
     return ('key', node.items[1].text) if is_form(node, 'key') and len(node.items) == 2 and is_keyword(node.items[1]) else None
 

@@ -1082,11 +1082,13 @@ def settle(t):
         todo.remove(b)
         meet(b, t)
         waiting(t)
+    waiting(t)                                            # a program without a name, too
     for check in t.at_end:
         check()
         waiting(t)
     unknown, near = ([t.own.get(b, ANY) for b in bs] for bs in (t.facts.notes.get('under-unknown', []) + t.unseen, t.facts.notes.get('beside-holes', [])))
-    under = beside([] if 'expected' in t.facts.notes else unknown + near + t.holes, t)
+    around = beside(unknown + near + t.holes, t)
+    under = [] if 'expected' in t.facts.notes else around
     alone = [t.types[node.path] for node in t.unplaced if node.path in t.types]
     whatever_there(under + alone, t)
     open_there = {v for typ in under for v in open_vars(typ)}
@@ -1095,6 +1097,7 @@ def settle(t):
         if open_there & {*open_vars(own)} and not fits(own, written, t.trail):
             fits_cell(own, written, node.items[1], t)
     either_number(under + alone, t)
+    floats_there(around + alone, t)
     on_both_sides(under + alone, t)
     waits, other = {path: seen(typ, t) for path, typ in t.types.items() if isinstance(seen(typ, t), Var)}, set()
     given_up = lambda: {path for path in waits if seen(t.types[path], t) == ANY}
@@ -1127,12 +1130,14 @@ def settle(t):
 
 def beside(types, t):
     """These types, and with them those of each call that still waits for one of them: what fixes the one may fix the others;
-    and those of the fields of one of them, but a field does not say what it is a field of."""
+    those of the fields of one of them, but a field does not say what it is a field of; and that of a cell which begins with
+    one of them (PREV-07)."""
     found, more = [], types
     while more:
         found, there = found + more, {id(v) for typ in found + more for v in open_vars(typ)}
         more = [typ for call in waiting_calls(t) if any(id(v) in there for a in call for v in open_vars(a)) for typ in call if any(id(v) not in there for v in open_vars(typ))]
         more += [out for got, out in t.facts.notes.get('field-of', []) if {*map(id, open_vars(got))} & there and {*map(id, open_vars(out))} - there]
+        more += [cell for node, own, cell, written in t.cells if {*map(id, open_vars(own))} & there and {*map(id, open_vars(cell))} - there]
     return found
 
 
@@ -1163,12 +1168,12 @@ def open_numbers(types):
     return [v for typ in types for v in open_vars(typ) if v.number]
 
 
-def numbers_are_int(types, t):
+def numbers_are_int(types, t, place=()):
     """Where nothing else fixes what stands for a number, it is an Int (NUM-08), and the checks that waited for it run."""
     for typ in types:
         if isinstance(seen(typ, t), Var) and seen(typ, t).number:
             unify(typ, INT, t.trail)
-    waiting(t)
+    waiting(t, place)
 
 
 def still_open(path, typ, t):
@@ -1247,6 +1252,16 @@ def either_number(types, t):
         t.found.update({at: f for at, (f, _) in wrong[0].items() if at in wrong[1]})
 
 
+def floats_there(types, t):
+    """A number that what stands beside a hole leaves open, and that is too big for an Int, is a Float: only that makes the
+    program right (TYPE-39)."""
+    big = [v for node, v in t.literals if isinstance(resolved(v), Var) and not INT_MIN <= integer(node.text) <= INT_MAX]
+    left = []
+    findings_now(t, lambda: (leave(types, t), left.extend(v for v in big if resolved(v) == ANY)))
+    for v in left:
+        unify(v, FLOAT, t.trail)
+
+
 def on_both_sides(types, t):
     """What the checker does not know there may say of these values on which side they lie, but not what type their texel
     has, where a use in a GPU body has said it (on_either_side). A type that is the same on both sides, such as that of a
@@ -1321,12 +1336,12 @@ def left_open(v, t):
     return min(found)[1] if found else v.line
 
 
-def waiting(t):
-    """Run the checks that wait for a type until none of them gets further."""
+def waiting(t, place=()):
+    """Run the checks that wait for a type at this place until none of them gets further."""
     while True:
         done = []
         for ready, check, t.here in t.later:
-            if ready():
+            if lies_in(t.here, place) and ready():
                 check()
                 done.append((ready, check, t.here))
         if not done:
@@ -1931,7 +1946,7 @@ def meet_in(place, t):
         if lies_in(b.place, place) and b in t.wanted:
             meet(b, t)
             t.wanted[b] = []
-    waiting(t)
+    waiting(t, place)
 
 
 def left_to_holes(place, t):
@@ -1951,7 +1966,7 @@ def fixed_alone(typ, place, what, t, before):
     free = left_to_holes(place, t)
     for fix in FAILING:
         fix(t, [typ], t.facts.notes.get('waits', [])[before:], free)
-    numbers_are_int([v for n, v in t.literals if lies_in(n.path, place) and resolved(v) not in free], t)
+    numbers_are_int([v for n, v in t.literals if lies_in(n.path, place) and resolved(v) not in free], t, place)
     for v in open_vars(typ):
         if not (has_function(typ) or v.texel or v in free):            # whether it is a raster, settle says
             t.report('E-TYP-01', left_open(v, t), f'{what} hat keinen ganzen Typ')
@@ -2137,14 +2152,14 @@ PARTS = []                # functions(type, typing) -> the types of its fields o
 HOLDERS = []              # the same for a type that is no enum and no record, which no pool carries (COLL-73; chapter 85: Pair)
 
 
-def types_held(typ, t, met=()):
-    """A type and every type a value of it holds: in an element, in a field or in a payload; a function holds none. A type
-    that holds itself in a list is met once."""
+def types_held(typ, t, met=(), functions=False):
+    """A type and every type a value of it holds: in an element, in a field or in a payload; a function holds none, but
+    functions asks for what it takes and gives, too. A type that holds itself in a list is met once."""
     typ = resolved(typ)
     if not isinstance(typ, Con) or typ in met:
         return []
-    parts = [*typ.args, *(part for of in PARTS for part in of(typ, t) or ())] if typ.name != 'Fn' else []
-    return [typ] + [inner for part in parts for inner in types_held(part, t, (*met, typ))]
+    parts = [*typ.args, *(part for of in PARTS for part in of(typ, t) or ())] if functions or typ.name != 'Fn' else []
+    return [typ] + [inner for part in parts for inner in types_held(part, t, (*met, typ), functions)]
 
 
 def unfixed(typ, t, met=(), kinds=('List', 'Pool', 'Events', 'Fn', 'Map', 'Curve', 'Mesh', 'Layout', 'Anim')):
@@ -2487,9 +2502,10 @@ DEFINE.append(define_defops)
 
 @functools.lru_cache(maxsize=32)
 def types_in(trees):
-    """For the run: the type of each expression, by its place, as show_type writes it."""
+    """For the run: the type of each expression, by its place, as show_type writes it; a number that a hole leaves open is
+    an Int there (TYPE-39)."""
     t = typing(facts_of(trees))
-    return {path: show_type(typ) for path, typ in t.types.items()}
+    return {path: show_type(typ) for path, typ in t.types.items()} | {node.path: 'Int' for node, v in t.literals if resolved(v) == ANY}
 
 
 TYPED.append(types_in)

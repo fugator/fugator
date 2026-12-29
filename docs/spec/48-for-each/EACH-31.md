@@ -262,3 +262,10 @@ Steht das Loch woanders, sagt es über die Sammlung nichts, und das Modell hält
       xs (for-each [y (merge (port takt e) (port takt e))] 1)]
   (for-each [x xs :key x] (prev x 0)))
 ```
+
+Ebenso wenig sind es Events, wenn `port` ein Name des Programms ist ([[LET-08]]):
+
+```fuga finding=W-ZUSTAND-02@2
+(let [port (fn [a] [a])]
+  (for-each [y (port 1)] (let [s (+ (prev s 0) 1)] s)))
+```

@@ -183,7 +183,7 @@ def differs(first, second):
     def kind(v):
         return INT if resolved(v) == ANY else resolved(v)     # what nothing fixes is an Int in the run (NUM-08)
     kinds = {n.path: kind(v) for n, v in second.literals}
-    return ([f'{code} in Zeile {line}' for code, line in first.found.keys() ^ second.found.keys()]
+    return ([f'{f.code} in Zeile {f.line}' for at, f in (first.found | second.found).items() if not (at in first.found and at in second.found)]
             + [f'{n.text} in Zeile {n.line}' for n, v in first.literals if kind(v) != kinds[n.path]]
             + [f'der for-each in Zeile {n.line}' for n in first.facts.notes.get('for-eachs', []) if unit_in_one(n, first, second)]
             + cases_apart(first, second))
@@ -1088,6 +1088,11 @@ def all_read(pairs):
     return how is not None and is_keyword(how) and how.text == ':all'
 
 
+def reads_port(node, facts):
+    """Is this a read of a port, and no call of what a binding calls port (LET-08)?"""
+    return any(node is read for read in facts.notes.get('port-reads', []))
+
+
 def events_read(node, heads):
     """Does this read of a port give events?"""
     (q, n), pairs = read_parts(node, 2)
@@ -1104,12 +1109,12 @@ def has_events(node, facts, heads, seen=()):
     if unchecked(node, facts):
         return False                                     # like a hole (FIND-03, FIND-12)
     head = node.items[0].text if is_call(node) else None
-    if head == 'port':
+    if reads_port(node, facts):
         return events_read(node, heads)
     if is_name(node):
         b = next((u.binding for u in facts.uses if u.path == node.path), None)
         found = False if b is None else bound_events(b, facts, heads, seen)
-        return False if found is None and out_of_a_hole(node, b, facts, heads) else found
+        return False if found is None and out_of_a_hole(node, b, facts, heads, seen) else found
     if head == 'if':
         return either([has_events(x, facts, heads, seen) for x in node.items[2:]])
     if head == 'match':
@@ -1127,11 +1132,11 @@ def has_events(node, facts, heads, seen=()):
     return typ.name == 'Events'
 
 
-def out_of_a_hole(node, b, facts, heads):
+def out_of_a_hole(node, b, facts, heads, seen):
     """Is this an element of what a for-each goes over, and nothing but a hole says of which type? It may be none that holds events."""
     owner = tree_at(facts, b.place)
     return node.path in typing(facts).hangs and is_call(owner) and owner.items[0].text == 'for-each' and all(
-        has_events(c, facts, heads) is False for name, c in each_parts(owner)[0])
+        has_events(c, facts, heads, seen) is False for name, c in each_parts(owner)[0])
 
 
 def bound_events(b, facts, heads, seen):
@@ -1178,7 +1183,7 @@ def shows_events(node, facts, seen=()):
     heads, head = island_heads(facts.top), node.items[0].text if is_call(node) else None
     if unchecked(node, facts):
         return False                                     # like a hole (FIND-03, FIND-12)
-    if head == 'port':
+    if reads_port(node, facts):
         return events_read(node, heads)
     if head == 'if':
         return either([shows_events(x, facts, seen) for x in node.items[2:]])
@@ -1326,7 +1331,7 @@ def outside_events(node, facts, heads, seen=()):
     if unchecked(node, facts):
         return False                                     # like a hole (FIND-03, FIND-12)
     head = node.items[0].text if is_call(node) else None
-    if head == 'port':
+    if reads_port(node, facts):
         return events_read(node, heads) and sent_from_outside(read_parts(node, 2)[0][0].text, heads)
     if is_name(node):
         b = next((u.binding for u in facts.uses if u.path == node.path), None)
@@ -1404,7 +1409,7 @@ def outside_state(facts, heads):
         unclear += [n] if got is None else []
     for n in event_places(facts) + [call for call, head in facts.notes.get('calls', [])]:
         if any(lies_in(n.path, c) for c in cells):
-            got = outside_events(n, facts, heads) if not is_call(n) or n.items[0].text == 'port' else reads_outside(n, facts, heads)
+            got = outside_events(n, facts, heads) if not is_call(n) or reads_port(n, facts) else reads_outside(n, facts, heads)
             found += [n] if got else []
             unclear += [n] if got is None else []
     for group in (found, unclear):

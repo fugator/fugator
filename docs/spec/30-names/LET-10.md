@@ -148,6 +148,17 @@ Steht nur der `defop` selbst am falschen Ort, liest der Prüfer seinen Namen ([[
 (let [y (defop if [] -> Int 1)] 1)
 ```
 
+In einem Muster ist auch `defop` ein Fall und keine Definition; falsch ist nur der Name, den es bindet:
+
+```fuga finding=E-NAME-04@1 open=library
+(match (Some 1) ((defop let) 1) (_ 2))
+```
+
+```fuga finding=E-NAME-04@2 open=library
+(let [l (Some (Some 1))]
+  (xfade l :time 1.0 ((Some (defrecord let)) 1.0) (_ 2.0)))
+```
+
 ## Modell
 
 ```python
