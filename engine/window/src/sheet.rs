@@ -41,6 +41,7 @@ use fugator::{Program, Size};
 
 use crate::fonts::bold_code;
 use crate::text::{self, Marked};
+use crate::texts;
 use list::{List, Picked};
 use score::{Slides, Spans};
 use wire::{Done, Drags, Naming, Typed, reach};
@@ -498,7 +499,7 @@ impl Drawn {
         let codes = wires.map(|(_, codes)| codes);
         let codes = codes.chain(faults.nodes.get(&node)).flatten();
         let codes: BTreeSet<&str> = codes.map(String::as_str).collect();
-        let codes = codes.into_iter().collect::<Vec<_>>().join(", ");
+        let codes = texts::in_a_line(&codes.into_iter().collect::<Vec<_>>());
         let says = [self.line(of.line), codes, says, words];
         let says = says.into_iter().filter(|says| !says.is_empty());
         says.collect::<Vec<_>>().join("  ")
