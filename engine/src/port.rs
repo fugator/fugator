@@ -865,8 +865,24 @@ fn may_wait_at_main(
             [was, is] => was == is,
         };
         let now = sides[1].checked.elements[to].as_ref();
-        let is_one = |letter: &Letter| now.is_none_or(|now| now.is_type_of(&letter.value, types));
-        return Ok(is_the_same && (!is_read_there || letters.iter().all(is_one)));
+        let Some(now) = now.filter(|_| is_the_same && is_read_there) else {
+            return Ok(is_the_same);
+        };
+        let values = letters.iter().map(|letter| &letter.value);
+        let others: Vec<&Value> = values
+            .filter(|value| !now.is_type_of_any(value, types))
+            .collect();
+        return match others[..] {
+            [] => Ok(true),
+            _ if others
+                .iter()
+                .any(|value| now.is_known_as_another(value, types)) =>
+            {
+                Ok(false)
+            }
+            // The model lets a value of another type pass where it does not know the type of the port.
+            _ => Err(FAULT),
+        };
     }
     if !is_read_there {
         return Ok(true);
@@ -1467,6 +1483,10 @@ impl Turn<'_> {
                             element.is_plain() && element.is_type_of(&value, &scoped.types)
                         }
                         Owner::Show if is_a_control => element.is_type_of(&value, &scoped.types),
+                        // The model knows the picture of a camera.
+                        Owner::Device(_) if matches!(element, Declared::Raster(..)) => {
+                            element.is_type_of(&value, &scoped.types)
+                        }
                         // Also at an input without a `:from`, which reads from `show`.
                         _ => element.is_carried(&value, &scoped.types),
                     }
