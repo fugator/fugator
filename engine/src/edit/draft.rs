@@ -532,10 +532,7 @@ impl<'t, 'a> Draft<'t, 'a> {
             self.know(node, &name, key, None);
             return Ok((name, key));
         }
-        let home = self.meanings.home(node).ok_or(Refusal::Fixed)?;
-        if self.is_in_a_step(node) && self.hangs_on_its_context(node, &mut BTreeSet::new()) {
-            return Err(Refusal::Step);
-        }
+        let home = self.home(node).ok_or(Refusal::Fixed)?;
         self.name_at(home, node, wanted, left)
     }
 
@@ -639,21 +636,121 @@ impl<'t, 'a> Draft<'t, 'a> {
         self.tree.keyword(node).is_none() && self.tree.keyword(before).is_none()
     }
 
-    /// Whether a node is computed for a step of a `sequence` and can have a name only outside of that: one in it would be
-    /// computed once, when the `sequence` arrives there.
-    fn is_in_a_step(&self, mut node: usize) -> bool {
-        while self.meanings.slot(node) == Slot::Value
-            && let Some(around) = self.tree.around(node)
-        {
-            if self.holds_steps(around) {
-                return true;
-            }
-            node = around;
+    /// The body in which a node gets its name: where what it gives is the same as where it stands.
+    pub(super) fn home(&self, node: usize) -> Option<Home> {
+        let home = self.meanings.home(node)?;
+        let Some(apart) = self.apart(node) else {
+            return Some(home);
+        };
+        let form = match home {
+            Home::Let { form, .. } => form,
+            Home::Body { first, .. } => first,
+        };
+        // STEP-22: a `sequence` computes the names of a `let` once, when it comes to that. Outside of all of them one is
+        // computed in each tick, and is there what it is here, unless it keeps a value.
+        let steps = std::iter::successors(Some(apart), |&of| self.tree.around(of));
+        let mut steps = steps.filter(|&of| self.is_a_step(of));
+        let is_in_a_sequence = steps.any(|step| {
+            let sequence = self.tree.around(step);
+            sequence.is_some_and(|of| (of..self.tree.end(of)).contains(&form))
+        });
+        // A stage of a chain gives what comes of all before it, too.
+        let parts = match self.chain_of(node) {
+            Some((chain, number)) => &self.tree.children(chain)[1..=number],
+            None => &[node],
+        };
+        let mut seen = BTreeSet::new();
+        let mut parts = parts.iter();
+        match is_in_a_sequence || parts.any(|&part| self.hangs_on_its_context(part, &mut seen)) {
+            true => Some(Home::Body {
+                first: apart,
+                last: apart,
+            }),
+            false => Some(home),
         }
-        false
     }
 
-    /// Whether something in it, or in a definition that it calls, keeps a value or reads whether its context begins.
+    /// The expression around a node, or the node itself, that is computed at other times than what stands beside it in the
+    /// same body: a step of a `sequence`, when that comes to it (STEP-05, STEP-37), a condition of a `cond` behind the first
+    /// one, when those before it do not hold (COND-04), and what a `prev` with a `:reset` holds, when that does not hold
+    /// (PREV-15). None where a `let` or another body lies between.
+    pub(super) fn apart(&self, mut node: usize) -> Option<usize> {
+        loop {
+            let is_one = self.gives_a_step(node) || self.is_a_later_condition(node);
+            if is_one || self.is_held_over_a_reset(node) {
+                return Some(node);
+            }
+            match self.meanings.slot(node) {
+                Slot::Value | Slot::Head | Slot::Back | Slot::Part => {
+                    node = self.tree.around(node)?
+                }
+                _ => return None,
+            }
+        }
+    }
+
+    fn is_a_later_condition(&self, node: usize) -> bool {
+        let case = self
+            .tree
+            .around(node)
+            .filter(|_| self.tree.number(node) == 0);
+        let form = case.and_then(|case| self.tree.around(case));
+        let Some(form) = form.filter(|&form| self.meanings.form(form) == Some("cond")) else {
+            return false;
+        };
+        let parts = self.tree.parts_of_cond(form);
+        let number = parts.iter().position(|part| part.first() == case.as_ref());
+        number.is_some_and(|number| number > 0 && self.tree.is_a_case(parts[number]))
+    }
+
+    /// Whether a `prev` holds what this gives, but not in a tick in which its `:reset` holds (PREV-15).
+    pub(super) fn is_held_over_a_reset(&self, node: usize) -> bool {
+        let around = self
+            .tree
+            .around(node)
+            .filter(|_| self.tree.number(node) == 1);
+        around.is_some_and(|form| {
+            let mut parts = self.tree.children(form).iter();
+            self.meanings.form(form) == Some("prev")
+                && self.meanings.slot(node) != Slot::Back
+                && parts.any(|&k| self.tree.keyword(k) == Some(":reset"))
+        })
+    }
+
+    /// Whether an `xfade` takes the weights that a cue gives from what stands here, if that reads them (CUE-29).
+    pub(super) fn is_faded(&self, node: usize) -> bool {
+        let Some(around) = self.tree.around(node) else {
+            return false;
+        };
+        let items = self.tree.children(around);
+        let number = self.tree.number(node);
+        // The first argument of a stage is what stands before it.
+        let by = match self.meanings.form(around) {
+            Some("|>") => items.get(number + 1).copied().filter(|_| number > 0),
+            _ if self.chain_of(around).is_some_and(|(_, stage)| stage > 1) => None,
+            _ => (number == 1).then_some(around),
+        };
+        let has_its_time = |form: usize| {
+            let mut parts = self.tree.children(form).iter();
+            parts.any(|&k| self.tree.keyword(k) == Some(":time"))
+        };
+        by.is_some_and(|form| self.meanings.form(form) == Some("xfade") && !has_its_time(form))
+    }
+
+    /// Whether a node reads a Control, and so the weights of its cases where it stands in an `xfade`.
+    pub(super) fn reads_weights(&self, node: usize) -> bool {
+        match self.meanings.form(node) {
+            Some("control") => true,
+            Some("port") => {
+                let of = self.tree.children(node).get(1);
+                of.is_some_and(|&of| self.tree.leaf(of) == Some("show"))
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether something in it, or in a definition that it calls, keeps a value, reads whether its context begins or has an
+    /// effect. Of a definition in another module nobody knows it here.
     pub(super) fn hangs_on_its_context(&self, node: usize, seen: &mut BTreeSet<usize>) -> bool {
         let is_one = |k: usize| match self.tree.name(k).map(|name| (name, self.meanings.means(k))) {
             Some((_, Meaning::Bound(of))) => {
@@ -662,8 +759,13 @@ impl<'t, 'a> Draft<'t, 'a> {
                 definition
                     .is_some_and(|form| seen.insert(form) && self.hangs_on_its_context(form, seen))
             }
-            // The one is since the last time that it ran (EVERY-07).
-            Some((name, _)) => keeps_or_begins(name) || name == "tick-dt",
+            // The others are since the last time that it ran (EVERY-07).
+            Some((name, _)) => {
+                keeps_or_begins(name)
+                    || matches!(name, "tick-dt" | "tick-rate")
+                    || matches!(name, "send" | "emit" | "output" | "Save")
+                    || name.len() > 1 && name.contains('/')
+            }
             None => false,
         };
         (node..self.tree.end(node)).any(is_one)

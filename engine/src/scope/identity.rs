@@ -2,6 +2,7 @@
 //! (RAND-02), and the hint on a `new-id` without a salt in a function that an operator gets (ID-06).
 
 use std::borrow::Cow;
+use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 
 use super::matching::name_of_a_pattern;
@@ -89,6 +90,50 @@ pub(crate) fn of_random(tree: &Tree<'_>, scoped: &Scoped) -> Vec<String> {
     random
         .map(|(&node, site)| format!("{} {site}", word(node)))
         .collect()
+}
+
+/// An effect in the text, or a call of an operator with one in it.
+#[derive(Clone, Debug)]
+pub(crate) struct Deed {
+    /// Where the definition or the island begins in which it stands; none in `main`.
+    pub(crate) within: Option<usize>,
+    /// Where it begins itself.
+    pub(crate) at: usize,
+    /// Where the definition begins that a call calls.
+    pub(crate) calls: Option<usize>,
+}
+
+/// All of them, those of each form on the top level in the order in which they happen (EFFECT-14, EFFECT-15).
+pub(crate) fn of_effects(tree: &Tree<'_>, scoped: &Scoped) -> Vec<Deed> {
+    let is_one =
+        |_: usize, role: &Role| matches!(role, Role::Send { .. } | Role::Save { .. } | Role::Act);
+    let reaching = scoped.reaching(is_one);
+    let start = |node: usize| tree.nodes()[node].range().start;
+    let mut deeds = Vec::new();
+    for &top in tree.tops() {
+        let is_main = !matches!(
+            scoped.roles[top],
+            Role::Defop(_) | Role::Definition | Role::Island
+        );
+        let called = |node: usize| match scoped.roles[node] {
+            Role::Call { defop, .. } | Role::Bare { defop, .. } if reaching[defop] => {
+                Some(start(scoped.defops[defop].node))
+            }
+            _ => None,
+        };
+        let inside = (top..scoped.ends[top]).map(|node| (node, called(node)));
+        let is_deed =
+            |of: &(usize, Option<usize>)| of.1.is_some() || is_one(of.0, &scoped.roles[of.0]);
+        let mut inside: Vec<(usize, Option<usize>)> = inside.filter(is_deed).collect();
+        // What stands in an argument comes before the call.
+        inside.sort_by_key(|&(node, _)| (scoped.ends[node], Reverse(node)));
+        deeds.extend(inside.into_iter().map(|(node, calls)| Deed {
+            within: (!is_main).then(|| start(top)),
+            at: start(node),
+            calls,
+        }));
+    }
+    deeds
 }
 
 /// The islands and the devices whose events, messages or other effects a tick puts in an order, `main` and `show` among them,

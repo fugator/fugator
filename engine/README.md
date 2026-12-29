@@ -1043,18 +1043,22 @@ stand that it chose itself. `src/edit/mod.rs` lists the gestures and why one is 
   names. Where the engine does not know all of the program, it says that instead.
 - It does not know types: who puts nodes into a `defop` says those of its parameters and its
   result, and who dissolves one has to look at where its signature made a `Float` of an `Int`,
-  because the copy does not. `Graph::group` and `Graph::dissolve` do both (`src/graph/grouped.rs`): they ask the checker
-  for the types, write a `(float _)` where an `Int` would come to stand for a `Float`, and refuse what would give the
-  program another value, an error that it did not have, or a reason for the engine to stop: also where a number without a
-  point, such as that of `(let [n 7] (f n))`, is a `Float` only as the signature needs one. Where the program gives
-  something else only in a tick with a number that is not finite, or in which a value is missing, they do it and say so
-  (`Beside::Finite`, `Beside::Missing`). They do not see what the engine finds only as it computes a tick: that an operator
-  which calls itself comes to the limit of the depth sooner, as a definition is one call more (PURE-59), or stops there,
-  and that the engine stops at a port whose `:init` is of another type. `tests/grouped.rs` groups nodes in the programs of
-  `docs/spec` and dissolves the calls again, and those that they have, and each program has to give the same afterwards.
-- What an action of a `sequence` needs, and what a step waits for, gets its names in that step (STEP-37). An argument of
-  another step that lasts can have one only outside of the `sequence`, so nothing there gets one that keeps a value or
-  reads `(entered?)` (`Refusal::Step`).
+  because the copy does not. `Graph::group` and `Graph::dissolve` do both (`src/graph/grouped.rs`): they ask the
+  checker for the types, write a `(float _)` where an `Int` would come to stand for a `Float`, and refuse what would
+  give the program another value, an error that it did not have, or a reason for the engine to stop: also where a
+  number without a point, such as that of `(let [n 7] (f n))`, is a `Float` only as the signature needs one. Four
+  things they do and say so (`Beside`): `random` gives other numbers, what a tick sends or saves comes in another
+  order (EFFECT-14, EFFECT-15), and in a tick with a number that is not finite, or in which a value is missing, the
+  program can give something else. They do not see what the engine finds only as it computes a tick: that an operator
+  which calls itself comes to the limit of the depth sooner, as a definition is one call more (PURE-59), or stops
+  there, and that the engine stops at a port whose `:init` is of another type. `tests/grouped.rs` groups nodes in the
+  programs of `docs/spec` and dissolves the calls again, and those that they have, and each program has to give the
+  same afterwards.
+- A name goes where what it stands for is the same: for a step of a `sequence` (STEP-05, STEP-37), a later condition
+  of a `cond` (COND-04) and what a `prev` with a `:reset` holds (PREV-15) into a `let` around that, if it keeps a
+  value, reads `(entered?)` or has an effect, or if the `let` around it is one of the same `sequence`, which computes
+  its names once (STEP-22); else into the `let` around all of it. A Control in an `xfade` gets none, as that reads its
+  weights only there (CUE-29, `Refusal::Fades`).
 
 `tests/edit.rs` holds the texts that gestures are to give, 31 of them first written by hand, and
 random gestures one after another.

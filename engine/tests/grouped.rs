@@ -99,6 +99,64 @@ fn nodes_become_a_definition() {
             "(defop group1 [(entered1 Bool)] -> Int (if entered1 1 2))\n\n\
              (sequence (repeat (stay (let [entered1 (entered?)] (group1 entered1)) :for 0.5)))",
         ),
+        (
+            "(defop f [(b Bool)] -> Unit (sequence (wait-for b)))\n(sequence (wait 1) «(f (entered?))»)",
+            "(defop f [(b Bool)] -> Unit (sequence (wait-for b)))\n\
+             (defop group1 [(entered1 Bool)] -> Unit (f entered1))\n\n\
+             (sequence (wait 1) (let [entered1 (entered?)] (group1 entered1)))",
+        ),
+        // A name in a `let` of a `sequence` is computed when that comes to the `let`, and one outside in each tick (STEP-22).
+        (
+            "(let [t (count 3)]\n  (sequence\n    (let [a 1] (wait 1) (stay «(+ a (* t 2))»))))",
+            "(defop group1 [(a Int) (mul1 Int)] -> Int (+ a mul1))\n\n\
+             (let [t (count 3)]\n  (sequence\n    (let [a 1] (wait 1) (stay (let [mul1 (* t 2)] (group1 a mul1))))))",
+        ),
+        (
+            "(let [t (count 3)]\n  (sequence\n    (let [a 1] (repeat :times 2 (wait 1) (stay «(+ a (* t 2))»)))))",
+            "(defop group1 [(a Int) (mul1 Int)] -> Int (+ a mul1))\n\n\
+             (let [t (count 3)]\n  (sequence\n    (let [a 1] (repeat :times 2 (wait 1) (stay (let [mul1 (* t 2)] (group1 a mul1)))))))",
+        ),
+        (
+            "(defop k [(x Int)] -> Unit (send x -> p))\n\
+             (sequence (wait 1) (k (|> (if (entered?) 1 2) (+ 1) «(* 2)»)))",
+            "(defop k [(x Int)] -> Unit (send x -> p))\n(defop group1 [(add1 Int)] -> Int (|> add1 (* 2)))\n\n\
+             (sequence (wait 1) (let [add1 (|> (if (entered?) 1 2) (+ 1))] (k (group1 add1))))",
+        ),
+        // A later condition of a `cond` is computed only where those before it do not hold (COND-04).
+        (
+            "(let [t (count 3)] (cond ((< t 1) 0) («(< (smooth (float t) 1.0) 2.0)» 1) :else 2))",
+            "(defop group1 [(smooth1 Float)] -> Bool (< smooth1 2.0))\n\n\
+             (let [t (count 3)] (cond ((< t 1) 0) ((let [smooth1 (smooth (float t) 1.0)] (group1 smooth1)) 1) :else 2))",
+        ),
+        // An `xfade` reads the weights of a Control only where that stands in it (CUE-29), so it goes along.
+        (
+            "(Control a :default true)\n(+ «(xfade (control a) (true 0.0) (false (sin 1.0)))» 1.0)",
+            "(Control a :default true)\n\
+             (defop group1 [] -> Float (xfade (control a) (true 0.0) (false (sin 1.0))))\n\n(+ (group1) 1.0)",
+        ),
+        // The checker knows what these give under the form for which they stand (COND-04, FAIL-22, REWRITE-03).
+        (
+            "(let [t (count 3)] (+ «(cond ((< t 1) 0) :else 2)» 1))",
+            "(defop group1 [(less1 Bool)] -> Int (cond (less1 0) :else 2))\n\n\
+             (let [t (count 3) less1 (< t 1)] (+ (group1 less1) 1))",
+        ),
+        (
+            "(let [t (count 3)] (+ «(try (first! [t]) :else 0)» 1))",
+            "(defop group1 [(t Int)] -> Int (try (first! [t]) :else 0))\n\n(let [t (count 3)] (+ (group1 t) 1))",
+        ),
+        // Under a name a `prev` would hold it also in the tick of the `:reset` (PREV-15).
+        (
+            "(let [t (count 3)] «(prev (* t 10) 0 :reset (= t 3))»)",
+            "(defop group1 [(t Int)] -> Int (prev (* t 10) 0 :reset (= t 3)))\n\n(let [t (count 3)] (group1 t))",
+        ),
+        // A type of another module has its prefix.
+        (
+            "(use fx :as g)\n(let [a (g/paar 1.0)] (+ «(g/hell a)» 1.0))\n;; ---\n(module fx)\n(defrecord Paar (x Float))\n\
+             (defop paar [(x Float)] -> Paar (Paar :x x))\n(defop hell [(p Paar)] -> Float p.x)",
+            "(use fx :as g)\n(defop group1 [(a g/Paar)] -> Float (g/hell a))\n\n\
+             (let [a (g/paar 1.0)] (+ (group1 a) 1.0))\n;; ---\n(module fx)\n(defrecord Paar (x Float))\n\
+             (defop paar [(x Float)] -> Paar (Paar :x x))\n(defop hell [(p Paar)] -> Float p.x)",
+        ),
     ] {
         assert_eq!(group(text).as_deref(), Ok(new), "{text}");
     }
@@ -147,6 +205,23 @@ fn a_call_becomes_what_its_definition_does() {
             "(let [a «(f frisch)»] a)",
             "(let [x frisch a (if (< 1 2) (x) false)] a)",
         ),
+        (
+            "(defop f [(b Bool) (x Float)] -> Float (every-when b x))\n",
+            "(let [a «(f true tick-rate)»] a)",
+            "(let [x tick-rate a (every-when true x)] a)",
+        ),
+        // What keeps a value or has an effect stays in the step for which it is computed.
+        (
+            "(defop f [] -> Int (let [n (+ (prev n 0) 1)] n))\n(defop k [(x Int)] -> Unit (send x -> p))\n",
+            "(sequence (wait 1) (k «(f)»))",
+            "(sequence (wait 1) (let [n (+ (prev n 0) 1)] (k n)))",
+        ),
+        // Under a name the value of a Control has no weights (CUE-29), as in the parameter.
+        (
+            "(Control a :default true)\n(defop f [(x Bool)] -> Float (xfade x (true 0.0) (false 1.0)))\n",
+            "(+ «(f (control a))» 1.0)",
+            "(let [x (control a)] (+ (xfade x (true 0.0) (false 1.0)) 1.0))",
+        ),
     ] {
         let new = format!("{definition}{new}");
         assert_eq!(
@@ -175,10 +250,26 @@ fn what_no_definition_can_do_is_refused() {
             "(let [n 1] (if (< n 2) «(prev n 0)» 0))",
             Refusal::Before(name("n")),
         ),
-        // An argument of a step that lasts has a name only outside of the `sequence`, where nothing begins with the step.
         (
-            "(defop f [(b Bool)] -> Unit (sequence (wait-for b)))\n(sequence (wait 1) «(f (entered?))»)",
-            Refusal::Step,
+            "(let [n 1] (cond ((< n 0) 1) ((< «(prev n 0)» 1) 2) :else 3))",
+            Refusal::Before(name("n")),
+        ),
+        (
+            "(let [n 1] (sequence (wait 1) (if (< «(prev n 0)» 1) (stay 1) (stay 2))))",
+            Refusal::Before(name("n")),
+        ),
+        (
+            "(let [t (count 3)] (prev «(prev t 0)» 0 :reset (= t 3)))",
+            Refusal::Before(name("t")),
+        ),
+        (
+            "(Control a :default true)\n(xfade «(control a)» (true 0.0) (false 1.0))",
+            Refusal::Fades,
+        ),
+        // The place of a texel has no type that a signature could name.
+        (
+            "(generate (rel 1.0) (fn [p] «(* p.uv.x 2.0)»))",
+            Refusal::Type(name("p")),
         ),
     ] {
         assert_eq!(group(text), Err(why), "{text}");
@@ -210,6 +301,15 @@ fn what_no_definition_can_do_is_refused() {
         (
             "(defop f [:x (x Float :default pi)] -> Float (+ x 1.0))\n(let [pi 1.0] (+ pi «(f)»))",
             Refusal::Taken(name("pi")),
+        ),
+        // A `prev` holds what the call gave when it was computed last, and of a name what that was a tick before.
+        (
+            "(defop f [(x Int)] -> Int x)\n(let [n 1] (if (< n 2) (prev «(f n)» 0) 0))",
+            Refusal::Before(name("n")),
+        ),
+        (
+            "(Control a :default true)\n(defop f [] -> Bool (control a))\n(xfade «(f)» (true 0.0) (false 1.0))",
+            Refusal::Fades,
         ),
     ] {
         assert_eq!(dissolve(text), Err(why), "{text}");
@@ -263,6 +363,43 @@ fn other_random_numbers_are_said() {
     assert_eq!(says, [Beside::Random]);
 }
 
+/// What a tick sends comes in the order of the text (EFFECT-14, EFFECT-15). A node that gets a name goes before what is sent
+/// before it, and what goes into a call is sent before what its definition sends.
+#[test]
+fn another_order_of_effects_is_said() {
+    let head = "(defop f [(k Int)] -> Int (send k -> p) k)\n(defop g [(k Int)] -> Int (+ k 1))\n";
+    let effects = &[Beside::Effects][..];
+    for (text, beside) in [
+        ("(do (send 1 -> p) «(+ (f 2) 1)»)", effects),
+        ("(do (send 1 -> p) «(+ (g 2) 1)»)", &[]),
+        ("(send 1 -> p) «(+ (f 2) 1)»", &[]),
+        ("(send 1 -> p) (+ «(f 2)» 1)", &[]),
+        ("(let [a «(f 1)» b (f 2)] «(+ a b)»)", effects),
+        ("(let [a «(f 1)» b (g 2)] «(+ a b)»)", &[]),
+        ("(let [a (f 1) b «(f 2)»] «(+ a b)»)", &[]),
+    ] {
+        let (text, nodes) = marked(&format!("{head}{text}"));
+        let of = of_text(&text).unwrap().group(&Program::new(&text), &nodes);
+        assert_eq!(of.unwrap().beside, beside, "{text}");
+    }
+    for (text, beside) in [
+        ("(send 1 -> p) «(f 2)»", &[][..]),
+        ("«(f (f 2))»", &[]),
+        ("«(e (f 2))»", effects),
+        ("«(e (g 2))»", &[]),
+        ("«(g (f 2))»", &[]),
+        ("(send 1 -> p) (+ «(h 2)» 1)", &[]),
+        ("(do (send 1 -> p) (+ «(h 2)» 1))", effects),
+    ] {
+        let more = "(defop h [(k Int)] -> Int (let [n (f k)] (+ n n)))\n\
+                    (defop e [(k Int)] -> Int (send 7 -> p) k)\n";
+        let (text, nodes) = marked(&format!("{head}{more}{text}"));
+        let graph = of_text(&text).unwrap();
+        let (_, says) = graph.dissolve(&Program::new(&text), nodes[0]).unwrap();
+        assert_eq!(says, beside, "{text}");
+    }
+}
+
 /// A call is not computed where a value is missing that goes into it (FAIL-03), also where its definition does not need it.
 /// Where one can be, it is said, on the way there and on the way back.
 #[test]
@@ -288,9 +425,9 @@ fn it_is_said_where_a_value_can_be_missing() {
     }
 }
 
-/// What a program gives in some ticks, if it can be computed.
+/// What a program gives in some ticks with what its own lines say of them, if it can be computed.
 fn computed(text: &str) -> Option<Vec<Tick>> {
-    match run(&Program::new(text), &Recording::ticks(5)) {
+    match run(&Program::new(text), &Recording::of_block(text, 5)) {
         Outcome::Values { ticks, .. } => Some(ticks),
         _ => None,
     }
@@ -309,12 +446,33 @@ fn stops_in_a_tick(text: &str) -> bool {
     matches!(of, Outcome::Stop { reason, .. } if reasons.contains(&&*reason))
 }
 
+/// The ticks as a text, without the way to the `audio` that gives a sound (FILE-12): that is told by the numbers of nodes, and
+/// in another text they have others.
+fn said(ticks: &[Tick]) -> String {
+    let all = format!("{ticks:?}");
+    let mut parts = all.split("call: [");
+    let mut said = parts.next().unwrap_or_default().to_string();
+    for part in parts {
+        let mut open = 1;
+        let is_end = |&(_, c): &(usize, char)| {
+            open += i32::from(c == '[') - i32::from(c == ']');
+            open == 0
+        };
+        let end = part
+            .char_indices()
+            .find(is_end)
+            .expect("the end of the way");
+        said.push_str(&part[end.0..]);
+    }
+    said
+}
+
 /// Whether they are the same, where also what is not a number is like itself. A program that gives nothing for a hole can give
 /// something afterwards: the hole can leave open which of several definitions is meant (SIGN-09), and a signature says it.
 fn is_alike(before: &[Tick], after: &[Tick]) -> bool {
     let is_open = |of: &Tick| of.lack.as_ref().is_some_and(|of| of.unfinished);
     before == after
-        || format!("{before:?}") == format!("{after:?}")
+        || said(before) == said(after)
         || before.iter().all(is_open) && before.iter().all(|of| of.effects.is_empty())
 }
 

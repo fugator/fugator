@@ -3,14 +3,17 @@
 //! The gestures behind both know no types (`edit`), so the checker is asked for them, and again whether the program has an
 //! error afterwards that it did not have.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use super::hand::{Module, module, written};
 use super::{End, Graph, Kind, Node, Wire};
 use crate::edit::{self, Beside, Called, Change, Gesture, Place, Refusal, change_at, new_error};
 use crate::leaf;
+use crate::links::links;
 use crate::part::HOLES;
+use crate::read;
+use crate::scope::identity::Deed;
 use crate::unfinished::Expected;
 use crate::{Finding, Program, Stopped, findings_and_types, findings_of, named, named_or_stops};
 
@@ -47,12 +50,13 @@ impl Graph {
             has_none(node) && self.wires.iter().any(reads)
         };
         let tops: Vec<usize> = nodes.iter().copied().filter(|of| !is_in_one(of)).collect();
-        // A step of a `sequence` and an effect give nothing that could go in: they go along.
+        // A step of a `sequence` and an effect give nothing that could go in, and a Control in an `xfade` more than its value
+        // (CUE-29): they go along.
         let can_go_in = |node: &usize| {
             let at = &self.nodes[*node].range;
             module(program.text, at).and_then(|module| {
                 let place = module.place(at)?;
-                edit::gives_a_value(&program.text[module.range.clone()], &place)
+                edit::can_have_a_name(&program.text[module.range.clone()], &place)
             })
         };
         let mut apart = Vec::new();
@@ -89,12 +93,19 @@ impl Graph {
         let (next, name, others) = grouped(&of_it, &places)?;
         let mut change = change.then(next);
         // Nothing else of the text holds the name.
-        let call = change.text.find(&format!("({name}"));
-        let call = call.ok_or(Refusal::Place)?;
-        let name = call + 1..call + 1 + name.len();
-        let call = module(&change.text, &name)?.expression_at(call);
-        change.put = vec![(0, call.ok_or(Refusal::Place)?)];
-        let mut beside = beside(program, None, &change.text)?;
+        let call_in = |text: &str| {
+            let call = text.find(&format!("({name}")).ok_or(Refusal::Place)?;
+            let call = module(text, &(call..call + 1))?.expression_at(call);
+            call.ok_or(Refusal::Place)
+        };
+        if let Some(next) = without_a_new_name(program.text, &change.text, &call_in(&change.text)?)
+        {
+            change = change.then(next);
+        }
+        let call = call_in(&change.text)?;
+        let name = call.start + 1..call.start + 1 + name.len();
+        change.put = vec![(0, call)];
+        let mut beside = beside(program, None, &change, Written::New(change.put[0].1.start))?;
         beside.extend(others);
         Ok(Grouped {
             change,
@@ -177,7 +188,8 @@ impl Graph {
             have_these_types(&Program { text, ..*program }, goes)?;
         }
         // The definition stays, with the errors that stand in it, and here they stand once more.
-        let mut beside = beside(program, Some(&moved(&of.definition, by)), &change.text)?;
+        let definition = moved(&of.definition, by);
+        let mut beside = beside(program, Some(&definition), &change, Written::Old(at.start))?;
         beside.extend(is_held.then_some(Beside::Finite));
         let given = of.given.iter().filter(|given| given.is_given);
         let values = given.map(|given| &text[moved(&given.value, by)]);
@@ -266,6 +278,10 @@ fn grouped(
     let beside = beside.collect();
     let result = result.into_iter().next().flatten();
     let result = result.ok_or(Refusal::Gives)?;
+    let words = Words::of(text, &module.range);
+    let types = types.into_iter();
+    let types = types.map(|(name, of)| (name, words.written(&of))).collect();
+    let result = words.written(&result);
     let name = free("group", text);
     let gesture = Gesture::Group {
         nodes,
@@ -274,6 +290,83 @@ fn grouped(
         result,
     };
     Ok((change_at(text, places[0].start, &gesture)?, name, beside))
+}
+
+/// Puts a call back to where its value is read, if it only has a name because several nodes were chosen, which the old text
+/// does not hold.
+fn without_a_new_name(old: &str, text: &str, call: &Range<usize>) -> Option<Change> {
+    let before = text[..call.start].trim_end();
+    let name = before.rsplit([' ', '\n', '[']).next()?;
+    if name.is_empty() || old.contains(name) {
+        return None;
+    }
+    let change = written(text, call, |module| {
+        let node = module.place(call)?;
+        Ok(Gesture::Unname { node })
+    });
+    // A `let` that is left without a name says less than one with it.
+    let is_empty = |text: &str| text.matches("[]").count();
+    change
+        .ok()
+        .filter(|of| is_empty(&of.text) == is_empty(text))
+}
+
+/// How a module names the types that others give it.
+struct Words<'t> {
+    /// The names that it gives itself, or that it takes from another one without a prefix.
+    own: BTreeSet<&'t str>,
+    /// Each prefix, with the names that the module behind it gives.
+    others: BTreeMap<&'t str, BTreeSet<&'t str>>,
+}
+
+impl<'t> Words<'t> {
+    /// Those of the module that stands at these bytes of the text.
+    fn of(text: &'t str, module: &Range<usize>) -> Words<'t> {
+        let given = |at: usize| {
+            let own = edit::module_at(text, at).ok()?;
+            let tree = read::read(&text[own]).ok()?;
+            let tops = tree.tops().iter();
+            let names = tops.filter_map(|&top| Some(edit::declared(&tree, top)?.1));
+            Some(names.collect::<BTreeSet<&str>>())
+        };
+        let mut words = Words {
+            own: given(module.start).unwrap_or_default(),
+            others: BTreeMap::new(),
+        };
+        for link in links(text).unwrap_or_default() {
+            if !module.contains(&link.at.start) || module.contains(&link.to.start) {
+                continue;
+            }
+            let prefix = &text[link.word.start..link.at.start];
+            if prefix.is_empty() {
+                words.own.insert(&text[link.at]);
+            } else if !words.others.contains_key(prefix) {
+                let names = given(link.to.start).unwrap_or_default();
+                words.others.insert(prefix, names);
+            }
+        }
+        words
+    }
+
+    /// A type with a prefix before each name that needs one (E-NAME-07).
+    fn written(&self, of: &str) -> String {
+        let is_in_a_name = |c: char| c.is_alphanumeric() || "-/".contains(c);
+        let mut out = String::new();
+        let mut rest = of;
+        while let Some(start) = rest.find(is_in_a_name) {
+            let (before, word) = rest.split_at(start);
+            let end = word.find(|c| !is_in_a_name(c)).unwrap_or(word.len());
+            let (word, behind) = word.split_at(end);
+            out += before;
+            if !self.own.contains(word) {
+                let by = self.others.iter().find(|(_, names)| names.contains(word));
+                out += by.map_or("", |(prefix, _)| prefix);
+            }
+            out += word;
+            rest = behind;
+        }
+        out + rest
+    }
 }
 
 /// Whether a value of this type can hold a number that is not finite.
@@ -429,6 +522,10 @@ fn has_a_variable(of: &str) -> bool {
     words.any(|word| word.starts_with(char::is_lowercase))
 }
 
+fn is_one_expression(text: &str) -> bool {
+    read::read(text).is_ok_and(|tree| tree.tops().len() == 1)
+}
+
 /// Expressions that are put into a program only to ask the checker for their types.
 struct Probes<'p> {
     program: Program<'p>,
@@ -499,7 +596,8 @@ impl<'p> Probes<'p> {
         };
         findings_and_types(&program, |_| (asked, &mut types))?;
         let mut types = types.into_iter().map(|of| match of?.taken {
-            Expected::Type(of) if !of.contains('?') => Some(of),
+            // Not all types have a name, such as that of a place in a texture.
+            Expected::Type(of) if !of.contains('?') && is_one_expression(&of) => Some(of),
             _ => None,
         });
         let places = places.iter();
@@ -509,14 +607,22 @@ impl<'p> Probes<'p> {
     }
 }
 
+/// Where the call begins that one of the two texts has instead of what its definition does.
+#[derive(Clone, Copy)]
+enum Written {
+    Old(usize),
+    New(usize),
+}
+
 /// What changes beside a gesture, by which these bytes of the text stand there twice; refused where the checker finds an
 /// error that was not there.
 fn beside(
     of: &Program<'_>,
     twice: Option<&Range<usize>>,
-    new: &str,
+    change: &Change,
+    call: Written,
 ) -> Result<Vec<Beside>, Refusal> {
-    let text = of.text;
+    let (text, new) = (of.text, &change.text);
     let line = |at: usize| 1 + text[..at].matches('\n').count();
     let twice = twice.map(|of| line(of.start)..=line(of.end));
     let after = named_or_stops(&Program { text: new, ..*of });
@@ -539,5 +645,59 @@ fn beside(
         _ => {}
     }
     let is_other = before.places != after.places;
-    Ok(is_other.then_some(Beside::Random).into_iter().collect())
+    let is_moved = are_moved(&before.deeds, &after.deeds, change, call);
+    let random = is_other.then_some(Beside::Random).into_iter();
+    Ok(random.chain(is_moved.then_some(Beside::Effects)).collect())
+}
+
+/// Whether the effects of a tick come in another order after a change, where the call stands for those of its definition.
+fn are_moved(before: &[Deed], after: &[Deed], change: &Change, call: Written) -> bool {
+    /// An effect, by where it begins in the new text, or by its number among those of a definition that is written out.
+    #[derive(PartialEq)]
+    enum Which {
+        At(Option<usize>),
+        Copy(usize),
+    }
+    let now = |at: usize| change.place_of(&(at..at + 1)).map(|of| of.start);
+    // Those of the definition, which stands in this text.
+    let inside = |of: &[Deed], call: usize| {
+        let form = of.iter().find(|of| of.at == call).and_then(|of| of.calls);
+        let own = of.iter().filter(|of| form.is_some() && of.within == form);
+        (form, own.map(|of| of.at).collect::<Vec<usize>>())
+    };
+    let number =
+        |at: usize, of: &[usize]| Which::Copy(of.iter().filter(|&&other| other < at).count());
+    let (was, is): (Vec<Which>, Vec<Which>) = match call {
+        Written::Old(call) => {
+            let (_, own) = inside(before, call);
+            let was = before.iter().flat_map(|of| match of.at == call {
+                true => own.iter().map(|&at| number(at, &own)).collect(),
+                false => vec![Which::At(now(of.at))],
+            });
+            let there: BTreeSet<usize> = before.iter().filter_map(|of| now(of.at)).collect();
+            let copies = after
+                .iter()
+                .map(|of| of.at)
+                .filter(|at| !there.contains(at));
+            let copies: Vec<usize> = copies.collect();
+            let is = after.iter().map(|of| match there.contains(&of.at) {
+                true => Which::At(Some(of.at)),
+                false => number(of.at, &copies),
+            });
+            (was.collect(), is.collect())
+        }
+        Written::New(call) => {
+            let (form, own) = inside(after, call);
+            let is = after
+                .iter()
+                .filter(|of| form.is_none() || of.within != form);
+            let is = is.flat_map(|of| match of.at == call {
+                true => own.clone(),
+                false => vec![of.at],
+            });
+            let was = before.iter().map(|of| Which::At(now(of.at)));
+            (was.collect(), is.map(|at| Which::At(Some(at))).collect())
+        }
+    };
+    was != is
 }

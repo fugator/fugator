@@ -37,7 +37,7 @@ use crate::block;
 pub use clip::Clip;
 pub use everywhere::{Beside, Renamed, everywhere, places};
 pub(crate) use gestures::declared;
-pub(crate) use gestures::{Called, called, gives_a_value, read_by_these};
+pub(crate) use gestures::{Called, called, can_have_a_name, read_by_these};
 pub use without::without;
 pub(crate) use without::{declared_by_a_chain, new_error};
 
@@ -337,6 +337,8 @@ pub enum Refusal {
     Stays(String),
     /// It belongs to a step of a `sequence` and is something else outside of it.
     Step,
+    /// An `xfade` follows the fade of a cue only where the Control stands in it itself (CUE-29).
+    Fades,
 }
 
 impl fmt::Display for Refusal {
@@ -399,6 +401,12 @@ impl fmt::Display for Refusal {
                 write!(
                     f,
                     "it belongs to a step of a sequence and cannot stand outside of it"
+                )
+            }
+            Refusal::Fades => {
+                write!(
+                    f,
+                    "the xfade follows the fade of a cue only where the Control stands in it"
                 )
             }
         }

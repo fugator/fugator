@@ -42,6 +42,8 @@ pub enum Beside {
     /// A call is not computed where one of the values is missing that go into it (FAIL-03), also where its definition would
     /// not need it.
     Missing,
+    /// What the program sends or saves in a tick comes in the order of its text (EFFECT-14), and now in another one.
+    Effects,
     /// The engine does not know all that the program has, so it cannot look for any of these.
     Unknown,
 }
@@ -54,6 +56,7 @@ impl fmt::Display for Beside {
             Beside::Order => "what islands and devices send at once can come in another order by it",
             Beside::Finite => "a number that is not finite is held at another place by it",
             Beside::Missing => "where a value that goes into the definition is missing, all of it rests",
+            Beside::Effects => "what a tick sends or saves comes in another order by it",
             Beside::Unknown => "the engine does not know all of this program and cannot say what else changes by it",
         })
     }

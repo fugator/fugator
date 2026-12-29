@@ -59,7 +59,10 @@ impl Sheet {
         let stays = stays.or_else(|| self.beside(drawn, nodes));
         let puts = region.zip(at);
         let puts = puts.map(|(region, at)| (region, vec![(0, at.center_top())]));
-        match drawn.graph.group(&drawn.program(self.size), nodes) {
+        let grouped = drawn.graph.group(&drawn.program(self.size), nodes);
+        // What was refused before is another matter.
+        self.refused = None;
+        match grouped {
             Ok(of) => {
                 let typing = Typing::of(&of.change.text, Field::Everywhere(of.name));
                 self.changes_with(Ok(of.change), stays, puts);
@@ -79,6 +82,7 @@ impl Sheet {
         };
         let change = drawn.graph.dissolve(&drawn.program(self.size), node);
         let stays = self.beside(drawn, &[node]);
+        self.refused = None;
         match change {
             Ok((change, beside)) => {
                 self.changes(Ok(change), stays);

@@ -217,7 +217,7 @@ impl Module<'_> {
     }
 
     /// Under which bytes the checker knows what an expression gives. It has a chain as the calls for which that stands, of
-    /// which each begins where its stage does and has no words of its own.
+    /// which each begins where its stage does and has no words of its own, and a `cond`, `try` or `hold-when` in the same way.
     pub(super) fn computed_at(&self, at: &Range<usize>) -> Option<Range<usize>> {
         let mut node = self.node(at).ok()?;
         while let &[_, _, .., last] = self.tree.children(node)
@@ -228,10 +228,13 @@ impl Module<'_> {
         let around = self.tree.around(node);
         let is_a_stage = around.is_some_and(|of| self.tree.head(of) == Some("|>"));
         let start = self.tree.nodes()[node].range().start + self.range.start;
-        Some(match is_a_stage && self.tree.number(node) > 1 {
-            true => start..start,
-            false => start..start + self.tree.nodes()[node].range().len(),
-        })
+        let is_written_out = self.tree.is_a_rewrite(node);
+        Some(
+            match is_written_out || is_a_stage && self.tree.number(node) > 1 {
+                true => start..start,
+                false => start..start + self.tree.nodes()[node].range().len(),
+            },
+        )
     }
 
     /// All expressions in the form on the top level in which these bytes stand.
