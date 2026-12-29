@@ -53,8 +53,9 @@ fn heard(mut says: impl BufRead) -> Option<Packets> {
             (true, Some(DONE)) => return None,
             (true, Some(device)) => {
                 let words: Vec<&str> = words.collect();
-                let packets = words.chunks_exact(2);
-                let packets = packets.filter_map(|of| Some((of[0].parse().ok()?, bytes(of[1])?)));
+                let (packets, _) = words.as_chunks::<2>();
+                let packets = packets.iter();
+                let packets = packets.filter_map(|[to, of]| Some((to.parse().ok()?, bytes(of)?)));
                 devices.insert(device.to_string(), packets.collect());
             }
             (true, None) => {}
