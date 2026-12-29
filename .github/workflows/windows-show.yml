@@ -39,7 +39,7 @@ jobs:
           if unzip -l out/a.zip | grep -q 'Fugator-windows-x64.zip'; then unzip -q out/a.zip -d out; else mv out/a.zip out/Fugator-windows-x64.zip; fi
           ls -l out
       - name: Play
-        run: python probe/show.py main/engine/package out/Fugator-windows-x64.zip probe/show/Nachtmeer.zip pictures probe/show/Proben.zip
+        run: python probe/show.py main/engine/package out/Fugator-windows-x64.zip probe/show/Nachtmeer.zip pictures probe/show/Beispiel-Shows.zip
       - name: Measure
         if: ${{ !cancelled() && hashFiles('probe/show/measure.txt') != '' }}
         run: python probe/measure.py main/engine/package probe/show/tempo.zip pictures

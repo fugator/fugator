@@ -1,6 +1,6 @@
 """Scratch: plays the show "Nachtmeer" on Windows with the folder that pack.py built, as Johannes will.
 
-    python probe/show.py PACKAGE FUGATOR.zip NACHTMEER.zip PICTURES [PROBEN.zip]
+    python probe/show.py PACKAGE FUGATOR.zip NACHTMEER.zip PICTURES [BEISPIEL-SHOWS.zip]
 
 PACKAGE is engine/package of main, whose desktop.py and trial.py this uses. No device is needed: it hears the lamps
 (sACN) and is the phone (OSC) itself. The last line is `Result: ok` or `Result: failed`.
@@ -49,7 +49,12 @@ class Box(threading.Thread):
         super().__init__(daemon=True)
         self.universe, self.heard, self.questions = universe, [], []
         self.light = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self.light.bind((self.HERE, 6454))
+        try:
+            self.light.bind((self.HERE, 6454))
+        except OSError as why:
+            print('beside the program only with SO_REUSEADDR:', why)
+            self.light.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            self.light.bind((self.HERE, 6454))
         self.light.settimeout(1)
         self.start()
 
@@ -99,6 +104,14 @@ def osc(address, *numbers):
         out.sendto(packet, ('127.0.0.1', 9000))
 
 
+EXAMPLES = {
+    '1-was-kommt-an': [('right', 0x27), ('a', ord('A'))],
+    '2-pult-und-licht': [('1', ord('1')), ('3', ord('3')), ('4', ord('4'))],
+    '3-kamera': [(of, ord(of)) for of in '12345'],
+    '4-klang-und-bild': [('space', 0x20)],
+}
+
+
 class Show(trial.Window):
     def __init__(self, folder, pictures, lamps):
         super().__init__(folder, pictures)
@@ -116,6 +129,8 @@ class Show(trial.Window):
                 *([('without a camera', self.camera), ('close', self.closes), ('cues', self.cues), ('close', self.closes),
                    *([('without a desk', self.desk), ('close', self.closes)] if (self.folder / 'proben' / 'pult.fuga').exists() else [])]
                   if (self.folder / 'proben').exists() else []),
+                *([of for name in EXAMPLES for of in ((name, lambda name=name: self.example(name)), ('close', self.closes))]
+                  if (self.folder / 'beispiel-shows').exists() else []),
                 *([('by itself', self.alone), ('close', self.closes)] if 'SHOW_ALONE' in os.environ else [])]
 
     def finds(self):
@@ -167,7 +182,7 @@ class Show(trial.Window):
         """Presses it, and waits until the program has heard it; the tick of that."""
         before = len(self.recorded())
         desktop.press(code)
-        line = self.waits(lambda: next((of for of in self.recorded()[before:] if 'pressed' in of or 'tasten' in of or 'Pult' in of), None),
+        line = self.waits(lambda: next((of for of in self.recorded()[before:] if 'pressed' in of or 'tasten' in of or '(key :' in of), None),
                           f'the program does not hear {name}', seconds)
         return line
 
@@ -224,7 +239,7 @@ class Show(trial.Window):
     def art_net(self):
         """The lamps go to a box that takes Art-Net: to its address first, and then to whoever answers."""
         try:
-            box = Box()
+            box = self.box = Box()
         except OSError as why:
             return f'not tried: no box beside the program here, {why}'
         file = self.program.with_name('2-geraete.fuga')
@@ -257,6 +272,11 @@ class Show(trial.Window):
                 universes = {of for of, _ in box.since(begin)}
                 holds(universes == {0}, universes)
                 said.append(f'{len(box.since(begin))} packets{more}, last {box.heard[-1][2]}')
+                if own:
+                    # The other device gives the same light as sACN.
+                    came, sacn = {of for _, of in box.since(begin)}, set(self.lamps.since(begin - 5))
+                    said.append(f'{len(came & sacn)} of {len(came)} different ones came over sACN, too')
+                    holds(len(came & sacn) > len(came) / 2, said)
                 self.shot('n5a-art-net-address' if more else 'n5c-who-answers')
             said.append(f'{len(box.questions)} questions, the last from {box.questions[-1][1] if box.questions else None}')
         finally:
@@ -372,12 +392,14 @@ class Show(trial.Window):
         return 'it runs'
 
 
-    def plays_a_trial(self, name):
+    def plays_a_trial(self, name, of='proben', moves=True):
         self.record = self.folder / f'{name}-abend.fuga'
-        program = self.folder / 'proben' / f'{name}.fuga'
+        program = self.folder / of / f'{name}.fuga'
         self.starts(program, '--record', self.record)
         self.waits(lambda: self.title() == program.name, 'it does not open')
-        self.runs()
+        # A board stands still until something comes.
+        if moves:
+            self.runs()
         left, top, width, height = desktop.inside(self.window)
         desktop.click(left + width * 3 // 4, top + height // 4)
         self.fine()
@@ -412,6 +434,48 @@ class Show(trial.Window):
         self.runs()
         self.shot('p4-back')
         return heard
+
+    def example(self, name):
+        """One of the four shows for his devices: what it shows, each key it knows, and black and back."""
+        box = None
+        if name.startswith('1') and 'SHOW_WINE' not in os.environ:
+            try:
+                box = self.box = getattr(self, 'box', None) or Box()
+            except OSError as why:
+                print('no box beside the program:', why)
+        begin = time.time()
+        self.plays_a_trial(name, 'beispiel-shows', not name.startswith('1'))
+        time.sleep(6)
+        self.shot(f'e{name[0]}-0')
+        said, first = [], self.tick()
+        if box:
+            for _ in range(8):
+                box.answers()
+                time.sleep(1)
+            said.append(f'the box hears {len(box.heard)} packets, last {box.heard[-1][1:] if box.heard else None}')
+        for key, code in EXAMPLES[name]:
+            self.key(key, code)
+            for _ in range(5):
+                if box:
+                    box.answers()
+                time.sleep(1)
+            self.shot(f'e{name[0]}-{key}')
+            self.fine()
+            if box:
+                holds(box.since(begin), 'the box hears nothing')
+                lit = [i + 1 for i, level in enumerate(box.heard[-1][2]) if level]
+                said.append(f'{key}: universe {box.heard[-1][1]}, channels {lit}')
+        if not name.startswith('1'):
+            holds(not self.is_black(), 'it is black too early')
+            self.key('x', ord('X'))
+            self.waits(self.is_black, 'x does not make it black', 60)
+            self.key('x', ord('X'))
+            self.waits(lambda: not self.is_black(), 'it stays black', 60)
+        if not name.startswith('1'):
+            self.runs()
+        said.append(f'{(self.tick() - first) / (time.time() - begin):.1f} ticks a second')
+        said += [of for of in self.recorded() if of.startswith(';; @ 0')][:6]
+        return said
 
     def desk(self):
         self.plays_a_trial('pult')
