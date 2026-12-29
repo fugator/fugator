@@ -71,9 +71,12 @@ With Windows it is a program without a console, so where nobody reads its standa
 did not begin, and where there is no window either, the editor opens with the reason (`src/report.rs`). What standard
 error is to say, someone has to redirect. The folder that one can hand on is made by [../package](../package/README.md).
 
-**What performs** is what `fugator play` performs, tick by tick, with the clock of a run without a screen: as many ticks of
-`main` a second as the program says behind `:rate`, or 60 (LAG-22, LAG-25), and with what `fugator-media play` reads and
-plays. That `main` computes a tick for each picture the screen shows (LAG-21) is still to come (#1094). No rule says that the picture grows with the window. So its size
+**What performs** is what `fugator play` performs, tick by tick, and with what `fugator-media play` reads and plays. `main`
+computes a tick for each picture that the screen shows on which the window stands, at 144 pictures a second as at 50, or
+as many as the program says behind `:rate` (LAG-21, LAG-22). The window asks the system for that once a second, so the
+rate follows it to another screen (LAG-26), and it is 60 where the system names none (LAG-25). The ticks follow the clock
+of the computer and not the signal of the screen itself, of which `wgpu` says nothing: where the two run apart by a tiny
+part, once in many seconds a picture is shown twice or left out. No rule says that the picture grows with the window. So its size
 comes from the call, as with `play`, or else is 1280 by 720, and the window shows it as large as it fits, over black. A window that is slower than the program leaves pictures out, never a tick.
 
 **When no picture comes any more**, because the program gives none, hangs or has ended, the last one stays, as long as

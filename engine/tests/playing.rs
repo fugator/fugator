@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use fugator::command::{Performance, Told, in_short, perform};
 use fugator::play::{Host, Incoming, VERSIONS, begins_at, play, recorded, script_line};
 use fugator::project::{File, Project};
-use fugator::{Finding, Outcome, Program, Recording, Size, Tick, run};
+use fugator::{Finding, Outcome, Program, Recording, Size, Tick, Value, run};
 
 /// A host without a clock: what comes in, by the tick of `show`, and what it has seen.
 #[derive(Default)]
@@ -395,6 +395,17 @@ fn performed(
     text: &str,
     ticks: usize,
     lines: &[&str],
+    hears: impl FnMut(&Told) -> Result<(), String>,
+) -> (Vec<(Told, Duration)>, Result<(), String>) {
+    performed_as(false, text, ticks, lines, hears)
+}
+
+/// The same, and whether it keeps up with the time.
+fn performed_as(
+    keeps_up: bool,
+    text: &str,
+    ticks: usize,
+    lines: &[&str],
     mut hears: impl FnMut(&Told) -> Result<(), String>,
 ) -> (Vec<(Told, Duration)>, Result<(), String>) {
     let (send, receive) = channel();
@@ -403,7 +414,7 @@ fn performed(
     }
     let performance = Performance {
         size: SIZE,
-        keeps_up: false,
+        keeps_up,
         ticks: Some(ticks),
         lines: &receive,
         writes: false,
@@ -447,6 +458,71 @@ fn a_performance_keeps_the_time() {
         assert!(*since >= begins, "tick {number} after {since:?}");
         // One that is late was done after the next one was to begin.
         assert!(late.is_none_or(|late| late > begins_at(2) && late <= *since - begins));
+    }
+}
+
+/// LAG-02, LAG-08, LAG-10, LAG-29: where the computer stands still, a show that keeps up leaves out what has been due for too
+/// long, each island as its head says, and the recording gives the same ticks. One that need not keep up computes them all.
+#[test]
+fn a_performance_goes_on_where_it_would_be_without_a_standstill() {
+    let counts = |name: &str, head: &str| {
+        format!(
+            "(defisland {name} :tick {head} :out [(n Int :init 0)]\n  (let [n (+ (prev n 0) 1)] (send n -> n)))\n"
+        )
+    };
+    let text = counts("a", "120")
+        + &counts("b", "120 :max-catchup 0")
+        + &counts("c", "120 :max-catchup 3.0")
+        + "(let [n (+ (prev n 0) 1)]\n  [(round-int (* 60.0 (seconds now))) (round-int (* 60.0 (seconds tick-dt))) n (port a n) (port b n) (port c n)])";
+    for keeps_up in [false, true] {
+        let hang = Duration::from_millis(400);
+        let (told, result) = performed_as(keeps_up, &text, 30, &[], |of| {
+            if let Told::Tick { number: 4 | 20, .. } = of {
+                std::thread::sleep(hang);
+            }
+            Ok(())
+        });
+        assert_eq!(result, Ok(()));
+        let (mut script, mut values) = (String::new(), Vec::new());
+        let mut last = Duration::ZERO;
+        for (of, since) in told {
+            match of {
+                Told::Heard { at, line, .. } => script += &(script_line(at, &line).unwrap() + "\n"),
+                Told::Tick { shown, .. } => {
+                    values.push(shown.value.unwrap());
+                    last = since;
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(script.contains(":stands"), keeps_up, "{script}");
+        let recording = recorded(&text).unwrap() + &script;
+        let again = run(&program(&recording), &Recording::of_block(&recording, 30));
+        let Outcome::Values { ticks, .. } = again else {
+            panic!("{recording}\n{again:?}");
+        };
+        let shown = |tick: &Tick| in_short(tick.value.as_ref().unwrap());
+        assert_eq!(ticks.iter().map(shown).collect::<Vec<_>>(), values);
+        let numbers = |value: &Value| -> Vec<i64> {
+            let Value::List(of) = value else {
+                panic!("{value:?}");
+            };
+            let number = |of: &Value| match of {
+                Value::Int(of) => i64::from(*of),
+                other => panic!("{other:?}"),
+            };
+            of.iter().map(number).collect()
+        };
+        let [at, _, computed, a, b, c] = numbers(ticks[29].value.as_ref().unwrap())[..] else {
+            panic!("{:?}", ticks[29]);
+        };
+        // The show is as far as the time, whatever the computer did.
+        let due = (last.as_secs_f64() * 60.0) as i64;
+        assert_eq!(computed, 30);
+        match keeps_up {
+            true => assert!(b < a && a < c && at > 29 && at <= due, "{at} {due}"),
+            false => assert!(a == b && b == c && at == 29),
+        }
     }
 }
 

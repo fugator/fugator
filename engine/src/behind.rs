@@ -84,13 +84,16 @@ impl<P> Behind<P> {
     }
 }
 
-/// So many milliseconds, with a digit behind the point where they are few.
+/// So many milliseconds, with a digit behind the point where they are few, and two where it is not even one.
 pub(crate) fn in_ms(time: Duration) -> String {
     let ms = time.as_secs_f64() * 1000.0;
-    match ms < 99.5 {
-        true => format!("{ms:.1}").trim_end_matches(".0").to_string(),
-        false => format!("{ms:.0}"),
-    }
+    let digits = match ms {
+        ..0.995 => 2,
+        ..99.5 => 1,
+        _ => return format!("{ms:.0}"),
+    };
+    let ms = format!("{ms:.digits$}");
+    ms.trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
 /// What there is to say of an island.

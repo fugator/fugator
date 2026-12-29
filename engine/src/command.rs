@@ -545,8 +545,8 @@ pub type Hear<'h> = &'h mut dyn FnMut(Told) -> Result<(), String>;
 /// Performs a program, and computes its rasters and pools, shows its values and keeps its pictures as
 /// [`rehearse`] does. Where a picture cannot be kept, the tick says why it has none, and the performance goes on.
 ///
-/// Every tick is computed, in its order. One that the engine cannot compute in its time is late, and
-/// those after it follow without a pause until they are on time again.
+/// The ticks are computed in their order. One that the engine cannot compute in its time is late, and those after it follow
+/// without a pause until they are on time again, or some are left out, as [`Performance::keeps_up`] says.
 pub fn perform(
     project: &Project,
     performance: &Performance<'_>,
