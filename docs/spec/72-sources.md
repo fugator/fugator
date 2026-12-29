@@ -494,7 +494,7 @@ Was `show` in einem Tick von einem Control sendet, rechnet `control_value` aus d
 ```python
 def of_type(islands, place, value):
     """Has the value the type the checker found at this place? None where the model does not know its values (PORT-17)."""
-    return holds(value, read(types_of(islands.trees)[place])[0], program_types(islands.trees))
+    return has_type(value, types_of(islands.trees)[place], islands.trees)
 
 
 def of_control(islands, default, value, start):

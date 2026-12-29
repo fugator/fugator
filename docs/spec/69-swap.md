@@ -1799,6 +1799,26 @@ Es hält auch an, wo den Ausgang in der neuen Fassung niemand liest, denn ein sp
 (port a n)
 ```
 
+Ebenso, wo der Typ in einem anderen Modul steht; die Nachrichten aus der alten Fassung sind ein `Punkt` von dort:
+
+```fuga clean value=(),(),0,1 ticks=4
+(module haupt)
+(use formen)
+(send (Punkt :x 1) -> p)
+;; ---
+(module formen)
+(defrecord Punkt (x Int))
+;; === swap 2
+(module haupt)
+(use formen)
+(defisland a :tick 60 :out [(n Int :init 0)] (send (count (port main p :read :all)) -> n))
+(send (Punkt :x 1) -> p)
+(port a n)
+;; ---
+(module formen)
+(defrecord Punkt (x Int))
+```
+
 Eine Definition, die kein Port nennt, darf der Swap ändern:
 
 ```fuga clean value=0,1,1,2 ticks=4
