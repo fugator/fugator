@@ -634,8 +634,8 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
     nothing left to see where it has seen the last entry of only one of the two, such an `if` or what is around the `cond`
     (COND-07, ENTER-08; all #752);
   - at a line of a script in a module that the program does not reach, where its value names something that only this
-    module sees, something that it does not see, or something of the library where the root defines that name as well:
-    the model takes what the program has by that name (#734);
+    module sees, something that neither it nor the module of the device sees, or something of the library where the root
+    defines that name as well: the model takes what the program has by that name (#734);
   - where a function that can fail or that holds a hole comes into a GPU body in another value (GPU-18, GPU-20, #876); where
     a whole number beside a hole becomes a `Float` only after the checks that wait for its type (TYPE-39), and where a
     `pulse-every` with a wrong number stands where no state may (EVERY-14, FIND-12; both #1097); and where a raster has its
@@ -1161,7 +1161,9 @@ The engine opens each `OscIn`, each `OscOut`, each `DmxOut` and each `Serial` th
   the value: it needs `vec2` or another name of the library that the program gives a meaning of its own where
   the line is read, or a type that no line can name, or lies more than 64 values deep. In a program of several
   modules `outside` reads the line, and the module of the device what `outside` does not see (ADR-0186). So it can name
-  each type of an entry but one that a third module keeps `:private`.
+  each type of an entry but one that a third module keeps `:private`, and one with the name of something in the library,
+  such as `Mesh`, that its module keeps `:private` or that stands in a program without a `(module …)`: `outside` sees that
+  of the library.
 - An entry takes a `Date` and a `TimeOfDay` from a text, and a `WallTime` also from a number, but not from one of
   32 bits (TIME-40, TIME-41, DEVICE-96). A program names such a point only by what the clock of the computer shows
   at it (TIME-33), and so does the line that delivers it, `sensor seit (wall-time 2026-12-24 18:29:50)`, with

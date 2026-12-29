@@ -674,8 +674,8 @@ struct Words {
     written: HashMap<usize, String>,
     unseen: HashMap<usize, Unseen>,
     prefixes: HashMap<usize, Prefix>,
-    /// Somewhere the model takes a word for something else, against the rules.
-    has_a_fault: bool,
+    /// Those that the model takes for something else, against the rules.
+    misread: HashSet<usize>,
 }
 
 impl Words {
@@ -683,25 +683,31 @@ impl Words {
         self.written.extend(more.written);
         self.unseen.extend(more.unseen);
         self.prefixes.extend(more.prefixes);
-        self.has_a_fault |= more.has_a_fault;
+        self.misread.extend(more.misread);
     }
 
-    /// Lets each name that the module does not see mean what another one means by it, if that one sees it (ADR-0186).
-    fn take_from(&mut self, mut other: Words) {
-        let hidden = |words: &Words| -> HashSet<usize> {
-            let unseen = words.unseen.iter();
-            let hidden = unseen.filter(|(_, of)| of.why == Why::Hidden);
-            hidden.map(|(&node, _)| node).collect()
-        };
-        for node in &hidden(self) - &hidden(&other) {
-            self.written.remove(&node);
-            self.unseen.remove(&node);
-            self.prefixes.remove(&node);
-            self.written.extend(other.written.remove_entry(&node));
-            self.unseen.extend(other.unseen.remove_entry(&node));
-            self.prefixes.extend(other.prefixes.remove_entry(&node));
-            self.has_a_fault |= other.has_a_fault;
+    /// The names that the module does not see.
+    fn hidden(&self) -> HashSet<usize> {
+        let unseen = self.unseen.iter();
+        let hidden = unseen.filter(|(_, of)| of.why == Why::Hidden);
+        hidden.map(|(&node, _)| node).collect()
+    }
+
+    /// Lets each name that the module does not see mean what another one means by it, if that one sees it (ADR-0186). Says
+    /// which these are.
+    fn take_from(&mut self, mut other: Words) -> HashSet<usize> {
+        let taken = &self.hidden() - &other.hidden();
+        for node in &taken {
+            self.written.remove(node);
+            self.unseen.remove(node);
+            self.prefixes.remove(node);
+            self.misread.remove(node);
+            self.written.extend(other.written.remove_entry(node));
+            self.unseen.extend(other.unseen.remove_entry(node));
+            self.prefixes.extend(other.prefixes.remove_entry(node));
+            self.misread.extend(other.misread.take(node));
         }
+        taken
     }
 }
 
@@ -982,9 +988,6 @@ fn read_with(
         readers.map(|module| (module, view.sight(module, &program, many)))
     });
     if let Some([(module, sight), (other, its)]) = &reader {
-        if Reader::new(&view, module, &block, &program).is_misread(behind) {
-            return Err(part::FAULT);
-        }
         let [mut words, theirs] = [(*module, sight), (*other, its)].map(|(module, sight)| {
             let within = Within {
                 view: &view,
@@ -997,7 +1000,10 @@ fn read_with(
             (behind.iter()).for_each(|&form| within.write(form, None, &mut words));
             words
         });
-        words.take_from(theirs);
+        let taken = words.take_from(theirs);
+        if Reader::new(&view, module, &block, &program).is_misread(behind, &taken) {
+            return Err(part::FAULT);
+        }
         out.words.extend(words);
         let place = program.iter().position(|m| m.index == module.index);
         out.modules.of_a_value = place.unwrap_or(program.len());
@@ -1010,7 +1016,7 @@ fn read_with(
         }
     }
     out.tops.extend(behind);
-    if out.words.has_a_fault {
+    if !out.words.misread.is_empty() {
         out.modules.unstated = Some(part::FAULT);
     }
     out.modules.findings = view.findings(&program, &out.modules, &dropped);
@@ -1075,8 +1081,9 @@ impl<'v, 't, 'a> Reader<'v, 't, 'a> {
 
     /// Whether the model takes a word of these forms for something that it does not mean in the module, as that is
     /// one that the program does not reach: for a definition of its own, one of a module that only it uses, or one that
-    /// it does not see. A name that a form gives to something itself, as in a `let`, counts like any other.
-    fn is_misread(&self, forms: &[usize]) -> bool {
+    /// it does not see. A name that a form gives to something itself, as in a `let`, counts like any other. Those that the
+    /// module does not see and another one has said what they mean are none of them.
+    fn is_misread(&self, forms: &[usize], taken: &HashSet<usize>) -> bool {
         if self.is_reached(self.module.index) {
             return false;
         }
@@ -1086,7 +1093,10 @@ impl<'v, 't, 'a> Reader<'v, 't, 'a> {
             self.within().write(form, None, &mut said);
         }
         let is_reached = |mark: &str| self.program.iter().any(|m| m.mark == mark);
-        let mut marks = said.written.values().filter_map(|word| marked(word));
+        let hidden = said.hidden();
+        let written = said.written.iter();
+        let written = written.filter(|(node, _)| !(taken.contains(node) && hidden.contains(node)));
+        let mut marks = written.filter_map(|(_, word)| marked(word));
         let mut nodes = forms.iter().flat_map(|&form| form..tree.end(form));
         let [to_the_model, by_the_rules] = &self.sights;
         marks.any(|(_, mark, _)| !is_reached(mark))
@@ -1962,8 +1972,9 @@ impl<'a> Within<'_, '_, 'a> {
             Some(why) => why == Why::Hidden,
             None => self.sight.unsure && !self.is_taken(first, None),
         };
-        out.has_a_fault |=
-            is_sought && !is_prefixed(first) && self.many && self.is_behind_an_island(first);
+        if is_sought && !is_prefixed(first) && self.many && self.is_behind_an_island(first) {
+            out.misread.insert(node);
+        }
         if let Some(why) = why {
             let mark = Unseen {
                 why,
