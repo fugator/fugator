@@ -180,21 +180,23 @@ GPU (GPU-61).
 gives the weighted mean of what they give (FADE-17); with a `:time` the weights are state of the `xfade`
 (FADE-29). A `retain` keeps an element that is missing from its list for its time (FADE-43, FADE-47).
 
-**Islands.** Each island has a clock (ISLAND-10, ISLAND-20 to ISLAND-23) and state of its own (ISLAND-19).
-A run takes the ticks of all islands in the order of their begin (ISLAND-01) and ends with the last tick
-of `main`. A message lies at its output until every island is past the tick that could read it; a tick
-finds by the clock what is delivered to it (ISLAND-03, ISLAND-08, ISLAND-32, ISLAND-33) and reads it as
-PORT-03 to PORT-09 say. An event keeps where its message stands among those of all islands, also through a
-`for-each` (EACH-03), and by that `merge` leads events together (EACH-33). A port carries numbers, `Bool`,
-texts, times, records, enums and lists of them (PORT-17). The effects of a tick are the messages `main` sends
-to its outputs (EFFECT-01, PORT-32), in the order EFFECT-14 and EFFECT-15 name. `show` is an island at 120
-Hz (PORT-27) that sends what the faders and triggers do (SRC-09 to SRC-19). What happens there comes in
-with the recording (ADR-0053 sentence 5), also what a block says in its lines `;; @` (ADR-0091):
-`Recording::of_block` takes them up, and without it they are comments. A time is a whole number of units
-(TIME-01, TIME-02), and what `seconds` and `cycle` give is rounded once from the exact fraction (TIME-10,
-TIME-12). So is each step of a `time-scaled` (STATE-49). A time that the engine counts and a program sees stays at the
-bound of its type (TIME-49); what an operator counts only for itself has 128 bits. A call site (RAND-02) is found before
-the run, the way of calls to it in the tick.
+**Islands.** Each island has a clock (ISLAND-10, ISLAND-20 to ISLAND-23) and state of its own (ISLAND-19). A run takes
+the ticks of all islands in the order of their begin (ISLAND-01) and ends with the last tick of `main`. A message lies
+at its output until every island is past the tick that could read it; a tick finds by the clock what is delivered to
+it (ISLAND-03, ISLAND-08, ISLAND-32, ISLAND-33) and reads it as PORT-03 to PORT-09 say. An event keeps where its
+message stands among those of all islands, also through a `for-each` (EACH-03), and by that `merge` leads events
+together (EACH-33). A port carries numbers, `Bool`, texts, times, records, enums and lists of them (PORT-17). The
+effects of a tick are the messages `main` sends to its outputs (EFFECT-01, PORT-32), in the order EFFECT-14 and
+EFFECT-15 name. `show` is an island at 120 Hz (PORT-27) that sends what the faders and triggers do (SRC-09 to SRC-19).
+What happens there comes in with the recording (ADR-0053 sentence 5), also what a block says in its lines `;; @`
+(ADR-0091): `Recording::of_block` takes them up, and without it they are comments. A time is a whole number of units
+(TIME-01, TIME-02), and what `seconds` and `cycle` give is rounded once from the exact fraction (TIME-10, TIME-12). So
+is each step of a `time-scaled` (STATE-49). What the language counts itself, from `wait` to `playhead`, counts the
+whole time since the tick that the island has computed last, and only `tick-dt` and what is computed with it goes by
+the time that `:max-dt` cuts off (LAG-14); a swap to another `:tick` leaves such a gap, too, and what is left of it
+behind a step counts in the next tick (LAG-13, LAG-16). A time that the engine counts and a program sees stays at the
+bound of its type (TIME-49); what an operator counts only for itself has 128 bits. A call site (RAND-02) is found
+before the run, the way of calls to it in the tick.
 
 **Days and times of day.** A `WallTime`, a `Date` and a `TimeOfDay` are whole numbers of microseconds or days
 (TIME-21), and `src/civil.rs` counts them as the Gregorian calendar does. A line `;; @ k wall-clock t` sets
