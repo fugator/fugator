@@ -95,6 +95,14 @@ pool, and a raster once the CPU reads one of its texels (`../README.md`). At 192
 passes with a `prev` moves 8.3 MB in each tick, the value of `main`, where it moved 58 MB up and as many back
 while each raster came to the CPU. `Gpu::travelled` counts them.
 
+All passes of a tick go to the GPU together, at the latest when the tick ends: the CPU loses time each time that it hands
+work over, and more each time that it waits. It does both earlier only where it has to know something before it can go on:
+the texels of a raster that it reads itself, such as those for a `sum`, what a pass for a pool gives, whether a drawing with a
+`:fragment` or a mark of the program needs the CPU, and whether a number is not finite in a cell whose name the tick reads
+(FINITE-16). So a chain of rasters goes over once in a tick, and once more for each raster with a `prev` whose name something
+reads. `Gpu::handed_over` counts it. Where more than 64 MiB lie ready to go up, the work goes over without a wait, so that
+their buffers are free again. That the GPU went or found no memory for a pass shows only then, still in the same tick.
+
 A picture of a file, a film or a camera goes up as it came, in the two bytes of binary16 for a number, and only those of
 its four channels that a pass reads; a shader makes words of them there. It goes up once, however many passes read it, in
 this tick or, with `prev` or because it stays, in a later one. So a picture of 1920 × 1080 texels takes 16.6 MB, where the

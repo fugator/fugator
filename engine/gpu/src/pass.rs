@@ -4,11 +4,11 @@ use std::any::Any;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use fugator::kernel::{Beyond, Channel, Computed, Refusal, Slice, There};
+use fugator::kernel::{Channel, Computed, Refusal, Slice, There};
 use wgpu::BufferUsages;
 
 use crate::came;
-use crate::card::{Card, Lent, OnTheCard, lanes_of, texels_of};
+use crate::card::{Card, OnTheCard, Words, lanes_of, texels_of};
 use crate::gpu::{Error, slice};
 use crate::lanes::{Kind, Lanes};
 
@@ -25,8 +25,10 @@ pub(crate) struct Pass<'a> {
     /// The types of the words that it gives for each lane: the first of all lanes come first.
     pub(crate) results: &'a [Kind],
     /// How many words it says for all lanes together, which it finds as 0: the first one, of numbers that stay there, what
-    /// of them is not finite, as [`Beyond`] numbers it.
+    /// of them is not finite, as [`There::beyond`] reads it.
     pub(crate) together: usize,
+    /// Whether the CPU asks at once what it says, and waits for it. Else it does so once it needs that.
+    pub(crate) asks: bool,
     /// Whether the results stay on the device.
     pub(crate) stay: bool,
 }
@@ -37,7 +39,7 @@ impl Card {
         bytes > limits.max_storage_buffer_binding_size || bytes > limits.max_buffer_size
     }
 
-    /// The results of a pass, and what it says for all lanes together.
+    /// The results of a pass, and what it says for all lanes together where that is asked for at once.
     pub(crate) fn run(self: &Arc<Card>, pass: Pass<'_>) -> Result<(Results, Vec<u32>), Error> {
         self.ask(|| self.pass(pass))
     }
@@ -48,16 +50,21 @@ impl Card {
         let ends = pass.rasters.iter().map(|(of, first)| first + of.len());
         let given = 4 * ends.fold(pass.given.len(), usize::max) as u64;
         let bytes = 4 * (lanes as u64).saturating_mul(results.len() as u64);
-        let more = 4 * (pass.together as u64 + 1);
         let too_large = [given, bytes].map(|bytes| self.is_too_large(bytes));
-        let read_back = bytes.saturating_add(more) > device.limits().max_buffer_size;
-        let groups =
-            groups(device, pass.groups).filter(|_| !read_back && !too_large.contains(&true));
+        let groups = groups(device, pass.groups).filter(|_| !too_large.contains(&true));
         let (across, down) = groups.ok_or(Error::TooLarge)?;
-        let mut work = device.create_command_encoder(&Default::default());
-        let to_read = BufferUsages::STORAGE | BufferUsages::COPY_DST;
-        let there = self.lend(to_read, given)?;
-        self.write_words(&there, pass.given);
+        let mut rasters = pass.rasters.iter();
+        let is_filled = rasters.any(|(of, _)| !matches!(of, Slice::There(_)));
+        let usage = BufferUsages::STORAGE | BufferUsages::COPY_DST;
+        let there = match is_filled {
+            true => self.lend_to_fill(usage, given)?,
+            false => self.lend(usage, given)?,
+        };
+        // The first words come by a buffer of their own, so that this large one can be the one of the pass before.
+        let head = BufferUsages::COPY_SRC | BufferUsages::COPY_DST;
+        let head = self.lend_to_fill(head, 4 * pass.given.len() as u64)?;
+        self.write_words(&head, pass.given);
+        let mut copies = vec![(&*head, 0, 0, pass.given.len())];
         for &(of, first) in pass.rasters {
             let Slice::There(of) = of else {
                 self.write(&there, first, of);
@@ -65,63 +72,65 @@ impl Card {
             };
             let of = of.as_any().downcast_ref::<OnTheCard>();
             let of = of.expect("others were read before");
-            let (from, to) = (4 * of.first as u64, 4 * first as u64);
-            work.copy_buffer_to_buffer(&of.result, from, &there, to, 4 * of.len as u64);
+            copies.push((of.result.buffer()?, of.first, first, of.len));
         }
-        let computed = BufferUsages::STORAGE | BufferUsages::COPY_SRC;
-        let result = self.lend(computed, bytes)?;
-        let said = self.lend(computed | BufferUsages::COPY_DST, more)?;
-        self.write_words(&said, &vec![0; pass.together]);
-        // The shader counts its lanes by how much it gets.
-        let sizes = [given, bytes, more - 4];
-        let entries = [&there, &result, &said];
-        let entries = [0, 1, 2].map(|k| wgpu::BindGroupEntry {
-            binding: k as u32,
-            resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                buffer: entries[k],
-                offset: 0,
-                size: wgpu::BufferSize::new(sizes[k]),
-            }),
-        });
-        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("kernel"),
-            layout: &self.layout,
-            entries: &entries,
-        });
+        let result = self.lend(BufferUsages::STORAGE | BufferUsages::COPY_SRC, bytes)?;
         let pipeline = self.pipeline(&pass.shader);
-        {
+        let said = self.add_a_pass(pass.together, |work, said| {
+            for (of, from, to, words) in copies {
+                let [from, to, bytes] = [from, to, words].map(|words| 4 * words as u64);
+                work.copy_buffer_to_buffer(of, from, &there, to, bytes);
+            }
+            // The shader counts its lanes by how much it gets.
+            let entries = [
+                (&*there, given),
+                (&*result, bytes),
+                (said, 4 * pass.together as u64),
+            ];
+            let entries = [0, 1, 2].map(|k| wgpu::BindGroupEntry {
+                binding: k as u32,
+                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                    buffer: entries[k].0,
+                    offset: 0,
+                    size: wgpu::BufferSize::new(entries[k].1),
+                }),
+            });
+            let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("kernel"),
+                layout: &self.layout,
+                entries: &entries,
+            });
             let mut pass = work.begin_compute_pass(&Default::default());
             pass.set_pipeline(&pipeline);
             pass.set_bind_group(0, &group, &[]);
             pass.dispatch_workgroups(across, down, 1);
-        }
-        let of_all =
-            |words: &[[u8; 4]]| words.iter().map(|&word| u32::from_le_bytes(word)).collect();
+        })?;
+        self.is_filled(head.size() + if is_filled { there.size() } else { 0 });
+        let of_all = || said.words.get().expect("the device has done it").clone();
         if pass.stay {
-            let said: Vec<u32> = self.answer(work, &[(&said, 0, pass.together)], of_all)?;
-            let result = Rc::new(result);
-            let beyond = match said[0] {
-                0 => Beyond::Nothing,
-                1 => Beyond::Some,
-                _ => Beyond::Never,
-            };
+            if pass.asks {
+                self.answer(&[], |_| ())?;
+            }
+            let words = if pass.asks { of_all() } else { Vec::new() };
+            let result = Rc::new(Words {
+                there: result,
+                said,
+            });
             let results = results.iter().enumerate().map(|(k, &kind)| OnTheCard {
+                card: Arc::clone(self),
                 result: Rc::clone(&result),
                 first: k * lanes,
                 len: lanes,
                 kind,
-                beyond,
             });
-            return Ok((Results::There(results.collect()), said));
+            return Ok((Results::There(results.collect()), words));
         }
-        let words = lanes * results.len();
-        let from = [(&*result, 0, words), (&*said, 0, pass.together)];
-        self.answer(work, &from, |all| {
-            let (words, said) = all.split_at(words);
+        let results = self.answer(&[(&result, 0, lanes * results.len())], |words| {
             let results = results.iter().zip(words.chunks(lanes));
             let results = results.map(|(&kind, words)| lanes_of(kind, words));
-            (Results::Here(results.collect()), of_all(said))
-        })
+            Results::Here(results.collect())
+        })?;
+        Ok((results, of_all()))
     }
 
     /// The texels of those rasters that lie on another device or have come from outside, each with its place among these.
@@ -150,8 +159,10 @@ impl Card {
     /// A channel of a picture that came from outside, on this card. It goes there once, as it came, for all kernels that
     /// read it.
     fn of_a_picture(self: &Arc<Card>, channel: &Channel) -> Result<OnTheCard, Refusal> {
-        let kept = channel.kept().and_then(|kept| kept.downcast::<Lent>().ok());
-        let result = match kept.filter(|kept| kept.is_on(self)) {
+        let kept = channel
+            .kept()
+            .and_then(|kept| kept.downcast::<Words>().ok());
+        let result = match kept.filter(|kept| kept.is_on(self) && !kept.are_gone()) {
             Some(kept) => kept,
             None => {
                 let made = self.ask(|| came::unpacked(self, channel.halves()));
@@ -161,11 +172,11 @@ impl Card {
             }
         };
         Ok(OnTheCard {
+            card: Arc::clone(self),
             result,
             first: 0,
             len: channel.len(),
             kind: Kind::Float,
-            beyond: Beyond::Nothing,
         })
     }
 }

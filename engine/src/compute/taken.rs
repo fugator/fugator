@@ -53,7 +53,7 @@ impl How {
     /// Which of the texels on a device go.
     fn goes(self) -> Goes {
         match self {
-            How::Taken => Goes::NotFinite,
+            How::Taken | How::Begun => Goes::NotFinite,
             How::Filled | How::Settled => Goes::Never,
         }
     }
@@ -553,7 +553,7 @@ fn has_one(how: How, data: &Data, lanes: Option<&[usize]>) -> bool {
         }
         Data::Away(of) => {
             let least = match how {
-                How::Taken => Beyond::Some,
+                How::Taken | How::Begun => Beyond::Some,
                 How::Filled | How::Settled => Beyond::Never,
             };
             of.there().kind() == Kind::Float && of.there().beyond() >= least

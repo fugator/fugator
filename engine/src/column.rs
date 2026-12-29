@@ -17,7 +17,7 @@ mod bytes;
 use std::borrow::Cow;
 use std::cell::{OnceCell, RefCell};
 use std::cmp::Ordering;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash;
 use std::ops::Range;
 use std::rc::{Rc, Weak};
@@ -127,20 +127,34 @@ impl Away {
         }
     }
 
-    /// Brings them to the CPU, where they do not lie there yet.
-    fn bring(&self) -> Result<(), &'static str> {
-        if self.here.get().is_none() {
-            let texels = match self.there.as_any().downcast_ref::<Channel>() {
-                Some(channel) => Data::Float(channel.row()),
-                None => Data::of_a_kernel(self.there.read().map_err(|_| LOST)?),
-            };
-            let texels = match &self.cases {
-                Some(names) => Data::without_payload(names, texels.numbers_of_cases()),
-                None => texels,
-            };
-            self.here.get_or_init(|| texels);
+    /// Brings all of these to the CPU that do not lie there yet: at once, as the CPU waits for the device each time.
+    fn bring(all: &[&Away]) -> Result<(), &'static str> {
+        let mut met = HashSet::new();
+        let are_missing =
+            |of: &&&Away| of.here.get().is_none() && met.insert(std::ptr::from_ref(**of));
+        let (channels, others): (Vec<&Away>, Vec<&Away>) = all
+            .iter()
+            .filter(are_missing)
+            .partition(|of| of.there.as_any().is::<Channel>());
+        for of in channels {
+            let channel = of.there.as_any().downcast_ref::<Channel>();
+            of.has_come(Data::Float(channel.expect("it is one").row()));
+        }
+        if let Some(first) = others.first() {
+            let there: Vec<_> = others.iter().map(|of| &of.there).collect();
+            let texels = first.there.read_all(&there).map_err(|_| LOST)?;
+            for (of, texels) in others.iter().zip(texels) {
+                of.has_come(Data::of_a_kernel(texels));
+            }
         }
         Ok(())
+    }
+
+    fn has_come(&self, texels: Data) {
+        self.here.get_or_init(|| match &self.cases {
+            Some(names) => Data::without_payload(names, texels.numbers_of_cases()),
+            None => texels,
+        });
     }
 }
 
@@ -2254,14 +2268,21 @@ fn size(parts: &[Data]) -> usize {
 impl Data {
     /// Brings these to the CPU, the texels of a raster, for whoever reads them there.
     pub(crate) fn bring(&self) -> Result<(), &'static str> {
+        let mut away = Vec::new();
+        self.find_away(&mut away);
+        Away::bring(&away)
+    }
+
+    /// Finds what of these texels lies on a device or came from outside.
+    fn find_away<'d>(&'d self, away: &mut Vec<&'d Away>) {
         match self {
-            Data::Away(of) => of.bring(),
-            Data::Record(of) => of.fields.iter().try_for_each(Data::bring),
+            Data::Away(of) => away.push(of),
+            Data::Record(of) => of.fields.iter().for_each(|part| part.find_away(away)),
             Data::Case(of) => {
-                let mut parts = of.payloads.iter().flat_map(|(_, payload)| payload);
-                parts.try_for_each(Data::bring)
+                let parts = of.payloads.iter().flat_map(|(_, payload)| payload);
+                parts.for_each(|part| part.find_away(away));
             }
-            _ => Ok(()),
+            _ => {}
         }
     }
 
@@ -2269,24 +2290,45 @@ impl Data {
     /// [`Data::value`]. Columns share the elements of their lists: each is asked for once, and those of no
     /// list here stay.
     pub(crate) fn bring_in(&self, lanes: &[bool]) -> Result<(), &'static str> {
+        let mut away = Vec::new();
+        self.find_away_in(lanes, &mut away);
+        Away::bring(&away)
+    }
+
+    /// Whether texels of the rasters in the values of these lanes lie on a device or came from outside, also those that the
+    /// CPU has as well.
+    pub(crate) fn has_away(&self, lanes: &[bool]) -> bool {
+        let mut away = Vec::new();
+        self.find_away_in(lanes, &mut away);
+        !away.is_empty()
+    }
+
+    fn find_away_in<'d>(&'d self, lanes: &[bool], away: &mut Vec<&'d Away>) {
         if !self.holds_rasters() {
-            return Ok(());
+            return;
         }
-        let of_lists = |of: &Lists| of.of.bring_in(&of.elements_of(lanes));
+        let mut of_lists = |of: &'d Lists| of.of.find_away_in(&of.elements_of(lanes), away);
         match self {
-            Data::Raster(of) => {
-                let mut of = of.iter().zip(lanes).filter(|&(_, &here)| here);
-                of.try_for_each(|(raster, _)| raster.texels().bring())
-            }
-            Data::Record(of) => of.fields.iter().try_for_each(|part| part.bring_in(lanes)),
-            Data::Case(of) => of.payloads.iter().try_for_each(|(number, payload)| {
-                let cases = of.case.iter().zip(lanes);
-                let lanes: Vec<bool> = cases.map(|(case, &here)| here && case == number).collect();
-                payload.iter().try_for_each(|part| part.bring_in(&lanes))
-            }),
             Data::List(of) => of_lists(of),
             Data::Pool(of) => of_lists(&of.values),
-            _ => Ok(()),
+            Data::Raster(of) => {
+                let of = of.iter().zip(lanes).filter(|&(_, &here)| here);
+                of.for_each(|(raster, _)| raster.texels().find_away(away));
+            }
+            Data::Record(of) => {
+                let parts = of.fields.iter();
+                parts.for_each(|part| part.find_away_in(lanes, away));
+            }
+            Data::Case(of) => {
+                for (number, payload) in &of.payloads {
+                    let cases = of.case.iter().zip(lanes);
+                    let lanes: Vec<bool> =
+                        cases.map(|(case, &here)| here && case == number).collect();
+                    let parts = payload.iter();
+                    parts.for_each(|part| part.find_away_in(&lanes, away));
+                }
+            }
+            _ => {}
         }
     }
 

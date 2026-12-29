@@ -113,6 +113,11 @@ impl Gpu {
         self.card.travelled()
     }
 
+    /// How many times it was given work so far.
+    pub fn handed_over(&self) -> u64 {
+        self.card.handed_over()
+    }
+
     /// The name of the device and of its driver.
     pub fn name(&self) -> String {
         let info = &self.info;
@@ -168,6 +173,7 @@ impl Gpu {
             lanes,
             results: &[kind],
             together: 1,
+            asks: true,
             stay: false,
         })?;
         match results {
@@ -193,6 +199,7 @@ impl Gpu {
             lanes,
             results: &[Kind::Float],
             together: 1,
+            asks: true,
             stay: false,
         });
         let (results, _) = passed.expect("the GPU computes them");
@@ -225,7 +232,7 @@ impl Gpu {
             let card = Arc::clone(&self.card);
             let shader = shader.to_string();
             let text = shader.clone();
-            let work = move || card.ask(|| Ok(card.compiled(&text)));
+            let work = move || card.ask_beside(|| Ok(card.compiled(&text)));
             let thread = thread::Builder::new().spawn(work);
             // Without a thread it is compiled where it is needed.
             let Ok(thread) = thread else {
@@ -278,10 +285,11 @@ impl Gpu {
             lanes,
             results: &results.collect::<Vec<_>>(),
             together: 1 + of.asks().len(),
+            asks: !stay || !of.asks().is_empty(),
             stay,
         });
         let (results, said) = passed.map_err(refused)?;
-        let needed = said[1..].iter().map(|&said| said != 0).collect();
+        let needed = said.iter().skip(1).map(|&said| said != 0).collect();
         let texels = results.computed();
         Ok(Kept { texels, needed })
     }
@@ -351,6 +359,8 @@ impl Gpu {
             lanes,
             results: &kinds,
             together: 1,
+            // Where it says that the CPU has to draw, that comes now.
+            asks: true,
             stay: true,
         });
         let (results, said) = passed.map_err(refused)?;
@@ -407,6 +417,10 @@ impl Device for Gpu {
 
     fn takes_channels(&self) -> bool {
         true
+    }
+
+    fn end_a_tick(&mut self) -> Result<(), String> {
+        self.card.catch_up()
     }
 }
 

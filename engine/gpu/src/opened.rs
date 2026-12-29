@@ -112,6 +112,11 @@ impl Device for Told {
     fn takes_channels(&self) -> bool {
         self.gpu.takes_channels()
     }
+
+    fn end_a_tick(&mut self) -> Result<(), String> {
+        let ended = self.gpu.end_a_tick();
+        ended.inspect_err(|why| self.teller.lost(why))
+    }
 }
 
 /// Texels on such a GPU.
@@ -132,6 +137,11 @@ impl There for ToldThere {
 
     fn read(&self) -> Result<Texels, String> {
         self.there.read().inspect_err(|why| self.teller.lost(why))
+    }
+
+    fn read_all(&self, all: &[&Rc<dyn There>]) -> Result<Vec<Texels>, String> {
+        let read = self.there.read_all(all);
+        read.inspect_err(|why| self.teller.lost(why))
     }
 
     fn beyond(&self) -> Beyond {

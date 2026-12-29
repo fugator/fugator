@@ -113,7 +113,7 @@ impl InBytes for Data {
             Data::OscMessage(of) => puts(22, of, out),
             // The next start has them on the CPU, and what computes there brings them to the device again.
             Data::Away(of) => {
-                Away::bring(of)?;
+                Away::bring(&[of])?;
                 self.here().puts(out)
             }
         }
