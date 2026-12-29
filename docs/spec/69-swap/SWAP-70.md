@@ -156,20 +156,16 @@ Ein Interface nimmt seine Methoden mit. `zaehler` verlangt danach dasselbe `Zahl
   (let [n (+ (prev n 0) (zahl s))] n))
 ```
 
-Steht dort, wo es war, jetzt ein Operator mit dem Namen einer seiner Methoden, bleibt jeder, was er ist. Zwei Module tauschen hier, und `(y/zahl t)` zählt weiter:
+Steht dort, wo es war, jetzt ein Operator mit dem Namen einer seiner Methoden, ist er trotzdem ein neuer. `(x/zahl t)` rechnet weiter wie zuvor, und der Operator in `a` beginnt:
 
-```fuga clean value=[3|2],[6|6],[9|12],[12|20],[15|30]
+```fuga clean value=[3|1],[6|2],[9|6],[12|14]
 (module haupt)
 (use a :as x)
-(use b :as y)
-(let [t (+ (prev t 0) 1)] [(x/zahl t) (y/zahl t)])
+(let [t (+ (prev t 0) 1)] [(x/zahl t) t])
 ;; ---
 (module a)
 (definterface Zahl [t] (zahl [(x t)] -> Int))
 (instance Zahl Int (zahl [x] (* 3 x)))
-;; ---
-(module b)
-(defop zahl [(x Int)] -> Int (let [n (+ (prev n 0) (* 2 x))] n))
 ;; === swap 2
 (module haupt)
 (use b :as x)

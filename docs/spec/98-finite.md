@@ -61,7 +61,7 @@ Eine Zelle ist, was etwas in den nächsten Tick trägt: ein Name, auf den ein `p
 
 ![[FINITE-10]]
 
-![[FINITE-29]]
+![[NR-254]]
 
 ![[FINITE-11]]
 

@@ -455,6 +455,135 @@ Jeder nimmt nur einen, damit auch für die anderen einer bleibt. `(z/zaehler 100
 (defop mal [(x Int)] -> Int (* 1 x))
 ```
 
+Es kommt nicht darauf an, wer zuerst wählt. Der aus `o` kann der aus `r` oder der aus `s` sein, der aus `p` der aus `s` oder der aus `t` und der aus `q` wieder der aus `r` oder der aus `s`. Dem aus `p` bleibt also nur der aus `t`:
+
+```fuga clean value=[1|10|100],[2|20|200],[3|30|300],[3|300|30]
+(module haupt)
+(use o :as x)
+(use p :as y)
+(use q :as z)
+[(x/zaehler 1) (y/zaehler 10) (z/zaehler 100)]
+;; ---
+(module a)
+(defop mal [(x Int)] -> Int (* 1 x))
+;; ---
+(module b)
+(defop mal [(x Int)] -> Int (* 1 x))
+;; ---
+(module o)
+(use a)
+(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) (mal s))] n))
+;; ---
+(module p)
+(use b)
+(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) (mal s))] n))
+;; ---
+(module q)
+(use a)
+(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) (mal s))] n))
+;; === swap 3
+(module haupt)
+(use r :as x)
+(use s :as y)
+(use t :as z)
+[(x/zaehler 0) (y/zaehler 0) (z/zaehler 0)]
+;; ---
+(module a)
+(defop mal [(x Int)] -> Int (* 3 x))
+;; ---
+(module b)
+(defop mal [(x Int)] -> Int (* 5 x))
+;; ---
+(module d)
+(defop mal [(x Int)] -> Int (* 1 x))
+;; ---
+(module r)
+(use a)
+(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) (mal s))] n))
+;; ---
+(module s)
+(use d)
+(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) (mal s))] n))
+;; ---
+(module t)
+(use b)
+(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) (mal s))] n))
+```
+
+Bleibt einem so kein Platz, gilt für ihn wieder der Name. Der aus `o` und der aus `r` können nur der aus `n` sein, und einer von ihnen ist es; `r` hat auch in Fassung B einen `zaehler`, und dort zählt der andere weiter:
+
+```fuga clean value=[1|10|100],[2|20|200],[3|30|300],[30|3|300]
+(module haupt)
+(use m :as x)
+(use o :as y)
+(use r :as z)
+[(x/zaehler 1) (y/zaehler 10) (z/zaehler 100)]
+;; ---
+(module c)
+(defop mal [(x Int)] -> Int (* 1 x))
+;; ---
+(module d)
+(defop mal [(x Int)] -> Int (* 1 x))
+;; ---
+(module m)
+(use c)
+(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) (mal s))] n))
+;; ---
+(module o)
+(use d)
+(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) (mal s))] n))
+;; ---
+(module r)
+(use d)
+(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) (mal s))] n))
+;; === swap 3
+(module haupt)
+(use n :as x)
+(use p :as y)
+(use r :as z)
+[(x/zaehler 0) (y/zaehler 0) (z/zaehler 0)]
+;; ---
+(module a)
+(defop mal [(x Int)] -> Int (* 1 x))
+;; ---
+(module c)
+(defop mal [(x Int)] -> Int (* 4 x))
+;; ---
+(module n)
+(use a)
+(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) (mal s))] n))
+;; ---
+(module p)
+(use c)
+(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) (mal s))] n))
+;; ---
+(module r)
+(use c)
+(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) (mal s))] n))
+```
+
+Steht der gewanderte in Fassung B in zwei Modulen, ist es der, den das Programm aufruft:
+
+```fuga clean value=1,2,3,13,23
+(module haupt)
+(use a)
+(zaehler 1)
+;; ---
+(module a)
+(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) s)] n))
+;; === swap 3
+(module haupt)
+(use c)
+(use b :as andere)
+(zaehler 10)
+;; ---
+(module b)
+(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) s)] n))
+;; ---
+(module c)
+(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) s)] n))
+```
+
 „Sein Code ist unverändert, solange seine Namen dasselbe meinen“ (ebenda). In `b` steht `zaehler` mit demselben Text wie in `a`, aber `mal` meint dort ein anderes. Es ist ein anderer Operator, die Zelle ist verloren ([[SWAP-12]]), und ohne `confirm` lehnt der Swap ab:
 
 ```fuga clean value=1,2,3,4,5
@@ -579,24 +708,36 @@ def type_forms(trees):
     return {t.items[1].text: t for t in trees if is_call(t) and t.items[0].text in ('defrecord', 'defenum', 'definterface')}
 
 
+def takes_one(x, fits, took, asked):
+    """Gives x one of those it fits, which nobody else has: took says who has which. One that is taken x gets where who has it
+    finds another, so that as many as can get one. Did it get one?"""
+    for y in [y for y in fits[x] if y not in asked]:
+        asked.add(y)
+        if y not in took or takes_one(took[y], fits, took, asked):
+            took[y] = x
+            return True
+    return False
+
+
 def kin_of(a, b):
     """What the swap calls the definitions of A and of B that are the same with another name, by their names, in two turns: each
     whose code B has at a new place and not where it was, all of the same code alike, and each that is gone and that one other
-    module already had, with that one (SWAP-71). In the second turn, for the calls that are left, those of A whose name B still
-    has go by it."""
+    module already had, with that one (SWAP-71). In the second turn, for the calls that are left, those whose name the other
+    version has too go by it."""
     old, new = ({d.items[1].text: side.nodes[d.path] for d, own in side.facts.notes.get('defops', [])} | type_forms(side.trees) for side in (a, b))
     same = [pair for x, y in same_code(old, new) for pair in zip(names_given(old[x]), names_given(new[y]))]
     here = {n for form in new.values() for n in names_given(form)}
     went = [(x, y) for x, y in same if (x, x) not in same and (y, y) not in same]
     into = [(x, y) for x, y in same if x not in here and (y, y) in same and [v for v, _ in same].count(x) == 1]
-    fits, there = {}, {}
+    fits, took = {}, {}
     for x, y in sorted(went + into + [(y, y) for _, y in into]):
         fits.setdefault(x, []).append(y)
     called = {x: f'({min(v for v in fits if fits[v] == fits[x])})' for x in fits}
-    for x in sorted(fits, key=lambda x: len(fits[x])):              # who has the fewest to choose from comes first
-        there |= {y: called[x] for y in [y for y in fits[x] if y not in there][:1]}
-    there = {y: called[x] for x in fits for y in fits[x]} | there
-    return (called, there), ({x: name for x, name in called.items() if x not in here or (x, x) in same}, there)
+    for x in fits:
+        takes_one(x, fits, took, set())
+    there = {y: called[took.get(y, x)] for x in fits for y in fits[x]}
+    were = {n for form in old.values() for n in names_given(form)}
+    return (called, there), tuple({x: name for x, name in names.items() if x not in others or (x, x) in same} for names, others in ((called, here), (there, were)))
 
 
 def instances(p):
