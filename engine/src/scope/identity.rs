@@ -6,10 +6,12 @@ use std::collections::{HashMap, HashSet};
 
 use super::matching::name_of_a_pattern;
 use super::{CORE_FORMS, Role, Says, Scoped, Walk};
+use crate::effect::Goal;
 use crate::hints::value_place;
 use crate::identity::Maker;
 use crate::module::{self, Modules};
 use crate::part::FAULT;
+use crate::port::Owner;
 use crate::read::{Item, Tree, apart, is_of_a_hold};
 
 /// The reason to stop where no one sees whether a salt reads the place of a texel (box `salt-reads`).
@@ -79,6 +81,43 @@ pub(crate) fn of_random<'s>(tree: &Tree<'_>, scoped: &'s Scoped) -> Vec<&'s str>
     }
     let random = sites.into_iter().filter(|of| is_one(*of.0, &draws));
     random.map(|of| of.1.as_str()).collect()
+}
+
+/// The islands and the devices whose events, messages or other effects a tick puts in an order, `main` and `show` among them,
+/// each by its number: in the order in which it reads what they send at once (ISLAND-25, SRC-07).
+pub(crate) fn of_senders(tree: &Tree<'_>, scoped: &Scoped) -> Vec<usize> {
+    let outside = &scoped.outside;
+    let is_told = |_: usize, role: &Role| match role {
+        Role::Send { goal, .. } => !matches!(goal, Goal::Own(_) | Goal::Main(_)),
+        Role::Save { .. } | Role::Act => true,
+        _ => false,
+    };
+    let reaching = scoped.reaching(is_told);
+    let mut telling = Vec::new();
+    for &top in tree.tops() {
+        let owner = match scoped.roles[top] {
+            Role::Defop(_) | Role::Definition => continue,
+            Role::Island => outside.island_at(top).map(Owner::Island),
+            _ => Some(Owner::Main),
+        };
+        let mut inside = (top..scoped.ends[top]).map(|node| (node, &scoped.roles[node]));
+        let tells = inside.any(|(node, role)| match *role {
+            Role::Call { defop, .. } | Role::Bare { defop, .. } => reaching[defop],
+            ref role => is_told(node, role),
+        });
+        telling.extend(owner.filter(|_| tells));
+    }
+    let islands = (0..outside.islands.len()).map(Owner::Island);
+    let devices = (0..outside.sources.devices.len()).map(Owner::Device);
+    let all = [Owner::Main, Owner::Show].into_iter();
+    let all: Vec<Owner> = all.chain(islands).chain(devices).collect();
+    let sends = |owner: Owner| {
+        let mut outputs = outside.outputs.iter();
+        outputs.any(|of| of.events && of.owner == owner) || telling.contains(&owner)
+    };
+    let mut senders: Vec<usize> = (0..all.len()).filter(|&k| sends(all[k])).collect();
+    senders.sort_by_key(|&k| outside.name_of(all[k]));
+    senders
 }
 
 /// The call site of each call of `random`, `new-id` and an operator of the program, and of each bare name of such an

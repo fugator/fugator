@@ -291,31 +291,65 @@ fn it_says_that_random_gives_other_numbers() {
     );
 }
 
-/// TEXT-06: the text of a value says the name of its case.
+/// TEXT-08: the text of a value says the name of its case.
 #[test]
 fn it_says_that_a_text_has_the_new_name() {
     let mode =
         "(defenum Mode (»Day) (Night))\n(defenum Other (Up) (Down))\n(let [m (»Day)] (str m))";
     becomes_beside(mode, "Day", "Noon", &[Beside::Text]);
+    becomes_beside(
+        &mode.replace("(str m)", "(|> m (str \"!\"))"),
+        "Day",
+        "Noon",
+        &[Beside::Text],
+    );
     becomes(&mode.replace('»', "").replace("Up", "»Up"), "Up", "Top");
     becomes(&mode.replace("(str m)", "(is m »Day)"), "Day", "Noon");
 }
 
-/// ISLAND-25: what several islands send to the same place at once comes in the order of their names.
+/// ISLAND-25, SRC-07: a tick reads what islands and devices send at once in the order of their names.
 #[test]
-fn it_says_that_islands_come_in_another_order() {
-    let two = "(Trigger go)\n(defisland »b :tick 60 (when (rising true) (send (Unit) -> go)))\n\
-               (defisland c :tick 60 (when (rising true) (send (Unit) -> go)))\n(trigger go)";
+fn it_says_that_what_comes_at_once_has_another_order() {
+    let two = "(defisland »b :tick 60 :out [(e (Events Int))] (send 1 -> e))\n\
+               (defisland c :tick 60 :out [(e (Events Int))] (send 2 -> e))\n\
+               (merge (port »b e) (port c e))";
     becomes_beside(two, "b", "d", &[Beside::Order]);
     becomes(two, "b", "a");
-    becomes(
-        &two.replace(
-            "(rising true) (send (Unit) -> go)))\n(def",
-            "false (nothing)))\n(def",
-        ),
-        "b",
-        "d",
-    );
+    // A value has no order among others.
+    let values = two.replace("(e (Events Int))", "(e Int :init 0)");
+    becomes(&values.replace("merge", "+"), "b", "d");
+    let devices = "(OscIn »b :port 9000 :out [(e (Events Int) :at \"/x\")])\n\
+                   (OscIn c :port 9001 :out [(e (Events Int) :at \"/x\")])\n\
+                   (merge (port »b e) (port c e))\n;; @ 1 »b e 1\n;; @ 1 c e 2";
+    becomes_beside(devices, "b", "d", &[Beside::Order]);
+    becomes(devices, "b", "a");
+    // The show is one of them.
+    let show = "(Trigger go)\n(OscIn »b :port 9000 :out [(e (Events Unit) :at \"/x\")])\n\
+                (merge (port »b e) (port show go))";
+    becomes_beside(show, "b", "z", &[Beside::Order]);
+    becomes(show, "b", "c");
+    // Also where an operator sends it.
+    let lines = "(defrecord R (n Int))\n(CsvLog log :file \"x.csv\" :type R)\n\
+                 (defop say [(k Int)] -> Unit (send (R :n k) -> log))\n\
+                 (defisland »b :tick 60 (say 1))\n(defisland c :tick 60 (say 2))\n1";
+    becomes_beside(lines, "b", "d", &[Beside::Order]);
+    becomes(&lines.replace("60 (say 2)", "60 (nothing)"), "b", "d");
+}
+
+/// Where the engine stops at something of the program, it cannot look for any of that.
+#[test]
+fn it_says_that_it_does_not_know() {
+    // Unicode 14.0 does not know the second name (box `unicode`).
+    let text = "(let [»a (random) \u{378} 2] »a)";
+    becomes_beside(text, "a", "b", &[Beside::Unknown]);
+}
+
+/// An error in the same line cannot hide that a place stays behind.
+#[test]
+fn an_error_hides_no_place() {
+    let text =
+        "(defrecord Ball (»x Float))\n(let [b (Ball :x 1.0)] [(with b :x 2.0) (with b :q 3.0)])";
+    refuses(text, "z", Refusal::Read("x".to_string()));
 }
 
 /// DEVICE-02, DEVICE-04, FILE-53, FILE-77: what comes in or goes out is told by a name of the program.

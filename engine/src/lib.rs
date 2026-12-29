@@ -906,19 +906,43 @@ fn findings_of(program: &Program<'_>) -> Option<Vec<Finding>> {
     Some(found)
 }
 
-/// The same, and beside it where the numbers of `random` in the program come from ([`scope::identity::of_random`]).
-fn findings_and_places(program: &Program<'_>) -> Option<(Vec<Finding>, Vec<String>)> {
+/// What hangs on the names of a program, beside what the checker finds in it.
+#[derive(Default)]
+struct Named {
+    findings: Vec<Finding>,
+    /// There is an error, or what may be one, and it can hide another one in its line.
+    hides: bool,
+    /// Where the numbers of `random` come from ([`scope::identity::of_random`]).
+    places: Vec<String>,
+    /// In which order a tick reads what comes at once ([`scope::identity::of_senders`]).
+    senders: Vec<usize>,
+}
+
+/// Says this of a program of one version, without computing anything; none where the engine cannot say all of it.
+fn named(program: &Program<'_>) -> Option<Named> {
     let tree = match read_as_far(program.text).ok()? {
         Ok(tree) => tree,
-        Err(finding) => return Some((vec![finding], Vec::new())),
+        Err(finding) => {
+            let findings = vec![finding];
+            return Some(Named {
+                hides: true,
+                findings,
+                ..Named::default()
+            });
+        }
     };
     let pairs = apart::Names::of(&tree);
     let tree = tree.with_pairs_apart(&pairs);
     let written = module::read(program.text, &tree, None).ok()?;
     let version = version(Given::new(*program), &tree, &written, None).ok()?;
     let places = scope::identity::of_random(&version.tree, &version.scoped);
-    let places = places.into_iter().map(str::to_string).collect();
-    Some((version.checked.findings, places))
+    let is_open = version.checked.open.is_some() || version.scoped.leaves_a_lamp_open;
+    Some(Named {
+        hides: is_open || version.checked.findings.iter().any(Finding::is_error),
+        places: places.into_iter().map(str::to_string).collect(),
+        senders: scope::identity::of_senders(&version.tree, &version.scoped),
+        findings: version.checked.findings,
+    })
 }
 
 /// Gives what the checker finds in such a program, and then writes what it knows of the expressions that stand at these

@@ -598,6 +598,8 @@ impl Text {
                 let others: Vec<&str> = others.into_iter().map(title).collect();
                 let says = format!("{ALONE} {}", others.join(", "));
                 let before = before.clone();
+                let own = own.clone();
+                self.together.is_without(back, &own);
                 self.steps(vec![(self.open, before)], Goes::Back, ui.ctx());
                 self.field.says = Some(says);
                 return;

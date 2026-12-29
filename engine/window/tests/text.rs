@@ -2019,6 +2019,33 @@ fn a_step_that_goes_back_in_one_file_says_so() {
     field.clicks_on("ton *");
     assert_eq!(field.text(), ton);
 
+    // The other file keeps the change alone, and what one had typed there goes back first.
+    field.goes_before("(module");
+    field.presses(Modifiers::COMMAND, Key::Z);
+    field.goes_before("(module");
+    field.presses(Modifiers::COMMAND, Key::Z);
+    assert_eq!(field.text(), TON);
+    field.clicks_on("show");
+    assert_eq!(field.text(), SHOW);
+
+    // Two names one after the other: each step says it.
+    let (_folder, mut field) = renamed("twice");
+    field.goes_before("ell (+");
+    field.presses(Modifiers::NONE, Key::F2);
+    field.writes("grell");
+    field.presses(Modifiers::NONE, Key::Enter);
+    field.rests();
+    field.clicks_on("ton *");
+    field.goes_before("(module");
+    field.types("; new\n");
+    field.clicks_on("show *");
+    for was in ["hell", "laut"] {
+        field.goes_before("(module");
+        field.presses(Modifiers::COMMAND, Key::Z);
+        assert_eq!(field.text(), SHOW.replace("(laut", &format!("({was}")));
+        assert!(field.says(&format!("{ALONE} ton")), "{was}");
+    }
+
     let (_folder, mut field) = renamed("again");
     field.goes_before("(module");
     field.presses(Modifiers::COMMAND, Key::Z);

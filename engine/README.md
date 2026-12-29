@@ -1002,7 +1002,8 @@ stand that it chose itself. `src/edit/mod.rs` lists the gestures and why one is 
   checker to find what it found; else it writes nothing. So it refuses what only types know, as a field that `b.x` reads,
   what a `Moved` names, and a name that says something to a device or to a file, as that of an input for OSC. The lines of
   a script below the program go along (`;; @`). What hangs on the name itself it tells beside the change: `random`
-  gives other numbers by it, a text can hold it, and islands that send at once stand in the order of their names.
+  gives other numbers by it, a text can hold it, and what islands and devices send at once stands in the order of their
+  names. Where the engine does not know all of the program, it says that instead.
 - It does not know types: who puts nodes into a `defop` says those of its parameters and its
   result, and who dissolves one has to look at where its signature made a `Float` of an `Int`,
   because the copy does not.

@@ -77,6 +77,11 @@ impl Together {
         Some((&own.before, others))
     }
 
+    /// This file has gone back alone, and the change is one of the other files from here on.
+    pub fn is_without(&mut self, number: usize, own: &str) {
+        self.done[number].retain(|of| of.file != own);
+    }
+
     /// Goes this step: the files, each with the text that it gets.
     pub fn steps(&mut self, goes: Goes, number: usize, pages: &[Page]) -> Vec<(usize, String)> {
         let (from, to) = match goes {

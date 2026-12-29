@@ -22,7 +22,7 @@ use crate::module::{is_a_declaration, is_given, without_a_prefix, without_fields
 use crate::project::replaced;
 use crate::read::{self, Tree};
 use crate::unfinished::Expected;
-use crate::{Program, findings_and_places, findings_and_types};
+use crate::{Program, findings_and_types, named};
 
 /// The operators of the library that write a value as a text.
 const WRITES: [&str; 2] = ["str", "format"];
@@ -32,18 +32,21 @@ const WRITES: [&str; 2] = ["str", "format"];
 pub enum Beside {
     /// `random` mixes the names around it into its numbers (RAND-02, RAND-04).
     Random,
-    /// The text of a value says the name of its case (TEXT-06).
+    /// The text of a value says the name of its case (TEXT-08).
     Text,
-    /// What several islands send at the same time counts in the order of their names (ISLAND-25).
+    /// What several islands and devices send at the same time counts in the order of their names (ISLAND-25, SRC-07).
     Order,
+    /// The engine does not know all that the program has, so it cannot look for any of these.
+    Unknown,
 }
 
 impl fmt::Display for Beside {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Beside::Random => "random gives other numbers by it",
-            Beside::Text => "a text of the program says the new name",
-            Beside::Order => "what several islands send at once comes in another order by it",
+            Beside::Text => "a text of the program can have the new name",
+            Beside::Order => "what islands and devices send at once can come in another order by it",
+            Beside::Unknown => "the engine does not know all of this program and cannot say what else changes by it",
         })
     }
 }
@@ -110,18 +113,20 @@ pub fn everywhere(text: &str, at: usize, to: &str) -> Result<Renamed, Refusal> {
         return Err(taken());
     }
     // Some words only the checker knows, as it knows the types.
-    let known = |text: &str| findings_and_places(&Program::new(text));
+    let known = |text: &str| named(&Program::new(text));
     let mut beside = Vec::new();
     match (known(text), known(&after)) {
-        (Some(before), Some(after)) if before.0 == after.0 => {
-            beside.extend((before.1 != after.1).then_some(Beside::Random));
+        (Some(before), Some(after))
+            if before.findings == after.findings && (left == Left::Nothing || !before.hides) =>
+        {
+            beside.extend((before.places != after.places).then_some(Beside::Random));
+            beside.extend(given.is_written_as_a_text().then_some(Beside::Text));
+            beside.extend((before.senders != after.senders).then_some(Beside::Order));
         }
-        (None, None) if left == Left::Nothing => {}
+        (None, None) if left == Left::Nothing => beside.push(Beside::Unknown),
         _ if left == Left::Nothing && is_there(text, to) => return Err(taken()),
         _ => return Err(read()),
     }
-    beside.extend(given.is_written_as_a_text().then_some(Beside::Text));
-    beside.extend(given.comes_in_another_order(to).then_some(Beside::Order));
     Ok(Renamed { splices, beside })
 }
 
@@ -424,6 +429,10 @@ impl<'g, 't> Given<'g, 't> {
         let mut values = Vec::new();
         for node in (0..tree.size()).filter(is_one) {
             match tree.headed_by(node) {
+                // What a chain gives it stands before it.
+                Some(call) if tree.around(call).and_then(|of| tree.head(of)) == Some("|>") => {
+                    return true;
+                }
                 Some(call) => {
                     let of = tree.children(call)[1..].iter();
                     values.extend(of.map(|&of| tree.nodes()[of].range()));
@@ -444,43 +453,6 @@ impl<'g, 't> Given<'g, 't> {
         let program = Program::new(self.text);
         findings_and_types(&program, |_| (values, &mut types));
         types.into_iter().flatten().any(|of| is_own(of.taken))
-    }
-
-    /// Whether it is an island that sends to where another one sends, too, and that comes before it by the one name and behind
-    /// it by the other.
-    fn comes_in_another_order(&self, to: &str) -> bool {
-        let tree = self.tree;
-        let is_an_island = |form: usize| tree.head(form) == Some("defisland");
-        if self.what() != What::Whole || !is_an_island(self.form()) {
-            return false;
-        }
-        let mut senders: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
-        for &form in tree.tops() {
-            let sender = if is_an_island(form) {
-                self.name_of(form)
-            } else {
-                "main"
-            };
-            let own = tree.nodes()[form].range();
-            let calls = (form..tree.end(form)).filter_map(|node| tree.call_of(node));
-            for call in calls.filter(|call| matches!(tree.leaf(call[0]), Some("send" | "emit"))) {
-                let pairs = call.windows(2);
-                let goals = pairs.filter(|pair| tree.leaf(pair[0]) == Some("->"));
-                for goal in goals.map(|pair| pair[1]) {
-                    let at = tree.nodes()[goal].range().start;
-                    let link = self.roots.0.get(&at);
-                    // What it sends to itself nobody else does.
-                    if !link.is_some_and(|link| own.contains(&self.roots.root(link))) {
-                        let goal = tree.leaf(goal).unwrap_or_default();
-                        let goal = senders.entry(without_a_prefix(goal)).or_default();
-                        goal.insert(sender);
-                    }
-                }
-            }
-        }
-        let was = self.name();
-        let mut beside = senders.values().filter(|of| of.contains(was)).flatten();
-        beside.any(|&other| other != was && (was < other) != (to < other))
     }
 
     /// What else has the name.
