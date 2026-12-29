@@ -69,7 +69,7 @@ const OF_THE_LIBRARY: [(&str, &str); 16] = [
     ),
     (
         "input",
-        "StrokeId NoteEvent NoteOn NoteOff ControlChange TouchPoint Body",
+        "StrokeId NoteEvent NoteOn NoteOff ControlChange TouchPoint Body PenSample PenStroke PenEvent Committed",
     ),
     ("show", ""),
     ("stage", ""),

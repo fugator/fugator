@@ -1060,6 +1060,9 @@ impl Host for Stage<'_, '_, '_, '_> {
             (Err(reason), Incoming::Picture(device, _)) => {
                 return self.miss(device, reason, "a picture".to_string(), reason);
             }
+            (Err(reason), Incoming::Draws(device, _)) => {
+                return self.miss(device, reason, "a stroke".to_string(), reason);
+            }
             (Err(reason), Incoming::File(..)) => Told::Refused {
                 line: in_part(line),
                 reason: reason.to_string(),

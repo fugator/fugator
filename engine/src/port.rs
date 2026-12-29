@@ -92,9 +92,6 @@ pub(crate) struct Entry {
     pub(crate) events: bool,
     /// It gives events, but names not one type for them: what `(Events Int Int)` is, only the library knows.
     pub(crate) is_unread: bool,
-    /// An input that reads what a pen delivers and names it so, of which the checker knows only that it is events
-    /// (SRC-03).
-    pub(crate) is_of_a_pen: bool,
     /// What stands after `:from`.
     pub(crate) from: Option<usize>,
     pub(crate) init: Option<usize>,
@@ -123,7 +120,6 @@ impl Entry {
             declared: Declared::Untyped,
             events: false,
             is_unread: false,
-            is_of_a_pen: false,
             from: None,
             init: Some(start),
             options: Options::default(),

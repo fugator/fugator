@@ -18,9 +18,6 @@ use crate::part::{self, FAULT};
 use crate::port::{Entry, How, Options, Output, Outside, Owner, Read, to_input};
 use crate::read::Tree;
 
-/// The type of what a pen delivers, which the checker does not know (SRC-03).
-const PEN_EVENT: &str = "PenEvent";
-
 impl<'a> Walk<'_, 'a> {
     /// What stands outside of `main`, before the walk begins: a reader may stand before what it reads. An
     /// island whose head has a fault is none, and what one reads of it is like a hole (FIND-12); whether an
@@ -225,10 +222,6 @@ impl<'a> Walk<'_, 'a> {
         }
         for island in &mut islands {
             for entry in &mut island.inputs {
-                if self.is_as_the_pen_says(entry) {
-                    entry.is_of_a_pen = true;
-                    continue;
-                }
                 entry.declared = self.type_of_a_port(entry);
                 if entry.from.is_some() {
                     continue;
@@ -254,40 +247,6 @@ impl<'a> Walk<'_, 'a> {
                 outside.outputs[output].declared = Some(result.clone());
             }
         }
-    }
-
-    /// Whether an input reads events of a pen and names them as the pen does, or a port that the device does not have:
-    /// the checker does not know the type of these events (SRC-03).
-    fn is_as_the_pen_says(&self, entry: &Entry) -> bool {
-        let is_named = |of: usize| self.leaf(of) == Some(PEN_EVENT);
-        let outside = &self.out.outside;
-        let source = entry.from.and_then(|from| self.leaf(from));
-        let Some(source) = source.filter(|_| is_named(entry.of)) else {
-            return false;
-        };
-        let Some(device) = outside.sources.device(source) else {
-            return false;
-        };
-        let text = |of: usize, events: bool| match events {
-            true => events_of(&self.tree.text(of)),
-            false => self.tree.text(of),
-        };
-        let delivers = |name: &str| match device.kind.ports {
-            Ports::Brings(outputs) => {
-                let mut outputs = outputs.iter().filter(|of| of.name == name);
-                match outputs.any(|of| of.is_of_a_pen()) {
-                    true => events_of(PEN_EVENT),
-                    false => String::new(),
-                }
-            }
-            _ => device
-                .entry(name)
-                .map_or(String::new(), |of| text(of.of, of.events)),
-        };
-        let has_none = outside.output(source, &entry.word).is_none();
-        let gives_these = has_none || delivers(&entry.word) == text(entry.of, entry.events);
-        let is_a_type_of_the_program = self.definitions.types.contains_key(PEN_EVENT);
-        !is_a_type_of_the_program && gives_these
     }
 
     pub(super) fn type_of_a_port(&mut self, entry: &Entry) -> Declared {
@@ -358,7 +317,6 @@ impl<'a> Walk<'_, 'a> {
             declared: Declared::Untyped,
             events,
             is_unread: events && one.is_none(),
-            is_of_a_pen: false,
             from: first(":from"),
             init: options.init,
             on: first(":on").is_some(),
@@ -665,11 +623,6 @@ impl<'a> Walk<'_, 'a> {
             .filter(|&(node, output, offset)| !self.offset_fits(output, offset, !reached[node]));
         wrong.map(|(node, ..)| ("E-FORM-03", node)).collect()
     }
-}
-
-/// How the type of events of these is written.
-fn events_of(of: &str) -> String {
-    format!("(Events {of})")
 }
 
 pub(super) fn reader_options(tree: &Tree<'_>, pairs: &[(&str, usize)], known: &[&str]) -> Options {

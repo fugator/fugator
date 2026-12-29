@@ -480,7 +480,8 @@ fn plays<'s, 'v: 's, 'l: 's>(
                 | Incoming::Says(name, _)
                 | Incoming::Turns(name, ..)
                 | Incoming::Picture(name, _)
-                | Incoming::Held(name, _) => is_opened_anew(name),
+                | Incoming::Held(name, _)
+                | Incoming::Draws(name, _) => is_opened_anew(name),
                 Incoming::Line(_) | Incoming::Clock(_) => false,
             };
             let come = incoming

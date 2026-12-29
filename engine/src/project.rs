@@ -22,6 +22,7 @@ use crate::lighting::Lighting;
 use crate::media::Media;
 use crate::mode::Mode;
 use crate::module::{self, InAFile, Named};
+use crate::pen::Mouse;
 use crate::read::is_space;
 use crate::touch::TouchScreen;
 use crate::typeface::Face;
@@ -76,6 +77,7 @@ pub struct Project {
     media: Option<MediaOf>,
     keyboard: Option<Keyboard>,
     touch_screen: Option<TouchScreen>,
+    mouse: Option<Mouse>,
     lighting: Option<Lighting>,
     mode: Mode,
     /// Each file, the program first, with the line of the block in which it begins.
@@ -151,6 +153,7 @@ impl Project {
             media: None,
             keyboard: None,
             touch_screen: None,
+            mouse: None,
             lighting: None,
             mode: Mode::default(),
             files: Vec::new(),
@@ -358,6 +361,16 @@ impl Project {
 
     pub(crate) fn touch_screen(&self) -> Option<&TouchScreen> {
         self.touch_screen.as_ref()
+    }
+
+    /// The same project, each `Pen` of which gets what the mouse of a window draws. Without it, only lines say what they
+    /// deliver.
+    pub fn with_mouse(self, mouse: Option<Mouse>) -> Project {
+        Project { mouse, ..self }
+    }
+
+    pub(crate) fn mouse(&self) -> Option<&Mouse> {
+        self.mouse.as_ref()
     }
 
     /// The same project, whose light goes on when it has performed. Without it, its lamps hear then that no more comes.

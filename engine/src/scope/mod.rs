@@ -104,7 +104,7 @@ use crate::column::Names;
 use crate::effect::Goal;
 use crate::identity::Maker;
 use crate::leaf::{self, Kind};
-use crate::library::{Generic, Input, Noise, Vector, case_of_a_note};
+use crate::library::{Generic, Input, Noise, Vector, case_of_an_input};
 use crate::medium::Look;
 use crate::module::{self, Modules};
 use crate::native::{CODE, DEFNATIVE, Native};
@@ -1502,6 +1502,11 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         // A declaration: a call on the top level whose head begins with a capital letter (TICK-05).
         if tree.tops().binary_search(&node).is_ok() && leaf::begins_with_a_capital(head) {
+            // An operator, but what one is there, no rule says.
+            if self.is_made(node, head) {
+                self.open_at(node, part::LIBRARY);
+                return self.children(node, &children[1..], context);
+            }
             return self.declaration(node, head, children, context);
         }
         match head {
@@ -1627,7 +1632,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// what a key of a piano does (DEVICE-38).
     fn case_of_the_library(&self, name: &str) -> Option<(usize, usize)> {
         let of_a_weekday = civil::weekday(name).map(|case| (self.out.weekday, case));
-        of_a_weekday.or_else(|| Some((self.out.input(Input::NoteEvent), case_of_a_note(name)?)))
+        of_a_weekday.or_else(|| case_of_an_input(name).map(|(of, case)| (self.out.input(of), case)))
     }
 
     fn children(&mut self, node: usize, children: &[usize], context: Context) {
@@ -1685,7 +1690,7 @@ impl<'t, 'a> Walk<'t, 'a> {
 fn is_built_by_the_library(name: &str) -> bool {
     name == "Error"
         || civil::weekday(name).is_some()
-        || case_of_a_note(name).is_some()
+        || case_of_an_input(name).is_some()
         || Input::record(name).is_some()
         || Generic::of(name).is_some_and(|of| of.case().is_some())
 }

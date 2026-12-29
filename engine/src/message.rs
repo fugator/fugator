@@ -4,10 +4,13 @@
 
 use crate::Value;
 use crate::civil::{self, Civil, Told};
-use crate::device::{Declaration, PICTURE, Ports};
+use crate::device::{Declaration, PEN, PICTURE, Ports};
+use crate::identity::Id;
 use crate::leaf::string_of;
+use crate::library::Input;
 use crate::module::{self, Modules};
 use crate::osc::{Argument, Message};
+use crate::pen::Piece;
 use crate::play::Holds;
 use crate::port::Entry;
 use crate::scope::{Declared, Defined, Parts, Scoped};
@@ -154,6 +157,40 @@ pub(crate) fn held(version: &Version<'_>, device: &str, holds: &Holds) -> String
         true => format!("(list {of})"),
     };
     format!("{device} held {all}")
+}
+
+/// What the `Pen` of this name delivers of a piece of a stroke (SRC-04), and the line of a script that says the same.
+pub(crate) fn drawn(
+    version: &Version<'_>,
+    device: &str,
+    piece: &Piece,
+) -> Result<(Value, String), &'static str> {
+    let types = &version.scoped.types;
+    let of = |of: Input| version.scoped.input(of);
+    let record = |of: usize, values: Vec<Value>| {
+        let names = &types[of].names;
+        Value::Record {
+            name: names.name.clone(),
+            fields: names.parts.iter().cloned().zip(values).collect(),
+        }
+    };
+    let vector = |of: [f32; 2]| Value::Vector(of.map(Value::Float).to_vec());
+    let vertices = piece.vertices.iter().map(|of| {
+        let values = vec![vector(of.at), Value::Float(of.pressure), vector(of.tilt)];
+        record(version.scoped.input(Input::PenSample), values)
+    });
+    let values = vec![
+        Value::Id(Id::of_a_stroke(piece.stroke)),
+        Value::Curve(vertices.collect()),
+        Value::Float(piece.width),
+    ];
+    let event = of(Input::PenEvent);
+    let value = Value::Case {
+        name: types[event].names.parts[0].clone(),
+        payload: vec![record(of(Input::PenStroke), values)],
+    };
+    let says = written_as(&value, &Declared::Named(event), version, None)?;
+    Ok((value, format!("{device} {PEN} {says}")))
 }
 
 /// The line of a script that lets a picture of this size come from the camera of this name: a transparent one.
@@ -531,6 +568,19 @@ impl Text<'_> {
                     between = ' ';
                 }
                 self.out.push(']');
+                Ok(())
+            }
+            (Value::Curve(vertices), Declared::Geometry(_, of)) => {
+                self.of_the_library("curve")?;
+                self.out.push_str("(curve ");
+                self.write(&Value::List(vertices.clone()), &Declared::List(of.clone()))?;
+                self.out.push(')');
+                Ok(())
+            }
+            (Value::Id(id), Declared::StrokeId) => {
+                self.of_the_library("StrokeId")?;
+                let (_, from) = id.parts();
+                *self.out += &format!("(StrokeId {})", written(&from[0]));
                 Ok(())
             }
             (&Value::Civil(Civil::WallTime, micros), _) => {

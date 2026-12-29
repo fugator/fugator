@@ -37,7 +37,7 @@ pub struct Place {
 impl Place {
     /// Where it is in the world that the camera without options shows (DEVICE-33): the middle is (0, 0), y goes up, and
     /// the height reaches from -1 to 1.
-    fn in_world(self) -> [f32; 2] {
+    pub(crate) fn in_world(self) -> [f32; 2] {
         let ([x, y], [width, height]) = (self.at, self.size.map(f64::from));
         [(2.0 * x - width) / height, (height - 2.0 * y) / height].map(|part| part as f32)
     }

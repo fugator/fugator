@@ -326,7 +326,7 @@ which lists, records and cells hold like any other; there `points` gives the ver
 `length-of` its length (DATA-40). What a drawing costs counts as steps of the engine, and what it holds on
 the way, such as the vertices of all instances and the points of all strokes, as elements, before it arises;
 so one that is too much stops at one of these two limits, with about a million points of strokes in one
-drawing. There is no pen yet.
+drawing. What a pen draws are such curves (SRC-04).
 
 Where a device computes the rasters, in the window and in `fugator-gpu`, it also draws triangles and strokes
 (ADR-0184). The CPU still computes where they are, with all slots but `:fragment`, and cuts curves into pieces; then
@@ -833,6 +833,7 @@ src/camera.rs         the pictures of a `Camera`
 src/inlet.rs          what happens at a window waits here for the program that performs
 src/keys.rs           what a `Keyboard` hears of the keys of a window
 src/touch.rs          what a `Touch` hears of the fingers on its picture
+src/pen.rs            what the mouse draws, as pieces of the strokes of a `Pen`
 src/nodes.rs          who in the network answers that it takes light as Art-Net
 src/effect.rs, src/time.rs, src/identity.rs
                       what the three folders share of effects, of times and of ids and `random`
@@ -1221,7 +1222,13 @@ The engine opens each `OscIn`, each `OscOut`, each `DmxOut` and each `Serial` th
   that long before it does. Whether that is right, and which words are numbers, such as `1e5`, asks #823. What the port
   does not take at once waits, up to 4 KB; a line for which there is no room, or a text with a line break, which is more
   than one line, does not go out, and the command says so once.
-- What a `Pen` does the engine does not see; it comes in as lines.
+- A `Pen` is there in a window, too (`src/pen.rs`), and draws with the mouse (SRC-30), also one that
+  names a `:device` (SRC-32): the engine opens no tablet yet, so `ok?` is false (SRC-35). What the left button draws on the picture
+  comes in pieces of 100 milliseconds, each a `Committed` of its own with the `StrokeId` of its stroke (SRC-05), the
+  last one when the button goes up. Each is fitted with the tolerance of `:fit` (SRC-27), and without one with a thousandth of
+  the height of the world, half a texel of a picture that is 1080 high. Every point has the pressure 0.5 and the tilt
+  (0, 0) (SRC-31), and every stroke the width 0.008. Both numbers stand in SRC-36 and SRC-37 (ADR-0190). Where a
+  point is counts in the world, as with a finger (SRC-26).
 - A `Keyboard` is there where the program performs in a window, such as that of [`window/`](window/README.md): whoever has
   one says what happens to its keys (`src/keys.rs`). A command has none.
 - A `Touch` is there in a window, too (`src/touch.rs`). Each finger on the picture of the program has an `id` that no
