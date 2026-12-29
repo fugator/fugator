@@ -40,6 +40,17 @@ impl Desk {
         self.text()
     }
 
+    /// The place of a time on the scale, where it is written.
+    fn time(&self, written: &str) -> Pos2 {
+        self.table.word(written).left_center()
+    }
+
+    /// Where a click puts a new track: before the scale.
+    fn adds(&self) -> Pos2 {
+        let name = self.part(Part::Track(0));
+        Pos2::new(name.x, self.time("0:30").y)
+    }
+
     /// Whether there is something that one can take back.
     fn has_done(&self) -> bool {
         self.table.shows("undo")
@@ -72,13 +83,15 @@ fn a_part_goes_with_the_hand() {
         (Part::LoopBegin(0), " 1:30)"),
         (Part::LoopEnd(0), "(Loop 1:00 1:"),
         (Part::Marker(0), "(Marker sturm 1:"),
+        (Part::ClipBegin(1, 1), " :until 1:20.5 :from 0:"),
+        (Part::FadeIn(1, 1), "(Clip tag 0:50 :until 1:20.5 :fade-in "),
     ] {
         let mut desk = Desk::open("part-goes", SCORE);
         let before = desk.part(part);
         let text = desk.slides(part, Vec2::new(24.0, 0.0));
         let (was, is) = other(SCORE, &text);
         assert!(was != is && text.contains(stays), "{part:?}: {was} {is}");
-        assert!(was.lines().count() == 1, "{part:?}: {was} {is}");
+        assert!(was.lines().count() <= 1, "{part:?}: {was} {is}");
         let now = desk.part(part);
         assert!(
             (now.x - before.x - 24.0).abs() < 4.0,
@@ -88,6 +101,21 @@ fn a_part_goes_with_the_hand() {
         assert_eq!(desk.text(), SCORE);
         assert!(!desk.has_done());
     }
+}
+
+/// What a Clip has at its end goes to the left.
+#[test]
+fn a_clip_goes_out() {
+    let mut desk = Desk::open("part-out", SCORE);
+    let before = desk.part(Part::FadeOut(1, 1));
+    let text = desk.slides(Part::FadeOut(1, 1), Vec2::new(-24.0, 0.0));
+    let (was, is) = other(SCORE, &text);
+    assert!(was.is_empty() && is.starts_with(" :fade-out "), "{is}");
+    let now = desk.part(Part::FadeOut(1, 1));
+    assert!((now.x - before.x + 24.0).abs() < 4.0, "{before} {now}");
+    // Back at the edge there is no word for it.
+    let text = desk.slides(Part::FadeOut(1, 1), Vec2::new(60.0, 0.0));
+    assert_eq!(text, SCORE);
 }
 
 /// Up and down is the value of a Key, and its time stays where the hand does.
@@ -168,10 +196,167 @@ fn a_key_comes_with_two_clicks() {
     desk.table.presses(Modifiers::NONE, Key::Delete);
     assert_eq!(desk.text(), SCORE);
     // No list opens over a score, also where nothing can come to stand.
-    let clip = desk.part(Part::Clip(1, 0));
-    desk.table.clicks_twice(clip + Vec2::new(60.0, 0.0));
+    let between_rows = desk.part(Part::Track(0)) + Vec2::new(200.0, 31.5);
+    desk.table.clicks_twice(between_rows);
     assert!(!desk.table.sheet.is_offering());
     assert_eq!(desk.text(), SCORE);
+}
+
+/// Two clicks on a track of Clips put one there, of the source of the one before it, and on the scale a marker. Each is
+/// chosen then.
+#[test]
+fn a_clip_and_a_marker_come_with_two_clicks() {
+    let mut desk = Desk::open("part-new-clip", SCORE);
+    let free = desk.part(Part::Clip(1, 0)) + Vec2::new(60.0, 0.0);
+    desk.table.clicks_twice(free);
+    desk.table.settles();
+    let text = desk.text();
+    let (was, is) = other(SCORE, &text);
+    assert!(was.is_empty() && is.contains("nacht 0:33)"), "{is}");
+    assert!((desk.part(Part::ClipBegin(1, 1)).x - free.x).abs() < 5.0);
+    assert!(!desk.table.sheet.is_offering());
+    desk.table.frame(vec![Event::PointerMoved(free)]);
+    desk.table.presses(Modifiers::NONE, Key::Delete);
+    assert_eq!(desk.text(), SCORE);
+    let scale = desk.time("0:30");
+    desk.table.clicks_twice(scale);
+    desk.table.settles();
+    let (was, is) = other(SCORE, &desk.text());
+    assert!(was.is_empty(), "{was}");
+    assert!(is.contains("Marker marker-1 0:30)"), "{is}");
+    assert!((desk.part(Part::Marker(1)).x - scale.x).abs() < 5.0);
+    desk.table.presses(Modifiers::NONE, Key::Delete);
+    assert_eq!(desk.text(), SCORE);
+}
+
+/// Where one Clip ends and the next one begins each has its own corner, and what goes on until the next one comes makes room
+/// for another one.
+#[test]
+fn clips_lie_side_by_side() {
+    let clips = "(Clip nacht 0:10 :until 0:30) (Clip tag 0:50 :until 1:20.5)";
+    let program = SCORE.replace(clips, "(Clip nacht 0:10) (Clip tag 0:50)");
+    let mut desk = Desk::open("part-beside", &program);
+    let text = desk.slides(Part::FadeOut(1, 0), Vec2::new(-24.0, 0.0));
+    let (was, is) = other(&program, &text);
+    assert!(was.is_empty() && is.starts_with(" :fade-out "), "{is}");
+    assert!(text.contains("(Clip nacht 0:10 :fade-out"), "{text}");
+    // Chosen is how it goes, so the key takes that out and not the Clip.
+    desk.table.presses(Modifiers::NONE, Key::Delete);
+    assert_eq!(desk.text(), program);
+    let text = desk.slides(Part::FadeIn(1, 1), Vec2::new(24.0, 0.0));
+    assert!(text.contains("(Clip tag 0:50 :fade-in"), "{text}");
+    desk.table.presses(Modifiers::COMMAND, Key::Z);
+    assert_eq!(desk.text(), program);
+    let middle = desk.part(Part::Clip(1, 0));
+    desk.table.clicks_twice(middle);
+    desk.table.settles();
+    let (was, is) = other(&program, &desk.text());
+    assert!(was.is_empty() && is.contains("nacht 0:30)"), "{is}");
+    // A click on a corner where nothing comes slowly yet chooses the Clip.
+    let corner = desk.part(Part::FadeIn(1, 1));
+    desk.table.clicks(corner);
+    desk.table.presses(Modifiers::NONE, Key::Delete);
+    assert_eq!(desk.text(), program);
+}
+
+/// Where a Clip with an end of its own lies two clicks put none, and the line below says so. A marker that the program reads
+/// stays, too.
+#[test]
+fn what_cannot_be_is_said() {
+    let program = format!("{SCORE}\n(if (passed? stueck.sturm (playhead stueck)) 1.0 2.0)");
+    let mut desk = Desk::open("part-why", &program);
+    let clip = desk.part(Part::Clip(1, 0));
+    desk.table.clicks_twice(clip);
+    desk.table.settles();
+    assert!(
+        desk.table.shows("an end of its own"),
+        "{:?}",
+        desk.table.words
+    );
+    let marker = desk.part(Part::Marker(0));
+    desk.table.clicks(marker);
+    desk.table.presses(Modifiers::NONE, Key::Delete);
+    assert!(desk.table.shows("stueck.sturm"), "{:?}", desk.table.words);
+    assert_eq!(desk.text(), program);
+}
+
+/// Along the scale one draws a loop, which ends where another one stands. With the key there is none, and neither where one
+/// is already: from there one moves nothing.
+#[test]
+fn a_loop_is_drawn_on_the_scale() {
+    let mut desk = Desk::open("part-new-loop", SCORE);
+    let (from, to) = (desk.time("0:30"), desk.time("1:30"));
+    desk.table.frame(vec![Event::PointerMoved(from)]);
+    assert_eq!(desk.table.cursor, CursorIcon::Crosshair);
+    desk.table.frame(vec![button(from, true)]);
+    desk.table.frame(vec![Event::PointerMoved(to)]);
+    desk.table.frame(Vec::new());
+    assert!(desk.table.shows(" to 1:00"), "{:?}", desk.table.words);
+    assert_eq!(desk.text(), SCORE);
+    desk.table.presses(Modifiers::NONE, Key::Escape);
+    desk.table.frame(vec![button(to, false)]);
+    desk.table.settles();
+    assert_eq!(desk.text(), SCORE);
+    desk.draws(from, to);
+    let (was, is) = other(SCORE, &desk.text());
+    assert!(was.is_empty() && is.contains("Loop 0:30 1:00)"), "{is}");
+    desk.table.presses(Modifiers::COMMAND, Key::Z);
+    assert_eq!(desk.text(), SCORE);
+    let inside = desk.time("1:00") + Vec2::new(20.0, 0.0);
+    desk.draws(inside, inside + Vec2::new(200.0, 0.0));
+    assert_eq!(desk.text(), SCORE);
+    assert!(!desk.has_done());
+}
+
+/// A click on the sign before the scale puts a track there, a click on its name chooses it, and the key takes it away.
+#[test]
+fn a_track_comes_and_goes() {
+    let mut desk = Desk::open("part-new-track", SCORE);
+    let adds = desk.adds();
+    desk.table.frame(vec![Event::PointerMoved(adds)]);
+    assert_eq!(desk.table.cursor, CursorIcon::PointingHand);
+    desk.table.clicks(adds);
+    let (was, is) = other(SCORE, &desk.text());
+    let track = "Track track-1 (Key 0:00 0.0))";
+    assert!(was.is_empty() && is.contains(track), "{is}");
+    desk.table.presses(Modifiers::NONE, Key::Delete);
+    assert_eq!(desk.text(), SCORE);
+    let name = desk.part(Part::Track(1));
+    desk.table.clicks(name);
+    assert!(desk.table.shows("(Track film "), "{:?}", desk.table.words);
+    // No hand moves it.
+    desk.draws(name, name + Vec2::new(0.0, -40.0));
+    assert_eq!(desk.text(), SCORE);
+    let name = desk.part(Part::Track(1));
+    desk.table.clicks(name);
+    desk.table.presses(Modifiers::NONE, Key::Delete);
+    let text = desk.text();
+    assert!(
+        !text.contains("film") && text.contains("(Track wind"),
+        "{text}"
+    );
+    desk.table.presses(Modifiers::COMMAND, Key::Z);
+    assert_eq!(desk.text(), SCORE);
+}
+
+/// Two clicks on a Key change the way to it, and on the first one of a track the line below says why not.
+#[test]
+fn two_clicks_turn_the_way_to_a_key() {
+    let mut desk = Desk::open("part-ease", SCORE);
+    let key = desk.part(Part::Key(0, 2));
+    for ease in [" :ease :in)", " :ease :out)", " :ease :in-out)", ")"] {
+        desk.table.clicks_twice(key);
+        desk.table.settles();
+        let ought = SCORE.replace("2:00 0.5)", &format!("2:00 0.5{ease}"));
+        assert_eq!(desk.text(), ought);
+        // It is still the same one that is chosen.
+        assert!(desk.table.shows("(Key 2:00"), "{:?}", desk.table.words);
+    }
+    let first = desk.part(Part::Key(0, 0));
+    desk.table.clicks_twice(first);
+    desk.table.settles();
+    assert_eq!(desk.text(), SCORE);
+    assert!(desk.table.shows("no way leads"), "{:?}", desk.table.words);
 }
 
 /// The last one of a track stays, and the line below says why.

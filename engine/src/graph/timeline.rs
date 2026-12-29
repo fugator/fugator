@@ -27,6 +27,8 @@ pub struct Timeline {
     pub markers: Vec<Marker>,
     /// What the text says beside them that is none of these.
     pub others: Vec<String>,
+    /// The times that stand in a loop of which one is still missing: no other loop goes over them (LINE-25).
+    pub(super) lone_times: Vec<f64>,
     /// From where to where its scale goes: from 0, or the first time where that is before, to the last one, and on where
     /// a Clip has no end.
     pub begin: f64,
@@ -41,6 +43,11 @@ pub struct Track {
     pub keys: Vec<Key>,
     pub clips: Vec<Clip>,
     pub range: Range<usize>,
+    /// The time of each Key and each Clip in the order of the text, also of one that is not finished yet, such as
+    /// `(Clip _ 0:10)`: no other one passes it (LINE-06).
+    pub(super) times: Vec<(f64, Range<usize>)>,
+    /// Whether its last Clip, finished or not, is to go out although it never ends (LINE-20).
+    pub(super) goes_out_nowhere: bool,
 }
 
 /// How the value of a track comes from one Key to the next (LINE-12).
@@ -64,6 +71,8 @@ pub struct Key {
     pub number: Option<f64>,
     /// Whether it is written as a `Float`. One without a point may be one, too (NUM-10).
     is_a_float: bool,
+    /// Whether one sees of its value that it is none of those between which another one lies, such as a text.
+    is_alone: bool,
     /// How the value goes to it from the one before (LINE-13).
     pub ease: Ease,
     pub range: Range<usize>,
@@ -95,6 +104,8 @@ impl Ease {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Clip {
     pub source: String,
+    /// Whether that is a picture that stands still, in which no time goes on.
+    pub is_still: bool,
     pub from: f64,
     /// The time in the source with which it begins (LINE-16).
     pub starts: f64,
@@ -170,8 +181,14 @@ impl Timeline {
         let time = |k: usize| time_of(tree.leaf(*rest.get(k)?)?);
         let name = || Some(short(name_of(tree, *rest.first()?)?, LONGEST));
         match (tree.leaf(head)?, rest.len()) {
-            ("Loop", 2) => {
-                let (from, to) = (time(0)?, time(1)?);
+            ("Loop", _) => {
+                let (from, to) = match (time(0), time(1)) {
+                    (Some(from), Some(to)) if rest.len() == 2 => (from, to),
+                    (from, to) => {
+                        self.lone_times.extend(from.into_iter().chain(to));
+                        return None;
+                    }
+                };
                 if from >= to {
                     return None;
                 }
@@ -187,6 +204,8 @@ impl Timeline {
                     keys: Vec::new(),
                     clips: Vec::new(),
                     range,
+                    times: Vec::new(),
+                    goes_out_nowhere: false,
                 };
                 for (k, &piece) in rest.iter().enumerate().skip(1) {
                     if track.takes(tree, piece, k + 1 == rest.len()).is_none() {
@@ -205,10 +224,22 @@ impl Timeline {
 
 impl Track {
     fn takes(&mut self, tree: &Tree, piece: usize, is_last: bool) -> Option<()> {
+        let range = tree.nodes()[piece].range();
+        let place = match tree.head(piece)? {
+            "Key" => 1,
+            _ => 2,
+        };
+        let time = tree.children(piece).get(place);
+        let time = time.and_then(|of| time_of(tree.leaf(*of)?));
+        self.times.extend(time.map(|at| (at, range.clone())));
+        let says = |word: &str| {
+            let mut all = tree.children(piece).iter();
+            all.any(|of| tree.leaf(*of) == Some(word))
+        };
+        self.goes_out_nowhere = is_last && says(":fade-out") && !says(":until");
         let &[head, a, b, ref options @ ..] = tree.call_of(piece)? else {
             return None;
         };
-        let range = tree.nodes()[piece].range();
         let options = tree.pairs(options)?;
         let head = tree.leaf(head)?;
         let known: &[&str] = match head {
@@ -250,12 +281,18 @@ impl Track {
                     }
                 };
                 let number = tree.leaf(b).filter(|of| leaf::kind(of) == Kind::Number);
+                let is_alone = match (tree.leaf(b), tree.head(b)) {
+                    (Some(of), _) => matches!(leaf::kind(of), Kind::String | Kind::Bool),
+                    // A case of an enum or a record.
+                    (_, head) => head.is_some_and(|of| of.starts_with(char::is_uppercase)),
+                };
                 self.keys.push(Key {
                     at: time_of(tree.leaf(a)?).filter(is_behind)?,
                     number: number
                         .and_then(|of| of.parse().ok())
                         .filter(|of: &f64| of.abs() <= f64::from(f32::MAX)),
                     is_a_float: number.is_some_and(|of| of.contains('.')),
+                    is_alone,
                     value: short(&tree.text(b), LONGEST),
                     ease,
                     range,
@@ -270,6 +307,7 @@ impl Track {
                 let starts_as = option(":from").and_then(|of| tree.leaf(of));
                 self.clips.push(Clip {
                     source: short(name_of(tree, a)?, LONGEST),
+                    is_still: is_a_still(tree, name_of(tree, a)?),
                     from: time_of(tree.leaf(b)?).filter(is_behind)?,
                     starts: time(":from")?.unwrap_or_default(),
                     starts_as: starts_as.map(|of| short(of, LONGEST)),
@@ -299,12 +337,24 @@ impl Track {
     pub fn goes(&self) -> Goes {
         if self.keys.iter().any(|key| key.is_a_float) {
             Goes::Along
-        } else if self.keys.iter().all(|key| key.number.is_some()) {
+        } else if self.keys.iter().all(|key| key.number.is_some())
+            || self.keys.iter().any(|key| key.is_alone)
+        {
             Goes::Jumps
         } else {
             Goes::Unknown
         }
     }
+}
+
+/// Whether the text declares a picture of this name.
+fn is_a_still(tree: &Tree, name: &str) -> bool {
+    let is_it = |&&top: &&usize| {
+        let head = tree.head(top).and_then(|of| of.rsplit('/').next());
+        let of = tree.children(top).get(1).and_then(|of| tree.leaf(*of));
+        head == Some("Image") && of == Some(name)
+    };
+    tree.tops().iter().any(|top| is_it(&top))
 }
 
 /// The name that stands at this node of the tree.
