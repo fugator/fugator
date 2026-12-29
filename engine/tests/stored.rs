@@ -147,7 +147,8 @@ const TYPES: &str = "(defrecord Leer)(defrecord Punkt (t Duration) (x Float))\n\
     (defrecord Werk (name String) (hell Float) (teile (List Werk)))\n\
     (defenum Fall (Kein) (Wort Keyword Int) (Ein Werk) (Mehr (List Fall)))\n";
 
-/// STORE-20, STORE-21: what was saved last is there again to the bit, of whatever type it is.
+/// STORE-20, STORE-21: what was saved last is there again to the bit, of whatever type it is; a message with what DEVICE-91
+/// makes of its arguments.
 #[test]
 fn what_is_saved_is_there_at_the_next_start() {
     let all = [
@@ -227,6 +228,22 @@ fn what_is_saved_is_there_at_the_next_start() {
         ),
         ("(Option Id)", "(None)", "(Some (id-of n :a 0.1 \"b\"))"),
         ("(List Id)", "[]", "(flatten [x [(new-id)]])"),
+        (
+            "OscMessage",
+            "(osc \"/a\")",
+            "(osc \"/b \\\"c\\\"\" n 0.1 (> n 1) \"ä\" (vec2 0.3 -0.0))",
+        ),
+        ("(List OscMessage)", "[]", "(flatten [x [(osc \"/a\" n)]])"),
+        (
+            "WriteText",
+            "(WriteText \"a.txt\" \"\")",
+            "(WriteText (str n \" \\\"b\\\"\") \"x\\n\")",
+        ),
+        (
+            "Camera",
+            "(camera :eye (vec3 0.0 0.0 8.0) :target (vec3 0.0 0.0 0.0) :up (vec3 0.0 1.0 0.0) :fov 40.0)",
+            "(camera :eye (vec3 0.1 -0.0 7.3) :target (vec3 0.0 0.0 0.0) :up (vec3 0.0 1.0 0.0) :fov 50.0)",
+        ),
     ];
     // Each spends most of its time waiting for its next tick.
     std::thread::scope(|scope| {
