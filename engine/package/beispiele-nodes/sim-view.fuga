@@ -17,5 +17,5 @@
       achse  (cross (vec3 0.0 1.0 0.0) (vec3 0.0 0.0 1.0))
       auge   (orbit (* 0.1 achse) (control dreh) (control hoehe) 5.0 28.0)
       a      (spheres orte radien farben n auge 0.06)
-      b      (dots orte radien farben n auge 0.06)]
+      b      (sparks orte radien farben n auge 0.06)]
   (generate (rel 1.0) (fn [p] (mix (texel a p.px) (texel b p.px) (control licht)))))

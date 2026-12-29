@@ -1,5 +1,5 @@
 ; Ansicht: zeichnet Teilchen auf der Grafikkarte, als leuchtende Punkte oder als Kugeln mit Licht und Schatten.
-(module sim.view :private [View view-of Spot spots Hit Tiles tile-of twice? tiles at-pixel in-tile])
+(module sim.view :private [View view-of Spot spots Hit Tiles tile-of tile-bucket twice? tiles at-pixel in-tile])
 (use sim.near)
 
 ; Kreuzprodukt: steht senkrecht auf a und b
@@ -47,6 +47,9 @@
   (ivec3 (floor-int (/ (+ t.at.x (if (= (mod corner 2) 0) (- t.size) t.size)) side))
          (floor-int (/ (+ t.at.y (if (< corner 2) (- t.size) t.size)) side)) 0))
 
+; Das Fach der Kachel c unter m. Das letzte bleibt leer: Dahinter liegen die Plätze, die auf keiner Kachel sind
+(defop tile-bucket [(c IVec3) (m Int)] -> Int :pure (bucket c (- m 1)))
+
 ; Eine Kachel, die schon eine frühere Ecke des Teilchens trifft, zählt nicht noch einmal
 (defop twice? [(t Spot) (corner Int) (side Float)] -> Bool :pure
   (let [a (tile-of t 0 side) b (tile-of t 3 side)]
@@ -59,7 +62,7 @@
         raw   (generate (pixels 256 (rows (* 4 n)))
                 (fn [p]
                   (let [i (number p.px) t (texel spots (place (/ i 4))) c (mod i 4)]
-                    (Slot :key (if (or (>= i (* 4 n)) (<= t.size 0.0) (twice? t c side)) m (bucket (tile-of t c side) m)) :nr i))))
+                    (Slot :key (if (or (>= i (* 4 n)) (<= t.size 0.0) (twice? t c side)) m (tile-bucket (tile-of t c side) m)) :nr i))))
         slots (sort-slots raw m)]
     (Tiles :spots spots :slots slots :from (bucket-starts slots m) :side side :n m)))
 
@@ -77,15 +80,15 @@
 
 ; Leuchtende Punkte, deren Licht sich addiert. Ein Radius von 0 zeigt nichts. Kein Punkt wird größer als largest, in Höhen
 ; des Bildes; je kleiner largest, desto schneller. Liegen mehr als 96 auf einer Kachel, stehen 96 für alle.
-(defop dots [(pos (Texture Vec3)) (radius (Texture Float)) (color (Texture Color)) (n Int) (cam Camera) (largest Float)] -> (Texture Color)
+(defop sparks [(pos (Texture Vec3)) (radius (Texture Float)) (color (Texture Color)) (n Int) (cam Camera) (largest Float)] -> (Texture Color)
   (let [g (tiles (spots pos radius (view-of cam) largest) n largest)]
     (generate (rel 1.0)
       (fn [p]
         (let [q    (at-pixel p.uv p.size)
               c    (cell-of q g.side)
-              key  (bucket c g.n)
+              key  (tile-bucket c g.n)
               b    (texel g.from (place key))
-              many (- (if (= key (- g.n 1)) g.n (texel g.from (place (+ key 1)))) b)
+              many (- (texel g.from (place (+ key 1))) b)
               sum  (iterate (rgba 0.0 0.0 0.0 0.0) 96
                      (fn [sum k]
                        (let [j (if (< k many) (in-tile g c key (+ b k)) -1)]
@@ -100,7 +103,8 @@
 (defrecord Hit (depth Float) (nr Int) (normal Vec3))
 
 ; Kugeln mit Licht: jede verdeckt, was hinter ihr liegt. Das Licht kommt von oben links aus der Kamera. Keine Kugel wird
-; größer als largest, in Höhen des Bildes.
+; größer als largest, in Höhen des Bildes. largest so klein wie möglich wählen: Eine Kachel ist doppelt so breit, und von mehr als
+; 96 Kugeln auf einer fehlen welche, auch vorn liegende.
 (defop spheres [(pos (Texture Vec3)) (radius (Texture Float)) (color (Texture Color)) (n Int) (cam Camera) (largest Float)] -> (Texture Color)
   (let [v (view-of cam)
         g (tiles (spots pos radius v largest) n largest)
@@ -109,7 +113,7 @@
       (fn [p]
         (let [q   (at-pixel p.uv p.size)
               c   (cell-of q g.side)
-              key (bucket c g.n)
+              key (tile-bucket c g.n)
               b   (texel g.from (place key))
               h   (iterate (Hit :depth 1000000000.0 :nr -1 :normal (vec3 0.0 0.0 0.0)) 96
                     (fn [h k]

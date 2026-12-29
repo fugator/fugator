@@ -84,7 +84,7 @@
         raw   (generate (size-of pos)
                 (fn [p]
                   (let [q (texel pos p.px) i (number p.px)]
-                    (Slot :key (if (and (< i n) (< (abs q.x) 1000000.0)) (bucket (cell-of q cell) all) all) :nr i))))
+                    (Slot :key (if (and (< i n) (< (length q) 1000000.0)) (bucket (cell-of q cell) all) all) :nr i))))
         slots (sort-slots raw all)]
     (Near :slots slots :from (bucket-starts slots all) :pos pos :cell cell :n all)))
 

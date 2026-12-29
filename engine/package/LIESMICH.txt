@@ -60,8 +60,9 @@ FERTIGE EFFEKTE
   Datei nach my-nodes und ändert sie dort. Dann gilt für alle Shows die eigene Fassung.
 
 FERTIGE SIMULATIONEN
-  Auch sie liegen in nodes und sind für die Grafikkarte gemacht. Jede besteht aus einem Node, der sie Tick für Tick
-  weiterrechnet, und einem, der sie zeichnet; dazwischen kann man alles ändern, etwa die Farben:
+  Auch sie liegen in nodes und sind für die Grafikkarte gemacht; sim.physics und sim.softbody rechnen nur dort. Die
+  Tinte ist ein einziger Node. Bei den anderen rechnet einer die Simulation weiter, und einer zeichnet sie, sodass man
+  dazwischen alles ändern kann, etwa die Farben:
       sim.particles  Funken, Fontäne, Schnee, Schwarm       spray, draw-spray
       sim.physics    Kugeln fallen, stoßen, stapeln sich    tumble, draw-balls
       sim.softbody   Tücher im Wind und Würfel aus Gelee    cloth, draw-cloth, jellies, draw-jellies

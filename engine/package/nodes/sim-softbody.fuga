@@ -1,6 +1,6 @@
 ; Weiches auf der Grafikkarte: Tücher, die im Wind wehen, und Würfel aus Gelee, die fallen, stoßen und sich verformen. Fertig zum
 ; Benutzen sind cloth, draw-cloth, jellies und draw-jellies, der Rest sind ihre Teile.
-(module sim.softbody :private [pull relax blow dent Face Corner faces lit lattice inside in-lattice? bonds settle side mid-of])
+(module sim.softbody :private [pull relax blow dent passes Face Corner faces lit lattice inside in-lattice? bonds settle side mid-of])
 (use sim.near sim.view sim.physics)
 
 ; Ein Tuch, wide breit und high hoch, um den Nullpunkt. hold sagt, wo es hängt: 0 nirgends, 1 an den oberen Ecken, 2 an der ganzen
@@ -13,6 +13,7 @@
 
 ; m weiche Würfel, size ist ihre halbe Kante. stiff von 0 (zerfließt) bis 1 (fest). Der Kasten reicht von -box bis box, gravity
 ; zieht in diese Richtung, und die Kugel um hand mit dem Radius reach schiebt sie weg (0: keine). Zeichnen: draw-jellies mit k = 4.
+; Bei weniger Bildern je Sekunde sind sie etwas weicher.
 (defop jellies [(m Int) (size Float) (stiff Float) (box Vec3) (gravity Vec3) (hand Vec3) (reach Float)] -> (Texture Ball)
   (let [r   (* 0.25 size)
         old (prev w (some-jellies m 4 r box))
@@ -64,7 +65,7 @@
             n (normalize (+ (cross (- r.pos l.pos) (- o.pos u.pos)) (vec3 0.0 0.0 0.0000001)))
             gust (* (+ 0.6 (* 0.9 (noise3 (+ (* 1.5 a.pos) (vec3 0.0 0.0 time))))) wind)
             k (+ (vec3 0.0 (- gravity) 0.0) (* (dot gust n) n))
-            v (* 0.99 (- a.pos a.old))]
+            v (* (exp (* -1.2 dt)) (- a.pos a.old))]
         (if (> a.held 0.5) (with a :pos s.pos :old s.pos)
           (with a :pos (+ a.pos (+ v (* (* dt dt) k))) :old a.pos))))))
 
@@ -76,14 +77,20 @@
         (if (or (> a.held 0.5) (>= l radius)) a
           (with a :pos (+ ball (* (/ radius (max l 0.0000001)) d))))))))
 
+; Wie viele Durchgänge das Tuch in einem Teilschritt von dt Sekunden braucht, damit es bei jeder Bildrate gleich straff hängt:
+; 12 bei 60 Bildern je Sekunde
+(defop passes [(dt Float)] -> Int :pure
+  (clamp (round-int (* 12.0 (* (* 120.0 dt) (* 120.0 dt)))) 3 60))
+
 ; Ein Tick für das Tuch in old. start ist, wie es anfangs hing: Wo es gehalten wird, folgt es start, also bewegt man es damit.
 ; wind weht in diese Richtung und flackert, gravity zieht nach unten, und die Kugel um ball mit radius drückt es weg (0: keine).
 ; rest ist der Abstand zweier Knoten.
 (defop move-cloth [(old (Texture Knot)) (start (Texture Knot)) (wind Vec3) (gravity Float)
                    (ball Vec3) (radius Float) (rest Vec2) (time Float)] -> (Texture Knot)
   (let [dt   (/ (seconds tick-dt) 2.0)
-        half (dent (iterate (blow old start wind gravity time dt) 12 (fn [t k] (relax t rest))) ball radius)]
-    (dent (iterate (blow half start wind gravity time dt) 12 (fn [t k] (relax t rest))) ball radius)))
+        n    (passes dt)
+        half (dent (iterate (blow old start wind gravity time dt) n (fn [t k] (relax t rest)) :max 60) ball radius)]
+    (dent (iterate (blow half start wind gravity time dt) n (fn [t k] (relax t rest)) :max 60) ball radius)))
 
 ; Ein Viereck einer Oberfläche mit einer Normalen je Ecke; from und to sagen, welchen Ausschnitt eines Bildes es zeigt
 (defrecord Face (a Vec3) (b Vec3) (c Vec3) (d Vec3) (na Vec3) (nb Vec3) (nc Vec3) (nd Vec3) (from Vec2) (to Vec2))

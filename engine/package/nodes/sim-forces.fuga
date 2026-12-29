@@ -11,7 +11,7 @@
     (if (>= l reach) (vec3 0.0 0.0 0.0) (* (/ (* 30.0 (- reach l)) (max l 0.0001)) d))))
 
 ; Kraft: im Kreis um die Achse durch target, von vorn gesehen
-(defop swirl [(pos Vec3) (target Vec3) (k Float) :soft (soft Float :default 0.1)] -> Vec3 :pure
+(defop spin [(pos Vec3) (target Vec3) (k Float) :soft (soft Float :default 0.1)] -> Vec3 :pure
   (let [d (- pos target) r (max soft (length d))] (* (/ k r) (vec3 (- d.y) d.x 0.0))))
 
 ; Drei Rauschen, aus denen curl die Strömung ableitet

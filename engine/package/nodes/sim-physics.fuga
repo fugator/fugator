@@ -53,7 +53,8 @@
             brake (if (> l 0.0000001) (* (/ (min l (* friction in)) l) along) (vec3 0.0 0.0 0.0))]
         (Push :sum (+ so.sum (* share (- (* in dir) brake))) :count (+ so.count 1.0))))))
 
-; ein Durchgang: jede Kugel weicht allen aus, die sie überschneidet
+; ein Durchgang: jede Kugel weicht denen aus, die sie überschneidet. Ein Fach ist zweieinhalbmal so breit wie der größte Radius, und
+; es zählen 16 Kugeln daraus: Bei sehr verschiedenen Größen dringen kleine Kugeln etwas ineinander
 (defop solve [(t (Texture Ball)) (g Near) (box Vec3) (friction Float)] -> (Texture Ball)
   (generate (size-of t)
     (fn [p]
@@ -77,12 +78,12 @@
   (let [d (- q hand) l (length d)]
     (if (>= l reach) q (+ q (* (/ (min most (- reach l)) (max l 0.0000001)) d)))))
 
-; ein Teilschritt ohne Berührung: Schwung und Kraft; an Boden und Wänden bremst die Reibung
+; ein Teilschritt ohne Berührung: Schwung und Kraft; an Boden und Decke bremst die Reibung
 (defop free [(t (Texture Ball)) (force (Texture Vec3)) (dt Float) (box Vec3) (friction Float) (hand Vec3) (reach Float)] -> (Texture Ball)
   (generate (size-of t)
     (fn [p]
       (let [a    (texel t p.px)
-            v    (slower (+ (* 0.999 (- a.pos a.old)) (* (* dt dt) (texel force p.px))) a.radius)
+            v    (slower (+ (* (exp (* -0.18 dt)) (- a.pos a.old)) (* (* dt dt) (texel force p.px))) a.radius)
             wand (- box (+ (abs a.pos) (* 1.01 a.radius)))
             far  (if (> reach 0.0) (+ reach a.radius) 0.0)
             grip (if (and (< wand.y 0.0) (> box.y a.radius)) (- 1.0 (* 0.2 friction)) 1.0)]
@@ -91,7 +92,8 @@
                   :old a.pos))))))
 
 ; Ein Tick für die n Kugeln in old: largest ist ihr größter Radius, force beschleunigt jede, der Kasten reicht von -box bis box,
-; friction von 0 (glatt) bis 1 (rau). Mit box.z = 0 bleibt alles in der Ebene. Die Kugel um hand mit dem Radius reach schiebt alles weg (0: keine).
+; friction von 0 (glatt) bis 1 (rau). Mit box.z = 0 bleibt alles in der Ebene.
+; Die Kugel um hand mit dem Radius reach schiebt alles weg (0: keine).
 (defop move-balls [(old (Texture Ball)) (n Int) (largest Float) (force (Texture Vec3)) (box Vec3)
                    (friction Float) (hand Vec3) (reach Float)] -> (Texture Ball)
   (let [g  (near old.pos n (* 2.5 largest))

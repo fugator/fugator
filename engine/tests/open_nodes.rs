@@ -61,16 +61,21 @@ fn each_file_says_what_it_is_for() {
     }
 }
 
-/// Each file has a show of its name, and every one of its nodes is called there, or in another show or file, as a part of
-/// what that shows.
+/// Each file has a show of its name that calls every one of its nodes. What a simulation is built from may also be called in
+/// another show or file, as a part of what that shows.
 #[test]
 fn each_node_is_shown() {
     let shows = files("beispiele-nodes");
     let names = |files: &[PathBuf]| files.iter().map(|of| stem(of)).collect::<Vec<_>>();
     assert_eq!(names(&files("nodes")), names(&shows));
+    let without_comments = |file: &PathBuf| {
+        let text = std::fs::read_to_string(file).unwrap();
+        let code = text.lines().map(|of| of.split(';').next().unwrap());
+        code.collect::<Vec<_>>().join("\n")
+    };
     let all: String = (files("nodes").iter())
         .chain(&shows)
-        .map(|of| std::fs::read_to_string(of).unwrap())
+        .map(without_comments)
         .collect();
     for file in files("nodes") {
         let of = |folder: &str| {
@@ -82,7 +87,9 @@ fn each_node_is_shown() {
         for (operator, _) in operators(&of("nodes")) {
             let calls = [format!("({operator} "), format!("({operator})")];
             assert!(
-                calls.iter().any(|of| all.contains(of)),
+                calls.iter().any(|of| {
+                    show.contains(of) || (stem(&file).starts_with(SIMULATION) && all.contains(of))
+                }),
                 "{} shows no {operator}",
                 stem(&file)
             );

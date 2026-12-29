@@ -29,4 +29,4 @@
       groesse (generate (pixels 256 (rows n)) (fn [p] (+ 0.004 (* 0.0005 (min 40.0 (texel zahl p.px))))))
       licht   (generate (pixels 256 (rows n))
                 (fn [p] (* (min 1.0 (* 0.03 (texel zahl p.px))) (shift-hue (rgb 1.0 0.2 0.1) (+ (control farbe) (* 0.006 (texel zahl p.px)))))))]
-  (dots orte groesse licht n (front) 0.024))
+  (sparks orte groesse licht n (front) 0.024))
