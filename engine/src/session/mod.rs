@@ -552,7 +552,7 @@ mod tests {
                     z (states (A) ((A) (to (B) :when false)))
                     y (states (A) ((A) (to (B) :when (= (state-time) longest))))
                     k (+ (prev k -1) 1)
-                    counted (match k 0 (seconds 0.0) 1 tick-dt _ longest)
+                    counted (if (= k 0) (seconds 0.0) (if (= k 1) tick-dt longest))
                     beats (+ (prev beats 0) (if (pulse-rate 0.00000001) 1 0))
                     late (if (< k 3) 0 1)]
                 (send [(= tick-dt (seconds 36310200.0))
