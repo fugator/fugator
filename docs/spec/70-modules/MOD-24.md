@@ -121,6 +121,27 @@ Gebunden ist damit nichts: `pi` meint weiter den Wert der Bibliothek, und dass d
 (f 1 2)
 ```
 
+Auch ein Eingang bindet seinen Namen im Körper der Island ([[PORT-20]]); `x/pi` und `pi` sind auch dort nicht ein Name zweimal ([[PORT-02]]):
+
+```fuga finding=E-NAME-04@3
+(use core :as x)
+(defisland a :tick 60
+  :in [(x/pi Float :init 1.0) (pi Float :init 2.0)]
+  :out [(n Float :init 0.0)] (send 2.0 -> n))
+(port a n)
+```
+
+```fuga finding=E-NAME-04@4
+(module haupt)
+(use fx :as f)
+(defisland a :tick 60 :out [(glow Int :init 0)] (send 2 -> glow))
+(defisland welt :tick 60 :in [(f/glow Int :from a)] :out [(n Int :init 0)] (send 3 -> n))
+(port welt n)
+;; ---
+(module fx)
+(defop glow [] -> Int 1)
+```
+
 Nur wo der Name gebunden wird, steht der Befund, nicht wo er steht, um etwas zu nennen:
 
 ```fuga clean value=5.0
