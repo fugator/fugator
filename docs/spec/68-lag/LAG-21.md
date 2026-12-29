@@ -76,6 +76,16 @@ Bindet das Programm einen Namen selbst, meint er dort seinen Wert und nicht den 
 ;; @ 0 wand :shows 50
 ```
 
+Ebenso, wenn `output` ein eigener `defop` ist ([[DEFOP-08]]). `main` schreibt dann an keinen Ausgang und rechnet mit 60:
+
+```fuga finding=W-KOSTEN-02@4 value=[0|3],[1|3],[2|3]
+(Venue Foyer (Output wand :display 1))
+(defop output [(a Int) (b Int)] -> Int (+ a b))
+(defop summe [(wand Int)] -> Int (output wand 1))
+[(round-int (* 60.0 (seconds now))) (summe 2)]
+;; @ 0 wand :shows 144
+```
+
 Ohne `Venue` ist es der Ausgang `main`:
 
 ```fuga clean value=0,1,2
@@ -99,14 +109,15 @@ def first_output(facts):
     """The output for pictures to which main writes first in the text, itself or in an operator it calls; None where it
     writes to none. It reads the text also where the checker does not, beside a form that is not written as it must be."""
     shown = {name for name, sink in island_heads(facts.top).sinks.items() if sink.what == 'image'}
-    own = {b.at for b in facts.bindings} | {u.path for u in facts.uses if u.binding is not None and u.binding.at is not None}
     bodies, found, met = {d.items[1].text: d for d in definitions(facts.top, 'defop')}, [], list(expressions(facts.top))
+    own = {b.at for b in facts.bindings} | {u.path for u in facts.uses if u.binding is not None and u.binding.at is not None}
+    writes = 'output' not in bodies                       # else it is no output anywhere (DEFOP-08)
     for tree in met:                                      # it grows on the way
         for n in inside(tree):
             head = n.items[0] if is_call(n) else n
             if head.path in own:                          # what the program binds is no operator (LET-08)
                 continue
-            if is_call(n) and head.text == 'output' and len(n.items) > 1 and text_of(n.items[1]) in shown:
+            if writes and is_call(n) and head.text == 'output' and len(n.items) > 1 and text_of(n.items[1]) in shown:
                 found.append(n)
             if is_name(n) and n.text in bodies:
                 met.append(bodies.pop(n.text))

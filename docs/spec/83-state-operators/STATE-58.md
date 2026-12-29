@@ -66,6 +66,17 @@ Ebenso, wenn das Programm die Namen `tick-dt` und `tick-rate` selbst bindet ([[L
 (let [y (schritt (seconds tick-dt) (prev y 0.1))] y)
 ```
 
+Auch ein eigener `defop` dieses Namens ist nicht die Zeit ([[DEFOP-08]]), und ein Name, den nur jemand bindet und niemand liest, rechnet nicht mit ihr:
+
+```fuga finding=W-HINWEIS-39@3,W-HINWEIS-39@4,W-HINWEIS-39@5
+(defop tick-dt [(a Float)] -> Float (+ a 1.0))
+(defop grenze [(tick-rate Float)] -> Float (clamp tick-rate 0.0 1.0))
+(let [x (max 0.1 (* 0.9 (tick-dt 0.0) (prev x 1.0)))
+      y (max 0.1 (* 0.9 (grenze 1.0) (prev y 1.0)))
+      z (max 0.1 (* 0.9 (let [tick-rate 2.0] 1.0) (prev z 1.0)))]
+  (+ x y z))
+```
+
 In ein Loch daneben kann sie noch kommen ([[FIND-17]]):
 
 ```fuga clean unfinished=1
@@ -93,7 +104,6 @@ Auch durch einen Aufruf gilt, was dieser Aufruf hineingibt:
 def by_the_time(node, calls, facts):
     """Does this expression, in the body these calls run, compute with the time a tick takes, in each run of it, or may it
     still do so once its holes are filled (FIND-17)?"""
-    def with_the_time(n):
-        return is_name(n) and n.text in ('tick-dt', 'tick-rate') and not bound_here(n, facts) or is_blank(n) or unchecked(n, facts)
-    return met_in(node, calls, facts, with_the_time, all)
+    read = {u.path for u in tick_names(facts)}
+    return met_in(node, calls, facts, lambda n: n.path in read or is_blank(n) or unchecked(n, facts), all)
 ```
