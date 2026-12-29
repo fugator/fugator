@@ -360,6 +360,7 @@ impl Text {
         };
         let mut are_sent = is_pressed([&SENDS_ALL, &SAVES_ALL]);
         let mut is_sent = is_pressed([&SENDS, &SAVES]);
+        let mut is_by_a_button = false;
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
             for (k, page) in self.pages.iter().enumerate() {
@@ -380,13 +381,20 @@ impl Text {
             let is_typed = page.is_typed() && !page.is_torn;
             let send = ui.add_enabled(is_typed, egui::Button::new("send"));
             let keys = ui.ctx().format_shortcut(&SENDS);
-            is_sent |= send.on_hover_text(keys).clicked();
+            let one = send.on_hover_text(keys).clicked();
+            is_sent |= one;
             let of_it = &self.pages[..self.files];
+            let mut all = false;
             if of_it.iter().filter(|of| of.is_typed()).count() > 1 {
                 let send = ui.button(TOGETHER);
                 let keys = ui.ctx().format_shortcut(&SENDS_ALL);
-                are_sent |= send.on_hover_text(keys).clicked();
+                all = send.on_hover_text(keys).clicked();
+                are_sent |= all;
+            } else {
+                // The next button is another one, also for whoever has pressed this one.
+                ui.skip_ahead_auto_ids(1);
             }
+            is_by_a_button = one || all;
             let to_it = ui.button(TO_IT);
             let keys = ui.ctx().format_shortcut(&DEFINES);
             if to_it.on_hover_text(keys).clicked() {
@@ -403,6 +411,11 @@ impl Text {
             self.sends((0..self.files).collect(), ui.ctx());
         } else if is_sent {
             self.sends(vec![self.open], ui.ctx());
+        }
+        if is_by_a_button {
+            // There is nothing left to press, and so one goes on in the text.
+            let page = &self.pages[self.open];
+            self.field.hand = chosen(ui.ctx(), id(page), &page.text);
         }
         if let Some(problem) = &self.problem {
             ui.colored_label(ui.visuals().warn_fg_color, problem);

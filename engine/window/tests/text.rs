@@ -340,6 +340,9 @@ fn what_is_typed_is_written_once_it_is_sent() {
     field.types("2");
     field.clicks_on("send");
     assert_eq!(folder.holds("a.fuga"), PROGRAM.replace("1.0", "121.0"));
+    // One goes on in the text behind it.
+    field.types("3");
+    assert_eq!(field.text(), PROGRAM.replace("1.0", "1231.0"));
 }
 
 /// A line of its own begins where the form goes on that is open there, and Tab moves on by two.
@@ -1786,7 +1789,7 @@ fn one_replaces_in_all_files_and_sends_them_together() {
     assert_eq!(texts, [&show, &ton]);
     assert!(field.beside(TOGETHER).is_none(), "nothing is left to send");
 
-    field.goes_before("(module");
+    // One goes on in the text at once.
     field.presses(Modifiers::COMMAND, Key::Z);
     assert_eq!(field.text(), SHOW);
     field.clicks_on("ton");
