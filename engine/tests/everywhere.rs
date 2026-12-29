@@ -350,6 +350,13 @@ fn an_error_hides_no_place() {
     let text =
         "(defrecord Ball (»x Float))\n(let [b (Ball :x 1.0)] [(with b :x 2.0) (with b :q 3.0)])";
     refuses(text, "z", Refusal::Read("x".to_string()));
+    // One in another form is none of its business.
+    becomes(
+        "(defop big [(»size Float)] -> Vec2 (vec2 »size 1.0))\n(defop bad [] -> Float \"no\")\n\
+         (str :size)",
+        "size",
+        "wide",
+    );
 }
 
 /// DEVICE-02, DEVICE-04, FILE-53, FILE-77: what comes in or goes out is told by a name of the program.

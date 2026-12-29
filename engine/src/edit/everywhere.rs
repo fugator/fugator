@@ -22,7 +22,7 @@ use crate::module::{is_a_declaration, is_given, without_a_prefix, without_fields
 use crate::project::replaced;
 use crate::read::{self, Tree};
 use crate::unfinished::Expected;
-use crate::{Program, findings_and_types, named};
+use crate::{Named, Program, findings_and_types, named};
 
 /// The operators of the library that write a value as a text.
 const WRITES: [&str; 2] = ["str", "format"];
@@ -94,10 +94,9 @@ pub fn everywhere(text: &str, at: usize, to: &str) -> Result<Renamed, Refusal> {
     let splices: Vec<Splice> = splices.collect();
     let after = replaced(text, &splices);
     let taken = || Refusal::Taken(to.to_string());
-    let left = given.left();
-    if left == Left::Read {
+    let Left::Words(words) = given.left() else {
         return Err(read());
-    }
+    };
 
     // Each word leads to where it led.
     let found = links(&after).ok_or_else(taken)?;
@@ -117,14 +116,14 @@ pub fn everywhere(text: &str, at: usize, to: &str) -> Result<Renamed, Refusal> {
     let mut beside = Vec::new();
     match (known(text), known(&after)) {
         (Some(before), Some(after))
-            if before.findings == after.findings && (left == Left::Nothing || !before.hides) =>
+            if before.findings == after.findings && !given.hides(&words, &before) =>
         {
             beside.extend((before.places != after.places).then_some(Beside::Random));
             beside.extend(given.is_written_as_a_text().then_some(Beside::Text));
             beside.extend((before.senders != after.senders).then_some(Beside::Order));
         }
-        (None, None) if left == Left::Nothing => beside.push(Beside::Unknown),
-        _ if left == Left::Nothing && is_there(text, to) => return Err(taken()),
+        (None, None) if words.is_empty() => beside.push(Beside::Unknown),
+        _ if words.is_empty() && is_there(text, to) => return Err(taken()),
         _ => return Err(read()),
     }
     Ok(Renamed { splices, beside })
@@ -173,11 +172,11 @@ enum What<'t> {
     Within,
 }
 
-/// What else in a text has the name, in a word of which no place says what it means.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// What else in a text has the name.
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Left {
-    Nothing,
-    AWord,
+    /// Words of which no place says what they mean, by where the name begins in them.
+    Words(Vec<usize>),
     /// The program reads by it what has the name, or may do so.
     Read,
 }
@@ -462,7 +461,7 @@ impl<'g, 't> Given<'g, 't> {
         let moved = self.tree.tops().iter();
         let moved = moved.filter(|&&form| self.tree.head(form) == Some("Moved"));
         let moved: Vec<Range<usize>> = moved.map(|&form| self.tree.nodes()[form].range()).collect();
-        let mut left = Left::Nothing;
+        let mut left = Vec::new();
         for (piece, sort) in pieces(text) {
             if matches!(sort, Sort::Comment | Sort::String) {
                 continue;
@@ -476,12 +475,27 @@ impl<'g, 't> Given<'g, 't> {
                     let is_moved = moved.iter().any(|of| of.contains(&at));
                     match is_a_field && is_behind || is_moved {
                         true => return Left::Read,
-                        false => left = Left::AWord,
+                        false => left.push(at),
                     }
                 }
                 at += part.len() + 1;
             }
         }
-        left
+        Left::Words(left)
+    }
+
+    /// Whether an error that was there before can hide that one of these words has nothing to mean any more: one in the same
+    /// form on the top level, as an error says only its line, or one that the engine cannot name.
+    fn hides(&self, words: &[usize], before: &Named) -> bool {
+        let line = |at: usize| self.text[..at].matches('\n').count() + 1;
+        let tops = self.tree.tops().iter();
+        let forms = tops.map(|&form| self.tree.nodes()[form].range());
+        let mut forms = forms.filter(|of| words.iter().any(|at| of.contains(at)));
+        let is_in = |of: Range<usize>| {
+            let lines = line(of.start)..=line(of.end);
+            let mut errors = before.findings.iter().filter(|of| of.is_error());
+            errors.any(|error| lines.contains(&(error.line as usize)))
+        };
+        !words.is_empty() && before.is_open || forms.any(is_in)
     }
 }

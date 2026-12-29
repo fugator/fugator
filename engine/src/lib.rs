@@ -910,8 +910,8 @@ fn findings_of(program: &Program<'_>) -> Option<Vec<Finding>> {
 #[derive(Default)]
 struct Named {
     findings: Vec<Finding>,
-    /// There is an error, or what may be one, and it can hide another one in its line.
-    hides: bool,
+    /// There may be an error that the engine cannot name.
+    is_open: bool,
     /// Where the numbers of `random` come from ([`scope::identity::of_random`]).
     places: Vec<String>,
     /// In which order a tick reads what comes at once ([`scope::identity::of_senders`]).
@@ -925,7 +925,6 @@ fn named(program: &Program<'_>) -> Option<Named> {
         Err(finding) => {
             let findings = vec![finding];
             return Some(Named {
-                hides: true,
                 findings,
                 ..Named::default()
             });
@@ -938,7 +937,7 @@ fn named(program: &Program<'_>) -> Option<Named> {
     let places = scope::identity::of_random(&version.tree, &version.scoped);
     let is_open = version.checked.open.is_some() || version.scoped.leaves_a_lamp_open;
     Some(Named {
-        hides: is_open || version.checked.findings.iter().any(Finding::is_error),
+        is_open,
         places: places.into_iter().map(str::to_string).collect(),
         senders: scope::identity::of_senders(&version.tree, &version.scoped),
         findings: version.checked.findings,
