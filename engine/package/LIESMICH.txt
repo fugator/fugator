@@ -47,7 +47,7 @@ FERTIGE EFFEKTE
       fx.glow     Helles leuchten lassen                    glow
       fx.blend    zwei Bilder mischen                       add-light, screen, multiply, difference, overlay
       fx.key      freistellen                               key-color, key-dark, key-bright
-      fx.color    Farben einstellen und umfärben            grade, two-tone, posterize, invert
+      fx.color    Farben einstellen und umfärben            grade, two-tone, posterize, negative
       fx.warp     bewegen und verzerren                     move, ripple, swirl, melt, kaleidoscope, mosaic, mirror
       fx.trail    Spuren und Rückkopplung                   trails, tunnel
       fx.pattern  Muster, die sich bewegen                  stripes, dots, checker, clouds, waves, ramp

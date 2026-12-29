@@ -12,5 +12,7 @@
         far    (blur near size)]
     (generate (size-of image) (fn [p]
       (let [c     (texel image p.px)
-            shine (* amount (+ (texel near p.px) (texel far p.px)))]
-        (+ c shine))))))
+            shine (* (max 0.0 amount) (+ (texel near p.px) (texel far p.px)))
+            both  (+ c shine)]
+        ; Mehr als ganz deckend gibt es nicht.
+        (- both (rgba 0.0 0.0 0.0 (max 0.0 (- both.a 1.0)))))))))

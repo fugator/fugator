@@ -9,7 +9,8 @@
 (defop drift [(speed Float)] -> Float
   (* 128.0 (abs (- (* 2.0 (phase (/ speed 256.0))) 1.0))))
 
-; Schiebt, vergrößert und dreht ein Bild. x und y: um wie viel Bild; zoom: 2 ist doppelt so groß; turn: 1 ist einmal herum
+; Schiebt, vergrößert und dreht ein Bild. x und y: um wie viel Bild; zoom: 2 ist doppelt so groß;
+; turn: 1 ist einmal herum
 (defop move [(image (Texture Color)) :x (x Float :default 0.0) :y (y Float :default 0.0)
              :zoom (zoom Float :default 1.0) :turn (turn Float :default 0.0)] -> (Texture Color)
   (let [by (/ 1.0 (max 0.0001 zoom))]

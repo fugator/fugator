@@ -1,9 +1,13 @@
 ; Spuren: Das Bild erinnert sich an die Bilder davor
 (module fx.trail :private [fading])
 
-; Wie viel nach einem Tick noch da ist, wenn nach length Sekunden nur noch ein Hundertstel übrig sein soll
+; Wie viel vom Bild davor noch da ist, wenn nach length Sekunden nur noch ein Hundertstel übrig sein soll. Eine Farbe
+; hat nur 16 Bit, und ein sehr kleiner Schritt ginge beim Runden verloren: Dann wartet der Node, bis er groß genug ist.
 (defop fading [(length Float)] -> Float
-  (exp (/ (* -4.6 (seconds tick-dt)) (max 0.001 length))))
+  (let [due    (+ (prev left 0.0) (/ (seconds tick-dt) (max 0.001 length)))
+        is-due (>= due 0.001)
+        left   (if is-due 0.0 due)]
+    (if is-due (exp (* -4.6 due)) 1.0)))
 
 ; Was sich bewegt, zieht eine Spur aus Licht hinter sich her. length: nach wie vielen Sekunden sie weg ist
 (defop trails [(image (Texture Color)) (length Float)] -> (Texture Color)

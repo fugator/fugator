@@ -11,9 +11,6 @@ use nodes::{SIMULATION, TICKS, files, shows, stem};
 
 const SIZE: Size = Size::Of(16, 9);
 
-/// Where the CPU alone stops at a show that is made for a graphics card, `gpu/tests/nodes.rs` computes it.
-const TOO_MANY: &str = "more elements than the engine counts";
-
 /// The operators of a module that its head does not keep for itself, each with the line above it.
 fn operators(text: &str) -> Vec<(String, String)> {
     let head = text.lines().find(|of| of.starts_with("(module ")).unwrap();
@@ -105,9 +102,6 @@ fn each_show_gives_pictures() {
         };
         let recording = Recording::of_block(&text, TICKS);
         let outcome = run(&program, &recording);
-        if matches!(&outcome, Outcome::Stop { reason, .. } if reason == TOO_MANY) {
-            continue;
-        }
         let Outcome::Values { findings, ticks } = &outcome else {
             panic!("{name}: {outcome:?}");
         };

@@ -193,6 +193,103 @@ fn a_change_on_a_shelf_is_seen() {
     assert!(changed.text().contains("4.0"));
 }
 
+/// While a file of the program is saved, it may be empty or gone for a moment. No other module of its name comes instead, and
+/// one that stays empty is the reason that nothing new plays. Only once it is taken away for good, the next one counts.
+#[test]
+fn a_file_that_is_saved_keeps_its_place() {
+    let module = |number: u32| format!("(module weich)\n(defop f [(x Float)] -> Float {number}.0)");
+    let files = [
+        SHOW,
+        ("nodes/weich.fuga", &*module(1)),
+        ("my-nodes/weich.fuga", &*module(2)),
+    ];
+    let folder = Folder::of("saved", &files);
+    let show = folder.0.join("show");
+    let program = show.join("show.fuga");
+    let (_, mut files) =
+        Watched::gathered_with(&program, &[show], &folder.shelves(), None).unwrap();
+    let mut seen = |looks: usize| (0..looks).filter_map(|_| files.look()).collect::<Vec<_>>();
+    assert!(seen(100).is_empty());
+    // As many looks as there are in half a second.
+    folder.write("my-nodes/weich.fuga", b"");
+    assert!(seen(10).is_empty());
+    folder.write("my-nodes/weich.fuga", module(3).as_bytes());
+    let [Ok(changed)] = &seen(100)[..] else {
+        panic!()
+    };
+    assert!(changed.text().contains("3.0"));
+    std::fs::remove_file(folder.0.join("my-nodes/weich.fuga")).unwrap();
+    assert!(seen(10).is_empty());
+    folder.write("my-nodes/weich.fuga", module(4).as_bytes());
+    let [Ok(changed)] = &seen(100)[..] else {
+        panic!()
+    };
+    assert!(changed.text().contains("4.0"));
+    folder.write("my-nodes/weich.fuga", b"\n");
+    let [Err(problem)] = &seen(100)[..] else {
+        panic!()
+    };
+    assert!(problem.contains("weich.fuga: "), "{problem}");
+    std::fs::remove_file(folder.0.join("my-nodes/weich.fuga")).unwrap();
+    let [Ok(changed)] = &seen(100)[..] else {
+        panic!()
+    };
+    assert!(changed.text().contains("1.0"));
+}
+
+/// What a file has in it is moved into another one, under another name: the empty one is none of the program any more. And a
+/// program that is broken for a moment forgets no file.
+#[test]
+fn an_empty_file_that_nothing_asks_for_stops_nothing() {
+    let module = |name: &str, number: u32| {
+        format!("(module {name})\n(defop f [(x Float)] -> Float {number}.0)")
+    };
+    let files = [
+        SHOW,
+        ("nodes/weich.fuga", &*module("weich", 1)),
+        ("my-nodes/weich.fuga", &*module("weich", 2)),
+    ];
+    let folder = Folder::of("moved", &files);
+    let show = folder.0.join("show");
+    let program = show.join("show.fuga");
+    let (_, mut files) =
+        Watched::gathered_with(&program, &[show], &folder.shelves(), None).unwrap();
+    let mut seen = |looks: usize| (0..looks).filter_map(|_| files.look()).collect::<Vec<_>>();
+    folder.write("show/show.fuga", b"(use weich)\n(f 1.0");
+    assert!(!seen(100).is_empty());
+    folder.write("my-nodes/weich.fuga", b"");
+    folder.write("show/show.fuga", SHOW.1.as_bytes());
+    assert!(seen(10).is_empty());
+    assert!(matches!(&seen(100)[..], [Err(_)]));
+    folder.write("my-nodes/neu.fuga", module("neu", 3).as_bytes());
+    folder.write("show/show.fuga", SHOW.1.replace("weich", "neu").as_bytes());
+    let [Ok(changed)] = &seen(100)[..] else {
+        panic!()
+    };
+    assert!(changed.text().contains("3.0"));
+}
+
+/// A module that someone saved with two bytes for each letter keeps its place, too, and the file is named.
+#[test]
+fn a_file_with_other_letters_is_named() {
+    let files = [
+        SHOW,
+        (
+            "nodes/weich.fuga",
+            "(module weich)\n(defop f [(x Float)] -> Float x)",
+        ),
+    ];
+    let folder = Folder::of("letters", &files);
+    let text = "\u{feff}; Weich\r\n(module weich)\r\n(defop f [(x Float)] -> Float x)";
+    // With the sign in front that says so, and without.
+    for text in [text, &text[3..]] {
+        let bytes: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        folder.write("my-nodes/weich.fuga", &bytes);
+        let problem = folder.show().unwrap_err();
+        assert!(problem.contains("weich.fuga: "), "{problem}");
+    }
+}
+
 /// Fugator looks beside itself, and beside its folder where only there is one, as the commands have a folder of their own.
 #[test]
 fn the_shelves_lie_beside_the_program() {

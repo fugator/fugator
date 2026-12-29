@@ -21,7 +21,7 @@
             edge  (* 0.5 (max 0.01 soft))]
         (lerp a b (smoothstep (- 0.5 edge) (+ 0.5 edge) wave)))))))
 
-; Punkte in Reihen. count: wie viele übereinander; size: 1 füllt fast alles
+; Punkte in der Farbe b auf dem Grund a. count: wie viele übereinander; size: 1 füllt fast alles, 0 zeigt keine
 (defop dots [(a Color) (b Color) (count Float) :size (size Float :default 0.5)] -> (Texture Color)
   (generate (rel 1.0) (fn [p]
     (let [shape (/ (float p.size.x) (float p.size.y))
@@ -29,7 +29,7 @@
           y     (- (fract (* count p.uv.y)) 0.5)
           far   (length (vec2 x y))
           r     (* 0.5 size)]
-      (lerp b a (smoothstep (- r 0.03) (+ r 0.03) far))))))
+      (lerp b a (smoothstep (- r 0.06) r far))))))
 
 ; Ein Karo wie auf dem Schachbrett. count: wie viele Felder übereinander
 (defop checker [(a Color) (b Color) (count Float)] -> (Texture Color)

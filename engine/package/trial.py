@@ -34,8 +34,6 @@ BROUGHT = ('vcruntime', 'msvcp', 'msvcr1', 'concrt', 'vcomp', 'mfc', 'libgcc', '
 CONSOLES = ('ConsoleWindowClass', 'CASCADIA_HOSTING_WINDOW_CLASS')
 SCREEN = (1920, 1080)
 F11 = 0x7A
-# Where the CPU alone stops at a program that is made for a graphics card.
-TOO_MANY = 'more elements than the engine counts'
 
 
 class Failed(Exception):
@@ -142,8 +140,6 @@ def commands(folder, ticks=30):
             except subprocess.TimeoutExpired:
                 raise Failed(f'{whose} is not done after two minutes') from None
             answer = json.loads(done.stdout or '{}')
-            if command == 'fugator' and answer.get('stops', '').startswith(TOO_MANY):
-                continue
             holds('stops' not in answer, f'{whose} stops: {answer.get("stops")}')
             errors = [of for of in answer.get('findings', []) if of['error']]
             holds(not errors, f'{whose} finds {errors}')
