@@ -233,6 +233,10 @@ impl<'t> Builder<'_, 't, '_, '_> {
     ) -> Result<Held, &'static str> {
         self.more_parts(1)?;
         if let Some((_, words)) = now.and_then(words_of) {
+            // In a tick of `main` a time is one value in all lanes, and no number.
+            if !self.has_times_in_words() {
+                return Err(NO_KERNEL);
+            }
             let first = *parts;
             *parts += words.len();
             return self.words_fed_by(&words, |k| Feed::Part(at, first + k));
@@ -382,6 +386,9 @@ impl<'t> Builder<'_, 't, '_, '_> {
         if !is_fed || !parts_of(there, &mut Vec::new(), &mut lengths) || !lengths.is_empty() {
             return Ok(None);
         }
+        if !self.has_times_in_words() && holds_a_time(there) {
+            return Ok(None);
+        }
         let round = std::mem::take(&mut self.round);
         let of = &self.walk.scoped.outside.reads[read];
         let is_heard = self.walk.turn.is_heard(self.walk.scoped, of);
@@ -435,7 +442,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
     }
 
     /// What a read of a source gives. The time since the start of the show is another one in each sample, and so is that
-    /// since the last event; one that the program computes has no kernel.
+    /// since the last event; where the program computes one, the source is read as soon as its words are there.
     pub(super) fn looked_at_in_a_sample(
         &mut self,
         at: At,
@@ -934,7 +941,7 @@ struct Sound<'w> {
     /// first; and then the places that say whether it does and how many samples have counted.
     begins: i128,
     counts: Option<[u32; 2]>,
-    /// The length of a sample.
+    /// How much later the next sample is.
     length: i128,
     to: To,
 }
@@ -1004,7 +1011,7 @@ impl Sampled<'_> {
 /// `now` in the samples of a segment.
 struct Now {
     first: i128,
-    /// The length of a sample.
+    /// From one sample to the next.
     length: i128,
     /// Which words of it a sample reads, and where they go.
     words: Vec<(usize, u32)>,
@@ -1202,6 +1209,14 @@ fn texel(data: &Data) -> Option<Scalar> {
         Data::Bool(of) => Scalar::Bool(*of.first()?),
         _ => return None,
     })
+}
+
+/// Whether it is a time, or a record with one in it.
+fn holds_a_time(data: &Data) -> bool {
+    match data {
+        Data::Record(_) => data.fields().iter().any(holds_a_time),
+        _ => matches!(data, Data::ShowTime(_) | Data::Duration(_)),
+    }
 }
 
 /// The numbers that a value of one lane is made of, in the order of its parts, and the lengths of the lists in it;
@@ -2449,7 +2464,11 @@ impl Way {
                 rate,
                 begins,
                 counts: since.map(|of| [of.goes_on, of.counted]),
-                length: walk.turn.tick_dt(),
+                // Since an event `tick-dt` counts, which may be shorter than from one sample to the next (ISLAND-28).
+                length: match on {
+                    None => clock.time(1),
+                    Some(_) => walk.turn.tick_dt(),
+                },
                 to,
             });
         }
@@ -2479,9 +2498,10 @@ impl Way {
             Feed::Now(word) => Some((word, to)),
             _ => None,
         });
+        let clock = walk.turn.clock;
         Now {
-            first: walk.turn.clock.time(walk.turn.k),
-            length: walk.turn.tick_dt(),
+            first: clock.time(walk.turn.k),
+            length: clock.time(1),
             words: words.collect(),
         }
     }

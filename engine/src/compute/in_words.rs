@@ -179,7 +179,9 @@ impl Builder<'_, '_, '_, '_> {
         a: &Held,
         b: &Held,
     ) -> Result<Option<[Held; 2]>, &'static str> {
-        match is_in_words(a) != is_in_words(b) && (has_another_time(a) || has_another_time(b)) {
+        let is_mixed = is_in_words(a) != is_in_words(b);
+        // Where none can be in words, both would stay as they are, and who asks would ask again.
+        match is_mixed && self.has_times_in_words() && [a, b].into_iter().any(has_another_time) {
             true => {
                 let a = self.with_times_in_words(a)?;
                 Ok(Some([a, self.with_times_in_words(b)?]))

@@ -529,7 +529,23 @@ fn an_island_plays_a_file_the_same_with_a_kernel() {
         "(if (< n 1100) (audio a) (audio d :on (port ctl e)))",
         "(every-when (= (mod n 700) 699) (audio d))",
     ];
+    // Where `tick-dt` is shorter than a sample, `now` and what a file has played go on by the sample (ISLAND-28).
+    let short = ":max-dt 0.0001 ";
+    let of_short = [
+        "(audio a)",
+        "(audio b :on (port ctl e))",
+        "(let [s (every-when (= (mod n 700) 1) now)] (audio b (- now s)))",
+    ];
+    let of_short = of_short.map(|body| format!("{short}{body}"));
+    let all: Vec<&str> = bodies
+        .into_iter()
+        .chain(of_short.iter().map(|of| &**of))
+        .collect();
     let text = |body: &str| {
+        let (head, body) = match body.strip_prefix(short) {
+            Some(body) => (short, body),
+            None => ("", body),
+        };
         format!(
             "\
 (Sound a :file \"a.wav\" :watch true)
@@ -544,7 +560,7 @@ fn an_island_plays_a_file_the_same_with_a_kernel() {
   (let [t (+ (prev t (seconds from)) tick-dt)
         at (if (> t (seconds 0.07)) (seconds (* 0.5 from)) t)]
     (* 0.2 (audio b at))))
-(defisland klang :tick 6000 :block 200 (let [n (+ (prev n 0) 1)] (output boxen {body})))"
+(defisland klang :tick 6000 :block 200 {head}(let [n (+ (prev n 0) 1)] (output boxen {body})))"
         )
     };
     let files = vec![
@@ -556,8 +572,8 @@ fn an_island_plays_a_file_the_same_with_a_kernel() {
         (15, "c", Some(100)),
         (18, "d", Some(300)),
     ];
-    for (k, body) in bodies.iter().enumerate() {
-        let version = text(bodies[(k + 1) % bodies.len()]);
+    for (k, body) in all.iter().enumerate() {
+        let version = text(all[(k + 1) % all.len()]);
         let stage = || Stage {
             files: files.clone(),
             ..Stage::default()

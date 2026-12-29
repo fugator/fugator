@@ -408,6 +408,47 @@ fn bodies_with_times_give_the_same() {
     all_give_the_same(TIMES, SLOW, 12);
 }
 
+/// Where a sample is longer than `tick-dt` can be, `now` goes on by the sample (ISLAND-28, ISLAND-40).
+#[test]
+fn times_of_long_samples_give_the_same() {
+    let clocks = [
+        ":tick 9 :block 100",
+        ":tick 5 :block 60",
+        ":tick 2400 :block 20 :max-dt 0.0001",
+    ];
+    all_give_the_same(&TIMES[..24], clocks, 12);
+}
+
+/// The same bodies in `main` and in an island beside it, whose ticks are computed ahead: there a time is no number.
+#[test]
+fn times_in_a_tick_give_the_same() {
+    for body in TIMES.iter().filter(|body| !body.contains("(send ")) {
+        for is_in_main in [true, false] {
+            let program = "\
+(defisland slow :tick 30 :out [(w Float :init 0.5) (span Duration :init (seconds 0.25))]
+  (let [c (+ (prev c 0.0) 0.37)] (send (fract c) -> w) (send (seconds c) -> span)))";
+            let of = format!(
+                "(let [n (+ (prev n 0) 1) x (- (fract (* (float n) 0.0317)) 0.5) t (saw 7.0)] {body})"
+            );
+            let of = match is_in_main {
+                true => of,
+                false => format!(
+                    "(defisland beside :tick 60 :out [(is Float :init 0.0)] (send {of} -> is))\n(port beside is)"
+                ),
+            };
+            let text = format!("{DEFOPS}{program}\n{of}");
+            let (program, recording) = (Program::new(&text), Recording::of_block(&text, 40));
+            let [walked, ahead] = [false, true]
+                .map(|ahead| run_in_blocks(&program, &recording, Blocks { ahead, ..WALKED }));
+            assert!(
+                matches!(walked, Outcome::Values { .. }),
+                "{text}: {walked:?}"
+            );
+            assert_eq!(shown(&ahead), shown(&walked), "{text}");
+        }
+    }
+}
+
 #[test]
 fn bodies_with_lists_give_the_same() {
     all_give_the_same(LISTS, SLOW, 10);
