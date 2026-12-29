@@ -14,7 +14,7 @@ use std::rc::Rc;
 
 use super::held::{Held, What};
 use super::instances::TOP;
-use super::kernel::{At, Body, Builder, NO_KERNEL};
+use super::kernel::{At, Body, Builder, MOST_OF_A_TICK, NO_KERNEL};
 use super::pooled::{Elements, State, Wrote};
 use super::samples::{Fed, Feed, OfASample, Row, Way, Ways};
 use super::{Task, Walk};
@@ -373,12 +373,9 @@ impl Builder<'_, '_, '_, '_> {
             return Err(NO_KERNEL);
         }
         self.fed = Some(Fed::of_a_tick(beside));
+        self.most = MOST_OF_A_TICK;
         self.elements = Some(Elements::one());
-        let state = State {
-            instance: Some(TOP),
-            call: None,
-        };
-        let mut body = Body::of_an_island(code.clone(), state);
+        let mut body = Body::of_an_island(code.clone(), State::of(Some(TOP)));
         body.is_main = !matches!(self.walk.turn.owner, Owner::Island(_));
         self.bodies.push(body);
         let mut more = BTreeSet::new();
@@ -429,20 +426,12 @@ impl Builder<'_, '_, '_, '_> {
             let what = Wrote::Given(held, parts);
             notes.add(mark, (0, node), None, leaves[..parts].to_vec(), what);
         }
-        let calls = self.bodies.iter();
-        let calls = calls.map(|body| body.state.and_then(|state| state.call));
-        let calls = calls.collect();
         let fed = self.fed.take().expect("it is one of a tick");
-        let ready = self.ready(gives, notes.notes)?;
-        if !ready.missing.is_empty() || !ready.readers.is_empty() {
+        let of = self.of_a_sample(gives, notes, fed)?;
+        if !of.ready.missing.is_empty() || !of.ready.readers.is_empty() {
             return Err(NO_KERNEL);
         }
-        Ok(Built::Kernel(Box::new(OfASample {
-            ready,
-            after: notes.after,
-            calls,
-            fed,
-        })))
+        Ok(Built::Kernel(Box::new(of)))
     }
 
     /// What needs this expression has no kernel either.

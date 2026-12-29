@@ -6,33 +6,35 @@
 //! what it leaves back to the cells only at the end.
 //!
 //! It computes the samples up to the end of the block, or up to one that reads something new. The first tick of an
-//! island, a sample that reads events, and one that brings a number that is not finite to a cell or out of the
-//! island computes the walk, and so do all of an island for whose body there is no such kernel. Both give the
-//! same bits.
+//! island, a sample that reads events, one that brings a number that is not finite to a cell or out of the
+//! island, and one whose lists have other elements ([`super::unrolled`]) computes the walk, and so do all of an
+//! island for whose body there is no such kernel. Both give the same bits.
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
 use super::ahead::{Ahead, Beside};
-use super::cells::{Branch, Cells, Key};
+use super::cells::{Branch, Cells, ElementKey, Key, off};
 use super::effect::Place;
 use super::held::{Held, What};
 use super::identity::before_the_salts;
 use super::instances::TOP;
-use super::kernel::{At, Body, Builder, NO_KERNEL, Ready};
+use super::kernel::{At, Body, Builder, MOST_IN_A_SAMPLE, NO_KERNEL, Ready};
 use super::medium::{Reads, duration, time_of};
-use super::outside::{Shape, Type};
-use super::pooled::{After, Elements, OUTSIDE_ALL, State, Wrote};
+use super::outside::Type;
+use super::pooled::{After, Elements, Notes, OUTSIDE_ALL, State, Wrote};
 use super::renew::OUTERMOST;
 use super::small::{Code, Small, bits_of, go, kind_of, scalar, small_of};
+use super::unrolled::{Keyed, MOST_ITEMS, list_of_these};
 use super::{Task, Walk};
 use crate::check::{Typed, Unfinished};
 use crate::column::{Column, Data, Names, named_as};
 use crate::effect::Goal;
 use crate::island::SECOND;
 use crate::kernel::{Kind, Need, Scalar, Step};
-use crate::library::Vector;
+use crate::library::{Generic, Vector};
 use crate::medium::{Look, Medium};
 use crate::port::Turn;
 use crate::read::Tree;
@@ -49,6 +51,13 @@ const MOST_TIMES: usize = 8;
 /// An island whose kernel could not be made waits for twice as many blocks each time, at most for two to the power of
 /// this.
 const MOST_BLOCKS: u32 = 6;
+
+/// Why there is no kernel for the next sample, though there may be one for that after it.
+pub(super) const NOT_NOW: &str = "no kernel for this sample";
+
+/// How often in a row a kernel can end after few samples until the walk computes no more of them before the next one:
+/// two to the power of this.
+const MOST_SHORT: u32 = 6;
 
 /// What a sample reads anew.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -99,6 +108,15 @@ pub(super) struct Fed {
     numbers: BTreeSet<usize>,
     /// The sources that it reads.
     sources: BTreeSet<usize>,
+    /// The numbers of the steps so far in the next sample, and of which kind each is.
+    now: (Row, Vec<Kind>),
+    /// What the kernel was made for: beside a mark steps, and what each gives in every sample that it can compute.
+    expects: Vec<(usize, Vec<usize>, Vec<Scalar>)>,
+    /// Of the lists that a cell holds the lengths, in the order of its parts.
+    lengths: BTreeMap<At, Vec<usize>>,
+    /// Which element of a `for-each` each of these bodies computes, and the elements whose state the cells hold.
+    lies: BTreeMap<usize, Lies>,
+    keyed: Vec<Keyed>,
     /// Where it is no sample, but a tick of `main`, what the walk computes of that.
     pub(super) beside: Option<Beside>,
 }
@@ -112,16 +130,150 @@ impl Fed {
     }
 }
 
-/// Whether it is made of numbers and `Bool` alone, whatever the cell holds later.
-fn is_plain(of: &Shape) -> bool {
-    match of {
-        Shape::Value(_) => true,
-        Shape::Record(_, fields) => fields.iter().all(is_plain),
-        _ => false,
-    }
+/// Whose state the state of a body is.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Lies {
+    /// That of the island, or of whoever calls the body.
+    WithItsCall,
+    /// That of the element of a `for-each` with this key and this rank.
+    Element(ElementKey, usize),
+    /// That of an element whose state the cells do not hold.
+    Nowhere,
+    /// No one's: the elements have none.
+    Stateless,
 }
 
 impl<'t> Builder<'_, 't, '_, '_> {
+    /// What this step gives in the next sample. Of what only the sample itself reads, such as a sound, it is any
+    /// number.
+    pub(super) fn now(&mut self, step: usize) -> Result<Scalar, &'static str> {
+        let fed = self.fed.as_mut().expect("it is one of a sample");
+        let (mut row, mut kinds) = std::mem::take(&mut fed.now);
+        for k in kinds.len()..=step {
+            let of = |step: usize| (step as u32, kinds[step]);
+            let known = match &self.steps[k] {
+                Step::Literal(value) => Some(*value),
+                Step::Outside(outside) => Some(self.outside[*outside]),
+                Step::Texel(raster) => {
+                    Some(texel(self.rasters[*raster].texels()).ok_or(NO_KERNEL)?)
+                }
+                Step::Mark => Some(Scalar::Bool(true)),
+                _ => None,
+            };
+            let kind = match (known, &self.steps[k]) {
+                (Some(value), _) => {
+                    row.push(bits_of(value));
+                    kind_of(value)
+                }
+                (None, Step::With(value, _)) => {
+                    row.push(row[*value]);
+                    kinds[*value]
+                }
+                (None, step) => {
+                    row.push(0);
+                    let (small, kind) = small_of(step, of, k as u32).ok_or(NO_KERNEL)?;
+                    go::<1>(&[small], row.as_chunks_mut().0);
+                    kind
+                }
+            };
+            kinds.push(kind);
+        }
+        let value = scalar(row[step], kinds[step]);
+        let fed = self.fed.as_mut().expect("it is one of a sample");
+        fed.now = (row, kinds);
+        Ok(value)
+    }
+
+    /// The kernel can compute a sample that needs this mark where these steps give this. A tick leaves such to the
+    /// walk, for the next one may give something else.
+    pub(super) fn expects(
+        &mut self,
+        mark: usize,
+        steps: Vec<usize>,
+        now: Vec<Scalar>,
+    ) -> Result<(), &'static str> {
+        let fed = self.fed.as_mut().expect("it is one of a sample");
+        if fed.is_of_a_tick() {
+            return Err(NO_KERNEL);
+        }
+        fed.expects.push((mark, steps, now));
+        Ok(())
+    }
+
+    pub(super) fn are_keyed(&mut self, elements: Keyed) {
+        let fed = self.fed.as_mut().expect("it is one of a sample");
+        fed.keyed.push(elements);
+    }
+
+    pub(super) fn lies(&mut self, body: usize, lies: Lies) {
+        let fed = self.fed.as_mut().expect("it is one of a sample");
+        fed.lies.insert(body, lies);
+    }
+
+    /// What the cell at this place holds, which is like this value and, if it holds one by now, this one; so many
+    /// of its parts are read.
+    fn in_a_cell(
+        &mut self,
+        at: At,
+        (now, like): (Option<&Data>, &Held),
+        parts: &mut usize,
+    ) -> Result<Held, &'static str> {
+        self.more_parts(1)?;
+        match (now, &like.what) {
+            (Some(Data::Record(of)), _) => {
+                let names = Arc::clone(of.names());
+                let fields = now.expect("it is there").fields().iter();
+                let fields = fields.map(|of| self.in_a_cell(at, (Some(of), like), parts));
+                let fields = fields.collect::<Result<_, _>>()?;
+                self.record(names, fields)
+            }
+            (Some(Data::List(of)), _) => {
+                let (begin, length) = of.spans[0];
+                self.has_a_list(at, length)?;
+                let elements = (begin..begin + length).map(|k| {
+                    let element = of.of.pick(&[k]);
+                    self.in_a_cell(at, (Some(&element), like), parts)
+                });
+                let elements = elements.collect::<Result<_, _>>()?;
+                self.items(elements)
+            }
+            (None, What::Record(of)) => {
+                let fields = of.fields.iter();
+                let fields = fields.map(|of| self.in_a_cell(at, (None, of), parts));
+                let fields = fields.collect::<Result<_, _>>()?;
+                self.record(Arc::clone(&of.names), fields)
+            }
+            (None, What::Items(of)) => {
+                self.has_a_list(at, of.elements.len())?;
+                let elements = of.elements.iter();
+                let elements = elements.map(|of| self.in_a_cell(at, (None, of), parts));
+                let elements = elements.collect::<Result<_, _>>()?;
+                self.items(elements)
+            }
+            _ => {
+                let any = match now {
+                    Some(now) => now.clone(),
+                    None => self.anything_like(like)?.ok_or(NO_KERNEL)?,
+                };
+                if texel(&any).is_none() {
+                    return Err(NO_KERNEL);
+                }
+                *parts += 1;
+                let part = self.fed_by(Feed::Part(at, *parts - 1), any)?;
+                Ok(Held::of_step(part))
+            }
+        }
+    }
+
+    fn has_a_list(&mut self, at: At, length: usize) -> Result<(), &'static str> {
+        if length > MOST_ITEMS {
+            return Err(NO_KERNEL);
+        }
+        let fed = self.fed.as_mut().expect("it is one of a sample");
+        fed.lengths.entry(at).or_default().push(length);
+        Ok(())
+    }
+
     /// What the sample reads of this, which it gives a value of now.
     pub(super) fn fed_by(&mut self, feed: Feed, now: Data) -> Result<usize, &'static str> {
         let fed = self.fed.as_ref().expect("it is one of a sample");
@@ -154,30 +306,17 @@ impl<'t> Builder<'_, 't, '_, '_> {
         let cell = state
             .instance
             .and_then(|of| cells.values.get(&(of, node)))
-            .filter(|cell| cell.active.first() == Some(&true));
+            .filter(|cell| cell.active.get(state.lane) == Some(&true));
         let instance = state.instance.unwrap_or_default();
         if cell.is_some_and(|cell| self.walk.waits_for_parts((instance, node), &cell.data)) {
             return Err(NO_KERNEL);
         }
         let holds = Data::Bool(vec![cell.is_some()].into());
-        let data = match cell {
-            Some(cell) => cell.data.pick(&[0]),
-            None => self.anything_like(like)?.ok_or(NO_KERNEL)?,
-        };
+        let now = cell.map(|cell| cell.data.pick(&[state.lane]));
         let round = std::mem::take(&mut self.round);
         let held = self.fed_by(Feed::Holds(at), holds)?;
         let held = self.unless_reset(at, held, false)?;
-        let shape = self.shape_of(&data, Type::Unknown)?;
-        if !is_plain(&shape) {
-            return Err(NO_KERNEL);
-        }
-        let mut part = 0;
-        let value = self.read_by(&shape, &mut |builder, raster| {
-            let fed = builder.fed.as_mut().expect("it is one of a sample");
-            fed.feeds.insert(raster, Feed::Part(at, part));
-            part += 1;
-            builder.push(Step::Texel(raster))
-        })?;
+        let value = self.in_a_cell(at, (now.as_ref(), like), &mut 0)?;
         self.round = round;
         Ok((held, value))
     }
@@ -199,7 +338,9 @@ impl<'t> Builder<'_, 't, '_, '_> {
         read: usize,
         there: &Data,
     ) -> Result<Option<Held>, &'static str> {
-        if self.fed.is_none() || !parts_of(there, &mut Vec::new()) {
+        let mut lengths = Vec::new();
+        let is_fed = self.fed.is_some();
+        if !is_fed || !parts_of(there, &mut Vec::new(), &mut lengths) || !lengths.is_empty() {
             return Ok(None);
         }
         let round = std::mem::take(&mut self.round);
@@ -308,15 +449,19 @@ impl<'t> Builder<'_, 't, '_, '_> {
     pub(super) fn beats_of_a_sample(
         &mut self,
         at: At,
-        every: usize,
-        first: usize,
+        (every, first): (usize, usize),
+        now: bool,
     ) -> Result<usize, &'static str> {
         let feed = Feed::Beats(at, every as u64, first as u64);
-        self.fed_by(feed, Data::Bool(vec![false].into()))
+        self.fed_by(feed, Data::Bool(vec![now].into()))
     }
 
-    pub(super) fn enters_in_a_sample(&mut self, context: At) -> Result<usize, &'static str> {
-        self.fed_by(Feed::Enters(context), Data::Bool(vec![false].into()))
+    pub(super) fn enters_in_a_sample(
+        &mut self,
+        context: At,
+        now: bool,
+    ) -> Result<usize, &'static str> {
+        self.fed_by(Feed::Enters(context), Data::Bool(vec![now].into()))
     }
 
     pub(super) fn salts_of_a_sample(&mut self, site: u32, now: i32) -> Result<usize, &'static str> {
@@ -371,7 +516,22 @@ impl<'t> Builder<'_, 't, '_, '_> {
             | Role::Operation { .. }
             | Role::Select { .. }
             | Role::Is { .. }
+            | Role::List(_)
+            | Role::Empty(_)
+            | Role::ForEach { .. }
             | Role::Branch { .. } => true,
+            Role::Generic { of, .. } => matches!(
+                of,
+                Generic::Some
+                    | Generic::None
+                    | Generic::IsNone
+                    | Generic::OrElse
+                    | Generic::Pair
+                    | Generic::First
+                    | Generic::Last
+                    | Generic::At(_)
+                    | Generic::Contains
+            ),
             _ => false,
         };
         match can {
@@ -409,6 +569,7 @@ pub(super) struct OfASample {
     pub(super) ready: Ready,
     pub(super) after: Vec<After>,
     pub(super) calls: Vec<Option<At>>,
+    pub(super) lies: Vec<Lies>,
     pub(super) fed: Fed,
 }
 
@@ -425,13 +586,11 @@ impl Walk<'_, '_, '_> {
             builder.for_a_device = false;
             builder.is_on_the_gpu = false;
             builder.fed = Some(Fed::default());
+            builder.most = MOST_IN_A_SAMPLE;
             builder.elements = Some(Elements::one());
-            let state = State {
-                instance: Some(TOP),
-                call: None,
-            };
             let code = node..self.scoped.ends[node];
-            builder.bodies.push(Body::of_an_island(code, state));
+            let island = Body::of_an_island(code, State::of(Some(TOP)));
+            builder.bodies.push(island);
             for &root in roots {
                 let walked = builder.walk_through((0, root));
                 if !builder.needs.is_empty() {
@@ -455,34 +614,55 @@ impl Walk<'_, '_, '_> {
                 let parts = leaves.len();
                 notes.add(mark, at, None, leaves, Wrote::Sent(goal, held, parts));
             }
-            let calls = builder.bodies.iter();
-            let calls = calls.map(|body| body.state.and_then(|state| state.call));
-            let calls = calls.collect();
-            let ready = builder.ready(gives, notes.notes)?;
-            if !ready.missing.is_empty() {
-                let missing = ready.missing.iter().map(|of| of.task.clone());
+            let of = builder.of_a_sample(gives, notes, fed)?;
+            if !of.ready.missing.is_empty() {
+                let missing = of.ready.missing.iter().map(|of| of.task.clone());
                 return Ok(Built::Needs(missing.collect()));
             }
-            if !ready.readers.is_empty() {
+            if !of.ready.readers.is_empty() {
                 return Err(NO_KERNEL);
             }
-            Ok(Built::Kernel(Box::new(OfASample {
-                ready,
-                after: notes.after,
-                calls,
-                fed,
-            })))
+            Ok(Built::Kernel(Box::new(of)))
         })
     }
 }
 
 impl Builder<'_, '_, '_, '_> {
+    /// The kernel that gives these steps and leaves this.
+    pub(super) fn of_a_sample(
+        self,
+        gives: Vec<usize>,
+        mut notes: Notes,
+        mut fed: Fed,
+    ) -> Result<OfASample, &'static str> {
+        for (mark, steps, now) in std::mem::take(&mut fed.expects) {
+            notes.add(mark, OUTSIDE_ALL, None, steps, Wrote::Expects(now));
+        }
+        let calls = self.bodies.iter();
+        let calls = calls.map(|body| body.state.and_then(|state| state.call));
+        let calls: Vec<Option<At>> = calls.collect();
+        let lies = (0..calls.len()).map(|body| fed.lies.remove(&body));
+        let lies = lies.map(|lies| lies.unwrap_or(Lies::WithItsCall)).collect();
+        Ok(OfASample {
+            ready: self.ready(gives, notes.notes)?,
+            after: notes.after,
+            calls,
+            lies,
+            fed,
+        })
+    }
+
     /// The place of what a `send` at this node does, as [`Walk::places`].
     fn place_of_a_send(&self, (mut body, node): At) -> Place {
-        let step = |node: usize| (self.walk.scoped.ends[node], std::cmp::Reverse(node), 0);
-        let mut place = vec![step(node)];
-        while let Some((around, call)) = self.bodies[body].state.and_then(|of| of.call) {
-            place.push(step(call));
+        let step = |node: usize, number: usize| {
+            let end = self.walk.scoped.ends[node];
+            (end, std::cmp::Reverse(node), number)
+        };
+        let mut place = vec![step(node, 0)];
+        while let Some(state) = self.bodies[body].state
+            && let Some((around, call)) = state.call
+        {
+            place.push(step(call, state.number));
             body = around;
         }
         place.reverse();
@@ -555,6 +735,7 @@ struct OfASend {
 pub(super) enum Made {
     Number(u32, Kind),
     Record(Arc<Names>, Vec<Made>),
+    List(Vec<Made>),
 }
 
 impl Made {
@@ -569,8 +750,25 @@ impl Made {
                 let fields = of.fields.iter().map(|field| Made::of(field, parts));
                 Made::Record(Arc::clone(&of.names), fields.collect::<Option<_>>()?)
             }
+            What::Items(of) => {
+                let elements = of.elements.iter().map(|of| Made::of(of, parts));
+                Made::List(elements.collect::<Option<_>>()?)
+            }
             _ => return None,
         })
+    }
+
+    /// The lengths of the lists in it, in the order of its parts.
+    fn lengths(&self, out: &mut Vec<usize>) {
+        let parts = match self {
+            Made::Number(..) => return,
+            Made::Record(_, fields) => fields,
+            Made::List(elements) => {
+                out.push(elements.len());
+                elements
+            }
+        };
+        parts.iter().for_each(|part| part.lengths(out));
     }
 
     pub(super) fn data(&self, row: &[u32]) -> Data {
@@ -582,6 +780,10 @@ impl Made {
             },
             Made::Record(names, fields) => {
                 Data::record(names, fields.iter().map(|of| of.data(row)).collect(), 1)
+            }
+            Made::List(elements) => {
+                let elements = elements.iter().map(|of| of.data(row));
+                list_of_these(&elements.collect::<Vec<_>>())
             }
         }
     }
@@ -596,6 +798,7 @@ impl Made {
             Made::Record(names, fields) => {
                 named_as(names, fields.iter().map(|of| of.value(row)).collect())
             }
+            Made::List(elements) => Value::List(elements.iter().map(|of| of.value(row)).collect()),
         }
     }
 }
@@ -647,6 +850,16 @@ impl Sound<'_> {
     }
 }
 
+/// Where the state of a body lies.
+#[derive(Clone, Copy)]
+struct OfABody {
+    /// Its instance, if it has one by now.
+    instance: Option<usize>,
+    lane: usize,
+    /// How many lanes that has.
+    many: usize,
+}
+
 /// How the samples of an island are computed one after the other, in place of the walk.
 pub(crate) struct Way {
     /// The row of the first sample, but for what it reads anew.
@@ -659,6 +872,8 @@ pub(crate) struct Way {
     feeds: Vec<(Feed, u32, Kind)>,
     /// The numbers that must be finite, each with when that counts.
     finite: Vec<(When, u32)>,
+    /// The numbers that must be what they were when it was made, each with when that counts.
+    expects: Vec<(When, u32, u32)>,
     /// Where the number of the sample lies, counted from 1.
     number: u32,
     cells: Vec<OfACell>,
@@ -676,6 +891,12 @@ pub(crate) struct Way {
     asked: Vec<(usize, u32)>,
     sends: Vec<OfASend>,
     calls: Vec<Option<At>>,
+    /// Of each body whose state it has.
+    lies: Vec<Lies>,
+    /// The elements whose state the cells hold.
+    keyed: Vec<Keyed>,
+    /// Of the cells in which lists lie the lengths of these.
+    lengths: BTreeMap<At, Vec<usize>>,
     /// The readers of ports.
     reads: Vec<usize>,
     /// What those got as it was made that get something else than numbers.
@@ -787,10 +1008,20 @@ fn texel(data: &Data) -> Option<Scalar> {
     })
 }
 
-/// The numbers that a value of one lane is made of, in the order of its parts; none where something else lies in it.
-fn parts_of(data: &Data, out: &mut Vec<Scalar>) -> bool {
+/// The numbers that a value of one lane is made of, in the order of its parts, and the lengths of the lists in it;
+/// none where something else lies in it.
+fn parts_of(data: &Data, out: &mut Vec<Scalar>, lengths: &mut Vec<usize>) -> bool {
     match data {
-        Data::Record(_) => data.fields().iter().all(|field| parts_of(field, out)),
+        Data::Record(_) => {
+            let mut fields = data.fields().iter();
+            fields.all(|field| parts_of(field, out, lengths))
+        }
+        Data::List(of) => {
+            let (begin, length) = of.spans[0];
+            lengths.push(length);
+            let mut elements = begin..begin + length;
+            elements.all(|k| parts_of(&of.of.pick(&[k]), out, lengths))
+        }
         _ => match texel(data) {
             Some(value) => {
                 out.push(value);
@@ -807,6 +1038,7 @@ impl Way {
             ready,
             after,
             calls,
+            lies,
             fed,
         } = of;
         let steps = ready.kernel.steps();
@@ -855,14 +1087,6 @@ impl Way {
                 }
                 Step::With(value, _) => of(*value),
                 Step::Give(..) => nowhere,
-                Step::Read(_)
-                | Step::Side(..)
-                | Step::Place(..)
-                | Step::Loop(_)
-                | Step::State(..)
-                | Step::After(..)
-                | Step::While(..)
-                | Step::Next(..) => return Err(NO_KERNEL),
                 step => {
                     let to = writer.place(0);
                     let lies = |step: usize| (of(step).0, of(step).1);
@@ -888,6 +1112,7 @@ impl Way {
             behind: Vec::new(),
             feeds,
             finite: Vec::new(),
+            expects: Vec::new(),
             number,
             cells: Vec::new(),
             branches: Vec::new(),
@@ -900,6 +1125,9 @@ impl Way {
             asked: Vec::new(),
             sends: Vec::new(),
             calls,
+            lies,
+            keyed: fed.keyed,
+            lengths: fed.lengths,
             reads: Vec::new(),
             others: Vec::new(),
             sources: Vec::new(),
@@ -935,6 +1163,12 @@ impl Way {
                 | Wrote::Heard(_)
                 | Wrote::Asked(_)
                 | Wrote::Since => Vec::new(),
+                Wrote::Expects(now) => {
+                    let parts = next(now.len()).into_iter().zip(now);
+                    let parts = parts.map(|((place, _), now)| (when, place, bits_of(*now)));
+                    way.expects.extend(parts);
+                    continue;
+                }
                 Wrote::Cases(_) | Wrote::Elements(_) => return Err(NO_KERNEL),
             };
             if let Wrote::Given(held, _) = &of.what {
@@ -983,6 +1217,19 @@ impl Way {
         }
     }
 
+    /// Whether a body is one of an element without state, or is called from there.
+    fn is_stateless(&self, mut body: usize) -> bool {
+        loop {
+            if self.lies[body] == Lies::Stateless {
+                return true;
+            }
+            match self.calls[body] {
+                Some((around, _)) => body = around,
+                None => return false,
+            }
+        }
+    }
+
     /// Finds the place of a feed, or makes one where no step reads it.
     fn fed(&mut self, feed: Feed, kind: Kind, writer: &mut Writer) -> u32 {
         match self.feeds.iter().find(|(of, ..)| *of == feed) {
@@ -1005,6 +1252,13 @@ impl Way {
         let mut resets = Vec::new();
         let mut updates: Vec<Update> = Vec::new();
         for (at, when, wrote, parts) in what {
+            let is_no_state = matches!(
+                wrote,
+                Wrote::Sent(..) | Wrote::Heard(_) | Wrote::Asked(_) | Wrote::Reset
+            );
+            if at != OUTSIDE_ALL && !is_no_state && self.is_stateless(at.0) {
+                return Err(NO_KERNEL);
+            }
             match wrote {
                 Wrote::Reset => {
                     let scoped = walk.scoped;
@@ -1023,7 +1277,17 @@ impl Way {
                     let holds = self.fed(Feed::Holds(at), Kind::Bool, writer);
                     let read = self.feeds.iter();
                     let read = read.filter(|(of, ..)| matches!(of, Feed::Part(of, _) if *of == at));
-                    if read.count() > parts.len() {
+                    let read = read.count();
+                    let mut lies = parts.iter().copied();
+                    let made = Made::of(&held, &mut lies).ok_or(NO_KERNEL)?;
+                    let mut lengths = Vec::new();
+                    made.lengths(&mut lengths);
+                    let of_lists = self.lengths.entry(at);
+                    if *of_lists.or_insert_with(|| lengths.clone()) != lengths {
+                        // The next sample has other elements.
+                        return Err(NOT_NOW);
+                    }
+                    if read > parts.len() {
                         return Err(NO_KERNEL);
                     }
                     let mut lies = Vec::new();
@@ -1160,7 +1424,9 @@ impl Way {
                     let value = Made::of(&held, &mut parts.into_iter()).ok_or(NO_KERNEL)?;
                     self.sends.push(OfASend { goal, when, value });
                 }
-                Wrote::Cases(_) | Wrote::Elements(_) | Wrote::Given(..) => return Err(NO_KERNEL),
+                Wrote::Cases(_) | Wrote::Elements(_) | Wrote::Expects(_) | Wrote::Given(..) => {
+                    return Err(NO_KERNEL);
+                }
             }
         }
         let [zero, one] = [0, 1].map(|of| writer.place(of));
@@ -1275,6 +1541,8 @@ pub(crate) struct Ways {
     failed: u32,
     /// What a tick computes ahead, in an island that is not in the clock of samples.
     pub(super) ahead: Ahead,
+    /// How often in a row one ended after few samples, as the lists in it were others than when it was made.
+    short: u32,
 }
 
 /// Computes the next ticks of an island in the clock of samples, at most so many, and says what they have sent;
@@ -1303,6 +1571,19 @@ pub(crate) fn block(
     let sent = walk.block(node, roots, ways, most);
     walk.cells.frames = std::mem::take(&mut walk.frames).at_the_end();
     sent
+}
+
+impl Ways {
+    /// The kernel has computed so many samples from this one on, and can compute none after them. The walk has to
+    /// compute the next one, and more where that comes again and again: to make a kernel takes about as long.
+    fn ends(&mut self, since: u64, many: u64) {
+        self.way = None;
+        self.short = match many < FEWEST {
+            true => (self.short + 1).min(MOST_SHORT),
+            false => 0,
+        };
+        self.from = since + many + (1 << self.short);
+    }
 }
 
 impl Walk<'_, '_, '_> {
@@ -1343,6 +1624,10 @@ impl Walk<'_, '_, '_> {
         if row.is_none() {
             ways.way = match self.way(node, roots) {
                 Ok(way) => Some(Box::new(way)),
+                Err(NOT_NOW) => {
+                    ways.ends(self.turn.since, 0);
+                    return Ok(None);
+                }
                 Err(_) => None,
             };
             row = ways.way.as_ref().and_then(|way| self.row_of(way));
@@ -1367,11 +1652,18 @@ impl Walk<'_, '_, '_> {
             _ => None,
         });
         let heard: Vec<_> = heard.collect();
-        let (sent, row) = way.go(row, (&heard, &sounds), self.turn.since, (end - k) as usize);
-        if sent.ends.is_empty() {
+        let (sent, row, is_over) =
+            way.go(row, (&heard, &sounds), self.turn.since, (end - k) as usize);
+        let many = sent.ends.len() as u64;
+        if many > 0 {
+            self.bring_back(way, &row, many);
+        }
+        if is_over {
+            ways.ends(self.turn.since, many);
+        }
+        if many == 0 {
             return Ok(None);
         }
-        self.bring_back(way, &row, sent.ends.len() as u64);
         #[cfg(test)]
         tests::AT_ONCE.set(tests::AT_ONCE.get() + sent.ends.len());
         Ok(Some(sent))
@@ -1439,68 +1731,118 @@ impl Walk<'_, '_, '_> {
             )
     }
 
-    /// What an `audio` has counted since its last event, if there was one.
-    fn since_an_event(&self, at: Key) -> Option<i128> {
-        match self.cells.values.get(&at).map(|cell| &**cell) {
-            Some(Column {
-                data: Data::ShowTime(sums),
-                active,
-                ..
-            }) if active[..] == [true] => Some(sums[0]),
+    /// What an `audio` has counted in this lane since its last event, if there was one.
+    fn since_an_event(&self, (at, lane): (Key, usize)) -> Option<i128> {
+        let cell = self.cells.values.get(&at)?;
+        match &cell.data {
+            Data::ShowTime(sums) if cell.active.get(lane) == Some(&true) => Some(sums[lane]),
             _ => None,
         }
     }
 
-    /// The instance of a body, if it has one by now.
-    fn instance_now(&self, way: &Way, body: usize) -> Option<usize> {
-        match way.calls[body] {
-            None => Some(TOP),
-            Some((around, call)) => {
-                let around = self.instance_now(way, around)?;
-                self.cells.called_at((around, call))
-            }
+    /// Where the state of each body lies: its instance, if it has one by now, its lane there and how many that has;
+    /// none for a body whose state the cells do not hold.
+    fn bodies_now(&self, way: &Way) -> Vec<Option<OfABody>> {
+        let mut places: Vec<Option<OfABody>> = Vec::with_capacity(way.calls.len());
+        for (call, lies) in way.calls.iter().zip(&way.lies) {
+            let place = match call {
+                None => Some(OfABody {
+                    instance: Some(TOP),
+                    lane: 0,
+                    many: 1,
+                }),
+                // Each body stands behind the one that calls it.
+                Some((around, call)) => places[*around].and_then(|around| {
+                    let instance = around.instance;
+                    let instance = instance.and_then(|of| self.cells.called_at((of, *call)));
+                    let (lane, many) = match lies {
+                        Lies::WithItsCall => (around.lane, around.many),
+                        Lies::Element(key, rank) => {
+                            let key = (key.clone(), *rank);
+                            self.cells.lane_of(instance?, around.lane, &key)?
+                        }
+                        Lies::Nowhere | Lies::Stateless => return None,
+                    };
+                    Some(OfABody {
+                        instance,
+                        lane,
+                        many,
+                    })
+                }),
+            };
+            places.push(place);
         }
+        places
     }
 
-    /// The numbers before the next sample; none where the cells hold something of another kind than when it was made.
+    /// The numbers before the next sample; none where the cells hold something of another kind than when it was
+    /// made, or other elements.
     pub(super) fn row_of(&self, way: &Way) -> Option<Row> {
+        let places = self.bodies_now(way);
+        for of in way.keyed.iter().filter(|of| of.are_there) {
+            let (body, node) = of.at;
+            let around = places[body]?;
+            let instance = around.instance;
+            let instance = instance.and_then(|of| self.cells.called_at((of, node)));
+            if !self.cells.has_these(instance, around.lane, &of.keys) {
+                return None;
+            }
+        }
         let mut row = way.first.clone();
-        let place = |(body, node): At| Some((self.instance_now(way, body)?, node));
+        let place = |(body, node): At| {
+            let of = places[body]?;
+            Some(((of.instance?, node), of.lane))
+        };
+        // What the cell at this place holds, if it holds something.
+        let held = |at: At| {
+            let (at, lane) = place(at)?;
+            let cell = self.cells.values.get(&at)?;
+            (cell.active.get(lane) == Some(&true)).then_some((cell, lane))
+        };
+        for (&at, was) in &way.lengths {
+            if let Some((cell, lane)) = held(at) {
+                let mut lengths = Vec::new();
+                let data = cell.data.pick(&[lane]);
+                if !parts_of(&data, &mut Vec::new(), &mut lengths) || lengths != *was {
+                    return None;
+                }
+            }
+        }
         for &(feed, to, kind) in &way.feeds {
             row[to as usize] = match feed {
                 Feed::Holds(at) => {
-                    let cell = place(at).and_then(|at| self.cells.values.get(&at));
-                    let is_partly = place(at).is_some_and(|at| self.cells.partly.contains(&at));
-                    if is_partly || cell.is_some_and(|cell| cell.active.len() != 1) {
+                    if place(at).is_some_and(|(at, _)| self.cells.partly.contains(&at)) {
                         return None;
                     }
-                    cell.is_some_and(|cell| cell.active[0]).into()
+                    held(at).is_some().into()
                 }
-                Feed::Part(at, part) => {
-                    let cell = place(at).and_then(|at| self.cells.values.get(&at));
-                    match cell.filter(|cell| cell.active[..] == [true]) {
-                        None => 0,
-                        Some(cell) => {
-                            let mut parts = Vec::new();
-                            let are_numbers = parts_of(&cell.data, &mut parts);
-                            let value = *parts.get(part).filter(|_| are_numbers)?;
-                            if kind_of(value) != kind {
-                                return None;
-                            }
-                            bits_of(value)
+                Feed::Part(at, part) => match held(at) {
+                    None => 0,
+                    Some((cell, lane)) => {
+                        let mut parts = Vec::new();
+                        let data = cell.data.pick(&[lane]);
+                        let are_numbers = parts_of(&data, &mut parts, &mut Vec::new());
+                        let value = *parts.get(part).filter(|_| are_numbers)?;
+                        if kind_of(value) != kind {
+                            return None;
                         }
+                        bits_of(value)
                     }
-                }
+                },
                 Feed::Enters(at) => {
-                    let bits = place(at).and_then(|at| self.cells.branches.get(&at));
-                    bits.is_none_or(|bits| !bits[0].was).into()
+                    let bit = place(at).and_then(|(at, lane)| {
+                        let bits = self.cells.branches.get(&at)?;
+                        bits.get(lane)
+                    });
+                    bit.is_none_or(|bit| !bit.was).into()
                 }
                 // Of a microphone that does not hear all samples up to the end read the same.
                 Feed::Port(read, part) | Feed::Hears(read, part) => {
                     let read = &self.scoped.outside.reads[read];
                     let there = self.turn.read(self.tree, self.scoped, read, &[true]);
                     let mut parts = Vec::new();
-                    let are_numbers = parts_of(&there.ok()??.data, &mut parts);
+                    let there = there.ok()??;
+                    let are_numbers = parts_of(&there.data, &mut parts, &mut Vec::new());
                     let value = *parts.get(part).filter(|_| are_numbers)?;
                     if kind_of(value) != kind {
                         return None;
@@ -1532,8 +1874,11 @@ impl Walk<'_, '_, '_> {
             };
         }
         for of in &way.pulses {
-            let counts = place(of.at).and_then(|at| self.cells.counts.get(&at));
-            let phase = counts.map_or(0, |counts| counts[0]) % of.every;
+            let count = place(of.at).and_then(|(at, lane)| {
+                let counts = self.cells.counts.get(&at)?;
+                counts.get(lane)
+            });
+            let phase = count.unwrap_or(&0) % of.every;
             row[of.phase as usize] = phase as u32;
             let beats = way.feeds.iter().find_map(|&(feed, to, _)| match feed {
                 Feed::Beats(at, _, first) if at == of.at => Some((to, first)),
@@ -1561,16 +1906,20 @@ impl Walk<'_, '_, '_> {
         let number = |place: u32| u64::from(row[place as usize]);
         let mut known = BTreeMap::from([(0, TOP)]);
         let top = (TOP, 0);
+        // The elements stay where they are.
+        let places = self.bodies_now(way);
+        let is_there = |(body, _): At| places[body].is_some();
         let mut place = |walk: &mut Self, (body, node): At| {
-            (
-                walk.instance_of_a_body(top, body, &way.calls, &mut known),
-                node,
-            )
+            let of = places[body].expect("only what the cells hold leaves something");
+            let instance = walk.instance_of_a_body(top, body, &way.calls, &mut known);
+            let mut lanes = vec![false; of.many];
+            lanes[of.lane] = true;
+            ((instance, node), lanes, of.lane)
         };
         for (body, nodes, fired) in &way.resets {
-            if holds(*fired) {
-                let (instance, _) = place(self, (*body, 0));
-                self.cells.begin_anew(instance, nodes.clone(), &[true]);
+            if holds(*fired) && is_there((*body, 0)) {
+                let ((instance, _), lanes, _) = place(self, (*body, 0));
+                self.cells.begin_anew(instance, nodes.clone(), &lanes);
             }
         }
         for &(body, called) in &way.called {
@@ -1594,63 +1943,78 @@ impl Walk<'_, '_, '_> {
             .iter()
             .filter(|of| holds(of.written) && holds(of.holds))
         {
-            let at = place(self, of.at);
-            if self.cells.keeps {
-                self.cells.computes(at, &[true]);
-            }
-            let column = Column::new(of.held.data(row), vec![true]);
-            self.cells.values.insert(at, Rc::new(column));
+            let (at, lanes, _) = place(self, of.at);
+            self.leaves_in_a_cell(at, &of.held.data(row), &lanes, true);
         }
         for of in way.branches.iter().filter(|of| holds(of.known)) {
-            let at = place(self, of.at);
-            let bits = self.cells.branches.entry(at);
-            let bit = &mut bits.or_insert_with(|| vec![Branch::default()])[0];
+            let (at, lanes, lane) = place(self, of.at);
+            let bits = self.cells.branches.entry(at).or_default();
+            bits.resize(bits.len().max(lanes.len()), Branch::default());
+            let bit = &mut bits[lane];
             (bit.was, bit.known) = (!holds(of.enters), true);
             if holds(of.entered) {
                 bit.entered = before + number(of.entered);
             }
         }
         for of in way.pulses.iter().filter(|of| holds(of.counted)) {
-            let at = place(self, of.at);
-            let counts = self.cells.counts.entry(at);
-            counts.or_insert_with(|| vec![0])[0] += number(of.counted);
+            let (at, lanes, lane) = place(self, of.at);
+            let counts = self.cells.counts.entry(at).or_default();
+            counts.resize(counts.len().max(lanes.len()), 0);
+            counts[lane] += number(of.counted);
         }
         let length = self.turn.tick_dt();
         for of in way.sinces.iter().filter(|of| holds(of.written)) {
-            let at = place(self, of.at);
-            if self.cells.keeps {
-                self.cells.computes(at, &[true]);
-            }
+            let (at, lanes, lane) = place(self, of.at);
             let goes_on = holds(of.goes_on);
-            let sum = match self.since_an_event(at) {
+            let sum = match self.since_an_event((at, lane)) {
                 Some(before) if goes_on => before + i128::from(number(of.counted)) * length,
                 _ => 0,
             };
-            let sum = Column::new(Data::ShowTime(vec![sum]), vec![goes_on]);
-            self.cells.values.insert(at, Rc::new(sum));
+            self.leaves_in_a_cell(at, &Data::ShowTime(vec![sum]), &lanes, goes_on);
         }
         let adds_up = !self.scoped.slower.is_empty() || self.cells.keeps;
         for of in way.everies.iter().filter(|of| holds(of.known)) {
-            let at = place(self, of.at);
+            let (at, lanes, lane) = place(self, of.at);
             let context: Key = match of.context {
                 OUTSIDE_ALL => OUTERMOST,
-                context => place(self, context),
+                context => place(self, context).0,
             };
-            let seen = self.cells.seen.entry((context, at));
-            let seen = seen.or_insert_with(|| vec![None]);
+            let seen = self.cells.seen.entry((context, at)).or_default();
+            seen.resize(seen.len().max(lanes.len()), None);
             if holds(of.ran) {
-                seen[0] = Some(before + number(of.ran));
+                seen[lane] = Some(before + number(of.ran));
             }
             if adds_up {
-                let sums = self.cells.sums.entry(at).or_insert_with(|| vec![None]);
+                let sums = self.cells.sums.entry(at).or_default();
+                sums.resize(sums.len().max(lanes.len()), None);
                 let since = i128::from(number(of.since)) * length;
                 let so_far = if holds(of.fell) {
                     0
                 } else {
-                    sums[0].unwrap_or(0)
+                    sums[lane].unwrap_or(0)
                 };
-                sums[0] = Some(so_far + since);
+                sums[lane] = Some(so_far + since);
             }
+        }
+    }
+
+    /// Leaves this value of one lane in the cell at this place in the one of these lanes that is on, where it holds
+    /// something from then on or not; the others hold on to what they have.
+    fn leaves_in_a_cell(&mut self, at: Key, value: &Data, lanes: &[bool], holds: bool) {
+        if self.cells.keeps {
+            self.cells.computes(at, lanes);
+        }
+        let value = Column::new(value.pick(&vec![0; lanes.len()]), lanes.to_vec());
+        let cell = match self.cells.values.entry(at) {
+            Entry::Vacant(entry) => entry.insert(Rc::new(value)),
+            Entry::Occupied(entry) => {
+                let cell = entry.into_mut();
+                Column::keep_in(cell, Rc::new(value));
+                cell
+            }
+        };
+        if !holds {
+            off(Rc::make_mut(cell).lanes_mut(), lanes);
         }
     }
 }
@@ -1709,6 +2073,7 @@ impl Way {
     /// What the next samples read of the sources that are there; of one that is not, what is in the row by now stays.
     fn sounds(&self, walk: &Walk<'_, '_, '_>) -> Vec<Sound<'_>> {
         let clock = walk.turn.clock;
+        let places = walk.bodies_now(self);
         let place = |feed: Feed| {
             let mut feeds = self.feeds.iter();
             feeds.find_map(|&(of, place, _)| (of == feed).then_some(place))
@@ -1734,8 +2099,10 @@ impl Way {
             let begins = match on {
                 None => clock.time(walk.turn.k),
                 Some((body, node)) => {
-                    let instance = walk.instance_now(self, body);
-                    let since = instance.and_then(|of| walk.since_an_event((of, node)));
+                    let since = places[body].and_then(|of| {
+                        let at = (of.instance?, node);
+                        walk.since_an_event((at, of.lane))
+                    });
                     since.unwrap_or_default()
                 }
             };
@@ -1752,18 +2119,20 @@ impl Way {
         sounds
     }
 
-    /// Computes at most so many samples from this row on, up to one that brings a number which the walk has to look at;
-    /// what they have sent, and the row behind them. The first one is of this number since the start of the island. Of
-    /// what microphones hear come the samples from the first one on, each with the side and with where that goes, and
-    /// beside them what it reads of sources.
+    /// Computes at most so many samples from this row on, up to one that brings a number which the walk has to look
+    /// at, or in which a list is another one than when this was made; what they have sent, the row behind them, and
+    /// whether no kernel but a new one can go on. The first one is of this number since the start of the island. Of
+    /// what microphones hear come the samples from the first one on, each with the side and with where that goes,
+    /// and beside them what it reads of sources.
     fn go(
         &self,
         mut row: Row,
         (heard, sounds): (&[Hearing<'_>], &[Sound<'_>]),
         since: u64,
         many: usize,
-    ) -> (Sent, Row) {
+    ) -> (Sent, Row, bool) {
         let mut sent = Sent::default();
+        let mut is_over = false;
         let salts = self.feeds.iter().filter_map(|&(feed, to, _)| match feed {
             Feed::Salts(site) => Some((site, to)),
             _ => None,
@@ -1789,7 +2158,10 @@ impl Way {
             let is_finite = |&(when, place): &(When, u32)| {
                 f32::from_bits(row[place as usize]).is_finite() || !is_so(when)
             };
-            if !self.finite.iter().all(is_finite) {
+            let is_other =
+                |&(when, place, was): &(When, u32, u32)| row[place as usize] != was && is_so(when);
+            is_over = self.expects.iter().any(is_other);
+            if is_over || !self.finite.iter().all(is_finite) {
                 break;
             }
             for of in self.sends.iter().filter(|of| is_so(of.when)) {
@@ -1803,7 +2175,7 @@ impl Way {
             sent.ends.push(sent.all.len());
             go::<1>(&self.behind, row.as_chunks_mut().0);
         }
-        (sent, row)
+        (sent, row, is_over)
     }
 }
 
@@ -1817,6 +2189,46 @@ mod tests {
     thread_local! {
         /// How many samples a kernel has computed on this thread.
         pub(super) static AT_ONCE: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// How many samples of this program kernels compute in so many ticks of `main`.
+    fn at_once(text: &str, ticks: usize) -> usize {
+        AT_ONCE.set(0);
+        let recording = Recording::of_block(text, ticks);
+        let outcome = run_in_blocks(&Program::new(text), &recording, Blocks::default());
+        assert!(
+            matches!(outcome, Outcome::Values { .. }),
+            "{text}: {outcome:?}"
+        );
+        AT_ONCE.get()
+    }
+
+    /// The walk computes only the few samples in which elements come, go or change places (EACH-12, EACH-13).
+    #[test]
+    fn elements_with_state_are_computed_at_once() {
+        let ticks = 16;
+        let count = "(let [c (+ (prev c 0.0) 0.1)] c)";
+        for (list, key) in [
+            ("[1 2 3]", ""),
+            ("[1 2 3]", ":key k"),
+            ("(range 64)", ""),
+            ("(range (mod (/ n 3000) 3) :max 3)", ""),
+            ("(if (= (mod (/ n 3000) 2) 0) [1 2 3] [3 4 1])", ":key k"),
+            ("(filter [1 2 3] (fn [k] (> (mod n 3000) k)))", ""),
+        ] {
+            let text = |number: &str| {
+                format!(
+                    "(AudioOut boxen)\n(defisland klang :tick 48000 :block 256
+                       (let [n (+ (prev n 0) 1)]
+                         (output boxen (* 0.01 (sum (for-each [k {list} {key}] {count}))))))\n{number}"
+                )
+            };
+            let steady = at_once(&text("1.0"), ticks);
+            assert!(steady > ticks * 700, "{list}: {steady}");
+            let swapped = format!("{}\n;; === swap 6\n{}", text("1.0"), text("2.0"));
+            let with = at_once(&swapped, ticks);
+            assert!(with + 3 * 256 > steady, "{list}: {with} of {steady}");
+        }
     }
 
     /// ISLAND-33: what was sent before a swap arrives by the times of the version before. Once it has, the samples are
@@ -1853,20 +2265,10 @@ mod tests {
                        (output boxen (let [y (+ (* 0.9 (prev y 0.0)) (* 0.1 {reads}))] y)))\n{main}"
                 )
             };
-            let at_once = |text: &str| {
-                AT_ONCE.set(0);
-                let recording = Recording::of_block(text, ticks);
-                let outcome = run_in_blocks(&Program::new(text), &recording, Blocks::default());
-                assert!(
-                    matches!(outcome, Outcome::Values { .. }),
-                    "{text}: {outcome:?}"
-                );
-                AT_ONCE.get()
-            };
             let (first, then) = (version("1.0"), version("2.0"));
-            let without = at_once(&first);
+            let without = at_once(&first, ticks);
             assert!(without > ticks * 700, "{first}: {without}");
-            let with = at_once(&format!("{first}\n;; === swap {swap}\n{then}"));
+            let with = at_once(&format!("{first}\n;; === swap {swap}\n{then}"), ticks);
             // Up to the end of its block the walk computes what a message from before the swap comes into.
             assert!(with + 3 * 256 > without, "{then}: {with} of {without}");
         }
