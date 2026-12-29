@@ -17,7 +17,9 @@ use fugator::project::Project;
 use fugator_window::areas::Areas;
 use fugator_window::desk::Desk;
 use fugator_window::performer::News;
-use fugator_window::text::{ALL, BOTH, KEEPS, Marked, ONE, TAKES, TORN, Text, UNSENT, WHOLE};
+use fugator_window::text::{
+    ALL, BACK, BOTH, KEEPS, Marked, NOWHERE, ONE, TAKES, TO_IT, TORN, Text, UNSENT, WHOLE,
+};
 
 /// A folder with these files, that is gone again behind the test.
 struct Folder(PathBuf);
@@ -137,16 +139,23 @@ impl Field {
     }
 
     fn clicks(&mut self, at: Pos2) {
-        self.frame(vec![Event::PointerMoved(at)]);
+        self.clicks_with(Modifiers::NONE, at);
+    }
+
+    fn clicks_with(&mut self, modifiers: Modifiers, at: Pos2) {
+        self.frame(vec![
+            Event::ModifiersChanged(modifiers),
+            Event::PointerMoved(at),
+        ]);
         for pressed in [true, false] {
             self.frame(vec![Event::PointerButton {
                 pos: at,
                 button: PointerButton::Primary,
                 pressed,
-                modifiers: Modifiers::NONE,
+                modifiers,
             }]);
         }
-        self.frame(Vec::new());
+        self.frame(vec![Event::ModifiersChanged(Modifiers::NONE)]);
     }
 
     fn presses(&mut self, modifiers: Modifiers, key: Key) {
@@ -1497,4 +1506,143 @@ fn a_list_follows_what_is_typed() {
     field.frame(vec![key(Key::Backspace), key(Key::Tab)]);
     field.frame(Vec::new());
     assert_eq!(field.text(), PROGRAM.replace("1.0", "1.0 (sm  "));
+}
+
+/// Two files, the first of which uses the second.
+const SHOW: &str = "\
+(module show)
+(use ton)
+(let [x 1.0
+      y (let [x 2.0] (abs x))]
+  (laut (+ x y)))
+";
+const TON: &str = "\
+(module ton)
+; laut is loud
+(defop leise [(x Float)] -> Float (cos x))
+(defop laut [(x Float)] -> Float (leise x))
+";
+
+fn with_two_files(name: &str) -> (Folder, Field) {
+    let folder = Folder::of(name, &[("show.fuga", SHOW), ("ton.fuga", TON)]);
+    let field = Field::of(&folder.project("show.fuga"));
+    (folder, field)
+}
+
+/// From a call one goes to its operator in another file, from there to the next one, and back in as many steps.
+#[test]
+fn one_goes_to_a_definition_and_back() {
+    let (_folder, mut field) = with_two_files("definition");
+    let goes = |field: &mut Field| field.presses(Modifiers::NONE, Key::F12);
+    let returns = |field: &mut Field| field.presses(Modifiers::ALT, Key::ArrowLeft);
+    field.goes_before("aut (+");
+    goes(&mut field);
+    assert_eq!(field.text(), TON);
+    field.goes_before("eise x)");
+    goes(&mut field);
+    returns(&mut field);
+    field.types("1");
+    assert_eq!(field.text(), TON.replace("(leise x", "(l1eise x"));
+    field.presses(Modifiers::NONE, Key::Backspace);
+    returns(&mut field);
+    field.types("2");
+    assert_eq!(field.text(), SHOW.replace("(laut", "(l2aut"));
+    // There is no step more, and the hand stays.
+    returns(&mut field);
+    field.types("3");
+    assert_eq!(field.text(), SHOW.replace("(laut", "(l23aut"));
+}
+
+/// LET-04: of two bindings that are called the same the nearest one is meant. A click with the key held leads there, and a
+/// button does, too.
+#[test]
+fn one_goes_to_the_nearest_binding() {
+    for piece in ["x))]", "x y)"] {
+        let (_folder, mut field) = with_two_files("nearest");
+        let given = if piece == "x))]" { "x 2.0" } else { "x 1.0" };
+        let at = field.place(piece).center();
+        field.clicks_with(Modifiers::COMMAND, at);
+        field.frame(Vec::new());
+        field.types("1");
+        assert_eq!(field.text(), SHOW.replace(given, &format!("1{given}")));
+    }
+    let (_folder, mut field) = with_two_files("button");
+    field.goes_before("x y)");
+    field.clicks_on(TO_IT);
+    field.rests();
+    field.clicks_on(BACK);
+    field.rests();
+    field.types("1");
+    assert_eq!(field.text(), SHOW.replace("x y)", "1x y)"));
+}
+
+/// What is typed counts, sent or not, and the way back leads to the same sign, also where lines have come before it. While
+/// nobody can read what is typed the program says it.
+#[test]
+fn what_is_typed_has_its_definition() {
+    let (_folder, mut field) = with_two_files("typed");
+    field.goes_before("(laut (+");
+    field.types("(neu 1.0)\n");
+    field.goes_before("(module");
+    field.types("(defop neu [(z Float)] -> Float z)\n");
+    field.goes_before("eu 1.0");
+    field.presses(Modifiers::NONE, Key::F12);
+    field.types("ganz-\n\n");
+    assert!(field.text().starts_with("(defop ganz-\n\nneu [(z"));
+    field.presses(Modifiers::ALT, Key::ArrowLeft);
+    field.types("1");
+    assert!(field.text().contains("(n1eu 1.0)"));
+
+    let (_folder, mut field) = with_two_files("unread");
+    field.goes_before("(let [x 1.0");
+    field.types("(laut-er (");
+    field.goes_before("aut (+");
+    field.presses(Modifiers::NONE, Key::F12);
+    assert_eq!(field.text(), TON);
+    // What is typed there stands in no program yet.
+    field.presses(Modifiers::ALT, Key::ArrowLeft);
+    field.goes_before("aut-er");
+    field.presses(Modifiers::NONE, Key::F12);
+    assert!(field.says(&format!("laut-er: {NOWHERE}")));
+}
+
+/// A name of the library has no place in the program, so it is said what it takes and gives, as in the list of words. Of a
+/// name that nobody knows it says so, until one goes on.
+#[test]
+fn a_name_of_the_library_says_what_it_is() {
+    let (_folder, mut field) = with_two_files("library");
+    field.learns();
+    field.goes_before("bs x)");
+    field.presses(Modifiers::NONE, Key::F12);
+    assert_eq!(field.list(), Some(("abs", vec!["abs"])));
+    field.presses(Modifiers::NONE, Key::Escape);
+    assert_eq!(field.list(), None);
+    assert_eq!(field.text(), SHOW);
+    // The button does the same.
+    field.goes_before("bs x)");
+    field.clicks_on(TO_IT);
+    field.rests();
+    assert_eq!(field.list(), Some(("abs", vec!["abs"])));
+    field.goes_before("se ton");
+    field.presses(Modifiers::NONE, Key::F12);
+    assert!(field.says(&format!("use: {NOWHERE}")));
+    field.goes_before("x y)");
+    assert!(!field.says(NOWHERE));
+}
+
+/// The graph follows to the node of the definition, as with a click.
+#[test]
+fn the_graph_follows_to_a_definition() {
+    let (_folder, mut field, _, last) = with_a_finding("follows", Areas::default());
+    field.clicks_on(&format!("E-NAME-01  ton.fuga line {last}"));
+    field.rests();
+    field.clicks_on("show");
+    field.rests();
+    field.goes_before("aut 1.0");
+    field.presses(Modifiers::NONE, Key::F12);
+    field.rests();
+    assert!(field.says(&format!("line {}:  ", last - 1)));
+    field.presses(Modifiers::ALT, Key::ArrowLeft);
+    field.rests();
+    assert!(field.says("line 3:  (laut 1.0)"));
 }

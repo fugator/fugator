@@ -863,6 +863,7 @@ src/timeline.rs       a `Timeline` as its text writes it: tracks, loops, markers
 src/mcp.rs, src/mcp/  the commands for a client of MCP
 src/meaning.rs        what each node of a text is and what each name in it means, also of a program
                       with errors, for the tools that show or change a text
+src/module/links.rs   which word of a program means which name in it, for the tools that lead from the one to the other
 src/edit/             writes a gesture of the graph into the text, below
 src/graph/            the graph of a text: its nodes and wires, where they lie by themselves or where one
                       has put them, and the page, the picture and the data of it, below

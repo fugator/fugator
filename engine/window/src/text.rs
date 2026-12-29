@@ -7,6 +7,7 @@ mod find;
 mod lines;
 mod list;
 mod page;
+mod ways;
 
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -21,18 +22,23 @@ use egui::{
 };
 use fugator::command::{At, Placed};
 use fugator::graph::offers::words::Words;
-use fugator::lexed::{Sort, partner, pieces};
+use fugator::lexed::{Sort, is_a_name, partner, pieces};
 use fugator::project::Project;
 
 pub use find::{ALL, BEFORE, BY, FINDS, NEXT, ONE, SOUGHT, WHOLE};
 pub use list::ASKS;
 pub use page::{BOTH, TORN, is_the_same};
+pub use ways::{BACK, DEFINES, RETURNS, TO_IT};
 /// What the window says when it is to close with something in it that is not sent, behind the names of the files.
 pub const UNSENT: &str = "What is typed here is not sent. Close the window once more to let it go.";
 use find::{Does, Find};
 use lines::{Counts, hunks, moved};
 use list::{Heard, List, Picked};
 use page::Page;
+use ways::{Way, Ways};
+
+/// What the area says of a word that it knows nothing about, behind that one.
+pub const NOWHERE: &str = "no place in the program gives this name.";
 
 /// The buttons with which one says what counts in the same place, beside [`TORN`].
 pub const TAKES: &str = "take the file there";
@@ -76,7 +82,12 @@ pub struct Text {
     asked: Option<(String, u32)>,
     /// Where one has just clicked, or what one has asked for, until the graph hears of it.
     points: Option<Marked>,
+    /// Where one wants to go from the text, until it is shown again, and the ways that one has gone.
+    way: Option<Way>,
+    ways: Ways,
     field: Field,
+    /// The program as it was heard of last.
+    project: Option<Project>,
     /// What each file knows of words, and where that comes from while somebody still gathers it.
     words: BTreeMap<String, Words>,
     coming: Option<Receiver<BTreeMap<String, Words>>>,
@@ -96,6 +107,8 @@ struct Field {
     hand: Option<Range<usize>>,
     /// Where one has just clicked.
     clicked: Option<usize>,
+    /// What there is to say about the word from which one wants to go, until one goes on.
+    says: Option<String>,
 }
 
 /// What there is to say about the text of a file.
@@ -130,6 +143,7 @@ impl Text {
         let open = self.pages.iter().position(is_open);
         self.open = open.unwrap_or_default();
         let (out, coming) = channel();
+        self.project = Some(project.clone());
         let project = project.clone();
         // What the library takes and gives is asked of the checker, the first time.
         std::thread::spawn(move || {
@@ -190,18 +204,64 @@ impl Text {
         let Some(k) = self.pages.iter().position(|of| of.name == file) else {
             return;
         };
-        // One goes there now, and to no node any more.
-        (self.open, self.goes_there) = (k, false);
         let page = &self.pages[k];
         let Some(line) = page.places().line(line) else {
+            (self.open, self.goes_there) = (k, false);
             return;
         };
         let begin = page::begins(&page.text)[line];
         let text = page.text[begin..].lines().next().unwrap_or_default();
-        let at = begin + text.len() - text.trim_start().len();
+        self.goes_on_at(k, begin + text.len() - text.trim_start().len());
+    }
+
+    /// One goes on at this place of the file of this number, and the graph follows; to a node one goes no more.
+    fn goes_on_at(&mut self, k: usize, at: usize) {
+        (self.open, self.goes_there) = (k, false);
         self.field.goes = Some(at..at);
         self.field.hand = Some(at..at);
-        self.points = Some(page.marked(at));
+        self.points = Some(self.pages[k].marked(at));
+    }
+
+    /// Goes the way that one wants to go. Where no place in the program gives the name, the list says what the library knows
+    /// of it.
+    fn goes_the_way(&mut self, context: &Context) {
+        let (way, project) = (self.way.take(), self.project.as_ref());
+        let Some((way, page)) = way.zip(self.pages.get(self.open)) else {
+            return;
+        };
+        self.field.says = None;
+        let at = match way {
+            Way::Back => {
+                if let Some((k, at)) = self.ways.back(&self.pages) {
+                    self.goes_on_at(k, at);
+                }
+                return;
+            }
+            Way::From(at) => at,
+        };
+        let there = project.and_then(|of| ways::definition(of, &self.pages, page, at));
+        if let Some((k, to)) = there {
+            self.ways.leaves(page, at);
+            self.goes_on_at(k, to);
+            return;
+        }
+        let pieces = pieces(&page.text);
+        let known = self.words.get(&page.name);
+        let known = known.and_then(|of| of.of_the_one(&page.text, &pieces, at));
+        if let Some((place, word)) = known {
+            // The list stands behind the word, for whoever has the hand there.
+            chooses(context, id(page), &page.text, &(place.end..place.end));
+            context.memory_mut(|of| of.request_focus(id(page)));
+            self.field.list = List::of(&page.text, (place, vec![word]), true);
+            return;
+        }
+        let is_it = |(of, sort): &&(Range<usize>, Sort)| {
+            let is_a_word = is_a_name(*sort) || *sort == Sort::Keyword;
+            is_a_word && of.start <= at && at <= of.end
+        };
+        let word = pieces.iter().find(is_it);
+        self.field.says = word.map(|(of, _)| format!("{}: {NOWHERE}", &page.text[of.clone()]));
+        self.field.hand = Some(at..at);
     }
 
     /// The place to which one has pointed in the text since this was asked before, if to one.
@@ -253,6 +313,17 @@ impl Text {
             ui.weak("There is no text.");
             return;
         };
+        if ui.memory(|of| of.has_focus(id(page))) {
+            let key = |of: &KeyboardShortcut| ui.input_mut(|input| input.consume_shortcut(of));
+            if key(&DEFINES) {
+                let at = chosen(ui.ctx(), id(page), &page.text);
+                self.way = at.map(|of| Way::From(of.end));
+            } else if key(&RETURNS) {
+                self.way = Some(Way::Back);
+            }
+        }
+        self.goes_the_way(ui.ctx());
+        let page = &self.pages[self.open];
         let has_the_hand = ui.memory(|of| of.has_focus(id(page)));
         let mut is_sent = has_the_hand
             && ui
@@ -278,6 +349,17 @@ impl Text {
             let send = ui.add_enabled(is_typed, egui::Button::new("send"));
             let keys = ui.ctx().format_shortcut(&SENDS);
             is_sent |= send.on_hover_text(keys).clicked();
+            let to_it = ui.button(TO_IT);
+            let keys = ui.ctx().format_shortcut(&DEFINES);
+            if to_it.on_hover_text(keys).clicked() {
+                let at = chosen(ui.ctx(), id(page), &page.text);
+                self.way = at.map(|of| Way::From(of.end));
+            }
+            let back = ui.add_enabled(!self.ways.is_empty(), egui::Button::new(BACK));
+            let keys = ui.ctx().format_shortcut(&RETURNS);
+            if back.on_hover_text(keys).clicked() {
+                self.way = Some(Way::Back);
+            }
         });
         let page = &mut self.pages[self.open];
         let mut before = is_sent.then(|| page.sends()).flatten();
@@ -296,6 +378,9 @@ impl Text {
         if let Some(before) = before {
             stays(ui.ctx(), id(page), &before, &page.text);
             self.field.find.forgets();
+        }
+        if let Some(says) = &self.field.says {
+            ui.weak(says);
         }
         self.field.finds(page, has_the_hand, ui);
         let findings = findings.iter().filter(|of| of.file == page.name);
@@ -325,6 +410,13 @@ impl Text {
         if let Some(at) = self.field.clicked.take() {
             self.points = Some(page.marked(at));
             self.goes_there = false;
+            self.field.says = None;
+            if ui.input(|input| input.modifiers.command) {
+                self.way = Some(Way::From(at));
+            }
+        }
+        if self.way.is_some() {
+            ui.ctx().request_repaint();
         }
         match picked {
             Some(Picked::Word(word)) => self.field.hand = self.field.takes(page, word, ui),
@@ -446,7 +538,7 @@ impl Field {
             page.is_told &= !is_changed;
             if is_changed {
                 self.find.forgets();
-                self.goes = None;
+                (self.goes, self.says) = (None, None);
             }
             let seen = Seen {
                 text: &page.text,

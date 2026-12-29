@@ -118,6 +118,7 @@ mod zone;
 pub use civil::{Civil, WallClock};
 pub use identity::Id;
 pub use library::Head;
+pub use module::links;
 pub use op::Op;
 
 use std::collections::{HashMap, HashSet};
