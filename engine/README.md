@@ -1765,6 +1765,18 @@ wires and places as data. Without it the page goes to standard output.
   the state in a bright line with its time, the arrow of the line that was taken bright for a moment, and a line
   over all tracks for each head. A `states` that is closed says its state in its node, and an open one does so where
   no box of its diagram stands for it, as with a goal that is computed.
+- Such a host can also ask what the expressions give (`Host::watches`). Ten times in a second of the show, or less often
+  in a large program, it then gets a short form of each value that the text has (`src/glance.rs`): a number, the fields
+  of a record, the first elements of a list, how large a raster is, or why there is no value. What several calls or
+  elements compute is one entry with how many there are and the smallest and the largest number. Between two looks it
+  notes events, a `Bool` that was true, and what is computed so seldom that the looks do not meet it. Looking changes
+  nothing of what the program gives, to the bit, and keeps no state (`src/compute/glances.rs`). While someone works on
+  the program, a tick that is looked at computes each expression by itself and not several as one formula. What stands
+  is computed once more if no look knows what lies in it: at most 262 144 steps in a tick, nothing that a kernel
+  computes or that has texels, and it counts towards no limit. In a show and an installation nothing is computed for a
+  look, so there one sees less. Where some places of an expression are not known, the entry says that there may be more.
+  Of an island that ticks more than 1000 times in a second nothing is told, nor of what runs on the GPU.
+  `src/graph/values.rs` makes a word beside the output of each node of it, and the lines that say more of one.
 - A word of the library is the same one behind the prefix of its module, `m/Timeline` behind `(use media :as m)`
   (`src/graph/prefixes.rs`): what it is and which wires it has is the same, and only its node is called as the text
   writes it. Where a module of the program has the name of that of the library, or the text gives the name alone to

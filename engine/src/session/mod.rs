@@ -23,7 +23,7 @@ use std::ops::ControlFlow;
 use crate::block::{Kind, Stage};
 use crate::check::Checked;
 use crate::civil::WallClock;
-use crate::compute::{self, Cells, Ways};
+use crate::compute::{self, Cells, Glances, Ways};
 use crate::device::Shows;
 use crate::earlier::{Before, Reads};
 use crate::effect::Goal;
@@ -102,6 +102,10 @@ struct Running {
     cells: Cells,
     /// How many of its samples are computed at once, if it has any.
     ways: Ways,
+    /// What its expressions give, as long as someone looks.
+    glances: Option<Glances>,
+    /// Whether its next tick is looked at.
+    is_looked_at: bool,
 }
 
 impl Running {
@@ -284,6 +288,8 @@ impl Session {
             before: Before::Nothing,
             cells: Cells::new(keeps),
             ways: Ways::default(),
+            glances: None,
+            is_looked_at: false,
         };
         let mut running = vec![main];
         for (index, island) in scoped.outside.islands.iter().enumerate() {
@@ -302,6 +308,8 @@ impl Session {
                 before: Before::Nothing,
                 cells: Cells::new(keeps),
                 ways: Ways::default(),
+                glances: None,
+                is_looked_at: false,
             });
         }
         running.sort_by(|a, b| a.name.cmp(&b.name));
@@ -476,6 +484,7 @@ fn samples<'o>(
         elements: &checked.elements,
         post,
         by,
+        glances: None,
     };
     let program = (tree, scoped, &checked.typed);
     let body = (outside.islands[index].node, &island.roots[..]);
@@ -535,6 +544,7 @@ fn turn(
         elements: &checked.elements,
         post,
         by,
+        glances: island.glances.as_mut(),
     };
     island.ticks += 1;
     let cells = &mut island.cells;
@@ -543,6 +553,7 @@ fn turn(
         let state = (cells, Some(&mut island.ways));
         compute::tick(tree, scoped, typed, &island.roots, state, &mut turn)?
     };
+    island.is_looked_at = false;
     if let Some((sounds, out)) = &mut out {
         match turn.samples {
             true => {

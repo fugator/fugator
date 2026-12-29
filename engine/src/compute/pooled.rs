@@ -447,6 +447,7 @@ impl Walk<'_, '_, '_> {
             return Ok(Some(blocked.otherwise));
         }
         self.came_as_a_kernel(at, true);
+        self.is_computed_in_one_go(at);
         let in_order = blocked.otherwise.is_in_order();
         let mut first = 0;
         for (of, &length) in blocked.given.drain(..).zip(&*each.lengths) {
