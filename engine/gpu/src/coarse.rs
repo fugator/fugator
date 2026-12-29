@@ -49,6 +49,7 @@ fn a_quotient_that_is_off_turns_no_probe() {
         Dice::level,
         Dice::groups,
         Dice::tiny,
+        Dice::texts,
     ];
     let scenes = some
         .iter()

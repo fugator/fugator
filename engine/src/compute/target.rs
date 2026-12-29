@@ -27,9 +27,6 @@ use crate::{Size, Texels};
 const DEPTH: &str = "depth";
 const COLOR: &str = "color";
 
-/// How many texels are painted at once, as far as a row has not more: each has seventeen probes.
-const IN_A_BAND: usize = 1 << 14;
-
 pub(super) struct Target {
     pub(super) width: usize,
     pub(super) height: usize,
@@ -571,11 +568,6 @@ impl Target {
         }
     }
 
-    /// How many rows are painted at once.
-    fn rows_of_a_band(&self) -> usize {
-        (IN_A_BAND / self.width).max(1)
-    }
-
     /// How many plain values the probes of a band hold.
     pub(super) fn probes(&self) -> usize {
         let fields = self.fields.iter().map(|field| match field.kind {
@@ -584,12 +576,12 @@ impl Target {
             _ => 1,
         });
         let of_a_texel = fields.sum::<usize>() + self.depths.as_ref().map_or(0, |_| PROBES);
-        of_a_texel * self.width * self.rows_of_a_band().min(self.height)
+        of_a_texel * self.width * draw::rows_of_a_band(self.width).min(self.height)
     }
 
     /// The next rows from this one on, as they are before anything is drawn; none after the last.
     pub(super) fn paint_from(&self, row: usize) -> Option<Painting> {
-        let rows = row..self.height.min(row + self.rows_of_a_band());
+        let rows = row..self.height.min(row + draw::rows_of_a_band(self.width));
         if rows.is_empty() {
             return None;
         }

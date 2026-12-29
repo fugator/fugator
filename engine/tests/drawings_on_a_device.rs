@@ -156,10 +156,11 @@ fn asked(text: &str, size: Size, ticks: usize) -> Vec<Asked> {
     device.asked
 }
 
-/// DRAW-22, DRAW-34, DRAW-39, DRAW-43, DRAW-44, DRAW-47, DRAW-65, DRAW-69, DRAW-91: a device gets every drawing of triangles
-/// or strokes, with the values of the shapes or of a slot, onto one field or several, with depths and without.
+/// DRAW-22, DRAW-34, DRAW-39, DRAW-43, DRAW-44, DRAW-47, DRAW-65, DRAW-69, DRAW-91, LETTER-31, LETTER-43: a device gets every
+/// drawing of triangles, strokes or texts, with the values of the shapes or of a slot, onto one field or several, with depths
+/// and without.
 #[test]
-fn a_device_draws_triangles_and_strokes() {
+fn a_device_draws_triangles_strokes_and_texts() {
     let scenes = (1..=160).map(|seed| Dice::new(seed).scene());
     let scenes = scenes.chain((1..=40).map(|seed| Dice::new(seed).colors()));
     let others = [
@@ -174,7 +175,8 @@ fn a_device_draws_triangles_and_strokes() {
     let others = others
         .into_iter()
         .flat_map(|of| (1..=5).map(move |seed| of(&mut Dice::new(seed))));
-    for (text, sides) in scenes.chain(others) {
+    let texts = (1..=80).map(|seed| Dice::new(seed).texts());
+    for (text, sides) in scenes.chain(others).chain(texts) {
         let [width, height] = sides;
         let tiles = (width.div_ceil(8) * height.div_ceil(8)) as usize;
         let due = |has_rasters| Asked {
@@ -182,25 +184,25 @@ fn a_device_draws_triangles_and_strokes() {
             has_rasters,
             tiles: Some(tiles),
         };
-        let due = match text.split_once(":into (") {
+        let mut due = match text.split_once(":into (") {
             None => vec![due(false)],
             Some((_, of)) if of.starts_with("generate") => vec![due(true)],
             // Onto another drawing with depths.
             Some(_) => vec![due(false), due(true)],
         };
+        if text.contains("(hud ") {
+            due.push(Asked {
+                has_rasters: true,
+                ..due[0]
+            });
+        }
         assert_eq!(asked(&text, Size::Of(width, height), 1), due, "{text}");
     }
 }
 
-/// The CPU draws what no device can yet: letters.
+/// ADR-0184: a drawing that changes in each tick a device draws in each, whatever the shapes and the target come from.
 #[test]
-fn the_cpu_draws_letters() {
-    let is_drawn = |text: &str| {
-        let asked = asked(text, Size::Of(16, 9), 2);
-        let is_drawn = asked.iter().any(|asked| asked.tiles.is_some());
-        assert!(!is_drawn || asked.len() >= 2, "{text}");
-        is_drawn
-    };
+fn a_device_draws_in_each_tick() {
     for gives in [
         "] (draw drei)",
         "] (draw drei :into grund)",
@@ -215,14 +217,14 @@ fn the_cpu_draws_letters() {
         "] (draw drei :instances orte :vertex (fn [v o] (with v :pos (+ v.pos o))) :into grund)",
         "] (draw-strokes striche :width (fn [s] zeit) :offset (fn [s p u] (* 0.1 u)))",
         "spur (draw-strokes striche :into (* (prev spur grund) 0.75))] spur",
+        "] (text (str zeit) :size 0.5 :into grund)",
+        "] (draw-text [\"ab\" \"c\"] :text (fn [s] (layout s :size zeit)) :into grund)",
+        "] (hud grund (str zeit))",
     ] {
-        assert!(is_drawn(&drawings::behind_the_scene(gives)), "{gives}");
-    }
-    for gives in [
-        "] (text \"ab\" :size 0.5 :into grund)",
-        "] (hud grund \"a\")",
-    ] {
-        assert!(!is_drawn(&drawings::behind_the_scene(gives)), "{gives}");
+        let text = drawings::behind_the_scene(gives);
+        let asked = asked(&text, Size::Of(16, 9), 2);
+        let drawn = asked.iter().filter(|asked| asked.tiles.is_some());
+        assert_eq!(drawn.count(), 2, "{gives}");
     }
 }
 
@@ -284,6 +286,45 @@ fn no_limit_stops_what_the_cpu_draws_for_a_device() {
         &Recording::ticks(1),
     );
     assert!(matches!(alone, Outcome::Stop { .. }), "{alone:?}");
+    // What comes after the drawing counts again, also after the text of a `hud`.
+    for before in [
+        "(text \"ab\")",
+        "(hud (generate (rel 1.0) (fn [p] (rgb 0.0 0.0 0.0))) \"ab\")",
+    ] {
+        let too_many = "(float (count (range (+ 20000000 n))))";
+        let too_many = format!(
+            "(draw-text [1] :text (fn [n] (layout \"a\" :size (/ {too_many} 200000000.0))) :into {before})"
+        );
+        let (with, ..) = drawn(&too_many, size, false);
+        assert!(matches!(with, Outcome::Stop { .. }), "{with:?}");
+        assert_eq!(drawn(&too_many, size, true), (with, 0, 1), "{before}");
+    }
+}
+
+/// LETTER-38: what a text covers the CPU goes through for a device, too: signs that lie over each other, and what lies between
+/// signs that are far apart. Where that is too much, no device draws the text; the CPU does, or stops as without one.
+#[test]
+fn too_much_of_a_text_the_cpu_draws_with_a_device_too() {
+    let over_each_other = format!("(text \"{}\" :size 2.0 :line 0.0)", "a\\n".repeat(60000));
+    // Between the two signs of each text lies nearly the whole picture, but no row of texels has both.
+    let far_apart =
+        "(let [far (layout \"a\\na\" :size 0.01 :line 260.0) tilted (pose :rot (turn (vec3 0.0 0.0 1.0) 0.785))]
+          (draw-text (range 5000) :text far :pose tilted))"
+            .to_string();
+    for (text, stops) in [(over_each_other, true), (far_apart, false)] {
+        let program = Program {
+            text: &text,
+            size: Size::Of(1920, 1080),
+        };
+        let mut device = Draws::default();
+        let with = run_on(&program, &Recording::ticks(1), &mut device);
+        assert_eq!(matches!(with, Outcome::Stop { .. }), stops);
+        assert!(run(&program, &Recording::ticks(1)) == with, "another one");
+        let [asked] = &device.asked[..] else {
+            panic!("{:?}", device.asked);
+        };
+        assert_eq!(asked.tiles, None);
+    }
 }
 
 /// GPU-09: what would take the CPU too long it does not draw in the place of a device, also not a part of it.
@@ -319,6 +360,12 @@ fn only_what_is_light_the_cpu_draws_for_a_device() {
                 .to_string(),
             false,
         ),
+        ("(text \"wo ist es\\nhier\" :size 0.2)".to_string(), true),
+        // Each of these signs covers the whole picture.
+        (
+            format!("(text \"{}\" :size 9.0 :line 0.0)", "a\\n".repeat(200)),
+            false,
+        ),
     ] {
         assert_eq!(
             weighed(&format!("{begins} {drawing})"), large),
@@ -326,6 +373,9 @@ fn only_what_is_light_the_cpu_draws_for_a_device() {
             "{drawing}"
         );
     }
+    // It takes long to look at so large a picture and at so many signs, although they cover next to nothing.
+    let tiny = format!("(text \"{}\" :size 0.0001)", "a".repeat(20000));
+    assert_eq!(weighed(&tiny, Size::Of(16384, 2000)), [false]);
     // Each of these for itself is light, but not all of them: the engine counts the steps of the branch that no texel takes.
     let branch = "(fold 0.0 (range 4000) (fn [sum n] (sin (+ sum f.pos.x))))";
     let draw = |onto: &str| {
