@@ -46,6 +46,45 @@ Was vor T ausfiel, holt auch eine neue Fassung nicht nach, die weiter zurück au
 (port welt n)
 ```
 
+Ist in der neuen Fassung noch kein Tick fällig, weil sie seltener rechnet, dann ist der letzte fällige einer der alten, und ihn lässt die Island nicht aus ([[LAG-08]], [[LAG-02]]). `main` steht hier ab ihrem Tick 1 und rechnet nach 46 Millisekunden wieder. Der Swap kam bei 42; der letzte Tick davor liegt bei 33, und die neuen liegen bei 67 und 100:
+
+```fuga clean value=0,33,67,100
+(Venue Foyer (Output wand :display 1 :rate 120))
+(output wand (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
+(round-int (* 1000.0 (seconds now)))
+;; @ 1 :stands 0.0375
+;; === swap 5
+(Venue Foyer (Output wand :display 1 :rate 30))
+(output wand (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
+(round-int (* 1000.0 (seconds now)))
+```
+
+Ebenso `uhr`, die nach dem Swap bei 33 Millisekunden nur noch alle 50 rechnet. Der letzte Tick davor liegt bei 25, und `main` liest ihn bei 50:
+
+```fuga clean value=0,0,0,25,50,50,50,100
+(defisland uhr :tick 120 :max-catchup 0.0 :out [(n Int :init 0)]
+  (send (round-int (* 1000.0 (seconds now))) -> n))
+(port uhr n)
+;; @ 1 uhr :stands 0.0375
+;; === swap 2
+(defisland uhr :tick 20 :max-catchup 0.0 :out [(n Int :init 0)]
+  (send (round-int (* 1000.0 (seconds now))) -> n))
+(port uhr n)
+```
+
+Nimmt der Swap die Island heraus, rechnet sie diesen Tick auch noch, und `main` liest bei 50, was er speichert:
+
+```fuga clean value=0,0,0,25,25
+(Stored zuletzt :type Int :else 0)
+(defisland uhr :tick 120 :max-catchup 0.0 :out [(n Int :init 0)]
+  (let [ms (round-int (* 1000.0 (seconds now)))] (Save zuletzt ms) (send ms -> n)))
+(stored zuletzt)
+;; @ 1 uhr :stands 0.0375
+;; === swap 2
+(Stored zuletzt :type Int :else 0)
+(stored zuletzt)
+```
+
 Was die alte Fassung gelesen hat, liest die neue nicht noch einmal, auch wenn sie in einem anderen Takt rechnet. Das eine Go zählt einmal:
 
 ```fuga clean value=0,0,0,1,1,1
