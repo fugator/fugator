@@ -2,6 +2,7 @@
 //! is not stated here (AGENTS.md rule 30).
 
 use std::path::PathBuf;
+use std::slice::from_ref;
 use std::time::{Duration, Instant};
 
 use egui::epaint::TextShape;
@@ -1740,7 +1741,7 @@ fn one_finds_in_all_files() {
 fn one_replaces_in_all_files_and_sends_them_together() {
     let (folder, mut field) = with_two_files("together");
     let program = folder.0.join("show.fuga");
-    let (_, mut watched) = Watched::gathered(&program, &[folder.0.clone()], None).unwrap();
+    let (_, mut watched) = Watched::gathered(&program, from_ref(&folder.0), None).unwrap();
     // In the file that is not open the cursor stays where it is, too.
     field.clicks_on("ton");
     field.goes_before("eise x)");
