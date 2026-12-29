@@ -24,7 +24,7 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 use std::rc::Rc;
 
-use super::cells::{Element, ElementKey, Key, is_new};
+use super::cells::{Cells, Element, ElementKey, Key, is_new};
 use super::collections::MOST_ELEMENTS;
 use super::composed::Steps;
 use super::each::{Arranged, Each};
@@ -710,7 +710,9 @@ impl Walk<'_, '_, '_> {
             if some.is_none() {
                 continue;
             }
-            let instance = self.instance_of_a_body(at, body, &of.calls, &mut instances);
+            let instance = self
+                .cells
+                .instance_of_a_body(at, body, &of.calls, &mut instances);
             let here = (instance, node);
             match what {
                 Wrote::Cell(..) => {
@@ -732,7 +734,9 @@ impl Walk<'_, '_, '_> {
                 Wrote::Every((context, branch), slower) => {
                     let mut runs = holds.clone();
                     self.cells.run_after_a_swap(here, &mut runs, &ran);
-                    let context = self.instance_of_a_body(at, context, &of.calls, &mut instances);
+                    let context =
+                        self.cells
+                            .instance_of_a_body(at, context, &of.calls, &mut instances);
                     let context = Some(((context, branch), None));
                     self.cells.run(here, context, &runs);
                     let around = match slower {
@@ -742,7 +746,8 @@ impl Walk<'_, '_, '_> {
                         }
                         Some(Slower::Inside((body, every))) => {
                             let around =
-                                self.instance_of_a_body(at, body, &of.calls, &mut instances);
+                                self.cells
+                                    .instance_of_a_body(at, body, &of.calls, &mut instances);
                             let around = self.lengths.get(&(around, every));
                             around.cloned().unwrap_or_else(|| vec![0; many])
                         }
@@ -776,7 +781,9 @@ impl Walk<'_, '_, '_> {
         }
         Ok(value)
     }
+}
 
+impl Cells {
     /// The number of the instance of this body, a new one for a body that had none; those that are
     /// known by now.
     pub(super) fn instance_of_a_body(
@@ -798,14 +805,14 @@ impl Walk<'_, '_, '_> {
                     around = caller;
                 }
                 None => {
-                    let instance = self.cells.instance(each);
+                    let instance = self.instance(each);
                     known.insert(around, instance);
                     break instance;
                 }
             }
         };
         for (body, call) in inside.into_iter().rev() {
-            instance = self.cells.instance((instance, call));
+            instance = self.instance((instance, call));
             known.insert(body, instance);
         }
         instance

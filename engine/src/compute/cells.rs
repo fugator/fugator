@@ -15,6 +15,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use super::again::Pictures;
+use super::ahead::Open;
 use super::each::Arranged;
 use super::formula::Known;
 use super::habit::Habit;
@@ -322,6 +323,8 @@ pub(crate) struct Cells {
     pub(super) unread: BTreeMap<Key, Vec<Unread>>,
     /// All cells in which it changed the size of one.
     pub(super) resized: BTreeSet<Key>,
+    /// What the last ticks have computed ahead, and not brought to these cells yet ([`Cells::settle`]).
+    pub(super) open: Option<Open>,
     /// What stands (`71-incremental`). It is no state: without it the next tick computes the same anew.
     pub(super) stood: BTreeMap<Key, Stood>,
     /// What was found changed each time.
@@ -452,8 +455,8 @@ impl Cells {
         out
     }
 
-    /// A tick computes this cell in these lanes; the others hold on to what they have.
-    pub(super) fn computes(&mut self, at: Key, active: &[bool]) {
+    /// The tick of this number, counted from 1, computes this cell in these lanes; the others hold on to what they have.
+    pub(super) fn computes(&mut self, at: Key, active: &[bool], now: u64) {
         let held = self.values.get(&at).map(|cell| &*cell.active);
         let held = held.unwrap_or_default();
         let is_one = active.len() >= held.len() && !active.contains(&false);
@@ -462,7 +465,6 @@ impl Cells {
             self.computed.remove(&at);
             return;
         }
-        let now = self.ticks + 1;
         let last = self.computed.entry(at).or_default();
         last.resize(last.len().max(active.len()), Some(0));
         for (last, _) in last.iter_mut().zip(active).filter(|(_, active)| **active) {

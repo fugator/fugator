@@ -1444,7 +1444,8 @@ impl<'t> Walk<'t, '_, '_> {
             }
             let column = column.laid(self.cells.ticks);
             if self.cells.keeps {
-                self.cells.computes(place, &column.active);
+                let now = self.cells.ticks + 1;
+                self.cells.computes(place, &column.active, now);
             }
             match self.cells.values.entry(place) {
                 Entry::Vacant(cell) => {

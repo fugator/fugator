@@ -8,10 +8,12 @@
 //! so it does one that brings a number to a cell that is not finite, one that reads something else than numbers from a port
 //! that is not as it was, and one behind a swap where a body has still to run. Both ways give the same bits.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::rc::Rc;
 
+use super::cells::Cells;
 use super::held::{Held, What};
 use super::instances::TOP;
 use super::kernel::{At, Body, Builder, MOST_OF_A_TICK, NO_KERNEL};
@@ -24,7 +26,7 @@ use crate::column::{Column, Data};
 use crate::island::SECOND;
 use crate::kernel::{By, Scalar, Step};
 use crate::port::Owner;
-use crate::scope::{Role, Stay};
+use crate::scope::{Role, Stay, Target};
 use crate::time::Moment;
 
 /// How many ticks go by without another try at most after there was no way, as a power of two; and the same after one that
@@ -35,6 +37,9 @@ const LONGEST: u32 = 10;
 /// whether something has takes the walk about as long. And how many for all of them together.
 const MOST_ANEW: usize = 1 << 11;
 const MOST_ANEW_IN_ALL: usize = 1 << 14;
+
+/// After how many ticks what they have left comes to the cells at the latest, so that no count is too large for 32 bits.
+const MOST_OPEN: u32 = 1 << 20;
 
 /// What a tick leaves to the walk.
 #[derive(Default)]
@@ -70,12 +75,44 @@ struct OfATick {
     numbers: Vec<u32>,
     /// `tick-dt` as it was made.
     length: i128,
+    /// Whether something may ask for what a slower part adds up.
+    adds_up: bool,
+    /// Those of its cells that the walk reads.
+    shown: Vec<usize>,
+}
+
+/// What some ticks have computed ahead one after the other and not brought to the cells, where nothing else reads it: the
+/// row behind the last one, and how many ticks there were before the first.
+#[derive(Clone)]
+pub(super) struct Open {
+    of: Rc<OfATick>,
+    row: Row,
+    before: u64,
+}
+
+impl Cells {
+    /// Brings to the cells what the ticks before have computed ahead, for someone who reads them.
+    pub(super) fn settle(&mut self) {
+        if let Some(Open { of, row, before }) = self.open.take() {
+            self.take_over(&of.way, &row, (before, of.length), of.adds_up);
+        }
+    }
+
+    /// The same for someone who only looks at them.
+    pub(crate) fn settled(&self) -> Cow<'_, Cells> {
+        let mut cells = Cow::Borrowed(self);
+        if self.open.is_some() {
+            cells.to_mut().settle();
+        }
+        cells
+    }
 }
 
 /// The same in the tick that is computed.
 pub(super) struct Computed {
     of: Rc<OfATick>,
     row: Row,
+    before: u64,
     /// Which of the values that it gives the walk has asked for.
     asked: Vec<bool>,
 }
@@ -224,6 +261,9 @@ impl Walk<'_, '_, '_> {
             && self.cells.forced.is_empty()
             && self.cells.unread.is_empty()
             && self.typed.unfinished == Unfinished::default();
+        if !can_be || ahead.way.is_none() {
+            self.cells.settle();
+        }
         if !can_be {
             return Ok(());
         }
@@ -237,18 +277,18 @@ impl Walk<'_, '_, '_> {
                 }
             },
         };
-        let fits = way.length == self.turn.tick_dt() && self.is_the_same_way(&way.way);
-        let row = match fits {
+        let row = match way.length == self.turn.tick_dt() && self.is_the_same_way(&way.way) {
             true => {
                 let nodes = || way.way.of_the_time();
                 self.compute_these(nodes().map(of_the_top).collect())?;
-                let row = self.row_of(&way.way);
+                let row = self.row_for(&way);
                 nodes().for_each(|node| self.forget(node));
                 row
             }
             false => None,
         };
-        let Some(mut row) = row else {
+        let Some((mut row, before)) = row else {
+            self.cells.settle();
             ahead.misses += 1;
             if ahead.misses >= 1 << ahead.before {
                 ahead.before = (ahead.before + 1).min(LONGEST);
@@ -258,6 +298,10 @@ impl Walk<'_, '_, '_> {
         };
         ahead.misses = 0;
         if !way.way.begins(&mut row) {
+            // The steps have left nothing yet.
+            let of = way;
+            self.cells.open = Some(Open { of, row, before });
+            self.cells.settle();
             ahead.waits(now);
             return Ok(());
         }
@@ -266,9 +310,31 @@ impl Walk<'_, '_, '_> {
         self.ahead = Some(Computed {
             of: way,
             row,
+            before,
             asked,
         });
         Ok(())
+    }
+
+    /// The row before this tick, and how many ticks there were before those that it has seen: that behind the last tick, if
+    /// it was this way, else one of what the cells hold. None where the way does not fit any more.
+    fn row_for(&mut self, way: &Rc<OfATick>) -> Option<(Row, u64)> {
+        match self.cells.open.take() {
+            Some(mut open) if Rc::ptr_eq(&open.of, way) => {
+                match self.goes_on_with(&mut open.row, &way.way) {
+                    Some(()) => Some((open.row, open.before)),
+                    None => {
+                        self.cells.open = Some(open);
+                        None
+                    }
+                }
+            }
+            open => {
+                self.cells.open = open;
+                self.cells.settle();
+                Some((self.row_of(&way.way)?, self.cells.ticks))
+            }
+        }
     }
 
     /// Whether this expression of the top level is computed ahead.
@@ -289,9 +355,16 @@ impl Walk<'_, '_, '_> {
     /// Brings to the cells what the tick has computed ahead.
     pub(super) fn leave_what_is_ahead(&mut self) {
         if let Some(ahead) = self.ahead.take() {
-            let (of, mut row) = (ahead.of, ahead.row);
+            let (of, mut row, before) = (ahead.of, ahead.row, ahead.before);
             of.way.ends(&mut row, &ahead.asked);
-            self.bring(&of.way, &row);
+            self.tells_others(&of.way, &row);
+            self.cells
+                .shows(&of.way, &row, &of.shown, self.cells.ticks + 1);
+            let is_long = of.way.many(&row) >= MOST_OPEN;
+            self.cells.open = Some(Open { of, row, before });
+            if is_long {
+                self.cells.settle();
+            }
         }
     }
 
@@ -378,6 +451,27 @@ impl Walk<'_, '_, '_> {
         all
     }
 
+    /// The names whose cells something reads in this code that is not computed ahead, as these numbers of the nodes say.
+    fn names_read_beside(&self, code: &Range<usize>, numbers: &[u32]) -> BTreeSet<usize> {
+        let mut names = BTreeSet::new();
+        let mut node = code.start;
+        while node < code.end {
+            if numbers[node] != 0 {
+                node = self.scoped.ends[node];
+                continue;
+            }
+            if let Role::Prev {
+                target: Target::Name(used),
+                ..
+            } = self.scoped.roles[node]
+            {
+                names.insert(self.scoped.bindings[self.scoped.uses[used].binding].name);
+            }
+            node += 1;
+        }
+        names
+    }
+
     fn way_beside(
         &mut self,
         code: &Range<usize>,
@@ -404,11 +498,13 @@ impl Walk<'_, '_, '_> {
                     for (k, given) in (1..).zip(way.given()) {
                         numbers[given.node] = k;
                     }
-                    let length = self.turn.tick_dt();
+                    let shown = way.cells_of(&self.names_read_beside(code, &numbers));
                     return Ok(OfATick {
                         way,
                         numbers,
-                        length,
+                        length: self.turn.tick_dt(),
+                        adds_up: !self.scoped.slower.is_empty(),
+                        shown,
                     });
                 }
             }

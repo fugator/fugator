@@ -691,7 +691,7 @@ struct OfACell {
     at: At,
     held: Made,
     holds: u32,
-    /// Whether a sample has written it.
+    /// The number of the last sample that has written it, counted from 1; 0 for none of these.
     written: u32,
 }
 
@@ -718,7 +718,7 @@ struct OfAPulse {
 struct OfASince {
     at: At,
     goes_on: u32,
-    /// How many samples have computed it, and whether one has, since its state began.
+    /// How many samples have computed it, and the number of the last one, since its state began.
     counted: u32,
     written: u32,
 }
@@ -948,6 +948,10 @@ pub(crate) struct Way {
     /// the others say when something is needed.
     given: Vec<Given>,
     values: usize,
+    /// Of what it reads anew, what no sample leaves itself.
+    anew: Vec<(Feed, u32, Kind)>,
+    /// Whether some of that lies in cells.
+    reads_other_cells: bool,
 }
 
 /// An expression of `main` that a tick computes ahead.
@@ -1185,6 +1189,8 @@ impl Way {
             sources: Vec::new(),
             given: Vec::new(),
             values,
+            anew: Vec::new(),
+            reads_other_cells: false,
         };
         // Of each note how many of the steps that it gives are taken.
         let (_, notes) = ready.kernel.gives();
@@ -1259,6 +1265,23 @@ impl Way {
         way.first = writer.row;
         way.steps = writer.each;
         way.behind = writer.behind;
+        let cells: BTreeSet<At> = way.cells.iter().map(|of| of.at).collect();
+        let branches: BTreeSet<At> = way.branches.iter().map(|of| of.at).collect();
+        let sinces: BTreeSet<At> = way.sinces.iter().map(|of| of.at).collect();
+        let is_anew = |(feed, ..): &&(Feed, u32, Kind)| match feed {
+            Feed::Holds(at) | Feed::Part(at, _) => !cells.contains(at),
+            Feed::Enters(at) => !branches.contains(at),
+            Feed::GoesOn(at) => !sinces.contains(at),
+            Feed::Beats(..) => false,
+            _ => true,
+        };
+        way.anew = way.feeds.iter().filter(is_anew).copied().collect();
+        way.reads_other_cells = way.anew.iter().any(|(feed, ..)| {
+            matches!(
+                feed,
+                Feed::Holds(_) | Feed::Part(..) | Feed::Enters(_) | Feed::GoesOn(_)
+            )
+        });
         Ok(way)
     }
 
@@ -1364,10 +1387,10 @@ impl Way {
                         lies.push((to, kind));
                         updates.push(Box::new(move |writer| writer.leaves(when, from, to)));
                     }
-                    let written = writer.lasting(0);
+                    let (written, number) = (writer.lasting(0), self.number);
                     updates.push(Box::new(move |writer| {
                         writer.sets(when, holds);
-                        writer.sets(when, written);
+                        writer.leaves(when, number, written);
                     }));
                     self.cells.push(OfACell {
                         at,
@@ -1462,11 +1485,12 @@ impl Way {
                     let goes_on = self.fed(Feed::GoesOn(at), Kind::Bool, writer);
                     let [counted, written] = [0; 2].map(|of| writer.lasting(of));
                     let one = writer.place(1);
+                    let number = self.number;
                     updates.push(Box::new(move |writer| {
                         let next = writer.place(0);
                         writer.behind(Code::AddInt, [counted, one, 0], next);
                         writer.leaves(when, next, counted);
-                        writer.sets(when, written);
+                        writer.leaves(when, number, written);
                     }));
                     self.sinces.push(OfASince {
                         at,
@@ -1805,54 +1829,10 @@ impl Walk<'_, '_, '_> {
             )
     }
 
-    /// What an `audio` has counted in this lane since its last event, if there was one.
-    fn since_an_event(&self, (at, lane): (Key, usize)) -> Option<i128> {
-        let cell = self.cells.values.get(&at)?;
-        match &cell.data {
-            Data::ShowTime(sums) if cell.active.get(lane) == Some(&true) => Some(sums[lane]),
-            _ => None,
-        }
-    }
-
-    /// Where the state of each body lies: its instance, if it has one by now, its lane there and how many that has;
-    /// none for a body whose state the cells do not hold.
-    fn bodies_now(&self, way: &Way) -> Vec<Option<OfABody>> {
-        let mut places: Vec<Option<OfABody>> = Vec::with_capacity(way.calls.len());
-        for (call, lies) in way.calls.iter().zip(&way.lies) {
-            let place = match call {
-                None => Some(OfABody {
-                    instance: Some(TOP),
-                    lane: 0,
-                    many: 1,
-                }),
-                // Each body stands behind the one that calls it.
-                Some((around, call)) => places[*around].and_then(|around| {
-                    let instance = around.instance;
-                    let instance = instance.and_then(|of| self.cells.called_at((of, *call)));
-                    let (lane, many) = match lies {
-                        Lies::WithItsCall => (around.lane, around.many),
-                        Lies::Element(key, rank) => {
-                            let key = (key.clone(), *rank);
-                            self.cells.lane_of(instance?, around.lane, &key)?
-                        }
-                        Lies::Nowhere | Lies::Stateless => return None,
-                    };
-                    Some(OfABody {
-                        instance,
-                        lane,
-                        many,
-                    })
-                }),
-            };
-            places.push(place);
-        }
-        places
-    }
-
     /// The numbers before the next sample; none where the cells hold something of another kind than when it was
     /// made, or other elements.
     pub(super) fn row_of(&self, way: &Way) -> Option<Row> {
-        let places = self.bodies_now(way);
+        let places = self.cells.bodies_now(way);
         for of in way.keyed.iter().filter(|of| of.are_there) {
             let (body, node) = of.at;
             let around = places[body]?;
@@ -1863,6 +1843,36 @@ impl Walk<'_, '_, '_> {
             }
         }
         let mut row = way.first.clone();
+        self.reads_into(&mut row, way, &way.feeds, &places)?;
+        for of in &way.pulses {
+            let count = places[of.at.0].and_then(|body| {
+                let counts = self.cells.counts.get(&(body.instance?, of.at.1))?;
+                counts.get(body.lane)
+            });
+            let phase = count.unwrap_or(&0) % of.every;
+            row[of.phase as usize] = phase as u32;
+            row[of.beats as usize] = (phase == of.first).into();
+        }
+        Some(row)
+    }
+
+    /// Brings to the row behind a tick what the next one reads that this has not left there.
+    pub(super) fn goes_on_with(&self, row: &mut Row, way: &Way) -> Option<()> {
+        let places = match way.reads_other_cells {
+            true => self.cells.bodies_now(way),
+            false => Vec::new(),
+        };
+        self.reads_into(row, way, &way.anew, &places)
+    }
+
+    /// Reads these anew; none where one is of another kind than when the way was made.
+    fn reads_into(
+        &self,
+        row: &mut Row,
+        way: &Way,
+        feeds: &[(Feed, u32, Kind)],
+        places: &[Option<OfABody>],
+    ) -> Option<()> {
         let place = |(body, node): At| {
             let of = places[body]?;
             Some(((of.instance?, node), of.lane))
@@ -1880,16 +1890,7 @@ impl Walk<'_, '_, '_> {
             are_numbers.then_some((parts, lengths))
         };
         let mut numbers: BTreeMap<At, Vec<Scalar>> = BTreeMap::new();
-        for (&at, was) in &way.lengths {
-            if let Some((cell, lane)) = held(at) {
-                let (parts, lengths) = taken_apart(cell, lane)?;
-                if lengths != *was {
-                    return None;
-                }
-                numbers.insert(at, parts);
-            }
-        }
-        for &(feed, to, kind) in &way.feeds {
+        for &(feed, to, kind) in feeds {
             row[to as usize] = match feed {
                 Feed::Holds(at) => {
                     if place(at).is_some_and(|(at, _)| self.cells.partly.contains(&at)) {
@@ -1902,7 +1903,13 @@ impl Walk<'_, '_, '_> {
                     Some((cell, lane)) => {
                         let parts = match numbers.entry(at) {
                             Entry::Occupied(parts) => parts.into_mut(),
-                            Entry::Vacant(place) => place.insert(taken_apart(cell, lane)?.0),
+                            Entry::Vacant(place) => {
+                                let (parts, lengths) = taken_apart(cell, lane)?;
+                                if way.lengths.get(&at).is_some_and(|was| *was != lengths) {
+                                    return None;
+                                }
+                                place.insert(parts)
+                            }
                         };
                         let value = *parts.get(part)?;
                         if kind_of(value) != kind {
@@ -1932,7 +1939,7 @@ impl Walk<'_, '_, '_> {
                     bits_of(value)
                 }
                 Feed::GoesOn(at) => {
-                    let since = place(at).and_then(|at| self.since_an_event(at));
+                    let since = place(at).and_then(|at| self.cells.since_an_event(at));
                     since.is_some().into()
                 }
                 Feed::OfTheTime(node) => {
@@ -1956,55 +1963,24 @@ impl Walk<'_, '_, '_> {
                 Feed::IsOver(_) => 1,
             };
         }
-        for of in &way.pulses {
-            let count = place(of.at).and_then(|(at, lane)| {
-                let counts = self.cells.counts.get(&at)?;
-                counts.get(lane)
-            });
-            let phase = count.unwrap_or(&0) % of.every;
-            row[of.phase as usize] = phase as u32;
-            row[of.beats as usize] = (phase == of.first).into();
-        }
-        Some(row)
+        Some(())
     }
 
     /// Brings to the cells what so many samples have left.
     fn bring_back(&mut self, way: &Way, row: &[u32], many: u64) {
-        self.bring(way, row);
+        let begins = (self.cells.ticks, self.turn.tick_dt());
+        let adds_up = !self.scoped.slower.is_empty();
+        self.cells.take_over(way, row, begins, adds_up);
+        self.tells_others(way, row);
         self.cells.ticks += many;
         // What stands was computed from what the cells held before.
         self.cells.stood.clear();
         self.cells.restless.clear();
     }
 
-    /// The same without the ticks that have gone by.
-    pub(super) fn bring(&mut self, way: &Way, row: &[u32]) {
-        let before = self.cells.ticks;
+    /// What the samples or the tick of this row have read for the first time, and what they ask for.
+    pub(super) fn tells_others(&mut self, way: &Way, row: &[u32]) {
         let holds = |place: u32| row[place as usize] != 0;
-        let number = |place: u32| u64::from(row[place as usize]);
-        let mut known = BTreeMap::from([(0, TOP)]);
-        let top = (TOP, 0);
-        // The elements stay where they are.
-        let places = self.bodies_now(way);
-        let is_there = |(body, _): At| places[body].is_some();
-        let mut place = |walk: &mut Self, (body, node): At| {
-            let of = places[body].expect("only what the cells hold leaves something");
-            let instance = walk.instance_of_a_body(top, body, &way.calls, &mut known);
-            let mut lanes = vec![false; of.many];
-            lanes[of.lane] = true;
-            ((instance, node), lanes, of.lane)
-        };
-        for (body, nodes, fired) in &way.resets {
-            if holds(*fired) && is_there((*body, 0)) {
-                let ((instance, _), lanes, _) = place(self, (*body, 0));
-                self.cells.begin_anew(instance, nodes.clone(), &lanes);
-            }
-        }
-        for &(body, called) in &way.called {
-            if holds(called) {
-                place(self, (body, 0));
-            }
-        }
         for &(read, heard) in &way.heard {
             if holds(heard) {
                 let read = &self.scoped.outside.reads[read];
@@ -2016,17 +1992,100 @@ impl Walk<'_, '_, '_> {
                 self.content_of(of);
             }
         }
+    }
+}
+
+impl Cells {
+    /// What an `audio` has counted in this lane since its last event, if there was one.
+    fn since_an_event(&self, (at, lane): (Key, usize)) -> Option<i128> {
+        let cell = self.values.get(&at)?;
+        match &cell.data {
+            Data::ShowTime(sums) if cell.active.get(lane) == Some(&true) => Some(sums[lane]),
+            _ => None,
+        }
+    }
+
+    /// Where the state of each body lies: its instance, if it has one by now, its lane there and how many that has;
+    /// none for a body whose state the cells do not hold.
+    fn bodies_now(&self, way: &Way) -> Vec<Option<OfABody>> {
+        let mut places: Vec<Option<OfABody>> = Vec::with_capacity(way.calls.len());
+        for (call, lies) in way.calls.iter().zip(&way.lies) {
+            let place = match call {
+                None => Some(OfABody {
+                    instance: Some(TOP),
+                    lane: 0,
+                    many: 1,
+                }),
+                // Each body stands behind the one that calls it.
+                Some((around, call)) => places[*around].and_then(|around| {
+                    let instance = around.instance;
+                    let instance = instance.and_then(|of| self.called_at((of, *call)));
+                    let (lane, many) = match lies {
+                        Lies::WithItsCall => (around.lane, around.many),
+                        Lies::Element(key, rank) => {
+                            let key = (key.clone(), *rank);
+                            self.lane_of(instance?, around.lane, &key)?
+                        }
+                        Lies::Nowhere | Lies::Stateless => return None,
+                    };
+                    Some(OfABody {
+                        instance,
+                        lane,
+                        many,
+                    })
+                }),
+            };
+            places.push(place);
+        }
+        places
+    }
+
+    /// What so many samples have left in this row, each of this length, before the first of which there were so many ticks.
+    /// Whether what a slower part adds up may be asked for.
+    pub(super) fn take_over(
+        &mut self,
+        way: &Way,
+        row: &[u32],
+        (before, length): (u64, i128),
+        adds_up: bool,
+    ) {
+        let holds = |place: u32| row[place as usize] != 0;
+        let number = |place: u32| u64::from(row[place as usize]);
+        let mut known = BTreeMap::from([(0, TOP)]);
+        let top = (TOP, 0);
+        // The elements stay where they are.
+        let places = self.bodies_now(way);
+        let is_there = |(body, _): At| places[body].is_some();
+        let mut place = |cells: &mut Self, (body, node): At| {
+            let of = places[body].expect("only what the cells hold leaves something");
+            let instance = cells.instance_of_a_body(top, body, &way.calls, &mut known);
+            let mut lanes = vec![false; of.many];
+            lanes[of.lane] = true;
+            ((instance, node), lanes, of.lane)
+        };
+        for (body, nodes, fired) in &way.resets {
+            if holds(*fired) && is_there((*body, 0)) {
+                let ((instance, _), lanes, _) = place(self, (*body, 0));
+                self.begin_anew(instance, nodes.clone(), &lanes);
+            }
+        }
+        for &(body, called) in &way.called {
+            if holds(called) {
+                place(self, (body, 0));
+            }
+        }
         for of in way
             .cells
             .iter()
             .filter(|of| holds(of.written) && holds(of.holds))
         {
             let (at, lanes, _) = place(self, of.at);
-            self.leaves_in_a_cell(at, &of.held.data(row), &lanes, true);
+            let tick = before + number(of.written);
+            self.leaves_in_a_cell(at, &of.held.data(row), (&lanes, tick), true);
         }
         for of in way.branches.iter().filter(|of| holds(of.known)) {
             let (at, lanes, lane) = place(self, of.at);
-            let bits = self.cells.branches.entry(at).or_default();
+            let bits = self.branches.entry(at).or_default();
             bits.resize(bits.len().max(lanes.len()), Branch::default());
             let bit = &mut bits[lane];
             (bit.was, bit.known) = (!holds(of.enters), true);
@@ -2036,11 +2095,10 @@ impl Walk<'_, '_, '_> {
         }
         for of in way.pulses.iter().filter(|of| holds(of.counted)) {
             let (at, lanes, lane) = place(self, of.at);
-            let counts = self.cells.counts.entry(at).or_default();
+            let counts = self.counts.entry(at).or_default();
             counts.resize(counts.len().max(lanes.len()), 0);
             counts[lane] += number(of.counted);
         }
-        let length = self.turn.tick_dt();
         for of in way.sinces.iter().filter(|of| holds(of.written)) {
             let (at, lanes, lane) = place(self, of.at);
             let goes_on = holds(of.goes_on);
@@ -2048,22 +2106,23 @@ impl Walk<'_, '_, '_> {
                 Some(before) if goes_on => before + i128::from(number(of.counted)) * length,
                 _ => 0,
             };
-            self.leaves_in_a_cell(at, &Data::ShowTime(vec![sum]), &lanes, goes_on);
+            let tick = before + number(of.written);
+            self.leaves_in_a_cell(at, &Data::ShowTime(vec![sum]), (&lanes, tick), goes_on);
         }
-        let adds_up = !self.scoped.slower.is_empty() || self.cells.keeps;
+        let adds_up = adds_up || self.keeps;
         for of in way.everies.iter().filter(|of| holds(of.known)) {
             let (at, lanes, lane) = place(self, of.at);
             let context: Key = match of.context {
                 OUTSIDE_ALL => OUTERMOST,
                 context => place(self, context).0,
             };
-            let seen = self.cells.seen.entry((context, at)).or_default();
+            let seen = self.seen.entry((context, at)).or_default();
             seen.resize(seen.len().max(lanes.len()), None);
             if holds(of.ran) {
                 seen[lane] = Some(before + number(of.ran));
             }
             if adds_up {
-                let sums = self.cells.sums.entry(at).or_default();
+                let sums = self.sums.entry(at).or_default();
                 sums.resize(sums.len().max(lanes.len()), None);
                 let since = i128::from(number(of.since)) * length;
                 let so_far = if holds(of.fell) {
@@ -2078,12 +2137,18 @@ impl Walk<'_, '_, '_> {
 
     /// Leaves this value of one lane in the cell at this place in the one of these lanes that is on, where it holds
     /// something from then on or not; the others hold on to what they have.
-    fn leaves_in_a_cell(&mut self, at: Key, value: &Data, lanes: &[bool], holds: bool) {
-        if self.cells.keeps {
-            self.cells.computes(at, lanes);
+    fn leaves_in_a_cell(
+        &mut self,
+        at: Key,
+        value: &Data,
+        (lanes, tick): (&[bool], u64),
+        holds: bool,
+    ) {
+        if self.keeps {
+            self.computes(at, lanes, tick);
         }
         let value = Column::new(value.pick(&vec![0; lanes.len()]), lanes.to_vec());
-        let cell = match self.cells.values.entry(at) {
+        let cell = match self.values.entry(at) {
             Entry::Vacant(entry) => entry.insert(Rc::new(value)),
             Entry::Occupied(entry) => {
                 let cell = entry.into_mut();
@@ -2095,12 +2160,24 @@ impl Walk<'_, '_, '_> {
             off(Rc::make_mut(cell).lanes_mut(), lanes);
         }
     }
+
+    /// Lets these cells of the top level hold what the row has for them.
+    pub(super) fn shows(&mut self, way: &Way, row: &[u32], these: &[usize], tick: u64) {
+        for of in these.iter().map(|&k| &way.cells[k]) {
+            let at = (TOP, of.at.1);
+            if row[of.holds as usize] != 0 {
+                self.leaves_in_a_cell(at, &of.held.data(row), (&[true], tick), true);
+            } else if let Some(cell) = self.values.get_mut(&at) {
+                off(Rc::make_mut(cell).lanes_mut(), &[true]);
+            }
+        }
+    }
 }
 
 impl Way {
     /// What a tick of `main` computes ahead: whether all numbers in it are finite that have to be.
     pub(super) fn begins(&self, row: &mut Row) -> bool {
-        row[self.number as usize] = 1;
+        row[self.number as usize] += 1;
         go::<1>(&self.steps, row.as_chunks_mut().0);
         let is_finite = |&(when, place): &(When, u32)| {
             let is_so = match when {
@@ -2127,6 +2204,18 @@ impl Way {
         go::<1>(&self.behind, row.as_chunks_mut().0);
     }
 
+    /// How many ticks this row has seen.
+    pub(super) fn many(&self, row: &Row) -> u32 {
+        row[self.number as usize]
+    }
+
+    /// Of its cells on the top level those of these names.
+    pub(super) fn cells_of(&self, names: &BTreeSet<usize>) -> Vec<usize> {
+        let cells = self.cells.iter().enumerate();
+        let cells = cells.filter(|(_, of)| of.at.0 == 0 && names.contains(&of.at.1));
+        cells.map(|(k, _)| k).collect()
+    }
+
     /// What it reads that the walk computes for it.
     pub(super) fn of_the_time(&self) -> impl Iterator<Item = usize> {
         self.feeds.iter().filter_map(|&(feed, ..)| match feed {
@@ -2148,7 +2237,7 @@ impl Way {
     /// What the next samples read of the sources that are there; of one that is not, what is in the row by now stays.
     fn sounds(&self, walk: &Walk<'_, '_, '_>) -> Vec<Sound<'_>> {
         let clock = walk.turn.clock;
-        let places = walk.bodies_now(self);
+        let places = walk.cells.bodies_now(self);
         let place = |feed: Feed| {
             let mut feeds = self.feeds.iter();
             feeds.find_map(|&(of, place, _)| (of == feed).then_some(place))
@@ -2176,7 +2265,7 @@ impl Way {
                 Some((body, node)) => {
                     let since = places[body].and_then(|of| {
                         let at = (of.instance?, node);
-                        walk.since_an_event((at, of.lane))
+                        walk.cells.since_an_event((at, of.lane))
                     });
                     since.unwrap_or_default()
                 }
