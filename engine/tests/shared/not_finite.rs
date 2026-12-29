@@ -165,8 +165,9 @@ const SWAPPED: [[[&str; 2]; 3]; 3] = [
             "(let [o (prev q (P :a p.uv.x :v (vec2 BAD 3.0) :n 4))] (+ o.a o.v.x))",
         ],
         [
-            "(sum (bounded (prev l m) 3))",
-            "(+ 1.0 (sum (bounded (prev l e) 3)))",
+            "(+ (sum (bounded (prev l m) 3)) (sum (for-each [e (bounded (prev qs ss) 4)] (texel e p.px))))",
+            "(+ (+ (sum (bounded (prev l e) 3)) (sum (for-each [e (bounded (prev qs ss) 4)] (texel e p.px))))
+                (sum (for-each [e (bounded (prev rs ss) 4)] (texel e p.px))))",
         ],
     ],
     [
@@ -191,7 +192,7 @@ fn from_outside(x: &str, read: &str) -> String {
         "(let [x {x} q (P :a h :v (vec2 x 1.0) :n t) l [h x 3.0] m [7.0 BAD] e (list Float)
                o (if (= (mod t 4) 2) (None) (Some x)) w (Some (P :a x :v (vec2 h x) :n t))
                c (if (< (mod t 5) 2) (Lamp x) (Pair h (vec2 x 1.0))) ll [[h x] [x 2.0 x]] mm [[5.0 6.0] [7.0 BAD]]
-               r (generate (rel 1.0) (fn [q] (if (= q.px.x 1) x h))) rs [(generate (rel 1.0) (fn [q] x)) r]
+               r (generate (rel 1.0) (fn [q] (if (= q.px.x 1) x h))) rs [(generate (rel 1.0) (fn [q] x)) r] qs [r r]
                f [h 2.0] us (pool Float :capacity 3) g (for-each [u (pool Float :capacity 3 :init (fn [i] (+ 0.5 (float i))))] (* u x))
                ss [(generate (rel 0.5) (fn [q] (if (= q.px.x 1) BAD q.uv.x))) (generate (rel 1.0) (fn [q] q.uv.x))]]
            (generate (rel 1.0) (fn [p] {read})))"
