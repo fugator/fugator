@@ -598,9 +598,6 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
   the GPU can lie, where the text does not show that all of it is made in the body, as at `(with r :g x)` with `r` from
   outside. The body reads a single value of the GPU as its number (GPU-79), and only one that lies in a value from
   outside is one of the GPU still, which it does not compare (STATE-41);
-- `definition that wanders to another module` (#1113): a swap at which something wanders to another module and its names
-  alone do not tell so, because something else has its old name now, or because that module had the same already (SWAP-70,
-  SWAP-71): where it is an interface, or a type of which a value or a port would have to come over;
 - `side of a pool beside a hole` (#1053): a number that is counted over a pool on the GPU, where a hole behind the `:domain`
   of another pool leaves open which of the two comes there (GPU-03, GPU-61);
 - `hint for a swap` (#1057): a swap with a `Moved` that names one element of a `for-each` by its key (SWAP-42), one that
@@ -615,8 +612,11 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
     content where the rules do not; where a name in the body of an operator is that of the operator, which the model takes
     for bound there, too (SWAP-08, SWAP-10, #1097); where the model loses the function on which it hangs whether the body of
     an `every-when` runs again, as behind a `Some`, or counts one that the body only holds (EVERY-20, EVERY-25; all #837;
-    `src/compute/swap/called.rs` follows them as the rules say); and where, without `confirm`, fewer calls stand in a `fn`
-    of an operator with a branch and an `(entered?)` (FN-02, SWAP-34, #940);
+    `src/compute/swap/called.rs` follows them as the rules say); where, without `confirm`, fewer calls stand in a `fn`
+    of an operator with a branch and an `(entered?)` (FN-02, SWAP-34, #940); and where, of two definitions alike that
+    wander to other modules, one calls something else from then on, since the model lets the alphabet decide which of the
+    two keeps its state, or where an operator now has the name that a method had before its interface wandered (SWAP-70,
+    SWAP-71; both #1097);
   - where two branches of an `xfade` run together that have no mean and that only a hole beside them keeps from being an
     error (FADE-20, #940), where an entry of one keeps the weight 0 (FADE-33), and where a value that is not finite goes
     into the cell of a name in a pattern of a `states` (FINITE-05; both #937);
@@ -641,7 +641,8 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
     definition has the name that a `texture` or a `count` reads as a source, or a `texture` or an `audio` as a
     `Timeline` (ADR-0133), and where an island or a `Timeline` has the name of a Control and a number that this
     computes, or that a cue or a preset sets, does not fit (FIND-02; all #1097); where, in a program of several modules,
-    the type parameter of an interface has the name of a definition that its module sees (#1097); where the default of a
+    the type parameter of an interface has the name of a definition that its module sees, or the enums of two modules have a
+    case of one name that begins with a small letter (E-NAME-02; both #1097); where the default of a
     parameter leads to a call of its own operator, which the model follows also where that call gives the parameter: at a
     list in a GPU body, at an `append` or a `:key` in a program with a `range` or a `bounded`, and at the value to which a
     lamp falls back (DEFOP-33, FAIL-43, #1097); and where a raster has its size from an operator that is written wrong
@@ -729,6 +730,7 @@ A short program can ask for more than any computer does, so there are limits (AD
 | `a function that is handed on further than the engine follows` | a swap with an `every-when` in a program whose functions go to forms and operators that call them: more than 200 operators that hand one on, more than 4096 expressions to look at for one, or 4 194 304 for all of them (EVERY-25) |
 | `a Seq that a function passes on` | following the values of a program to where a `Seq` arrives (COLL-69) takes too long |
 | `more ways to compare two versions than the engine tries`, `more ways to a pool than the engine follows` | a swap between two versions with too many ways to pair them |
+| `more definitions of one text than the engine counts` | a swap between two versions with more than 16 384 pairs of definitions that have one text and may have wandered (SWAP-70) |
 | `a larger film or picture than the engine counts` | a side, a rate, a duration or the number of a picture beyond what the engine holds, also one that a line of a script names |
 | `more lines than the engine counts` | a text with more lines than 32 bits count |
 

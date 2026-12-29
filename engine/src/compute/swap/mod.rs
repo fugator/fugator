@@ -16,7 +16,6 @@
 //! - [`HINTS`]: a `Moved` names one element of a `for-each` by its key, or something for some calls of an operator only that
 //!   an `every-when` calls and beside whose code nothing differs in its body (#1057), or two of them bring different values
 //!   of the same tick to one cell, of which no rule says which one counts (SWAP-67, #1065).
-//! - Of a definition that stands in another module than before it is not told what it is now ([`wander`], [`WANDERED`]).
 //! - [`SHAPES`]: the type of a cell changes, or it is not told how many places a pool gets ([`pools`], box
 //!   `shapes`).
 //! - [`GPU_STATE`]: it is not told on which side the pool of a cell lies in the new version, or to which element a value on
@@ -67,7 +66,7 @@ use super::renew::OUTERMOST;
 use crate::check::{Checked, LARGE_TYPES, Written};
 use crate::column::Column;
 use crate::module::{self, Modules};
-use crate::part::{FAULT, HINTS, WANDERED};
+use crate::part::{FAULT, HINTS};
 use crate::read::{Tree, is_of_a_hold};
 use crate::scope::{Declared, Role, Scoped, Spelling, Target, What};
 use crate::stored::SHAPES;
@@ -534,20 +533,6 @@ pub(crate) fn same_type(
     };
     if same != as_seen || same && (old.function || old.variable && varied) {
         return Err(FAULT);
-    }
-    let twins = &sides[NEW].modules.twins;
-    let spelled = |side: usize, of: &Written| {
-        let Side { tree, modules, .. } = sides[side];
-        let (scoped, twins) = (sides[side].scoped, &twins[side]);
-        scoped.spelled_as(
-            tree,
-            |word| modules.told_with(twins, word),
-            &of.text,
-            &of.named,
-        )
-    };
-    if !same && !twins[OLD].is_empty() && spelled(OLD, old) == spelled(NEW, new) {
-        return Err(WANDERED);
     }
     Ok(same)
 }
