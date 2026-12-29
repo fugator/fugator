@@ -8,7 +8,7 @@ use fugator::graph::put::New;
 use fugator::graph::score::Score;
 use fugator::graph::slide::{Goal, Part};
 use fugator::graph::snap::Sight;
-use fugator::graph::timeline::Timeline;
+use fugator::graph::timeline::{Stretch, Timeline};
 use fugator::graph::{Graph, Inside, Layout, Point, of_text};
 use fugator::play::Head;
 
@@ -186,7 +186,7 @@ fn a_time_near_the_hand_counts() {
     let open = Open::new(SCORE);
     let key = Part::Key(0, 1);
     let marker = open.time(Part::Marker(0));
-    for (beside, is_there) in [(0.0, true), (4.0, true), (-4.0, true)] {
+    for (beside, is_there) in [(0.0, true), (4.0, true), (-4.0, true), (6.0, false)] {
         let by = open.far(key, marker) + beside;
         let goal = open.goes(key, by, snaps(1.0));
         assert_eq!(goal == marker, is_there, "{beside}: {goal}");
@@ -196,8 +196,13 @@ fn a_time_near_the_hand_counts() {
     assert_ne!(open.goes(key, by, Sight::from(1.0)), marker);
     // The larger one sees it, the nearer it has to be: at this one 4 points of the sheet are 40 of the window.
     assert_ne!(open.goes(key, by + 4.0, snaps(0.1)), marker);
-    // A hand that has not moved yet leaves it where it is, whatever stands near.
+    // A hand that has not moved yet leaves it where it is, however near something else stands.
+    let text = SCORE.replace("(Marker sturm 1:03.123)", "(Marker sturm 0:42)");
+    let open = Open::new(&text);
+    let far = open.far(key, 42.0);
+    assert!(far > 1.0 && far < NEAR, "{far}");
     assert_eq!(open.goes(key, 1.0, snaps(1.0)), open.time(key));
+    assert_eq!(open.goes(key, 4.5, snaps(1.0)), 42.0);
 }
 
 /// All of a Clip or a loop goes to what is near its beginning or its end, whichever is nearer.
@@ -251,6 +256,68 @@ fn like_things_stay_apart() {
             does,
             "{part:?} to {other:?}: {goal}"
         );
+    }
+}
+
+/// That holds also where something else stands at the same time, such as the beginning or a marker, for what one moves and for
+/// what two clicks put in.
+#[test]
+fn like_things_stay_apart_at_a_marker() {
+    let keys = "(Timeline s (Track v (Key 0:00 0.0) (Key 0:20 1.0) (Key 1:05.3 1.0) (Key 2:00 0.0))
+  (Marker m 1:05.3))";
+    let clips = "(Timeline s (Track v (Clip a 0:00) (Clip b 0:20 :from 1:00) (Clip c 1:05.3) (Clip d 2:00 :until 2:30))
+  (Marker m 1:05.3))";
+    let markers =
+        "(Timeline s (Track v (Key 1:05.3 0.0)) (Loop 1:05.3 2:00) (Marker a 0:00) (Marker b 0:20)
+  (Marker c 1:05.3))";
+    for (text, part) in [
+        (keys, Part::Key(0, 1)),
+        (clips, Part::Clip(0, 1)),
+        (clips, Part::ClipBegin(0, 1)),
+        (markers, Part::Marker(1)),
+    ] {
+        let open = Open::new(text);
+        for (time, beside) in [(0.0, 4.5), (65.3, -4.5), (65.3, -0.5)] {
+            let by = open.far(part, time) + beside;
+            let goal = open.goes(part, by, snaps(1.0));
+            assert_ne!(goal, time, "{part:?} in {text}");
+            assert_eq!(goal, open.goes(part, by, Sight::from(1.0)));
+        }
+    }
+    for (text, time) in [(keys, 0.0), (keys, 65.3), (clips, 65.3), (markers, 65.3)] {
+        let open = Open::new(text);
+        let row = open.score().rows[0];
+        let y = if text == markers { 5.0 } else { row.y + 2.0 };
+        for beside in [-4.0, 4.0] {
+            let x = open.score().x_of(time) + beside;
+            let at = Point { x, y };
+            let put = |sight| open.score().free_at(open.timeline(), at, sight);
+            assert_eq!(put(snaps(1.0)), put(Sight::from(1.0)), "{text}");
+        }
+    }
+}
+
+/// Beside a loop whose times are written more exactly than one that a hand draws, there is room for another one all the same,
+/// and none of the two reaches into the other (LINE-25).
+#[test]
+fn a_loop_begins_beside_an_exact_one() {
+    let text = "(Timeline s (Loop 0:30 1:00.0000004) (Loop 1:20.0000006 1:40) (Marker m 2:00))";
+    let open = Open::new(text);
+    let at = |time: f64, by: f64| Point {
+        x: open.score().x_of(time) + by,
+        y: 5.0,
+    };
+    for beside in [0.0, 1.0, 3.0, 5.5] {
+        for way in [
+            (at(60.0, beside), at(75.0, 0.0)),
+            (at(80.0, -beside), at(62.0, 0.0)),
+        ] {
+            for sight in [snaps(1.0), Sight::from(1.0)] {
+                let new = open.score().spans(open.timeline(), way, sight);
+                let new = new.unwrap_or_else(|| panic!("no room {beside}"));
+                assert!(new.from >= 60.0000004 && new.to <= 80.0000006, "{new:?}");
+            }
+        }
     }
 }
 
@@ -330,15 +397,18 @@ fn what_is_new_snaps() {
 #[test]
 fn one_sees_what_it_meets() {
     let open = Open::new(SCORE);
-    let seen = |part: Part, time: f64| {
-        let goal = Goal { time, value: None };
-        let marks = open.score().held(open.timeline(), part, goal);
+    let head = 111.11;
+    let told = |marks: Vec<Mark>| {
         let lines = marks.iter().filter(|mark| matches!(mark, Mark::Line(..)));
         let words = marks.iter().filter_map(|mark| match mark {
             Mark::Word(word) => Some(word.text.clone()),
             _ => None,
         });
         (lines.count(), words.collect::<String>())
+    };
+    let seen = |part: Part, time: f64| {
+        let goal = Goal { time, value: None };
+        told(open.score().held(open.timeline(), part, goal, &[head]))
     };
     let marker = open.time(Part::Marker(0));
     let clip = Part::Clip(2, 2);
@@ -352,6 +422,7 @@ fn one_sees_what_it_meets() {
         (marker, vec!["sturm"]),
         (marker - long, vec![" to ", "sturm"]),
         (0.0, vec![]),
+        (head, vec![]),
     ] {
         let (lines, words) = seen(clip, time);
         assert_eq!(lines, alone + 1, "{time}");
@@ -360,4 +431,33 @@ fn one_sees_what_it_meets() {
     // What is of the same form is not something else.
     let (alone, _) = seen(Part::LoopEnd(0), 80.0);
     assert_eq!(seen(Part::LoopEnd(0), open.time(Part::LoopEnd(0))).0, alone);
+}
+
+/// The same of both ends of a loop that a hand draws.
+#[test]
+fn one_sees_with_what_a_loop_begins() {
+    let open = Open::new(SCORE);
+    let [first, last] = [0, 1].map(|k| open.time(Part::Marker(k)));
+    let head = Head {
+        at: open.graph.nodes[open.node].range.start,
+        time: 145.5,
+    };
+    let seen = |from: f64, to: f64| {
+        let range = 0..0;
+        let of = Stretch { from, to, range };
+        let heads = std::slice::from_ref(&head);
+        let marks = (open.graph).span_held(&open.layout, open.node, of, heads);
+        let lines = marks.iter().filter(|mark| matches!(mark, Mark::Line(..)));
+        let words = marks.iter().filter_map(|mark| match mark {
+            Mark::Word(word) => Some(word.text.clone()),
+            _ => None,
+        });
+        (lines.count(), words.collect::<String>())
+    };
+    let (alone, words) = seen(143.0, 144.0);
+    assert!(!words.contains("sturm") && !words.contains("ende"));
+    let (lines, words) = seen(first, last);
+    assert_eq!(lines, alone + 2);
+    assert!(words.contains("sturm") && words.contains("ende"), "{words}");
+    assert_eq!(seen(143.0, head.time).0, alone + 1);
 }

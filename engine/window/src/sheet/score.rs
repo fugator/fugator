@@ -162,21 +162,27 @@ impl Spans {
         self.is = drawn.graph.spans(seen, self.node, way, sight);
     }
 
-    pub fn draws(&self, drawn: &Drawn, brush: &Brush) {
+    pub fn draws(&self, drawn: &Drawn, heads: &[Head], brush: &Brush) {
         let seen = &drawn.layout.seen;
         let marks = self.is.iter();
-        let marks = marks.flat_map(|of| drawn.graph.span_held(seen, self.node, of.clone()));
+        let marks = marks.flat_map(|of| drawn.graph.span_held(seen, self.node, of.clone(), heads));
         marks.for_each(|mark| brush.draw(&mark, None));
     }
 }
 
 /// Draws the part that stands out: the one in the hand where one holds it, or else the chosen one.
-pub(super) fn draws(drawn: &Drawn, held: Option<&Slides>, chosen: Option<Of>, brush: &Brush) {
+/// These playheads stand still.
+pub(super) fn draws(
+    drawn: &Drawn,
+    (held, chosen): (Option<&Slides>, Option<Of>),
+    heads: &[Head],
+    brush: &Brush,
+) {
     let (of, goal) = match (held, chosen) {
         (Some(held), _) => (held.of, held.goal),
         (None, Some(of)) => (of, None),
         (None, None) => return,
     };
-    let marks = drawn.graph.part_held(&drawn.layout.seen, of, goal);
+    let marks = drawn.graph.part_held(&drawn.layout.seen, of, goal, heads);
     marks.iter().for_each(|mark| brush.draw(mark, None));
 }

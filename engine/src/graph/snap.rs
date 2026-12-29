@@ -1,6 +1,6 @@
 //! What stands in a score at a time that others can have, too: the markers, the ends of the loops, the Keys, a Clip where it
 //! begins, has come, begins to go and ends, the time 0, and the playheads that somebody names. A hand that comes near one
-//! of them gets its time to the last digit.
+//! of them gets its time, as exactly as one is written.
 
 use std::ops::Range;
 
@@ -47,12 +47,10 @@ struct Aim<'t> {
     row: Option<Row>,
 }
 
-/// Two things that stand at the same time.
+/// A time of a part at which something else stands, too.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Meets<'t> {
     pub time: f64,
-    /// Whether it is the end of what one moves, all of which goes with the hand.
-    pub is_the_end: bool,
     /// That of the marker that stands there.
     pub name: Option<&'t str>,
 }
@@ -107,22 +105,23 @@ impl Timeline {
         out
     }
 
-    /// The times of a part that go with the hand, from the first one on, and where it begins there: all of a Clip or a loop
-    /// has two.
-    fn edges(&self, part: Part) -> Vec<(f64, Option<Row>)> {
-        let (row, end) = match part {
-            Part::Key(track, _) | Part::ClipBegin(track, _) => (Some(Row::Track(track)), None),
+    /// The times of these at which something begins in this row.
+    fn taken(aims: &[Aim], row: Option<Row>) -> Vec<f64> {
+        let begin = aims.iter().filter(|aim| row.is_some() && aim.row == row);
+        begin.map(|aim| exact(aim.time)).collect()
+    }
+
+    /// How far behind its own time the times of a part are that go with it: all of a Clip or a loop has two.
+    fn edges(&self, part: Part) -> Vec<f64> {
+        let long = match part {
             Part::Clip(track, k) => {
                 let clip = self.clip(track, k).filter(|of| of.has_an_end);
-                let long = clip.and_then(|of| Some(of.until? - of.from));
-                (Some(Row::Track(track)), long)
+                clip.and_then(|of| Some(of.until? - of.from))
             }
-            Part::Loop(k) => (None, self.loops.get(k).map(|of| of.to - of.from)),
-            Part::Marker(_) => (Some(Row::Markers), None),
-            _ => (None, None),
+            Part::Loop(k) => self.loops.get(k).map(|of| of.to - of.from),
+            _ => None,
         };
-        let end = end.map(|long| (long, None));
-        [(0.0, row)].into_iter().chain(end).collect()
+        [0.0].into_iter().chain(long).collect()
     }
 
     /// Where a part comes to stand that a hand moves by so many seconds, if one of its ends comes so near to something else
@@ -131,19 +130,26 @@ impl Timeline {
         let hand = self.time_of(part)? + by;
         let form = self.form_of(part)?;
         let room = self.finest_room(part)?;
+        let row = match part {
+            Part::Key(track, _) | Part::Clip(track, _) | Part::ClipBegin(track, _) => {
+                Some(Row::Track(track))
+            }
+            Part::Marker(_) => Some(Row::Markers),
+            _ => None,
+        };
+        let mut aims = self.aims(heads);
+        aims.retain(|aim| aim.form != Some(&form));
+        let taken = Timeline::taken(&aims, row);
         let edges = self.edges(part);
-        let aims = self.aims(heads).into_iter();
-        let aims = aims.filter(|aim| aim.form != Some(&form));
-        let goals = aims.flat_map(|aim| {
-            let fits = |of: &&(f64, Option<Row>)| of.1.is_none() || of.1 != aim.row;
-            let goals = edges.iter().filter(fits).map(|(long, _)| {
+        let ways = aims.iter().flat_map(|aim| {
+            let goals = edges.iter().map(|long| {
                 let far = (hand + long - aim.time).abs();
                 (far, exact(aim.time - long))
             });
             goals.collect::<Vec<_>>()
         });
-        let goals = goals.filter(|(far, goal)| *far <= near && room.contains(goal));
-        nearest(goals)
+        let ways = ways.filter(|(far, goal)| *far <= near && room.contains(goal));
+        nearest(ways.filter(|(_, goal)| !taken.contains(goal)))
     }
 
     /// The time near this one at which something stands already, for what begins there anew.
@@ -154,29 +160,33 @@ impl Timeline {
         row: Option<Row>,
         heads: &[f64],
     ) -> Option<f64> {
-        let aims = self.aims(heads).into_iter();
-        let aims = aims.filter(|aim| row.is_none() || aim.row != row);
-        let goals = aims.map(|aim| ((time - aim.time).abs(), exact(aim.time)));
-        nearest(goals.filter(|(far, _)| *far <= near))
+        let aims = self.aims(heads);
+        let taken = Timeline::taken(&aims, row);
+        let ways = aims.iter();
+        let ways = ways.map(|aim| ((time - aim.time).abs(), exact(aim.time)));
+        nearest(ways.filter(|(far, goal)| *far <= near && !taken.contains(goal)))
     }
 
-    /// What stands at the same time as this part does with this goal.
-    pub(super) fn meets(&self, part: Part, goal: Goal) -> Vec<Meets<'_>> {
+    /// What stands at the same time as this part does with this goal: at its own time, and at the end of all of it.
+    pub(super) fn meets(&self, part: Part, goal: Goal, heads: &[f64]) -> [Option<Meets<'_>>; 2] {
+        let mut edges = self.edges(part).into_iter();
         let form = self.form_of(part);
-        let aims = self.aims(&[]).into_iter();
-        let aims: Vec<Aim> = aims.filter(|aim| aim.form != form.as_ref()).collect();
-        let edges = self.edges(part).into_iter();
-        let met = edges.filter_map(|(long, row)| {
-            let time = exact(goal.time + long);
-            let is_it = |aim: &&Aim| exact(aim.time) == time && (row.is_none() || aim.row != row);
-            let aim = aims.iter().find(is_it)?;
-            Some(Meets {
-                time,
-                is_the_end: long > 0.0,
-                name: aim.name,
-            })
-        });
-        met.collect()
+        [edges.next(), edges.next()]
+            .map(|long| self.stands_at(goal.time + long?, form.as_ref(), heads))
+    }
+
+    /// What stands at this time that is not of this form.
+    pub(super) fn stands_at(
+        &self,
+        time: f64,
+        form: Option<&Range<usize>>,
+        heads: &[f64],
+    ) -> Option<Meets<'_>> {
+        let time = exact(time);
+        let aims = self.aims(heads).into_iter();
+        let mut others = aims.filter(|aim| form.is_none() || aim.form != form);
+        let name = others.find(|aim| exact(aim.time) == time)?.name;
+        Some(Meets { time, name })
     }
 }
 

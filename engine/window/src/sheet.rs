@@ -1462,9 +1462,10 @@ impl Sheet {
             );
             marks.iter().for_each(|mark| brush.draw(mark, None));
         }
-        score::draws(drawn, self.slides.as_ref(), self.part, &brush);
+        let parts = (self.slides.as_ref(), self.part);
+        score::draws(drawn, parts, heads, &brush);
         if let Some(spans) = &self.spans {
-            spans.draws(drawn, &brush);
+            spans.draws(drawn, heads, &brush);
         }
         if let Some(drags) = &self.drags {
             drags.draws(drawn, &brush);

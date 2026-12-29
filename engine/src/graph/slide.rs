@@ -233,8 +233,12 @@ impl Timeline {
     fn room(&self, part: Part, step: f64) -> Option<RangeInclusive<f64>> {
         if let Part::FadeIn(track, k) | Part::FadeOut(track, k) = part {
             let clip = self.clip(track, k)?;
-            let end = clip.until.unwrap_or(f64::INFINITY);
-            return Some(clip.from..=end);
+            let until = clip.until.unwrap_or(f64::INFINITY);
+            let most = written(until - clip.from, f64::floor);
+            return Some(match part {
+                Part::FadeIn(..) => clip.from..=clip.from + most,
+                _ => until - most..=until,
+            });
         }
         let reach = self.reach(part, step)?;
         // A time beside it can be written more exactly than this one will be, and it is not to pass that.
@@ -398,26 +402,36 @@ impl Graph {
         score.spans(timeline, way, Sight { fine, snaps })
     }
 
-    /// How that loop looks while a hand draws it.
-    pub fn span_held(&self, layout: &Layout, node: usize, of: Stretch) -> Vec<Mark> {
-        let Some((corner, score)) = layout.score(node) else {
+    /// How that loop looks while a hand draws it, and with what it begins and ends, these heads among that.
+    pub fn span_held(
+        &self,
+        layout: &Layout,
+        node: usize,
+        of: Stretch,
+        heads: &[Head],
+    ) -> Vec<Mark> {
+        let Some((corner, score, timeline)) = self.open_score(layout, node) else {
             return Vec::new();
         };
-        let marks = score.span_held(of).into_iter();
+        let heads = self.heads_on(node, heads);
+        let marks = score.span_held(timeline, of, &heads).into_iter();
         marks.map(|mark| mark.moved(corner)).collect()
     }
 
-    /// How a part of an open score stands out, where it stands or where a hand holds it.
+    /// How a part of an open score stands out, where it stands or where a hand holds it, and what stands at the same time,
+    /// these heads among that.
     pub fn part_held(
         &self,
         layout: &Layout,
         (node, part): (usize, Part),
         goal: Option<Goal>,
+        heads: &[Head],
     ) -> Vec<Mark> {
+        let heads = self.heads_on(node, heads);
         let marks = |(corner, score, timeline): Open| {
             let marks = match (part, goal.or_else(|| timeline.stands(part))) {
                 (Part::Track(track), _) => score.track_held(track),
-                (_, goal) => score.held(timeline, part, goal?),
+                (_, goal) => score.held(timeline, part, goal?, &heads),
             };
             let marks = marks.into_iter().map(|mark| mark.moved(corner));
             Some(marks.collect())
