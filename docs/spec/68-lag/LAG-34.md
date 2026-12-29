@@ -103,6 +103,20 @@ Ein Swap bricht keinen Tick ab: Er rechnet in der alten Fassung zu Ende, und die
 (port welt n)
 ```
 
+Fällt der Swap in eine Lücke, kann auch der letzte Tick der alten Fassung lange rechnen, den die Island danach noch rechnet ([[LAG-12]]). `uhr` steht hier bis 46 Millisekunden und rechnet dann ihren Tick bei 25 bis 76; dort beginnt der neue, der bei 50 läge:
+
+```fuga clean value=0,0,0,0,0,50
+(defisland uhr :tick 120 :max-catchup 0.0 :out [(n Int :init 0)]
+  (send (round-int (* 1000.0 (seconds now))) -> n))
+(port uhr n)
+;; @ 1 uhr :stands 0.0375
+;; @ 1 uhr :takes 0.030
+;; === swap 2
+(defisland uhr :tick 20 :max-catchup 0.0 :out [(n Int :init 0)]
+  (send (round-int (* 1000.0 (seconds now))) -> n))
+(port uhr n)
+```
+
 Welchen Tick eine Zeile meint, sagt der Takt, den die Island dann hat. Nach dem Swap bei 17 Millisekunden rechnet `welt` hier alle 10, und der erste Tick ab 25 liegt bei 30 statt bei 33. Er ist bei 60 fertig, und bei 33 und 50 liest `main` den Tick davor:
 
 ```fuga clean value=0,0,20,20,60
@@ -207,18 +221,17 @@ def takes_long(islands, line):
 def busy_ticks(islands):
     """Which tick of this version each line means: the next that its island begins, and no two lines the same. What a line
     means that belongs to the version before stays."""
-    host, now = islands.host, islands.now
-    host.busy = {n: found for n, found in host.busy.items() if found[1][1] < now}
-    for n, (name, since, lasts) in enumerate(host.takes):
-        if n not in host.busy and name in names_of(islands):
+    now, islands.busy = islands.now, {n: found for n, found in islands.busy.items() if found[1][1] < islands.now}
+    for n, (name, since, lasts) in enumerate(islands.host.takes):
+        if n not in islands.busy and name in names_of(islands):
             clock = islands.clock(name)
             k = clock.next_run(first_from(clock, now))
-            while clock.begins(k) < since or any(who == name and clock.moment(k) <= moment for who, moment, _ in host.busy.values()):
+            while clock.begins(k) < since or any(who == name and clock.moment(k) <= moment for who, moment, _ in islands.busy.values()):
                 k = clock.next_run(k + 1)
             begins = clock.begins(k)
-            if clock.known(k + clock.block) <= begins and any(who != name and ends == begins for who, _, ends in host.stands):
+            if clock.known(k + clock.block) <= begins and any(who != name and ends == begins for who, _, ends in islands.host.stands):
                 not_modelled('lag-order', f'wann nach dem Stillstand die anderen fälligen Ticks beginnen, während {name} rechnet')
-            host.busy[n] = name, clock.moment(k), begins + lasts
+            islands.busy[n] = name, clock.moment(k), begins + lasts
 
 
 HOST_LINES[':takes'] = lasting, takes_long

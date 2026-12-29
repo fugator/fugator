@@ -1466,7 +1466,6 @@ class Host:
     """What the script says of the computer, for all versions of a run (68-lag)."""
     stands: list = field(default_factory=list)      # (island, None for all, from, to): when it computes nothing
     takes: list = field(default_factory=list)       # (island, from, how long): its next tick from then on computes for so long
-    busy: dict = field(default_factory=dict)        # the place of an entry in takes -> (island, moment of the tick it means, when this one ends)
     screens: list = field(default_factory=list)     # (time, output, how many pictures a second its screen shows from then on)
 
 
@@ -1506,6 +1505,7 @@ class Islands:
     desk: object = None                             # what show holds of the cue lists (99-cues)
     host: object = field(default_factory=Host)      # what the script says of the computer (68-lag)
     finals: dict = field(default_factory=dict)      # island -> Clock.last (65-stored)
+    busy: dict = field(default_factory=dict)        # the place of an entry in Host.takes -> (island, moment of the tick it means, when this one ends) (68-lag)
     display: object = DISPLAY                       # the clock of main and of each island on the display clock (68-lag)
     now: int = 0                                    # the show time at which this version begins to run
     last: dict = field(default_factory=dict)        # island -> the time of the tick it computed last (ISLAND-27)
@@ -1593,7 +1593,7 @@ import itertools
 
 TOLD = []                 # functions(islands, name, k, effects) told what a tick of an island did (65-stored)
 SHOW_SENDS = []           # the function(islands, k) that gives what show sends in tick k: (port, value) each (72-sources)
-SCRIPT_READ = []          # functions(islands) told after those of BEGUN, once the script is read (68-lag)
+SCRIPT_READ = []          # functions(islands) told after those of BEGUN, once the script is read, and again where a last tick before a swap is known (68-lag)
 BEGUN = []                # functions(islands, text) told when the islands of a program begin, with its text where a run has it (72-sources)
 SCRIPT_WORDS = {}         # a word of a line of the script that names no declaration -> (function(text) giving the value of the line, None where it writes none; function(islands, line) told of it when a run begins) (74-time)
 

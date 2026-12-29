@@ -289,8 +289,8 @@ def first_from(clock, now):
 def begin(trees, kept, now=0, carried=None, text=None, before=None):
     """A run of the program from time now on, the Stored holding what kept says: each island without cells from its first
     tick that begins at now or later, except those that bring their cells and ticks along. With the text of the block,
-    the script it writes (72-sources). The computer and the display clock stay those of the islands before."""
-    islands = islands_of(trees, text=text, kept=kept, now=now, **({'host': before.host, 'display': before.display} if before else {}))
+    the script it writes (72-sources). The computer, the display clock and the ticks that compute for a while stay those of the islands before."""
+    islands = islands_of(trees, text=text, kept=kept, now=now, **({'host': before.host, 'display': before.display, 'busy': before.busy} if before else {}))
     islands.since = {g: now for g in islands.heads.devices}
     names = names_of(islands)
     done = {n: first_from(islands.clock(n), now) for n in names}
@@ -338,6 +338,8 @@ def session_after(text, ticks, size=None):
             if finals:                                       # these come first, then the swap
                 s.islands.finals, s.done, new = finals, done, None
                 s.islands.arrivals.clear()                   # they read, too
+                for read_on in SCRIPT_READ:                  # and may compute for a while
+                    read_on(s.islands)
         s = new
 
 
@@ -348,10 +350,9 @@ def restart(s, trees, confirm):
     for note in RESTARTED:
         note()
     now = s.islands.clock('main').due(s.done['main'])
-    host = s.islands.host
-    if any(begins < now < ends for _, begins, ends in host.stands):
+    if any(begins < now < ends for _, begins, ends in s.islands.host.stands):
         raise ValueError('ein Neustart liegt nicht in einem Stillstand des Drehbuchs')
-    if any(begins < now < ends for _, (begins, _), ends in host.busy.values()):
+    if any(begins < now < ends for _, (begins, _), ends in s.islands.busy.values()):
         raise ValueError('ein Neustart liegt nicht in einem Tick, der nach dem Drehbuch noch rechnet')
     carried = {n: (s.cells[n], s.done[n]) for n, head in s.islands.heads.items() if resumes(head)}
     again = begin(s.islands.trees, left(s.islands), now, carried, before=s.islands)
