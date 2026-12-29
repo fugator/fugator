@@ -1798,11 +1798,17 @@ Was im Körper eines `for-each` Zustand hat, sagt [[ADR-0042]] Z1: eine Zelle, a
 
 ```python
 STANDING = []             # functions(node, facts): does something stand per element in the body of this for-each? (chapter 71)
+LIKE_STATE = []           # functions(node, facts): does something in the body go on from tick to tick like state? (chapter 87)
 
 
 def has_state(node, facts):
     """Does a cell arise in the body of this for-each?"""
     return any(state_in(node, facts))
+
+
+def lasts_per_element(node, facts):
+    """Does each element of this for-each have something of its own that goes on from tick to tick?"""
+    return has_state(node, facts) or any(like(node, facts) for like in LIKE_STATE)
 ```
 
 Ein Operator, der an der Stelle seines Aufrufs liest, zählt wie `(entered?)` dort. In einem eigenen Zweig des Körpers ist sein Bit Zustand, und `:key` hat etwas, das je Element stehen bleibt ([[COLL-56]]):

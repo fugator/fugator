@@ -92,7 +92,7 @@ def with_these(facts, new):
 
 def check_text(text, size=None):
     if len(versions(text)) > 1:
-        written_script(text, ())                          # a script stands in no block with lines ;; === (72-sources)
+        written_script(text, first_read(text))            # in a block with lines ;; === a script says only what the computer does (68-lag) and what a Stored held before (STORE-34)
         return check_versions(text, size)
     try:
         trees = read(text)
@@ -102,6 +102,14 @@ def check_text(text, size=None):
         return [], [str(stop)]
     written_script(text, trees)                           # the lines of a script are written as ADR-0091 says
     return check(trees, size)
+
+
+def first_read(text):
+    """The first version of a block, whose names its script knows; () where it cannot be read."""
+    try:
+        return read(versions(text)[0].text)
+    except (ReadError, Unspecified):
+        return ()
 
 
 def check_versions(text, size=None):
@@ -125,6 +133,17 @@ ValueError: Zeile 2: nirgends ist kein Gerät, keine Island, kein Control und ke
 Traceback (most recent call last):
     ...
 ValueError: Zeile 5: ein Drehbuch steht nicht in einem Block mit Trennzeilen
+```
+
+Nur was der Rechner und die Bildschirme tun, steht auch dort ([[LAG-27]], [[LAG-28]]), mit den Namen der ersten Fassung; lässt sich die nicht lesen, sagt das der Befund:
+
+```pycon
+>>> check_text('1\n;; @ 2 :stands 0\n;; === swap 2\n2')
+Traceback (most recent call last):
+    ...
+ValueError: Zeile 2: 0 ist keine Zahl über 0
+>>> check_text('(+ 1\n;; @ 2 :stands 0.5\n;; === swap 2\n2')
+([Finding(code='E-READ-01', line=1, text='( wird nicht geschlossen')], [])
 ```
 
 ```pycon

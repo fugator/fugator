@@ -44,7 +44,7 @@ def begun_samples(rate, block, t):
 
 
 def arrival(clock, sent, leaves, offset):
-    """The tick of a receiver on this clock that reads a message sent at `sent` that leaves at `leaves`: the first after
-    its send time that has not begun when it leaves; events to the sample clock offset samples later (ISLAND-33)."""
-    return clock.first(sent + tick_time(clock.rate, offset), clock.begun(leaves))
+    """The tick of a receiver on this clock that reads a message sent at `sent` that leaves at the moment `leaves`: the first
+    after its send time that has not begun when it leaves; events to the sample clock offset samples later (ISLAND-33)."""
+    return clock.first(sent + tick_time(clock.rate, offset), clock.begun(*leaves))
 ```
