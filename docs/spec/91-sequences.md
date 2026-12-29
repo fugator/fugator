@@ -258,6 +258,7 @@ Das Modell geht durch den Ablauf, so wie er dasteht. Es merkt sich nur, in welch
 PLACE = '(sequence)'      # the cell of a sequence that has begun: RUNNING_ON, and once it has ended how long that was before its tick
 RUNNING_ON = 'läuft'
 STANDS = '(stands)'       # the cell of a step a sequence stands in: the time since the step began
+OWED = '(owed)'           # the cell of a step that began so far back in a gap: what is left of the gap for the ticks to come (LAG-16)
 LEFT = '(left)'           # the cell of a repeat with :times: how many rounds come after this one
 BEFORE = '(before)'       # the cell of a step, or of what a form asks, before which the sequence stands for lack of a value (STEP-30, STEP-31)
 ENDED = '(ended)'         # the cell of a step the sequence stands behind, and nothing comes yet: how long ago it ended (STEP-26, STEP-50)

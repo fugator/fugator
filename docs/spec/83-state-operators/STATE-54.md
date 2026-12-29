@@ -204,28 +204,39 @@ Der Hinweis nennt keinen Text der Stelle, denn auch ein bloßes `*` als Funktion
 ## Modell
 
 ```python
-def changes_in_the_show(node, calls, facts, seen=()):
-    """Does this expression, in the body these calls run, read a Control, a Trigger, a port or a track: itself, what gives a
-    name in it its value, or the body of an operator it calls?"""
-    if any(built_in(n, facts) in ('control', 'port', 'fired?', 'track') for n in nodes_in(node)):
+def met_in(node, calls, facts, sought, runs=any, seen=()):
+    """Does what is sought stand in this expression, in the body these calls run: itself, in what gives a name in it its
+    value, or in the body of an operator it calls? Where several calls run a body, in any of them or in all."""
+    if any(sought(n) for n in nodes_in(node)):
         return True
     uses = [u for u in facts.uses if u.binding is not None and lies_in(u.path, node.path)]
-    if any(u.binding is i for u in uses for i, entry in facts.notes.get('inputs', [])):
-        return True
     now = (node.path, [c.path for c in calls])
-    return now not in seen and any(changes_in_the_show(x, inside, facts, seen + (now,)) for u in uses for x, inside in value_given(u, calls, facts))
+    given = [value_given(u, calls, facts) for u in uses if now not in seen]
+    return any(values and runs(met_in(x, inside, facts, sought, runs, seen + (now,)) for x, inside in values) for values in given)
+
+
+def changes_in_the_show(node, calls, facts):
+    """Does this expression, in the body these calls run, read a Control, a Trigger, a port or a track?"""
+    inputs = {u.path for u in facts.uses for i, entry in facts.notes.get('inputs', []) if u.binding is i}
+    return met_in(node, calls, facts, lambda n: n.path in inputs or built_in(n, facts) in ('control', 'port', 'fired?', 'track'))
+
+
+def handed(call, defop, name):
+    """What this call gives a parameter: its argument, or the default behind :default."""
+    default = [p.items[3] for word, p in param_parts(defop_parts(defop)[1])[1] if p.items[0].text == name and len(p.items) == 4]
+    return [a for n, a in passed(call, defop) if n == name] or default
 
 
 def value_given(use, calls, facts):
     """(the expression, the calls whose body it stands in) for what gives a name its value: what a let binds to it, the
-    argument of the call that runs this body, the text of a defop, the collections of a for-each, what a match compares."""
+    argument of the call that runs this body or the default, the text of a defop, the collections of a for-each, what a match compares."""
     b = use.binding
     form = node_at(facts, b.place)
     head = form.items[0].text if is_call(form) else None
     if head in ('fn', 'defop') and b.index is not None:
         k = last_into(form, calls, facts)
         runs = [(call, ()) for call in calls_into(form, facts)] if k is None else [(calls[k], calls[:k])]
-        return [(a, before) for call, before in runs for a in ([a for name, a in passed(call, form) if name == b.name] if head == 'defop'
+        return [(a, before) for call, before in runs for a in (handed(call, form, b.name) if head == 'defop'
                                                                else call.items[1 + b.index:][:1])]
     inside = entered(calls, node_at(facts, use.path[:-1])) if use.path[-1] == 0 else calls      # the head of a call
     value = form if b.index is None else form.items[1] if head == 'for-each' else let_value(b, facts)
