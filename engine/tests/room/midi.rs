@@ -274,9 +274,8 @@ fn a_note_ends_where_its_turn_is_not_known() {
 #[test]
 fn a_note_waits_for_a_step_whose_time_is_known() {
     let text = "(MidiOut synth :device \"K3\")\n\
-        (sequence (send (NoteOn 60 0.5) -> synth) (stay 0.5 :until (< (raise \"kaputt\") 1) :for 2.0)\n\
-          (send (NoteOff 60) -> synth) (stay 60.0))\n\
-        0";
+        (sequence (send (NoteOn 60 0.5) -> synth) (stay 1 :until (< (raise \"kaputt\") 1) :for 2.0)\n\
+          (do (send (NoteOff 60) -> synth) (stay 2)))";
     let room = Room::default();
     room.performed(text, |_, _| match lasted(&room) {
         Some(_) => Next::Ends,
