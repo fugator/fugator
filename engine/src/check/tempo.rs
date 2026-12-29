@@ -8,7 +8,7 @@
 //! calls by which the number has come into the bodies around it.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::sync::Arc;
+use std::rc::Rc;
 
 use super::Checker;
 use super::types::SHOW_TIME;
@@ -527,7 +527,7 @@ impl Checker<'_, '_> {
         }
         let mut following = Following::new(tree, scoped, &self.meant);
         // Where what a product gives arrives.
-        let mut products: HashMap<usize, Arc<HashSet<usize>>> = HashMap::new();
+        let mut products: HashMap<usize, Rc<HashSet<usize>>> = HashMap::new();
         for (node, held) in looking {
             if !pictures.compute(node) {
                 continue;
@@ -545,11 +545,11 @@ impl Checker<'_, '_> {
                     continue;
                 }
                 let arrives = match products.get(&times) {
-                    Some(places) => Arc::clone(places),
+                    Some(places) => Rc::clone(places),
                     None => {
                         let places = following.arriving(times, Number::Fading)?.into_iter();
-                        let places = Arc::new(places.map(|(place, _)| place).collect());
-                        products.insert(times, Arc::clone(&places));
+                        let places = Rc::new(places.map(|(place, _)| place).collect());
+                        products.insert(times, Rc::clone(&places));
                         places
                     }
                 };

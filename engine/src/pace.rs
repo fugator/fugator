@@ -2,7 +2,7 @@
 //! screens show (LAG-28). It holds for all versions of a run, and with it the clock of each island as the computer keeps
 //! up with it: with the times in which it stands still, and on the display with the rate of its screen (LAG-21 to LAG-26).
 
-use std::sync::Arc;
+use std::rc::Rc;
 
 use crate::device::Shows;
 use crate::island::{CATCHUP, Clock, Display, FAST, SECOND};
@@ -133,7 +133,7 @@ fn is_nothing(number: &str) -> bool {
 /// The computer on which a run goes on over its versions.
 #[derive(Clone, Debug)]
 pub(crate) struct Computer {
-    says: Arc<Vec<Host>>,
+    says: Rc<Vec<Host>>,
     /// The clock of the display of the version that runs.
     display: Clock,
 }
@@ -148,7 +148,7 @@ impl Computer {
     /// One of which a script says this, in the order of its lines.
     pub(crate) fn of(says: Vec<Host>) -> Computer {
         Computer {
-            says: Arc::new(says),
+            says: Rc::new(says),
             display: Clock::DISPLAY,
         }
     }
@@ -187,7 +187,7 @@ impl Computer {
         let display = self.display.known_before(now);
         let display = display.turned(std::iter::once(first).chain(later));
         Computer {
-            says: Arc::clone(&self.says),
+            says: Rc::clone(&self.says),
             display,
         }
     }
@@ -215,12 +215,12 @@ impl Computer {
 
     /// From the first of these times to the second one it has computed nothing, as someone has measured who plays.
     pub(crate) fn stood(&mut self, [from, to]: [i128; 2]) {
-        Arc::make_mut(&mut self.says).push(Host::Stands(None, from, to));
+        Rc::make_mut(&mut self.says).push(Host::Stands(None, from, to));
     }
 
     /// The screen of this output shows so many pictures a second from this time on, or there is none.
     pub(crate) fn shows(&mut self, output: &str, rate: Option<Rate>, now: i128) {
-        Arc::make_mut(&mut self.says).push(Host::Shows(now, output.to_string(), rate));
+        Rc::make_mut(&mut self.says).push(Host::Shows(now, output.to_string(), rate));
     }
 
     /// The display goes on with the rate of that screen, where the text says this one (LAG-26).
@@ -235,7 +235,7 @@ impl Computer {
         let is_old = |of: &Host| matches!(of, Host::Stands(.., to) if *to < now - RECENT);
         let is_any = self.says.iter().any(is_old);
         if is_any {
-            Arc::make_mut(&mut self.says).retain(|of| !is_old(of));
+            Rc::make_mut(&mut self.says).retain(|of| !is_old(of));
         }
         is_any
     }

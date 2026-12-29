@@ -335,6 +335,33 @@ mod tests {
         }
     }
 
+    /// One, none and some give the same, whichever way they came.
+    #[test]
+    fn a_row_holds_what_it_was_made_of() {
+        for many in [0, 1, 2, 5, LONG] {
+            let values: Vec<i32> = (0..many as i32).map(|_| 7).collect();
+            let mut grown = Row::all(7, 1);
+            grown.resize(many, 7);
+            let mut shrunk = Row::all(7, LONG + 1);
+            shrunk.resize(many, 7);
+            for row in [
+                Row::from(values.clone()),
+                Row::from(&values[..]),
+                Row::all(7, many),
+                Row::any(7, many),
+                Row::joined(&[&values[..many / 2], &[], &values[many / 2..]]),
+                values.iter().copied().collect(),
+                values.iter().copied().filter(|&of| of == 7).collect(),
+                grown,
+                shrunk,
+            ] {
+                assert_eq!(row[..], values[..]);
+                assert_eq!(row, row.clone());
+                assert_eq!(Vec::from(row), values);
+            }
+        }
+    }
+
     #[test]
     fn a_long_row_takes_the_memory_of_one_that_is_gone() {
         i32::left().take();

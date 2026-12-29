@@ -1,6 +1,7 @@
 //! A swap in a run (`69-swap`): the islands of the new version go on where those of the old one
 //! were.
 
+use std::rc::Rc;
 use std::sync::Arc;
 
 use super::{Running, Session, Version};
@@ -124,7 +125,7 @@ impl Session {
         ahead: &mut Ahead<'v>,
     ) -> Result<Option<Self>, &'static str> {
         let sides = [from.side(), to.side()];
-        let hints = Arc::new(said(sides)?.hints);
+        let hints = Rc::new(said(sides)?.hints);
         self.post.fits(sides)?;
         let mut session = Session::begin(to, self.number, self.now(), true, &self.computer)?;
         let mut lost = Firm::No;

@@ -4,6 +4,7 @@
 //! and so is one that begins anew with `:resize :reset`.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use super::fleeting::{Firm, Of};
@@ -33,7 +34,7 @@ struct Changed<'v> {
     fields: &'v str,
     lane: usize,
     raster: Raster,
-    sizes: Arc<Begun>,
+    sizes: Rc<Begun>,
 }
 
 /// What a swap has found of the sizes of rasters.
@@ -89,7 +90,7 @@ impl<'v> Swap<'v, '_> {
         if self.looks || !column.data.any_within(&lanes, None, &[], &is_one) {
             return Ok(());
         }
-        let versions = Arc::clone(&self.plain.versions);
+        let versions = Rc::clone(&self.plain.versions);
         let begins = [OLD, NEW].map(|side| beginnings(versions[side].side, of[side]));
         let mut sizes: [BTreeMap<&str, Begun>; 2] = Default::default();
         let mut now = Vec::new();
@@ -108,9 +109,9 @@ impl<'v> Swap<'v, '_> {
         let before: Vec<(&str, &Begun)> = sizes[OLD].iter().map(|(&path, of)| (path, of)).collect();
         let before = sizes[NEW].keys().map(|&fields| {
             let begun = beside(&column.data, fields, &before);
-            (fields, Arc::new(begun))
+            (fields, Rc::new(begun))
         });
-        let before: BTreeMap<&str, Arc<Begun>> = before.collect();
+        let before: BTreeMap<&str, Rc<Begun>> = before.collect();
         let mut changed = Vec::new();
         for (&fields, now) in &sizes[NEW] {
             let (_, lying) = column.data.way_behind(fields_of(fields));
@@ -133,8 +134,8 @@ impl<'v> Swap<'v, '_> {
                         earlier.iter().map(|(path, of)| (&**path, of)).collect();
                     let waited = beside(&column.data, fields, &earlier);
                     let sizes = match waited.is_empty() {
-                        true => Arc::clone(&before[fields]),
-                        false => Arc::new(waited),
+                        true => Rc::clone(&before[fields]),
+                        false => Rc::new(waited),
                     };
                     if !sizes.keys().eq(now.keys()) {
                         let sizes_told = sizes.values().chain(now.values()).all(Option::is_some);
@@ -194,7 +195,7 @@ impl<'v> Swap<'v, '_> {
         fields: &str,
         calls: [usize; 2],
     ) -> bool {
-        let versions = Arc::clone(&self.versions);
+        let versions = Rc::clone(&self.versions);
         let [old, new] = [OLD, NEW].map(|side| {
             let of = begins[side].iter().filter(|begin| begin.fields == fields);
             let codes = of.map(|begin| {
@@ -226,7 +227,7 @@ impl<'v> Swap<'v, '_> {
         self.to.resized = changed.iter().map(|&(at, _)| at).collect();
         let mut told: HashMap<*const Begun, Arc<Sizes>> = HashMap::new();
         for (at, of) in changed {
-            let sizes = told.entry(Arc::as_ptr(&of.sizes)).or_insert_with(|| {
+            let sizes = told.entry(Rc::as_ptr(&of.sizes)).or_insert_with(|| {
                 let one = match of.sizes.values().collect::<Vec<_>>()[..] {
                     [&one] => one,
                     _ => None,
@@ -273,7 +274,7 @@ fn beside(value: &Data, fields: &str, all: &[(&str, &Begun)]) -> Begun {
 /// sure comes before what is not told (SWAP-59).
 fn loses(
     begins: &[(&str, Option<Extent>, Shown)],
-    before: &BTreeMap<&str, Arc<Begun>>,
+    before: &BTreeMap<&str, Rc<Begun>>,
     changed: &[&Changed<'_>],
 ) -> Loses {
     let mut out = Loses::Nothing;

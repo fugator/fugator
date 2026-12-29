@@ -8,7 +8,7 @@
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
-use std::sync::Arc;
+use std::rc::Rc;
 
 use super::Checker;
 use crate::collection::Operation;
@@ -69,7 +69,7 @@ struct Shape {
     /// The functions of which it can be a parameter, where the function is read without a call.
     of_parameters: BTreeSet<usize>,
     /// What its elements are, where one of them can be a collection or a function.
-    inside: Option<Arc<Shape>>,
+    inside: Option<Rc<Shape>>,
     functions: BTreeSet<Function>,
     /// For each `Seq` that it can be, the first call that passes it on to where it is now.
     passed: BTreeSet<Option<Way>>,
@@ -114,7 +114,7 @@ impl Shape {
     fn list(inside: Shape) -> Shape {
         Shape {
             is: Is::NONE,
-            inside: Some(Arc::new(inside)),
+            inside: Some(Rc::new(inside)),
             ..Shape::default()
         }
     }
@@ -142,7 +142,7 @@ impl Shape {
             one.functions = BTreeSet::from([None]);
         }
         // Lists lie in each other no deeper than `cut` leaves them.
-        one.inside = (!insides.is_empty()).then(|| Arc::new(Shape::one_of(insides)));
+        one.inside = (!insides.is_empty()).then(|| Rc::new(Shape::one_of(insides)));
         one
     }
 
@@ -155,7 +155,7 @@ impl Shape {
             inside: self
                 .inside
                 .as_ref()
-                .map(|of| Arc::new(of.handed(before, now))),
+                .map(|of| Rc::new(of.handed(before, now))),
             functions: self.functions.clone(),
             passed: passed
                 .map(|&way| if way == before { now } else { way })
@@ -177,11 +177,11 @@ impl Shape {
             return self;
         };
         let inside = match lists > 1 {
-            true => Arc::unwrap_or_clone(inside).cut(lists - 1),
+            true => Rc::unwrap_or_clone(inside).cut(lists - 1),
             false => Shape::of(Is::LOST),
         };
         Shape {
-            inside: Some(Arc::new(inside)),
+            inside: Some(Rc::new(inside)),
             ..self
         }
     }
@@ -206,7 +206,7 @@ impl Shape {
 }
 
 /// What the names around a place are, by their bindings.
-type Names = Arc<BTreeMap<usize, Shape>>;
+type Names = Rc<BTreeMap<usize, Shape>>;
 
 /// The names around a function, with the calls that pass on what they are.
 type Around = Vec<(usize, Shape, Vec<BTreeSet<Option<Way>>>)>;
@@ -536,7 +536,7 @@ impl<'c, 'a> Following<'c, 'a> {
             return Shape {
                 is: Is::SEQ,
                 inside: match of {
-                    Operation::Bounded => Some(Arc::new(first.element())),
+                    Operation::Bounded => Some(Rc::new(first.element())),
                     _ => first.inside,
                 },
                 passed: BTreeSet::from([None]),
@@ -606,7 +606,7 @@ impl<'c, 'a> Following<'c, 'a> {
             false => Shape {
                 is: over[0].is,
                 of_parameters: over[0].of_parameters.clone(),
-                inside: Some(Arc::new(inside)),
+                inside: Some(Rc::new(inside)),
                 functions: BTreeSet::new(),
                 passed: over[0].passed.clone(),
             },
@@ -616,7 +616,7 @@ impl<'c, 'a> Following<'c, 'a> {
     /// The name that this expression, or the leaf that stands for it, is bound to.
     fn bind(&self, names: &mut Names, expression: usize, of: Shape) {
         if let Some(&binding) = self.bound.get(&expression) {
-            Arc::make_mut(names).insert(binding, of);
+            Rc::make_mut(names).insert(binding, of);
         }
     }
 

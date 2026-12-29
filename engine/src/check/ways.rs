@@ -4,6 +4,7 @@
 //! can give another one.
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use super::Checker;
@@ -369,7 +370,7 @@ impl Checker<'_, '_> {
             }
             uses.insert(node, of);
         }
-        self.ways = Arc::new(Ways { uses });
+        self.ways = Rc::new(Ways { uses });
     }
 
     /// Which operators count towards the depth of a recursion (PURE-31).

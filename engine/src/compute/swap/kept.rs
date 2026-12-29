@@ -361,7 +361,7 @@ impl<'v> Swap<'v, '_> {
         let end = self.end(OLD, whole);
         for around in self.calls_around(OLD, end.at.1) {
             let begin = self.home_in(OLD, self.guides.island[OLD], around);
-            let hints = std::sync::Arc::clone(&self.guides.hints);
+            let hints = std::rc::Rc::clone(&self.guides.hints);
             if !hints.moves.iter().any(|of| of.starts[OLD] == begin) {
                 continue;
             }
@@ -392,8 +392,8 @@ impl<'v> Swap<'v, '_> {
         hits: &mut [Hits; 2],
         is_around: &mut bool,
     ) -> Result<(), &'static str> {
-        let part = std::sync::Arc::clone(&self.guides.parts[body]);
-        let hints = std::sync::Arc::clone(&self.guides.hints);
+        let part = std::rc::Rc::clone(&self.guides.parts[body]);
+        let hints = std::rc::Rc::clone(&self.guides.hints);
         if part.context == NONE {
             return Ok(());
         }
@@ -448,7 +448,7 @@ impl<'v> Swap<'v, '_> {
             Where::Cell(there) => return Ok(there.map(|(calls, k)| (calls, Kept::Name(k)))),
             Where::Part(part) => part,
         };
-        let of = std::sync::Arc::clone(&self.guides.parts[part]);
+        let of = std::rc::Rc::clone(&self.guides.parts[part]);
         if of.codes[NEW] == Whose::Nothing {
             return Ok(None);
         }
@@ -621,7 +621,7 @@ impl<'v> Swap<'v, '_> {
             Where::Cell(there) => return Ok(there.map(|(calls, k)| (calls, Kept::Name(k)))),
             Where::Part(part) => part,
         };
-        let of = std::sync::Arc::clone(&self.guides.parts[part]);
+        let of = std::rc::Rc::clone(&self.guides.parts[part]);
         if of.codes[NEW] == Whose::Nothing {
             return Ok(None);
         }
@@ -678,7 +678,7 @@ impl<'v> Swap<'v, '_> {
         visits: &[Visit],
         held: &[(Lying, Kept)],
     ) -> Result<(), &'static str> {
-        let hints = std::sync::Arc::clone(&self.guides.hints);
+        let hints = std::rc::Rc::clone(&self.guides.hints);
         let mut seen = HashSet::new();
         for visit in visits {
             // Which hints begin in its body and in those around it, and whose way leads to it.
@@ -692,7 +692,7 @@ impl<'v> Swap<'v, '_> {
             for instance in bodies {
                 let of = visits.iter().find(|of| of.lying.instance == instance);
                 let of = of.expect("every instance has its part");
-                let part = std::sync::Arc::clone(&self.guides.parts[of.body]);
+                let part = std::rc::Rc::clone(&self.guides.parts[of.body]);
                 for guide in part.guides.iter().filter(|guide| guide.begins_there()) {
                     let ways = hints.moves[guide.of].named.each_ref().map(|of| &of.way[..]);
                     if ways

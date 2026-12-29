@@ -3,7 +3,7 @@
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::rc::Rc;
 
 use super::Checker;
 use crate::calls;
@@ -51,7 +51,7 @@ const READ_NAMES: [&str; 4] = ["now", "wall-clock", "tick-dt", "tick-rate"];
 enum Shown {
     /// A hole stands for it: it may come to be any (FIND-17).
     Open,
-    Made(First, Arc<[Shown]>),
+    Made(First, Rc<[Shown]>),
 }
 
 /// What tells it from another with the same parts.
@@ -75,7 +75,7 @@ enum First {
 
 impl Shown {
     fn text(text: &str) -> Shown {
-        Shown::Made(First::Text(text.into()), Arc::new([]))
+        Shown::Made(First::Text(text.into()), Rc::new([]))
     }
 }
 
@@ -86,7 +86,7 @@ type Known<'a> = RefCell<HashMap<(usize, Vec<&'a str>, bool), Shown>>;
 /// that are asked of it and by whether it is the value itself.
 struct Arg<'a> {
     node: usize,
-    given: Arc<Given<'a>>,
+    given: Rc<Given<'a>>,
     seen: Vec<usize>,
     known: RefCell<HashMap<(Vec<&'a str>, bool), Shown>>,
 }
@@ -96,9 +96,9 @@ struct Arg<'a> {
 /// `let` binds stand for there.
 #[derive(Default)]
 struct Given<'a> {
-    args: Vec<(usize, Arc<Arg<'a>>)>,
-    places: Option<(usize, Arc<[usize]>)>,
-    outer: Option<Arc<Given<'a>>>,
+    args: Vec<(usize, Rc<Arg<'a>>)>,
+    places: Option<(usize, Rc<[usize]>)>,
+    outer: Option<Rc<Given<'a>>>,
     known: Known<'a>,
 }
 
@@ -108,7 +108,7 @@ impl<'a> Given<'a> {
         std::iter::successors(Some(self), |given| given.outer.as_deref())
     }
 
-    fn arg(&self, binding: usize) -> Option<&Arc<Arg<'a>>> {
+    fn arg(&self, binding: usize) -> Option<&Rc<Arg<'a>>> {
         let mut args = self.all().flat_map(|given| given.args.iter().rev());
         args.find(|(of, _)| *of == binding).map(|(_, arg)| arg)
     }
@@ -391,14 +391,14 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
     }
 
     /// What is given at this place, once for each way of calls that leads to it.
-    fn ways_to(&mut self, id: usize, seen: &mut Vec<usize>) -> Vec<Arc<Given<'a>>> {
+    fn ways_to(&mut self, id: usize, seen: &mut Vec<usize>) -> Vec<Rc<Given<'a>>> {
         self.count(seen.len());
         let mut around = self.around[id];
         while let Some(function) = around.filter(|function| seen.contains(function)) {
             around = self.around[function];
         }
         let Some(function) = around.filter(|_| !self.is_large()) else {
-            return vec![Arc::default()];
+            return vec![Rc::default()];
         };
         let mut ways = Vec::new();
         seen.push(function);
@@ -424,9 +424,9 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
         &self,
         call: usize,
         function: usize,
-        outer: &Arc<Given<'a>>,
+        outer: &Rc<Given<'a>>,
         seen: &[usize],
-    ) -> Arc<Given<'a>> {
+    ) -> Rc<Given<'a>> {
         let (tree, scoped) = (self.checker.tree, self.checker.scoped);
         let mut args = Vec::new();
         // What a `fn` reads it reads at its own place, whoever calls it (FN-20).
@@ -444,11 +444,11 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
                         seen: seen.to_vec(),
                         known: RefCell::default(),
                     };
-                    args.push((binding, Arc::new(arg)));
+                    args.push((binding, Rc::new(arg)));
                 }
             }
         }
-        Arc::new(Given {
+        Rc::new(Given {
             args,
             places,
             outer: Some(outer.clone()),
@@ -471,7 +471,7 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
     fn shown(
         &mut self,
         node: usize,
-        given: &Arc<Given<'a>>,
+        given: &Rc<Given<'a>>,
         seen: &mut Vec<usize>,
         asked: Asked<'_, 'a>,
     ) -> Shown {
@@ -510,7 +510,7 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
     fn values(
         &mut self,
         nodes: &[usize],
-        given: &Arc<Given<'a>>,
+        given: &Rc<Given<'a>>,
         seen: &mut Vec<usize>,
     ) -> Vec<Shown> {
         let nodes = nodes.iter();
@@ -521,7 +521,7 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
     fn shown_by(
         &mut self,
         node: usize,
-        given: &Arc<Given<'a>>,
+        given: &Rc<Given<'a>>,
         seen: &mut Vec<usize>,
         asked: Asked<'_, 'a>,
     ) -> Shown {
@@ -689,7 +689,7 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
     fn shown_by_name(
         &mut self,
         node: usize,
-        given: &Arc<Given<'a>>,
+        given: &Rc<Given<'a>>,
         seen: &mut Vec<usize>,
         asked: Asked<'_, 'a>,
     ) -> Shown {
@@ -799,7 +799,7 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
         let (Shown::Made(a, of_a), Shown::Made(b, of_b)) = (a, b) else {
             return true;
         };
-        if self.is_large() || a == b && Arc::ptr_eq(of_a, of_b) {
+        if self.is_large() || a == b && Rc::ptr_eq(of_a, of_b) {
             return true;
         }
         let mut pairs = of_a.iter().zip(of_b.iter());
@@ -817,7 +817,7 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
         match (a, b) {
             (Shown::Open, known) | (known, Shown::Open) => known.clone(),
             (Shown::Made(_, of_a), Shown::Made(_, of_b))
-                if self.is_large() || Arc::ptr_eq(of_a, of_b) =>
+                if self.is_large() || Rc::ptr_eq(of_a, of_b) =>
             {
                 a.clone()
             }

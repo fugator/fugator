@@ -3,7 +3,7 @@
 //! COLL-19 to COLL-21, COLL-54, COLL-57, COLL-64, EACH-31, EACH-32).
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::rc::Rc;
 
 use super::types::{INT, Left, Name, Type, Types, UNIT};
 use super::waiting::Later;
@@ -157,7 +157,7 @@ impl Checker<'_, '_> {
             got: inner,
             node: last,
             element: Some(element),
-            among: Arc::default(),
+            among: Rc::default(),
         });
         out
     }
@@ -725,12 +725,12 @@ impl Checker<'_, '_> {
     }
 
     /// The sides of the pools here, which the text shows without the types.
-    pub(super) fn sides_of_pools(&mut self) -> Arc<SidesOfPools> {
+    pub(super) fn sides_of_pools(&mut self) -> Rc<SidesOfPools> {
         let (tree, scoped) = (self.tree, self.scoped);
         let made = self
             .sides_of_pools
-            .get_or_insert_with(|| Arc::new(SidesOfPools::new(tree, scoped)));
-        Arc::clone(made)
+            .get_or_insert_with(|| Rc::new(SidesOfPools::new(tree, scoped)));
+        Rc::clone(made)
     }
 
     /// Where every pool that the program makes lies; on either side where a hole says it of one, and none where they lie

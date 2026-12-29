@@ -3,7 +3,7 @@
 //! where both have met, that is a finding (GPU-81, GPU-82); in a GPU body they have one (GPU-79).
 
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::sync::Arc;
+use std::rc::Rc;
 
 use super::elements::Computed;
 use super::types::{Place, Shape, Type, UNIT};
@@ -76,7 +76,7 @@ pub(super) struct Places<'t, 'a> {
     /// calls reach. Each once for its line.
     pub(super) bodies: Vec<GpuBody>,
     /// The same, each once also for the types that the type variables stand for in it.
-    computed: Arc<[Computed]>,
+    computed: Rc<[Computed]>,
     pub(super) written: Written,
     /// For each node whether it lies in a GPU body itself.
     there: Vec<bool>,
@@ -163,11 +163,11 @@ impl Checker<'_, '_> {
     /// What computes on the GPU: the bodies that the text writes, those of an operator or of a method that a call lifts, and
     /// those of an instance of `Lerp` with which the library mixes texel by texel (GPU-05, FADE-52), and what their calls
     /// reach.
-    fn on_the_gpu_there(&mut self, written: &Written) -> Arc<[Computed]> {
+    fn on_the_gpu_there(&mut self, written: &Written) -> Rc<[Computed]> {
         let found = self.per_element(&written.bodies, true);
         if found.len().saturating_mul(self.scoped.roles.len()) > MOST_LOOKED_AT {
             self.unstated.get_or_insert(MANY_FINDINGS);
-            return Arc::default();
+            return Rc::default();
         }
         found.into()
     }
