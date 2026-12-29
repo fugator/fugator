@@ -362,7 +362,7 @@ fn an_island_that_is_ahead_reads_what_comes_from_outside() {
                 let whole = Breaks {
                     ends: 110,
                     lines: lines.to_vec(),
-                    changes: Some((now, then.clone())).filter(|_| *then != text),
+                    changes: (*then != text).then_some((now, then.clone())),
                     ..Breaks::default()
                 };
                 let whole = performed(&text, whole);
