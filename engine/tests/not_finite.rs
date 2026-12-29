@@ -121,7 +121,8 @@ fn what_was_never_finite_comes_from_the_start_value() {
 fn a_raster_begins_with_its_start_value() {
     let of = |start: &str, read: &str, before: &str| {
         format!(
-            "(let [still (generate (rel 10.0) (fn [p] {start}))
+            "(let [zero (fill (rel 10.0) 0.0)
+                   still (generate (rel 10.0) (fn [p] {start}))
                    r (generate (rel 10.0) (fn [p] (+ (* 0.5 (texel (prev r {read}) p.px)) (float p.px.x))))]
                [r (generate (rel 10.0) (fn [p] {before}))])"
         )
@@ -140,7 +141,7 @@ fn a_raster_begins_with_its_start_value() {
         ),
         (
             of(&parts("p.uv.x"), "still.y", "(texel still.x p.px)"),
-            of("p.uv.x", "(fill (rel 10.0) 0.0)", "(texel still p.px)"),
+            of("p.uv.x", "zero", "(texel still p.px)"),
         ),
     ];
     for (one, other) in &pairs {

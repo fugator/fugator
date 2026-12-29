@@ -2433,8 +2433,8 @@ pub(crate) struct Raster {
     pub(crate) size: Extent,
     /// Its texels in the order of [`Value::Raster`], or those of which it has a field.
     whole: Rc<Data>,
-    /// What someone has already asked about `whole`. All that share the texels share the answers.
-    asked: Rc<Asked>,
+    /// What is known of `whole` and of its fields. All that share the texels share it.
+    known: Rc<RefCell<Vec<Rc<Known>>>>,
     /// The numbers of the fields that lead to its own texels, one in the other.
     fields: Vec<usize>,
     /// What tells it from another one with the same texels, such as the one that a swap found in a cell from what a `prev`
@@ -2445,12 +2445,17 @@ pub(crate) struct Raster {
     laid: Option<u64>,
 }
 
-/// What takes a look at every texel of a raster, and is the same whoever asks.
+/// What takes a look at every texel of a raster, or of a field of them, and is the same whoever asks: once someone has,
+/// it stands here.
 #[derive(Debug, Default)]
-struct Asked {
-    is_finite: OnceCell<bool>,
+pub(crate) struct Known {
+    fields: Vec<usize>,
+    /// Whether every number is finite.
+    pub(crate) is_finite: OnceCell<bool>,
+    /// Whether a part lies there that was never finite in a cell.
+    pub(crate) has_never: OnceCell<bool>,
     /// The raster that stands for it as a start value (FINITE-15).
-    start: OnceCell<Raster>,
+    pub(crate) start: OnceCell<Raster>,
 }
 
 /// Which raster it is, whatever texels it has. It does not hold on to them.
@@ -2492,7 +2497,7 @@ impl Raster {
         Raster {
             size,
             whole: texels,
-            asked: Rc::default(),
+            known: Rc::default(),
             fields: Vec::new(),
             other: None,
             laid: None,
@@ -2537,19 +2542,18 @@ impl Raster {
         fields.fold(&*self.whole, |of, &field| &of.fields()[field])
     }
 
-    /// Whether every number is known to be finite of what holds its texels: `ask` looks at all of them, but only the first
-    /// time, whoever has the raster then.
-    pub(crate) fn is_finite(&self, ask: impl FnOnce(&Data) -> bool) -> bool {
-        *self.asked.is_finite.get_or_init(|| ask(&self.whole))
-    }
-
-    /// What stands for it as a start value: `make` makes that from its texels, for the raster as a whole only once.
-    pub(crate) fn as_a_start(&self, make: impl FnOnce(&Data) -> Data) -> Raster {
-        let anew = || Raster::new(self.size, Rc::new(make(self.texels())));
-        match self.fields.is_empty() {
-            true => self.asked.start.get_or_init(anew).clone(),
-            false => anew(),
+    /// What is known of its texels, and the place for what someone finds out about them.
+    pub(crate) fn known(&self) -> Rc<Known> {
+        let mut all = self.known.borrow_mut();
+        if let Some(known) = all.iter().find(|known| known.fields == self.fields) {
+            return Rc::clone(known);
         }
+        let known = Rc::new(Known {
+            fields: self.fields.clone(),
+            ..Known::default()
+        });
+        all.push(Rc::clone(&known));
+        known
     }
 
     /// What holds its texels. As long as someone has it, they lie where they are.
@@ -2810,28 +2814,5 @@ mod tests {
         let few = Lists::joined(&[(&lists(&a, &[(5, 1)]), 0, 1), (&short, 0, 1)]);
         assert_eq!(few.of.len(), 3);
         assert_eq!((element(&few, 0, 0), element(&few, 1, 1)), (5, 111));
-    }
-
-    /// FINITE-15: a body asks for each part of its texels about the start value of a cell. Nobody looks at all texels of a
-    /// raster again for that, whichever copy of it is asked, but at a field for itself where it stands for another start.
-    #[test]
-    fn a_raster_is_looked_at_once() {
-        let of = |row: Vec<f32>| Data::Float(row.into());
-        let two = Vector::VEC2.names();
-        let texels = Data::record(&two, vec![of(vec![1.0]), of(vec![f32::NAN])], 1);
-        let raster = Raster::new(Extent::of(&[1, 1]), Rc::new(texels));
-        assert!(!raster.clone().is_finite(|_| false));
-        let again = |_: &Data| unreachable!("it has been looked at");
-        assert!(!raster.is_finite(again) && !raster.as_another().is_finite(again));
-        assert!(!raster.part(0).is_finite(again));
-
-        let zero = |_: &Data| of(vec![0.0]);
-        let start = raster.as_a_start(zero);
-        let same = raster
-            .clone()
-            .as_a_start(|_| unreachable!("it has been made"));
-        assert!(Rc::ptr_eq(start.holder(), same.holder()));
-        let part = raster.part(1).as_a_start(zero);
-        assert!(!Rc::ptr_eq(start.holder(), part.holder()));
     }
 }
