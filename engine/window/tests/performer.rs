@@ -474,7 +474,9 @@ fn what_cannot_begin_says_why() {
 #[test]
 fn what_is_sent_is_told_of_each_tick() {
     let mut performance = Performance::of("sent", "(send 1.5 -> somewhere)");
-    performance.until(|_, latest| latest.is_some_and(|of| of.number > 30));
+    while performance.ticked.len() < 30 {
+        performance.until(|_, latest| latest.is_some());
+    }
     let ticks = performance.ticked.iter().map(|of| match of {
         News::Ticked {
             number, effects, ..
@@ -483,7 +485,7 @@ fn what_is_sent_is_told_of_each_tick() {
     });
     let ticks: Vec<(usize, usize)> = ticks.collect();
     let each: Vec<(usize, usize)> = (1..=ticks.len()).map(|number| (number, 1)).collect();
-    assert!(ticks.len() >= 30 && ticks == each, "{ticks:?}");
+    assert_eq!(ticks, each);
     performance.closed();
 }
 

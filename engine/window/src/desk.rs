@@ -405,7 +405,7 @@ impl Desk {
                 late,
             } => self.log.ticks(number, effects, late),
             News::Told(told) => {
-                self.log.hears(&told, &self.name, &self.findings);
+                self.log.hears(&told, &self.name);
                 self.is_told(told);
             }
         }

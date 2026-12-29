@@ -9,7 +9,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime};
 
 use fugator::Clocks;
-use fugator::command::{Placed, Reason, State, Told};
+use fugator::command::{ENDED, Placed, Reason, State, Told};
 
 use crate::desk::in_words;
 use crate::text::called;
@@ -98,7 +98,7 @@ impl Said {
     fn of(kind: Kind, source: &str, says: impl Into<String>) -> Said {
         Said {
             kind,
-            source: source.to_string(),
+            source: cut(source.to_string()),
             says: cut(says.into()),
             at: None,
         }
@@ -121,7 +121,7 @@ struct Row {
     until: SystemTime,
 }
 
-/// What comes again and again from the same source.
+/// What comes again and again.
 struct Run {
     /// The tick of the last one, and how it shares its row.
     tick: usize,
@@ -139,7 +139,10 @@ pub struct Log {
     counts: [usize; Kind::ALL.len()],
     /// The number of the next row.
     next: u64,
+    /// By what it is that comes again and again.
     runs: HashMap<(Kind, String), Run>,
+    /// What the checker has found last.
+    found: Vec<Placed>,
     /// The last tick that it knows of.
     tick: usize,
     /// The clocks of the computer, once it has said them.
@@ -164,16 +167,18 @@ impl Log {
 
     /// The program that is called so has ended.
     pub fn ends(&mut self, program: &str) {
+        self.runs.clear();
         self.adds(Said::of(Kind::Program, program, "has ended"));
     }
 
     /// Something is wrong that the engine did not tell by itself.
     pub fn trouble(&mut self, source: &str, problem: &str) {
-        self.goes_on(Said::of(Kind::Error, source, problem), VALUES);
+        self.goes_on(Said::of(Kind::Error, source, problem), None, VALUES);
     }
 
-    /// This is what the checker finds now, where it found that before: only what is new is worth a row.
-    fn finds(&mut self, findings: &[Placed], before: &[Placed]) {
+    /// This is what the checker finds now: only what it did not find the last time is worth a row.
+    fn finds(&mut self, findings: &[Placed]) {
+        let before = std::mem::replace(&mut self.found, findings.to_vec());
         for of in findings.iter().filter(|of| !before.contains(of)) {
             let kind = if of.error { Kind::Error } else { Kind::Hint };
             let says = format!("{} line {}", of.code, of.line);
@@ -183,19 +188,24 @@ impl Log {
         }
     }
 
-    /// Hears what is told of the program that is called so, in which these findings stood until now.
-    pub fn hears(&mut self, told: &Told, program: &str, before: &[Placed]) {
+    /// Hears what is told of the program that is called so.
+    pub fn hears(&mut self, told: &Told, program: &str) {
+        // Of what this gives a new value, where it does.
+        let mut value_of = None;
         let said = match told {
-            Told::Findings(findings) => return self.finds(findings, before),
+            Told::Findings(findings) => return self.finds(findings),
             Told::Swapped { from, findings, .. } => {
                 let says = format!("a new version performs from tick {from} on");
                 self.adds(Said::of(Kind::Program, program, says));
-                return self.finds(findings, before);
+                return self.finds(findings);
+            }
+            Told::Kept { reason, .. } if reason.says == ENDED => {
+                Said::of(Kind::Program, program, ENDED)
             }
             Told::Kept { reason, findings } => {
                 let says = format!("the program before plays on: {}", in_words(reason));
                 self.adds(Said::of(Kind::Error, program, says).at(place(reason)));
-                return self.finds(findings, before);
+                return self.finds(findings);
             }
             Told::Stops(reason) => {
                 let says = format!("the engine stops: {}", in_words(reason));
@@ -213,12 +223,17 @@ impl Log {
             }
             Told::Took { after, line, .. } => {
                 self.tick = *after;
+                // A slider gives one after the other; what stands in brackets is no value of that.
+                let name = line.rsplit_once(' ').filter(|_| !line.contains('('));
+                value_of = name.map(|(name, _)| name.to_string());
                 Said::of(Kind::Line, source_of(line), line)
             }
             Told::Moved { control, value } => {
+                value_of = Some(format!("{control} goes"));
                 Said::of(Kind::Line, control, format!("{control} goes to {value}"))
             }
             Told::Refused { line, reason } => {
+                value_of = Some(format!("{} {reason}", source_of(line)));
                 let says = format!("refused  {line}: {reason}");
                 Said::of(Kind::Error, source_of(line), says)
             }
@@ -229,6 +244,9 @@ impl Log {
             },
             Told::Heard { after, line, .. } => {
                 self.tick = *after;
+                // The device and its port.
+                let port = line.match_indices(' ').nth(1);
+                value_of = port.map(|(end, _)| line[..end].to_string());
                 Said::of(Kind::Device, source_of(line), line)
             }
             Told::Missed {
@@ -255,7 +273,7 @@ impl Log {
             // The one is what [`Log::begins`] says, and of the other [`Log::ticks`] hears.
             Told::Begins | Told::Tick { .. } => return,
         };
-        self.goes_on(said, VALUES);
+        self.goes_on(said, value_of.as_deref(), VALUES);
     }
 
     /// Hears what this tick has sent, and how much too late it was.
@@ -263,7 +281,7 @@ impl Log {
         self.tick = tick;
         if let Some(late) = late {
             let says = format!("tick {tick} is {} ms late", late.as_millis());
-            self.goes_on(Said::of(Kind::Hint, "clock", says), LATENESS);
+            self.goes_on(Said::of(Kind::Hint, "clock", says), Some("late"), LATENESS);
         }
         // All that goes to the same place in one tick shares a row.
         let mut places: HashMap<String, usize> = HashMap::new();
@@ -271,6 +289,7 @@ impl Log {
         for (value, target) in effects {
             match places.get(&target) {
                 Some(&k) if sent[k].1.len() < LETTERS => sent[k].1 += &format!("   {value}"),
+                Some(&k) if !sent[k].1.ends_with('…') => sent[k].1.push('…'),
                 Some(_) => {}
                 None => {
                     places.insert(target.clone(), sent.len());
@@ -279,20 +298,17 @@ impl Log {
             }
         }
         for (target, values) in sent {
-            self.goes_on(Said::of(Kind::Effect, &target, values), VALUES);
+            self.goes_on(
+                Said::of(Kind::Effect, &target, values),
+                Some(&target),
+                VALUES,
+            );
         }
     }
 
-    /// Gives it a row of its own, or the last one where that says the same.
+    /// Gives it a row of its own.
     fn adds(&mut self, said: Said) -> u64 {
         let now = SystemTime::now();
-        if let Some(last) = self.rows.back_mut()
-            && (last.said.kind, &last.said.source, &last.said.says)
-                == (said.kind, &said.source, &said.says)
-        {
-            (last.times, last.until) = (last.times + 1, now);
-            return last.number;
-        }
         let kind = said.kind as usize;
         self.counts[kind] += 1;
         let number = self.next;
@@ -313,16 +329,19 @@ impl Log {
                 too_many -= usize::from(goes);
                 !goes
             });
-            let tick = self.tick;
-            self.runs.retain(|_, run| run.lasts(tick));
         }
         number
     }
 
-    /// The same for what can come with every tick: where it goes on for long, all of it shares the last row.
-    fn goes_on(&mut self, said: Said, shares: Shares) {
-        let source = (said.kind, said.source.clone());
-        let run = self.runs.get(&source).filter(|run| run.lasts(self.tick));
+    /// The same for what can come with every tick, as a new value of this, or else always the same: where it goes on for
+    /// long, all of it shares the last row. Of anything else nothing gets lost so, as much of it is told only once.
+    fn goes_on(&mut self, said: Said, value_of: Option<&str>, shares: Shares) {
+        let key = match value_of {
+            Some(of) => cut(of.to_string()),
+            None => format!("{} {}", said.source, said.says),
+        };
+        let key = (said.kind, key);
+        let run = self.runs.get(&key).filter(|run| run.lasts(self.tick));
         let length = run.map_or(0, |run| run.length) + 1;
         let shared = run
             .filter(|_| length > shares.singly + 1)
@@ -336,8 +355,15 @@ impl Log {
             None => self.adds(said),
         };
         let tick = self.tick;
+        if self.runs.len() > 2 * MOST {
+            self.runs.retain(|_, run| run.lasts(tick));
+            if self.runs.len() > 2 * MOST {
+                // So much at once is no longer to be told apart, and needs its place for what follows.
+                self.runs.clear();
+            }
+        }
         self.runs.insert(
-            source,
+            key,
             Run {
                 tick,
                 shares,
@@ -356,6 +382,7 @@ impl Log {
     fn is_emptied(&mut self) {
         self.rows.clear();
         self.runs.clear();
+        self.found.clear();
         self.counts = Default::default();
     }
 }

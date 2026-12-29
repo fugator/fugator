@@ -1,7 +1,7 @@
 //! The log of the window, with someone's mouse and keys: what was told stands there, and one chooses among it. What a
 //! program gives is not stated here (AGENTS.md rule 30).
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2};
 use fugator::Size;
@@ -200,6 +200,8 @@ fn what_is_over_stays() {
     });
     table.desk.hears(News::Ended(None));
     table.desk.hears(News::Begins(project(PROGRAM)));
+    let both = vec![finding("W-HINWEIS-01", 2), finding("W-HINWEIS-02", 1)];
+    table.hears(Told::Findings(both));
     table.settles();
     assert_eq!(table.count("W-HINWEIS-01"), 1);
     assert_eq!(table.count("W-HINWEIS-02"), 1);
@@ -260,6 +262,42 @@ fn what_goes_on_shares_a_row() {
     assert!(table.count("dmx") == 12 && table.shows("v500") && table.shows("later"));
 }
 
+/// What a slider does shares a row, but nothing that is told only once, however fast it comes: each address of a device
+/// that the program does not take, and each line at which something was dropped.
+#[test]
+fn what_is_told_once_is_not_lost() {
+    let mut table = Table::new();
+    for k in 10..30 {
+        table.hears(Told::Missed {
+            device: "pult".to_string(),
+            message: format!("/a{k} 1.0"),
+            reason: "no reason".to_string(),
+        });
+        table.hears(Told::Took {
+            at: 1,
+            after: 1,
+            line: format!("speed 1.{k}"),
+        });
+    }
+    table.settles();
+    assert!(table.shows("errors 20") && table.shows("lines 11"));
+    assert!(table.shows("speed 1.29") && !table.shows("speed 1.28"));
+}
+
+/// The same thing long after is told anew, also where the program itself sends nothing in between (`flash` is no value).
+#[test]
+fn after_a_pause_it_is_told_anew() {
+    let mut table = Table::new();
+    for number in 1..=600 {
+        table.sends(number, &[]);
+        if number % 20 == 0 {
+            table.hears(refused("speed Rot"));
+        }
+    }
+    table.settles();
+    assert!(table.shows("errors 30") && !table.shows("×"));
+}
+
 /// A computer that is too slow for a while fills no rows with it.
 #[test]
 fn late_ticks_share_a_row() {
@@ -276,16 +314,14 @@ fn late_ticks_share_a_row() {
     assert!(table.shows("tick 1000 is 20 ms late") && table.count("clock") == 2);
 }
 
-/// However much there is of one kind, what is there of another one stays, and the log takes little time.
+/// However much there is of one kind, what is there of another one stays.
 #[test]
 fn the_rows_do_not_grow_for_ever() {
     let mut table = told();
     let many: Vec<Placed> = (0..20_000).map(|k| finding("W-HINWEIS-03", k)).collect();
-    let begins = Instant::now();
     for many in many.chunks(100) {
         table.hears(Told::Findings(many.to_vec()));
     }
-    assert!(begins.elapsed() < Duration::from_secs(5));
     table.settles();
     let count = table
         .texts

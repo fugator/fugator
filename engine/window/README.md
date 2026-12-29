@@ -310,10 +310,12 @@ several can be on, with the list of where it comes from or a click on that in a 
 stand in the row, and none of those behind a `-`. "show all" brings everything back, and "empty" forgets all rows. A
 click on a row that has a place in the program, such as a finding, leads to that line of the text.
 
-What comes with nearly every tick, such as the value for a lamp, has a row for each of its first ten values and then one
-for all that follow, with the last value and their number; after a pause of a quarter of a second it begins anew. Ticks
-that are late share a row from the first one on. Of each kind the last thousand rows stay, so a long show does not fill
-the memory, and many lines push out no error. The log is that of one program: when another one is opened, it is empty.
+What comes with nearly every tick, such as the value for a lamp or a slider that moves, has a row for each of its first
+ten values and then one for all that follow, with the last value and their number; after a pause of a quarter of a
+second it begins anew. What is told only once, such as an address of a device that the program does not take, always has
+a row of its own. Ticks that are late share a row from the first one on. Of each kind the last thousand rows stay, so a
+long show does not fill the memory, and many lines push out no error. The log is that of one program: when another one
+is opened, it is empty.
 
 ## How it is built
 
