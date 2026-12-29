@@ -730,6 +730,7 @@ A short program can ask for more than any computer does, so there are limits (AD
 | `a function that is handed on further than the engine follows` | a swap with an `every-when` in a program whose functions go to forms and operators that call them: more than 200 operators that hand one on, more than 4096 expressions to look at for one, or 4 194 304 for all of them (EVERY-25) |
 | `a Seq that a function passes on` | following the values of a program to where a `Seq` arrives (COLL-69) takes too long |
 | `more ways to compare two versions than the engine tries`, `more ways to a pool than the engine follows` | a swap between two versions with too many ways to pair them |
+| `more definitions of one text than the engine counts` | a swap between two versions with more than 16 384 pairs of definitions that have one text and may have wandered (SWAP-70) |
 | `a larger film or picture than the engine counts` | a side, a rate, a duration or the number of a picture beyond what the engine holds, also one that a line of a script names |
 | `more lines than the engine counts` | a text with more lines than 32 bits count |
 
