@@ -22,7 +22,7 @@ pub(crate) const NEAR: f64 = 0.04;
 /// How long before a tick has come it is not missed, in seconds, beside what the device takes at once.
 const SPARE: f64 = 0.012;
 /// How far ahead of what is heard the samples are unpacked, in seconds.
-const AHEAD: f64 = 0.5;
+pub(crate) const AHEAD: f64 = 0.5;
 /// For how long, in seconds, the ticks may come later than [`NEAR`] without catching up, and the sound goes on without
 /// them (FILE-11). After that it goes back to where the program is.
 const STAYS: f64 = 0.25;
@@ -372,7 +372,7 @@ impl Source {
     }
 
     /// The place of a sound that begins again at its end.
-    fn within(&self, place: f64) -> f64 {
+    pub(crate) fn within(&self, place: f64) -> f64 {
         match self.loops {
             true => place.rem_euclid(self.lasts),
             false => place,
@@ -443,7 +443,8 @@ impl Voice {
             source.wants(self.place);
             self.asked = block;
         }
-        if !source.reads(first, count, &mut self.near, around) {
+        let near = &mut self.near;
+        if !source.reads(first, count, around, |block| source.block(block, near)) {
             // It comes back as soon as that is unpacked.
             self.asked = None;
             self.fade = 0.0;
@@ -462,9 +463,9 @@ impl Voice {
         for (k, sample) in samples.iter_mut().enumerate() {
             let place = self.place + k as f64 * by;
             let at = (place.floor() as i64 - first) as usize + 1 - half;
-            let played = match place.fract() {
-                0.0 => around[at + half - 1],
-                on => source.kernel.at(&around[at..], on),
+            let played = match source.kernel.keeps && place.fract() == 0.0 {
+                true => around[at + half - 1],
+                false => source.kernel.at(&around[at..], place.fract()),
             };
             let loud = begins.toward(ends, k as f32 * step);
             let factor = loud.factor * self.fade;
@@ -480,12 +481,12 @@ impl Voice {
 
 impl Source {
     /// Samples of the file that follow each other, silence where there are none; false where they are not unpacked.
-    fn reads(
+    pub(crate) fn reads(
         &self,
         first: i64,
         count: usize,
-        near: &mut [Option<(u64, Arc<Block>)>; 2],
         into: &mut Vec<[f32; 2]>,
+        mut unpacked: impl FnMut(u64) -> Option<Arc<Block>>,
     ) -> bool {
         // Before its begin a sound that begins again has its end.
         let turns = self.loops.then_some(self.lasts as i64);
@@ -508,7 +509,7 @@ impl Source {
             }
             let (block, within) = (at as u64 / BLOCK as u64, at as usize % BLOCK);
             let many = left.min(whole - at).min((BLOCK - within) as i64) as usize;
-            match self.block(block, near) {
+            match unpacked(block) {
                 Some(of) => into.extend_from_slice(&of[within..within + many]),
                 None => {
                     is_there = false;
@@ -520,11 +521,7 @@ impl Source {
         is_there
     }
 
-    fn block<'n>(
-        &self,
-        block: u64,
-        near: &'n mut [Option<(u64, Arc<Block>)>; 2],
-    ) -> Option<&'n Block> {
+    fn block(&self, block: u64, near: &mut [Option<(u64, Arc<Block>)>; 2]) -> Option<Arc<Block>> {
         let is_it = |of: &Option<(u64, Arc<Block>)>| of.as_ref().is_some_and(|of| of.0 == block);
         if !near.iter().any(is_it) {
             let new = self.sound.block(block)?;
@@ -534,7 +531,18 @@ impl Source {
         near.iter()
             .flatten()
             .find(|of| of.0 == block)
-            .map(|of| &*of.1)
+            .map(|of| Arc::clone(&of.1))
+    }
+
+    /// The block with this number, which may lie before the first one or behind the last; none where nothing is there.
+    pub(crate) fn turned(&self, block: i64) -> Option<u64> {
+        let count = (self.lasts.ceil() as u64).div_ceil(BLOCK as u64).max(1) as i64;
+        let block = if self.loops {
+            block.rem_euclid(count)
+        } else {
+            block
+        };
+        u64::try_from(block).ok().filter(|_| block < count)
     }
 }
 
@@ -542,6 +550,7 @@ impl Source {
 pub(crate) mod tests {
     use std::f32::consts::TAU;
     use std::fs;
+    use std::path::PathBuf;
     use std::sync::atomic::{AtomicU32, Ordering};
 
     use super::*;
@@ -552,7 +561,7 @@ pub(crate) mod tests {
     const TICK: f64 = 1.0 / 60.0;
 
     /// A file with these samples, one for each channel after the other.
-    pub(crate) fn sound(channels: u16, rate: u32, samples: &[f32]) -> Arc<Sound> {
+    pub(crate) fn file(channels: u16, rate: u32, samples: &[f32]) -> PathBuf {
         static COUNT: AtomicU32 = AtomicU32::new(0);
         let of_all = 4 * u32::from(channels);
         let mut file = b"RIFF\xff\xff\xff\x7fWAVEfmt \x10\0\0\0\x03\0".to_vec();
@@ -567,6 +576,11 @@ pub(crate) mod tests {
         let name = format!("fugator-mixer-{}-{count}.wav", std::process::id());
         let path = std::env::temp_dir().join(name);
         fs::write(&path, file).unwrap();
+        path
+    }
+
+    pub(crate) fn sound(channels: u16, rate: u32, samples: &[f32]) -> Arc<Sound> {
+        let path = file(channels, rate, samples);
         let sound = Sound::of(&(Arc::new(path.clone()) as _), Cut::default());
         let _ = fs::remove_file(&path);
         sound.unwrap()
@@ -739,6 +753,21 @@ pub(crate) mod tests {
         let far = left[first..].iter().zip(&expected[1..]);
         let far = far.map(|(is, was)| (is - was).abs()).fold(0.0, f32::max);
         assert!(far < 0.01, "{far}");
+    }
+
+    /// What lies above half the rate of the device would come back as another tone, also where each of its samples lies at
+    /// one of the file.
+    #[test]
+    fn a_tone_too_high_for_the_device_is_not_heard() {
+        let source = source(96_000, false, &sine(16, 30_000.0, 96_000).repeat(6_000));
+        let mut run = Run::new();
+        for k in 0..45 {
+            run.tick(k, 0.002, plays(&source, k));
+        }
+        // Its begin is a stroke, which has every tone in it.
+        let left = &run.left()[9_600..];
+        let loud = left.iter().fold(0.0_f32, |loud, of| loud.max(of.abs()));
+        assert!(loud < 0.001, "{loud}");
     }
 
     #[test]

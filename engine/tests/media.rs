@@ -83,6 +83,11 @@ impl Inside for Greys {
     fn size_of(&self, number: usize) -> Option<[u32; 2]> {
         self.0.get(number).or(self.0.first()).copied()
     }
+
+    /// Each sample says which one it is, and the rate at which someone has asked for it.
+    fn sample(&self, number: u64, rate: u32, _: bool) -> Option<[f32; 2]> {
+        Some([number as f32, rate as f32])
+    }
 }
 
 /// A film that counts the ticks until someone reads it.
@@ -105,6 +110,10 @@ impl Inside for Waits {
 
     fn placed(&self, number: usize, onto: Onto) -> Option<Arc<Placed>> {
         self.greys.placed(number, onto)
+    }
+
+    fn sample(&self, number: u64, rate: u32, loops: bool) -> Option<[f32; 2]> {
+        self.greys.sample(number, rate, loops)
     }
 
     fn ticks(&self) {
@@ -1125,6 +1134,123 @@ fn an_output_gets_the_samples_of_an_island() {
             .windows(2)
             .all(|two| two[1].at == two[0].at + of_all(&two[0]) * SECOND / 6_000)
     );
+}
+
+/// How many ticks the island `klang` of the next tests has in a second.
+const TICKS: u32 = 6_000;
+
+/// What an island gives to an output that reads a sound so, each sample with the number of its tick.
+fn read_in_an_island(folder: &Folder, sources: &str, reads: &str) -> Vec<(i128, [f32; 2])> {
+    folder.media.samples.lock().unwrap().clear();
+    let text = format!(
+        "{sources}\n(AudioOut boxen)\n(defisland klang :tick {TICKS} :block 32 (output boxen {reads}))"
+    );
+    folder.performed(&text, 30);
+    let given = folder.media.samples.lock().unwrap();
+    let ticks = given.iter().flat_map(|of| {
+        let first = of.at * i128::from(TICKS) / SECOND;
+        (first..).zip(of.samples.iter().map(|of| of.expect("each tick gives one")))
+    });
+    ticks.collect()
+}
+
+/// FILE-02, FILE-07, FILE-19: such an island reads in each tick the sample that lies at its time, FILE-13: where there is
+/// none, silence, and FILE-05 from the begin on again behind the end of a loop.
+#[test]
+fn an_island_reads_the_samples_of_a_file() {
+    let folder = Folder::new("sampled");
+    folder.write("a.wav", "Sound 0.1");
+    folder.write("a.mp4", "Video 2 2 10 1");
+    let rate = TICKS as f32;
+    let whole = i128::from(TICKS / 10);
+    for file in ["(Sound a :file \"a.wav\"", "(Video a :file \"a.mp4\""] {
+        let [once, again] = ["", " :loop true"].map(|more| format!("{file}{more})"));
+        let read = read_in_an_island(&folder, &once, "(audio a)");
+        assert!(read.len() as i128 > 2 * whole);
+        for (tick, sample) in read {
+            let is_there = tick < whole;
+            let expected = if is_there {
+                [tick as f32, rate]
+            } else {
+                [0.0; 2]
+            };
+            assert_eq!(sample, expected, "{file} {tick}");
+        }
+        for (tick, sample) in read_in_an_island(&folder, &again, "(audio a)") {
+            assert_eq!(sample, [(tick % whole) as f32, rate], "{file} {tick}");
+        }
+        // Every tick reads the same one where the time stands still, and of two the earlier one.
+        let still = format!("(audio a (seconds {}))", 100.75 / rate);
+        let still = read_in_an_island(&folder, &once, &still);
+        assert!(still.iter().all(|of| of.1 == [100.0, rate]));
+    }
+}
+
+/// MEDIA-01: over a swap an island goes on in a sound where it is, without a tick that reads nothing.
+#[test]
+fn an_island_reads_on_over_a_swap() {
+    let folder = Folder::new("sampled-over");
+    folder.write("a.wav", "Sound 60.0");
+    let versions = ["1.0", "2.0", "0.5"].map(|factor| {
+        format!(
+            "(Sound a :file \"a.wav\")\n(AudioOut boxen)\n\
+             (defisland klang :tick {TICKS} :block 32 (output boxen (* {factor} (audio a))))\n1"
+        )
+    });
+    performed_over(&folder, &versions);
+    let given = folder.media.samples.lock().unwrap();
+    let rate = TICKS as f32;
+    let mut factors = Vec::new();
+    let mut next = 0;
+    for of in given.iter() {
+        assert_eq!(of.at * i128::from(TICKS) / SECOND, next);
+        for sample in &of.samples {
+            let [left, right] = sample.expect("each tick gives one");
+            let factor = right / rate;
+            assert_eq!(left, factor * next as f32, "{next}");
+            factors.push(factor);
+            next += 1;
+        }
+    }
+    factors.dedup();
+    assert_eq!(factors, [1.0, 2.0, 0.5]);
+}
+
+/// LINE-16, LINE-18: such an island reads of a track what its clips play, each at its time, and where two of them hold,
+/// both, as loud as they are there.
+#[test]
+fn an_island_reads_the_samples_of_a_track() {
+    let folder = Folder::new("sampled-track");
+    folder.write("a.wav", "Sound 0.1");
+    folder.write("b.wav", "Sound 60.0");
+    let rate = TICKS as f32;
+    let reads = "(audio t.s (playhead t))";
+    let a = "(Sound a :file \"a.wav\")";
+    let track = format!("{a}\n(Timeline t (Track s (Clip a 0:00)))");
+    let read = read_in_an_island(&folder, &track, reads);
+    assert!(read == read_in_an_island(&folder, a, "(audio a)"));
+    let track = format!(
+        "{a}\n(Sound b :file \"b.wav\")\n\
+         (Timeline t (Track s (Clip a 0:00) (Clip b 0:00 :from 10 :fade-in 0.05)))"
+    );
+    let mut before = 0.0;
+    for (tick, [left, right]) in read_in_an_island(&folder, &track, reads) {
+        // In a tick they are 60 000 samples from each other, so what is heard says how loud each of them is.
+        let b = (left - tick as f32 * right / rate) / 60_000.0;
+        let a = right / rate - b;
+        let holds = tick < i128::from(TICKS / 20);
+        assert!(
+            if holds {
+                (0.0..1.001).contains(&a)
+            } else {
+                a.abs() < 1e-3
+            },
+            "{tick}: {a}"
+        );
+        assert!((before..1.001).contains(&b), "{tick}: {b} after {before}");
+        before = b - 1e-3;
+    }
+    assert!(before > 0.99);
 }
 
 /// STEREO-52, STEREO-54, STEREO-62: a voice goes on where a `pan` comes, moves or goes, and its factors from where they

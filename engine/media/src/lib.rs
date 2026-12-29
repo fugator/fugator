@@ -18,6 +18,7 @@ mod microphone;
 mod midi;
 mod mixer;
 mod pictures;
+mod places;
 mod plan;
 mod resample;
 mod sound;
