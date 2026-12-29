@@ -585,7 +585,6 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
 - `default that is no literal` (#435): a default of a parameter that is no literal;
 - `value of a broken operator` (#435): a Control whose numbers call an operator that has a finding, or in
   which something stands that no rule explains; the model computes it all the same;
-- `island-rasters` (#773): a size at the head of an island, in which the model finds errors though it stops there;
 - `hint for a swap` (#1057): a swap with a `Moved` that names one element of a `for-each` by its key (SWAP-42), one that
   names something for some calls of an operator only where an `every-when` calls this operator and nothing but the code of
   the operator differs in its body (SWAP-46), or two that bring different values to one name which the same tick computed:

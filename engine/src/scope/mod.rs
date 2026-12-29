@@ -1154,10 +1154,17 @@ impl Scoped {
         }
     }
 
-    /// Whether the node stands under `:init` in the head of an island.
+    /// Whether the node stands under `:init` or behind `:size` in the head of an island.
     pub(crate) fn is_in_a_head(&self, node: usize) -> bool {
-        let init = self.outside.head_at(node);
-        init.is_some_and(|init| node < self.ends[init])
+        let expression = self.outside.head_at(node);
+        expression.is_some_and(|of| node < self.ends[of])
+    }
+
+    /// Whether the node stands behind `:size` at the head of an island, where the checker of the model does not look at
+    /// the types (#1068).
+    pub(crate) fn is_in_a_size(&self, node: usize) -> bool {
+        let mut sizes = self.outside.islands.iter().filter_map(|of| of.size);
+        sizes.any(|of| (of..self.ends[of]).contains(&node))
     }
 
     /// Whether the node is the default of a parameter, which stands in the definition and not in

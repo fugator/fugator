@@ -106,7 +106,8 @@ impl<'a> Walk<'_, 'a> {
             outside.add("show", output);
         }
         let entries = island.inputs.iter().chain(&island.outputs);
-        outside.heads.extend(entries.filter_map(|entry| entry.init));
+        let inits = entries.filter_map(|entry| entry.init);
+        outside.heads.extend(inits.chain(island.size));
         outside.islands.push(island);
     }
 
