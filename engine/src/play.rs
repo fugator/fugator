@@ -35,7 +35,7 @@ use crate::island::{Clock, SECOND};
 use crate::kept;
 use crate::kernel::{By, Device};
 pub use crate::light::Falls;
-use crate::media::{Played, Samples};
+use crate::media::{Played, Samples, Stretch};
 use crate::medium::{Medium, Placed};
 use crate::message::Heard;
 use crate::mode::Mode;
@@ -338,6 +338,12 @@ pub trait Host {
     /// What has come in for tick `k` of `show`, in its order, once that tick is to begin (see
     /// [`begins_at`]); none ends the run before that tick.
     fn comes_in(&mut self, k: u64) -> Option<Vec<Incoming>>;
+
+    /// What the microphone of this name has heard for these ticks of an island in the clock of samples, a sample for each
+    /// of them (DEVICE-20); none where it is not open. The island computes them next.
+    fn hears(&mut self, _microphone: &str, _ticks: Stretch) -> Option<Vec<[f32; 2]>> {
+        None
+    }
 
     /// The run has taken a line in tick `k` of `show`, or it says why it goes on without it: what has come in, or
     /// what a device delivers of it.

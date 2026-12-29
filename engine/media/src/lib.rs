@@ -13,6 +13,7 @@ mod font;
 mod h264;
 mod hap;
 mod held;
+mod later;
 mod microphone;
 mod midi;
 mod mixer;
@@ -29,7 +30,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use fugator::media::{
-    Camera, Input, Instruments, Media, Microphone, Opened, Opening, Output, Sight, Speaker, Synth,
+    Camera, Input, Instruments, Media, Microphone, Opened, Opening, Output, SECOND, Sight, Speaker,
+    Synth,
 };
 use fugator::typeface::Face;
 
@@ -49,8 +51,8 @@ It reads
                      channels; also beside a film
   Font               TrueType and OpenType; what is written without one stands in Inter
 and play gives the sound of the program to its AudioOut, a device of this computer, and an AudioIn
-hears how loud it is at a microphone. A Camera sees with one of this computer, a MidiIn hears what
-is played on its instruments, and a MidiOut plays on one.";
+hears a microphone. A Camera sees with one of this computer, a MidiIn hears what is played on its
+instruments, and a MidiOut plays on one.";
 
 impl Media for Files {
     fn about(&self) -> &'static str {
@@ -108,6 +110,12 @@ fn guarded<T>(does: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
 
 fn locked<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
     of.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// These units of show time in seconds.
+fn seconds(units: i128) -> f64 {
+    let whole = units.div_euclid(SECOND);
+    whole as f64 + units.rem_euclid(SECOND) as f64 / SECOND as f64
 }
 
 /// When the program read something: by the clock, in which tick of `show`, and after how many of them the island that read

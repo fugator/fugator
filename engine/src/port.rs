@@ -26,6 +26,7 @@ use crate::device::{self, CONTENT, Declaration, Sink, Sounding};
 use crate::earlier::{self, Before, Mail, Offsets, Reader, Reads, Times};
 use crate::effect::Goal;
 use crate::finite::is_finite;
+use crate::heard::Heard;
 use crate::island::{Clock, Island};
 use crate::kernel::{Blocks, By};
 use crate::late::Stands;
@@ -576,6 +577,8 @@ pub(crate) struct Post {
     sent: u64,
     /// The reads of events that have run on the sample clock, each with who computed it.
     heard: RefCell<HashSet<(Owner, usize)>>,
+    /// What the microphones have heard for the ticks to come.
+    pub(crate) microphones: Heard,
     /// The devices, as [`Sources::devices`] has them.
     opened: Vec<Opened>,
     /// What the `Stored` hold.
@@ -625,6 +628,7 @@ impl Post {
             mixed: HashSet::new(),
             sent: 0,
             heard: RefCell::default(),
+            microphones: Heard::default(),
             opened: opened.collect(),
             store: Store::default(),
             pictures: RefCell::default(),
@@ -1356,6 +1360,45 @@ impl Turn<'_> {
         Ok(found)
     }
 
+    /// The last message of an output that brings values which this tick or one before it reads; of these, those for which
+    /// this holds arrive like events.
+    fn arrived(&self, output: usize, is_event: impl Fn(&Letter) -> bool) -> Option<&Letter> {
+        let has_arrived = |letter: &&Letter| {
+            // Nothing stands behind an `:offset` here, so it does not stop.
+            let mail = Mail {
+                offset: is_event(letter).then_some(""),
+                ..Mail::VALUES
+            };
+            let tick = self.reader().arrival(&mail, letter.times());
+            tick.is_ok_and(|tick| tick <= self.k.into())
+        };
+        self.post.letters[output].iter().rev().find(has_arrived)
+    }
+
+    /// Whether this device is there for the tick (DEVICE-52).
+    fn is_there(&self, scoped: &Scoped, device: usize) -> bool {
+        let of = scoped.outside.sources.devices[device].there;
+        let last = self.arrived(of, |_| false);
+        last.map_or(self.post.opened[device].there, |letter| {
+            letter.value == Value::Bool(true)
+        })
+    }
+
+    /// The sample that this tick reads of a microphone, if this output brings those of one that hears (DEVICE-20). One
+    /// that is gone for the program is silent (DEVICE-43), and as events there is none, as nobody sends one (PORT-03).
+    fn hears_now(&self, scoped: &Scoped, read: &Read, output: usize) -> Option<Value> {
+        let Owner::Device(device) = scoped.outside.outputs[output].owner else {
+            return None;
+        };
+        if read.events {
+            return None;
+        }
+        let is_stereo = matches!(self.elements[output], Some(Declared::Vector(_)));
+        let heard = &self.post.microphones;
+        let sample = heard.at(self.owner, output, self.k, is_stereo);
+        sample.filter(|_| self.is_there(scoped, device))
+    }
+
     /// What the tick reads from a port, none where that is the start value (PORT-04, PORT-05) or the picture of a camera
     /// that has brought none yet.
     pub(crate) fn read(
@@ -1367,6 +1410,9 @@ impl Turn<'_> {
     ) -> Result<Option<Column>, &'static str> {
         let output = read.output.expect("the checker saw the output");
         let of = &scoped.outside.outputs[output];
+        if let Some(sample) = self.hears_now(scoped, read, output) {
+            return Ok(Some(Column::of(&sample, active, &[])));
+        }
         let letters = &self.post.letters[output];
         let mail = Mail {
             sender: scoped.outside.name_of(of.owner),
@@ -1542,32 +1588,18 @@ impl Turn<'_> {
     ) -> Result<Value, &'static str> {
         let of = &scoped.outside.sources.devices[device];
         let Opened {
-            there,
-            since,
-            ref loaded,
+            since, ref loaded, ..
         } = self.post.opened[device];
-        let last = |output: usize| {
-            // Nothing stands behind an `:offset` here, so it does not stop.
-            let is_event =
-                |letter: &Letter| output == of.heard && matches!(letter.value, Value::Bool(true));
-            let arrived = |letter: &&Letter| {
-                let mail = Mail {
-                    offset: is_event(letter).then_some(""),
-                    ..Mail::VALUES
-                };
-                let tick = self.reader().arrival(&mail, letter.times());
-                tick.is_ok_and(|tick| tick <= self.k.into())
-            };
-            self.post.letters[output].iter().rev().find(arrived)
-        };
         let now = self.clock.time(self.k);
         // What was there when the run began, or with the swap that brought it, the source has read then (FILE-70, FILE-71,
         // MEDIA-02).
-        let heard = last(of.heard).map(|letter| now - letter.sent);
+        let is_event = |letter: &Letter| matches!(letter.value, Value::Bool(true));
+        let heard = self.arrived(of.heard, is_event);
+        let heard = heard.map(|letter| now - letter.sent);
         let heard = heard.or(loaded.as_ref().map(|_| now - since));
         Ok(match status {
             Status::Ok => {
-                let is_there = last(of.there).map_or(there, |l| l.value == Value::Bool(true));
+                let is_there = self.is_there(scoped, device);
                 let is_late = |t: i64| heard.is_none_or(|heard| heard > i128::from(t));
                 Value::Bool(is_there && !of.timeout(tree).is_some_and(is_late))
             }
@@ -1618,6 +1650,7 @@ fn a_message_for_a_version_to_come_takes_no_room() {
         mixed: HashSet::new(),
         sent: 0,
         heard: RefCell::default(),
+        microphones: Heard::default(),
         opened: Vec::new(),
         store: Store::default(),
         pictures: RefCell::default(),

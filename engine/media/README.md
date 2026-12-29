@@ -31,6 +31,7 @@ src/stream.rs       samples that an island computes, for the same device
 src/device.rs       the devices for sound of this computer
 src/speaker.rs      its outputs
 src/microphone.rs   its microphones, and what else gives sound to it
+src/later.rs        what a microphone hears, sample by sample for the islands that compute with it
 src/midi.rs         its instruments for MIDI, and what it plays on them
 src/camera.rs       its cameras: which way each delivers, and its pictures on the raster of the program
 src/held.rs         a device that stays on the thread that has opened it
@@ -145,9 +146,6 @@ How long a jump in a film takes, during which the last picture stands (FILE-06),
 - An `AudioOut` opens the device with the name behind `:device`, or the one of the system. Where it cannot have the
   `:rate`, it plays at its own. The program hears of a device that is not there or goes as of every other one
   (DEVICE-52), and it is tried again every second.
-- An `AudioIn` opens the device with the name behind `:device`, or the one of the system, in the same way. With
-  `:channels 1` it hears the first channel of a device that has more, with `:channels 2` the first two. One from which
-  nothing has come for three seconds, not even silence, is gone, also where the system does not say so (#823).
 - The samples that an island computes for an `AudioOut` (DEVICE-76) come as they are, if the device has the rate of the
   island and its clock runs as that of the computer; otherwise what lies between them is computed as for a file. For an
   island with less than some 500 samples a second that is rough, as it takes sixteen of them ahead.
@@ -162,6 +160,30 @@ How long a jump in a film takes, during which the last picture stands (FILE-06),
 - A sample beyond -1.0 or 1.0 is played as that (DEVICE-79), and one that is not finite is silence, with a fade before
   and behind it (DEVICE-98), on the left and on the right each for itself. With one channel that holds for the middle of
   both (DEVICE-78).
+
+## What it hears
+
+- An `AudioIn` opens the device with the name behind `:device`, or the one of the system, in the same way. With
+  `:channels 1` it hears the first channel of a device that has more, with `:channels 2` the first two. One from which
+  nothing has come for three seconds, not even silence, is gone, also where the system does not say so (#823).
+- An island in the clock of samples gets each sample of the device once and in its order, as it is where the rate of the
+  device is that of the island, and otherwise what lies between them, computed as for a file (DEVICE-20). What is no
+  number is silence. For an island with fewer samples in a second what is too high for it is taken out, down to one in
+  128 of the device; below that a little of it is left, as computing the rest would hold up the tick.
+- They come later than they were heard: by a tick of `show`, a block of the island, what the device brings at once, 256
+  samples if it can, and 4 milliseconds more. With a block of 256 samples that is some 25 milliseconds, and an
+  `AudioOut` adds what it needs itself. That is enough for a hall or a filter, and too much for someone who hears their own
+  voice through it. Islands with the same rate and the same block hear the same at the same time; one with a longer
+  block hears it later, and makes the others no later.
+- Where the device brings them later than ever before, or a tick is too early for them, the last ones are heard once
+  more, with a fade of 5 milliseconds, and from then on all come that much later. Where the clock of the device and that
+  of the computer part, they come up to a fifth of a percent faster or slower for some seconds now and then, too little
+  to hear, and then as they are again.
+- A tick that comes late finds what was heard meanwhile, of up to 10 seconds. Where the program stays behind by more than
+  a tenth of a second for four seconds and does not catch up, it goes on with what is heard now.
+- Where nothing comes for a twentieth of a second, the last sample fades out, and what comes then fades in; of what was
+  heard before nothing comes again. An island whose block lasts longer than that notices only a longer pause, as what it
+  hears is later, and goes over a shorter one without a fade.
 
 ## Instruments and cameras
 
