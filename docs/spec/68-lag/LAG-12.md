@@ -72,6 +72,19 @@ Ebenso `uhr`, die nach dem Swap bei 33 Millisekunden nur noch alle 50 rechnet. D
 (port uhr n)
 ```
 
+Wird der Swap abgelehnt, geht die alte Fassung weiter, und ihr letzter fälliger Tick ist der bei 42. Hier ginge der Zähler `z` verloren, und niemand bestätigt es. `main` zeigt ihn mal 100 und dazu, was es liest:
+
+```fuga clean value=100,200,300,442
+(defisland uhr :tick 120 :max-catchup 0.0 :out [(n Int :init 0)]
+  (send (round-int (* 1000.0 (seconds now))) -> n))
+(let [z (+ (prev z 0) 1)] (+ (* 100 z) (port uhr n)))
+;; @ 1 uhr :stands 0.0375
+;; === swap 2
+(defisland uhr :tick 20 :max-catchup 0.0 :out [(n Int :init 0)]
+  (send (round-int (* 1000.0 (seconds now))) -> n))
+(port uhr n)
+```
+
 Dieser letzte Tick liest, was bis zu ihm kam, auch wenn die Island es ohne den Swap erst später gelesen hätte. `ahn` sendet hier bei 0 die 1, und `uhr` liest sie in ihrem Tick bei 25:
 
 ```fuga clean value=0,0,0,1,1
@@ -100,6 +113,19 @@ Nimmt der Swap die Island heraus, rechnet sie diesen Tick auch noch, und `main` 
 ;; === swap 2
 (Stored zuletzt :type Int :else 0)
 (stored zuletzt)
+```
+
+Umgekehrt ist der letzte Tick der alten Fassung nicht mehr der letzte fällige, sobald in der neuen einer fällig ist. `uhr` rechnet hier erst alle 50 Millisekunden und nach dem Swap bei 67 alle 8. Sie steht von 42 bis 87, und danach sind der alte Tick bei 50 und neue von 67 bis 83 fällig. Sie rechnet nur den letzten von allen und dann den bei 92, zählt also von 1 auf 3:
+
+```fuga clean value=0,1,1,1,1,1,3
+(defisland uhr :tick 20 :max-catchup 0.0 :out [(n Int :init 0)]
+  (let [n (+ (prev n 0) 1)] (send n -> n)))
+(port uhr n)
+;; @ 5 uhr :stands 0.045
+;; === swap 4
+(defisland uhr :tick 120 :max-catchup 0.0 :out [(n Int :init 0)]
+  (let [n (+ (prev n 0) 1)] (send n -> n)))
+(port uhr n)
 ```
 
 Was die alte Fassung gelesen hat, liest die neue nicht noch einmal, auch wenn sie in einem anderen Takt rechnet. Das eine Go zählt einmal:
