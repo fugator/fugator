@@ -24,6 +24,10 @@ AUF EINEN KÖRPER PROJIZIEREN
   „projector“ den Bildschirm des Projektors wählen: Er zeigt sofort, was man zieht. „test grid on the wall“ zeigt dort
   ein Gitter zum Einmessen. Die Punkte stehen in einer Datei daneben, malen.mapping.json für malen.fuga; das
   Programm ändert sich dadurch nicht.
+  Mehrere Projektoren: Unten in derselben Liste weitere Bildschirme wählen. Hat das Programm mehrere Ausgänge, bekommt
+  jeder Projektor einen davon, sonst zeigen alle dasselbe Bild. Welcher was zeigt, wählt man in der Zeile des Projektors.
+  Damit zwei sich ein breites Bild teilen: im Reiter „mapping“ auf „side by side“ klicken. Jeder bekommt seinen Teil,
+  und wo sie sich überdecken, wird die Kante weich. Danach die Ecken an der Wand zurechtziehen.
 
 ÄNDERN
   Eine Datei aus beispiele mit dem Editor öffnen, eine Zahl ändern, speichern: Das Bild läuft als das neue Programm

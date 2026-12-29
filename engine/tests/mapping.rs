@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use fugator::mapping::{CELLS, Mapping, Point, Side, Surface, beside};
+use fugator::mapping::{Beam, CELLS, Mapping, Point, Side, Surface, beside};
 
 const NEAR: f64 = 1e-5;
 
@@ -210,7 +210,9 @@ fn mapping() -> Mapping {
     bent.is_divided([2, 3]);
     bent.puts(Side::Wall, 4, [1.0 / 3.0, 0.3]);
     mapping.change("main", |of| of.extend([surface(), bent]));
-    let quoted = Surface::middle("\"links\"\nä".to_string());
+    let mut quoted = Surface::middle("\"links\"\nä".to_string());
+    quoted.is_soft([0.0, 0.15, 0.0, 1.0 / 3.0]);
+    quoted.is_curved(1.8);
     mapping.change("wand", |of| of.push(quoted));
     mapping
 }
@@ -263,6 +265,25 @@ fn nobody_reads_what_is_none() {
         Mapping::read(&good).unwrap().surfaces("main"),
         [Surface::whole("a".to_string())]
     );
+    // What a file says besides may be missing, as in one from before there was a soft edge, but not be wrong.
+    let with = |more: &str| {
+        let last = format!("{none}}}");
+        good.replace(&last, &format!("{none}, {more}}}"))
+    };
+    let mut soft = Surface::whole("a".to_string());
+    soft.is_soft([0.0, 0.25, 0.0, 0.0]);
+    soft.is_curved(2.4);
+    let says = with(r#""soft": [0, 0.25, 0, 0], "curve": 2.4"#);
+    assert_eq!(Mapping::read(&says).unwrap().surfaces("main"), [soft]);
+    for bad in [
+        r#""soft": [0, 0.25, 0]"#,
+        r#""soft": [0, 2, 0, 0]"#,
+        r#""soft": 0.25"#,
+        r#""curve": 0"#,
+        r#""curve": "2.2""#,
+    ] {
+        assert_eq!(Mapping::read(&with(bad)), None, "{bad}");
+    }
     let too_many = format!("[{}, 1]", CELLS + 1);
     for bad in [
         of("1", square, square, "[1, 1]", none),
@@ -353,4 +374,173 @@ fn what_others_changed_is_taken_over() {
     let mut mine = of(&[("a", "2"), ("b", "1"), ("d", "1")]);
     mine.takes_over(&kept, &of(&[("a", "3"), ("b", "4"), ("c", "5")]));
     assert_eq!(mine, of(&[("a", "2"), ("b", "4"), ("c", "5")]));
+}
+
+/// How much light of the picture lies at this place of it, with the surfaces of these projectors.
+fn light(mapping: &Mapping, beams: &[String], at: Point) -> f64 {
+    let surfaces = beams.iter().flat_map(|of| mapping.surfaces(of));
+    let there = surfaces.filter_map(|surface| {
+        let [first, _, last, _] = surface.corners(Side::Picture);
+        let within = [0, 1].map(|k| (at[k] - first[k]) / (last[k] - first[k]));
+        let is_there = within.iter().all(|of| (0.0..=1.0).contains(of));
+        is_there.then(|| surface.light(within))
+    });
+    there.sum()
+}
+
+/// Where the parts of two projectors overlap, both together are as bright as one, and beside that each is by itself.
+#[test]
+fn soft_edges_add_up_to_the_whole() {
+    let screens = [[1920, 1080], [1280, 800], [1920, 1200]];
+    for count in 1..=3 {
+        for overlap in [0.0, 0.15, 0.5] {
+            let parts = Surface::side_by_side([3840, 1080], &screens[..count], overlap);
+            assert_eq!(parts.len(), count);
+            let mut mapping = Mapping::default();
+            let beams: Vec<String> = (1..=count)
+                .map(|number| {
+                    let output = "wand".to_string();
+                    Beam { output, number }.to_string()
+                })
+                .collect();
+            for (beam, part) in beams.iter().zip(&parts) {
+                mapping.change(beam, |of| of.push(part.clone()));
+            }
+            for k in 0..200 {
+                // Beside the places where one ends, which count for both or for none.
+                let at = [(f64::from(k) + 0.37) / 200.0, 0.4];
+                let light = light(&mapping, &beams, at);
+                assert!(
+                    (light - 1.0).abs() < 1e-4,
+                    "{count} {overlap} {at:?} {light}"
+                );
+            }
+            // Working out the edges from how the parts lie gives the same again.
+            let before = mapping.clone();
+            mapping.softens(&beams);
+            for beam in &beams {
+                let soft = |of: &Mapping| of.surfaces(beam)[0].soft();
+                let (a, b) = (soft(&before), soft(&mapping));
+                assert!((0..4).all(|k| (a[k] - b[k]).abs() < 1e-5), "{a:?} {b:?}");
+            }
+            // An edge goes along with its part of the picture, as for a projector that hangs upside down or stands behind
+            // the wall.
+            let turns = |of: &mut Surface| (0..2).for_each(|_| of.turns());
+            let changes: [fn(&mut Surface); 2] = [turns, Surface::mirrors];
+            for changes in changes {
+                let mut mapping = before.clone();
+                for beam in &beams {
+                    mapping.change(beam, |of| changes(&mut of[0]));
+                }
+                for k in 0..200 {
+                    let light = light(&mapping, &beams, [(f64::from(k) + 0.37) / 200.0, 0.4]);
+                    assert!((light - 1.0).abs() < 1e-4, "{count} {overlap} {light}");
+                }
+            }
+        }
+    }
+}
+
+/// An edge is soft where a surface of another projector goes on, also above and below and on one that is turned or
+/// mirrored, and hard everywhere else.
+#[test]
+fn only_what_goes_on_elsewhere_is_soft() {
+    let lies = |x: [f64; 2], y: [f64; 2]| {
+        let mut surface = Surface::whole("a".to_string());
+        for (k, at) in [[x[0], y[0]], [x[1], y[0]], [x[1], y[1]], [x[0], y[1]]]
+            .into_iter()
+            .enumerate()
+        {
+            assert!(surface.puts(Side::Picture, k, at));
+        }
+        surface
+    };
+    let beams = ["a", "a 2"].map(str::to_string);
+    let soft = |first: &Surface, second: &Surface| {
+        let mut mapping = Mapping::default();
+        mapping.change("a", |of| of.push(first.clone()));
+        mapping.change("a 2", |of| of.push(second.clone()));
+        mapping.softens(&beams);
+        beams.each_ref().map(|of| mapping.surfaces(of)[0].soft())
+    };
+    let above = lies([0.0, 1.0], [0.0, 0.6]);
+    let below = lies([0.0, 1.0], [0.4, 1.0]);
+    let third = 0.333333;
+    let expected = [[0.0, 0.0, third, 0.0], [third, 0.0, 0.0, 0.0]];
+    assert_eq!(soft(&above, &below), expected);
+    let mut turned = below.clone();
+    turned.turns();
+    // The upper side of the picture stands at its right side now.
+    assert_eq!(soft(&above, &turned)[1], [0.0, third, 0.0, 0.0]);
+    let (left, mut right) = (lies([0.0, 0.6], [0.0, 1.0]), lies([0.4, 1.0], [0.0, 1.0]));
+    right.mirrors();
+    assert_eq!(soft(&left, &right)[1], [0.0, third, 0.0, 0.0]);
+    // One lies in the other, or elsewhere.
+    let middle = lies([0.3, 0.7], [0.0, 1.0]);
+    let whole = Surface::whole("a".to_string());
+    assert_eq!(soft(&whole, &middle), [[0.0; 4]; 2]);
+    let (first, last) = (lies([0.0, 0.4], [0.0, 1.0]), lies([0.6, 1.0], [0.0, 1.0]));
+    assert_eq!(soft(&first, &last), [[0.0; 4]; 2]);
+}
+
+/// The triangles of a soft edge say how much light goes there, also between their points: nowhere they are off by what
+/// one would see. Beside it all of the light does.
+#[test]
+fn the_triangles_fade_as_the_edge_does() {
+    let mut surface = Surface::whole("a".to_string());
+    assert!(surface.tiles().signals.iter().all(|of| *of == 1.0));
+    surface.is_soft([0.0, 0.2, 0.0, 0.7]);
+    let tiles = surface.tiles();
+    assert_eq!(tiles.signals.len(), tiles.points.len());
+    let light = |signal: f32| f64::from(signal).powf(surface.curve());
+    for [a, b, _] in tiles.triangles() {
+        let [at, to] = [a, b].map(|k| tiles.points[k][0]);
+        if at[1] != to[1] {
+            continue;
+        }
+        for part in [0.25, 0.5, 0.75] {
+            let there = surface.light([at[0] + part * (to[0] - at[0]), at[1]]);
+            let [a, b] = [a, b].map(|k| tiles.signals[k]);
+            let drawn = light(a + part as f32 * (b - a));
+            assert!((there - drawn).abs() < 0.004, "{at:?}: {there} {drawn}");
+        }
+    }
+}
+
+/// The parts of the picture stand on their screens without being pulled, as large as they fit.
+#[test]
+fn parts_keep_their_form() {
+    for picture in [[3840, 1080], [1000, 1000]] {
+        let screens = [[1920, 1080], [1024, 768]];
+        let parts = Surface::side_by_side(picture, &screens, 0.2);
+        for (part, screen) in parts.iter().zip(screens) {
+            let sides = |side: Side| {
+                let [first, _, last, _] = part.corners(side);
+                [last[0] - first[0], last[1] - first[1]]
+            };
+            // How large the picture lies on that screen by itself, in pixels.
+            let [w, h] = [0, 1].map(|k| f64::from(screen[k]) / f64::from(picture[k]));
+            let lies = picture.map(|of| f64::from(of) * w.min(h));
+            let (from, to) = (sides(Side::Picture), sides(Side::Wall));
+            let seen = [0, 1].map(|k| to[k] * lies[k]);
+            let slim = |of: [f64; 2]| of[0] / of[1];
+            let own = slim([0, 1].map(|k| from[k] * f64::from(picture[k])));
+            assert!((slim(seen) - own).abs() < 1e-3 * own);
+            let fills = [0, 1].map(|k| seen[k] / f64::from(screen[k]));
+            let most = fills[0].max(fills[1]);
+            assert!((most - 1.0).abs() < 1e-3, "{fills:?}");
+        }
+    }
+}
+
+/// A projector that throws an output once more has a name of its own, which no output has.
+#[test]
+fn each_projector_has_a_name() {
+    for (output, number, name) in [("wand", 1, "wand"), ("wand", 2, "wand 2")] {
+        let output = output.to_string();
+        let beam = Beam { output, number };
+        assert_eq!(beam.to_string(), name);
+        assert_eq!(Beam::read(name), beam);
+    }
+    assert_eq!(Beam::read("wand 1"), Beam::of("wand 1"));
 }

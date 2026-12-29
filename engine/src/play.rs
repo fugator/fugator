@@ -328,6 +328,10 @@ pub trait Host {
     /// is gone, but for those that the version before had the same: they are as they were.
     fn opens(&mut self, _devices: &[Peripheral]) {}
 
+    /// The names of the outputs for a picture that the program has which begins, or the version that has taken the place of
+    /// another one (DEVICE-72, DEVICE-73).
+    fn shows_at(&mut self, _outputs: &[String]) {}
+
     /// The version that is to come reads the files of these sources or, in the beginning, the program. A source that
     /// goes on from the version before is none of them. In the beginning that can be said for the version that has broken
     /// off and then for the program: a source that is there only the first time goes on as it was read for that one.

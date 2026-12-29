@@ -6,11 +6,13 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 
+use egui::containers::menu::{MenuButton, MenuConfig};
 use egui::{
-    Align, Color32, Context, CursorIcon, Event, Frame, Key, LayerId, Layout, Pos2, Rect, RichText,
-    Sense, Ui, Vec2,
+    Align, Color32, Context, CursorIcon, Event, Frame, Key, LayerId, Layout, PopupCloseBehavior,
+    Pos2, Rect, RichText, Sense, Ui, Vec2,
 };
 use fugator::command::{At, LOSS, Placed, Reason, Shown, State, Told};
+use fugator::mapping::Beam;
 use fugator::movable::{Control, Movable};
 use fugator::picture::Picture;
 use fugator::project::Project;
@@ -21,7 +23,7 @@ use fugator::{Program, Size, Value};
 
 use crate::areas::{Area, Areas};
 use crate::log::Log;
-use crate::mapping::{MEASURES, Mapper};
+use crate::mapping::{MEASURES, Mapper, Wall};
 use crate::paint::PICTURE;
 use crate::performer::{Latest, News};
 use crate::sheet::Sheet;
@@ -49,8 +51,12 @@ pub enum Asked {
     Programs,
     /// The program is to begin anew, as its files are now.
     Again,
-    /// The picture is to be seen there, too, or only here.
-    On(Option<Onto>),
+    /// A picture is to be seen there, too.
+    On(Onto),
+    /// The projector with this number is to throw this.
+    Throws(usize, Beam),
+    /// The projector with this number is to go, or all of them.
+    Back(Option<usize>),
 }
 
 /// Where else the picture can be seen.
@@ -62,16 +68,63 @@ pub enum Onto {
     Screen(String),
 }
 
-/// The screens beside the one with the desk, and the picture there.
+/// The screens beside the one with the desk, and the pictures there.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Elsewhere {
+    /// Those on which no picture is to be seen yet.
     pub screens: Vec<String>,
-    /// Where the picture is to be seen now.
-    pub on: Option<Onto>,
+    pub projectors: Vec<Projected>,
+}
+
+/// A window with a picture on a projector or another screen.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Projected {
+    /// Its number, by which one speaks of it.
+    pub id: usize,
+    pub on: Onto,
+    /// What it throws; none as long as that is not known.
+    pub beam: Option<Beam>,
+    /// How large it is, in pixels.
+    pub size: [u32; 2],
     /// How many pictures were shown there within the last second.
     pub rate: usize,
     /// Whether that screen is not there just now.
     pub is_gone: bool,
+}
+
+impl Elsewhere {
+    /// What stands on the button that leads there.
+    fn says(&self) -> String {
+        let rates = self.projectors.iter().map(|of| of.rate.to_string());
+        let rates = rates.collect::<Vec<_>>().join(", ");
+        match self.projectors.len() {
+            0 => "projector".to_string(),
+            1 => format!("projector: {rates} pictures a second"),
+            count => format!("{count} projectors: {rates} pictures a second"),
+        }
+    }
+
+    /// What this projector can throw of these outputs: each of them, what others throw, and of each output one part more
+    /// that no other one throws yet.
+    fn beams(&self, of: &Projected, outputs: &[String]) -> Vec<Beam> {
+        let others = self.projectors.iter().filter(|other| other.id != of.id);
+        let thrown: Vec<&Beam> = others.filter_map(|other| other.beam.as_ref()).collect();
+        let mut all = Vec::new();
+        for output in outputs {
+            let mut numbered = (1..).map(|number| Beam {
+                output: output.clone(),
+                number,
+            });
+            all.push(Beam::of(output));
+            all.extend(numbered.find(|of| !thrown.contains(&of)));
+        }
+        let own = of.beam.iter().chain(thrown);
+        all.extend(own.filter(|of| outputs.contains(&of.output)).cloned());
+        let place = |of: &Beam| outputs.iter().position(|output| *output == of.output);
+        all.sort_by_key(|of| (place(of), of.number));
+        all.dedup();
+        all
+    }
 }
 
 /// The desk of a program.
@@ -109,6 +162,12 @@ pub struct Desk {
     devices: Vec<(String, State)>,
     has_ended: bool,
     latest: Option<Seen>,
+    /// The outputs for a picture that the program has.
+    outputs: Vec<String>,
+    /// The one whose picture one sees; none before the program gave one.
+    output: Option<String>,
+    /// What one has chosen to see in the place of what the program gives first.
+    beam: Option<Beam>,
     /// How large the picture is that is to be seen, in texels.
     picture: Option<[u32; 2]>,
     /// Where it stands in the window, and in which layer of that; none while another area lies over it.
@@ -310,6 +369,9 @@ impl Desk {
             devices: Vec::new(),
             has_ended: false,
             latest: None,
+            outputs: Vec::new(),
+            output: None,
+            beam: None,
             picture: None,
             stands: None,
             is_alone: false,
@@ -335,20 +397,77 @@ impl Desk {
 
     /// The picture is that of this output; none before the program gave one.
     pub fn is_of(&mut self, output: Option<String>) {
-        self.mapper.is_of(output);
+        let (name, output) = match &self.beam {
+            Some(beam) => (Some(beam.to_string()), Some(beam.output.clone())),
+            None => (output.clone(), output),
+        };
+        self.mapper.is_of(name);
+        self.output = output.or(self.output.take());
     }
 
-    /// What a projector throws of the picture. While `Panic` is on that is no test grid either (CUE-49).
-    pub fn thrown(&self) -> Thrown {
-        match self.is_dark() {
-            true => self.mapper.thrown().without_a_grid(),
-            false => self.mapper.thrown().clone(),
+    /// The output whose picture one sees; none before the program gave one.
+    pub fn output(&self) -> Option<&str> {
+        self.output.as_deref()
+    }
+
+    /// The output that one has chosen to see here; none for the one that the program gives something first.
+    pub fn turned_to(&self) -> Option<&str> {
+        self.beam.as_ref().map(|of| of.output.as_str())
+    }
+
+    /// Shows this from now on.
+    fn turns_to(&mut self, beam: Beam) {
+        if self.output.as_ref() != Some(&beam.output) {
+            // What stands there is that of the other one.
+            self.picture = None;
+        }
+        self.beam = Some(beam);
+        self.is_of(None);
+    }
+
+    /// The names of the outputs for a picture that the program has; none as long as nobody knows them.
+    pub fn outputs(&self) -> &[String] {
+        &self.outputs
+    }
+
+    /// What there is beside the mapping that one sees.
+    fn wall(&self) -> Wall {
+        let thrown = self.elsewhere.projectors.iter();
+        let mut thrown: Vec<(Beam, [u32; 2])> = thrown
+            .filter_map(|of| Some((of.beam.clone()?, of.size)))
+            .collect();
+        thrown.sort_by(|a, b| a.0.cmp(&b.0));
+        thrown.dedup_by(|a, b| a.0 == b.0);
+        let mut beams: Vec<Beam> = Vec::new();
+        for output in &self.outputs {
+            beams.push(Beam::of(output));
+            let of_it = thrown.iter().filter(|(of, _)| of.output == *output);
+            beams.extend(of_it.map(|(of, _)| of.clone()).filter(|of| of.number > 1));
+        }
+        let is_seen = |of: &Beam| Some(&of.output) == self.output.as_ref();
+        thrown.retain(|(of, _)| is_seen(of));
+        Wall {
+            beams,
+            shared: thrown,
         }
     }
 
-    /// The same for a projector; none as long as nobody knows which output the picture is of.
-    pub fn throws(&self) -> Option<Thrown> {
-        self.mapper.knows_its_output().then(|| self.thrown())
+    /// What a projector throws of the picture that one sees.
+    pub fn thrown(&self) -> Thrown {
+        self.in_the_light(self.mapper.thrown().clone())
+    }
+
+    /// What this projector throws.
+    pub fn throws(&self, beam: &Beam) -> Thrown {
+        self.in_the_light(self.mapper.throws(beam))
+    }
+
+    /// While `Panic` is on nobody sees a test grid either (CUE-49).
+    fn in_the_light(&self, thrown: Thrown) -> Thrown {
+        match self.is_dark() {
+            true => thrown.without_a_grid(),
+            false => thrown,
+        }
     }
 
     fn is_dark(&self) -> bool {
@@ -420,6 +539,15 @@ impl Desk {
     /// Where else the picture can be seen, and is.
     pub fn is_elsewhere(&mut self, elsewhere: Elsewhere) {
         self.elsewhere = elsewhere;
+        // Nobody sees any more where a further part of the picture goes once its projector is closed.
+        let thrown = |of: &Beam| {
+            let mut projectors = self.elsewhere.projectors.iter();
+            projectors.any(|projector| projector.beam.as_ref() == Some(of))
+        };
+        let first = self.beam.as_ref().filter(|of| of.number > 1 && !thrown(of));
+        if let Some(first) = first.map(|of| Beam::of(&of.output)) {
+            self.turns_to(first);
+        }
     }
 
     /// Where a place of the window lies on the picture, or beside it; none while no picture is to be seen, or where the
@@ -568,6 +696,13 @@ impl Desk {
         // What breaks down in here breaks down in the performance, too, which says so.
         let movable = AssertUnwindSafe(|| Movable::of(&Program { text, size }, &faces));
         let movable = catch_unwind(movable).ok().flatten().unwrap_or_default();
+        if !movable.outputs.is_empty() {
+            self.outputs = movable.outputs;
+            // It shows again what the program gives, where that has no such output any more.
+            let outputs = &self.outputs;
+            let is_there = |of: &Beam| outputs.contains(&of.output);
+            self.beam = self.beam.take().filter(is_there);
+        }
         let mut before = std::mem::take(&mut self.faders);
         let faders = movable.controls.into_iter().map(|control| {
             let stood = before.iter().position(|of| of.control.name == control.name);
@@ -643,7 +778,13 @@ impl Desk {
                     }
                 }
                 Area::Picture => self.sees(ui),
-                Area::Mapping => self.mapper.show(self.picture, ui),
+                Area::Mapping => {
+                    let wall = self.wall();
+                    if let Some(beam) = self.mapper.show(self.picture, &wall, ui) {
+                        self.turns_to(beam);
+                        ui.ctx().request_repaint();
+                    }
+                }
                 Area::Controls => self.moves(ui, &mut asked),
                 Area::Log => goes = self.log.show(ui),
             });
@@ -659,6 +800,21 @@ impl Desk {
 
     /// The picture, as large as it fits, over black, or the value of a program that has none.
     fn sees(&mut self, ui: &mut Ui) {
+        if self.outputs.len() > 1 && !self.is_alone {
+            let mut chosen = None;
+            ui.horizontal_wrapped(|ui| {
+                for output in &self.outputs {
+                    let is_seen = self.output.as_ref() == Some(output);
+                    if ui.selectable_label(is_seen, output).clicked() && !is_seen {
+                        chosen = Some(Beam::of(output));
+                    }
+                }
+            });
+            if let Some(beam) = chosen {
+                self.turns_to(beam);
+                ui.ctx().request_repaint();
+            }
+        }
         let place = ui.available_rect_before_wrap();
         ui.painter().rect_filled(place, 0.0, Color32::BLACK);
         if let Some(size) = self.picture {
@@ -672,6 +828,7 @@ impl Desk {
             }
             self.stands = Some((place, ui.layer_id()));
         } else if let Some(shown) = self.latest.as_ref().map(|of| &of.shown)
+            && self.beam.is_none()
             && let Some(value) = shown.value.as_ref().filter(|_| !shown.is_dark)
         {
             let value = RichText::new(value).monospace().size(24.0);
@@ -751,9 +908,11 @@ impl Desk {
                 explains(&format!("{} {}", of.says, of.more), ui);
             }
         }
-        if let (Some(Onto::Screen(screen)), true) = (&self.elsewhere.on, self.elsewhere.is_gone) {
-            let says = format!("{screen} is gone: the picture is there again when it comes back");
-            ui.colored_label(yellow, says);
+        for of in self.elsewhere.projectors.iter().filter(|of| of.is_gone) {
+            if let Onto::Screen(screen) = &of.on {
+                let says = "is gone: the picture is there again when it comes back";
+                ui.colored_label(yellow, format!("{screen} {says}"));
+            }
         }
         if self.has_ended {
             ui.horizontal_wrapped(|ui| {
@@ -814,23 +973,11 @@ impl Desk {
                 if ui.button("programs").clicked() {
                     asked.push(Asked::Programs);
                 }
-                let called = match (&self.elsewhere.on, self.elsewhere.rate) {
-                    (None, _) => "projector".to_string(),
-                    (Some(_), rate) => format!("projector: {rate} pictures a second"),
-                };
-                ui.menu_button(called, |ui| {
-                    let screens = self.elsewhere.screens.iter().cloned();
-                    let screens = screens.map(|of| (of.clone(), Some(Onto::Screen(of))));
-                    let own = ("a window of its own".to_string(), Some(Onto::Window));
-                    let here = ("only in this window".to_string(), None);
-                    for (says, on) in screens.chain([own, here]) {
-                        let is_it = on == self.elsewhere.on;
-                        if ui.selectable_label(is_it, says).clicked() {
-                            asked.push(Asked::On(on));
-                            ui.close();
-                        }
-                    }
-                });
+                // One can say of several projectors what they throw before one goes on.
+                let stays = MenuConfig::new();
+                let stays = stays.close_behavior(PopupCloseBehavior::CloseOnClickOutside);
+                let button = MenuButton::new(self.elsewhere.says()).config(stays);
+                button.ui(ui, |ui| self.projects(ui, asked));
                 if areas.text().is_some() && ui.button("areas as at first").clicked() {
                     areas.reset();
                 }
@@ -838,6 +985,44 @@ impl Desk {
             });
         });
         ui.add_space(2.0);
+    }
+}
+
+impl Desk {
+    /// The projectors that there are, with what each throws, and the screens on which one more can be.
+    fn projects(&self, ui: &mut Ui, asked: &mut Vec<Asked>) {
+        let projectors = &self.elsewhere.projectors;
+        for of in projectors {
+            ui.horizontal(|ui| {
+                ui.strong(match &of.on {
+                    Onto::Screen(screen) => screen,
+                    Onto::Window => "a window",
+                });
+                for beam in self.elsewhere.beams(of, &self.outputs) {
+                    let is_it = of.beam.as_ref() == Some(&beam);
+                    if ui.selectable_label(is_it, beam.to_string()).clicked() && !is_it {
+                        asked.push(Asked::Throws(of.id, beam));
+                    }
+                }
+                if ui.button("close").clicked() {
+                    asked.push(Asked::Back(Some(of.id)));
+                }
+            });
+        }
+        if !projectors.is_empty() {
+            ui.separator();
+        }
+        let screens = self.elsewhere.screens.iter().cloned();
+        let screens = screens.map(|of| (of.clone(), Asked::On(Onto::Screen(of))));
+        let own = ("a window of its own".to_string(), Asked::On(Onto::Window));
+        let here = ("only in this window".to_string(), Asked::Back(None));
+        let here = (!projectors.is_empty()).then_some(here);
+        for (says, on) in screens.chain([own]).chain(here) {
+            if ui.selectable_label(false, says).clicked() {
+                asked.push(on);
+                ui.close();
+            }
+        }
     }
 }
 

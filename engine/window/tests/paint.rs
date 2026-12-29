@@ -215,10 +215,10 @@ fn a_projector_shows_the_mapping() {
         let surfaces = [half.clone()];
         assert!(lies_at(&shows(&Thrown::default()), &of, [0, 0]));
         assert_eq!(
-            shows(&Thrown::of(&surfaces, false, None)),
+            shows(&Thrown::of("wand", &surfaces, false, None)),
             thrown(&gpu, &of, &surfaces)
         );
-        let grid = shows(&Thrown::of(&surfaces, true, None));
+        let grid = shows(&Thrown::of("wand", &surfaces, true, None));
         let lit = grid.chunks(4).enumerate().filter(|(_, of)| of[0] > 0);
         let (left, right): (Vec<_>, Vec<_>) =
             lit.partition(|(k, _)| k % (SIZE[0] as usize) < SIZE[0] as usize / 2 + 3);
@@ -292,7 +292,7 @@ fn thrown(gpu: &Gpu, of: &Picture, surfaces: &[Surface]) -> Vec<u8> {
     let output = context.run_ui(input, |ui| {
         ui.painter()
             .rect_filled(everywhere, 0.0, egui::Color32::BLACK);
-        Thrown::of(surfaces, false, None).paint(ui.painter(), everywhere);
+        Thrown::of("wand", surfaces, false, None).paint(ui.painter(), everywhere);
     });
     let mut output = output;
     let primitives = context.tessellate(output.shapes, output.pixels_per_point);
@@ -423,6 +423,52 @@ fn a_gpu_that_is_gone_stops_nothing() {
             painter.paint(target, &primitives);
             // The window does not wait for what never comes.
             assert!(!painter.is_busy(Duration::from_secs(5)));
+        }
+    }
+}
+
+/// Two projectors whose parts of a picture overlap: what each throws of it is as much darker there that both together give
+/// the light of the picture, as far as 255 steps can say it, everywhere and with the curve that the projectors have.
+#[test]
+fn the_light_of_two_projectors_adds_up() {
+    let grey = |light: f32| {
+        let texels = Texels::Float(vec![light; (SIZE[0] * SIZE[1]) as usize]);
+        let size = SIZE.to_vec();
+        Picture::of(&Value::Raster { size, texels }).unwrap()
+    };
+    for gpu in Gpu::all() {
+        for (light, curve) in [(1.0, 2.2), (0.3, 2.2), (0.6, 1.8)] {
+            let mut parts = [[0.0, 0.6], [0.4, 1.0]].map(|[first, last]| {
+                let mut part = Surface::whole("a".to_string());
+                // In the picture the corners go around, and on the wall row by row.
+                for (side, below) in [(Side::Picture, [3, 2]), (Side::Wall, [2, 3])] {
+                    for (x, corners) in [(first, [0, below[0]]), (last, [1, below[1]])] {
+                        assert!(part.puts(side, corners[0], [x, 0.0]));
+                        assert!(part.puts(side, corners[1], [x, 1.0]));
+                    }
+                }
+                part.is_curved(curve);
+                part
+            });
+            let wide = 0.2 / 0.6;
+            parts[0].is_soft([0.0, wide, 0.0, 0.0]);
+            parts[1].is_soft([0.0, 0.0, 0.0, wide]);
+            let of = grey(light);
+            let whole = thrown(&gpu, &of, &[Surface::whole("a".to_string())]);
+            let [left, right] = parts.map(|part| thrown(&gpu, &of, &[part]));
+            let light = |signal: u8| (f64::from(signal) / 255.0).powf(curve);
+            for (k, whole) in whole.iter().enumerate().filter(|(k, _)| k % 4 < 3) {
+                let both = light(left[k]) + light(right[k]);
+                let signal = 255.0 * both.powf(curve.recip());
+                let off = (signal - f64::from(*whole)).abs();
+                assert!(
+                    off < 2.5,
+                    "{}: {} and {}, not {whole}",
+                    k / 4,
+                    left[k],
+                    right[k]
+                );
+            }
         }
     }
 }

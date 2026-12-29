@@ -16,8 +16,8 @@ const FIELDS: usize = 8;
 /// Into how many pieces each of its lines is cut.
 const PIECES: usize = 32;
 
-/// At how many places it is drawn at once: in the area, and by a projector.
-const PLACES: usize = 2;
+/// For how many places its triangles are kept: for the area, and for projectors that throw the same.
+const PLACES: usize = 8;
 
 /// The colours of the surfaces, one after the other.
 const COLOURS: [Color32; 6] = [
@@ -92,10 +92,11 @@ impl Grid {
 }
 
 impl Thrown {
-    /// These surfaces, that in front last, with their test grid in the place of the picture or without it.
-    pub fn of(surfaces: &[Surface], has_a_grid: bool, held: Option<Point>) -> Thrown {
+    /// These surfaces, that in front last, with their test grid in the place of the picture or without it. Without a surface
+    /// the grid says the name of the projector.
+    pub fn of(name: &str, surfaces: &[Surface], has_a_grid: bool, held: Option<Point>) -> Thrown {
         let grids = has_a_grid.then(|| match surfaces {
-            [] => vec![Grid::of(&Surface::whole(String::new()))],
+            [] => vec![Grid::of(&Surface::whole(name.to_string()))],
             some => some.iter().map(Grid::of).collect(),
         });
         Thrown {
@@ -230,15 +231,21 @@ pub(crate) fn on(place: Rect, [x, y]: Point) -> Pos2 {
 }
 
 /// The triangles of a surface. Around them lies a seam as wide as a pixel in which it fades, so that a slanted edge has no
-/// steps. It lies outside, so that nothing is to be seen between two surfaces that meet.
+/// steps. It lies outside, so that nothing is to be seen between two surfaces that meet. Where a side is soft, what lies
+/// behind the surface shines through, and beside it black, over which another projector shines.
 fn mesh(tiles: &Tiles, place: Rect, pixels_per_point: f32) -> Mesh {
-    let vertex = |[to, from]: [Point; 2]| Vertex {
-        pos: on(place, to),
-        uv: pos2(from[0] as f32, from[1] as f32),
-        color: Color32::WHITE,
+    let vertex = |([to, from], signal): ([Point; 2], f32)| {
+        let signal = (255.0 * signal).round() as u8;
+        Vertex {
+            pos: on(place, to),
+            uv: pos2(from[0] as f32, from[1] as f32),
+            color: Color32::from_rgba_premultiplied(signal, signal, signal, signal),
+        }
     };
     let mut mesh = Mesh::with_texture(PICTURE);
-    mesh.vertices = tiles.points.iter().copied().map(vertex).collect();
+    let points = tiles.points.iter().copied();
+    let points = points.zip(tiles.signals.iter().copied());
+    mesh.vertices = points.map(vertex).collect();
     let triangles = tiles.triangles().flatten();
     mesh.indices = triangles.map(|k| k as u32).collect();
     let edge = tiles.edge();
