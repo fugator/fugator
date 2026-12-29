@@ -130,6 +130,28 @@ fn pictures(outcome: Outcome) -> Vec<Vec<Picture>> {
     ticks.into_iter().map(of_a_tick).collect()
 }
 
+/// What no window shows from where it lies comes back as ever: no picture, one so small that a text says its texels, and
+/// more than one.
+#[test]
+fn whatever_else_a_gpu_computes_comes_back() {
+    let mut computes = fugator_gpu::Gpu::best_to_show(|_| {}).expect("this computer has a GPU");
+    let number = "(generate (rel 1.0) (fn [p] p.uv.x))";
+    for (body, size) in [
+        ("(generate (rel 1.0) (fn [p] p.px.x))", Size::Of(32, 16)),
+        ("(generate (rel 1.0) (fn [p] p.uv))", Size::Of(32, 16)),
+        ("(generate (vox 8 8 8) (fn [p] p.uvw.x))", Size::Of(32, 16)),
+        (number, Size::Of(8, 8)),
+        (&format!("(vec2 1.0 (sum {number}))"), Size::Of(32, 16)),
+        (&format!("[{number} {number}]"), Size::Of(32, 16)),
+    ] {
+        let program = Program { text: body, size };
+        let once = Recording::ticks(1);
+        let expected = run(&program, &once);
+        assert!(matches!(expected, Outcome::Values { .. }), "{expected:?}");
+        assert_eq!(run_on(&program, &once, &mut computes), expected, "{body}");
+    }
+}
+
 /// A picture that a program has computed on the GPU of a window stays there: the window shows it from where it lies, and
 /// the CPU gets none of its texels until someone asks for them.
 #[test]

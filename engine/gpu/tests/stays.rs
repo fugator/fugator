@@ -611,3 +611,18 @@ fn a_gpu_that_goes_with_work_that_waits_stops_the_program() {
     }
     assert!(stops + 3 >= asked, "{stops} of {asked}");
 }
+
+/// GPU-09: so does one that goes at the end of a tick, where until then nobody asked for anything that the tick computes.
+#[test]
+fn a_gpu_that_goes_at_the_end_of_a_tick_stops_the_program() {
+    let text = "(let [t (+ (prev t 0) 1) r (generate (rel 1.0) (fn [p] (+ p.px.x t))) s (prev r r)] (size-of s))";
+    let program = of_size(text, [5, 3]);
+    let (all, asked) = asked_until(usize::MAX, true, &program);
+    assert!(matches!(all, Outcome::Values { .. }), "{all:?}");
+    assert_eq!(asked, 6);
+    for after in 0..asked {
+        let (given, _) = asked_until(after, true, &program);
+        let stops = matches!(&given, Outcome::Stop { reason, .. } if reason == "lost GPU");
+        assert!(stops, "{after}: {given:?}");
+    }
+}

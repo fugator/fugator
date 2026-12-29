@@ -688,6 +688,36 @@ fn a_slow_screen_holds_up_neither_the_other_nor_the_program() {
     performance.closed();
 }
 
+/// A picture stays on the GPU that computes it, and the ticks behind it write into none that someone still has. Whoever wants
+/// its light gets that from there meanwhile.
+#[test]
+fn no_tick_writes_into_a_picture_that_someone_has() {
+    let program = "(let [n (+ (prev n 0) 1) r (generate (pixels 200 100) (fn [p] (float n)))]
+  (generate (pixels 200 100) (fn [p] (rgb (texel r p.px) 0.5 (texel r p.px)))))";
+    let opens: Opens = || fugator_gpu::open_to_show(|_| {});
+    let performance = Performance::on("on-the-gpu", program, Some(opens));
+    let (view, mut seen) = (performance.performer.view("main"), 0);
+    let ends = Instant::now() + PATIENCE;
+    let mut all = Vec::new();
+    while all.len() < 30 {
+        all.extend(view.shows(&mut seen));
+        assert!(Instant::now() < ends, "{} pictures came", all.len());
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(all.iter().all(|of| of.there().is_some()));
+    let numbers = all.iter().map(|of| {
+        let [red, green, blue, opacity] = of.light() else {
+            panic!("it is in colour")
+        };
+        assert!(red == blue && green.iter().all(|&of| of == 0.5));
+        assert!(opacity.iter().all(|&of| of == 1.0));
+        assert!(red.iter().all(|&of| of == red[0]));
+        red[0]
+    });
+    assert!(numbers.is_sorted_by(|a, b| a < b));
+    performance.closed();
+}
+
 /// DEVICE-63, DEVICE-73: each output of a `Venue` has a picture of its own, which stays where the program gives only the
 /// others something, and the desk turns from one to the other.
 #[test]

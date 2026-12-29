@@ -5,6 +5,7 @@ use std::any::Any;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
+use std::time::Duration;
 
 use fugator::line::aside;
 use fugator::picture::Lies;
@@ -181,8 +182,8 @@ impl Lies for Laid {
                 timeout: None,
             };
             device.poll(done).ok()?;
-            // Whoever waits for this device tells it.
-            mapped.recv().ok()?.ok()?;
+            // Whoever waits for this device tells it, but where that is gone.
+            mapped.recv_timeout(Duration::from_secs(1)).ok()?.ok()?;
             let there = back.get_mapped_range(..).ok()?;
             let words = there.as_chunks().0.chunks(self.texels);
             let light = words.map(|of| of.iter().map(|&word| f32::from_le_bytes(word)).collect());

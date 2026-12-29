@@ -31,6 +31,7 @@ src/trial.rs        the program with NaN and infinity that a device has to compu
 src/gpu.rs          the devices wgpu finds, and one kernel or one drawing run on one of them
 src/card.rs         what lies on a device: buffers that are used again, and rasters that stay there
 src/came.rs         a picture of a file or a camera on its way to a device
+src/shared.rs       the device that a program and its windows have together, and a picture that stays there
 src/lanes.rs        values of one type, one for each lane
 src/opened.rs       the GPU as the device of a command, which tells what becomes of it
 src/main.rs         the command fugator-gpu
@@ -95,13 +96,21 @@ pool, and a raster once the CPU reads one of its texels (`../README.md`). At 192
 passes with a `prev` moves 8.3 MB in each tick, the value of `main`, where it moved 58 MB up and as many back
 while each raster came to the CPU. `Gpu::travelled` counts them.
 
+In the window that value stays on the card, too, as the window has the same device (`src/shared.rs`): the tick gives a
+`Value::Picture` that says where it lies (`Laid`), and nothing writes into these buffers as long as someone has it. Whoever
+needs its light on the CPU after all, on any thread, gets it by a copy of its own (`Lies::read`), or hears that it went with
+its device. `fugator-gpu` has its device alone, since what it gives are texts and files.
+
 All passes of a tick go to the GPU together, at the latest when the tick ends: the CPU loses time each time that it hands
-work over, and more each time that it waits. It does both earlier only where it has to know something before it can go on:
-the texels of a raster that it reads itself, such as those for a `sum`, what a pass for a pool gives, whether a drawing with a
-`:fragment` or a mark of the program needs the CPU, and whether a number is not finite in a cell whose name the tick reads
-(FINITE-16). So a chain of rasters goes over once in a tick, and once more for each raster with a `prev` whose name something
-reads. `Gpu::handed_over` counts it. Where more than 64 MiB lie ready to go up, the work goes over without a wait, so that
-their buffers are free again. That the GPU went or found no memory for a pass shows only then, still in the same tick.
+work over, and more each time that it waits. It waits earlier only where it has to know something before it can go on: the
+texels of a raster that it reads itself, such as those for a `sum`, what a pass for a pool gives, whether a drawing or a mark
+of the program needs the CPU, and whether a number is not finite in a cell whose name the tick reads (FINITE-16). So a chain
+of rasters goes over once in a tick, and once more for each raster with a `prev` whose name something reads, or a few times
+more where numbers in it are not finite. `Gpu::handed_over` counts it. Where more than 256 passes wait, or more than 64 MiB
+lie ready to go up for them, they go over without a wait, so that the next ones can have their buffers; only where more than
+4096 have said something that nobody has heard yet does the CPU wait for that. That the GPU went shows only when the CPU
+waits, still in the same tick; so does it where there was no memory for a pass, but for what a cell takes in the tick that
+reads the cell.
 
 A picture of a file, a film or a camera goes up as it came, in the two bytes of binary16 for a number, and only those of
 its four channels that a pass reads; a shader makes words of them there. It goes up once, however many passes read it, in

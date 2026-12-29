@@ -113,8 +113,7 @@ picture.
 
 The light of a picture goes to the graphics card as the raster holds it, and there the numbers of the screen are made
 of it, the same as those of `Picture::rgba`: the CPU would take longer for them than a tick lasts, for a picture of 1920
-by 1080 in colour. What a graphics card has computed comes to the CPU before that and goes back; that way is still to
-be saved (#757).
+by 1080 in colour. What the graphics card of the window has computed itself, it shows from where it lies.
 
 **Whoever moves a Control** writes the line that `play` takes on standard input, such as `speed 1.5`, so with
 `--record evening.fuga` a performance can be computed again (ADR-0091); one that begins anew writes `evening-2.fuga`.
@@ -439,9 +438,13 @@ asks for the place of the next, which is where it waits for the screen; only the
 the picture is as new as it can be. The thread of the desk keeps the window itself, as the systems want it, and looks once a second which
 screens there are.
 
-A picture goes from the GPU that computes it over the CPU to the GPU that draws it, also where both are the same: the
-engine gives values, and keeps the device to itself. What that way costs, and whether a program and its window hinder
-each other on one card, needs a computer with a graphics card.
+Where the GPU that computes is also the one that draws, both have one device of wgpu (`Host` in [../gpu](../gpu/README.md)),
+and a picture stays there: the window reads its light out of the buffers in which the last pass left it, and hands its work
+over after that of the tick. Of these pictures the CPU gets one a second, beside the ticks, so that a wall still has
+something to show where the GPU goes; and the two between which a wall fades, a small one, whose texels the desk says as text,
+and each one where a window lies on the screen of another GPU than the one that computes. A picture straight from a film or a
+camera goes up anew, as does one that the CPU has drawn. Whether a program and its window hinder each other, as they hand their
+work to one queue, needs a computer with a graphics card.
 
 The graph is laid out on a thread of its own, once for each version, so a large program holds up no picture: here it
 took 4 to 11 ms for programs of 40 to 80 lines and about 50 ms for 800 bindings that hang on each other. To draw it took

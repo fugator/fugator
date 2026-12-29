@@ -476,22 +476,23 @@ impl InBytes for Face {
 }
 
 /// The same.
-impl InBytes for picture::Picture {
-    fn puts(&self, _: &mut Out) -> Puts {
-        Err(ON_A_DEVICE)
-    }
-
-    fn takes(_: &mut In<'_>) -> Option<picture::Picture> {
-        None
-    }
-}
-
 impl InBytes for Arc<Medium> {
     fn puts(&self, _: &mut Out) -> Puts {
         Err(A_FILE)
     }
 
     fn takes(_: &mut In<'_>) -> Option<Arc<Medium>> {
+        None
+    }
+}
+
+/// It goes with its device.
+impl InBytes for picture::Picture {
+    fn puts(&self, _: &mut Out) -> Puts {
+        Err(ON_A_DEVICE)
+    }
+
+    fn takes(_: &mut In<'_>) -> Option<picture::Picture> {
         None
     }
 }
