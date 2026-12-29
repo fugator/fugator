@@ -56,6 +56,7 @@ mod hints;
 mod identity;
 mod inlet;
 mod island;
+mod journal;
 pub mod json;
 pub mod kept;
 pub mod kernel;

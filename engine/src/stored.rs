@@ -162,7 +162,7 @@ impl Store {
         &self,
         turn: &Turn<'_>,
         stored: &Stored,
-    ) -> Result<Option<&Value>, &'static str> {
+    ) -> Result<Option<&Arc<Value>>, &'static str> {
         let reader = turn.reader();
         let is_there = |save: &Save| {
             // No `:offset` holds for what is stored, so it does not stop.
