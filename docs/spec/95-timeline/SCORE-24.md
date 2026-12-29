@@ -39,10 +39,10 @@ Die Millisekunde ist da, weil eine Zeit aus einem `Float` nicht auf die letzte S
   (count (clips log)))
 ```
 
-```fuga clean value=[1|2]
+```fuga clean value=[1|1|2]
 (let [s (record (score Int) (seconds 0) 9)
       f (fn [t] (count (clips (record s (seconds 1) 9 :from t))))]
-  [(f (seconds 1.0009)) (f (seconds 1.001))])
+  [(f (seconds 1.0009)) (f (seconds 1.0009995)) (f (seconds 1.001))])
 ```
 
 Läuft `t` nicht im Schritt mit `k`, beginnt in jedem Tick ein Clip, denn nur so gibt die Mitschrift später dasselbe. Wer das nicht will, lässt `:from` weg:

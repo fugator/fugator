@@ -288,7 +288,7 @@ def track_typed(result, before=None):
             rest_typed(Signature(node.items[0].text, [DURATION], {':else': (gives, node if hole else None)} if clips or hole else {}, gives, {}), node, t)
         if any(clip.time(word) for clip in clips for word in (':fade-in', ':fade-out')):
             lerped(gives, node, t)                        # LINE-50
-            mixed_over_texels(node, [fn_parts(fn)[1][-1] for n, fn in fns_in(track) if fn_parts(fn)] + list(node.items[4:5]), gives, t)
+            mixed_over_texels(node, [fn_parts(fn)[1][-1] for n, fn in fns_in(track) if fn_parts(fn)] + list(as_the_text(node)[4:]), gives, t)
         return gives
     return type_track
 
@@ -404,7 +404,7 @@ def fns_beside(trees):
     if not any(fns_in(track) for tree in trees if is_form(tree, 'Timeline') for track in named_parts(tree, 'Track')):
         return trees
     facts = scanned(trees)
-    readers = {node.path: tracks_named(node, facts)[:1] for node in facts.notes.get('timeline-reads', [])
+    readers = {node.path: tracks_named(node, facts) for node in facts.notes.get('timeline-reads', [])
                if node.items[0].text in READS_TRACK and len(node.items) > 2 and not any(isinstance(x, Beside) for x in node.items)}
 
     def over(node, inside):
@@ -414,7 +414,7 @@ def fns_beside(trees):
         for track in readers.get(node.path, []):
             if track.path not in inside:
                 items += tuple(x for n, fn in fns_in(track)
-                               for x in (Beside(f':fn im {n + 1}. Clip', node.line, node.path, f'clip:{n}'), over(fn, inside | {track.path})))
+                               for x in (Beside(f':fn im Clip {n}', node.line, node.path, f'clip:{n}'), over(fn, inside | {track.path})))
         return Seq(node.open, items, node.line, node.path)
     return written_anew(trees, [over(tree, frozenset()) for tree in trees])
 
@@ -425,7 +425,7 @@ def in_a_clip(node, facts):
                for track in named_parts(tree, 'Track') for n, fn in fns_in(track))
 
 
-WHOLE.insert(0, fns_beside)
+WHOLE.append(fns_beside)
 DELEGATES.append(lambda facts: [fn for tree in facts.notes.get('timelines', []) for track in named_parts(tree, 'Track') for n, fn in fns_in(track)])    # PURE-13
 READ_ELSEWHERE.append(in_a_clip)
 ONCE.extend(READS_TRACK)

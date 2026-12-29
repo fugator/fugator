@@ -51,6 +51,14 @@ Dieselbe Spur an einer anderen Stelle ist auch sie selbst:
 1
 ```
 
+Die Meldung nennt die Spur:
+
+```pycon
+>>> [f.text for f in check_text('''(Timeline stueck (Track licht (Clip (fn [t] (track stueck.licht t :else 0.0)) 0:00)))
+... 1''')[0]]
+['der fn dieses Clip liest seine eigene Spur licht']
+```
+
 ## Modell
 
 ```python

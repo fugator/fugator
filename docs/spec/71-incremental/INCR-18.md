@@ -39,6 +39,17 @@ L S S S  (range k)  (im Aufruf (summe (* 0 n)))
 L S S S  (summe (* 0 n))
 ```
 
+Wer eine Spur liest, deren `Clip` rechnet, rechnet dessen `fn` ([[LINE-40]]); ist etwas darin nicht klein, ist es der Aufruf auch nicht:
+
+```pycon
+>>> report('''(Timeline stueck (Track wert (Clip (fn [t] (count (range (round-int (seconds t))))) 0:00)))
+... (defop wert [(k Duration)] -> Int (track stueck.wert k :else 0))
+... (wert (seconds 3.0))''')
+L S S S  (count (range (round-int (seconds t))))  (im Aufruf (wert (seconds 3.0)), im Aufruf (track stueck.wert k :else 0))
+L S S S  (range (round-int (seconds t)))  (im Aufruf (wert (seconds 3.0)), im Aufruf (track stueck.wert k :else 0))
+L S S S  (wert (seconds 3.0))
+```
+
 Ein Operator, dessen Körper klein ist, steht nicht im Bericht:
 
 ```pycon

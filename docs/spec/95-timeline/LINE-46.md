@@ -33,6 +33,13 @@ Steht statt eines Eintrags noch ein Loch, kann beides richtig werden, und der Pr
 [(track stueck.licht (seconds 5.0)) (track stueck.licht (seconds 5.0) :else 0.0)]
 ```
 
+Dasselbe gilt für ein Loch an der Stelle der Quelle neben einem `Clip`, der rechnet:
+
+```fuga clean open=holes unfinished=1
+(Timeline stueck (Track licht (Clip _ 0:00) (Clip (fn [t] 1.0) 0:01)))
+(track stueck.licht (seconds 5.0) :else 0.0)
+```
+
 Fehlt auch die Stelle, ist nur das der Fehler ([[LINE-10]]):
 
 ```fuga finding=E-FORM-03@2

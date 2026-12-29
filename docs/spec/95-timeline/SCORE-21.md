@@ -29,6 +29,13 @@ Ist der späteste Clip schon zu Ende, beginnt auch mit demselben `x` ein neuer:
   (for-each [c (clips (record s (seconds 3) 1))] [c.what (round-int (seconds c.at))]))
 ```
 
+Ohne `:from` beginnt seine Zeit bei 0, und Blenden hat er keine ([[SCORE-23]]):
+
+```fuga clean value=[true|true|true]
+(let [c (or-else (first (clips (record (score Int) (seconds 3) 1))) (clip 9 (seconds 0)))]
+  [(= c.from (seconds 0)) (= c.fade-in (seconds 0)) (= c.fade-out (seconds 0))])
+```
+
 Gespielt gibt die Mitschrift, was live lief: links die Show, rechts die Partitur an derselben Stelle.
 
 ```fuga clean value=[0.25|0.25],[1.0|1.0],[0.5|0.5],[1.0|1.0],[0.0|0.0]

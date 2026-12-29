@@ -150,7 +150,7 @@ Der Prüfer rechnet für jede Stelle, wie sie geschrieben steht, ihren Text (`si
 import functools
 
 
-def labels_of(path, facts, start=1):
+def labels_of(path, facts, start):
     """The names of the let bindings and the branches on the way to this written place, from outside in; from a form on
     the top level, or from the one the first start steps lead to."""
     node, out = tree_at(facts, path[:start]), ()

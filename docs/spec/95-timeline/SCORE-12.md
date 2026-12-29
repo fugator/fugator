@@ -61,7 +61,9 @@ score_signature('play', [SCORE_A, DURATION, fn_type([CARRIED, DURATION], T)], {'
 def type_play(node, t, before=TYPERS['play']):
     """Over rasters play mixes texel by texel what its function gives and what stands behind :else (SCORE-14)."""
     out, (args, options) = before(node, t), call_parts(node) or ((), {})
-    fn = bound_expression(args[2], t.facts) if len(args) == 3 and is_name(args[2]) else args[2] if len(args) == 3 else None
+    fn = args[2] if len(args) == 3 else None
+    if fn is not None:
+        fn = bound_expression(fn, t.facts) or fn
     if fn is not None and is_form(fn, 'fn') and fn_parts(fn) and ':else' in options:
         mixed_over_texels(node, [fn_parts(fn)[1][-1], options[':else']], out, t)
     return out

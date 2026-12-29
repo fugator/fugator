@@ -46,6 +46,20 @@ In mehreren Modulen trägt eine Partitur, was ein anderes nennt:
 (defenum Look (Ruhe) (Blitz))
 ```
 
+Nennt ein anderes Modul einen eigenen Typ so, bleibt der Name hier der der Bibliothek ([[MOD-05]]):
+
+```fuga clean value=[1|3]
+(module haupt)
+(use technik :as t)
+(defop laenge [(s (Score Int)) (e (Edit Int))] -> Int (count (clips (edit s [e]))))
+[(laenge (score Int) (Insert (clip 1 (seconds 0)))) (t/punkte)]
+;; ---
+(module technik)
+(defrecord Score (punkte Int))
+(defenum Edit (Auf) (Zu))
+(defop punkte [] -> Int (let [p (Score :punkte 3)] p.punkte))
+```
+
 ## Modell
 
 ```python

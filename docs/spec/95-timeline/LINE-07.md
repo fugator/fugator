@@ -66,6 +66,11 @@ Die Meldungen nennen die Spur:
 ['die Spur an hat keinen ganzen Typ', 'die Werte der Spur aus: erwartet Float, ist Bool']
 ```
 
+```pycon
+>>> [f.text for f in typing(gather(read('(Timeline stueck (Track licht (Clip (fn [t] 1.0) 0:00) (Clip (fn [t] true) 0:01)))'))).found.values()]
+['ein Clip der Spur licht: erwartet Float, ist Bool']
+```
+
 Was in einem Wert steht, prüft der Prüfer wie überall, auch wo niemand die Spur liest; eine Zeit steht dort nicht ([[READ-20]]):
 
 ```fuga finding=E-BLATT-01@1,E-TYP-09@2

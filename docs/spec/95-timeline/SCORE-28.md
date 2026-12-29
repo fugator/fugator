@@ -26,6 +26,12 @@ Karte 4 des Pakets ([[ADR-0195]]): „Mit einzelnen Griffen“. Ein Griff ist ei
   1)
 ```
 
+Hat er zu viele Teile, ist nur das der Fehler, auch wenn ein Teil offenlässt, was er trägt:
+
+```fuga finding=E-AUFRUF-02@1
+(let [a (Remove 1 (None))] 1)
+```
+
 Eine Liste trägt Griffe an einer Partitur, also alle mit einem Typ darin; ein `Remove` passt zu jedem:
 
 ```fuga finding=E-TYP-09@2
@@ -48,6 +54,38 @@ Ein Griff geht durch einen Port wie jeder Wert:
 (defisland b :tick 60 :in [(griff (Edit Int) :from hand)] :out [(w Int :init 0)]
   (send (match griff ((Insert c) c.what) ((Remove n) n) ((Replace n c) n)) -> w))
 (port b w)
+```
+
+Auch das Drehbuch kann einen schicken; ist es keiner oder trägt er etwas anderes, hält das Modell an ([[PORT-17]]):
+
+```fuga clean value=0,0,9
+(defisland a :tick 60 :in [(e (Edit Int) :init (Remove 0))] :out [(n Int :init 0)]
+  (send (match e ((Remove n) n) (_ 9)) -> n))
+(port a n)
+;; @ 1 a e (Insert (clip 1 (seconds 0)))
+```
+
+```fuga clean open=signatures ticks=2
+(defisland a :tick 60 :in [(e (Edit Int) :init (Remove 0))] :out [(n Int :init 0)]
+  (send (match e ((Remove n) n) (_ 9)) -> n))
+(port a n)
+;; @ 1 a e (Some 3)
+```
+
+```fuga clean open=signatures ticks=2
+(defisland a :tick 60 :in [(e (Edit Int) :init (Remove 0))] :out [(n Int :init 0)]
+  (send (match e ((Remove n) n) (_ 9)) -> n))
+(port a n)
+;; @ 1 a e (Insert (clip 1.0 (seconds 0)))
+```
+
+`is` fragt nach einem seiner Fälle ([[LIB-56]]):
+
+```fuga clean value=[true|false|false|false|true]
+(defop legt [(e (Edit Int))] -> Bool (is e Insert))
+(defop ersetzt [(e (Edit Int))] -> Bool (is e Replace))
+[(legt (Insert (clip 1 (seconds 0)))) (legt (Remove 1)) (legt (Replace 1 (clip 1 (seconds 0))))
+ (ersetzt (Remove 1)) (ersetzt (Replace 1 (clip 1 (seconds 0))))]
 ```
 
 ## Modell

@@ -75,6 +75,6 @@ def no_source_of_a_clip(facts):
             name = clip.args[0].text
             known = declaration_of(name, facts) is None or of_known_kind(name, facts)
             if kind_of(name, facts) not in CLIPS and known and not from_outside(clip.node, name, facts):
-                operator = any(is_form(tree, 'defop') and name in map(text_of, tree.items[1:2]) for tree in facts.top)
+                operator = name in {tree.items[1].text for tree in definitions(facts.top, 'defop')}
                 yield Finding('E-DATEI-03', clip.node.line, f'{name} ist kein Bild, kein Film und kein Ton' + f'; er rechnet als (fn [t] ({name} t))' * operator)
 ```

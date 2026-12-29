@@ -31,6 +31,22 @@ So wird auch ein Plan zu einer Partitur, den ein Programm rechnet:
   1)
 ```
 
+Schickt sie das Drehbuch an einen Port, trägt jeder Clip, was der Port nennt, sonst hält das Modell an ([[PORT-17]]):
+
+```fuga clean value=0,0,2
+(defisland a :tick 60 :in [(s (Score Int) :init (score Int))] :out [(n Int :init 0)]
+  (send (count (clips s)) -> n))
+(port a n)
+;; @ 1 a s (score [(clip 1 (seconds 0)) (clip 2 (seconds 0))])
+```
+
+```fuga clean open=signatures ticks=2
+(defisland a :tick 60 :in [(s (Score Int) :init (score Int))] :out [(n Int :init 0)]
+  (send (count (clips s)) -> n))
+(port a n)
+;; @ 1 a s (score [(clip 1.0 (seconds 0))])
+```
+
 ## Modell
 
 ```python

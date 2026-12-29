@@ -48,6 +48,22 @@ Wer ihn nach Feldnamen baut, nennt jedes ([[TYPE-04]]):
   1)
 ```
 
+Fehlt ein Feld, prüft er trotzdem, was in den anderen steht; die Meldung zu einem Wert nennt sein Feld:
+
+```fuga finding=E-TYP-04@1,E-TYP-09@1
+(let [c (Clip :nr 1 :what (sqrt true))] 1)
+```
+
+```fuga finding=E-TYP-04@1,E-TYP-09@1
+(let [c (Clip (sqrt true))] 1)
+```
+
+```pycon
+>>> [f.text for f in check_text('''(let [c (Clip :nr 1.0 :what 1 :at (seconds 1) :until (None) :from (seconds 0) :fade-in (seconds 0) :fade-out (seconds 0))]
+...   1)''')[0]]
+['das Feld nr von Clip: erwartet Int, ist Float']
+```
+
 Was kein Feld ist, meldet der Prüfer so, wo ein Ausdruck steht; auf der obersten Ebene liest er `(Clip film …)` als Deklaration, die er nicht kennt ([[FILE-76]]):
 
 ```fuga finding=E-TYP-04@2
@@ -65,6 +81,22 @@ Ein Clip geht durch einen Port wie jeder Wert:
 (port b w)
 ```
 
+Schickt ihn das Drehbuch, sieht ihn der Prüfer nicht; trägt er etwas anderes als der Port, hält das Modell an ([[PORT-17]]):
+
+```fuga clean value=0,0,4
+(defisland a :tick 60 :in [(c (Clip Int) :init (clip 0 (seconds 0)))] :out [(n Int :init 0)]
+  (send c.what -> n))
+(port a n)
+;; @ 1 a c (clip 4 (seconds 0) :until (Some (seconds 3)))
+```
+
+```fuga clean open=signatures ticks=2
+(defisland a :tick 60 :in [(c (Clip Int) :init (clip 0 (seconds 0)))] :out [(n Int :init 0)]
+  (send c.what -> n))
+(port a n)
+;; @ 1 a c (clip 4.0 (seconds 0))
+```
+
 In einer `Timeline` heißt `Clip` etwas anderes: Dort nennt es eine Quelle und eine Zeit und ist kein Wert ([[LINE-05]]).
 
 ## Modell
@@ -77,7 +109,8 @@ def type_clip_by_fields(node, t):
     fields, args = fields_of_clip(what), node.items[1:]
     given = pairs_of(args, [':' + f for f in fields])
     for word, a in zip(args[::2], args[1::2]) if given is not None else ():
-        t.expect(fields[word.text[1:]], type_of(a, t), a, f'das Feld {word.text[1:]} von Clip')
+        name = word.text[1:]
+        t.expect(fields[name], type_of(a, t), a, f'das Feld {name} von Clip')
     if given is None or len(given) != len(fields):
         each_alone([a for a in args if not is_keyword(a)], t)
         t.report('E-TYP-04', node.line, f'Clip wird nach Feldnamen gebaut, jedes Feld genau einmal: {", ".join(fields)}')

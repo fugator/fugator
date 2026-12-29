@@ -46,5 +46,5 @@ def equality_of_the_score(whole, node, t):
     return ONLY_LIBRARY if answer is None else answer
 
 
-EQUALITY.insert(0, equality_of_the_score)
+EQUALITY[:] = [equality_of_the_score, *EQUALITY]         # before the one that says of a record of the library that only it knows
 ```
