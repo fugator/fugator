@@ -116,7 +116,7 @@ pub(crate) use ways::{Counted, Ways};
 
 pub(crate) use draw::BLENDS;
 pub(crate) use each::DOMAINS;
-pub(crate) use listed::{expected_at, unfinished};
+pub(crate) use listed::{TypeAt, types_at, unfinished};
 pub(crate) use result::{FromOutside, check, takes_from_main};
 pub(crate) use signs::own_calls;
 pub(crate) use sizes::shown_behind;
@@ -695,7 +695,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             felt: self.felt,
             alone: self.alone,
             open_outputs: open.or(self.open_outputs),
-            listed: self.listed.map(|_| listed::Listed::default()),
+            listed: self.listed.map(listed::Listed::anew),
             ..Checker::new(self.tree, self.scoped, self.known, types, starts)
         };
         next.round();
@@ -1752,6 +1752,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 self.run_waiting();
             }
         }
+        self.note_what_is_open();
         // What a name stands for that is used in a hole or where nothing is checked, and what stands where nothing is
         // expected, an expression there may fix (FIND-04, FIND-13, TYPE-35).
         let under = self.scoped.under_unknown.iter().chain(&self.unseen);

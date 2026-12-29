@@ -8,7 +8,7 @@
 
 use std::ops::Range;
 
-use super::{End, Entry, Graph, Kind};
+use super::{Carries, End, Entry, Graph, Kind, Wire};
 use crate::edit::{Change, Gesture, Input, Place, Refusal, change_at, module_at};
 use crate::read;
 
@@ -39,7 +39,8 @@ impl Graph {
     /// Whether a new node can go into the wire that ends here: not where it leads through the edge of a region, which
     /// several can follow inside, nor into a `prev`, which takes only a name (LET-03).
     pub fn takes_a_node(&self, to: End) -> bool {
-        self.goal(to).is_some()
+        let is_before = |wire: &Wire| wire.to == to && wire.carries == Carries::Before;
+        self.goal(to).is_some() && !self.wires.iter().any(is_before)
     }
 
     /// Whether a wire could begin at an end.
