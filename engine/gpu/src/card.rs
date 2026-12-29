@@ -18,7 +18,7 @@ use wgpu::BufferUsages;
 
 use crate::gpu::{Error, wait};
 use crate::lanes::{Kind, Lanes};
-use crate::shared::{Laid, Lost, Shared, watched};
+use crate::shared::{Laid, Lost, Shared, wait_for, watched};
 
 /// Who asks the device for work, and every raster that lies there, share this.
 pub(crate) struct Card {
@@ -397,8 +397,9 @@ impl Card {
         let gone = self.counts().free.all();
         drop(gone);
         // Their memory is free once wgpu has seen that no work uses them.
-        let seen = self.device.poll(wgpu::PollType::wait_indefinitely());
-        seen.map(|_| ()).map_err(|e| Error::Lost(e.to_string()))
+        let last = self.queue.submit([]);
+        let seen = wait_for(&self.device, last.as_ref(), Duration::MAX);
+        seen.map_err(|e| Error::Lost(e.to_string()))
     }
 
     /// Writes these words there, from its beginning on, before the next work begins.
@@ -557,10 +558,7 @@ impl Card {
                 }
             }
         });
-        let work = wgpu::PollType::Wait {
-            submission_index: self.hand_over(),
-            timeout: None,
-        };
+        let work = self.hand_over();
         // Whether it can be read shows below. A panic in here would keep wgpu from telling that the
         // device is gone.
         let (tell, mapped) = channel();
@@ -569,7 +567,7 @@ impl Card {
             there.map_async(wgpu::MapMode::Read, ..*bytes, move |_| drop(tell));
         }
         drop(tell);
-        self.device.poll(work).expect("the device answers");
+        wait_for(&self.device, work.as_ref(), Duration::MAX).expect("the device answers");
         // Where another thread waits for the device too, that one may be about to say that they are there. Nobody may say so
         // where the device is gone.
         let _ = mapped.recv_timeout(Duration::from_secs(1)) as Result<(), _>;

@@ -186,6 +186,7 @@ fn a_value_is_of_the_kind_of_its_operator() {
                     Value::ToWrite { .. } => "a file",
                     Value::OscMessage { .. } => "a message",
                     Value::Medium(_) => "a picture or a film",
+                    Value::Picture(_) => "a picture on a device",
                 };
                 assert_eq!(kind, wanted, "{text}");
             }

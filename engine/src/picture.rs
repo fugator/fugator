@@ -9,7 +9,7 @@
 
 use std::any::Any;
 use std::fmt;
-use std::sync::{Arc, LazyLock, OnceLock};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError};
 
 use crate::medium::{self, Fit, Onto, Placed};
 use crate::{Texels, Value};
@@ -20,25 +20,82 @@ pub struct Picture {
     width: u32,
     height: u32,
     /// Whoever keeps the same picture for longer shares it.
-    light: Arc<Light>,
+    light: Arc<dyn Light>,
     /// What stands in its place where the device is gone on which it lies.
     before: Option<Arc<Picture>>,
 }
 
 /// The light of each texel, row by row, as the raster holds it: the greys, or the reds, the greens, the blues and the
 /// opacities.
+trait Light: fmt::Debug + Send + Sync {
+    /// It, on the CPU. Where it cannot come there it is that of the other picture, or black.
+    fn comes<'a>(&'a self, or: Option<&'a Picture>) -> &'a [Vec<f32>];
+
+    /// The same where a device has computed it.
+    fn there(&self) -> Option<&There> {
+        None
+    }
+}
+
+/// The CPU has it.
+impl Light for Vec<Vec<f32>> {
+    fn comes<'a>(&'a self, _: Option<&'a Picture>) -> &'a [Vec<f32>] {
+        self
+    }
+}
+
+/// Light that a device has computed.
 #[derive(Debug)]
-struct Light {
-    /// The CPU has it once it needs it; none where it went with its device before.
-    here: OnceLock<Option<Vec<Vec<f32>>>>,
-    there: Option<Arc<dyn Lies>>,
-    /// What is there without any light, once it is needed.
+struct There {
+    /// Until nobody needs it there any more.
+    lies: Mutex<Option<Arc<dyn Lies>>>,
+    texels: usize,
+    /// The CPU has it too once it needs it.
+    here: OnceLock<Vec<Vec<f32>>>,
+    /// Whoever brings it has this.
+    brings: Mutex<()>,
     black: OnceLock<Vec<Vec<f32>>>,
+}
+
+impl There {
+    fn lies(&self) -> Option<Arc<dyn Lies>> {
+        let lies = self.lies.lock();
+        lies.unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    fn is_here(&self) -> bool {
+        self.here.get().is_some()
+    }
+}
+
+impl Light for There {
+    fn comes<'a>(&'a self, or: Option<&'a Picture>) -> &'a [Vec<f32>] {
+        if !self.is_here() {
+            // Others wait for it, and do not bring it once more.
+            let _brings = self.brings.lock().unwrap_or_else(PoisonError::into_inner);
+            if !self.is_here()
+                && let Some(light) = self.lies().and_then(|lies| lies.read())
+            {
+                let _ = self.here.set(light);
+            }
+        }
+        let black = || self.black.get_or_init(|| vec![vec![0.0; self.texels]]);
+        match (self.here.get(), or) {
+            (Some(here), _) => here,
+            (None, Some(or)) => or.light(),
+            (None, None) => black(),
+        }
+    }
+
+    fn there(&self) -> Option<&There> {
+        Some(self)
+    }
 }
 
 /// Where the light of a picture lies on a device that computed it, for whoever shows it there.
 pub trait Lies: fmt::Debug + Send + Sync {
-    /// Brings it to the CPU, on any thread, as [`Picture::light`] has it; none where the device is gone.
+    /// Brings it to the CPU, on any thread, as [`Picture::light`] has it; none where the device is gone or has no memory for
+    /// that.
     fn read(&self) -> Option<Vec<Vec<f32>>>;
 
     /// By what someone with the same device knows it.
@@ -65,25 +122,29 @@ impl Picture {
     /// opacities. Where it lies on a device it comes from there, for which this waits, and where that is gone it is that of
     /// [`Picture::behind`], or black.
     pub fn light(&self) -> &[Vec<f32>] {
-        let light = &*self.light;
-        let read = || light.there.as_ref().and_then(|there| there.read());
-        if let Some(here) = light.here.get_or_init(read) {
-            return here;
-        }
-        match &self.before {
-            Some(before) => before.light(),
-            None => light.black.get_or_init(|| vec![vec![0.0; self.texels()]]),
-        }
+        self.light.comes(self.before.as_deref())
     }
 
     /// Where it lies on a device; none for one that only the CPU has.
-    pub fn there(&self) -> Option<&dyn Lies> {
-        self.light.there.as_deref()
+    pub fn there(&self) -> Option<Arc<dyn Lies>> {
+        self.light.there()?.lies()
     }
 
     /// Whether the CPU has its light, so that nothing takes it away any more.
     pub(crate) fn is_here(&self) -> bool {
-        matches!(self.light.here.get(), Some(Some(_)))
+        self.light.there().is_none_or(There::is_here)
+    }
+
+    /// Whether it is this one, and not only one that looks the same.
+    pub(crate) fn is(&self, other: &Picture) -> bool {
+        Arc::ptr_eq(&self.light, &other.light)
+    }
+
+    /// Whoever shows it takes it from the CPU from now on, if that has it, so that its device has room for others.
+    pub(crate) fn leaves_its_device(&self) {
+        if let Some(there) = self.light.there().filter(|of| of.is_here()) {
+            *there.lies.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        }
     }
 
     /// The same, but where the device is gone before the CPU has it, this one is to be seen, if it is as large.
@@ -100,13 +161,15 @@ impl Picture {
     }
 
     /// One of this size whose light lies on a device.
-    pub(crate) fn lying(there: Arc<dyn Lies>, (width, height): (u32, u32)) -> Picture {
+    pub(crate) fn lying(lies: Arc<dyn Lies>, (width, height): (u32, u32)) -> Picture {
         Picture {
             width,
             height,
-            light: Arc::new(Light {
+            light: Arc::new(There {
+                lies: Mutex::new(Some(lies)),
+                texels: width as usize * height as usize,
                 here: OnceLock::new(),
-                there: Some(there),
+                brings: Mutex::default(),
                 black: OnceLock::new(),
             }),
             before: None,
@@ -117,11 +180,7 @@ impl Picture {
         Picture {
             width,
             height,
-            light: Arc::new(Light {
-                here: Some(light).into(),
-                there: None,
-                black: OnceLock::new(),
-            }),
+            light: Arc::new(light),
             before: None,
         }
     }
@@ -219,8 +278,7 @@ impl Picture {
 /// As long as its light is the same, or lies at the same place.
 impl PartialEq for Picture {
     fn eq(&self, other: &Picture) -> bool {
-        self.size() == other.size()
-            && (Arc::ptr_eq(&self.light, &other.light) || self.light() == other.light())
+        self.size() == other.size() && (self.is(other) || self.light() == other.light())
     }
 }
 

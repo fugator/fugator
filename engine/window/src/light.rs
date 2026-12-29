@@ -141,8 +141,11 @@ impl Light {
         picture: &Picture,
         to: &wgpu::TextureView,
     ) {
-        let there = picture.there().map(|there| there.as_any().downcast_ref());
-        let there = there.flatten().and_then(|there: &Laid| there.on(device));
+        let there = picture.there();
+        let there = there
+            .as_ref()
+            .and_then(|there| there.as_any().downcast_ref());
+        let there = there.and_then(|there: &Laid| there.on(device));
         if there.is_none() {
             self.takes(device, queue, picture.light());
         }

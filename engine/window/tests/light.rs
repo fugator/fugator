@@ -2,6 +2,8 @@
 
 mod gpus;
 
+use std::sync::{Mutex, PoisonError};
+
 use fugator::picture::{Picture, begins};
 use fugator::{Outcome, Program, Recording, Size, Texels, Tick, Value, run, run_on};
 use fugator_gpu::{Host, first};
@@ -130,10 +132,14 @@ fn pictures(outcome: Outcome) -> Vec<Vec<Picture>> {
     ticks.into_iter().map(of_a_tick).collect()
 }
 
+/// Whoever uses the device that programs and windows have together has this, as one test destroys it.
+static TOGETHER: Mutex<()> = Mutex::new(());
+
 /// What no window shows from where it lies comes back as ever: no picture, one so small that a text says its texels, and
-/// more than one.
+/// more than one, or one that goes elsewhere.
 #[test]
 fn whatever_else_a_gpu_computes_comes_back() {
+    let _alone = TOGETHER.lock().unwrap_or_else(PoisonError::into_inner);
     let mut computes = fugator_gpu::Gpu::best_to_show(|_| {}).expect("this computer has a GPU");
     let number = "(generate (rel 1.0) (fn [p] p.uv.x))";
     for (body, size) in [
@@ -143,6 +149,8 @@ fn whatever_else_a_gpu_computes_comes_back() {
         (number, Size::Of(8, 8)),
         (&format!("(vec2 1.0 (sum {number}))"), Size::Of(32, 16)),
         (&format!("[{number} {number}]"), Size::Of(32, 16)),
+        // What goes to a port that no window shows.
+        (&format!("(send {number} -> links)"), Size::Of(32, 16)),
     ] {
         let program = Program { text: body, size };
         let once = Recording::ticks(1);
@@ -156,6 +164,7 @@ fn whatever_else_a_gpu_computes_comes_back() {
 /// the CPU gets none of its texels until someone asks for them.
 #[test]
 fn a_picture_stays_on_the_gpu_of_the_window() {
+    let _alone = TOGETHER.lock().unwrap_or_else(PoisonError::into_inner);
     let size = Size::Of(128, 70);
     let mut computes = fugator_gpu::Gpu::best_to_show(|_| {}).expect("this computer has a GPU");
     let host = Host::now();

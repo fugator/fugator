@@ -5,7 +5,7 @@ use std::any::Any;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use fugator::line::aside;
 use fugator::picture::Lies;
@@ -38,6 +38,30 @@ pub fn watched(device: &wgpu::Device, tell: impl Fn(&str) + Send + 'static) -> L
     lost
 }
 
+/// How long someone waits for a device at a time. As long as one does, wgpu lets nobody bring a frame to a screen.
+const AT_A_TIME: Duration = Duration::from_millis(1);
+
+/// Waits until the device has done this work and all before it, at most so long; or why that is not so. Where the device took
+/// no work, as one that is gone, it is asked for the last that it took. Others that have the device go on meanwhile.
+pub fn wait_for(
+    device: &wgpu::Device,
+    work: Option<&wgpu::SubmissionIndex>,
+    at_most: Duration,
+) -> Result<(), wgpu::PollError> {
+    let begun = Instant::now();
+    loop {
+        let left = at_most.saturating_sub(begun.elapsed());
+        let done = device.poll(wgpu::PollType::Wait {
+            submission_index: work.cloned(),
+            timeout: Some(left.min(AT_A_TIME)),
+        });
+        match done {
+            Err(wgpu::PollError::Timeout) if !left.is_zero() => {}
+            done => return done.map(|_| ()),
+        }
+    }
+}
+
 /// wgpu, and the devices that it gave to several.
 #[derive(Debug)]
 pub struct Host {
@@ -53,6 +77,17 @@ struct Opened {
     device: Weak<Shared>,
 }
 
+impl Opened {
+    /// Whether the device is gone. Of one that went meanwhile wgpu tells only when it is asked.
+    fn is_gone(&self) -> bool {
+        if let Some(shared) = self.device.upgrade() {
+            let asked = AssertUnwindSafe(|| shared.device.poll(wgpu::PollType::Poll));
+            let _ = catch_unwind(asked);
+        }
+        is_lost(&self.lost)
+    }
+}
+
 /// The one that all have, as long as someone has it.
 static HOST: Mutex<Weak<Host>> = Mutex::new(Weak::new());
 
@@ -60,7 +95,7 @@ impl Host {
     /// The one that all have. After a device of it went it is a new one: the driver may have begun anew.
     pub fn now() -> Arc<Host> {
         let mut host = held(&HOST);
-        let is_whole = |host: &Arc<Host>| held(&host.opened).iter().all(|of| !is_lost(&of.lost));
+        let is_whole = |host: &Arc<Host>| !held(&host.opened).iter().any(Opened::is_gone);
         host.upgrade().filter(is_whole).unwrap_or_else(|| {
             let new = Arc::new(Host {
                 instance: wgpu::Instance::default(),
@@ -161,6 +196,9 @@ impl Laid {
 impl Lies for Laid {
     /// It asks for nothing that the program does there.
     fn read(&self) -> Option<Vec<Vec<f32>>> {
+        if self.device.is_lost() {
+            return None;
+        }
         let Shared { device, queue, .. } = &*self.device;
         let size = 4 * self.texels as u64;
         let read = || {
@@ -177,11 +215,8 @@ impl Lies for Laid {
             let done = queue.submit([work.finish()]);
             let (tell, mapped) = channel();
             back.map_async(wgpu::MapMode::Read, .., move |of| drop(tell.send(of)));
-            let done = wgpu::PollType::Wait {
-                submission_index: done,
-                timeout: None,
-            };
-            device.poll(done).ok()?;
+            wait_for(device, done.as_ref(), Duration::MAX).ok()?;
+            done?;
             // Whoever waits for this device tells it, but where that is gone.
             mapped.recv_timeout(Duration::from_secs(1)).ok()?.ok()?;
             let there = back.get_mapped_range(..).ok()?;

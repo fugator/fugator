@@ -251,7 +251,9 @@ fn shown(value: &Option<Value>) -> String {
         Some(Value::OscMessage { address, arguments }) => {
             message(address, arguments.iter().map(one).collect())
         }
-        Some(of @ Value::Medium(_)) => unreachable!("no text here gives {of:?}"),
+        Some(of @ (Value::Medium(_) | Value::Picture(_))) => {
+            unreachable!("no text here gives {of:?}")
+        }
     }
 }
 
@@ -734,7 +736,9 @@ fn others(value: &Option<Value>) -> Vec<String> {
             others.push(json(address));
             others
         }
-        Some(of @ Value::Medium(_)) => unreachable!("no text here gives {of:?}"),
+        Some(of @ (Value::Medium(_) | Value::Picture(_))) => {
+            unreachable!("no text here gives {of:?}")
+        }
     };
     others.retain(|other| *other != shown(value));
     others

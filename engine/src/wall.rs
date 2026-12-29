@@ -134,7 +134,7 @@ pub struct Wall {
     /// The output that it shows, once one was given something.
     output: Option<String>,
     last: Option<Picture>,
-    /// The last one of those that the CPU has or takes, and the one before it.
+    /// Of pictures that lie on a GPU the last one that the CPU has or takes, and the one before it.
     saved: [Option<Picture>; 2],
     /// When it began to take that.
     saves: Option<Instant>,
@@ -219,6 +219,7 @@ impl Wall {
     pub fn begins(&mut self, now: Instant) {
         self.outputs.clear();
         (self.output, self.last, self.shows) = (None, None, Seen::Last);
+        (self.saved, self.saves) = ([None, None], None);
         (self.begun, self.since, self.is_new) = (now, now, self.seen.is_some());
         self.is_dark = false;
         self.fade = self.seen.clone().map(|from| Fade {
@@ -271,29 +272,36 @@ impl Wall {
         }
         if self.output.as_deref() != Some(output) {
             self.output = Some(output.to_string());
+            self.saved = [None, None];
         }
-        (self.last, self.shows) = (Some(self.saves(picture, now)), Seen::Last);
+        let saved = self.saved.iter().flatten();
+        let picture = picture.behind(saved.clone().find(|of| of.is_here()));
+        saved.for_each(Picture::leaves_its_device);
+        (self.last, self.shows) = (Some(picture), Seen::Last);
         (self.since, self.came, self.is_new) = (now, now, true);
+        self.saves(now);
     }
 
-    /// This picture, which has another one in its place where its GPU goes with it.
-    fn saves(&mut self, picture: Picture, now: Instant) -> Picture {
-        if picture.is_here() {
-            return picture;
-        }
-        let is_time = |saves: Instant| now.saturating_duration_since(saves) >= SAVES;
-        if self.saves.is_none_or(is_time) {
-            // No tick waits for it.
-            let of = picture.clone();
+    /// Lets the CPU take the last picture where it is time for that. No tick waits for it.
+    fn saves(&mut self, now: Instant) {
+        if let (Some(Duration::ZERO), Some(last)) = (self.saves_after(now), &self.last) {
+            let of = last.clone();
             let _ = thread::Builder::new().spawn(move || {
                 of.light();
             });
             self.saves = Some(now);
             self.saved.swap(0, 1);
-            self.saved[0] = Some(picture.clone());
+            self.saved[0] = Some(last.clone());
         }
-        let mut saved = self.saved.iter().flatten();
-        picture.behind(saved.find(|of| of.is_here()))
+    }
+
+    /// After how long that is; none where the CPU has the last picture already, or takes it.
+    fn saves_after(&self, now: Instant) -> Option<Duration> {
+        let last = self.last.as_ref().filter(|of| !of.is_here())?;
+        let is_taken = self.saved[0].as_ref().is_some_and(|of| of.is(last));
+        let since = self.saves.map(|of| now.saturating_duration_since(of));
+        let after = since.map_or(Duration::ZERO, |since| SAVES.saturating_sub(since));
+        (!is_taken).then_some(after)
     }
 
     /// A tick says whether `Panic` is on. What comes meanwhile it keeps, so that behind it the wall shows what it would
@@ -326,6 +334,7 @@ impl Wall {
 
     /// What is to be seen now, if that is something else than at the last look; [`Wall::is_seen`] is to hear of it.
     pub fn looks(&mut self, now: Instant) -> Option<Look> {
+        self.saves(now);
         let (shows, held, _) = self.step(now);
         if !shows.is_the_same(&self.shows) {
             let black = || Picture::black(self.sides());
@@ -372,7 +381,8 @@ impl Wall {
         if self.fade.is_some() {
             return Some(Duration::ZERO);
         }
-        self.step(now).2
+        let step = self.step(now).2;
+        step.into_iter().chain(self.saves_after(now)).min()
     }
 
     /// How large black is.
@@ -489,8 +499,8 @@ mod tests {
         }
     }
 
-    /// A GPU goes with the pictures that lie on it: then the wall shows the last one that the CPU has taken, at most one
-    /// each second, if it is as large.
+    /// A GPU goes with the pictures that lie on it: then the wall shows the last one that the CPU has taken, if it is as
+    /// large and of the same program. It takes at most one each second, but the last one in any case.
     #[test]
     fn a_wall_outlives_its_gpu() {
         let (mut wall, begun) = wall(Mode::Show, None);
@@ -500,24 +510,45 @@ mod tests {
             let there = OnAGpu(light, Arc::clone(&is_gone));
             Picture::lying(Arc::new(there), size)
         };
-        let mut takes = |light, time| {
+        let gives = |wall: &mut Wall, light, time| {
             wall.takes("a", grey(light, (4, 2)), at(time));
-            wall.saved[0].clone().unwrap()
+            wall.last.clone().unwrap()
         };
-        let comes = |saved: Picture| {
-            while !saved.is_here() {
+        let comes = |picture: &Picture| {
+            while !picture.is_here() {
                 thread::yield_now();
             }
         };
-        comes(takes(0.25, 1.0));
-        comes(takes(0.5, 2.0));
-        assert!(takes(0.75, 2.9).light()[0][0] == 0.5);
+        let first = gives(&mut wall, 0.25, 1.0);
+        comes(&first);
+        let second = gives(&mut wall, 0.5, 2.0);
+        comes(&second);
+        assert!(first.there().is_none() && second.there().is_some());
+        // The next one comes too early for the CPU, which takes it only when nothing follows.
+        let third = gives(&mut wall, 0.75, 2.5);
+        assert!(second.there().is_none());
+        assert_eq!(wall.next(at(2.6)), Some(seconds(3.0) - seconds(2.6)));
+        assert!(wall.looks(at(2.6)).is_some() && !third.is_here());
+        assert!(wall.looks(at(3.0)).is_none());
+        comes(&third);
+        assert_eq!(wall.next(at(3.0)), None);
+
         is_gone.store(true, Ordering::Relaxed);
-        // This one is to be taken, but comes too late.
-        takes(1.0, 3.0);
-        assert_eq!(seen(&mut wall, at(3.0)), Some(0.5));
-        wall.takes("a", grey(1.0, (2, 4)), at(3.1));
-        assert_eq!(seen(&mut wall, at(3.1)), Some(0.0));
+        // The CPU is to take this one, but it is gone.
+        gives(&mut wall, 1.0, 4.0);
+        assert_eq!(seen(&mut wall, at(4.0)), Some(0.75));
+        wall.takes("a", grey(1.0, (2, 4)), at(4.1));
+        assert_eq!(seen(&mut wall, at(4.1)), Some(0.0));
+        gives(&mut wall, 1.0, 4.2);
+        assert_eq!(seen(&mut wall, at(4.2)), Some(0.75));
+        // Neither another output nor another program has it.
+        wall.takes("b", grey(1.0, (4, 2)), at(4.3));
+        assert_eq!(seen(&mut wall, at(4.3)), Some(0.0));
+        is_gone.store(false, Ordering::Relaxed);
+        comes(&gives(&mut wall, 0.25, 6.0));
+        wall.begins(at(6.1));
+        is_gone.store(true, Ordering::Relaxed);
+        assert_eq!(gives(&mut wall, 0.5, 6.2).light()[0][0], 0.0);
     }
 
     /// FALLBACK-03, FALLBACK-06, FALLBACK-07: each step has its time, a still that is not there has none, and from one to

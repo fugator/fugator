@@ -207,7 +207,7 @@ impl View {
             .map(|of| of.size().into())
     }
 
-    /// After how long that is something else, though the program gives nothing new.
+    /// After how long someone is to look again, though the program gives nothing new.
     pub fn shows_again(&self) -> Option<Duration> {
         held(&self.wall).next(Instant::now())
     }
@@ -339,7 +339,7 @@ impl Performer {
         picture
     }
 
-    /// After how long that is something else, though the program gives nothing new.
+    /// After how long someone is to look again, though the program gives nothing new.
     pub fn shows_again(&self) -> Option<Duration> {
         self.walls.desk().shows_again()
     }

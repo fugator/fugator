@@ -697,14 +697,17 @@ fn no_tick_writes_into_a_picture_that_someone_has() {
     let opens: Opens = || fugator_gpu::open_to_show(|_| {});
     let performance = Performance::on("on-the-gpu", program, Some(opens));
     let (view, mut seen) = (performance.performer.view("main"), 0);
-    let ends = Instant::now() + PATIENCE;
+    let begun = Instant::now();
+    let ends = begun + PATIENCE;
     let mut all = Vec::new();
     while all.len() < 30 {
         all.extend(view.shows(&mut seen));
         assert!(Instant::now() < ends, "{} pictures came", all.len());
         std::thread::sleep(Duration::from_millis(1));
     }
-    assert!(all.iter().all(|of| of.there().is_some()));
+    // The CPU takes the first one, and one each second, and these leave the GPU.
+    let left = all.iter().filter(|of| of.there().is_none()).count();
+    assert!(left as u64 <= 1 + begun.elapsed().as_secs(), "{left}");
     let numbers = all.iter().map(|of| {
         let [red, green, blue, opacity] = of.light() else {
             panic!("it is in colour")

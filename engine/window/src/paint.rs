@@ -7,6 +7,7 @@ use std::time::Duration;
 use egui::epaint::{ClippedPrimitive, ImageData, ImageDelta, Mesh, Primitive};
 use egui::{TextureFilter, TextureId, TexturesDelta};
 use fugator::picture::Picture;
+use fugator_gpu::wait_for;
 
 use crate::light::{Light, filled};
 
@@ -385,12 +386,9 @@ impl Painter {
 
     /// Whether the GPU still draws the last frame after this time.
     pub fn is_busy(&self, after: Duration) -> bool {
-        let drawn = self.drawn.clone().map(|drawn| wgpu::PollType::Wait {
-            submission_index: Some(drawn),
-            timeout: Some(after),
-        });
-        let polled = drawn.map(|drawn| self.device.poll(drawn));
-        matches!(polled, Some(Err(wgpu::PollError::Timeout)))
+        let drawn = self.drawn.as_ref();
+        let waited = drawn.map(|drawn| wait_for(&self.device, Some(drawn), after));
+        matches!(waited, Some(Err(wgpu::PollError::Timeout)))
     }
 }
 

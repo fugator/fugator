@@ -31,4 +31,4 @@ pub use kernel::{Kernel, Step};
 pub use lanes::{Kind, Lanes};
 pub use near::near;
 pub use opened::{open, open_telling, open_to_show};
-pub use shared::{Host, Laid, Lost, Shared, watched};
+pub use shared::{Host, Laid, Lost, Shared, wait_for, watched};
