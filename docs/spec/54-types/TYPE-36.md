@@ -73,6 +73,19 @@ Was nicht davon abhängt, bekommt seinen Befund:
   (not 1))
 ```
 
+```fuga finding=E-NAME-07@1,E-NAME-02@2,E-TYP-09@3
+(defop a [] -> Int (+ 1 (x/nix 1)))
+(defop a [] -> Int 1)
+(+ 1 true)
+```
+
+```fuga finding=E-MODUL-01@1,E-NAME-02@3
+(use nirgends)
+(defop a [] -> Int 1)
+(defop a [] -> Int 2)
+(a)
+```
+
 Auch wohin ein Argument geht, hängt daran, welches `f` gemeint ist. In nur einer der beiden Definitionen ist die `Seq` ein Fehler ([[COLL-65]]):
 
 ```fuga finding=E-NAME-02@2

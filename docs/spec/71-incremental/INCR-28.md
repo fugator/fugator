@@ -261,6 +261,13 @@ Welche Rate ein Name hat, den zwei Definitionen definieren, zeigt erst die Repar
 (count [(f)])
 ```
 
+```fuga finding=E-NAME-02@2,E-NAME-02@3
+(defop f [] -> Float (seconds now))
+(defop f [] -> Float (seconds now))
+(defop f [] -> Float 1.0)
+(count [(f)])
+```
+
 ```fuga finding=E-NAME-02@2
 (defisland a :tick 60 :out [(n Float :init 0.0)] (send (seconds now) -> n))
 (defisland a :tick 60 :out [(n Float :init 0.0)] (send 1.0 -> n))

@@ -72,7 +72,7 @@ def repairs(facts):
     for name, atom in ([(b.name, node.items[1]) for node, b in facts.notes.get('defop-names', [])] + [(n.text, n) for n, *_ in type_names_of(facts)]
                        + [(m.items[0].text, m.items[0]) for m in methods_of(facts)] + [(text_of(d.items[1]), d.items[1]) for d in definitions(facts.top, 'defisland')]):
         named.setdefault(name, {})[atom.path] = atom
-    fresh = next(word for k in itertools.count(1) for word in ['q' * k] if not any(a.text.endswith(word) for tree in facts.top for a in atoms(tree)))
+    fresh = 'q' + 'q' * max(len(a.text) for tree in facts.top for a in atoms(tree))      # longer than any name, so nothing has it, nor does a name with it
     for one, places in [(one, places) for name, places in named.items() if name in twice for one in places]:
         others = [atom for path, atom in places.items() if path != one]
         forms = [facts.top[atom.path[0]] for atom in others]
