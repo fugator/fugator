@@ -46,9 +46,8 @@ Test = collections.namedtuple('Test', 'program name seconds reached')
 
 
 def with_docs(folder):
-    """The folder for a copy of the engine, with `docs/` in it as beside the engine: a test may read the specification."""
-    folder.mkdir(parents=True)
-    (folder / 'docs').symlink_to(HERE.parent.parent / 'docs')
+    """The folder for copies of the engine, with a copy of `docs/`, as beside the engine: a test may read what is there."""
+    shutil.copytree(HERE.parent.parent / 'docs', folder / 'docs')
     return folder
 
 

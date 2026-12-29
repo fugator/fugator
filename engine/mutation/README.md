@@ -71,7 +71,7 @@ like the copies with one, must build and pass before each stage and all stages o
 fails, or no fault at all can be built, the run says so, prints no `Result: complete` and says nothing about the
 engine.
 
-Beside every copy lies a link to `docs/`, as beside the engine itself: a test may read the specification.
+Beside every copy of the engine lies one of `docs/`, as beside the engine itself: a test may read the specification.
 
 ## How to run it
 

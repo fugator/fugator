@@ -178,10 +178,10 @@ def stages_of(file, out):
 
 
 class Unchanged:
-    """A copy of the engine without a fault, outside the repository, where cargo-mutants puts its copies too."""
+    """A copy of the engine without a fault, outside the repository, in the folder of cargo-mutants' copies."""
 
-    def __init__(self, out, settings):
-        self.folder, self.settings = with_docs(out / 'unchanged') / 'engine', settings
+    def __init__(self, copies, settings):
+        self.folder, self.settings = copies / 'engine', settings
         shutil.copytree(ENGINE, self.folder, ignore=shutil.ignore_patterns('target', '__pycache__'))
 
     def cargo_test(self, stage, *args):
@@ -241,14 +241,15 @@ def all_in_one(chosen, kinds, stages, out, jobs):
 def one_by_one(chosen, everything, stages, out, jobs):
     """The same for the others: cargo-mutants builds the engine anew for each."""
     # LTO also joins the parts of one crate anew after every change: most of the computing time of a build.
-    # Its copies lie in TMPDIR.
-    settings = {'CARGO_PROFILE_DEV_OPT_LEVEL': '1', 'CARGO_PROFILE_DEV_LTO': 'off', 'CARGO_PROFILE_DEV_DEBUG': '0',
-                'TMPDIR': str(with_docs(out / 'copies'))}
+    settings = {'CARGO_PROFILE_DEV_OPT_LEVEL': '1', 'CARGO_PROFILE_DEV_LTO': 'off', 'CARGO_PROFILE_DEV_DEBUG': '0'}
+    # cargo-mutants puts its copies of the engine there, and all tests of a stage their files.
+    copies = with_docs(out / 'copies')
+    settings['TMPDIR'] = str(copies)
     if shutil.which('prlimit'):
         host = subprocess.run(['rustc', '-vV'], cwd=ENGINE, text=True, stdout=subprocess.PIPE).stdout
         host = re.search(r'^host: (.*)$', host, re.M)[1].upper().replace('-', '_')
         settings[f'CARGO_TARGET_{host}_RUNNER'] = f'prlimit --as={MEMORY}'
-    unchanged = Unchanged(out, settings)
+    unchanged = Unchanged(copies, settings)
     unchanged.notices(stages[0], out)
     faults = {}
     for stage in stages:
