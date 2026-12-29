@@ -16,9 +16,9 @@ use crate::module::as_written;
 use crate::play::{
     self, Change, Computed, Head, Held, Host, Incoming, Peripheral, Seen, Sent, Unreadable, lasts,
 };
-use crate::scope::{Declared, Role, declared_name};
+use crate::scope::{Declared, Parts, Role, declared_name};
 use crate::source::Show;
-use crate::{Finding, Outcome, Stopped};
+use crate::{Civil, Finding, Outcome, Stopped};
 
 /// Reads and checks a program, with the version it is to come after, and gives it with its findings; or
 /// says what the engine says to it.
@@ -377,6 +377,7 @@ impl Version<'_> {
                 is_set_up: true,
                 fields: Vec::new(),
                 goes_by_the_clock: false,
+                has_a_wall_time: false,
             })
         });
         devices.chain(desks).collect()
@@ -394,10 +395,11 @@ impl Version<'_> {
 
     fn peripheral(&self, of: &Declaration) -> Peripheral {
         let takes = of.file.as_ref().filter(|_| of.kind.ports == Ports::Lines);
-        let fields = takes.and_then(|entry| match entry.declared {
-            Declared::Named(record) => Some(self.scoped.types[record].names.parts.clone()),
+        let record = takes.and_then(|entry| match entry.declared {
+            Declared::Named(record) => Some(&self.scoped.types[record]),
             _ => None,
         });
+        let is_a_wall_time = |of: &Declared| *of == Declared::Civil(Civil::WallTime);
         let is_without_a_time = |role: &Role| match role {
             Role::Look {
                 look: Look::Texture,
@@ -414,7 +416,11 @@ impl Version<'_> {
             kind: of.kind.name,
             options: of.opening(&self.tree),
             is_set_up: of.is_set_up(),
-            fields: fields.unwrap_or_default(),
+            fields: record.map_or_else(Vec::new, |of| of.names.parts.clone()),
+            has_a_wall_time: record.is_some_and(|of| match &of.parts {
+                Parts::Record(types) => types.iter().any(is_a_wall_time),
+                _ => false,
+            }),
         }
     }
 
@@ -440,11 +446,13 @@ impl Version<'_> {
 
     /// What was sent to devices that take messages, each with the name of its device.
     fn sent(&self, told: Vec<Told>) -> Vec<Sent> {
-        let sent = told.into_iter().filter_map(|of| {
+        let sent = told.into_iter().filter_map(|mut of| {
+            as_written(&mut of.message);
             Some(Sent {
                 device: self.takes_messages(of.sink)?.to_string(),
                 island: of.island,
                 at: play::lasts(of.leaves),
+                wall_clock: of.wall_clock,
                 message: of.message,
             })
         });
