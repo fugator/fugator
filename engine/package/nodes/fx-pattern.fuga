@@ -39,7 +39,8 @@
       (if (< (fract (* 0.5 field)) 0.25) a b)))))
 
 ; Wolken, die sich langsam verändern. size: wie groß; speed: wie schnell
-(defop clouds [(a Color) (b Color) :size (size Float :default 0.4) :speed (speed Float :default 0.15)] -> (Texture Color)
+(defop clouds [(a Color) (b Color) :size (size Float :default 0.4)
+               :speed (speed Float :default 0.15)] -> (Texture Color)
   (let [t (drift speed)
         n (/ 1.0 (max 0.01 size))]
     (generate (rel 1.0) (fn [p]
