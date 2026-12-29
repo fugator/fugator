@@ -428,7 +428,8 @@ the one before. A number that a port gives comes in anew where a message arrives
 a kernel is made for it. The walk computes the first tick of such an island, a sample that reads an event, one in
 which a number that is not finite would go to a cell that takes none or out of the island, and all samples of a body
 that has no kernel: one with a loop, a sound, a microphone or the time in it, one that reads an output of its own, one
-with state for each element of a `for-each`, or one beside voices. Where no kernel can be made, the engine tries again after 2
+with a `smooth` or the like in an `every-when`, one with state for each element of a `for-each`, or one beside voices.
+Where no kernel can be made, the engine tries again after 2
 blocks, then after 4 and so on up to 64. What the paragraphs before say of the bits holds here, too.
 
 **Little beside the arithmetic.** Under few lanes most of the time goes into what lies around a value, not into the
