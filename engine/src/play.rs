@@ -315,8 +315,9 @@ pub trait Host {
     fn notes(&mut self, _tick: Vec<u8>) {}
 
     /// Now messages go out that no start is to send once more: a host that keeps what the program leaves waits, for as long
-    /// as a tick has time for it, until what it was told last stands where the next start finds it.
-    fn stands(&mut self) {}
+    /// as a tick has time for it, until what it was told last stands where the next start finds it. Where nothing of this run
+    /// does yet, before the first messages, it waits for longer, and the show begins that much later.
+    fn stands(&mut self, _is_the_first_time: bool) {}
 
     /// These files are to stand in the data folder from now on, so that the program finds there what was saved last. It is
     /// said behind the ticks that save something.

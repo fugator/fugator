@@ -946,8 +946,14 @@ impl Host for Stage<'_, '_, '_, '_> {
         self.disk.notes(tick);
     }
 
-    fn stands(&mut self) {
-        self.disk.stands();
+    fn stands(&mut self, is_the_first_time: bool) {
+        let since = Instant::now();
+        self.disk.stands(is_the_first_time);
+        if let Some(begun) = self.begun.filter(|_| is_the_first_time) {
+            let begun = begun + since.elapsed();
+            self.begun = Some(begun);
+            self.disk.show.begins(begun);
+        }
     }
 
     fn keeps(&mut self, files: Vec<File>) {

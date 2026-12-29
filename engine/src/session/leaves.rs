@@ -37,7 +37,7 @@ pub(super) struct Leaves {
     since: usize,
     /// The version reads what cannot be said, so that nothing is said between two snapshots.
     says_nothing: bool,
-    /// How the wall clock was set last, if that was said since the snapshot.
+    /// How the wall clock was set last, as that was said.
     clock: Option<Setting>,
     /// The names of the `Stored` into which something was saved not long ago, and before which tick of `show` it was there.
     saved: HashMap<String, u64>,
@@ -59,6 +59,26 @@ impl Leaves {
         (self.is_any, self.last, self.says_nothing) = (None, None, false);
     }
 
+    /// Tells the host how the islands stand that go on, before the first tick.
+    pub(super) fn begins(
+        &mut self,
+        host: &mut dyn Host,
+        (session, version): (&mut Session, &Version<'_>),
+        kept: &Kept,
+        k: u64,
+    ) {
+        if self.is_any(host, version) {
+            self.is_there(kept, k);
+            self.snaps(host, (session, version), kept, k);
+        }
+    }
+
+    /// What was saved since the last time.
+    fn is_there(&mut self, kept: &Kept, k: u64) {
+        let news = kept.news.iter().map(|name| (name.clone(), k));
+        self.saved.extend(news);
+    }
+
     /// Tells the host what there is to find where the run stops now, before this tick of `show`.
     pub(super) fn tell(
         &mut self,
@@ -70,8 +90,7 @@ impl Leaves {
         if !self.is_any(host, version) {
             return;
         }
-        let news = kept.news.iter().map(|name| (name.clone(), k));
-        self.saved.extend(news);
+        self.is_there(kept, k);
         self.notes(host, session, kept, k);
         if self.is_time(session, version, k) {
             self.snaps(host, (session, version), kept, k);
@@ -170,7 +189,8 @@ impl Leaves {
             false => Journal::Closed,
         };
         self.last = Some((k, session.has_begun(version)));
-        (self.size, self.since, self.clock) = (state.len(), 0, None);
+        (self.size, self.since) = (state.len(), 0);
+        self.clock = session.post.clock.clone();
         host.snaps(Some(Snapshot {
             text: Arc::clone(&self.text),
             state,

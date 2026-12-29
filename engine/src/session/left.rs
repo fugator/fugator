@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use super::{Running, Session, TIME_VALUES, Version};
 use crate::bytes::{In, InBytes, Out, Puts, in_bytes, puts_all};
+use crate::civil::Setting;
 use crate::compute::Cells;
 use crate::earlier::Before;
 use crate::island::Clock;
@@ -15,6 +16,7 @@ use crate::kernel::By;
 use crate::module::Called;
 use crate::play::Snapshot;
 use crate::port::{Outside, Owner, Post};
+use crate::source::Show;
 use crate::{Size, Value};
 
 /// Within how many ticks of `main` all islands have to begin together, or none goes on: two seconds. What the others compute
@@ -32,9 +34,21 @@ pub(super) const NOT_TOGETHER: &str =
 
 in_bytes!(Size: 0 Of(width, height), 1 Without, 2 Unknown);
 
-/// What stands before all islands: the size, the number of the run, the time, and what it calls what wandered from one
-/// module to another ([`Called`]). Behind it stands what was saved not long ago ([`Saved`]).
-type Head = ((Size, (u64, i128)), [BTreeMap<String, String>; 2]);
+/// What stands before all islands: the size, how the run stands, and what it calls what wandered from one module to another
+/// ([`Called`]). Behind it stands what was saved not long ago ([`Saved`]).
+type Head = ((Size, Stands), [BTreeMap<String, String>; 2]);
+
+/// How a run stands beside its islands.
+#[derive(Clone)]
+pub(super) struct Stands {
+    /// Its number.
+    pub(super) run: u64,
+    /// The time before which every tick that begins is computed.
+    pub(super) at: i128,
+    /// How the wall clock was set last.
+    pub(super) clock: Option<Setting>,
+}
+in_bytes!(Stands { run, at, clock });
 
 /// An island as the run before has left it.
 #[derive(Clone)]
@@ -182,8 +196,13 @@ impl Session {
     ) -> Left<'_> {
         let mut out = Out::behind(Vec::with_capacity(about + about / 8));
         let called = &version.modules.called;
-        let head = (version.size, (self.number, at));
-        let head: Head = (head, [called.types.clone(), called.others.clone()]);
+        let stands = Stands {
+            run: self.number,
+            at,
+            clock: self.post.clock.clone(),
+        };
+        let called = [called.types.clone(), called.others.clone()];
+        let head: Head = ((version.size, stands), called);
         head.puts(&mut out)
             .expect("numbers and texts can always be kept");
         // What cannot be written like this stands in its file alone.
@@ -234,7 +253,7 @@ impl Session {
         by: By<'_>,
     ) -> Result<GoesOn, &'static str> {
         let mut left = version.reads(state);
-        let ((size, (run, mut at)), _) = Head::takes(&mut left).ok_or(BROKEN)?;
+        let ((size, mut stands), _) = Head::takes(&mut left).ok_or(BROKEN)?;
         if size != version.size {
             return Err(OTHER_SIZE);
         }
@@ -251,10 +270,11 @@ impl Session {
             return Err(UNKEPT);
         }
         if !journal.is_empty()
-            && let Some(now) = version.computes_again((run, at), rests.clone(), journal, by)
+            && let Some(now) = version.computes_again(stands.clone(), rests.clone(), journal, by)
         {
-            (rests, at) = now;
+            (rests, stands) = now;
         }
+        let Stands { run, at, clock } = stands;
         let go_on: BTreeSet<&str> = islands.iter().map(|name| &**name).collect();
         let now = version.begins_together(at, &go_on).ok_or(NOT_TOGETHER)?;
         let should = version.to_resume().filter(|name| !go_on.contains(name));
@@ -262,6 +282,10 @@ impl Session {
         let mut session = Session::begin(version, number(run), now, true)?;
         session.takes_up(rests).ok_or(BROKEN)?;
         session.begins_at(now)?;
+        // What comes from outside is there for the ticks before that, too.
+        session.show = Show::begin(&version.tree, &version.scoped, &version.checked, at)?;
+        session.show.has_the_clock(clock.clone());
+        session.post.clock = clock;
         Ok(GoesOn {
             session,
             islands,

@@ -1,7 +1,7 @@
 //! The ticks that the islands that go on over a restart have computed behind the last snapshot: the next start computes them
 //! once more with what they have read (STORE-22), to the same bit, and executes nothing of them (STORE-27).
 
-use super::left::Rest;
+use super::left::{Rest, Stands};
 use super::{Session, Version, turn};
 use crate::bytes::{In, InBytes, Out, in_bytes};
 use crate::civil::Setting;
@@ -45,19 +45,20 @@ pub(super) fn saved(left: &Snapshot) -> Vec<Saved> {
 }
 
 impl Version<'_> {
-    /// Where these islands of a run stand after the ticks that its journal tells of, and when they go on; none where one of
-    /// them asks for something that does not stand there.
+    /// Where these islands of a run and its wall clock stand after the ticks that its journal tells of, and when they go on;
+    /// none where one of them asks for something that does not stand there.
     pub(super) fn computes_again(
         &self,
-        (run, at): (u64, i128),
+        Stands { run, at, clock }: Stands,
         rests: Vec<Rest>,
         journal: &[Vec<u8>],
         mut by: By<'_>,
-    ) -> Option<(Vec<Rest>, i128)> {
+    ) -> Option<(Vec<Rest>, Stands)> {
         let mut session = Session::begin(self, run, at, true).ok()?;
         session.takes_up(rests)?;
         let Session { running, post, .. } = &mut session;
         *post.book.journal() = Journal::Read(Reads::default());
+        post.clock = clock;
         let mut lights = Lights::default();
         let mut next = Clock::SHOW.first_from(at);
         for tick in journal {
@@ -88,6 +89,12 @@ impl Version<'_> {
         }
         let islands = running.iter().filter(|island| island.resumed);
         let rests = islands.map(|island| Rest::of(island, post, self));
-        Some((rests.collect(), Clock::SHOW.begins(next)))
+        let rests = rests.collect();
+        let stands = Stands {
+            run,
+            at: Clock::SHOW.begins(next),
+            clock: post.clock.take(),
+        };
+        Some((rests, stands))
     }
 }

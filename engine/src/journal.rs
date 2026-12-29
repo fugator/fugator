@@ -10,6 +10,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::bytes::{In, InBytes, Out, Puts, in_bytes};
+use crate::carried::same;
 use crate::port::{Owner, Sent};
 use crate::scope::Status;
 use crate::{Events, Value};
@@ -91,7 +92,8 @@ impl PartialEq for Known {
             (Known::Nothing, Known::Nothing) | (Known::Lasting, Known::Lasting) => true,
             (Known::Message(this), Known::Message(that)) => this == that,
             (Known::Saved(this), Known::Saved(that)) => Arc::ptr_eq(this, that),
-            (Known::Small(this), Known::Small(that)) => this == that,
+            // Also -0.0 is another one than 0.0.
+            (Known::Small(this), Known::Small(that)) => same(this, that),
             _ => false,
         }
     }

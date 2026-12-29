@@ -1395,10 +1395,18 @@ something sets it.
   changed. The next start computes these ticks once more with it, to the same bit, and sends nothing of them.
 - So where the engine breaks off, an island goes on with the tick behind its last one, and what it had sent it does not
   send again. Before a message goes out the tick waits until its journal is written, for two milliseconds at most: a disk
-  that takes longer holds nothing up, and then what is still on its way to it can be lost. Of the messages of one tick
-  some can have gone out and others not. A journal takes no more than the state itself: where an island reads more than
-  that in a second, or what stands in the file of a sound or a film, the state goes there as often as the disk has time,
-  and after a crash the ticks since then are computed anew, with what comes in then.
+  that takes longer holds nothing up, and then what is still on its way to it can be lost. What goes there at once is what
+  a tick of `show` has computed, 120 in a second, and then its messages go out: where the engine breaks off between two of
+  them, the rest is lost, with an island of 240 ticks in a second those of two ticks.
+- With a start the first of these stands there before the first message goes out, and the show begins that much later:
+  some milliseconds, and two seconds at most where a disk does not answer. Behind a change of the program the show does not
+  wait for that: where the first of a large state takes longer than the two milliseconds, what goes out until it is there
+  goes out once more if the engine breaks off in that time.
+- Where an island goes on before `main` can, as its last tick lies between two of `main`, it reads the wall clock as the run
+  before had it and what stands in the files now, and from ports what they begin with.
+- A journal takes no more than the state itself: where an island reads more than that in a second, or what stands in the
+  file of a sound or a film, the state goes there as often as the disk has time, and after a crash the ticks since then are
+  computed anew, with what comes in then.
 - Every ten seconds the last file is brought onto the disk itself, beside the ticks. So when the computer breaks off, up to
   ten seconds are lost, and an island computes them anew.
 - What was saved into a `Stored` within the last ten seconds stands there, too, as its own file is written once a second

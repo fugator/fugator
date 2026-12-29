@@ -155,10 +155,20 @@ struct Again<'v> {
     /// What they had still to compute before the others can begin: what goes out then, and what was saved.
     ahead: GoesOut,
     files: Vec<File>,
+    /// What stood in the files of the sources that they could read, where that was read for it.
+    early: Option<Early>,
     /// What is found between the version that has left it and the program that begins.
     findings: Vec<Finding>,
     /// The version that has left it, where the program that begins is another one and cannot take its place.
     stays: Option<(Version<'v>, Refused)>,
+}
+
+/// What the ticks before all others have read from files.
+struct Early {
+    come: Vec<Incoming>,
+    judged: Vec<Judged>,
+    /// The sources that show it to the version that plays, too; none where that is the one that has read it.
+    goes_on: Option<HashSet<String>>,
 }
 
 /// Why a program cannot take the place of the version that goes on.
@@ -175,8 +185,10 @@ fn begins_again<'v>(
     version: &Version<'v>,
     left: &Snapshot,
     kept: &mut Kept,
-    (mut by, confirm): (By<'_>, bool),
+    mut by: By<'_>,
+    host: &mut dyn Host,
     loads: &dyn Fn(String, After<'_, 'v>) -> Loaded<'v>,
+    takes: Takes<'_>,
 ) -> Result<Again<'v>, String> {
     let loads = |text: &str, after: After<'_, 'v>| {
         let loaded = loads(text.to_string(), after);
@@ -197,7 +209,18 @@ fn begins_again<'v>(
     } = after;
     let found = kept.fills(&mut session.post.store, of);
     let found = found.map_err(|unfit| format!("{}: {}", unfit.reason, unfit.why))?;
-    let now = session.now();
+    let (from, now) = (session.show.begins(), session.now());
+    let mut early = (from < now).then(|| {
+        host.loads(&of.sources(None));
+        let come = host.loaded(true).unwrap_or_default();
+        let from = Clock::SHOW.first_from(from);
+        let judged = session.takes_in(of, from, &come, takes);
+        Early {
+            come,
+            judged,
+            goes_on: None,
+        }
+    });
     let ahead = session.computed(of, now, by.again())?;
     let ahead = of.goes_out(ahead.out.unwrap_or_default(), now, now);
     let files = kept.takes(&of.scoped.outside.stored, &mut session.post.store);
@@ -212,8 +235,16 @@ fn begins_again<'v>(
                 now = Some(loads(version.text, After::Version(&before))?);
             }
             let version = now.as_ref().unwrap_or(version);
-            match session.swapped([&before, version], confirm, &mut Ahead::default()) {
-                Ok(Some(after)) => session = after,
+            match session.swapped([&before, version], host.confirms(), &mut Ahead::default()) {
+                Ok(Some(after)) => {
+                    session = after;
+                    let names = |of: Vec<Peripheral>| of.into_iter().map(|source| source.name);
+                    let anew = HashSet::<String>::from_iter(names(version.sources(Some(&before))));
+                    let all = names(version.sources(None));
+                    if let Some(early) = &mut early {
+                        early.goes_on = Some(all.filter(|name| !anew.contains(name)).collect());
+                    }
+                }
                 Ok(None) => stays = Some((before, Refused::Loses)),
                 Err(reason) => stays = Some((before, Refused::For(reason))),
             }
@@ -227,6 +258,7 @@ fn begins_again<'v>(
         found,
         ahead,
         files,
+        early,
         findings,
         stays,
     })
@@ -274,8 +306,11 @@ fn plays<'s, 'v: 's, 'l: 's>(
         {
             kept.comes_back(again::saved(left));
         }
-        let by = (by.again(), host.confirms());
-        match left.and_then(|left| begins_again(&version, &left, &mut kept, by, &at_once)) {
+        let mut goes_on = |left: &Snapshot| {
+            let kept = &mut kept;
+            begins_again(&version, left, kept, by.again(), host, &at_once, takes)
+        };
+        match left.and_then(|left| goes_on(&left)) {
             Ok(goes_on) => break Some(goes_on),
             Err(problem) => {
                 // That is no fault of this start, and no reason to go on with what is older.
@@ -292,7 +327,7 @@ fn plays<'s, 'v: 's, 'l: 's>(
         crate::in_order(findings);
     }
     host.begins(findings);
-    let (mut found, mut ahead, mut stays) = (Vec::new(), None, None);
+    let (mut found, mut ahead, mut early, mut stays) = (Vec::new(), None, None, None);
     let mut session = match again {
         Some(again) => {
             host.goes_on(&again.islands, lasts(again.session.now()));
@@ -308,7 +343,7 @@ fn plays<'s, 'v: 's, 'l: 's>(
             if let Some((before, refused)) = again.stays {
                 stays = Some((std::mem::replace(&mut version, Box::new(before)), refused));
             }
-            (found, ahead) = (again.found, Some(again.ahead));
+            (found, ahead, early) = (again.found, Some(again.ahead), again.early);
             again.session
         }
         None => {
@@ -323,8 +358,20 @@ fn plays<'s, 'v: 's, 'l: 's>(
     found.extend(more.map_err(|reason| version.stopped(reason))?);
     let falls = session.lights.fall_as(&mut version);
     falls.map_err(|reason| version.stopped(reason))?;
-    host.loads(&version.sources(None));
+    // What goes on has shown it.
+    let goes_on = early.as_mut().map(|early| early.goes_on.take());
+    if !matches!(goes_on, Some(None)) {
+        host.loads(&version.sources(None));
+    }
     let mut loaded = host.loaded(true).unwrap_or_default();
+    loaded.retain(|of| match (&goes_on, of) {
+        (None, _) => true,
+        (Some(None), _) => false,
+        (Some(Some(goes_on)), Incoming::File(name, _) | Incoming::Medium(name, _)) => {
+            !goes_on.contains(name)
+        }
+        (Some(Some(_)), _) => true,
+    });
     host.opens(&version.peripherals());
     host.falls_back(session.lights.falls());
     for (file, why) in kept.unreadable() {
@@ -348,7 +395,18 @@ fn plays<'s, 'v: 's, 'l: 's>(
         };
         host.stays_with(version.text, change, findings);
     }
+    if let Some(Early { come, judged, .. }) = early {
+        tells_of_what_came(0, &come, judged, host);
+    }
+    let mut leaves = Leaves::of(version.text);
+    let went_on = ahead.is_some();
     if let Some(ahead) = ahead {
+        // Nothing of the ticks before that is computed once more from now on.
+        if host.keeps_snapshots() {
+            let from = Clock::SHOW.first_from(session.now());
+            leaves.begins(host, (&mut session, &version), &kept, from);
+            host.stands(true);
+        }
         ahead.tell(host);
     }
     let mut version: Arc<Version<'v>> = Arc::from(version);
@@ -358,48 +416,11 @@ fn plays<'s, 'v: 's, 'l: 's>(
     // The show time goes on where it stood, and the host counts from the begin of the run.
     let begins = session.now();
     let (from, first) = (Clock::SHOW.first_from(begins), session.ticks_of_main());
-    let mut leaves = Leaves::of(version.text);
     let mut done = from;
     let mut k = 0;
     while let Some(come) = host.comes_in(k) {
         let incoming = with_loaded(std::mem::take(&mut loaded), come);
         let end = Clock::SHOW.begins(from + k + 1);
-        let mut take = |session: &mut Session, version: &Version<'_>, incoming: &[Incoming]| {
-            if !incoming.is_empty() {
-                let islands: Vec<_> = session.running.iter().map(Running::reads).collect();
-                let room = session.post.room(&version.scoped.outside, &islands);
-                session.show.has_room(room);
-            }
-            let show = &mut session.show;
-            let judged = incoming.iter().map(|of| takes(version, show, from + k, of));
-            judged.collect::<Vec<Judged>>()
-        };
-        let tell = |host: &mut dyn Host, incoming: &[Incoming], judged: Vec<Judged>| {
-            for (of, judged) in incoming.iter().zip(judged) {
-                match (judged, of) {
-                    (Judged::Lines(lines), of) => {
-                        for (line, judged) in lines {
-                            host.judged(k, of, &line, judged);
-                        }
-                    }
-                    (Judged::File(lines, read), of) => {
-                        for (line, judged) in lines {
-                            host.judged(k, of, &line, judged);
-                        }
-                        if let Incoming::File(source, contents) = of {
-                            host.reads(source, contents, read);
-                        }
-                    }
-                    (Judged::PassesBy, Incoming::Message(device, message)) => {
-                        host.passes_by(device, message);
-                    }
-                    (Judged::PassesBy, Incoming::Words(device, line)) => {
-                        host.leaves_out(device, line);
-                    }
-                    (Judged::PassesBy, _) => {}
-                }
-            }
-        };
         let mut given = None;
         let times = [begins, end];
         let is_with_main = k > 0 && session.now() == Clock::SHOW.begins(from + k);
@@ -456,7 +477,7 @@ fn plays<'s, 'v: 's, 'l: 's>(
                     return Err(CAMERA_FILL);
                 }
                 let found = begins_with(&kept, &mut after, &mut new.version, host)?;
-                let judged = take(&mut after, &new.version, &come);
+                let judged = after.takes_in(&new.version, from + k, &come, takes);
                 after.listens(&new.version, times, &anew, host);
                 let given = after.computed(&new.version, end, by.again())?;
                 Ok(Some((after, judged, given, found)))
@@ -469,7 +490,7 @@ fn plays<'s, 'v: 's, 'l: 's>(
                     host.changed(change, &new.findings);
                     host.opens(&new.version.peripherals());
                     tells_of_stored(found, host);
-                    tell(host, &come, judged);
+                    tells_of_what_came(k, &come, judged, host);
                     (session, given) = (after, Some(computed));
                     let before = std::mem::replace(&mut version, Arc::from(new.version));
                     gone = Some((before, new.ahead));
@@ -486,8 +507,8 @@ fn plays<'s, 'v: 's, 'l: 's>(
         let Given { ticks, out } = match given {
             Some(given) => given,
             None => {
-                let judged = take(&mut session, &version, &incoming);
-                tell(host, &incoming, judged);
+                let judged = session.takes_in(&version, from + k, &incoming, takes);
+                tells_of_what_came(k, &incoming, judged, host);
                 session.listens(&version, times, &HashSet::new(), host);
                 let computed = session.computed(&version, end, by.again());
                 computed.map_err(|reason| version.stopped(reason))?
@@ -532,8 +553,10 @@ fn plays<'s, 'v: 's, 'l: 's>(
         let out = out.unwrap_or_default();
         let at = Clock::SHOW.time(from + k);
         let out = version.goes_out(out, begins, at);
-        if !out.sent.is_empty() {
-            host.stands();
+        // What a run says at first the next one says, too, until something of it stands there.
+        let is_the_first_time = k == 0 && !went_on;
+        if is_the_first_time || !out.sent.is_empty() {
+            host.stands(is_the_first_time);
         }
         out.tell(host);
         if waiting.is_none()
@@ -597,6 +620,34 @@ fn with_loaded(loaded: Vec<Incoming>, come: Vec<Incoming>) -> Vec<Incoming> {
     [clock, loaded, come].concat()
 }
 
+/// Tells the host what became of what has come in with this tick of `show`.
+fn tells_of_what_came(k: u64, incoming: &[Incoming], judged: Vec<Judged>, host: &mut dyn Host) {
+    for (of, judged) in incoming.iter().zip(judged) {
+        match (judged, of) {
+            (Judged::Lines(lines), of) => {
+                for (line, judged) in lines {
+                    host.judged(k, of, &line, judged);
+                }
+            }
+            (Judged::File(lines, read), of) => {
+                for (line, judged) in lines {
+                    host.judged(k, of, &line, judged);
+                }
+                if let Incoming::File(source, contents) = of {
+                    host.reads(source, contents, read);
+                }
+            }
+            (Judged::PassesBy, Incoming::Message(device, message)) => {
+                host.passes_by(device, message);
+            }
+            (Judged::PassesBy, Incoming::Words(device, line)) => {
+                host.leaves_out(device, line);
+            }
+            (Judged::PassesBy, _) => {}
+        }
+    }
+}
+
 /// Lets the `Stored` of a version begin with what lies in the data folder (STORE-20), and says in which file each has found
 /// something, or why the version cannot play with what lies there: another value would be a silent loss (STORE-16).
 fn begins_with(
@@ -620,6 +671,24 @@ fn begins_with(
 }
 
 impl Session {
+    /// Judges what has come in for this tick of `show` and lets the island take it.
+    fn takes_in(
+        &mut self,
+        version: &Version<'_>,
+        k: u64,
+        incoming: &[Incoming],
+        takes: Takes<'_>,
+    ) -> Vec<Judged> {
+        if !incoming.is_empty() {
+            let islands: Vec<_> = self.running.iter().map(Running::reads).collect();
+            let room = self.post.room(&version.scoped.outside, &islands);
+            self.show.has_room(room);
+        }
+        let show = &mut self.show;
+        let judged = incoming.iter().map(|of| takes(version, show, k, of));
+        judged.collect()
+    }
+
     /// What there is to see in the cells of all islands.
     fn seen(&self, version: &Version<'_>) -> Seen {
         let place = |node: usize| version.tree.nodes()[node].range().start;

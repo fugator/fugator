@@ -581,10 +581,10 @@ impl Disk {
         }
     }
 
-    /// Waits for a short time until what they leave now is written.
-    pub(crate) fn stands(&mut self) {
+    /// Waits for a short time until what they leave now is written, the first time for longer.
+    pub(crate) fn stands(&mut self, is_the_first_time: bool) {
         if let Some(leaves) = &mut self.leaves {
-            leaves.stands();
+            leaves.stands(is_the_first_time);
         }
     }
 

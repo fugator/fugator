@@ -12,7 +12,7 @@ use std::time::Duration;
 use fugator::kept;
 use fugator::media::{SECOND, Stretch};
 use fugator::medium::{Inside, Medium};
-use fugator::play::{Change, Host, Incoming, New, Sent, Snapshot, play};
+use fugator::play::{Change, Contents, Host, Incoming, New, Peripheral, Sent, Snapshot, play};
 use fugator::{Finding, Outcome, Program, Size, Tick};
 
 /// Ticks of `show` in a second.
@@ -33,8 +33,8 @@ struct Breaks {
     is_ended: bool,
     /// What comes in with which.
     lines: Vec<(u64, &'static str)>,
-    /// Whether something stands in the file of the sound `k`.
-    has_a_sound: bool,
+    /// The sources whose files the program reads: of a sound, or `f` and `g`, in which stands 0.25.
+    reads: Vec<String>,
     /// Another version, and from which tick of `show` on it is there.
     changes: Option<(u64, String)>,
     is_over: bool,
@@ -43,6 +43,8 @@ struct Breaks {
     snaps: Vec<usize>,
     notes: Vec<usize>,
     sent: Vec<Sent>,
+    /// Behind each message how many had gone out and what was left then, where that is of interest.
+    behind: Option<Vec<(usize, Option<Snapshot>)>>,
     /// The data folder, into which nothing comes that was saved: its disk is slow.
     files: Vec<kept::File>,
     forgets: Vec<String>,
@@ -83,12 +85,26 @@ impl Host for Breaks {
         left.journal.push(tick);
     }
 
+    fn loads(&mut self, sources: &[Peripheral]) {
+        self.reads = sources.iter().map(|of| of.name.clone()).collect();
+    }
+
     fn loaded(&mut self, _: bool) -> Option<Vec<Incoming>> {
-        let sound = self.has_a_sound.then(|| {
-            let medium = Medium::sound((60 * SECOND) as i64, Arc::new(Nothing));
-            Incoming::Medium("k".to_string(), Some(medium))
-        });
-        Some(sound.into_iter().collect())
+        let stands = |name: &String| match name.as_str() {
+            "f" | "g" => {
+                let contents = Contents {
+                    bytes: Ok(b"0.25".to_vec()),
+                    before: None,
+                    is_whole: true,
+                };
+                Incoming::File(name.clone(), contents)
+            }
+            _ => {
+                let medium = Medium::sound((60 * SECOND) as i64, Arc::new(Nothing));
+                Incoming::Medium(name.clone(), Some(medium))
+            }
+        };
+        Some(self.reads.iter().map(stands).collect())
     }
 
     fn comes_in(&mut self, k: u64) -> Option<Vec<Incoming>> {
@@ -113,6 +129,9 @@ impl Host for Breaks {
 
     fn sends(&mut self, sent: Vec<Sent>) {
         self.sent.extend(sent);
+        if let Some(behind) = &mut self.behind {
+            behind.push((self.sent.len(), self.left.clone()));
+        }
     }
 
     fn gives(&mut self, _: Tick) -> ControlFlow<()> {
@@ -278,6 +297,70 @@ fn an_island_goes_on_with_the_tick_behind_the_last() {
     }
 }
 
+/// STORE-22, STORE-29, FILE-40: where an island goes on before `main` can, the wall clock and what stands in a file are there
+/// for it, too, whether the program is still the one that has broken off or has another source now.
+#[test]
+fn an_island_that_is_ahead_reads_what_comes_from_outside() {
+    let before = "(File f :file \"a.json\" :type Float :else 5.0)";
+    let lines = [
+        (0, "wall-clock 2026-12-24T18:29:59.6+01:00"),
+        (60, "wall-clock 2026-12-24T18:30:20+01:00"),
+    ];
+    for many in [1, 20_000] {
+        let text = program(
+            before,
+            many,
+            "x (+ (float wall-clock.time.second) (file f))",
+        );
+        let further = text.replacen(
+            before,
+            &format!("{before}\n{}", before.replace("File f", "File g")),
+            1,
+        );
+        let elsewhere = text.replace("a.json", "b.json");
+        let whole = until(&text, &lines, 110, None);
+        for ends in [1, 2, 3, 59, 61, 62, 97, 99] {
+            let one = until(&text, &lines, ends, None);
+            for then in [&text, &further, &elsewhere] {
+                let other = until(then, &lines, 110, one.left.clone());
+                assert_eq!(other.forgets, [""; 0]);
+                assert_eq!(sent(&[&one, &other]), sent(&[&whole]), "{ends}\n{then}");
+            }
+        }
+    }
+}
+
+/// STORE-22, STORE-27: whatever has gone out when the engine is ended does not go out once more, from the first message of a
+/// run on.
+#[test]
+fn what_has_gone_out_belongs_to_what_is_left() {
+    // Behind an even one: a start computes at least up to the next tick of `main`.
+    for (many, ends) in [(1, 12), (20_000, 6)] {
+        let text = program("", many, "x (+ (prev x 0) t)");
+        let performs = |finds| {
+            let behind = Some(Vec::new());
+            let host = Breaks {
+                finds,
+                ends,
+                behind,
+                ..Breaks::default()
+            };
+            let mut one = performed(&text, host);
+            (sent(&[&one]), one.behind.take().unwrap())
+        };
+        let (all, first) = performs(None);
+        for (gone, left) in first {
+            let (then, second) = performs(left);
+            assert_eq!([&all[..gone], &then].concat(), all, "{gone} {many}");
+            for (more, left) in second {
+                let gone = gone + more;
+                let (then, _) = performs(left);
+                assert_eq!([&all[..gone], &then].concat(), all, "{gone} {many}");
+            }
+        }
+    }
+}
+
 /// STORE-23, STORE-28: what a tick has saved is there again with the tick that follows, though it had not come into its file:
 /// with a small state and with a large one, whoever has saved it.
 #[test]
@@ -355,7 +438,6 @@ fn what_is_too_much_is_not_said() {
     let hears = program(hears, 20_000, "x (seconds (duration k))");
     let one = Breaks {
         ends: 100,
-        has_a_sound: true,
         ..Breaks::default()
     };
     let one = performed(&hears, one);

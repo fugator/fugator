@@ -17,7 +17,7 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind, Seek, SeekFrom, Write};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -35,6 +35,8 @@ const SYNCS: Duration = Duration::from_secs(10);
 const PAUSE: Duration = Duration::from_secs(1);
 /// How long a tick waits at most until what it leaves is written: a part of the time that it has.
 const WAITS: Duration = Duration::from_millis(2);
+/// And how long the show waits for that before its first messages.
+const WAITS_AT_FIRST: Duration = Duration::from_secs(2);
 /// How many times as long as what stands in it a file may be before it is cut off.
 const FAR: u64 = 3;
 /// How many bytes are written at once, so that what a tick says meanwhile does not wait long.
@@ -270,29 +272,32 @@ enum Item {
     Tick(Vec<u8>),
 }
 
-/// How many of the items that were handed over stand in a file, or have been overtaken by one that does.
-#[derive(Debug, Default)]
+/// How many of the items that were handed over stand in a file, or have been overtaken by one that does; none while nothing
+/// can be written.
+#[derive(Debug)]
 struct Stand {
-    many: Mutex<u64>,
+    many: Mutex<Option<u64>>,
     has_changed: Condvar,
 }
 
 impl Stand {
-    fn many(&self) -> u64 {
-        *self.many.lock().unwrap_or_else(PoisonError::into_inner)
+    fn held(&self) -> MutexGuard<'_, Option<u64>> {
+        self.many.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn is(&self, now: u64) {
-        let mut many = self.many.lock().unwrap_or_else(PoisonError::into_inner);
-        *many = now.max(*many);
+    fn is(&self, now: Option<u64>) {
+        let mut many = self.held();
+        *many = now.max(*many).filter(|_| now.is_some());
         self.has_changed.notify_all();
     }
 
-    /// Waits until so many do, but not for longer than this.
+    /// Waits until so many do, but not for longer than this, and not where nothing can be written.
     fn waits(&self, for_so_many: u64, long: Duration) {
-        let many = self.many.lock().unwrap_or_else(PoisonError::into_inner);
-        let is_less = |many: &mut u64| *many < for_so_many;
-        drop(self.has_changed.wait_timeout_while(many, long, is_less));
+        let is_less = |many: &mut Option<u64>| many.is_some_and(|many| many < for_so_many);
+        let waited = self
+            .has_changed
+            .wait_timeout_while(self.held(), long, is_less);
+        drop(waited);
     }
 }
 
@@ -313,7 +318,11 @@ pub(super) struct Keeper {
 impl Keeper {
     /// Writes into this folder, in which this lies; if the last of it was of no use, that is set aside.
     pub(super) fn into(folder: Place, before: Before, is_of_use: bool) -> Keeper {
-        let (todo, stand) = (Todo::new(), Arc::<Stand>::default());
+        let stand = Stand {
+            many: Mutex::new(Some(0)),
+            has_changed: Condvar::new(),
+        };
+        let (todo, stand) = (Todo::new(), Arc::new(stand));
         let (tells, tried) = channel();
         let (does, stands) = (Arc::clone(&todo), Arc::clone(&stand));
         let slots = Slots {
@@ -358,11 +367,16 @@ impl Keeper {
         self.todo.adds((self.come, Item::Tick(tick)));
     }
 
-    /// Waits for a short time until all of that is written, if the last wait was not in vain.
-    pub(super) fn stands(&mut self) {
-        if self.stand.many() >= self.awaited {
+    /// Waits for a short time until all of that is written, if the last wait was not in vain; the first time for longer.
+    pub(super) fn stands(&mut self, is_the_first_time: bool) {
+        if *self.stand.held() >= Some(self.awaited) {
             self.awaited = self.come;
-            self.stand.waits(self.come, WAITS);
+            let long = if is_the_first_time {
+                WAITS_AT_FIRST
+            } else {
+                WAITS
+            };
+            self.stand.waits(self.come, long);
         }
     }
 
@@ -419,7 +433,7 @@ fn writes(
     };
     // Puts down behind the last one what a tick has said.
     let notes = |slots: &mut Slots, many: u64, tick: &[u8]| match slots.notes(tick) {
-        Ok(true) => stand.is(many),
+        Ok(true) => stand.is(Some(many)),
         Ok(false) => {}
         // The next one holds what it has changed.
         Err(problem) => drop(tells(Err(problem))),
@@ -444,9 +458,7 @@ fn writes(
                     Some(snapshot) => slots.takes(snapshot, &mut said),
                     None => slots.clear(),
                 };
-                if written.is_ok() {
-                    stand.is(last);
-                }
+                stand.is(written.is_ok().then_some(last));
                 tells(written)
             }
         };
