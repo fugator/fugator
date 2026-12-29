@@ -102,7 +102,10 @@ impl Walk<'_, '_, '_> {
 
     /// The formula that begins at this node, where that is worth it under so many lanes.
     pub(super) fn formula(&mut self, node: usize, lanes: usize) -> Option<Rc<Formula>> {
-        if lanes > MOST_LANES || !matches!(self.scoped.roles[node], Role::Operator(_)) {
+        if lanes > MOST_LANES
+            || self.is_looked_at()
+            || !matches!(self.scoped.roles[node], Role::Operator(_))
+        {
             return None;
         }
         if let Known::Nothing = self.cells.known[node] {
@@ -117,7 +120,9 @@ impl Walk<'_, '_, '_> {
     /// The same where a tick has come to it before.
     pub(super) fn known_formula(&self, node: usize, lanes: usize) -> Option<Rc<Formula>> {
         match &self.cells.known[node] {
-            Known::Formula(formula) if lanes <= MOST_LANES => Some(Rc::clone(formula)),
+            Known::Formula(formula) if lanes <= MOST_LANES && !self.is_looked_at() => {
+                Some(Rc::clone(formula))
+            }
             _ => None,
         }
     }

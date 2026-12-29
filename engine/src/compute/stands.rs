@@ -525,6 +525,14 @@ impl Walk<'_, '_, '_> {
     ) -> Result<Next, &'static str> {
         let (instance, id) = at;
         let stood = &self.cells.stood[&at];
+        let nowhere;
+        let stands = if self.is_looked_at() && without(active, stands).contains(&true) {
+            // Whoever looks sees what is in it for all lanes, so all are computed, or none.
+            nowhere = vec![false; stands.len()];
+            &nowhere[..]
+        } else {
+            stands
+        };
         let rest = without(active, stands);
         let is_known = without(&stood.lanes, &rest).contains(&true);
         if stands.contains(&true) {

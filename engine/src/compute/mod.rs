@@ -41,6 +41,7 @@
 //! - [`loops`]: the loops and lists of a kernel;
 //! - [`long`]: long loops outside a GPU body, as kernels;
 //! - [`trace`]: a kernel computed on the CPU, to compare a device with;
+//! - [`glances`]: what each expression gives, for whoever looks into the program;
 //! - [`lacking`]: expressions without a value (`88-failure`);
 //! - [`instances`]: the instances that calls make;
 //! - [`cells`]: the state between two ticks;
@@ -80,6 +81,7 @@ mod formula;
 mod fragment;
 mod function;
 mod generic;
+mod glances;
 mod grain;
 mod habit;
 mod held;
@@ -171,6 +173,7 @@ use stands::{Next, Opens};
 use taken::{has_never, lies_never, taken};
 
 pub(crate) use cells::Cells;
+pub(crate) use glances::Glances;
 pub(crate) use mixing::{ToMix, mixed_alone};
 pub(crate) use swap::{
     Ahead, Firm, Roots, Side, SideOf, called, carried, define_the_same, ended, is_one_open, said,
@@ -394,6 +397,7 @@ pub(crate) fn tick(
     turn: &mut Turn<'_>,
 ) -> Result<Given, &'static str> {
     let mut walk = Walk::new(tree, scoped, typed, cells, turn);
+    walk.begins_a_look();
     walk.no_events_from_before()?;
     walk.walk(roots)?;
     let is_an_island = matches!(walk.turn.owner, Owner::Island(_));
@@ -423,6 +427,7 @@ pub(crate) fn tick(
     let value = value.transpose()?;
     let effects = walk.leaving()?;
     walk.pools_stay_on_their_side()?;
+    walk.ends_the_look();
     let unsent = std::mem::take(&mut walk.unsent);
     walk.end()?;
     Ok((value, effects, unsent))
@@ -607,6 +612,7 @@ impl<'t> Walk<'t, '_, '_> {
                         continue;
                     }
                     Next::Stood => {
+                        self.is_seen_to_stand(at);
                         todo.pop();
                         continue;
                     }

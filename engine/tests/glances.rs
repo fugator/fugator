@@ -1,0 +1,406 @@
+//! Relations between what a host sees of the expressions of a program while it runs and what the program itself gives.
+//! What a program gives is not stated here (AGENTS.md rule 30).
+
+use std::ops::ControlFlow;
+use std::sync::Arc;
+
+use fugator::glance::{Glance, Looked, Many};
+use fugator::graph::drawing::Mark;
+use fugator::graph::{self, Layout};
+use fugator::mode::Mode;
+use fugator::play::{Host, Incoming, Seen, play};
+use fugator::{Finding, Outcome, Program, Tick, Value};
+
+const TICKS: usize = 60;
+
+/// Who looks in this mode, and what it has seen before each tick.
+#[derive(Default)]
+struct Looks {
+    /// None where nobody looks.
+    mode: Option<Mode>,
+    /// From which tick on someone does.
+    from: usize,
+    seen: Vec<Arc<[Looked]>>,
+    ticks: Vec<Tick>,
+}
+
+impl Host for Looks {
+    fn begins(&mut self, _: &[Finding]) {}
+
+    fn comes_in(&mut self, k: u64) -> Option<Vec<Incoming>> {
+        (k < 2 * TICKS as u64).then(Vec::new)
+    }
+
+    fn judged(&mut self, _: u64, _: &Incoming, _: &str, _: Result<(), &'static str>) {}
+
+    fn mode(&self) -> Mode {
+        self.mode.unwrap_or_default()
+    }
+
+    fn looks(&self) -> bool {
+        true
+    }
+
+    fn watches(&self) -> bool {
+        self.mode.is_some() && self.ticks.len() >= self.from
+    }
+
+    fn sees(&mut self, seen: Seen) {
+        self.seen.push(seen.values);
+    }
+
+    fn gives(&mut self, tick: Tick) -> ControlFlow<()> {
+        self.ticks.push(tick);
+        ControlFlow::Continue(())
+    }
+}
+
+impl Looks {
+    /// Each time that something new is seen, with the number of the tick behind which it is.
+    fn anew(&self) -> impl Iterator<Item = (usize, &[Looked])> {
+        let is_new = |&k: &usize| {
+            !self.seen[k].is_empty() && (k == 0 || !Arc::ptr_eq(&self.seen[k - 1], &self.seen[k]))
+        };
+        let ticks = (0..self.seen.len()).filter(is_new);
+        ticks.map(|k| (k, &self.seen[k][..]))
+    }
+}
+
+fn plays_from(text: &str, mode: Option<Mode>, from: usize) -> Looks {
+    let mut host = Looks {
+        mode,
+        from,
+        ..Looks::default()
+    };
+    let outcome = play(&Program::new(text), None, &mut host);
+    assert!(
+        matches!(outcome, Outcome::Values { .. }),
+        "{text}: {outcome:?}"
+    );
+    assert_eq!(host.ticks.len(), TICKS, "{text}");
+    host
+}
+
+fn plays(text: &str, mode: Option<Mode>) -> Looks {
+    plays_from(text, mode, 0)
+}
+
+/// A program in which `n` counts the ticks from 1, `late` changes in the 30th and `same` never does, although it is
+/// computed in each.
+fn counting(body: &str) -> String {
+    format!(
+        "(defop twice [(x Int)] -> Int (* x 2))
+         (defop sum-to [(k Int)] -> Int (fold 0 (range k) (fn [a i] (+ a i))))
+         (defop deep [(k Int)] -> Int (if (< k 1) 0 (+ (count (range k)) (deep (- k 1)))))
+         (defop over [(k Int)] -> Int (let [f (fn [m] (+ 1 (over m)))] (if (< k 1) 0 (f (- k 1)))))
+         (defop counted [(k Int)] -> Int (let [z (+ (prev z 0) k)] z))
+         (let [n (+ (prev n 0) 1) late (if (< n 30) 2 4) same (min n 0)] {body})"
+    )
+}
+
+/// What stands at `E` in the first one is seen there, beside what the second one says that it is.
+const PARTS: [(&str, &str); 24] = [
+    ("(+ (over 3) E)", "(over late)"),
+    ("(sum (for-each [x (range 3)] (+ (over x) E)))", "(over 4)"),
+    ("(+ E 1)", "(* n 2)"),
+    ("(+ (+ (* n 3) E) 1)", "(- n 2)"),
+    ("(sin (+ 1.0 E))", "(* 0.5 (seconds now))"),
+    ("(if (< n 55) (+ 1 E) 7)", "(* n 2)"),
+    ("(sum E)", "(range late)"),
+    ("(sum (for-each [x (range 3)] (+ x E)))", "(* late 5)"),
+    ("(sum (append [1 2] E))", "(range (+ late 1))"),
+    ("(+ n (sum (range (+ E 1))))", "(* late 2)"),
+    ("(+ n (sum (range (count (range E)))))", "(+ late 1)"),
+    (
+        "(let [xs (range E)] (if (< n 20) 0 (+ n (sum xs))))",
+        "(+ late 1)",
+    ),
+    ("(+ 1 E)", "(twice n)"),
+    ("(+ 1 E)", "(counted late)"),
+    ("(+ (sum-to late) E)", "(sum-to 5)"),
+    ("(+ (deep 3) E)", "(deep late)"),
+    ("(+ 1 E)", "(every-when (= (mod n 4) 1) (* n 3))"),
+    ("(every-when (< (mod n 7) 6) (+ 1 E))", "(* 2 n)"),
+    ("(reset-when (= (mod n 9) 0) (counted E))", "(+ late 3)"),
+    ("(count (filter E (fn [x] (< x 3))))", "[late 1 n]"),
+    ("(let [v E] (+ v.x v.y))", "(vec2 (seconds now) 2.0)"),
+    (
+        "(let [k (min n 3)] (sum (for-each [x E] (* x k))))",
+        "(range late)",
+    ),
+    ("(if E 1 2)", "(< (mod n 40) 20)"),
+    ("(+ (count E) n)", "(for-each [x (range late)] (* x 2))"),
+];
+
+/// Whether what is seen at a glance is this value.
+fn is(glance: &Glance, value: &Value) -> bool {
+    match (glance, value) {
+        (Glance::Many(Many::List, length, first), Value::List(items)) => {
+            *length == items.len()
+                && first.len() == items.len().min(8)
+                && first
+                    .iter()
+                    .zip(items)
+                    .all(|(glance, value)| is(glance, value))
+        }
+        (Glance::Numbers(parts), Value::Vector(of)) => parts == of,
+        (Glance::Value(of), value) => of == value,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn at<'l>(text: &str, expression: &str, seen: &'l [Looked]) -> Option<&'l Looked> {
+    seen.iter().find(|of| &text[of.at.clone()] == expression)
+}
+
+/// Who looks changes nothing of what a program gives, also where someone begins to look later, and to nobody who does not
+/// look anything is told.
+#[test]
+fn looking_changes_nothing() {
+    for (around, part) in PARTS {
+        let text = counting(&around.replace('E', part));
+        let unseen = plays(&text, None);
+        assert_eq!(unseen.anew().count(), 0, "{text}");
+        for (mode, from) in [
+            (Mode::Develop, 0),
+            (Mode::Rehearsal, 17),
+            (Mode::Show, 0),
+            (Mode::Installation, 33),
+        ] {
+            let seen = plays_from(&text, Some(mode), from);
+            assert_eq!(seen.ticks, unseen.ticks, "{mode:?} {text}");
+            assert!(seen.anew().count() > 3, "{mode:?} {text}");
+        }
+    }
+}
+
+/// What is seen of an expression is what a program gives that has only this one, also where the expression around it stands
+/// (INCR-06) and it was computed many ticks ago, and whenever someone began to look.
+#[test]
+fn what_is_seen_of_a_part_is_what_it_gives_alone() {
+    for (around, part) in PARTS {
+        let text = counting(&around.replace('E', part));
+        let alone = plays(&counting(part), None);
+        for from in [0, 11, 35] {
+            let mut compared = 0;
+            for (tick, seen) in plays_from(&text, Some(Mode::Develop), from).anew() {
+                let looked = at(&text, part, seen);
+                let Some(looked) = looked.filter(|of| of.rests.is_none()) else {
+                    // It has not been computed yet, or not now.
+                    continue;
+                };
+                assert!(looked.places >= 1, "{looked:?} in {text}");
+                let value = alone.ticks[tick].value.as_ref().expect("a value");
+                // A `Bool` that was true in a tick since the last look says so.
+                let is_true = matches!(looked.gives, Some(Glance::Value(Value::Bool(true))));
+                let is_it = is_true || is(looked.gives.as_ref().expect("a glance"), value);
+                assert!(is_it, "tick {tick}: {looked:?} and not {value:?} in {text}");
+                compared += 1;
+            }
+            assert!(compared > 1, "{part} in {text} from {from}");
+        }
+    }
+}
+
+/// In a show nothing is computed for a look: what is seen there is seen in the same way by whoever works on the program,
+/// who sees more.
+#[test]
+fn a_show_is_only_read() {
+    let mut less = 0;
+    for (around, part) in PARTS {
+        let text = counting(&around.replace('E', part));
+        let [all, show] = [Mode::Develop, Mode::Show].map(|mode| plays(&text, Some(mode)));
+        for ((tick, all), (there, show)) in all.anew().zip(show.anew()) {
+            assert_eq!(tick, there);
+            for of in show {
+                let same = all.iter().find(|all| all.at == of.at);
+                let same = same.unwrap_or_else(|| panic!("{of:?} in {text}"));
+                assert_eq!(same.places, of.places, "{same:?} {of:?} in {text}");
+                let is_a_pulse = matches!(same.gives, Some(Glance::Value(Value::Bool(_))));
+                assert!(
+                    is_a_pulse || same.gives == of.gives,
+                    "{same:?} {of:?} in {text}"
+                );
+            }
+            less += usize::from(show.len() < all.len());
+        }
+    }
+    assert!(less > 0);
+}
+
+/// A branch that does not run says for how long it has not, and what it gave last.
+#[test]
+fn a_branch_that_does_not_run_rests() {
+    for branch in ["(* n 2)", "(sum (range late))", "(sum (range (* same 2)))"] {
+        let text = counting(&format!("(if (< n 20) {branch} 0)"));
+        let looks = plays(&text, Some(Mode::Develop));
+        let mut rested = None;
+        for (tick, seen) in looks.anew() {
+            let looked = at(&text, branch, seen).unwrap_or_else(|| panic!("tick {tick} in {text}"));
+            // `n` is one more than the number of the tick.
+            assert_eq!(looked.rests.is_some(), tick >= 19, "{looked:?} in {text}");
+            assert_eq!(
+                looked.places,
+                usize::from(tick < 19),
+                "{looked:?} in {text}"
+            );
+            assert!(looked.gives.is_some());
+            if let Some(rests) = looked.rests {
+                let ticks = (rests.as_secs_f64() * 60.0).round() as usize;
+                assert_eq!(ticks, tick - 18, "{looked:?} in {text}");
+                assert!(rested.is_none_or(|before| before < rests));
+                rested = Some(rests);
+            }
+        }
+        assert!(rested.is_some());
+    }
+}
+
+/// What a definition computes is seen once for all its calls, with how many there are and the numbers between which all of
+/// them lie; so are the elements of a `for-each`.
+#[test]
+fn what_runs_in_several_places_says_how_many() {
+    let text =
+        counting("(+ (twice 3) (twice n) (twice 70) (sum (for-each [x (range 5)] (counted x))))");
+    let looks = plays(&text, Some(Mode::Develop));
+    for (_, seen) in looks.anew() {
+        let looked = at(&text, "(* x 2)", seen).expect("it runs");
+        assert_eq!(looked.places, 3, "{looked:?}");
+        let calls: Vec<f64> = ["(twice 3)", "(twice n)", "(twice 70)"]
+            .iter()
+            .map(|call| at(&text, call, seen).and_then(|of| of.gives.as_ref()?.number()))
+            .map(|of| of.expect("a number"))
+            .collect();
+        let least = calls.iter().copied().fold(f64::INFINITY, f64::min);
+        let most = calls.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        assert_eq!(looked.range, Some([least, most]), "{looked:?}");
+        let each = at(&text, "(+ (prev z 0) k)", seen).expect("it runs");
+        assert_eq!(each.places, 5, "{each:?}");
+    }
+}
+
+/// An expression stands before those that lie in it, and none is there twice.
+#[test]
+fn they_stand_in_the_order_of_the_text() {
+    for (around, part) in PARTS {
+        let text = counting(&around.replace('E', part));
+        for (_, seen) in plays(&text, Some(Mode::Develop)).anew() {
+            for two in seen.windows(2) {
+                let [a, b] = [&two[0].at, &two[1].at];
+                assert!(
+                    a.start < b.start || a.start == b.start && a.end > b.end,
+                    "{two:?}"
+                );
+            }
+        }
+    }
+}
+
+/// Every word stands at an output of a node, is short, and lies on no other node beside it, except for one of a few letters
+/// where there is no room at all. Without anything that was seen there is none.
+#[test]
+fn a_word_stands_beside_its_node() {
+    let mut words = 0;
+    for (around, part) in PARTS {
+        let text = counting(&around.replace('E', part));
+        let graph = graph::of_text(&text).expect("a graph");
+        let layout = Layout::of(&graph);
+        assert!(graph::values(&graph, &layout, &[]).is_empty());
+        for (_, seen) in plays(&text, Some(Mode::Develop)).anew() {
+            let marks = graph::values(&graph, &layout, seen);
+            for two in marks.windows(2) {
+                let [Mark::Plate(plate, ..), Mark::Word(word)] = two else {
+                    continue;
+                };
+                let letters = word.text.chars().count();
+                assert!((1..=22).contains(&letters), "{word:?}");
+                let is_near = |distance: f64| (0.0..10.0).contains(&distance);
+                let is_at = |node: &usize| {
+                    let at = layout.outputs[*node];
+                    at.is_some_and(|at| is_near(plate.x - at.x) && is_near(plate.y - at.y))
+                };
+                let node = (0..graph.nodes.len()).find(is_at);
+                let node = node.unwrap_or_else(|| panic!("{word:?} stands nowhere in {text}"));
+                let region = graph.nodes[node].parent;
+                let beside = region.map_or(&[][..], |region| &graph.nodes[region].inner);
+                for &other in beside.iter().filter(|&&of| of != node) {
+                    let of = layout.boxes[other];
+                    let is_on = plate.x < of.x + of.width
+                        && of.x < plate.x + plate.width
+                        && plate.y < of.y + of.height
+                        && of.y < plate.y + plate.height;
+                    assert!(
+                        !is_on || letters <= 4,
+                        "{word:?} lies on {:?}",
+                        graph.nodes[other]
+                    );
+                }
+                words += 1;
+            }
+        }
+    }
+    assert!(words > 1000, "{words}");
+}
+
+/// A number of any size is said in as many characters as there are, and with four of its digits where there is room.
+#[test]
+fn a_number_is_short_and_near() {
+    let mut bits = 7_u32;
+    for _ in 0..20_000 {
+        bits = bits.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let x = f32::from_bits(bits);
+        let looked = Looked {
+            at: 0..1,
+            places: 1,
+            gives: Some(Glance::Value(Value::Float(x))),
+            range: None,
+            lacks: None,
+            rests: None,
+            came: None,
+        };
+        for longest in [4, 7, 10, 22] {
+            let said = graph::in_a_word(&looked, longest).text;
+            assert!(said.chars().count() <= longest, "{x:e} is {said}");
+            if longest >= 10 && x.is_finite() {
+                let near: f64 = said.parse().unwrap_or_else(|_| panic!("{x:e} is {said}"));
+                let x = f64::from(x);
+                assert!((near - x).abs() <= x.abs() * 1e-3, "{x:e} is {said}");
+            }
+        }
+        // Whoever wants to know more reads all digits.
+        let lines = graph::in_lines(&looked);
+        assert!(
+            x.is_nan() || lines.iter().any(|line| line.text.parse() == Ok(x)),
+            "{lines:?}"
+        );
+    }
+}
+
+/// A stage of a `|>` gives what the call does for which it stands (DEFOP-31); the text has only its beginning.
+#[test]
+fn a_stage_gives_what_its_call_does() {
+    let chain = "(|> n (* 2) (+ late) (twice))";
+    let text = counting(chain);
+    let out = counting("(twice (+ (* n 2) late))");
+    let [stages, calls] = [&text, &out].map(|text| plays(text, Some(Mode::Develop)));
+    for ((_, stages), (_, calls)) in stages.anew().zip(calls.anew()) {
+        for (stage, call) in [
+            ("(* 2)", "(* n 2)"),
+            ("(+ late)", "(+ (* n 2) late)"),
+            ("(twice)", "(twice (+ (* n 2) late))"),
+        ] {
+            let begins = text.find(stage).expect("it is there");
+            let stage = stages.iter().find(|of| of.at == (begins..begins));
+            let [stage, call] = [stage, at(&out, call, calls)].map(|of| of.expect("it runs"));
+            assert_eq!(stage.gives, call.gives);
+        }
+        // Its node in the graph says it as well.
+        let graph = graph::of_text(&text).expect("a graph");
+        let of = |stage: &str| {
+            let begins = text.find(stage).expect("it is there");
+            let node = graph.nodes.iter().position(|of| of.range.start == begins);
+            graph::looked_at(&graph, node.expect("a node"), stages)
+        };
+        assert!(of("(* 2)").is_some() && of("(+ late)").is_some() && of("(twice)").is_some());
+    }
+}

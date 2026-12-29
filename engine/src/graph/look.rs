@@ -35,6 +35,8 @@ const SOURCE: Colour = Colour(0x7f, 0xb2, 0xff);
 const KEEPS: Colour = Colour(0xf0, 0xcf, 0x57);
 const EFFECT: Colour = Colour(0xff, 0x9d, 0x6b);
 const FUNCTION: Colour = Colour(0xb7, 0x9c, 0xf5);
+/// What an expression gives while the program runs.
+const RUNS: Colour = Colour(0x7d, 0xdb, 0xa3);
 
 /// What the colours of the edges say.
 pub const KEY: [(Colour, &str); 4] = [
@@ -294,15 +296,66 @@ pub(super) fn of_what_holds() -> Letters {
     }
 }
 
-/// How long an arrow stays bright after its line was taken, in seconds.
+/// What an expression gives while the program runs, where it has no value, and what lies behind the word.
+pub(super) fn of_a_value() -> Letters {
+    Letters {
+        colour: RUNS,
+        ..of_a_word(Role::Line, Kind::Form)
+    }
+}
+
+pub(super) fn of_a_missing_value() -> Letters {
+    Letters {
+        colour: OPEN,
+        ..of_a_word(Role::Line, Kind::Form)
+    }
+}
+
+pub(super) fn of_the_place_of_a_value() -> Ink {
+    Ink::fill(GROUND)
+}
+
+/// The field with the colour that an expression gives.
+pub(super) fn of_a_field(colour: Colour) -> Ink {
+    Ink {
+        fill: Some(colour),
+        ..Ink::line(EDGE, 0.7, None)
+    }
+}
+
+/// An event that came so long ago: bright at first, and then like any other value.
+pub(super) fn of_an_event(ago: Duration) -> Letters {
+    let left = (1.0 - ago.as_secs_f32() / BRIGHT).max(0.0);
+    let (Colour(r, g, b), Colour(red, green, blue)) = (RUNS, INK);
+    let colour = Colour(
+        mixed(r, red, left),
+        mixed(g, green, left),
+        mixed(b, blue, left),
+    );
+    Letters {
+        colour,
+        bold: left > 0.0,
+        ..of_a_value()
+    }
+}
+
+/// So much of the second one, and the rest of the first.
+fn mixed(a: u8, b: u8, of: f32) -> u8 {
+    (f32::from(a) + of * (f32::from(b) - f32::from(a))) as u8
+}
+
+/// How long an arrow stays bright after its line was taken, and an event after it came, in seconds.
 const BRIGHT: f32 = 0.8;
 
 /// The arrow of a line that was taken so long ago: bright at first, and none where it looks like the others again.
 pub(super) fn of_a_taken_arrow(ago: Duration, is_back: bool) -> Option<Ink> {
     let left = 1.0 - ago.as_secs_f32() / BRIGHT;
-    let mixed = |a: u8, b: u8| (f32::from(a) + left * (f32::from(b) - f32::from(a))) as u8;
     let (Colour(r, g, b), Colour(red, green, blue)) = (WIRE, KEEPS);
-    let colour = Colour(mixed(r, red), mixed(g, green), mixed(b, blue));
+    let colour = Colour(
+        mixed(r, red, left),
+        mixed(g, green, left),
+        mixed(b, blue, left),
+    );
     let dash = is_back.then_some([4.0, 3.0]);
     (left > 0.0).then(|| Ink::line(colour, 1.2 + 1.2 * f64::from(left), dash))
 }

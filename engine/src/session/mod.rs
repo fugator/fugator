@@ -23,7 +23,7 @@ use std::ops::ControlFlow;
 use crate::block::{Kind, Stage};
 use crate::check::Checked;
 use crate::civil::WallClock;
-use crate::compute::{self, Cells};
+use crate::compute::{self, Cells, Glances};
 use crate::device::Shows;
 use crate::earlier::{Before, Reads};
 use crate::effect::Goal;
@@ -100,6 +100,10 @@ struct Running {
     /// What it was before the last swap.
     before: Before,
     cells: Cells,
+    /// What its expressions give, as long as someone looks.
+    glances: Option<Glances>,
+    /// Whether its next tick is looked at.
+    is_looked_at: bool,
 }
 
 impl Running {
@@ -281,6 +285,8 @@ impl Session {
             resumed: false,
             before: Before::Nothing,
             cells: Cells::new(keeps),
+            glances: None,
+            is_looked_at: false,
         };
         let mut running = vec![main];
         for (index, island) in scoped.outside.islands.iter().enumerate() {
@@ -298,6 +304,8 @@ impl Session {
                 resumed: false,
                 before: Before::Nothing,
                 cells: Cells::new(keeps),
+                glances: None,
+                is_looked_at: false,
             });
         }
         running.sort_by(|a, b| a.name.cmp(&b.name));
@@ -455,12 +463,15 @@ fn turn(
         elements: &checked.elements,
         post,
         by,
+        glances: island.glances.as_mut().filter(|_| island.is_looked_at),
     };
     island.ticks += 1;
     let cells = &mut island.cells;
     let typed = &checked.typed;
     let (value, sent, unsent) =
         compute::tick(tree, scoped, typed, &island.roots, cells, &mut turn)?;
+    // In a show it is one tick that is looked at, and then a while none.
+    island.is_looked_at &= turn.glances.as_deref().is_some_and(Glances::keep);
     if let Some((sounds, out)) = &mut out {
         match turn.samples {
             true => sounds.takes_samples(&scoped.outside, &turn, &sent, &mut out.sampled),

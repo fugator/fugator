@@ -31,6 +31,7 @@ use crate::desk;
 use crate::device::PICTURE;
 use crate::dmx::Levels;
 use crate::finite;
+use crate::glance::Looked;
 use crate::island::{Clock, SECOND};
 use crate::kept;
 use crate::kernel::{By, Device};
@@ -185,6 +186,9 @@ pub struct Seen {
     pub heads: Vec<Head>,
     /// How each list of cues stands, in the order of the text.
     pub cues: Vec<OnCue>,
+    /// What the expressions of the program give, in the order of the text: one before those that stand in it. It is taken
+    /// some ten times a second, and is empty where nobody wants to see it ([`Host::watches`]).
+    pub values: Arc<[Looked]>,
 }
 
 /// How a list of cues stands (`99-cues`).
@@ -407,6 +411,12 @@ pub trait Host {
     /// Whether someone looks into the program while it runs. If not, nobody gathers for [`Host::sees`] what there is to
     /// see; what the program gives is the same.
     fn looks(&self) -> bool {
+        false
+    }
+
+    /// Whether someone who looks wants to see what the expressions give, too. In a show and in an installation
+    /// ([`Host::mode`]) that is only what a tick computes anyway: nothing is computed or kept for a look.
+    fn watches(&self) -> bool {
         false
     }
 
