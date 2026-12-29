@@ -85,7 +85,10 @@ impl Graph {
                 Some(*x)
             });
             let k = ends.take(of.names.len() - 1).filter(|x| *x < at.x).count();
-            return of.named_at.get(k).cloned().map(Field::Name);
+            // What a keyword gives is called by that.
+            let is_a_name = |of: &&Range<usize>| !text[(*of).clone()].starts_with(':');
+            let name = of.named_at.get(k).filter(is_a_name);
+            return name.cloned().map(Field::Name);
         }
         if !layout.first_line(self, node).holds(at) {
             return None;
