@@ -203,8 +203,8 @@ impl Walk<'_, '_> {
             }
         }
         // ISLAND-31.
-        let too_long = |longest| SECOND * island.clock.step > longest * island.clock.rate;
-        if island.longest().is_some_and(too_long) {
+        let too_long = SECOND * island.clock.step > island.longest * island.clock.rate;
+        if !island.exact && too_long {
             self.found("W-HINWEIS-09", self.line(node));
         }
         self.output_entries(index);

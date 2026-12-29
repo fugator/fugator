@@ -25,9 +25,45 @@ impl Walk<'_, '_, '_> {
 
     /// The time that ends with this tick at a node in each lane.
     pub(super) fn lapse(&self, instance: usize, node: usize) -> Vec<Lapse> {
-        match self.slower(instance, node) {
+        let mut lapses = match self.slower(instance, node) {
             Some((every, lanes)) => over(&self.lapses[&every], &lanes),
             None => vec![self.turn.lapse(); self.frames[&instance].lanes()],
+        };
+        if lapses.iter().any(|lapse| lapse.gap() > 0) {
+            let begins = self.only_begins((instance, node), lapses.len());
+            for (lapse, _) in lapses.iter_mut().zip(begins).filter(|(_, begins)| *begins) {
+                *lapse = lapse.of_what_begins();
+            }
+        }
+        lapses
+    }
+
+    /// In which of the lanes of its instance this node only begins to compute in this tick, after a pause or for the first
+    /// time: a branch around it that does, inside the `every-when` in whose body it stands (LAG-15).
+    fn only_begins(&self, (mut here, mut node): Key, lanes: usize) -> Vec<bool> {
+        let every = |instance, node| self.slower(instance, node).map(|(every, _)| every);
+        let body = every(here, node);
+        let mut begins = vec![false; lanes];
+        // The lane there for each lane here.
+        let mut there: Vec<usize> = (0..lanes).collect();
+        loop {
+            let frame = &self.frames[&here];
+            for of in std::iter::successors(Some(node), |&of| self.tree.around(of))
+                .take_while(|&of| frame.holds(of)) {
+                if every(here, of) != body {
+                    return begins;
+                }
+                if let Some(entering) = self.entering.get(&(here, of)) {
+                    for (begins, &lane) in begins.iter_mut().zip(&there) {
+                        *begins |= entering[lane];
+                    }
+                }
+            }
+            let Some(((outer, at), lanes)) = frame.stands_at() else {
+                return begins;
+            };
+            there.iter_mut().for_each(|lane| *lane = lanes[*lane]);
+            (here, node) = (outer, at);
         }
     }
 

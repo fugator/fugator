@@ -1799,7 +1799,7 @@ impl<'v, 'c> Swap<'v, 'c> {
                 let (mut steps, mut ended) = (Vec::new(), Vec::new());
                 for &(step, of) in &held {
                     match of[lane] {
-                        Standing::Since(_) | Standing::Lasting | Standing::Before => {
+                        Standing::Since { .. } | Standing::Lasting | Standing::Before => {
                             steps.push((step, of[lane]));
                         }
                         Standing::Over(_) => ended.push((step, of[lane])),

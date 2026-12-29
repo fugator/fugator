@@ -116,6 +116,24 @@ pub(super) struct Frame {
     pub(super) for_ids: Vec<Element>,
 }
 
+impl Frame {
+    /// Whether this node belongs to its code. The node of its code itself stands around it, but a step is that node.
+    pub(super) fn holds(&self, node: usize) -> bool {
+        let first = self.base + usize::from(self.step.is_none());
+        node >= first && node - self.base < self.columns.len()
+    }
+
+    /// Where its code or its call stands, as a place of another instance with the lane there for each lane here: that of a
+    /// `fn`, the elements of a `for-each` and a step in the code around it, that of an operator in the branch around its
+    /// call, and none where no branch is there.
+    pub(super) fn stands_at(&self) -> Option<(Key, &Lanes)> {
+        match &self.around {
+            Some((around, lanes)) => Some(((*around, self.name.unwrap_or(self.base)), lanes)),
+            None => self.branch.as_ref().map(|(branch, lanes)| (*branch, lanes)),
+        }
+    }
+}
+
 /// Something at some of the nodes of an instance, in their order.
 struct Notes<T>(Vec<(usize, T)>);
 
@@ -574,9 +592,7 @@ impl<'t> Walk<'t, '_, '_> {
         let mut seen: Option<Lanes> = None;
         loop {
             let frame = &self.frames[&instance];
-            // The node of its code itself stands around it, but a step is that node.
-            let first = frame.base + usize::from(frame.step.is_none());
-            let inside = node >= first && node - frame.base < frame.columns.len();
+            let inside = frame.holds(node);
             match &frame.around {
                 Some((around, _)) if !inside && frame.step.is_some() => instance = *around,
                 Some((around, lanes)) if !inside => {

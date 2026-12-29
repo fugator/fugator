@@ -155,6 +155,7 @@ impl Session {
                 return Err(reason);
             }
             (island.cells, island.ticks) = (of_island.cells, before.ticks);
+            island.last = before.last;
             island.before = self.before(from, before, island);
             lost = lost.max(of_island.lost);
         }

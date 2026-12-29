@@ -17,6 +17,7 @@ use super::lacking::Lacks;
 use super::{Task, Walk, both};
 use crate::column::{Column, Data};
 use crate::effect::SIGNATURES;
+use crate::island::Lapse;
 use crate::library::{NONE, SOME};
 use crate::part::FAULT;
 use crate::row::Row;
@@ -598,6 +599,7 @@ impl<'t> Walk<'t, '_, '_> {
     ) -> Vec<bool> {
         let lanes = visit.lanes.len();
         let mut stands = visit.lanes.clone();
+        let lapses = self.lapse(visit.callee, visit.node);
         for lane in on(&visit.lanes) {
             let of = |node: usize| &self.computed((visit.callee, node)).data;
             // One without a value ends nothing (STEP-57).
@@ -613,20 +615,21 @@ impl<'t> Walk<'t, '_, '_> {
                 _ => unreachable!("the checker gives a time the type Float"),
             });
             let thread = running.threads[lane].as_mut().expect("it waits");
-            let tick = running.lengths[lane];
-            let since = match thread.ago {
-                Some(ago) => ago,
+            let Lapse { whole, beat, .. } = lapses[lane];
+            let (ago, owed) = match thread.ago {
+                // Where it began in a gap, what is left of that counts in the next tick (LAG-16).
+                Some(ago) => (ago, (ago - beat).max(0)),
                 None => {
-                    let since = match self.cells.standing(place, lane) {
-                        Standing::Since(since) => since + tick,
+                    let (since, owed) = match self.cells.standing(place, lane) {
+                        Standing::Since { ago, owed } => (ago + whole, owed),
                         _ => unreachable!("it stands there"),
                     };
-                    // What it waits for counts before the time (STEP-13), and the time once at most half a tick is
-                    // missing (STEP-09).
+                    // What it waits for counts before the time (STEP-13), and the time once at most half a period is
+                    // missing (STEP-09, LAG-17).
                     let ended = match limit {
                         _ if comes => Some(0),
-                        Some(length) if 2 * (length - since) <= tick => {
-                            Some(tick.min(since - length))
+                        Some(length) if 2 * (length - since) <= beat => {
+                            Some((whole + owed).min(since - length))
                         }
                         _ => None,
                     };
@@ -634,10 +637,10 @@ impl<'t> Walk<'t, '_, '_> {
                         (thread.ago, stands[lane]) = (ended, false);
                         continue;
                     }
-                    since
+                    (since, 0)
                 }
             };
-            let standing = Standing::Since(since);
+            let standing = Standing::Since { ago, owed };
             self.cells.stand(place, (lane, lanes), standing);
         }
         stands

@@ -85,23 +85,63 @@ impl Clock {
         self.after(sent).max(self.begun(leaves))
     }
 
-    /// The time that ends with tick `k`: since the tick before, in the first tick the time to the second (ISLAND-27,
-    /// ISLAND-29). What a program reads of it is at most the longest, where there is one (ISLAND-28).
-    pub(crate) fn lapse(&self, k: u64, longest: Option<i128>) -> Lapse {
-        let k = k.max(1);
-        let whole = self.time(k) - self.time(k - 1);
-        let dt = longest.map_or(whole, |longest| whole.min(longest));
-        Lapse { dt, whole }
+    /// The time that ends with tick `k`: since the tick that the island computed last, which lay at this time, in the first
+    /// one a period (ISLAND-27, ISLAND-29).
+    pub(crate) fn lapse(&self, k: u64, last: Option<i128>, limit: Limit) -> Lapse {
+        let period = match k.checked_sub(1) {
+            Some(before) => self.time(k) - self.time(before),
+            None => self.step * SECOND / self.rate,
+        };
+        let whole = last.map_or(period, |last| self.time(k) - last);
+        let beat = period.min(whole);
+        let dt = whole.min(limit.longest);
+        Lapse {
+            dt: if limit.exact { dt.max(beat) } else { dt },
+            whole,
+            beat,
+        }
     }
 }
 
-/// The time from one tick to the next, in units of show time.
+/// How long the `tick-dt` of an island can be (ISLAND-28): at most this, and in `:exact` at least a period (LAG-09).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Limit {
+    pub(crate) longest: i128,
+    pub(crate) exact: bool,
+}
+
+impl Limit {
+    /// That of `main`, and of an island whose head names no other.
+    pub(crate) const USUAL: Limit = Limit {
+        longest: MAX_DT,
+        exact: false,
+    };
+}
+
+/// The time from one tick that an island computes to the next, in units of show time.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Lapse {
     /// `tick-dt`, as a program reads it.
     pub(crate) dt: i128,
     /// All of it, also what goes beyond the longest `tick-dt`: so much counts the language itself (LAG-14).
     pub(crate) whole: i128,
+    /// The part of that which is no gap (LAG-15).
+    pub(crate) beat: i128,
+}
+
+impl Lapse {
+    /// How much of it is a gap, in which ticks were left out.
+    pub(crate) fn gap(&self) -> i128 {
+        self.whole - self.beat
+    }
+
+    /// The same for what begins to compute only in this tick: that has seen no gap (LAG-15).
+    pub(crate) fn of_what_begins(self) -> Lapse {
+        Lapse {
+            whole: self.beat,
+            ..self
+        }
+    }
 }
 
 impl Add for Lapse {
@@ -111,6 +151,7 @@ impl Add for Lapse {
         Lapse {
             dt: self.dt + more.dt,
             whole: self.whole + more.whole,
+            beat: self.beat + more.beat,
         }
     }
 }
@@ -155,9 +196,12 @@ impl Island {
         entries.filter_map(|entry| entry.init)
     }
 
-    /// The longest `tick-dt` it can have, none where it is exact (ISLAND-28).
-    pub(crate) fn longest(&self) -> Option<i128> {
-        (!self.exact).then_some(self.longest)
+    /// How long its `tick-dt` can be (ISLAND-28).
+    pub(crate) fn limit(&self) -> Limit {
+        Limit {
+            longest: self.longest,
+            exact: self.exact,
+        }
     }
 
     /// Whether its cells take each number as it is, also one that is not finite: with `:nan-guard false` (ISLAND-43).

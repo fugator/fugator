@@ -94,7 +94,7 @@ impl OfElements {
             }
             let (parts, is_a_cell) = match what {
                 Wrote::Cell(_, parts) => (*parts, true),
-                Wrote::Cases(of) => (of.iter().map(|(_, parts)| 2 + parts).sum(), true),
+                Wrote::Cases(of) => (of.iter().map(|(_, parts)| 3 + parts).sum(), true),
                 Wrote::Branch | Wrote::Every(..) => (1, false),
                 _ => (0, false),
             };
@@ -628,18 +628,21 @@ impl Walk<'_, '_, '_> {
                 }
                 Wrote::Cases(of) => {
                     for (kept, parts) in of {
-                        let mut texels = of_the_lanes(2 + parts).into_iter();
-                        let first = [texels.next(), texels.next()];
-                        let [Some(has), Some(weight)] = &first else {
-                            unreachable!("the kernel gives both")
+                        let mut texels = of_the_lanes(3 + parts).into_iter();
+                        let first = [texels.next(), texels.next(), texels.next()];
+                        let [Some(has), Some(is_it), Some(weight)] = &first else {
+                            unreachable!("the kernel gives them")
                         };
-                        let (Data::Bool(has), Data::Float(weight)) = (&**has, &**weight) else {
-                            unreachable!("whether it has a weight, and that")
+                        let (Data::Bool(has), Data::Bool(is_it), Data::Float(weight)) =
+                            (&**has, &**is_it, &**weight)
+                        else {
+                            unreachable!("whether it has a weight, whether it is the case of now, and that weight")
                         };
                         if some.is_some() {
                             cases.push(KeptByLane {
                                 case: kept.case,
                                 has: has.to_vec(),
+                                is_it: is_it.to_vec(),
                                 weight: weight.to_vec(),
                                 value: self.data_of(&kept.value, &mut texels, many),
                             });
@@ -844,7 +847,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         // What stands in the branches is there by now.
         let is_read = |branches: &[usize]| {
             let mut branches = branches.iter();
-            keeps || branches.any(|&branch| elements.entering.contains_key(&(body, branch)))
+            keeps || branches.any(|&branch| self.is_asked(elements, (body, branch)))
         };
         let writes = match role {
             Role::EveryWhen { .. }
@@ -879,6 +882,22 @@ impl<'t> Builder<'_, 't, '_, '_> {
         let elements = self.elements.as_mut().expect("it has some");
         elements.marks.insert(at, mark);
         self.with(held, [mark])
+    }
+
+    /// Whether anything may ask whether this branch begins to compute: an `(entered?)`, or after a gap what counts time in
+    /// it (LAG-15).
+    fn is_asked(&self, elements: &Elements, (body, branch): At) -> bool {
+        let scoped = self.walk.scoped;
+        let counts = |node: usize| match &scoped.roles[node] {
+            Role::Fade { time: Some(_), .. } | Role::EveryWhen { .. } => true,
+            Role::Call { .. } => {
+                let callee = self.bodies[body].called.get(&node);
+                callee.is_some_and(|&of| self.has_cells(self.bodies[of].code.start))
+            }
+            _ => false,
+        };
+        elements.entering.contains_key(&(body, branch))
+            || (branch..scoped.ends[branch]).any(counts)
     }
 
     /// The mark that each element of this `for-each` in a body needs, where a swap may ask whether it
@@ -1396,6 +1415,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     },
                 };
                 let slower = self.slower(at);
+                self.sees_no_gap(at)?;
                 let elements = self.elements.as_ref().expect("it has some");
                 let [_, due] = elements.every[&at];
                 notes.add(mark, at, None, vec![due], Wrote::Every(context, slower));
@@ -1428,7 +1448,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         for (branch, taking) in branches {
             let elements = self.elements.as_ref().expect("it has some");
             // Another version of the program may ask what this one does not.
-            if elements.entering.contains_key(&(body, branch)) || self.walk.cells.keeps {
+            if self.is_asked(elements, (body, branch)) || self.walk.cells.keeps {
                 let taking = match taking {
                     Some(taking) => taking,
                     None => self.push(Step::Literal(Scalar::Bool(true)))?,
@@ -1447,13 +1467,15 @@ impl<'t> Builder<'_, 't, '_, '_> {
         notes: &mut Notes,
     ) -> Result<(), &'static str> {
         let elements = self.elements.as_ref().expect("it has some");
-        let kept = elements.weights[&at].cases.clone();
+        let weights = &elements.weights[&at];
+        let (kept, is_it) = (weights.cases.clone(), weights.is_it.clone());
         let (mut says, mut cases) = (Vec::new(), Vec::new());
-        for of in kept {
+        for (of, is_it) in kept.into_iter().zip(is_it) {
             says.push(match of.has {
                 Some(has) => has,
                 None => self.push(Step::Literal(Scalar::Bool(true)))?,
             });
+            says.push(is_it);
             says.push(of.weight);
             let (leaves, _) = self.leaves_that_count(&of.value)?.ok_or(NO_KERNEL)?;
             cases.push((of, leaves.len()));

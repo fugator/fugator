@@ -20,9 +20,10 @@ in_bytes!(Branch {
 in_bytes!(Fading {
     case,
     value,
-    weight
+    weight,
+    last
 });
-in_bytes!(Lapse { dt, whole });
+in_bytes!(Lapse { dt, whole, beat });
 in_bytes!(Retained { values, entries });
 in_bytes!(Entry {
     key,
@@ -30,12 +31,13 @@ in_bytes!(Entry {
     missing,
     weight
 });
-in_bytes!(Standing: 0 Not, 1 Since(ago), 2 Lasting, 3 Over(ago), 4 Rounds(left), 5 Before);
+in_bytes!(Standing: 0 Not, 1 Since { ago, owed }, 2 Lasting, 3 Over(ago), 4 Rounds(left), 5 Before);
 in_bytes!(Automaton {
     state,
     time,
     waiting,
-    past
+    past,
+    owed
 });
 
 impl InBytes for CaseName {

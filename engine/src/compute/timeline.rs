@@ -14,7 +14,7 @@ use super::medium::{Which, of_the_film, silence, stereo, time_of};
 use super::operators::apply;
 use super::vertex::numbers;
 use super::{Task, Walk};
-use crate::column::{Column, Data, Extent, Mask, Piece, Raster};
+use crate::column::{Column, Data, Extent, Mask, Names, Piece, Raster};
 use crate::half::half;
 use crate::library::{Head as Name, Vector};
 use crate::op::Op;
@@ -349,7 +349,7 @@ impl<'t> Walk<'t, '_, '_> {
         Ok(Column::new(Data::Audio(voices), active))
     }
 
-    /// LINE-21 to LINE-24. Its cell is a pair: the place, and whether `:leave` was true.
+    /// LINE-21 to LINE-24, LAG-18.
     fn compute_playhead(
         &mut self,
         at: Key,
@@ -372,16 +372,19 @@ impl<'t> Walk<'t, '_, '_> {
             let payload = to.payload(case).1.first();
             payload.map(|place| time_of(place, lane))
         };
-        let lengths = self.whole_time(instance, id);
+        let lapses = self.lapse(instance, id);
         let cell = self.cells.values.get(&at);
         let before = |lane: usize| {
             let cell = cell.filter(|cell| cell.active.get(lane) == Some(&true))?;
-            let [at, Data::Bool(leaves)] = cell.data.fields() else {
-                unreachable!("it holds a pair")
+            let [at, says @ ..] = cell.data.fields() else {
+                unreachable!("it holds a place")
             };
+            let is = |k: usize| matches!(says.get(k), Some(Data::Bool(of)) if of[lane]);
             Some(Head {
                 at: time_of(at, lane),
-                leaves: leaves[lane],
+                leaves: is(0),
+                runs: is(1),
+                leave: is(2),
             })
         };
         let mut heads = Vec::with_capacity(lanes);
@@ -391,23 +394,36 @@ impl<'t> Walk<'t, '_, '_> {
                 continue;
             }
             let leave = says(reading.leave, lane) == Some(true);
-            heads.push(match (goes_to(lane), before(lane)) {
+            let runs = says(reading.run, lane) != Some(false);
+            let head = match (goes_to(lane), before(lane)) {
                 (Some(place), _) => timeline.head_at(place, leave),
                 (None, None) => timeline.head_at(0, leave),
-                (None, Some(head)) => {
-                    let runs = says(reading.run, lane) != Some(false);
-                    let length = if runs { lengths[lane] } else { 0 };
-                    timeline.moved(head, length, leave)
+                (None, Some(head)) if runs => {
+                    let lapse = lapses[lane];
+                    // One that begins to run in this tick saw no gap (LAG-15).
+                    let head = match head.runs && lapse.gap() > 0 {
+                        true => timeline.through(head, lapse, leave),
+                        false => head,
+                    };
+                    timeline.moved(head, lapse.beat, leave)
                 }
-            });
+                (None, Some(head)) => timeline.moved(head, 0, leave),
+            };
+            heads.push(Head { runs, leave, ..head });
         }
         // TIME-49.
         let places = heads.iter().map(|head| time::bounded(head.at)).collect();
-        let held = [
+        let is = |of: fn(&Head) -> bool| Data::Bool(heads.iter().map(of).collect());
+        let held = vec![
             Data::ShowTime(heads.iter().map(|head| head.at).collect()),
-            Data::Bool(heads.iter().map(|head| head.leaves).collect()),
+            is(|head| head.leaves),
+            is(|head| head.runs),
+            is(|head| head.leave),
         ];
-        let held = Column::new(Data::pair(held, lanes), active.clone());
+        let held = Column::new(
+            Data::record(&Names::of_a_head(), held, lanes),
+            active.clone(),
+        );
         self.write(at, held);
         Ok(Column::new(Data::Duration(places), active))
     }
@@ -423,12 +439,12 @@ impl<'t> Walk<'t, '_, '_> {
         let (timeline, marker) = self.read_there(reading);
         let marker = timeline.marker(marker);
         let places = self.read_places(instance, reading);
-        let lengths = self.whole_time(instance, id);
+        let lapses = self.lapse(instance, id);
         let cell = self.cells.values.get(&at);
         let is_passed = |lane: usize| {
             let before = cell.filter(|cell| cell.active.get(lane) == Some(&true));
             let before = before.map(|cell| time_of(&cell.data, lane));
-            let from = came_from(before, places[lane], lengths[lane]);
+            let from = came_from(before, places[lane], lapses[lane]);
             from < marker && marker <= places[lane]
         };
         let lanes = 0..active.len();

@@ -13,6 +13,7 @@ use super::operators::zip;
 use super::taken::{is_finite, lies_never, settled, taken};
 use super::{Task, Walk, add, both};
 use crate::column::{Column, Data, Mask, Raster};
+use crate::island::Lapse;
 use crate::part::FAULT;
 use crate::scope::Role;
 use crate::{Lack, Value, time};
@@ -156,18 +157,19 @@ impl Walk<'_, '_, '_> {
             unreachable!("the checker gives it the type Float")
         };
         let time = time.clone();
-        let length = self.whole_time(instance, id);
-        let of = value.cases().expect("a value of an enum");
+        let lapses = self.lapse(instance, id);
+        let of_now = value.cases().expect("a value of an enum");
         let lanes = active.len();
         let on = || (0..lanes).filter(|&lane| active[lane]);
         let mut held = self.cells.fades.remove(&at).unwrap_or_default();
         for lane in on() {
-            let k = held.partition_point(|fading| fading.case < of[lane]);
-            if held.get(k).is_none_or(|fading| fading.case != of[lane]) {
+            let k = held.partition_point(|fading| fading.case < of_now[lane]);
+            if held.get(k).is_none_or(|fading| fading.case != of_now[lane]) {
                 let fading = Fading {
-                    case: of[lane],
+                    case: of_now[lane],
                     value: Column::new(value.clone(), vec![false; lanes]),
                     weight: vec![0.0; lanes],
+                    last: vec![false; lanes],
                 };
                 held.insert(k, fading);
             }
@@ -179,18 +181,35 @@ impl Walk<'_, '_, '_> {
         };
         for lane in on() {
             let ran = held.iter().any(|fading| fading.value.active[lane]);
+            let fades = ran && time[lane] > 0.0;
+            let goes_on = held.iter().any(|of| of.case == of_now[lane] && of.last[lane]);
+            let Lapse { whole, beat, .. } = lapses[lane];
+            // In a gap the case before went on, and the new one has only the last period (LAG-15).
+            if fades && !goes_on && whole > beat {
+                let step = time::in_seconds(whole - beat) / time[lane];
+                for fading in &mut held {
+                    let has = &mut fading.value.lanes_mut()[lane];
+                    let weight = &mut fading.weight[lane];
+                    match fading.last[lane] {
+                        true => *weight = (*weight + step).min(1.0),
+                        false => *weight -= step,
+                    }
+                    *has &= *weight > 0.0;
+                }
+            }
             // Without a time, and the first time, the case of the value has it all.
-            let step = match ran && time[lane] > 0.0 {
-                true => time::in_seconds(length[lane]) / time[lane],
+            let step = match fades {
+                true => time::in_seconds(if goes_on { whole } else { beat }) / time[lane],
                 false => 1.0,
             };
             for fading in &mut held {
+                fading.last[lane] = fading.case == of_now[lane];
                 let (has, weight) = (
                     &mut fading.value.lanes_mut()[lane],
                     &mut fading.weight[lane],
                 );
                 let before = if *has { *weight } else { 0.0 };
-                if fading.case == of[lane] {
+                if fading.case == of_now[lane] {
                     *weight = (before + step).min(1.0);
                     *has = true;
                     // An entry without a weight falls away (FADE-33); the model keeps this one.
@@ -205,7 +224,7 @@ impl Walk<'_, '_, '_> {
         }
         // Each case has the last value it was given.
         let given = |fading: &Fading| -> Vec<bool> {
-            let lanes = active.iter().zip(of);
+            let lanes = active.iter().zip(of_now);
             lanes
                 .map(|(&on, &case)| on && case == fading.case)
                 .collect()

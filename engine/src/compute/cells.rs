@@ -175,6 +175,8 @@ pub(super) struct Fading {
     pub(super) case: usize,
     pub(super) value: Column,
     pub(super) weight: Vec<f32>,
+    /// The lanes in which the value was of this case in the last tick.
+    pub(super) last: Vec<bool>,
 }
 
 impl Fading {
@@ -213,8 +215,9 @@ pub(super) struct Entry {
 pub(super) enum Standing {
     #[default]
     Not,
-    /// It has waited in this one for so long (STEP-08).
-    Since(i128),
+    /// It has waited in this one for so long (STEP-08), and so much is left of the gap in which that began, for the next
+    /// tick (LAG-16).
+    Since { ago: i128, owed: i128 },
     /// This one lasts as long as a sequence of its own (STEP-28).
     Lasting,
     /// This one is over since so long: the last step of all (STEP-19), or a part of a `together` (STEP-26).
@@ -229,7 +232,7 @@ impl Standing {
     /// How long it has waited, or been over.
     pub(super) fn ago(self) -> Option<i128> {
         match self {
-            Standing::Since(ago) | Standing::Over(ago) => Some(ago),
+            Standing::Since { ago, .. } | Standing::Over(ago) => Some(ago),
             Standing::Not | Standing::Lasting | Standing::Rounds(_) | Standing::Before => None,
         }
     }
@@ -247,6 +250,8 @@ pub(super) struct Automaton {
     /// The states that held before it in each lane, the last one first, and for how long: of those that every
     /// pattern fits alike only the last. Each is a value of one lane.
     pub(super) past: Vec<Vec<(Data, i128)>>,
+    /// What is left of a gap for the lines of a state to which the last tick has led (LAG-16).
+    pub(super) owed: Vec<i128>,
 }
 
 impl Automaton {
@@ -388,7 +393,7 @@ impl Cells {
                 Role::Reads(of) if of.by == Reader::Playhead => of.of,
                 _ => None,
             };
-            // It is a pair of the place and whether `:leave` was true.
+            // Its place is the first of what it holds.
             let lanes = of.map_or(0, |_| held.active.len());
             let lanes = (0..lanes).filter(|&lane| held.active[lane]);
             lanes.filter_map(move |lane| {
@@ -595,7 +600,9 @@ impl Cells {
             let mine = self.fades.entry(at).or_default();
             match mine.iter_mut().find(|mine| mine.case == of.case) {
                 Some(mine) => {
-                    join([&mut mine.weight, &mut of.weight.clone()], &of.value.active);
+                    let lanes = &of.value.active;
+                    join([&mut mine.weight, &mut of.weight.clone()], lanes);
+                    join([&mut mine.last, &mut of.last.clone()], lanes);
                     keep(&mut mine.value, of.value.clone());
                 }
                 None => mine.push(of.clone()),
@@ -1051,6 +1058,7 @@ impl Cells {
             for fading in self.fades.range_mut(range.clone()).flat_map(|(_, of)| of) {
                 fading.value = fading.value.over(from);
                 take(&mut fading.weight, from);
+                take(&mut fading.last, from);
             }
             for (_, retained) in self.retained.range_mut(range.clone()) {
                 retained.values = retained.values.over(from);
@@ -1059,6 +1067,7 @@ impl Cells {
             for (_, held) in self.automata.range_mut(range.clone()) {
                 held.state = held.state.over(from);
                 take(&mut held.time, from);
+                take(&mut held.owed, from);
                 take(&mut held.waiting, from);
                 take(&mut held.past, from);
             }
@@ -1155,6 +1164,7 @@ impl Cells {
             for fading in self.fades.range_mut(range.clone()).flat_map(|(_, of)| of) {
                 fading.value.grow(lanes);
                 fading.weight.resize(lanes, 0.0);
+                fading.last.resize(lanes, false);
             }
             for (_, retained) in self.retained.range_mut(range.clone()) {
                 retained.values.grow(lanes);
@@ -1166,6 +1176,7 @@ impl Cells {
             for (_, automaton) in self.automata.range_mut(range) {
                 automaton.state.grow(lanes);
                 automaton.time.resize(lanes, 0);
+                automaton.owed.resize(lanes, 0);
                 automaton.waiting.resize(lanes, Vec::new());
                 automaton.past.resize(lanes, Vec::new());
             }

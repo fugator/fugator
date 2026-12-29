@@ -27,7 +27,7 @@ use crate::earlier::{self, Before, Mail, Offsets, Reader, Reads, Times};
 use crate::effect::Goal;
 use crate::finite::is_finite;
 use crate::heard::Heard;
-use crate::island::{Clock, Island, Lapse};
+use crate::island::{Clock, Island, Lapse, Limit};
 use crate::journal::{Answer, Asked, Book, Known, Told};
 use crate::kernel::{Blocks, By};
 use crate::late::Stands;
@@ -1286,12 +1286,14 @@ pub(crate) struct Turn<'r> {
     /// The number of the run among those of the block (ID-03).
     pub(crate) run: u64,
     pub(crate) clock: Clock,
+    /// The time of the tick that the island computed before, if there was one (ISLAND-27).
+    pub(crate) last: Option<i128>,
     /// It computes on the sample clock.
     pub(crate) samples: bool,
     /// What the island was before the last swap.
     pub(crate) before: &'r Before,
-    /// The longest its `tick-dt` can be, if there is one (ISLAND-28).
-    pub(crate) longest: Option<i128>,
+    /// How long its `tick-dt` can be (ISLAND-28).
+    pub(crate) limit: Limit,
     /// For each output of the program the type of its values; none where the engine sends none of it.
     pub(crate) elements: &'r [Option<Declared>],
     pub(crate) post: &'r mut Post,
@@ -1326,9 +1328,10 @@ impl<'r> Turn<'r> {
             since: 0,
             run: 0,
             clock: Clock::SHOW,
+            last: None,
             samples: false,
             before: &Before::Nothing,
-            longest: None,
+            limit: Limit::USUAL,
             elements: &[],
             post,
             by: By::Cpu(Blocks::NONE),
@@ -1339,7 +1342,7 @@ impl<'r> Turn<'r> {
 impl Turn<'_> {
     /// The time that ends with this tick of the island (ISLAND-27, ISLAND-28).
     pub(crate) fn lapse(&self) -> Lapse {
-        self.clock.lapse(self.k, self.longest)
+        self.clock.lapse(self.k, self.last, self.limit)
     }
 
     /// The island as it reads.
