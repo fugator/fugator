@@ -14,7 +14,7 @@ use crate::column::Names;
 use crate::lettering::{Layout, Picture, Sign};
 use crate::medium::Medium;
 use crate::typeface::Face;
-use crate::{Events, Step, Texels, Value, Voice};
+use crate::{Events, Step, Texels, Value, Voice, picture};
 
 /// What this engine is built from.
 pub(crate) const ENGINE: &str = env!("FUGATOR_BUILT_FROM");
@@ -26,6 +26,7 @@ const DEEPEST: usize = 1 << 10;
 const TOO_DEEP: &str = "its values lie too deep in one another";
 const A_FONT: &str = "it holds a text with the pictures of a font";
 const A_FILE: &str = "it holds what stands in a file";
+const ON_A_DEVICE: &str = "it holds a picture that lies on a device";
 
 pub(crate) type Puts = Result<(), &'static str>;
 
@@ -436,7 +437,8 @@ in_bytes!(Value:
     8 Pool { places, on_the_gpu }, 9 Record { name, fields }, 10 Vector(of), 11 Stereo(of),
     12 Case { name, payload }, 13 Unit, 14 ShowTime(of), 15 Duration(of), 16 Civil(of, count), 17 Id(of),
     18 Events(of), 19 Size(of), 20 Raster { size, texels }, 21 Layers(of), 22 Curve(of), 23 Mesh(of), 24 Anim(of),
-    25 Audio(of), 26 Layout(of), 27 ToWrite { name, content }, 28 OscMessage { address, arguments }, 29 Medium(of));
+    25 Audio(of), 26 Layout(of), 27 ToWrite { name, content }, 28 OscMessage { address, arguments }, 29 Medium(of),
+    30 Picture(of));
 in_bytes!(Texels: 0 Int(of), 1 Float(of), 2 Bool(of), 3 Vector(of), 4 Others(of));
 in_bytes!(Events { values, at });
 in_bytes!(Civil: 0 WallTime, 1 Date, 2 TimeOfDay);
@@ -474,6 +476,16 @@ impl InBytes for Face {
 }
 
 /// The same.
+impl InBytes for picture::Picture {
+    fn puts(&self, _: &mut Out) -> Puts {
+        Err(ON_A_DEVICE)
+    }
+
+    fn takes(_: &mut In<'_>) -> Option<picture::Picture> {
+        None
+    }
+}
+
 impl InBytes for Arc<Medium> {
     fn puts(&self, _: &mut Out) -> Puts {
         Err(A_FILE)

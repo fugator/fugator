@@ -32,7 +32,7 @@ use crate::zone::follows::{self, Follows};
 use crate::{Effect, Finding, Outcome, Place, Program, Recording, Size, Tick, Value, run_each};
 
 /// The most texels of a raster that an answer writes out.
-const TEXELS: usize = 64;
+pub(crate) const TEXELS: usize = 64;
 
 /// A rehearsal of a program: it is computed as fast as the engine can, and what happens outside is
 /// what the lines `;; @` of its file say (ADR-0091).

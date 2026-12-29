@@ -7,21 +7,25 @@ use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 
 use fugator::Texels;
 use fugator::kernel::{Beyond, Parts, Slice, There};
+use fugator::picture::Lies;
 use wgpu::BufferUsages;
 
 use crate::gpu::{Error, wait};
 use crate::lanes::{Kind, Lanes};
+use crate::shared::{Laid, Lost, Shared, watched};
 
 /// Who asks the device for work, and every raster that lies there, share this.
 pub(crate) struct Card {
     pub(crate) device: wgpu::Device,
     pub(crate) queue: wgpu::Queue,
-    /// Why the device is gone, once it is.
-    lost: Arc<OnceLock<String>>,
+    lost: Lost,
+    /// The same device where others have it too, which show what lies there.
+    shared: Option<Arc<Shared>>,
     counts: Mutex<Counts>,
     /// How the buffers of every kernel lie.
     pub(crate) layout: wgpu::BindGroupLayout,
@@ -155,13 +159,29 @@ impl fmt::Debug for Card {
 }
 
 impl Card {
-    pub(crate) fn new(device: wgpu::Device, queue: wgpu::Queue) -> Arc<Card> {
-        let lost = Arc::new(OnceLock::new());
-        let told = Arc::clone(&lost);
-        device.set_device_lost_callback(move |reason, message| {
-            // The first reason is the one that counts.
-            let _ = told.set(format!("{reason:?} {message}").trim().to_string());
-        });
+    /// The one on a device that nobody else has.
+    pub(crate) fn alone(device: wgpu::Device, queue: wgpu::Queue) -> Arc<Card> {
+        let lost = watched(&device, |_| {});
+        Card::new(device, queue, lost, None)
+    }
+
+    pub(crate) fn beside(shared: Arc<Shared>) -> Arc<Card> {
+        let Shared {
+            device,
+            queue,
+            lost,
+            ..
+        } = &*shared;
+        let (device, queue, lost) = (device.clone(), queue.clone(), Arc::clone(lost));
+        Card::new(device, queue, lost, Some(shared))
+    }
+
+    fn new(
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        lost: Lost,
+        shared: Option<Arc<Shared>>,
+    ) -> Arc<Card> {
         let buffer = |binding, read_only| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::COMPUTE,
@@ -180,6 +200,7 @@ impl Card {
             device,
             queue,
             lost,
+            shared,
             counts: Mutex::default(),
             layout,
             made: Mutex::default(),
@@ -474,14 +495,13 @@ impl Card {
     }
 
     /// Gives the device the work that waits, if there is any, and does not wait for it.
-    fn hand_over(&self) {
+    fn hand_over(&self) -> Option<wgpu::SubmissionIndex> {
         let Waiting { work, filled, .. } = &mut *self.waiting();
-        let Some(work) = work.take() else {
-            return;
-        };
-        self.queue.submit([work.finish()]);
+        let work = work.take()?;
+        let handed_over = self.queue.submit([work.finish()]);
         self.counts().handed_over += 1;
         *filled = 0;
+        handed_over
     }
 
     /// Lets the device do all work that waits and then gives what lies in these buffers from these words on, so many of
@@ -523,15 +543,21 @@ impl Card {
                 }
             }
         });
-        self.hand_over();
+        let work = wgpu::PollType::Wait {
+            submission_index: self.hand_over(),
+            timeout: None,
+        };
         // Whether it can be read shows below. A panic in here would keep wgpu from telling that the
         // device is gone.
+        let (tell, mapped) = channel();
         for (_, bytes, there) in back.iter().filter(|(_, bytes, _)| *bytes > 0) {
-            there.map_async(wgpu::MapMode::Read, ..*bytes, |_| {});
+            let tell = tell.clone();
+            there.map_async(wgpu::MapMode::Read, ..*bytes, move |_| drop(tell));
         }
-        self.device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .expect("the device answers");
+        drop(tell);
+        self.device.poll(work).expect("the device answers");
+        // Where another thread waits for the device too, that one may be about to say that they are there.
+        let _ = mapped.recv() as Result<(), _>;
         let [beside, back] = [0, 1].map(|k| {
             let (_, bytes, there) = &back[k];
             (*bytes, &**there)
@@ -716,7 +742,7 @@ impl Words {
 #[derive(Debug)]
 pub(crate) struct OnTheCard {
     pub(crate) card: Arc<Card>,
-    pub(crate) result: Rc<Words>,
+    pub(crate) result: Arc<Words>,
     pub(crate) first: usize,
     pub(crate) len: usize,
     pub(crate) kind: Kind,
@@ -726,6 +752,14 @@ impl OnTheCard {
     /// Whether they lie on this device.
     pub(crate) fn is_on(&self, card: &Arc<Card>) -> bool {
         Arc::ptr_eq(&self.card, card)
+    }
+
+    /// All of these, where they lie on the same card.
+    fn with<'a>(&self, all: &[&'a Rc<dyn There>]) -> Option<Vec<&'a OnTheCard>> {
+        let these = all.iter().map(|of| of.as_any().downcast_ref::<OnTheCard>());
+        these
+            .map(|of| of.filter(|of| of.is_on(&self.card)))
+            .collect()
     }
 
     /// All of these, which lie on this card.
@@ -767,13 +801,18 @@ impl There for OnTheCard {
 
     /// In one go, where all of them lie on this card and one buffer takes them.
     fn read_all(&self, all: &[&Rc<dyn There>]) -> Result<Vec<Texels>, String> {
-        let these = all.iter().map(|of| of.as_any().downcast_ref::<OnTheCard>());
-        let these: Vec<&OnTheCard> = these.flatten().filter(|of| of.is_on(&self.card)).collect();
-        let bytes: u64 = these.iter().map(|of| 4 * of.len as u64).sum();
-        match these.len() == all.len() && bytes <= MOST_AT_ONCE {
-            true => OnTheCard::read(&self.card, &these),
-            false => all.iter().map(|of| of.read()).collect(),
+        let bytes: u64 = all.iter().map(|of| 4 * of.len() as u64).sum();
+        match self.with(all).filter(|_| bytes <= MOST_AT_ONCE) {
+            Some(these) => OnTheCard::read(&self.card, &these),
+            None => all.iter().map(|of| of.read()).collect(),
         }
+    }
+
+    fn lie(&self, all: &[&Rc<dyn There>]) -> Option<Arc<dyn Lies>> {
+        let device = self.card.shared.as_ref()?;
+        let channels = self.with(all)?.into_iter();
+        let channels = channels.map(|of| (Arc::clone(&of.result), of.first));
+        Some(Arc::new(Laid::new(device, channels.collect(), self.len)))
     }
 
     /// The CPU waits for it where the device has not said it yet.

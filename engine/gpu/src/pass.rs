@@ -112,13 +112,13 @@ impl Card {
                 self.answer(&[], |_| ())?;
             }
             let words = if pass.asks { of_all() } else { Vec::new() };
-            let result = Rc::new(Words {
+            let result = Arc::new(Words {
                 there: result,
                 said,
             });
             let results = results.iter().enumerate().map(|(k, &kind)| OnTheCard {
                 card: Arc::clone(self),
-                result: Rc::clone(&result),
+                result: Arc::clone(&result),
                 first: k * lanes,
                 len: lanes,
                 kind,
@@ -161,13 +161,13 @@ impl Card {
     fn of_a_picture(self: &Arc<Card>, channel: &Channel) -> Result<OnTheCard, Refusal> {
         let kept = channel
             .kept()
-            .and_then(|kept| kept.downcast::<Words>().ok());
+            .and_then(|kept| kept.downcast::<Arc<Words>>().ok());
         let result = match kept.filter(|kept| kept.is_on(self) && !kept.are_gone()) {
-            Some(kept) => kept,
+            Some(kept) => Arc::clone(&kept),
             None => {
                 let made = self.ask(|| came::unpacked(self, channel.halves()));
-                let made = Rc::new(made.map_err(refused)?);
-                channel.keep(Rc::clone(&made) as Rc<dyn Any>);
+                let made = Arc::new(made.map_err(refused)?);
+                channel.keep(Rc::new(Arc::clone(&made)) as Rc<dyn Any>);
                 made
             }
         };

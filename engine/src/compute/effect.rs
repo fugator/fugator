@@ -21,6 +21,7 @@ use crate::column::{Column, Data, Mask};
 use crate::device::Shows;
 use crate::effect::{Goal, target_of};
 use crate::finite::is_finite;
+use crate::picture::Picture;
 use crate::port::{MANY_LETTERS, MOST_IN_LETTERS};
 use crate::{Effect, Step, Value};
 
@@ -239,20 +240,27 @@ impl Walk<'_, '_, '_> {
             return Err(MANY_LETTERS);
         }
         let given = self.computed((instance, value));
-        given.data.bring_in(&active)?;
         let target = target_of(self.tree, id).unwrap_or_default();
         let sinks = &self.scoped.outside.sinks;
         let is_shown = matches!(goal, Goal::Shown(sink) if sinks[sink].shows == Shows::Picture);
+        let lies = |lane: usize| given.data.lies(lane).filter(|_| is_shown && active[lane]);
+        let lies: Vec<Option<Picture>> = (0..active.len()).map(lies).collect();
+        let others = lies.iter().zip(&*active);
+        let others: Vec<bool> = others.map(|(lies, &here)| here && lies.is_none()).collect();
+        given.data.bring_in(&others)?;
         let places = self.places(at, active.len()).into_iter().enumerate();
-        let acts = places.filter(|&(lane, _)| active[lane]);
-        let acts = acts.map(|(lane, place)| {
+        let acts = places.zip(lies).filter(|((lane, _), _)| active[*lane]);
+        let acts = acts.map(|((lane, place), lies)| {
             Ok(Act {
                 place,
                 goal,
                 node: value,
                 effect: Effect {
                     target: target.to_string(),
-                    value: self.as_it_lies(value, given.value(lane))?,
+                    value: match lies {
+                        Some(picture) => Value::Picture(picture),
+                        None => self.as_it_lies(value, given.value(lane))?,
+                    },
                     is_shown,
                 },
             })

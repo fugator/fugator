@@ -141,6 +141,7 @@ use column::Names;
 use kernel::{Blocks, By};
 use lettering::Layout;
 use medium::Medium;
+use picture::Picture;
 use port::{Position, Post};
 use read::{Item, Tree, apart};
 use scope::Declared;
@@ -345,6 +346,9 @@ pub enum Value {
         /// (RASTER-10).
         texels: Texels,
     },
+    /// A raster that is a picture and stays on the device that has computed it, as someone shows it there. It has more
+    /// texels than a text of the value says ([`command::in_short`]).
+    Picture(Picture),
     /// What `draw` gives with more than one raster: each field with its raster, in their order (DRAW-38).
     Layers(Vec<(String, Value)>),
     /// A curve: its vertices in their order (DRAW-03).

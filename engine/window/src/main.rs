@@ -43,7 +43,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let shown = called(&args).and_then(|wish| {
         let parts = Parts {
-            device: Some(|| fugator_gpu::open_telling(report::tell)),
+            device: Some(|| fugator_gpu::open_to_show(report::tell)),
             media: Some(|| Arc::new(Files::default()) as Arc<dyn Media>),
         };
         let shown = catch_unwind(|| show(wish, parts));

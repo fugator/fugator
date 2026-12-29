@@ -3,7 +3,6 @@
 
 mod gpus;
 
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use egui::epaint::{ClippedPrimitive, Primitive};
@@ -17,7 +16,7 @@ use fugator::project::{File, Project};
 use fugator::{Texels, Value};
 use fugator_window::areas::Areas;
 use fugator_window::desk::Desk;
-use fugator_window::paint::{PICTURE, Painter, Target, is_lost};
+use fugator_window::paint::{PICTURE, Painter, Target};
 use fugator_window::performer::{Latest, News};
 use fugator_window::projector::{Slate, on_the_wall};
 use fugator_window::thrown::Thrown;
@@ -398,12 +397,12 @@ fn a_gpu_that_is_gone_stops_nothing() {
         let view = texture.create_view(&Default::default());
         let mut before = painter(&gpu);
         assert!(before.picture(&picture([200, 100])).is_ok());
-        let is_lost = is_lost(&gpu.device);
+        let lost = fugator_gpu::watched(&gpu.device, |_| {});
         gpu.device.destroy();
         gpu.device
             .poll(wgpu::PollType::wait_indefinitely())
             .unwrap();
-        assert!(is_lost.load(Ordering::Relaxed));
+        assert!(lost.get().is_some());
         for mut painter in [before, painter(&gpu)] {
             for size in [[200, 100], [100, 100]] {
                 assert!(painter.picture(&picture(size)).is_ok());

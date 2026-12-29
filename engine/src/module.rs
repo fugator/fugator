@@ -308,7 +308,8 @@ pub(crate) fn as_written(value: &mut Value) {
             | Value::Layout(_)
             | Value::ToWrite { .. }
             | Value::OscMessage { .. }
-            | Value::Medium(_) => {}
+            | Value::Medium(_)
+            | Value::Picture(_) => {}
         }
     }
 }

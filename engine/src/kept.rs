@@ -599,7 +599,8 @@ fn begins<'v>(
         | Value::Layers(_)
         | Value::Audio(_)
         | Value::Layout(_)
-        | Value::Medium(_) => return Err(NO_TEXT),
+        | Value::Medium(_)
+        | Value::Picture(_) => return Err(NO_TEXT),
     }
     Ok(())
 }

@@ -42,7 +42,9 @@ pub(crate) fn is_finite(value: &Value) -> bool {
         | Value::Layout(_)
         | Value::ToWrite { .. }
         | Value::OscMessage { .. }
-        | Value::Medium(_) => true,
+        | Value::Medium(_)
+        // Who shows it takes it as it is (DEVICE-97).
+        | Value::Picture(_) => true,
     }
 }
 

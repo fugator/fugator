@@ -401,11 +401,15 @@ pub(crate) fn tick(
     let is_an_island = matches!(walk.turn.owner, Owner::Island(_));
     let last = roots.last().filter(|_| !is_an_island);
     let lack = last.and_then(|&last| walk.lack((TOP, last), 0));
+    let mut lies = None;
     if let (Some(&last), None) = (last, &lack) {
         // Lists that share their elements are written out apart. The texels of a raster are counted
         // as such.
         let value = walk.computed((TOP, last));
-        value.data.bring_in(&[true])?;
+        lies = value.data.lies(0);
+        if lies.is_none() {
+            value.data.bring_in(&[true])?;
+        }
         let size = match value.data {
             Data::Raster(_) => 1,
             _ => value.size(0),
@@ -415,6 +419,9 @@ pub(crate) fn tick(
     let value = last.map(|&last| {
         if let Some(lack) = lack {
             return Ok(Err(lack));
+        }
+        if let Some(picture) = lies {
+            return Ok(Ok(Value::Picture(picture)));
         }
         let value = walk.computed((TOP, last)).value(0);
         Ok(Ok(match typed.on_the_gpu.get(&last) {

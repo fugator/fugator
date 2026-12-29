@@ -273,6 +273,7 @@ pub(crate) fn words_of(value: &Value, word: &mut dyn FnMut(u32)) {
         | Value::ToWrite { .. }
         | Value::OscMessage { .. }
         | Value::Medium(_)
+        | Value::Picture(_)
         | Value::Raster { .. }
         | Value::Layers(_)
         | Value::Curve(_)

@@ -26,11 +26,13 @@ use std::sync::Arc;
 
 use crate::civil::Civil;
 use crate::collection::PoolKind;
+use crate::command::TEXELS;
 use crate::half::in_format;
 use crate::identity::{Hash, Id, bits};
 use crate::kernel::{Channel, Computed, Kind, Slice, There};
 use crate::lettering::Layout;
 use crate::library::Vector;
+use crate::picture::Picture;
 use crate::port::Position;
 use crate::row::{InRows, Row};
 use crate::scope::{Declared, Defined, FIELDS_OF_A_CAMERA, Geometry, Parts};
@@ -1382,6 +1384,7 @@ impl Data {
                 Data::OscMessage(vec![one; lanes])
             }
             Value::Medium(_) => unreachable!("a tick reads what it shows and how long it lasts"),
+            Value::Picture(_) => unreachable!("only a tick gives one"),
             Value::Pair(_) => Data::record(&Names::of_a_pair(), parts, lanes),
             Value::Map(_) => Data::map(Data::List(list(parts)), lanes),
             Value::Curve(_) => Data::geometry(Geometry::Curve, Data::List(list(parts)), lanes),
@@ -2380,6 +2383,14 @@ impl Data {
         Away::bring(&away)
     }
 
+    /// The picture that this lane is, where it stays on its device ([`Raster::lies`]).
+    pub(crate) fn lies(&self, lane: usize) -> Option<Picture> {
+        match self {
+            Data::Raster(of) => of[lane].lies(),
+            _ => None,
+        }
+    }
+
     /// Whether texels of the rasters in the values of these lanes lie on a device or came from outside, also those that the
     /// CPU has as well.
     pub(crate) fn has_away(&self, lanes: &[bool]) -> bool {
@@ -2695,6 +2706,28 @@ impl Raster {
     pub(crate) fn texels(&self) -> &Data {
         let fields = self.fields.iter();
         fields.fold(&*self.whole, |of, &field| &of.fields()[field])
+    }
+
+    /// The picture that it is, where someone shows it on the device on which it lies and no text says its texels.
+    pub(crate) fn lies(&self) -> Option<Picture> {
+        let &[width, height] = self.size.sides() else {
+            return None;
+        };
+        if self.size.texels() <= TEXELS as u128 {
+            return None;
+        }
+        let of = self.texels();
+        let parts = match of {
+            Data::Record(of) if of.names.of == Of::Vector && of.fields.len() == 4 => &of.fields[..],
+            _ => slice::from_ref(of),
+        };
+        let there = parts.iter().map(|part| match part {
+            Data::Away(of) if of.there.kind() == Kind::Float => Some(&of.there),
+            _ => None,
+        });
+        let there: Vec<_> = there.collect::<Option<_>>()?;
+        let there = there.first()?.lie(&there)?;
+        Some(Picture::lying(there, (width, height)))
     }
 
     /// What is known of its texels, and the place for what someone finds out about them.

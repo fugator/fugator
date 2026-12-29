@@ -2,13 +2,13 @@
 //! takes its place.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use fugator_gpu::{Host, Shared};
 use winit::dpi::PhysicalSize;
 use winit::window::Window;
 
-use crate::paint::{Painter, is_lost};
+use crate::paint::Painter;
 
 /// How long a window waits before it looks for a GPU again after one went, or for the screen after that took no frame.
 pub const PAUSE: Duration = Duration::from_millis(500);
@@ -23,20 +23,19 @@ const PATIENCE: Duration = Duration::from_secs(5);
 /// The surface of a window, and what draws into it.
 pub struct Canvas {
     surface: wgpu::Surface<'static>,
-    device: wgpu::Device,
+    /// The program that performs and other windows may have it too.
+    gpu: Arc<Shared>,
     configuration: wgpu::SurfaceConfiguration,
     pub painter: Painter,
-    is_lost: Arc<AtomicBool>,
     /// The name of its GPU.
     name: String,
 }
 
 /// A GPU that can draw into the window, opened for that.
 struct OnAGpu {
-    device: wgpu::Device,
+    gpu: Arc<Shared>,
     configuration: wgpu::SurfaceConfiguration,
     painter: Painter,
-    is_lost: Arc<AtomicBool>,
     name: String,
 }
 
@@ -49,13 +48,13 @@ impl Canvas {
         only: Option<&str>,
         mut tell: impl FnMut(String),
     ) -> Result<Canvas, String> {
-        let instance = wgpu::Instance::default();
-        let surface = instance.create_surface(Arc::clone(window));
+        let host = Host::now();
+        let surface = host.instance.create_surface(Arc::clone(window));
         let surface = surface.map_err(|e| format!("nothing can be drawn into the window: {e}"))?;
-        let mut gpus = fugator_gpu::wait(instance.enumerate_adapters(wgpu::Backends::PRIMARY));
+        let mut gpus = host.adapters();
         gpus.retain(|gpu| only.is_none_or(|name| name == name_of(gpu)));
         let mut no_use = Vec::new();
-        let on = |gpu: &wgpu::Adapter| OnAGpu::of(gpu, &surface, window.inner_size());
+        let on = |gpu: &wgpu::Adapter| OnAGpu::of(&host, gpu, &surface, window.inner_size());
         let opened = fugator_gpu::first(gpus, on, |of| no_use.push(of.to_string()));
         let opened = opened.ok_or_else(|| match only {
             _ if !no_use.is_empty() => {
@@ -68,19 +67,17 @@ impl Canvas {
             tell(format!("window   no use of {of}"));
         }
         let OnAGpu {
-            device,
+            gpu,
             configuration,
             painter,
-            is_lost,
             name,
         } = opened;
         tell(format!("window   {name}"));
         Ok(Canvas {
             surface,
-            device,
+            gpu,
             configuration,
             painter,
-            is_lost,
             name,
         })
     }
@@ -94,7 +91,8 @@ impl Canvas {
                 Frame::Success(frame) | Frame::Suboptimal(frame) => return Some(frame),
                 Frame::Timeout | Frame::Occluded => return None,
                 Frame::Outdated | Frame::Lost | Frame::Validation => {
-                    self.surface.configure(&self.device, &self.configuration);
+                    self.surface
+                        .configure(&self.gpu.device, &self.configuration);
                 }
             }
         }
@@ -107,18 +105,19 @@ impl Canvas {
         if width > 0 && height > 0 {
             (self.configuration.width, self.configuration.height) =
                 (width.min(most), height.min(most));
-            self.surface.configure(&self.device, &self.configuration);
+            self.surface
+                .configure(&self.gpu.device, &self.configuration);
         }
     }
 
     /// The longest side that a texture can have.
     pub fn side(&self) -> u32 {
-        self.device.limits().max_texture_dimension_2d
+        self.gpu.device.limits().max_texture_dimension_2d
     }
 
     /// Whether its GPU is lost.
     pub fn is_lost(&self) -> bool {
-        self.is_lost.load(Ordering::Relaxed)
+        self.gpu.is_lost()
     }
 
     /// The name of its GPU.
@@ -130,6 +129,7 @@ impl Canvas {
 impl OnAGpu {
     /// This GPU opened for a window of this size, or why it does not draw into it.
     fn of(
+        host: &Arc<Host>,
         gpu: &wgpu::Adapter,
         surface: &wgpu::Surface<'_>,
         size: PhysicalSize<u32>,
@@ -145,16 +145,13 @@ impl OnAGpu {
             desired_maximum_frame_latency: 1,
             ..configuration
         };
-        let device = gpu.request_device(&wgpu::DeviceDescriptor {
-            required_limits: gpu.limits(),
-            ..Default::default()
-        });
-        let (device, queue) = fugator_gpu::wait(device).map_err(|e| e.to_string())?;
-        let is_lost = is_lost(&device);
+        let name = name_of(gpu);
+        let gpu = host.opens(gpu)?;
+        let Shared { device, queue, .. } = &*gpu;
         // One that has a device can still lack something that the window needs of it.
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        surface.configure(&device, &configuration);
-        let painter = Painter::new(device.clone(), queue, configuration.format);
+        surface.configure(device, &configuration);
+        let painter = Painter::new(device.clone(), queue.clone(), configuration.format);
         match fugator_gpu::wait(scope.pop()) {
             // In one line, as wgpu takes several for it.
             Some(lacks) => {
@@ -162,11 +159,10 @@ impl OnAGpu {
                 Err(lacks.split_whitespace().collect::<Vec<_>>().join(" "))
             }
             None => Ok(OnAGpu {
-                device,
+                gpu,
                 configuration,
                 painter,
-                is_lost,
-                name: name_of(gpu),
+                name,
             }),
         }
     }

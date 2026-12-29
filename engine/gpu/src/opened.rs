@@ -11,6 +11,7 @@ use fugator::kernel::{
     Beyond, Computed, Device, Given, Kept, Kernel, Kind, Outside, Parts, Refusal, There,
 };
 use fugator::line::aside;
+use fugator::picture::Lies;
 
 use crate::Gpu;
 
@@ -21,8 +22,20 @@ pub fn open() -> Result<Opened, String> {
 
 /// The GPU, and to whom a line is told about each one that is passed over, the one that is taken, and why that is gone.
 pub fn open_telling(tell: fn(&str)) -> Result<Opened, String> {
-    let passed_over = |of: &str| tell(&format!("no use   {of}"));
-    let gpu = Gpu::best(passed_over).map_err(|problem| {
+    opened(|passed_over| Gpu::best(passed_over), tell)
+}
+
+/// The same for a program that windows show: they have the same device, so that its pictures stay there.
+pub fn open_to_show(tell: fn(&str)) -> Result<Opened, String> {
+    opened(|passed_over| Gpu::best_to_show(passed_over), tell)
+}
+
+fn opened(
+    best: impl FnOnce(&mut dyn FnMut(&str)) -> Result<Gpu, String>,
+    tell: fn(&str),
+) -> Result<Opened, String> {
+    let mut passed_over = |of: &str| tell(&format!("no use   {of}"));
+    let gpu = best(&mut passed_over).map_err(|problem| {
         format!("{problem}, so nothing was computed; the program fugator computes on the CPU")
     })?;
     let in_software = match gpu.is_software() {
@@ -142,6 +155,10 @@ impl There for ToldThere {
     fn read_all(&self, all: &[&Rc<dyn There>]) -> Result<Vec<Texels>, String> {
         let read = self.there.read_all(all);
         read.inspect_err(|why| self.teller.lost(why))
+    }
+
+    fn lie(&self, all: &[&Rc<dyn There>]) -> Option<Arc<dyn Lies>> {
+        self.there.lie(all)
     }
 
     fn beyond(&self) -> Beyond {

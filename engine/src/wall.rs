@@ -3,6 +3,7 @@
 //! goes on while the program does not compute, and after it has ended.
 
 use std::sync::Arc;
+use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::device::Shows;
@@ -19,6 +20,8 @@ use crate::{Finding, Given, Program, Size, module, read_as_far, version};
 const FADE: Duration = Duration::from_millis(500);
 /// How long a tick of `main` lasts, and so how long a picture stands that is seen.
 const TICK: Duration = Duration::from_nanos(1_000_000_000 / 60);
+/// Of pictures that lie on a GPU the CPU takes one as often as this, so that a wall still has one where that GPU goes.
+const SAVES: Duration = Duration::from_secs(1);
 /// How long an installation without a chain stays at the last picture (FALLBACK-09).
 const STAYS: Duration = Duration::from_secs(30);
 
@@ -131,6 +134,10 @@ pub struct Wall {
     /// The output that it shows, once one was given something.
     output: Option<String>,
     last: Option<Picture>,
+    /// The last one of those that the CPU has or takes, and the one before it.
+    saved: [Option<Picture>; 2],
+    /// When it began to take that.
+    saves: Option<Instant>,
     /// When the show began.
     begun: Instant,
     /// When the last picture came, or when the show began: from then on its chain counts.
@@ -183,6 +190,8 @@ impl Wall {
             is_of: None,
             output: None,
             last: None,
+            saved: [None, None],
+            saves: None,
             begun: now,
             since: now,
             came: now,
@@ -263,8 +272,28 @@ impl Wall {
         if self.output.as_deref() != Some(output) {
             self.output = Some(output.to_string());
         }
-        (self.last, self.shows) = (Some(picture), Seen::Last);
+        (self.last, self.shows) = (Some(self.saves(picture, now)), Seen::Last);
         (self.since, self.came, self.is_new) = (now, now, true);
+    }
+
+    /// This picture, which has another one in its place where its GPU goes with it.
+    fn saves(&mut self, picture: Picture, now: Instant) -> Picture {
+        if picture.is_here() {
+            return picture;
+        }
+        let is_time = |saves: Instant| now.saturating_duration_since(saves) >= SAVES;
+        if self.saves.is_none_or(is_time) {
+            // No tick waits for it.
+            let of = picture.clone();
+            let _ = thread::Builder::new().spawn(move || {
+                of.light();
+            });
+            self.saves = Some(now);
+            self.saved.swap(0, 1);
+            self.saved[0] = Some(picture.clone());
+        }
+        let mut saved = self.saved.iter().flatten();
+        picture.behind(saved.find(|of| of.is_here()))
     }
 
     /// A tick says whether `Panic` is on. What comes meanwhile it keeps, so that behind it the wall shows what it would
@@ -394,7 +423,11 @@ impl Wall {
 
 #[cfg(test)]
 mod tests {
+    use std::any::Any;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
     use super::*;
+    use crate::picture::Lies;
     use crate::{Texels, Value};
 
     /// A grey picture, twice as wide as high.
@@ -440,6 +473,51 @@ mod tests {
             wall.has(version, &outputs([("a", chain), ("b", None)]));
         }
         (wall, begun)
+    }
+
+    /// A grey that a GPU has until it is gone.
+    #[derive(Debug)]
+    struct OnAGpu(f32, Arc<AtomicBool>);
+
+    impl Lies for OnAGpu {
+        fn read(&self) -> Option<Vec<Vec<f32>>> {
+            (!self.1.load(Ordering::Relaxed)).then(|| vec![vec![self.0; 8]])
+        }
+
+        fn as_any(&self) -> &dyn Any {
+            self
+        }
+    }
+
+    /// A GPU goes with the pictures that lie on it: then the wall shows the last one that the CPU has taken, at most one
+    /// each second, if it is as large.
+    #[test]
+    fn a_wall_outlives_its_gpu() {
+        let (mut wall, begun) = wall(Mode::Show, None);
+        let at = |time: f64| begun + seconds(time);
+        let is_gone = Arc::new(AtomicBool::new(false));
+        let grey = |light, size| {
+            let there = OnAGpu(light, Arc::clone(&is_gone));
+            Picture::lying(Arc::new(there), size)
+        };
+        let mut takes = |light, time| {
+            wall.takes("a", grey(light, (4, 2)), at(time));
+            wall.saved[0].clone().unwrap()
+        };
+        let comes = |saved: Picture| {
+            while !saved.is_here() {
+                thread::yield_now();
+            }
+        };
+        comes(takes(0.25, 1.0));
+        comes(takes(0.5, 2.0));
+        assert!(takes(0.75, 2.9).light()[0][0] == 0.5);
+        is_gone.store(true, Ordering::Relaxed);
+        // This one is to be taken, but comes too late.
+        takes(1.0, 3.0);
+        assert_eq!(seen(&mut wall, at(3.0)), Some(0.5));
+        wall.takes("a", grey(1.0, (2, 4)), at(3.1));
+        assert_eq!(seen(&mut wall, at(3.1)), Some(0.0));
     }
 
     /// FALLBACK-03, FALLBACK-06, FALLBACK-07: each step has its time, a still that is not there has none, and from one to

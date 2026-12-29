@@ -16,6 +16,7 @@ use crate::card::{Card, Travelled};
 use crate::kernel::{Kernel, bits};
 use crate::lanes::{Kind, Lanes};
 use crate::pass::{Pass, Results, refused, slice_of};
+use crate::shared::Host;
 use crate::trial::tried;
 use crate::wgsl::{self, IN_THE_TABLE, LARGEST_SIDE, WORKGROUP};
 
@@ -67,12 +68,29 @@ impl Gpu {
     /// processor, and one made of software only where no other gives a device; or why there is none. It
     /// tells of each GPU that it passes over, as that one gives no device, by its name and the reason.
     pub fn best(passed_over: impl FnMut(&str)) -> Result<Gpu, String> {
-        let adapters = adapters();
+        Gpu::best_of(adapters(), Gpu::on, passed_over)
+    }
+
+    /// The same one, on a device that the windows of this program have too, which show its pictures from where they lie.
+    pub fn best_to_show(passed_over: impl FnMut(&str)) -> Result<Gpu, String> {
+        let host = Host::now();
+        let on = |adapter: &wgpu::Adapter| {
+            let device = host.opens(adapter).map_err(Error::NoDevice)?;
+            Gpu::of(Card::beside(device), adapter)
+        };
+        Gpu::best_of(host.adapters(), on, passed_over)
+    }
+
+    fn best_of(
+        adapters: Vec<wgpu::Adapter>,
+        on: impl Fn(&wgpu::Adapter) -> Result<Gpu, Error>,
+        passed_over: impl FnMut(&str),
+    ) -> Result<Gpu, String> {
         let why = match adapters.is_empty() {
             true => "wgpu finds no GPU on this computer",
             false => "no GPU of this computer gives a device",
         };
-        let on = |adapter: &wgpu::Adapter| match Gpu::on(adapter) {
+        let on = |adapter: &wgpu::Adapter| match on(adapter) {
             Ok(gpu) => Ok(gpu),
             Err(Error::NoDevice(reason)) => Err(reason),
             Err(Error::TooLarge | Error::Lost(_)) => unreachable!("nothing was computed yet"),
@@ -86,8 +104,12 @@ impl Gpu {
             ..Default::default()
         }))
         .map_err(|reason| Error::NoDevice(reason.to_string()))?;
+        Gpu::of(Card::alone(device, queue), adapter)
+    }
+
+    fn of(card: Arc<Card>, adapter: &wgpu::Adapter) -> Result<Gpu, Error> {
         let mut gpu = Gpu {
-            card: Card::new(device, queue),
+            card,
             info: adapter.get_info(),
             begun: None,
             waits: false,

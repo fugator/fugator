@@ -43,6 +43,7 @@ fn shown(value: &Value, way: Way) -> String {
         Value::Keyword(text) => text.clone(),
         Value::Size(size) => sides(size),
         Value::Raster { size, texels } => raster(size, texels, way),
+        Value::Picture(of) => sized(&<[u32; 2]>::from(of.size())),
         Value::List(items) => format!("[{}]", all(items, "|", way)),
         Value::Pair(parts) => format!("(pair {})", all(&parts[..], " ", way)),
         Value::Map(entries) => {
@@ -132,7 +133,7 @@ fn sides(size: &[u32]) -> String {
 
 fn raster(size: &[u32], texels: &Texels, way: Way) -> String {
     if size.iter().map(|&side| side as usize).product::<usize>() > way.most {
-        return format!("{}[…]", sides(size));
+        return sized(size);
     }
     let texels: Vec<String> = texels.values().map(|texel| shown(&texel, way)).collect();
     // A value on the GPU is a raster of no dimension.
@@ -149,6 +150,11 @@ fn raster(size: &[u32], texels: &Texels, way: Way) -> String {
         .map(|layer| layer.join("|"))
         .collect();
     format!("{}[{}]", sides(size), layers.join("||"))
+}
+
+/// A raster by its size alone.
+fn sized(size: &[u32]) -> String {
+    format!("{}[…]", sides(size))
 }
 
 fn pool(places: &[Option<Value>], on_the_gpu: bool, way: Way) -> String {

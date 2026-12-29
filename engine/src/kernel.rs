@@ -17,13 +17,14 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::num::NonZero;
 use std::rc::Rc;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::thread::available_parallelism;
 
 use crate::Texels;
 use crate::drawing::Drawing;
 use crate::library::Head;
 use crate::op::Op;
+use crate::picture::Lies;
 
 pub use crate::came::Channel;
 pub use crate::compute::Traced;
@@ -528,6 +529,12 @@ pub trait There: fmt::Debug {
     /// These parts, of which these texels are the numbers of one, with others in the place of those that go; or why the
     /// device is gone. None where the CPU has to do it, for which it reads them.
     fn settled(&self, _: Parts<'_>) -> Option<Result<Vec<Rc<dyn There>>, String>> {
+        None
+    }
+
+    /// The picture whose channels all of these are, of which it is the first one, where someone shows it on this device;
+    /// else none.
+    fn lie(&self, _: &[&Rc<dyn There>]) -> Option<Arc<dyn Lies>> {
         None
     }
 
