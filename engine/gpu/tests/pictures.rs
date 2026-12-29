@@ -253,3 +253,40 @@ fn the_cpu_fades_what_came_for_a_gpu() {
         }
     }
 }
+
+/// What draws onto the picture `c`.
+const ONTO: &[&str] = &[
+    "(draw dreieck :into c)",
+    "(draw-strokes strich :into c)",
+    // Onto one of the tick before too, and then again.
+    "(draw-strokes strich :into (draw dreieck :into (prev c c) :blend :add) :blend :max)",
+];
+
+/// DRAW-22, FILE-28, GPU-09: a GPU draws onto a picture that came for it, and where it does not draw, the CPU does.
+#[test]
+fn a_gpu_draws_onto_what_came() {
+    const SHAPES: &str = "(defrecord V (pos Vec2) (color Color))
+(defrecord S (curve (Curve Vec2)) (width Float) (color Color))
+(let [c (texture x)
+      dreieck (mesh [(V :pos (vec2 -1.0 -0.7) :color (rgba 0.5 0.25 1.0 0.5))
+                     (V :pos (vec2 0.9 -0.5) :color (rgba 0.5 0.25 1.0 0.5))
+                     (V :pos (vec2 0.1 0.8) :color (rgba 0.5 0.25 1.0 0.5))])
+      strich [(S :width 0.2 :color (rgba 1.0 0.5 0.0 0.5)
+                 :curve (curve [(vec2 -1.0 0.0) (vec2 -0.5 1.0) (vec2 0.5 -1.0) (vec2 1.0 0.0)]))]]";
+    let film = Medium::film(SIZE, [60, 1], 100, Arc::new(Shows(|k| Box::new(Parts(k)))));
+    assert!(film.is_some());
+    for gpu in gpus() {
+        let mut compared = Compared::on(gpu);
+        for draws in ONTO {
+            let text = format!("(Video x :file \"a.mp4\")\n{SHAPES}\n{draws})");
+            let without = played(&text, film.clone(), None);
+            let with = played(&text, film.clone(), Some(&mut compared));
+            assert!(with == without, "{text}");
+            let slowly = played(&text, film.clone(), Some(&mut StepByStep::default()));
+            assert!(slowly == without, "{text}");
+        }
+        let drawn = &compared.drawn;
+        assert!(drawn.drawings >= ONTO.len(), "{drawn:?}");
+        assert_eq!([drawn.refused, drawn.other], [0, 0], "{drawn:?}");
+    }
+}

@@ -36,7 +36,7 @@ pub(super) const OF_A_PIECE: usize = 2 * size_of::<Node>() / TOGETHER;
 impl Tree {
     /// None where a step with one of them may give no number.
     pub(super) fn new(tubes: &[Tube]) -> Option<Tree> {
-        if tubes.is_empty() || !tubes.iter().all(|tube| tube.ends().1) {
+        if tubes.is_empty() || !tubes.iter().all(Tube::is_certain) {
             return None;
         }
         let mut nodes = Vec::with_capacity(2 * tubes.len().div_ceil(TOGETHER));
@@ -162,7 +162,7 @@ const CERTAINLY: f64 = 1.0 - 1.0 / 1048576.0;
 fn hold(nodes: &mut Vec<Node>, tubes: &[Tube], [start, end]: [usize; 2]) {
     let here = nodes.len();
     let of_all = |pick: fn(f32, f32) -> f32| -> V3 {
-        let ends = tubes[start..end].iter().flat_map(|tube| tube.ends().0);
+        let ends = tubes[start..end].iter().flat_map(Tube::ends);
         let all = ends.reduce(|a, b| std::array::from_fn(|n| pick(a[n], b[n])));
         all.expect("it holds a piece")
     };

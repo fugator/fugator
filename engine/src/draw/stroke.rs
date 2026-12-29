@@ -96,6 +96,17 @@ impl Stroke {
         })
     }
 
+    /// Its colour, if it has only one.
+    pub(super) fn one_color(&self) -> Option<[f32; 4]> {
+        let first = self.points.first()?.color;
+        let mut others = self
+            .points
+            .iter()
+            .map(|point| point.color.map(f32::to_bits));
+        let is_one = others.all(|other| other == first.map(f32::to_bits));
+        (is_one && vector::is_finite(first)).then_some(first)
+    }
+
     fn point(&self, passed: &Passed) -> Point {
         self.points[passed.piece].toward(&self.points[passed.piece + 1], passed.s)
     }
