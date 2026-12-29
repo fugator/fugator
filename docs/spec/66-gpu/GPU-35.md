@@ -331,6 +331,16 @@ Was neben der Funktion steht, rechnet einmal und nicht je Element. Hier läuft `
   (delay ps 0.05))
 ```
 
+Welches `wuerfle` gemeint ist, zeigt erst die Reparatur ([[TYPE-33]]):
+
+```fuga finding=E-NAME-02@3 open=native-code
+(defnative wuerfle [(i Int)] -> Float
+  :crate "fugator-test" :symbol "wuerfle")
+(defop wuerfle
+  [(i Int)] -> Float 0.5)
+(pool Float :capacity 2 :init wuerfle)
+```
+
 ## Modell
 
 ```python

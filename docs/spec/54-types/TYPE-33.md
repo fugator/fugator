@@ -117,3 +117,82 @@ Auch wenn eine der beiden eine Angabe hat, die das Modell nicht kennt (Kasten `o
 (defop d [(x Int)] -> Int (* x 2))
 (+ (d 3) true)
 ```
+
+Auch die Felder jedes Records und die Payloads jedes Enums prüft der Prüfer:
+
+```fuga finding=E-NAME-02@2,E-TYP-03@3
+(defrecord P (x Int))
+(defrecord P
+  (x 1))
+1
+```
+
+```fuga finding=E-NAME-02@2,E-TYP-03@3
+(defenum E (A Int))
+(defenum E
+  (B 1))
+1
+```
+
+Haben zwei Enums einen Namen, gilt auch ein Fall des einen wie ein Loch, denn sein Enum ist eines der beiden. Welches oben steht, ändert nichts:
+
+```fuga finding=E-NAME-02@2
+(defenum E (A) (B))
+(defenum E (C) (D))
+(is (A) A)
+```
+
+```fuga finding=E-NAME-02@2
+(defenum E (C) (D))
+(defenum E (A) (B))
+(is (A) A)
+```
+
+```fuga finding=E-NAME-02@2
+(defenum E (A) (B))
+(defenum E (C) (D))
+(lerp (A) (B) 0.5)
+```
+
+```fuga finding=E-NAME-02@2 size=2x2
+(defrecord Look (xs (List Int)))
+(defenum Look (Hell) (Dunkel))
+(generate (rel 1.0) (fn [p] (Hell)))
+```
+
+Ebenso der Fall, den zwei Enums haben, neben dem Fall eines der beiden:
+
+```fuga finding=E-NAME-02@2
+(defenum E (N) (C))
+(defenum F (N) (D))
+(match (D) ((N) 1) (_ 2))
+```
+
+Ein solcher Name kann auch dort stehen, wo ein Typ steht, am Kopf eines Pools oder hinter `:type`:
+
+```fuga finding=E-NAME-04@2
+(defrecord Teil (x Int))
+(defop Teil [] -> Int 1)
+(let [ps (pool Teil :capacity 4 :domain :cpu)] 1)
+```
+
+```fuga finding=E-NAME-02@2
+(defenum Ort (Hier) (Dort))
+(defrecord Ort (pos Vec2))
+(CsvLog log :file "orte.csv" :type Ort)
+(ok? log)
+```
+
+Auch eine Island ist eine Definition ([[TICK-03]]). Was ein Ausgang von zwei Islands desselben Namens gibt ([[ISLAND-16]]), zeigt erst die Reparatur:
+
+```fuga finding=E-NAME-02@2
+(defisland a :tick 60 :out [(n Bool :init true)] (send true -> n))
+(defisland a :tick 60 :out [(n Int :init 0)] (send 1 -> n))
+(+ 1 (port a n))
+```
+
+```fuga finding=E-NAME-02@2
+(defisland a :tick 60 :out [(n Int :init 0)] (send 1 -> n))
+(defisland a :tick 60 :out [(n Bool :init true)] (send true -> n))
+(+ 1 (port a n))
+```

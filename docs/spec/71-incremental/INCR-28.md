@@ -253,6 +253,20 @@ Eine Methode ist auch dann eine, wenn sie heißt wie eine Form; hier ist nur sie
 1
 ```
 
+Welche Rate ein Name hat, den zwei Definitionen definieren, zeigt erst die Reparatur ([[TYPE-33]]); nur in einer der beiden steht `now`:
+
+```fuga finding=E-NAME-02@2
+(defop f [] -> Float (seconds now))
+(defop f [] -> Float 1.0)
+(count [(f)])
+```
+
+```fuga finding=E-NAME-02@2
+(defisland a :tick 60 :out [(n Float :init 0.0)] (send (seconds now) -> n))
+(defisland a :tick 60 :out [(n Float :init 0.0)] (send 1.0 -> n))
+(count [(port a n)])
+```
+
 ## Modell
 
 ```python

@@ -36,6 +36,15 @@ Eine `Venue` liefert nichts, gleich wie viele `Output` sie nennt:
 (control hell)
 ```
 
+Haben auch zwei Islands diesen Namen, zeigt erst die Reparatur, was gelesen wird ([[TYPE-33]]):
+
+```fuga finding=E-NAME-02@2,E-NAME-02@3
+(defisland saal :tick 60 :out [(n Int :init 0)] (send 1 -> n))
+(defisland saal :tick 60 :out [(m Int :init 0)] (send 1 -> m))
+(Venue saal (Output wand :display 1))
+(port saal n)
+```
+
 ## Modell
 
 ```python

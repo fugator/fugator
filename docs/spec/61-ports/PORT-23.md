@@ -57,6 +57,14 @@ Gültig: `klang` zählt die Events, die bei ihm ankommen. Mit `:offset 0` kommen
 (port klang m)
 ```
 
+Es zählt die Island, in der das Lesen steht, auch wenn eine zweite im Sample-Takt denselben Namen hat ([[ISLAND-16]]):
+
+```fuga finding=E-NAME-02@3,E-FORM-03@3
+(defisland takt :tick 120 :out [(e (Events Int))] (send 1 -> e))
+(defisland a :tick 48000 :block 256 :out [(m Int :init 0)] (send 1 -> m))
+(defisland a :tick 120 :out [(m Int :init 0)] (send (count (port takt e :offset 0)) -> m))
+```
+
 ## Modell
 
 Welche Island einen Leser rechnet, sagt der Ort, an dem er steht, auch in einem Operator oder einer Funktion, die sie aufruft (`island_bodies` in [[ISLAND-34]]). Ein `:offset`, das keine Zahl ist, hält am Kasten `signatures` (`reading_stops` in [[61-ports]]).

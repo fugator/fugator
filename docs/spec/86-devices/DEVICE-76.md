@@ -86,6 +86,24 @@ Was ein Loch gibt, weiß noch niemand; an einem Ausgang für Ton ist es kein Feh
 (output boxen _)
 ```
 
+Es zählt die Island, die ausgibt, auch wenn eine zweite im Sample-Takt denselben Namen hat ([[ISLAND-16]]):
+
+```fuga finding=E-NAME-02@4,E-PORT-01@5,E-TYP-09@5
+(AudioOut boxen)
+(defisland a :tick 48000 :block 256
+  (output boxen 0.5))
+(defisland a :tick 60
+  (output boxen 0.5))
+```
+
+```fuga finding=E-NAME-02@4,E-PORT-01@4,E-TYP-09@4
+(AudioOut boxen)
+(defisland a :tick 48000 :block 256 :out [(ton Float :to boxen)]
+  (send 0.5 -> ton))
+(defisland a :tick 60 :out [(ton Float :to boxen)]
+  (send 0.5 -> ton))
+```
+
 ## Modell
 
 ```python

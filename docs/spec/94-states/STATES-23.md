@@ -78,6 +78,14 @@ Wo kein `states` stehen darf, sucht das Modell seine Fälle nicht ([[PURE-58]]):
 (control c)
 ```
 
+Haben zwei Enums diesen Fall, steht der Hinweis an dem des Enums, über das der `states` geht; welches das ist, sagt hier `(A)`:
+
+```fuga finding=E-NAME-02@2,W-HINWEIS-29@2
+(defenum Q (C))
+(defenum Z (A) (B) (C Int))
+(states (A) ((A) (to (B) :after 0.02)))
+```
+
 ## Modell
 
 ```python

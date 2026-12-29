@@ -72,3 +72,17 @@ Was nicht davon abhängt, bekommt seinen Befund:
 (let [b (filter 1 (fn [x] true))]
   (not 1))
 ```
+
+Auch wohin ein Argument geht, hängt daran, welches `f` gemeint ist. In nur einer der beiden Definitionen ist die `Seq` ein Fehler ([[COLL-65]]):
+
+```fuga finding=E-NAME-02@2
+(defop f [(xs (List Int))] -> (List Int) (append xs [1]))
+(defop f [(xs (List Int))] -> Int (count xs))
+(f (range 2))
+```
+
+```fuga finding=E-NAME-02@2
+(defop f [(xs (List Int))] -> (List Int) (append xs [1]))
+(defop f [(xs (List Int))] -> Int (count xs))
+(let [g f] (g (range 2)))
+```

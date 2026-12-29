@@ -38,6 +38,21 @@ Ein Eingang liest den Ausgang `pen`; ohne Drehbuch kommt nichts an:
   1)
 ```
 
+Heißt auch eine Island so ([[MOD-15]]), liest `port` ihren Ausgang. Ist ihr Kopf falsch oder haben zwei Islands den Namen, gilt er wie ein Loch ([[FIND-12]], [[TYPE-33]]), und das Gerät ist nicht gemeint:
+
+```fuga finding=E-FORM-03@1,E-NAME-02@2
+(defisland stift :tick x :out [(n Int :init 0)] (send 1 -> n))
+(Pen stift)
+(port stift n)
+```
+
+```fuga finding=E-NAME-02@2,E-NAME-02@3
+(defisland stift :tick 60 :out [(pen (Events Int))] (send 1 -> pen))
+(defisland stift :tick 60 :out [(pen (Events Float))] (send 1.0 -> pen))
+(Pen stift)
+(for-each [p (port stift pen)] (+ p 1))
+```
+
 ## Modell
 
 ```python

@@ -959,6 +959,31 @@ Ein `smooth` hält, was es mischt ([[STATE-24]]); scheitert das Mischen, bekommt
 (lerp 1 2 0.5)
 ```
 
+Die zweite von zwei Islands desselben Namens hat ihre Ports wie die erste:
+
+```fuga finding=E-NAME-02@2,W-HINWEIS-30@2
+(defisland a :tick 60 :out [(n Int :init 0)] (send 1 -> n))
+(defisland a :tick 60 :out [(n Int :init (at! [1] 0))] (send 1 -> n))
+1
+```
+
+Welche Methode `doppelt` meint und welches `L`, zeigt erst die Reparatur ([[TYPE-33]]). Was dann scheitern kann und wie groß `a` ist, weiß noch niemand:
+
+```fuga finding=E-NAME-02@2
+(definterface Doppelt [t] (doppelt [(x t)] -> t))
+(definterface Zweifach [t] (doppelt [(x t)] -> Int))
+(send (doppelt (at! [1 2] 1)) -> e)
+```
+
+```fuga finding=E-NAME-02@2
+(defrecord L (n Int))
+(defenum L (A) (B))
+(let [l (L :n 1)
+      a (fill (pixels l.n 1) 1.0)
+      s (+ (prev s a) a)]
+  s)
+```
+
 ## Modell
 
 ```python

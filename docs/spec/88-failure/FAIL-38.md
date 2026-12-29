@@ -176,6 +176,25 @@ Unter einem anderen Namen kann der Operator dasselbe:
   (try (g 1) :else 0))
 ```
 
+Welchen Operator der Name nennt, den zwei definieren, zeigt erst die Reparatur ([[TYPE-33]]), und ebenso, was der Port einer Island ist, deren Name zweimal dasteht oder deren Kopf falsch ist. Der Wert kann dann fehlen:
+
+```fuga finding=E-NAME-02@2
+(defop f [] -> Int 1)
+(defop f [] -> Int 2)
+(catch (f))
+```
+
+```fuga finding=E-NAME-02@2
+(defisland a :tick 60 :out [(n Int :init 0)] (send 1 -> n))
+(defisland a :tick 60 :out [(n Int :init 0)] (send 2 -> n))
+(try (port a n) :else 0)
+```
+
+```fuga finding=E-FORM-03@1
+(defisland a :tick x :out [(n Int :init 0)] (send 1 -> n))
+(try (port a n) :else 0)
+```
+
 ## Modell
 
 ```python

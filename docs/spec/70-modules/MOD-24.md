@@ -159,6 +159,30 @@ In einer Form, in der der Prüfer nichts prüft ([[FIND-10]]), steht der Befund 
 (not (a/f))
 ```
 
+Auch ein Record, ein Enum und ein Interface nicht. Mit `x` beginnt der Name zudem klein:
+
+```fuga finding=E-NAME-04@1,E-NAME-04@1
+(defenum x/Ort (Hier) (Dort))
+1
+```
+
+```fuga finding=E-NAME-04@1,E-NAME-04@1
+(definterface x/Hell [t] (hell [(x t)] -> Int))
+1
+```
+
+```fuga finding=E-NAME-04@1,E-NAME-04@1
+(defrecord x/Ort (a Int))
+1
+```
+
+Mit einem großen Vorsatz bleibt der eine Fehler:
+
+```fuga finding=E-NAME-04@1
+(defenum F/Ort (Hier) (Dort))
+1
+```
+
 ## Modell
 
 Ein Name ohne Vorsatz lässt sich binden:
