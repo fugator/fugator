@@ -72,6 +72,23 @@ Ebenso `uhr`, die nach dem Swap bei 33 Millisekunden nur noch alle 50 rechnet. D
 (port uhr n)
 ```
 
+Dieser letzte Tick liest, was bis zu ihm kam, auch wenn die Island es ohne den Swap erst später gelesen hätte. `ahn` sendet hier bei 0 die 1, und `uhr` liest sie in ihrem Tick bei 25:
+
+```fuga clean value=0,0,0,1,1
+(defisland ahn :tick 20 :out [(n Int :init 0)]
+  (send (+ 1 (round-int (* 1000.0 (seconds now)))) -> n))
+(defisland uhr :tick 120 :max-catchup 0.0 :out [(n Int :init 0)]
+  (send (port ahn n) -> n))
+(port uhr n)
+;; @ 1 uhr :stands 0.0375
+;; === swap 2
+(defisland ahn :tick 20 :out [(n Int :init 0)]
+  (send (+ 1 (round-int (* 1000.0 (seconds now)))) -> n))
+(defisland uhr :tick 20 :max-catchup 0.0 :out [(n Int :init 0)]
+  (send (port ahn n) -> n))
+(port uhr n)
+```
+
 Nimmt der Swap die Island heraus, rechnet sie diesen Tick auch noch, und `main` liest bei 50, was er speichert:
 
 ```fuga clean value=0,0,0,25,25

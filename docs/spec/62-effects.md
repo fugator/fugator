@@ -486,10 +486,9 @@ def may_act(hole, facts):
 
 def may_show(hole, facts):
     """May an output come with this hole: one that is written there, or one in the operator that is missing at the head of a call
-    or as a step of a chain and that the program still defines (FIND-17)? A send in it would be none of main (PORT-32)."""
+    and that the program still defines (FIND-17)? A send in it would be none of main (PORT-32)."""
     call = tree_at(facts, hole.path[:-1]) if len(hole.path) > 1 else None
-    names = call is not None and is_call(call) and (hole is call.items[0] or call.items[0].text == '|>' and hole is not call.items[1])
-    return may_act(call if names else hole, facts)
+    return may_act(call if call is not None and is_call(call) and hole is call.items[0] else hole, facts)
 
 
 def acts_in_main(hole, facts):
