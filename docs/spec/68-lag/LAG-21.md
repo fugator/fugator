@@ -56,6 +56,26 @@ Sagt ein `output`, wie sein Bild auf den Ausgang passt ([[RASTER-27]]), zählt e
 ;; @ 0 wand :shows 50
 ```
 
+Bindet das Programm einen Namen selbst, meint er dort seinen Wert und nicht den Operator ([[LET-08]]). Hier ruft `main` das obere `zeige` nicht auf, und danach ist `output` eine Funktion, die zwei Zahlen addiert:
+
+```fuga clean value=0,1,2
+(Venue Foyer (Output boden :display 2) (Output wand :display 1))
+(defop zeige [] -> Unit (output boden (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0)))))
+(let [zeige (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0)))] (output wand zeige))
+(round-int (* 50.0 (seconds now)))
+;; @ 0 boden :shows 144
+;; @ 0 wand :shows 50
+```
+
+```fuga finding=W-KOSTEN-02@4 value=[0|3],[1|3],[2|3]
+(Venue Foyer (Output boden :display 2) (Output wand :display 1))
+(defop drei [] -> Int (let [output (fn [a b] (+ a b)) boden 1] (output boden 2)))
+(output wand (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
+[(round-int (* 50.0 (seconds now))) (drei)]
+;; @ 0 boden :shows 144
+;; @ 0 wand :shows 50
+```
+
 Ohne `Venue` ist es der Ausgang `main`:
 
 ```fuga clean value=0,1,2
@@ -75,16 +95,17 @@ Schreibt `main` an keinen Ausgang für Bilder, zählt sie auch keine; sie rechne
 ## Modell
 
 ```python
-def first_output(trees):
+def first_output(facts):
     """The output for pictures to which main writes first in the text, itself or in an operator it calls; None where it
-    writes to none."""
-    shown = {name for name, sink in island_heads(trees).sinks.items() if sink.what == 'image'}
-    bodies, found, met = {d.items[1].text: d for d in definitions(trees, 'defop')}, [], list(expressions(trees))
+    writes to none. It reads the text also where the checker does not, beside a form that is not written as it must be."""
+    shown = {name for name, sink in island_heads(facts.top).sinks.items() if sink.what == 'image'}
+    own = {b.at for b in facts.bindings} | {u.path for u in facts.uses if u.binding is not None and u.binding.at is not None}
+    bodies, found, met = {d.items[1].text: d for d in definitions(facts.top, 'defop')}, [], list(expressions(facts.top))
     for tree in met:                                      # it grows on the way
         for n in inside(tree):
-            if is_call(n) and n.items[0].text == 'output' and len(n.items) in (3, 5) and text_of(n.items[1]) in shown:
+            if is_call(n) and n.items[0].text == 'output' and n.items[0].path not in own and len(n.items) > 1 and text_of(n.items[1]) in shown:
                 found.append(n)
-            if is_name(n) and n.text in bodies:
+            if is_name(n) and n.path not in own and n.text in bodies:
                 met.append(bodies.pop(n.text))
     return min(found, key=lambda n: n.path).items[1].text if found else None
 ```

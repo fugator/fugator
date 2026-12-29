@@ -54,6 +54,17 @@ Bevor die Änderung kommt, weiß niemand von ihr. Im ersten Tick gilt darum die 
 ;; @ 2 wand :shows 60
 ```
 
+Das gilt auch nach einem Stillstand ([[LAG-27]]). Hier endet einer bei 9,5 Hundertzwanzigsteln. Fällig sind da die Ticks bei 4 und bei 8, und `main` rechnet den bei 8 ([[LAG-08]]). Erst bei 10 kommt die Änderung; dann sind die Ticks bei 9 und bei 10 zugleich fällig, und sie rechnet den bei 10:
+
+```fuga clean value=0,8,10,11
+(Venue Foyer (Output wand :display 1))
+(output wand (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
+(round-int (* 120.0 (seconds now)))
+;; @ 0 wand :shows 30
+;; @ 2 :stands 0.0625
+;; @ 10 wand :shows 120
+```
+
 Auch ein Swap kann `:rate` ändern. Die alte Fassung rechnet vor ihm, die neue ab ihm ([[LAG-12]]):
 
 ```fuga clean value=0,2,4,8,12
@@ -109,7 +120,7 @@ def turned(clock, rate, at, last):
 
 def display_clock(islands, text=None):
     """The display clock from the time on at which this version begins, as far as the screens are known."""
-    name, now = first_output(islands.trees), islands.now
+    name, now = first_output(facts_of(tuple(islands.trees))), islands.now
     written = rate_written(name, islands.trees)
     rate = number_of(written).as_integer_ratio() if written is not None else None
     clock = replace(islands.display, turns=tuple(turn for turn in islands.display.turns if turn[4] < now))

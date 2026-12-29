@@ -70,6 +70,24 @@ Mit `:fit` am ersten `output` ([[RASTER-27]]) ist es ebenso; `:rate` gehört dan
 (round-int (* 30.0 (seconds now)))
 ```
 
+Ein `output`, das noch nicht fertig dasteht oder in einer falsch geschriebenen Form steht, ist auch dann das erste ([[FIND-12]]). Was dort falsch ist, sagt der Prüfer, und das `:rate` ist richtig:
+
+```fuga clean open=signatures
+(Venue Foyer
+  (Output wand :display 1 :rate 30)
+  (Output boden :display 2))
+(output wand)
+(output boden (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
+```
+
+```fuga finding=E-FORM-03@4
+(Venue Foyer
+  (Output wand :display 1 :rate 30)
+  (Output boden :display 2))
+(let [a] (output wand (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0)))))
+(output boden (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
+```
+
 Schreibt `main` noch an gar keinen, ist nichts falsch: Wer mit der `Venue` beginnt, hat das `output` noch vor sich. Bis dahin rechnet `main` mit 60 ([[LAG-21]]):
 
 ```fuga clean value=0,1,2
@@ -179,7 +197,7 @@ def computed_by_main(nodes, facts):
 def may_write_first(facts):
     """May main still write to another output before the one it writes to first (FIND-17): with one that comes into a hole
     there or whose name does, or with a call that comes into any hole of an operator that writes before it?"""
-    first, outputs = first_output(facts.top), facts.notes.get('outputs', [])
+    first, outputs = first_output(facts), facts.notes.get('outputs', [])
     written = computed_by_main(outputs, facts)
     begins = min((n.path for n in written if text_of(n.items[1]) == first), default=(math.inf,))
     holes = [hole.path for hole in computed_by_main(facts.notes.get('holes', []), facts) if may_act(hole, facts)]
@@ -190,7 +208,7 @@ def may_write_first(facts):
 
 @rule('LAG-22')
 def rate_of_the_first(facts):
-    first = first_output(facts.top)
+    first = first_output(facts)
     for node in facts.notes.get('venues', []):
         name = text_of(node.items[1])
         written = rate_written(name, facts.top) if node.items[0].text == 'Output' else None

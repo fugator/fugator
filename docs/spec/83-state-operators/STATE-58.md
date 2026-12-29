@@ -51,6 +51,21 @@ Es gilt für den ganzen Weg, auch wenn die Zahl in einem `*` davor steht:
 (let [x (+ (prev x 0.1) (* (seconds tick-dt) (* 0.8 (prev x 0.1))))] x)
 ```
 
+Ebenso, wenn das Programm die Namen `tick-dt` und `tick-rate` selbst bindet ([[LET-08]]). Was dann zählt, ist, was der Name bekommt:
+
+```fuga finding=W-HINWEIS-39@1,W-HINWEIS-39@3
+(defop schritt [(tick-dt Float) (x Float)] -> Float (max 0.1 (* 0.9 tick-dt x)))
+(let [tick-rate 1.0
+      x (max 0.1 (* 0.8 (/ (prev x 1.0) tick-rate)))
+      y (schritt 1.0 (prev y 1.0))]
+  (+ x y))
+```
+
+```fuga clean
+(defop schritt [(tick-dt Float) (x Float)] -> Float (+ x (* 0.9 tick-dt x)))
+(let [y (schritt (seconds tick-dt) (prev y 0.1))] y)
+```
+
 In ein Loch daneben kann sie noch kommen ([[FIND-17]]):
 
 ```fuga clean unfinished=1
@@ -78,5 +93,7 @@ Auch durch einen Aufruf gilt, was dieser Aufruf hineingibt:
 def by_the_time(node, calls, facts):
     """Does this expression, in the body these calls run, compute with the time a tick takes, in each run of it, or may it
     still do so once its holes are filled (FIND-17)?"""
-    return met_in(node, calls, facts, lambda n: is_name(n) and n.text in ('tick-dt', 'tick-rate') or is_blank(n) or unchecked(n, facts), all)
+    def with_the_time(n):
+        return is_name(n) and n.text in ('tick-dt', 'tick-rate') and not bound_here(n, facts) or is_blank(n) or unchecked(n, facts)
+    return met_in(node, calls, facts, with_the_time, all)
 ```
