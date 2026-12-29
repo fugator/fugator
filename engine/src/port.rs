@@ -24,6 +24,7 @@ use crate::compute::{self, Side};
 use crate::device::{self, CONTENT, Declaration, Sink, Sounding};
 use crate::earlier::{self, Before, Mail, Offsets, Reader, Reads, Times};
 use crate::effect::Goal;
+use crate::finite::is_finite;
 use crate::island::{Clock, Island};
 use crate::kernel::{Blocks, By};
 use crate::late::Stands;
@@ -227,6 +228,33 @@ pub(crate) struct Read {
     pub(crate) is_input: bool,
 }
 
+/// How islands tick whose ticks come to one place.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Clocks {
+    /// One computes no samples, as `main`.
+    pub(crate) whole: bool,
+    /// One computes a sample in each tick.
+    pub(crate) samples: bool,
+    /// One computes a block of them in each tick.
+    pub(crate) blocks: bool,
+}
+
+impl Clocks {
+    /// All of them compute one sample in each tick.
+    pub(crate) const SAMPLES: Clocks = Clocks {
+        whole: false,
+        samples: true,
+        blocks: false,
+    };
+
+    /// None of them computes samples.
+    pub(crate) const WHOLE: Clocks = Clocks {
+        whole: true,
+        samples: false,
+        blocks: false,
+    };
+}
+
 /// What a program has beside `main`, and what goes in and out there.
 #[derive(Debug, Default)]
 pub(crate) struct Outside {
@@ -241,9 +269,9 @@ pub(crate) struct Outside {
     pub(crate) sinks: Vec<Sink>,
     /// Each place that gives something to an output for sound, for each island that comes there.
     pub(crate) sounds: Vec<Sounding>,
-    /// Each `audio` and `(silence)` that an island on the sample or the block clock comes to: no rule says of
-    /// what type it is there (FILE-19).
-    pub(crate) sampled: HashSet<usize>,
+    /// How the islands tick that come to an `audio`, a `(silence)` or a `pan` (FILE-19, STEREO-60); where none comes to
+    /// it, it is not there.
+    pub(crate) clocks: HashMap<usize, Clocks>,
     /// Each place that reads the samples of a microphone for an island that computes none (DEVICE-21).
     pub(crate) misheard: Vec<usize>,
     /// The walk has met a `Venue` that is written as one.
@@ -1433,6 +1461,35 @@ impl Turn<'_> {
             // Nothing is sent there yet.
             None if of.may_come || of.is_unread => Ok(()),
             _ => Err(TYPE_AT_A_PORT),
+        }
+    }
+
+    /// Whether the model takes this start value where the reader has one of its own. The port of a microphone carries a
+    /// sound to it and the reader has samples (FILE-19): it takes only silence, or a value that is not finite, for which
+    /// silence stands (FINITE-18).
+    pub(crate) fn hears(
+        &self,
+        scoped: &Scoped,
+        read: &Read,
+        start: &Column,
+    ) -> Result<(), &'static str> {
+        let output = read.output.expect("the checker saw the output");
+        if read.init.is_none() || !scoped.outside.sources.is_a_microphone(output) {
+            return Ok(());
+        }
+        let is_loud = |sample: &Value| *sample != Value::Float(0.0);
+        let is_heard = |value: Value| match &value {
+            Value::Stereo(sides) => sides.iter().any(is_loud),
+            sample => is_loud(sample),
+        };
+        let mut starts = (0..start.active.len()).filter(|&lane| start.active[lane]);
+        let is_heard = starts.any(|lane| {
+            let value = start.value(lane);
+            is_finite(&value) && is_heard(value)
+        });
+        match is_heard {
+            true => Err(FAULT),
+            false => Ok(()),
         }
     }
 

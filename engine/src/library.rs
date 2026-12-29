@@ -12,14 +12,16 @@ use crate::civil::WEEKDAYS;
 use crate::column::{Names, Of};
 use crate::reading::Edge;
 
-/// The type of a vector: `Vec2`, `Vec3`, `IVec2` or `IVec3` (LIB-30); or `Color`, which computes like a
-/// vector of its four channels (LIB-43).
+/// The type of a vector: `Vec2`, `Vec3`, `IVec2` or `IVec3` (LIB-30); or one that computes like a vector, of its
+/// four channels a `Color` (LIB-43), of its two sides a `Stereo` (STEREO-58).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct Vector {
     /// Whether its components are of `Int`, else of `Float`.
     pub(crate) of_int: bool,
     /// How many it has: two or three, and only a colour four.
     pub(crate) count: usize,
+    /// Whether the two are the sides of a sample for two loudspeakers (STEREO-56).
+    is_a_sample: bool,
 }
 
 impl Vector {
@@ -29,24 +31,46 @@ impl Vector {
     /// The channels of a colour, in their order (LIB-42).
     const CHANNELS: [&str; 4] = ["r", "g", "b", "a"];
 
-    pub(crate) const COLOR: Vector = Vector {
-        of_int: false,
-        count: Self::CHANNELS.len(),
+    /// The sides of a sample, in their order (STEREO-56).
+    const SIDES: [&str; 2] = ["left", "right"];
+
+    pub(crate) const COLOR: Vector = Vector::new(false, Self::CHANNELS.len());
+
+    pub(crate) const VEC2: Vector = Vector::new(false, 2);
+
+    pub(crate) const VEC3: Vector = Vector::new(false, 3);
+
+    pub(crate) const STEREO: Vector = Vector {
+        is_a_sample: true,
+        ..Vector::new(false, Self::SIDES.len())
     };
 
-    pub(crate) const VEC2: Vector = Vector {
-        of_int: false,
-        count: 2,
-    };
+    /// All of them.
+    pub(crate) const ALL: [Vector; 6] = [
+        Self::VEC2,
+        Self::VEC3,
+        Vector::new(true, 2),
+        Vector::new(true, 3),
+        Self::COLOR,
+        Self::STEREO,
+    ];
 
-    pub(crate) const VEC3: Vector = Vector {
-        of_int: false,
-        count: 3,
-    };
+    /// The vector with so many components, of `Int` or of `Float`; the colour with four.
+    pub(crate) const fn new(of_int: bool, count: usize) -> Vector {
+        Vector {
+            of_int,
+            count,
+            is_a_sample: false,
+        }
+    }
 
-    /// Whether it is no vector but a colour: only what computes per component takes both.
     pub(crate) fn is_a_color(self) -> bool {
         self == Self::COLOR
+    }
+
+    /// Whether it is no colour and no sample: only what computes per component takes these, too.
+    pub(crate) fn is_a_vector(self) -> bool {
+        !(self.is_a_color() || self.is_a_sample)
     }
 
     /// What this name builds, where no binding of the program hides it.
@@ -58,27 +82,23 @@ impl Vector {
             "ivec3" => (true, 3),
             _ => return None,
         };
-        Some(Vector { of_int, count })
+        Some(Vector::new(of_int, count))
     }
 
-    /// The type of the vector with these components.
+    /// The type of the vector or the colour with these components.
     pub(crate) fn of_these(components: &[Value]) -> Vector {
-        Vector {
-            of_int: matches!(components[0], Value::Int(_)),
-            count: components.len(),
-        }
+        Vector::new(matches!(components[0], Value::Int(_)), components.len())
     }
 
-    /// The type of this name (LIB-30).
+    /// The type of this name (LIB-30, STEREO-56).
     pub(crate) fn named(name: &str) -> Option<Vector> {
-        let all = [(false, 2), (false, 3), (false, 4), (true, 2), (true, 3)].into_iter();
-        let mut all = all.map(|(of_int, count)| Vector { of_int, count });
-        all.find(|of| of.name() == name)
+        Self::ALL.into_iter().find(|of| of.name() == name)
     }
 
     /// The name of the type.
     pub(crate) fn name(self) -> &'static str {
         match (self.of_int, self.count) {
+            _ if self.is_a_sample => "Stereo",
             (false, 2) => "Vec2",
             (false, 4) => "Color",
             (false, _) => "Vec3",
@@ -89,9 +109,18 @@ impl Vector {
 
     /// The names of its fields.
     pub(crate) fn fields(self) -> &'static [&'static str] {
-        match self.is_a_color() {
-            true => &Self::CHANNELS,
-            false => &Self::DIRECTIONS[..self.count],
+        match self {
+            Self::COLOR => &Self::CHANNELS,
+            Self::STEREO => &Self::SIDES,
+            _ => &Self::DIRECTIONS[..self.count],
+        }
+    }
+
+    /// The value of this type with these components.
+    pub(crate) fn value(self, components: Vec<Value>) -> Value {
+        match self.is_a_sample {
+            true => Value::Stereo(components),
+            false => Value::Vector(components),
         }
     }
 
@@ -166,6 +195,10 @@ pub enum Head {
     Rgba,
     /// `over`
     Over,
+    /// `stereo`
+    Stereo,
+    /// `pan`
+    Pan,
     /// `ease-in`
     EaseIn,
     /// `ease-out`
@@ -370,6 +403,8 @@ impl Head {
             "rgb" => Head::Rgb,
             "rgba" => Head::Rgba,
             "over" => Head::Over,
+            "stereo" => Head::Stereo,
+            "pan" => Head::Pan,
             "ease-in" => Head::EaseIn,
             "ease-out" => Head::EaseOut,
             "ease-in-out" => Head::EaseInOut,
@@ -408,12 +443,13 @@ impl Head {
 
     /// Whether it takes this many arguments: `and` and `or` two or more (LIB-03), `gradient-map` a number and
     /// two colours or more (MATH-47), the others as many as their rules write (LIB-11 to LIB-41, POSE-01 to POSE-15,
-    /// DRAW-05, MATH-09 to MATH-46, STATE-36 to STATE-38, FINITE-01 to FINITE-03). Another number is `E-AUFRUF-01` (DEFOP-34).
+    /// STEREO-47, STEREO-57, DRAW-05, MATH-09 to MATH-46, STATE-36 to STATE-38, FINITE-01 to FINITE-03). Another number is `E-AUFRUF-01` (DEFOP-34).
     pub(crate) fn takes(self, count: usize) -> bool {
         match self {
             Head::And | Head::Or => count >= 2,
             Head::Greater | Head::AtMost | Head::AtLeast | Head::Min | Head::Max => count == 2,
             Head::Dot | Head::Cross | Head::Distance | Head::Over => count == 2,
+            Head::Stereo | Head::Pan => count == 2,
             Head::Atan2 | Head::Pow | Head::Rotate | Head::LimitLength => count == 2,
             Head::NotEqual | Head::Step | Head::Fade | Head::ShiftHue => count == 2,
             Head::Turn | Head::Place | Head::Compose | Head::Finite => count == 2,
@@ -519,6 +555,8 @@ impl Head {
                     | Head::Rgb
                     | Head::Rgba
                     | Head::Over
+                    | Head::Stereo
+                    | Head::Pan
                     | Head::Extent
             )
     }

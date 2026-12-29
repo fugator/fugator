@@ -9,6 +9,7 @@ use crate::identity::bits;
 use crate::library::{ERR, Generic, OK, Vector};
 use crate::port::TYPE_AT_A_PORT;
 use crate::scope::{Declared, Defined, Dimensions, Parts};
+use crate::sound;
 use crate::{Events, Step, Texels, Value};
 
 impl Declared {
@@ -111,6 +112,7 @@ impl Declared {
             Value::Duration(_) => Declared::Duration,
             Value::Civil(of, _) => Declared::Civil(*of),
             Value::Vector(components) => Declared::Vector(Vector::of_these(components)),
+            Value::Stereo(_) => Declared::Vector(Vector::STEREO),
             Value::Keyword(_) | Value::Id(_) => return Ok(None),
             Value::List(values) => {
                 let of = of_all(values.iter(), types)?;
@@ -195,6 +197,7 @@ impl Declared {
             (Declared::Vector(of), Value::Vector(components)) => {
                 *of == Vector::of_these(components)
             }
+            (Declared::Vector(of), Value::Stereo(_)) => *of == Vector::STEREO,
             (Declared::Raster(Dimensions::Two, of), Value::Raster { size, texels }) => {
                 let Texels::Vector(channels) = texels else {
                     return false;
@@ -270,6 +273,7 @@ pub(crate) fn same(a: &Value, b: &Value) -> bool {
         (Value::Float(a), Value::Float(b)) => bits(*a) == bits(*b),
         (Value::List(a), Value::List(b))
         | (Value::Vector(a), Value::Vector(b))
+        | (Value::Stereo(a), Value::Stereo(b))
         | (Value::Curve(a), Value::Curve(b))
         | (Value::Mesh(a), Value::Mesh(b))
         | (Value::Anim(a), Value::Anim(b)) => all(a, b, same),
@@ -312,6 +316,7 @@ pub(crate) fn same(a: &Value, b: &Value) -> bool {
             };
             (&a.name, a.time) == (&b.name, b.time)
                 && bits(a.factor) == bits(b.factor)
+                && all(&a.places, &b.places, |a, b| bits(*a) == bits(*b))
                 && all(&a.call, &b.call, is_one)
         }),
         (Value::Layout(a), Value::Layout(b)) => a.is_the_same(b),
@@ -347,6 +352,7 @@ pub(crate) fn same(a: &Value, b: &Value) -> bool {
             Value::Float(_)
             | Value::List(_)
             | Value::Vector(_)
+            | Value::Stereo(_)
             | Value::Curve(_)
             | Value::Mesh(_)
             | Value::Anim(_)
@@ -404,6 +410,7 @@ fn each_part<'v>(value: &'v Value, see: &mut dyn FnMut(&'v Value)) {
     match value {
         Value::List(values)
         | Value::Vector(values)
+        | Value::Stereo(values)
         | Value::Curve(values)
         | Value::Mesh(values)
         | Value::Anim(values)
@@ -471,6 +478,7 @@ pub(crate) fn size(value: &Value) -> usize {
         Value::String(text) | Value::Keyword(text) => 1 + text.len(),
         Value::List(values)
         | Value::Vector(values)
+        | Value::Stereo(values)
         | Value::Curve(values)
         | Value::Mesh(values)
         | Value::Anim(values)
@@ -479,7 +487,7 @@ pub(crate) fn size(value: &Value) -> usize {
         } => 1 + values.iter().map(size).sum::<usize>(),
         Value::Record { fields, .. } => 1 + fields.iter().map(|(_, of)| size(of)).sum::<usize>(),
         Value::Events(events) => 1 + events.values.iter().map(size).sum::<usize>(),
-        Value::Audio(voices) => 1 + voices.len(),
+        Value::Audio(voices) => sound::size(voices),
         Value::Layout(text) => text.elements(),
         Value::ToWrite { name, content } => 1 + name.len() + size(content),
         Value::Raster { size, .. } => size.iter().map(|&side| side as usize).product(),

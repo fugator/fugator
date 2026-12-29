@@ -1,18 +1,23 @@
 //! What the names of the library give that go over all the components of a vector: `dot`, `cross`, `length`,
-//! `distance` and `normalize`; and the colours that `rgb` and `rgba` build (`73-library`, `79-poses`). What
-//! the operators give component by component is in `compute/operators.rs`.
+//! `distance` and `normalize`; the colours that `rgb` and `rgba` build (`73-library`, `79-poses`); and the
+//! samples that `stereo` and `pan` give (`97-stereo`). What the operators give component by component is in
+//! `compute/operators.rs`.
 //!
 //! A vector and a colour are records of their components, so each step here runs over the values of one
 //! component in a row. In a kernel each component has steps of its own.
 
+use std::rc::Rc;
+
 use super::held::{Held, What};
-use super::kernel::Builder;
+use super::kernel::{Builder, NO_KERNEL};
 use super::operators::zip;
+use crate::Voice;
 use crate::arithmetic;
 use crate::column::Data;
 use crate::kernel::{Scalar, Step};
 use crate::library::{Head, Vector};
 use crate::op::Op;
+use crate::pan;
 use crate::row::Row;
 
 /// What such a name gives, lane by lane; a lane that does not compute keeps a value of no meaning.
@@ -28,10 +33,7 @@ pub(super) fn over_all(head: Head, args: &[&Data], lanes: usize) -> Data {
         }
         (Head::Cross, [a, b]) => (Vector::VEC3, cross(a.fields(), b.fields())),
         (Head::Normalize, [v]) => {
-            let of = Vector {
-                of_int: false,
-                count: v.fields().len(),
-            };
+            let of = Vector::new(false, v.fields().len());
             (of, normalized(v.fields()))
         }
         // LIB-41, RASTER-53.
@@ -63,9 +65,45 @@ pub(super) fn over_all(head: Head, args: &[&Data], lanes: usize) -> Data {
                 .map(|(below, above)| over(Op::Add, above, &over(Op::Multiply, below, &through)));
             (Vector::COLOR, mixed.collect())
         }
+        // STEREO-57.
+        (Head::Stereo, [l, r]) => (Vector::STEREO, vec![Data::clone(l), Data::clone(r)]),
+        (Head::Pan, [Data::Audio(sounds), Data::Float(places)]) => {
+            return Data::Audio(sounds.iter().zip(&**places).map(put_at).collect());
+        }
+        (Head::Pan, [x, Data::Float(places)]) => (Vector::STEREO, side_by_side(x, places)),
         _ => unreachable!("the checker gives each of these names its arguments"),
     };
     Data::record(&of.names(), components, lanes)
+}
+
+/// Each voice of a sound at this place, too (STEREO-52).
+fn put_at((voices, &place): (&Rc<[Voice]>, &f32)) -> Rc<[Voice]> {
+    let voices = voices.iter().map(|voice| {
+        let mut voice = voice.clone();
+        voice.places.push(pan::on_the_line(place));
+        voice
+    });
+    voices.collect()
+}
+
+/// The left and the right of what `pan` gives for a sample of one channel or of two (STEREO-60).
+fn side_by_side(x: &Data, places: &[f32]) -> Vec<Data> {
+    let channel = |of: &'_ Data| match of {
+        Data::Float(values) => values.clone(),
+        _ => unreachable!("the checker saw a sample"),
+    };
+    let sides = |of: &mut dyn FnMut(usize, f32) -> [f32; 2]| {
+        let sides: Vec<[f32; 2]> = places.iter().enumerate().map(|(k, &p)| of(k, p)).collect();
+        [0, 1].map(|side| Data::Float(sides.iter().map(|of| of[side]).collect()))
+    };
+    let sides = match x {
+        Data::Float(x) => sides(&mut |lane, p| pan::of_one(p).map(|factor| x[lane] * factor)),
+        _ => {
+            let (left, right) = (channel(&x.fields()[0]), channel(&x.fields()[1]));
+            sides(&mut |lane, p| pan::side_by_side([left[lane], right[lane]], pan::of_two(p)))
+        }
+    };
+    sides.to_vec()
 }
 
 /// `+`, `-` or `*` over the values of two components.
@@ -176,6 +214,8 @@ impl Builder<'_, '_, '_, '_> {
                 }
                 self.record(Vector::COLOR.names(), channels)
             }
+            (Head::Stereo, _) => self.record(Vector::STEREO.names(), args.to_vec()),
+            (Head::Pan, _) => Err(NO_KERNEL),
             _ => {
                 let mut channels = args.to_vec();
                 channels.push(self.value(Step::Literal(Scalar::Float(1.0)))?);
@@ -217,10 +257,7 @@ mod tests {
     }
 
     fn vector(components: &[[f32; LANES]]) -> Data {
-        let of = Vector {
-            of_int: false,
-            count: components.len(),
-        };
+        let of = Vector::new(false, components.len());
         let components = components.iter().copied().map(column).collect();
         Data::record(&of.names(), components, LANES)
     }

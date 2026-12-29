@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use crate::medium::{Fit, Medium, Placed};
+use crate::pan;
 use crate::typeface::Face;
 
 /// How many units of show time a second has.
@@ -255,6 +256,19 @@ pub struct Sounding {
     pub time: i128,
     /// How loud it is from the begin of the tick to its end, in a straight line (FILE-23).
     pub factor: [f32; 2],
+    /// Where each `pan` has put it, the inner one first, in the tick before and in this one (STEREO-47, STEREO-51).
+    pub places: [Vec<f32>; 2],
+}
+
+impl Sounding {
+    /// With which factors the left and the right of the file play on the left and on the right, in the tick before and
+    /// in this one; between them they change in a straight line (STEREO-48, STEREO-49, STEREO-54, STEREO-62). A file
+    /// with one channel has the same on both.
+    pub fn sides(&self, is_mono: bool) -> [[[f32; 2]; 2]; 2] {
+        self.places
+            .each_ref()
+            .map(|places| pan::through(is_mono, places))
+    }
 }
 
 /// What a voice does in a tick.
