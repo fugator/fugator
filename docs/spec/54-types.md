@@ -338,7 +338,7 @@ class Typing:
             for v, slot, old in self.trail[mark:]:
                 if slot != 'met' and not (v in knew and isinstance(v.to, Var)):     # one that knew as much learns nothing here
                     where, all_of_it = having.get(v, (node, False))
-                    v.by = code, where, v in given, all_of_it, isinstance(v.to, Con), beside
+                    bind(v, 'by', (code, where, v in given, all_of_it, isinstance(v.to, Con), beside), self.trail)
             if self.trail.met is not met:
                 self.sided(want, got, node, text, code)
             return True
@@ -1128,6 +1128,7 @@ def settle(t):
             unify(own, cell, t.trail)                     # first what is computed from the cell, then what is written into it
             waiting(t)
             fits_cell(own, written, node.items[1], t)
+            waiting(t)
     unused(t)
     whatever_there(under + alone, t)
     either_number(under + alone, t)
