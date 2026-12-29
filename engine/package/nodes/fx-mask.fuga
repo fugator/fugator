@@ -14,7 +14,7 @@
 (defop soft-edges [(image (Texture Color)) (amount Float)] -> (Texture Color)
   (generate (size-of image) (fn [p]
     (let [shape (/ (float p.size.x) (float p.size.y))
-          wide  (* 0.5 (clamp amount 0.0002 1.0))
+          wide  (* 0.5 (min shape 1.0) (clamp amount 0.0002 1.0))
           near  (fn [d] (smoothstep 0.0 wide d))
           x     (* shape (min p.uv.x (- 1.0 p.uv.x)))
           y     (min p.uv.y (- 1.0 p.uv.y))]
