@@ -226,6 +226,32 @@ fn into(
     gone.flatten().collect()
 }
 
+/// Gives each interface that alone has wandered to another module its old name, as the model does it, and another one that
+/// has this name now a new one: so what names the first one means the same as before, and what names the other one does
+/// not. These names, each as the old version has it and as the new one is written.
+fn called_as_before(old: &[Definition<'_>], new: &mut [Definition<'_>]) -> Vec<(String, String)> {
+    let pairs = gone(old, new, &same(old, new));
+    let alone = pairs.iter().filter(|&&[a, b]| {
+        let of_these = pairs.iter().filter(|of| of[OLD] == a || of[NEW] == b);
+        old[a].what == What::Interface && of_these.count() == 1
+    });
+    let names = alone.flat_map(|&[a, b]| old[a].told.iter().zip(&new[b].told));
+    let names: Vec<_> = names.map(|(was, is)| (was.clone(), is.clone())).collect();
+    let known: HashMap<&str, &str> = names.iter().map(|(was, is)| (&**is, &**was)).collect();
+    let taken: HashSet<&str> = names.iter().map(|(was, _)| &**was).collect();
+    for of in new {
+        for word in of.told.iter_mut().chain(&mut of.words) {
+            if let Some(was) = known.get(&**word) {
+                *word = was.to_string();
+            } else if taken.contains(&**word) {
+                // No text of a program has a space in a name.
+                word.push(' ');
+            }
+        }
+    }
+    names
+}
+
 /// Whether the words of the new version tell the operator or the interface that wandered from everything else: no other
 /// one has its old name now, and a program of one module, where its names carry no mark, declares nothing that has one.
 fn can_be_told(
@@ -306,7 +332,17 @@ impl Kin {
                 false => side.modules.told(word),
             })
         });
-        let [old, new] = &all;
+        let [old, mut new] = all;
+        let written: Vec<Vec<String>> = new.iter().map(|of| of.told.clone()).collect();
+        for (was, is) in called_as_before(&old, &mut new) {
+            let goes_by = GoesBy {
+                one: is.clone(),
+                with_a_prefix: true,
+            };
+            out.words[OLD].insert(was, goes_by.clone());
+            out.words[NEW].insert(is, goes_by);
+        }
+        let (old, new) = (&old[..], &new[..]);
         let pairs = same(old, new);
         let went = gone(old, new, &pairs);
         let there: HashSet<&String> = new.iter().flat_map(|of| &of.told).collect();
@@ -329,41 +365,38 @@ impl Kin {
             let name = of_the_same.min().unwrap_or(b);
             let is_gone = went.contains(&[a, b]);
             if old[a].what != What::Operator {
-                let the_same = went.iter().filter(|of| of[OLD] == a || of[NEW] == b);
-                let is_the_only_one = the_same.count() == 1;
-                let names = old[a].told.iter().zip(&new[b].told).zip(&new[name].told);
+                let names = old[a].told.iter().zip(&written[b]).zip(&written[name]);
                 for (k, ((was, is), one)) in names.enumerate() {
                     if !is_gone && !goes_into([a, b], k) {
                         continue;
                     }
                     let goes_by = GoesBy {
                         one: one.clone(),
-                        with_a_prefix: is_the_only_one,
+                        with_a_prefix: false,
                     };
                     out.words[OLD].insert(was.clone(), goes_by.clone());
                     out.words[NEW].insert(is.clone(), goes_by);
-                    // The model gives the only one its old name, and none to another.
-                    if is_gone && !is_the_only_one && there.contains(was) {
+                    if is_gone && there.contains(was) {
                         out.left.words.insert(was.clone());
                     }
                 }
                 continue;
             }
-            let both = [(OLD, a), (NEW, b)];
+            let both = [(OLD, &old[a]), (NEW, &new[b])];
             let is_told = {
-                let [was, is] =
-                    both.map(|(side, of)| sides[side].modules.told(all[side][of].names[0]));
+                let [was, is] = both.map(|(side, of)| sides[side].modules.told(of.names[0]));
                 was == is
             };
             if is_gone
                 && is_told
-                && !is_written_otherwise(both.map(|(side, of)| (sides[side].tree, &all[side][of])))
+                && !is_written_otherwise(both.map(|(side, of)| (sides[side].tree, of)))
             {
                 continue;
             }
-            let number = |side: usize, of: usize| numbers[side].get(&all[side][of].node).copied();
+            let number = |side: usize, of: &Definition<'_>| numbers[side].get(&of.node).copied();
             let [a_now, b_now] = both.map(|(side, of)| number(side, of));
-            let (Some(a_now), Some(b_now), Some(name)) = (a_now, b_now, number(NEW, name)) else {
+            let name = number(NEW, &new[name]);
+            let (Some(a_now), Some(b_now), Some(name)) = (a_now, b_now, name) else {
                 continue;
             };
             out.alike[OLD].insert(a_now, name);

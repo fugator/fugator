@@ -476,6 +476,41 @@ fn two_interfaces_can_change_places() {
     assert_ne!(ticks(&third(&other)), ticks(&first), "{other}");
 }
 
+/// SWAP-12, SWAP-70: an operator goes with the interface whose method it calls. So where two modules change what they hold,
+/// its call goes on behind the name of the other module, and behind that of the same one the swap would lose its cell.
+#[test]
+fn an_operator_goes_with_the_interface_that_it_calls() {
+    let module = |by: &str, more: &str| {
+        format!(
+            "(definterface Zahl [t] (zahl [(x t)] -> Int){more})\n\
+             (instance Zahl Int (zahl [n] (* {by} n)){})\n\
+             (defop summe [(s Int)] -> Int (let [n (+ (prev n 0) (zahl s))] n))",
+            match more {
+                "" => "",
+                _ => " (halb [n] n)",
+            }
+        )
+    };
+    let [one, two] = [module("1", ""), module("2", " (halb [(x t)] -> Int)")];
+    let program = |of: &str, [a, b]: [&str; 2]| {
+        let root = format!(
+            "(module haupt)\n(use a :as x)\n(use b :as y)\n\
+             (let [t (+ (prev t 0) 1)] [t ({of}/summe t)])"
+        );
+        block(&[
+            &root,
+            &format!("(module a)\n{a}"),
+            &format!("(module b)\n{b}"),
+        ])
+    };
+    let first = program("x", [&one, &two]);
+    for of in ["y", "x"] {
+        let second = program(of, [&two, &one]);
+        let both = format!("{first}\n;; === swap 2\n{second}");
+        assert_eq!(ticks(&both), ticks(&first), "{second}");
+    }
+}
+
 /// MOD-21, SWAP-04, SWAP-05, SWAP-70: a call finds its state again whether the name of the operator stands behind a prefix or
 /// not, also where no binding tells which call it is, and also where the operator has just gone into a module of its own.
 #[test]
