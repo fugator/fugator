@@ -28,11 +28,21 @@ Das Urteil über ein Programm hat zwei Teile: die Befunde und die Fragen, an den
 Beide Eingänge nehmen die Bezugsgröße von `main` mit ([[ADR-0062]]): `(B, H)`, wo ein Beispiel sie mit `size=` nennt; `()` für ein Beispiel ohne das Attribut, in dem `main` keine Bezugsgröße hat; nichts, wo niemand eine Größe nennt, wie in den Treibern. Was daraus folgt, sagt [[RASTER-17]].
 
 ```python
+COUNTED = []              # functions(trees, findings, says) -> the findings: what counts once although the reader copied its place (chapter 95)
+
+
 def check(trees, size=None):
+    facts, findings = said_of_program(trees, size)
+    for counted in COUNTED:
+        findings = counted(trees, findings, lambda other: said_of_program(other, size)[1])
+    return sorted(once_a_line(findings), key=lambda f: (f.line, f.code)), list(facts.undetermined)
+
+
+def said_of_program(trees, size):
     facts, findings = said_by_rules(trees, size)
     if 'other-types' in facts.notes:
         findings = said_with_types(facts, findings, said_by_rules(trees, size, {'given-types': facts.notes['other-types']}))
-    return sorted(once_a_line(findings), key=lambda f: (f.line, f.code)), list(facts.undetermined)
+    return facts, findings
 
 
 def check_text(text, size=None):

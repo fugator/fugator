@@ -4,14 +4,17 @@ title: "Timeline"
 status: draft
 date: 2026-12-24
 needs:
+  - "[[53-purity]]"
+  - "[[81-animation]]"
   - "[[83-state-operators]]"
   - "[[87-files]]"
   - "[[88-failure]]"
+  - "[[90-program]]"
   - "[[91-sequences]]"
 ---
 # Timeline
 
-Ein Stück hat einen Ablaufzettel: Bei 0:28 kommt der zweite Film, um 2:00 steht der Wind auf voll, ab 4:00 läuft es im Kreis, bis jemand Go sagt. Eine `Timeline` schreibt ihn auf, als Deklaration mit Spuren aus Werten, Filmen und Tönen über der Zeit. Sie läuft nicht von selbst: Das Programm liest sie an einer Stelle, wie es einen Film an einer Zeit liest, und `playhead` gibt ihm diese Stelle Tick für Tick. Das Kapitel bringt die Regeln des Pakets „Zustände und Timeline“ ([[ADR-0145]]) zur Timeline; die zu den Zuständen stehen in [[94-states]].
+Ein Stück hat einen Ablaufzettel: Bei 0:28 kommt der zweite Film, um 2:00 steht der Wind auf voll, ab 4:00 läuft es im Kreis, bis jemand Go sagt. Eine `Timeline` schreibt ihn auf, als Deklaration mit Spuren aus Werten, Filmen und Tönen über der Zeit. Sie läuft nicht von selbst: Das Programm liest sie an einer Stelle, wie es einen Film an einer Zeit liest, und `playhead` gibt ihm diese Stelle Tick für Tick. Das Kapitel bringt die Regeln des Pakets „Zustände und Timeline“ ([[ADR-0145]]) zur Timeline; die zu den Zuständen stehen in [[94-states]]. Aus dem Paket „Timeline als Wert“ ([[ADR-0195]]) kommen die Clips, die rechnen, und die Partitur: ein Ablaufzettel, den ein Programm selbst schreibt, spielt und ändert.
 
 Ein Stück, das nach drei Ticks im Kreis läuft, bis in Tick 7 das Go kommt, und dann weitergeht. Gezeigt sind der Teil und der Tick, bei dem der Kopf steht:
 
@@ -30,6 +33,7 @@ Ein Stück, das nach drei Ticks im Kreis läuft, bis in Tick 7 das Go kommt, und
 | --- | --- | --- |
 | `(Track name (Key zeit wert) …)` | `:ease` mit `:in`, `:out` oder `:in-out` | eine Spur aus Werten, gelesen mit `(track t.name k)` |
 | `(Track name (Clip quelle zeit) …)` | `:until`, `:from`, `:fade-in`, `:fade-out`, jedes eine Zeit | eine Spur aus Bildern, Filmen oder Tönen, gelesen mit `(texture t.name k)` und `(audio t.name k)` |
+| `(Track name (Clip (fn [t] …) zeit) …)` | dieselben | eine Spur, die rechnet, gelesen mit `(track t.name k :else x)`, `(texture t.name k)` oder `(audio t.name k)` |
 | `(Loop anfang ende)` | keine | ein Kreis, in dem `playhead` bleibt, bis `:leave` wahr war |
 | `(Marker name zeit)` | keine | eine Marke, gefragt mit `(passed? t.name k)` |
 
@@ -38,12 +42,13 @@ Ein `Piece` ist ein Teil, ein `Key` oder ein `Clip`, wie er dasteht; `piece` lie
 ```python
 SHAPES = {                # head -> (what stands at its places, what stands behind each of its words)
     'Key': (('time', 'value'), {':ease': 'curve'}),
-    'Clip': (('name', 'time'), {':until': 'time', ':from': 'time', ':fade-in': 'time', ':fade-out': 'time'}),
+    'Clip': (('source', 'time'), {':until': 'time', ':from': 'time', ':fade-in': 'time', ':fade-out': 'time'}),
     'Loop': (('time', 'time'), {}),
     'Marker': (('name', 'time'), {})}
 CURVES = {':in': 'ease-in', ':out': 'ease-out', ':in-out': 'ease-in-out'}
 FITS = {'time': lambda node: isinstance(node, Atom) and not is_keyword(node), 'value': lambda node: not is_keyword(node),
-        'name': lambda node: isinstance(node, Atom) and is_name(node), 'curve': lambda node: text_of(node) in CURVES}
+        'name': lambda node: isinstance(node, Atom) and is_name(node), 'curve': lambda node: text_of(node) in CURVES,
+        'source': lambda node: FITS['name'](node) or is_form(node, 'fn')}
 
 
 @dataclass(frozen=True)
@@ -89,6 +94,11 @@ def pieces_in(track, head):
     return [p for p in (piece(e) for e in track.items[2:] if is_form(e, head)) if p is not None]
 
 
+def fns_in(track):
+    """(its place in the Track, its fn) for each Clip whose source is a fn (LINE-40)."""
+    return [(n, clip.args[0]) for n, clip in enumerate(pieces_in(track, 'Clip')) if is_call(clip.args[0])]
+
+
 def loops_of(tree):
     """(beginning, end) of each Loop."""
     return [(time_on(p.args[0]), time_on(p.args[1])) for p in map(piece, named_parts(tree, 'Loop'))]
@@ -106,8 +116,8 @@ def scan_timeline(node, scope, owner, facts):
         return
     facts.note('timelines', node)
     for track in named_parts(node, 'Track'):
-        for key in pieces_in(track, 'Key'):
-            scan(key.args[1], scope, owner, facts)
+        for value in [key.args[1] for key in pieces_in(track, 'Key')] + [fn for n, fn in fns_in(track)]:
+            scan(value, scope, owner, facts)
 
 
 NO_PAIRS.append('Timeline')
@@ -222,9 +232,9 @@ def scan_timeline_read(node, scope, owner, facts):
     for hole in filter(is_blank, node.items[1:2]):        # it names a part once the hole is filled
         facts.note('holes', hole)
         leave_open(facts, 'library', f'{text_of(node)} in Zeile {node.line}')
-    for x in node.items[2:]:
+    for word, x in zip(node.items[1:], node.items[2:]):
         if not is_keyword(x):
-            scan(x, scope, owner, facts)
+            scan(x, *((facts.notes['around'], None) if isinstance(word, Beside) else (scope, owner)), facts)    # what stands beside sees what the Timeline sees
 
 
 def or_a_source(before):
@@ -255,7 +265,14 @@ def rest_typed(sig, node, t):
     if not named_part(node, t.facts):
         t.give_up(*[type_of(x, t) for x in node.items[2:] if not is_keyword(x)])
         return sig.result
-    return call_with(sig, Seq(node.open, node.items[:1] + node.items[2:], node.line, node.path), t)
+    beside = {x.text: (fn_type([DURATION], sig.result), None) for x in node.items if isinstance(x, Beside)}    # the fns of its Clips (LINE-40)
+    return call_with(replace(sig, named={**sig.named, **beside}), Seq(node.open, node.items[:1] + node.items[2:], node.line, node.path), t)
+
+
+def known_now(typ, t):
+    """The type of a track, which is fixed before anything reads it (track_type); any type where a finding left it open."""
+    whole = substituted(seen(typ, t), {})
+    return ANY if open_vars(whole) else whole
 
 
 def track_typed(result, before=None):
@@ -263,9 +280,14 @@ def track_typed(result, before=None):
     def type_track(node, t):
         if not reads_a_timeline(node, t.facts):
             return before(node, t)
+        gives = known_now(result(node, t), t) if named_part(node, t.facts) else ANY
+        track = tracks_named(node, t.facts)[0] if node.items[0].text == 'track' and named_part(node, t.facts) else None
+        clips = pieces_in(track, 'Clip') if track is not None and not pieces_in(track, 'Key') else []      # LINE-43
         if len(node.items) != 2:                          # LINE-10
-            rest_typed(Signature(node.items[0].text, [DURATION], {}, DURATION, {}), node, t)
-        return result(node, t) if named_part(node, t.facts) else ANY
+            rest_typed(Signature(node.items[0].text, [DURATION], {':else': (gives, None)} if clips else {}, gives, {}), node, t)
+        if any(clip.time(word) for clip in clips for word in (':fade-in', ':fade-out')):
+            lerped(gives, node, t)                        # LINE-50
+        return gives
     return type_track
 
 
@@ -337,14 +359,14 @@ def clip_end(clips, n):
 
 
 def clips_at(clips, k):
-    """(its place in the track, its source, the time in the source, the shares of its blends) for each clip that holds
-    at k."""
+    """(its place in the track, the name of its source, None for a fn, the time in the source, the shares of its blends) for
+    each clip that holds at k."""
     out = []
     for n, clip in enumerate(clips):
         begins, ends = at(clip), clip_end(clips, n)
         if begins <= k and (ends is None or k < ends):
             left = [(clip.time(':fade-in'), k - begins), (clip.time(':fade-out'), None if ends is None else ends - k)]
-            out.append((n, clip.args[0].text, k - begins + (clip.time(':from') or 0),
+            out.append((n, getattr(clip.args[0], 'text', None), k - begins + (clip.time(':from') or 0),
                         [share(gone, whole) for whole, gone in left if whole is not None and gone < whole]))
     return out
 ```
@@ -368,6 +390,125 @@ def clips_at(clips, k):
 ![[LINE-20]]
 
 ![[LINE-39]]
+
+## Clips, die rechnen
+
+An der Stelle der Quelle darf ein `fn` stehen ([[LINE-40]]). Er liest dort, wo die Spur gelesen wird ([[LINE-41]]); darum schreibt der Leser den `fn` jedes solchen `Clip` hinter jede Form, die seine Spur liest, wie einen Delegate, den sie aufruft. Kein Text zeigt ihn dort. Geprüft wird er auch in der `Timeline`, damit einer, den nichts liest, nicht ungeprüft bleibt; ein Befund, den so jede Stelle einmal gibt, zählt, wie oft er im Text steht (`said_once`).
+
+```python
+def fns_beside(trees):
+    """The program with the fn of each Clip of a Track behind each form that reads it, also in a fn that stands there; a Track
+    that a fn of its own reads comes once (LINE-44)."""
+    if not any(fns_in(track) for tree in trees if is_form(tree, 'Timeline') for track in named_parts(tree, 'Track')):
+        return trees
+    facts = scanned(trees)
+    readers = {node.path: tracks_named(node, facts)[:1] for node in facts.notes.get('timeline-reads', [])
+               if node.items[0].text in READS_TRACK and len(node.items) > 2 and not any(isinstance(x, Beside) for x in node.items)}
+
+    def over(node, inside):
+        if isinstance(node, Atom):
+            return node
+        items = tuple(over(item, inside) for item in node.items)
+        for track in readers.get(node.path, []):
+            if track.path not in inside:
+                items += tuple(x for n, fn in fns_in(track)
+                               for x in (Beside(f':fn im {n + 1}. Clip', node.line, node.path), over(fn, inside | {track.path})))
+        return Seq(node.open, items, node.line, node.path)
+    return written_anew(trees, [over(tree, frozenset()) for tree in trees])
+
+
+def in_a_clip(node, facts):
+    """Does this stand in the fn of a Clip, as the Timeline holds it? It computes where the Track is read (LINE-41)."""
+    return any(lies_in(node.path, fn.path) for tree in facts.notes.get('timelines', []) if lies_in(node.path, tree.path)
+               for track in named_parts(tree, 'Track') for n, fn in fns_in(track))
+
+
+WHOLE.insert(0, fns_beside)
+DELEGATES.append(lambda facts: [fn for tree in facts.notes.get('timelines', []) for track in named_parts(tree, 'Track') for n, fn in fns_in(track)])    # PURE-13
+READ_ELSEWHERE.append(in_a_clip)
+ONCE.extend(READS_TRACK)
+
+
+def without_beside(node):
+    """The tree as the text has it."""
+    return node if isinstance(node, Atom) else Seq(node.open, tuple(map(without_beside, as_the_text(node))), node.line, node.path)
+
+
+def lines_of(node):
+    """The lines on which something of a tree stands."""
+    return {node.line}.union(*map(lines_of, getattr(node, 'items', ())))
+
+
+def said_once(trees, findings, says):
+    """What is wrong in the fn of a Clip counts where it stands, and not again behind each form that reads its Track."""
+    fns = [fn for tree in trees if is_form(tree, 'Timeline') for track in named_parts(tree, 'Track') for n, fn in fns_in(track)]
+    lines, there, seen, out = set().union(*map(lines_of, fns)), None, [], []
+    for f in findings:
+        if f.line in lines and f in seen:
+            there = there or says(tuple(map(without_beside, trees)))
+            if seen.count(f) >= there.count(f):
+                continue
+        seen.append(f)
+        out.append(f)
+    return out
+
+
+COUNTED.append(said_once)
+
+
+def fn_beside(node, n, env, run):
+    """The function of the n-th Clip of the Track that a form reads: it sees what the Timeline sees."""
+    fn = next(x for word, x in zip(node.items, node.items[1:]) if isinstance(word, Beside) and word.text == f':fn im {n + 1}. Clip')
+    return evaluate(fn, defined_env(env.values[PROGRAM]), run)
+
+
+def from_a_clip(node, n, t, env, run):
+    """What the fn of the n-th Clip gives at the time t of its source (LINE-40)."""
+    return call(fn_beside(node, n, env, run), [Duration(t)], run, node)
+
+
+def laid_in_turn(layers, below, node, env, run):
+    """What clips give that hold at one place, below where none does: the last one (LINE-44), and where it blends, that and
+    what there would be without it (LINE-48). layers: (the shares of its blends, a function that gives its value)."""
+    if not layers:
+        return below
+    *before, (shares, gives) = layers
+    value = gives()
+    if not shares:
+        return value
+    return mixed([laid_in_turn(before, below, node, env, run), value, blended(1.0, shares)],
+                 lambda typ, values: interpolated(typ, *values, node, env, run), node, env, run, node.items[0].text)
+```
+
+![[LINE-40]]
+
+![[LINE-41]]
+
+![[LINE-42]]
+
+![[LINE-43]]
+
+![[LINE-44]]
+
+![[LINE-45]]
+
+![[LINE-46]]
+
+![[LINE-47]]
+
+![[LINE-48]]
+
+![[LINE-49]]
+
+![[LINE-50]]
+
+![[LINE-51]]
+
+![[LINE-52]]
+
+![[LINE-53]]
+
+![[LINE-54]]
 
 ## Der Kopf
 
@@ -449,17 +590,212 @@ Eine Zeit und ein Wert in einer `Timeline` sind Literale im Text. Wer sie änder
 (let [k (playhead stueck)] (if (= (track stueck.licht k) 1) 1.0 0.0))
 ```
 
+## Die Partitur
+
+Eine Partitur ist ein Wert aus Clips. Ein Programm schreibt sie mit (`record`), spielt sie (`play`, `score-at`) und ändert sie (`edit`); halten muss sie ein `prev` oder ein `Stored`, das im Programm steht, denn keine dieser Formen hat Zustand. Wie `Anim` ist `Score` ein Typ der Bibliothek mit einem Typ darin, wie `Quat` ist `Clip` ein Record der Bibliothek, und wie `Result` ist `Edit` ein Enum.
+
+Ein Abend, der sich mitschreibt. Ab Tick 3 läuft die Welle, und die Hand legt in Tick 4 für zwei Ticks eine Pause darüber, ohne die Mitschrift zu ändern. Gezeigt sind, was zu sehen ist, und wie viele Clips die Mitschrift hat:
+
+```fuga clean value=[0.25|1.0],[0.25|1.0],[0.25|1.0],[1.0|2.0],[0.0|2.0],[0.0|2.0],[0.25|2.0]
+(defenum Look (Ruhe) (Welle (tempo Float)) (Pause))
+(defop spiel [(l Look) (t Duration)] -> Float
+  (match l ((Ruhe) 0.25) ((Welle tempo) (/ 1.0 (+ 1.0 (* tempo (seconds t))))) ((Pause) 0.0)))
+(let [n    (+ (prev n -1) 1)
+      k    (seconds n)
+      look (if (< n 3) (Ruhe) (Welle 1.0))
+      log  (record (prev log (score Look)) k look)
+      hand (edit (prev hand (score Look))
+             (if (= n 4) [(Insert (clip (Pause) k :until (Some (+ k (seconds 2)))))] (list (Edit Look))))]
+  [(play hand k spiel :else (play log k spiel :else 0.0)) (float (count (clips log)))])
+```
+
+Beide überstehen einen Swap wie jede Zelle, und ein `Stored` trägt eine Partitur über einen Neustart ([[65-stored]]):
+
+```fuga clean value=1,1,2,2,2,2
+(Stored band :type (Score Int) :else (score Int))
+(let [n (+ (prev n -1) 1)
+      log (record (stored band) (seconds n) (if (< n 2) 1 2))]
+  (Save band log)
+  (count (clips log)))
+;; === restart 4
+```
+
+Das Modell hält die Clips in der Folge, in der `clips` sie gibt ([[SCORE-08]]), dazu die nächste freie Nummer ([[SCORE-34]]) und den Stand ([[SCORE-17]]). Alles drei zeigt es: `score[…]`, die Nummer hinter `+` und den Stand hinter `@`, wo es einen gibt.
+
+```python
+SCORE, CLIP, EDIT = 'Score', 'Clip', 'Edit'
+
+
+@dataclass(frozen=True)
+class Score:
+    """A score: its clips in their order, the next free number, and how far record has written, in units; None for nowhere."""
+    clips: tuple
+    free: int
+    reach: object = None
+
+    def __str__(self):
+        return f'score{Items(self.clips)}+{self.free}' + ('' if self.reach is None else f'@{self.reach}')
+
+
+def fields_of_clip(what):
+    """The fields of a (Clip what) with their types (SCORE-03)."""
+    return {'nr': INT, 'what': what, 'at': DURATION, 'until': Con(OPTION, (DURATION,)), 'from': DURATION, 'fade-in': DURATION, 'fade-out': DURATION}
+
+
+def field_of_clip(clip, name):
+    return dict(clip.fields)[name]
+
+
+def with_fields(clip, **new):
+    return replace(clip, fields=tuple((name, new.get(name, value)) for name, value in clip.fields))
+
+
+def in_their_order(clips, free, reach):
+    """The score of these clips (SCORE-08)."""
+    return Score(tuple(sorted(clips, key=lambda c: (field_of_clip(c, 'at').units, field_of_clip(c, 'nr')))), free, reach)
+
+
+def end_of_clip(clip):
+    """Where a clip of a score ends, in units; None for an open one (SCORE-10)."""
+    until = field_of_clip(clip, 'until')
+    return until.payload[0].units if until.name == 'Some' else None
+
+
+def clips_holding(score, k):
+    """The clips of a score that hold at k, the latest at the end (SCORE-09, SCORE-10)."""
+    return [c for c in score.clips if field_of_clip(c, 'at').units <= k and (end_of_clip(c) is None or k < end_of_clip(c))]
+
+
+def time_in(clip, k):
+    """The time of a clip at k (SCORE-12)."""
+    return k - field_of_clip(clip, 'at').units + field_of_clip(clip, 'from').units
+
+
+def score_signature(name, positional, named, result, where=()):
+    """The signature of a name of the score: a what a clip holds, t what play gives."""
+    sig = Signature(name, positional, named, result, {'a': Con('a'), 't': Con('t')}, list(where))
+    library_calls(name)
+    TYPERS[name] = lambda node, t: call_with(sig, node, t, pure=True)
+
+
+def score_values(node, env, run):
+    """The arguments of a call of a name of the score, and what stands behind its words."""
+    args, options = call_parts(node)
+    return [evaluate(a, env, run) for a in args], {word: evaluate(x, env, run) for word, x in options.items()}
+
+
+SCORE_A, CLIP_A, CARRIED = Con(SCORE, (Con('a'),)), Con(CLIP, (Con('a'),)), Con('a')
+WITH_ONE_TYPE.extend([SCORE, CLIP, EDIT])
+LIBRARY_RECORDS[CLIP] = fields_of_clip
+```
+
+### Was sie ist
+
+![[SCORE-01]]
+
+![[SCORE-02]]
+
+![[SCORE-03]]
+
+![[SCORE-04]]
+
+![[SCORE-05]]
+
+![[SCORE-06]]
+
+![[SCORE-07]]
+
+### Lesen
+
+![[SCORE-08]]
+
+![[SCORE-09]]
+
+![[SCORE-10]]
+
+![[SCORE-11]]
+
+### Spielen
+
+![[SCORE-12]]
+
+![[SCORE-13]]
+
+![[SCORE-14]]
+
+![[SCORE-15]]
+
+![[SCORE-16]]
+
+### Mitschreiben
+
+![[SCORE-17]]
+
+![[SCORE-18]]
+
+![[SCORE-19]]
+
+![[SCORE-20]]
+
+![[SCORE-21]]
+
+![[SCORE-22]]
+
+![[SCORE-23]]
+
+![[SCORE-24]]
+
+![[SCORE-25]]
+
+![[SCORE-26]]
+
+![[SCORE-27]]
+
+### Bearbeiten
+
+![[SCORE-28]]
+
+![[SCORE-29]]
+
+![[SCORE-30]]
+
+![[SCORE-31]]
+
+![[SCORE-32]]
+
+![[SCORE-33]]
+
+![[SCORE-34]]
+
+![[SCORE-35]]
+
+### Vergleichen, GPU, Kosten, Zahlen und Module
+
+![[SCORE-36]]
+
+![[SCORE-37]]
+
+![[SCORE-38]]
+
+![[SCORE-39]]
+
+![[SCORE-41]]
+
+![[SCORE-40]]
+
 ## Module
 
 ![[LINE-32]]
 
 ## Muster für die kleinen Programme
 
-Wie in [[94-states]] stehen ein Kopf, der läuft oder steht, und einer in einem Kreis in jedem anderen Muster:
+Wie in [[94-states]] stehen ein Kopf, der läuft oder steht, und einer in einem Kreis in jedem anderen Muster, dazu eine Spur, die rechnet und eine Lücke hat, und eine Mitschrift:
 
 ```small top 4
-(Timeline t (Track a (Key 0:00 0) (Key 0:00.03 1)) (Loop 0:00 0:00.05) (Marker m 0:00.03))
+(Timeline t (Track a (Key 0:00 0) (Key 0:00.03 1)) (Track b (Clip (fn [x] 1) 0:00.03)) (Loop 0:00 0:00.05) (Marker m 0:00.03))
 (track t.a (playhead t :run {}))
 (track t.a (playhead t :leave {}))
 (passed? t.m (playhead t :run {}))
+(track t.b (playhead t) :else {})
+(count (clips (let [s (record (prev s (score Int)) (playhead t) {})] s)))
 ```

@@ -61,7 +61,7 @@ Ohne eine `Timeline`, mit einem Ausdruck statt eines Namens und ohne alles:
   1)
 ```
 
-Wann `texture` und `audio` eine `Timeline` meinen, sagt [[LINE-38]].
+Wann `texture` und `audio` eine `Timeline` meinen, sagt [[LINE-38]]. Eine Spur aus `Clip`, die alle rechnen, liest auch `track` ([[LINE-43]]).
 
 Die Meldung sagt, was es gibt:
 
@@ -165,9 +165,11 @@ def readable(head, facts):
 def reads_it(head, track, facts):
     """Can this form read this Track? What is not written as it must be, its own rule reports."""
     pieces = [e.items[0].text for e in track.items[2:] if is_form(e, 'Key') or is_form(e, 'Clip')]
+    if head == 'track' and set(pieces) == {'Clip'}:       # LINE-43
+        return len(fns_in(track)) == len(pieces_in(track, 'Clip'))
     if pieces and READS_TRACK[head] not in pieces:
         return False
-    kinds = [kind_of(clip.args[0].text, facts) for clip in pieces_in(track, 'Clip')]
+    kinds = [kind_of(clip.args[0].text, facts) for clip in pieces_in(track, 'Clip') if not is_call(clip.args[0])]
     return head == 'track' or all(kind in GIVES[head] for kind in kinds if kind in CLIPS)
 
 

@@ -285,6 +285,7 @@ def scanned(trees):
     around = ()
     for top in AROUND:
         around = top(trees) + around
+    facts.notes['around'] = around
     for tree in trees:
         scan(tree, around, None, facts)
     found = {id(b) for b in facts.bindings}

@@ -34,6 +34,10 @@ class OfLibrary(Prefixed):
     """One of a module of the library: a defop or a method of the program does not hide it either."""
 
 
+class Beside(Atom):
+    """A word that no text writes: what the reader puts behind it in a form, no text shows (chapter 95)."""
+
+
 @dataclass(frozen=True)
 class Seq:
     open: str           # '(' or '[' or '{'
@@ -87,7 +91,12 @@ def text_of(node, written=lambda atom: atom.text):
     for name in (named(node) for named in AS_WRITTEN):
         if name is not None:
             return written(name)
-    return node.open + ' '.join(text_of(item, written) for item in node.items) + CLOSING[node.open]
+    return node.open + ' '.join(text_of(item, written) for item in as_the_text(node)) + CLOSING[node.open]
+
+
+def as_the_text(node):
+    """What stands in a form without what the reader put there behind it (Beside)."""
+    return node.items[:next((k for k, item in enumerate(node.items) if isinstance(item, Beside)), len(node.items))]
 
 
 def as_code(node):

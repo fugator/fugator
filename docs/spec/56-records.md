@@ -307,7 +307,7 @@ def is_enum(typ, t):
     return isinstance(typ, Con) and typ.name in defined_in(t.facts).enums
 
 
-LIBRARY_RECORDS = {}      # name -> {field: its type}, in their order: a record the library brings (79-poses)
+LIBRARY_RECORDS = {}      # name -> {field: its type}, in their order: a record the library brings (79-poses), or a function that gives them for its type arguments (95-timeline)
 LIBRARY_VALUES.append(LIBRARY_RECORDS)
 
 
@@ -316,7 +316,8 @@ def fields_in(typ, t):
     of one the library brings; None where the type is no record."""
     if is_record(typ, t):
         return t.facts.notes['fields'][typ.name]
-    return LIBRARY_RECORDS.get(typ.name) if isinstance(typ, Con) else None
+    found = LIBRARY_RECORDS.get(typ.name) if isinstance(typ, Con) else None
+    return found(*typ.args) if callable(found) else found
 
 
 def field_type(whole, name, node, t):
