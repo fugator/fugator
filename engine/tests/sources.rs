@@ -359,11 +359,12 @@ fn what_a_number_does_not_compute_hides_no_finding() {
 /// takes it: from an operator, from what this one calls, from an instance or from a default.
 #[test]
 fn a_number_out_of_something_wrong_has_no_finding() {
-    let has_one = |text: &str| match run(&Program::new(text), &Recording::ticks(1)) {
-        Outcome::Error { findings } => findings.iter().any(|of| of.code == "E-QUELLE-01"),
+    let codes = |text: &str| match run(&Program::new(text), &Recording::ticks(1)) {
+        Outcome::Error { findings } => findings.into_iter().map(|of| of.code).collect::<Vec<_>>(),
+        Outcome::Values { .. } => Vec::new(),
         other => panic!("{text}: {other:?}"),
     };
-    let control = "(Control c :default (f 7.0) :range [0.0 1.0]) ";
+    let control = " (Control c :default (f 7.0) :range [0.0 1.0])";
     for program in [
         "(defop f [(x Float)] -> Float (let [y WRONG] x))",
         "(defop f [(x Float)] -> Float (g x)) (defop g [(x Float)] -> Float (let [y WRONG] x))",
@@ -372,9 +373,12 @@ fn a_number_out_of_something_wrong_has_no_finding() {
         "(defop f [(x Float)] -> Float (m x)) (definterface M [t] (m [(x t)] -> Float)) \
          (instance M Float (m [x] (let [y WRONG] x)))",
     ] {
-        let with = |wrong: &str| has_one(&format!("{control}{}", program.replace("WRONG", wrong)));
-        assert!(with("1"), "{program}");
-        assert!(!with("(+ 1 true)"), "{program}");
+        let adds_one = |inside: &str| {
+            let without = program.replace("WRONG", inside);
+            codes(&format!("{without}{control}")) != codes(&without)
+        };
+        assert!(adds_one("1"), "{program}");
+        assert!(!adds_one("(+ 1 true)"), "{program}");
     }
 }
 

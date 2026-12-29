@@ -242,6 +242,8 @@ pub(super) struct Following<'c, 'a> {
     depths: HashMap<(usize, usize), usize>,
     /// The calls that the walk is in.
     open: Vec<Called>,
+    /// The defaults that the walk is in.
+    open_defaults: Vec<usize>,
     calls: usize,
     /// Something was given to a function that nobody follows.
     is_gone: bool,
@@ -254,6 +256,8 @@ pub(super) struct Following<'c, 'a> {
     nested: usize,
     /// It takes too much to follow them all.
     is_large: bool,
+    /// The model finds no end ([`Following::left_out`]).
+    is_misread: bool,
     /// It follows also the name of a definition that is like a hole, as the model does
     /// ([`Scoped::followed_by_the_model`]).
     as_the_model: bool,
@@ -276,6 +280,7 @@ impl<'c, 'a> Following<'c, 'a> {
             numbered: HashMap::new(),
             depths: HashMap::new(),
             open: Vec::new(),
+            open_defaults: Vec::new(),
             calls: 0,
             is_gone: false,
             called: BTreeSet::new(),
@@ -284,6 +289,7 @@ impl<'c, 'a> Following<'c, 'a> {
             followed: 0,
             nested: 0,
             is_large: false,
+            is_misread: false,
             as_the_model: false,
         }
     }
@@ -301,7 +307,8 @@ impl<'c, 'a> Following<'c, 'a> {
             for &top in self.tree.tops() {
                 self.follow(top, &Names::default(), 0);
             }
-            if self.is_large || before == (self.gives.clone(), self.endless.clone()) {
+            let ends = self.is_large || self.is_misread;
+            if ends || before == (self.gives.clone(), self.endless.clone()) {
                 return;
             }
         }
@@ -311,7 +318,7 @@ impl<'c, 'a> Following<'c, 'a> {
     fn follow(&mut self, node: usize, names: &Names, way: Way) -> Shape {
         self.followed += 1;
         self.is_large |= self.followed > MOST_FOLLOWED || self.nested > DEEPEST_FOLLOWED;
-        if self.is_large {
+        if self.is_large || self.is_misread {
             return Shape::default();
         }
         self.nested += 1;
@@ -364,8 +371,8 @@ impl<'c, 'a> Following<'c, 'a> {
             }
             Role::Defop(defop) => {
                 let of = &scoped.defops[*defop];
-                for default in of.defaults.iter().flatten() {
-                    self.follow(*default, names, way);
+                for &default in of.defaults.iter().flatten() {
+                    self.left_out(default, way);
                 }
                 self.each(&of.body, names, way);
                 Shape::of(Is::NONE)
@@ -767,7 +774,7 @@ impl<'c, 'a> Following<'c, 'a> {
                 let of = &self.scoped.defops[defop];
                 for (&param, default) in of.params.iter().zip(&of.defaults) {
                     if let Some(default) = *default {
-                        let default = self.follow(default, &Names::default(), way);
+                        let default = self.left_out(default, way);
                         taken.insert(param, default);
                     }
                 }
@@ -816,6 +823,19 @@ impl<'c, 'a> Following<'c, 'a> {
             }
         }
         Shape::one_of(&results)
+    }
+
+    /// What a default gives where a call leaves it out (DEFOP-33). The model follows it also where the call gives something else,
+    /// and finds no end where it leads to a call of its own operator.
+    fn left_out(&mut self, default: usize, way: Way) -> Shape {
+        if self.open_defaults.contains(&default) {
+            self.is_misread = true;
+            return Shape::default();
+        }
+        self.open_defaults.push(default);
+        let shape = self.follow(default, &Names::default(), way);
+        self.open_defaults.pop();
+        shape
     }
 
     /// These go to where nobody follows them, and with each function in them those among the names around it.
@@ -1021,6 +1041,10 @@ impl<'t, 'a> Checker<'t, 'a> {
         });
         if of.is_large {
             self.unstated.get_or_insert(FOLLOWED);
+            return None;
+        }
+        if of.is_misread {
+            self.unstated.get_or_insert(FAULT);
             return None;
         }
         Some(of)

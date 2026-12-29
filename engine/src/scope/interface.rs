@@ -552,7 +552,8 @@ impl<'t, 'a> Walk<'t, 'a> {
                 second = match of {
                     // Of a type that nobody knows only the name says which one it is.
                     Declared::Untyped => {
-                        let name = self.leaf(written_type).filter(|name| !begins_small(name));
+                        let is_one = |name: &&str| leaf::begins_with_a_capital(name);
+                        let name = self.name(written_type).filter(is_one);
                         let name = name.filter(|name| !self.definitions.holes.contains_key(*name));
                         name.is_some_and(|name| !self.unknown.insert((interface, name)))
                     }
