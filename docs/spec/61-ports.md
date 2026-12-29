@@ -1593,6 +1593,7 @@ import itertools
 
 TOLD = []                 # functions(islands, name, k, effects) told what a tick of an island did (65-stored)
 SHOW_SENDS = []           # the function(islands, k) that gives what show sends in tick k: (port, value) each (72-sources)
+SCRIPT_READ = []          # functions(islands) told after those of BEGUN, once the script is read (68-lag)
 BEGUN = []                # functions(islands, text) told when the islands of a program begin, with its text where a run has it (72-sources)
 SCRIPT_WORDS = {}         # a word of a line of the script that names no declaration -> (function(text) giving the value of the line, None where it writes none; function(islands, line) told of it when a run begins) (74-time)
 
@@ -1640,6 +1641,8 @@ def islands_of(trees, faders=None, text=None, **more):
     islands.heads.main = main_outputs(trees, types_of(trees))
     for begun in BEGUN:
         begun(islands, text)
+    for read_on in SCRIPT_READ:
+        read_on(islands)
     return islands
 
 

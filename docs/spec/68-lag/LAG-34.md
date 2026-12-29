@@ -204,7 +204,7 @@ def takes_long(islands, line):
     islands.host.takes.append((line.word, SHOW.time(line.k), num * SECOND // den))
 
 
-def busy_ticks(islands, text=None):
+def busy_ticks(islands):
     """Which tick of this version each line means: the next that its island begins, and no two lines the same. What a line
     means that belongs to the version before stays."""
     host, now = islands.host, islands.now
@@ -222,5 +222,5 @@ def busy_ticks(islands, text=None):
 
 
 HOST_LINES[':takes'] = lasting, takes_long
-BEGUN.append(busy_ticks)
+SCRIPT_READ.append(busy_ticks)
 ```
