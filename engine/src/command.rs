@@ -215,8 +215,8 @@ pub fn rehearse(
     };
     let mut each = |tick| {
         match shown(ticks.len() + 1, tick, show, &mut keep, &mut screen) {
-            Ok(tick) => ticks.push(tick),
-            Err(problem) => failed = Some(problem),
+            (tick, Ok(())) => ticks.push(tick),
+            (_, Err(problem)) => failed = Some(problem),
         }
         match failed.is_some() || is_over() {
             true => ControlFlow::Break(()),
@@ -281,13 +281,14 @@ impl Screen {
 
 /// What a tick gives, as text, with its picture kept, or why it has none: what an output shows, or else the value. Under
 /// `Panic` it is black, as the engine stops at the only output that would stay bright, one with a `:role` (CUE-49).
+/// Beside it stands why the picture cannot be kept.
 fn shown(
     number: usize,
     tick: Tick,
     show: fn(&Value) -> String,
     keep: &mut Option<Keep<'_>>,
     screen: &mut Screen,
-) -> Result<Shown, String> {
+) -> (Shown, Result<(), String>) {
     let Tick {
         value,
         lack,
@@ -309,6 +310,7 @@ fn shown(
         given: None,
         is_dark,
     };
+    let mut kept = Ok(());
     if let Some(keep) = keep {
         let is_new = screen.is_given(effects);
         let output = screen.shows.as_ref().map(|(name, _)| name.clone());
@@ -318,12 +320,15 @@ fn shown(
         match given.unwrap_or_else(|| value.map_or_else(nothing, Picture::try_from)) {
             Ok(picture) => {
                 shown.given = is_new.then(|| output.unwrap_or_else(|| "main".to_string()));
-                shown.picture = keep(number, Taken { picture, is_dark })?;
+                match keep(number, Taken { picture, is_dark }) {
+                    Ok(at) => shown.picture = at,
+                    Err(problem) => kept = Err(problem),
+                }
             }
             Err(why) => shown.no_picture = Some(why),
         }
     }
-    Ok(shown)
+    (shown, kept)
 }
 
 /// A hint at each source of a program whose file is missing or cannot be read (FILE-72).
@@ -431,6 +436,13 @@ pub enum Told {
         message: String,
         reason: String,
     },
+    /// What someone wanted written of the performance, such as a recording, ends behind this tick, or before the first
+    /// one where it is 0, as nothing more can be written there, for this reason. The performance goes on.
+    Lost {
+        name: String,
+        after: usize,
+        reason: String,
+    },
     /// A cue or a control of the desk that turns has moved the fader of this Control to this value (CUE-23, CUE-24,
     /// CUE-40), as the tick that is told next finds it.
     Moved { control: String, value: String },
@@ -481,7 +493,7 @@ pub enum State {
 pub type Hear<'h> = &'h mut dyn FnMut(Told) -> Result<(), String>;
 
 /// Performs a program, and computes its rasters and pools, shows its values and keeps its pictures as
-/// [`rehearse`] does.
+/// [`rehearse`] does. Where a picture cannot be kept, the tick says why it has none, and the performance goes on.
 ///
 /// Every tick is computed, in its order. One that the engine cannot compute in its time is late, and
 /// those after it follow without a pause until they are on time again.
@@ -1012,20 +1024,17 @@ impl Host for Stage<'_, '_, '_, '_> {
         let k = OF_SHOW * self.ticks as u64;
         self.ticks += 1;
         let (keep, screen) = (&mut self.keep, &mut self.screen);
-        match shown(self.ticks, tick, self.show, keep, screen) {
-            Ok(shown) => {
-                let since = self.since(k);
-                self.tell(Told::Tick {
-                    number: self.ticks,
-                    shown,
-                    late: (since > begins_at(OF_SHOW)).then_some(since),
-                })
-            }
-            Err(problem) => {
-                self.failed = Some(problem);
-                ControlFlow::Break(())
-            }
+        let (mut shown, kept) = shown(self.ticks, tick, self.show, keep, screen);
+        if let Err(problem) = kept {
+            // The show goes on without it, and the next tick tries again.
+            (shown.given, shown.no_picture) = (None, Some(problem));
         }
+        let since = self.since(k);
+        self.tell(Told::Tick {
+            number: self.ticks,
+            shown,
+            late: (since > begins_at(OF_SHOW)).then_some(since),
+        })
     }
 
     fn changes(&mut self) -> Option<New> {
@@ -1219,9 +1228,9 @@ impl Told {
     /// `left` with the same where no `Stored` of the program has the name,
     /// `refused` with its `reason`, the name of a `device` with how it is `open`, with the reason why it
     /// is `gone`, or `closed`, what was `heard` of one, as `took`, and `missed` with the message that nothing was taken of and the
-    /// `reason`, the number of a `tick` with what it gives, `swapped`
-    /// with the number of the first tick of another version, or `kept` with the reason why the old one
-    /// goes on, each beside the `findings` of the new one, and `stops`. How `late` a tick was stands
+    /// `reason`, `lost` with the name of what can no longer be written, the number of the last tick in it and the
+    /// `reason`, the number of a `tick` with what it gives, `swapped` with the number of the first tick of another
+    /// version, or `kept` with the reason why the old one goes on, each beside the `findings` of the new one, and `stops`. How `late` a tick was stands
     /// there in milliseconds, and only where it was.
     pub fn json(&self) -> Json {
         Json::object(self.entries())
@@ -1273,6 +1282,15 @@ impl Told {
             } => vec![
                 ("missed", message.as_str().into()),
                 ("device", device.as_str().into()),
+                ("reason", reason.as_str().into()),
+            ],
+            Told::Lost {
+                name,
+                after,
+                reason,
+            } => vec![
+                ("lost", name.as_str().into()),
+                ("after", number(*after as u128)),
                 ("reason", reason.as_str().into()),
             ],
             Told::Moved { control, value } => vec![

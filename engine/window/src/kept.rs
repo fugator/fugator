@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use egui::Context;
+use fugator::line::aside;
 
 use crate::areas::Areas;
 
@@ -44,7 +45,7 @@ impl Kept {
                 None => std::fs::remove_file(file),
             };
             if let Err(problem) = kept {
-                eprintln!("{}: {problem}", file.display());
+                aside(&format!("{}: {problem}\n", file.display()));
             }
         }
         self.text = text;
