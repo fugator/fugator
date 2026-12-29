@@ -98,6 +98,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 
+use crate::bare::Numbers;
 use crate::civil::{self, Dated, Language, ZoneReads};
 use crate::collection::{Operation, PoolKind};
 use crate::column::Names;
@@ -123,7 +124,7 @@ use effect::Effects;
 use purity::Site;
 use record::Builder;
 
-pub(crate) use collections::{Kinds, kinds, sides_of_pools};
+pub(crate) use collections::{Kinds, kinds, sides_besides, sides_of_pools};
 pub(crate) use cond::Cases;
 pub(crate) use defop::{Declared, Defop};
 pub(crate) use device::{SOUND_TYPES, Status};
@@ -136,7 +137,7 @@ pub(crate) use lettering::{Lettering, Sets};
 pub(crate) use names::circles;
 pub(crate) use purity::MANY_FINDINGS;
 pub(crate) use raster::{OUTPUT_SIZE, SIGNATURES as RASTER_SIGNATURES};
-pub(crate) use record::{Defined, Parts, Spelled, Spelling};
+pub(crate) use record::{Defined, Parts, Spelling};
 pub(crate) use sequence::{Limited, Sequences, Waiting, What};
 pub(crate) use small::Small;
 pub(crate) use source::declared_name;
@@ -272,6 +273,9 @@ pub(crate) enum Role {
     },
     /// The bare name of a record or of a case, which stands for no function (REC-16).
     BareBuilder,
+    /// The bare name of an operator of the library, as long as the `fn` that calls it does not stand there
+    /// ([`Tree::with_names_called`]); then only that of one whose uses want different numbers of arguments (LIB-63).
+    BareOperator,
     /// A name, or a field path that begins with one (LET-07): this use.
     Name(usize),
     /// A call of an operator over the other children.
@@ -704,6 +708,18 @@ impl Role {
         }
     }
 
+    /// Whether a cell arises here, or the bit of a context is read. A `prev` over a hole makes no cell (HOLE-04).
+    pub(crate) fn is_state(&self, tree: &Tree<'_>) -> bool {
+        match self {
+            Role::Prev {
+                target: Target::Unsaid(leaf),
+                ..
+            } => !tree.is_blank(*leaf),
+            Role::Prev { .. } | Role::EveryWhen { .. } | Role::Entered { .. } => true,
+            _ => self.cells() > 0,
+        }
+    }
+
     /// Whether it is a list or a map, or goes over a collection: none of these is small (INCR-17).
     fn is_over_a_collection(&self) -> bool {
         match self {
@@ -831,8 +847,8 @@ pub(crate) struct Scoped {
     places: Vec<(&'static str, usize)>,
     /// The names in the forms where the checker does not look (FIND-04, FIND-14).
     pub(crate) under_unknown: Vec<usize>,
-    /// The names in patterns that an expression in a hole can use, of which the model says that it cannot.
-    pub(crate) missed_there: Vec<usize>,
+    /// The bindings of the names that an expression in a hole can use, whose type that one may fix (TYPE-35).
+    pub(crate) beside_holes: Vec<usize>,
     /// Each `fn` in the expression of a binding, and that binding (FN-08).
     pub(crate) functions: Vec<(usize, usize)>,
     /// For each `fn` the expressions of the names from outside that it reads (FN-03): it needs them like arguments
@@ -853,6 +869,9 @@ pub(crate) struct Scoped {
     /// Each form that stands for another tree: `cond`, `hold-when`, and `prev` with `:reset`. As long as there is one,
     /// nothing else here says anything ([`Tree::rewritten`]).
     pub(crate) rewrites: HashSet<usize>,
+    /// The bare names of operators of the library ([`Role::BareOperator`]), each with the numbers of arguments that the
+    /// operator may have.
+    pub(crate) bare: Vec<(usize, Numbers)>,
     /// The first expression in a wrong `cond` that the model reads in another way than the rules say ([`Tree::misread`]).
     pub(crate) misread: Option<usize>,
     /// Each chain of `|>` that is written as one, in a tree in which they still stand
@@ -937,6 +956,9 @@ pub(crate) struct Scoped {
     pub(crate) blanks: BTreeSet<usize>,
     /// The holes in the fields, the entries and the lists of a declaration, where no expression stands.
     pub(crate) blank_fields: BTreeSet<usize>,
+    /// Whether a hole stands in what a lamp falls back to: nobody says what a run gives then, and yet the program performs, with
+    /// the lamp dark in that step (FALLBACK-16).
+    pub(crate) leaves_a_lamp_open: bool,
     /// The calls that lack what they want written in the text: nothing in them runs (HOLE-05).
     pub(crate) unfinished: HashSet<usize>,
     /// Each `prev` with something behind its start value that may not stand there (PREV-16).
@@ -995,6 +1017,15 @@ impl Scoped {
             Role::Defop(_) => tree.head(k) == Some("defop"),
             _ => false,
         })
+    }
+
+    /// What the `fn`, the `defop` or the method at this node computes, in the order of the text; nothing at another node.
+    pub(crate) fn body_of(&self, form: usize) -> &[usize] {
+        match &self.roles[form] {
+            Role::Fn { body, .. } => body,
+            Role::Defop(defop) => &self.defops[*defop].body,
+            _ => &[],
+        }
     }
 
     /// The node of what a `prev` or a `readback` looks back at.
@@ -1090,7 +1121,7 @@ impl Scoped {
     /// Whether the node itself is like one.
     pub(crate) fn is_like_a_hole(&self, tree: &Tree<'_>, node: usize) -> bool {
         match self.roles[node] {
-            Role::Apart(_) => tree.leaf(node).is_none_or(module::is_prefixed),
+            Role::Apart(_) => means_nothing(tree, node),
             // E-ZUSTAND-02.
             Role::Prev {
                 start: None,
@@ -1109,7 +1140,7 @@ impl Scoped {
                 let text = tree.leaf(node);
                 text.is_some_and(|text| !text.contains('.')) && !self.is_of_a_definition(node)
             }
-            Role::Apart(_) => tree.leaf(node).is_none_or(module::is_prefixed),
+            Role::Apart(_) => means_nothing(tree, node),
             Role::Prev { start: None, .. } => true,
             Role::Prev { .. } => self.miswritten.contains(&node),
             _ => false,
@@ -1167,6 +1198,12 @@ impl Scoped {
         sizes.any(|of| (of..self.ends[of]).contains(&node))
     }
 
+    /// Whether the node is what stands behind `:size` at the head of an island (RASTER-67).
+    pub(crate) fn is_a_size_of_an_island(&self, node: usize) -> bool {
+        let mut islands = self.outside.islands.iter();
+        islands.any(|of| of.size == Some(node))
+    }
+
     /// Whether the node is the default of a parameter, which stands in the definition and not in
     /// the call that leaves it out (DEFOP-30).
     pub(crate) fn is_default(&self, node: usize) -> bool {
@@ -1215,8 +1252,6 @@ struct Context {
     rests: bool,
     /// Whether one is around that may rest, or one in which state begins anew: a step, or a branch in one.
     is_in_a_branch: bool,
-    /// The same, but for the later cases of a `cond`, which are none (COND-03).
-    is_in_an_own_branch: bool,
 }
 
 enum Step {
@@ -1414,14 +1449,6 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
     }
 
-    /// The names of a form are no longer in sight.
-    fn leave_frame(&mut self, frame: usize) {
-        for binding in std::mem::take(&mut self.frames[frame].names) {
-            let name = self.leaf(self.out.bindings[binding].name).expect("a name");
-            self.sight.get_mut(name).expect("it is in sight").pop();
-        }
-    }
-
     fn enter(&mut self, node: usize, context: Context) {
         let tree = self.tree;
         let context = self.out.sequences.context(node, context);
@@ -1470,14 +1497,14 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.out.roles[node] = Role::Apply(used);
                 return self.children(node, &children[1..], context);
             }
-            // No definition hides `defnative`: it is no name of the library and none that kern 1.3 names (DEFOP-08).
-            if head == DEFNATIVE {
+            // On the top level it always defines an operator (NATIVE-23), elsewhere a definition of this name hides it.
+            let is_top = tree.tops().binary_search(&node).is_ok();
+            if head == DEFNATIVE && (is_top || self.defined(children[0], head).is_none()) {
                 self.out.natives.push(node);
                 return self.apart(node, &[], context);
             }
             // A definition hides what is built in and what the library names (DEFOP-08, MOD-30).
-            if let Some(&meaning) = self.definitions.meanings.get(head) {
-                let is_top = tree.tops().binary_search(&node).is_ok();
+            if let Some(meaning) = self.defined(children[0], head) {
                 if is_top && unknown::declares(tree, node) {
                     self.out.defined.push(node);
                     // What the declaration of a record or a case means, no rule says (REC-15); an operator with such a
@@ -1581,10 +1608,13 @@ impl<'t, 'a> Walk<'t, 'a> {
             }
             "stored" => self.stored_call(node, children),
             "Save" => self.save_call(node, children, context),
-            crate::moved::MOVED => self.broken(node, "E-FORM-04", &[], Context::default()),
+            crate::moved::MOVED => {
+                self.found("E-FORM-04", self.line(node));
+                self.hole(node, part::LIBRARY);
+            }
             // They are declarations on the top level alone.
             "Stored" => self.stored_elsewhere(node, children),
-            _ if source::is_source(head) => {
+            _ if source::is_source(head) || head == "Timeline" => {
                 // What stands behind the `:else` of a file is an expression, also here (FILE-41).
                 let is_a_file =
                     crate::device::Kind::of(head).is_some_and(crate::device::Kind::has_a_path);
@@ -1667,8 +1697,8 @@ impl<'t, 'a> Walk<'t, 'a> {
             self.out.roles[node] = Role::Name(used);
             return self.out.order.push(node);
         }
-        match self.definitions.meanings.get(name) {
-            Some(&meaning) => self.meant(node, meaning, &[], context),
+        match self.defined(node, name) {
+            Some(meaning) => self.meant(node, meaning, &[], context),
             None if module::is_prefixed(name) => self.apart(node, &[], context),
             // REC-16 for the cases and the records of the library that it has as a program would, too.
             None if is_built_by_the_library(name) => {
@@ -1679,6 +1709,14 @@ impl<'t, 'a> Walk<'t, 'a> {
             None => self.given_name(node, name),
         }
     }
+}
+
+/// Whether what stands here and is no form, and no name that something binds, means nothing: brackets, and a word with a
+/// prefix that its module does not see (MOD-23). What it sees nobody knows where a `use` of it names a module that is not
+/// there (MOD-52): there the word is one that nothing binds.
+fn means_nothing(tree: &Tree<'_>, node: usize) -> bool {
+    let is_unseen = |word| module::is_prefixed(word) && tree.nodes()[node].unseen().is_some();
+    tree.leaf(node).is_none_or(is_unseen)
 }
 
 /// Whether the library has a record or a case with this name.
@@ -1732,19 +1770,21 @@ pub(crate) fn resolve_with(
     zone_reads: &ZoneReads,
 ) -> Scoped {
     let ends = ends(tree);
-    let new = || {
+    // What the first word of a pattern would define, nothing defines.
+    let new = |patterns: HashSet<usize>| {
         let mut walk = Walk::new(tree, modules, size, &ends);
         walk.out.zone_reads.clone_from(zone_reads);
+        walk.definitions.in_patterns = patterns;
         walk
     };
-    let mut walk = new();
+    let mut walk = new(HashSet::new());
     walk.through(&HashSet::new());
     // What the name of a definition means that the checker does not meet, only its uses say.
     let mut unmet = walk.unmet_definitions();
     let unmet_instances = walk.unmet_instances();
     if !unmet_instances.is_empty() || !unmet.is_empty() && !walk.has_the_holes_without(&unmet) {
         unmet = &unmet | &unmet_instances;
-        walk = new();
+        walk = new(walk.definitions.in_patterns);
         walk.through(&unmet);
     } else {
         unmet.clear();
@@ -1752,7 +1792,7 @@ pub(crate) fn resolve_with(
     // What a step is for its sequence, only the whole program says.
     let sequences = walk.out.sequences(tree);
     if !sequences.is_empty() {
-        walk = new();
+        walk = new(walk.definitions.in_patterns);
         walk.out.sequences = sequences;
         walk.through(&unmet);
     }
@@ -1787,7 +1827,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 open: None,
                 places: Vec::new(),
                 under_unknown: Vec::new(),
-                missed_there: Vec::new(),
+                beside_holes: Vec::new(),
                 functions: Vec::new(),
                 captures: HashMap::new(),
                 functions_of_nobody: Vec::new(),
@@ -1798,6 +1838,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 of_holes: HashMap::new(),
                 followed: HashMap::new(),
                 rewrites: HashSet::new(),
+                bare: Vec::new(),
                 misread: None,
                 chains: Vec::new(),
                 natives: Vec::new(),
@@ -1829,6 +1870,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 resizes: HashMap::new(),
                 blanks: BTreeSet::new(),
                 blank_fields: BTreeSet::new(),
+                leaves_a_lamp_open: false,
                 unfinished: HashSet::new(),
                 miswritten: HashSet::new(),
                 unbound: HashSet::new(),

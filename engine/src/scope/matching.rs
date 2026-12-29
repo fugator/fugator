@@ -230,7 +230,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 let form = self.tree.parent(node);
                 let form = form.filter(|&form| self.tree.children(form).get(1) == Some(&node));
                 let sign = form.and_then(|form| self.definitions.signs.get(&form).cloned());
-                if !before.insert((name, sign)) {
+                if !before.insert((self.has_a_prefix(node), name, sign)) {
                     self.found("E-NAME-02", self.line(node));
                 }
                 continue;

@@ -642,6 +642,7 @@ impl<'t> Walk<'t, '_, '_> {
                     branch: None,
                     reader: None,
                     slower,
+                    name: None,
                 };
                 (callee, given)
             }

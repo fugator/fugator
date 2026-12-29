@@ -31,6 +31,8 @@ pub(crate) const HOLES: &str = "holes";
 pub(crate) const NATIVE: &str = "native operator";
 /// What a `Keep` tells a swap, or a `Moved` where the engine does not follow it (`69-swap`, SWAP-42, SWAP-46, SWAP-67).
 pub(crate) const HINTS: &str = "hint for a swap";
+/// A definition that stands in another module after a swap, which is the same as before for it (SWAP-70, SWAP-71; #1113).
+pub(crate) const WANDERED: &str = "definition that wanders to another module";
 /// What a name of the library is where no rule says it, though the engine has the name: one that stands where a
 /// value does, a declaration of it, or what an operator does at values that are no numbers.
 pub(crate) const LIBRARY: &str = "library";

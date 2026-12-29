@@ -25,7 +25,7 @@ use crate::finite;
 use crate::part::FAULT;
 use crate::row::Row;
 use crate::scope::{Line, Role, Timing};
-use crate::time::{self, LONG};
+use crate::time;
 
 /// A line of a `states`, and the number of its group.
 #[derive(Clone, Copy)]
@@ -343,7 +343,7 @@ impl<'t> Walk<'t, '_, '_> {
     ) -> Result<Vec<Vec<bool>>, &'static str> {
         let (_, _, groups) = self.parts_of_the_states(id);
         self.more_steps(groups.len() * (EXPRESSION / 4 + lanes.len()))?;
-        let times = self.times(id, time, lanes)?;
+        let times = self.times(id, time, lanes);
         let mut fits = Vec::with_capacity(groups.len());
         for (&group, asked) in groups.iter().zip(&turning.fits) {
             let Role::Group { pattern, lines } = &self.scoped.roles[group] else {
@@ -392,20 +392,16 @@ impl<'t> Walk<'t, '_, '_> {
 
     /// These times as what a `(state-time)` in this `states`, or one of it, gives, never below zero (STATES-29); none
     /// where nobody asks.
-    fn times(
-        &self,
-        id: usize,
-        time: &[i128],
-        lanes: &[bool],
-    ) -> Result<Option<Data>, &'static str> {
+    fn times(&self, id: usize, time: &[i128], lanes: &[bool]) -> Option<Data> {
         if !self.scoped.timed.contains(&id) {
-            return Ok(None);
+            return None;
         }
         let of = time.iter().zip(lanes).map(|(&time, &on)| match on {
-            true => i64::try_from(time.max(0)).map_err(|_| LONG),
-            false => Ok(0),
+            // TIME-49.
+            true => time::bounded(time.max(0)),
+            false => 0,
         });
-        Ok(Some(Data::Duration(of.collect::<Result<_, _>>()?)))
+        Some(Data::Duration(of.collect()))
     }
 
     /// Goes through the events that wait until a line is to compute, and says whether one is; else no lane looks for an
@@ -463,6 +459,7 @@ impl<'t> Walk<'t, '_, '_> {
                 branch: frame.branch().cloned(),
                 reader: frame.reader().cloned(),
                 slower: frame.slower().cloned(),
+                name: None,
             };
             let place = (instance, arrow.node);
             let callee = self.make(place, of, lanes)?;
@@ -744,7 +741,7 @@ impl<'t> Walk<'t, '_, '_> {
                 Column::select(&to.active, Some(to), Some(&held), &active)
             }
         };
-        if let Some(times) = self.times(id, &turning.time, &active)? {
+        if let Some(times) = self.times(id, &turning.time, &active) {
             let head = self.head_of(id);
             let frame = self.frames.get_mut(&instance).expect("it computes");
             frame.set(head, Column::new(times, active.clone()));

@@ -38,7 +38,7 @@ pub(crate) trait InBytes: Sized {
 }
 
 /// What is written.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(crate) struct Out {
     pub(crate) bytes: Vec<u8>,
     /// The number of each thing that several may have, by what it is and its place in memory.
@@ -53,6 +53,12 @@ impl Out {
             bytes,
             ..Out::default()
         }
+    }
+
+    /// What comes now is read by itself: what was written before may be gone, and something else may lie at its place in
+    /// memory.
+    pub(crate) fn begins_anew(&mut self) {
+        self.shared.clear();
     }
 
     /// A `T` at this place in memory, which others may have, too: as a whole for the first time, then its number.
@@ -111,6 +117,11 @@ impl<'b> In<'b> {
             shared: Vec::new(),
             depth: 0,
         }
+    }
+
+    /// What comes now is read by itself, as [`Out::begins_anew`] says.
+    pub(crate) fn begins_anew(&mut self) {
+        self.shared.clear();
     }
 
     /// What is left, which was written by itself.

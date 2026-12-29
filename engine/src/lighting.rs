@@ -9,6 +9,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crate::command::Told;
+pub use crate::last::sends_the_last_light;
 use crate::network::Network;
 use crate::play::Peripheral;
 use crate::project::Project;

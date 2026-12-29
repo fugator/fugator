@@ -246,6 +246,7 @@ impl Walk<'_, '_, '_> {
             branch: context(of.branch, frame.branch()),
             reader: context(of.reader, frame.reader()),
             slower: context(of.slower, frame.slower()),
+            name: matches!(self.scoped.roles[of.node], Role::Bare { .. }).then_some(of.node),
         })
     }
 
