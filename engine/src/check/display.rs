@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::Checker;
 use crate::device::Shows;
-use crate::effect::{Goal, head_of};
+use crate::effect::head_of;
 use crate::leaf::{self, Kind};
 use crate::scope::{Role, top_of};
 
@@ -88,12 +88,13 @@ impl<'a, 's> Checker<'a, 's> {
         let is_an_output = |&node: &usize| tree.head(node) == Some("output");
         let outputs = (0..scoped.roles.len()).filter(is_an_output);
         let name = |node: usize| tree.children(node).get(1).map(|&name| tree.text(name));
-        let is_for_pictures = |node: usize| match scoped.roles[node] {
-            Role::Send {
-                goal: Goal::Shown(sink),
-                ..
-            } => scoped.outside.sinks[sink].shows == Shows::Picture,
-            _ => false,
+        // One in which `:fit` is written wrong names its output too.
+        let is_for_pictures = |node: usize| {
+            let sink = scoped
+                .outside
+                .sink(name(node).as_deref().unwrap_or_default());
+            matches!(tree.children(node).len(), 3 | 5)
+                && sink.is_some_and(|sink| scoped.outside.sinks[sink].shows == Shows::Picture)
         };
         let is_written = |node: usize| matches!(scoped.roles[node], Role::Send { .. });
         let mut of_pictures = outputs.clone().filter(|&node| of_main[node]);
