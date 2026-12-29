@@ -102,11 +102,10 @@ fn a_number_that_is_not_finite_is_the_same_on_the_gpu() {
         texts.extend((from_outside.iter()).map(|body| format!("(let [x {x}] {})", raster(body))));
     }
     texts.extend(not_finite::programs());
-    let recording = Recording::ticks(not_finite::TICKS);
     for gpu in gpus() {
         let mut compared = Compared::on(gpu);
         for text in &texts {
-            let before = compared.rasters;
+            let (recording, before) = (not_finite::recording(text), compared.rasters);
             assert_the_same(&not_finite::program(text), &recording, &mut compared);
             assert!(compared.rasters > before, "{text} has a raster");
         }
@@ -115,7 +114,7 @@ fn a_number_that_is_not_finite_is_the_same_on_the_gpu() {
     }
     for mut gpu in gpus().into_iter().filter(is_exact) {
         for text in &texts {
-            let program = not_finite::program(text);
+            let (program, recording) = (not_finite::program(text), not_finite::recording(text));
             let with = run_on(&program, &recording, &mut gpu);
             let without = run(&program, &recording);
             assert_eq!(format!("{with:?}"), format!("{without:?}"), "{text}");

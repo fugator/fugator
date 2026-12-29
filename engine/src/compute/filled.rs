@@ -13,7 +13,8 @@ use crate::op::Op;
 
 impl Builder<'_, '_, '_, '_> {
     /// Whether a part lies in what this cell holds that was never finite. Only a device has a kernel then, and only where
-    /// the island has a guard: without one a cell can hold other such numbers beside it, which stay.
+    /// the island has a guard: without one a cell can hold other such numbers beside it, which stay. So far no device
+    /// computes for such an island (box `island-rasters`).
     pub(super) fn waits(&self, at: At, held: &Data) -> Result<bool, &'static str> {
         match self.walk.waits_for_parts(at, held) {
             true if !self.for_a_device || !self.walk.is_guarded => Err(NO_KERNEL),

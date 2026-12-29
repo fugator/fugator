@@ -160,7 +160,7 @@ fn a_number_that_is_not_finite_is_the_same_on_a_device() {
     let mut others = 0;
     for text in not_finite::programs() {
         let program = not_finite::program(&text);
-        let recording = Recording::ticks(not_finite::TICKS);
+        let recording = not_finite::recording(&text);
         let without = run(&program, &recording);
         assert!(
             matches!(without, Outcome::Values { .. }),

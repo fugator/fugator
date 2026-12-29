@@ -537,8 +537,7 @@ needs it:
   at an `at` in a list that the body computes, as in `(at (for-each [x xs] (* x p.uv.x)) 0)`;
   at two lists with gaps, which a `filter` in the body leaves, beside each other, and at `:wrap` where a later
   list has gaps;
-  at a list in a cell with a part that was never finite, where the start value beside it is no list from outside, and at
-  any cell with such a part in an island without a guard, which only a swap leaves there;
+  at a list in a cell with a part that was never finite, where the start value beside it is no list from outside;
   in the body of a `for-each` over a pool at a `changed?` over a time or a list from outside, and at a swap
   that asks more of a second `for-each` than whether it had elements: where its body has an `if`, to which
   branches they came, and where the pool goes over to the CPU, which ones they were; and at a reading with an

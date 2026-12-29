@@ -2,9 +2,7 @@
 //! texels to (`98-finite`), for the tests that compute them in more than one way. What they give is not stated here
 //! (AGENTS.md rule 30).
 
-use fugator::{Program, Size};
-
-pub const TICKS: usize = 7;
+use fugator::{Program, Recording, Size};
 
 /// One of each kind.
 const NOT_FINITE: [&str; 3] = ["(/ 0.0 0.0)", "(/ 1.0 0.0)", "(/ -1.0 0.0)"];
@@ -112,6 +110,11 @@ const OF_ELEMENTS: [&str; 26] = [
     "(let [n (+ (prev n 0) (if (finite? y) 1 0))] n)",
 ];
 
+/// The ticks that such a program is computed in, with its swaps.
+pub fn recording(text: &str) -> Recording {
+    Recording::of_block(text, 7)
+}
+
 pub fn program(text: &str) -> Program<'_> {
     Program {
         text,
@@ -119,53 +122,101 @@ pub fn program(text: &str) -> Program<'_> {
     }
 }
 
-/// All of them, each with one of the numbers in turn or with each of them.
+/// Two of each of these, of which the second one takes the place of the first for two ticks: rasters over `r`, what the texel
+/// `p` reads, and bodies of a `for-each`.
+const SWAPPED: [[[&str; 2]; 3]; 3] = [
+    [
+        [
+            "(+ r (prev r (generate (rel 1.0) (fn [q] 7.0))))",
+            "(+ r (prev r (generate (rel 1.0) (fn [q] q.uv.x))))",
+        ],
+        [
+            "(let [o (+ r (* 0.5 (prev o r)))] o)",
+            "(let [o (+ r (* 0.5 (prev o r)))] (* 2.0 o))",
+        ],
+        ["(smooth r 0.05)", "(+ 1.0 (smooth r 0.05))"],
+    ],
+    [
+        ["(+ p.uv.x (prev x 5.0))", "(* 2.0 (prev x p.uv.x))"],
+        [
+            "(let [o (prev q (P :a 1.0 :v (vec2 2.0 3.0) :n 4))] (+ o.a o.v.x))",
+            "(let [o (prev q (P :a p.uv.x :v (vec2 BAD 3.0) :n 4))] (+ o.a o.v.x))",
+        ],
+        [
+            "(sum (bounded (prev l m) 3))",
+            "(+ 1.0 (sum (bounded (prev l e) 3)))",
+        ],
+    ],
+    [
+        [
+            "(let [a (+ (* 0.5 (prev a 1.0)) y)] a)",
+            "(let [a (+ (* 0.5 (prev a 3.0)) y)] (* 2.0 a))",
+        ],
+        ["(smooth y 0.05)", "(+ x (smooth y 0.05))"],
+        [
+            "(every-when (= (mod t 3) 0) y)",
+            "(+ x (every-when (= (mod t 3) 0) y))",
+        ],
+    ],
+];
+
+fn over(texel: &str, start: &str, read: &str) -> String {
+    format!("(let [r (generate (rel 1.0) (fn [p] {texel})) s {start}] {read})")
+}
+
+fn from_outside(x: &str, read: &str) -> String {
+    format!(
+        "(let [x {x} q (P :a h :v (vec2 x 1.0) :n t) l [h x 3.0] m [7.0 BAD] e (list Float)
+               o (if (= (mod t 4) 2) (None) (Some x)) w (Some (P :a x :v (vec2 h x) :n t))
+               c (if (< (mod t 5) 2) (Lamp x) (Pair h (vec2 x 1.0)))]
+           (generate (rel 1.0) (fn [p] {read})))"
+    )
+}
+
+fn of_elements(y: &str, body: &str) -> String {
+    format!(
+        "(let [xs (pool Float :capacity 3 :init (fn [i] (+ 0.5 (float i))))]
+           (for-each [x xs :index i] (let [y {y}] {body})))"
+    )
+}
+
+/// All of them, each with one of the numbers in turn.
 pub fn programs() -> impl Iterator<Item = String> {
     let mut bodies = Vec::new();
     for (k, read) in READ.iter().enumerate() {
         for (j, start) in STARTS.iter().enumerate() {
-            let texel = TEXELS[(k + j) % TEXELS.len()];
-            let r = format!("r (generate (rel 1.0) (fn [p] {texel}))");
-            bodies.push(format!("(let [{r} s {start}] {read})"));
+            bodies.push(over(TEXELS[(k + j) % TEXELS.len()], start, read));
         }
     }
     for texel in TEXELS {
         bodies.extend(OF_PARTS.map(|of| of.replace(" x", &format!(" {texel}"))));
     }
     for x in NUMBERS {
-        bodies.extend(FROM_OUTSIDE.map(|read| {
-            format!(
-                "(let [x {x} q (P :a h :v (vec2 x 1.0) :n t) l [h x 3.0] m [7.0 BAD] e (list Float) o (if (= (mod t 4) 2) (None) (Some x))
-                       w (Some (P :a x :v (vec2 h x) :n t))
-                       c (if (< (mod t 5) 2) (Lamp x) (Pair h (vec2 x 1.0)))]
-                   (generate (rel 1.0) (fn [p] {read})))"
-            )
-        }));
+        bodies.extend(FROM_OUTSIDE.map(|read| from_outside(x, read)));
     }
     let of_an_element = [
         "(if (= (mod t 3) i) BAD (+ x h))",
         "(if (< t (+ 2 i)) BAD (+ x h))",
     ];
     for y in of_an_element {
-        bodies.extend(OF_ELEMENTS.map(|body| {
-            format!(
-                "(let [xs (pool Float :capacity 3 :init (fn [i] (+ 0.5 (float i))))]
-                   (for-each [x xs :index i] (let [y {y}] {body})))"
-            )
-        }));
+        bodies.extend(OF_ELEMENTS.map(|body| of_elements(y, body)));
     }
-    let bodies = bodies.into_iter().enumerate();
-    bodies.flat_map(|(k, body)| {
-        let all = match body.contains("BAD") {
-            true => &NOT_FINITE[..],
-            false => &NOT_FINITE[..1],
-        };
-        // Which of them it is hangs on nothing that a kernel is made of.
-        let bads = all.iter().skip(k % all.len()).take(1);
-        let texts = bads.map(|bad| {
-            let body = body.replace("BAD", bad);
-            format!("{DEFINED}(let [t (+ (prev t 0) 1) h (float t)] {body})")
-        });
-        texts.collect::<Vec<_>>()
-    })
+    let whole = |body: &str| format!("{DEFINED}(let [t (+ (prev t 0) 1) h (float t)] {body})");
+    let mut texts: Vec<String> = bodies.iter().map(|body| whole(body)).collect();
+    let [rasters, reads, elements] = SWAPPED;
+    let in_turn = |two: [&str; 2], of: &dyn Fn(&str) -> String| {
+        let [before, after] = two.map(|body| whole(&of(body)));
+        format!("{before}\n;; === swap 3\n{after}\n;; === swap 5\n{before}")
+    };
+    for texel in TEXELS {
+        texts.extend(rasters.map(|two| in_turn(two, &|read| over(texel, "r", read))));
+    }
+    for x in NUMBERS {
+        texts.extend(reads.map(|two| in_turn(two, &|read| from_outside(x, read))));
+    }
+    for y in of_an_element {
+        texts.extend(elements.map(|two| in_turn(two, &|body| of_elements(y, body))));
+    }
+    let texts = texts.into_iter().enumerate();
+    texts.map(|(k, text)| text.replace("BAD", NOT_FINITE[k % NOT_FINITE.len()]))
 }
