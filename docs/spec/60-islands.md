@@ -226,7 +226,7 @@ class Clock:
     stands: tuple = ()     # (from, to) for each time in which the island computes nothing (LAG-27)
     catchup: int = 0       # how far back a tick that waited may be due and is still computed (LAG-02)
     screen: bool = False   # is this the display clock, whose ticks send when they begin (ISLAND-24)?
-    last: float = math.inf # the last tick before a swap to come, where the island has none due after it once it computes again (LAG-12)
+    last: float = field(default=math.inf, repr=False)     # the last tick before a swap to come, where the island has none due after it once it computes again (LAG-12)
 
     def part(self, k):
         """(tick, its time, rate and step after it, since when it is known) for the last change before tick k."""
