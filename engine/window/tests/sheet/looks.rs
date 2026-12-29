@@ -7,6 +7,10 @@ use egui::{Event, Pos2};
 use fugator::Value;
 use fugator::glance::{Glance, Looked};
 use fugator::play::Seen;
+use fugator_window::sheet::{Over, Sheet};
+
+#[path = "../../../tests/shared/asks.rs"]
+mod asks;
 
 use super::{PROGRAM, Table, is_near};
 
@@ -64,20 +68,22 @@ fn a_value_stands_at_its_node() {
 fn the_button_hides_them() {
     let mut table = table();
     let button = table.word("values").center();
-    assert!(table.sheet.watches());
+    assert_eq!(table.sheet.watches(), Over::Values);
     table.clicks(button);
-    assert!(!table.sheet.watches() && !table.shows("0.4794"));
+    assert_eq!(table.sheet.watches(), Over::Nothing);
+    assert!(!table.shows("0.4794"));
     table.clicks(button);
-    assert!(table.sheet.watches() && table.shows("0.4794"));
+    assert_eq!(table.sheet.watches(), Over::Values);
+    assert!(table.shows("0.4794"));
 }
 
 /// A sheet that nobody sees asks for nothing.
 #[test]
 fn nobody_watches_what_is_not_seen() {
-    assert!(!fugator_window::sheet::Sheet::default().watches());
+    assert_eq!(Sheet::default().watches(), Over::Nothing);
     let mut table = table();
     table.sheet.hides();
-    assert!(!table.sheet.watches());
+    assert_eq!(table.sheet.watches(), Over::Nothing);
 }
 
 /// More of a value is seen once the hand has rested on its node for a while, and no longer once it goes on; before that the
@@ -122,4 +128,63 @@ fn another_text_has_other_values() {
     let moved = PROGRAM.replace("0.5)))", "0.25)))");
     table.has(&format!("; one line more\n{moved}"));
     assert!(!table.shows("0.4794") && !table.shows("0.5463"));
+}
+
+/// The program with a list that is long and one that is short, and what it is said to cost.
+const COUNTS: &str =
+    "(defop heavy [(n Float)] -> Float (fold n (range 3000) (fn [a i] (sin (+ a 0.1)))))
+(let [n (+ (prev n 0.0) 1.0)
+      many (for-each [x (range 30000)] (* n (float x)))
+      long (heavy n)
+      short (cos n)]
+  (+ long short (float (count many))))";
+
+fn costs() -> Seen {
+    let mut host = asks::Asks::from_to(0, asks::TICKS);
+    let outcome = fugator::play::play(&fugator::Program::new(COUNTS), None, &mut host);
+    assert!(
+        matches!(outcome, fugator::Outcome::Values { .. }),
+        "{outcome:?}"
+    );
+    Seen {
+        costs: host.told.pop().expect("a tick"),
+        ..Seen::default()
+    }
+}
+
+/// The button "times" shows instead what each node costs, and only then someone asks for it: how long it takes at its
+/// output, how many bytes go on from it where they are many, and what the whole tick takes. More is seen where the hand rests.
+#[test]
+fn a_node_says_what_it_costs() {
+    let mut table = Table::new(COUNTS);
+    table.sheet.runs(costs());
+    table.frame(Vec::new());
+    let says = |table: &Table, part: &str| {
+        let mut all = table.words.iter();
+        all.any(|of| of.0.contains(part))
+    };
+    assert!(!says(&table, "ms") && !says(&table, "120 kB"));
+    let button = table.word("times").center();
+    table.clicks(button);
+    assert_eq!(table.sheet.watches(), Over::Times);
+    table.sheet.runs(costs());
+    table.frame(Vec::new());
+    assert!(
+        says(&table, "of 17 ms") && says(&table, "· 120 kB"),
+        "{:?}",
+        table.words
+    );
+    let node = table.node("heavy").center();
+    table.frame(vec![Event::PointerMoved(node)]);
+    for _ in 0..60 {
+        table.frame(Vec::new());
+    }
+    assert!(
+        says(&table, "itself and what it calls") && says(&table, "processor"),
+        "{:?}",
+        table.words
+    );
+    table.clicks(button);
+    assert_eq!(table.sheet.watches(), Over::Nothing);
+    assert!(!says(&table, "of 17 ms"));
 }
