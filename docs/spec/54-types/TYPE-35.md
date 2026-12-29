@@ -166,6 +166,24 @@ Mit einem passenden Ausdruck ist es keiner:
 (generate _ (fn [p] 1.0))
 ```
 
+Passend ist auch ein Raster. Mit ihm rechnet `max` je Texel ([[RASTER-31]]), und `count` zählt die Texel ([[RASTER-54]]):
+
+```fuga clean value=_ unfinished=1
+(count (max 1 _))
+```
+
+```fuga clean value=gpu[2]
+(count (max 1 (fill (vox 2 1 1) 1.0)))
+```
+
+Ebenso einer aus `Bool`, den `not` umkehrt und `count` zählt:
+
+```fuga clean value=_ unfinished=1
+(let [x _
+      a (not x)]
+  (count x))
+```
+
 Ein Loch ist ein Ausdruck und hat einen Typ. Zwei Gebräuche, die sich widersprechen, tun es bei jedem; der Befund steht, wo er bei einem Parameter stünde:
 
 ```fuga finding=E-TYP-09@2 unfinished=1
@@ -188,6 +206,15 @@ Ebenso an einem Feld, auch an dem eines Felds: Was dort steht, ist eine Zahl ode
   (if (= p.ort.x 1)
     (not p.ort.x)
     false))
+```
+
+Die Antwort eines `wait-for` ist ein `Bool` oder ein `Option` ([[STEP-12]]), und die `1` passt zu keinem:
+
+```fuga finding=E-TYP-09@4 unfinished=2
+(sequence
+  (let [x (wait-for _ :timeout 0.02)]
+    (send (= x
+             1) -> p)))
 ```
 
 Gibt eine Schleife das Loch weiter, wie es ist, bleibt es dabei:

@@ -67,14 +67,14 @@ def resolved(t):
     return t
 
 
-def fixed_by(t):
+def fixed_by(t, says=lambda t: known_of(t)):
     """The place that fixed a type (Var.by), where one did: the one that gave the type itself, else the one where the first
-    of what stands for it learned something. What it knew from the start, no place gave it."""
+    of what stands for it learned something. What it knew from the start (says), no place gave it."""
     by, known = None, False
     while isinstance(t, Var):
         if t.by and t.by[4]:
             return t.by
-        by, known = by if known else t.by, bool(known or t.by or known_of(t))
+        by, known = by if known else t.by, bool(known or t.by or says(t))
         t = t.to or t.texel
     return by
 
@@ -324,11 +324,12 @@ class Typing:
         self.report('E-AUFRUF-01', node.line, text)
         self.unplaced += node.items[1:]
 
-    def expect(self, want, got, node, text, code='E-TYP-09', whole=True):
+    def expect(self, want, got, node, text, code='E-TYP-09', whole=True, beside=None):
         """A type is expected at the place of this expression, in the type got; is it another, that is a finding with the
         code of the place (TYPE-24), in the line where what gives the value begins (origin). What the place fixes
         remembers it: only when the uses of a name meet may turn out that the type is another (against). The two are the
-        whole types unless whole says that they are a part, such as the elements (TYPE-38)."""
+        whole types unless whole says that they are a part, such as the elements (TYPE-38). beside: the expression it is
+        compared with (alike)."""
         mark, given, met = len(self.trail), open_vars(got), self.trail.met
         self.codes[node.path] = code
         having = self.having(want, got, node) if whole else {}
@@ -337,7 +338,7 @@ class Typing:
             for v, slot, old in self.trail[mark:]:
                 if slot != 'met' and not (v in knew and isinstance(v.to, Var)):     # one that knew as much learns nothing here
                     where, all_of_it = having.get(v, (node, False))
-                    v.by = code, where, v in given, all_of_it, isinstance(v.to, Con)
+                    v.by = code, where, v in given, all_of_it, isinstance(v.to, Con), beside
             if self.trail.met is not met:
                 self.sided(want, got, node, text, code)
             return True
@@ -430,18 +431,20 @@ class Typing:
             return None
         return None if lies_in(by[1].path, form.path) else by
 
-    def against(self, own, want, node):
+    def against(self, own, want, node, part=False):
         """A type that something had before it was known turns out to be another: a finding of the place that fixed it
         (expect), or at the node where no place did; of two functions each parameter and the result by itself. What it
         returns: the pairs of types that did fit, and the types of which nothing more is fixed after the finding."""
-        by, want, own = fixed_by(want), resolved(want), resolved(own)
+        by, want, own = fixed_by(want) or (None if part else fixed_by(want, one_alone)), resolved(want), resolved(own)
         if by is None and isinstance(own, Con) and isinstance(want, Con) and own.name == want.name == 'Fn' and len(own.args) == len(want.args):
             held, dropped = [], []
             for a, b in zip(own.args, want.args):
-                more = ([(a, b)], []) if unify(a, b, self.trail) else self.against(a, b, node)
+                more = ([(a, b)], []) if unify(a, b, self.trail) else self.against(a, b, node, part=True)
                 held, dropped = held + more[0], dropped + more[1]
             return held, dropped
         code, place, given, whole = by[:4] if by else (self.codes.get(node.path, 'E-TYP-09'), node, True, True)
+        if by and by[5] and not given and many(own) and not many(want):
+            place, given = by[5], True                    # in a comparison the collection is wrong, not the element beside it (TYPE-27)
         wanted, is_ = (want, own) if given else (own, want)
         self.misplaced(wanted, is_, place, text_of(place), code, whole)
         for v in [v for v, slot, _ in self.trail if by and slot != 'met' and v.by is by]:
@@ -871,7 +874,7 @@ def alike(args, node, t):
     """The two arguments have one type: where they have not, the later one is wrong, or the collection that stands beside
     an element, which is E-TYP-06 (TYPE-27, COLL-03); None then, else their type."""
     (first, a), (second, b) = sorted(zip(args, node.items[1:]), key=lambda arg: getattr(seen(arg[0], t), 'name', '') in ('List', 'Pool'))
-    return first if t.expect(first, second, b, node.items[0].text) else None
+    return first if t.expect(first, second, b, node.items[0].text, beside=a) else None
 
 
 EQUALITY = []             # functions(type, node, typing) -> True where the type has =, False where not, ONLY_LIBRARY where only the library knows, None for a type not theirs (chapters 56, 59)
