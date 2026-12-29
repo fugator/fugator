@@ -84,6 +84,18 @@ Ein `fn`, den nichts liest, wird trotzdem geprüft, und was in einem falsch ist,
 [(track stueck.licht (seconds 5.0) :else 0) (track stueck.licht (seconds 6.0) :else 0)]
 ```
 
+Ebenso steht nur einmal da, was noch fehlt ([[HOLE-02]]):
+
+```pycon
+>>> text = '''(Timeline stueck (Track licht (Clip (fn [t] (+ 1.0 _)) 0:01)))
+... (track stueck.licht (seconds 5.0) :else 0.0)
+... (track stueck.licht (seconds 6.0) :else 0.0)'''
+>>> unfinished_text(text)
+[(1, '_, erwartet: Float')]
+>>> unfinished_text('(defenum L (A) (B))\n' + text.replace('(+ 1.0 _)', '(match (A) ((A) 1.0))'))
+[(2, 'einem match fehlt (B)')]
+```
+
 ```fuga finding=E-NAME-02@1,E-NAME-02@1
 (Timeline stueck (Track a (Clip (fn [t] (+ (let [x 1 x 2] x) (let [x 1 x 2] x))) 0:00)))
 [(track stueck.a (seconds 5.0) :else 0) (track stueck.a (seconds 6.0) :else 0)]

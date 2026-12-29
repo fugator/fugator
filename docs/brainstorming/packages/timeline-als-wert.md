@@ -226,3 +226,32 @@ Aus der Vorbereitung, als Vorschlag genannt und ohne Widerspruch: Die Zeit zähl
 - Gleiches Programm, gleiche Eingänge, gleiche Werte: `record`, `edit`, `play` und `score-at` sind rein. Den Zustand hält das `prev`, das im Programm steht.
 - Ein `fn` in einer `Timeline` hat keinen Zustand; der Kopf bleibt das einzige, was sich eine Timeline merkt. Zurückspringen ist damit für jede Spur genau, die nichts Lebendiges liest.
 - Reinheit: Was der `fn` liest, liest für den Prüfer die Form, die die Spur liest. An den Stellen, die umgebungsfrei sein müssen, bleibt es also ein Fehler.
+
+## Nachtrag 1, 29.12.2026, 15:06 UTC
+
+Der Pull Request wurde mit frischem Blick durchgesehen: 22 Einwände, sieben davon zwingend. An den zehn Antworten ändert keiner etwas. Wo dieser Nachtrag einem Satz oben widerspricht, gilt der Nachtrag.
+
+**Sätze, die jetzt anders lauten:**
+
+- **LINE-48.** „Ist der im Text späteste `Clip` einer solchen Spur, der an `k` gilt, in seiner Blende, ist `(track t.s k :else x)` `(lerp m v u)`, mit m dem, was ohne ihn dort gälte, v dem Wert seines `fn` und u dem Anteil aus [[LINE-34]], wo beide laufen dem Produkt der beiden.“ Vorher stand da nicht, dass ein `Clip`, der ganz darüber liegt, die Blende darunter verdeckt.
+- **SCORE-14.** „Ist der späteste Clip `c` von `s`, der an `k` gilt, in einer Blende, ist `(play s k f :else x)` `(lerp m v u)`, mit m dem, was ohne ihn dort gälte, v = `(f c.what t)` und u dem Anteil seiner Blende, wo beide laufen dem Produkt der beiden.“ Aus demselben Grund.
+- **SCORE-15.** „Beim Einblenden ist der Anteil (k − at) / fade-in, solange das kleiner als 1 ist, beim Ausblenden (until − k) / fade-out ebenso, je einmal gerundet; eine Blende von null oder weniger Sekunden und ein `fade-out` an einem offenen Clip sind keine.“ Neu ist nur „je einmal gerundet“.
+- **SCORE-19.** „Sonst ist `k` der Stand von `(record s k x)`, außer wo [[SCORE-26]] gilt.“ Ohne den zweiten Teil widersprachen sich die beiden.
+- **SCORE-24.** „Mit `:from t` beginnt auch dann ein neuer Clip, wenn der offene `x` hält und seine Zeit an `k` um mindestens eine Millisekunde von `t` abweicht.“ Vorher musste die Zeit genau stimmen. Die Zeit eines Zustands, der nach 0,1 s wechselt, weicht aber um weniger als eine Milliardstel Sekunde ab, und die Mitschrift bekam einen Clip, der einen Tick lang war. Das Programm unter „Ein ganzer Abend“ hätte das gezeigt.
+- **LINE-55**, neu. „Die Aufrufstelle eines Aufrufs im `fn` eines `Clip` ist die der Form, die die Spur liest, dahinter `/clip:n` mit der Nummer n des `Clip` in seiner Spur, ab 0, und dahinter der Weg im `fn`; `track`, `texture` und `audio` über einer Spur sind dabei eine Art.“ LINE-54 sagte nur, dass jeder Leser für sich würfelt, und nicht, mit welcher Stelle. Im Modell verschob ein `random` in einem `Clip` darum die Würfe neben der Form.
+- **E3.** „Mit einem Befehl übernimmt er eine Partitur in den Text, als Spur aus `Clip` mit einem `fn`, die an jeder Stelle dasselbe gibt wie das `play`, das sie spielt, soweit dessen Funktion nur liest, was auch eine `Timeline` sieht.“ „Griff“ heißt in diesem Dokument sonst ein `Edit`.
+
+**Was man merkt und oben fehlte:**
+
+- In einem `Loop` springt der Kopf in jeder Runde zurück. Nach der ersten Runde schreibt `record` darum nur noch am Ende des Kreises, und was dazwischen läuft, fehlt in der Mitschrift. Wer es haben will, gibt `record` eine Stelle, die nur vorwärts läuft. Es folgt aus Antwort 7 und SCORE-18.
+- Läuft die Zeit hinter `:from` nicht im Schritt mit `k`, beginnt in jedem Tick ein Clip (SCORE-24).
+- Zwei Raster, deren Größen im Text verschieden sind, sind an `play` und an einer Spur, die blendet, `E-GROESSE-01` (RASTER-22).
+
+**Richtigstellungen:**
+
+- Es sind 57 Sätze, 16 zum Clip und 41 zur Partitur.
+- „Zwei bekommen eine Ausnahme“ unter „Kurz“ ist zu wenig. Es sind vier: LINE-30 (durch LINE-40), LINE-28 (durch LINE-43), INCR-15 (durch SCORE-39) und FINITE-11 (durch SCORE-41: In einer Partitur gehört ein Clip zu seiner Nummer, nicht zu seinem Platz).
+- Eine erste Fassung dieses Dokuments mit 37 Sätzen war um 13:46:26 UTC fertig, nach Karte 9 und vor Karte 10. Ihr Satz P6 gab schon die Antwort, die Karte 10 dann bekam. Nach der Prüfung und nach Karte 10 wurde sie ganz durch diese Fassung ersetzt statt durch einen Nachtrag; das weicht von ADR-0043 Satz 5 ab. Johannes hatte die erste Fassung nicht vor sich. Sie steht im ersten Commit des Zweigs (4f60e38), und was sich geändert hat, steht unter „Was die Prüfung geändert hat“.
+- Sechs Karten (1, 3, 4, 5, 6 und 7) kamen zugleich, Karte 2 nach der Antwort auf 1 und Karte 8 nach der auf 7. AGENTS.md Regel 14 will eine nach der anderen.
+- Die Vorbereitung liegt als Claude Doc bei Johannes und nicht im Repository. Was jede Antwort an einem Programm ergibt, auch jede nicht gewählte, steht nur dort; ADR-0043 Satz 4 will es hier.
+- Unter „Auftrag“ sind seine Worte gekürzt. Ganz stehen sie in ADR-0195.

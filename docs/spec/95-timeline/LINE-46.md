@@ -26,6 +26,13 @@ Eine Spur aus `Key` hat nie eine Lücke ([[LINE-11]]); ein `:else` dort täte ni
 (track stueck.licht (seconds 5.0) :else 0.0)
 ```
 
+Steht statt eines Eintrags noch ein Loch, kann beides richtig werden, und der Prüfer sagt nur, dass die Spur unfertig ist:
+
+```fuga clean open=holes unfinished=1
+(Timeline stueck (Track licht _))
+[(track stueck.licht (seconds 5.0)) (track stueck.licht (seconds 5.0) :else 0.0)]
+```
+
 Fehlt auch die Stelle, ist nur das der Fehler ([[LINE-10]]):
 
 ```fuga finding=E-FORM-03@2

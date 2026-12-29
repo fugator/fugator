@@ -32,3 +32,13 @@ Liegt ein anderer ganz über ihm, geht sein Wert nicht ein: Ab 4 s ist nichts me
 (let [s (+ (prev s -1.0) 1.0)]
   (send (track stueck.licht (seconds s) :else 9.0) -> p))
 ```
+
+An `texture` und `audio` geht jeder `Clip` ein, der gilt, denn dort liegen alle übereinander ([[LINE-17]], [[LINE-18]]). Auch unter einem Bild, das ihn ganz verdeckt, fehlt mit seinem Wert der der Form:
+
+```fuga clean value=true size=1x1
+(Timeline stueck
+  (Track v
+    (Clip (fn [t] (raise "leer")) 0:00 :until 0:10)
+    (Clip (fn [t] (generate (rel 1.0) (fn [p] (rgba 1.0 1.0 1.0 1.0)))) 0:01)))
+(= "leer" (match (catch (texture stueck.v (seconds 5.0))) ((Ok v) "da") ((Err f) f.text)))
+```

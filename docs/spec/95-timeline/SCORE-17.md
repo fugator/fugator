@@ -47,7 +47,7 @@ def eval_record(node, env, run):
     if not GUARD['finite'](x):
         return s                                         # SCORE-26
     t, opened = options.get(':from'), last is not None and end_of_clip(last) is None
-    if opened and is_equal(field_of_clip(last, 'what'), x) and (t is None or time_in(last, k.units) == t.units):
+    if opened and is_equal(field_of_clip(last, 'what'), x) and (t is None or 1000 * abs(time_in(last, k.units) - t.units) < SECOND):
         return replace(s, reach=k.units)                 # SCORE-20, SCORE-24
     clips = list(s.clips)
     if opened:

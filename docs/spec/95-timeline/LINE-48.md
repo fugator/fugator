@@ -9,7 +9,7 @@ implementation: "`laid_in_turn` in [[95-timeline]], die Anteile in `clips_at`"
 ---
 # LINE-48 Die Blende eines rechnenden Clips
 
-> In der Blende eines solchen `Clip` ist der Wert `(lerp m v u)`, mit m dem, was ohne ihn dort gälte, v dem Wert seines `fn` und u dem Anteil aus [[LINE-34]], wo beide laufen dem Produkt der beiden.
+> Ist der im Text späteste `Clip` einer solchen Spur, der an `k` gilt, in seiner Blende, ist `(track t.s k :else x)` `(lerp m v u)`, mit m dem, was ohne ihn dort gälte, v dem Wert seines `fn` und u dem Anteil aus [[LINE-34]], wo beide laufen dem Produkt der beiden.
 
 Aus dem Dokument des Pakets ([[ADR-0195]]). Der erste `Clip` gilt, bis der zweite ganz da ist ([[LINE-15]]). Bei 5 s ist der zweite halb da: `(lerp 1.0 3.0 0.5)`. Bei 7 s gilt er allein, und bei 9 s ist er halb weg, über dem, was hinter `:else` steht: `(lerp 0.0 3.0 0.5)`.
 
@@ -25,6 +25,13 @@ Blendet auch der darunter, gilt unter dem späteren, was der gerade gibt. Bei 5 
 (Timeline stueck
   (Track licht (Clip (fn [t] 1.0) 0:00 :until 0:06 :fade-out 2.0) (Clip (fn [t] 3.0) 0:04 :until 0:10 :fade-in 2.0)))
 (track stueck.licht (seconds 5.0) :else 0.0)
+```
+
+Liegt ein späterer `Clip` ganz da, ist von der Blende darunter nichts zu sehen:
+
+```fuga clean value=[0.25|5.0]
+(Timeline stueck (Track licht (Clip (fn [t] 1.0) 0:00 :until 0:10 :fade-in 4.0) (Clip (fn [t] 5.0) 0:02)))
+(for-each [s [1.0 2.0]] (track stueck.licht (seconds s) :else 0.0))
 ```
 
 Laufen beide Blenden eines `Clip` zugleich, zählt ihr Produkt: bei 2 s ½ mal ½ von 4.

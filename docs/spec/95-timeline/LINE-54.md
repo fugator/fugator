@@ -21,6 +21,16 @@ Aus dem Dokument des Pakets ([[ADR-0195]]). Zwei Formen, die eine Spur lesen, w�
   (and (= a c) (not (= a b))))
 ```
 
+Mit `new-id` ist es ebenso: Zwei Formen bekommen im selben Tick zwei `Id`. Der `fn` ist ein Delegate, also gibt es den Hinweis von [[ID-06]], einmal:
+
+```fuga finding=W-HINWEIS-16@1 value=true
+(Timeline stueck (Track marke (Clip (fn [t] (new-id)) 0:01)))
+(let [nichts (new-id)
+      a (track stueck.marke (seconds 5.0) :else nichts)
+      b (track stueck.marke (seconds 5.0) :else nichts)]
+  (and (not (= a nichts)) (not (= a b))))
+```
+
 Ebenso zwei `Clip` mit demselben Text; hier sind beide zugleich zu hören, und keine Stimme verdrängt die andere:
 
 ```fuga clean value=Ton[musik@2.0|musik@1.0]

@@ -20,6 +20,18 @@ Karte 7 des Pakets ([[ADR-0195]]): „Nur in einer Kopie“. Mitschreiben hängt
   (for-each [c (clips log)] [c.what (round-int (seconds c.at))]))
 ```
 
+Ein `Loop` springt am Ende jeder Runde zurück. Von der zweiten Runde an schreibt `record` also nur noch an seinem Ende, und was dazwischen läuft, fehlt, hier die 6. Wer auch das haben will, gibt `record` eine Stelle, die nur vorwärts läuft:
+
+```fuga clean value=[[5]|[5]],[[5]|[5]],[[5]|[5]],[[5]|[5|6]],[[5]|[5|6|5]]
+(let [n    (+ (prev n -1) 1)
+      k    (if (< n 3) n (- n 2))
+      x    (if (= n 3) 6 5)
+      a    (record (prev a (score Int)) (seconds k) x)
+      b    (record (prev b (score Int)) (seconds n) x)
+      f    (fn [s] (for-each [c (clips s)] c.what))]
+  [(f a) (f b)])
+```
+
 Wer eine Stelle neu einspielt, beginnt eine neue Partitur. Vor dem spätesten Clip schreibt `record` auch dann nichts, wenn die Partitur noch keinen Stand hat. Ein Clip, den jemand für später eingelegt hat, hält die Mitschrift in derselben Partitur also an; Plan und Mitschrift gehören in zwei:
 
 ```fuga clean value=[[1|10]]

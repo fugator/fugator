@@ -283,10 +283,12 @@ def track_typed(result, before=None):
         gives = known_now(result(node, t), t) if named_part(node, t.facts) else ANY
         track = tracks_named(node, t.facts)[0] if node.items[0].text == 'track' and named_part(node, t.facts) else None
         clips = pieces_in(track, 'Clip') if track is not None and not pieces_in(track, 'Key') else []      # LINE-43
+        hole = track is not None and not pieces_in(track, 'Key') and not clips and any(map(is_blank, track.items[2:]))    # it may become a Clip
         if len(node.items) != 2:                          # LINE-10
-            rest_typed(Signature(node.items[0].text, [DURATION], {':else': (gives, None)} if clips else {}, gives, {}), node, t)
+            rest_typed(Signature(node.items[0].text, [DURATION], {':else': (gives, node if hole else None)} if clips or hole else {}, gives, {}), node, t)
         if any(clip.time(word) for clip in clips for word in (':fade-in', ':fade-out')):
             lerped(gives, node, t)                        # LINE-50
+            mixed_over_texels(node, [fn_parts(fn)[1][-1] for n, fn in fns_in(track) if fn_parts(fn)] + list(node.items[4:5]), gives, t)
         return gives
     return type_track
 
@@ -412,7 +414,7 @@ def fns_beside(trees):
         for track in readers.get(node.path, []):
             if track.path not in inside:
                 items += tuple(x for n, fn in fns_in(track)
-                               for x in (Beside(f':fn im {n + 1}. Clip', node.line, node.path), over(fn, inside | {track.path})))
+                               for x in (Beside(f':fn im {n + 1}. Clip', node.line, node.path, f'clip:{n}'), over(fn, inside | {track.path})))
         return Seq(node.open, items, node.line, node.path)
     return written_anew(trees, [over(tree, frozenset()) for tree in trees])
 
@@ -427,6 +429,7 @@ WHOLE.insert(0, fns_beside)
 DELEGATES.append(lambda facts: [fn for tree in facts.notes.get('timelines', []) for track in named_parts(tree, 'Track') for n, fn in fns_in(track)])    # PURE-13
 READ_ELSEWHERE.append(in_a_clip)
 ONCE.extend(READS_TRACK)
+TRACKS.extend(READS_TRACK)                                # LINE-55
 
 
 def without_beside(node):
@@ -458,7 +461,7 @@ COUNTED.append(said_once)
 
 def fn_beside(node, n, env, run):
     """The function of the n-th Clip of the Track that a form reads: it sees what the Timeline sees."""
-    fn = next(x for word, x in zip(node.items, node.items[1:]) if isinstance(word, Beside) and word.text == f':fn im {n + 1}. Clip')
+    fn = next(x for word, x in zip(node.items, node.items[1:]) if isinstance(word, Beside) and word.step == f'clip:{n}')
     return evaluate(fn, defined_env(env.values[PROGRAM]), run)
 
 
@@ -509,6 +512,8 @@ def laid_in_turn(layers, below, node, env, run):
 ![[LINE-53]]
 
 ![[LINE-54]]
+
+![[LINE-55]]
 
 ## Der Kopf
 

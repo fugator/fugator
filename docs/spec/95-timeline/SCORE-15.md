@@ -9,9 +9,9 @@ implementation: "`shares_of` in [[SCORE-12]]"
 ---
 # SCORE-15 Der Anteil einer Blende
 
-> Beim Einblenden ist der Anteil (k − at) / fade-in, solange der kleiner als 1 ist, beim Ausblenden (until − k) / fade-out ebenso; eine Blende von null oder weniger Sekunden und ein `fade-out` an einem offenen Clip sind keine.
+> Beim Einblenden ist der Anteil (k − at) / fade-in, solange das kleiner als 1 ist, beim Ausblenden (until − k) / fade-out ebenso, je einmal gerundet; eine Blende von null oder weniger Sekunden und ein `fade-out` an einem offenen Clip sind keine.
 
-Aus dem Dokument des Pakets ([[ADR-0195]]), gerundet einmal wie in [[LINE-34]]. Ein Viertel und drei Viertel:
+Aus dem Dokument des Pakets ([[ADR-0195]]), gerundet wie in [[LINE-34]]. Ein Viertel und drei Viertel:
 
 ```fuga clean value=[1.0|3.0|4.0|3.0|1.0]
 (let [s (score [(clip 4.0 (seconds 0) :until (Some (seconds 12)) :fade-in (seconds 4) :fade-out (seconds 4))])]
