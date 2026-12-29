@@ -145,15 +145,15 @@ fn is_there(text: &str, name: &str) -> bool {
 }
 
 /// Where the links of a text end, each by the place where its name begins.
-struct Roots<'l>(BTreeMap<usize, &'l Link>);
+pub(super) struct Roots<'l>(BTreeMap<usize, &'l Link>);
 
 impl<'l> Roots<'l> {
-    fn of(links: &'l [Link]) -> Roots<'l> {
+    pub(super) fn of(links: &'l [Link]) -> Roots<'l> {
         Roots(links.iter().map(|of| (of.at.start, of)).collect())
     }
 
     /// Where the name stands that is given there and is not that of something else again.
-    fn root(&self, link: &'l Link) -> usize {
+    pub(super) fn root(&self, link: &'l Link) -> usize {
         let mut link = link;
         for _ in 0..self.0.len() {
             match self.0.get(&link.to.start) {
@@ -504,6 +504,6 @@ impl<'g, 't> Given<'g, 't> {
             let mut errors = before.findings.iter().filter(|of| of.is_error());
             errors.any(|error| lines.contains(&(error.line as usize)))
         };
-        !words.is_empty() && before.is_open || forms.any(is_in)
+        !words.is_empty() && before.open.is_some() || forms.any(is_in)
     }
 }

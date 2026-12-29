@@ -37,9 +37,9 @@ use crate::block;
 pub use clip::Clip;
 pub use everywhere::{Beside, Renamed, everywhere, places};
 pub(crate) use gestures::declared;
-pub(crate) use gestures::{Called, called, read_by_these};
-pub(crate) use without::new_error;
+pub(crate) use gestures::{Called, called, gives_a_value, read_by_these};
 pub use without::without;
+pub(crate) use without::{declared_by_a_chain, new_error};
 
 /// The place of a node in the tree of the text.
 pub type Place = Vec<usize>;
@@ -316,6 +316,8 @@ pub enum Refusal {
     Becomes(String, String),
     /// The checker would find this error then.
     Finds(String),
+    /// The engine would stop at the program then, for this reason.
+    Stops(String),
     /// The place is in a chain of `|>`, where the gesture cannot be written.
     Chain,
     /// The arguments of the call do not fit the parameters of the definition.
@@ -331,9 +333,9 @@ pub enum Refusal {
     Read(String),
     /// Something outside of the program knows it by this name, such as who sends a message.
     Outside(String),
-    /// Nobody can say who would miss a form with this head.
+    /// Nobody can say who would miss a form with this head, or what another one of it would do.
     Stays(String),
-    /// What it gives hangs on when the step of a `sequence` begins that it stands in, so it cannot stand outside of it.
+    /// It belongs to a step of a `sequence` and is something else outside of it.
     Step,
 }
 
@@ -369,6 +371,12 @@ impl fmt::Display for Refusal {
                 )
             }
             Refusal::Finds(code) => write!(f, "the program would have an error by it: {code}"),
+            Refusal::Stops(reason) => {
+                write!(
+                    f,
+                    "the engine could not go on with the program then: {reason}"
+                )
+            }
             Refusal::Chain => write!(f, "this cannot be written into a chain"),
             Refusal::Arguments => write!(f, "the arguments do not fit the definition"),
             Refusal::Divides => write!(f, "a comment there would divide the text"),
@@ -387,7 +395,12 @@ impl fmt::Display for Refusal {
                     "this goes only in the text, as others may need it: {head}"
                 )
             }
-            Refusal::Step => write!(f, "it begins with its step and cannot stand outside of it"),
+            Refusal::Step => {
+                write!(
+                    f,
+                    "it belongs to a step of a sequence and cannot stand outside of it"
+                )
+            }
         }
     }
 }

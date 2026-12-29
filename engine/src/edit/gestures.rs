@@ -72,6 +72,8 @@ pub(crate) struct Given {
     pub(crate) value: Range<usize>,
     /// Whether the call gives it, and not the definition.
     pub(crate) is_given: bool,
+    /// Whether it is a name at which only the definition looks back, by its parameter, and others read the value.
+    pub(crate) is_held: bool,
 }
 
 /// What the call at this place gives the definition that it calls, and what that gives.
@@ -98,6 +100,7 @@ pub(crate) fn called(text: &str, place: &Place) -> Result<Called, Refusal> {
             name: draft.range(binder),
             value: draft.range(value),
             is_given,
+            is_held: is_given && draft.is_held(value, call, &draft.readers(binder)),
         })
     });
     Ok(Called {
@@ -108,6 +111,15 @@ pub(crate) fn called(text: &str, place: &Place) -> Result<Called, Refusal> {
         is_open,
         result: draft.range(body[body.len() - 1]),
     })
+}
+
+/// Whether the node at this place gives a value, and is neither an effect nor a step of a `sequence`.
+pub(crate) fn gives_a_value(text: &str, place: &Place) -> Result<bool, Refusal> {
+    let tree = alone(text)?;
+    let meanings = Meanings::of(&tree);
+    let draft = Draft::new(text, &meanings);
+    let node = draft.whole(draft.expression(place)?);
+    Ok(!draft.is_an_effect(node) && !draft.gives_a_step(node))
 }
 
 /// What stands for a parameter: an expression of the call, or the default of the signature.
@@ -177,9 +189,13 @@ pub(crate) fn declared<'t>(tree: &Tree<'t>, top: usize) -> Option<(bool, &'t str
     let head = tree.head(top)?;
     let defines =
         defines_an_operator(head) || matches!(head, "defrecord" | "defenum" | "definterface");
-    let declares = head == "defisland" || leaf::initial(head) == Initial::Capital;
     let name = tree.name(*tree.children(top).get(1)?)?;
-    (defines || declares && !matches!(head, "Save" | "Keep" | "Moved")).then_some((defines, name))
+    (defines || head == "defisland" || declares(head)).then_some((defines, name))
+}
+
+/// Whether a form with this head on the top level declares something, as a control or a device (MOD-15).
+pub(super) fn declares(head: &str) -> bool {
+    leaf::initial(head) == Initial::Capital && !matches!(head, "Save" | "Keep" | "Moved")
 }
 
 /// The bytes of a new node, and those of the hole with this number in it, where a wire goes in; none where the node is
@@ -645,7 +661,11 @@ impl Draft<'_, '_> {
         let stage = self.is_a_stage(node);
         let through = match through {
             None => None,
-            Some(_) if self.is_an_effect(self.whole(node)) => return Err(Refusal::Effect),
+            Some(_)
+                if self.is_an_effect(self.whole(node)) || self.gives_a_step(self.whole(node)) =>
+            {
+                return Err(Refusal::Effect);
+            }
             // The first input of a stage is the value before it.
             Some(1) if stage => {
                 return self.delete_stage(node, children.get(1..).unwrap_or(&[]));
@@ -656,6 +676,10 @@ impl Draft<'_, '_> {
                     .get(number)
                     .copied()
                     .filter(|&child| number > 0 && self.meanings.is_an_expression(child));
+                // A `sequence` can have a value, and its steps have a place only in it.
+                if kept.is_some_and(|child| self.is_a_step(child)) {
+                    return Err(Refusal::Effect);
+                }
                 Some(kept.ok_or(Refusal::Place)?)
             }
         };
@@ -710,6 +734,34 @@ impl Draft<'_, '_> {
             };
         }
         Ok(())
+    }
+
+    /// Whether a step of a `sequence` stands there, also in a branch or a body with steps (STEP-05).
+    pub(super) fn gives_a_step(&self, mut node: usize) -> bool {
+        loop {
+            if self.binding_of(node).is_some() {
+                return false;
+            }
+            if self.is_a_step(node) {
+                return true;
+            }
+            let Some(mut around) = self.tree.around(node) else {
+                return false;
+            };
+            if self.meanings.slot(around) == Slot::Part {
+                around = self.tree.around(around).unwrap_or(around);
+            }
+            let form = self.meanings.form(around);
+            let is_one = match self.meanings.slot(node) {
+                Slot::Result => true,
+                Slot::Body { .. } => matches!(form, Some("if" | "when" | "cond" | "match")),
+                _ => form == Some("do"),
+            };
+            if !is_one {
+                return false;
+            }
+            node = around;
+        }
     }
 
     /// Takes a stage out of its chain.
@@ -1376,7 +1428,7 @@ impl Draft<'_, '_> {
                 Piece::new("0.0")
             }
             Some("Float") if is_an_int => Piece::new(format!("{text}.0")),
-            _ => Piece::new(text),
+            _ => Piece::Copy(self.range(node), Vec::new()),
         }
     }
 
@@ -1469,26 +1521,23 @@ impl Draft<'_, '_> {
                 .any(|&reader| is_a_path(&reader) || !self.meanings.is_an_expression(reader));
             let kind = self.tree.leaf(value).map(leaf::kind);
             let is_a_name = matches!(kind, Some(Kind::Name | Kind::FieldPath));
-            // What the parameter was in the tick before is what the call got last.
-            let looks_back = |&reader: &usize| self.meanings.slot(reader) == Slot::Back;
-            let is_apart = arg.is_some()
-                && readers.iter().any(looks_back)
-                && match self.meanings.means(value) {
-                    Meaning::Bound(name) => !self.are_together(name, call),
-                    _ => false,
-                };
-            if is_a_name && !is_apart {
+            let is_apart = arg.is_some_and(|arg| self.is_apart(arg, call, &readers));
+            // Computed in another context, as a branch, it would be something else there.
+            let is_elsewhere = |&reader: &usize| self.body(reader) != body.first().copied();
+            let hangs = || self.hangs_on_its_context(value, &mut BTreeSet::new());
+            let is_kept = is_a_name && readers.iter().any(is_elsewhere) && hangs();
+            if is_a_name && !is_apart && !is_kept {
                 for &reader in &readers {
                     let piece = match arg {
                         Some(_) => self.read_again(value),
-                        None => Piece::new(&self.text[self.range(value)]),
+                        None => Piece::Copy(self.range(value), Vec::new()),
                     };
                     out.push((self.first_part(reader), piece));
                 }
                 continue;
             }
             let hole = kind == Some(Kind::Blank);
-            if kind.is_some() && (hole || !needs_a_name) {
+            if kind.is_some() && !is_a_name && (hole || !needs_a_name) {
                 for &reader in &readers {
                     out.push((self.range(reader), self.literal(value, of)));
                 }
@@ -1520,6 +1569,32 @@ impl Draft<'_, '_> {
             }
         }
         Ok(out)
+    }
+
+    /// Whether these look back at a parameter that gets a name which is computed in other ticks than the call: what the
+    /// parameter was in the tick before is what the call got last.
+    fn is_apart(&self, arg: usize, call: usize, readers: &[usize]) -> bool {
+        let looks_back = |&reader: &usize| self.meanings.slot(reader) == Slot::Back;
+        readers.iter().any(looks_back)
+            && match self.meanings.means(arg) {
+                Meaning::Bound(name) => !self.are_together(name, call),
+                _ => false,
+            }
+    }
+
+    /// Whether these look back at a parameter that gets a name at which nobody else does, and of which others read the value:
+    /// where the copy looks back at the name itself, a number that is not finite counts for them, too (FINITE-16).
+    fn is_held(&self, arg: usize, call: usize, readers: &[usize]) -> bool {
+        let looks_back = |&reader: &usize| self.meanings.slot(reader) == Slot::Back;
+        let Meaning::Bound(name) = self.meanings.means(arg) else {
+            return false;
+        };
+        let mut others = self.readers(name);
+        others.retain(|&reader| reader != arg);
+        readers.iter().any(looks_back)
+            && !self.is_apart(arg, call, readers)
+            && !others.is_empty()
+            && !others.iter().any(looks_back)
     }
 
     /// The words of the form on the top level in which a node stands.

@@ -136,6 +136,17 @@ fn a_call_becomes_what_its_definition_does() {
             "(let [n 1] (if (< n 2) «(f n)» 0))",
             "(let [n 1] (if (< n 2) (let [x n] (prev x 0)) 0))",
         ),
+        // What a name of the library gives there since its context ran last is computed at the call, not in a branch.
+        (
+            "(defop f [(x Duration)] -> Duration (if (< 1 2) x 0.0s))\n",
+            "(let [a «(f tick-dt)»] a)",
+            "(let [x tick-dt a (if (< 1 2) x 0.0s)] a)",
+        ),
+        (
+            "(defop frisch [] -> Bool (entered?))\n(defop f [(x (Fn [] Bool))] -> Bool (if (< 1 2) (x) false))\n",
+            "(let [a «(f frisch)»] a)",
+            "(let [x frisch a (if (< 1 2) (x) false)] a)",
+        ),
     ] {
         let new = format!("{definition}{new}");
         assert_eq!(
@@ -172,10 +183,37 @@ fn what_no_definition_can_do_is_refused() {
     ] {
         assert_eq!(group(text), Err(why), "{text}");
     }
-    // Where a `Float` is needed 7 and 2 are some, and where nothing is they are none (NUM-08).
-    let text = "(defop f [] -> Float (/ 7 2))\n(let [a «(f)»] a)";
-    let why = Refusal::Becomes(name("Int"), name("Float"));
-    assert_eq!(dissolve(text), Err(why));
+    let becomes = Refusal::Becomes(name("Int"), name("Float"));
+    for (text, why) in [
+        // Where a `Float` is needed 7 and 2 are some, and where nothing is they are none (NUM-08), also behind a name.
+        (
+            "(defop f [] -> Float (/ 7 2))\n(let [a «(f)»] a)",
+            becomes.clone(),
+        ),
+        (
+            "(defop f [(x Float)] -> Bool (< 3 (/ x 2)))\n(let [n 7] «(f n)»)",
+            becomes.clone(),
+        ),
+        (
+            "(defop f [] -> Float (let [k 7] k))\n(let [a (/ «(f)» 2)] a)",
+            becomes.clone(),
+        ),
+        (
+            "(defop f [(x Float)] -> Bool (< x 9))\n(let [n 7] (list (< 3 (/ n 2)) «(f n)»))",
+            becomes,
+        ),
+        // What a signature says of an input reads its names where that stands.
+        (
+            "(defop f [:x (x Float :default (* 2.0 pi))] -> Float (+ x 1.0))\n(let [pi 1.0] (+ pi «(f)»))",
+            Refusal::Taken(name("pi")),
+        ),
+        (
+            "(defop f [:x (x Float :default pi)] -> Float (+ x 1.0))\n(let [pi 1.0] (+ pi «(f)»))",
+            Refusal::Taken(name("pi")),
+        ),
+    ] {
+        assert_eq!(dissolve(text), Err(why), "{text}");
+    }
 }
 
 /// Whoever looks back at a name holds its last value where the new one is not finite (FINITE-16). Where that goes into a
@@ -194,6 +232,35 @@ fn who_holds_a_value_is_said() {
         let of = of_text(&text).unwrap().group(&Program::new(&text), &nodes);
         assert_eq!(of.unwrap().beside, beside, "{text}");
     }
+}
+
+/// And where the call of one that looks back is dissolved, as the name itself is looked back at then.
+#[test]
+fn who_holds_a_value_is_said_on_the_way_back() {
+    let definition = "(defop f [(x Float)] -> Float (+ x (prev x 0.0)))\n";
+    for (text, beside) in [
+        (
+            "(let [a (sin 0.5) b «(f a)»] (+ a b))",
+            &[Beside::Finite][..],
+        ),
+        ("(let [a (sin 0.5) b «(f a)»] (+ a b (prev a 1.0)))", &[]),
+        ("(let [a (sin 0.5) b «(f a)»] b)", &[]),
+        ("(let [a (sin 0.5) b «(f (* 2.0 a))»] (+ a b))", &[]),
+    ] {
+        let (text, nodes) = marked(&format!("{definition}{text}"));
+        let graph = of_text(&text).unwrap();
+        let (_, says) = graph.dissolve(&Program::new(&text), nodes[0]).unwrap();
+        assert_eq!(says, beside, "{text}");
+    }
+}
+
+/// The numbers of `random` hang on where it stands (RAND-04), also where the place of the call is that of the copy.
+#[test]
+fn other_random_numbers_are_said() {
+    let (text, nodes) = marked("(defop f [] -> Float (random))\n(let [a «(f)»] a)");
+    let graph = of_text(&text).unwrap();
+    let (_, says) = graph.dissolve(&Program::new(&text), nodes[0]).unwrap();
+    assert_eq!(says, [Beside::Random]);
 }
 
 /// A call is not computed where a value is missing that goes into it (FAIL-03), also where its definition does not need it.
@@ -221,16 +288,25 @@ fn it_is_said_where_a_value_can_be_missing() {
     }
 }
 
-/// What a program gives in some ticks, if it can be computed; none where a recursion does not end: that computes what it
-/// passes on before it asks whether it goes on.
+/// What a program gives in some ticks, if it can be computed.
 fn computed(text: &str) -> Option<Vec<Tick>> {
     match run(&Program::new(text), &Recording::ticks(5)) {
-        Outcome::Values { ticks, .. } => {
-            let is_deep = |of: &Tick| of.lack.as_ref().is_some_and(|of| &*of.text == "depth");
-            (!ticks.iter().any(is_deep)).then_some(ticks)
-        }
+        Outcome::Values { ticks, .. } => Some(ticks),
         _ => None,
     }
+}
+
+/// Whether an operator calls itself more often in some tick than one can (PURE-59), or the program asks for that.
+fn is_too_deep(ticks: &[Tick]) -> bool {
+    format!("{ticks:?}").contains("\"depth\"")
+}
+
+/// Whether the engine stops at a program for one of the reasons that it finds only as it computes a tick, and that a gesture
+/// does not see.
+fn stops_in_a_tick(text: &str) -> bool {
+    let reasons = ["type at a port", "more instances than the engine counts"];
+    let of = run(&Program::new(text), &Recording::ticks(5));
+    matches!(of, Outcome::Stop { reason, .. } if reasons.contains(&&*reason))
 }
 
 /// Whether they are the same, where also what is not a number is like itself. A program that gives nothing for a hole can give
@@ -247,6 +323,9 @@ fn is_alike(before: &[Tick], after: &[Tick]) -> bool {
 struct Tried {
     grouped: usize,
     dissolved: usize,
+    /// How many calls that a program has were dissolved, and at how many this was refused.
+    own: usize,
+    kept: usize,
     /// How often it was said that a number that is not finite counts elsewhere, or that a value can be missing, and how
     /// often the program gives something else by that.
     told: [usize; 2],
@@ -258,8 +337,26 @@ impl Tried {
     /// Groups each node of a program, some with the one behind them, and dissolves the call again.
     fn tries(&mut self, text: &str) {
         let Ok(graph) = of_text(text) else { return };
-        let Some(before) = computed(text) else { return };
+        let Some(before) = computed(text).filter(|of| !is_too_deep(of)) else {
+            return;
+        };
         let program = Program::new(text);
+        // The numbers of `random` hang on the names around it, which the change says.
+        let is_same = |new: &str, beside: &[Beside]| {
+            // One call more in an operator that calls itself can be one too many, which nobody sees in the text.
+            let is_right = |after: Vec<Tick>| is_too_deep(&after) || is_alike(&before, &after);
+            !beside.is_empty() || computed(new).map_or_else(|| stops_in_a_tick(new), is_right)
+        };
+        for call in (0..graph.nodes.len()).filter(|&node| graph.calls_a_definition(node)) {
+            let Ok((change, beside)) = graph.dissolve(&program, call) else {
+                self.kept += 1;
+                continue;
+            };
+            self.own += 1;
+            if !is_same(&change.text, &beside) {
+                self.wrong.push(format!("{text}\nbecomes\n{}", change.text));
+            }
+        }
         for (k, node) in graph.nodes.iter().enumerate() {
             let next = node.parent.and_then(|region| {
                 let inner = &graph.nodes[region].inner;
@@ -273,10 +370,6 @@ impl Tried {
             };
             self.grouped += 1;
             let new = &of.change.text;
-            // The numbers of `random` hang on the names around it, which the change says.
-            let is_same = |new: &str, beside: &[Beside]| {
-                !beside.is_empty() || computed(new).is_none_or(|after| is_alike(&before, &after))
-            };
             // Only in a program with such a number, or in which such a value is missing.
             for (k, beside) in [Beside::Finite, Beside::Missing].into_iter().enumerate() {
                 if of.beside == [beside] {
@@ -336,8 +429,10 @@ fn a_program_gives_the_same_afterwards() {
     );
     let told = [count(|of| of.told[0]), count(|of| of.told[1])];
     let others = [count(|of| of.others[0]), count(|of| of.others[1])];
-    let says = format!("{grouped} {dissolved} {told:?} {others:?}");
+    let (own, kept) = (count(|of| of.own), count(|of| of.kept));
+    let says = format!("{grouped} {dissolved} {own} {kept} {told:?} {others:?}");
     assert!(grouped > 1000 && dissolved > 1000, "{says}");
+    assert!(own > 50, "{says}");
     assert!(told.iter().all(|&of| of > 0), "{says}");
-    println!("{says}");
+    println!("SAYS {says}");
 }

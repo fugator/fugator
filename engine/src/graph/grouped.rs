@@ -10,8 +10,9 @@ use super::hand::{Module, module, written};
 use super::{End, Graph, Kind, Node, Wire};
 use crate::edit::{self, Beside, Called, Change, Gesture, Place, Refusal, change_at, new_error};
 use crate::leaf;
+use crate::part::HOLES;
 use crate::unfinished::Expected;
-use crate::{Finding, Program, findings_and_types, findings_of, named};
+use crate::{Finding, Program, Stopped, findings_and_types, findings_of, named, named_or_stops};
 
 /// What comes of nodes that one groups.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -46,10 +47,21 @@ impl Graph {
             has_none(node) && self.wires.iter().any(reads)
         };
         let tops: Vec<usize> = nodes.iter().copied().filter(|of| !is_in_one(of)).collect();
-        let all = 0..self.nodes.len();
-        let mut apart: Vec<usize> = all
-            .filter(|node| !nodes.contains(node) && is_beside(node) && is_in_one(node))
-            .collect();
+        // A step of a `sequence` and an effect give nothing that could go in: they go along.
+        let can_go_in = |node: &usize| {
+            let at = &self.nodes[*node].range;
+            module(program.text, at).and_then(|module| {
+                let place = module.place(at)?;
+                edit::gives_a_value(&program.text[module.range.clone()], &place)
+            })
+        };
+        let mut apart = Vec::new();
+        for node in 0..self.nodes.len() {
+            let is_one = !nodes.contains(&node) && is_beside(&node) && is_in_one(&node);
+            if is_one && can_go_in(&node)? {
+                apart.push(node);
+            }
+        }
         if tops.len() > 1 {
             apart.extend(tops.iter().filter(|node| has_none(node)));
         }
@@ -115,11 +127,13 @@ impl Graph {
         let mut change = Change::none(text);
         // What goes to another place, and the type that it is to have there.
         let mut goes = Vec::new();
+        let mut is_held = false;
         for (given, (is, needs)) in of.given.iter().zip(types.given) {
+            is_held |= given.is_held && is.as_deref().is_none_or(can_be_another);
             let name = || Refusal::Type(text[moved(&given.name, by)].to_string());
             let value = moved(&given.value, by);
             if fits(&text[value.clone()], is.clone(), needs, name)? {
-                let is_one = given.is_given && !is_a_leaf(&text[value.clone()]);
+                let is_one = given.is_given && text[value.clone()].starts_with(['(', '[', '{']);
                 goes.extend(is.filter(|_| is_one).map(|is| (value, is)));
                 continue;
             }
@@ -148,13 +162,15 @@ impl Graph {
             .filter_map(|(at, of)| Some((change.place_of(&at)?, of)))
             .collect();
         if is_right {
-            let is_one = !is_a_leaf(&change.text[stands.clone()]);
+            // A name in the body can be that of a number.
+            let is_one = !is_a_literal(&change.text[stands.clone()]);
             goes.extend(gives.filter(|_| is_one).map(|of| (stands, of)));
         } else {
             let next = as_a_float(&change.text, &stands)?;
             goes.retain_mut(|(at, _)| next.place_of(at).map(|now| *at = now).is_some());
             change = change.then(next);
         }
+        keep_their_types(program, at, &change)?;
         // Of a call that gives nothing yet nothing can become another value.
         if !of.is_open {
             let text = &change.text;
@@ -162,6 +178,7 @@ impl Graph {
         }
         // The definition stays, with the errors that stand in it, and here they stand once more.
         let mut beside = beside(program, Some(&moved(&of.definition, by)), &change.text)?;
+        beside.extend(is_held.then_some(Beside::Finite));
         let given = of.given.iter().filter(|given| given.is_given);
         let values = given.map(|given| &text[moved(&given.value, by)]);
         if can_be_missing(program, &moved(&of.call.whole, by), values) {
@@ -191,6 +208,34 @@ fn have_these_types(
     Ok(())
 }
 
+/// Refuses where something that stays has another type than before: a number that has a name takes the type which all need
+/// that read it, and the signature of the call at these bytes needs none any more (NUM-08).
+fn keep_their_types(
+    program: &Program<'_>,
+    call: &Range<usize>,
+    change: &Change,
+) -> Result<(), Refusal> {
+    let (mut before, mut after) = (Vec::new(), Vec::new());
+    for at in module(program.text, call)?.expressions_around(call) {
+        if let Some(now) = change.place_of(&at) {
+            before.push(at);
+            after.push(now);
+        }
+    }
+    let types = |text: &str, places: &[Range<usize>]| {
+        let known = Probes::of(&Program { text, ..*program }).types(places);
+        Ok(known.ok_or(Refusal::Gives)?.1)
+    };
+    let was = types(program.text, &before)?;
+    let is = types(&change.text, &after)?;
+    for (was, is) in was.into_iter().zip(is) {
+        if let Some(was) = was.filter(|was| is.as_ref() != Some(was)) {
+            return Err(is.map_or(Refusal::Gives, |is| Refusal::Becomes(is, was)));
+        }
+    }
+    Ok(())
+}
+
 /// Puts the nodes at these places into a definition, and says its name and what changes beside it.
 fn grouped(
     program: &Program<'_>,
@@ -213,10 +258,8 @@ fn grouped(
         None => Err(Refusal::Type(name)),
     });
     let types = types.collect::<Result<Vec<_>, _>>()?;
-    let can_be_another = |(name, of): &(String, String)| {
-        read.held.contains(name) && !["Int", "Bool", "String", "Keyword"].contains(&&**of)
-    };
-    let finite = types.iter().any(can_be_another).then_some(Beside::Finite);
+    let is_held = |(name, of): &(String, String)| read.held.contains(name) && can_be_another(of);
+    let finite = types.iter().any(is_held).then_some(Beside::Finite);
     let values = types.iter().map(|(name, _)| &**name);
     let missing = can_be_missing(program, &moved(&call.whole, by), values);
     let beside = finite.into_iter().chain(missing.then_some(Beside::Missing));
@@ -231,6 +274,11 @@ fn grouped(
         result,
     };
     Ok((change_at(text, places[0].start, &gesture)?, name, beside))
+}
+
+/// Whether a value of this type can hold a number that is not finite.
+fn can_be_another(of: &str) -> bool {
+    !["Int", "Bool", "String", "Keyword"].contains(&of)
 }
 
 /// Whether one of these values, which this expression sees, can be missing in a tick (FAIL-38). The checker is asked for the
@@ -319,9 +367,10 @@ fn wider() -> Refusal {
     Refusal::Becomes("Int".to_string(), "Float".to_string())
 }
 
-/// Whether it is a name, a number or a hole, and not an expression of several words.
-fn is_a_leaf(text: &str) -> bool {
-    !text.starts_with(['(', '[', '{'])
+/// Whether it is a number, a hole or another value of one word, and no name and no expression of several words.
+fn is_a_literal(text: &str) -> bool {
+    let is_a_name = matches!(leaf::kind(text), leaf::Kind::Name | leaf::Kind::FieldPath);
+    !is_a_name && !text.starts_with(['(', '[', '{'])
 }
 
 /// What the checker knows of what goes into a call and comes out of it: the type that something has, and the one that is
@@ -463,30 +512,31 @@ impl<'p> Probes<'p> {
 /// What changes beside a gesture, by which these bytes of the text stand there twice; refused where the checker finds an
 /// error that was not there.
 fn beside(
-    before: &Program<'_>,
+    of: &Program<'_>,
     twice: Option<&Range<usize>>,
-    after: &str,
+    new: &str,
 ) -> Result<Vec<Beside>, Refusal> {
-    let text = before.text;
+    let text = of.text;
     let line = |at: usize| 1 + text[..at].matches('\n').count();
     let twice = twice.map(|of| line(of.start)..=line(of.end));
+    let after = named_or_stops(&Program { text: new, ..*of });
     let is_twice = |of: &&Finding| {
         let line = usize::try_from(of.line).unwrap_or_default();
         twice.as_ref().is_some_and(|twice| twice.contains(&line))
     };
-    let after = named(&Program {
-        text: after,
-        ..*before
-    });
-    let (Some(before), Some(after)) = (named(before), after) else {
+    let Some(before) = named(of) else {
         return Ok(vec![Beside::Unknown]);
     };
+    let stops = |why: &Stopped| Refusal::Stops(why.said());
+    let after = after.map_err(|why| stops(&why))?;
     let again = before.errors().filter(is_twice);
     if let Some(of) = new_error(before.errors().chain(again), &after) {
         return Err(Refusal::Finds(of.code.clone()));
     }
-    if after.is_open && !before.is_open {
-        return Ok(vec![Beside::Unknown]);
+    match (&before.open, &after.open) {
+        (None, Some(why)) if why.reason == HOLES => return Ok(vec![Beside::Unknown]),
+        (None, Some(why)) => return Err(stops(why)),
+        _ => {}
     }
     let is_other = before.places != after.places;
     Ok(is_other.then_some(Beside::Random).into_iter().collect())

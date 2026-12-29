@@ -6,7 +6,7 @@ use std::ops::Range;
 
 use super::hand::written;
 use super::{Entry, Graph, Kind, Node};
-use crate::edit::{Change, Clip, Gesture, Refusal, without};
+use crate::edit::{Change, Clip, Gesture, Refusal, declared_by_a_chain, without};
 
 impl Graph {
     /// Whether one can choose a node with others: not `main`, which is only where the others stand, nor a line that
@@ -19,6 +19,10 @@ impl Graph {
 
     /// Copies these nodes, and says which node each copy is of. What stands in the text of one, or lies in it, goes with it.
     pub fn copy(&self, text: &str, nodes: &[usize]) -> Result<(Clip, Vec<usize>), Refusal> {
+        let mut ranges = nodes.iter().map(|&node| &self.nodes[node].range);
+        if let Some(head) = ranges.find_map(|at| declared_by_a_chain(text, at)) {
+            return Err(Refusal::Stays(head));
+        }
         let all = nodes.iter().map(|&node| {
             let of = &self.nodes[node];
             (of.range.clone(), of.named_at.clone())
@@ -32,11 +36,12 @@ impl Graph {
         self.inside(region).is_some()
     }
 
-    /// Puts copied nodes into a region, and what stands on the sheet into the file in which that is.
-    pub fn paste(&self, text: &str, region: usize, clip: &Clip) -> Result<Change, Refusal> {
-        let inside = self.inside(region);
-        let begins = &self.nodes[region].range;
-        let module = inside.as_ref().unwrap_or(begins).start;
+    /// Puts copied nodes into a region, and what stands on the sheet into the file in which that is, or into the first one.
+    /// For the sheet any node says which file is meant; it needs no body.
+    pub fn paste(&self, text: &str, region: Option<usize>, clip: &Clip) -> Result<Change, Refusal> {
+        let inside = region.and_then(|region| self.inside(region));
+        let begins = region.map(|region| &self.nodes[region].range);
+        let module = inside.as_ref().or(begins).map_or(0, |of| of.start);
         clip.put(text, module, inside.as_ref())
     }
 
@@ -72,6 +77,10 @@ impl Graph {
             forms.iter().any(|form| of(form).range.contains(&own))
         };
         inner.retain(|node| !is_in_one(node));
+        let mut ranges = inner.iter().map(|node| &of(node).range);
+        if let Some(head) = ranges.find_map(|at| declared_by_a_chain(text, at)) {
+            return Err(Refusal::Stays(head));
+        }
         // The last first, and what is nested in another one before that.
         let from_the_end = |node: &usize| (Reverse(of(node).range.start), of(node).range.end);
         inner.sort_by_key(from_the_end);

@@ -52,8 +52,9 @@ pub(super) fn add(tree: &Tree<'_>, modules: &Modules, scoped: &mut Scoped) {
 }
 
 /// Where the numbers of `random` in a program come from but for the tick and the salts (RAND-04): the call sites of its
-/// calls, and those of the operators in which one stands, also by their bare names (RAND-11), in the order of the text.
-pub(crate) fn of_random<'s>(tree: &Tree<'_>, scoped: &'s Scoped) -> Vec<&'s str> {
+/// calls, and those of the operators in which one stands, also by their bare names (RAND-11), in the order of the text, each
+/// behind the word that stands there.
+pub(crate) fn of_random(tree: &Tree<'_>, scoped: &Scoped) -> Vec<String> {
     let mut sites: Vec<(&usize, &String)> = scoped.sites.iter().collect();
     sites.sort_unstable();
     let mut draws: HashSet<usize> = HashSet::new();
@@ -80,7 +81,14 @@ pub(crate) fn of_random<'s>(tree: &Tree<'_>, scoped: &'s Scoped) -> Vec<&'s str>
         }
     }
     let random = sites.into_iter().filter(|of| is_one(*of.0, &draws));
-    random.map(|of| of.1.as_str()).collect()
+    let word = |node: usize| {
+        tree.leaf(node)
+            .or_else(|| tree.head(node))
+            .unwrap_or_default()
+    };
+    random
+        .map(|(&node, site)| format!("{} {site}", word(node)))
+        .collect()
 }
 
 /// The islands and the devices whose events, messages or other effects a tick puts in an order, `main` and `show` among them,

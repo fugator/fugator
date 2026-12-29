@@ -1018,15 +1018,21 @@ stand that it chose itself. `src/edit/mod.rs` lists the gestures and why one is 
   deletes no definition and no declaration, and renames no declaration and no port.
 - `edit::without` takes definitions, islands and declarations out of a program, all at once, where nothing that stays in
   any of its modules reads a name of them. What only types know, as which `defop` of `+` a call takes, it asks the
-  checker, which has to find no error that it did not find before; where an error, a hole or something that the engine
-  does not know could hide one, a word that stays and has such a name is enough to refuse. It refuses a `module`, a `use`
-  and an `instance`, of which nothing says who needs them. The comments in a form go with it, and so do those in the lines
-  directly above, unless the file begins with them.
+  checker: each call that stays has to take the one that it took (`Named::signs`), and no error may come that was not
+  there. Where an error, a hole or something that the engine does not know could hide that, a word that stays and has such
+  a name is enough to refuse. It refuses a `module`, a `use` and an `instance`, and `Graph::delete` a declaration that is
+  written as a chain, of which nothing says who needs them. The comments in a form go with it, and so do those in the
+  lines directly above, unless the file begins with them.
 - `Graph::delete` takes out several nodes at once (`src/graph/chosen.rs`): the last in the text first, one gesture after
   the other, and `src/edit/series.rs` makes one change of them.
 - `edit::Clip` holds what one has copied, several nodes of any modules, also definitions and declarations, and writes it
   into a program, as often as one wants (`src/edit/clip.rs`). The copies read each other as the nodes did, under names
-  that are free there. What they read besides goes by its name where that is seen, else a hole stands there. `Graph::copy`
+  that are free there, those of definitions and declarations among them, also of the cases of an enum and of methods. What they read
+  besides goes by its name where one of that name is seen, which can be another node there, else a hole stands there. It
+  does not go in where the checker finds an error by a code that was not there before, as of what can stand only once, nor
+  where the engine would stop at the program then, as at a call of a definition that is not there. A step of a `sequence`
+  is not copied by itself, nor `use`, `module`, `instance` and what a chain declares, and what does something in a step
+  goes into no body outside of a `sequence`, where it would do that in each tick. `Graph::copy`
   and `Graph::paste` do it with the nodes and regions of a graph; `tests/clip.rs` tries it in the programs of `docs/spec`.
 - `edit::everywhere` gives any name another one in all modules at once: a definition, a declaration, a port, a cue, a
   module. It takes the places from `src/module/links.rs`, and afterwards every word has to lead to where it led and the
@@ -1039,10 +1045,13 @@ stand that it chose itself. `src/edit/mod.rs` lists the gestures and why one is 
   result, and who dissolves one has to look at where its signature made a `Float` of an `Int`,
   because the copy does not. `Graph::group` and `Graph::dissolve` do both (`src/graph/grouped.rs`): they ask the checker
   for the types, write a `(float _)` where an `Int` would come to stand for a `Float`, and refuse what would give the
-  program another value or an error that it did not have. Where the program gives something else only in a tick with a
-  number that is not finite, or in which a value is missing, they do it and say so (`Beside::Finite`, `Beside::Missing`).
-  `tests/grouped.rs` groups nodes in the programs of `docs/spec` and dissolves the calls again, and each program has to
-  give the same afterwards.
+  program another value, an error that it did not have, or a reason for the engine to stop: also where a number without a
+  point, such as that of `(let [n 7] (f n))`, is a `Float` only as the signature needs one. Where the program gives
+  something else only in a tick with a number that is not finite, or in which a value is missing, they do it and say so
+  (`Beside::Finite`, `Beside::Missing`). They do not see what the engine finds only as it computes a tick: that an operator
+  which calls itself comes to the limit of the depth sooner, as a definition is one call more (PURE-59), or stops there,
+  and that the engine stops at a port whose `:init` is of another type. `tests/grouped.rs` groups nodes in the programs of
+  `docs/spec` and dissolves the calls again, and those that they have, and each program has to give the same afterwards.
 - What an action of a `sequence` needs, and what a step waits for, gets its names in that step (STEP-37). An argument of
   another step that lasts can have one only outside of the `sequence`, so nothing there gets one that keeps a value or
   reads `(entered?)` (`Refusal::Step`).

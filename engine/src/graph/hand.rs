@@ -10,6 +10,7 @@ use std::ops::Range;
 
 use super::{Carries, End, Entry, Graph, Kind, Wire};
 use crate::edit::{Change, Gesture, Input, Place, Refusal, change_at, declared, module_at};
+use crate::meaning::Meanings;
 use crate::read;
 
 impl Graph {
@@ -231,6 +232,23 @@ impl Module<'_> {
             true => start..start,
             false => start..start + self.tree.nodes()[node].range().len(),
         })
+    }
+
+    /// All expressions in the form on the top level in which these bytes stand.
+    pub(super) fn expressions_around(&self, at: &Range<usize>) -> Vec<Range<usize>> {
+        let by = self.range.start;
+        let tops = self.tree.tops();
+        let nodes = self.tree.nodes();
+        let of = tops.partition_point(|&top| nodes[top].range().start + by <= at.start);
+        let Some(top) = of.checked_sub(1).map(|of| tops[of]) else {
+            return Vec::new();
+        };
+        let meanings = Meanings::of(&self.tree);
+        let is_one = |&node: &usize| meanings.is_an_expression(node);
+        let all = (top..self.tree.end(top)).filter(is_one);
+        let range = |node: usize| nodes[node].range();
+        all.map(|node| range(node).start + by..range(node).end + by)
+            .collect()
     }
 
     pub(super) fn place(&self, at: &Range<usize>) -> Result<Place, Refusal> {
