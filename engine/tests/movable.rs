@@ -7,10 +7,11 @@ use fugator::movable::{Choice, Control, Movable};
 use fugator::play::{Host, Incoming, play};
 use fugator::project::{File, Project};
 use fugator::shown::shown_value;
+use fugator::typeface::Faces;
 use fugator::{Finding, Program, Tick, Value};
 
 fn movable(text: &str) -> Option<Movable> {
-    Movable::of(&Program::new(text))
+    Movable::of(&Program::new(text), &Faces::default())
 }
 
 fn control(name: &str, default: Option<Value>, range: Option<[Value; 2]>) -> Control {

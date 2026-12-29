@@ -22,6 +22,7 @@ use crate::message::written;
 use crate::part::FAULT;
 use crate::read::Tree;
 use crate::row::Row;
+use crate::typeface::Face;
 use crate::unicode::normal;
 
 /// The reason to stop at a file that is longer or larger than the engine counts.
@@ -547,6 +548,8 @@ pub struct Medium {
     /// The names of all files of a folder, in the order of their numbers, and of those among them that no one can read.
     names: [Vec<String>; 2],
     inside: Option<Arc<dyn Inside>>,
+    /// What a font was read as.
+    face: Option<Face>,
 }
 
 impl PartialEq for Medium {
@@ -557,6 +560,7 @@ impl PartialEq for Medium {
             (None, None) => true,
             _ => false,
         };
+        let is_one = is_one && self.face == other.face;
         is_one && whole(self) == whole(other) && self.names == other.names
     }
 }
@@ -571,6 +575,7 @@ impl Medium {
             pictures: Vec::new(),
             names: Default::default(),
             inside: None,
+            face: None,
         }
     }
 
@@ -641,9 +646,17 @@ impl Medium {
         }
     }
 
-    /// A font. The engine sets a text with its own one still (LETTER-24), so that nobody asks what stands in it.
-    pub fn font() -> Medium {
-        Medium::new("Font")
+    /// A font. Where a line of a script says that one stands there, nobody has read it.
+    pub fn font(face: Face) -> Medium {
+        Medium {
+            face: Some(face),
+            ..Medium::new("Font")
+        }
+    }
+
+    /// The font in which its texts are set; none where nobody has read it.
+    pub fn face(&self) -> Option<&Face> {
+        self.face.as_ref()
     }
 
     /// A picture that a camera has delivered, on a raster as large as the program says (DEVICE-36). It takes the place

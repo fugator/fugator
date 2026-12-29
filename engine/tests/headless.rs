@@ -12,6 +12,7 @@ use fugator::command::{Answer, At, Placed, Rehearsal, as_text, in_short, rehears
 use fugator::picture::Picture;
 use fugator::project::{File, Project};
 use fugator::shown::{shortened_value, shown_value};
+use fugator::typeface::Faces;
 use fugator::{Outcome, Place, Program, Recording, Size, Texels, Tick, Value, run, run_each};
 
 /// Programs with values and effects, islands, a script and several versions, with records of a
@@ -44,13 +45,19 @@ fn program(text: &str) -> Program<'_> {
 fn each(text: &str, ticks: usize, most: usize) -> (Vec<Tick>, Outcome) {
     let mut given = Vec::new();
     let recording = Recording::of_block(text, ticks);
-    let outcome = run_each(&program(text), &recording, None, &mut |tick| {
-        given.push(tick);
-        match given.len() < most {
-            true => ControlFlow::Continue(()),
-            false => ControlFlow::Break(()),
-        }
-    });
+    let outcome = run_each(
+        &program(text),
+        &Faces::default(),
+        &recording,
+        None,
+        &mut |tick| {
+            given.push(tick);
+            match given.len() < most {
+                true => ControlFlow::Continue(()),
+                false => ControlFlow::Break(()),
+            }
+        },
+    );
     (given, outcome)
 }
 

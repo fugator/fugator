@@ -26,7 +26,7 @@ pub(super) struct Edge {
 }
 
 impl Edge {
-    fn new(from: Place, to: Place) -> Edge {
+    pub(super) fn new(from: Place, to: Place) -> Edge {
         let ([a0, a1], [b0, b1]) = (from.map(f64::from), to.map(f64::from));
         let near = [a1 - b1, b0 - a0, b1 * a0 - b0 * a1];
         let size = a0.abs() + a1.abs() + b0.abs() + b1.abs() + (b1 * a0).abs() + (b0 * a1).abs();
@@ -61,8 +61,14 @@ impl Edge {
         }
     }
 
+    /// Nearly where a level line through this row meets it.
+    pub(super) fn across(&self, y: f32) -> f32 {
+        let [across, down, rest] = self.near;
+        (-(down * f64::from(y) + rest) / across) as f32
+    }
+
     /// Whether a place of the target lies on its inner side.
-    fn inside(&self, x: f32, y: f32) -> bool {
+    pub(super) fn inside(&self, x: f32, y: f32) -> bool {
         let [across, down, rest] = self.near;
         let near = across * f64::from(x) + down * f64::from(y) + rest;
         if near.abs() > self.doubt {
@@ -79,10 +85,10 @@ impl Edge {
     }
 }
 
-/// The sign of the exact sum of products of two `Float`s, each of which binary64 holds exactly. The
+/// The sign of the exact sum of numbers, such as products of two `Float`s, which binary64 holds exactly. The
 /// sum is kept as numbers that share no digits, the greatest last (Shewchuk 1997, Grow-Expansion), in as
-/// many places as there are products.
-fn sign(products: &[f64], sum: &mut [f64]) -> Ordering {
+/// many places as there are numbers.
+pub(crate) fn sign(products: &[f64], sum: &mut [f64]) -> Ordering {
     for (n, &product) in products.iter().enumerate() {
         let mut carried = product;
         for part in &mut sum[..n] {
@@ -95,7 +101,7 @@ fn sign(products: &[f64], sum: &mut [f64]) -> Ordering {
 }
 
 /// The rounded sum of two numbers, and what the rounding lost.
-pub(crate) fn exact_sum(a: f64, b: f64) -> (f64, f64) {
+fn exact_sum(a: f64, b: f64) -> (f64, f64) {
     let sum = a + b;
     let of_b = sum - a;
     (sum, (a - (sum - of_b)) + (b - of_b))
@@ -103,7 +109,7 @@ pub(crate) fn exact_sum(a: f64, b: f64) -> (f64, f64) {
 
 /// A polygon in the space of the target, as far as it covers something.
 #[derive(Clone, Debug, Default)]
-pub(super) struct Polygon {
+pub(crate) struct Polygon {
     edges: Vec<Edge>,
     /// The least and the greatest place of its corners. What it covers lies between them: around a
     /// place on the inner side of each edge the corners go all the way round.

@@ -2,6 +2,7 @@
 //! space of the target, and the rays from the eye through its probes.
 
 use super::angle::double_tangent;
+use super::outline::Along;
 use super::vector::{self, V3};
 
 /// The columns, or the rows, of the probes of a texel, and with them its middle (DRAW-40).
@@ -160,6 +161,59 @@ impl Rays {
 
     pub(crate) fn aspect(&self) -> f32 {
         self.aspect
+    }
+
+    /// How many texels of the target one unit is wide that lies in a plane from one of these points to the other, where it
+    /// is seen as widest between these corners, if it lies across the view there. One that leads away from the camera at
+    /// the edge of a wide view is wider.
+    pub(crate) fn texels(&self, [zero, one]: [V3; 2], corners: &[V3]) -> f64 {
+        let depths = corners.iter().map(|&corner| self.view.depth(corner));
+        let near = depths.fold(f32::INFINITY, f32::min).max(self.view.near);
+        let unit = vector::length(vector::minus(one, zero));
+        f64::from(unit) * self.height as f64 / f64::from(near * self.view.k)
+    }
+
+    /// Whether one sees nothing of what lies between these points: they all lie before the view, behind it, or beyond the
+    /// same side of the target, by a texel at least.
+    pub(crate) fn passes_by(&self, points: &[V3]) -> bool {
+        let View {
+            eye,
+            right,
+            up,
+            k,
+            near,
+            far,
+            ..
+        } = self.view;
+        let sides = [self.width, self.height].map(|side| 0.5 + 1.0 / side as f64);
+        let is_out = |&q: &V3| {
+            let depth = self.view.depth(q);
+            let high = f64::from(depth) * f64::from(k);
+            let ends = [high * f64::from(self.aspect) * sides[0], high * sides[1]];
+            let v = vector::minus(q, eye);
+            let [x, y] = [right, up].map(|along| f64::from(vector::dot(v, along)));
+            // Each of these is a half of space, so that what lies between points of it lies in it, too.
+            [
+                depth < near,
+                depth > far,
+                x > ends[0],
+                -x > ends[0],
+                y > ends[1],
+                -y > ends[1],
+            ]
+        };
+        let out = points.iter().map(is_out);
+        let out = out.reduce(|a, b| std::array::from_fn(|n| a[n] && b[n]));
+        out.is_some_and(|out| out.contains(&true))
+    }
+
+    /// The columns of the probes, and the rows of them: of each texel those of its field, or its middle.
+    pub(super) fn across(&self, is_middle: bool) -> Along<'_, (f32, V3)> {
+        Along::new(&self.across, |of| of.0, is_middle)
+    }
+
+    pub(super) fn down(&self, is_middle: bool) -> Along<'_, (f32, V3)> {
+        Along::new(&self.down, |of| of.0, is_middle)
     }
 
     /// Where a probe of a texel, given by its column and row, lies.

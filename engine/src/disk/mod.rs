@@ -25,6 +25,7 @@ use crate::picture::Picture;
 use crate::play::{self, Contents, Incoming, Peripheral, Sent, Unreadable};
 use crate::project::Project;
 use crate::shown::shown_value;
+use crate::typeface::Face;
 use crate::{Size, Value};
 use media::{Reader, Shown};
 use watch::{Bytes, Look, Place, Reads, Seen, Watch};
@@ -58,6 +59,8 @@ pub(crate) struct Disk {
     is_playing: bool,
     /// What was read for that and can be of use for the version that is to come.
     opened: Vec<(Peripheral, Look, Opened)>,
+    /// The fonts among that.
+    faces: HashMap<String, Face>,
     sources: Vec<Source>,
     shown: Vec<Shown>,
     /// What is being read for the version that is to come, and what was.
@@ -119,7 +122,7 @@ enum ToRead {
         kept: Option<Place>,
     },
     /// Read so, or for this reason not at all; if it looks as before, this was read already.
-    Medium(Result<Reader, String>, Option<(Look, Opened)>),
+    Medium(Result<Reader, String>, Option<Box<(Look, Opened)>>),
 }
 
 /// A source as it was read for a version to come.
@@ -179,7 +182,7 @@ impl Job {
             ToRead::Medium(reader, opened) => Read::Medium(reader.map(|reader| {
                 let look = reader.look();
                 let opened = opened.filter(|opened| opened.0 == look);
-                let read = opened.map(|(_, opened)| Ok(opened));
+                let read = opened.map(|opened| Ok(opened.1));
                 let read = read.or_else(|| reader.reads());
                 (Box::new(reader), look, read)
             })),
@@ -277,6 +280,7 @@ impl Disk {
             known: HashMap::new(),
             is_playing: false,
             opened: Vec::new(),
+            faces: HashMap::new(),
             sources: Vec::new(),
             shown: Vec::new(),
             loading: None,
@@ -305,6 +309,11 @@ impl Disk {
             true => Ok(place),
             false => Err(format!("{path} leads out of the folder of the program")),
         }
+    }
+
+    /// The font in the file of each source of which [`Disk::can_read`] found that one is there.
+    pub(crate) fn faces(&self) -> &HashMap<String, Face> {
+        &self.faces
     }
 
     /// Whether what a source reads is there and can be read as what it is for the program (FILE-72), also where the
@@ -337,6 +346,9 @@ impl Disk {
                 let opened = reader.reads().and_then(Result::ok);
                 let can_read = opened.is_some();
                 self.opened.retain(|opened| opened.0.name != of.name);
+                let face = opened.as_ref().and_then(|of| of.medium.face());
+                self.faces
+                    .extend(face.map(|face| (of.name.clone(), face.clone())));
                 let opened = opened.filter(|_| !media::is_for_later(of));
                 self.opened
                     .extend(opened.map(|opened| (of.clone(), look, opened)));
@@ -462,7 +474,7 @@ impl Disk {
                 let opened = opened.map(|k| self.opened.swap_remove(k));
                 ToRead::Medium(
                     self.reader(of),
-                    opened.map(|(_, look, opened)| (look, opened)),
+                    opened.map(|(_, look, opened)| Box::new((look, opened))),
                 )
             }
             _ => return None,

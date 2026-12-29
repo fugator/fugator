@@ -6,7 +6,6 @@
 
 use std::ops::RangeInclusive;
 
-use super::Placed;
 use crate::UNICODE;
 
 /// What a sign is for the order, by its first character (Bidi_Class).
@@ -89,12 +88,11 @@ fn class(sign: &str) -> Option<Class> {
     })
 }
 
-/// Each sign of a part of the text without a line feed with its level.
-pub(super) fn with_levels<'s>(signs: &[&'s str]) -> Result<Vec<Placed<'s>>, &'static str> {
+/// The level of each sign of a part of the text without a line feed.
+pub(super) fn levels(signs: &[&str]) -> Result<Vec<u8>, &'static str> {
     let is_from_the_right = |sign: &&str| FROM_THE_RIGHT.iter().any(|of| of.contains(&first(sign)));
-    let placed = |(&text, level): (&&'s str, u8)| Placed { text, level };
     if !signs.iter().any(is_from_the_right) {
-        return Ok(signs.iter().map(|sign| placed((sign, 0))).collect());
+        return Ok(vec![0; signs.len()]);
     }
     let classes: Option<Vec<Class>> = signs.iter().map(|sign| class(sign)).collect();
     let classes = classes.ok_or(UNICODE)?;
@@ -110,7 +108,7 @@ pub(super) fn with_levels<'s>(signs: &[&'s str]) -> Result<Vec<Placed<'s>>, &'st
         Class::Right => 1,
         _ => 2,
     });
-    Ok(signs.iter().zip(levels).map(placed).collect())
+    Ok(levels.collect())
 }
 
 /// What each sign becomes: `Left`, `Right`, or a digit of one of the two kinds.
@@ -251,17 +249,18 @@ fn brackets(signs: &[&str]) -> Vec<Option<usize>> {
     pairs
 }
 
-/// The signs of a line from left to right (L2): from the highest level down each run of signs of at least that level is
-/// turned.
-pub(super) fn from_left<'s>(line: &[Placed<'s>]) -> Vec<Placed<'s>> {
-    let mut line = line.to_vec();
-    let highest = line.iter().map(|sign| sign.level).max().unwrap_or(0);
+/// The numbers of the runs of a line from left to right, by their levels (L2): from the highest level down those that
+/// stand side by side and have at least that level are turned.
+pub(super) fn from_left(levels: &[u8]) -> Vec<usize> {
+    let mut runs: Vec<usize> = (0..levels.len()).collect();
+    let highest = levels.iter().max().copied().unwrap_or(0);
     for least in (1..=highest).rev() {
-        for run in line.chunk_by_mut(|a, b| (a.level >= least) == (b.level >= least)) {
-            if run[0].level >= least {
-                run.reverse();
+        let is_turned = |run: usize| levels[run] >= least;
+        for runs in runs.chunk_by_mut(|&a, &b| is_turned(a) == is_turned(b)) {
+            if is_turned(runs[0]) {
+                runs.reverse();
             }
         }
     }
-    line
+    runs
 }

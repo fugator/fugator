@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 use std::{env, fs, io, thread};
 
+use fugator::typeface::Faces;
 use fugator::{Outcome, Program, Recording, Size, run_each};
 
 /// How often each program runs.
@@ -98,7 +99,7 @@ fn a_tick(text: &str) -> Result<f64, String> {
     let program = Program { text, size: SIZE };
     let recording = Recording::of_block(text, FIRST + COUNTED);
     let mut ends = Vec::with_capacity(FIRST + COUNTED);
-    let outcome = run_each(&program, &recording, None, &mut |tick| {
+    let outcome = run_each(&program, &Faces::default(), &recording, None, &mut |tick| {
         // To give back what a tick holds belongs to its time.
         drop(tick);
         ends.push(Instant::now());
