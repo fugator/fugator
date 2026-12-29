@@ -1,11 +1,12 @@
 # engine/window
 
-The part of the engine that opens a window ([ADR-0153](../../docs/decisions/ADR-0153.md)), and the only one that
-depends on egui, egui-winit and winit ([ADR-0154](../../docs/decisions/ADR-0154.md)) and on egui_tiles
+The part of the engine that opens a window ([ADR-0153](../../docs/decisions/ADR-0153.md)), and the only one that depends
+on egui, egui-winit and winit ([ADR-0154](../../docs/decisions/ADR-0154.md)) and on egui_tiles
 ([ADR-0163](../../docs/decisions/ADR-0163.md)). It shows the picture of a program while it performs, and beside it the
-Controls, triggers and lists of cues with which one plays it, the graph of its text and the text itself. Its rasters a
-GPU computes ([../gpu/](../gpu/README.md)), and its pictures, films, sounds and fonts [../media/](../media/README.md)
-reads and plays, whose crates nothing here uses. Painting comes after that; so far there is none.
+Controls, triggers and lists of cues with which one plays it, the graph of its text, the text itself, and a log of what
+was told. Its rasters a GPU computes ([../gpu/](../gpu/README.md)), and its pictures, films, sounds and fonts
+[../media/](../media/README.md) reads and plays, whose crates nothing here uses. Painting comes after that; so far there
+is none.
 
 It is a workspace of its own with its own `Cargo.lock`, so the engine in the folder above and the parts for the GPU
 and for pictures, films and sound build without it.
@@ -22,6 +23,7 @@ src/sheet/          the wires that one draws in it, the list of new nodes, the p
 src/text.rs         the text of the program, in which one types
 src/text/           a file of it: what is typed there and not sent yet, and how that and a change of others become one;
                     the list of words below the cursor, and the line that finds and replaces
+src/log.rs          what was told of the program, in its order; src/log/view.rs shows it and chooses among it
 src/listed.rs       how a node stands in a list, in the graph and in the text
 src/texts.rs        the sentences that explain findings and nodes, which stand in ../../docs/texts/ and not here
 src/areas.rs        its areas, and where one has put them
@@ -34,6 +36,7 @@ src/light.rs        the light of a picture, made into the numbers of a screen by
 src/fonts.rs        the fonts, which are those of the computer
 src/report.rs       what went wrong, told where nobody reads standard error
 tests/desk.rs       a mouse and keys at the desk, and the lines that come out
+tests/log.rs        what was told stands in the log, and one chooses among it
 tests/keys.rs       the names of the keys, and what is typed with them
 tests/sheet/        a mouse and a trackpad over the graph
 tests/texts.rs      that something is explained about each finding and each node, and that its example performs
@@ -227,21 +230,22 @@ cannot be written, which the window tries again every two seconds. Whoever gives
 that node placed anew, and the others where they were; only where there is no room for its new name between them, what
 follows goes down or aside.
 
-**The graph, the text, the picture and the Controls** are areas that one moves (ADR-0163). One takes an area by its tab, or all
-that lie over each other by the bar beside their tabs, and lets go at an edge of another area, so that it lies beside
-it, above or below, or in its middle or among its tabs, so that both lie over each other and a click brings each to the
-front. The line between two areas moves, too. No area can be closed. One that has nothing to show, as the Controls of a
-program without any, is not seen meanwhile and comes back where it was, in front if it was there. A window begins with
-the graph above the text in its left half and the picture above the Controls in the right one; when the window becomes
-larger, each area grows with it.
+**The graph, the text, the picture, the Controls and the log** are areas that one moves (ADR-0163). One takes an area by
+its tab, or all that lie over each other by the bar beside their tabs, and lets go at an edge of another area, so that
+it lies beside it, above or below, or in its middle or among its tabs, so that both lie over each other and a click
+brings each to the front. The line between two areas moves, too. No area can be closed. One that has nothing to show, as
+the Controls of a program without any, is not seen meanwhile and comes back where it was, in front if it was there. A
+window begins with the graph above the text in its left half and the picture above the Controls in the right one, and
+the log lies behind these; when the window becomes larger, each area grows with it.
 
-Where the areas are belongs to the window and not to a program, so they stay when another one is opened, and also
-after a restart: as soon as one has let go of an area, that is kept in the file `fugator/areas.txt` where the system
-has the settings of programs (`%APPDATA%` with Windows, `~/Library/Application Support` with macOS, else
-`$XDG_CONFIG_HOME` or `~/.config`). The button "areas as at first" in the lowest line, which is there once something
-was moved, brings back the beginning and removes the file. A file that this window does not understand counts as none
-and stays as it is until something is moved, as a later version may have written it. In one from before there was a
-graph, the graph comes to the left of what it says, and where there was no text yet, that lies behind the graph.
+Where the areas are belongs to the window and not to a program, so they stay when another one is opened, and also after
+a restart: as soon as one has let go of an area, that is kept in the file `fugator/areas.txt` where the system has the
+settings of programs (`%APPDATA%` with Windows, `~/Library/Application Support` with macOS, else `$XDG_CONFIG_HOME` or
+`~/.config`). The button "areas as at first" in the lowest line, which is there once something was moved, brings back
+the beginning and removes the file. A file that this window does not understand counts as none and stays as it is until
+something is moved, as a later version may have written it. In one from before there was a graph, the graph comes to the
+left of what it says, where there was no text yet, that lies behind the graph, and where there was no log, that lies
+behind the Controls.
 
 **F11** makes the picture fill the screen on which the window is, without the pointer, and F11 brings everything back to
 where it was; Escape does the latter too, unless the program takes that key.
@@ -308,13 +312,29 @@ finding, or on the reason why the program before plays on, leads to its line in 
 the graph, and to the node there, unless the graph is still that of the text before; a file that only the new version
 has is not there yet. The name of a file with an error is red while another one is open.
 
+**The log** keeps what was told since the program was opened, also what holds no more: the findings of each version that
+the one before did not have, when a version began to perform or why it does not, how it was with each device and what it
+delivered, the lines that were taken or refused, and what the program sent. Each row says the time and where it comes
+from, such as a file, a device, a Control or the target of a `send`; more stands there under the mouse, such as the tick.
+The newest stands below and stays in sight until one goes up. One chooses with the buttons of the kinds, of which one or
+several can be on, with the list of where it comes from or a click on that in a row, and with words, all of which are to
+stand in the row, and none of those behind a `-`. "show all" brings everything back, and "empty" forgets all rows. A
+click on a row that has a place in the program, such as a finding, leads to that line of the text.
+
+What comes with nearly every tick, such as the value for a lamp or a slider that moves, has a row for each of its first
+ten values and then one for all that follow, with the last value and their number; after a pause of a quarter of a
+second it begins anew. What is told only once, such as an address of a device that the program does not take, always has
+a row of its own. Ticks that are late share a row from the first one on. Of each kind the last thousand rows stay, so a
+long show does not fill the memory, and many lines push out no error. The log is that of one program: when another one
+is opened, it is empty.
+
 **A finding says in words** what is wrong and, once for each code, what one can do about it; its code stands beside that.
-So do its line in the text and its node in the graph, without the second part. In the list of new nodes, and in that of
-words below the cursor, the marked node of the library has a sentence and an example, and in the first one a word of the
-sentence finds it, too. None of these sentences stands here: they are the files of `../../docs/texts/` (ADR-0191), in
-German, and a build takes them in. Files of the same names in a folder `texte` beside the program go before them, entry
-by entry; they are read when the window opens. Two reasons to stop have words as well, a name that nobody knows and
-something that would get lost; all others stand there as the engine says them.
+So do its line in the text, its node in the graph and its row in the log, without the second part. In the list of new
+nodes, and in that of words below the cursor, the marked node of the library has a sentence and an example, and in the
+first one a word of the sentence finds it, too. None of these sentences stands here: they are the files of
+`../../docs/texts/` (ADR-0191), in German, and a build takes them in. Files of the same names in a folder `texte` beside
+the program go before them, entry by entry; they are read when the window opens. Two reasons to stop have words as well,
+a name that nobody knows and something that would get lost; all others stand there as the engine says them.
 
 ## How it is built
 
@@ -354,5 +374,6 @@ the last change that came from outside.
 In the graph: deleting a node, and typing its values and any name. In the list of nodes: effects such as `send` and
 `output`, forms with branches or names of their own such as `match`, `cond` and `let`, a node into a wire through the
 edge of a region, and the first node of a file that has none. Of a program that the engine does not know as a whole the
-list holds everything, also for a wire. Beside the graph painting with mouse or pen, a window of its own for a projector
-or for an area on a second screen, and a view of a list of cues that says which one is active.
+list holds everything, also for a wire. Beside the graph painting with mouse or pen, a log that is kept in a file, a
+window of its own for a projector or for an area on a second screen, and a view of a list of cues that says which one is
+active.
