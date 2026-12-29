@@ -667,6 +667,12 @@ pub(crate) struct Way {
     others: Vec<(usize, Option<Value>)>,
 }
 
+/// What a node leaves for the next sample: where it lies, when, what it is, and where its parts stand.
+type Leaves = (At, When, Wrote, Vec<(u32, Kind)>);
+
+/// A step that writes down what is there from the next sample on.
+type Update = Box<dyn Fn(&mut Writer)>;
+
 /// Writes the small steps down.
 struct Writer {
     row: Row,
@@ -996,7 +1002,7 @@ impl Way {
         // Of each note how many of the steps that it gives are taken.
         let (_, notes) = ready.kernel.gives();
         let mut taken = vec![0; notes.len()];
-        let mut what: Vec<(At, When, Wrote, Vec<(u32, Kind)>)> = Vec::new();
+        let mut what: Vec<Leaves> = Vec::new();
         for of in after {
             let note = &notes[of.note];
             let mut when = needed[&note.mark];
@@ -1073,12 +1079,12 @@ impl Way {
     /// What each sample leaves: first where state is taken away, then the rest.
     fn lay_out(
         &mut self,
-        what: Vec<(At, When, Wrote, Vec<(u32, Kind)>)>,
+        what: Vec<Leaves>,
         writer: &mut Writer,
         walk: &Walk<'_, '_, '_>,
     ) -> Result<(), &'static str> {
         let mut resets = Vec::new();
-        let mut updates: Vec<Box<dyn Fn(&mut Writer)>> = Vec::new();
+        let mut updates: Vec<Update> = Vec::new();
         for (at, when, wrote, parts) in what {
             match wrote {
                 Wrote::Reset => {
