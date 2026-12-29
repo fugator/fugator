@@ -9,13 +9,16 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 
 use super::{Carried, Module, Sort, View, Within, Words};
-use super::{entries, is_a_declaration, is_prefixed, without_fields, written};
-use crate::meaning::{Meaning, Meanings, before_the_point, defines_an_operator};
+use super::{Sight, is_a_declaration, is_asking, is_prefixed};
+use super::{without_a_prefix, without_fields, written};
+use crate::desk::{Board, What};
+use crate::leaf::{self, Kind};
+use crate::meaning::{Meaning, Meanings, Slot, before_the_point, defines_an_operator};
 use crate::native::DEFNATIVE;
 use crate::read::{self, Tree};
 
 /// The forms in a declaration that give a part of it a name.
-const PARTS: [&str; 3] = ["Track", "Marker", "Preset"];
+const PARTS: [&str; 4] = ["Track", "Marker", "Preset", "Cue"];
 
 /// A name in a word of a text, and where the text gives it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -99,6 +102,12 @@ impl<'a> Given<'a> {
     }
 }
 
+/// Whether a definition of another module that this word means is one that a `use` brings, so also where one of a module that
+/// is not there leaves it open what a word means (MOD-52).
+fn sees(sight: &Sight<'_>, word: &str) -> bool {
+    is_prefixed(word) || sight.brought.contains_key(without_fields(word))
+}
+
 struct Links<'v, 't, 'a> {
     view: &'v View<'t, 'a>,
     /// The names of the own signs, whose calls only types tell from those of the library (SIGN-02).
@@ -118,6 +127,7 @@ impl<'t, 'a> Links<'_, 't, 'a> {
     /// form binds goes before a definition, and what a form reads is no name of them.
     fn of_a_module(&mut self, number: usize) {
         let m = self.all[number];
+        let tree = self.tree();
         let sight = self.view.sight(m, &self.all, true);
         let within = Within {
             view: self.view,
@@ -132,22 +142,41 @@ impl<'t, 'a> Links<'_, 't, 'a> {
         for &form in &m.forms {
             within.write(form, Some(&unique), &mut words);
         }
-        let is_seen = |node: &usize| !words.unseen.contains_key(node);
-        for (&node, name) in words.written.iter().filter(|(node, _)| is_seen(node)) {
-            if let Some(to) = self.definition(name) {
+        let alone = tree.only(&m.forms.iter().copied().collect());
+        let meanings = Meanings::of(&alone);
+        // What a declaration names itself, also where a definition has the same name.
+        let own = m.forms.iter();
+        let own: HashSet<usize> = own
+            .flat_map(|&form| self.view.named_by_itself(form))
+            .collect();
+        for (&node, name) in &words.written {
+            let is_it = !words.unseen.contains_key(&node) && !own.contains(&node);
+            if let Some((module, to)) = self.definition(name).filter(|_| is_it)
+                && (module == number || sees(&sight, tree.leaf(node).unwrap_or_default()))
+                && !self.is_a_word_alone(&meanings, node)
+            {
                 self.name(node, to);
             }
         }
-        self.bound(m);
-        let own = m.carried.iter().chain(&m.nested);
-        own.for_each(|of| self.name(of.node, of.node));
-        for &node in words.named.iter().filter(|node| is_seen(node)) {
-            let word = self.tree().leaf(node).unwrap_or_default();
+        for node in m.forms.iter().flat_map(|&form| form..tree.end(form)) {
+            // No form binds a name with a prefix (MOD-24).
+            if !own.contains(&node) && !tree.leaf(node).is_some_and(is_prefixed) {
+                self.bound(&meanings, node);
+            }
+        }
+        let given = m.carried.iter().chain(&m.nested);
+        given.for_each(|of| self.name(of.node, of.node));
+        for node in self.asked(m, &meanings, words.named) {
+            let word = tree.leaf(node).unwrap_or_default();
             let prefixed = word.split_once('/').filter(|_| is_prefixed(word));
             let name = without_fields(prefixed.map_or(word, |of| of.1));
             let module = match prefixed {
-                Some((prefix, _)) => sight.prefixed.get(prefix).copied().flatten(),
-                None => self.declaring(number, name),
+                Some((prefix, _)) => {
+                    let module = sight.prefixed.get(prefix).copied().flatten();
+                    module.filter(|&k| sight.chooses(prefix, name) && self.all[k].shows(name))
+                }
+                None if sight.unique.contains(name) => self.declaring(number, name),
+                None => None,
             };
             let to = module.and_then(|k| self.given[k].unique.get(name).copied());
             if let Some(to) = to {
@@ -159,19 +188,34 @@ impl<'t, 'a> Links<'_, 't, 'a> {
         for &form in &m.forms {
             self.outputs(form);
             self.keywords(form);
+            self.cues(number, form);
         }
         self.modules(m);
     }
 
-    /// The definition that has this name in the program, `glow{1}`.
-    fn definition(&self, name: &str) -> Option<usize> {
+    /// The definition that has this name in the program, `glow{1}`, and the module of it.
+    fn definition(&self, name: &str) -> Option<(usize, usize)> {
         let (_, behind) = name.split_once('{')?;
         let number: usize = behind.split_once('}')?.0.parse().ok()?;
-        self.given
-            .get(number)?
-            .definitions
-            .get(written(name))
-            .copied()
+        let definitions = &self.given.get(number)?.definitions;
+        Some((number, *definitions.get(written(name))?))
+    }
+
+    /// Whether a word is a name of its own where it stands, also if a definition has the same one: a type variable
+    /// (TYPE-08), the parameter of a method or the name of a step.
+    fn is_a_word_alone(&self, meanings: &Meanings<'_, 'a>, node: usize) -> bool {
+        let tree = self.tree();
+        let name = without_a_prefix(tree.leaf(node).unwrap_or_default());
+        if meanings.slot(node) != Slot::Word || !leaf::begins_small(name) {
+            return false;
+        }
+        let tops = tree.tops();
+        let form = tops[tops.partition_point(|&top| top <= node) - 1];
+        // An instance has the names of its methods from the interface.
+        let is_a_method = tree.head(form) == Some("instance") && tree.number(node) == 0;
+        // What stands in these nobody has read any further: the values that they give can be definitions.
+        let is_unread = matches!(tree.head(form), Some("defrecord" | "defenum"));
+        !is_a_method && !is_unread && !is_a_declaration(tree, form)
     }
 
     /// The module that declares an island or something else of this name, as this one sees it.
@@ -180,28 +224,53 @@ impl<'t, 'a> Links<'_, 't, 'a> {
         modules.find(|&k| self.given[k].unique.contains_key(name))
     }
 
-    /// The names that the forms of a module bind themselves.
-    fn bound(&mut self, m: &Module<'a>) {
-        let own = self.tree().only(&m.forms.iter().copied().collect());
-        let meanings = Meanings::of(&own);
-        let nodes = m.forms.iter().flat_map(|&form| form..own.end(form));
-        for node in nodes {
-            match meanings.means(node) {
-                Meaning::Bound(to) if !self.signs.contains(&to) => self.name(node, to),
-                Meaning::Doubt => {
-                    self.found.remove(&self.name_in(node).start);
-                }
-                Meaning::Bound(_) | Meaning::Free => {}
+    /// The name that a form binds, if this word means one.
+    fn bound(&mut self, meanings: &Meanings<'_, 'a>, node: usize) {
+        match meanings.means(node) {
+            Meaning::Bound(to) if !self.signs.contains(&to) => self.name(node, to),
+            Meaning::Doubt => {
+                self.found.remove(&self.name_in(node).start);
             }
+            Meaning::Bound(_) | Meaning::Free => {}
         }
     }
 
-    /// Where the name stands in a word: behind its prefix, and before the fields of it.
+    /// Those of these words that name an island or a declaration, and the ones that a chain puts there (DEFOP-31).
+    fn asked(&self, m: &Module<'a>, meanings: &Meanings<'_, 'a>, named: Vec<usize>) -> Vec<usize> {
+        let tree = self.tree();
+        let (mut chained, mut instead) = (Vec::new(), HashSet::<usize>::new());
+        for node in m.forms.iter().flat_map(|&form| form..tree.end(form)) {
+            if let Some(&[head, first, stage, ..]) = tree.call_of(node)
+                && tree.leaf(head) == Some("|>")
+                && tree.head(stage).or(tree.leaf(stage)).is_some_and(is_asking)
+            {
+                chained.push(first);
+                instead.extend(tree.children(stage).get(1));
+            }
+        }
+        // `texture` and `audio` read what a form binds there (LINE-38).
+        let is_bound = |node: &usize| {
+            let head = tree.parent(*node).and_then(|form| tree.head(form));
+            matches!(head.map(without_a_prefix), Some("texture" | "audio"))
+                && matches!(meanings.means(*node), Meaning::Bound(to)
+                    if !self.given[m.index].definitions.values().any(|of| *of == to))
+        };
+        let named = named.into_iter().filter(|node| !instead.contains(node));
+        named
+            .chain(chained)
+            .filter(|node| !is_bound(node))
+            .collect()
+    }
+
+    /// Where the name stands in a word: behind its prefix, and before the fields of it. The name of a cue can be a number.
     fn name_in(&self, node: usize) -> Range<usize> {
         let word = self.tree().leaf(node).unwrap_or_default();
         let prefixed = word.split_once('/').filter(|_| is_prefixed(word));
         let begin = prefixed.map_or(0, |(prefix, _)| prefix.len() + 1);
-        let name = before_the_point(&word[begin..]);
+        let name = match leaf::kind(word) {
+            Kind::Number => word,
+            _ => before_the_point(&word[begin..]),
+        };
         let begin = self.tree().nodes()[node].range().start + begin;
         begin..begin + name.len()
     }
@@ -235,55 +304,75 @@ impl<'t, 'a> Links<'_, 't, 'a> {
         let Some(field) = behind.strip_prefix('.').map(before_the_point) else {
             return;
         };
-        let parts = tree.parent(to).map_or(Vec::new(), |form| self.parts(form));
-        if let Some(&part) = parts.iter().find(|&&part| tree.leaf(part) == Some(field)) {
+        let Some(form) = tree.parent(to) else {
+            return;
+        };
+        // One writes to an entry in this way, and reads one with `port`.
+        let entries = [":in", ":out"].map(|word| self.entries(form, word));
+        let mut parts = self.parts(form).into_iter().chain(entries.concat());
+        if let Some(part) = parts.find(|&part| tree.leaf(part) == Some(field)) {
             let begin = own.end + 1;
             self.link(node, begin..begin + field.len(), part);
         }
     }
 
-    /// The names that a declaration or an island gives to what stands in it.
+    /// The names that a declaration gives to what stands in it.
     fn parts(&self, form: usize) -> Vec<usize> {
         let tree = self.tree();
-        let children = tree.children(form);
         let is_a_part = |part: &&usize| tree.head(**part).is_some_and(|head| PARTS.contains(&head));
-        let parts = children.iter().filter(is_a_part);
-        let parts = parts.filter_map(|&part| tree.children(part).get(1));
-        let entries = match tree.head(form) == Some("defisland") || is_a_declaration(tree, form) {
-            true => entries(tree, children),
-            false => Vec::new(),
+        let parts = tree.children(form).iter().filter(is_a_part);
+        let names = parts.filter_map(|&part| tree.children(part).get(1).copied());
+        let is_one = |&name: &usize| {
+            let kind = tree.leaf(name).map(leaf::kind);
+            matches!(kind, Some(Kind::Name | Kind::Number))
         };
-        let entries = entries
-            .iter()
-            .filter_map(|&entry| tree.children(entry).first());
-        let names = parts.chain(entries).copied();
+        names.filter(is_one).collect()
+    }
+
+    /// The names in the vector behind this word, `:in` or `:out`, of an island or a declaration.
+    fn entries(&self, form: usize, word: &str) -> Vec<usize> {
+        let tree = self.tree();
+        if tree.head(form) != Some("defisland") && !is_a_declaration(tree, form) {
+            return Vec::new();
+        }
+        let pairs = tree.children(form).windows(2);
+        let vectors = pairs.filter(|pair| tree.leaf(pair[0]) == Some(word));
+        let entries = vectors.flat_map(|pair| tree.square(pair[1]).unwrap_or(&[]));
+        let names = entries.filter_map(|&entry| tree.children(entry).first().copied());
         names.filter(|&name| tree.name(name).is_some()).collect()
     }
 
-    /// Where the name of an island or a device stands in front of one of its entries, or behind an input that reads from it:
-    /// that one has the name of the output (PORT-01).
+    /// Where the name of an island or a device stands in front of one of its entries, an output that is read (PORT-18) or an
+    /// input to which something goes (CUE-33), or behind an input that reads from it: that one has the name of the output
+    /// (PORT-19).
     fn port(&mut self, node: usize, to: usize) {
         let tree = self.tree();
         let Some((form, around)) = tree.parent(to).zip(tree.parent(node)) else {
             return;
         };
-        let (beside, k) = (tree.children(around), tree.number(node));
-        let of_it = match k
-            .checked_sub(1)
-            .and_then(|before| tree.leaf(beside[before]))
+        let (mut call, mut k) = (tree.children(around).to_vec(), tree.number(node));
+        if let &[head, first, stage, ..] = &call[..]
+            && tree.leaf(head) == Some("|>")
+            && node == first
         {
-            Some("port") => beside.get(2),
+            call = tree.children(stage).to_vec();
+            call.insert(call.len().min(1), first);
+            k = 1;
+        }
+        let before = k.checked_sub(1).and_then(|before| tree.leaf(call[before]));
+        let (of_it, word) = match before.map(without_a_prefix) {
+            Some("port") => (call.get(2), ":out"),
             // To a device goes the message alone.
-            Some("Send") if beside.len() == 4 => beside.get(2),
-            Some(":from") => beside.first(),
-            _ => None,
+            Some("Send") if call.len() == 4 => (call.get(2), ":in"),
+            Some(":from") => (call.first(), ":out"),
+            _ => return,
         };
-        let Some((&of_it, name)) = of_it.and_then(|of| Some((of, tree.name(*of)?))) else {
+        let Some((of_it, name)) = of_it.and_then(|&of| Some((of, tree.name(of)?))) else {
             return;
         };
-        let parts = self.parts(form).into_iter();
-        if let Some(part) = parts.rev().find(|&of| tree.leaf(of) == Some(name)) {
-            self.name(of_it, part);
+        let entries = self.entries(form, word).into_iter();
+        if let Some(entry) = entries.rev().find(|&of| tree.leaf(of) == Some(name)) {
+            self.name(of_it, entry);
         }
     }
 
@@ -291,11 +380,7 @@ impl<'t, 'a> Links<'_, 't, 'a> {
     fn outputs(&mut self, form: usize) {
         let tree = self.tree();
         if tree.head(form) == Some("defisland") {
-            let pairs = tree.children(form).windows(2);
-            let outputs = pairs.filter(|pair| tree.leaf(pair[0]) == Some(":out"));
-            let outputs = outputs.flat_map(|pair| tree.square(pair[1]).unwrap_or(&[]));
-            let outputs = outputs.filter_map(|&entry| tree.children(entry).first());
-            let outputs: Vec<usize> = outputs.copied().collect();
+            let outputs = self.entries(form, ":out");
             for call in (form..tree.end(form)).filter_map(|node| tree.call_of(node)) {
                 for goal in self.view.goals(call) {
                     let name = tree.name(goal);
@@ -306,10 +391,43 @@ impl<'t, 'a> Links<'_, 't, 'a> {
                 }
             }
         }
-        for name in self.parts(form) {
+        let entries = [":in", ":out"].map(|word| self.entries(form, word));
+        for name in self.parts(form).into_iter().chain(entries.concat()) {
             let at = self.name_in(name).start;
             if !self.found.contains_key(&at) {
                 self.name(name, name);
+            }
+        }
+    }
+
+    /// What a list of cues and what stands in it name by itself: a preset, which holds in the whole program (CUE-07), and a cue
+    /// of a list (CUE-08).
+    fn cues(&mut self, number: usize, form: usize) {
+        let tree = self.tree();
+        let mut board = Board::default();
+        board.add(tree, form);
+        let mut named = Vec::new();
+        for word in board.cues().filter_map(|cue| cue.recall) {
+            let modules = std::iter::once(self.all[number]).chain(self.all.iter().copied());
+            let forms = modules.flat_map(|m| m.forms.iter().copied());
+            let presets = forms.filter(|&form| tree.head(form) == Some("Presets"));
+            named.push((word, presets.flat_map(|form| self.parts(form)).collect()));
+        }
+        for action in board.actions() {
+            if let What::Go {
+                list,
+                cue: Some(cue),
+            } = action.what
+                && let Some(&(_, to)) = self.found.get(&self.name_in(list).start)
+                && let Some(list) = tree.parent(to)
+            {
+                named.push((cue, self.parts(list)));
+            }
+        }
+        for (word, parts) in named {
+            let mut parts = parts.into_iter();
+            if let Some(part) = parts.find(|&part| tree.leaf(part) == tree.leaf(word)) {
+                self.name(word, part);
             }
         }
     }
@@ -383,13 +501,16 @@ impl<'t, 'a> Links<'_, 't, 'a> {
     fn modules(&mut self, m: &Module<'a>) {
         let tree = self.tree();
         let heads: Vec<Option<usize>> = (self.all.iter())
-            .map(|m| tree.children(m.head?).get(1).copied())
+            .map(|m| {
+                let name = tree.children(m.head?).get(1).copied();
+                name.filter(|&name| tree.leaf(name).is_some())
+            })
             .collect();
         let own = heads[m.index].into_iter().map(|name| (name, name));
         let uses = m
             .uses
             .iter()
-            .flat_map(|used| tree.children(used.node).iter().skip(1));
+            .flat_map(|used| &tree.children(used.node)[1..1 + used.modules.len()]);
         let used = uses.filter_map(|&word| {
             let name = tree.leaf(word)?;
             let is_it = |of: &&&Module<'_>| of.name == Some(name);
@@ -417,7 +538,8 @@ impl<'t, 'a> Links<'_, 't, 'a> {
             .into_iter()
             .flatten()
             .filter(|of| of.0 == ":private");
-        names.extend(private.map(|(_, vector)| (vector, m.index)));
+        // A module names there what it has itself, and others only what they can see of it (MOD-26).
+        names.extend(private.map(|(_, vector)| (vector, m, true)));
         for used in &m.uses {
             let of_these = self
                 .all
@@ -426,15 +548,18 @@ impl<'t, 'a> Links<'_, 't, 'a> {
             let only = used.option(":only");
             names.extend(
                 only.into_iter()
-                    .flat_map(|vector| of_these.clone().map(move |of| (vector, of.index))),
+                    .flat_map(|vector| of_these.clone().map(move |of| (vector, *of, false))),
             );
         }
-        for (vector, module) in names {
+        for (vector, module, is_own) in names {
             for &node in tree.children(vector) {
-                let given = &self.given[module];
+                let given = &self.given[module.index];
                 let name = tree.leaf(node).unwrap_or_default();
-                let to = given.definitions.get(name).or(given.unique.get(name));
-                if let Some(&to) = to {
+                let definition = given.definitions.get(name);
+                let definition = definition.filter(|_| is_own || module.public(name).is_some());
+                let unique = given.unique.get(name);
+                let unique = unique.filter(|_| is_own || module.shows(name));
+                if let Some(&to) = definition.or(unique) {
                     self.name(node, to);
                 }
             }

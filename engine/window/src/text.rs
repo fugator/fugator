@@ -35,10 +35,10 @@ use find::{Does, Find};
 use lines::{Counts, hunks, moved};
 use list::{Heard, List, Picked};
 use page::Page;
-use ways::{Way, Ways};
+use ways::{Step, Way, Ways};
 
 /// What the area says of a word that it knows nothing about, behind that one.
-pub const NOWHERE: &str = "no place in the program gives this name.";
+pub const NOWHERE: &str = "no place that is seen from here gives this name.";
 
 /// The buttons with which one says what counts in the same place, beside [`TORN`].
 pub const TAKES: &str = "take the file there";
@@ -226,23 +226,31 @@ impl Text {
     /// of it.
     fn goes_the_way(&mut self, context: &Context) {
         let (way, project) = (self.way.take(), self.project.as_ref());
-        let Some((way, page)) = way.zip(self.pages.get(self.open)) else {
+        let Some(way) = way else {
             return;
         };
         self.field.says = None;
-        let at = match way {
+        // The text can be another one than when one asked, as others change it, too.
+        let from = match way {
             Way::Back => {
                 if let Some((k, at)) = self.ways.back(&self.pages) {
                     self.goes_on_at(k, at);
                 }
                 return;
             }
-            Way::From(at) => at,
+            Way::From(step) => step.by_now(&self.pages),
         };
+        let Some((own, at)) = from else {
+            return;
+        };
+        let page = &self.pages[own];
         let there = project.and_then(|of| ways::definition(of, &self.pages, page, at));
         if let Some((k, to)) = there {
-            self.ways.leaves(page, at);
-            self.goes_on_at(k, to);
+            // Whoever is at the place itself does not leave it.
+            if k != own || at < to.start || at > to.end {
+                self.ways.leaves(Step::at(page, at));
+            }
+            self.goes_on_at(k, to.start);
             return;
         }
         let pieces = pieces(&page.text);
@@ -317,7 +325,7 @@ impl Text {
             let key = |of: &KeyboardShortcut| ui.input_mut(|input| input.consume_shortcut(of));
             if key(&DEFINES) {
                 let at = chosen(ui.ctx(), id(page), &page.text);
-                self.way = at.map(|of| Way::From(of.end));
+                self.way = at.map(|of| Way::From(Step::at(page, of.end)));
             } else if key(&RETURNS) {
                 self.way = Some(Way::Back);
             }
@@ -353,7 +361,7 @@ impl Text {
             let keys = ui.ctx().format_shortcut(&DEFINES);
             if to_it.on_hover_text(keys).clicked() {
                 let at = chosen(ui.ctx(), id(page), &page.text);
-                self.way = at.map(|of| Way::From(of.end));
+                self.way = at.map(|of| Way::From(Step::at(page, of.end)));
             }
             let back = ui.add_enabled(!self.ways.is_empty(), egui::Button::new(BACK));
             let keys = ui.ctx().format_shortcut(&RETURNS);
@@ -412,7 +420,7 @@ impl Text {
             self.goes_there = false;
             self.field.says = None;
             if ui.input(|input| input.modifiers.command) {
-                self.way = Some(Way::From(at));
+                self.way = Some(Way::From(Step::at(page, at)));
             }
         }
         if self.way.is_some() {

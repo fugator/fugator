@@ -22,18 +22,33 @@ pub const BACK: &str = "back";
 const STEPS: usize = 100;
 
 /// Where one wants to go.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Way {
     /// To the place that gives the name here.
-    From(usize),
+    From(Step),
     Back,
 }
 
-/// A place in the text of a file, as that was when one left it.
-struct Step {
+/// A place in the text of a file, as that was when one was there.
+pub(super) struct Step {
     file: String,
     text: String,
     at: usize,
+}
+
+impl Step {
+    pub fn at(page: &Page, at: usize) -> Step {
+        Step {
+            file: page.name.clone(),
+            text: page.text.clone(),
+            at,
+        }
+    }
+
+    /// The number of that file, and where the place is by now, as lines come and go. None where the file is gone.
+    pub fn by_now(&self, pages: &[Page]) -> Option<(usize, usize)> {
+        let k = pages.iter().position(|of| of.name == self.file)?;
+        Some((k, moved(&hunks(&self.text, &pages[k].text), self.at)))
+    }
 }
 
 /// The places from which one has gone, the last one last.
@@ -46,24 +61,19 @@ impl Ways {
     }
 
     /// One leaves this place.
-    pub fn leaves(&mut self, page: &Page, at: usize) {
+    pub fn leaves(&mut self, step: Step) {
         if self.0.len() == STEPS {
             self.0.remove(0);
         }
-        self.0.push(Step {
-            file: page.name.clone(),
-            text: page.text.clone(),
-            at,
-        });
+        self.0.push(step);
     }
 
     /// The number of the file from which one has gone last, and where that place is by now. A file that is gone is passed
     /// over.
     pub fn back(&mut self, pages: &[Page]) -> Option<(usize, usize)> {
         while let Some(step) = self.0.pop() {
-            if let Some(k) = pages.iter().position(|of| of.name == step.file) {
-                let at = moved(&hunks(&step.text, &pages[k].text), step.at);
-                return Some((k, at));
+            if let Some(there) = step.by_now(pages) {
+                return Some(there);
             }
         }
         None
@@ -77,13 +87,13 @@ pub(super) fn definition(
     pages: &[Page],
     page: &Page,
     at: usize,
-) -> Option<(usize, usize)> {
+) -> Option<(usize, Range<usize>)> {
     let number = |name: &str| pages.iter().position(|of| of.name == name);
     let typed = project.with_texts(|name| Some(&pages[number(name)?].text));
     if let Some((links, of)) = typed.and_then(|of| Some((links(of.written())?, of))) {
         let link = link_at(&links, of.written_at(&page.name, at)?)?;
         let (file, to) = of.placed(link.to.clone())?;
-        return Some((number(&file.name)?, to.start));
+        return Some((number(&file.name)?, to));
     }
     let links = links(project.written())?;
     let from = page.marked(at).piece.start;
@@ -96,6 +106,5 @@ pub(super) fn definition(
     // A word that somebody has typed since is none of the program.
     let (_, word) = there(&link.word)?;
     let is_it = word.start <= at && at <= word.end;
-    let (k, to) = there(&link.to).filter(|_| is_it)?;
-    Some((k, to.start))
+    there(&link.to).filter(|_| is_it)
 }

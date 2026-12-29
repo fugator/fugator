@@ -1529,6 +1529,25 @@ fn with_two_files(name: &str) -> (Folder, Field) {
     (folder, field)
 }
 
+/// One clicks with the key held while the file becomes a shorter one.
+#[test]
+fn the_text_changes_on_the_way() {
+    let short = "(let [a 1.0] a)\n";
+    let long = format!("{short}{}(let [ende 1.0] ende)\n", "; ä\n".repeat(20));
+    let folder = Folder::of("changes", &[("a.fuga", &long)]);
+    // It looks at its files not in each frame, so one of these comes between the click and what follows it.
+    for frames in 0..16 {
+        folder.writes("a.fuga", &long);
+        let mut field = Field::of(&folder.project("a.fuga"));
+        let at = field.place("ende)").center();
+        folder.writes("a.fuga", short);
+        (0..frames).for_each(|_| field.frame(Vec::new()));
+        field.clicks_with(Modifiers::COMMAND, at);
+        field.rests();
+        assert_eq!(field.text(), short);
+    }
+}
+
 /// From a call one goes to its operator in another file, from there to the next one, and back in as many steps.
 #[test]
 fn one_goes_to_a_definition_and_back() {
@@ -1539,6 +1558,8 @@ fn one_goes_to_a_definition_and_back() {
     goes(&mut field);
     assert_eq!(field.text(), TON);
     field.goes_before("eise x)");
+    goes(&mut field);
+    // Whoever is at the place itself does not leave it, so that is no step.
     goes(&mut field);
     returns(&mut field);
     field.types("1");
@@ -1628,6 +1649,19 @@ fn a_name_of_the_library_says_what_it_is() {
     assert!(field.says(&format!("use: {NOWHERE}")));
     field.goes_before("x y)");
     assert!(!field.says(NOWHERE));
+}
+
+/// Of a name that only its own module sees it says no more than that.
+#[test]
+fn a_name_that_is_not_seen_says_so() {
+    let ton = TON.replace("(module ton)", "(module ton :private [laut])");
+    let folder = Folder::of("unseen", &[("show.fuga", SHOW), ("ton.fuga", &ton)]);
+    let mut field = Field::of(&folder.project("show.fuga"));
+    field.learns();
+    field.goes_before("aut (+");
+    field.presses(Modifiers::NONE, Key::F12);
+    assert!(field.says(&format!("laut: {NOWHERE}")));
+    assert_eq!(field.text(), SHOW);
 }
 
 /// The graph follows to the node of the definition, as with a click.
