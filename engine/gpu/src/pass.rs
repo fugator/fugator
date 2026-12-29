@@ -105,7 +105,7 @@ impl Card {
             pass.set_bind_group(0, &group, &[]);
             pass.dispatch_workgroups(across, down, 1);
         })?;
-        self.is_filled(head.size() + if is_filled { there.size() } else { 0 });
+        self.is_filled(head.size() + if is_filled { there.size() } else { 0 })?;
         let of_all = || said.words.get().expect("the device has done it").clone();
         if pass.stay {
             if pass.asks {

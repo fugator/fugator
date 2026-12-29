@@ -71,7 +71,7 @@ pub(crate) fn unpacked(card: &Arc<Card>, numbers: &[u16]) -> Result<Words, Error
         pass.set_bind_group(0, &group, &[]);
         pass.dispatch_workgroups(across, down, 1);
     })?;
-    card.is_filled(halves.size());
+    card.is_filled(halves.size())?;
     Ok(Words { there: words, said })
 }
 

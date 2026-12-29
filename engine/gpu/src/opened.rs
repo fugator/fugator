@@ -162,3 +162,37 @@ impl There for ToldThere {
         self.there.as_any()
     }
 }
+
+/// It tells why a GPU is gone, to whoever reads texels and at the end of a tick in which nobody does.
+#[test]
+fn it_tells_why_a_gpu_is_gone() {
+    use std::cell::RefCell;
+
+    use crate::gpu::{Then, finds_no_memory, ticks};
+    thread_local! {
+        static LINES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    }
+    let ends = |body: &str, goes: fn(&Gpu)| {
+        for gpu in Gpu::all() {
+            let gpu = gpu.unwrap();
+            let teller = Teller {
+                name: gpu.name().into(),
+                tell: |line| LINES.with_borrow_mut(|lines| lines.push(line.to_string())),
+            };
+            let begins = format!("lost     {}: ", gpu.name());
+            let goes = move |told: &mut Told, kept: Kept| {
+                goes(&told.gpu);
+                Some(kept)
+            };
+            let [given, _] = ticks(1, body, &mut Then(Told { gpu, teller }, goes));
+            assert!(matches!(given, fugator::Outcome::Stop { .. }), "{given:?}");
+            let lines = LINES.take();
+            let is_told = |line: &String| line.len() > begins.len() && line.starts_with(&begins);
+            assert!(!lines.is_empty() && lines.iter().all(is_told), "{lines:?}");
+        }
+    };
+    let texels = "(generate (rel 1.0) (fn [p] p.uv.x))";
+    ends(texels, finds_no_memory);
+    let nobody_reads = format!("(let [r {texels} s (prev r r)] (size-of s))");
+    ends(&nobody_reads, Gpu::destroy);
+}

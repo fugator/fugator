@@ -35,7 +35,8 @@ pub(crate) struct Card {
 struct Waiting {
     /// The passes and copies, in their order.
     work: Option<wgpu::CommandEncoder>,
-    /// How many bytes the buffers have that the queue fills before any of this work begins.
+    /// How many passes these are, and how many bytes the buffers have that the queue fills before any of them begins.
+    passes: usize,
     filled: u64,
     /// What passes say, also those of work that went already, for the next time that the CPU waits.
     said: Vec<Told>,
@@ -64,8 +65,13 @@ impl Drop for Told {
     }
 }
 
-/// Where the buffers that the queue fills for work that waits have more bytes than these, that goes, and nobody waits for it.
+/// Where more passes wait than these, or the buffers that the queue fills for them have more bytes, they go, and nobody waits
+/// for them. Each holds some buffers until then.
+const MOST_PASSES: usize = 1 << 8;
 const MOST_FILLED: u64 = 1 << 26;
+
+/// Where more passes have said something that nobody has heard yet, the CPU waits, as each holds a buffer until then.
+const MOST_SAID: usize = 1 << 12;
 
 /// So many bytes of several rasters come back together at most.
 const MOST_AT_ONCE: u64 = 1 << 28;
@@ -453,35 +459,42 @@ impl Card {
             words: OnceLock::new(),
             is_gone: AtomicBool::new(false),
         });
-        self.waiting().said.push(Told {
+        let mut waiting = self.waiting();
+        waiting.passes += 1;
+        waiting.said.push(Told {
             there,
             said: Arc::clone(&said),
         });
         Ok(said)
     }
 
-    /// The queue fills buffers of so many bytes for the work that waits. Where they are many by now, it goes, so that the
-    /// queue can fill the same ones again.
-    pub(crate) fn is_filled(&self, bytes: u64) {
-        let all = {
-            let filled = &mut self.waiting().filled;
-            *filled += bytes;
-            *filled
+    /// The queue fills buffers of so many bytes for the work that waits. Where that is much by now, it goes, so that what comes
+    /// next can have the same buffers again.
+    pub(crate) fn is_filled(self: &Arc<Card>, bytes: u64) -> Result<(), Error> {
+        let (is_much, is_unheard) = {
+            let waiting = &mut *self.waiting();
+            waiting.filled += bytes;
+            let is_much = waiting.passes > MOST_PASSES || waiting.filled > MOST_FILLED;
+            (is_much, waiting.said.len() > MOST_SAID)
         };
-        if all > MOST_FILLED {
+        if is_unheard {
+            return self.answer(&[], |_| ());
+        }
+        if is_much {
             self.hand_over();
         }
+        Ok(())
     }
 
     /// Gives the device the work that waits, if there is any, and does not wait for it.
-    fn hand_over(&self) {
-        let Waiting { work, filled, .. } = &mut *self.waiting();
-        let Some(work) = work.take() else {
+    pub(crate) fn hand_over(&self) {
+        let mut waiting = self.waiting();
+        let Some(work) = waiting.work.take() else {
             return;
         };
+        (waiting.passes, waiting.filled) = (0, 0);
         self.queue.submit([work.finish()]);
         self.counts().handed_over += 1;
-        *filled = 0;
     }
 
     /// Lets the device do all work that waits and then gives what lies in these buffers from these words on, so many of
@@ -554,6 +567,12 @@ impl Card {
         Ok(taken)
     }
 
+    /// How many passes have said something that nobody has heard yet.
+    #[cfg(test)]
+    pub(crate) fn unheard(&self) -> usize {
+        self.waiting().said.len()
+    }
+
     /// Forgets the work that waits. Whoever asks what one of its passes says hears that it is gone.
     fn forget(&self) {
         let gone = std::mem::take(&mut *self.waiting());
@@ -569,11 +588,11 @@ impl Card {
     /// Asks the device for something, unless it is gone or goes meanwhile. Where memory runs out, what was
     /// asked for cannot be had, nor what waits, but the device is still there for one that asks for less.
     pub(crate) fn ask<T>(&self, work: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
-        let asked = self.ask_beside(work);
-        if let Err(Error::Lost(_)) = asked {
+        let asked = catch_unwind(AssertUnwindSafe(|| self.ask_beside(work)));
+        if matches!(asked, Err(_) | Ok(Err(Error::Lost(_)))) {
             self.forget();
         }
-        asked
+        asked.unwrap_or_else(|fault| resume_unwind(fault))
     }
 
     /// The same from another thread, for something that has nothing to do with the work that waits.
@@ -706,7 +725,9 @@ impl Words {
     /// Where they lie, for work that reads them; or that they are gone.
     pub(crate) fn buffer(&self) -> Result<&wgpu::Buffer, Error> {
         match self.are_gone() {
-            true => Err(Error::Lost("they never came".to_string())),
+            true => Err(Error::Lost(
+                "there was no memory for the work that gives them".to_string(),
+            )),
             false => Ok(&self.there),
         }
     }
@@ -783,10 +804,10 @@ impl There for OnTheCard {
             let _ = self.card.catch_up();
         }
         match said.words.get().and_then(|words| words.first()) {
-            // Whoever reads texels that are gone hears of it.
-            None | Some(0) => Beyond::Nothing,
+            Some(0) => Beyond::Nothing,
             Some(1) => Beyond::Some,
-            Some(_) => Beyond::Never,
+            // They are gone. So whoever asks looks at them, and hears it.
+            None | Some(_) => Beyond::Never,
         }
     }
 

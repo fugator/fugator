@@ -521,8 +521,8 @@ pub trait There: fmt::Debug {
         all.iter().map(|of| of.read()).collect()
     }
 
-    /// Which numbers among them are not finite. The CPU waits for that where the device has not computed them yet; of texels
-    /// that are gone it is told nothing.
+    /// Which numbers among them are not finite. The CPU waits for that where the device has not computed them yet. Texels that
+    /// are gone it takes for [`Beyond::Never`], so that whoever asks looks at them and hears that.
     fn beyond(&self) -> Beyond;
 
     /// These parts, of which these texels are the numbers of one, with others in the place of those that go; or why the

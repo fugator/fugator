@@ -622,10 +622,10 @@ fn a_program_that_finds_no_memory_stops() {
 
 /// A GPU that does this with what each kernel gives.
 #[cfg(test)]
-struct Then<F>(Gpu, F);
+pub(crate) struct Then<D, F>(pub(crate) D, pub(crate) F);
 
 #[cfg(test)]
-impl<F: FnMut(&mut Gpu, Kept) -> Option<Kept>> Device for Then<F> {
+impl<D: Device, F: FnMut(&mut D, Kept) -> Option<Kept>> Device for Then<D, F> {
     fn texels(
         &mut self,
         kernel: &kernel::Kernel,
@@ -654,20 +654,27 @@ impl<F: FnMut(&mut Gpu, Kept) -> Option<Kept>> Device for Then<F> {
     }
 }
 
-/// Three ticks, each with two kernels whose texels stay there: they divide by 0, then by 1 and 2.
+/// Runs a program on 5 by 3 texels for so many ticks, as the CPU runs it too.
 #[cfg(test)]
-fn three_ticks(device: &mut (dyn Device + 'static)) {
+pub(crate) fn ticks(
+    count: usize,
+    body: &str,
+    device: &mut (dyn Device + 'static),
+) -> [fugator::Outcome; 2] {
     use fugator::{Program, Recording, Size, run, run_on};
-    let program = "(let [t (+ (prev t 0) 1)
-                         r (generate (rel 1.0) (fn [p] (/ (float (+ p.px.x 1)) (- (float t) 1.0))))]
-                     (+ (prev r r) r))";
     let program = Program {
         size: Size::Of(5, 3),
-        ..Program::new(program)
+        ..Program::new(body)
     };
-    let three = Recording::ticks(3);
-    assert_eq!(run_on(&program, &three, device), run(&program, &three));
+    let ticks = Recording::ticks(count);
+    [run_on(&program, &ticks, device), run(&program, &ticks)]
 }
+
+/// In each tick two kernels whose texels stay there: they divide by 0, then by 1 and 2.
+#[cfg(test)]
+const DIVIDES: &str = "(let [t (+ (prev t 0) 1)
+                             r (generate (rel 1.0) (fn [p] (/ (float (+ p.px.x 1)) (- (float t) 1.0))))]
+                         (+ (prev r r) r))";
 
 /// Where memory runs out, the work that waits goes. Whoever asks for what it was to give hears that, and what comes after
 /// it is computed.
@@ -682,22 +689,48 @@ fn work_that_finds_no_memory_gives_nothing() {
             if asked.replace(asked.get() + 1) % 2 == 1 {
                 return Some(kept);
             }
-            let no_memory = || Err::<(), _>(Error::Lost("no memory".to_string()));
-            assert!(gpu.card.ask(no_memory).is_err());
+            finds_no_memory(gpu);
             for of in &kept.texels {
-                let Computed::There(there) = of else {
-                    panic!("it did not stay there");
-                };
-                assert!(there.read().is_err());
+                assert!(there(of).read().is_err());
             }
             None
         };
-        three_ticks(&mut Then(gpu.unwrap(), forgets));
-        assert_eq!(kernels.get(), 6);
+        let [given, expected] = ticks(3, DIVIDES, &mut Then(gpu.unwrap(), forgets));
+        assert_eq!((given, kernels.get()), (expected, 6));
     }
 }
 
-/// What a pass says of its texels is nothing that one before it has said in the same buffer.
+#[cfg(test)]
+pub(crate) fn finds_no_memory(gpu: &Gpu) {
+    let no_memory = || Err::<(), _>(Error::Lost("no memory".to_string()));
+    assert!(gpu.card.ask(no_memory).is_err());
+}
+
+#[cfg(test)]
+fn there(texels: &Computed) -> &Rc<dyn kernel::There> {
+    match texels {
+        Computed::There(there) => there,
+        Computed::Here(_) => panic!("they did not stay there"),
+    }
+}
+
+/// Nor does a tick go on where only what a pass says is asked for.
+#[test]
+fn a_tick_stops_that_finds_no_memory() {
+    let program = "(let [r (generate (rel 1.0) (fn [p] p.uv.x)) s (+ (prev s r) r)] (size-of s))";
+    for gpu in Gpu::all() {
+        let forgets = |gpu: &mut Gpu, kept: Kept| {
+            finds_no_memory(gpu);
+            Some(kept)
+        };
+        let [given, _] = ticks(1, program, &mut Then(gpu.unwrap(), forgets));
+        let stops = matches!(&given, fugator::Outcome::Stop { reason, .. } if reason == "lost GPU");
+        assert!(stops, "{given:?}");
+    }
+}
+
+/// What a pass says of its texels is nothing that one before it has said in the same buffer, and it is heard also where the
+/// work has gone to the device already.
 #[test]
 fn each_pass_speaks_for_itself() {
     use std::cell::RefCell;
@@ -706,18 +739,43 @@ fn each_pass_speaks_for_itself() {
     for gpu in Gpu::all() {
         let said = Rc::new(RefCell::new(Vec::new()));
         let hears = Rc::clone(&said);
-        let listens = move |_: &mut Gpu, kept: Kept| {
-            let beyond = kept.texels.iter().map(|of| match of {
-                Computed::There(there) => there.beyond(),
-                Computed::Here(_) => panic!("it did not stay there"),
-            });
-            hears.borrow_mut().extend(beyond);
+        let listens = move |gpu: &mut Gpu, kept: Kept| {
+            let mut heard = hears.borrow_mut();
+            if heard.len() % 2 == 1 {
+                gpu.card.hand_over();
+            }
+            heard.extend(kept.texels.iter().map(|of| there(of).beyond()));
             Some(kept)
         };
-        three_ticks(&mut Then(gpu.unwrap(), listens));
+        let [given, expected] = ticks(3, DIVIDES, &mut Then(gpu.unwrap(), listens));
+        assert_eq!(given, expected);
         let said = said.borrow();
         let (first, others) = said.split_at(2);
         assert_eq!(first, [Beyond::Some; 2]);
         assert_eq!(others, [Beyond::Nothing; 4]);
+    }
+}
+
+/// Each pass that waits holds buffers. So they go to the device in parts where they are many, and once in a while the CPU
+/// hears what they say. Each step of this one takes two passes.
+#[test]
+fn many_passes_do_not_wait_together() {
+    use std::cell::Cell;
+    let program = "(let [r (generate (rel 1.0) (fn [p] p.uv.x))]
+                     (sum (fold r (range 2100) (fn [a i] (+ (* a 0.5) (float i))))))";
+    for gpu in Gpu::all() {
+        let most = Rc::new(Cell::new(0));
+        let sees = Rc::clone(&most);
+        let looks = move |gpu: &mut Gpu, kept: Kept| {
+            sees.set(sees.get().max(gpu.card.unheard()));
+            Some(kept)
+        };
+        let mut gpu = Then(gpu.unwrap(), looks);
+        let before = gpu.0.handed_over();
+        let [given, expected] = ticks(1, program, &mut gpu);
+        assert_eq!(given, expected);
+        let handed_over = gpu.0.handed_over() - before;
+        assert!((16..20).contains(&handed_over), "{handed_over} times");
+        assert!((4000..4100).contains(&most.get()), "{most:?} are unheard");
     }
 }
