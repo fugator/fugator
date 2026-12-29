@@ -9,6 +9,7 @@ needs:
   - "[[50-fn]]"
   - "[[52-defop]]"
   - "[[61-ports]]"
+  - "[[63-transitions]]"
 ---
 # Sammlungen und Schleifen
 
@@ -624,12 +625,67 @@ def side_of(node, facts):
     return next(iter(sides), None)
 
 
+def from_a_hole(node, facts):
+    """Can what will stand in a hole of the program arrive here? It goes back from here to each expression that the value may
+    come from, through names, calls and what a form gets, and says yes wherever it does not know where a value comes from."""
+    if not (facts.notes.get('holes') or facts.notes.get('apart')):
+        return False
+    bound, t, seen, todo = {u.path: u.binding for u in facts.uses}, typing(facts), set(), [node]
+    while todo:
+        n = todo.pop()
+        if n.path in seen or n.path in t.types and final_type(n, t) in (INT, FLOAT, BOOL, STRING):
+            continue
+        seen.add(n.path)
+        if nobody_knows(n, facts) or built_in(n, facts) == 'port':      # a hole in main may become a send to it
+            return True
+        parts = comes_from(bound.get(n.path), facts) if isinstance(n, Atom) else handed_on(n, bound, facts)
+        if parts is None:
+            return True
+        todo += parts
+    return False
+
+
+def comes_from(b, facts):
+    """The expressions that the value of this name may come from; None where nobody knows all of them."""
+    if b is None:
+        return []                                        # a literal, or a name the language gives
+    binder, operators = node_at(facts, b.place), operators_written(facts)
+    head, operator = binder.items[0].text if is_call(binder) else None, any(binder is f for f in operators)
+    if names_definition(b, facts):
+        return [] if head in ('defrecord', 'defenum') else None
+    if head == 'fn':
+        known = calls_of_fn(binder, facts) is not None
+    else:                                                # what an island or a states binds, its cells and ports hold
+        known = operator or head in ('let', 'for-each') or len(b.place) > 1 and text_of(node_at(facts, b.place[:-1]).items[0]) in ('match', 'xfade')
+    defaults = [p.items[3] for word, p in param_parts(defop_parts(binder)[1])[1] if len(p.items) == 4] if head == 'defop' else []
+    return known and [node_at(facts, q) for q in value_places(b, [()], facts)] + defaults or None
+
+
+def handed_on(node, bound, facts):
+    """The expressions in this one that may give its value, or bring what lies in it."""
+    head, bodies = built_in(node, facts), forms_run(node, facts)
+    if bodies:
+        return [f.items[-1] for f in bodies]             # its parameters lead to the arguments
+    if head in ('let', 'fn', *LAST):
+        return node.items[-1:]
+    if head == 'if':
+        return node.items[2:]
+    if head == 'match':                                  # what it matches comes through the names of a pattern
+        return [branch.items[1] for branch in node.items[2:]]
+    if head == 'for-each':
+        return [each_parts(node)[0][0][1], node.items[-1]]
+    if head in ('filter', 'append') and getattr(final_type(node, typing(facts)), 'name', '') == 'Pool':
+        return node.items[1:2]                           # its elements say nothing about where it lies
+    known = is_call(node) and not is_blank(node.items[0]) and bound.get(node.items[0].path) is None      # a form, or a name the language gives
+    return () if head == 'pool' else node.items[known:]
+
+
 def pool_kind(node, facts):
     """The kind of the pool here (side_of), also where only its type says that it is one; None for what is none, 'some-pool'
-    where the text does not show the side and a hole of the program may bring a pool of either (FIND-17)."""
+    where the text does not show the side and a hole may bring a pool of either here (FIND-17)."""
     if getattr(final_type(node, typing(facts)), 'name', '') == 'Pool':
-        sides, holes = pool_sides(node, facts), facts.notes.get('holes') or facts.notes.get('apart')
-        return 'some-pool' if not sides or None in sides and holes else side_of(node, facts)
+        sides = pool_sides(node, facts)
+        return 'some-pool' if not sides or None in sides and from_a_hole(node, facts) else side_of(node, facts)
     kind = collection_kind(node, facts)                    # beside an error the type may be missing
     return kind if kind in POOLS else None
 
