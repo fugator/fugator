@@ -502,6 +502,7 @@ impl Text {
             let page = &mut self.pages[k];
             if let Some(before) = page.is_sent(of.to) {
                 stays(context, id(page), &before, &page.text);
+                self.field.find.forgets();
             }
         }
     }
