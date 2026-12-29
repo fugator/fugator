@@ -2,7 +2,6 @@
 
 use egui::text::{CCursor, CCursorRange};
 use egui::{FontId, Id, Key, Pos2, Rect, Response, TextEdit, Ui, Vec2};
-use fugator::edit::Beside;
 use fugator::graph::Field;
 use fugator::graph::look::WRONG;
 
@@ -174,11 +173,7 @@ impl Sheet {
         };
         let is_none = change.is_err();
         self.changes(change, node);
-        if !beside.is_empty() && self.refused.is_none() {
-            let beside: Vec<String> = beside.iter().map(Beside::to_string).collect();
-            self.refused = Some(format!("{typed}: {}", beside.join("; ")));
-            (self.chosen, self.part) = (None, None);
-        }
+        self.says_beside(&typed, &beside);
         if is_none && is_entered {
             // One has it under the hand to type it again.
             typing.is_there = false;

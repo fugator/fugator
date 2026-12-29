@@ -1034,7 +1034,10 @@ stand that it chose itself. `src/edit/mod.rs` lists the gestures and why one is 
   names. Where the engine does not know all of the program, it says that instead.
 - It does not know types: who puts nodes into a `defop` says those of its parameters and its
   result, and who dissolves one has to look at where its signature made a `Float` of an `Int`,
-  because the copy does not.
+  because the copy does not. `Graph::group` and `Graph::dissolve` do both (`src/graph/grouped.rs`): they ask the checker
+  for the types, write a `(float _)` where an `Int` would come to stand for a `Float`, and refuse what would give the
+  program another value or an error that it did not have. `tests/grouped.rs` groups nodes in the programs of `docs/spec`
+  and dissolves the calls again, and each program has to give the same afterwards.
 
 `tests/edit.rs` holds the texts that gestures are to give, 31 of them first written by hand, and
 random gestures one after another.

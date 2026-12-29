@@ -3,6 +3,7 @@
 
 mod chosen;
 mod copied;
+mod grouped;
 mod nodes;
 mod score;
 mod typed;

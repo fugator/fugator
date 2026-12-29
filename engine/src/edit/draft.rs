@@ -202,7 +202,7 @@ impl<'t, 'a> Draft<'t, 'a> {
     // Wires.
 
     /// The bracket of the chain a node is a stage of, and its number there.
-    fn chain_of(&self, node: usize) -> Option<(usize, usize)> {
+    pub(super) fn chain_of(&self, node: usize) -> Option<(usize, usize)> {
         let around = self.tree.around(node)?;
         let number = self.tree.number(node);
         (number > 0 && self.meanings.form(around) == Some("|>")).then_some((around, number))

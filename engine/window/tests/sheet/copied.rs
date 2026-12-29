@@ -14,7 +14,7 @@ const PROGRAM: &str = "\
 
 impl Desk {
     /// Chooses these nodes.
-    fn takes_all(&mut self, titles: &[&str]) {
+    pub fn takes_all(&mut self, titles: &[&str]) {
         for (k, title) in titles.iter().enumerate() {
             let at = self.table.node(title).left_top() + Vec2::splat(5.0);
             let shift = Modifiers {

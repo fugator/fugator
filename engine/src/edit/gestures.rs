@@ -20,6 +20,102 @@ pub(super) fn written(text: &str, gesture: &Gesture) -> Result<Change, Refusal> 
     draft.change()
 }
 
+/// The names that these nodes read from outside, in the order they read them, and the node in whose place a call of a
+/// definition with them would stand.
+pub(crate) fn read_by_these(text: &str, nodes: &[Place]) -> Result<(Vec<String>, Stands), Refusal> {
+    let tree = alone(text)?;
+    let meanings = Meanings::of(&tree);
+    let mut draft = Draft::new(text, &meanings);
+    let of = draft.selected(nodes)?;
+    let names = of.names.into_iter().map(|(name, _)| name);
+    Ok((names.collect(), draft.stands(of.node)))
+}
+
+/// Where a node stands, in bytes of the text.
+pub(crate) struct Stands {
+    pub(crate) node: Range<usize>,
+    /// The expression in which it is, for something that can only stand around a whole one: of a stage the chain.
+    pub(crate) whole: Range<usize>,
+}
+
+/// A call of a definition of the same text, for who has to know the types of what goes in and comes out. All are bytes of
+/// the text.
+pub(crate) struct Called {
+    pub(crate) call: Stands,
+    /// The definition.
+    pub(crate) definition: Range<usize>,
+    /// What stands for the call, once it is dissolved, stands here now.
+    pub(crate) place: Range<usize>,
+    /// The parameters that have a value, in the order of the signature.
+    pub(crate) given: Vec<Given>,
+    /// Whether one has none, or a hole, so that the call gives nothing yet.
+    pub(crate) is_open: bool,
+    /// The expression in the body that gives the value.
+    pub(crate) result: Range<usize>,
+}
+
+/// What a parameter gets.
+pub(crate) struct Given {
+    /// The name of the parameter.
+    pub(crate) name: Range<usize>,
+    /// The expression, or the stage that gives it.
+    pub(crate) value: Range<usize>,
+    /// Whether the call gives it, and not the definition.
+    pub(crate) is_given: bool,
+}
+
+/// What the call at this place gives the definition that it calls, and what that gives.
+pub(crate) fn called(text: &str, place: &Place) -> Result<Called, Refusal> {
+    let tree = alone(text)?;
+    let meanings = Meanings::of(&tree);
+    let draft = Draft::new(text, &meanings);
+    let call = draft.call(place)?;
+    let (definition, body) = draft.definition_of(call)?;
+    let given = draft.parameters(call, definition)?;
+    let is_a_hole = |value: &Value| {
+        let (Value::Given(node) | Value::Default(node)) = value;
+        draft.tree.leaf(*node) == Some("_")
+    };
+    let is_open = |(_, _, value): &(_, _, Option<Value>)| value.as_ref().is_none_or(is_a_hole);
+    let is_open = given.iter().any(is_open);
+    let given = given.into_iter();
+    let given = given.filter_map(|(binder, _, value)| {
+        let (value, is_given) = match value? {
+            Value::Given(value) => (value, true),
+            Value::Default(value) => (value, false),
+        };
+        Some(Given {
+            name: draft.range(binder),
+            value: draft.range(value),
+            is_given,
+        })
+    });
+    Ok(Called {
+        call: draft.stands(call),
+        definition: draft.range(definition),
+        place: draft.place_of_the_value(call),
+        given: given.collect(),
+        is_open,
+        result: draft.range(body[body.len() - 1]),
+    })
+}
+
+/// What stands for a parameter: an expression of the call, or the default of the signature.
+#[derive(Clone, Copy)]
+enum Value {
+    Given(usize),
+    Default(usize),
+}
+
+/// Nodes that are to become a definition.
+struct Selected {
+    body: Vec<Piece>,
+    /// The node that the call replaces.
+    node: usize,
+    /// The names that they read from outside, in the order they read them.
+    names: Vec<(String, Key)>,
+}
+
 /// Reads a text that is one module in one version.
 pub(super) fn alone(text: &str) -> Result<Tree<'_>, Refusal> {
     let tree = read::read(text).map_err(|_| Refusal::Unread)?;
@@ -129,6 +225,8 @@ impl Draft<'_, '_> {
             Gesture::Name { node, name } => self.rename(node, name),
             Gesture::Unname { node } => self.unname(node),
             Gesture::Pass { node } => self.pass(node),
+            // What a wire from it would read is what it needs.
+            Gesture::Apart { node } => self.source(node, None).map(drop),
             Gesture::Copy { node } => self.copy(node),
             Gesture::Parameter {
                 definition,
@@ -838,6 +936,16 @@ impl Draft<'_, '_> {
         }
     }
 
+    /// Whether a name that a node sees is computed whenever that is, as it is bound in the same body and in none around it.
+    fn are_together(&self, binder: usize, node: usize) -> bool {
+        let Some(form) = self.body(node).and_then(|body| self.tree.around(body)) else {
+            // No body is around that of the top level.
+            return true;
+        };
+        let mut around = std::iter::successors(Some(binder), |&of| self.tree.around(of));
+        around.any(|of| of == form)
+    }
+
     // Definitions.
 
     fn parameter(
@@ -881,18 +989,7 @@ impl Draft<'_, '_> {
         Ok(())
     }
 
-    fn group(
-        &mut self,
-        places: &[Place],
-        wanted: &str,
-        types: &[(String, String)],
-        result: &str,
-    ) -> Result<(), Refusal> {
-        name_of_a_definition(wanted)?;
-        if self.words.contains(wanted) {
-            return Err(Refusal::Taken(wanted.to_string()));
-        }
-        let key = self.key();
+    fn selected(&mut self, places: &[Place]) -> Result<Selected, Refusal> {
         let nodes = places.iter().map(|place| self.expression(place));
         let nodes = nodes.collect::<Result<BTreeSet<_>, _>>()?;
         let nodes: Vec<usize> = nodes.into_iter().collect();
@@ -948,11 +1045,31 @@ impl Draft<'_, '_> {
             {
                 return Err(Refusal::Reach(text.to_string()));
             }
+            // A parameter is what it was when the call was computed last, and not a tick before.
+            if self.meanings.slot(leaf) == Slot::Back && !self.are_together(binder, node) {
+                return Err(Refusal::Before(text.to_string()));
+            }
             let named = (text.to_string(), self.range(binder).start);
             if !names.contains(&named) {
                 names.push(named);
             }
         }
+        Ok(Selected { body, node, names })
+    }
+
+    fn group(
+        &mut self,
+        places: &[Place],
+        wanted: &str,
+        types: &[(String, String)],
+        result: &str,
+    ) -> Result<(), Refusal> {
+        name_of_a_definition(wanted)?;
+        if self.words.contains(wanted) {
+            return Err(Refusal::Taken(wanted.to_string()));
+        }
+        let key = self.key();
+        let Selected { body, node, names } = self.selected(places)?;
         let mut pieces = vec![
             Piece::new("(defop "),
             Piece::Name(wanted.to_string(), key),
@@ -1008,7 +1125,7 @@ impl Draft<'_, '_> {
         let bindings = bindings.collect::<Result<Vec<_>, _>>()?;
         let form = bindings[0].0;
         if bindings.iter().any(|&(own, _)| own != form) {
-            return Err(Refusal::Place);
+            return Err(Refusal::Bodies);
         }
         let numbers: Vec<usize> = bindings.iter().map(|&(_, number)| number).collect();
         let pairs = self.pairs(form);
@@ -1074,24 +1191,10 @@ impl Draft<'_, '_> {
 
     fn dissolve(&mut self, place: &Place) -> Result<(), Refusal> {
         let call = self.call(place)?;
-        if self.is_a_stage(call) {
-            return Err(Refusal::Chain);
-        }
         let home = self.meanings.home(call).ok_or(Refusal::Fixed)?;
-        let args = self.tree.children(call);
-        let head = self.tree.name(args[0]).ok_or(Refusal::Place)?;
-        let definition = match self.meanings.means(args[0]) {
-            Meaning::Bound(name) => self.tree.around(name),
-            _ => None,
-        };
-        let definition = definition.filter(|&form| self.meanings.slot(form) == Slot::Form);
-        let definition = definition.ok_or_else(|| Refusal::Definition(head.to_string()))?;
-        let parts = self.tree.children(definition);
-        let is_body = |&k: &usize| matches!(self.meanings.slot(k), Slot::Body { .. });
-        let body: Vec<usize> = parts.iter().copied().filter(is_body).collect();
-        let (Some(&first), Some(&last)) = (body.first(), body.last()) else {
-            return Err(Refusal::Arguments);
-        };
+        let (definition, body) = self.definition_of(call)?;
+        let (first, last) = (body[0], body[body.len() - 1]);
+        let place = self.place_of_the_value(call);
         self.dissolved = Some(call);
         // The names of the copy that something at the call, or in it, is called as well.
         let within = |node: usize, out: &mut BTreeSet<String>| {
@@ -1125,8 +1228,7 @@ impl Draft<'_, '_> {
             }
         }
         others.sort_by_key(|(range, _)| range.start);
-        let arrow = parts.iter().position(|&k| self.tree.leaf(k) == Some("->"));
-        let of = arrow.and_then(|arrow| parts.get(arrow + 1)).copied();
+        let of = self.type_of_what_it_gives(definition);
         let copy = |range: Range<usize>| Piece::Copy(range, others.clone());
         // A `let` as the whole body: its bindings go to those at the call.
         if first == last
@@ -1146,7 +1248,7 @@ impl Draft<'_, '_> {
                 };
                 self.bind(home, name, vec![copy(self.range(value))])?;
             }
-            self.cut(self.range(call), vec![self.copied(result, of, &others)]);
+            self.cut(place, vec![self.copied(result, of, &others)]);
             return Ok(());
         }
         let pieces = match first == last {
@@ -1157,8 +1259,51 @@ impl Draft<'_, '_> {
                 Piece::new(")"),
             ],
         };
-        self.cut(self.range(call), pieces);
+        self.cut(place, pieces);
         Ok(())
+    }
+
+    fn stands(&self, node: usize) -> Stands {
+        let around = std::iter::successors(Some(node), |&of| self.chain_of(of).map(|(of, _)| of));
+        Stands {
+            node: self.range(node),
+            whole: self.range(around.last().unwrap_or(node)),
+        }
+    }
+
+    /// What gives the value of a node, and nothing else: of the last stage the chain, of another one the chain up to it.
+    fn place_of_the_value(&self, node: usize) -> Range<usize> {
+        let whole = self.whole(node);
+        match whole == node {
+            true => self.wire(node),
+            false => self.range(whole),
+        }
+    }
+
+    /// The definition that a call calls, and the expressions of its body, at least one.
+    fn definition_of(&self, call: usize) -> Result<(usize, Vec<usize>), Refusal> {
+        let head = self.tree.children(call)[0];
+        let name = self.tree.name(head).ok_or(Refusal::Place)?;
+        let definition = match self.meanings.means(head) {
+            Meaning::Bound(name) => self.tree.around(name),
+            _ => None,
+        };
+        let definition = definition.filter(|&form| self.meanings.slot(form) == Slot::Form);
+        let definition = definition.ok_or_else(|| Refusal::Definition(name.to_string()))?;
+        let is_body = |&k: &usize| matches!(self.meanings.slot(k), Slot::Body { .. });
+        let parts = self.tree.children(definition).iter().copied();
+        let body: Vec<usize> = parts.filter(is_body).collect();
+        let is_one = !body.is_empty();
+        is_one
+            .then_some((definition, body))
+            .ok_or(Refusal::Arguments)
+    }
+
+    /// What stands behind the arrow of a definition.
+    fn type_of_what_it_gives(&self, definition: usize) -> Option<usize> {
+        let parts = self.tree.children(definition);
+        let arrow = parts.iter().position(|&k| self.tree.leaf(k) == Some("->"));
+        parts.get(arrow? + 1).copied()
     }
 
     /// The last expression of a definition in a copy, which gives a value of this type; a bare name
@@ -1187,20 +1332,20 @@ impl Draft<'_, '_> {
         }
     }
 
-    /// What stands in a copy of the body of a definition for its parameters: a value or a name of
-    /// the call itself; a node of it where one place reads it; else a new name for that node.
-    fn arguments(
-        &mut self,
+    /// The parameters of a definition, each with its type and what it gets from a call; none where that leaves it open.
+    fn parameters(
+        &self,
         call: usize,
         definition: usize,
-        home: Home,
-        body: &[usize],
-    ) -> Result<Vec<(Range<usize>, Piece)>, Refusal> {
-        let entries = self
-            .tree
-            .children(self.tree.children(definition)[2])
-            .to_vec();
-        let args = &self.tree.children(call)[1..];
+    ) -> Result<Vec<(usize, Option<usize>, Option<Value>)>, Refusal> {
+        let entries = self.tree.children(self.tree.children(definition)[2]);
+        // The first input of a stage is what the chain gives before it.
+        let before = self.chain_of(call).filter(|&(_, number)| number > 1);
+        let before = before.map(|(chain, number)| self.tree.children(chain)[number - 1]);
+        let args = before.into_iter();
+        let args: Vec<usize> = args
+            .chain(self.tree.children(call)[1..].iter().copied())
+            .collect();
         let mut positional = Vec::new();
         let mut named = HashMap::new();
         let mut k = 0;
@@ -1231,29 +1376,47 @@ impl Draft<'_, '_> {
                 return Err(Refusal::Arguments);
             }
         }
+        let entries = entries.iter();
+        let entries = entries.filter(|&&entry| self.tree.keyword(entry).is_none());
+        let of = |&entry: &usize| {
+            let parts = self.tree.call_of(entry).ok_or(Refusal::Arguments)?;
+            let default = parts
+                .iter()
+                .position(|&k| self.tree.leaf(k) == Some(":default"));
+            let default = default.and_then(|k| parts.get(k + 1)).copied();
+            let value = given.get(&entry).copied().map(Value::Given);
+            let value = value.or(default.map(Value::Default));
+            Ok((parts[0], parts.get(1).copied(), value))
+        };
+        entries.map(of).collect()
+    }
+
+    /// What stands in a copy of the body of a definition for its parameters: a value or a name of
+    /// the call itself; a node of it where one place reads it; else a new name for that node.
+    fn arguments(
+        &mut self,
+        call: usize,
+        definition: usize,
+        home: Home,
+        body: &[usize],
+    ) -> Result<Vec<(Range<usize>, Piece)>, Refusal> {
         // The names that the body binds itself.
         let (first, last) = (body[0], body[body.len() - 1]);
         let within = first..self.tree.end(last);
         let binders = within.filter(|&k| self.meanings.slot(k) == Slot::Binder);
         let bound: BTreeSet<&str> = binders.filter_map(|k| self.tree.leaf(k)).collect();
         let mut out = Vec::new();
-        for &entry in entries
-            .iter()
-            .filter(|&&entry| self.tree.keyword(entry).is_none())
-        {
-            let parts = self.tree.call_of(entry).ok_or(Refusal::Arguments)?;
-            let default = parts
-                .iter()
-                .position(|&k| self.tree.leaf(k) == Some(":default"));
-            let default = default.and_then(|k| parts.get(k + 1)).copied();
-            let (binder, of) = (parts[0], parts.get(1).copied());
-            let arg = given.get(&entry).copied();
-            let Some(value) = arg.or(default) else {
+        for (binder, of, value) in self.parameters(call, definition)? {
+            let Some(value) = value else {
                 // The input is open.
                 for reader in self.readers(binder) {
                     out.push((self.range(reader), Piece::new("_")));
                 }
                 continue;
+            };
+            let (value, arg) = match value {
+                Value::Given(value) => (value, Some(value)),
+                Value::Default(value) => (value, None),
             };
             let readers = self.readers(binder);
             let is_a_path = |&reader: &usize| self.tree.name(reader).is_none();
@@ -1262,7 +1425,15 @@ impl Draft<'_, '_> {
                 .any(|&reader| is_a_path(&reader) || !self.meanings.is_an_expression(reader));
             let kind = self.tree.leaf(value).map(leaf::kind);
             let is_a_name = matches!(kind, Some(Kind::Name | Kind::FieldPath));
-            if is_a_name {
+            // What the parameter was in the tick before is what the call got last.
+            let looks_back = |&reader: &usize| self.meanings.slot(reader) == Slot::Back;
+            let is_apart = arg.is_some()
+                && readers.iter().any(looks_back)
+                && match self.meanings.means(value) {
+                    Meaning::Bound(name) => !self.are_together(name, call),
+                    _ => false,
+                };
+            if is_a_name && !is_apart {
                 for &reader in &readers {
                     let piece = match arg {
                         Some(_) => self.read_again(value),
