@@ -1334,6 +1334,7 @@ fn each_output_gives_its_pictures() {
             }),
             look: None,
             values: None,
+            costs: None,
         };
         let mut hear = |_| Ok(());
         perform_and_look(

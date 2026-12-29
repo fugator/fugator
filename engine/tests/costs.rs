@@ -1,244 +1,262 @@
-//! Relations between what the expressions of a program are said to cost while it runs and what stands in it. How long
-//! something takes hangs on the computer, so only which part takes far longer than another is looked at.
+//! Relations between the hints on what costs something in every tick (`W-KOSTEN-02`, `71-incremental`)
+//! that two programs get (AGENTS.md rule 30). Which programs get one is not stated here; the comparison
+//! with the model judges that.
 
-use fugator::cost::{Cost, Costs};
-use fugator::play::play;
-use fugator::{Outcome, Program};
+use fugator::{Outcome, Program, Recording, Size, run};
 
-#[path = "shared/asks.rs"]
-mod asks;
-#[path = "shared/drawings.rs"]
-mod drawings;
-#[path = "shared/elements.rs"]
-mod elements;
-#[path = "shared/long.rs"]
-mod long;
-#[path = "shared/rasters.rs"]
-mod rasters;
-
-use asks::{Asks, TICKS};
-
-fn plays(text: &str, asks: Asks) -> Asks {
-    let mut host = asks;
-    let outcome = play(&Program::new(text), None, &mut host);
-    let has_values = matches!(outcome, Outcome::Values { .. });
-    assert!(has_values, "{text}: {outcome:?}");
-    assert_eq!(host.ticks.len(), TICKS, "{text}");
-    host
-}
-
-/// What it costs at the end, if someone has asked all the time.
-fn costs(text: &str) -> Costs {
-    let told = plays(text, Asks::from_to(0, TICKS)).told;
-    Costs::of(told.last().expect("a tick").as_ref().expect("it is known"))
-}
-
-/// What the expression costs that stands so in the text.
-fn of<'c>(text: &str, costs: &'c Costs, expression: &str) -> &'c Cost {
-    let at = text.find(expression).expect("it stands there");
-    let found = costs.at(&(at..at + expression.len()));
-    found.unwrap_or_else(|| panic!("{expression} in {text}: {costs:#?}"))
-}
-
-/// How long all takes that stands there.
-fn whole(text: &str, costs: &Costs, expression: &str) -> f64 {
-    of(text, costs, expression).whole.cpu.as_secs_f64()
-}
-
-/// What the program gives, tick by tick, or why it stops, by what is shown, so that 0.0 and -0.0 are two.
-fn given(program: &Program, ticks: usize, asks: Asks) -> String {
-    let mut host = asks;
-    host.many = ticks;
-    let outcome = play(program, None, &mut host);
-    let outcome = match outcome {
-        Outcome::Values { .. } => String::new(),
-        other => format!("{other:?}"),
+/// The lines of the hints on costs.
+fn hints(text: &str) -> Vec<u32> {
+    let program = Program {
+        text,
+        size: Size::Unknown,
     };
-    format!("{:?} {outcome}", host.ticks)
+    let findings = match run(&program, &Recording::ticks(2)) {
+        Outcome::Error { findings }
+        | Outcome::Values { findings, .. }
+        | Outcome::Stop { findings, .. } => findings,
+    };
+    let costs = findings.iter().filter(|of| of.code == "W-KOSTEN-02");
+    costs.map(|of| of.line).collect()
 }
 
-/// Who asks what a program costs changes nothing of what it gives, whenever that begins and ends, also where someone looks
-/// at its values meanwhile.
-#[test]
-fn asking_changes_nothing() {
-    let few = |of: Vec<String>, every: usize| of.into_iter().step_by(every);
-    let texts = PROGRAMS
-        .into_iter()
-        .chain([rasters::ROUNDED])
-        .map(String::from);
-    let texts = texts
-        .chain(few(rasters::all_programs().collect(), 7))
-        .chain(few(drawings::programs().collect(), 5))
-        .chain(few(elements::programs().collect(), 5))
-        .chain(few(long::programs().chain(long::others()).collect(), 5));
-    for text in texts {
-        let program = rasters::program(&text);
-        let unasked = given(&program, rasters::TICKS_OF_ROUNDED, Asks::from_to(0, 0));
-        for (from, to, values) in [(0, 45, false), (3, 30, true)] {
-            let mut asks = Asks::from_to(from, to);
-            asks.values = values;
-            assert_eq!(
-                given(&program, rasters::TICKS_OF_ROUNDED, asks),
-                unasked,
-                "{text} from {from}"
-            );
-        }
-    }
+/// A program with the same definitions, all in the first line, and this expression.
+fn program(expression: &str) -> String {
+    format!(
+        "(defop same [(x Float)] -> Float x) (defop total [(x Float)] -> Float (sum [x])) \
+         (defop first [(x Float) (y Float)] -> Float x) \
+         (defisland now-and-then :tick 60 :out [(n Float :init 0.0)] (send (seconds now) -> n)) \
+         (defisland once :tick 60 :out [(n Float :init 0.0)] (send 1.0 -> n))\n{expression}"
+    )
 }
 
-const PROGRAMS: [&str; 7] = [
-    "(let [n (+ (prev n 0) 1)] (sum (for-each [x (range 5)] (* x n))))",
-    "(defop deep [(k Int)] -> Int (if (< k 1) 0 (+ (count (range k)) (deep (- k 1)))))
-     (let [n (+ (prev n 0) 1)] (deep (mod n 9)))",
-    "(defop slow [(x Float)] -> Float (fold x (range 300) (fn [a i] (sin (+ a 0.1)))))
-     (let [n (+ (prev n 0.0) 1.0)] (+ (slow n) (slow 2.0)))",
-    "(let [n (+ (prev n 0) 1)] (if (< (mod n 40) 20) (count (range n)) 7))",
-    "(let [n (+ (prev n 0) 1) all (for-each [x (range 5000)] (* x n))] (count all))",
-    "(let [t (seconds now)] (sum (generate (pixels 20 20) (fn [p] (sin (+ t p.uv.x))))))",
-    "(let [n (+ (prev n 0) 1)] (|> (range (mod n 40)) (count) (* n)))",
-];
-
-/// Something is told only to whoever asks, after a while, and only as long as they do.
+/// INCR-28, INCR-29, INCR-36, INCR-38: what a name, a parameter, a cell or a port holds has the rate of what
+/// it comes from, by whatever way.
 #[test]
-fn only_who_asks_is_told() {
-    for text in PROGRAMS {
-        assert!(
-            plays(text, Asks::from_to(0, 0))
-                .told
-                .iter()
-                .all(Option::is_none)
-        );
-        let told = plays(text, Asks::from_to(10, 100)).told;
-        let first = told.iter().position(Option::is_some).expect("something");
-        let last = told.iter().rposition(Option::is_some).expect("something");
-        assert!((11..=75).contains(&first), "{first}");
-        assert!((95..=101).contains(&last), "{last}");
-        assert!(told[first..last].iter().all(Option::is_some));
-    }
-}
-
-/// What an expression takes by itself is in what takes all that stands there, and all of them together take no longer than
-/// the tick.
-#[test]
-fn the_parts_are_in_the_whole() {
-    for text in PROGRAMS {
-        let costs = costs(text);
-        assert!(!costs.of.is_empty() && costs.gpu.is_none(), "{costs:?}");
-        assert!((costs.tick.as_secs_f64() * 60.0 - 1.0).abs() < 1e-6);
-        let tick = costs.cpu.as_secs_f64();
-        for two in costs.of.windows(2) {
-            let [a, b] = [&two[0].at, &two[1].at];
-            let is_before = a.start < b.start || a.start == b.start && a.end > b.end;
-            assert!(is_before, "{two:?} in {text}");
-        }
-        for of in &costs.of {
-            // Each is rounded to a nanosecond.
-            assert!(
-                of.whole.cpu.as_secs_f64() <= tick * 1.01 + 1e-8,
-                "{of:?} of {tick} in {text}"
-            );
-            let inside = costs.of.iter().filter(|other| {
-                let is_inside = of.at.start <= other.at.start && other.at.end <= of.at.end;
-                is_inside && other.at != of.at
-            });
-            for inside in inside {
-                assert!(
-                    inside.whole.cpu <= of.whole.cpu + NEAR,
-                    "{inside:?} in {of:?} in {text}"
-                );
-            }
-        }
-    }
-}
-
-const NEAR: std::time::Duration = std::time::Duration::from_nanos(3);
-
-/// What computes a thousand times as much takes longer, and so does what it stands in, and the call of a definition takes
-/// what this computes for it.
-#[test]
-fn what_computes_more_takes_longer() {
-    let slow =
-        "(defop slow [(x Float) (k Int)] -> Float (fold x (range k) (fn [a i] (sin (+ a 0.1)))))";
-    let texts = [
-        "(+ (slow n 4000) (slow n 3))",
-        "(+ (* 2.0 (slow n 4000)) (* 3.0 (slow n 3)))",
-        "(let [a (slow n 4000) b (slow n 3)] (- a b))",
-        "(sum (for-each [x (range 2)] (+ (slow n 4000) (slow n 3))))",
+fn a_rate_goes_the_way_of_the_value() {
+    let (ticking, steady) = ("(seconds now)", "0.5");
+    let direct = |value: &str| hints(&program(&format!("(sum [{value}])")));
+    assert_ne!(direct(ticking), direct(steady));
+    let ways = [
+        "(let [t VALUE] (sum [t]))",
+        "(let [t VALUE u (+ t 1.0)] (sum [u]))",
+        "(let [f (fn [x] (sum [x]))] (f VALUE))",
+        "(let [c (+ (prev c 0.0) VALUE)] (sum [c]))",
+        "(sum [(same VALUE)])",
+        "(sum [(|> 1.0 (first VALUE))])",
+        "(sum [(if (< VALUE 1.0) 1.0 2.0)])",
+        "(if (< VALUE 1.0) (sum [(if (entered?) 1.0 2.0)]) 0.0)",
     ];
-    for body in texts {
-        let text = format!("{slow} (let [n (+ (prev n 0.0) 1.0)] {body})");
-        let costs = costs(&text);
-        let [more, less] = ["(slow n 4000)", "(slow n 3)"].map(|of| whole(&text, &costs, of));
-        assert!(more > 5.0 * less, "{more} and {less} in {text}");
-        let of_a_call = of(&text, &costs, "(slow n 4000)").own.cpu.as_secs_f64();
-        assert!(of_a_call > 0.9 * more, "{of_a_call} of {more} in {text}");
-        // What stands in the definition is that of all its calls.
-        let inside = whole(
-            &text,
-            &costs,
-            "(fold x (range k) (fn [a i] (sin (+ a 0.1))))",
-        );
-        assert!(inside > 0.8 * more, "{inside} and {more} in {text}");
-        assert!(
-            inside < 1.2 * (more + less),
-            "{inside} and {more} in {text}"
-        );
+    for way in ways {
+        let with = |value: &str| hints(&program(&way.replace("VALUE", value)));
+        assert_eq!(with(ticking), direct(ticking), "{way}");
+        assert_eq!(with(steady), direct(steady), "{way}");
+    }
+    assert_eq!(direct("(port now-and-then n)"), direct(ticking));
+    assert_eq!(direct("(port once n)"), direct(steady));
+}
+
+/// INCR-18, INCR-28: a call of an operator that computes something that is not small is not small either,
+/// however far that lies behind it.
+#[test]
+fn a_call_costs_what_its_operator_costs() {
+    let of = |call: &str| hints(&program(call));
+    assert_eq!(
+        of("(total (seconds now))"),
+        of("(let [x (seconds now)] (total x))")
+    );
+    assert_eq!(of("(total 1.0)"), of("(same 1.0)"));
+    assert_eq!(of("(same (seconds now))"), of("(same 1.0)"));
+    let behind = |operators: usize| {
+        let mut text = String::from("(defop f0 [(x Float)] -> Float (sum [x]))");
+        for k in 1..operators {
+            text += &format!(" (defop f{k} [(x Float)] -> Float (f{} x))", k - 1);
+        }
+        format!("{text}\n(f{} (seconds now))", operators - 1)
+    };
+    let last = |text: &str| hints(text).into_iter().filter(|&line| line == 2).count();
+    assert_eq!(last(&behind(1)), last(&behind(5)));
+    // The time for each does not grow with their number.
+    assert_eq!(last(&behind(1)), last(&behind(5_000)));
+}
+
+/// INCR-17, INCR-28: a loop over texels or elements is not small, also where it is called with too few or too
+/// many arguments.
+#[test]
+fn a_wrong_call_costs_what_a_loop_costs() {
+    for call in ["(generate VALUE)", "(append VALUE)", "(take VALUE)"] {
+        let with = |value: &str| hints(&program(&call.replace("VALUE", value)));
+        let right = |value: &str| hints(&program(&format!("(range (int {value}))")));
+        assert_eq!(with("(seconds now)"), right("(seconds now)"), "{call}");
+        assert_eq!(with("0.5"), right("0.5"), "{call}");
+    }
+    // What a `generate` computes for each texel costs nothing here, also where one argument is too many.
+    for delegate in ["1.0", "(sum [1.0])", "(sum (range 3))"] {
+        for value in ["(seconds now)", "0.5"] {
+            let generate = format!("(generate {value} (fn [p] {delegate})");
+            let [wrong, right] = [" 2)", ")"].map(|end| hints(&program(&(generate.clone() + end))));
+            assert_eq!(wrong, right, "{generate}");
+        }
     }
 }
 
-/// What calls itself has each part of the time once: neither the call nor the definition takes longer than the tick.
+/// INCR-17, INCR-28: `points` and `length-of` go over the vertices of a curve as others over the elements of a list.
 #[test]
-fn what_calls_itself_counts_once() {
-    let text = "(defop deep [(k Int) (n Int)] -> Int (if (< k 1) 0 (+ (sum (range (+ k n))) (deep (- k 1) n))))
-                (let [n (+ (prev n 0) 1)] (deep 40 n))";
-    let costs = costs(text);
-    let tick = costs.cpu.as_secs_f64();
-    let outside = whole(text, &costs, "(deep 40 n)");
-    let inside = whole(text, &costs, "(deep (- k 1) n)");
-    assert!(
-        inside <= outside && outside <= 1.01 * tick,
-        "{inside} {outside} {tick}"
-    );
-    assert!(outside > 0.5 * tick, "{outside} {tick}");
-}
-
-/// A raster and a list say how many bytes they give to the next one, and small numbers have none.
-#[test]
-fn what_is_large_says_how_much_it_gives() {
-    let text = "(let [n (+ (prev n 0) 1)
-                      all (for-each [x (range 5000)] (* x n))
-                      light (generate (pixels 64 64) (fn [p] (+ p.uv.x (* 0.1 (seconds now)))))]
-                  (+ (float (sum all)) (sum light)))";
-    let costs = costs(text);
-    let gives = |expression: &str| of(text, &costs, expression).gives;
-    assert_eq!(gives("(for-each [x (range 5000)] (* x n))"), 4 * 5000);
-    let raster = "(generate (pixels 64 64) (fn [p] (+ p.uv.x (* 0.1 (seconds now)))))";
-    assert_eq!(gives(raster), 4 * 64 * 64);
-    assert_eq!(gives("(sum all)"), 0);
-}
-
-/// An island that ticks more often than `main` counts with all of its ticks, and says itself how long one takes.
-#[test]
-fn an_island_counts_with_all_its_ticks() {
-    let of_a_clock = |clock: u32| {
-        let text = format!(
-            "(defop slow [(x Float)] -> Float (fold x (range 3000) (fn [a i] (sin (+ a 0.1)))))
-             (defisland a :tick {clock} :out [(n Float :init 0.0)] (send (slow (+ (prev s 0.0) 1.0)) -> n))
-             (port a n)"
-        );
-        let text = text.replace("(prev s 0.0)", "(seconds now)");
-        let costs = costs(&text);
-        let names: Vec<&str> = costs.islands.iter().map(|of| &of.name[..]).collect();
-        assert!(names.contains(&"a") && names.contains(&"main"), "{names:?}");
-        let island = costs
-            .islands
-            .iter()
-            .find(|of| of.name == "a")
-            .expect("it ticks");
-        assert!((island.every.as_secs_f64() * f64::from(clock) - 1.0).abs() < 1e-6);
-        assert!(island.takes <= island.longest);
-        whole(&text, &costs, "(slow (+ (seconds now) 1.0))")
+fn a_curve_costs_what_a_list_costs() {
+    let last = |value: &str, call: &str| {
+        let text = format!("(let [xs [(vec2 {value} 0.0)] c (curve xs)]\n{call})");
+        let hints = hints(&program(&text));
+        hints.into_iter().filter(|&line| line == 3).count()
     };
-    let [seldom, often] = [30, 240].map(of_a_clock);
-    assert!(often > 2.0 * seldom, "{often} and {seldom}");
+    for (of_a_curve, of_a_list) in [
+        ("(length-of c)", "(count xs)"),
+        ("(count (points c))", "(count (take xs 3))"),
+        ("(length-of c 1)", "(count xs 1)"),
+    ] {
+        for value in ["(seconds now)", "0.5"] {
+            let (one, other) = (last(value, of_a_curve), last(value, of_a_list));
+            assert_eq!(one, other, "{of_a_curve} with {value}");
+        }
+    }
+}
+
+/// INCR-30: nothing in the body of an `every-when` gets the hint.
+#[test]
+fn what_runs_now_and_then_costs_nothing_in_every_tick() {
+    let steady = hints(&program("(sum [1.0])"));
+    for around in [
+        "(every-when (pulse-every 2) BODY)",
+        "(every 2 BODY)",
+        "(every 2 (+ 1.0 BODY))",
+        "(every 2 (let [f (fn [x] BODY)] (f 1.0)))",
+    ] {
+        let text = around.replace("BODY", "(sum [(seconds now)])");
+        assert_eq!(hints(&program(&text)), steady, "{around}");
+    }
+}
+
+/// DEFOP-31: a chain costs what the calls cost that it writes out.
+#[test]
+fn a_chain_costs_what_its_calls_cost() {
+    for (chain, calls) in [
+        (
+            "(|> (seconds now) (same) (total))",
+            "(total (same (seconds now)))",
+        ),
+        (
+            "(|> [(seconds now)] (sum) (same))",
+            "(same (sum [(seconds now)]))",
+        ),
+        (
+            "(|> 1.0 (first (seconds now)))",
+            "(first 1.0 (seconds now))",
+        ),
+        (
+            "(|> [1.0 2.0] (for-each [x] (+ x (seconds now))) (sum))",
+            "(sum (for-each [x [1.0 2.0]] (+ x (seconds now))))",
+        ),
+    ] {
+        assert_eq!(hints(&program(chain)), hints(&program(calls)), "{chain}");
+    }
+}
+
+/// INCR-17, INCR-21: a form that draws runs its slots, so it costs the same whichever of them reads the time, and
+/// what it costs where the elements themselves hang on it.
+#[test]
+fn a_drawing_runs_its_slots() {
+    let points = "(curve [(vec2 X 0.0) (vec2 1.0 0.0) (vec2 1.0 1.0) (vec2 2.0 1.0)])";
+    let slots = [
+        ("curve", points),
+        ("width", "X"),
+        ("color", "(rgb X 0.5 0.0)"),
+        ("pose", "(pose :scale X)"),
+    ];
+    let drawn = |ticking: &str| {
+        let slots = slots.map(|(name, body)| {
+            let x = if name == ticking {
+                "(seconds now)"
+            } else {
+                "0.5"
+            };
+            format!("\n:{name} (fn [e] {})", body.replace('X', x))
+        });
+        let element = if ticking.is_empty() {
+            "(seconds now)"
+        } else {
+            "0.5"
+        };
+        hints(&format!("(draw-strokes\n[{element}]{})", slots.concat()))
+    };
+    let of_the_form = |ticking: &str| drawn(ticking).into_iter().filter(|&line| line == 1).count();
+    let steady = of_the_form("none");
+    for (name, _) in slots {
+        assert_eq!(of_the_form(name), of_the_form(""), "{name}");
+        assert_ne!(of_the_form(name), steady, "{name}");
+    }
+}
+
+/// Beside a hole it matters through which functions a call goes (FIND-17), and those ways may double with each call:
+/// the engine comes to an end all the same.
+#[test]
+fn ways_that_double_with_each_call_come_to_an_end() {
+    let mut text = "(defop c0 [(x Int)] -> Int (sum [x (int (seconds now))]))\n".to_string();
+    let last = 40;
+    for k in 1..=last {
+        let called = format!("(c{} x)", k - 1);
+        text += &format!("(defop a{k} [(x Int)] -> Int (+ _ {called}))\n");
+        text += &format!("(defop b{k} [(x Int)] -> Int (+ _ {called}))\n");
+        text += &format!("(defop c{k} [(x Int)] -> Int (+ (a{k} x) (b{k} x)))\n");
+    }
+    text += &format!("(c{last} 1)");
+    assert_eq!(hints(&text), hints(&text));
+}
+
+/// A hole that nobody asks for takes no hint on costs away, however long the chain of operators is (FIND-17).
+#[test]
+fn a_long_chain_beside_a_hole_keeps_its_hints() {
+    let mut text = "(defop f0 [(x Int)] -> Int (sum [x (int (seconds now))]))\n".to_string();
+    let last = 400;
+    for k in 1..=last {
+        let called = format!("(f{} x)", k - 1);
+        text += &format!("(defop f{k} [(x Int)] -> Int (+ (sum [x 1]) {called}))\n");
+    }
+    let alone = hints(&format!("{text}(+ (f{last} 1) 1)"));
+    assert!(!alone.is_empty());
+    assert_eq!(hints(&format!("{text}(+ (f{last} 1) _)")), alone);
+}
+
+/// FIND-17: no way of calls goes through a function twice, so what calls into a circle with a hole and is not called itself
+/// changes no hint in it.
+#[test]
+fn what_calls_into_a_circle_changes_no_hint_there() {
+    let circle = "(let [step (fn [y i] BODY) f (fn [x] (g 1)) g (fn [x] (+ (seconds now) (iterate 1.0 3 step)))MORE] 1)";
+    for body in ["(let [a _] (f 1))", "(f _)", "(f 1)", "(let [a _] 1.0)"] {
+        let circle = circle.replace("BODY", body);
+        let alone = hints(&circle.replace("MORE", ""));
+        for more in [" h (fn [q] (g 1))", " h (fn [q] (f q)) k (fn [q] (h q))"] {
+            assert_eq!(hints(&circle.replace("MORE", more)), alone, "{body}{more}");
+        }
+    }
+}
+
+/// FIND-17: where every operator is called, a hole beside them changes no hint in them, however many call each other.
+#[test]
+fn operators_in_a_ring_keep_their_hints_beside_a_hole() {
+    let last = 20;
+    let mut text = String::new();
+    for k in 0..last {
+        let calls = [1, 2]
+            .map(|next| format!("(f{} (- x 1))", (k + next) % last))
+            .join(" ");
+        let body = format!("(if (< x 1) 0 (+ {calls} (sum [x (int (seconds now))])))");
+        text += &format!("(defop f{k} [(x Int)] -> Int {body})\n");
+    }
+    let alone = hints(&format!("{text}(+ (f0 1) 1)"));
+    assert!(!alone.is_empty());
+    assert_eq!(hints(&format!("{text}(+ (f0 1) _)")), alone);
+    // Nor where the hole stands in one of them and may call what calls into the ring: from each a way leads through that
+    // one to it, by none twice.
+    let beside = text.replace("(+ (f2 (- x 1))", "(+ _ (f2 (- x 1))");
+    let beside = format!("{beside}(defop g [(x Int)] -> Int (+ (f0 x) (f9 x)))\n");
+    let in_the_ring: Vec<_> = alone.into_iter().filter(|&line| line <= last).collect();
+    assert_eq!(hints(&format!("{beside}1")), in_the_ring);
 }

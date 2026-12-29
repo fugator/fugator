@@ -227,12 +227,15 @@ pub(super) enum Base {
     At(Key),
 }
 
+/// Which part belongs to which expression, by the calls that led there.
+type Parts = Vec<((u32, u32), f64)>;
+
 /// Passes of a tick of which the device has not said yet how long they took.
 struct Waiting {
     /// For each its number, and which part of it is whose.
-    passes: Vec<(u64, Vec<((u32, u32), f64)>)>,
+    passes: Vec<(u64, Parts)>,
     /// What came by now.
-    took: Vec<((u32, u32), f64)>,
+    took: Parts,
     all: f64,
     /// For how many units of show time it computed, and since how many ticks it waits.
     covers: i128,

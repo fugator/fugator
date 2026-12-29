@@ -1794,7 +1794,7 @@ wires and places as data. Without it the page goes to standard output.
   divided by how many of its steps come from which expression, where a function that is rounded once counts as sixteen:
   that is an estimate. A graphics card says itself how long each pass took, some ticks later, and the CPU does not wait
   for that; one that cannot say it has no time. Measuring changes nothing of what the program gives, to the bit
-  (`tests/costs.rs`). Where nobody asks, it costs no time that one could measure. With it, 1000 bindings in a chain took
+  (`tests/measuring.rs`). Where nobody asks, it costs no time that one could measure. With it, 1000 bindings in a chain took
   21 instead of 16 µs in a tick here, and 1600 calls 98 instead of 71 µs; of programs whose time goes into rasters or
   long lists nothing was to be seen. `src/graph/costs.rs` makes the words at the nodes of it.
 - A word of the library is the same one behind the prefix of its module, `m/Timeline` behind `(use media :as m)`

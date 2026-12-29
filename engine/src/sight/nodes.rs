@@ -162,7 +162,7 @@ pub(super) fn told(
     });
     let mut all = vec![("may_take_ms", ms(tick)), ("cpu_ms", ms(costs.cpu))];
     all.extend(costs.gpu.map(|gpu| ("gpu_ms", ms(gpu))));
-    all.extend((!costs.waits.is_zero()).then(|| ("waits_ms", ms(costs.waits))));
+    all.extend((!costs.waits.is_zero()).then_some(("waits_ms", ms(costs.waits))));
     all.extend(moved(costs.up, costs.down));
     let mut entries = vec![
         ("program", project.program().name.as_str().into()),
@@ -198,18 +198,18 @@ fn both<'n>(values: &'n [Looked], costs: &'n Costs) -> Vec<Node<'n>> {
 /// What it gives, in a word.
 fn gives(of: &Looked) -> impl Iterator<Item = (&'static str, Json)> {
     let gives = in_a_word(of, VALUE).text;
-    let gives = (!gives.is_empty()).then(|| ("gives", Json::Text(gives)));
+    let gives = (!gives.is_empty()).then_some(("gives", Json::Text(gives)));
     let lacks = of.lacks.as_ref();
     let lacks = lacks.map(|(why, _)| ("lacks", Json::Text(short(why, VALUE))));
-    let places = (of.places > 1).then(|| ("places", Json::Int(of.places as i64)));
+    let places = (of.places > 1).then_some(("places", Json::Int(of.places as i64)));
     gives.into_iter().chain(lacks).chain(places)
 }
 
 /// What it costs; what would be nothing is left out.
 fn cost_of(of: &Cost, tick: Duration) -> impl Iterator<Item = (&'static str, Json)> {
-    let time = |name, of: Duration| (of.as_nanos() >= 100).then(|| (name, ms(of)));
+    let time = |name, of: Duration| (of.as_nanos() >= 100).then_some((name, ms(of)));
     let part = most(&of.own).as_secs_f64() / tick.as_secs_f64().max(1e-9);
-    let part = (part >= 0.001).then(|| ("percent", number(100.0 * part, 1)));
+    let part = (part >= 0.001).then_some(("percent", number(100.0 * part, 1)));
     let is_more = of.whole != of.own;
     let whole = |of: Duration| if is_more { of } else { Duration::ZERO };
     let times = [
@@ -220,7 +220,7 @@ fn cost_of(of: &Cost, tick: Duration) -> impl Iterator<Item = (&'static str, Jso
         time("whole_cpu_ms", whole(of.whole.cpu)),
         time("whole_gpu_ms", whole(of.whole.gpu)),
     ];
-    let bytes = (of.gives > 0).then(|| ("bytes", Json::Int(of.gives as i64)));
+    let bytes = (of.gives > 0).then_some(("bytes", Json::Int(of.gives as i64)));
     let moved = moved(of.own.up, of.own.down);
     times.into_iter().flatten().chain(bytes).chain(moved)
 }
