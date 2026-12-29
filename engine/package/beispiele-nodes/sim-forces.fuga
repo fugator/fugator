@@ -15,5 +15,5 @@
                  (let [t (texel alt p.px)]
                    (+ (attract t.pos mitte (control ziehen) :soft 0.4) (swirl t.pos mitte (control kreisen) :soft 0.2)
                       (* (control wirbeln) (curl t.pos :size 0.6 :time (* 0.2 (seconds now)))) (dodge t.pos hand (control weichen))))))
-      t      (move-particles alt n 700.0 (burst n mitte 1.2 0.1 6.0) kraft 0.8)]
+      t      (move-particles alt n 700.0 (burst n mitte 1.2 0.1 mitte 6.0) kraft 0.8)]
   (draw-spray t n 0.014 (rgb 0.3 0.6 1.0) (rgb 0.5 0.1 0.7) (front)))

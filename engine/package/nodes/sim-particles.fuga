@@ -2,24 +2,25 @@
 (module sim.particles :private [Birth birth-step pushed])
 (use sim.near sim.view sim.forces)
 
-; Die Regler von spray: rate neue Teilchen je Sekunde, speed ihr Tempo beim Entstehen, life wie viele Sekunden sie leben, gravity
-; zieht nach unten (unter 0 nach oben), turbulence wirbelt, drag bremst, width sagt, wie breit die Quelle ist
-(defrecord Look (rate Float) (speed Float) (life Float) (gravity Float) (turbulence Float) (drag Float) (width Float))
+; Die Regler von spray: rate neue Teilchen je Sekunde, speed ihr Tempo beim Entstehen in alle Richtungen,
+; up das nach oben, life wie viele Sekunden sie leben, gravity zieht nach unten (unter 0 nach oben), turbulence wirbelt, drag
+; bremst, width sagt, wie breit die Quelle ist
+(defrecord Look (rate Float) (speed Float) (up Float) (life Float) (gravity Float) (turbulence Float) (drag Float) (width Float))
 (derive Lerp Look)
 
 ; Vier Anfänge. Zwischen zweien blendet ein Regler: (mix (embers) (snow) (control wechsel)). Hier Glut, die aufsteigt
-(defop embers [] -> Look :pure (Look :rate 900.0 :speed 0.5 :life 3.0 :gravity -0.5 :turbulence 1.6 :drag 1.0 :width 0.15))
+(defop embers [] -> Look :pure (Look :rate 900.0 :speed 0.5 :up 0.0 :life 3.0 :gravity -0.5 :turbulence 1.6 :drag 1.0 :width 0.15))
 ; Wasser, das nach oben spritzt und fällt
-(defop fountain [] -> Look :pure (Look :rate 1500.0 :speed 1.6 :life 2.0 :gravity 2.5 :turbulence 0.0 :drag 0.0 :width 0.02))
+(defop fountain [] -> Look :pure (Look :rate 1500.0 :speed 0.5 :up 2.2 :life 2.0 :gravity 2.5 :turbulence 0.0 :drag 0.0 :width 0.02))
 ; Schnee, der langsam sinkt
-(defop snow [] -> Look :pure (Look :rate 400.0 :speed 0.05 :life 9.0 :gravity 0.25 :turbulence 0.5 :drag 1.2 :width 2.0))
+(defop snow [] -> Look :pure (Look :rate 400.0 :speed 0.05 :up 0.0 :life 9.0 :gravity 0.25 :turbulence 0.5 :drag 1.2 :width 2.0))
 ; Ein Schwarm, der lange durcheinander wirbelt
-(defop swarm [] -> Look :pure (Look :rate 600.0 :speed 0.2 :life 6.0 :gravity 0.0 :turbulence 3.0 :drag 1.5 :width 0.3))
+(defop swarm [] -> Look :pure (Look :rate 600.0 :speed 0.2 :up 0.0 :life 6.0 :gravity 0.0 :turbulence 3.0 :drag 1.5 :width 0.3))
 
 ; Bis zu n Teilchen, die bei at entstehen und so fliegen, wie look sagt. Um hand herum weichen sie aus, so weit wie reach (0: nirgends).
 (defop spray [(n Int) (at Vec3) (look Look) (hand Vec3) (reach Float)] -> (Texture Particle)
   (let [old (prev ps (no-particles n))
-        ps  (move-particles old n look.rate (burst n at look.width look.speed look.life)
+        ps  (move-particles old n look.rate (burst n at look.width look.speed (vec3 0.0 look.up 0.0) look.life)
                             (pushed old look hand reach) look.drag)]
     ps))
 
@@ -64,13 +65,14 @@
                 :else (let [v (* slow (+ t.vel (* dt (texel force p.px))))]
                         (Particle :pos (+ t.pos (* dt v)) :age (+ t.age dt) :vel v :life t.life))))))))
 
-; Neue Teilchen aus einer Kugel um at: speed ist ihr Tempo, zufällig zwischen einem Drittel davon und ganz, in alle Richtungen
-(defop burst [(n Int) (at Vec3) (radius Float) (speed Float) (life Float)] -> (Texture Particle)
+; Neue Teilchen aus einer Kugel um at: speed ist ihr Tempo, zufällig zwischen einem Drittel davon und ganz, in alle Richtungen,
+; und aim kommt bei jedem dazu
+(defop burst [(n Int) (at Vec3) (radius Float) (speed Float) (aim Vec3) (life Float)] -> (Texture Particle)
   (generate (pixels 256 (rows n))
     (fn [p]
       (let [r (random3 (number p.px)) q (random2 (number p.px))
             h (- (* 2.0 r.x) 1.0) c (* (sqrt (max 0.0 (- 1.0 (* h h)))) (unit-circle r.y)) d (vec3 c.x c.y h)]
-        (Particle :pos (+ at (* (* radius (sqrt q.x)) d)) :age 0.0 :vel (* (* speed (mix 0.33 1.0 r.z)) d) :life (* life (mix 0.5 1.0 q.y)))))))
+        (Particle :pos (+ at (* (* radius (sqrt q.x)) d)) :age 0.0 :vel (+ aim (* (* speed (mix 0.33 1.0 r.z)) d)) :life (* life (mix 0.5 1.0 q.y)))))))
 
 ; Wie weit ein Teilchen durch sein Leben ist: 0 neu, 1 vorbei
 (defop life-of [(t Particle)] -> Float :pure (if (> t.life 0.0) (clamp (/ t.age t.life) 0.0 1.0) 1.0))
