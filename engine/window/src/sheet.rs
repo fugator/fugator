@@ -36,6 +36,7 @@ use fugator::read::in_a_line;
 use fugator::{Program, Size};
 
 use crate::fonts::bold_code;
+use crate::text::Marked;
 use list::{List, Picked};
 use wire::{Done, Drags, Naming, Typed, reach};
 use written::{Before, Comes, Written};
@@ -100,6 +101,8 @@ pub struct Sheet {
     /// The view of the last frame; none before the graph is seen for the first time.
     view: Option<View>,
     chosen: Option<Chosen>,
+    /// Whether nobody has heard yet which node is chosen, and whether one has just chosen it.
+    is_unheard: Option<bool>,
     /// The node that one holds.
     held: Option<InHand>,
     /// The wire on whose end one has pressed, until one drags it.
@@ -686,7 +689,7 @@ impl Sheet {
         let before = self.drawn.replace(drawn);
         let (Some(Ok(before)), Some(Ok(drawn))) = (before, &self.drawn) else {
             (self.chosen, self.held, self.stays) = (None, None, None);
-            self.drags = None;
+            (self.drags, self.is_unheard) = (None, Some(false));
             return self.keeps(ui);
         };
         self.open.clone_from(&drawn.open);
@@ -721,6 +724,7 @@ impl Sheet {
         if let Some(node) = drawn.new {
             self.chosen = Some(drawn.chosen(node));
         }
+        self.is_unheard = Some(drawn.new.is_some() || self.is_unheard == Some(true));
         let stays = self.stays.take().or_else(|| {
             let is_arranged = !(before.places.is_empty() && drawn.places.is_empty());
             self.in_the_middle(&before).filter(|_| is_arranged)
@@ -914,6 +918,23 @@ impl Sheet {
         self.lays_out();
     }
 
+    /// The node that is chosen, or none, as its piece of a file, and whether somebody has just chosen it; nothing where that
+    /// is as it was when this was asked before.
+    pub fn choice(&mut self) -> Option<(Option<Marked>, bool)> {
+        let is_new = self.is_unheard.take()?;
+        let drawn = self.drawn.as_ref().and_then(|of| of.as_ref().ok());
+        let marked = drawn.zip(self.chosen.as_ref()).and_then(|(drawn, of)| {
+            let range = drawn.graph.nodes[of.node].range.clone();
+            let (file, piece) = drawn.project.placed(range)?;
+            Some(Marked {
+                file: file.name.clone(),
+                text: file.text.clone(),
+                piece,
+            })
+        });
+        Some((marked, is_new))
+    }
+
     /// Shows it, and below it what there is to say about the node that is chosen, or else what the colours mean.
     pub fn show(&mut self, ui: &mut Ui) {
         self.takes(ui);
@@ -1067,6 +1088,7 @@ impl Sheet {
         {
             self.held = Some(drawn.held(node, from, Vec2::ZERO));
             self.chosen = Some(drawn.chosen(node));
+            self.is_unheard = Some(true);
             self.fits = Fits::Moved(before);
         } else if self.held.is_none()
             && self.drags.is_none()
@@ -1093,6 +1115,7 @@ impl Sheet {
         if let Some(at) = clicked.filter(|_| opens.is_none()) {
             let node = drawn.at(on_the_sheet(view, at));
             self.chosen = node.map(|node| drawn.chosen(node));
+            self.is_unheard = Some(true);
             if hand.double_clicked() {
                 let at = on_the_sheet(view, at);
                 let seen = &drawn.layout.seen;

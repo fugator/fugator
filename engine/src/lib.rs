@@ -58,6 +58,7 @@ mod late;
 pub mod leaf;
 pub mod lettering;
 mod level;
+pub mod lexed;
 mod library;
 mod light;
 pub mod lighting;

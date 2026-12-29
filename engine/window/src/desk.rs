@@ -22,6 +22,7 @@ use crate::areas::{Area, Areas};
 use crate::paint::PICTURE;
 use crate::performer::{Latest, News};
 use crate::sheet::Sheet;
+use crate::text::Text;
 
 /// The key that makes the picture fill the screen, and brings everything back.
 pub const ALONE: Key = Key::F11;
@@ -52,6 +53,8 @@ pub struct Desk {
     size: Size,
     /// Its graph.
     sheet: Sheet,
+    /// Its text.
+    text: Text,
     /// How many versions of a program it has heard of.
     versions: usize,
     faders: Vec<Fader>,
@@ -255,6 +258,7 @@ impl Desk {
             name,
             size,
             sheet,
+            text: Text::default(),
             versions: 0,
             faders: Vec::new(),
             triggers: Vec::new(),
@@ -288,6 +292,28 @@ impl Desk {
     /// Its graph, as it stands there.
     pub fn sheet(&self) -> &Sheet {
         &self.sheet
+    }
+
+    /// The text of its program, as it stands there.
+    pub fn text(&self) -> &Text {
+        &self.text
+    }
+
+    /// What was typed in the window before this program began, and is not sent, stays.
+    pub fn takes_over(&mut self, unsent: Text) {
+        self.text = unsent;
+    }
+
+    /// What is typed and not sent, when another program takes the place of this one.
+    pub fn unsent(self) -> Text {
+        self.text.unsent()
+    }
+
+    /// Whether the window can close. Where something is typed and not sent, it says so where one sees it.
+    pub fn lets_go(&mut self) -> bool {
+        let lets_go = self.text.lets_go();
+        self.is_alone &= lets_go;
+        lets_go
     }
 
     /// Whether nothing is to be seen but the picture, on the whole screen (ADR-0155 sentence 2).
@@ -425,6 +451,7 @@ impl Desk {
     /// This program performs from now on. Where the engine took a fader to, it stands on, if a Control of its name
     /// is still there (SRC-16, ZS-26), and what is half typed stays, too.
     fn has(&mut self, project: &Project) {
+        self.text.has(project);
         let (text, size) = (project.text(), self.size);
         // What breaks down in here breaks down in the performance, too, which says so.
         let movable = catch_unwind(|| Movable::of(&Program { text, size }));
@@ -462,6 +489,7 @@ impl Desk {
             self.is_alone = !self.is_alone;
         }
         self.sheet.hides();
+        self.text.hides();
         self.stands = None;
         let mut asked = Vec::new();
         if self.is_alone {
@@ -475,7 +503,7 @@ impl Desk {
         let presses_nothing = self.triggers.is_empty() && self.lists.is_empty();
         let moves_nothing = self.faders.is_empty() && presses_nothing;
         let seen: &[Area] = if moves_nothing {
-            &[Area::Graph, Area::Picture]
+            &[Area::Graph, Area::Text, Area::Picture]
         } else {
             &Area::ALL
         };
@@ -483,7 +511,18 @@ impl Desk {
         let central = egui::CentralPanel::default().frame(filled);
         central.show(ui, |ui| {
             areas.show(ui, seen, |area, ui| match area {
-                Area::Graph => self.sheet.show(ui),
+                Area::Graph => {
+                    self.sheet.show(ui);
+                    if let Some((marked, is_new)) = self.sheet.choice() {
+                        self.text.marks(marked, is_new);
+                        ui.ctx().request_repaint();
+                    }
+                }
+                Area::Text => {
+                    let kept = self.kept.as_ref();
+                    let kept = kept.and_then(|of| Some((of.at.as_ref()?, of.says.as_str())));
+                    self.text.show(ui, &self.findings, kept);
+                }
                 Area::Picture => self.sees(ui),
                 Area::Controls => self.moves(ui, &mut asked),
             });
@@ -548,7 +587,8 @@ impl Desk {
     fn says(&mut self, areas: &mut Areas, ui: &mut Ui, asked: &mut Vec<Asked>) {
         ui.add_space(4.0);
         let (red, yellow) = (ui.visuals().error_fg_color, ui.visuals().warn_fg_color);
-        for problem in self.problem.iter().chain(&self.refused) {
+        let unsent = self.text.warns();
+        for problem in self.problem.iter().chain(&self.refused).chain(&unsent) {
             ui.colored_label(red, problem);
         }
         if self.latest.as_ref().is_some_and(|of| of.shown.is_dark) {

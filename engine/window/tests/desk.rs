@@ -41,7 +41,7 @@ fn project(text: &str) -> Project {
 }
 
 /// A desk with a pointer and keys, and the texts and pictures it shows with the places where they stand, but for the
-/// words of its graph.
+/// words of its graph and of its text, in which all of the program stands.
 struct Table {
     context: egui::Context,
     desk: Desk,
@@ -103,9 +103,13 @@ impl Table {
         self.pictures.clear();
         self.graph.clear();
         let graph = self.desk.sheet().place();
+        let text = self.desk.text().place();
         for of in &output.shapes {
             if Some(of.clip_rect) == graph {
                 texts(&of.shape, &mut self.graph);
+                continue;
+            }
+            if text.is_some_and(|text| text.expand(1.0).contains_rect(of.clip_rect)) {
                 continue;
             }
             texts(&of.shape, &mut self.texts);
