@@ -174,9 +174,11 @@ def in_program(module, name, kind, many):
     """The name of a definition in a program of more than one module: with the mark of its module in braces, as
     well as a type, a case or an interface that has the name of one of the library or of a function, which it hides
     (MOD-30), or of one of the language, from which the checker tells it by the mark (MOD-31). An island and a
-    declaration keep their names (MOD-15), and so does what has the name of a core form (LET-10)."""
+    declaration keep their names (MOD-15), and so does what has the name of a core form (LET-10). Beside a type with a
+    small letter (REC-13) the mark tells it from a type variable of its name (own_names)."""
     hides = kind in ('type', 'case', 'interface') and (name in LIBRARY_NAMES or given(name) and not name[:1].isupper())
-    return name if kind in UNIQUE or name in CORE_FORMS or not (many or hides) else f'{name}{{{module.mark}}}'
+    lower = kind == 'type' and small(name)
+    return name if kind in UNIQUE or name in CORE_FORMS or not (many or hides or lower) else f'{name}{{{module.mark}}}'
 
 
 @dataclass
@@ -527,26 +529,39 @@ def in_one(text, trees, every=False):
     return out
 
 
+def signature_types(tree):
+    """The places of a type in the signature of a defop or of the methods of a definterface, where a name with a small letter
+    is a type variable (TYPE-08)."""
+    if is_form(tree, 'defop') and defop_parts(tree) is not None:
+        name, params, result, body = defop_parts(tree)
+        return [p.items[1] for p in params if not is_keyword(p)] + [result] + [var for iface, var in where_parts(option_value(tree, ':where')) or ()]
+    if is_form(tree, 'definterface') and interface_parts(tree) is not None:
+        return [typ for m, params, result in interface_parts(tree)[2] for typ in [*(p.items[1] for p in params), result]]
+    return []
+
+
 def own_names(program):
     """The program with every word that means no definition as it is written: a name that a form binds, which nothing outside
     the form sees, a type variable (TYPE-08), the name behind :step; a word with a prefix means one (MOD-21). So it stays the
     same word where a definition of that name comes to the module, and a swap finds what has the same name (SWAP-08, STEP-34)."""
-    if not program.modules.many:
+    typed = {in_program(u, n, kind, program.modules.many) for u in program.modules.program for n, kind, owner in carried(u) if kind in ('type', 'case', 'interface')}
+    if not program.modules.many and not any(small(name) and written_name(name) != name for name in typed):
         return program
     facts = scanned(program)
     inner = [b for b in facts.bindings if b.at is not None]
     local = {b.at for b in inner} | {u.path for u in facts.uses if any(u.binding is b for b in inner)}
     means = {u.path for u in facts.uses} - local
     means |= {d.path + (1,) for d in definitions(program, *CARRIED)}
-    means |= {(k, i, 0) for k, tree in enumerate(program) if is_form(tree, 'definterface') or is_form(tree, 'instance') for i in range(len(tree.items))}
+    means |= {(k, i, 0) for k, tree in enumerate(program) if is_form(tree, 'definterface') or is_form(tree, 'instance')
+              for i, part in enumerate(tree.items) if is_call(part)}      # each method, but not the type parameter
+    variables = {n.path for tree in program for typ in signature_types(tree) for n in lower_names(typ)}
 
     def over(node):
         if isinstance(node, Atom):
-            meant = isinstance(node, Prefixed) or node.path in means or node.text in types
+            meant = isinstance(node, Prefixed) or node.path in means or node.text in typed and node.path not in variables
             plain = node.path in local or small(node.text) and not meant
             return type(node)(written_name(node.text), node.line, node.path) if plain else node
         return Seq(node.open, tuple(map(over, node.items)), node.line, node.path)
-    types = {in_program(u, n, kind, True) for u in program.modules.program for n, kind, owner in carried(u) if kind == 'type'}
     out = Program(map(over, program))
     out.modules = program.modules
     return out

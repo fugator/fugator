@@ -59,6 +59,23 @@ Steht das Enum in einem Modul, bleibt es ebenso bei der einen Meldung ([[MOD-14]
 (defenum groesse (Klein) (Gross))
 ```
 
+In der Signatur meint das Wort auch dort nicht den Typ, wo das Programm einen so nennt. Das `=` in `f` verlangt nur, was `:where` sagt, und erst der Aufruf bringt einen Typ ohne `=`:
+
+```fuga finding=E-NAME-04@1,E-TYP-12@3
+(defenum t (E (List Unit)))
+(defop f [(a t)] -> Bool :where [(Eq t)] (= a a))
+(f (E []))
+```
+
+```fuga finding=E-TYP-12@2,E-NAME-04@5
+(use a)
+(f (E []))
+;; ---
+(module a)
+(defenum t (E (List Unit)))
+(defop f [(a t)] -> Bool :where [(Eq t)] (= a a))
+```
+
 Groß geschrieben ist beides gültig; der Wert ist 1.0:
 
 ```fuga clean value=1.0
