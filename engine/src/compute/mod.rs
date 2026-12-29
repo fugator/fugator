@@ -232,6 +232,9 @@ struct Todo {
     /// The lanes in which all that it needs is computed once the walk comes back to it; none where the node says only
     /// then what else it needs.
     waits_in: Option<Mask>,
+    /// Whether it has asked for what its formula reads. An inner call can find out that the node is none, and then it needs
+    /// something else.
+    by_formula: bool,
 }
 
 impl Todo {
@@ -242,6 +245,7 @@ impl Todo {
             part_of,
             is_new: true,
             waits_in: None,
+            by_formula: false,
         }
     }
 }
@@ -617,6 +621,9 @@ impl<'t> Walk<'t, '_, '_> {
             }
             self.opens.goes_on_in(part_of);
             let formula = self.formula(at.1, active.len());
+            let next = todo.last_mut().expect("it is this one");
+            let was_by_formula = std::mem::replace(&mut next.by_formula, formula.is_some());
+            let waits_in = waits_in.filter(|_| was_by_formula == next.by_formula);
             if is_new && part_of != 0 {
                 self.note_what_it_begins_with(at, &active);
             }
