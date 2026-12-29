@@ -58,6 +58,11 @@ fn given(program: &Program, ticks: usize, asks: Asks) -> (String, Vec<Arc<[Looke
         Outcome::Values { .. } => String::new(),
         other => format!("{other:?}"),
     };
+    // Whatever it is, one can sum it up.
+    if let Some(told) = host.told.iter().flatten().last() {
+        let costs = Costs::of(told);
+        assert!(costs.of.iter().all(|of| of.own.cpu <= of.whole.cpu + NEAR));
+    }
     (format!("{:?} {outcome}", host.ticks), host.seen)
 }
 

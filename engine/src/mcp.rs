@@ -120,8 +120,9 @@ const TOOLS: [Tool; 7] = [
                itself, with what it calls but without what stands in it, on the processor (cpu_ms), on the \
                graphics card (gpu_ms) and waiting for that (waits_ms), \"percent\" of the time that a tick may \
                take, whole_cpu_ms and whole_gpu_ms with all that stands in it, the \"bytes\" that it hands on, and \
-               those that go to the graphics card and back. A time is a mean over the last second or so; where a \
-               kernel computes many expressions at once, how it is divided among them is an estimate. The program \
+               those that go to the graphics card and back. A time is a mean over the last second or so. Where \
+               many expressions are computed at once, how the time is divided among them is an estimate, and \
+               \"estimate\" or \"whole_estimate\" says so. cpu_beside_ms of the tick is in no expression. The program \
                measures only for some seconds after a call.",
         takes: &["window", "by", "most", "line"],
     },

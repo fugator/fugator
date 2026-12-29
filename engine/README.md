@@ -1719,7 +1719,9 @@ output, and call the same things by the same names.
   bytes in a tick of `main`. It waits about a second the first time, as nothing is measured before someone asks, and the
   program goes on to measure for ten seconds behind the last question. The show in the window can only be read, and only
   by programs of the same user on the same computer: the window listens at an address that no other computer reaches,
-  and writes how to find it, with a secret word, into a file that only this user can read (`src/sight/beside.rs`).
+  and writes how to find it, with a secret word, into a file that only this user can read (`src/sight/beside.rs`). Of
+  several windows the one answers that was opened last of those in which a program performs. A time that is an estimate
+  has `estimate` or `whole_estimate` beside it.
 - A `program` is the text itself. A `file` and the `others` are named in the folder that the command was
   given, and so is the new file of a `record`; what lies outside of it, also behind a link, is neither
   read nor written. That is asked each time before a file is opened, also for a film or a sound that plays.
@@ -1791,13 +1793,17 @@ wires and places as data. Without it the page goes to standard output.
   Of an island that ticks more than 1000 times in a second nothing is told, nor of what runs on the GPU.
   `src/graph/values.rs` makes a word beside the output of each node of it, and the lines that say more of one.
 - **What the expressions cost** such a host can ask, too (`Host::measures`). Then some ticks of each island are measured,
-  about ten in a second, never one that is looked at for the values, and twice in a second it gets what they
+  a few in a second, never one that is looked at for the values, and twice in a second it gets what they
   took (`src/cost.rs`): of each expression how long it takes on the processor and on the graphics card and how long it
   waits for that, by itself with what it calls, and with all that stands in it; how many bytes it hands on; and how many go
   to the graphics card for it and back. All of it is a mean for a tick of `main` over the last second or so. The clock
   is read where the walk goes from one expression to the next. A plan, a formula or a kernel is timed as a whole and
   divided by how many of its steps come from which expression, where a function that is rounded once counts as sixteen:
-  that is an estimate. A graphics card says itself how long each pass took, some ticks later, and the CPU does not wait
+  that is an estimate, and each such time says so (`Takes::is_an_estimate`); that of the whole is none. A plan in which
+  loops run is gone through once more for that, beside the time that is told. What belongs to no expression, such as
+  beginning and ending a tick, stands by itself (`Costs::cpu_beside`), so that with it the parts are the whole. A measured
+  tick is computed as any other one: while someone looks at the values of a small program in `develop`, it is walked in each
+  tick, and then the times are those of the walk. A graphics card says itself how long each pass took, some ticks later, and the CPU does not wait
   for that; one that cannot say it has no time. Measuring changes nothing of what the program gives, to the bit
   (`tests/measuring.rs`). Where nobody asks, it costs no time that one could measure. With it, 1000 bindings in a chain took
   21 instead of 16 µs in a tick here, and 1600 calls 98 instead of 71 µs; of programs whose time goes into rasters or
