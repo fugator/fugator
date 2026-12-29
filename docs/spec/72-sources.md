@@ -1289,6 +1289,42 @@ Traceback (most recent call last):
 ValueError: Zeile 6: (count x/pi) hat den Befund E-TYP-07 und ist kein Wert des Drehbuchs
 ```
 
+Was ein Modul sieht, hängt nicht daran, ob das Programm es und seine Module erreicht ([[MOD-33]]). `zuletzt` benutzt `fern`, und `fern` hat kein `halb`; also liest das Modul des Controls den Namen, und nicht die Wurzel, in der auch eines steht:
+
+```fuga clean value=0.0,0.25
+(use technik)
+(defop halb [(x Float)] -> Float (* 0.75 x))
+(control hell)
+;; ---
+(module technik :private [halb])
+(Control hell :default 0.0)
+(defop halb [(x Float)] -> Float (* 0.25 x))
+;; ---
+(module fern)
+;; ---
+(module zuletzt)
+(use fern :as f)
+;; @ 1 hell (halb 1.0)
+```
+
+Hat `fern` eines, meint die Zeile dieses. Es gehört nicht zum Programm, und das Modell hält an:
+
+```fuga clean open=library
+(use technik)
+(control hell)
+;; ---
+(module technik)
+(Control hell :default 0.0)
+(defop halb [(x Float)] -> Float (* 0.25 x))
+;; ---
+(module fern)
+(defop halb [(x Float)] -> Float (* 0.75 x))
+;; ---
+(module zuletzt)
+(use fern)
+;; @ 1 hell (halb 1.0)
+```
+
 ```pycon
 >>> island_values(Block('(use formel)\n(Control hell :default 0.0)\n(control hell)\n;; ---\n(module formel)\n(use halbe)\n;; ---\n(module halbe)\n(defop halb [(x Float)] -> Float (* 0.5 x))\n;; ---\n(module zuletzt)\n;; @ 1 hell (halb 1.0)'), 'main', 2)
 Traceback (most recent call last):

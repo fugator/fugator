@@ -193,7 +193,9 @@ class Sight:
     chosen: dict = field(default_factory=dict)     # x -> the names behind :only, for each (use m :only [a …] :as x) (MOD-53)
 
 
-def sight(m, program, many):
+def sight(m, program, many, block):
+    """What this module sees. Where the program does not reach it, it may use a module of the block that is not in the
+    program either; what that brings means a name of the program that nothing there defines."""
     taken = [(d.items[1].text, CARRIED[d.items[0].text], None) for d in definitions(m.forms, *CARRIED)
              if len(d.path) > 1 and d not in m.nameless]
     own = carried(m)
@@ -205,13 +207,13 @@ def sight(m, program, many):
         if only is not None and ':as' in pairs:
             s.chosen[text_of(pairs[':as'])] = {text_of(x) for x in getattr(only, 'items', ())}
         for name in named(use):
-            found = [u for u in program if u.name == name]
+            found = [u for u in block if u.name == name]
             s.outside = s.outside or not found and name not in LIBRARY_MODULES
             if ':as' in pairs:
                 if not found and name in LIBRARY_MODULES:
                     s.library[text_of(pairs[':as'])] = name
                 else:
-                    s.prefixed[text_of(pairs[':as'])] = found[0] if found else None
+                    s.prefixed[text_of(pairs[':as'])] = next((u for u in found if u in program), None)
                 continue
             names = None if only is None else {text_of(x) for x in getattr(only, 'items', ())}
             for u in found:
@@ -509,10 +511,10 @@ def in_one(text, trees, every=False):
     for m in program:
         def owned(word, m=m):
             types = {in_program(u, n, kind, many) for u in program for n, kind, owner in carried(u) if kind == 'type'}
-            return meaning(word, sight(m, program, many), m, program, many)[0] in types
+            return meaning(word, sight(m, program, many, block), m, program, many)[0] in types
         m.nameless = [d for d in definitions(m.forms, 'defop') if any(nameless(d, owned) for nameless in NAMELESS)]
     for m in program:
-        s = sight(m, program, many)
+        s = sight(m, program, many, block)
         if s.outside:
             outside.append(m)
         for tree in m.forms:
@@ -586,7 +588,7 @@ def read_beside(modules, tree, place, named):
     name that this module does not see, as the module reads it in whose text the line named lies (ADR-0186)."""
     def read_in(line):
         m, forced = modules.block[sum(m.line < line for m in modules.block[1:])], []
-        s = sight(m, modules.program, modules.many)
+        s = sight(m, modules.program, modules.many, modules.block)
         return renamed(tree, place, *in_names(s, m, modules.program, forced, modules.many)), forced
 
     def unseen(forced):
