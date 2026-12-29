@@ -403,6 +403,48 @@ Passen zu einem gewanderten Operator zwei der neuen Fassung und zu einem anderen
 (defop mal [(x Int)] -> Int (* 1 x))
 ```
 
+Ebenso, wenn die Module anders heißen, `b` und `d` vertauscht und `e` und `f` auch:
+
+```fuga clean value=[1|10],[2|20],[3|30],[33|31],[63|32]
+(module haupt)
+(use d :as x)
+(use b :as y)
+[(x/zaehler 1) (y/zaehler 10)]
+;; ---
+(module a)
+(defop mal [(x Int)] -> Int (* 1 x))
+;; ---
+(module d)
+(use a)
+(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) (mal s))] n))
+;; ---
+(module c)
+(defop mal [(x Int)] -> Int (* 1 x))
+;; ---
+(module b)
+(use c)
+(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) (mal s))] n))
+;; === swap 3
+(module haupt)
+(use f :as x)
+(use e :as y)
+[(x/zaehler 10) (y/zaehler 1)]
+;; ---
+(module a)
+(defop mal [(x Int)] -> Int (* 3 x))
+;; ---
+(module f)
+(use a)
+(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) (mal s))] n))
+;; ---
+(module e)
+(use g)
+(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) (mal s))] n))
+;; ---
+(module g)
+(defop mal [(x Int)] -> Int (* 1 x))
+```
+
 Jeder nimmt nur einen, damit auch für die anderen einer bleibt. `(z/zaehler 100)` kann hier der aus `g` oder der aus `h` sein, denn sein `mal` gibt es nur noch in `i`; die beiden anderen können jeder der drei sein, und alle drei zählen weiter:
 
 ```fuga clean value=[1|10|100],[2|20|200],[3|30|300],[6|31|301],[9|32|302]
@@ -709,8 +751,8 @@ def type_forms(trees):
 
 
 def takes_one(x, fits, took, asked):
-    """Gives x one of those it fits, which nobody else has: took says who has which. One that is taken x gets where who has it
-    finds another, so that as many as can get one. Did it get one?"""
+    """Gives x one of those it fits, which nobody else has: took says who has which. x also gets a taken one where its
+    owner finds another, so that as many as can get one. Did x get one?"""
     for y in [y for y in fits[x] if y not in asked]:
         asked.add(y)
         if y not in took or takes_one(took[y], fits, took, asked):
