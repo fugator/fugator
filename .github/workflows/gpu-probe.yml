@@ -1,4 +1,4 @@
-# Scratch, never to be merged: a picture that stays on the GPU on Windows, for #757.
+# Scratch, never to be merged: a film in HAP that a GPU unpacks on Windows, for #1249.
 name: gpu-probe
 on:
   push:
@@ -14,14 +14,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        crate: [gpu, window]
+        crate: [gpu, media]
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - uses: actions/checkout@v7
         with:
-          ref: 0734b7d24f8da56ec5ebc1f1e81caa1af61ee81c
+          ref: 8397de08d94c88659bff7a2e82fbb61f3b75fe11
           path: branch
       - run: cd branch/engine && rustup toolchain install
       - run: cd branch/engine/${{ matrix.crate }} && cargo test --release --locked --no-fail-fast
