@@ -117,6 +117,9 @@ enum Value {
     Default(usize),
 }
 
+/// A parameter, its type, and what it gets from a call; none where that leaves it open.
+type Parameter = (usize, Option<usize>, Option<Value>);
+
 /// Nodes that are to become a definition.
 struct Selected {
     body: Vec<Piece>,
@@ -1377,12 +1380,8 @@ impl Draft<'_, '_> {
         }
     }
 
-    /// The parameters of a definition, each with its type and what it gets from a call; none where that leaves it open.
-    fn parameters(
-        &self,
-        call: usize,
-        definition: usize,
-    ) -> Result<Vec<(usize, Option<usize>, Option<Value>)>, Refusal> {
+    /// The parameters of a definition, for a call of it.
+    fn parameters(&self, call: usize, definition: usize) -> Result<Vec<Parameter>, Refusal> {
         let entries = self.tree.children(self.tree.children(definition)[2]);
         // The first input of a stage is what the chain gives before it.
         let before = self.chain_of(call).filter(|&(_, number)| number > 1);
