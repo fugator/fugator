@@ -131,8 +131,19 @@ impl Dice {
     fn strokes(&mut self, axes: usize) -> String {
         let ids = self.one_of(&[1, 3, 100]);
         let has_colors = self.one_in(2);
+        let count = 1 + self.below(5);
+        self.so_many_strokes(axes, count, (ids, has_colors))
+    }
+
+    /// The numbers of these many are no more than so many, or each has its own if these are 100.
+    fn so_many_strokes(
+        &mut self,
+        axes: usize,
+        count: usize,
+        (ids, has_colors): (usize, bool),
+    ) -> String {
         let mut strokes = String::from("[");
-        for number in 0..1 + self.below(5) {
+        for number in 0..count {
             let handles = 1 + 3 * (1 + self.below(3));
             let mut points: Vec<_> = (0..handles).map(|_| self.point(axes)).collect();
             // A straight one, or one that stands in one place.
@@ -534,6 +545,59 @@ impl Dice {
     pub fn colors(&mut self) -> (String, [u32; 2]) {
         let axes = 2 + self.below(2);
         self.drawn(axes, None)
+    }
+
+    /// Strokes for several ticks, of which few are others in each than in the last one: onto nothing, or onto a picture. That
+    /// has the same texels in each tick, and stands or `is_anew`. With the size that it is for.
+    pub fn moving(&mut self, is_anew: bool) -> (String, [u32; 2]) {
+        let axes = 2 + self.below(2);
+        let (count, has_colors) = (4 + self.below(9), self.one_in(2));
+        let ids = self.one_of(&[100, 100, 4]);
+        let strokes = self.so_many_strokes(axes, count, (ids, has_colors));
+        let (one, other) = (self.below(count), 1 + self.below(count));
+        let of_two = |then: &str, or: &str| {
+            format!("(fn [s] (if (or (= s.id {one}) (= s.id (mod n {other}))) {then} {or}))")
+        };
+        let moves = match self.below(6) {
+            0 => format!(" :grow {}", of_two("(* 0.15 (float n))", "1.0")),
+            1 => format!(" :width {}", of_two("(* 0.05 (float n))", "s.width")),
+            2 => format!(
+                " :color {}",
+                of_two("(rgba 0.2 0.9 (* 0.1 (float n)) 0.5)", "s.color")
+            ),
+            // Only in a plane a curve has a side to go to.
+            3 if axes == 2 => {
+                format!(" :offset (fn [s p u] (if (= s.id {one}) (* 0.03 (float n)) 0.0))")
+            }
+            3 | 4 => format!(
+                " :order {}",
+                of_two("(+ 0.5 (float s.id))", "(float (- 0 s.id))")
+            ),
+            _ => String::new(),
+        };
+        // Without a slot the last one comes and goes.
+        let strokes = match moves.is_empty() {
+            true => format!("(take {strokes} (- {count} (mod n 2)))"),
+            false => strokes,
+        };
+        let blend = self.one_of(&["", " :blend :add", " :blend :max", " :blend :replace"]);
+        let mut more = moves + blend;
+        if self.one_in(3) {
+            let _ = write!(more, " :camera {}", self.camera());
+        }
+        if self.one_in(2) {
+            let zero = if is_anew { "(* 0.0 (float n))" } else { "0.0" };
+            let _ = write!(
+                more,
+                " :into (generate (rel 1.0) (fn [p] (rgba p.uv.x p.uv.y {zero} 0.75)))"
+            );
+        }
+        let text = format!("(let [n (+ (prev n 0) 1)] (draw-strokes {strokes}{more}))");
+        let sides = match self.below(3) {
+            0 => [1 + self.below(300), 1 + self.below(12)],
+            _ => [1 + self.below(70), 1 + self.below(40)],
+        };
+        (program(axes, &text), sides.map(|side| side as u32))
     }
 
     /// One that draws also with `:fragment`, and onto other fields than colours.

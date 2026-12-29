@@ -7,7 +7,7 @@ use std::cell::Cell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 
-use super::again::{Found, Of};
+use super::again::{Beside, Found, Of};
 use super::cells::Key;
 use super::collections::{ELEMENTS, MOST_STEPS};
 use super::fragment::{Fragment, Hits, Learns, Made};
@@ -20,7 +20,7 @@ use super::texts::{self, Texts};
 use super::triangles::{self, Triangles};
 use super::{Task, Walk};
 use crate::column::{Column, Data, LOST, Mask, Piece};
-use crate::draw::{self, BESIDE, Band, Camera, Drawn, Rays, Room, Shape, V3, Values, View};
+use crate::draw::{self, BESIDE, Band, Camera, Drawn, Rays, Reach, Room, Shape, V3, Values, View};
 use crate::drawing::{Drawing, Mixes, Steps};
 use crate::kernel::{Blocks, By, Refusal};
 use crate::part::FAULT;
@@ -74,6 +74,8 @@ struct Current {
     /// What its picture hangs on, if that is to be kept for the next tick, and the last picture where it comes out as that.
     of: Option<Of>,
     again: Option<Data>,
+    /// The last picture where only a part of it comes out as another.
+    beside: Option<Box<Beside>>,
     /// What counted before the CPU began to draw it in the place of a device that is not ready yet.
     aside: Option<Aside>,
 }
@@ -235,6 +237,37 @@ impl Current {
         }
     }
 
+    /// The strokes, built on so many threads: all, or beside the last picture those that can cover something where it changes.
+    fn strokes(&mut self, threads: usize) -> Vec<Shape> {
+        let Scene::Strokes(strokes) = &mut self.scene else {
+            unreachable!("it draws strokes")
+        };
+        let (shapes, reach) = match self.beside.take() {
+            Some(beside) => {
+                let last = (beside.strokes(), &beside.partly);
+                let (shapes, changes, reach) = strokes.shapes_beside(last, (&self.rays, threads));
+                if changes.is_empty() {
+                    let again = beside.picture.as_others();
+                    self.again = Some(again.expect("it is a raster (`Target::may_keep_tiles`)"));
+                    self.is_drawn = true;
+                } else {
+                    self.target.keeps_but(&beside.picture, changes);
+                }
+                (shapes, reach)
+            }
+            None => {
+                let shapes = strokes.shapes(&self.rays, threads);
+                let reach = self.of.iter().flat_map(|_| shapes.iter().map(Reach::of));
+                let reach = reach.collect();
+                (shapes, reach)
+            }
+        };
+        if let Some(of) = &mut self.of {
+            of.strokes().reach(reach);
+        }
+        shapes
+    }
+
     /// Adds the bands behind the first one that several threads cover with it.
     fn look_ahead(&mut self) {
         let many = if self.threads > 1 {
@@ -333,10 +366,10 @@ impl<'t> Walk<'t, '_, '_> {
 
     /// What a drawing gives that is done.
     fn picture_of(&mut self, at: Key, current: Current) -> Data {
-        if let Some(picture) = current.again {
-            return picture;
-        }
-        let picture = current.target.done();
+        let picture = match current.again {
+            Some(picture) => picture,
+            None => current.target.done(),
+        };
         if let Some(of) = current.of {
             self.cells.pictures.keep((at, current.lane), of, &picture);
         }
@@ -361,7 +394,7 @@ impl<'t> Walk<'t, '_, '_> {
                 current.again = Some(picture);
                 current.is_drawn = true;
             }
-            Found::Another(of) => current.of = Some(of),
+            Found::Another(of, beside) => (current.of, current.beside) = (Some(of), beside),
             Found::Alone => {}
         }
         current.is_drawn
@@ -439,6 +472,7 @@ impl<'t> Walk<'t, '_, '_> {
             is_drawn: false,
             of: None,
             again: None,
+            beside: None,
             aside: None,
         };
         if view.is_none() {
@@ -475,6 +509,7 @@ impl<'t> Walk<'t, '_, '_> {
             is_drawn: false,
             of: None,
             again: None,
+            beside: None,
             aside: None,
         };
         loop {
@@ -639,9 +674,12 @@ impl<'t> Walk<'t, '_, '_> {
                 let threads = self.threads();
                 current.shapes = match &mut current.scene {
                     Scene::Mesh(of) => of.shapes(&current.rays, threads),
-                    Scene::Strokes(of) => of.shapes(&current.rays, threads),
+                    Scene::Strokes(_) => current.strokes(threads),
                     Scene::Texts(of) => of.shapes(&current.rays),
                 };
+                if current.is_drawn {
+                    return Ok(true);
+                }
             }
             match self.drawn_by_a_device(current, slot)? {
                 OnADevice::IsDrawn => {
@@ -707,7 +745,11 @@ impl<'t> Walk<'t, '_, '_> {
         };
         let content = target.content();
         let before: Vec<_> = content.before.iter().map(Holds::one).collect();
-        let rasters_before = content.before.iter().filter_map(Holds::each);
+        let last = content
+            .last
+            .iter()
+            .flat_map(|(parts, _)| parts.iter().copied());
+        let rasters_before = content.before.iter().filter_map(Holds::each).chain(last);
         let is_a_color = matches!(content.fields[..], [Mixes::AsAColor]);
         let of_the_corners = match &current.scene {
             Scene::Mesh(of) if fragment.is_none() && !shapes.is_empty() => {
@@ -736,6 +778,7 @@ impl<'t> Walk<'t, '_, '_> {
             before: &before,
             has_depths: content.has_depths,
             asks_the_middle: (content.fields.iter()).any(|field| matches!(field, Mixes::Never(..))),
+            changes: content.last.as_ref().map(|&(_, changes)| changes),
         };
         let steps = Steps {
             of_a_hit: fragment.as_ref().map_or(0, |of| of.made()),

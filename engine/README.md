@@ -330,9 +330,13 @@ drawing. There is no pen yet.
 
 A drawing stands like any other expression while nothing changes that it reads (INCR-06). Strokes with a function that
 reads the time, such as a `:grow`, are asked in each tick, cut up and placed; where all that their picture hangs on comes
-out as in the last tick, bit for bit, they give that picture again, and no texel is drawn (`src/compute/again.rs`). One
-stroke that still moves lets all of its drawing be drawn. A drawing that changes again and again is looked at only now and
-then. Nothing is kept of strokes with a `:fragment`, of those that are drawn into some fields of a target that has more,
+out as in the last tick, bit for bit, they give that picture again, and no texel is drawn (`src/compute/again.rs`). Where
+at most half of them come out as others, only the tiles of 8 × 8 texels around these are drawn, around where they were and
+where they are now, in each row of tiles from the first to the last one (`src/draw/changes.rs`). All other tiles keep the
+last picture, on the CPU and on a device, and of the strokes that stand only those are built that can cover something in a
+tile that is drawn. Which one is another is asked in their order: one more before all others makes each of them another.
+Into a target with depths or of a record all is drawn. A drawing of which most changes again and again is looked at only
+now and then. Nothing is kept of strokes with a `:fragment`, of those that are drawn into some fields of a target that has more,
 of what the CPU draws while the device is not ready yet, and beyond 64 million numbers in `main` or in an island.
 
 Where a device computes the rasters, in the window and in `fugator-gpu`, it also draws triangles, strokes and

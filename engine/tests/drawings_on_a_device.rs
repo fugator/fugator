@@ -10,8 +10,8 @@ mod scenes;
 
 use device::StepByStep;
 use fugator::drawing::Drawing;
-use fugator::kernel::{Computed, Device, Given, Kernel, Kind, Outside, Refusal};
-use fugator::{Outcome, Program, Recording, Size, Texels, Value, run, run_on};
+use fugator::kernel::{Blocks, Computed, Device, Given, Kernel, Kind, Outside, Refusal};
+use fugator::{Outcome, Program, Recording, Size, Texels, Value, run, run_in_blocks, run_on};
 use scenes::Dice;
 
 /// Without that the test below would say nothing.
@@ -88,6 +88,8 @@ struct Asked {
     has_rasters: bool,
     /// How many tiles there are to compute; none where the CPU says that a device cannot draw it.
     tiles: Option<usize>,
+    /// How many of them keep the last picture.
+    stay: usize,
 }
 
 impl Device for Draws {
@@ -107,23 +109,25 @@ impl Device for Draws {
         let depths = drawing.has_depths().then_some(Kind::Float);
         let kinds: Vec<Kind> = kinds.chain(depths).collect();
         let texels = (sides[0] * sides[1]) as usize;
-        let has_rasters = !drawing.before.is_empty();
-        if has_rasters {
-            let before = drawing.before.iter();
-            let before: Vec<_> = before.map(|of| (of.kind(), of.len())).collect();
-            let due: Vec<_> = kinds.iter().map(|&kind| (kind, texels)).collect();
-            assert_eq!(before, due);
-        }
+        let before = drawing.before.iter();
+        let before: Vec<_> = before.map(|of| (of.kind(), of.len())).collect();
+        let due: Vec<_> = kinds.iter().map(|&kind| (kind, texels)).collect();
+        assert!(before.chunks(due.len()).all(|before| before == due));
         if self.is_not_ready && drawing.is_light() {
             self.not_yet += 1;
             self.is_not_ready = self.ready_after != Some(self.not_yet);
             return Err(Refusal::NotYet);
         }
-        let tiles = drawing.sheet().map(|sheet| sheet.tiles);
+        let sheet = drawing.sheet();
+        let tiles = sheet.as_ref().map(|sheet| sheet.tiles);
+        let stay = sheet.map_or(0, |sheet| sheet.stay);
+        // Behind what each texel holds before lies the last picture, where tiles keep it.
+        let last = if stay > 0 { due.len() } else { 0 };
         self.asked.push(Asked {
             sides,
-            has_rasters,
+            has_rasters: before.len() > last,
             tiles,
+            stay,
         });
         if tiles.is_none() {
             return Err(Refusal::TooLarge);
@@ -186,6 +190,7 @@ fn a_device_draws_triangles_strokes_and_texts() {
             sides,
             has_rasters,
             tiles: Some(tiles),
+            stay: 0,
         };
         let mut due = match text.split_once(":into (") {
             None => vec![due(false)],
@@ -201,6 +206,66 @@ fn a_device_draws_triangles_strokes_and_texts() {
         }
         assert_eq!(asked(&text, Size::Of(width, height), 1), due, "{text}");
     }
+}
+
+/// INCR-06: where only some of many strokes change, a device draws the tiles around these and keeps all others of the last
+/// picture; where most of them do, or what they are drawn into, it draws all.
+#[test]
+fn a_device_draws_only_what_changes() {
+    let defined = "(defrecord S (id Int) (curve (Curve Vec2)) (width Float) (color Color))
+        (defop at [(k Int) (t Float)] -> S
+          (let [x (- (* 0.2 (float k)) 1.5) y (+ -0.7 (* 0.02 t))]
+            (S :id k :curve (curve [(vec2 x y) (vec2 (+ x 0.1) y) (vec2 x (+ y 0.1)) (vec2 (+ x 0.1) (+ y 0.1))]) :width 0.05 :color (rgba 1.0 0.5 0.2 0.7))))";
+    let names = "n (+ (prev n 0) 1) t (float n)
+        ground (fill (rel 1.0) (rgb 0.1 0.2 0.3)) image (generate (rel 1.0) (fn [p] (rgb p.uv.x p.uv.y 0.5)))
+        some (for-each [k (range 16)] (at k (if (< k 2) t 0.0)))
+        most (for-each [k (range 16)] (at k (if (< k 9) t 0.0)))";
+    for (body, keeps) in [
+        ("(draw-strokes some)", true),
+        ("(draw-strokes some :blend :max :into ground)", true),
+        ("(draw-strokes some :into image)", true),
+        ("(draw-strokes (take most (+ 11 n)))", false),
+        (
+            "(draw-strokes some :into (fill (rel 1.0) (rgb 0.0 (* 0.1 t) 0.0)))",
+            false,
+        ),
+        // Of a picture with depths all is drawn.
+        ("(draw-strokes some :depth true)", false),
+    ] {
+        let text = format!("{defined}\n(let [{names}] {body})");
+        let asked = asked(&text, Size::Of(160, 90), 4);
+        assert_eq!(asked.len(), 4, "{body}");
+        let has_rasters = body.contains(":into");
+        for (tick, asked) in asked.iter().enumerate() {
+            assert_eq!(asked.has_rasters, has_rasters, "{body}");
+            assert_eq!(asked.tiles, Some(20 * 12), "{body}");
+            let is_of_a_few = asked.stay > 200;
+            assert_eq!(is_of_a_few, keeps && tick > 0, "{body}: {asked:?}");
+            assert!(is_of_a_few || asked.stay == 0, "{body}: {asked:?}");
+        }
+    }
+}
+
+/// INCR-06: also where only a part of a picture is drawn, by the CPU or by a device, it is the one that is drawn as a whole.
+#[test]
+fn a_picture_of_which_a_part_is_drawn_is_the_whole_one() {
+    let mut parts = 0;
+    for seed in 5..=40 {
+        let (text, [width, height]) = Dice::new(seed).moving(false);
+        let size = Size::Of(width, height);
+        // The device beside the CPU, and both beside one that computes everything anew.
+        let asked = asked(&text, size, 4);
+        parts += asked.iter().filter(|asked| asked.stay > 0).count();
+        let (program, recording) = (Program { text: &text, size }, Recording::ticks(4));
+        let anew = run_in_blocks(&program, &recording, Blocks::NONE);
+        let on_the_cpu = run(&program, &recording);
+        assert_eq!(
+            format!("{on_the_cpu:?}"),
+            format!("{anew:?}"),
+            "{seed}: {text}"
+        );
+    }
+    assert!(parts > 30, "{parts}");
 }
 
 /// ADR-0184: a drawing that changes in each tick a device draws in each, whatever the shapes and the target come from.

@@ -14,10 +14,10 @@ use std::time::Duration;
 
 use fugator::command::Opened;
 use fugator::drawing::Drawing;
-use fugator::kernel::{Computed, Device, Given, Kept, Kernel, Outside, Refusal};
+use fugator::kernel::{Blocks, Computed, Device, Given, Kept, Kernel, Outside, Refusal};
 use fugator::typeface::{Contour, Face, Faces, Joined, Measures, Outline, Part, Run, Typeface};
-use fugator::{Outcome, Program, Recording, Size, run, run_each, run_on};
-use fugator_gpu::{Compared, open_telling};
+use fugator::{Outcome, Program, Recording, Size, run, run_each, run_in_blocks, run_on};
+use fugator_gpu::{Compared, Gpu, open_telling};
 use gpus::gpus;
 use scenes::Dice;
 
@@ -435,6 +435,75 @@ fn what_is_drawn_stays_there_for_the_next_one() {
         // By what is shown, so that 0.0 and -0.0 are two.
         assert_eq!(format!("{with:?}"), format!("{without:?}"), "{gives}");
         assert!(counted.drawings >= 3, "{gives}: {}", counted.drawings);
+    }
+}
+
+/// A GPU, and how many of its drawings kept some tiles of the last picture.
+struct Keeping {
+    gpu: Gpu,
+    parts: usize,
+}
+
+impl Device for Keeping {
+    fn texels(
+        &mut self,
+        kernel: &Kernel,
+        sides: &[u32],
+        outside: Outside<'_>,
+    ) -> Result<Given, Refusal> {
+        self.gpu.texels(kernel, sides, outside)
+    }
+
+    fn keep(
+        &mut self,
+        kernel: &Kernel,
+        sides: &[u32],
+        outside: Outside<'_>,
+    ) -> Result<Kept, Refusal> {
+        self.gpu.keep(kernel, sides, outside)
+    }
+
+    fn draw(&mut self, drawing: &Drawing<'_>) -> Result<Vec<Computed>, Refusal> {
+        let sheet = drawing.sheet().ok_or(Refusal::TooLarge)?;
+        self.parts += usize::from(sheet.stay > 0);
+        self.gpu.draw(drawing)
+    }
+}
+
+/// INCR-06, GPU-09: where a GPU draws only a part of a picture and keeps the rest of the last one, to the bit the picture is
+/// the one that it draws as a whole; and if it is made of software, that of the CPU.
+#[test]
+fn a_picture_of_which_a_part_is_drawn_is_the_whole_one() {
+    for gpu in gpus() {
+        let is_software = gpu.is_software();
+        let mut keeping = Keeping { gpu, parts: 0 };
+        for seed in 1..=SCENES {
+            let mut drawn = |is_anew| {
+                let (text, [width, height]) = Dice::new(seed).moving(is_anew);
+                let program = Program {
+                    text: &text,
+                    size: Size::Of(width, height),
+                };
+                let recording = Recording::ticks(5);
+                let before = keeping.parts;
+                let outcome = run_on(&program, &recording, &mut keeping);
+                assert!(
+                    matches!(outcome, Outcome::Values { .. }),
+                    "{outcome:?}\n{text}"
+                );
+                // What it is drawn into is another picture in each tick.
+                let is_whole = is_anew && text.contains(":into");
+                assert!(!is_whole || keeping.parts == before, "{seed}: {text}");
+                if is_software {
+                    let anew = run_in_blocks(&program, &recording, Blocks::NONE);
+                    assert!(outcome == anew, "{seed}, {width}x{height}: {text}");
+                }
+                (outcome, text)
+            };
+            let [(kept, text), (anew, _)] = [false, true].map(&mut drawn);
+            assert!(kept == anew, "{seed}: {text}");
+        }
+        assert!(keeping.parts as u64 > SCENES, "{}", keeping.parts);
     }
 }
 

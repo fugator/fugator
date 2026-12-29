@@ -5,10 +5,12 @@
 //! `bound.rs`), so that the device asks for single probes only near an edge.
 
 use std::borrow::Cow;
+use std::iter::repeat_n;
 use std::ops::Range;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::bound::Certain;
+use super::changes::{Changes, in_tiles};
 use super::letters::Letters;
 use super::paint::{Blend, MANY, ONE, Shape, shared, work_of_the_signs};
 use super::stroke::Stroke;
@@ -44,16 +46,18 @@ pub const FOR_THE_DEVICE: usize = 13;
 ///   its plane as a triangle has them, and its colour;
 /// - the pieces of a stroke, of which a tile says where they begin: eleven numbers each ([`super::tube::Tube::numbers`]). A
 ///   text has in their place, for each tile that it covers only a part of, the probes that it covers in each texel;
-/// - for each tile the word where its list begins, and one where the last one ends;
+/// - for each tile the word where its list begins, with [`STAYS`], and one where the last one ends;
 /// - these lists. For each part that can cover something in a tile, one shape after the other and of one shape the last part
 ///   first: where it lies, with [`BEGINS`] and [`WHOLE`], then of how many pieces it needs to know, then where these lie;
 /// - a table with two words for each part of what the target holds before, that of the depths last: where it begins, and 1, or
-///   0 where it is the same for all texels;
+///   0 where it is the same for all texels. Where some tiles keep the last picture, the same follows for the parts of that;
 /// - these parts that are the same for all.
 pub struct Sheet {
     pub words: Vec<u32>,
     /// How many tiles the target has.
     pub tiles: usize,
+    /// In how many of them nothing changes, so that they keep the last picture.
+    pub stay: usize,
     /// How many parts of shapes the lists of all tiles name.
     pub entries: usize,
 }
@@ -61,6 +65,9 @@ pub struct Sheet {
 /// In the word of a part: it is the first one of its shape in this tile; and it covers all of the tile.
 const BEGINS: u32 = 1 << 31;
 const WHOLE: u32 = 1 << 30;
+
+/// In the word where the list of a tile begins: nothing changes there, and it keeps the last picture.
+const STAYS: u32 = 1 << 31;
 
 /// The first word of a stroke that says something of each of its points. In the second one it names its pieces.
 const WITH_POINTS: u32 = 2;
@@ -105,6 +112,8 @@ pub(crate) struct Drawn<'a> {
     pub(crate) has_depths: bool,
     /// Whether the middle of a texel counts for itself (DRAW-44).
     pub(crate) asks_the_middle: bool,
+    /// Where something changes, if all other tiles keep the last picture. Only strokes are drawn so.
+    pub(crate) changes: Option<&'a Changes>,
 }
 
 /// Where the value of a shape in a texel comes from.
@@ -190,6 +199,16 @@ impl Drawn<'_> {
         let parts = self.parts(&mut words, threads)?;
         let tiles = words.len();
         let entries = lists(&parts, across * down, &mut words, threads)?;
+        let mut stay = 0;
+        if let Some(changes) = self.changes {
+            let of_the_tiles = words[tiles..][..across * down].chunks_mut(across);
+            for (row, words) in of_the_tiles.enumerate() {
+                let changed = changes.tiles(row);
+                stay += words.len() - changed.len();
+                let kept = (0..).zip(words).filter(|(tile, _)| !changed.contains(tile));
+                kept.for_each(|(_, word)| *word |= STAYS);
+            }
+        }
         let one_depth = self.before.last().copied().flatten();
         let one_depth = one_depth.filter(|_| self.has_depths).map(f32::from_bits);
         if one_depth.is_some_and(|depth| !depth.is_finite()) {
@@ -197,10 +216,13 @@ impl Drawn<'_> {
         }
         let table = words.len();
         let ones = self.before.iter().flatten();
-        let mut at = table + 2 * self.before.len();
+        // Each texel of the last picture is one of its own.
+        let last = self.changes.map_or(0, |_| self.before.len());
+        let before = self.before.iter().chain(repeat_n(&None, last));
+        let mut at = table + 2 * (self.before.len() + last);
         // What each texel has for itself lies behind all words.
         let mut behind = at + ones.clone().count();
-        for one in self.before {
+        for one in before {
             let (next, texels) = match one {
                 Some(_) => (&mut at, 1),
                 None => (&mut behind, sides[0] * sides[1]),
@@ -225,6 +247,7 @@ impl Drawn<'_> {
         Some(Sheet {
             words,
             tiles: across * down,
+            stay,
             entries,
         })
     }
@@ -443,14 +466,18 @@ impl Drawn<'_> {
         let mut found: Vec<(u32, u32)> = Vec::new();
         for (piece, (tube, near)) in all.iter().zip(around.iter()).enumerate() {
             let [of_columns, of_rows] = [near.columns(), near.rows()].map(in_tiles);
-            if of_columns.is_empty() || of_rows.is_empty() {
+            let changed = |row| match self.changes {
+                Some(changes) => shared(&changes.tiles(row), &of_columns),
+                None => of_columns.clone(),
+            };
+            if of_rows.clone().all(|row| changed(row).is_empty()) {
                 continue;
             }
             let certain = tube.of_a_tile(self.rays, TILE);
             let nearly = is_colored.then(|| near.of_a_tile(self.rays, TILE));
             let before = found.len();
             for row in of_rows {
-                for column in of_columns.clone() {
+                for column in changed(row) {
                     let tile = (row - rows.start) * across + column - columns.start;
                     let (is_whole, count) = &mut counts[tile];
                     if *is_whole && !needs_all {
@@ -672,14 +699,6 @@ fn around(tubes: &[Tube], rays: &Rays) -> Option<Vec<Tube>> {
 /// How many words a piece takes ([`super::tube::Tube::numbers`]).
 const OF_A_PIECE: u32 = 11;
 
-/// The rows or columns of tiles in which these texels lie.
-fn in_tiles(texels: Range<usize>) -> Range<usize> {
-    match texels.is_empty() {
-        true => 0..0,
-        false => texels.start / TILE..(texels.end - 1) / TILE + 1,
-    }
-}
-
 impl Reached {
     /// Those of these tiles that it reaches, each with whether the part covers all of it, and with its pieces.
     fn within(&self, tiles: &Range<usize>) -> impl Iterator<Item = (usize, bool, &[u32])> {
@@ -846,6 +865,7 @@ mod tests {
                 before: &[Some(0); 4],
                 has_depths: false,
                 asks_the_middle: false,
+                changes: None,
             };
             drawn.sheet(threads)
         };
