@@ -36,6 +36,7 @@ src/coarse.rs       a test in which the GPU divides as inexactly as a graphics c
 src/bin/compare.rs  the programs of the comparison with the model, their rasters compared
 tests/operators.rs  the same computations on the GPU and on the CPU, compared bit by bit
 tests/rasters.rs    the same for whole programs with rasters
+tests/near.rs       the search for neighbours that the simulations in ../package/nodes rest on, against a look at every pair
 tests/drawings.rs   random drawings on the GPU and on the CPU, and what stays on the GPU of them
 tests/pools.rs      the same for bodies over the elements of a pool, with their state and with swaps
 tests/command.rs    the command fugator-gpu

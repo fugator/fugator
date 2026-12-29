@@ -59,6 +59,17 @@ FERTIGE EFFEKTE
   tun, steht in seiner Datei über ihm. Die Dateien sind gewöhnliches Fuga: Wer einen Effekt anders will, kopiert die
   Datei nach my-nodes und ändert sie dort. Dann gilt für alle Shows die eigene Fassung.
 
+FERTIGE SIMULATIONEN
+  Auch sie liegen in nodes und sind für die Grafikkarte gemacht. Jede besteht aus einem Node, der sie Tick für Tick
+  weiterrechnet, und einem, der sie zeichnet; dazwischen kann man alles ändern, etwa die Farben:
+      sim.particles  Funken, Fontäne, Schnee, Schwarm       spray, draw-spray
+      sim.physics    Kugeln fallen, stoßen, stapeln sich    tumble, draw-balls
+      sim.softbody   Tücher im Wind und Würfel aus Gelee    cloth, draw-cloth, jellies, draw-jellies
+      sim.fluid      Tinte, die strömt und wirbelt          ink
+  Fast alle haben eine Hand (hand und reach), die wegschiebt, was ihr im Weg ist: Dorthin passt ein Regler, ein
+  MIDI-Pult oder ein Sensor. Für eigene Simulationen gibt es die Teile daraus, dazu sim.near (wer ist in der Nähe?),
+  sim.forces (Kräfte) und sim.view (Punkte und Kugeln zeichnen). Zu jeder Datei gibt es eine Show in beispiele-nodes.
+
 EIGENE NODES FÜR ALLE SHOWS
   Was mehrere Shows brauchen, gehört in den Ordner my-nodes: Jede Show findet es dort, egal in welchem Ordner sie
   liegt. Wie eine solche Datei aussieht, steht in my-nodes\LIESMICH.txt. Zieht eine neue Version von Fugator ein, dann

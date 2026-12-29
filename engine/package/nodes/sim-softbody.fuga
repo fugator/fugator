@@ -1,0 +1,227 @@
+; Weiches auf der Grafikkarte: Tücher, die im Wind wehen, und Würfel aus Gelee, die fallen, stoßen und sich verformen. Fertig zum
+; Benutzen sind cloth, draw-cloth, jellies und draw-jellies, der Rest sind ihre Teile.
+(module sim.softbody :private [pull relax blow dent Face Corner faces lit lattice inside in-lattice? bonds settle side mid-of])
+(use sim.near sim.view sim.physics)
+
+; Ein Tuch, wide breit und high hoch, um den Nullpunkt. hold sagt, wo es hängt: 0 nirgends, 1 an den oberen Ecken, 2 an der ganzen
+; Oberkante. wind weht in diese Richtung und flackert. Die Kugel um hand mit dem Radius reach drückt es weg (0: keine).
+(defop cloth [(wide Float) (high Float) (hold Int) (wind Vec3) (gravity Float) (hand Vec3) (reach Float)] -> (Texture Knot)
+  (let [start (some-cloth 48 32 (vec3 0.0 0.0 0.0) wide high hold)
+        old   (prev t start)
+        t     (move-cloth old start wind gravity hand reach (vec2 (/ wide 47.0) (/ high 31.0)) (seconds now))]
+    t))
+
+; m weiche Würfel, size ist ihre halbe Kante. stiff von 0 (zerfließt) bis 1 (fest). Der Kasten reicht von -box bis box, gravity
+; zieht in diese Richtung, und die Kugel um hand mit dem Radius reach schiebt sie weg (0: keine). Zeichnen: draw-jellies mit k = 4.
+(defop jellies [(m Int) (size Float) (stiff Float) (box Vec3) (gravity Vec3) (hand Vec3) (reach Float)] -> (Texture Ball)
+  (let [r   (* 0.25 size)
+        old (prev w (some-jellies m 4 r box))
+        w   (move-jellies old m 4 r (clamp stiff 0.05 1.0) (+ (* 0.0 old.pos) gravity) box hand reach)]
+    w))
+
+; Ein Knoten im Tuch: old ist, wo er im vorigen Teilschritt war; held ist 1, wo er festgehalten wird, sonst 0
+(defrecord Knot (pos Vec3) (held Float) (old Vec3) (free Float))
+
+; Ein Tuch aus w mal h Knoten, breit und hoch in Einheiten der Welt, hängend um at. hold sagt, wo es hält: 0 nirgends, 1 an
+; den oberen Ecken, 2 an der ganzen Oberkante
+(defop some-cloth [(w Int) (h Int) (at Vec3) (wide Float) (high Float) (hold Int)] -> (Texture Knot)
+  (generate (pixels w h)
+    (fn [p]
+      (let [u    (/ (float p.px.x) (float (- p.size.x 1))) v (/ (float p.px.y) (float (- p.size.y 1)))
+            q    (+ at (vec3 (* wide (- u 0.5)) (* high (- 0.5 v)) (* 0.02 (noise2 (vec2 (* 5.0 u) (* 5.0 v))))))
+            fest (and (= p.px.y 0) (or (= hold 2) (and (= hold 1) (or (= p.px.x 0) (= p.px.x (- p.size.x 1))))))]
+        (Knot :pos q :held (if fest 1.0 0.0) :old q :free 0.0)))))
+
+; Wie weit der Faden zum Knoten daneben diesen zieht
+(defop pull [(t (Texture Knot)) (a Knot) (px IVec2) (d IVec2) (size IVec2) (rest Vec2)] -> Vec3 :pure
+  (let [q (+ px d)]
+    (if (or (or (< q.x 0) (< q.y 0)) (or (>= q.x size.x) (>= q.y size.y))) (vec3 0.0 0.0 0.0)
+      (let [b (texel t q)
+            v (- b.pos a.pos)
+            n (max 0.0000001 (length v))
+            l (length (* rest (vec2 (float d.x) (float d.y))))]
+        (* (* (/ (- n l) n) (if (> b.held 0.5) 1.0 0.5)) v)))))
+
+; ein Durchgang: jeder Knoten rückt dorthin, wo seine zwölf Fäden ihn haben wollen
+(defop relax [(t (Texture Knot)) (rest Vec2)] -> (Texture Knot)
+  (generate (size-of t)
+    (fn [p]
+      (let [a (texel t p.px)
+            f (fn [x y] (pull t a p.px (ivec2 x y) p.size rest))
+            near (+ (f 1 0) (f -1 0) (f 0 1) (f 0 -1))
+            diag (+ (f 1 1) (f -1 1) (f 1 -1) (f -1 -1))
+            wide (+ (f 2 0) (f -2 0) (f 0 2) (f 0 -2))]
+        (if (> a.held 0.5) a
+          (with a :pos (+ a.pos (+ (* 0.3 near) (* 0.1 diag) (* 0.05 wide)))))))))
+
+; ein Teilschritt ohne die Fäden: Schwung, Schwerkraft und Wind, der gegen die Fläche drückt
+(defop blow [(t (Texture Knot)) (start (Texture Knot)) (wind Vec3) (gravity Float) (time Float) (dt Float)] -> (Texture Knot)
+  (generate (size-of t)
+    (fn [p]
+      (let [a (texel t p.px) s (texel start p.px)
+            l (texel t (- p.px (ivec2 1 0))) r (texel t (+ p.px (ivec2 1 0)))
+            o (texel t (- p.px (ivec2 0 1))) u (texel t (+ p.px (ivec2 0 1)))
+            n (normalize (+ (cross (- r.pos l.pos) (- o.pos u.pos)) (vec3 0.0 0.0 0.0000001)))
+            gust (* (+ 0.6 (* 0.9 (noise3 (+ (* 1.5 a.pos) (vec3 0.0 0.0 time))))) wind)
+            k (+ (vec3 0.0 (- gravity) 0.0) (* (dot gust n) n))
+            v (* 0.99 (- a.pos a.old))]
+        (if (> a.held 0.5) (with a :pos s.pos :old s.pos)
+          (with a :pos (+ a.pos (+ v (* (* dt dt) k))) :old a.pos))))))
+
+; schiebt das Tuch aus der Kugel um ball heraus
+(defop dent [(t (Texture Knot)) (ball Vec3) (radius Float)] -> (Texture Knot)
+  (generate (size-of t)
+    (fn [p]
+      (let [a (texel t p.px) d (- a.pos ball) l (length d)]
+        (if (or (> a.held 0.5) (>= l radius)) a
+          (with a :pos (+ ball (* (/ radius (max l 0.0000001)) d))))))))
+
+; Ein Tick für das Tuch in old. start ist, wie es anfangs hing: Wo es gehalten wird, folgt es start, also bewegt man es damit.
+; wind weht in diese Richtung und flackert, gravity zieht nach unten, und die Kugel um ball mit radius drückt es weg (0: keine).
+; rest ist der Abstand zweier Knoten.
+(defop move-cloth [(old (Texture Knot)) (start (Texture Knot)) (wind Vec3) (gravity Float)
+                   (ball Vec3) (radius Float) (rest Vec2) (time Float)] -> (Texture Knot)
+  (let [dt   (/ (seconds tick-dt) 2.0)
+        half (dent (iterate (blow old start wind gravity time dt) 12 (fn [t k] (relax t rest))) ball radius)]
+    (dent (iterate (blow half start wind gravity time dt) 12 (fn [t k] (relax t rest))) ball radius)))
+
+; Ein Viereck einer Oberfläche mit einer Normalen je Ecke; from und to sagen, welchen Ausschnitt eines Bildes es zeigt
+(defrecord Face (a Vec3) (b Vec3) (c Vec3) (d Vec3) (na Vec3) (nb Vec3) (nc Vec3) (nd Vec3) (from Vec2) (to Vec2))
+; Eine Ecke davon, die Ecke nr von vieren
+(defrecord Corner (pos Vec3) (normal Vec3) (uv Vec2) (nr Int))
+
+; Licht von oben links vorn, von beiden Seiten
+(defop lit [(n Vec3) (c Color)] -> Color :pure
+  (let [m (normalize n) l (vec3 -0.41 0.74 0.53) s (+ 0.06 (* 0.94 (abs (dot m l))))] (rgb (* s c.r) (* s c.g) (* s c.b))))
+
+; Zeichnet Vierecke, bedeckt mit dem Bild skin
+(defop faces [(fs (Texture Face)) (skin (Texture Color)) (cam Camera)] -> (Texture Color)
+  (let [k (fn [i] (Corner :pos (vec3 0.0 0.0 0.0) :normal (vec3 0.0 0.0 0.0) :uv (vec2 0.0 0.0) :nr i))
+        bild (draw (mesh [(k 0) (k 1) (k 2) (k 2) (k 1) (k 3)]) :instances fs :camera cam :depth true
+               :vertex (fn [v f] (cond ((= v.nr 0) (with v :pos f.a :normal f.na :uv f.from))
+                                       ((= v.nr 1) (with v :pos f.b :normal f.nb :uv (vec2 f.to.x f.from.y)))
+                                       ((= v.nr 2) (with v :pos f.c :normal f.nc :uv (vec2 f.from.x f.to.y)))
+                                       :else (with v :pos f.d :normal f.nd :uv f.to)))
+               :fragment (fn [v f] (lit v.normal (sample skin v.uv))))]
+    bild.color))
+
+; Zeichnet ein Tuch, bedruckt mit dem Bild print, etwa einem Film oder einer Kamera
+(defop draw-cloth [(t (Texture Knot)) (print (Texture Color)) (cam Camera)] -> (Texture Color)
+  (let [ns (generate (size-of t)
+             (fn [p]
+               (let [l (texel t (- p.px (ivec2 1 0))) r (texel t (+ p.px (ivec2 1 0)))
+                     o (texel t (- p.px (ivec2 0 1))) u (texel t (+ p.px (ivec2 0 1)))]
+                 (normalize (+ (cross (- r.pos l.pos) (- o.pos u.pos)) (vec3 0.0 0.0 0.0000001))))))]
+    (faces (generate (size-of t)
+             (fn [p]
+               (let [q p.px r (+ q (ivec2 1 0)) u (+ q (ivec2 0 1)) s (+ q 1)
+                     a (texel t q) b (texel t r) c (texel t u) d (texel t s)
+                     last (vec2 (float (- p.size.x 1)) (float (- p.size.y 1)))]
+                 (Face :a a.pos :b b.pos :c c.pos :d d.pos :na (texel ns q) :nb (texel ns r) :nc (texel ns u) :nd (texel ns s)
+                       :from (/ (vec2 (float q.x) (float q.y)) last) :to (/ (vec2 (float r.x) (float u.y)) last)))))
+           print cam)))
+
+; m weiche Würfel aus je k mal k mal k Kugeln (k von 2 bis 8), verteilt im Kasten, der Anfang: (prev w (some-jellies m k 0.08 box)).
+; Zwei Kugeln nebeneinander sind im Ruhezustand 2 mal radius auseinander.
+(defop some-jellies [(m Int) (k Int) (radius Float) (box Vec3)] -> (Texture Ball)
+  (generate (pixels 256 (rows (* m (* k (* k k)))))
+    (fn [p]
+      (let [i    (number p.px)
+            kkk  (* k (* k k))
+            b    (/ i kkk)
+            c    (lattice (mod i kkk) k)
+            half (* radius (float (- k 1)))
+            room (max (- box (* 1.5 (+ half radius))) 0.0)
+            mid  (* room (- (* 2.0 (vec3 (hash-float b 1) (hash-float b 2) (hash-float b 3))) 1.0))
+            q    (- (* (* 2.0 radius) (vec3 (float c.x) (float c.y) (float c.z))) half)
+            y    (rotate (vec2 q.x q.y) (* tau (hash-float b 4)))
+            z    (rotate (vec2 y.x q.z) (* tau (hash-float b 5)))
+            pos  (+ mid (vec3 z.x y.y z.y))]
+        (if (< b m) (Ball :pos pos :radius radius :old pos :body b)
+          (Ball :pos (vec3 0.0 0.0 0.0) :radius 0.0 :old (vec3 0.0 0.0 0.0) :body -1))))))
+
+; Die Lage der Kugel i in ihrem Würfel
+(defop lattice [(i Int) (k Int)] -> IVec3 :pure (ivec3 (mod i k) (mod (/ i k) k) (/ i (* k k))))
+; Die Nummer der Kugel in der Lage c
+(defop inside [(c IVec3) (k Int)] -> Int :pure (+ c.x (* k (+ c.y (* k c.z)))))
+
+; Ob die Lage c im Würfel liegt
+(defop in-lattice? [(c IVec3) (k Int)] -> Bool :pure
+  (and (>= c.x 0) (>= c.y 0) (>= c.z 0) (< c.x k) (< c.y k) (< c.z k)))
+
+; ein Durchgang: jede Kugel rückt dorthin, wo ihre bis zu 26 Nachbarn im Würfel sie haben wollen; stiff von 0 bis 1
+(defop bonds [(t (Texture Ball)) (k Int) (stiff Float) (box Vec3)] -> (Texture Ball)
+  (generate (size-of t)
+    (fn [p]
+      (let [a   (texel t p.px)
+            kkk (* k (* k k))
+            i   (mod (number p.px) kkk)
+            c   (lattice i k)
+            z   (iterate (Push :sum (vec3 0.0 0.0 0.0) :count 0.0) 27
+                  (fn [so n]
+                    (let [d (- (ivec3 (mod n 3) (mod (/ n 3) 3) (/ n 9)) 1) e (+ c d)]
+                      (if (or (= n 13) (not (in-lattice? e k))) so
+                        (let [b (texel t (place (+ (- (number p.px) i) (inside e k))))
+                              v (- b.pos a.pos)
+                              l (max 0.0000001 (length v))
+                              r (* (* 2.0 a.radius) (length (vec3 (float d.x) (float d.y) (float d.z))))]
+                          (Push :sum (+ so.sum (* (/ (- l r) l) v)) :count (+ so.count 1.0)))))))]
+        (if (<= a.radius 0.0) a
+          (with a :pos (hold-in (+ a.pos (* (/ (* 1.6 stiff) (max 1.0 z.count)) z.sum)) a.radius box)))))))
+
+; Ein Durchgang mit allem: Form halten, einander ausweichen, Form halten
+(defop settle [(t (Texture Ball)) (g Near) (k Int) (stiff Float) (box Vec3)] -> (Texture Ball)
+  (bonds (solve (bonds t k stiff box) g box 0.15) k stiff box))
+
+; Ein Tick für die m weichen Würfel in old: stiff von 0 (zerfließt) bis 1 (fest), force beschleunigt jede Kugel,
+; der Kasten reicht von -box bis box, und die Kugel um hand mit dem Radius reach schiebt sie weg (0: keine)
+(defop move-jellies [(old (Texture Ball)) (m Int) (k Int) (radius Float) (stiff Float) (force (Texture Vec3))
+                     (box Vec3) (hand Vec3) (reach Float)] -> (Texture Ball)
+  (let [g  (near old.pos (* m (* k (* k k))) (* 2.5 radius))
+        dt (/ (seconds tick-dt) 2.0)
+        a  (settle (settle (settle (free old force dt box 0.3 hand reach) g k stiff box) g k stiff box) g k stiff box)]
+    (settle (settle (settle (free a force dt box 0.3 hand reach) g k stiff box) g k stiff box) g k stiff box)))
+
+; Eine Farbe je Kugel für m Würfel aus k mal k mal k Kugeln, jeder Würfel in einer; spread sagt, wie weit der Farbton streut
+(defop jelly-colors [(m Int) (k Int) (color Color) (spread Float)] -> (Texture Color)
+  (generate (pixels 256 (rows (* m (* k (* k k)))))
+    (fn [p] (shift-hue color (* spread (- (hash-float (/ (number p.px) (* k (* k k))) 9) 0.5))))))
+
+; Zeichnet weiche Würfel mit glatter Haut; color hat eine Farbe je Kugel, etwa aus jelly-colors
+(defop draw-jellies [(t (Texture Ball)) (m Int) (k Int) (color (Texture Color)) (cam Camera)] -> (Texture Color)
+  (let [kkk (* k (* k k))
+        ; nach außen: weg von der Mitte der Nachbarn
+        ns  (generate (size-of t)
+              (fn [p]
+                (let [i (mod (number p.px) kkk) c (lattice i k) a (texel t p.px)
+                      s (iterate (vec3 0.0 0.0 0.0) 27
+                          (fn [s n]
+                            (let [e (+ c (- (ivec3 (mod n 3) (mod (/ n 3) 3) (/ n 9)) 1))]
+                              (if (in-lattice? e k) (+ s (- a.pos (let [b (texel t (place (+ (- (number p.px) i) (inside e k))))] b.pos))) s))))]
+                  (/ s (max 0.0000001 (length s))))))
+        ; sechs Seiten, auf jeder (k-1) mal (k-1) Vierecke
+        q    (- k 1)
+        size (ivec2 256 (rows (* m kkk)))]
+    (faces (generate (pixels (* 6 (* q q)) m)
+             (fn [p]
+               (let [s    (/ p.px.x (* q q)) u (mod p.px.x q) v (mod (/ p.px.x q) q)
+                     w    (if (< s 3) 0 q)
+                     base (* p.px.y kkk)
+                     ia   (+ base (inside (side (mod s 3) u v w) k))
+                     ib   (+ base (inside (side (mod s 3) (+ u 1) v w) k))
+                     ic   (+ base (inside (side (mod s 3) u (+ v 1) w) k))
+                     id   (+ base (inside (side (mod s 3) (+ u 1) (+ v 1) w) k))
+                     a (texel t (place ia)) b (texel t (place ib)) c (texel t (place ic)) d (texel t (place id))
+                     na (texel ns (place ia)) nb (texel ns (place ib)) nc (texel ns (place ic)) nd (texel ns (place id))]
+                 ; die Haut liegt einen Radius weiter außen als die Kugeln
+                 (Face :a (+ a.pos (* a.radius na)) :b (+ b.pos (* b.radius nb)) :c (+ c.pos (* c.radius nc)) :d (+ d.pos (* d.radius nd))
+                       :na na :nb nb :nc nc :nd nd :from (mid-of ia size) :to (mid-of ia size)))))
+           color cam)))
+
+; Mitte des Texels mit der Nummer i, von 0 bis 1
+(defop mid-of [(i Int) (size IVec2)] -> Vec2 :pure
+  (let [q (place i)] (vec2 (/ (+ (float q.x) 0.5) (float size.x)) (/ (+ (float q.y) 0.5) (float size.y)))))
+
+; Eine Ecke auf einer Seite des Würfels: axis sagt welche Achse, w wie weit außen
+(defop side [(axis Int) (u Int) (v Int) (w Int)] -> IVec3 :pure
+  (cond ((= axis 0) (ivec3 u v w)) ((= axis 1) (ivec3 v w u)) :else (ivec3 w u v)))
