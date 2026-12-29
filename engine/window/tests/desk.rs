@@ -1,6 +1,7 @@
 //! The desk without a window: someone's mouse and keys go in, lines come out, and what the engine says about them
 //! comes back. What a program gives is not stated here (AGENTS.md rule 30).
 
+use std::ops::ControlFlow;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -8,10 +9,11 @@ use std::time::{Duration, Instant};
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2};
 use fugator::command::{At, LOSS, Placed, Reason, Shown, State, Told};
 use fugator::picture::Picture;
-use fugator::play::{Held, Seen};
+use fugator::play::{Held, Host, Incoming, Seen, play};
 use fugator::project::{File, Project};
+use fugator::shown::shown_value;
 use fugator::touch::Touched;
-use fugator::{Size, Texels, Value};
+use fugator::{Finding, Program, Size, Texels, Tick, Value};
 use fugator_window::areas::Areas;
 use fugator_window::desk::{ALONE, Asked, DARK, Desk};
 use fugator_window::kept::Kept;
@@ -318,6 +320,127 @@ fn any_other_type_is_typed() {
     assert_eq!(table.frame(vec![typed]), []);
     let line = Asked::Line("later (* 0.5 3.0)".to_string());
     assert_eq!(table.types(Key::Enter), [line]);
+}
+
+/// One presses the case of an enum that holds nothing (ENUM-02). Each stands there by its name alone, and pressing the
+/// one on which the fader stands asks for nothing (SRC-16).
+#[test]
+fn a_case_is_chosen_with_one_press() {
+    let program = "\
+(defenum Sky (Night) (Storm) (Dawn))
+(Control sky :default (Storm))
+(control sky)";
+    let mut table = Table::new(program);
+    let press = |table: &mut Table, case: &str| {
+        let place = table.place(case).center();
+        lines(&table.clicks(place))
+    };
+    assert_eq!(press(&mut table, "Storm"), Vec::<String>::new());
+    assert_eq!(press(&mut table, "Dawn"), ["sky (Dawn)"]);
+    // It stands there at once, before the engine has said so.
+    assert_eq!(press(&mut table, "Dawn"), Vec::<String>::new());
+    table.is_told(took("sky (Dawn)"));
+    assert_eq!(press(&mut table, "Dawn"), Vec::<String>::new());
+    assert_eq!(press(&mut table, "Night"), ["sky (Night)"]);
+    table.is_told(Told::Refused {
+        line: "sky (Night)".to_string(),
+        reason: "no line of a script".to_string(),
+    });
+    assert_eq!(press(&mut table, "Dawn"), Vec::<String>::new());
+    assert_eq!(press(&mut table, "Storm"), ["sky (Storm)"]);
+}
+
+/// Where a case gets something that it holds, one types the value, and where it loses that, one presses it again: the
+/// fader stands where it stood (SRC-16).
+#[test]
+fn a_choice_stands_on_in_another_version() {
+    let program = "\
+(defenum Sky (Night) (Storm) (Dawn))
+(Control sky :default (Storm))
+(control sky)";
+    let typed = program.replace("(Dawn))", "(Dawn) (Rain (n Float)))");
+    let mut table = Table::new(program);
+    let press = |table: &mut Table, case: &str| {
+        let place = table.place(case).center();
+        lines(&table.clicks(place))
+    };
+    assert_eq!(press(&mut table, "Dawn"), ["sky (Dawn)"]);
+    table.is_told(took("sky (Dawn)"));
+    table.is_told(swapped(&typed));
+    assert!(table.shows("(Dawn)"));
+    table.is_told(took("sky (Night)"));
+    assert!(table.shows("(Night)"));
+    table.is_told(swapped(program));
+    assert_eq!(press(&mut table, "Night"), Vec::<String>::new());
+    // A case that is gone holds nothing: the fader stands on its `:default` again.
+    table.is_told(swapped(&program.replace("(Night) ", "")));
+    assert_eq!(press(&mut table, "Storm"), Vec::<String>::new());
+    table.is_told(swapped(program));
+    assert_eq!(press(&mut table, "Storm"), Vec::<String>::new());
+}
+
+/// The button of the value is lit to which a cue has moved the Control, also where a line names the cases by their module.
+#[test]
+fn a_cue_lights_the_case() {
+    let file = |name: &str, text: &str| File {
+        name: name.to_string(),
+        text: text.to_string(),
+    };
+    let show = "\
+(module show)
+(use sky :as s)
+(Control sky :default (s/Storm))
+(Cues l (Cue 1 :set {sky (s/Dawn)}))
+(control sky)";
+    let sky = file(
+        "sky.fuga",
+        "(module sky)\n(defenum Sky (Night) (Storm) (Dawn))",
+    );
+    let project = Project::new(file("a.fuga", show), vec![sky]).unwrap();
+    let project = project.performing();
+    let mut table = Table::new("1.0");
+    table.desk.hears(News::Begins(project.clone()));
+    table.settles();
+    let mut moved = Moved::default();
+    play(&Program::new(project.text()), None, &mut moved);
+    let [value] = &moved.0[..] else {
+        panic!("{:?}", moved.0);
+    };
+    table.is_told(Told::Moved {
+        control: "sky".to_string(),
+        value: shown_value(value),
+    });
+    let press = |table: &mut Table, case: &str| {
+        let place = table.place(case).center();
+        lines(&table.clicks(place))
+    };
+    assert_eq!(press(&mut table, "Dawn"), Vec::<String>::new());
+    assert_eq!(press(&mut table, "Storm").len(), 1);
+}
+
+/// The values to which the cues of a program move its Controls once one goes on in the list `l`.
+#[derive(Default)]
+struct Moved(Vec<Value>);
+
+impl Host for Moved {
+    fn begins(&mut self, _: &[Finding]) {}
+
+    fn comes_in(&mut self, k: u64) -> Option<Vec<Incoming>> {
+        let go = (k == 1).then(|| Incoming::Line("(Go l)".to_string()));
+        (k < 8).then(|| go.into_iter().collect())
+    }
+
+    fn judged(&mut self, _: u64, _: &Incoming, line: &str, judged: Result<(), &'static str>) {
+        assert_eq!(judged, Ok(()), "{line}");
+    }
+
+    fn moves(&mut self, faders: Vec<(&str, Value)>) {
+        self.0.extend(faders.into_iter().map(|(_, value)| value));
+    }
+
+    fn gives(&mut self, _: Tick) -> ControlFlow<()> {
+        ControlFlow::Continue(())
+    }
 }
 
 /// What the engine does not take moves nothing: the fader goes back to where it stood.
