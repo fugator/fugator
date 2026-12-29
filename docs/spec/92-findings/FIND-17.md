@@ -5,7 +5,7 @@ title: "Was ein Loch noch heilen kann"
 status: proposed
 decisions:
   - "[[ADR-0150]]"
-implementation: "Für die Typen `hole` und `settle` ([[TYPE-35]]), wo eine Angabe im Text stehen muss `unwritten` ([[HOLE-05]]). Sonst jede Regel für sich: `output_there`, `type_read` und `venue_unfinished` in [[61-ports]], `still_named` in [[LINE-28]], `still_states` in [[STATES-22]], `starts_empty` in [[PORT-07]], `pool_kinds` und `from_a_hole` in [[64-collections]], `bounded_lists` und `one_way` in [[66-gpu]], `taken_as_written` in [[54-types]], `audio_type` in [[86-devices]], `not_chosen` und `naming_holes` in [[52-defop]], `size_lacks` in [[67-rasters]], `size_shown` in [[88-failure]], `stands_in` in [[INCR-18]]"
+implementation: "Für die Typen `hole` und `settle` ([[TYPE-35]]), wo eine Angabe im Text stehen muss `unwritten` ([[HOLE-05]]). Sonst jede Regel für sich: `output_there`, `type_read`, `takes_any` und `venue_unfinished` in [[61-ports]], `still_named` in [[LINE-28]], `still_states` in [[STATES-22]], `starts_empty` in [[PORT-07]], `pool_kinds` und `from_a_hole` in [[64-collections]], `bounded_lists`, `one_way`, `not_known`, `still_open` und `typed_from_beside` in [[66-gpu]], `taken_as_written` in [[54-types]], `audio_type` in [[86-devices]], `not_chosen` und `naming_holes` in [[52-defop]], `size_lacks` in [[67-rasters]], `size_shown`, `givens` und `failing` in [[88-failure]], `stands_in` in [[INCR-18]]"
 ---
 # FIND-17 Was ein Loch noch heilen kann
 
@@ -47,6 +47,18 @@ Umgekehrt kann dort noch einer lesen, was ein `send` schickt, und damit sagen, w
 
 ```fuga finding=E-TYP-01@1 unfinished=1
 (+ (count []) _)
+```
+
+Wo nur eine Zahl im Text stehen darf und am Kopf eines Aufrufs liest niemand etwas ([[HOLE-03]]):
+
+```fuga finding=E-TYP-01@1 unfinished=2
+(send [] -> p)
+(let [xs (history 1 :depth _)] 1)
+```
+
+```fuga finding=E-TYP-01@1 unfinished=2
+(send [] -> p)
+(_ 2)
 ```
 
 Ein Eingang ohne `:from` liest, was die Show schickt ([[SRC-08]]); mit dem Loch in `main` hat er nichts zu tun:
@@ -366,6 +378,39 @@ Zustand kann auch in einem Körper liegen, den der `for-each` ruft, und wo ein L
 ```fuga clean value=_ unfinished=1
 (defop g [(x Int)] -> Int _)
 (for-each [x [1 2] :key x] (g x))
+```
+
+Hat sie im Körper einen Namen, kann das Loch sie auch selbst rufen, wo ein Name eine Liste bringt:
+
+```fuga clean value=_ unfinished=4
+(defop aussen [(f (Fn [(List Int)] Int)) (xs (List Int))] -> Int 1)
+(let [w (range 2)]
+  (generate (vox 2 1 1) (fn [p] (let [h (fn [q] (sum q))] (+ (aussen h w)
+                                                             _)))))
+```
+
+```fuga finding=E-GPU-04@2 unfinished=3
+(defop aussen [(f (Fn [(List Int)] Int)) (n Int)] -> Int n)
+(generate (vox 2 1 1) (fn [p] (let [h (fn [q] (sum q))] (+ (aussen h 1)
+                                                           _))))
+```
+
+Um den Körper kann ein `let` stehen. Was es bindet, rechnet die CPU, wenn im Loch ein `fn` steht:
+
+```fuga clean value=_ unfinished=2
+(generate (pixels 2 1) (let [xs (append [1.0] [2.0]) k (sum xs)]
+  _))
+```
+
+```fuga clean value=2x1[3.0;3.0]
+(generate (pixels 2 1) (let [xs (append [1.0] [2.0]) k (sum xs)]
+  (fn [p] k)))
+```
+
+```fuga clean value=_ unfinished=2
+(generate (pixels 2 1) (let [xs (append [1.0] [2.0]) k (sum xs)
+                             f _]
+  (f k)))
 ```
 
 ```fuga clean value=_ unfinished=1

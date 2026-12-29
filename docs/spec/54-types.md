@@ -1491,9 +1491,9 @@ def on_either_side(want, node, t):
             return resolved(either) == ANY or any(shape(typ) in ('Texture', 'Volume') for typ in (whole, either))
 
         def at_the_end():                                 # no other use says it
-            if hangs_on_a_hole(whole, t):                 # what stands there does, or nothing
+            if hangs_on_a_hole(whole, t):                 # what stands there does, and then it is one value (one_value)
                 t.later = [(lambda: not all(isinstance(resolved(typ), Var) for typ in (whole, either)),
-                            lambda: t.expect(either, whole if isinstance(resolved(whole), Var) else on_either_side(whole, node, t), node, text_of(node)), node.path), *t.later]
+                            lambda: t.expect(either, whole if isinstance(resolved(whole), Var) or not only_unused(t)(t.use_at[node.path].binding) else on_either_side(whole, node, t), node, text_of(node)), node.path), *t.later]
             elif open_vars(whole):
                 t.expect(either, whole, node, text_of(node))
         t.later = [(known, lambda: t.expect(either, whole, node, text_of(node)), node.path), *t.later]

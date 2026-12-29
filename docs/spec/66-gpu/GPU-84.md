@@ -233,6 +233,14 @@ Endet eine der Funktionen in einem Loch, kann dort eine Liste stehen, die ihren 
   1)
 ```
 
+Sagt der Operator selbst, dass er eine Liste gibt, hilft kein Inhalt des Lochs:
+
+```fuga finding=E-TYP-09@3 unfinished=2 size=2x1
+(defop f [(p a)] -> (List Int)
+  _)
+(generate (rel 1.0) f)
+```
+
 Aus Texel-Typen geht beides:
 
 ```fuga clean value=gpu[0]
@@ -293,7 +301,8 @@ def lists_as_texels(facts):
             given = texels_given(node.items[2], facts)
             given = [e for e in given if wrong_texel(e, gives, t)] or given
             with place(facts):
-                if not given or not all(only_holes(e, facts) or has_a_code(e, gives, facts) for e in given):      # what stands in a hole may have one (FIND-17)
+                rest = [e for e in given if not has_a_code(e, gives, facts)]
+                if len(rest) == len(given) or not all(only_holes(e, facts) for e in rest):      # beside one that has, what stands in a hole may have one, too (FIND-17)
                     found.setdefault(node.line, NO_TEXEL + show_type(gives))
     for line, text in sorted(found.items()):
         yield Finding('E-TYP-09', line, text)

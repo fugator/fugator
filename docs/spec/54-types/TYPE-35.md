@@ -1080,6 +1080,24 @@ Ebenso kann `q` hier noch auf der CPU oder auf der GPU liegen ([[GPU-79]]). Der 
 (let [z (fn [q] (let [a (generate _ (fn [p] (if true q p.uv.x)))] (fold 0 q (fn [a x] a))))] 1.0)
 ```
 
+Ein `Float` auf der GPU passt, ein `Int` nicht:
+
+```fuga clean value=1.0 unfinished=2
+(defop w [(g (GpuValue Float))] -> Int 1)
+(let [z (fn [q] (let [a (generate _ (fn [p] (if true q p.uv.x)))] (w q)))] 1.0)
+```
+
+```fuga finding=E-TYP-09@2 unfinished=2
+(defop w [(g (GpuValue Int))] -> Int 1)
+(let [z (fn [q] (let [a (generate _ (fn [p] (if true q p.uv.x)))] (w q)))] 1.0)
+```
+
+Ruft jemand den `fn`, ist `q` das, was der Aufruf gibt, und ein `Float` hat kein Feld:
+
+```fuga finding=E-TYP-11@1 unfinished=1,1
+(let [z (fn [q] (let [a (generate _ (fn [p] (if true q p.uv.x)))] q.x))] (z _))
+```
+
 `count` gibt eine Zahl, auf der CPU oder auf der GPU, und nie ein Bild:
 
 ```fuga finding=E-TYP-09@1 unfinished=1

@@ -675,7 +675,16 @@ Ebenso, wo erst das Loch sagt, worauf ein `prev` zurückblickt, welche Instanz e
   (send (+ r s) -> p))
 ```
 
-```fuga clean value=2x1[2.0;2.0],2x1[3.0;3.0] unfinished=1
+Was auf eine Zahl zurückblickt, bleibt gleich. Hier kann das Loch `n` heißen, darunter nichts, was eine Zahl ist:
+
+```fuga clean value=2x1[2.0;2.0],2x1[3.0;3.0] unfinished=2
+(let [n 3
+      k (prev _ 2)
+      z (+ (prev z (fill (pixels k 1) 1.0)) (fill (pixels k 1) 1.0))]
+  z)
+```
+
+```fuga finding=W-HINWEIS-30@2 value=2x1[2.0;2.0],2x1[3.0;3.0] unfinished=1
 (let [k (prev _ 2)
       z (+ (prev z (fill (pixels k 1) 1.0)) (fill (pixels k 1) 1.0))]
   z)
@@ -1100,15 +1109,66 @@ _
 1
 ```
 
+Ein Aufruf im Loch gibt für `n` eine Zahl. Um 1 größer ist eine andere, auch wenn sie erst ein zweiter Operator weitergibt:
+
+```fuga finding=W-HINWEIS-30@2 value=_ unfinished=3
+(defop spur [(n Int)] -> (Texture Float)
+  (let [x (max (fill (pixels n 1) 1.0) (prev x (fill (pixels (+ n 1) 1) 2.0)))] x))
+_
+```
+
+```fuga clean value=_ unfinished=3
+(defop spur [(a Int) (b Int)] -> (Texture Float)
+  (let [x (max (fill (pixels a 1) 1.0) (prev x (fill (pixels b 1) 2.0)))] x))
+_
+```
+
+```fuga finding=W-HINWEIS-30@2 value=_ unfinished=4
+(defop spur [(a Int) (b Int)] -> (Texture Float)
+  (let [x (max (fill (pixels a 1) 1.0) (prev x (fill (pixels b 1) 2.0)))] x))
+(defop breiter [(n Int)] -> (Texture Float) (spur n (+ n 1)))
+_
+```
+
+```fuga clean value=_ unfinished=4
+(defop spur [(a Int) (b Int)] -> (Texture Float)
+  (let [x (max (fill (pixels a 1) 1.0) (prev x (fill (pixels b 1) 2.0)))] x))
+(defop gleich [(n Int)] -> (Texture Float) (spur n n))
+_
+```
+
 Geht eine Funktion dorthin, wo der Prüfer ihr nicht folgt, ändert ein Loch daneben nichts:
 
-```fuga finding=W-HINWEIS-30@4,W-HINWEIS-30@5 value=_ unfinished=6
+```fuga finding=W-HINWEIS-30@4 value=_ unfinished=6
 (defop je [(g (Fn [(Texture Float) (Texture Float)] (Texture Float)))]
   -> (Texture Float)
-  (g (fill (pixels 2 1) 1.0) (fill (pixels 2 1) 2.0)))
-(let [f (fn [a b] (+ a b))
-      x (max (je f) (prev x (je f)))]
+  (g (fill (pixels 2 1) 1.0) (fill (pixels 3 1) 2.0)))
+(let [f (fn [a b] (+ a b))]
+  (send (je f) -> p)
   _)
+```
+
+Legt erst das Loch fest, welche Methode läuft, steht der Hinweis nur, wo jede scheitert:
+
+```fuga clean value=_ unfinished=4
+(definterface Teilt [t] (teile [(x t)] -> Int))
+(instance Teilt Int (teile [x] x))
+(instance Teilt String (teile [x] (raise "kein Teil")))
+(send (teile _) -> p)
+```
+
+```fuga finding=W-HINWEIS-30@4 value=_ unfinished=4
+(definterface Teilt [t] (teile [(x t)] -> Int))
+(instance Teilt Int (teile [x] (raise "eine Zahl")))
+(instance Teilt String (teile [x] (raise "kein Teil")))
+(send (teile _) -> p)
+```
+
+```fuga clean value=_ unfinished=4
+(definterface Teilt [t] (teile [(x t)] -> Int))
+(instance Teilt Int (teile [x] x))
+(instance Teilt String (teile [x] (raise "kein Teil")))
+(let [z teile] (send (z _) -> p))
 ```
 
 Welches `nachleuchten` ein Aufruf meint, zeigt erst die Reparatur ([[TYPE-33]]):

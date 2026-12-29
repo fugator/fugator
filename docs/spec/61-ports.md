@@ -116,7 +116,7 @@ def unseen_type(port, start, events, t):
 def output_type(name, got, t):
     """The type of an output of main, the same for whoever sends to it or reads it (PORT-34): the one that comes first in the
     round says it. Who reads it in a hole may still fix it (FIND-17)."""
-    t.holes += [got] * bool(t.facts.notes.get('holes'))
+    t.holes += [got] * any(takes_any(hole, t.facts) for hole in t.facts.notes.get('holes', []))
     return t.facts.notes.setdefault('main-port-types', {}).setdefault(name, got)
 
 
@@ -636,6 +636,13 @@ def tree_at(facts, path):
     for k in path[1:]:
         node = node.items[k]
     return node
+
+
+def takes_any(hole, facts):
+    """May any expression stand in this hole? At the head of a call it becomes an operator (HOLE-03), and where a call asks for
+    something in the text, a number, a text, a type or a word (HOLE-05)."""
+    call = tree_at(facts, hole.path[:-1]) if len(hole.path) > 1 else None
+    return call is None or not is_call(call) or hole is not call.items[0] and hole.path not in unwritten(call)
 
 
 def inside(node):

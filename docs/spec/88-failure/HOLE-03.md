@@ -52,7 +52,7 @@ Wie viele Argumente ein solcher Aufruf hat und welche Typen sie haben, prüft ni
   1)
 ```
 
-Wo das Wort einer Angabe steht, darf kein Ausdruck stehen, also auch kein Loch; dahinter schon:
+`pulse-every` nimmt vor seinen Angaben nur einen Ausdruck. Ein Loch dahinter ist einer zu viel, was auch immer dort stünde; als Wert einer Angabe passt es:
 
 ```fuga finding=E-AUFRUF-01@1 unfinished=1
 (pulse-every 2 _ 0)

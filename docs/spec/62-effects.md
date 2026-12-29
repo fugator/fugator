@@ -475,12 +475,8 @@ def no_effect_may_stand(node, facts):
 
 
 def may_act(hole, facts):
-    """May this hole become an effect? At the head of a call it becomes an operator (HOLE-03), and where a call asks for
-    something in the text, a number, a text, a type or a word (HOLE-05)."""
-    call = tree_at(facts, hole.path[:-1]) if len(hole.path) > 1 else None
-    if call is not None and is_call(call) and (hole is call.items[0] or hole.path in unwritten(call)):
-        return False
-    return not no_effect_may_stand(hole, facts)
+    """May this hole become an effect?"""
+    return takes_any(hole, facts) and not no_effect_may_stand(hole, facts)
 
 
 def acts_in_main(hole, facts):

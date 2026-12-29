@@ -633,16 +633,23 @@ def bodies_lifted(facts):
     return [entry for place, worth in bodies_computed(facts) for entry in bodies_begun(place, worth, facts, None, True)]
 
 
+def still_open(node, facts, seen=()):
+    """Does no more than a hole say what this gives: a hole, a name for one, a call of an operator that is not chosen yet, a form that ends in such?"""
+    node = behind_names(node, facts)
+    parts = [] if node.path in seen else gives_one_of(node, facts)
+    return not_known(node.path, facts) or bool(parts) and all(still_open(e, facts, (*seen, node.path)) for e in parts)
+
+
 def computed_per_element(nodes, facts, also=()):
     """The bodies that compute per element, and those they reach, each as (its place, what the names are worth there, the line
     of the call or of the name that leads there, None for what stands there itself): of the function that comes to each of
     these nodes, whoever gives it, or the node itself where it is a body; and these also. What an operator that is not
-    chosen yet gets there, it may leave be (FIND-17)."""
+    chosen yet gets there, it may leave be, and a let around a hole may end in a fn (FIND-17)."""
     found, bodies = list(also), [body.path for body in pool_bodies(facts)]
     for node in nodes:
         there = [worth for place, worth in bodies_computed(facts) if lies_in(node.path, place)]
         begun = [(*body, function[2]) for worth in there for function in functions_from(node.path, worth, facts) for body in bodies_of(function, facts)]
-        found += begun or [(node.path, worth, None) for worth in there if node.path in bodies or not not_known(node.path, facts)]
+        found += begun or [(node.path, worth, None) for worth in there if node.path in bodies or not still_open(node, facts)]
     return bodies_reached(list(dict.fromkeys(found)), facts)
 
 
@@ -724,12 +731,14 @@ def only_holes(node, facts):
     return is_blank(node) or bool(parts) and all(only_holes(e, facts) for e in parts)
 
 
-def typed_from_beside(node, facts):
-    """Does only another branch, or another function in its place, say what type these holes have? Then that one is at fault,
-    and no hole beside it (FIND-17)."""
-    around = [form for n in (1, 2) if len(node.path) > n for form in [node_at(facts, node.path[:-n])] if any(e.path == node.path for e in gives_one_of(form, facts))]
-    return only_holes(node, facts) and (any(not only_holes(form, facts) or typed_from_beside(form, facts) for form in around)
-                                        or any(fn.items[-1].path == node.path for fn, owner in facts.notes.get('fns', [])))
+def typed_from_beside(node, facts, there):
+    """Is only another expression at fault for the type of this hole, such as another branch or another function in its place?
+    There it stands, too, and if a hole stood there, this one could be something else (FIND-17). there: function(node, facts)
+    -> the lines at which a GPU body has that type at this node."""
+    if not only_holes(node, facts) or not there(node, facts):
+        return False
+    beside = [path for path in typing(facts).types if not lies_in(node.path, path) and there(node_at(facts, path), facts)]
+    return not there(node, typed_again(typing(facts), {'apart': facts.notes.get('apart', {}) | dict.fromkeys(beside, ())}).facts)
 
 
 def met_on_the_gpu(wanted, facts):
@@ -741,9 +750,9 @@ def met_on_the_gpu(wanted, facts):
     def wants(typ):
         return resolved(typ) == wanted
 
-    def standing(node):
-        return lines_where(wants, final_type(node, t), node, facts)
-    found = [standing(node) for path in t.types for node in [node_at(facts, path)] if not typed_from_beside(node, facts)]
+    def standing(node, facts=facts):
+        return lines_where(wants, final_type(node, typing(facts)), node, facts)
+    found = [standing(node) for path in t.types for node in [node_at(facts, path)] if not typed_from_beside(node, facts, standing)]
     found += [lines for interface, node, lines in asked_there(lambda typ: carries(typ, wanted, t), facts) if interface != 'Lerp']
     found += [lines for interface, node, lines in asked_there(wants, facts) if interface != 'Lerp' and not any(standing(a) for a in getattr(node, 'items', ()))]
     return sorted(set().union(*found))
