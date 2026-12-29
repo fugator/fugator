@@ -15,6 +15,7 @@ from one that is not: each run begins with that (`probe`). Standard library only
 """
 import argparse
 import datetime
+import hashlib
 import json
 import os
 import re
@@ -30,7 +31,7 @@ PROGRAMS = ENGINE / "benches" / "programs"
 TICKS = (10, 100, 1000)    # so many behind the first one: the fewest that need a quarter of what the start does
 MORE = 1.10         # what is this many times the least of the nights before is slower
 DAYS = 30           # so far back a night counts
-LIMIT = 900         # seconds for one program under Valgrind
+LIMIT = 900         # seconds for one count
 FORM = 1            # of the history; another one begins it anew
 
 # The engine computes a raster on as many threads as there are processors, four at GitHub. Valgrind lets one of them run
@@ -77,10 +78,12 @@ def many(start, tick):
 def of_one(engine, program):
     """`{part: {what: number or None}}`."""
     start = {what: count(engine, program, what, 1) for what in COUNTS}
+    if None in start.values():
+        return {"start": start, "tick": dict.fromkeys(COUNTS)}
 
     def tick(what, ticks):
         number = count(engine, program, what, 1 + ticks)
-        return None if None in (number, start[what]) else max(0, number - start[what]) // ticks
+        return None if number is None else max(0, number - start[what]) // ticks
 
     each = {"instructions": tick("instructions", TICKS[0])}
     ticks = TICKS[0] if None in each.values() else many(start["instructions"], each["instructions"])
@@ -96,18 +99,24 @@ def measured(engine, programs):
         return {program.stem: number for program, number in zip(programs, numbers)}
 
 
-def slower(now, before):
-    """What needs clearly more than in the best of the nights before: `(name, part, what, now, least, commit)`."""
+def texts(programs):
+    """What tells a program from one that has the same name in another night."""
+    return {program.stem: hashlib.sha256(program.read_bytes()).hexdigest() for program in programs}
+
+
+def slower(now, texts, before):
+    """What needs clearly more than in the best of the nights before, or does not come to its end:
+    `(name, part, what, now, least, commit)`, the last two None where no night has counted it."""
     out = []
     for name, parts in now.items():
         for part in PARTS:
             for what in COUNTS:
                 known = [(night["programs"][name][part][what], night["commit"]) for night in before
-                         if name in night["programs"]]
-                known = [of for of in known if of[0] is not None]
+                         if name in night["programs"] and night["texts"][name] == texts[name]]
+                least, commit = min((of for of in known if of[0] is not None), default=(None, None))
                 number = parts[part][what]
-                if known and (number is None or number > min(known)[0] * MORE):
-                    out.append((name, part, what, number, *min(known)))
+                if number is None or least is not None and number > least * MORE:
+                    out.append((name, part, what, number, least, commit))
     return out
 
 
@@ -119,15 +128,16 @@ def probe(engine):
             files[name] = Path(folder) / f"{name}.fuga"
             files[name].write_text(PROBE.format(many=elements))
         of = measured(engine, files.values())
-    night = [{"commit": "probe", "programs": {"probe": of["same"]}}]
-    found = slower({"probe": of["again"]}, night)
+    text = {"probe": "the same"}
+    night = [{"commit": "probe", "texts": text, "programs": {"probe": of["same"]}}]
+    found = slower({"probe": of["again"]}, text, night)
     if found:
         raise Broken(f"the same program counts as slower: {found}")
-    found = {(part, what) for _, part, what, *_ in slower({"probe": of["more"]}, night)}
+    found = {(part, what) for _, part, what, *_ in slower({"probe": of["more"]}, text, night)}
     if ("tick", "instructions") not in found or ("start", "bytes") not in found:
         raise Broken(f"a program for more elements does not count as slower: {of}")
     never = {part: dict.fromkeys(COUNTS) for part in PARTS}
-    if len(slower({"probe": never}, night)) != len(PARTS) * len(COUNTS):
+    if any(len(slower({"probe": never}, text, nights)) != len(PARTS) * len(COUNTS) for nights in (night, [])):
         raise Broken("a program that does not end does not count as slower")
 
 
@@ -154,15 +164,19 @@ def shown(number):
 def report(now, before, found):
     """As Markdown; its first line says how many programs are slower, its second how many are since the last night."""
     names = {name for name, *_ in found}
-    last = before[-1:]
-    known = {(name, part, what) for name, part, what, *_ in slower(last[0]["programs"], before[:-1])} if last else set()
-    new = {name for name, part, what, *_ in found if (name, part, what) not in known}
+    last = before[-1] if before else {"programs": {}, "texts": {}}
+    known = {of[:3]: of[3] for of in slower(last["programs"], last["texts"], before[:-1])}
+    # What has become clearly worse once more is new too.
+    new = {name for name, part, what, number, *_ in found
+           if (name, part, what) not in known
+           or known[name, part, what] is not None and (number is None or number > known[name, part, what] * MORE)}
     out = [f"Slower: {len(names)}", f"New since the last run: {len(new)}", ""]
     if found:
         out += ["| Program | Part | Counted | Now | Least | More | Least at |", "| --- |" + " --- |" * 6]
         for name, part, what, number, least, commit in found:
-            more = "" if number is None else f"{100 * (number / least - 1):.0f} %" if least else "all"
-            out.append(f"| {name} | {part} | {what} | {shown(number)} | {shown(least)} | {more} | {commit[:10]} |")
+            more = f"{100 * (number / least - 1):.0f} %" if number and least else ""
+            least = "never counted" if least is None else shown(least)
+            out.append(f"| {name} | {part} | {what} | {shown(number)} | {least} | {more} | {(commit or '')[:10]} |")
         out.append("")
     head = [f"{part}, {what}" for part in PARTS for what in COUNTS]
     out += [f"All programs, held against {len(before)} runs before:", "",
@@ -182,17 +196,18 @@ def main():
     today = datetime.datetime.now(datetime.timezone.utc).date()
     try:
         probe(args.engine)
-        now = measured(args.engine, sorted(PROGRAMS.glob("*.fuga")))
+        programs = sorted(PROGRAMS.glob("*.fuga"))
+        now, text_of = measured(args.engine, programs), texts(programs)
     except (Broken, FileNotFoundError) as why:
         print(f"The run says nothing about the engine: {why}", file=sys.stderr)
         return 1
     before = nights(args.history, today)
-    text = report(now, before, slower(now, before))
+    text = report(now, before, slower(now, text_of, before))
     print(text)
     if args.list:
         args.list.write_text(text)
     if args.history:
-        night = {"date": today.isoformat(), "commit": args.commit, "programs": now}
+        night = {"date": today.isoformat(), "commit": args.commit, "texts": text_of, "programs": now}
         args.history.write_text(json.dumps({"form": FORM, "nights": [*before, night]}, indent=1) + "\n")
     print("Result: complete")
     return 0

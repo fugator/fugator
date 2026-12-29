@@ -16,7 +16,6 @@ on:
 permissions:
   contents: read
   actions: read
-  issues: write
 
 concurrency:
   group: engine-speed-nightly
@@ -26,21 +25,22 @@ defaults:
   run:
     shell: bash
 
-env:
-  GH_TOKEN: ${{ github.token }}
-  REPO: ${{ github.repository }}
-
 jobs:
   count:
     if: github.ref == 'refs/heads/main'      # the issue speaks of main
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 180
+    outputs:
+      same: ${{ steps.since.outputs.same }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - id: since
         name: Ask for the last run that came to its end, and whether the engine changed since
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
         run: |
           # Only a run that came to its end leaves this artifact. A pull request from a fork could bring one of that name
           # from a branch it calls main, so the repository counts too.
@@ -73,9 +73,30 @@ jobs:
           python3 engine/speed/run.py --history speed.json --commit "$GITHUB_SHA" --list list.md
           cat list.md >> "$GITHUB_STEP_SUMMARY"
       - if: steps.since.outputs.same != 'true'
-        name: Keep the issue up to date
-        env:
-          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: engine-speed-counted
+          path: |
+            speed.json
+            list.md
+          retention-days: 3
+
+  issue:
+    needs: count
+    if: needs.count.outputs.same != 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: engine-speed-counted
+      - name: Keep the issue up to date
         run: |
           n=$(sed -n '1s/^Slower: //p' list.md)
           new=$(sed -n '2s/^New since the last run: //p' list.md)
@@ -83,7 +104,7 @@ jobs:
           { echo "What the engine on \`main\` at \`${GITHUB_SHA::10}\` needs for the programs of \`engine/benches/programs/\` ($RUN):"
             echo; sed 1,3d list.md
             echo
-            echo "\`start\` is reading, checking and the first tick, \`tick\` each tick behind it. Slower is what needs more than a tenth more than in the best run of the last thirty days; the column \`Least at\` names its commit. What is meant to need more leaves this list by itself after thirty days (ADR-0194). How to count by hand: \`engine/speed/README.md\`."
+            echo "\`start\` is reading, checking and the first tick, \`tick\` each tick behind it. Slower is what needs more than a tenth more than in the best run of the last thirty days; the column \`Least at\` names its commit. What is meant to need more leaves this list by itself when the runs with less are older than that (ADR-0194). How to count by hand: \`engine/speed/README.md\`."
           } > body.md
           open=$(gh api "repos/$REPO/issues?state=open&labels=kind:engine&creator=github-actions%5Bbot%5D&per_page=100" \
             --jq '[.[] | select(.title | startswith("engine speed: "))][0] // empty | "\(.number) \(.title)"')
@@ -92,7 +113,7 @@ jobs:
           if [ -n "$open" ]; then
             gh api -X PATCH "repos/$REPO/issues/$open" -f title="$title" -F body=@body.md > /dev/null
             if [ "$n" = 0 ] && [[ "$before" != "engine speed: 0 "* ]]; then
-              gh api -X POST "repos/$REPO/issues/$open/comments" -f body="No program is slower any more ($RUN)." > /dev/null
+              gh api -X POST "repos/$REPO/issues/$open/comments" -f body="No program counts as slower any more ($RUN)." > /dev/null
             elif [ "$new" -gt 0 ]; then
               gh api -X POST "repos/$REPO/issues/$open/comments" -f body="$new programs slower since the last run ($RUN)." > /dev/null
             fi
@@ -101,9 +122,9 @@ jobs:
             gh api -X POST "repos/$REPO/issues" -f title="$title" -F body=@body.md -f "labels[]=kind:engine" \
               --jq '"Issue #\(.number): opened"' | tee -a "$GITHUB_STEP_SUMMARY"
           fi
-      # The next night looks for this artifact: it holds the counts of the last thirty days.
-      - if: steps.since.outputs.same != 'true'
-        uses: actions/upload-artifact@v7
+      # The next night looks for this artifact: it says that the run came to its end, and holds the counts of the last
+      # thirty days.
+      - uses: actions/upload-artifact@v7
         with:
           name: engine-speed
           path: speed.json
