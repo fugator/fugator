@@ -1132,6 +1132,42 @@ In einem Wert kann beides stehen, ein Name, den das Modul der Zeile sieht, und e
 ;; @ 2 s g (Gruppe :wer (p/Person :x 1.0))
 ```
 
+Für den Inhalt einer Datei und für eine Island gilt das wie für ein Gerät, und ein Kürzel liest das Modul, das es kennt:
+
+```fuga clean value=0.0,0.0,1.0
+(use formel)
+(defrecord Person (x Float))
+(File daten :file "a.json" :type Person :else (Person :x 0.0) :watch true)
+(let [p (file daten)] p.x)
+;; ---
+(module formel)
+;; @ 2 daten (Person :x 1.0)
+```
+
+```fuga clean value=0,0,1,1
+(use formel)
+(defrecord Person (x Float))
+(defisland welt :tick 120
+  :in [(leute (Events Person))] :out [(anzahl Int :init 0)]
+  (let [z (+ (prev z 0) (count leute))] (send z -> anzahl)))
+(port welt anzahl)
+;; ---
+(module formel)
+;; @ 2 welt leute (Person :x 1.0)
+```
+
+```fuga clean value=0.0,3.0
+(use eins :as r)
+(Control hell :default 0.0)
+(control hell)
+;; ---
+(module eins)
+(defop drei [(x Float)] -> Float (* 3.0 x))
+;; ---
+(module zuletzt)
+;; @ 1 hell (r/drei 1.0)
+```
+
 Sieht das Modul der Zeile den Namen, meint er, was er dort meint, auch wenn das Modul des Controls unter ihm etwas anderes hat; und ein Name, den der Wert selbst bindet, bleibt, was er dort ist:
 
 ```fuga clean value=0.0,0.5
