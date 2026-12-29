@@ -69,7 +69,15 @@ def call_parts(node):
 
 def bound_here(atom, facts):
     """Does a binding in sight give the name at this place its meaning?"""
-    return any(u.path == atom.path and u.binding is not None for u in facts.uses)
+    return atom.path in bound_places(facts)
+
+
+def bound_places(facts):
+    """The places of the uses of a name that a binding in sight gives its meaning, collected once for as many uses as there are."""
+    key = 'bound-places', len(facts.uses)
+    if key not in facts.notes:
+        facts.notes[key] = {u.path for u in facts.uses if u.binding is not None}
+    return facts.notes[key]
 
 
 def written_as_type(node, scope, owner, facts):
