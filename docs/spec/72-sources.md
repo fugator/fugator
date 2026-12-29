@@ -362,11 +362,12 @@ READ_THERE = []           # functions(places, facts) -> the places in such decla
 
 def by_itself(nodes, facts, computed=True):
     """These declarations beside the definitions and what is FIXED alone, each part of them all on a line of its own: what
-    else is wrong in the program or stops the checker there does not matter, not even in the same line (FIND-02). Where
-    nothing in them is computed, they stand alone."""
+    else is wrong in the program or stops the checker there does not matter, not even in the same line (FIND-02). They
+    stand first, so that a name of theirs that one of the others has too is a finding there (PORT-02). Where nothing in
+    them is computed, they stand alone."""
     lines, given = itertools.count(), [t for t in facts.top if computed and (is_definition(t, facts.top) or is_call(t) and t.items[0].text in FIXED)]
-    trees = tuple(placed(on_own_lines(t, lines), (k,)) for k, t in enumerate(given + nodes))
-    return trees[len(given):], gather(trees)
+    trees = tuple(placed(on_own_lines(t, lines), (k,)) for k, t in enumerate(nodes + given))
+    return trees[:len(nodes)], gather(trees)
 
 
 def on_own_lines(node, lines):
