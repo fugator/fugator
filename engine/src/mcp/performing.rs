@@ -9,7 +9,7 @@ use std::thread::JoinHandle;
 use super::request::Given;
 use super::{in_brief, named};
 use crate::Size;
-use crate::command::{Changed, Keep, Opened, Performance, State, Told, computes, perform};
+use crate::command::{Changed, Keep, Opened, Performance, State, Taken, Told, computes, perform};
 use crate::files::{Record, as_recorded};
 use crate::json::Json;
 use crate::picture::Picture;
@@ -28,8 +28,12 @@ struct Known {
     picture: Option<Picture>,
     /// How it is with each device that is open or gone, in the order they came.
     devices: Vec<Told>,
+    /// The islands that go on where a run before has left them.
+    resumed: Vec<Told>,
     /// The messages that no device took.
     missed: Vec<Told>,
+    /// What can no longer be written.
+    lost: Vec<Told>,
     /// What the engine lacks to go on.
     stops: Option<Told>,
     /// The performance has ended, and with a problem if there was one.
@@ -105,18 +109,18 @@ impl Performing {
                 ticks: None,
                 lines: &lines,
                 writes: false,
+                confirm: false,
                 changes: Some(&changed),
             };
             // It is there before its tick is told.
             let next = Cell::new(None);
-            let mut keep = |_, picture| {
-                next.set(Some(picture));
+            let mut keep = |_, picture: Taken| {
+                next.set(Some(picture.seen()));
                 Ok(None)
             };
             let mut hear = |mut of: Told| {
-                if let Some(record) = &mut record {
-                    record.hear(&of)?;
-                }
+                let lost = record.as_mut().map(|record| record.hear(&of));
+                let lost = lost.transpose()?.flatten();
                 if let Told::Tick { shown, .. } = &mut of {
                     shown.hide_no_raster();
                 }
@@ -127,8 +131,14 @@ impl Performing {
                         Told::Findings(_) => known.findings = Some(of),
                         Told::Took { .. } | Told::Refused { .. } => known.judged.push(of),
                         Told::Device { name, state } => known.is_with_a_device(name, state),
-                        Told::Missed { .. } => known.missed.push(of),
-                        Told::Begins | Told::Heard { .. } => {}
+                        Told::Missed { .. } | Told::Dropped { .. } => known.missed.push(of),
+                        Told::Resumed { .. } => known.resumed.push(of),
+                        Told::Lost { .. } => known.lost.push(of),
+                        Told::Begins
+                        | Told::Found { .. }
+                        | Told::Left { .. }
+                        | Told::Heard { .. }
+                        | Told::Moved { .. } => {}
                         Told::Swapped { .. } | Told::Kept { .. } => known.changed = Some(of),
                         Told::Tick { .. } => {
                             known.tick = Some(of);
@@ -136,6 +146,7 @@ impl Performing {
                         }
                         Told::Stops(_) => known.stops = Some(of),
                     }
+                    known.lost.extend(lost);
                 });
                 match is_to_end {
                     true => Err(String::new()),
@@ -170,10 +181,20 @@ impl Performing {
 
     /// What the checker says, and whether the program plays.
     pub(super) fn begun(&self) -> Given {
-        let known = self.shared.wait(|known| known.tick.is_some());
+        let mut known = self.shared.wait(|known| known.tick.is_some());
         let findings = known.findings.as_ref().map(Told::entries);
         let mut entries = findings.unwrap_or_default();
-        entries.extend(known.of_the_devices());
+        entries.extend(
+            known
+                .resumed
+                .first()
+                .map(|_| ("resumed", Json::list(&known.resumed, Told::json))),
+        );
+        // Where the version that has left something performs instead, why.
+        let kept = known.changed.take().filter(|_| known.tick.is_some());
+        let kept = kept.as_ref().map(Told::entries).unwrap_or_default();
+        entries.extend(kept.into_iter().filter(|(name, _)| *name != "findings"));
+        entries.extend(known.beside_the_ticks());
         known.given(entries)
     }
 
@@ -210,7 +231,7 @@ impl Performing {
         let mut pictures = Vec::new();
         let picture = known.picture.as_ref();
         entries.extend(picture.map(|of| ("picture", Json::Text(named(&mut pictures, of)))));
-        entries.extend(known.of_the_devices());
+        entries.extend(known.beside_the_ticks());
         let given = known.given(entries);
         Given { pictures, ..given }
     }
@@ -245,9 +266,13 @@ impl Known {
         }
     }
 
-    /// The devices, where the program has one, and what they missed.
-    fn of_the_devices(&self) -> impl Iterator<Item = (&'static str, Json)> {
-        let of = [("devices", &self.devices), ("missed", &self.missed)];
+    /// The devices, where the program has one, what they missed, and what can no longer be written.
+    fn beside_the_ticks(&self) -> impl Iterator<Item = (&'static str, Json)> {
+        let of = [
+            ("devices", &self.devices),
+            ("missed", &self.missed),
+            ("lost", &self.lost),
+        ];
         let told = of.into_iter().filter(|(_, told)| !told.is_empty());
         told.map(|(name, told)| (name, Json::list(told, Told::json)))
     }

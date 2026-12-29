@@ -1,4 +1,5 @@
-//! What a tick reads of the pictures, films and sounds of a program (`87-files`), and what it makes for a `Folder`.
+//! What a tick reads of the pictures, films, sounds and fonts of a program (`87-files`), and what it makes for a
+//! `Folder`.
 
 use std::rc::Rc;
 
@@ -10,6 +11,7 @@ use super::kernel::{At, Builder, NO_KERNEL};
 use super::raster::LARGE;
 use super::{Task, Walk};
 use crate::column::{Column, Data, Extent, Mask, Raster};
+use crate::library::Vector;
 use crate::medium::{Fit, Look, Medium, OnARaster, Onto, Shown};
 use crate::part::FAULT;
 use crate::row::Row;
@@ -98,12 +100,53 @@ pub(super) fn time_of(data: &Data, lane: usize) -> i128 {
     }
 }
 
+/// A sample on the left and on the right in each lane that computes.
+pub(super) fn stereo(active: &Mask, sample: impl Fn(usize) -> [f32; 2]) -> Column {
+    let lanes = active.len();
+    let samples = active.iter().enumerate();
+    let samples = samples.map(|(lane, active)| if *active { sample(lane) } else { [0.0; 2] });
+    let (left, right): (Vec<f32>, Vec<f32>) = samples.map(|[left, right]| (left, right)).unzip();
+    let sides = [left, right].map(|side| Data::Float(side.into()));
+    let names = Vector::STEREO.names();
+    Column::new(Data::record(&names, sides.into(), lanes), active.clone())
+}
+
 /// No voices in so many lanes.
 pub(super) fn silence(lanes: usize) -> Vec<Rc<[Voice]>> {
     (0..lanes).map(|_| Rc::default()).collect()
 }
 
 impl<'t> Walk<'t, '_, '_> {
+    /// `(silence)` (FILE-21). In the start value of an output it is of the type of that output. To the model it is a sound
+    /// there for whoever has no samples, also where the output has some.
+    pub(super) fn compute_silence(&self, id: usize, active: Mask) -> Result<Column, &'static str> {
+        if let Some(silent) = self.silent_sample(&active) {
+            return Ok(silent);
+        }
+        let clocks = self.scoped.outside.clocks.get(&id);
+        match clocks.is_some_and(|clocks| clocks.whole) {
+            true => Ok(Column::new(Data::Audio(silence(active.len())), active)),
+            false => Err(FAULT),
+        }
+    }
+
+    /// What an island on the sample clock reads of a sound where nothing is heard (FILE-19).
+    pub(super) fn silent_sample(&self, active: &Mask) -> Option<Column> {
+        let silent = |_| [0.0; 2];
+        self.turn.samples.then(|| stereo(active, silent))
+    }
+
+    /// The sample at this time since the beginning of a source that has this content, for an island on the sample clock
+    /// (FILE-07). To the model that is always silent, and so it is wherever nobody has the file.
+    pub(super) fn sample(&self, of: usize, content: Option<&Arc<Medium>>, time: i128) -> [f32; 2] {
+        let declared = &self.scoped.outside.sources.devices[of];
+        let loops = declared.says(self.tree, ":loop", "true");
+        let rate = u32::try_from(self.turn.clock.rate).ok();
+        let sample = content.zip(rate);
+        let sample = sample.and_then(|(content, rate)| content.sample_at(time, loops, rate));
+        sample.unwrap_or_default()
+    }
+
     /// The read of a source at this node.
     pub(super) fn look(&self, id: usize) -> Reads<'t> {
         let scoped = self.scoped;
@@ -158,6 +201,13 @@ impl<'t> Walk<'t, '_, '_> {
             }
             Look::Audio => {
                 let times = self.times_since(at, reads, &active)?;
+                if self.turn.samples {
+                    let sample = |lane: usize| {
+                        let sample = |time| self.sample(of, content, time);
+                        times[lane].map(sample).unwrap_or_default()
+                    };
+                    return Ok(stereo(&active, sample));
+                }
                 let mut voices = silence(lanes);
                 if content.is_some() {
                     let calls = self.ways(at, lanes);
@@ -171,6 +221,7 @@ impl<'t> Walk<'t, '_, '_> {
                                 name,
                                 time,
                                 factor,
+                                places: Vec::new(),
                                 call,
                             }]
                             .into()
@@ -365,7 +416,7 @@ impl<'t> Walk<'t, '_, '_> {
             return Ok(raster);
         }
         self.count(Extent::of(&onto.size))?;
-        let raster = picture.raster();
+        let raster = picture.raster(self.turn.by.takes_channels());
         pictures.shows(of, picture, now, &raster);
         Ok(raster)
     }
@@ -485,7 +536,7 @@ impl Builder<'_, '_, '_, '_> {
                         size: [1, 1],
                         fit: Fit::default(),
                     };
-                    let any = OnARaster { of: None, onto }.raster();
+                    let any = OnARaster { of: None, onto }.raster(false);
                     let mut held = What::Raster(builder.image(any)?).into();
                     for step in args.iter().filter_map(|arg| arg.step) {
                         held = builder.with_its_mark(&held, step)?;

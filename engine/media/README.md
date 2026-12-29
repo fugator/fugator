@@ -1,32 +1,42 @@
 # engine/media
 
-The part of the engine that reads the pictures, films and sounds of a program that plays, that plays its sound
-(`87-files`) and that listens at a microphone (`86-devices`). It is the only one that depends on the crates image, moxcms, rust_h264, symphonia and cpal
-([ADR-0160](../../docs/decisions/ADR-0160.md)), and a workspace of its own with its own `Cargo.lock`, so the
-engine in the folder above builds and runs without a crate from outside.
+The part of the engine that reads the pictures, films, sounds and fonts of a program that plays, that plays its sound
+(`87-files`), and that opens its microphones, instruments for MIDI and cameras (`86-devices`). It is the only one that
+depends on the crates image, moxcms, rust_h264, symphonia and cpal ([ADR-0160](../../docs/decisions/ADR-0160.md)), on
+midir and nokhwa ([ADR-0173](../../docs/decisions/ADR-0173.md)), and on harfrust and skrifa
+([ADR-0179](../../docs/decisions/ADR-0179.md)), and a workspace of its own with its own `Cargo.lock`, so the engine in the
+folder above builds and runs without a crate from outside.
 
-What a program computes, the engine alone says. It asks this part for what stands in a file and gives it the
-voices of each tick (`fugator::media`, `fugator::medium::Inside`), and nothing here changes a value, but which
-picture of a film stands until the next one is unpacked (FILE-06).
+What a program computes, the engine alone says. It asks this part for what stands in a file or comes from a device and
+gives it the voices and messages of each tick (`fugator::media`, `fugator::medium::Inside`), and nothing here changes a
+value, but which picture of a film stands until the next one is unpacked (FILE-06).
 
 ```
-Cargo.toml          the five crates; no other one without a decision (ADR-0059 sentence 2)
+Cargo.toml          the nine crates; no other one without a decision (ADR-0059 sentence 2)
 src/lib.rs          Files: what the engine and the window are given, and what is done where a crate breaks off
 src/main.rs         the command fugator-media
 src/still.rs        a picture out of a file, upright (FILE-39)
 src/colours.rs      its colours as light with the primaries of sRGB (FILE-38), also those of a film
 src/pictures.rs     an Image, and Images with the neighbours of the picture that stands (FILE-37)
+src/font.rs         a Font, and Inter: which pictures stand for a text, and what they look like
 src/film.rs         a Video: threads that unpack ahead of the program, also backwards
 src/plan.rs         which picture of a film stands when
 src/container.rs    what MP4 and MOV say of what stands in them
 src/h264.rs         the pictures of H.264
 src/hap.rs          the pictures of HAP, HAP Alpha, HAP Q and HAP Q Alpha
 src/sound.rs        a Sound, and the sound of a film: samples in blocks, a little ahead of what is heard
+src/places.rs       the sample at any place of a sound, for the islands that compute with it
 src/resample.rs     samples between the samples of a file
 src/mixer.rs        voices as samples for a device
+src/stream.rs       samples that an island computes, for the same device
 src/device.rs       the devices for sound of this computer
 src/speaker.rs      its outputs
 src/microphone.rs   its microphones, and what else gives sound to it
+src/later.rs        what a microphone hears, sample by sample for the islands that compute with it
+src/midi.rs         its instruments for MIDI, and what it plays on them
+src/camera.rs       its cameras: which way each delivers, and its pictures on the raster of the program
+src/held.rs         a device that stays on the thread that has opened it
+font/               Inter, which the engine brings along, its licence, how the file was made, and what it looks like
 tests/media/        what it reads, as the engine asks for it; tests/files/ holds small files, and says how
                     they were made
 ../deny.toml        the licences a crate may carry (ADR-0083)
@@ -42,7 +52,8 @@ say which are missing or cannot be read, and only `play` shows and plays them. I
 cargo run --release --locked -- play ../show.fuga --size 1280x720
 ```
 
-builds and starts it. On Linux that needs the library ALSA of the system (`libasound2-dev` on Debian and Ubuntu).
+builds and starts it. On Linux that needs the library ALSA of the system and, for the cameras, libclang (`libasound2-dev`
+and `libclang-dev` on Debian and Ubuntu).
 It computes on the CPU, and it has no window: `--pictures` writes what the program shows, so far only rasters of
 `Float`. [../window/](../window/README.md) has this part, too, and the GPU beside it.
 
@@ -53,6 +64,7 @@ It computes on the CPU, and it has no window: `--pictures` writes what the progr
 | `Image`, `Images` | PNG, JPEG and WebP | everything else, such as HEIC of a telephone, TIFF, GIF |
 | `Video` | MP4 and MOV with H.264 (4:2:0 and 4:2:2, 8 and 10 bits), MOV with HAP, HAP Alpha, HAP Q or HAP Q Alpha | HEVC, AV1, ProRes, DNxHD, HAP R, H.264 in 4:4:4 or with HDR (PQ, HLG), fragmented files, films put together from several parts by their list of edits |
 | `Sound`, and beside a film | WAV, FLAC, MP3, Ogg with Vorbis, AAC in MP4, M4A and ADTS; one or two channels | Opus, AC-3, ALAC, more than two channels |
+| `Font` | TrueType and OpenType, one font in each file, with outlines as TrueType or PostScript have them | collections (`.ttc`), WOFF; pictures of points or with colours of their own, which count as none (LETTER-05) |
 
 What is not read counts as a file that no one can read, and `play` says why. A film whose sound is not read is
 shown without it, and `play` says so. Where a picture in the middle of a film or a stretch of a sound is broken,
@@ -74,6 +86,25 @@ the one before it stands or it is silent there, and `play` says that once.
   show, or at the time that the program read last. A folder of pictures that changes keeps the pictures that are the same.
 - **At the next start.** Of a picture, a film or a sound no copy is kept, as it is of a `File`: one that cannot be
   read when the program begins is not there (MEDIA-04).
+
+## Text
+
+A text without a `Font` stands in Inter 4.001 in its regular weight (LETTER-02), which has the letters of Latin, Greek and
+Cyrillic, but none of Hebrew, Arabic, or of the scripts of India and East Asia, and no emoji. A sign that neither the font
+of a text nor Inter has is an empty box (LETTER-04): Inter's own picture for that is a sheet full of small signs, and
+`font/make.py` puts the box in its place. White space that neither has, such as U+2028, is as wide as a
+space, and one sees nothing there. That a box stands there, no one says; `play` says it only of a font that cannot be read.
+
+![A text in Inter, and one of `hud` in the corner](font/sample.png)
+
+- What a font does with signs side by side holds, such as ligatures, kerning and the forms of Arabic letters, by its rules
+  for the script; those for one language, and features that one has to ask for, do not. A font whose shapes can vary, as
+  between thin and bold, stands in the one that it begins with.
+- Signs from two fonts do not join, and neither do those of two scripts.
+- Nothing is fitted to the texels (hinting): a small text looks as a large one that is far away.
+- A recording holds only that a `Font` was there. `run` takes the one that stands in its file now, and Inter where none does.
+
+## How long things stay
 
 An `Image` keeps its file and what it is on up to four rasters. Of a folder the pictures stay that the program shows
 and those beside them; half a second after no one reads them any more they go, but for those that the program read
@@ -98,8 +129,10 @@ How long a jump in a film takes, during which the last picture stands (FILE-06),
 ## What it plays
 
 - A voice goes on by itself at the pace of the device (FILE-08, FILE-11). A tick says when it begins, stops or goes
-  elsewhere, and how loud it is. Where the clock of the device and that of the computer part, all voices go up to a
-  thousandth faster or slower, too little to hear, so that sound and picture stay together.
+  elsewhere, how loud it is and where it lies between the left and the right. Both change from tick to tick in a
+  straight line, also where a `pan` comes or goes (FILE-23, STEREO-54, STEREO-62). Where the clock of the device and
+  that of the computer part, all voices go up to a thousandth faster or slower, too little to hear, so that sound and
+  picture stay together.
 - All sound comes a fixed short time after its tick: what the device takes at once, 512 samples if it can, and
   12 milliseconds more, and what the device itself needs. A tick that comes later still finds the voice where it
   should be (FILE-11). Where a voice really is, is compared with the time that the program names, and beyond 40
@@ -111,21 +144,94 @@ How long a jump in a film takes, during which the last picture stands (FILE-06),
   DEVICE-64). At the very begin of a sound nothing fades in.
 - A device that has the rate of the file gets its samples as they are. Otherwise a sine of up to 15 000 Hz stays
   within a thousandth of itself, and what the device cannot play is left out.
+- An island in the clock of samples reads the samples of a file as they are if it has as many in a second, and otherwise
+  what lies between them, computed as for a device (FILE-19). Half a second behind the place that it reads and a sixth
+  of a second before it at the least are unpacked beside the ticks, less of a file with more samples in a second than
+  48 000. Nothing waits for them: where a program goes to a place far away, it is silent there for some milliseconds, and
+  also where it reads at more than some twenty places at once, and at some ten of a file with 192 000 samples a second.
 - An `AudioOut` opens the device with the name behind `:device`, or the one of the system. Where it cannot have the
   `:rate`, it plays at its own. The program hears of a device that is not there or goes as of every other one
   (DEVICE-52), and it is tried again every second.
+- The samples that an island computes for an `AudioOut` (DEVICE-76) come as they are, if the device has the rate of the
+  island and its clock runs as that of the computer; otherwise what lies between them is computed as for a file. For an
+  island with less than some 500 samples a second that is rough, as it takes sixteen of them ahead.
+- They come tick by tick, for a hundredth of a second each time, and there are no more than that: where the next ones come
+  later than the device waits for them, the last one fades out, and as soon as they are there, they go on where they
+  stopped. So the sound waits longer from then on, up to 40 milliseconds: once that is as much as the ticks are late, no
+  gap is heard any more. Beyond it the sound goes to where the program is, with a fade. A device that takes nothing for a
+  second loses what came meanwhile.
+- Where the island gives no sample, the last one fades out in 5 milliseconds, or in a block of the island if that is
+  shorter (DEVICE-64), and what begins behind that lacks nothing of its first stroke. After a swap that gives the island
+  another rate the new samples begin once those before are played.
+- A sample beyond -1.0 or 1.0 is played as that (DEVICE-79), and one that is not finite is silence, with a fade before
+  and behind it (DEVICE-98), on the left and on the right each for itself. With one channel that holds for the middle of
+  both (DEVICE-78).
+
+## What it hears
+
 - An `AudioIn` opens the device with the name behind `:device`, or the one of the system, in the same way. With
   `:channels 1` it hears the first channel of a device that has more, with `:channels 2` the first two. One from which
   nothing has come for three seconds, not even silence, is gone, also where the system does not say so (#823).
-- What an island in the clock of samples gives to an `AudioOut`, no one plays yet: only voices of `audio`.
+- An island in the clock of samples gets each sample of the device once and in its order, as it is where the rate of the
+  device is that of the island, and otherwise what lies between them, computed as for a file (DEVICE-20). What is no
+  number is silence. For an island with fewer samples in a second what is too high for it is taken out, down to one in
+  128 of the device; below that a little of it is left, as computing the rest would hold up the tick.
+- They come later than they were heard: by a tick of `show`, a block of the island, what the device brings at once, 256
+  samples if it can, and 4 milliseconds more. With a block of 256 samples that is some 25 milliseconds, and an
+  `AudioOut` adds what it needs itself. That is enough for a hall or a filter, and too much for someone who hears their own
+  voice through it. Islands with the same rate and the same block hear the same at the same time; one with a longer
+  block hears it later, and makes the others no later.
+- Where the device brings them later than ever before, or a tick is too early for them, the last ones are heard once
+  more, with a fade of 5 milliseconds, and from then on all come that much later. Where the clock of the device and that
+  of the computer part, they come up to a fifth of a percent faster or slower for some seconds now and then, too little
+  to hear, and then as they are again.
+- A tick that comes late finds what was heard meanwhile, of up to 10 seconds. Where the program stays behind by more than
+  a tenth of a second for four seconds and does not catch up, it goes on with what is heard now.
+- Where nothing comes for a twentieth of a second, the last sample fades out, and what comes then fades in; of what was
+  heard before nothing comes again. An island whose block lasts longer than that notices only a longer pause, as what it
+  hears is later, and goes over a shorter one without a fade.
+
+## Instruments and cameras
+
+- **MIDI.** A `:device` is the name that the system gives the instrument, whole; where it finds none of this one, `play`
+  says which there are (#912). Linux writes the name of the box and that of its port with a `:` between, and
+  numbers behind both that may change when it is plugged in again: there the name counts without the numbers, and also
+  that of the box alone. The engine does not hear its own `MidiOut`, but another program that gives notes counts as an
+  instrument.
+- A thread looks ten times a second what has come and gone, as one that comes back can look as if it had never been away.
+  `play` says it again when a `MidiIn` stands for others than before, and of one that cannot be opened why. A `MidiIn`
+  without a `:device` and a `Bindings` open one instrument after the other: one whose driver does not answer holds up the
+  others behind it. One that is plugged in again in that time may stay silent until the program has let go of it.
+- With Windows a device for MIDI belongs to one program. In it an instrument is open once for all that listen to it, such
+  as a `MidiIn` and a `Bindings`; a second `MidiOut` to one device is told that it cannot be opened. On macOS an
+  instrument that is plugged in while the program plays may stay unseen until the next start.
+- **A camera.** A `:device` is its name, whole; of several with this name, or without a `:device`, the first that can be
+  opened counts, in the order of the system. A camera delivers in some ways, each with a size, a rate and a format. The
+  one that is taken has pictures at least as large as `:size` if there is one, then as many in a second as `:fps` says, or
+  30, then as few texels as possible. So `:fps` is a wish: `play` says which size and rate it has become.
+- Its pictures come in YUYV, NV12 or as JPEG (MJPEG); a camera that has none of these, such as one with H.264 alone, is
+  gone, and `play` says why. Their numbers count as those of a film with the differences of BT.601 and the primaries of
+  sRGB, as a camera for a computer has them where it says nothing (#912). What a system says otherwise is not read.
+- One thread takes the pictures and another one lays the newest on the raster, so that none waits for one before it. For
+  one of 1920 x 1080 texels that took 30 to 50 ms on four processors that had other work as well; a camera that is faster
+  than that has pictures left out.
+- On Linux one camera after the other is opened, each once the one before has delivered or two seconds have passed: two
+  declarations that mean the same one would take the memory for its pictures from each other.
+- A camera that delivers nothing for five seconds counts as gone, and so does one that says so. It is opened again as soon
+  as it is there. On macOS one that is pulled out stays open until the program ends, and a second one of its name is then
+  not found.
+- **macOS asks a person** whether a program may see. From a terminal the terminal has that permission; whoever makes an
+  app of the engine needs `NSCameraUsageDescription` in its `Info.plist`. Until someone has said yes, the camera is gone,
+  and `play` says that.
 
 ## What is checked
 
-`tests/files/README.md` says what the small files of the tests hold: pictures and tones that are known, so the
+`tests/files/README.md` says what the small files of the tests hold: pictures, tones and signs that are known, so the
 tests compare numbers. The mixer is tested at a device that is only computed, with ticks that come late or not at
 all and with a clock that runs faster or slower. Beyond that, films, pictures and sounds in all these formats were
 compared with what FFmpeg 6.1 gives: H.264 differs by at most 1 of 255 before the light is computed, HAP by at most
-3, a sound by less than a hundred-thousandth, and a WAV or FLAC not at all. No test here hears a real device.
+3, a sound by less than a hundred-thousandth, and a WAV or FLAC not at all. No test here hears a real device, sees with
+a camera or plays an instrument: what comes from them is made by the test, and nobody has tried real ones yet.
 
 ```
 cargo fmt --check

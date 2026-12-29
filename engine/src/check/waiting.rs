@@ -2,7 +2,7 @@
 //! once something has fixed a type, those that wait for it run in the order in which they came.
 
 use std::collections::hash_map::Entry;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use super::operators::Call;
@@ -10,7 +10,7 @@ use super::raster::ByRaster;
 use super::types::{Shape, Type, Types, UNIT};
 use super::{Checker, MISFIT};
 use crate::library::Generic;
-use crate::scope::{Dimensions, Geometry, Limited};
+use crate::scope::{Common, Dimensions, Geometry, Limited, Says};
 
 /// A check that may have to wait for a type.
 #[derive(Clone)]
@@ -157,6 +157,11 @@ pub(super) enum Later<'a> {
     },
     /// Nothing made a `Unit` of what this `for-each` gives, and what stands outside of it may still fix it (TYPE-01).
     EndOfAnEach(usize),
+    /// What stands here has one of the types that a word in a hole leaves it ([`Checker::choices`]).
+    OneWay {
+        node: usize,
+        out: Type,
+    },
     /// A key (EACH-22).
     Key {
         of: Type,
@@ -174,9 +179,15 @@ pub(super) enum Later<'a> {
         node: usize,
         call: usize,
     },
-    /// The parts of a pair that is mixed, or a part of an `Id`, of which some were not known then.
-    PartsOfAMix {
+    /// The type of a `states` holds a function: each of these states brings it, or that shows later.
+    HeldInStates {
         of: Type,
+        states: Vec<usize>,
+    },
+    /// The same check again, once something says what one of these open types is.
+    Again {
+        open: Vec<u32>,
+        asks: Box<Later<'a>>,
     },
     /// The value is an argument of `str` or `format`, which gives its text (TEXT-07).
     Shown {
@@ -277,6 +288,12 @@ pub(super) enum Later<'a> {
         of: Type,
         node: usize,
     },
+    /// What a cue or a preset gives to a Control of this type (CUE-10).
+    Stands {
+        want: Type,
+        got: Type,
+        node: usize,
+    },
     /// What `texel` and `sample` read of a raster.
     TexelOf {
         got: Type,
@@ -303,6 +320,27 @@ pub(super) enum Later<'a> {
         node: usize,
         wants: [Type; 2],
     },
+    /// What `draw-text` draws one by one.
+    Texts {
+        got: Type,
+        item: usize,
+        out: Type,
+    },
+    /// A value or a function in a slot of a text, the fields of its element, and its place.
+    Slot {
+        says: Says,
+        got: Type,
+        element: Type,
+        node: usize,
+    },
+    Lettered {
+        element: Type,
+        node: usize,
+    },
+    At {
+        got: Type,
+        node: usize,
+    },
     /// A target from `:into`, and a new one for such a value.
     Target {
         got: Type,
@@ -323,6 +361,12 @@ pub(super) enum Later<'a> {
     /// The type of what `main` sends is the one that an input names which reads it (PORT-42).
     Named {
         of: Type,
+        named: Type,
+        node: usize,
+    },
+    /// The same in the end, where neither a send nor a reader has said that type.
+    NamedInTheEnd {
+        output: usize,
         named: Type,
         node: usize,
     },
@@ -425,6 +469,7 @@ impl Later<'_> {
                 | Later::Heard { .. }
                 | Later::Told { .. }
                 | Later::Argument { .. }
+                | Later::Stands { .. }
                 | Later::Chosen { .. }
                 | Later::NoFunction { .. }
                 | Later::Kept { .. }
@@ -448,6 +493,10 @@ impl Later<'_> {
                 | Later::Vertex { .. }
                 | Later::Instance { .. }
                 | Later::Stroke { .. }
+                | Later::Texts { .. }
+                | Later::Slot { .. }
+                | Later::Lettered { .. }
+                | Later::At { .. }
                 | Later::Target { .. }
                 | Later::Drawn { .. }
                 | Later::OverEither { .. }
@@ -484,6 +533,7 @@ impl<'a> Checker<'_, 'a> {
                 }
             }
             Later::Chosen { got: of, .. }
+            | Later::Stands { want: of, .. }
             | Later::NoFunction { of, .. }
             | Later::Place { of, .. }
             | Later::Events { of, .. }
@@ -511,6 +561,10 @@ impl<'a> Checker<'_, 'a> {
             | Later::Vertex { of, .. }
             | Later::Instance { got: of, .. }
             | Later::Stroke { element: of, .. }
+            | Later::Texts { got: of, .. }
+            | Later::Slot { got: of, .. }
+            | Later::Lettered { element: of, .. }
+            | Later::At { got: of, .. }
             | Later::Target { got: of, .. }
             | Later::Drawn { value: of, .. } => root(&mut self.types, *of),
             // In an `Option` or a `Result` also what stands in it.
@@ -560,7 +614,7 @@ impl<'a> Checker<'_, 'a> {
                     false => self.open_shapes(&[*want, *either]),
                 }
             }
-            Later::Held { got, .. } => {
+            Later::Held { got, .. } | Later::HeldInStates { of: got, .. } => {
                 match self.types.is_open(*got) || !self.types.has_function(*got) {
                     true => self.types.open(*got),
                     false => Vec::new(),
@@ -569,11 +623,18 @@ impl<'a> Checker<'_, 'a> {
             Later::Needs { of, .. } => self.types.open(*of),
             Later::Merged { args, .. } => {
                 let args = args.iter();
-                args.flat_map(|&of| self.types.open_but_numbers(of))
-                    .collect()
+                args.flat_map(|&of| self.types.open(of)).collect()
             }
-            // One that is a number has `Hash`, whichever it is.
-            Later::PartsOfAMix { of } => self.types.open_but_numbers(*of),
+            Later::Again { open, .. } => {
+                let still = open.iter().filter(|&&v| self.types.is_plain(Type::Var(v)));
+                match still.count() == open.len() {
+                    true => open
+                        .iter()
+                        .flat_map(|&v| root(&mut self.types, Type::Var(v)))
+                        .collect(),
+                    false => Vec::new(),
+                }
+            }
             // What of its parts is open is a number at most (IFACE-15, DATA-38), and of a function nothing counts.
             Later::Ordering { of, .. } | Later::Equality { of, .. } => {
                 match self.types.is_open(*of) || self.types.is_function(*of) {
@@ -595,10 +656,12 @@ impl<'a> Checker<'_, 'a> {
             Later::Named { of, .. } | Later::Lifted { of, .. } => self.types.open(*of),
             // They run at the end.
             Later::Cell { .. }
+            | Later::NamedInTheEnd { .. }
             | Later::Answered { .. }
             | Later::Listed(..)
             | Later::GivenUp(_)
             | Later::AsTheName { .. }
+            | Later::OneWay { .. }
             | Later::EndOfAnEach(_) => Vec::new(),
         }
     }
@@ -637,6 +700,7 @@ impl<'a> Checker<'_, 'a> {
     fn wait(&mut self, check: i64, types: Vec<u32>) {
         let needs_one_type = match self.waiting.checks[&check].0 {
             Later::Held { got: of, .. }
+            | Later::HeldInStates { of, .. }
             | Later::Needs { of, .. }
             | Later::Ordering { of, .. }
             | Later::Equality { of, .. } => self.types.is_open(of),
@@ -723,6 +787,29 @@ impl<'a> Checker<'_, 'a> {
                 tried.mixed.push(node);
             }
         }
+    }
+
+    /// The places that mix values of a type that is not known yet, each with this type and with what is open in it.
+    pub(super) fn open_where_it_mixes(&mut self) -> Vec<(usize, Type, HashSet<u32>)> {
+        let lerp = self.scoped.common(Common::Lerp);
+        let checks = self.waiting.checks.values();
+        let waiting = checks.filter_map(|(check, _)| match *check {
+            Later::Needs {
+                interface,
+                of,
+                node,
+            } if interface == lerp => Some((node, of)),
+            _ => None,
+        });
+        // Of rasters the texels wait once the place is noted.
+        let waiting = waiting.filter(|(node, _)| !self.mixed.contains_key(node));
+        let noted = self.mixed.iter().map(|(&node, &of)| (node, of));
+        let mixed: Vec<(usize, Type)> = noted.chain(waiting).collect();
+        let mixed = mixed.into_iter().map(|(node, of)| {
+            let open: HashSet<u32> = self.types.open(of).into_iter().collect();
+            (node, of, open)
+        });
+        mixed.filter(|(.., open)| !open.is_empty()).collect()
     }
 
     /// This step of a call is one of the own sign that is this form on the top level.
@@ -876,6 +963,7 @@ impl<'a> Checker<'_, 'a> {
             Later::With { of, node } => _ = self.with_of(of, node),
             Later::Covered { of, cases, node } => self.covered(node, of, cases),
             Later::States { of, start } => self.are_states(of, start),
+            Later::HeldInStates { of, states } => self.no_function_in_states(of, &states),
             Later::Word { of, leaf } => self.word(of, leaf),
             Later::Merged { args, node } => self.merged(&args, node),
             Later::Ordering { of, node } => self.ordering(of, node),
@@ -918,6 +1006,7 @@ impl<'a> Checker<'_, 'a> {
                     self.waiting.changed.insert(number);
                 }
             }
+            Later::OneWay { node, out } => self.one_way(node, out),
             Later::Key { of, node } => self.key(of, node),
             Later::FixedSize {
                 of,
@@ -925,8 +1014,9 @@ impl<'a> Checker<'_, 'a> {
                 on_the_gpu,
             } => self.fixed_size(of, node, on_the_gpu),
             Later::Mixed { of, node, call } => self.mixes(of, node, call),
-            Later::PartsOfAMix { of } => self.parts_of_a_mix(of),
+            Later::Again { asks, .. } => self.soon(*asks),
             Later::Presented { of, node } => self.is_shown(of, node),
+            Later::Stands { want, got, node } => _ = self.expect(want, got, node, MISFIT),
             Later::Shown { of, node } => self.has_a_text(of, node),
             Later::Place { of, node } => self.is_a_place(of, node),
             Later::Events { of, node } => self.are_events(of, node),
@@ -999,6 +1089,15 @@ impl<'a> Checker<'_, 'a> {
                 node,
                 wants,
             } => self.stroke(element, node, wants),
+            Later::Texts { got, item, out } => self.text_or_texts(got, item, out),
+            Later::Slot {
+                says,
+                got,
+                element,
+                node,
+            } => self.slot_of_a_text(says, got, element, node),
+            Later::Lettered { element, node } => self.fields_of_a_text(element, node),
+            Later::At { got, node } => self.place_of_a_text(got, node),
             Later::Target {
                 got,
                 item,
@@ -1008,6 +1107,20 @@ impl<'a> Checker<'_, 'a> {
             Later::Drawn { value, node, out } => self.new_target(value, node, out),
             Later::Named { of, named, node } => {
                 self.names(of, named, node);
+            }
+            Later::NamedInTheEnd {
+                output,
+                named,
+                node,
+            } => {
+                let of = self.sent.get(&output).copied();
+                let is_open = |of: &Type| {
+                    let mut open = self.types.open(*of).into_iter();
+                    open.any(|v| !self.types.is_number(Type::Var(v)))
+                };
+                if let Some(of) = of.filter(is_open) {
+                    self.names(of, named, node);
+                }
             }
             Later::Lifted { of, node } => self.lifts_a_fade(of, node),
             Later::Cell {

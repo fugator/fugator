@@ -234,13 +234,13 @@ impl Unpack for H264 {
 }
 
 /// A picture as a brightness for each texel, and two differences of colour for each two or four of them.
-struct Planes {
+pub(crate) struct Planes {
     frame: Frame,
     of: Differences,
 }
 
 impl Planes {
-    fn of(frame: Frame, coded: Coded) -> Result<Planes, String> {
+    pub(crate) fn of(frame: Frame, coded: Coded) -> Result<Planes, String> {
         let of = Differences::of(coded, frame.bit_depth, frame.height)?;
         Ok(Planes { frame, of })
     }

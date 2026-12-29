@@ -1,6 +1,7 @@
 //! The desk without a window: someone's mouse and keys go in, lines come out, and what the engine says about them
 //! comes back. What a program gives is not stated here (AGENTS.md rule 30).
 
+use std::ops::ControlFlow;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -8,14 +9,19 @@ use std::time::{Duration, Instant};
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2};
 use fugator::command::{At, LOSS, Placed, Reason, Shown, State, Told};
 use fugator::picture::Picture;
-use fugator::play::{Held, Seen};
+use fugator::play::{Held, Host, Incoming, Seen, play};
 use fugator::project::{File, Project};
-use fugator::{Size, Texels, Value};
+use fugator::shown::shown_value;
+use fugator::touch::Touched;
+use fugator::{Finding, Program, Size, Texels, Tick, Value};
 use fugator_window::areas::Areas;
-use fugator_window::desk::{ALONE, Asked, Desk};
+use fugator_window::desk::{ALONE, Asked, DARK, Desk};
 use fugator_window::kept::Kept;
 use fugator_window::paint::PICTURE;
 use fugator_window::performer::{Latest, News};
+use fugator_window::touch::touched;
+use winit::dpi::PhysicalPosition;
+use winit::event::{DeviceId, Touch, TouchPhase};
 
 const PROGRAM: &str = "\
 (Trigger flash)
@@ -35,7 +41,7 @@ fn project(text: &str) -> Project {
 }
 
 /// A desk with a pointer and keys, and the texts and pictures it shows with the places where they stand, but for the
-/// words of its graph.
+/// words of its graph and of its text, in which all of the program stands.
 struct Table {
     context: egui::Context,
     desk: Desk,
@@ -62,6 +68,7 @@ impl Table {
                 effects: Vec::new(),
                 picture: None,
                 no_picture: None,
+                is_dark: false,
                 given: None,
             },
             sees: Some(picture.size()),
@@ -96,9 +103,13 @@ impl Table {
         self.pictures.clear();
         self.graph.clear();
         let graph = self.desk.sheet().place();
+        let text = self.desk.text().place();
         for of in &output.shapes {
             if Some(of.clip_rect) == graph {
                 texts(&of.shape, &mut self.graph);
+                continue;
+            }
+            if text.is_some_and(|text| text.expand(1.0).contains_rect(of.clip_rect)) {
                 continue;
             }
             texts(&of.shape, &mut self.texts);
@@ -146,6 +157,19 @@ impl Table {
 
     fn clicks(&mut self, at: Pos2) -> Vec<Asked> {
         self.drags(at, at)
+    }
+
+    /// What it is for the program that a finger does this at a place of the window.
+    fn touched(&self, phase: TouchPhase, at: Pos2) -> Option<Touched> {
+        let location = at * self.context.pixels_per_point();
+        let touch = Touch {
+            device_id: DeviceId::dummy(),
+            phase,
+            location: PhysicalPosition::new(location.x, location.y).cast(),
+            force: None,
+            id: 3,
+        };
+        touched(&touch, &self.desk, &self.context, "wand")
     }
 
     fn types(&mut self, key: Key) -> Vec<Asked> {
@@ -300,6 +324,127 @@ fn any_other_type_is_typed() {
     assert_eq!(table.frame(vec![typed]), []);
     let line = Asked::Line("later (* 0.5 3.0)".to_string());
     assert_eq!(table.types(Key::Enter), [line]);
+}
+
+/// One presses the case of an enum that holds nothing (ENUM-02). Each stands there by its name alone, and pressing the
+/// one on which the fader stands asks for nothing (SRC-16).
+#[test]
+fn a_case_is_chosen_with_one_press() {
+    let program = "\
+(defenum Sky (Night) (Storm) (Dawn))
+(Control sky :default (Storm))
+(control sky)";
+    let mut table = Table::new(program);
+    let press = |table: &mut Table, case: &str| {
+        let place = table.place(case).center();
+        lines(&table.clicks(place))
+    };
+    assert_eq!(press(&mut table, "Storm"), Vec::<String>::new());
+    assert_eq!(press(&mut table, "Dawn"), ["sky (Dawn)"]);
+    // It stands there at once, before the engine has said so.
+    assert_eq!(press(&mut table, "Dawn"), Vec::<String>::new());
+    table.is_told(took("sky (Dawn)"));
+    assert_eq!(press(&mut table, "Dawn"), Vec::<String>::new());
+    assert_eq!(press(&mut table, "Night"), ["sky (Night)"]);
+    table.is_told(Told::Refused {
+        line: "sky (Night)".to_string(),
+        reason: "no line of a script".to_string(),
+    });
+    assert_eq!(press(&mut table, "Dawn"), Vec::<String>::new());
+    assert_eq!(press(&mut table, "Storm"), ["sky (Storm)"]);
+}
+
+/// Where a case gets something that it holds, one types the value, and where it loses that, one presses it again: the
+/// fader stands where it stood (SRC-16).
+#[test]
+fn a_choice_stands_on_in_another_version() {
+    let program = "\
+(defenum Sky (Night) (Storm) (Dawn))
+(Control sky :default (Storm))
+(control sky)";
+    let typed = program.replace("(Dawn))", "(Dawn) (Rain (n Float)))");
+    let mut table = Table::new(program);
+    let press = |table: &mut Table, case: &str| {
+        let place = table.place(case).center();
+        lines(&table.clicks(place))
+    };
+    assert_eq!(press(&mut table, "Dawn"), ["sky (Dawn)"]);
+    table.is_told(took("sky (Dawn)"));
+    table.is_told(swapped(&typed));
+    assert!(table.shows("(Dawn)"));
+    table.is_told(took("sky (Night)"));
+    assert!(table.shows("(Night)"));
+    table.is_told(swapped(program));
+    assert_eq!(press(&mut table, "Night"), Vec::<String>::new());
+    // A case that is gone holds nothing: the fader stands on its `:default` again.
+    table.is_told(swapped(&program.replace("(Night) ", "")));
+    assert_eq!(press(&mut table, "Storm"), Vec::<String>::new());
+    table.is_told(swapped(program));
+    assert_eq!(press(&mut table, "Storm"), Vec::<String>::new());
+}
+
+/// The button of the value is lit to which a cue has moved the Control, also where a line names the cases by their module.
+#[test]
+fn a_cue_lights_the_case() {
+    let file = |name: &str, text: &str| File {
+        name: name.to_string(),
+        text: text.to_string(),
+    };
+    let show = "\
+(module show)
+(use sky :as s)
+(Control sky :default (s/Storm))
+(Cues l (Cue 1 :set {sky (s/Dawn)}))
+(control sky)";
+    let sky = file(
+        "sky.fuga",
+        "(module sky)\n(defenum Sky (Night) (Storm) (Dawn))",
+    );
+    let project = Project::new(file("a.fuga", show), vec![sky]).unwrap();
+    let project = project.performing();
+    let mut table = Table::new("1.0");
+    table.desk.hears(News::Begins(project.clone()));
+    table.settles();
+    let mut moved = Moved::default();
+    play(&Program::new(project.text()), None, &mut moved);
+    let [value] = &moved.0[..] else {
+        panic!("{:?}", moved.0);
+    };
+    table.is_told(Told::Moved {
+        control: "sky".to_string(),
+        value: shown_value(value),
+    });
+    let press = |table: &mut Table, case: &str| {
+        let place = table.place(case).center();
+        lines(&table.clicks(place))
+    };
+    assert_eq!(press(&mut table, "Dawn"), Vec::<String>::new());
+    assert_eq!(press(&mut table, "Storm").len(), 1);
+}
+
+/// The values to which the cues of a program move its Controls once one goes on in the list `l`.
+#[derive(Default)]
+struct Moved(Vec<Value>);
+
+impl Host for Moved {
+    fn begins(&mut self, _: &[Finding]) {}
+
+    fn comes_in(&mut self, k: u64) -> Option<Vec<Incoming>> {
+        let go = (k == 1).then(|| Incoming::Line("(Go l)".to_string()));
+        (k < 8).then(|| go.into_iter().collect())
+    }
+
+    fn judged(&mut self, _: u64, _: &Incoming, line: &str, judged: Result<(), &'static str>) {
+        assert_eq!(judged, Ok(()), "{line}");
+    }
+
+    fn moves(&mut self, faders: Vec<(&str, Value)>) {
+        self.0.extend(faders.into_iter().map(|(_, value)| value));
+    }
+
+    fn gives(&mut self, _: Tick) -> ControlFlow<()> {
+        ControlFlow::Continue(())
+    }
 }
 
 /// What the engine does not take moves nothing: the fader goes back to where it stood.
@@ -491,6 +636,21 @@ fn a_device_that_is_gone_is_told() {
     table.desk.hears(News::Ended(None));
     table.frame(Vec::new());
     assert!(!table.shows("pult"));
+}
+
+/// STORE-23: which islands go on where they were stands there until the program begins once more.
+#[test]
+fn what_goes_on_is_told() {
+    let mut table = Table::new(PROGRAM);
+    assert!(!table.shows("on from the run before"));
+    for island in ["logik", "zaehler"] {
+        let island = island.to_string();
+        table.is_told(Told::Resumed { island });
+    }
+    assert!(table.shows("on from the run before: logik, zaehler"));
+    table.desk.hears(News::Begins(project(PROGRAM)));
+    table.frame(Vec::new());
+    assert!(!table.shows("on from the run before"));
 }
 
 /// However much there is to say, the picture, the Controls and what one can do keep their place.
@@ -688,6 +848,7 @@ fn what_holds_lights_in_its_own_version() {
             picture: None,
             no_picture: None,
             given: None,
+            is_dark: false,
         },
         picture: None,
         sees: None,
@@ -951,4 +1112,184 @@ fn one_key_leaves_only_the_picture() {
         table.frame(vec![pressed(ALONE, true)]);
         assert!(table.desk.is_alone());
     }
+}
+
+const SHOW: &str = "\
+(Control w :default 0.0 :range [0 4])
+(Cues Evening (Cue 1 :set {w 1.0}))
+(Bindings Keys (Bind (key :space) (Go Evening)) (Bind (key :escape) (Panic)))
+(control w)";
+
+/// A key that the program binds is a line, as is the button of a list of cues; every other one is none (CUE-41, CUE-15).
+#[test]
+fn a_key_of_the_program_is_a_line() {
+    let mut table = Table::new(SHOW);
+    for (key, line) in [
+        ("space", "Keys (key :space)"),
+        ("escape", "Keys (key :escape)"),
+    ] {
+        assert!(table.desk.takes_the_key(key));
+        assert_eq!(table.desk.presses(key), Some(Asked::Line(line.to_string())));
+    }
+    assert!(!table.desk.takes_the_key("w"));
+    assert_eq!(table.desk.presses("w"), None);
+    let line = words(&table.clicks(table.place("(Go Evening)").center()));
+    assert_eq!(line, ("(Go".to_string(), "Evening)".to_string()));
+    // Another version can have others.
+    table.is_told(swapped(PROGRAM));
+    assert!(!table.desk.takes_the_key("space") && !table.shows("Evening"));
+    table.is_told(swapped(SHOW));
+    assert!(table.desk.takes_the_key("space"));
+    // Where nothing performs, nobody would judge the line.
+    table.desk.hears(News::Ended(None));
+    assert!(!table.desk.takes_the_key("space"));
+    assert_eq!(table.desk.presses("space"), None);
+}
+
+/// A fader that a cue moves is seen where it stands, as one that a hand has moved (CUE-23), and goes on from there.
+#[test]
+fn a_fader_goes_along_with_a_cue() {
+    let mut by_a_cue = Table::new(SHOW);
+    let mut by_hand = Table::new(SHOW);
+    let before = by_a_cue.texts.clone();
+    let moved = |value: &str| Told::Moved {
+        control: "w".to_string(),
+        value: value.to_string(),
+    };
+    by_a_cue.is_told(moved("0.5"));
+    by_a_cue.is_told(moved("1.25"));
+    by_hand.is_told(took("w 1.25"));
+    assert_eq!(by_a_cue.texts, by_hand.texts);
+    assert_ne!(by_a_cue.texts, before);
+    by_a_cue.is_told(Told::Moved {
+        control: "v".to_string(),
+        value: "2.0".to_string(),
+    });
+    assert_eq!(by_a_cue.texts, by_hand.texts);
+}
+
+/// What gave a cue nothing stands at the desk with its line, while the faders stay where they are (CUE-65).
+#[test]
+fn what_gives_a_cue_nothing_is_told_with_its_line() {
+    let mut table = Table::new(SHOW);
+    let before = table.texts.clone();
+    let expression = "(at! [0.5] 4)";
+    table.is_told(Told::Dropped {
+        expression: expression.to_string(),
+        file: "a.fuga".to_string(),
+        line: 7,
+    });
+    let has = |texts: &[(String, Rect)], text: &str| texts.iter().any(|of| of.0 == text);
+    let mut new = table.texts.iter().filter(|of| !has(&before, &of.0));
+    let told = &new.next().expect("something is told").0;
+    assert!(
+        told.contains(expression) && told.contains("line 7"),
+        "{told}"
+    );
+    assert_eq!(new.next(), None);
+    assert!(before.iter().all(|of| has(&table.texts, &of.0)));
+}
+
+/// A Control with neither a slider nor a box says in words where a cue or a line has taken it (CUE-27).
+#[test]
+fn a_control_that_is_typed_says_where_it_stands() {
+    let text = "(defenum Scene (Calm) (Storm Float))\n(Control scene :default (Calm))\n(Control scenes :default (Calm))\n1.0";
+    let mut table = Table::new(text);
+    assert!(!table.shows("(Storm 0.5)"));
+    table.is_told(Told::Moved {
+        control: "scene".to_string(),
+        value: "(Storm 0.5)".to_string(),
+    });
+    assert!(table.shows("(Storm 0.5)"));
+    table.is_told(swapped(text));
+    assert!(table.shows("(Storm 0.5)"));
+    table.is_told(took("scene (Storm 0.25)"));
+    assert!(table.shows("(Storm 0.25)") && !table.shows("(Storm 0.5)"));
+    // It is at one of the two only.
+    let is_it = |text: &&(String, Rect)| text.0 == "(Storm 0.25)";
+    assert_eq!(table.texts.iter().filter(is_it).count(), 1);
+}
+
+/// As long as `Panic` is on, the desk says why the picture is black (CUE-49), and a value stands nowhere in its place.
+#[test]
+fn a_desk_says_why_it_is_dark() {
+    let mut table = Table::new(SHOW);
+    for is_dark in [true, false] {
+        table.desk.takes(&Latest {
+            number: 2,
+            shown: Shown {
+                value: Some("0.125".to_string()),
+                effects: Vec::new(),
+                picture: None,
+                no_picture: None,
+                given: None,
+                is_dark,
+            },
+            picture: None,
+            sees: None,
+            late: 0,
+            seen: Arc::default(),
+            version: 1,
+        });
+        table.settles();
+        assert_eq!(
+            (table.shows(DARK), table.shows("0.125")),
+            (is_dark, !is_dark)
+        );
+    }
+}
+
+/// DEVICE-33: a finger that comes down on the picture is on that place of it, however large it stands there, and stays with
+/// the program when it leaves the picture. Any other is for the window.
+#[test]
+fn a_finger_on_the_picture_is_for_the_program() {
+    let mut table = Table::new(PROGRAM);
+    for is_alone in [false, true] {
+        if is_alone {
+            table.types(ALONE);
+        }
+        let picture = table.picture();
+        let place = |at: Pos2, phase| match table.touched(phase, at)? {
+            Touched::Down { finger, output, at } => {
+                assert_eq!((finger, output.as_str()), (3, "wand"));
+                Some(at)
+            }
+            Touched::Moves { finger, at } => {
+                assert_eq!(finger, 3);
+                Some(at)
+            }
+            Touched::Up { .. } => None,
+        };
+        let middle = place(picture.center(), TouchPhase::Started).unwrap();
+        // The picture has 8 times 4 texels.
+        assert_eq!(middle.size, [8, 4]);
+        let is_there = |at: [f64; 2], there: [f64; 2]| {
+            let apart = at.iter().zip(there).map(|(a, b)| (a - b).abs());
+            assert!(apart.fold(0.0, f64::max) < 0.01, "{at:?} {there:?}");
+        };
+        is_there(middle.at, [4.0, 2.0]);
+        let corner = place(picture.right_bottom(), TouchPhase::Moved).unwrap();
+        is_there(corner.at, [8.0, 4.0]);
+        let above = picture.center_top() - picture.height() * Vec2::Y;
+        assert_eq!(place(above, TouchPhase::Started), None);
+        let beside = place(above, TouchPhase::Moved).unwrap();
+        is_there(beside.at, [4.0, -4.0]);
+        for phase in [TouchPhase::Ended, TouchPhase::Cancelled] {
+            let up = table.touched(phase, above);
+            assert_eq!(up, Some(Touched::Up { finger: 3 }));
+        }
+    }
+    // While one chooses something from a menu that lies over it, a finger there is for the menu.
+    table.types(ALONE);
+    let at = table.picture().center();
+    let menu = egui::Area::new(egui::Id::unique("menu")).fixed_pos(at - Vec2::splat(20.0));
+    for _ in 0..2 {
+        let context = table.context.clone();
+        let _ = context.run_ui(RawInput::default(), |ui| {
+            table.desk.show(&mut table.areas, ui);
+            menu.clone()
+                .show(ui.ctx(), |ui| ui.allocate_space(Vec2::splat(40.0)));
+        });
+    }
+    assert_eq!(table.touched(TouchPhase::Started, at), None);
 }

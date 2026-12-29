@@ -39,6 +39,8 @@ pub(crate) struct Stays {
     /// For each `for-each` whether one of its elements computes an expression whose value nobody reads, also in what
     /// the body calls: those before the last one of a body are there for their effects (LET-05).
     pub(crate) acts: Vec<bool>,
+    /// For each `for-each` whether one of its elements sends or saves something, also in what the body calls.
+    pub(crate) sends: Vec<bool>,
 }
 
 /// What stands. `over_texels` are the calls that give a raster because an argument is one, and `in_a_zone` what reads
@@ -91,10 +93,6 @@ pub(crate) fn stays(
         }
         holds = stand(&stays);
     }
-    let in_elements = scoped.roles.iter().map(|role| match role {
-        Role::ForEach { body, .. } => body.iter().any(|&node| is_in(scoped, &holds, node)),
-        _ => false,
-    });
     let nodes = scoped.roles.iter().enumerate();
     let keys = nodes.map(|(node, role)| match role {
         Role::ForEach { key: Some(key), .. } => reads_only_this(scoped, &stays, node, *key),
@@ -112,9 +110,13 @@ pub(crate) fn stays(
     let nodes = scoped.roles.iter().enumerate();
     let acts = nodes
         .map(|(node, role)| matches!(role, Role::ForEach { .. }) && is_in(scoped, &acts, node));
+    let is_an_effect =
+        |role: &Role| matches!(role, Role::Send { .. } | Role::Save { .. } | Role::Act);
+    let effects = with_the_calls(scoped, scoped.roles.iter().map(is_an_effect).collect());
     Stays {
         acts: acts.collect(),
-        in_elements: in_elements.collect(),
+        sends: in_an_element(scoped, &effects),
+        in_elements: in_an_element(scoped, &holds),
         keys: keys.collect(),
         of: stays,
     }
@@ -175,6 +177,15 @@ fn is_in(scoped: &Scoped, holds: &[bool], node: usize) -> bool {
     holds[node..scoped.ends[node]].contains(&true)
 }
 
+/// For each `for-each` whether its body has one of them.
+fn in_an_element(scoped: &Scoped, holds: &[bool]) -> Vec<bool> {
+    let of = |role: &Role| match role {
+        Role::ForEach { body, .. } => body.iter().any(|&node| is_in(scoped, holds, node)),
+        _ => false,
+    };
+    scoped.roles.iter().map(of).collect()
+}
+
 fn of_a_role(scoped: &Scoped, role: &Role) -> Stay {
     match role {
         Role::Name(_) | Role::Match { .. } | Role::Apply(_) => Stay::Apart,
@@ -224,6 +235,9 @@ fn of_a_role(scoped: &Scoped, role: &Role) -> Stay {
         | Role::Generate { .. }
         | Role::Fill { .. }
         | Role::Draw(_)
+        // The engine computes with one font alone, so that a text does not hang on the file behind its `:font`.
+        | Role::Layout(_)
+        | Role::Hud { .. }
         | Role::Geometry { .. }
         | Role::Fit { .. }
         | Role::Grain { .. }

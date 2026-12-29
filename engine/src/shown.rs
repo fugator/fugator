@@ -1,6 +1,7 @@
 //! The values and the effects as text, as the vault shows them (`spec.py`): the comparison with the
 //! model holds this text against the model's.
 
+use crate::lettering::{Layout, Sign};
 use crate::{Effect, Texels, Value, Voice, civil, time};
 
 /// How a value is written.
@@ -68,7 +69,9 @@ fn shown(value: &Value, way: Way) -> String {
             };
             format!("{of}[{}]", all(vertices, "|", way))
         }
-        Value::Vector(components) => format!("({})", all(components, " ", way)),
+        Value::Vector(components) | Value::Stereo(components) => {
+            format!("({})", all(components, " ", way))
+        }
         Value::Case { name, payload } => {
             let payload = payload
                 .iter()
@@ -79,6 +82,7 @@ fn shown(value: &Value, way: Way) -> String {
         Value::ShowTime(units) => format!("(ShowTime {units})"),
         Value::Duration(units) => format!("(Duration {units})"),
         Value::Audio(voices) => sound(voices, way),
+        Value::Layout(text) => lettering(text, way),
         Value::ToWrite { name, content } => {
             let kind = match **content {
                 Value::Raster { .. } => "WriteImage",
@@ -163,10 +167,23 @@ fn sound(voices: &[Voice], way: Way) -> String {
             false => format!("{}*", (way.float)(of.factor)),
         };
         let begin = (way.float)(time::in_seconds(of.time));
-        format!("{factor}{}@{begin}", of.name)
+        let places = of
+            .places
+            .iter()
+            .map(|&place| format!("({})", (way.float)(place)));
+        format!("{factor}{}@{begin}{}", of.name, places.collect::<String>())
     };
     let voices: Vec<String> = voices.iter().map(voice).collect();
     format!("Ton[{}]", voices.join("|"))
+}
+
+fn lettering(text: &Layout, way: Way) -> String {
+    let sign = |of: &Sign| {
+        let [x, y] = [of.across[0], of.up[0]].map(way.float);
+        format!("|{}@{x}/{y}", of.text)
+    };
+    let signs: String = text.signs.iter().map(sign).collect();
+    format!("Satz[{}{signs}]", (way.float)(text.size))
 }
 
 /// What the model shows of an effect, for the effects the engine computes.

@@ -1,30 +1,42 @@
-//! What reads the pictures, films and sounds of a program that plays, what plays its sound (`87-files`) and what listens
-//! for it (`86-devices`): the part of the engine that rests on the crates of ADR-0160.
+//! What reads the pictures, films and sounds of a program that plays, what plays its sound (`87-files`), and what listens
+//! for it and opens the cameras and the devices for MIDI (`86-devices`): the part of the engine that rests on the crates
+//! of ADR-0160, ADR-0173 and ADR-0179.
 //!
 //! [`Files`] is given to the engine as its [`Media`]. `README.md` says which files it reads.
 
+mod camera;
 mod colours;
 mod container;
 mod device;
 mod film;
+mod font;
 mod h264;
 mod hap;
+mod held;
+mod later;
 mod microphone;
+mod midi;
 mod mixer;
 mod pictures;
+mod places;
 mod plan;
 mod resample;
 mod sound;
 mod speaker;
 mod still;
+mod stream;
 
 use std::num::NonZero;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use fugator::media::{Input, Media, Microphone, Opened, Opening, Output, Speaker};
+use fugator::media::{
+    Camera, Input, Instruments, Media, Microphone, Opened, Opening, Output, SECOND, Sight, Speaker,
+    Synth,
+};
+use fugator::typeface::Face;
 
-/// Reads files, and opens the outputs for sound and the microphones of this computer.
+/// Reads files, and opens the outputs for sound, the microphones, the cameras and the devices for MIDI of this computer.
 #[derive(Debug, Default)]
 pub struct Files {
     folders: pictures::Folders,
@@ -38,8 +50,10 @@ It reads
   Video              MP4 and MOV with H.264; MOV with HAP, HAP Alpha, HAP Q or HAP Q Alpha
   Sound              WAV, FLAC, MP3, Ogg with Vorbis, and AAC in MP4, M4A or ADTS, with one or two
                      channels; also beside a film
+  Font               TrueType and OpenType; what is written without one stands in Inter
 and play gives the sound of the program to its AudioOut, a device of this computer, and an AudioIn
-hears how loud it is at a microphone.";
+hears a microphone. A Camera sees with one of this computer, a MidiIn hears what is played on its
+instruments, and a MidiOut plays on one.";
 
 impl Media for Files {
     fn about(&self) -> &'static str {
@@ -52,8 +66,13 @@ impl Media for Files {
             "Images" => self.folders.images(of),
             "Video" => self.films.film(of),
             "Sound" => sound::sound(of),
+            "Font" => font::font(of),
             kind => Err(format!("no {kind} is read")),
         }
+    }
+
+    fn font(&self) -> Option<Face> {
+        Some(font::brought_along())
     }
 
     fn speaks(&self, of: &Output<'_>) -> Result<Box<dyn Speaker>, String> {
@@ -62,6 +81,18 @@ impl Media for Files {
 
     fn listens(&self, of: &Input<'_>) -> Result<Box<dyn Microphone>, String> {
         microphone::listens(of)
+    }
+
+    fn looks(&self, of: &Sight<'_>) -> Result<Box<dyn Camera>, String> {
+        camera::looks(of)
+    }
+
+    fn is_played_on(&self, device: Option<&str>) -> Result<Box<dyn Instruments>, String> {
+        midi::is_played_on(device)
+    }
+
+    fn plays_on(&self, device: &str) -> Result<Box<dyn Synth>, String> {
+        midi::plays_on(device)
     }
 }
 
@@ -80,6 +111,12 @@ fn guarded<T>(does: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
 
 fn locked<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
     of.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// These units of show time in seconds.
+fn seconds(units: i128) -> f64 {
+    let whole = units.div_euclid(SECOND);
+    whole as f64 + units.rem_euclid(SECOND) as f64 / SECOND as f64
 }
 
 /// When the program read something: by the clock, in which tick of `show`, and after how many of them the island that read

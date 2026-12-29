@@ -6,6 +6,7 @@
 use std::path::PathBuf;
 use std::process::Command;
 
+use fugator::lettering::{Layout, Sign};
 use fugator::unfinished::{Expected, Lacking, Unfinished, unfinished};
 use fugator::{Civil, Events, Outcome, Program, Recording, Texels, Value, Voice, run};
 
@@ -88,6 +89,7 @@ const VALUES: &[&str] = &[
     "[(WriteText \"7.0\" \"a|\") (WriteText \"a\" \"\")]",
     "[(osc \"/7.0\") (osc \"/a\" 7 0.1 \"b|\" true (vec2 0.1 -0.0))]",
     "(let [] (WriteImage \"a.png\" (fill (pixels 2 1) (rgb 0.1 0.5 7.0))))",
+    "(let [n (+ (prev n 0.0) 0.1)] [(layout \"a7 .\" :size n) (layout \"\")])",
 ];
 
 /// The first text the engine reports an error at, with the findings as `model.py` writes them.
@@ -198,7 +200,7 @@ fn shown(value: &Option<Value>) -> String {
                 .collect();
             format!("({name}{fields})")
         }
-        Some(Value::Vector(components)) => {
+        Some(Value::Vector(components) | Value::Stereo(components)) => {
             let components: Vec<String> = components.iter().map(one).collect();
             format!("({})", components.join(" "))
         }
@@ -244,6 +246,7 @@ fn shown(value: &Option<Value>) -> String {
         Some(Value::Id(_)) => "Id".to_string(),
         Some(Value::Events(events)) => in_a_row(events.values.iter().map(one).collect()),
         Some(Value::Audio(voices)) => sounds(voices.iter().map(voice).collect()),
+        Some(Value::Layout(text)) => lettering(text),
         Some(Value::ToWrite { name, content }) => to_write(content, &json(name), &one(content)),
         Some(Value::OscMessage { address, arguments }) => {
             message(address, arguments.iter().map(one).collect())
@@ -303,12 +306,24 @@ fn voice(of: &Voice) -> String {
         true => String::new(),
         false => one(&Value::Float(of.factor)) + "*",
     };
-    format!("{factor}{}@{begin}", of.name)
+    let places = of
+        .places
+        .iter()
+        .map(|&place| format!("({})", one(&Value::Float(place))));
+    format!("{factor}{}@{begin}{}", of.name, places.collect::<String>())
 }
 
 /// A sound as the model writes it, from the texts of its voices.
 fn sounds(voices: Vec<String>) -> String {
     format!("Ton[{}]", voices.join("|"))
+}
+
+/// A text that is set: how large it is, and each sign with the left lower corner of its box.
+fn lettering(text: &Layout) -> String {
+    let float = |x: f32| shown(&Some(Value::Float(x)));
+    let sign = |of: &Sign| format!("|{}@{}/{}", of.text, float(of.across[0]), float(of.up[0]));
+    let signs: String = text.signs.iter().map(sign).collect();
+    format!("Satz[{}{signs}]", float(text.size))
 }
 
 /// What a folder takes, as the model writes it, from the texts of its name and of what it holds.
@@ -502,7 +517,7 @@ fn others(value: &Option<Value>) -> Vec<String> {
             others.push(texts.join(" "));
             others
         }
-        Some(Value::Vector(components)) => {
+        Some(Value::Vector(components) | Value::Stereo(components)) => {
             let whole = |texts: &[String]| format!("({})", texts.join(" "));
             let texts: Vec<String> = components.iter().map(one).collect();
             let mut others = with_another_part(components, whole);
@@ -649,8 +664,51 @@ fn others(value: &Option<Value>) -> Vec<String> {
                     name: of.name.clone() + "0",
                     ..of.clone()
                 };
-                let wrong = [&later, &louder, &other].map(|of| sounds(with(&texts, k, &voice(of))));
-                others.extend(wrong);
+                let mut wrong = vec![later, louder, other];
+                // At one more place, at one fewer, and with one of them elsewhere.
+                let mut put = |places: Vec<f32>| {
+                    wrong.push(Voice {
+                        places,
+                        ..of.clone()
+                    });
+                };
+                put([&of.places[..], &[0.0]].concat());
+                for k in 0..of.places.len() {
+                    let mut places = of.places.clone();
+                    places[k] = places[k].next_up();
+                    put(places.clone());
+                    places.remove(k);
+                    put(places);
+                }
+                others.extend(wrong.iter().map(|of| sounds(with(&texts, k, &voice(of)))));
+            }
+            others
+        }
+        Some(Value::Layout(text)) => {
+            let larger = Layout {
+                size: text.size.next_up(),
+                ..text.clone()
+            };
+            let mut others = vec![lettering(&larger), json(&lettering(text))];
+            for (k, of) in text.signs.iter().enumerate() {
+                let moved = |across: f32, up: f32| Sign {
+                    across: [across, of.across[1]],
+                    up: [up, of.up[1]],
+                    ..of.clone()
+                };
+                let other = Sign {
+                    text: of.text.clone() + "0",
+                    ..of.clone()
+                };
+                let [x, y] = [of.across[0], of.up[0]];
+                for sign in [moved(x.next_up(), y), moved(x, y.next_up()), other] {
+                    let mut text = text.clone();
+                    text.signs[k] = sign;
+                    others.push(lettering(&text));
+                }
+                let mut fewer = text.clone();
+                fewer.signs.remove(k);
+                others.push(lettering(&fewer));
             }
             others
         }
@@ -944,12 +1002,11 @@ fn the_report_counts_the_programs_that_a_device_computes() {
     ran.says("with a device: 4 programs with a kernel say the same");
 }
 
-/// The program holds a number that is not finite in a branch that no element takes. A device needs it
-/// before (`../../README.md`), so the engine stops only there, though it says what the model says.
+/// No device computes with a number that is not finite (`../../README.md`), so the engine stops only there, though it says
+/// what the model says.
 #[test]
 fn a_stop_that_only_a_device_has_needs_its_line_in_the_list() {
-    let text = "(let [a (/ 1.0 0.0) xs (pool Float :capacity 2 :init (fn [i] 1.0))]
-        (for-each [x xs] (if (< x 100.0) 1.0 a)))";
+    let text = "(generate (vox 2 1 1) (fn [p] (if (< p.px.x 1) 1.0 (/ 1.0 0.0))))";
     let (found, given) = given(text);
     let texts: Vec<String> = given.iter().map(shown).collect();
     let same = line(text, &values(&found, &texts, None));

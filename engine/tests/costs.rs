@@ -193,3 +193,70 @@ fn a_drawing_runs_its_slots() {
         assert_ne!(of_the_form(name), steady, "{name}");
     }
 }
+
+/// Beside a hole it matters through which functions a call goes (FIND-17), and those ways may double with each call:
+/// the engine comes to an end all the same.
+#[test]
+fn ways_that_double_with_each_call_come_to_an_end() {
+    let mut text = "(defop c0 [(x Int)] -> Int (sum [x (int (seconds now))]))\n".to_string();
+    let last = 40;
+    for k in 1..=last {
+        let called = format!("(c{} x)", k - 1);
+        text += &format!("(defop a{k} [(x Int)] -> Int (+ _ {called}))\n");
+        text += &format!("(defop b{k} [(x Int)] -> Int (+ _ {called}))\n");
+        text += &format!("(defop c{k} [(x Int)] -> Int (+ (a{k} x) (b{k} x)))\n");
+    }
+    text += &format!("(c{last} 1)");
+    assert_eq!(hints(&text), hints(&text));
+}
+
+/// A hole that nobody asks for takes no hint on costs away, however long the chain of operators is (FIND-17).
+#[test]
+fn a_long_chain_beside_a_hole_keeps_its_hints() {
+    let mut text = "(defop f0 [(x Int)] -> Int (sum [x (int (seconds now))]))\n".to_string();
+    let last = 400;
+    for k in 1..=last {
+        let called = format!("(f{} x)", k - 1);
+        text += &format!("(defop f{k} [(x Int)] -> Int (+ (sum [x 1]) {called}))\n");
+    }
+    let alone = hints(&format!("{text}(+ (f{last} 1) 1)"));
+    assert!(!alone.is_empty());
+    assert_eq!(hints(&format!("{text}(+ (f{last} 1) _)")), alone);
+}
+
+/// FIND-17: no way of calls goes through a function twice, so what calls into a circle with a hole and is not called itself
+/// changes no hint in it.
+#[test]
+fn what_calls_into_a_circle_changes_no_hint_there() {
+    let circle = "(let [step (fn [y i] BODY) f (fn [x] (g 1)) g (fn [x] (+ (seconds now) (iterate 1.0 3 step)))MORE] 1)";
+    for body in ["(let [a _] (f 1))", "(f _)", "(f 1)", "(let [a _] 1.0)"] {
+        let circle = circle.replace("BODY", body);
+        let alone = hints(&circle.replace("MORE", ""));
+        for more in [" h (fn [q] (g 1))", " h (fn [q] (f q)) k (fn [q] (h q))"] {
+            assert_eq!(hints(&circle.replace("MORE", more)), alone, "{body}{more}");
+        }
+    }
+}
+
+/// FIND-17: where every operator is called, a hole beside them changes no hint in them, however many call each other.
+#[test]
+fn operators_in_a_ring_keep_their_hints_beside_a_hole() {
+    let last = 20;
+    let mut text = String::new();
+    for k in 0..last {
+        let calls = [1, 2]
+            .map(|next| format!("(f{} (- x 1))", (k + next) % last))
+            .join(" ");
+        let body = format!("(if (< x 1) 0 (+ {calls} (sum [x (int (seconds now))])))");
+        text += &format!("(defop f{k} [(x Int)] -> Int {body})\n");
+    }
+    let alone = hints(&format!("{text}(+ (f0 1) 1)"));
+    assert!(!alone.is_empty());
+    assert_eq!(hints(&format!("{text}(+ (f0 1) _)")), alone);
+    // Nor where the hole stands in one of them and may call what calls into the ring: from each a way leads through that
+    // one to it, by none twice.
+    let beside = text.replace("(+ (f2 (- x 1))", "(+ _ (f2 (- x 1))");
+    let beside = format!("{beside}(defop g [(x Int)] -> Int (+ (f0 x) (f9 x)))\n");
+    let in_the_ring: Vec<_> = alone.into_iter().filter(|&line| line <= last).collect();
+    assert_eq!(hints(&format!("{beside}1")), in_the_ring);
+}

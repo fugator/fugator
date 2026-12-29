@@ -9,7 +9,7 @@ use crate::library::BuiltIn;
 use crate::scope::{Common, Declared, Parts, Role};
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::sync::Arc;
 
 /// How many patterns the engine looks at to tell whether every value fits a branch.
 pub(super) const MOST_LOOKED_AT: usize = 1 << 22;
@@ -128,8 +128,12 @@ impl Checker<'_, '_> {
         if let Some((number, case)) = case {
             let (whole, _) = self.payload(number, case, self.line(form));
             self.expect(of, whole, form, "E-MUSTER-02");
-        } else if self.scoped.no_cases.contains(&id) {
-            self.report("E-MUSTER-02", self.line(form));
+        } else {
+            // Its name stands there, but for a `became?` in its own place.
+            let name = self.tree.children(id).last().copied().unwrap_or(id);
+            if self.scoped.no_cases.contains(&name) {
+                self.report("E-MUSTER-02", self.line(form));
+            }
         }
         BOOL
     }
@@ -328,9 +332,9 @@ impl Checker<'_, '_> {
             }
             let of = match (name, held) {
                 (Some(Name::Defined(of)), _) => Declared::Named(of),
-                (Some(Name::Option), &[held]) => Declared::Option(Rc::new(known[&held].clone())),
+                (Some(Name::Option), &[held]) => Declared::Option(Arc::new(known[&held].clone())),
                 (Some(Name::Result), &[value, error]) => {
-                    Declared::Result(Rc::new([value, error].map(|of| known[&of].clone())))
+                    Declared::Result(Arc::new([value, error].map(|of| known[&of].clone())))
                 }
                 _ => Declared::Untyped,
             };

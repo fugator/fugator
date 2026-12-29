@@ -2,17 +2,17 @@
 //! lane: the top level has one, and what computes for many places at once has a lane for each
 //! (`compute/instances.rs`).
 //!
-//! Every column carries two masks. ADR-0053 leaves open which; this is the proposal, and the merge
-//! of #305 decides it:
+//! Every column carries a mask, `active`: which lanes compute. An `if` and a `for-each` turn lanes off, and a
+//! lane that does not compute keeps what its cells hold (IF-02, PREV-03). In the column of a cell, it is the
+//! lanes that hold a value.
 //!
-//! - `active`: which lanes compute. An `if` and a `for-each` turn lanes off, and a lane that does
-//!   not compute keeps what its cells hold (IF-02, PREV-03). In the column of a cell, it is the
-//!   lanes that hold a value.
-//! - `finite`: which lanes hold a finite number (NUM-02). The engine stops at an active lane that
-//!   does not, because no rule says what such a program gives (box `non-finite` of `20-expressions`).
+//! There is no mask for the numbers that are not finite: in a tick NaN and infinity are values like any other
+//! (NUM-22). Only what a cell takes asks for them (FINITE-05; `compute/taken.rs`).
 //!
 //! There is no mask `valid`: no value among these parts can be missing. A hole comes with the box
 //! `holes` and would bring it.
+
+mod bytes;
 
 use std::borrow::Cow;
 use std::cell::{OnceCell, RefCell};
@@ -22,16 +22,19 @@ use std::hash;
 use std::ops::Range;
 use std::rc::{Rc, Weak};
 use std::slice;
+use std::sync::Arc;
 
 use crate::civil::Civil;
 use crate::collection::PoolKind;
 use crate::half::in_format;
-use crate::identity::{Hash, Id};
-use crate::kernel::{Kind, Slice, There};
+use crate::identity::{Hash, Id, bits};
+use crate::kernel::{Channel, Computed, Kind, Slice, There};
+use crate::lettering::Layout;
 use crate::library::Vector;
 use crate::port::Position;
 use crate::row::{InRows, Row};
 use crate::scope::{Declared, Defined, FIELDS_OF_A_CAMERA, Geometry, Parts};
+use crate::sound;
 use crate::{Events, Texels, Value, Voice, carried};
 
 /// What [`Data::any_within`] asks of values, of their lanes and of their type, as far as that is known.
@@ -71,11 +74,13 @@ pub(crate) enum Data {
     Raster(Vec<Raster>),
     /// Sound that is played as a whole (FILE-19).
     Audio(Vec<Rc<[Voice]>>),
+    /// Texts that are set (LETTER-08).
+    Layout(Vec<Rc<Layout>>),
     /// What a `Folder` takes (FILE-88): the name of a file and what is to stand in it.
     ToWrite(Vec<Rc<(String, Value)>>),
     /// Messages for the network (DEVICE-91): the address and the arguments.
     OscMessage(Vec<Rc<(String, Vec<Value>)>>),
-    /// Texels of a raster that lie on a device; only in a [`Raster`].
+    /// Texels of a raster that lie on a device, or as they came from outside; only in a [`Raster`].
     Away(Rc<Away>),
 }
 
@@ -91,13 +96,13 @@ const IN_A_RASTER: &str = "only a raster holds such texels";
 /// (GPU-09).
 pub(crate) const LOST: &str = "lost GPU";
 
-/// Texels on the device that computed them (ADR-0119): a number or a `Bool` each, or the number of a case.
-/// The CPU has them once it needs one of them.
+/// Texels on the device that computed them (ADR-0119), or those of a picture that came from outside: a number or a `Bool`
+/// each, or the number of a case. The CPU has them once it needs one of them.
 #[derive(Debug)]
 pub(crate) struct Away {
     there: Rc<dyn There>,
     /// The names of the enum, where they are the numbers of its cases.
-    pub(crate) cases: Option<Rc<Names>>,
+    pub(crate) cases: Option<Arc<Names>>,
     here: OnceCell<Data>,
 }
 
@@ -111,9 +116,9 @@ impl Away {
     }
 
     /// The same as the numbers of the cases of this enum.
-    pub(crate) fn of_an_enum(&self, names: &Rc<Names>) -> Away {
+    pub(crate) fn of_an_enum(&self, names: &Arc<Names>) -> Away {
         Away {
-            cases: Some(Rc::clone(names)),
+            cases: Some(Arc::clone(names)),
             ..Away::new(Rc::clone(&self.there))
         }
     }
@@ -121,7 +126,10 @@ impl Away {
     /// Brings them to the CPU, where they do not lie there yet.
     fn bring(&self) -> Result<(), &'static str> {
         if self.here.get().is_none() {
-            let texels = Data::of_a_kernel(self.there.read().map_err(|_| LOST)?);
+            let texels = match self.there.as_any().downcast_ref::<Channel>() {
+                Some(channel) => Data::Float(channel.row()),
+                None => Data::of_a_kernel(self.there.read().map_err(|_| LOST)?),
+            };
             let texels = match &self.cases {
                 Some(names) => Data::without_payload(names, texels.numbers_of_cases()),
                 None => texels,
@@ -146,7 +154,7 @@ pub(crate) struct Names {
 pub(crate) enum Of {
     /// A record, or an enum, by its name.
     Named,
-    /// A vector or a colour, with its components as fields (LIB-32, LIB-42).
+    /// A vector, a colour or a sample for two loudspeakers, with its components as fields (LIB-32, LIB-42, STEREO-56).
     Vector,
     /// A pair, with its parts as fields (DATA-03).
     Pair,
@@ -159,16 +167,16 @@ pub(crate) enum Of {
 }
 
 impl Names {
-    pub(crate) fn of_a_camera() -> Rc<Names> {
-        Rc::new(Names {
+    pub(crate) fn of_a_camera() -> Arc<Names> {
+        Arc::new(Names {
             name: String::from("Camera"),
             parts: FIELDS_OF_A_CAMERA.map(String::from).to_vec(),
             of: Of::Named,
         })
     }
 
-    pub(crate) fn of_a_pair() -> Rc<Names> {
-        Rc::new(Names {
+    pub(crate) fn of_a_pair() -> Arc<Names> {
+        Arc::new(Names {
             name: String::from("Pair"),
             parts: FIELDS_OF_A_PAIR.map(String::from).to_vec(),
             of: Of::Pair,
@@ -182,7 +190,7 @@ pub(crate) const FIELDS_OF_A_PAIR: [&str; 2] = ["first", "second"];
 /// The values of a record, for each field those of all lanes in a row.
 #[derive(Debug)]
 pub(crate) struct Record {
-    names: Rc<Names>,
+    names: Arc<Names>,
     fields: Vec<Data>,
     lanes: usize,
     size: usize,
@@ -195,7 +203,7 @@ pub(crate) struct Record {
 /// case has a value of no meaning there.
 #[derive(Debug)]
 pub(crate) struct Cases {
-    names: Rc<Names>,
+    names: Arc<Names>,
     case: Vec<usize>,
     payloads: Vec<(usize, Vec<Data>)>,
     size: usize,
@@ -204,7 +212,7 @@ pub(crate) struct Cases {
 }
 
 impl Record {
-    pub(crate) fn names(&self) -> &Rc<Names> {
+    pub(crate) fn names(&self) -> &Arc<Names> {
         &self.names
     }
 
@@ -223,6 +231,20 @@ impl Record {
 }
 
 impl Cases {
+    pub(crate) fn names(&self) -> &Arc<Names> {
+        &self.names
+    }
+
+    /// The number of the case in each lane.
+    pub(crate) fn numbers(&self) -> &[usize] {
+        &self.case
+    }
+
+    /// For each case that a lane has, by its number, its payload.
+    pub(crate) fn payloads(&self) -> &[(usize, Vec<Data>)] {
+        &self.payloads
+    }
+
     fn value(&self, lane: usize) -> Value {
         let case = self.case[lane];
         let payload = self.payload(case).expect("a lane has the case");
@@ -352,6 +374,20 @@ impl Lists {
         }
     }
 
+    /// The same without the elements that are off here.
+    pub(crate) fn only(&self, stay: &[bool]) -> Lists {
+        let mut left = Vec::new();
+        let spans = self.spans.iter().map(|&(begin, length)| {
+            let first = left.len();
+            left.extend((begin..begin + length).filter(|&k| stay[k]));
+            (first, left.len() - first)
+        });
+        Lists {
+            spans: spans.collect(),
+            of: Rc::new(self.of.pick(&left)),
+        }
+    }
+
     /// The same as events that stand at these places among the messages: in each lane the values of its list.
     pub(crate) fn as_events(&self, at: Vec<Vec<Position>>) -> Data {
         let of_a_lane = |(&(begin, length), mut at): (&(usize, usize), Vec<Position>)| {
@@ -434,7 +470,7 @@ pub(crate) fn one_after_the_other(lengths: impl IntoIterator<Item = usize>) -> V
 }
 
 /// The entries of a row that lie in these parts of it, each once and in their order.
-fn covered(spans: impl Iterator<Item = Span>) -> Vec<usize> {
+pub(crate) fn covered(spans: impl Iterator<Item = Span>) -> Vec<usize> {
     let mut spans: Vec<Span> = spans.collect();
     spans.sort_unstable();
     let (mut out, mut end) = (Vec::new(), 0);
@@ -504,6 +540,7 @@ impl Data {
             Data::TexelPlace(v) => v.len(),
             Data::Raster(v) => v.len(),
             Data::Audio(v) => v.len(),
+            Data::Layout(v) => v.len(),
             Data::ToWrite(v) => v.len(),
             Data::OscMessage(v) => v.len(),
             Data::Away(v) => v.there.len(),
@@ -571,7 +608,9 @@ impl Data {
         };
         // Of a map the list of its entries.
         let entries = match of {
-            Some(Declared::Map(of)) => Some(Declared::List(Rc::new(Declared::Pair(Rc::clone(of))))),
+            Some(Declared::Map(of)) => {
+                Some(Declared::List(Arc::new(Declared::Pair(Arc::clone(of)))))
+            }
             _ => None,
         };
         let in_parts = |parts: &[Data], lanes: &[usize], of: Option<&[Declared]>| {
@@ -731,6 +770,7 @@ impl Data {
             Data::TexelPlace(v) => Data::TexelPlace(pick(v, lanes)),
             Data::Raster(v) => Data::Raster(pick(v, lanes)),
             Data::Audio(v) => Data::Audio(pick(v, lanes)),
+            Data::Layout(v) => Data::Layout(pick(v, lanes)),
             Data::ToWrite(v) => Data::ToWrite(pick(v, lanes)),
             Data::OscMessage(v) => Data::OscMessage(pick(v, lanes)),
             Data::Away(_) => self.here().pick(lanes),
@@ -778,6 +818,7 @@ impl Data {
             Data::TexelPlace(v) => grow(v, lanes),
             Data::Raster(v) => grow(v, lanes),
             Data::Audio(v) => grow(v, lanes),
+            Data::Layout(v) => grow(v, lanes),
             Data::ToWrite(v) => grow(v, lanes),
             Data::OscMessage(v) => grow(v, lanes),
             Data::Away(_) => unreachable!("{IN_A_RASTER}"),
@@ -827,6 +868,7 @@ impl Data {
             Some(Data::TexelPlace(_)) => of!(TexelPlace),
             Some(Data::Raster(_)) => of!(Raster),
             Some(Data::Audio(_)) => of!(Audio),
+            Some(Data::Layout(_)) => of!(Layout),
             Some(Data::ToWrite(_)) => of!(ToWrite),
             Some(Data::OscMessage(_)) => of!(OscMessage),
             Some(Data::Away(_)) => unreachable!("{IN_A_RASTER}"),
@@ -866,7 +908,7 @@ impl Data {
     }
 
     /// Pieces of the values of one record, field by field.
-    fn joined_records(names: &Rc<Names>, pieces: &[Piece<'_>]) -> Data {
+    fn joined_records(names: &Arc<Names>, pieces: &[Piece<'_>]) -> Data {
         let mut records = Vec::new();
         for &(data, begin, length) in pieces.iter().filter(|&&(_, _, n)| n > 0) {
             let Data::Record(of) = data else {
@@ -885,7 +927,7 @@ impl Data {
 
     /// Pieces of the values of one enum: the cases, and for each case that one of them has its
     /// payload, part by part.
-    fn joined_cases(names: &Rc<Names>, pieces: &[Piece<'_>]) -> Data {
+    fn joined_cases(names: &Arc<Names>, pieces: &[Piece<'_>]) -> Data {
         let mut enums = Vec::new();
         for &(data, begin, length) in pieces.iter().filter(|&&(_, _, n)| n > 0) {
             let Data::Case(of) = data else {
@@ -1000,7 +1042,8 @@ impl Data {
                 v.values.spans.iter().zip(&v.spans).map(size).collect()
             }
             Data::Raster(v) => v.iter().map(|raster| 1 + raster.texels().len()).collect(),
-            Data::Audio(v) => v.iter().map(|voices| 1 + voices.len()).collect(),
+            Data::Audio(v) => v.iter().map(|voices| sound::size(voices)).collect(),
+            Data::Layout(v) => v.iter().map(|text| text.elements()).collect(),
             Data::ToWrite(v) => {
                 let size = |(name, content): &(String, Value)| {
                     let texels = match content {
@@ -1108,6 +1151,7 @@ impl Data {
                 texels: v[lane].texels().as_texels(),
             },
             Data::Audio(v) => Value::Audio(v[lane].to_vec()),
+            Data::Layout(v) => Value::Layout(Layout::clone(&v[lane])),
             Data::ToWrite(v) => {
                 let (name, content) = &*v[lane];
                 Value::ToWrite {
@@ -1141,21 +1185,6 @@ impl Data {
         }
     }
 
-    /// The texels of the picture of a camera, one for each lane.
-    pub(crate) fn of_texels(texels: &Texels) -> Data {
-        match texels {
-            Texels::Int(of) => Data::Int(of.clone().into()),
-            Texels::Float(of) => Data::Float(of.clone().into()),
-            Texels::Bool(of) => Data::Bool(of.clone().into()),
-            Texels::Vector(of) => {
-                let components: Vec<Data> = of.iter().map(Data::of_texels).collect();
-                let lanes = components[0].len();
-                Data::record(&Vector::COLOR.names(), components, lanes)
-            }
-            Texels::Others(_) => unreachable!("its texels are colours"),
-        }
-    }
-
     /// What a kernel gives, a number or a bit for each texel.
     pub(crate) fn of_a_kernel(texels: Texels) -> Data {
         match texels {
@@ -1168,8 +1197,60 @@ impl Data {
         }
     }
 
-    /// One value in each of so many lanes. The walk is as deep as types lie in one another.
+    /// Texels where a device has computed them.
+    pub(crate) fn computed(texels: Computed) -> Data {
+        match texels {
+            Computed::Here(texels) => Data::of_a_kernel(texels),
+            Computed::There(there) => Data::Away(Rc::new(Away::new(there))),
+        }
+    }
+
+    /// One value in each of so many lanes. The walk is as deep as the value goes, so what needs more room stands in a
+    /// function of its own, and a loop takes the place of an iterator that collects, as in `value`.
     pub(crate) fn of(value: &Value, lanes: usize, types: &[Defined]) -> Data {
+        let mut parts = Vec::new();
+        match value {
+            Value::Record { fields, .. } | Value::Layers(fields) => {
+                for (_, of) in fields {
+                    parts.push(Data::of(of, lanes, types));
+                }
+            }
+            Value::Vector(of) | Value::Stereo(of) | Value::Case { payload: of, .. } => {
+                for of in of {
+                    parts.push(Data::of(of, lanes, types));
+                }
+            }
+            Value::Pair(both) => {
+                parts.push(Data::of(&both[0], lanes, types));
+                parts.push(Data::of(&both[1], lanes, types));
+            }
+            Value::List(of) | Value::Curve(of) | Value::Mesh(of) | Value::Anim(of) => {
+                for of in of {
+                    parts.push(Data::of(of, 1, types));
+                }
+            }
+            Value::Map(entries) => {
+                for (key, of) in entries {
+                    let both = [Data::of(key, 1, types), Data::of(of, 1, types)];
+                    parts.push(Data::pair(both, 1));
+                }
+            }
+            Value::Pool { places, .. } => {
+                for of in places.iter().flatten() {
+                    parts.push(Data::of(of, 1, types));
+                }
+            }
+            _ => {}
+        }
+        Data::of_parts(value, parts, lanes, types)
+    }
+
+    /// The same, where these are the values that stand in it: each in as many lanes, and the elements of a list in one.
+    fn of_parts(value: &Value, parts: Vec<Data>, lanes: usize, types: &[Defined]) -> Data {
+        let list = |parts: Vec<Data>| Lists {
+            spans: vec![(0, parts.len()); lanes],
+            of: Rc::new(Data::one_by_one(&parts)),
+        };
         match value {
             Value::Int(x) => Data::Int(Row::all(*x, lanes)),
             Value::Float(x) => Data::Float(Row::all(*x, lanes)),
@@ -1187,39 +1268,30 @@ impl Data {
                     .iter()
                     .filter(|of| matches!(of.parts, Parts::Record(_)));
                 // A type of the program may be called as the one of the library.
-                let is_of = |of: &&Rc<Names>| {
+                let is_of = |of: &&Arc<Names>| {
                     of.name == *name && of.parts.iter().eq(fields.iter().map(|(name, _)| name))
                 };
                 let names = records.map(|of| &of.names).find(is_of);
-                let fields = fields.iter().map(|(_, of)| Data::of(of, lanes, types));
                 let of_a_camera = Names::of_a_camera();
-                let names = names.unwrap_or(&of_a_camera);
-                Data::record(names, fields.collect(), lanes)
+                Data::record(names.unwrap_or(&of_a_camera), parts, lanes)
             }
-            Value::Vector(components) => {
-                let of = Vector::of_these(components);
-                let components = components.iter().map(|of| Data::of(of, lanes, types));
-                Data::record(&of.names(), components.collect(), lanes)
-            }
-            Value::Case { name, payload } => {
+            Value::Vector(of) => Data::record(&Vector::of_these(of).names(), parts, lanes),
+            Value::Stereo(_) => Data::record(&Vector::STEREO.names(), parts, lanes),
+            Value::Case { name, .. } => {
                 let mut enums = types.iter().filter(|of| matches!(of.parts, Parts::Enum(_)));
                 let case = enums.find_map(|of| {
                     let case = of.names.parts.iter().position(|part| part == name)?;
                     Some((&of.names, case))
                 });
                 let (names, case) = case.expect("the program defines it");
-                let payload = payload.iter().map(|of| Data::of(of, lanes, types));
-                Data::case(names, case, payload.collect(), lanes)
+                Data::case(names, case, parts, lanes)
             }
-            Value::List(values) => {
-                let elements: Vec<Data> = values.iter().map(|of| Data::of(of, 1, types)).collect();
-                let pieces: Vec<Piece<'_>> = elements.iter().map(|of| (of, 0, 1)).collect();
-                Data::List(Lists {
-                    spans: vec![(0, elements.len()); lanes],
-                    of: Rc::new(Data::joined(&pieces)),
-                })
-            }
+            Value::List(_) => Data::List(list(parts)),
             Value::Audio(voices) => Data::Audio(vec![voices.as_slice().into(); lanes]),
+            Value::Layout(text) => {
+                let one = Rc::new(text.clone());
+                Data::Layout(vec![one; lanes])
+            }
             Value::ToWrite { name, content } => {
                 let one = Rc::new((name.clone(), (**content).clone()));
                 Data::ToWrite(vec![one; lanes])
@@ -1229,36 +1301,75 @@ impl Data {
                 Data::OscMessage(vec![one; lanes])
             }
             Value::Medium(_) => unreachable!("a tick reads what it shows and how long it lasts"),
-            Value::Pair(parts) => {
-                Data::pair(parts.each_ref().map(|of| Data::of(of, lanes, types)), lanes)
-            }
-            Value::Map(entries) => {
-                let entries = entries.iter();
-                let pairs = entries.map(|(k, v)| Value::Pair(Box::new([k.clone(), v.clone()])));
-                Data::map(Data::of(&Value::List(pairs.collect()), lanes, types), lanes)
-            }
-            Value::Curve(vertices) | Value::Mesh(vertices) | Value::Anim(vertices) => {
-                let of = match value {
-                    Value::Curve(_) => Geometry::Curve,
-                    Value::Mesh(_) => Geometry::Mesh,
-                    _ => Geometry::Anim,
+            Value::Pair(_) => Data::record(&Names::of_a_pair(), parts, lanes),
+            Value::Map(_) => Data::map(Data::List(list(parts)), lanes),
+            Value::Curve(_) => Data::geometry(Geometry::Curve, Data::List(list(parts)), lanes),
+            Value::Mesh(_) => Data::geometry(Geometry::Mesh, Data::List(list(parts)), lanes),
+            Value::Anim(_) => Data::geometry(Geometry::Anim, Data::List(list(parts)), lanes),
+            Value::Pool { places, on_the_gpu } => {
+                let place = |place: &Option<Value>| Place {
+                    filled: place.is_some(),
+                    ..Place::default()
                 };
-                let list = Data::of(&Value::List(vertices.clone()), lanes, types);
-                Data::geometry(of, list, lanes)
+                let kind = PoolKind {
+                    on_the_gpu: *on_the_gpu,
+                    ..PoolKind::default()
+                };
+                Data::Pool(Pools {
+                    values: list(parts),
+                    spans: vec![(0, places.len()); lanes],
+                    places: Rc::new(places.iter().map(place).collect()),
+                    kinds: vec![kind; lanes],
+                })
             }
-            Value::Pool { .. } => unreachable!("a port or a `Stored` has no pool"),
+            Value::Size(sides) => Data::Size(vec![Extent::of(sides); lanes]),
+            // A single value on the GPU is one like any other here (RASTER-33).
+            Value::Raster { size, texels } if size.is_empty() => {
+                Data::of(&texels.value(0), lanes, types)
+            }
             Value::Raster { size, texels } => {
-                let raster = Raster::new(Extent::of(size), Rc::new(Data::of_texels(texels)));
-                Data::Raster(vec![raster; lanes])
+                let texels = Rc::new(Data::of_texels(texels, types));
+                Data::Raster(vec![Raster::new(Extent::of(size), texels); lanes])
             }
-            Value::Size(_) | Value::Layers(_) => {
-                unreachable!("no message and no `Stored` holds the rasters of a record")
+            Value::Layers(fields) => {
+                let names = Names {
+                    name: String::new(),
+                    parts: fields.iter().map(|(name, _)| name.clone()).collect(),
+                    of: Of::Rasters,
+                };
+                Data::record(&Arc::new(names), parts, lanes)
+            }
+        }
+    }
+
+    /// Each of these, which have one lane, in a lane of its own.
+    fn one_by_one(values: &[Data]) -> Data {
+        let pieces: Vec<Piece<'_>> = values.iter().map(|of| (of, 0, 1)).collect();
+        Data::joined(&pieces)
+    }
+
+    /// Each of the texels in a lane of its own.
+    pub(crate) fn of_texels(texels: &Texels, types: &[Defined]) -> Data {
+        match texels {
+            Texels::Int(texels) => Data::Int(texels.clone().into()),
+            Texels::Float(texels) => Data::Float(texels.clone().into()),
+            Texels::Bool(texels) => Data::Bool(texels.clone().into()),
+            Texels::Vector(components) => {
+                let lanes = texels.len();
+                let of_int = matches!(components[0], Texels::Int(_));
+                let of = Vector::new(of_int, components.len());
+                let components = components.iter().map(|of| Data::of_texels(of, types));
+                Data::record(&of.names(), components.collect(), lanes)
+            }
+            Texels::Others(values) => {
+                let values = values.iter().map(|of| Data::of(of, 1, types));
+                Data::one_by_one(&values.collect::<Vec<_>>())
             }
         }
     }
 
     /// The values of a record in so many lanes, whose fields have these values.
-    pub(crate) fn record(names: &Rc<Names>, fields: Vec<Data>, lanes: usize) -> Data {
+    pub(crate) fn record(names: &Arc<Names>, fields: Vec<Data>, lanes: usize) -> Data {
         Data::Record(Rc::new(Record {
             names: names.clone(),
             size: size(&fields),
@@ -1281,7 +1392,7 @@ impl Data {
             parts: vec![String::from("entries")],
             of: Of::Map,
         };
-        Data::record(&Rc::new(names), vec![entries], lanes)
+        Data::record(&Arc::new(names), vec![entries], lanes)
     }
 
     /// The lists of the entries of maps.
@@ -1299,7 +1410,7 @@ impl Data {
             parts: vec![String::from("vertices")],
             of: Of::Geometry(of),
         };
-        Data::record(&Rc::new(names), vec![vertices], lanes)
+        Data::record(&Arc::new(names), vec![vertices], lanes)
     }
 
     /// The lists of the vertices of curves or meshes, or of the keys of animations.
@@ -1314,14 +1425,14 @@ impl Data {
     }
 
     /// The values of an enum, in every lane this case with these values as its payload.
-    pub(crate) fn case(names: &Rc<Names>, case: usize, payload: Vec<Data>, lanes: usize) -> Data {
+    pub(crate) fn case(names: &Arc<Names>, case: usize, payload: Vec<Data>, lanes: usize) -> Data {
         Data::of_cases(names, vec![case; lanes], vec![(case, payload)])
     }
 
     /// The values of an enum with in each lane a case of its own, and for each case that a lane has its
     /// payload.
     pub(crate) fn of_cases(
-        names: &Rc<Names>,
+        names: &Arc<Names>,
         case: Vec<usize>,
         payloads: Vec<(usize, Vec<Data>)>,
     ) -> Data {
@@ -1398,6 +1509,19 @@ impl Data {
         }
     }
 
+    /// How far these names lead until the texels of a raster begin, and what lies there.
+    pub(crate) fn way_behind<'n>(&self, names: impl Iterator<Item = &'n str>) -> (usize, &Data) {
+        let (mut of, mut steps) = (self, 0);
+        for name in names {
+            if matches!(of, Data::Raster(_)) {
+                break;
+            }
+            of = &of.fields()[of.number(name)];
+            steps += 1;
+        }
+        (steps, of)
+    }
+
     /// What the field of this name holds, where these are values of a record of the program that has one.
     pub(crate) fn field(&self, name: &str) -> Option<&Data> {
         match self {
@@ -1418,7 +1542,7 @@ impl Data {
     }
 
     /// The names of a vector and its components, where these are vectors (LIB-32).
-    pub(crate) fn vector(&self) -> Option<&Rc<Names>> {
+    pub(crate) fn vector(&self) -> Option<&Arc<Names>> {
         match self {
             Data::Record(of) if of.names.of == Of::Vector => Some(&of.names),
             _ => None,
@@ -1461,7 +1585,7 @@ impl Data {
     }
 
     /// The names of an enum and its cases, where these are its values.
-    pub(crate) fn names_of_cases(&self) -> Option<&Rc<Names>> {
+    pub(crate) fn names_of_cases(&self) -> Option<&Arc<Names>> {
         match self {
             Data::Case(of) => Some(&of.names),
             _ => None,
@@ -1559,8 +1683,10 @@ impl Data {
             (Data::Size(_) | Data::TexelPlace(_) | Data::Raster(_), _) => {
                 unreachable!("the checker compares no sizes, places and rasters")
             }
-            (Data::Audio(_) | Data::ToWrite(_) | Data::OscMessage(_), _) => {
-                unreachable!("the checker compares no sounds, no files and no messages")
+            (Data::Audio(_) | Data::Layout(_) | Data::ToWrite(_) | Data::OscMessage(_), _) => {
+                unreachable!(
+                    "the checker compares no sounds, no texts that are set, no files and no messages"
+                )
             }
             (
                 Data::Int(_)
@@ -1722,7 +1848,7 @@ impl Data {
                 })
             }
             // Two lists are equal where their elements are, one after another (DATA-38). Two that share their elements
-            // count as equal here also with a NaN in them; the engine stops for `non-finite` before one comes here.
+            // count as equal here also with a NaN in them.
             Data::List(of) => {
                 let elements = match of.spans.iter().any(|&(_, length)| length > 0) {
                     true => of.of.first_equals(),
@@ -1743,6 +1869,7 @@ impl Data {
             | Data::Away(_)
             | Data::Raster(_)
             | Data::Audio(_)
+            | Data::Layout(_)
             | Data::ToWrite(_)
             | Data::OscMessage(_) => unreachable!("they have no equality"),
         }
@@ -1867,7 +1994,7 @@ impl Data {
         match (self.here(), other.here()) {
             (Data::Int(a), Data::Int(b)) => return each(a, b, lanes),
             (Data::Float(a), Data::Float(b)) => {
-                let is_same = |&[k, l]: &[usize; 2]| a[k].to_bits() == b[l].to_bits();
+                let is_same = |&[k, l]: &[usize; 2]| bits(a[k]) == bits(b[l]);
                 return lanes.iter().map(is_same).collect();
             }
             (Data::Bool(a), Data::Bool(b)) => return each(a, b, lanes),
@@ -1954,6 +2081,7 @@ impl Data {
                 );
             }
             (Data::Audio(_), Data::Audio(_))
+            | (Data::Layout(_), Data::Layout(_))
             | (Data::ToWrite(_), Data::ToWrite(_))
             | (Data::OscMessage(_), Data::OscMessage(_)) => {
                 same = once(
@@ -2012,6 +2140,7 @@ impl Data {
             (Data::TexelPlace(a), Data::TexelPlace(b)) => Data::TexelPlace(pick(condition, a, b)),
             (Data::Raster(a), Data::Raster(b)) => Data::Raster(pick(condition, a, b)),
             (Data::Audio(a), Data::Audio(b)) => Data::Audio(pick(condition, a, b)),
+            (Data::Layout(a), Data::Layout(b)) => Data::Layout(pick(condition, a, b)),
             (Data::ToWrite(a), Data::ToWrite(b)) => Data::ToWrite(pick(condition, a, b)),
             (Data::OscMessage(a), Data::OscMessage(b)) => Data::OscMessage(pick(condition, a, b)),
             (Data::Record(a), Data::Record(b)) => {
@@ -2068,7 +2197,10 @@ fn values_of(parts: &[Data], lane: usize) -> Vec<Value> {
 fn named_as(names: &Names, values: Vec<Value>) -> Value {
     let named = |values: Vec<Value>| names.parts.iter().cloned().zip(values).collect();
     match names.of {
-        Of::Vector => Value::Vector(values),
+        Of::Vector => {
+            let of = Vector::named(&names.name).expect("it has the name of its type");
+            of.value(values)
+        }
         Of::Pair => {
             let Ok(parts) = <[Value; 2]>::try_from(values) else {
                 unreachable!("a pair has two parts")
@@ -2261,7 +2393,7 @@ impl Data {
     }
 
     /// The values of an enum whose cases have no payload.
-    pub(crate) fn without_payload(names: &Rc<Names>, cases: Vec<usize>) -> Data {
+    pub(crate) fn without_payload(names: &Arc<Names>, cases: Vec<usize>) -> Data {
         let numbers: BTreeSet<usize> = cases.iter().copied().collect();
         let payloads = numbers.into_iter().map(|number| (number, Vec::new()));
         Data::of_cases(names, cases, payloads.collect())
@@ -2394,10 +2526,10 @@ impl Raster {
         }
     }
 
-    /// The same with each texel in its format (RASTER-50); None where a channel of a colour is beyond it.
-    pub(crate) fn held(size: Extent, texels: Data) -> Option<Raster> {
-        let texels = in_format(texels, &vec![true; size.texels() as usize])?;
-        Some(Raster::new(size, Rc::new(texels)))
+    /// The same with each texel in its format (RASTER-50).
+    pub(crate) fn held(size: Extent, texels: Data) -> Raster {
+        let texels = in_format(texels, &vec![true; size.texels() as usize]);
+        Raster::new(size, Rc::new(texels))
     }
 
     /// The raster of the field of this number of each texel.
@@ -2443,90 +2575,30 @@ pub(crate) struct Origin {
     pub(crate) slower: Option<(usize, usize)>,
 }
 
-/// The lanes whose value is finite as this says, none where each is.
-fn finite<T>(values: &[T], is_finite: impl Fn(&T) -> bool) -> Option<Mask> {
-    let is_every = values.iter().all(&is_finite);
-    (!is_every).then(|| values.iter().map(is_finite).collect())
-}
-
-/// The lanes whose value is finite in both.
-pub(crate) fn finite_in_both(a: Option<&Mask>, b: Option<&Mask>) -> Option<Mask> {
-    match (a, b) {
-        (Some(a), Some(b)) => Some(a.iter().zip(&**b).map(|(&a, &b)| a && b).collect()),
-        (one, other) => one.or(other).cloned(),
-    }
-}
-
-/// So many lanes, the new ones like this.
-fn resized(lanes: &[bool], many: usize, new: bool) -> Mask {
-    let new = std::iter::repeat_n(new, many.saturating_sub(lanes.len()));
+/// So many lanes, of which the new ones do not compute.
+fn resized(lanes: &[bool], many: usize) -> Mask {
+    let new = std::iter::repeat_n(false, many.saturating_sub(lanes.len()));
     lanes.iter().copied().take(many).chain(new).collect()
 }
 
 /// Lanes, each on or off. Whoever computes under the same lanes shares it.
 pub(crate) type Mask = Rc<[bool]>;
 
-/// A column with its masks.
+/// A column with its mask.
 #[derive(Clone, Debug)]
 pub(crate) struct Column {
     pub(crate) data: Data,
     /// The lanes that compute. An operator leaves the others alone, so that what a branch does that
     /// does not run has no effect on the run (IF-02).
     pub(crate) active: Mask,
-    /// The lanes whose value is finite. Only a `Float` can lack it (NUM-02); the engine stops at an
-    /// active lane without it, since no rule says what a program with infinity or NaN gives (box
-    /// `non-finite` of `20-expressions`). None where each value is.
-    pub(crate) finite: Option<Mask>,
 }
 
 impl Column {
     /// A column over these lanes.
     pub(crate) fn new(data: Data, active: impl Into<Mask>) -> Column {
-        let active = active.into();
-        let finite = match &data {
-            Data::Float(values) => finite(values, |x| x.is_finite()),
-            Data::Audio(values) => finite(values, |voices| {
-                voices.iter().all(|of| of.factor.is_finite())
-            }),
-            // Its components are computed with it (LIB-39).
-            Data::Record(of) if of.names.of == Of::Vector => {
-                let mut finite = vec![true; active.len()];
-                for component in &of.fields {
-                    if let Data::Float(values) = component {
-                        for (finite, x) in finite.iter_mut().zip(values) {
-                            *finite &= x.is_finite();
-                        }
-                    }
-                }
-                finite.contains(&false).then(|| finite.into())
-            }
-            Data::Int(_)
-            | Data::Bool(_)
-            | Data::String(_)
-            | Data::Keyword(_)
-            | Data::Function(_)
-            | Data::Unit(_)
-            | Data::ShowTime(_)
-            | Data::Duration(_)
-            | Data::Civil(..)
-            | Data::Id(_)
-            | Data::Events(_)
-            | Data::Size(_)
-            | Data::TexelPlace(_)
-            // What lies in it was finite where it was computed.
-            | Data::Record(_)
-            | Data::Case(_)
-            | Data::List(_)
-            | Data::Pool(_)
-            | Data::ToWrite(_)
-            | Data::OscMessage(_)
-            | Data::Raster(_)
-            | Data::Away(_) => None,
-        };
         Column {
             data,
-            active,
-            finite,
+            active: active.into(),
         }
     }
 
@@ -2542,7 +2614,6 @@ impl Column {
         Column {
             data: self.data.pick(lanes),
             active: mask(&self.active),
-            finite: self.finite.as_deref().map(mask),
         }
     }
 
@@ -2567,9 +2638,7 @@ impl Column {
     pub(crate) fn grow(&mut self, lanes: usize) {
         self.data.grow(lanes);
         if self.active.len() != lanes {
-            self.active = resized(&self.active, lanes, false);
-            let finite = self.finite.as_deref();
-            self.finite = finite.map(|finite| resized(finite, lanes, true));
+            self.active = resized(&self.active, lanes);
         }
     }
 
@@ -2635,15 +2704,6 @@ impl Column {
         Rc::make_mut(&mut self.active)
     }
 
-    /// Whether every lane that computes holds a finite value.
-    pub(crate) fn is_finite(&self) -> bool {
-        let is_finite = |finite: &Mask| {
-            let mut lanes = self.active.iter().zip(&**finite);
-            lanes.all(|(&active, &finite)| finite || !active)
-        };
-        self.finite.as_ref().is_none_or(is_finite)
-    }
-
     /// How much the value in one lane is once it is written out.
     pub(crate) fn size(&self, lane: usize) -> usize {
         self.data.sizes()[lane]
@@ -2671,21 +2731,14 @@ impl Column {
 mod tests {
     use super::*;
 
-    /// ADR-0053 sentence 5: a column has its masks over its lanes; NUM-02: only a `Float` can be
-    /// beyond the finite numbers, and a lane that does not compute does not count.
+    /// ADR-0053 sentence 5: a column has its mask over its lanes, and one more lane does not compute.
     #[test]
     fn a_column_has_a_mask_for_each_lane() {
-        let column = Column::new(
-            Data::Float(vec![1.0, f32::INFINITY].into()),
-            vec![true, false],
-        );
-        assert_eq!(column.active.len(), 2);
-        assert_eq!(column.finite.as_deref(), Some(&[true, false][..]));
-        assert!(column.is_finite());
-        let column = Column::new(Data::Float(vec![f32::NAN].into()), vec![true]);
-        assert!(!column.is_finite());
-        let column = Column::new(Data::Int(vec![i32::MIN].into()), vec![true]);
-        assert!(column.is_finite());
+        let values = Data::Float(vec![1.0, f32::INFINITY].into());
+        let mut column = Column::new(values, vec![true, false]);
+        assert_eq!(*column.active, [true, false]);
+        column.grow(3);
+        assert_eq!(*column.active, [true, false, false]);
     }
 
     /// DATA-22: NaN stands behind every other `Float`, also in a part of a key, and two of them stand at one place; so do
@@ -2695,7 +2748,7 @@ mod tests {
         let floats =
             || Data::Float(vec![f32::NAN, f32::MAX, -0.0, -f32::NAN, 0.0, f32::MIN].into());
         assert_eq!(floats().ranks(), [3, 2, 1, 3, 1, 0]);
-        let names = Rc::new(Names {
+        let names = Arc::new(Names {
             name: String::from("Key"),
             parts: vec![String::from("a"), String::from("b")],
             of: Of::Named,

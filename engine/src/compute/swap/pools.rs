@@ -10,15 +10,18 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use super::code::Codes;
+use super::fleeting::Side;
 use super::forms::Version;
 use super::structure::{Depends, Origins};
 use super::{GPU_STATE, NEW, OLD};
 use crate::Size;
 use crate::column::{Column, Data, Extent, Place, Pools};
 use crate::compute::collections::{ELEMENTS, MOST_ELEMENTS, count};
+use crate::compute::instances::Types;
 use crate::compute::literal::literal;
 use crate::compute::operators;
 use crate::compute::raster::size_of;
+use crate::part::FAULT;
 use crate::read::Bracket;
 use crate::scope::{Declared, Role, Target};
 use crate::stored::SHAPES;
@@ -178,11 +181,62 @@ impl Sized {
 #[derive(Default)]
 pub(super) struct Ways {
     pub(super) calls: Calls,
-    traced: HashMap<In, Traced>,
+    /// Each as the code of this number has it.
+    traced: HashMap<(usize, In), Traced>,
+    /// What the type variables stand for in the operators to which these calls lead.
+    types: HashMap<usize, Rc<Types>>,
     visits: usize,
 }
 
 impl Ways {
+    /// What the type variables stand for in the operator to which these calls lead.
+    fn types_at(&mut self, version: &Version<'_>, calls: usize) -> Rc<Types> {
+        if let Some(types) = self.types.get(&calls) {
+            return Rc::clone(types);
+        }
+        let all = self.calls.seen_from_outside(calls);
+        let types = all.into_iter().fold(Types::default(), |around, call| {
+            version.types_at(call, &around)
+        });
+        let types = Rc::new(types);
+        self.types.insert(calls, Rc::clone(&types));
+        types
+    }
+
+    /// Where the value of this form or of this expression of a name lies, in the operator to which its calls lead.
+    pub(super) fn side_of(&mut self, version: &Version<'_>, of: In) -> Result<Side, &'static str> {
+        let told = &version.side.checked.lies_there;
+        let (node, calls) = of;
+        if told.rasters.contains(&node) || told.pools.contains(&node) {
+            return Ok(Side::There);
+        }
+        if let Some(&variable) = told.varied.get(&node) {
+            match self.types_at(version, calls).get(variable) {
+                Some(Declared::Raster(..)) => return Ok(Side::There),
+                // No type is written for a pool.
+                None | Some(Declared::Untyped) => {}
+                _ => return Ok(Side::Here),
+            }
+        } else if !told.open.contains(&node) {
+            return Ok(Side::Here);
+        }
+        let (sources, _) = self.sources(version, of)?;
+        let roles = &version.side.scoped.roles;
+        let is_one = |&(node, _): &In| matches!(roles[node], Role::Pool { .. });
+        if !told.open.contains(&node) && !sources.iter().any(is_one) {
+            return Ok(Side::Here);
+        }
+        let sides = sources
+            .iter()
+            .map(|&(node, _)| version.is_surely_there(node));
+        let sides: Vec<Option<bool>> = sides.collect();
+        Ok(match sides.contains(&Some(false)) {
+            true => Side::Here,
+            false if sides.contains(&None) => Side::Open,
+            false => Side::There,
+        })
+    }
+
     /// What the version writes of the pools from which this value may come; of a value that only holds
     /// some, all it may depend on.
     fn written(
@@ -301,6 +355,8 @@ impl Ways {
                 _ if tree.name(node).is_some() => {
                     self.given(&version.origins, of).map(|given| vec![given])
                 }
+                // It calls itself.
+                Role::Call { .. } if self.calls.seen_from_outside(calls).contains(&node) => None,
                 Role::Call { defop, .. } if scoped.defops[defop].method.is_none() => {
                     let body = &scoped.defops[defop].body;
                     Some(vec![(body[body.len() - 1], self.calls.within(calls, node))])
@@ -344,15 +400,21 @@ impl Ways {
                 None => Vec::new(),
             };
             let before = todo.len();
-            todo.extend(parts.iter().filter(|part| !self.traced.contains_key(part)));
+            todo.extend(
+                parts
+                    .iter()
+                    .filter(|part| !self.traced.contains_key(&(version.number, **part))),
+            );
             if todo.len() > before {
                 continue;
             }
             todo.pop();
-            if self.traced.contains_key(&of) {
+            if self.traced.contains_key(&(version.number, of)) {
                 continue;
             }
-            let known: Vec<Traced> = parts.iter().map(|part| self.traced[part]).collect();
+            let known: Vec<Traced> = (parts.iter())
+                .map(|&part| self.traced[&(version.number, part)])
+                .collect();
             let traced = match (&known[..], side.tree.leaf(node)) {
                 (&[given], Some(_)) => given,
                 (_, Some(text)) if side.is_a_literal(node) => Traced {
@@ -375,9 +437,9 @@ impl Ways {
                     number: None,
                 },
             };
-            self.traced.insert(of, traced);
+            self.traced.insert((version.number, of), traced);
         }
-        self.traced[&of]
+        self.traced[&(version.number, of)]
     }
 
     /// The code of all that a value may depend on.
@@ -409,10 +471,12 @@ fn passed_on(version: &Version<'_>, node: usize) -> Option<Vec<usize>> {
     let head = version.origins.built_in(node)?;
     let items = tree.children(node);
     Some(match (head, &scoped.roles[node]) {
-        ("append" | "filter", _) => items[1..2].to_vec(),
+        ("append" | "filter" | "delay", _) => items[1..2].to_vec(),
         ("prev", _) => items[1..].to_vec(),
         ("if", _) => items[2..].to_vec(),
-        ("let" | "every" | "every-when", _) => items[items.len() - 1..].to_vec(),
+        ("let" | "do" | "every" | "every-when" | "reset-when", _) => {
+            items[items.len() - 1..].to_vec()
+        }
         (_, Role::ForEach { pairs, .. }) => vec![pairs[0].1],
         (_, Role::Match { branches, .. }) => {
             let branches = branches.iter().map(|&branch| match scoped.roles[branch] {
@@ -435,7 +499,7 @@ fn computed(role: &Role, numbers: Vec<Option<Number>>) -> Option<Number> {
     let columns: Vec<Column> = columns.collect::<Option<_>>()?;
     let columns: Vec<&Column> = columns.iter().collect();
     let column = operators::apply(*op, &columns, [true].into());
-    Number::of(&column.data).filter(|_| column.is_finite())
+    Number::of(&column.data)
 }
 
 /// What a swap takes over of the pools of a cell.
@@ -451,6 +515,8 @@ pub(super) struct Refitted {
 pub(super) struct Refit<'r, 'v> {
     pub(super) codes: &'r mut Codes,
     pub(super) versions: [&'r Version<'v>; 2],
+    /// The two versions with all names that hints give (SWAP-46), where there are any: the model leaves out some.
+    pub(super) by_the_rules: Option<[&'r Version<'v>; 2]>,
     pub(super) ways: &'r mut [Ways; 2],
     /// The island is one with `:replicate :exact`.
     pub(super) exact: bool,
@@ -483,11 +549,21 @@ impl Refit<'_, '_> {
         if !column.data.any_within(lanes, None, types, &holds_one) {
             return Ok(out);
         }
-        let mut written = |side: usize| {
-            let version = self.versions[side];
+        let mut written = |side: usize, version: &Version<'_>| {
             self.ways[side].written(self.codes, version, begins[side], pools.is_some())
         };
-        let (old, new) = (written(OLD)?, written(NEW)?);
+        let [before, now] = self.versions;
+        let (old, new) = (written(OLD, before)?, written(NEW, now)?);
+        let is_same = |(old, new): (&Written, &Written)| {
+            old.size.code == new.size.code && old.ring == new.ring
+        };
+        let are_same = old.len() == new.len() && old.iter().zip(&new).all(is_same);
+        if let (Some([before, now]), true) = (self.by_the_rules, are_same) {
+            let (old, new) = (written(OLD, before)?, written(NEW, now)?);
+            if !old.iter().zip(&new).all(is_same) {
+                return Err(FAULT);
+            }
+        }
         let side_of = |of: &[Written]| {
             let sides: HashSet<bool> = of.iter().map(|of| of.on_the_gpu).collect();
             sides
@@ -504,10 +580,6 @@ impl Refit<'_, '_> {
                 pools.kinds[lane].on_the_gpu = is_there;
             }
         }
-        let is_same = |(old, new): (&Written, &Written)| {
-            old.size.code == new.size.code && old.ring == new.ring
-        };
-        let are_same = old.len() == new.len() && old.iter().zip(&new).all(is_same);
         if pools.is_none() {
             return if are_same { Ok(out) } else { Err(SHAPES) };
         }

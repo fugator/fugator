@@ -6,14 +6,15 @@
 //! not determined where the `Stored` that reads it names another ([`SHAPES`]).
 
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::Finding;
 use crate::Value;
 use crate::carried;
+use crate::earlier::{Mail, Times};
 use crate::module::Modules;
 use crate::part::FAULT;
-use crate::port::{Load, Turn};
+use crate::port::{Load, Turn, read_by_all};
 use crate::read::Tree;
 use crate::scope::{Declared, Spelled};
 
@@ -28,9 +29,11 @@ pub(crate) struct Stored {
     /// The type after its `:type`, where that stands, and how it is written.
     pub(crate) of: Declared,
     pub(crate) written: usize,
-    pub(crate) spelled: Rc<Spelled>,
+    pub(crate) spelled: Arc<Spelled>,
     /// The expression after `:else`.
     pub(crate) start: Option<usize>,
+    /// The path after `:file` (STORE-10).
+    pub(crate) file: Option<String>,
     /// The names after `:was` (STORE-18).
     pub(crate) was: Vec<String>,
 }
@@ -58,9 +61,9 @@ impl Declarations {
 
 /// What lies in a `Stored`: the type as it was written where it was saved, and the value.
 #[derive(Clone, Debug)]
-struct Held {
-    of: Rc<Spelled>,
-    value: Value,
+pub(crate) struct Held {
+    pub(crate) of: Arc<Spelled>,
+    pub(crate) value: Arc<Value>,
 }
 
 /// What a `Save` wrote.
@@ -80,21 +83,34 @@ struct Saves {
     all: Vec<Save>,
     /// More than one island has saved: before a swap another one than after it.
     mixed: bool,
+    /// Whether something was saved since [`Store::news`] told it last.
+    is_new: bool,
 }
 
 impl Saves {
-    /// The last of those that `is_there` lets through. The model takes the last in the order of
-    /// ISLAND-06, which goes by the names of the islands first; where that is another one, it says
-    /// something else than STORE-03.
-    fn last(&self, is_there: impl Fn(&Save) -> bool) -> Result<Option<&Held>, &'static str> {
-        let Some(last) = self.all.iter().rfind(|&save| is_there(save)) else {
+    /// The last of those that a tick of this island sees where `is_there` says which of another one: of its own the last
+    /// one computed, of another island the last one sent, which is another one only where a swap has shortened a block
+    /// that was computed (STORE-03). The model takes the last in the order of ISLAND-06, which goes by the names of the
+    /// islands first; where that is another one, it says something else than STORE-03.
+    fn last(
+        &self,
+        reader: &str,
+        is_there: impl Fn(&Save) -> bool,
+    ) -> Result<Option<&Held>, &'static str> {
+        let is_seen = |save: &&Save| save.sender == reader || is_there(save);
+        let Some(last) = self.all.iter().rfind(is_seen) else {
             return Ok(None);
         };
-        let later = |save: &Save| save.sender > last.sender && is_there(save);
-        match self.mixed && self.all.iter().any(later) {
-            true => Err(FAULT),
-            false => Ok(Some(&last.held)),
+        if last.sender == reader {
+            return Ok(Some(&last.held));
         }
+        let seen = || self.all.iter().filter(is_seen);
+        if self.mixed && seen().any(|save| save.sender > last.sender) {
+            return Err(FAULT);
+        }
+        let of_its = seen().filter(|save| save.sender == last.sender);
+        let last = of_its.max_by_key(|save| save.sent);
+        Ok(last.map(|save| &save.held))
     }
 }
 
@@ -126,11 +142,12 @@ impl Store {
             sent,
             leaves,
             held: Held {
-                of: Rc::clone(&into.spelled),
-                value: value.clone(),
+                of: Arc::clone(&into.spelled),
+                value: Arc::new(value.clone()),
             },
             size,
         });
+        saves.is_new = true;
         Ok(())
     }
 
@@ -141,12 +158,15 @@ impl Store {
         turn: &Turn<'_>,
         stored: &Stored,
     ) -> Result<Option<&Value>, &'static str> {
+        let reader = turn.reader();
         let is_there = |save: &Save| {
-            save.sender == turn.name || turn.clock.arrival(save.sent, save.leaves, 0) <= turn.k
+            // No `:offset` holds for what is stored, so it does not stop.
+            let tick = reader.arrival(&Mail::VALUES, (save.sent, save.leaves));
+            tick.is_ok_and(|tick| tick <= turn.k.into())
         };
         for name in [&stored.name].into_iter().chain(&stored.was) {
             let saved = match self.saves.get(name) {
-                Some(saves) => saves.last(is_there)?,
+                Some(saves) => saves.last(turn.name, is_there)?,
                 None => None,
             };
             if let Some(held) = saved.or_else(|| self.kept.get(name)) {
@@ -161,32 +181,53 @@ impl Store {
         Ok(None)
     }
 
-    /// What is there after the run (STORE-28).
-    pub(crate) fn left(self) -> Result<Store, &'static str> {
+    /// What is there after the run: what was saved last (STORE-28).
+    pub(crate) fn left(self) -> Store {
         let Store {
             mut kept, saves, ..
         } = self;
         for (name, saves) in saves {
-            if let Some(held) = saves.last(|_| true)? {
-                kept.insert(name, held.clone());
+            if let Some(last) = saves.all.into_iter().last() {
+                kept.insert(name, last.held);
             }
         }
-        Ok(Store {
+        Store {
             kept,
             ..Store::default()
-        })
+        }
     }
 
     /// Drops what no tick reads again: a `Save` before one that is `behind` every island.
-    pub(crate) fn forget(&mut self, mut behind: impl FnMut(i128, i128) -> bool) {
+    pub(crate) fn forget(&mut self, mut behind: impl FnMut(Times) -> bool) {
         for saves in self.saves.values_mut() {
-            let rest = saves.all.iter().skip(1);
-            let read = rest.take_while(|save| behind(save.sent, save.leaves));
-            let read = read.count();
+            let all = &saves.all;
+            let times = |k: usize| (all[k].sent, all[k].leaves);
+            let read = read_by_all(all.len(), times, &mut behind);
             saves.all.drain(..read);
         }
         let saves = self.saves.values().flat_map(|saves| &saves.all);
         self.held = Load::of(saves.map(|save| save.size));
+    }
+
+    /// What lies under this name, as it was saved last.
+    pub(crate) fn held(&self, name: &str) -> Option<&Held> {
+        let last = self.saves.get(name).and_then(|saves| saves.all.last());
+        last.map(|save| &save.held).or_else(|| self.kept.get(name))
+    }
+
+    /// This lies under this name from the begin of the run on.
+    pub(crate) fn begins_with(&mut self, name: &str, held: Held) {
+        self.kept.insert(name.to_string(), held);
+    }
+
+    /// What was saved last under each name under which something was saved since the last time (STORE-28).
+    pub(crate) fn news(&mut self) -> impl Iterator<Item = (&str, &Held)> {
+        let new = |saves: &mut Saves| std::mem::take(&mut saves.is_new);
+        self.saves.iter_mut().filter_map(move |(name, saves)| {
+            let is_new = new(saves);
+            let last = saves.all.last().filter(|_| is_new)?;
+            Some((name.as_str(), &last.held))
+        })
     }
 
     pub(crate) fn load(&self) -> Load {

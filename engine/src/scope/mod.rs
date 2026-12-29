@@ -28,6 +28,7 @@
 //! - [`port`]: `port`, and what goes in and out of an island (`61-ports`);
 //! - [`events`]: where a value is events (`61-ports`);
 //! - [`source`]: Controls and triggers, `control` and `fired?` (`72-sources`);
+//! - [`desk`]: `Presets`, `Cues` and `Bindings` (`99-cues`);
 //! - [`device`]: devices, the outputs for a picture, `ok?`, `ready?` and `age` (`86-devices`);
 //! - [`stored`]: `Stored`, `stored` and `Save` (`65-stored`);
 //! - [`stateful`]: the operators with state of the library, such as `rising` (`83-state-operators`);
@@ -50,6 +51,7 @@ mod collections;
 mod cond;
 mod definitions;
 mod defop;
+mod desk;
 mod device;
 mod draw;
 mod each;
@@ -64,6 +66,7 @@ mod gpu;
 mod identity;
 mod interface;
 mod island;
+mod lettering;
 mod library;
 pub(crate) mod matching;
 mod messages;
@@ -93,10 +96,8 @@ mod unknown;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
-use std::rc::Rc;
+use std::sync::Arc;
 
-use crate::calls;
-use crate::check::NON_FINITE;
 use crate::civil::{self, Dated, Language, ZoneReads};
 use crate::collection::{Operation, PoolKind};
 use crate::column::Names;
@@ -115,25 +116,27 @@ use crate::reading::{Edge, Filter};
 use crate::stateful::Stateful;
 use crate::text::{Part, Text};
 use crate::time::{Moment, Timed};
+use crate::typeface::Faces;
 use crate::{Finding, Size};
 use definitions::{Definitions, Meaning};
 use effect::Effects;
 use purity::Site;
 use record::Builder;
 
-pub(crate) use collections::{Kinds, kinds};
+pub(crate) use collections::{Kinds, kinds, sides_of_pools};
 pub(crate) use cond::Cases;
 pub(crate) use defop::{Declared, Defop};
 pub(crate) use device::{SOUND_TYPES, Status};
-pub(crate) use draw::{Drawing, FIELDS_OF_A_CAMERA, Geometry, Says};
+pub(crate) use draw::{Drawing, Draws, FIELDS_OF_A_CAMERA, Geometry, Says};
 pub(crate) use effect::top_of;
 pub(crate) use events::{Elsewhere, Shown};
 pub(crate) use gpu::{GpuBody, makes_a_collection, most};
 pub(crate) use interface::{Common, Interface, Variable};
+pub(crate) use lettering::{Lettering, Sets};
 pub(crate) use names::circles;
 pub(crate) use purity::MANY_FINDINGS;
 pub(crate) use raster::{OUTPUT_SIZE, SIGNATURES as RASTER_SIGNATURES};
-pub(crate) use record::{Defined, Parts, Spelled};
+pub(crate) use record::{Defined, Parts, Spelled, Spelling};
 pub(crate) use sequence::{Limited, Sequences, Waiting, What};
 pub(crate) use small::Small;
 pub(crate) use source::declared_name;
@@ -141,6 +144,17 @@ pub(crate) use states::{Line, Timing};
 pub(crate) use stay::{Stay, Stays, stays};
 pub(crate) use texel::{Dimensions, Holder};
 pub(crate) use timeline::{Reader, TimelineRead};
+
+/// The keywords that a form with this head knows, where the checker has a list of them.
+pub(crate) fn keywords(head: &str) -> Vec<&'static str> {
+    match head {
+        "defisland" => island::WORDS.iter().map(|of| of.0).collect(),
+        "Control" => source::WORDS.to_vec(),
+        "Stored" => stored::WORDS.to_vec(),
+        "pool" => collections::OF_A_POOL.to_vec(),
+        _ => Operation::of(head).map_or(Vec::new(), |of| of.options().to_vec()),
+    }
+}
 
 /// The names of the nineteen core forms, which no program binds (LET-10, STEP-01, STATES-01).
 pub(crate) const CORE_FORMS: [&str; 19] = [
@@ -220,8 +234,10 @@ pub(crate) const KERN_FORMS: [&str; 32] = [
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Hole {
     Anything,
-    /// The name of a record or a case, or a call of one: no function runs in it (INCR-20).
+    /// The name of a record, or a call of one: no function runs in it (INCR-20).
     Builder,
+    /// The same of a case, where no record and no operator has its name.
+    Case,
     /// The name of a `defop` with `:gpu` before its body (box `options`): nothing says what type it has, but each
     /// use of it is one of some type.
     Defop,
@@ -488,13 +504,15 @@ pub(crate) enum Role {
         options: Vec<(usize, usize)>,
     },
     /// A pool (COLL-14): the type of its values, none where no type stands there, how many places it has and
-    /// the function that fills them; and what else stands in it and is no word of the call.
+    /// the function that fills them; what else stands in it and is no word of the call; and on which side it lies, or
+    /// that a hole says it.
     Pool {
         of: Option<Declared>,
         capacity: usize,
         init: Option<usize>,
         beside: Vec<usize>,
         kind: PoolKind,
+        side: Kinds,
     },
     /// `(rel k)`: the size of reference times `k` (RASTER-18).
     Rel(usize),
@@ -532,8 +550,13 @@ pub(crate) enum Role {
     },
     /// `(anim-at a x)`: the key of an animation at a time (ANIM-07).
     AnimAt { anim: usize, time: usize },
-    /// `draw` or `draw-strokes` (DRAW-21, DRAW-54), also one that does not take what it is called with.
+    /// `draw`, `draw-strokes`, `draw-text` or `text` (DRAW-21, DRAW-54, LETTER-30, LETTER-41), also one that does not
+    /// take what it is called with.
     Draw(Drawing),
+    /// `(layout s …)` (LETTER-08).
+    Layout(Lettering),
+    /// `(hud b s)`: a picture and the text over it (LETTER-43).
+    Hud { picture: usize, text: usize },
     /// A call of a name of the library some of whose arguments have a name: all of them, in the order in which
     /// the name takes them ([`Head::Noise`](crate::library::Head::Noise)).
     Named {
@@ -594,20 +617,22 @@ pub(crate) enum Given {
     Of(Operation),
     /// The same for this operator with state.
     State(Stateful),
-    /// A pool of this type, which is written there. Where its options cannot be told apart, one may say that
-    /// it lies on the CPU.
+    /// A pool of this type, which is written there, and the side where it lies. Where its options cannot be told apart, one
+    /// may say that this is the CPU.
     Pool {
         of: Declared,
         written: Option<usize>,
-        on_the_gpu: bool,
+        side: Kinds,
         is_read: bool,
     },
     /// What this name of the library gives, and nobody knows of what.
     Generic(Generic),
     /// A camera (CAM-04).
     Camera,
-    /// A picture in colour (MATH-49).
+    /// A picture in colour (MATH-49, LETTER-43).
     Picture,
+    /// A text that is set (LETTER-08).
+    Layout,
     /// Nobody knows.
     Hole,
 }
@@ -639,6 +664,7 @@ impl Role {
                 | Role::Select(_)
                 | Role::Texel { .. }
                 | Role::Draw(_)
+                | Role::Hud { .. }
                 | Role::Grain { .. }
                 | Role::Miscalled {
                     gives: Given::Picture,
@@ -688,10 +714,20 @@ impl Role {
             | Role::Pool { .. }
             | Role::ForEach { .. }
             | Role::Merge(_)
+            | Role::Geometry { .. }
+            | Role::Fit { .. }
             | Role::Draw(_) => true,
-            // The model takes what makes an animation for small, against INCR-17 (#762).
-            Role::Geometry { of, .. } | Role::Fit { of, .. } => *of != Geometry::Anim,
             Role::Generic { of, .. } => of.goes_over_a_collection(),
+            _ => false,
+        }
+    }
+
+    /// Whether it makes, sets or reads a text, also of a time: none of these is small (`82-text`, `96-lettering`).
+    fn is_over_a_text(&self) -> bool {
+        match self {
+            Role::Text(_) | Role::Format(_) | Role::FormatTime { .. } => true,
+            Role::Layout(_) | Role::Hud { .. } => true,
+            Role::Dated(of) => of.reads_a_text(),
             _ => false,
         }
     }
@@ -719,8 +755,10 @@ pub(crate) struct Binding {
     /// Its `let`, the `fn` or `defop` whose parameter it is, the `for-each` whose binder, or the branch
     /// of a `match` or an `xfade`, the group or the line of a `states` whose pattern it stands in.
     form: usize,
-    /// A `prev` looks back at it: it has a cell.
+    /// A `prev` or a `readback` looks back at it: it has a cell.
     pub(crate) looked: bool,
+    /// A `prev` does: so it shows what its cell holds after the tick (FINITE-16).
+    pub(crate) shows_its_cell: bool,
     /// Its expression; for a parameter or a name in a pattern its leaf, which gets its value.
     pub(crate) expression: usize,
     /// What it reads: its expression, or for a name in a pattern the value that is matched, in a `states` that form.
@@ -774,8 +812,11 @@ pub(crate) struct Scoped {
     pub(crate) on_circle: Vec<bool>,
     /// The findings that need no types.
     pub(crate) findings: Vec<Finding>,
-    /// The forms that take a size of reference where nobody says one.
+    /// The forms that take a size of reference where nobody says one, and whether an output of `main` would.
     pub(crate) unmeasured: Vec<usize>,
+    pub(crate) lacks_an_output: bool,
+    /// The holes that may become an effect (FIND-17).
+    pub(crate) may_act: Vec<usize>,
     /// The findings that come from the types that the definitions name, each with its line.
     pub(crate) of_types: Vec<(&'static str, u32)>,
     /// For the expression of a binding, whether it is computed with its `let` although no one may
@@ -807,6 +848,8 @@ pub(crate) struct Scoped {
     /// The nodes where a definition that is like a hole is meant, and the calls of one, each with whether another
     /// definition has the name too (TYPE-33).
     of_holes: HashMap<usize, bool>,
+    /// For such a node the operators or methods to which the model follows it, where there is one.
+    followed: HashMap<usize, Vec<usize>>,
     /// Each form that stands for another tree: `cond`, `hold-when`, and `prev` with `:reset`. As long as there is one,
     /// nothing else here says anything ([`Tree::rewritten`]).
     pub(crate) rewrites: HashSet<usize>,
@@ -827,8 +870,8 @@ pub(crate) struct Scoped {
     /// For each node the place after the last node in it: the nodes are numbered in reading
     /// order, so what lies in a node is a range.
     pub(crate) ends: Vec<usize>,
-    /// For the expression of a binding with a cell, the leaf of its name.
-    cell_names: Vec<Option<usize>>,
+    /// For the expression of a binding with a cell, the leaf of its name, and whether it shows what that holds.
+    cell_names: Vec<Option<(usize, bool)>>,
     /// Each `states` whose time a `(state-time)` says.
     pub(crate) timed: HashSet<usize>,
     /// For each `for-each`, whether its elements have state; empty where there is none.
@@ -863,15 +906,27 @@ pub(crate) struct Scoped {
     pub(crate) makes_ids: bool,
     /// The nodes that read the time zone of the computer, as only their types say.
     zone_reads: ZoneReads,
+    /// The calls that name a `Font`, each with the number of that among the devices, where it is one (LETTER-06).
+    pub(crate) fonts: HashMap<usize, Option<usize>>,
+    /// The fonts that whoever runs the program has.
+    pub(crate) faces: Faces,
+    /// The type of the value that stands behind the program, where the place for which it is computed says it.
+    pub(crate) of_a_value: Option<Declared>,
     /// The size of the device `main` writes to (RASTER-16).
     pub(crate) size: Size,
     /// What each `generate` computes with, behind the names that stand for it.
     pub(crate) delegates: HashSet<usize>,
-    /// For each node whether it stands in a body that is written to compute on the GPU; empty where there is
+    /// For each node whether it stands in a body that is written to compute on the GPU, or may; empty where there is
     /// none.
-    in_written_bodies: Vec<bool>,
-    /// Each `prev` that looks back at a name that no form of the program binds: its cell belongs to nothing
-    /// here.
+    may_be_on_the_gpu: Vec<bool>,
+    /// The pools on the GPU over which a `for-each` runs and that have no type, as their name is wrong itself, where only
+    /// more than the name shows the side: the model takes these for pools on the CPU (#1016).
+    pub(crate) missed_pools: HashSet<usize>,
+    /// What each `for-each` goes over of which the text alone does not say whether its body computes on the GPU, with the
+    /// nodes of that body. One over a pool there or here, or over a list, is not among them.
+    pub(crate) unsure_loops: Vec<(usize, Range<usize>)>,
+    /// Each `prev` that looks back at a name that no form of the program binds, whose cell belongs to nothing here, or at a
+    /// hole: it has no cell and gives its first value (HOLE-04). A `readback` has its cell where it stands (GPU-54).
     pub(crate) unbound: HashSet<usize>,
     /// For each `readback` with a `:scale`, the number behind it.
     pub(crate) scales: HashMap<usize, usize>,
@@ -910,6 +965,36 @@ impl Scoped {
         let is_a_beat = matches!(self.roles[node], Role::Pulse { .. }) && tree.leaf(node).is_some();
         let form = tree.parent(node).filter(|_| is_a_beat);
         tree.nodes()[form.unwrap_or(node)].line
+    }
+
+    /// The holes whose content may name this function (FIND-17): a `defop` or a method from anywhere, a `fn` by the name
+    /// that a `let` binds to it, in that `let`.
+    pub(crate) fn naming_holes(&self, function: usize) -> impl Iterator<Item = usize> {
+        let scope = match self.roles[function] {
+            Role::Fn { .. } => {
+                let mut bindings = self.bindings.iter();
+                let bound =
+                    bindings.find(|of| of.expression == function && self.roles[of.form].is_let());
+                bound.map(|of| of.form..self.ends[of.form])
+            }
+            _ => Some(0..self.roles.len()),
+        };
+        let holes = scope.map(|scope| self.blanks.range(scope).copied());
+        holes.into_iter().flatten()
+    }
+
+    /// The `fn`s and the `defop`s around a node.
+    pub(crate) fn functions_around(
+        &self,
+        tree: &Tree<'_>,
+        node: usize,
+    ) -> impl Iterator<Item = usize> {
+        let around = std::iter::successors(tree.parent(node), |&k| tree.parent(k));
+        around.filter(|&k| match self.roles[k] {
+            Role::Fn { .. } => true,
+            Role::Defop(_) => tree.head(k) == Some("defop"),
+            _ => false,
+        })
     }
 
     /// The node of what a `prev` or a `readback` looks back at.
@@ -969,12 +1054,12 @@ impl Scoped {
 
     /// Takes over the names of the types that the programs before it define alike, so that a value of
     /// one is a value of the other, and adds those that none of them has.
-    pub(crate) fn name_as(&mut self, before: &mut Vec<Rc<Names>>) {
+    pub(crate) fn name_as(&mut self, before: &mut Vec<Arc<Names>>) {
         let mut own = Vec::new();
         for of in &mut self.types {
             match before.iter().find(|&names| *names == of.names) {
-                Some(names) => of.names = Rc::clone(names),
-                None => own.push(Rc::clone(&of.names)),
+                Some(names) => of.names = Arc::clone(names),
+                None => own.push(Arc::clone(&of.names)),
             }
         }
         before.append(&mut own);
@@ -1041,6 +1126,17 @@ impl Scoped {
         self.of_holes.get(&node) == Some(&true)
     }
 
+    /// The operators or methods, by their number, to which the model follows the name of a definition that is like a hole
+    /// here; none where it follows it to none. No rule says that it leads there (TYPE-33, FIND-12).
+    pub(crate) fn followed_by_the_model(&self, node: usize) -> &[usize] {
+        self.followed.get(&node).map_or(&[], Vec::as_slice)
+    }
+
+    /// Whether the model follows such a name anywhere.
+    pub(crate) fn is_one_followed_by_the_model(&self) -> bool {
+        !self.followed.is_empty()
+    }
+
     /// Whether a `_` stands here that is a hole, or a call with one at its head (HOLE-01, HOLE-03).
     pub(crate) fn is_a_written_hole(&self, tree: &Tree<'_>, node: usize) -> bool {
         let text = tree.leaf(node).or_else(|| tree.head(node));
@@ -1048,10 +1144,27 @@ impl Scoped {
             && text.is_some_and(|text| leaf::kind(text) == Kind::Blank)
     }
 
-    /// Whether the node stands under `:init` in the head of an island.
+    /// Whether a hole stands here, or a form that is not written as it must be, which is like one (FIND-12, PREV-16).
+    pub(crate) fn is_unfinished(&self, tree: &Tree<'_>, node: usize) -> bool {
+        match self.roles[node] {
+            Role::Apart(_) => tree.leaf(node).is_none(),
+            Role::Hole { .. } => self.is_a_written_hole(tree, node),
+            Role::Prev { start: None, .. } => tree.head(node) == Some("prev"),
+            _ => self.miswritten.contains(&node),
+        }
+    }
+
+    /// Whether the node stands under `:init` or behind `:size` in the head of an island.
     pub(crate) fn is_in_a_head(&self, node: usize) -> bool {
-        let init = self.outside.head_at(node);
-        init.is_some_and(|init| node < self.ends[init])
+        let expression = self.outside.head_at(node);
+        expression.is_some_and(|of| node < self.ends[of])
+    }
+
+    /// Whether the node stands behind `:size` at the head of an island, where the checker of the model does not look at
+    /// the types (#1068).
+    pub(crate) fn is_in_a_size(&self, node: usize) -> bool {
+        let mut sizes = self.outside.islands.iter().filter_map(|of| of.size);
+        sizes.any(|of| (of..self.ends[of]).contains(&node))
     }
 
     /// Whether the node is the default of a parameter, which stands in the definition and not in
@@ -1074,7 +1187,13 @@ impl Scoped {
     /// The place of the cell that the value of this expression goes into: the name it is bound
     /// to, where a `prev` looks back at that name.
     pub(crate) fn cell_of(&self, expression: usize) -> Option<usize> {
-        self.cell_names[expression]
+        self.cell_names[expression].map(|(name, _)| name)
+    }
+
+    /// The same where the name shows what its cell holds after the tick (FINITE-16).
+    pub(crate) fn shown_cell_of(&self, expression: usize) -> Option<usize> {
+        let of = self.cell_names[expression];
+        of.filter(|&(_, shows)| shows).map(|(name, _)| name)
     }
 }
 
@@ -1328,9 +1447,11 @@ impl<'t, 'a> Walk<'t, 'a> {
             Kind::Name => {}
             // A field path at the head is no name that a `let` binds (20-expressions).
             Kind::FieldPath => return self.nobody_knows(node, part::UNKNOWN),
-            // What stands behind a hole is read for itself (HOLE-03).
+            // What stands behind a hole is read for itself (HOLE-03). The bare name of a type or of a case is no fault
+            // there: a name such as `list` may still come at the head, which takes it as it stands (FIND-17).
             Kind::Blank => {
-                let args = children[1..].to_vec();
+                let args = children[1..].iter().copied();
+                let args: Vec<usize> = args.filter(|&k| !self.is_a_bare_builder(k)).collect();
                 self.out.blanks.insert(children[0]);
                 self.under_a_hole(node);
                 self.children(node, &args, context);
@@ -1415,9 +1536,11 @@ impl<'t, 'a> Walk<'t, 'a> {
             "rel" | "vox" | "pixels" | "size-of" | "generate" | "fill" | "select" | "texel"
             | "sample" => self.raster_form(node, head, children, context),
             "camera" | "curve" | "mesh" | "fit-curve" | "draw" | "draw-strokes" | "anim"
-            | "anim-at" | "fit-anim" => {
+            | "anim-at" | "fit-anim" | "draw-text" | "text" => {
                 self.drawing_form(node, head, children, context);
             }
+            "layout" => self.layout_form(node, children, context),
+            "hud" => self.hud_form(node, children, context),
             _ if let Some(of) = Noise::of(head) => self.noise_call(node, of, children, context),
             "pose" | "project" => self.pose_call(node, head, children, context),
             _ if let Some(of) = self.record_of_the_library(head) => {
@@ -1458,9 +1581,10 @@ impl<'t, 'a> Walk<'t, 'a> {
             }
             "stored" => self.stored_call(node, children),
             "Save" => self.save_call(node, children, context),
+            crate::moved::MOVED => self.broken(node, "E-FORM-04", &[], Context::default()),
             // They are declarations on the top level alone.
             "Stored" => self.stored_elsewhere(node, children),
-            _ if source::is_source(head) || part::of_declaration(head).is_some() => {
+            _ if source::is_source(head) => {
                 // What stands behind the `:else` of a file is an expression, also here (FILE-41).
                 let is_a_file =
                     crate::device::Kind::of(head).is_some_and(crate::device::Kind::has_a_path);
@@ -1523,6 +1647,8 @@ impl<'t, 'a> Walk<'t, 'a> {
             },
             Kind::Blank => {
                 self.out.blanks.insert(node);
+                let place = self.place(node);
+                self.out.effects.holes.push(place);
                 self.under_a_hole(node);
                 return self.no_value(node);
             }
@@ -1532,10 +1658,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.found("E-BLATT-01", self.line(node));
                 return self.apart(node, &[], context);
             }
-            kind => {
-                if kind == Kind::Number && leaf::is_beyond_a_float(text) {
-                    self.open_at(node, NON_FINITE);
-                }
+            _ => {
                 self.out.roles[node] = Role::Literal;
                 return self.out.order.push(node);
             }
@@ -1548,12 +1671,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             Some(&meaning) => self.meant(node, meaning, &[], context),
             None if module::is_prefixed(name) => self.apart(node, &[], context),
             // REC-16 for the cases and the records of the library that it has as a program would, too.
-            None if name == "Error"
-                || civil::weekday(name).is_some()
-                || case_of_a_note(name).is_some()
-                || Input::record(name).is_some()
-                || Generic::of(name).is_some_and(|of| of.case().is_some()) =>
-            {
+            None if is_built_by_the_library(name) => {
                 self.out.roles[node] = Role::BareBuilder;
                 self.out.order.push(node);
             }
@@ -1563,8 +1681,17 @@ impl<'t, 'a> Walk<'t, 'a> {
     }
 }
 
+/// Whether the library has a record or a case with this name.
+fn is_built_by_the_library(name: &str) -> bool {
+    name == "Error"
+        || civil::weekday(name).is_some()
+        || case_of_a_note(name).is_some()
+        || Input::record(name).is_some()
+        || Generic::of(name).is_some_and(|of| of.case().is_some())
+}
+
 /// The name before the first point of a field path (LET-07); none where no name stands there.
-fn name_before(path: &str) -> Option<&str> {
+pub(crate) fn name_before(path: &str) -> Option<&str> {
     let before = path.split('.').next().unwrap_or("");
     (!before.is_empty() && leaf::kind(before) == Kind::Name).then_some(before)
 }
@@ -1649,6 +1776,8 @@ impl<'t, 'a> Walk<'t, 'a> {
                 on_circle: Vec::new(),
                 findings: Vec::new(),
                 unmeasured: Vec::new(),
+                lacks_an_output: false,
+                may_act: Vec::new(),
                 of_types: Vec::new(),
                 texels: Vec::new(),
                 vertices: Vec::new(),
@@ -1667,6 +1796,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 of_any_type: HashSet::new(),
                 holes: HashSet::new(),
                 of_holes: HashMap::new(),
+                followed: HashMap::new(),
                 rewrites: HashSet::new(),
                 misread: None,
                 chains: Vec::new(),
@@ -1688,10 +1818,13 @@ impl<'t, 'a> Walk<'t, 'a> {
                 sites: HashMap::new(),
                 makes_ids: false,
                 zone_reads: ZoneReads::new(),
+                fonts: HashMap::new(),
                 defaults: HashSet::new(),
                 size,
                 delegates: HashSet::new(),
-                in_written_bodies: Vec::new(),
+                may_be_on_the_gpu: Vec::new(),
+                missed_pools: HashSet::new(),
+                unsure_loops: Vec::new(),
                 scales: HashMap::new(),
                 resizes: HashMap::new(),
                 blanks: BTreeSet::new(),
@@ -1707,6 +1840,8 @@ impl<'t, 'a> Walk<'t, 'a> {
                 equalities: Vec::new(),
                 binds_values: false,
                 versions: false,
+                faces: Faces::default(),
+                of_a_value: None,
                 sequences: Sequences::default(),
             },
             frames: Vec::new(),
@@ -1752,6 +1887,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     fn after(mut self) -> Scoped {
         let (tree, modules) = (self.tree, self.modules);
         self.names_of_definitions();
+        self.what_the_model_follows();
         self.types_of_texels();
         self.circles();
         self.purity();
@@ -1767,6 +1903,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.stateful_in_branches();
         self.readers();
         self.sources();
+        self.desk();
         self.devices();
         self.types_at_devices();
         self.holes_in_declarations();
@@ -1775,14 +1912,13 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.of_modules();
         self.effects();
         let mut out = self.out;
-        calls::add(tree, &mut out);
         time::add(tree, &mut out);
         identity::add(tree, modules, &mut out);
         messages::add(tree, &mut out);
         out.eager = eager::eager(tree, &out);
         out.captures = function::captures(&out);
         for binding in out.bindings.iter().filter(|binding| binding.looked) {
-            out.cell_names[binding.expression] = Some(binding.name);
+            out.cell_names[binding.expression] = Some((binding.name, binding.shows_its_cell));
         }
         out
     }

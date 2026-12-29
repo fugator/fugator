@@ -64,7 +64,7 @@ impl Message {
                 },
                 Argument::Single(x) if x.is_finite() => ('f', x.to_be_bytes().to_vec()),
                 Argument::Double(x) if x.is_finite() => ('d', x.to_be_bytes().to_vec()),
-                // DEVICE-99. A program stops where it computes one.
+                // DEVICE-99.
                 Argument::Single(_) | Argument::Double(_) => {
                     return Err("a number in it is not finite");
                 }

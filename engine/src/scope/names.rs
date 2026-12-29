@@ -285,6 +285,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 reads: expression,
                 form: node,
                 looked: false,
+                shows_its_cell: false,
             });
             contexts[pair].owner = Some(binding);
             names.push(binding);
@@ -382,6 +383,19 @@ impl<'t, 'a> Walk<'t, 'a> {
             body: body.to_vec(),
         };
         self.children(node, body, context);
+    }
+}
+
+impl Scoped {
+    /// For each name whether its form binds it twice (E-NAME-02).
+    pub(crate) fn bound_twice(&self, tree: &Tree<'_>) -> Vec<bool> {
+        let place = |of: &Binding| (of.form(), tree.leaf(of.name).unwrap_or(""));
+        let mut counts: HashMap<(usize, &str), u32> = HashMap::new();
+        for of in &self.bindings {
+            *counts.entry(place(of)).or_insert(0) += 1;
+        }
+        let bindings = self.bindings.iter();
+        bindings.map(|of| counts[&place(of)] > 1).collect()
     }
 }
 

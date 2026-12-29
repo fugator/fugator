@@ -12,7 +12,8 @@ use std::time::{Duration, Instant};
 
 use fugator::Size;
 use fugator::command::{
-    Changed, Opened, Opens, Performance, Shown, Told, computes, in_short, perform_and_look,
+    Changed, ENDED, Opened, Opens, Performance, Shown, Taken, Told, computes, in_short,
+    perform_and_look,
 };
 use fugator::files::{Record, Watched};
 use fugator::keys::{Keyboard, Stroke};
@@ -22,6 +23,7 @@ use fugator::mode::Mode;
 use fugator::picture::Picture;
 use fugator::play::Seen;
 use fugator::project::Project;
+use fugator::touch::{TouchScreen, Touched};
 use fugator::wall::{Outputs, Wall};
 
 use crate::report;
@@ -76,7 +78,7 @@ pub struct Latest {
     /// Its number, counted from 1.
     pub number: usize,
     pub shown: Shown,
-    /// None where its value is no picture.
+    /// None where its value is no picture. While `Panic` is on it is the one that would be seen without.
     pub picture: Option<Picture>,
     /// How large the picture is that is to be seen with it: its own, or what the output for the picture shows without one.
     /// None where its value is to be seen.
@@ -94,6 +96,7 @@ pub struct Performer {
     lines: Sender<Result<String, String>>,
     changes: Sender<Changed>,
     keyboard: Keyboard,
+    touch_screen: TouchScreen,
     news: Receiver<News>,
     latest: Arc<Mutex<Option<Latest>>>,
     wall: Arc<Mutex<Wall>>,
@@ -128,6 +131,7 @@ impl Performer {
         let is_over = Arc::new(AtomicBool::new(false));
         watched.tells(changes.clone(), call.confirm);
         let keyboard = Keyboard::default();
+        let touch_screen = TouchScreen::default();
         let stage = Stage {
             call: call.clone(),
             parts,
@@ -135,6 +139,7 @@ impl Performer {
             lines: lines_in,
             changes: changes_in,
             keyboard: keyboard.clone(),
+            touch_screen: touch_screen.clone(),
             news: news_out,
             latest: Arc::clone(&latest),
             wall: Arc::clone(&wall),
@@ -148,6 +153,7 @@ impl Performer {
             lines,
             changes,
             keyboard,
+            touch_screen,
             news,
             latest,
             wall,
@@ -166,6 +172,16 @@ impl Performer {
     /// Lets a key do this. Says whether a `Keyboard` of the program hears it.
     pub fn is_struck(&self, stroke: Stroke) -> bool {
         self.keyboard.is_struck(stroke)
+    }
+
+    /// Lets a finger do this. Says whether a `Touch` of the program hears it.
+    pub fn is_touched(&self, touched: Touched) -> bool {
+        self.touch_screen.is_touched(touched)
+    }
+
+    /// The name of the output whose picture is to be seen; none before the first picture.
+    pub fn output(&self) -> Option<String> {
+        held(&self.wall).output().map(str::to_string)
     }
 
     /// Lets the version come that waits because something would get lost.
@@ -225,6 +241,7 @@ struct Stage {
     lines: Receiver<Result<String, String>>,
     changes: Receiver<Changed>,
     keyboard: Keyboard,
+    touch_screen: TouchScreen,
     news: Sender<News>,
     latest: Arc<Mutex<Option<Latest>>>,
     wall: Arc<Mutex<Wall>>,
@@ -245,6 +262,7 @@ impl Stage {
             self.begins_anew.store(false, Ordering::Relaxed);
             self.tell(News::Begins(project.clone()));
             project = project.with_keyboard(Some(self.keyboard.clone()));
+            project = project.with_touch_screen(Some(self.touch_screen.clone()));
             project = project.with_lighting(Some(self.lighting.clone()));
             // Whatever breaks down in the engine, the window stays, and the program can begin anew.
             let performance = AssertUnwindSafe(|| {
@@ -279,19 +297,19 @@ impl Stage {
             lines: &self.lines,
             writes: true,
             changes: Some(&self.changes),
+            confirm: self.call.confirm,
         };
         let taken = RefCell::new(None);
-        let mut keep = |_, picture| {
-            taken.replace(Some(picture));
+        let mut keep = |_, picture: Taken| {
+            taken.replace(Some(picture.given()));
             Ok(None)
         };
         let looked = RefCell::new(Arc::<Seen>::default());
         let mut look = |seen: Seen| drop(looked.replace(Arc::new(seen)));
         let mut lateness = 0;
         let mut hear = |of: Told| {
-            if let Some(record) = &mut record {
-                record.hear(&of)?;
-            }
+            let lost = record.as_mut().map(|record| record.hear(&of));
+            let lost = lost.transpose()?.flatten();
             match of {
                 Told::Tick {
                     number,
@@ -301,6 +319,7 @@ impl Stage {
                     lateness += usize::from(late.is_some());
                     let picture = taken.take();
                     let mut wall = held(&self.wall);
+                    wall.is_put_out(shown.is_dark);
                     if let Some((output, picture)) = shown.given.as_ref().zip(picture.clone()) {
                         wall.takes(output, picture, Instant::now());
                     }
@@ -323,6 +342,10 @@ impl Stage {
                     (self.wake)();
                 }
                 told => {
+                    if matches!(&told, Told::Kept { reason, .. } if reason.says == ENDED) {
+                        // It is what the files say now, and nobody else knows of it any more.
+                        self.begins_anew.store(true, Ordering::Relaxed);
+                    }
                     let version = match &told {
                         Told::Begins => {
                             held(&self.wall).begins(Instant::now());
@@ -336,6 +359,9 @@ impl Stage {
                         self.has(&version);
                     }
                 }
+            }
+            if let Some(lost) = lost {
+                self.tell(News::Told(lost));
             }
             match self.is_over() {
                 true => Err("the window is closed".to_string()),

@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use egui::epaint::{ClippedPrimitive, ImageData, ImageDelta, Mesh, Primitive};
 use egui::{TextureFilter, TextureId, TexturesDelta};
+use fugator::line::aside;
 use fugator::picture::Picture;
 
 use crate::light::{Light, filled};
@@ -52,7 +53,7 @@ pub fn is_lost(device: &wgpu::Device) -> Arc<AtomicBool> {
     let lost = Arc::clone(&is_lost);
     device.set_device_lost_callback(move |reason, why| {
         if reason != wgpu::DeviceLostReason::Destroyed {
-            eprintln!("lost     the GPU for the window: {why}");
+            aside(&format!("lost     the GPU for the window: {why}\n"));
         }
         lost.store(true, Ordering::Relaxed);
     });

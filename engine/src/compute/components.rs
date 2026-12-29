@@ -1,18 +1,23 @@
 //! What the names of the library give that go over all the components of a vector: `dot`, `cross`, `length`,
-//! `distance` and `normalize`; and the colours that `rgb` and `rgba` build (`73-library`, `79-poses`). What
-//! the operators give component by component is in `compute/operators.rs`.
+//! `distance` and `normalize`; the colours that `rgb` and `rgba` build (`73-library`, `79-poses`); and the
+//! samples that `stereo` and `pan` give (`97-stereo`). What the operators give component by component is in
+//! `compute/operators.rs`.
 //!
 //! A vector and a colour are records of their components, so each step here runs over the values of one
 //! component in a row. In a kernel each component has steps of its own.
 
+use std::rc::Rc;
+
 use super::held::{Held, What};
-use super::kernel::Builder;
+use super::kernel::{Builder, NO_KERNEL};
 use super::operators::zip;
+use crate::Voice;
 use crate::arithmetic;
 use crate::column::Data;
 use crate::kernel::{Scalar, Step};
 use crate::library::{Head, Vector};
 use crate::op::Op;
+use crate::pan;
 use crate::row::Row;
 
 /// What such a name gives, lane by lane; a lane that does not compute keeps a value of no meaning.
@@ -28,10 +33,7 @@ pub(super) fn over_all(head: Head, args: &[&Data], lanes: usize) -> Data {
         }
         (Head::Cross, [a, b]) => (Vector::VEC3, cross(a.fields(), b.fields())),
         (Head::Normalize, [v]) => {
-            let of = Vector {
-                of_int: false,
-                count: v.fields().len(),
-            };
+            let of = Vector::new(false, v.fields().len());
             (of, normalized(v.fields()))
         }
         // LIB-41, RASTER-53.
@@ -47,6 +49,11 @@ pub(super) fn over_all(head: Head, args: &[&Data], lanes: usize) -> Data {
             channels.push(Data::clone(a));
             (Vector::COLOR, channels)
         }
+        // LETTER-27.
+        (Head::Extent, [Data::Layout(texts)]) => {
+            let side = |k: usize| Data::Float(texts.iter().map(|text| text.extent[k]).collect());
+            (Vector::VEC2, vec![side(0), side(1)])
+        }
         // DRAW-05: what lies above, and of what lies below as much as shows through, each step rounded.
         (Head::Over, [below, above]) => {
             let (below, above) = (below.fields(), above.fields());
@@ -58,9 +65,45 @@ pub(super) fn over_all(head: Head, args: &[&Data], lanes: usize) -> Data {
                 .map(|(below, above)| over(Op::Add, above, &over(Op::Multiply, below, &through)));
             (Vector::COLOR, mixed.collect())
         }
+        // STEREO-57.
+        (Head::Stereo, [l, r]) => (Vector::STEREO, vec![Data::clone(l), Data::clone(r)]),
+        (Head::Pan, [Data::Audio(sounds), Data::Float(places)]) => {
+            return Data::Audio(sounds.iter().zip(&**places).map(put_at).collect());
+        }
+        (Head::Pan, [x, Data::Float(places)]) => (Vector::STEREO, side_by_side(x, places)),
         _ => unreachable!("the checker gives each of these names its arguments"),
     };
     Data::record(&of.names(), components, lanes)
+}
+
+/// Each voice of a sound at this place, too (STEREO-52).
+fn put_at((voices, &place): (&Rc<[Voice]>, &f32)) -> Rc<[Voice]> {
+    let voices = voices.iter().map(|voice| {
+        let mut voice = voice.clone();
+        voice.places.push(pan::on_the_line(place));
+        voice
+    });
+    voices.collect()
+}
+
+/// The left and the right of what `pan` gives for a sample of one channel or of two (STEREO-60).
+fn side_by_side(x: &Data, places: &[f32]) -> Vec<Data> {
+    let channel = |of: &'_ Data| match of {
+        Data::Float(values) => values.clone(),
+        _ => unreachable!("the checker saw a sample"),
+    };
+    let sides = |of: &mut dyn FnMut(usize, f32) -> [f32; 2]| {
+        let sides: Vec<[f32; 2]> = places.iter().enumerate().map(|(k, &p)| of(k, p)).collect();
+        [0, 1].map(|side| Data::Float(sides.iter().map(|of| of[side]).collect()))
+    };
+    let sides = match x {
+        Data::Float(x) => sides(&mut |lane, p| pan::of_one(p).map(|factor| x[lane] * factor)),
+        _ => {
+            let (left, right) = (channel(&x.fields()[0]), channel(&x.fields()[1]));
+            sides(&mut |lane, p| pan::side_by_side([left[lane], right[lane]], pan::of_two(p)))
+        }
+    };
+    sides.to_vec()
 }
 
 /// `+`, `-` or `*` over the values of two components.
@@ -103,13 +146,11 @@ fn length(v: &[Data]) -> Row<f32> {
     }
 }
 
-/// Each component divided by the length (LIB-39). Where that is not finite, no component is: the quotient
-/// alone would come back into the finite numbers, and no rule says what the program gives.
+/// Each component divided by the length (LIB-39).
 fn normalized(v: &[Data]) -> Vec<Data> {
     let length = length(v);
-    let divided = |x: f32, n: f32| if n.is_finite() { x / n } else { f32::NAN };
     let components = v.iter().map(|component| match component {
-        Data::Float(values) => Data::Float(zip(values, &length, divided)),
+        Data::Float(values) => Data::Float(zip(values, &length, |x, n| x / n)),
         _ => unreachable!("the checker gives normalize only vectors of Float"),
     });
     components.collect()
@@ -173,6 +214,8 @@ impl Builder<'_, '_, '_, '_> {
                 }
                 self.record(Vector::COLOR.names(), channels)
             }
+            (Head::Stereo, _) => self.record(Vector::STEREO.names(), args.to_vec()),
+            (Head::Pan, _) => Err(NO_KERNEL),
             _ => {
                 let mut channels = args.to_vec();
                 channels.push(self.value(Step::Literal(Scalar::Float(1.0)))?);
@@ -214,10 +257,7 @@ mod tests {
     }
 
     fn vector(components: &[[f32; LANES]]) -> Data {
-        let of = Vector {
-            of_int: false,
-            count: components.len(),
-        };
+        let of = Vector::new(false, components.len());
         let components = components.iter().copied().map(column).collect();
         Data::record(&of.names(), components, LANES)
     }
@@ -270,16 +310,18 @@ mod tests {
         }
     }
 
-    /// LIB-39: a length beyond the finite numbers leaves no component that is one, or the engine would give
-    /// a value where the model gives none.
+    /// LIB-39 with NUM-22: each component is divided for itself, so a vector of zeros has NaN in each, and one whose
+    /// length leaves the finite numbers zeros.
     #[test]
-    fn no_vector_without_a_finite_length_has_a_direction() {
-        for x in [1.0e30, 0.0] {
+    fn a_vector_without_a_finite_length_is_divided_as_well() {
+        let components = |x: f32| {
             let v = vector(&[[x; LANES], [0.0; LANES]]);
-            for component in over_all(Head::Normalize, &[&v], LANES).fields() {
-                assert!(values(component).iter().all(|x| !x.is_finite()));
-            }
-        }
+            let direction = over_all(Head::Normalize, &[&v], LANES);
+            let parts = direction.fields().iter().map(values);
+            parts.map(<[f32]>::to_vec).collect::<Vec<_>>()
+        };
+        assert!(components(0.0).concat().iter().all(|x| x.is_nan()));
+        assert!(components(1.0e30).concat().iter().all(|x| *x == 0.0));
     }
 
     /// POSE-01: it stands upright on both, and the other way round it is its negative.

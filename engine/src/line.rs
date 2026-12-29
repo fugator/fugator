@@ -5,6 +5,7 @@
 //! `mcp`: both for whoever speaks MCP, such as a language model.
 //! `graph`: the graph of a program, drawn from its text.
 
+use std::cell::Cell;
 use std::io::{self, BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -14,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use crate::command::{
     Answer, At, CONFIRM, Changed, Gap, Keep, LOSS, Opens, Performance, Placed, Reason, Rehearsal,
-    Shown, State, Told, as_text, computes, in_short, perform, rehearse,
+    Shown, State, Taken, Told, as_text, computes, in_short, perform, rehearse,
 };
 use crate::files::{Record, Root, Watched, gathered, told};
 use crate::graph::draw;
@@ -22,7 +23,6 @@ use crate::kernel::Device;
 use crate::mcp::{Apart, Server};
 use crate::media::Media;
 use crate::mode::Mode;
-use crate::picture::Picture;
 use crate::project::{File, Project};
 use crate::{Size, Value};
 
@@ -30,17 +30,19 @@ use crate::{Size, Value};
 const USAGE: &str = "\
 usage: fugator run PROGRAM [FILE | FOLDER]... [--ticks N] [--size WxH] [--pictures FOLDER] [--json]
        fugator play PROGRAM [FILE | FOLDER]... [--ticks N] [--size WxH] [--pictures FOLDER] [--json]
-                    [--record FILE] [--confirm] [--mode MODE]
+                    [--record FILE] [--confirm] [--quiet] [--mode MODE]
        fugator mcp [FOLDER]
        fugator graph PROGRAM [GRAPH]
 
   run                computes a program as fast as it goes; what happens outside, its lines ;; @ say
   play               lets it run on in time; what happens outside comes in on standard input, one
-                     line each: a Control with its value, as in speed 1.5, or a trigger; it opens
-                     the devices OscIn, OscOut and DmxOut of the program on the network and Serial
-                     at its port, and reads and writes its files (File, CsvLog, Folder), which lie
-                     beside it; when the program or a module is saved, it goes on as the new one,
-                     with what it holds; the line ;; end ends it
+                     line each: a Control with its value, as in speed 1.5, a trigger, a cue, the
+                     next one of a list as in (Go main) or this one as in (Go main :cue 3), a key
+                     as in Desk (key :space), or (Panic); it opens the devices OscIn, OscOut and
+                     DmxOut of the program on the network and Serial at its port, and reads and
+                     writes its files (File, CsvLog, Folder), which lie beside it; when the
+                     program or a module is saved, it goes on as the new one, with what it holds;
+                     the line ;; end ends it
   mcp                does both for a client that speaks MCP on standard input and output; the
                      client can name the files of the folder
   graph              draws the nodes and wires of a program beside its text, without computing it
@@ -55,6 +57,7 @@ usage: fugator run PROGRAM [FILE | FOLDER]... [--ticks N] [--size WxH] [--pictur
   --record FILE      writes the program and what came in to a new file, which run computes again
   --confirm          lets go what a new program has no place for; without it such a program waits
                      until the line ;; confirm comes in
+  --quiet            leaves out the ticks, but for data on one that is late or lacks its picture
   --mode MODE        develop, rehearsal, show or installation, else develop; only in develop something
                      may go out that hangs on a hole _ or on a match or an xfade that lacks a case, and
                      in the last two only a file with :watch true is read anew when it changes
@@ -62,7 +65,7 @@ usage: fugator run PROGRAM [FILE | FOLDER]... [--ticks N] [--size WxH] [--pictur
 MEDIA
 
 It ends with 0, with 1 where the program has an error or the engine stops at it, and with 2 where it cannot
-do what it was called for.";
+do what it was called for; play does so at the end of a show of which it could not write everything.";
 
 /// How long a call over MCP may take: a rehearsal begins no further tick after two thirds of it.
 const PATIENCE: Duration = Duration::from_secs(30);
@@ -74,7 +77,7 @@ pub struct Engine {
     pub name: &'static str,
     /// Where its rasters and pools compute; without it on the CPU.
     pub device: Option<Opens>,
-    /// What reads its pictures, films and sounds and plays its sound; without it nothing does.
+    /// What reads its pictures, films, sounds and fonts and plays its sound; without it nothing does.
     pub media: Option<fn() -> Arc<dyn Media>>,
 }
 
@@ -94,7 +97,7 @@ impl Engine {
             Ok(true) => ExitCode::SUCCESS,
             Ok(false) => ExitCode::from(1),
             Err(problem) => {
-                eprintln!("{problem}");
+                aside(&format!("{problem}\n"));
                 ExitCode::from(2)
             }
         }
@@ -103,7 +106,7 @@ impl Engine {
     fn usage(self) -> String {
         let media = self.media.map(|media| media().about());
         let media = media.unwrap_or(
-            "Pictures, films and sounds (Image, Images, Video, Sound) are not read here, and no sound is played.",
+            "Pictures, films, sounds and fonts (Image, Images, Video, Sound, Font) are not read here, and no sound is played.",
         );
         let usage = USAGE.replace("fugator", self.name);
         usage.replace("MEDIA", media)
@@ -185,6 +188,7 @@ struct Call {
     json: bool,
     record: Option<PathBuf>,
     confirm: bool,
+    quiet: bool,
     mode: Mode,
 }
 
@@ -193,7 +197,7 @@ impl Call {
     fn of(args: &[String]) -> Result<Call, Option<String>> {
         let (mut ticks, mut size) = (None, Size::Unknown);
         let (mut pictures, mut json, mut record, mut confirm) = (None, false, None, false);
-        let mut mode = None;
+        let (mut quiet, mut mode) = (false, None);
         let mut named = Vec::new();
         let mut args = args.iter();
         while let Some(arg) = args.next() {
@@ -216,13 +220,16 @@ impl Call {
                 "--json" => json = true,
                 "--record" => record = Some(PathBuf::from(args.next().ok_or(None)?)),
                 "--confirm" => confirm = true,
+                "--quiet" => quiet = true,
                 "--mode" => mode = Some(Mode::read(args.next().ok_or(None)?)?),
                 option if option.starts_with("--") => return Err(None),
                 name => named.push(name),
             }
         }
         let (plays, program, others) = match named.as_slice() {
-            ["run", program, others @ ..] if record.is_none() && !confirm && mode.is_none() => {
+            ["run", program, others @ ..]
+                if record.is_none() && !confirm && !quiet && mode.is_none() =>
+            {
                 (false, program, others)
             }
             // What comes in stands on standard input.
@@ -239,6 +246,7 @@ impl Call {
             json,
             record,
             confirm,
+            quiet,
             mode: mode.unwrap_or_default(),
         })
     }
@@ -258,13 +266,26 @@ impl Call {
         let project = project.with_mode(self.mode);
         let mut device = engine.device.map(|opens| opens()).transpose()?;
         let show = if self.json { in_short } else { as_text };
+        // Whether each picture that a tick had is in its file.
+        let is_all_kept = Cell::new(true);
         let mut write;
         let keep = match &self.pictures {
             Some(folder) => {
                 std::fs::create_dir_all(folder).map_err(|e| told(folder, &e))?;
-                write = |number: usize, picture: Picture| {
+                write = |number: usize, picture: Taken| {
                     let path = folder.join(format!("{number:06}.png"));
-                    std::fs::write(&path, picture.png()).map_err(|e| told(&path, &e))?;
+                    // What cannot be opened stays as it is, and half a picture is none.
+                    let written = std::fs::File::create(&path).and_then(|mut file| {
+                        let written = file.write_all(&picture.seen().png());
+                        written.inspect_err(|_| {
+                            let _ = std::fs::remove_file(&path);
+                        })
+                    });
+                    written.map_err(|e| {
+                        is_all_kept.set(false);
+                        // A performance tells such a reason once, so it names no single file.
+                        told(if self.plays { folder } else { &path }, &e)
+                    })?;
                     Ok(Some(path.display().to_string()))
                 };
                 Some(&mut write as Keep<'_>)
@@ -273,7 +294,7 @@ impl Call {
         };
         let device = computes(&mut device);
         match watched {
-            Some(watched) => self.play(&project, watched, device, show, keep),
+            Some(watched) => self.play(&project, watched, device, show, keep, &is_all_kept),
             None => self.run(&project, device, show, keep),
         }
     }
@@ -291,15 +312,15 @@ impl Call {
             limit: None,
         };
         let answer = rehearse(project, rehearsal, device, show, keep)?;
-        match self.json {
-            true => println!("{}", answer.json()),
-            false => print!("{}", lines(&answer, project.files().count() > 1)),
-        }
+        let text = match self.json {
+            true => format!("{}\n", answer.json()),
+            false => lines(&answer, project.files().count() > 1),
+        };
+        let printed = io::stdout().write_all(text.as_bytes());
+        printed.map_err(|e| format!("standard output: {e}"))?;
         Ok(answer.is_whole())
     }
 
-    /// As text, the ticks go to standard output, and what is told of the lines and the versions that
-    /// come in and of late ticks to standard error, where it is not lost among them.
     fn play(
         &self,
         project: &Project,
@@ -307,85 +328,34 @@ impl Call {
         device: Option<&mut (dyn Device + 'static)>,
         show: fn(&Value) -> String,
         keep: Option<Keep<'_>>,
+        is_all_kept: &Cell<bool>,
     ) -> Result<bool, String> {
-        // A version to come can have other files than this one.
-        let many = project.files().count() > 1 || !self.others.is_empty();
         let record = self.record.as_deref();
         let mut record = record.map(|to| Record::of(project, to)).transpose()?;
-        let mut out = io::stdout().lock();
-        let mut lateness = Lateness::default();
-        let (mut is_whole, mut pictures) = (true, Pictures::default());
+        let mut teller = Teller {
+            out: Some(io::stdout().lock()),
+            json: self.json,
+            quiet: self.quiet,
+            // A version to come can have other files than this one.
+            many: project.files().count() > 1 || !self.others.is_empty(),
+            records: record.is_some(),
+            ticks: 0,
+            lateness: Lateness::default(),
+            pictures: Pictures::default(),
+        };
+        let mut is_whole = true;
         let mut hear = |of: Told| {
             is_whole &= match &of {
                 Told::Findings(findings) => !findings.iter().any(|of| of.error),
                 Told::Stops(_) => false,
                 _ => true,
             };
-            if let Some(record) = &mut record {
-                record.hear(&of)?;
+            let record = record.as_mut().map(|record| record.hear(&of));
+            teller.tell(&of);
+            if let Some(lost) = record.transpose()?.flatten() {
+                teller.tell(&lost);
             }
-            let printed = match (&of, self.json) {
-                (Told::Begins, _) => Ok(()),
-                (_, true) => writeln!(out, "{}", of.json()),
-                (Told::Findings(findings), _) => write!(out, "{}", listed(findings, many)),
-                (Told::Took { .. } | Told::Heard { .. }, _) => Ok(()),
-                (Told::Device { name, state }, _) => {
-                    match state {
-                        State::Open(how) => eprintln!("open     {name}: {how}"),
-                        State::Gone(reason) => eprintln!("gone     {name}: {reason}"),
-                        State::Closed => eprintln!("closed   {name}"),
-                    }
-                    Ok(())
-                }
-                (
-                    Told::Missed {
-                        device,
-                        message,
-                        reason,
-                    },
-                    _,
-                ) => {
-                    eprintln!("missed   {device} {message}: {reason}");
-                    Ok(())
-                }
-                (Told::Refused { line, reason }, _) => {
-                    eprintln!("refused  {line}: {reason}");
-                    Ok(())
-                }
-                (
-                    Told::Tick {
-                        number,
-                        shown,
-                        late,
-                    },
-                    _,
-                ) => {
-                    if let Some(late) = late.filter(|_| lateness.is_told(*number)) {
-                        eprintln!("late     tick {number} by {} ms", late.as_millis());
-                    }
-                    if let Some(why) = pictures.why_none(*number, shown) {
-                        eprint!("{why}");
-                    }
-                    write!(out, "{}", tick(*number, shown))
-                }
-                (Told::Swapped { from, findings, .. }, _) => {
-                    eprint!("swapped  from tick {from} on\n{}", listed(findings, many));
-                    Ok(())
-                }
-                (Told::Kept { reason, findings }, _) => {
-                    let way = match reason.says == LOSS {
-                        true => format!("; the line {CONFIRM} takes it all the same"),
-                        false => String::new(),
-                    };
-                    let reason = with_its_place(reason, many);
-                    eprint!("kept     {reason}{way}\n{}", listed(findings, many));
-                    Ok(())
-                }
-                (Told::Stops(reason), _) => {
-                    writeln!(out, "stops    {}", with_its_place(reason, many))
-                }
-            };
-            printed.map_err(|e| format!("standard output: {e}"))
+            Ok(())
         };
         let (send, changes) = channel();
         let performance = Performance {
@@ -393,11 +363,22 @@ impl Call {
             ticks: self.ticks,
             lines: &incoming(send.clone()),
             writes: true,
+            confirm: self.confirm,
             changes: Some(&changes),
         };
         watched.tells(send, self.confirm);
         perform(project, &performance, device, show, keep, &mut hear)?;
-        Ok(is_whole)
+        // What was told in between may be hours ago.
+        let record = record.filter(Record::is_over);
+        let record = record.map(|record| record.to().display().to_string());
+        let ticks = teller.out.is_none().then(|| "standard output".to_string());
+        let pictures = self.pictures.as_ref().filter(|_| !is_all_kept.get());
+        let pictures = pictures.map(|folder| folder.display().to_string());
+        let lacks: Vec<String> = [record, ticks, pictures].into_iter().flatten().collect();
+        match lacks.is_empty() {
+            true => Ok(is_whole),
+            false => Err(format!("not everything is in {}", lacks.join(", "))),
+        }
     }
 
     /// The program with the files that hold its modules.
@@ -415,6 +396,175 @@ impl Call {
             Root::Path(PathBuf::from(&self.program))
         };
         gathered(root, &self.others, None, Some(Path::new("")))
+    }
+}
+
+/// Says it on standard error. Where nobody reads that any more, nobody is told, and the program goes on; `eprint!` would
+/// end it.
+pub fn aside(text: &str) {
+    let _ = io::stderr().write_all(text.as_bytes());
+}
+
+/// Tells a performance as it goes on. As text, the ticks go to standard output, and what is told of the lines and the
+/// versions that come in and of late ticks to standard error, where it is not lost among them.
+struct Teller<W> {
+    /// Standard output, as long as it takes something.
+    out: Option<W>,
+    json: bool,
+    /// Whether it leaves out the ticks.
+    quiet: bool,
+    /// Whether a place needs the name of its file.
+    many: bool,
+    /// Whether the performance is recorded.
+    records: bool,
+    /// The number of the last tick, counted from 1.
+    ticks: usize,
+    lateness: Lateness,
+    pictures: Pictures,
+}
+
+impl<W: Write> Teller<W> {
+    fn tell(&mut self, of: &Told) {
+        self.says_all(of);
+        if let Told::Tick { number, .. } = of {
+            self.ticks = *number;
+        }
+    }
+
+    fn says_all(&mut self, of: &Told) {
+        let mut is_worth_it = !self.quiet;
+        // What there is to say of a tick beside its line.
+        let mut of_the_tick = String::new();
+        if let Told::Tick {
+            number,
+            shown,
+            late,
+        } = of
+        {
+            if let Some(late) = late.filter(|_| self.lateness.is_told(*number)) {
+                let late = late.as_millis();
+                of_the_tick += &format!("late     tick {number} by {late} ms\n");
+            }
+            of_the_tick += &self.pictures.changes(*number, shown).unwrap_or_default();
+            is_worth_it |= !of_the_tick.is_empty();
+        }
+        if self.json && self.out.is_some() {
+            let is_a_tick = matches!(of, Told::Tick { .. });
+            let is_nothing = matches!(of, Told::Begins) || is_a_tick && !is_worth_it;
+            if is_nothing || self.prints(&format!("{}\n", of.json())) {
+                return;
+            }
+        }
+        aside(&of_the_tick);
+        match of {
+            Told::Tick { number, shown, .. } => {
+                if !self.quiet {
+                    self.prints(&tick(*number, shown));
+                }
+            }
+            Told::Findings(findings) => self.says(&listed(findings, self.many)),
+            Told::Stops(reason) => {
+                self.says(&format!("stops    {}\n", with_its_place(reason, self.many)));
+            }
+            _ => aside(&self.beside(of)),
+        }
+    }
+
+    /// What is told of it beside the ticks.
+    fn beside(&self, of: &Told) -> String {
+        match of {
+            Told::Found { stored, file } => {
+                let missing = match self.records {
+                    true => "; the recording does not have it",
+                    false => "",
+                };
+                format!("found    {stored} in {file}{missing}\n")
+            }
+            Told::Resumed { island } => {
+                let missing = match self.records {
+                    true => "; the recording does not have its state",
+                    false => "",
+                };
+                format!("resumed  {island} goes on where it was{missing}\n")
+            }
+            Told::Left { stored, file } => {
+                format!("left     {stored} in {file}: no Stored of the program reads it\n")
+            }
+            Told::Device { name, state } => match state {
+                State::Open(how) => format!("open     {name}: {how}\n"),
+                State::Gone(reason) => format!("gone     {name}: {reason}\n"),
+                State::Closed => format!("closed   {name}\n"),
+            },
+            Told::Missed {
+                device,
+                message,
+                reason,
+            } => format!("missed   {device} {message}: {reason}\n"),
+            Told::Lost {
+                name,
+                after,
+                reason,
+            } => format!("lost     {name} behind tick {after}: {reason}\n"),
+            Told::Dropped {
+                expression,
+                file,
+                line,
+            } => {
+                let file = match self.many {
+                    true => format!("{file} "),
+                    false => String::new(),
+                };
+                format!("dropped  {file}line {line}: {expression}\n")
+            }
+            Told::Refused { line, reason } => format!("refused  {line}: {reason}\n"),
+            Told::Swapped { from, findings, .. } => {
+                format!(
+                    "swapped  from tick {from} on\n{}",
+                    listed(findings, self.many)
+                )
+            }
+            Told::Kept { reason, findings } => {
+                let way = match reason.says == LOSS {
+                    true => format!("; the line {CONFIRM} takes it all the same"),
+                    false => String::new(),
+                };
+                let reason = with_its_place(reason, self.many);
+                format!("kept     {reason}{way}\n{}", listed(findings, self.many))
+            }
+            Told::Begins
+            | Told::Took { .. }
+            | Told::Heard { .. }
+            | Told::Moved { .. }
+            | Told::Tick { .. }
+            | Told::Findings(_)
+            | Told::Stops(_) => String::new(),
+        }
+    }
+
+    /// Says it on standard output, and where that takes nothing any more on standard error.
+    fn says(&mut self, text: &str) {
+        if !self.prints(text) {
+            aside(text);
+        }
+    }
+
+    /// Whether standard output has taken it. Where it takes nothing any more, as its disk is full or nobody reads it,
+    /// this says so once, and the ticks go nowhere from then on.
+    fn prints(&mut self, text: &str) -> bool {
+        let Some(out) = &mut self.out else {
+            return false;
+        };
+        let written = out.write_all(text.as_bytes()).and_then(|()| out.flush());
+        let Err(problem) = written else {
+            return true;
+        };
+        self.out = None;
+        aside(&self.beside(&Told::Lost {
+            name: "standard output".to_string(),
+            after: self.ticks,
+            reason: problem.to_string(),
+        }));
+        false
     }
 }
 
@@ -470,21 +620,24 @@ fn a_late_tick_is_told_once_in_a_second() {
     assert!(!lateness.is_told(252) && lateness.is_told(300) && !lateness.is_told(301));
 }
 
-/// Why ticks have no picture where one was asked for: once, and again where it is another reason.
+/// From when on ticks have no picture where one was asked for, and why: once, and again where it is another reason.
 #[derive(Default)]
 struct Pictures {
     why_none: Option<String>,
 }
 
 impl Pictures {
-    /// The line that says why this tick has none, unless the one before it had none for the same reason.
-    fn why_none(&mut self, number: usize, of: &Shown) -> Option<String> {
+    /// The line that says why this tick has none, unless the one before it had none for the same reason, or that there
+    /// is one again.
+    fn changes(&mut self, number: usize, of: &Shown) -> Option<String> {
         if self.why_none == of.no_picture {
             return None;
         }
         self.why_none.clone_from(&of.no_picture);
-        let why = self.why_none.as_ref()?;
-        Some(format!("picture  none from tick {number} on: {why}\n"))
+        Some(match &self.why_none {
+            Some(why) => format!("picture  none from tick {number} on: {why}\n"),
+            None => format!("picture  again from tick {number} on\n"),
+        })
     }
 }
 
@@ -495,15 +648,16 @@ fn a_reason_for_no_picture_is_told_once() {
         effects: Vec::new(),
         picture: None,
         no_picture: why.map(str::to_string),
+        is_dark: false,
         given: None,
     };
     let mut pictures = Pictures::default();
-    let ticks = [None, Some("a"), Some("a"), Some("b"), None, Some("b")];
+    let ticks = [None, Some("a"), Some("a"), Some("b"), None, None, Some("b")];
     let said = (1..)
         .zip(ticks)
-        .map(|(k, why)| pictures.why_none(k, &shown(why)));
+        .map(|(k, why)| pictures.changes(k, &shown(why)));
     let is_told: Vec<bool> = said.map(|of| of.is_some()).collect();
-    assert_eq!(is_told, [false, true, false, true, false, true]);
+    assert_eq!(is_told, [false, true, false, true, true, false, true]);
 }
 
 /// The answer as text: one line for each finding and for each thing that is unfinished, then one for the value and the
@@ -523,7 +677,7 @@ fn lines(answer: &Answer, many: bool) -> String {
     out.extend(unlisted.map(|why| format!("unfinished  not listed: {why}\n")));
     let mut pictures = Pictures::default();
     for (k, of) in answer.ticks.iter().enumerate() {
-        out += &pictures.why_none(k + 1, of).unwrap_or_default();
+        out += &pictures.changes(k + 1, of).unwrap_or_default();
         if answer.stops.is_none() || of.picture.is_some() {
             out += &tick(k + 1, of);
         }

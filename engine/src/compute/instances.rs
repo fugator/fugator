@@ -54,7 +54,7 @@ pub(super) type Context = (Key, Lanes);
 /// expressions have together ([`weight`]). Calls of calls multiply, so a short program can ask for
 /// more than any memory holds.
 pub(super) const MOST_INSTANCES: usize = 4096;
-const MOST_PLACES: usize = 1 << 22;
+pub(super) const MOST_PLACES: usize = 1 << 22;
 
 /// The reason to stop at more.
 pub(super) const INSTANCES: &str = "more instances than the engine counts";
@@ -633,7 +633,7 @@ impl<'t> Walk<'t, '_, '_> {
                 callee
             }
         };
-        self.give(callee, given);
+        self.give(callee, given)?;
         Ok(callee)
     }
 
@@ -659,22 +659,29 @@ impl<'t> Walk<'t, '_, '_> {
     }
 
     /// Gives an instance the values of its parameters.
-    pub(super) fn give(&mut self, callee: usize, given: Vec<impl Into<Rc<Column>>>) {
-        let params = self.params(self.frames[&callee].base);
-        for (column, &param) in given.into_iter().zip(params.iter()) {
+    pub(super) fn give(
+        &mut self,
+        callee: usize,
+        given: Vec<impl Into<Rc<Column>>>,
+    ) -> Result<(), &'static str> {
+        let params = self.params(self.frames[&callee].base).into_owned();
+        let is_stateless = self.frames[&callee].stateless;
+        for (column, param) in given.into_iter().zip(params) {
             // Nobody reads that of a `_`.
             if self.lacks_any && !self.is_named(param) {
                 continue;
             }
-            let column: Rc<Column> = column.into();
-            let frame = self.frames.get_mut(&callee).expect("it computes");
+            let mut column: Rc<Column> = column.into();
             // The cell of a parameter belongs to the instance and runs with it (DEFOP-03), that of
             // a binder of a `for-each` to the element (EACH-13).
-            if let Some(name) = self.scoped.cell_of(param).filter(|_| !frame.stateless) {
-                self.written.push(((callee, name), Rc::clone(&column)));
+            if let Some(name) = self.scoped.cell_of(param).filter(|_| !is_stateless) {
+                column = self.shows((callee, param), column)?;
+                self.write((callee, name), Rc::clone(&column));
             }
+            let frame = self.frames.get_mut(&callee).expect("it computes");
             frame.set(param, column);
         }
+        Ok(())
     }
 
     /// The value of a default, which stands in no instance and is a literal (DEFOP-30); none for any
@@ -721,7 +728,6 @@ impl<'t> Walk<'t, '_, '_> {
             clear(&mut self.runs, instance);
             clear(&mut self.shares, instance);
             clear(&mut self.lost, instance);
-            clear(&mut self.served, instance);
             clear(&mut self.entering, instance);
             clear(&mut self.since, instance);
             clear(&mut self.lengths, instance);
@@ -760,12 +766,7 @@ impl<'t> Walk<'t, '_, '_> {
             self.places += weight(frame.columns.len(), frame.lanes);
             let calls: Vec<usize> = frame.called.values().copied().collect();
             let range = (instance, 0)..=(instance, usize::MAX);
-            let masks = [
-                &mut self.runs,
-                &mut self.served,
-                &mut self.entering,
-                &mut self.since,
-            ];
+            let masks = [&mut self.runs, &mut self.entering, &mut self.since];
             for mask in masks {
                 for (_, mask) in mask.range_mut(range.clone()) {
                     mask.resize(lanes, false);
@@ -788,7 +789,7 @@ impl<'t> Walk<'t, '_, '_> {
             };
             inside.extend(calls.into_iter().filter(|callee| !of_elements(callee)));
         }
-        match self.places > MOST_PLACES {
+        match self.places > self.most.places {
             true => Err(INSTANCES),
             false => Ok(()),
         }
@@ -796,7 +797,7 @@ impl<'t> Walk<'t, '_, '_> {
 
     /// Whether one more instance of this code may have so many lanes ([`Walk::make`]).
     pub(super) fn has_room_for(&self, base: usize, lanes: usize) -> bool {
-        self.places + weight(self.scoped.ends[base] - base, lanes) <= MOST_PLACES
+        self.places + weight(self.scoped.ends[base] - base, lanes) <= self.most.places
     }
 
     /// A new instance for the call at this place.
@@ -822,7 +823,7 @@ impl<'t> Walk<'t, '_, '_> {
         let nodes = scoped.ends[base] - base;
         self.more_steps(4 * EXPRESSION + 16 * nodes)?;
         self.places += weight(nodes, lanes);
-        if self.frames.len() >= MOST_INSTANCES || self.places > MOST_PLACES {
+        if self.frames.len() >= self.most.instances || self.places > self.most.places {
             return Err(INSTANCES);
         }
         if deep > MOST_DEEP {

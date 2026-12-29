@@ -76,7 +76,7 @@ fn played<'l>(text: &str, ticks: usize, lines: &'l [(u64, &'l str)]) -> (Rehears
 }
 
 /// Programs without a line of a script: with values, effects and islands with several clocks, with a
-/// warning, an error and what the engine lacks, and one that stops in a later tick.
+/// warning, an error and what the engine lacks, one that stops in a later tick, and one that leaves the finite numbers.
 const TEXTS: &[&str] = &[
     "",
     "(let [n (+ (prev n 0) 1)] n)",
@@ -92,7 +92,8 @@ const TEXTS: &[&str] = &[
     "(",
     "(Pen)",
     "(defrecord V (pos Vec2) (color Color))\n(draw (mesh [(V :pos (vec2 -1.0 -1.0) :color (rgb 1.0 0.5 0.0)) (V :pos (vec2 1.0 -0.5) :color (rgb 0.0 0.5 1.0)) (V :pos (vec2 0.0 1.0) :color (rgba 0.0 1.0 0.0 0.5))]))",
-    "(let [n (+ (prev n 0) 1)] (sqrt (- 2.0 (float n))))",
+    "(let [n (+ (prev n 0) 1)] (count (range (if (< 2 n) 2000000000 n))))",
+    "(let [n (+ (prev n 0) 1)] (/ 1.0 (- 3.0 (float n))))",
 ];
 
 #[test]
@@ -405,6 +406,7 @@ fn performed(
         ticks: Some(ticks),
         lines: &receive,
         writes: false,
+        confirm: false,
         changes: None,
     };
     let mut told = Vec::new();
@@ -510,8 +512,8 @@ fn many_lines_are_all_taken() {
 fn a_performance_ends_with_its_last_tick() {
     for stops_at in 1..=8 {
         let text = format!(
-            "(defisland a :tick 120 :out [(n Float :init 0.0)]\n  (let [c (+ (prev c 0) 1)] \
-             (send (sqrt (- {stops_at}.0 (float c))) -> n)))\n(port a n)"
+            "(defisland a :tick 120 :out [(n Int :init 0)]\n  (let [c (+ (prev c 0) 1)] \
+             (send (count (range (if (< {stops_at} c) 2000000000 c))) -> n)))\n(port a n)"
         );
         let (told, _) = performed(&text, 3, &[], |_| Ok(()));
         let has_stopped = matches!(told.last(), Some((Told::Stops(_), _)));
@@ -521,7 +523,7 @@ fn a_performance_ends_with_its_last_tick() {
             matches!(rehearsed, Outcome::Stop { .. }),
             "{text}"
         );
-        // Tick `stops_at` of `show`, counted from 0, is the first that has no number.
+        // Tick `stops_at` of `show`, counted from 0, is the first in which it stops.
         assert_eq!(has_stopped, stops_at < 6, "{text}");
     }
 }
@@ -549,6 +551,7 @@ fn a_performance_ends_with_a_problem() {
         ticks: Some(3),
         lines: &lines,
         writes: false,
+        confirm: false,
         changes: None,
     };
     let picture = project("(generate (rel 1.0) (fn [p] p.uv.x))");
@@ -593,7 +596,7 @@ fn a_performance_tells_why_there_is_nothing_to_perform() {
         stop.as_slice(),
         [Told::Findings(_), Told::Stops(_)]
     ));
-    let later = told("(let [n (+ (prev n 0) 1)] (sqrt (- 2.0 (float n))))");
+    let later = told("(let [n (+ (prev n 0) 1)] (count (range (if (< 2 n) 2000000000 n))))");
     assert!(matches!(
         later.as_slice(),
         [
@@ -726,6 +729,35 @@ fn only_a_program_that_reads_the_wall_clock_has_it() {
         assert_eq!(told.iter().filter(heard).count(), lines, "{text}: {told:?}");
         let is_refused = |(of, _): &(Told, Duration)| matches!(of, Told::Refused { .. });
         assert!(!told.iter().any(is_refused), "{text}: {told:?}");
+    }
+}
+
+/// Someone says that a device is there that the engine does not open itself (DEVICE-52): that counts, too, where the
+/// line has come before the first tick, and the lines behind it are for that device.
+#[test]
+fn a_line_that_waits_as_the_program_begins_says_that_a_device_is_there() {
+    for (device, line) in [
+        ("(Keyboard d)", "d pressed \"1\""),
+        (
+            "(Touch d)",
+            "d held [(TouchPoint :id 1 :pos (vec2 0.0 0.0))]",
+        ),
+        ("(AudioIn d)", "d level 0.5"),
+        ("(Gpio d :pin 17)", "d held true"),
+    ] {
+        let text = format!("{device}\n(if (ok? d) 1 0)");
+        let (told, result) = performed(&text, 3, &["d :back", line], |_| Ok(()));
+        assert_eq!(result, Ok(()));
+        let told: Vec<Told> = told.into_iter().map(|(of, _)| of).collect();
+        let took = |of: &str| {
+            told.iter()
+                .position(|told| matches!(told, Told::Took { at: 0, line, .. } if line == of))
+        };
+        let gone = told
+            .iter()
+            .position(|told| matches!(told, Told::Heard { at: 0, line, .. } if line == "d :gone"));
+        assert!(gone.is_some() && gone < took("d :back"), "{told:?}");
+        assert!(took("d :back") < took(line), "{told:?}");
     }
 }
 

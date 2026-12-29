@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use super::each::Arranged;
 use super::formula::Known;
@@ -37,7 +38,7 @@ type Way = (usize, usize);
 /// another place.
 #[derive(Clone, Debug)]
 pub(super) struct CaseName {
-    pub(super) of: Rc<Names>,
+    pub(super) of: Arc<Names>,
     pub(super) case: usize,
 }
 
@@ -49,7 +50,7 @@ impl CaseName {
 
 impl PartialEq for CaseName {
     fn eq(&self, other: &CaseName) -> bool {
-        match Rc::ptr_eq(&self.of, &other.of) {
+        match Arc::ptr_eq(&self.of, &other.of) {
             true => self.case == other.case,
             false => self.name() == other.name(),
         }
@@ -279,7 +280,7 @@ pub(crate) struct Holding {
 #[derive(Clone, Default)]
 pub(crate) struct Cells {
     /// The number of the instance at the end of each way; 0 is the top level and at no end.
-    ways: BTreeMap<Way, usize>,
+    pub(super) ways: BTreeMap<Way, usize>,
     /// For the instance of a `for-each`, the element in each of its lanes; none in a free one.
     pub(super) elements: BTreeMap<usize, Vec<Option<Element>>>,
     /// Of the elements that a swap gave to a `for-each` with a value that it found by its content the lanes: to the new
@@ -323,13 +324,16 @@ pub(crate) struct Cells {
     pub(super) forced: BTreeMap<Key, Vec<bool>>,
     /// The highest generation of a place of a pool that fell away with a swap (SWAP-31).
     pub(super) dropped: u32,
+    /// The cells in which a part may lie that was never finite there ([`super::taken`]).
+    pub(super) partly: BTreeSet<Key>,
+    /// For a cell of whose lanes a tick has left out some that hold something: the tick that computed each last, counted
+    /// as [`Cells::ticks`] does (SWAP-67). It is 0 for one that computed all of them, before the first of these ticks,
+    /// and none where nothing is known of it. Of any other cell the same tick computed all lanes last.
+    pub(super) computed: BTreeMap<Key, Vec<Option<u64>>>,
     /// The rasters in the cells whose size the last swap changed, as long as they are anywhere (SWAP-64).
     pub(super) unread: BTreeMap<Key, Vec<Unread>>,
     /// All cells in which it changed the size of one.
     pub(super) resized: BTreeSet<Key>,
-    /// Whether anything has read a list from such a cell, after this swap or an earlier one: that is no list to the model any
-    /// more, and it writes it in another way (#857).
-    pub(super) lists_read: bool,
     /// What stands (`71-incremental`). It is no state: without it the next tick computes the same anew.
     pub(super) stood: BTreeMap<Key, Stood>,
     /// What was found changed each time.
@@ -423,30 +427,6 @@ impl Cells {
             .collect()
     }
 
-    /// The elements of the `for-each` around this lane of an instance, the innermost first, by their keys and their ranks;
-    /// `around` leads to them ([`Cells::around`]).
-    pub(super) fn keys_around(
-        &self,
-        around: &HashMap<usize, Way>,
-        (mut instance, mut lane): (usize, usize),
-    ) -> Vec<(ElementKey, usize)> {
-        let mut keys = Vec::new();
-        loop {
-            let element = self
-                .elements
-                .get(&instance)
-                .and_then(|of| of.get(lane)?.as_ref());
-            if let Some(element) = element {
-                keys.push((element.key.clone(), element.rank));
-                lane = element.around;
-            }
-            let Some(&(outside, _)) = around.get(&instance) else {
-                return keys;
-            };
-            instance = outside;
-        }
-    }
-
     /// The rasters in this lane of a cell that have waited since a swap for a `prev` that reads them behind this field path.
     pub(super) fn waiting<'c>(
         &'c self,
@@ -454,15 +434,8 @@ impl Cells {
         path: &'c str,
     ) -> impl Iterator<Item = &'c Unread> {
         let all = self.unread.get(&at).map_or(&[][..], |all| all);
-        let is_over = all.iter().any(|of| of.is_over);
-        let keys = is_over.then(|| self.keys_around(&self.around(), (at.0, lane)));
-        all.iter().filter(move |of| {
-            *of.fields == *path
-                && match of.is_over {
-                    true => keys.as_ref() == Some(&of.keys),
-                    false => of.lane == lane,
-                }
-        })
+        let all = all.iter().filter(move |of| of.lane == lane);
+        all.filter(move |of| *of.fields == *path)
     }
 
     /// The lanes in which a form or a name holds something at this place.
@@ -486,6 +459,89 @@ impl Cells {
         if let Some(counts) = self.counts.get(&at) {
             holds(&mut counts.iter().map(|&count| count > 0));
         }
+        out
+    }
+
+    /// A tick computes this cell in these lanes; the others hold on to what they have.
+    pub(super) fn computes(&mut self, at: Key, active: &[bool]) {
+        let held = self.values.get(&at).map(|cell| &*cell.active);
+        let held = held.unwrap_or_default();
+        let is_one = active.len() >= held.len() && !active.contains(&false);
+        let mut lanes = held.iter().enumerate();
+        if is_one || lanes.all(|(lane, &held)| !held || active.get(lane) == Some(&true)) {
+            self.computed.remove(&at);
+            return;
+        }
+        let now = self.ticks + 1;
+        let last = self.computed.entry(at).or_default();
+        last.resize(last.len().max(active.len()), Some(0));
+        for (last, _) in last.iter_mut().zip(active).filter(|(_, active)| **active) {
+            *last = Some(now);
+        }
+    }
+
+    /// The lanes of this instance in which something is held, in it or in what is called from there, but for the names that
+    /// are none that a tick keeps.
+    pub(super) fn in_use(&self, instance: usize, is_no_cell: &dyn Fn(usize) -> bool) -> Vec<bool> {
+        let mut out = Vec::new();
+        let mut holds = |lanes: &mut dyn Iterator<Item = bool>| {
+            for (lane, holds) in lanes.enumerate() {
+                if lane == out.len() {
+                    out.push(false);
+                }
+                out[lane] |= holds;
+            }
+        };
+        let range = (instance, 0)..=(instance, usize::MAX);
+        let values = self.values.range(range.clone());
+        let values = values.filter(|((_, node), _)| !is_no_cell(*node));
+        let columns = values.map(|(_, cell)| &**cell);
+        let columns = columns.chain(self.retained.range(range.clone()).map(|(_, of)| &of.values));
+        let columns = columns.chain(self.automata.range(range.clone()).map(|(_, of)| &of.state));
+        let fades = self.fades.range(range.clone()).flat_map(|(_, of)| of);
+        for column in columns.chain(fades.map(|of| &of.value)) {
+            holds(&mut column.active.iter().copied());
+        }
+        for (_, counts) in self.counts.range(range.clone()) {
+            holds(&mut counts.iter().map(|&count| count > 0));
+        }
+        for (_, sums) in self.sums.range(range.clone()) {
+            holds(&mut sums.iter().map(Option::is_some));
+        }
+        for (_, bits) in self.branches.range(range.clone()) {
+            holds(&mut bits.iter().map(|bit| bit.known));
+        }
+        for (_, steps) in self.steps.range(range) {
+            holds(&mut steps.iter().map(|&step| step != Standing::Not));
+        }
+        let contexts = ((instance, 0), (0, 0))..((instance + 1, 0), (0, 0));
+        for (_, seen) in self.seen.range(contexts) {
+            holds(&mut seen.iter().map(Option::is_some));
+        }
+        for (_, callee) in self.calls(instance) {
+            match self.elements.get(&callee) {
+                Some(elements) => {
+                    let mut around = Vec::new();
+                    for element in elements.iter().flatten() {
+                        around.resize(around.len().max(element.around + 1), false);
+                        around[element.around] = true;
+                    }
+                    holds(&mut around.into_iter());
+                }
+                None => holds(&mut self.in_use(callee, is_no_cell).into_iter()),
+            }
+        }
+        out
+    }
+
+    /// What a form or a name holds at this place, each lane with what the one of this number holds here; nothing where
+    /// there is none.
+    pub(super) fn only_in_lanes(&self, at: Key, from: &[Option<usize>]) -> Cells {
+        let mut out = self.only_at(at);
+        let free = self.lanes_at(at).len();
+        out.grow(at.0, free + 1);
+        let from: Vec<usize> = from.iter().map(|lane| lane.unwrap_or(free)).collect();
+        out.take_lanes(at.0, &from);
         out
     }
 
@@ -520,6 +576,7 @@ impl Cells {
             *mine = cell.expect("it held one");
         }
         let lanes = other.lanes_at(at);
+        self.joins_the_ticks(at, other, &lanes);
         if let Some(column) = other.values.get(&at) {
             match self.values.entry(at) {
                 At::Vacant(entry) => _ = entry.insert(column.clone()),
@@ -569,6 +626,31 @@ impl Cells {
         }
     }
 
+    /// The same for the ticks that computed these lanes of the other cell and the others of this one last.
+    fn joins_the_ticks(&mut self, at: Key, other: &Cells, lanes: &[bool]) {
+        let theirs = other.computed.get(&at);
+        if !self.values.contains_key(&at) {
+            match theirs {
+                Some(theirs) => _ = self.computed.insert(at, theirs.clone()),
+                None => _ = self.computed.remove(&at),
+            }
+            return;
+        }
+        // What is no tick of its own says nothing beside a lane of another cell.
+        let known = |of: Option<&Vec<Option<u64>>>, lane: usize| {
+            let tick = of.and_then(|of| *of.get(lane)?);
+            tick.filter(|&tick| tick > 0)
+        };
+        let mine = self.computed.get(&at);
+        let many = lanes.len().max(self.values[&at].active.len());
+        let joined = (0..many).map(|lane| match lanes.get(lane) {
+            Some(true) => known(theirs, lane),
+            _ => known(mine, lane),
+        });
+        let joined = joined.collect();
+        self.computed.insert(at, joined);
+    }
+
     /// The node of this instance in which the place lies: that of the place, or the call that leads there.
     pub(super) fn node_in(&self, instance: usize, mut place: Key) -> Option<usize> {
         while place.0 != instance {
@@ -582,6 +664,12 @@ impl Cells {
     pub(super) fn instance(&mut self, way: Way) -> usize {
         let next = self.ways.len() + 1;
         *self.ways.entry(way).or_insert(next)
+    }
+
+    /// The way that leads to this instance; none to the top level.
+    pub(super) fn way_to(&self, instance: usize) -> Option<Way> {
+        let mut ways = self.ways.iter();
+        ways.find_map(|(&way, &callee)| (callee == instance).then_some(way))
     }
 
     /// The number of the instance at the end of this way, if it has one.
@@ -683,12 +771,9 @@ impl Cells {
             }
             let range = (instance, range.start)..(instance, range.end);
             self.take_away(range.clone(), &lanes);
-            for of in self
-                .unread
-                .range_mut(range.clone())
-                .flat_map(|(_, all)| all)
-            {
-                of.is_over |= lanes.get(of.lane) == Some(&true);
+            // What begins anew waits for no size any more (SWAP-69).
+            for (_, unread) in self.unread.range_mut(range.clone()) {
+                unread.retain(|of| lanes.get(of.lane) != Some(&true));
             }
             if end {
                 self.stood
@@ -960,6 +1045,9 @@ impl Cells {
             for (_, column) in self.values.range_mut(range.clone()) {
                 *column = column.over(from).into();
             }
+            for (_, computed) in self.computed.range_mut(range.clone()) {
+                take(computed, from);
+            }
             for (_, held) in self.readbacks.range_mut(range.clone()) {
                 held.take_lanes(from);
             }
@@ -996,7 +1084,7 @@ impl Cells {
                 unread.retain_mut(|of| {
                     let there = from.iter().position(|&lane| lane == of.lane);
                     of.lane = there.unwrap_or(of.lane);
-                    of.is_over || there.is_some()
+                    there.is_some()
                 });
             }
             let contexts = ((instance, 0), (0, 0))..((instance + 1, 0), (0, 0));

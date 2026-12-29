@@ -9,7 +9,8 @@ Run everything from the repository root. The tools need Python 3.11 or newer and
 | Command | Time | What it answers |
 | --- | --- | --- |
 | `python model/spec.py check` | minutes | Is the vault consistent, does every example hold, does every guarantee hold on all small programs? |
-| `python model/spec.py check --no-drivers` | seconds | The same without the drivers: vault, examples, wording, seals, coverage, `AGENTS.md` and the skills. Check with it while you work (AGENTS.md rule 35) |
+| `python model/spec.py check --no-drivers` | minutes | The same without the drivers: vault, examples, wording, seals, coverage, `AGENTS.md` and the skills. Check with it while you work (AGENTS.md rule 35) |
+| `python model/spec.py check --no-drivers --examples-in NOTE` | seconds | The same with the examples of these notes only, `--examples-in` once for each, and without counting which lines they reach; for the notes you are changing (ADR-0185) |
 | `python model/spec.py queue` | instant | What waits for a decision by Johannes? |
 | `python model/spec.py gaps` | instant | What does the specification still lack? Issues are cut from this list |
 | `python model/spec.py risk --base origin/main` | minutes | Which class is my change, and why? Compares with the commit where the branch left `main`; a folder works as base too |
@@ -19,9 +20,9 @@ Run everything from the repository root. The tools need Python 3.11 or newer and
 | `python model/mutation.py --base origin/main` | minutes | Would an example notice if the model were wrong in one place, among the places your branch can touch? It says how many changes it made of all and why (ADR-0103). Without `--base`, all of them, as each night on `main`; `--only NOTE` for one note |
 | `python model/selftest.py` | minutes; with `--only WORD`, seconds | Do `check` and `risk` still report what they must, does `spec.py` still read the command lines it once read wrong, and does `mcp_server.py` answer? Run it after every change under `model/`, and while you work `--only WORD` for the cases whose names hold the word (AGENTS.md rule 36); a word that selects no case still ends in `Result: ok`. `--part K/N` makes every N-th case, as at GitHub, where it runs in two parts per system; the N parts together are the self-test (ADR-0102) |
 
-`check`, `check --with` and `risk` run every small program through checker and model; almost all of their time goes there, and it grows with the number of small programs. The self-test runs, in its copies, only the small programs up to the number of nodes `model/selftest.py` names (ADR-0045). Give each run the time it needs: a run cut off did not run. `check --no-drivers` leaves out the drivers and the guarantees they count and takes seconds; while you work it is enough, and the full `check` runs once before the pull request (AGENTS.md rules 35 to 38).
+`check`, `check --with` and `risk` run every small program through checker and model; almost all of their time goes there, and it grows with the number of small programs. The self-test runs, in its copies, only the small programs up to the number of nodes `model/selftest.py` names (ADR-0045). Give each run the time it needs: a run cut off did not run. `check --no-drivers` leaves out the drivers and the guarantees they count and takes a few minutes; while you work it is enough, and the full `check` runs once before the pull request (AGENTS.md rules 35 to 38).
 
-`Result: ok` in the last line is the only passing result. The same line under `check --no-drivers`, `check --no-examples`, `selftest.py --only WORD` or one `selftest.py --part K/N` does not show that a change is done: report such a run with its switch (AGENTS.md rule 37). The exception is a change for which `unchanged --base origin/main` says the same: there `check --no-drivers` with `Result: ok` is the full `check`. After a push to an open pull request, the change is done only once a full `check` has printed `Result: ok` on its last commit, at GitHub, which does not check a draft, or locally; name that run with its commit (AGENTS.md rule 38). Report what you ran and what you did not run.
+`Result: ok` in the last line is the only passing result. The same line under `check --no-drivers`, `check --no-examples`, `check --examples-in NOTE`, `selftest.py --only WORD` or one `selftest.py --part K/N` does not show that a change is done: report such a run with its switch (AGENTS.md rule 37). The exception is a change for which `unchanged --base origin/main` says the same: there `check --no-drivers` with `Result: ok` is the full `check`. After a push to an open pull request, the change is done only once a full `check` has printed `Result: ok` on its last commit, at GitHub, which does not check a draft, or locally; name that run with its commit (AGENTS.md rule 38). Report what you ran and what you did not run.
 
 ## The three verdicts
 
@@ -33,7 +34,7 @@ To every program the checker and the model say one of three things: a finding, n
 | --- | --- | --- |
 | `ERROR file:line` | the vault is inconsistent: a property, a link, an embed, a seal, code that does not load | fix the note; the text says what is wrong |
 | `FAIL` | an example does not hold | find out which side misreads the sentence, the example or the code. Never edit the example only to make it pass |
-| `CRASH` | checker or model raised an error on an example | the model has a hole: fix the code and keep the example |
+| `CRASH` | checker or model raised an error on an example, or came to no end at a program of a driver, which the line names (ADR-0188) | the model has a hole: fix the code and keep the example |
 | `LACKS` | a rule has no wording, origin, code or examples; a diagnostic has no example that triggers it or none that stays clean | supply it (skill `write-rule`) |
 | `WORDING` | a decided sentence does not stand word for word in its source | restore the wording, or the note is an interpretation and gets `status: interpretation` |
 | `UNREACHED` | no example reaches these lines of the model | add the example that reaches them, or delete the lines |

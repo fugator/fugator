@@ -8,9 +8,9 @@ use std::collections::{HashMap, HashSet};
 use super::collections::is_of_collections;
 use super::matching::{branches_of_a_match, fading_of};
 use super::names::circles;
-use super::{GpuBody, Hole, MANY_FINDINGS, Role, Scoped, TOP_LEVEL_FORMS};
+use super::rates::something_ticks;
+use super::{GpuBody, Hole, MANY_FINDINGS, Role, Scoped};
 use crate::check::Ways;
-use crate::civil;
 use crate::collection::Operation;
 use crate::leaf::{self, Kind};
 use crate::library::Generic;
@@ -18,6 +18,7 @@ use crate::medium::Look;
 use crate::read::{Bracket, Item, Tree};
 use crate::stateful::Stateful;
 use crate::text::goes_over_a_text;
+use crate::time::Moment;
 use crate::{module, part};
 
 /// The box of the model where only a call knows which function a value names (INCR-18).
@@ -47,12 +48,15 @@ pub(crate) struct Small<'x, 'a> {
     named: HashMap<usize, Vec<usize>>,
     /// The names of the `defop` that the checker comes to: not of one in a form that is not written as it must be.
     defops: HashSet<&'a str>,
-    /// Of each function that was looked at, whether something in its body is not small.
+    /// Of each function that was looked at, and of each form whose work on the GPU is fixed, whether something in its
+    /// body is not small.
     functions: RefCell<HashMap<usize, Result<bool, &'static str>>>,
     /// The operators and the methods that lie in a circle of calls, where one of them calls a method.
     circles: OnceCell<Circles>,
     /// How many methods lie around the one that is looked at.
     depth: Cell<usize>,
+    /// Whether something is small to the model that is not ([`Within::misses`]).
+    misses: Cell<bool>,
 }
 
 /// The operators and the methods that lie in a circle of calls.
@@ -70,32 +74,16 @@ const NO: Stands = 2;
 /// Only an instance knows it.
 const UNKNOWN: Stands = 4;
 
-/// Whether a call with this head can be an expression that the text describes. None is one of a type or a
-/// declaration, of a form that stands elsewhere, or of a name that has a value; of `catch`, `frame`, `try` and
-/// `hold-when` the text says only what they are called, and so it is of a `cond` that is still there: it is not written
-/// as it must be (COND-05).
+/// Whether the text describes what a call with this head computes, also where it is not written as it must be (FIND-09). It
+/// does not of a type, of a declaration and of a name that has a value.
 fn is_of_an_expression(head: &str) -> bool {
     let is_none = matches!(
         head,
-        "catch"
-            | "cond"
-            | "frame"
-            | "try"
-            | "hold-when"
-            | "wait"
-            | "wait-for"
-            | "stay"
-            | "repeat"
-            | "together"
-            | "now"
-            | "tick-dt"
-            | "tick-rate"
-            | "wall-clock"
+        "frame" | "now" | "tick-dt" | "tick-rate" | "wall-clock"
     );
     module::is_given(head)
         && !is_none
         && (matches!(head, "Some" | "None") || !leaf::begins_with_a_capital(head))
-        && !TOP_LEVEL_FORMS.contains(&head)
 }
 
 /// Where each function is named: a `defop` by its name, the `fn` that a `let` binds by the bound name, any other
@@ -150,17 +138,33 @@ fn defops<'a>(tree: &Tree<'a>, out: &Scoped) -> HashSet<&'a str> {
         .collect()
 }
 
-/// The functions that one walk looks into.
+/// The functions that one walk looks into, and the forms whose work on the GPU is fixed (INCR-15).
 struct Within {
     /// Those that it is in, from outside to inside.
-    open: Vec<usize>,
-    /// Each that it began, with its place among those that were open then.
+    open: Vec<Open>,
+    /// Each that it began, with how many it began before.
     begun: HashMap<usize, usize>,
-    /// The outermost one that a function in it calls again, by its place: a circle of `fn` (CYCLE-01). What lies
-    /// in it is known once that one ends.
-    least: usize,
-    /// Those that ended before that.
+    /// Those that ended and lie in a circle with one that is still open: what they are is known once the first of the
+    /// circle ends.
     waiting: Vec<usize>,
+    /// Those of a circle that goes through a form, once it ended. Nothing more is known of them: from elsewhere the walk
+    /// may come to the form first, and then that comes back to itself.
+    unknown: HashSet<usize>,
+    /// Whether the walk came to such a circle from outside. That is not small (INCR-15), but the model looks into each
+    /// function once, and finds nothing there (#1016).
+    misses: bool,
+}
+
+/// One that the walk is in.
+struct Open {
+    id: usize,
+    /// How many the walk began before it.
+    number: usize,
+    /// The first one that it comes back to, by that number, also through what it calls: a circle (CYCLE-01, INCR-18).
+    /// `usize::MAX` where it comes back to none.
+    least: usize,
+    /// How many waited when it began.
+    waiting: usize,
 }
 
 impl Within {
@@ -168,8 +172,9 @@ impl Within {
         let mut within = Within {
             open: Vec::new(),
             begun: HashMap::new(),
-            least: usize::MAX,
             waiting: Vec::new(),
+            unknown: HashSet::new(),
+            misses: false,
         };
         if let Some(function) = function {
             within.begin(function);
@@ -177,25 +182,48 @@ impl Within {
         within
     }
 
-    /// Whether the walk goes into this function: a second time it adds nothing.
-    fn begin(&mut self, function: usize) -> bool {
-        if let Some(&place) = self.begun.get(&function) {
-            self.least = self.least.min(place);
+    /// Whether the walk goes into this function or form, of which nothing is known yet: a second time it adds nothing.
+    fn begin(&mut self, id: usize) -> bool {
+        if self.unknown.contains(&id) {
             return false;
         }
-        self.begun.insert(function, self.open.len());
-        self.open.push(function);
+        if let Some(&number) = self.begun.get(&id) {
+            // It is open, or waits for one that is.
+            if let Some(last) = self.open.last_mut() {
+                last.least = last.least.min(number);
+            }
+            return false;
+        }
+        let number = self.begun.len();
+        self.begun.insert(id, number);
+        self.open.push(Open {
+            id,
+            number,
+            least: usize::MAX,
+            waiting: self.waiting.len(),
+        });
         true
     }
 
-    /// Ends the innermost function: all that are known now.
-    fn end(&mut self) -> Vec<usize> {
-        self.waiting.extend(self.open.pop());
-        if self.least < self.open.len() {
+    /// Ends the innermost one: all that are known now to compute nothing that is not small.
+    fn end(&mut self, is_a_form: impl Fn(usize) -> bool) -> Vec<usize> {
+        let ended = self.open.pop().expect("one that began");
+        self.waiting.push(ended.id);
+        if ended.least < ended.number {
+            let around = self.open.last_mut().expect("the one it comes back to");
+            around.least = around.least.min(ended.least);
             return Vec::new();
         }
-        self.least = usize::MAX;
-        std::mem::take(&mut self.waiting)
+        let is_a_circle = ended.least == ended.number;
+        let known = self.waiting.split_off(ended.waiting);
+        self.misses |= is_a_circle && known.iter().any(|&id| is_a_form(id));
+        match self.misses {
+            true => {
+                self.unknown.extend(known);
+                Vec::new()
+            }
+            false => known,
+        }
     }
 }
 
@@ -205,6 +233,7 @@ pub(super) fn is_a_word_for_a_loop(head: &str) -> bool {
     head == "generate"
         || is_over_a_collection(head)
         || goes_over_a_text(head)
+        || matches!(head, "layout" | "hud")
         || Stateful::of(head).is_some_and(Stateful::is_not_small)
         || matches!(
             head,
@@ -217,7 +246,16 @@ fn is_over_a_collection(head: &str) -> bool {
     is_of_collections(head)
         || matches!(
             head,
-            "merge" | "curve" | "fit-curve" | "mesh" | "draw" | "draw-strokes"
+            "merge"
+                | "curve"
+                | "fit-curve"
+                | "mesh"
+                | "draw"
+                | "draw-strokes"
+                | "draw-text"
+                | "text"
+                | "anim"
+                | "fit-anim"
         )
         || Generic::of(head).is_some_and(Generic::goes_over_a_collection)
         || Stateful::of(head).is_some_and(Stateful::compares_lists)
@@ -262,12 +300,54 @@ impl<'x, 'a> Small<'x, 'a> {
             functions: RefCell::default(),
             circles: OnceCell::new(),
             depth: Cell::new(0),
+            misses: Cell::new(false),
         }
+    }
+
+    /// Whether the model took something for small that is not.
+    pub(crate) fn takes_for_small(&self) -> bool {
+        self.misses.get()
     }
 
     /// Where this function is named.
     pub(super) fn named(&self, function: usize) -> &[usize] {
         self.named.get(&function).map_or(&[], |places| places)
+    }
+
+    /// The holes whose content may call this function from outside (FIND-17). One in a function through which that call
+    /// would go on calls none of them first.
+    pub(super) fn calling_holes(&self, function: usize, through: &[usize]) -> Vec<usize> {
+        let ends = &self.out.ends;
+        let is_within = |hole: usize, of: usize| (of..ends[of]).contains(&hole);
+        let holes = self.out.naming_holes(function);
+        holes
+            .filter(|&hole| !is_within(hole, function))
+            .filter(|&hole| !through.iter().any(|&of| is_within(hole, of)))
+            .collect()
+    }
+
+    /// Whether a hole computes in this body, also in what it calls: what comes there may bring something that stands
+    /// (FIND-17).
+    fn has_a_hole(&self, body: &[usize]) -> bool {
+        let out = self.out;
+        let mut todo = match out.blanks.is_empty() {
+            true => Vec::new(),
+            false => body.to_vec(),
+        };
+        let mut seen: HashSet<usize> = todo.iter().copied().collect();
+        while let Some(place) = todo.pop() {
+            let here = place..out.ends[place];
+            if out.blanks.range(here.clone()).next().is_some() {
+                return true;
+            }
+            let used = 0..out.uses.len();
+            let used = used.filter(|&used| here.contains(&out.uses[used].node));
+            let named = used.map(|used| out.behind_a_use(used));
+            let named = named.filter(|&of| matches!(out.roles[of], Role::Fn { .. }));
+            let next: Vec<usize> = self.leads_from(place).chain(named).collect();
+            todo.extend(next.into_iter().filter(|&next| seen.insert(next)));
+        }
+        false
     }
 
     /// Whether something stands for each element of a `for-each` in its body (COLL-56).
@@ -292,6 +372,9 @@ impl<'x, 'a> Small<'x, 'a> {
         like_holes: &HashSet<usize>,
         as_the_model: bool,
     ) -> bool {
+        if self.has_a_hole(body) {
+            return true;
+        }
         let end = self.out.ends[each];
         let mut seen: HashSet<usize> = HashSet::new();
         let mut todo = body.to_vec();
@@ -378,13 +461,16 @@ impl<'x, 'a> Small<'x, 'a> {
         self.look(body, None)
     }
 
-    /// The same, where it is the body of this function. What ends the walk is the first such thing in each
-    /// function that it is in.
+    /// The same, where it is the body of this function, or what this form computes. What ends the walk is the first such
+    /// thing in each function that it is in.
     fn look(&self, body: &[usize], function: Option<usize>) -> Result<bool, &'static str> {
         let mut within = Within::new(function);
         let found = self.look_through(body, &mut within);
+        if within.misses && found == Ok(false) {
+            self.misses.set(true);
+        }
         let mut functions = self.functions.borrow_mut();
-        functions.extend(within.open.into_iter().map(|function| (function, found)));
+        functions.extend(within.open.into_iter().map(|of| (of.id, found)));
         found
     }
 
@@ -407,43 +493,39 @@ impl<'x, 'a> Small<'x, 'a> {
                     id
                 }
                 Part::End => {
-                    let known = within.end().into_iter();
+                    let known = within.end(|id| self.is_a_loop(id)).into_iter();
                     let mut functions = self.functions.borrow_mut();
                     functions.extend(known.map(|function| (function, Ok(false))));
                     continue;
                 }
             };
-            if self.is_a_miswritten_chain_with_work(id) {
-                return Err(part::FAULT);
-            }
-            match self.size_of(id)? {
-                Size::Small => {}
+            let is_a_form = self.is_a_loop(id);
+            let (of, computed) = match self.size_of(id)? {
+                Size::Small => continue,
                 Size::NotSmall => return Ok(true),
-                Size::OfThese(computed) => todo.extend(ranges(&computed)),
-                Size::OfTheBody(function, body) => {
-                    let known = self.functions.borrow().get(&function).copied();
-                    match known {
-                        Some(Ok(false)) => {}
-                        Some(found) => return found,
-                        None if within.begin(function) => {
-                            todo.push(Part::End);
-                            todo.extend(ranges(body));
-                        }
-                        None => {}
-                    }
+                // What comes back to itself is not small (INCR-18). Of what the walk went through on the way that says nothing.
+                Size::OfThese(_)
+                    if let Some(at) = within.open.iter().position(|of| of.id == id) =>
+                {
+                    within.open.truncate(at + 1);
+                    return Ok(true);
                 }
+                Size::OfThese(computed) => (id, ranges(&computed)),
+                Size::OfTheBody(function, body) => (function, ranges(body)),
+            };
+            match self.functions.borrow().get(&of) {
+                Some(Ok(false)) => {}
+                // Of a form that is not small the walk asks again: where a circle makes it so, the model misses that from
+                // here ([`Within::misses`]).
+                Some(&found) if !is_a_form => return found,
+                _ if within.begin(of) => {
+                    todo.push(Part::End);
+                    todo.extend(computed);
+                }
+                _ => {}
             }
         }
         Ok(false)
-    }
-
-    /// Whether this is a chain that has no form (DEFOP-01), and a list or a map is written out in it, or something runs
-    /// over a collection. The model takes these for small in the body of an operator, which INCR-17 does not say.
-    fn is_a_miswritten_chain_with_work(&self, id: usize) -> bool {
-        let runs =
-            |part| self.is_a_loop(part) && !matches!(self.size_of(part), Ok(Size::OfThese(_)));
-        self.tree.head(id) == Some("|>")
-            && (id..self.out.ends[id]).any(|part| self.is_a_vector(part) || runs(part))
     }
 
     /// Whether a list or a map is written out here.
@@ -510,19 +592,13 @@ impl<'x, 'a> Small<'x, 'a> {
             _ if self.out.mixes(self.tree, id) => return self.size_of_a_method(id),
             Role::Call { .. } | Role::Apply(_) => self.function_named(id)?,
             // Which function it is that is wrong, nobody says.
-            Role::Hole { of, .. } if *of != Hole::Builder && self.tree.leaf(id).is_none() => {
+            Role::Hole { of, .. }
+                if !matches!(of, Hole::Builder | Hole::Case) && self.tree.leaf(id).is_none() =>
+            {
                 return Err(INSTANCES);
             }
-            // What these compute, no rule says yet.
-            _ if self
-                .tree
-                .head(id)
-                .is_some_and(|head| head == "event-id" || civil::weekday(head).is_some()) =>
-            {
-                return Err(part::LIBRARY);
-            }
             // Whether what nobody knows is small, nobody knows either, also where the checker does not look.
-            Role::Waits(_) | Role::Repeat { .. } | Role::Together(_) | Role::Line(_) => {
+            Role::Line(_) => {
                 return Err(part::LIBRARY);
             }
             Role::Apart(_) | Role::Other
@@ -677,23 +753,86 @@ impl<'x, 'a> Small<'x, 'a> {
 
     /// Whether it matters that the model follows a name that two definitions define to the first `defop` of that name, or
     /// to the methods of that name in all instances: no rule says to which one it leads (TYPE-33). So it does where a
-    /// GPU body may run it, and where a call of it is not small.
+    /// GPU body may run it, where it sends something or writes it into a `Stored`, and where a call of it is not small and
+    /// something asks that: what runs in every tick (INCR-28), or what stands for an element (COLL-56). It may where the
+    /// program has something of which a finding says from where it is reached ([`Small::is_looked_for`]), for the engine
+    /// looks there only as the rules say.
     pub(crate) fn follows_one_of_two(&self) -> bool {
-        let is_met = |node: usize| {
-            let word = self.tree.children(node).first().copied().unwrap_or(node);
-            let name = self.tree.leaf(word).map(module::without_fields);
-            let forms = self.out.defops.iter().map(|of| of.node);
-            let mut forms = forms.filter(|&form| {
-                let word = self
-                    .tree
-                    .children(form)
-                    .get(usize::from(self.tree.head(form) == Some("defop")));
-                word.and_then(|&word| self.tree.leaf(word)) == name
-            });
-            forms.any(|form| !self.bodies.is_empty() || self.is_large(form) != Ok(false))
+        let is_keyed = |role: &Role| matches!(role, Role::ForEach { key: Some(_), .. });
+        let asks = something_ticks(self) || self.out.roles.iter().any(is_keyed);
+        let is_looked_for = self.is_looked_for();
+        let is_in = |body: usize, node: usize| node <= body && body < self.out.ends[node];
+        let takes_a_native = self.takes_a_native();
+        let sends = |form: usize| {
+            let mut roles = self.out.roles[form..self.out.ends[form]].iter();
+            roles.any(|role| matches!(role, Role::Save { .. } | Role::Send { .. }))
         };
-        let two = self.out.of_holes.iter().filter(|&(_, &has_two)| has_two);
-        two.into_iter().any(|(&node, _)| is_met(node))
+        let matters = |form: usize| sends(form) || asks && self.is_large(form) != Ok(false);
+        let is_met = |node: usize| {
+            let followed = self.out.followed_by_the_model(node).iter();
+            let mut followed = followed.map(|&of| self.out.defops[of].node);
+            if followed.len() == 0 {
+                return false;
+            }
+            if self.out.has_two_definitions(node) {
+                let is_there = is_looked_for || !self.bodies.is_empty() || takes_a_native;
+                return is_there || self.defined_as(node).any(matters);
+            }
+            // A second definition stands in the first one: a body there gets what the call hands over.
+            let is_there = |form: usize| {
+                let mut bodies = self.bodies.iter().map(|body| body.node);
+                bodies.any(|body| is_in(node, body) || is_in(body, form))
+            };
+            is_looked_for || followed.any(|form| matters(form) || is_there(form))
+        };
+        (0..self.out.roles.len()).any(is_met)
+    }
+
+    /// Whether the program has a native operator, and a pool on the GPU that may compute with it for each of its places or
+    /// elements beside the GPU bodies: behind its `:init` (GPU-88), or in a `filter` (GPU-35).
+    fn takes_a_native(&self) -> bool {
+        let mut roles = self.out.roles.iter();
+        if !roles.any(|role| matches!(role, Role::Native(_))) {
+            return false;
+        }
+        let may_be_there = |pool: usize| (self.is_on_the_gpu)(pool) != Ok(false);
+        let mut inits = self.out.inits.iter();
+        let mut filters = self.out.roles.iter().filter_map(|role| match role {
+            Role::Operation { of, args, .. } if *of == Operation::Filter => args.first(),
+            _ => None,
+        });
+        inits.any(|&init| self.tree.parent(init).is_some_and(may_be_there))
+            || filters.any(|&pool| may_be_there(pool))
+    }
+
+    /// The operators and methods with the name that stands here.
+    fn defined_as(&self, node: usize) -> impl Iterator<Item = usize> {
+        let tree = self.tree;
+        let word = tree.children(node).first().copied().unwrap_or(node);
+        let name = tree.leaf(word).map(module::without_fields);
+        let forms = self.out.defops.iter().map(|of| of.node);
+        forms.filter(move |&form| {
+            let word = tree
+                .children(form)
+                .get(usize::from(tree.head(form) == Some("defop")));
+            word.and_then(|&word| tree.leaf(word)) == name
+        })
+    }
+
+    /// Whether something stands in the program that has a finding only where something reaches it: what needs a size of
+    /// reference (E-GROESSE-02), a native operator beside a GPU body (E-GPU-07), what reads where it stands (FN-18 to
+    /// FN-20), and a function that a call may hand on.
+    fn is_looked_for(&self) -> bool {
+        let mut roles = self.out.roles.iter();
+        !self.out.unmeasured.is_empty()
+            || roles.any(|role| match role {
+                Role::Entered { .. } | Role::ResetWhen { .. } | Role::EveryWhen { .. } => true,
+                Role::Moment(of) => matches!(of, Moment::TickDt | Moment::TickRate),
+                Role::Make(maker) => maker.reads_its_place(),
+                Role::Native(_) => !self.bodies.is_empty(),
+                Role::Fn { .. } => true,
+                _ => false,
+            })
     }
 
     /// Whether a call of this operator or method is not small.
@@ -721,10 +860,8 @@ impl<'x, 'a> Small<'x, 'a> {
     pub(super) fn is_a_loop(&self, id: usize) -> bool {
         let role = &self.out.roles[id];
         role.is_over_a_collection()
-            || matches!(
-                role,
-                Role::Generate { .. } | Role::Text(_) | Role::Format(_)
-            )
+            || role.is_over_a_text()
+            || matches!(role, Role::Generate { .. })
             || matches!(role, Role::Look { look, .. } if *look == Look::Count)
             || role.stateful().is_some_and(Stateful::is_not_small)
             || matches!(role, Role::Native(of) if !of.small)
@@ -736,11 +873,8 @@ impl<'x, 'a> Small<'x, 'a> {
     /// `for-each`, whose body is none, a `generate`, or one over a text. One that draws runs its slots.
     pub(super) fn runs_a_function(&self, id: usize) -> bool {
         let is_one = match &self.out.roles[id] {
-            Role::ForEach { .. }
-            | Role::Generate { .. }
-            | Role::Text(_)
-            | Role::Format(_)
-            | Role::Native(_) => false,
+            Role::ForEach { .. } | Role::Generate { .. } | Role::Native(_) => false,
+            role if role.is_over_a_text() => false,
             Role::Miscalled { .. } => self.tree.head(id).is_some_and(is_over_a_collection),
             role => match role.stateful() {
                 Some(of) => of.compares_lists(),
@@ -769,7 +903,7 @@ impl<'x, 'a> Small<'x, 'a> {
             return self.is_large(self.out.defops[*defop].node);
         }
         let body = self.fixed_on_the_gpu(id)?;
-        body.map_or(Ok(true), |body| self.is_not_small(&body))
+        body.map_or(Ok(true), |body| self.look(&body, Some(id)))
     }
 
     /// The expressions of the branches of a `match` or an `xfade`.
@@ -790,8 +924,18 @@ impl<'x, 'a> Small<'x, 'a> {
             let mut bodies = self.bodies.iter();
             bodies.any(|body| (body.node..self.out.ends[body.node]).contains(&id))
         };
+        // One of a method whose instance a hole leaves open a GPU body may still call (FIND-17).
+        let may_be_in_a_body = || {
+            let mut forms = self.ways.left_open();
+            forms.any(|form| (form..self.out.ends[form]).contains(&id))
+        };
         let is_a_vector = self.is_a_vector(id);
-        let mut parts = self.tree.children(id).iter();
+        let over = match &self.out.roles[id] {
+            Role::ForEach { pairs, .. } => &pairs[..],
+            _ => &[],
+        };
+        let over = over.iter().map(|(_, collection)| collection);
+        let mut parts = self.tree.children(id).iter().chain(over);
         if !is_a_vector && parts.any(|&part| (self.is_from_a_hole)(part)) {
             return Ok(Some(Vec::new()));
         }
@@ -823,26 +967,48 @@ impl<'x, 'a> Small<'x, 'a> {
                 of: Operation::Iterate,
                 args,
                 ..
-            } if args.len() > 2 && is_a_number(args[1]) && is_in_a_body() => args[2],
+            } if args.len() > 2
+                && is_a_number(args[1])
+                && (is_in_a_body() || may_be_in_a_body()) =>
+            {
+                args[2]
+            }
             // One in square brackets is not small wherever it stands (INCR-17).
             Role::List(_) | Role::Map(_) if is_a_vector => return Ok(None),
             _ if is_in_a_body() => return Err(GPU_WORK),
             _ => return Ok(None),
         };
+        if let Role::Bare { .. } | Role::Name(_) = &self.out.roles[delegate] {
+            // Nor is an operator that comes back to itself (INCR-18).
+            let function = self.function_named(delegate)?;
+            if self.is_recursive(function)? {
+                return Ok(None);
+            }
+        }
+        self.computed_by(delegate).map(Some)
+    }
+
+    /// Whether something that is not small stands in this function, which native code calls for each element (INCR-31).
+    pub(crate) fn costs_each_element(&self, function: usize) -> Result<bool, &'static str> {
+        self.is_not_small(&self.computed_by(function)?)
+    }
+
+    /// What a function computes that a form gets: the body of the `fn` there, or of the function that its name names.
+    fn computed_by(&self, delegate: usize) -> Result<Vec<usize>, &'static str> {
         let body = |of: &Role| match of {
             Role::Fn { body, .. } => body.clone(),
             Role::Defop(defop) => self.out.defops[*defop].body.clone(),
             _ => Vec::new(),
         };
         let role = &self.out.roles[delegate];
-        Ok(Some(match role {
+        Ok(match role {
             Role::Fn { .. } => body(role),
             Role::Bare { .. } | Role::Name(_) => {
                 let function = self.function_named(delegate)?;
                 body(&self.out.roles[function])
             }
             _ => Vec::new(),
-        }))
+        })
     }
 
     /// The function that the name at the head of a call, or a name alone, means: a `defop`, or what a `let`
@@ -883,42 +1049,72 @@ impl<'x, 'a> Small<'x, 'a> {
     }
 
     /// Whether something can stand where this node computes: in the body of a function where that
-    /// is called (INCR-20), but not where an operation over a collection calls it (INCR-21).
-    /// Where no one calls it, as it is written.
+    /// is called (INCR-20), but not where an operation over a collection calls it (INCR-21), and where a hole stands that
+    /// may call it (FIND-17). Where no one calls it, as it is written.
     fn can_stand(&self, node: usize) -> Result<bool, &'static str> {
         let Some(first) = self.function_around(node) else {
             return Ok(true);
         };
         let mut done: HashMap<usize, Stands> = HashMap::new();
-        // The functions that the walk is in, each with how many of its places it has seen, and what they say.
-        let mut open: Vec<(usize, usize, Stands)> = vec![(first, 0, 0)];
-        let mut is_inside = HashSet::from([first]);
-        while let Some(&(function, next, found)) = open.last() {
-            let places = self.named(function);
-            let mut here = None;
-            if let Some(&place) = places.get(next) {
-                here = match self.stands_at(place) {
-                    Ok(stands) => Some(stands),
-                    Err(around) if is_inside.insert(around) => {
-                        open.push((around, 0, 0));
-                        continue;
-                    }
-                    // One that comes back to itself says nothing more.
-                    Err(around) => Some(done.get(&around).copied().unwrap_or(0)),
-                };
+        // The functions that the walk is in, each with the places that say it (by a hole with nothing of its own), how
+        // many of them it has seen, and what they say.
+        let places = |function: usize, through: &[usize]| {
+            let named = self.named(function).iter().map(|&place| (place, false));
+            let holes = self.calling_holes(function, through).into_iter();
+            let holes = holes.map(|hole| (hole, true));
+            named.chain(holes).collect::<Vec<_>>()
+        };
+        struct Open {
+            function: usize,
+            places: Vec<(usize, bool)>,
+            next: usize,
+            found: Stands,
+        }
+        let begun = |function: usize, open: &[Open]| {
+            let through: Vec<usize> = open.iter().map(|of| of.function).collect();
+            let places = places(function, &through);
+            Open {
+                function,
+                places,
+                next: 0,
+                found: 0,
             }
-            let Some(there) = here else {
-                done.insert(function, if places.is_empty() { YES } else { found });
+        };
+        let mut open = vec![begun(first, &[])];
+        while let Some(of) = open.last() {
+            let Some(&(place, is_a_hole)) = of.places.get(of.next) else {
+                let is_called = !self.named(of.function).is_empty();
+                done.insert(
+                    of.function,
+                    if is_called { of.found } else { of.found | YES },
+                );
                 open.pop();
                 continue;
             };
-            let calls = self.tree.parent(places[next]);
+            let there = match is_a_hole {
+                true => self.function_around(place).map_or(Ok(YES), Err),
+                false => self.stands_at(place),
+            };
+            let there = match there {
+                Ok(stands) => stands,
+                Err(around) => match done.get(&around) {
+                    Some(&stands) => stands,
+                    // One that comes back to itself says nothing more.
+                    None if open.iter().any(|of| of.function == around) => 0,
+                    None => {
+                        open.push(begun(around, &open));
+                        continue;
+                    }
+                },
+            };
+            let calls = self.tree.parent(place);
             let ways = || calls.map_or(0, |call| self.ways.all(self.out, call).len());
             let last = open.last_mut().expect("just seen");
-            last.1 += 1;
+            last.next += 1;
             // Which of its calls come to a method, only their types say.
-            last.2 |= match there.count_ones() > 1 && ways() > 1 {
+            last.found |= match there.count_ones() > 1 && !is_a_hole && ways() > 1 {
                 true => UNKNOWN,
+                false if is_a_hole => there & !NO,
                 false => there,
             };
         }

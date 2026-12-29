@@ -4,14 +4,17 @@
 //! same for all texels. So an `if` over two records is one over each of their fields.
 
 use std::rc::Rc;
+use std::sync::Arc;
 
+use super::composed::Steps;
 use super::kernel::{Builder, Callee, NO_KERNEL};
 use super::loops::List;
 use super::outside::Type;
+use super::taken::is_finite;
 use super::{DEEPEST_VALUE, LARGE_VALUES, MOST_IN_A_VALUE, Walk};
-use crate::column::{Data, Names};
+use crate::column::{Data, Names, Of};
 use crate::kernel::{Field, Scalar, Step};
-use crate::library::Vector;
+use crate::library::{Head, Vector};
 use crate::op::Op;
 
 /// Between how many rasters, or values that no kernel computes with, a loop chooses at most: each is read
@@ -74,7 +77,7 @@ pub(super) enum Among<'h> {
 
 /// A record or a vector with its fields.
 pub(super) struct Record {
-    pub(super) names: Rc<Names>,
+    pub(super) names: Arc<Names>,
     pub(super) fields: Vec<Held>,
     extent: Extent,
 }
@@ -82,7 +85,7 @@ pub(super) struct Record {
 /// A value of an enum: the step of the number of its case, and for each case that it can have, by
 /// its number, the payload. In a texel of another case that has no meaning.
 pub(super) struct Case {
-    pub(super) names: Rc<Names>,
+    pub(super) names: Arc<Names>,
     pub(super) case: usize,
     pub(super) payloads: Vec<(usize, Vec<Held>)>,
     extent: Extent,
@@ -93,14 +96,14 @@ impl Case {
     /// with the same cases have their leaves in one order, such as the value so far of a loop and the
     /// next one.
     fn of(
-        names: &Rc<Names>,
+        names: &Arc<Names>,
         case: usize,
         mut payloads: Vec<(usize, Vec<Held>)>,
     ) -> Result<What, &'static str> {
         payloads.sort_by_key(|&(case, _)| case);
         let extent = Extent::around(payloads.iter().flat_map(|(_, payload)| payload))?;
         Ok(What::Case(Rc::new(Self {
-            names: Rc::clone(names),
+            names: Arc::clone(names),
             case,
             payloads,
             extent,
@@ -262,13 +265,13 @@ impl<'t> Builder<'_, 't, '_, '_> {
             false => self.in_format(field),
         });
         let fields = fields.collect::<Result<_, _>>()?;
-        let rounded = self.record(Rc::clone(&of.names), fields)?;
+        let rounded = self.record(Arc::clone(&of.names), fields)?;
         self.with(rounded, held.step)
     }
 
     /// The same leaves, but what stands in the payload of a case counts only where the value has that
-    /// case: elsewhere it has no meaning, and may be no finite number, so there another value stands. Beside them the steps that were computed on the way to a
-    /// part of the value, which count as well (IF-02).
+    /// case: elsewhere it has no meaning, and may be no finite number, so there another value stands. Beside them the
+    /// steps that were computed on the way to a part of the value, which count as well (IF-02).
     pub(super) fn leaves_that_count(
         &mut self,
         held: &Held,
@@ -378,7 +381,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             What::Record(of) => {
                 let fields = of.fields.iter().map(|field| self.of_leaves(field, leaves));
                 What::Record(Rc::new(Record {
-                    names: Rc::clone(&of.names),
+                    names: Arc::clone(&of.names),
                     fields: fields.collect::<Result<_, _>>()?,
                     extent: of.extent,
                 }))
@@ -391,7 +394,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     payloads.push((*number, parts.collect::<Result<_, _>>()?));
                 }
                 What::Case(Rc::new(Case {
-                    names: Rc::clone(&of.names),
+                    names: Arc::clone(&of.names),
                     case,
                     payloads,
                     extent: of.extent,
@@ -440,7 +443,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     _ => None,
                 };
                 What::Record(Rc::new(Record {
-                    names: Rc::clone(&of.names),
+                    names: Arc::clone(&of.names),
                     fields: all(self, &of.fields, like)?,
                     extent: of.extent,
                 }))
@@ -458,7 +461,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     payloads.push((*case, all(self, payload, like)?));
                 }
                 What::Case(Rc::new(Case {
-                    names: Rc::clone(&of.names),
+                    names: Arc::clone(&of.names),
                     case: of.case,
                     payloads,
                     extent: of.extent,
@@ -561,7 +564,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 let (fields, changed) = wider(self, &a.fields, &b.fields)?;
                 let extent = Extent::around(fields.iter())?;
                 let record = Record {
-                    names: Rc::clone(&a.names),
+                    names: Arc::clone(&a.names),
                     fields,
                     extent,
                 };
@@ -655,7 +658,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
     /// A record or a vector of these fields.
     pub(super) fn record(
         &mut self,
-        names: Rc<Names>,
+        names: Arc<Names>,
         fields: Vec<Held>,
     ) -> Result<Held, &'static str> {
         self.more_parts(fields.len())?;
@@ -672,7 +675,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
     /// A value of the enum with these names whose case this step says, with these payloads.
     pub(super) fn case(
         &mut self,
-        names: &Rc<Names>,
+        names: &Arc<Names>,
         case: usize,
         payloads: Vec<(usize, Vec<Held>)>,
     ) -> Result<Held, &'static str> {
@@ -779,7 +782,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         let of_int = field != Field::Uv;
         let steps = (0..count).map(|direction| self.value(Step::Place(field, direction)));
         let steps: Result<_, _> = steps.collect();
-        self.record(Vector { of_int, count }.names(), steps?)
+        self.record(Vector::new(of_int, count).names(), steps?)
     }
 
     /// The first one where the step holds, else the other (IF-01). What is computed on the way to
@@ -806,7 +809,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 let fields = fields.map(|(x, y)| self.either(condition, x, y));
                 let fields = fields.collect::<Result<_, _>>()?;
                 What::Record(Rc::new(Record {
-                    names: Rc::clone(&x.names),
+                    names: Arc::clone(&x.names),
                     fields,
                     extent: x.extent,
                 }))
@@ -943,6 +946,81 @@ impl<'t> Builder<'_, 't, '_, '_> {
         }
     }
 
+    /// This start value as the guard has it: the neutral value for each part that is not finite (FINITE-15). On a device the
+    /// engine still stops at such a number (#657).
+    pub(super) fn as_the_guard_has_it(&mut self, start: &Held) -> Result<Held, &'static str> {
+        match self.walk.is_guarded {
+            true => self.as_a_start(start),
+            false => Ok(start.clone()),
+        }
+    }
+
+    /// The same where the island has no guard, as at a port (FINITE-18).
+    pub(super) fn as_a_start(&mut self, start: &Held) -> Result<Held, &'static str> {
+        if self.for_a_device {
+            return Ok(start.clone());
+        }
+        self.more_parts(1)?;
+        let all = |builder: &mut Self, parts: &[Held]| {
+            let parts = parts.iter().map(|part| builder.as_a_start(part));
+            parts.collect::<Result<Vec<_>, _>>()
+        };
+        let what = match &start.what {
+            What::Value => return Ok(self.whole_or_none(&[start])?.remove(0)),
+            What::Record(of) => What::Record(Rc::new(Record {
+                names: Arc::clone(&of.names),
+                fields: match of.names.of {
+                    Of::Vector => self.whole_or_none(&of.fields.iter().collect::<Vec<_>>())?,
+                    _ => all(self, &of.fields)?,
+                },
+                extent: of.extent,
+            })),
+            What::Case(of) => {
+                let mut payloads = Vec::new();
+                for (case, payload) in &of.payloads {
+                    payloads.push((*case, all(self, payload)?));
+                }
+                What::Case(Rc::new(Case {
+                    names: Arc::clone(&of.names),
+                    case: of.case,
+                    payloads,
+                    extent: of.extent,
+                }))
+            }
+            What::Keyword | What::Place(_) | What::Unknown => return Ok(start.clone()),
+            What::Same(of) if is_finite(of, &[true]) => return Ok(start.clone()),
+            _ => return Err(NO_KERNEL),
+        };
+        Ok(Held {
+            what,
+            step: start.step,
+        })
+    }
+
+    /// These numbers, which count as a whole, and zeros where one of them is not finite.
+    fn whole_or_none(&mut self, parts: &[&Held]) -> Result<Vec<Held>, &'static str> {
+        let parts: Vec<Held> = parts.iter().map(|&part| part.clone()).collect();
+        let mut finite = Vec::new();
+        for part in &parts {
+            let step = part.step.expect("a value has a step");
+            let is_known = match self.steps[step] {
+                Step::Literal(Scalar::Float(x)) => x.is_finite(),
+                _ => !matches!(self.zero(step), Scalar::Float(_)),
+            };
+            if !is_known {
+                let is_finite = self.name(Head::IsFinite, &[part])?;
+                finite.push(self.number(&is_finite)?);
+            }
+        }
+        if finite.is_empty() {
+            return Ok(parts);
+        }
+        let is_finite = self.all(finite)?;
+        let none = self.float(0.0)?;
+        let parts = parts.iter().map(|part| self.either(is_finite, part, &none));
+        parts.collect()
+    }
+
     /// What stands for a value that is not there yet, where whoever needs that needs this mark. On the CPU each
     /// of its parts takes it: of what hangs on one of them a texel can say nothing before
     /// ([`Kernel::trace_with`](crate::kernel::Kernel::trace_with)).
@@ -957,7 +1035,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         };
         let what = match &held.what {
             What::Record(of) => What::Record(Rc::new(Record {
-                names: Rc::clone(&of.names),
+                names: Arc::clone(&of.names),
                 fields: all(self, &of.fields)?,
                 extent: of.extent,
             })),
@@ -967,7 +1045,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     payloads.push((*case, all(self, payload)?));
                 }
                 What::Case(Rc::new(Case {
-                    names: Rc::clone(&of.names),
+                    names: Arc::clone(&of.names),
                     case: self.push(Step::With(of.case, vec![mark]))?,
                     payloads,
                     extent: of.extent,

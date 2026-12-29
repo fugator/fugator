@@ -39,6 +39,11 @@ pub(super) struct Effects {
     whens: Vec<Place>,
     /// Each name of a `defop`, at the head of a call or alone.
     pub(super) names: Vec<Place>,
+    /// Each hole where an expression may stand.
+    pub(super) holes: Vec<Place>,
+    /// Each reader of an output of `main` that only a hole may bring: its line, and whether it has nothing before the
+    /// first message.
+    pub(super) to_come: Vec<(u32, bool)>,
 }
 
 impl Walk<'_, '_> {
@@ -121,8 +126,10 @@ impl Walk<'_, '_> {
         self.out.effects.acts.push(place);
         let outside = &self.out.outside;
         let sink = outside.sink(target);
+        let is_declared = target.contains('.') || outside.declared.contains_key(target);
         let goal = match sink.filter(|&sink| outside.sinks[sink].shows.is_an_output()) {
             Some(sink) => Goal::Shown(sink),
+            None if !is_declared && self.lacks_an_output() => Goal::None,
             // What takes messages is no output (PORT-49).
             None => {
                 self.is_no_output(node, (at, target));
@@ -165,6 +172,21 @@ impl Walk<'_, '_> {
         is_known != Some(false)
     }
 
+    /// Whether a hole stands where a `Venue` names its outputs: it may be the `Output` of any name, or this name
+    /// (FIND-17).
+    pub(super) fn lacks_an_output(&self) -> bool {
+        let tree = self.tree;
+        let venues = tree
+            .tops()
+            .iter()
+            .filter(|&&top| tree.head(top) == Some("Venue"));
+        let mut named = venues.flat_map(|&top| tree.children(top).iter().skip(2));
+        named.any(|&node| match *tree.children(node) {
+            [head, name, ..] => tree.leaf(head) == Some("Output") && self.is_a_hole(name),
+            _ => self.is_a_hole(node),
+        })
+    }
+
     /// `(send value -> target)` (PORT-13): the target is a name or a path that begins with one, and no name that
     /// the program binds (PORT-14).
     fn send_form(&mut self, place: Place, children: &[usize], context: Context) {
@@ -187,7 +209,7 @@ impl Walk<'_, '_> {
     /// What a target means where this `send` stands.
     fn goal(&mut self, node: usize, target: usize, name: &str) -> Goal {
         let top = top_of(self.tree, node);
-        // Under `:init` in the head of an island it acts where nothing may (PORT-22), for no island.
+        // Under `:init` in the head of an island it acts where nothing may (PORT-22), and behind `:size` for no island.
         let is_in_a_head = self.out.is_in_a_head(node);
         let island = self.out.outside.island_at(top).filter(|_| !is_in_a_head);
         let takes_none = self.takes_no_message(name);
@@ -307,12 +329,34 @@ impl Walk<'_, '_> {
                 impure |= acting[defop];
             }
         }
+        // What may come into a hole of `main` (FIND-17).
+        let may_act = effects.holes.iter();
+        let may_act = may_act.filter(|of| codes(of).is_empty() && !self.is_unwritten(of.node));
+        let may_act: Vec<usize> = may_act.map(|place| place.node).collect();
+        let holes = may_act.iter();
+        let mut holes = holes.map(|&hole| top_of(self.tree, hole)).peekable();
+        let main = holes.peek().map(|_| self.out.main(self.tree));
+        let main = main.unwrap_or_default();
+        let is_sent_there = holes.any(|top| main.contains(&top));
         for (code, node) in found {
             self.found(code, self.line(node));
         }
         if impure {
             self.open(PURITY);
         }
+        for &(line, needs_a_start) in &effects.to_come {
+            match is_sent_there {
+                true if needs_a_start => self.found("E-PORT-02", line),
+                true => {}
+                false => self.found("E-PORT-03", line),
+            }
+        }
+        if !is_sent_there {
+            for output in &mut self.out.outside.outputs {
+                output.may_come = false;
+            }
+        }
+        self.out.may_act = may_act;
         self.out.effects = effects;
     }
 

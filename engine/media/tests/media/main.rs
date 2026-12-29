@@ -1,6 +1,7 @@
 //! What `fugator-media` reads and plays, as a program asks for it.
 
 mod films;
+mod fonts;
 mod pictures;
 mod plays;
 

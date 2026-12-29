@@ -3,7 +3,7 @@
 //! islands (PORT-45, PORT-47): the outputs for a picture and for sound, the lamps, and what takes messages.
 
 use std::collections::BTreeMap;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::Value;
 use crate::compute::Side;
@@ -37,7 +37,7 @@ pub(crate) const SAMPLES: &str = "audio";
 /// The output of a camera that brings its picture (DEVICE-34).
 pub(crate) const PICTURE: &str = "image";
 /// How large that is where the declaration does not say it (DEVICE-35).
-const OF_A_PICTURE: [u32; 2] = [1920, 1080];
+pub(crate) const OF_A_PICTURE: [u32; 2] = [1920, 1080];
 
 /// The options that a swap may change without the host opening the device again (DEVICE-54).
 const KEEPS_OPEN: [&str; 3] = [":out", ":in", ":timeout"];
@@ -112,6 +112,11 @@ impl Brought {
         self.carries == Carries::Strokes
     }
 
+    /// Whether it is a sound, with the channels that the device names.
+    pub(crate) fn is_a_sound(&self) -> bool {
+        self.carries == Carries::Samples
+    }
+
     /// The type of its values, at a device with these options; none where the engine does not know it. `number` says
     /// which one a type of the module `input` is.
     pub(crate) fn declared(
@@ -124,24 +129,28 @@ impl Brought {
             Carries::Strokes => return None,
             Carries::Unit => Declared::Unit,
             Carries::Bool => Declared::Bool,
-            // `Stereo` is a type that the model does not know, either.
-            Carries::Samples if channels == Some(2.0) => Declared::Untyped,
+            // DEVICE-20.
+            Carries::Samples if channels == Some(2.0) => Declared::Vector(Vector::STEREO),
             Carries::Level | Carries::Samples => Declared::Float,
             Carries::Picture => {
-                Declared::Raster(Dimensions::Two, Rc::new(Declared::Vector(Vector::COLOR)))
+                Declared::Raster(Dimensions::Two, Arc::new(Declared::Vector(Vector::COLOR)))
             }
             Carries::String => Declared::String,
-            Carries::Strings => Declared::List(Rc::new(Declared::String)),
+            Carries::Strings => Declared::List(Arc::new(Declared::String)),
             Carries::One(of) => named(of),
-            Carries::Each(of) => Declared::List(Rc::new(named(of))),
+            Carries::Each(of) => Declared::List(Arc::new(named(of))),
         })
     }
 
-    /// What holds there before the first message (DEVICE-37), at a device with a picture of this size; none at events.
-    pub(crate) fn start(&self, size: [u32; 2]) -> Option<Before> {
+    /// What holds there before the first message (DEVICE-37), at a device with a picture of this size and so many
+    /// channels; none at events.
+    pub(crate) fn start(&self, size: [u32; 2], channels: Option<f64>) -> Option<Before> {
         let start = match self.carries {
             Carries::Picture => return Some(Before::NoPicture(size)),
             Carries::Bool => Value::Bool(false),
+            Carries::Samples if channels == Some(2.0) => {
+                Vector::STEREO.value(vec![Value::Float(0.0); 2])
+            }
             Carries::Level | Carries::Samples => Value::Float(0.0),
             Carries::Strings | Carries::Each(_) => Value::List(Vec::new()),
             Carries::Strokes | Carries::Unit | Carries::String | Carries::One(_) => return None,
@@ -241,7 +250,7 @@ impl Ports {
     }
 }
 
-static KINDS: [Kind; 21] = [
+static KINDS: [Kind; 22] = [
     Kind {
         name: "Pen",
         options: &[":device", ":api", ":filter", ":fit", ":timeout"],
@@ -393,6 +402,7 @@ static KINDS: [Kind; 21] = [
         &[":file", ":loop", ":watch", ":preload"],
         &[":file"],
     ),
+    Kind::of_a_file("Font", &[":file", ":watch", ":preload"], &[":file"]),
     Kind::of_a_file("File", &[":file", ":type", ":else", ":watch"], &[":file"]),
     Kind {
         left_out: &[(":separator", "\",\""), (":time", "true")],

@@ -3,8 +3,8 @@
 The part of the engine that computes on the GPU, and beside the one for the window
 ([../window](../window/README.md)) the only one that depends on wgpu
 ([ADR-0117](../../docs/decisions/ADR-0117.md), [ADR-0154](../../docs/decisions/ADR-0154.md)). It grows beside the part for the CPU and computes
-only what that part already computes ([ADR-0119](../../docs/decisions/ADR-0119.md)). It opens no
-window and draws nothing.
+only what that part already computes ([ADR-0119](../../docs/decisions/ADR-0119.md)), and it draws only what that part
+already draws (ADR-0184). It opens no window.
 
 It is a workspace of its own with its own `Cargo.lock`, so the engine in the folder above builds
 without a crate from outside; a test here reads the lock file of that folder and says so.
@@ -13,7 +13,8 @@ So far it computes the texels of a `generate` (RASTER-09), also where its delega
 rasters (RASTER-42, RASTER-49), and of an operator, a `defop` and a `select` over rasters
 (RASTER-30, RASTER-31, RASTER-35), with the loops, the lists and the rasters in such a body:
 `fugator::run_on(program, recording, &mut gpu)` runs a program and leaves its rasters to the GPU, and
-with them the body of a `for-each` over a pool on the GPU (GPU-05). All else stays on the CPU: a `texel`, a
+with them the body of a `for-each` over a pool on the GPU (GPU-05), and the triangles and strokes of a
+drawing with their `:fragment`. All else stays on the CPU: a `texel`, a
 `sample`, an aggregate or a `readback` outside a delegate, and `:init`, `append` and `filter`. What goes up
 and what comes back, the next section says.
 
@@ -21,19 +22,25 @@ and what comes back, the next section says.
 Cargo.toml          wgpu with Vulkan, Direct3D 12 and Metal; no other crate from outside
 src/kernel.rs       a kernel: the steps every lane goes through, each with its type
 src/wgsl.rs         a kernel as WGSL
+src/draw.wgsl       the shader that draws
+src/exact.wgsl      its steps to an edge, a depth, a place on a stroke and a colour, each rounded as on the CPU
 src/watch.rs        where the shader looks whether a number that a texel needs is finite
-src/gpu.rs          the devices wgpu finds, and one kernel run on one of them
+src/gpu.rs          the devices wgpu finds, and one kernel or one drawing run on one of them
 src/card.rs         what lies on a device: buffers that are used again, and rasters that stay there
+src/came.rs         a picture of a file or a camera on its way to a device
 src/lanes.rs        values of one type, one for each lane
 src/opened.rs       the GPU as the device of a command, which tells what becomes of it
 src/main.rs         the command fugator-gpu
 src/compared.rs     a device that lets the GPU and the CPU compute every raster and compares them
+src/coarse.rs       a test in which the GPU divides as inexactly as a graphics card may
 src/bin/compare.rs  the programs of the comparison with the model, their rasters compared
 tests/operators.rs  the same computations on the GPU and on the CPU, compared bit by bit
 tests/rasters.rs    the same for whole programs with rasters
+tests/drawings.rs   random drawings on the GPU and on the CPU, and what stays on the GPU of them
 tests/pools.rs      the same for bodies over the elements of a pool, with their state and with swaps
 tests/command.rs    the command fugator-gpu
 tests/stays.rs      rasters that stay on the GPU over the ticks, and how much goes up and comes back
+tests/pictures.rs   photos, films and cameras: what a GPU reads in them, and how much of them goes up
 tests/lost.rs       a GPU that goes while a program runs
 tests/shared/       the GPUs that the tests ask
 ../deny.toml        the licences a crate may carry (ADR-0083)
@@ -51,9 +58,15 @@ cargo run --release --locked --bin fugator-gpu -- play ../show.fuga --size 640x3
 builds and starts it. It takes a graphics card before the graphics of the processor, and a GPU made of
 software only where no other gives a device (`Gpu::best`). On standard error it first says `no use` for
 each GPU that it passes over for that, with the reason, and then `device` with the name of the one it takes.
-The first tick compiles the shaders, so it can be late, and so can the first one of a program that was
-changed while it plays: only a shader that was there before is not compiled again. Over MCP each program
-that is computed has a process of its own, which opens the GPU anew.
+The first tick compiles the shaders of the kernels, so it can be late, and so can the first one of a program that was
+changed while it plays: only a shader that was there before is not compiled again. That of a drawing is larger, and the
+compiler of Direct3D 12 takes up to a second for one with triangles, two for strokes of one colour, and ten where these
+have depths and a colour that changes. So a thread compiles it beside the ticks, one after the other, and until then the
+CPU draws, with what may be other last digits and other probes at an edge (GPU-90). What it makes for that counts toward no
+limit of the engine. Only where all that it draws so in a tick would take it about a second or more, as the engine
+guesses before (`Drawing::is_light`), the tick waits for the shader (`Gpu::has_ready`). A program that ends while the thread
+still compiles waits for it, too: a driver can break down otherwise. Over MCP each program that is computed has a process of
+its own, which opens the GPU anew.
 
 Where the GPU goes while it computes, the program ends at that tick with the reason `lost GPU`; the ticks
 before it are treated as at every other reason to stop. It goes after a crash or a restart of its driver,
@@ -68,13 +81,33 @@ open one again by itself, and what holds then of such a cell, no rule says yet (
 ## What goes up and what comes back
 
 A raster stays on the GPU after its pass, and a later one reads it there, also in a later tick by `prev`: a
-pass copies each raster that it reads from the buffer of the one that gave it, on the card, into the one
-that its shader gets. Up go only the numbers from outside, a `sum` among them, the lists, the elements of a
-pool with their state, and a raster that the CPU has computed, which only a `fill` is, and the places of the
-noise that a `paper-grain` makes for the columns and the rows of its picture: whole, for each pass that reads it. Back come the few words that the shader says for all lanes together, what it gives for a
+pass copies each raster that it reads from the buffer of the one that gave it, on the card, into the one that
+its shader gets. Up go only the numbers from outside, a `sum` among them, the lists, the elements of a pool
+with their state, the shapes of a drawing, and a raster that the CPU has computed, which only a `fill`, what the CPU
+draws and the clips of a `Timeline` that fade or lie over each other are, and the places of the noise that a `paper-grain`
+makes for the columns and the rows of its picture: whole, for each pass that reads it. Back come the few words that the
+shader says for all lanes together, what it gives for a
 pool, and a raster once the CPU reads one of its texels (`../README.md`). At 1920 × 1080 a chain of seven
-passes with a `prev` moves 8.3 MB in each tick, the value of `main`, where it moved 58 MB up and as many
-back while each raster came to the CPU. `Gpu::travelled` counts them.
+passes with a `prev` moves 8.3 MB in each tick, the value of `main`, where it moved 58 MB up and as many back
+while each raster came to the CPU. `Gpu::travelled` counts them.
+
+A picture of a file, a film or a camera goes up as it came, in the two bytes of binary16 for a number, and only those of
+its four channels that a pass reads; a shader makes words of them there. It goes up once, however many passes read it, in
+this tick or, with `prev` or because it stays, in a later one. So a picture of 1920 × 1080 texels takes 16.6 MB, where the
+CPU made `Float` of it first and 33 MB went up for every pass that read it. Where a driver in software stands in for the
+GPU, with four cores that other work shared, a pass over such a film took 31 to 34 ms in each tick before and takes 26 to
+28 now; no card was measured.
+
+So long takes a tick with a drawing onto a `generate`, measured on 28 December 2026 on four processors, on the CPU alone and
+with the driver of Mesa in software, whose GPU is the same processors; bringing the picture back is part of it:
+
+| | 1280 × 720 | with the GPU | 1920 × 1080 | with the GPU |
+| --- | --- | --- | --- | --- |
+| 500 triangles | 83 ms | 63 ms | 162 ms | 106 ms |
+| 20 strokes of 100 points | 143 ms | 142 ms | 274 ms | 241 ms |
+
+200 such strokes at 1920 × 1080 take half a second on the CPU, and 0.9 seconds with the GPU, nearly all of it in the shader.
+A tenth to a fifth of the time goes into rounding as the CPU does. No graphics card was measured yet (ADR-0118).
 
 The engine holds a raster by what the device gave for it and never by a place in memory, and as long as one
 holds it, its buffer is given to no other pass. After that the buffer is free, and the next pass that needs
@@ -110,7 +143,9 @@ to, so a list costs no memory for each texel, and one that two loops go over is 
 WGSL chooses with `select`, which computes both branches of an `if`. In the branch that a texel does
 not take, a number may leave the finite ones without any effect (IF-02), so the shader says of each
 number that rounds whether its texel needs it, and the engine stops for `non-finite` only at one that
-does, as on the CPU. Where the engine stops only with a device, says `../README.md`.
+does. The CPU goes on there with NaN or infinity (`98-finite`), the GPU does not yet (#657). A number from outside
+that is not finite never reaches the shader: there the engine stops before, whether a texel needs it or not. Where
+else the engine stops only with a device, says `../README.md`.
 
 A channel of a colour in a raster has the digits of binary16 (RASTER-50). The shader rounds it in the bits
 of the number: WGSL has a conversion for that, but leaves open to which side it rounds. It lies in the
@@ -119,7 +154,7 @@ buffer as a word all the same, like every number.
 A `sample` is written out step by step, as the CPU computes it, and does not use the filter that a
 graphics card has: that mixes with fewer bits (RASTER-49 says binary32), and no two cards alike. Where a
 place is so far outside that no `Int` holds the index, WGSL leaves open what `i32(…)` gives, so the
-shader takes another index that the rule at the edge reads alike (`near` and `rest` in `src/wgsl.rs`).
+shader says itself that it is the nearer end (RASTER-94, `whole` in `src/wgsl.rs`).
 Of the names of the library it says itself what WGSL leaves open: the sign of a zero that `floor`,
 `ceil` or `round` gives, the root of a negative number, and a `Float` beyond the range of an `Int`. It
 turns the sign of a `Float` in its bits, since the compiler of Windows gives up at `round(-1.0)`.
@@ -150,6 +185,15 @@ more, since Windows made `1` of `(/ x x)`, also where `x` is 0. A literal and a 
 in two ways, since Mesa sees through two that are alike in the branches of an `if`: it made `-0.0` of the
 `(float 0)` in `(if c (float 0) -1.0)`. What that costs on a graphics card is not measured.
 
+The shader that draws hides the steps that say on which side of an edge a probe lies, which colour a triangle has in a
+texel, and how colours mix (`src/exact.wgsl`, and `height_over` and `mixed` in `src/draw.wgsl`). It also divides as the CPU
+does, which WGSL lets be off by some last digits. So a colour gets the bits of the CPU, and a probe at the edge of a stroke
+lies on the same side as there; `src/coarse.rs` draws with quotients and roots that are off. Where one of these steps has
+no number, or loses digits because it is too small, the CPU draws the picture: so do the depths of strokes in a scene whose
+sides are some 10^-5 long, or of one that stands still near the origin. Two hidings in a row take each other back: Mesa made
+`b` of `a + (b - a) * 1.0`, so a number that the shader itself names is hidden, too. The steps that are not hidden say that
+a whole texel is far from an edge, and the bounds for that have room for them.
+
 ## The comparison with the CPU
 
 `tests/operators.rs` gives each computation, over the operators and the names of the library, to the GPU
@@ -166,6 +210,13 @@ cd engine/gpu && cargo run --release --locked --bin compare -- ../../../programs
 Of a function that the CPU rounds exactly the GPU has to give the bits of its own steps, which `Compared`
 computes in Rust; the run goes on with what the CPU gives. `tests/functions.rs` gives each of these functions
 half a million numbers.
+
+`tests/drawings.rs` draws random triangles and strokes (`../tests/shared/scenes.rs`) on the GPU and on the CPU. There a
+texel may be another one where one of its probes lies so near the edge of a triangle that GPU-92 lets it flip, on a graphics
+card a number may have another last digit, as one from a sine in `:fragment` may everywhere (AN-03), and nothing else.
+`Compared` counts these by themselves. In a longer run on 28 December 2026, with the driver of Mesa, of ten million
+texels of 8 442 drawings without `:fragment` one was another one, near an edge. Of three million of 2 696 drawings with it
+five were, and 3 275 had another last digit.
 
 `compare` says how many programs reach the GPU, and at which reasons the engine stops before. A stop that
 only the GPU has counts as a difference, but for the parts it still lacks, which `compare` names with
@@ -187,7 +238,7 @@ sends to:
 
 Both have to give the same bits. Two kinds of lanes are counted and set aside:
 
-- a number leaves the finite ones: the engine stops there (box `non-finite` of `20-expressions`);
+- a number leaves the finite ones: with a GPU the engine stops there (#657);
 - a subnormal number occurs, also between two steps: WGSL lets a GPU take it as zero, some do, and
   what that means at a comparison is an open question (NR-100).
 

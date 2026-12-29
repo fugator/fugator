@@ -21,9 +21,11 @@ use std::sync::OnceLock;
 use std::thread::available_parallelism;
 
 use crate::Texels;
+use crate::drawing::Drawing;
 use crate::library::Head;
 use crate::op::Op;
 
+pub use crate::came::Channel;
 pub use crate::compute::Traced;
 pub use crate::reading::Edge;
 
@@ -264,6 +266,27 @@ impl Kernel {
         &self.steps
     }
 
+    /// Whether every number is finite that stands in its text or comes from outside. Those that a device keeps are, and
+    /// those of a picture that came; of those that it computes only the texels can say it.
+    pub(crate) fn starts_from_finite_numbers(&self, outside: Outside<'_>) -> bool {
+        /// So many numbers are looked at in one go.
+        const AT_ONCE: usize = 1 << 12;
+        let is_finite = |value: &Scalar| !matches!(value, Scalar::Float(x) if !x.is_finite());
+        let written = self.steps.iter().all(|step| match step {
+            Step::Literal(value) => is_finite(value),
+            _ => true,
+        });
+        let mut rasters = outside.rasters.iter();
+        written
+            && outside.values.iter().all(is_finite)
+            && rasters.all(|raster| match raster.texels {
+                Slice::Float(texels) => texels
+                    .chunks(AT_ONCE)
+                    .all(|some| some.iter().fold(true, |all, x| all & x.is_finite())),
+                Slice::Int(_) | Slice::Bool(_) | Slice::There(_) => true,
+            })
+    }
+
     /// The steps whose values it gives for a texel, and its notes.
     pub fn gives(&self) -> (&[usize], &[Note]) {
         match self.steps.last() {
@@ -470,7 +493,8 @@ pub enum Slice<'a> {
     Float(&'a [f32]),
     /// Of a `Bool` each.
     Bool(&'a [bool]),
-    /// Those that a device has computed and kept ([`Device::keep`]).
+    /// Those that a device has computed and kept ([`Device::keep`]), or a [`Channel`] of a picture that came from
+    /// outside.
     There(&'a Rc<dyn There>),
 }
 
@@ -498,8 +522,8 @@ impl Slice<'_> {
     }
 }
 
-/// Texels that lie where a device computed them, as long as someone has this. Whoever reads them later
-/// has them by this alone, so that no others can be taken for them.
+/// Texels that lie where a device computed them, or as they came from outside ([`Channel`]), as long as someone has this.
+/// Whoever reads them later has them by this alone, so that no others can be taken for them.
 pub trait There: fmt::Debug {
     fn kind(&self) -> Kind;
 
@@ -513,7 +537,7 @@ pub trait There: fmt::Debug {
     /// Brings them to the CPU, or says why the device is gone.
     fn read(&self) -> Result<Texels, String>;
 
-    /// What the device made, by which it knows them.
+    /// What the device made, by which it knows them, or the [`Channel`].
     fn as_any(&self) -> &dyn Any;
 }
 
@@ -559,17 +583,21 @@ pub enum Computed {
 /// Why there are no texels.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Refusal {
-    /// A number that some texel needs left the finite ones (box `non-finite` of `20-expressions`). For
-    /// each mark that the kernel asks for whether any texel needs it, as [`Given::needed`].
+    /// A number that some texel needs left the finite ones (`98-finite`), with which this device does not compute (#657).
+    /// For each mark that the kernel asks for whether any texel needs it, as [`Given::needed`].
     NotFinite(Vec<bool>),
     /// The raster is larger than what computes it takes.
     TooLarge,
+    /// The device still gets ready for this drawing, which can take seconds, and until then the CPU draws it. Only where
+    /// that takes it no long time ([`crate::drawing::Drawing::is_light`]).
+    NotYet,
     /// The device is gone, for this reason, as after a crash of its driver. It computes nothing more.
     Lost(String),
 }
 
 /// What computes rasters in the place of the CPU (ADR-0119). The part for the GPU is one; it has a
-/// crate of its own, because it needs crates from outside (ADR-0117).
+/// crate of its own, because it needs crates from outside (ADR-0117). Every number in the text of a kernel and
+/// from outside is finite: it does not compute with others yet (#657).
 pub trait Device {
     /// The texels of a raster with these two or three sides, each by the kernel with this from outside.
     fn texels(
@@ -588,6 +616,18 @@ pub trait Device {
         outside: Outside<'_>,
     ) -> Result<Kept, Refusal> {
         self.texels(kernel, sides, outside).map(Kept::from)
+    }
+
+    /// Draws shapes onto a raster of colours (ADR-0184) and gives it as a raster of `Float` for each part of them, which
+    /// may stay on the device. Where it refuses and is not gone, the CPU draws, as it does for a device that does not draw.
+    fn draw(&mut self, _: &Drawing<'_>) -> Result<Vec<Computed>, Refusal> {
+        Err(Refusal::TooLarge)
+    }
+
+    /// Whether it reads the pictures of files and cameras as they came, each channel as a [`Channel`]. One that does not
+    /// gets a `Float` for each texel.
+    fn takes_channels(&self) -> bool {
+        false
     }
 }
 
@@ -665,5 +705,21 @@ impl<'d> By<'d> {
 
     pub(crate) fn is_a_device(&self) -> bool {
         matches!(self, By::Device(_))
+    }
+
+    /// Whether the pictures of files and cameras stay as they came ([`Device::takes_channels`]).
+    pub(crate) fn takes_channels(&self) -> bool {
+        match self {
+            By::Cpu(_) => false,
+            By::Device(device) => device.takes_channels(),
+        }
+    }
+
+    /// How the CPU computes what does not go to the device.
+    pub(crate) fn on_the_cpu(&self) -> Blocks {
+        match self {
+            By::Cpu(blocks) => *blocks,
+            By::Device(_) => Blocks::default(),
+        }
     }
 }

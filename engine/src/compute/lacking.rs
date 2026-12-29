@@ -171,6 +171,7 @@ impl<'t> Walk<'t, '_, '_> {
         frame.has_no_value(node, why);
         match &self.scoped.roles[node] {
             Role::Body { bound, .. } => self.write_bound(instance, bound),
+            Role::Send { goal, .. } => self.unsent.push(*goal),
             Role::Match { .. } | Role::Fade { .. } => {
                 let taken = self.taken.get(&at).into_iter().flatten();
                 let taken = taken.map(|(branch, taking)| (*branch, taking));
@@ -397,6 +398,8 @@ impl<'t> Walk<'t, '_, '_> {
             } => needed.1 != *k,
             // It says why there is none.
             Role::Catch(_) => false,
+            // LETTER-45.
+            Role::Hud { text, .. } => needed.1 != *text,
             Role::Hole { .. } => false,
             Role::Call { .. } | Role::Apply(_) | Role::Generic { .. } if needed.0 != instance => {
                 self.gives_the_value(needed)
@@ -418,6 +421,10 @@ impl<'t> Walk<'t, '_, '_> {
                     Data::Function(functions) => self.reads_as(functions[lane], k),
                     _ => unreachable!("the checker calls only functions"),
                 })
+            }
+            // It may run and lack a value where no raster is converted (SWAP-64).
+            Role::Prev { .. } if self.resize_of(node) == Some(arg) => {
+                self.asks_how((instance, node), lane)
             }
             // Each lane reads only the Keys around its place (LINE-09).
             Role::Reads(reading) => self.reads_there(instance, reading, arg, lane),

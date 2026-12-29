@@ -12,6 +12,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use super::watch::Place;
 use crate::Value;
+use crate::civil::WallClock;
 use crate::content::log::{Before, Log};
 use crate::content::text_of;
 use crate::device::{leaves_the_project, plain};
@@ -32,36 +33,36 @@ const WAITS: usize = 1 << 29;
 
 /// What is still to do, for a thread that does it.
 #[derive(Debug)]
-struct Todo<T> {
+pub(super) struct Todo<T> {
     held: Mutex<Held<T>>,
     has_changed: Condvar,
 }
 
 #[derive(Debug)]
-struct Held<T> {
-    items: VecDeque<T>,
+pub(super) struct Held<T> {
+    pub(super) items: VecDeque<T>,
     /// What the thread is at: since when, and how many of what it is to do.
-    at_work: Option<(Instant, usize)>,
+    pub(super) at_work: Option<(Instant, usize)>,
     /// It could not be done, and so the thread tries it again, also where nothing more is to do.
     tries_again: bool,
     /// Nothing comes any more: the thread ends once all is done.
-    is_over: bool,
+    pub(super) is_over: bool,
     /// It ends also where something cannot be done, once it has tried it again.
-    is_last: bool,
+    pub(super) is_last: bool,
     /// The thread has ended.
-    is_done: bool,
+    pub(super) is_done: bool,
 }
 
 impl<T> Held<T> {
     /// Whether the thread is at something for so long that the disk does not seem to answer.
-    fn hangs(&self) -> bool {
+    pub(super) fn hangs(&self) -> bool {
         self.at_work
             .is_some_and(|(since, _)| since.elapsed() > HANGS)
     }
 }
 
 impl<T> Todo<T> {
-    fn new() -> Arc<Todo<T>> {
+    pub(super) fn new() -> Arc<Todo<T>> {
         Arc::new(Todo {
             held: Mutex::new(Held {
                 items: VecDeque::new(),
@@ -75,18 +76,18 @@ impl<T> Todo<T> {
         })
     }
 
-    fn held(&self) -> MutexGuard<'_, Held<T>> {
+    pub(super) fn held(&self) -> MutexGuard<'_, Held<T>> {
         self.held.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn change<R>(&self, change: impl FnOnce(&mut Held<T>) -> R) -> R {
+    pub(super) fn change<R>(&self, change: impl FnOnce(&mut Held<T>) -> R) -> R {
         let result = change(&mut self.held());
         self.has_changed.notify_all();
         result
     }
 
     /// Something more is to do, unless the thread has ended.
-    fn adds(&self, item: T) -> bool {
+    pub(super) fn adds(&self, item: T) -> bool {
         self.change(|held| {
             if !held.is_done {
                 held.is_over = false;
@@ -98,7 +99,7 @@ impl<T> Todo<T> {
 
     /// Takes what is to be done next, once there is something or it is to be tried again, and says how many that are;
     /// none where nothing comes any more, and with that the thread ends.
-    fn next<R>(&self, takes: impl FnOnce(&mut VecDeque<T>) -> (R, usize)) -> Option<R> {
+    pub(super) fn next<R>(&self, takes: impl FnOnce(&mut VecDeque<T>) -> (R, usize)) -> Option<R> {
         let is_idle =
             |held: &mut Held<T>| held.items.is_empty() && !held.is_over && !held.tries_again;
         let held = self.has_changed.wait_while(self.held(), is_idle);
@@ -116,7 +117,11 @@ impl<T> Todo<T> {
     }
 
     /// Waits so long, or until this holds.
-    fn waits(&self, long: Duration, until: impl Fn(&Held<T>) -> bool) -> MutexGuard<'_, Held<T>> {
+    pub(super) fn waits(
+        &self,
+        long: Duration,
+        until: impl Fn(&Held<T>) -> bool,
+    ) -> MutexGuard<'_, Held<T>> {
         let goes_on = |held: &mut Held<T>| !until(held);
         let held = self
             .has_changed
@@ -133,7 +138,7 @@ impl<T> Todo<T> {
     }
 
     /// Nothing comes any more. What cannot be done is tried again and again, or for the last time.
-    fn ends(&self, is_last: bool) {
+    pub(super) fn ends(&self, is_last: bool) {
         self.change(|held| {
             held.is_over = true;
             held.is_last |= is_last;
@@ -146,8 +151,17 @@ impl<T> Todo<T> {
 enum Step {
     /// From now on it writes such lines, below this head.
     Begins(Log, String),
-    /// This was sent at this time.
-    Line(SystemTime, Value),
+    /// This was sent then.
+    Line(When, Value),
+}
+
+/// When a line was sent.
+#[derive(Clone, Debug)]
+pub(super) enum When {
+    /// The wall clock of the program showed this (FILE-78).
+    Shown(WallClock),
+    /// The program was told none, so it is that of the computer.
+    At(SystemTime),
 }
 
 /// The file of a `CsvLog`.
@@ -189,8 +203,8 @@ impl Lines {
         self.todo.adds(Step::Begins(log, head))
     }
 
-    /// This was sent at this time.
-    pub(super) fn takes(&self, at: SystemTime, message: Value) {
+    /// This was sent then.
+    pub(super) fn takes(&self, at: When, message: Value) {
         let cannot_write = matches!(Health::of(&self.file).last, Some(Err(_)));
         let lost = self.todo.change(|held| {
             held.items.push_back(Step::Line(at, message));
@@ -264,7 +278,7 @@ fn keeps_the_last(steps: &mut VecDeque<Step>) -> usize {
 /// Writes what there is to do until nothing comes any more.
 fn writes_lines(place: &Place, todo: &Todo<Step>, file: &Mutex<Health>) {
     let mut writing: Option<Writing<'_>> = None;
-    let zone = Zone::of_the_computer();
+    let zone = Arc::new(Zone::of_the_computer());
     let mut can_write = true;
     while let Some((steps, lost)) = todo.next(|items| {
         let lost = if can_write { 0 } else { keeps_the_last(items) };
@@ -285,7 +299,13 @@ fn writes_lines(place: &Place, todo: &Todo<Step>, file: &Mutex<Health>) {
         let writing = writing.as_mut().expect("it begins with one");
         let log = writing.log;
         let lines = steps.iter().filter_map(|step| match step {
-            Step::Line(at, message) => log.line(log.has_time.then(|| zone.text(*at)), message),
+            Step::Line(when, message) => {
+                let clock = match when {
+                    When::Shown(clock) => clock,
+                    When::At(moment) => &WallClock::at(*moment, &zone),
+                };
+                log.line(clock, message)
+            }
             Step::Begins(..) => None,
         });
         let result = writing.writes(&lines.collect::<String>());
@@ -562,7 +582,7 @@ impl Content {
 
 /// Puts a file with this in it in the place of the one that is there, which stays until the new one is all there
 /// (FILE-90).
-fn writes_whole(place: &Place, bytes: &[u8]) -> io::Result<()> {
+pub(super) fn writes_whole(place: &Place, bytes: &[u8]) -> io::Result<()> {
     place.is_no_other()?;
     let path = &place.whole();
     if let Some(folder) = path.parent() {
@@ -603,7 +623,7 @@ mod tests {
         for k in numbers {
             let fields = vec![("n".to_string(), Value::Int(k as i32))];
             let name = "Zahl".to_string();
-            lines.takes(SystemTime::now(), Value::Record { name, fields });
+            lines.takes(When::At(SystemTime::now()), Value::Record { name, fields });
         }
     }
 
@@ -699,6 +719,13 @@ mod tests {
             assert!(begun.elapsed() < GATHERS * HEADS as u32);
             std::thread::sleep(Duration::from_millis(5));
         }
+        // The last head still gets its file, so the folder goes only once that is written.
+        lines.ends(true);
+        assert_eq!(lines.left(LONG), 0);
+        assert_eq!(
+            fs::read_to_string(place.whole()).unwrap(),
+            format!("n{}\n", HEADS - 1)
+        );
         fs::remove_dir_all(place.folder).unwrap();
     }
 
@@ -722,7 +749,7 @@ mod tests {
     fn the_last_lines_are_held() {
         let line = |k: usize| match k % 1000 {
             0 => Step::Begins(LOG, k.to_string()),
-            _ => Step::Line(SystemTime::now(), Value::Int(k as i32)),
+            _ => Step::Line(When::At(SystemTime::now()), Value::Int(k as i32)),
         };
         let mut steps: VecDeque<Step> = (0..LINES + 5000).map(line).collect();
         let heads = |steps: &VecDeque<Step>| steps.len() - lines_in(steps);

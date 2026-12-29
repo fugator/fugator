@@ -7,18 +7,28 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::types::{
-    ANY, AUDIO, BOOL, DATE, DURATION, FLOAT, ID, INT, KEYWORD, Left, Name, SHOW_TIME, STRING,
-    TIME_OF_DAY, Type, UNIT, WALL_TIME,
+    ANY, AUDIO, BOOL, DATE, DURATION, FLOAT, ID, INT, KEYWORD, LAYOUT, Left, Name, SHOW_TIME,
+    STRING, TIME_OF_DAY, Type, UNIT, WALL_TIME,
 };
-use super::waiting::FoundIn;
+use super::waiting::{FoundIn, Later};
 use super::{Checker, Fault};
 use crate::leaf::{self, Kind};
-use crate::library::Vector;
+use crate::library::{Head, Vector};
+use crate::op::Op;
 use crate::part::FAULT;
-use crate::scope::{Dimensions, Geometry};
+use crate::scope::{Dimensions, Geometry, Role, name_before};
 
 /// What the definition of a type that the program does not name yet can heal: a field `pos` or `t` that is missing.
 const BROUGHT: [&str; 2] = ["E-ZEICHNEN-01", "E-ANIMATION-01"];
+
+/// What is so on whichever side a value lies.
+#[derive(Default)]
+pub(super) struct OnBothSides {
+    /// The findings, each with its line.
+    pub(super) wrong: Vec<(u32, &'static str)>,
+    /// The number literals that are a `Float`, each with its type.
+    pub(super) floats: Vec<(usize, Type)>,
+}
 
 /// Who tries this shape for a hole. All the parameters of a function have one type where the model tries one, though each
 /// has its own (TYPE-35): a fault of the model ([`FAULT`]), so the engine stops where it makes a difference.
@@ -36,6 +46,26 @@ impl Checker<'_, '_> {
         let of = self.types.var(self.line(id));
         self.holes.push(of);
         of
+    }
+
+    /// The type of an expression that a word in a hole leaves only these.
+    pub(super) fn one_of(&mut self, node: usize, choices: Vec<Type>) -> Type {
+        let out = self.hole(node);
+        self.choices.insert(node, choices);
+        self.at_end.push(Later::OneWay { node, out });
+        out
+    }
+
+    /// Once the uses of all names have met: where not each of these types fits, it is the first one that does, and where
+    /// none fits, that is wrong with the first.
+    pub(super) fn one_way(&mut self, node: usize, out: Type) {
+        let choices = self.choices[&node].clone();
+        let fits = |&of: &Type| self.types.fits(of, out);
+        let fitting: Vec<Type> = choices.iter().copied().filter(fits).collect();
+        if fitting.len() < choices.len() {
+            let of = *fitting.first().unwrap_or(&choices[0]);
+            self.becomes(of, out, node);
+        }
     }
 
     /// A hole, or a call of one, which may take any arguments (HOLE-03); or a name that means a definition which is like
@@ -58,6 +88,7 @@ impl Checker<'_, '_> {
             listed.holes.insert(id, of);
             self.raised.push(of);
         }
+        self.its_place_says_it(id, of);
         of
     }
 
@@ -80,7 +111,22 @@ impl Checker<'_, '_> {
     /// like a hole (FIND-12).
     pub(super) fn apart(&mut self, id: usize, parts: &[usize]) -> Type {
         self.unplaced.extend(parts);
-        self.hole(id)
+        let of = self.hole(id);
+        self.its_place_says_it(id, of);
+        of
+    }
+
+    /// What a leaf that is no number and begins with no name should be, its place says in the list, as it does of a hole
+    /// (HOLE-02).
+    fn its_place_says_it(&mut self, id: usize, of: Type) {
+        let is_one = |leaf| match leaf::kind(leaf) {
+            Kind::NoNumber => true,
+            Kind::FieldPath => name_before(leaf).is_none(),
+            _ => false,
+        };
+        if self.listed.is_some() && self.tree.leaf(id).is_some_and(is_one) {
+            self.raised.push(of);
+        }
     }
 
     /// Whether one of these types is any: then the call is not checked further, and what that one turns out to be may
@@ -137,7 +183,7 @@ impl Checker<'_, '_> {
     }
 
     /// These types, and with them those of each call that still waits for one of them: what fixes the one may fix the
-    /// others.
+    /// others. And those of the fields of one of them; but a field does not say what it is a field of.
     pub(super) fn beside(&mut self, types: Vec<Type>) -> Vec<Type> {
         let mut there = self.open_in(&types);
         if there.is_empty() {
@@ -153,6 +199,16 @@ impl Checker<'_, '_> {
         for (k, call) in calls.iter().enumerate() {
             for &v in call.iter().flat_map(|(_, open)| open) {
                 by.entry(v).or_default().push(k);
+            }
+        }
+        let mut calls = calls;
+        for (whose, field) in self.fields.clone() {
+            let open = self.types.open(field);
+            if !open.is_empty() {
+                for v in self.types.open(whose) {
+                    by.entry(v).or_default().push(calls.len());
+                }
+                calls.push(vec![(field, open)]);
             }
         }
         let mut todo: Vec<u32> = there.iter().copied().collect();
@@ -252,12 +308,87 @@ impl Checker<'_, '_> {
         }
     }
 
+    /// Of a value out of a GPU body a hole can leave open on which side it lies, though the type of its texel is known. What
+    /// is wrong on both sides is wrong whatever stands in the hole (TYPE-35), and a number that is a `Float` on both is one.
+    pub(super) fn on_both_sides(&mut self, types: &[Type]) -> OnBothSides {
+        let either = types.iter().flat_map(|&of| self.types.open_rasters(of));
+        let mut either: Vec<u32> = either.collect();
+        either.retain(|&v| self.types.is_near(v));
+        if either.is_empty() || self.fault == Some(Fault::TriesFirst) {
+            return OnBothSides::default();
+        }
+        self.run_waiting();
+        let mut floats = self.literals.clone();
+        floats.retain(|&(_, of)| self.types.is_open(of));
+        let [one, raster] = [false, true].map(|is_a_raster| {
+            let trial = self.try_out();
+            for &v in &either {
+                let texel = self.types.open_texel(Type::Var(v)).unwrap_or(ANY);
+                let side = match is_a_raster {
+                    true => self.types.raster(Dimensions::Zero, texel),
+                    false => texel,
+                };
+                self.types.unify(Type::Var(v), side);
+            }
+            self.run_waiting();
+            floats.retain(|&(_, of)| self.types.now(of) == FLOAT);
+            self.go_back(trial)
+        });
+        let wrong = one.into_keys().filter(|at| raster.contains_key(at));
+        OnBothSides {
+            wrong: wrong.collect(),
+            floats,
+        }
+    }
+
+    /// Whether what comes out is the same whether this number is an `Int` or a `Float`: it is compared, or stands in a sum or a
+    /// product behind a `Float`. The model computes these with the type of what stands first: with an `Int` there it divides
+    /// as whole numbers, and goes round at 32 bits.
+    pub(super) fn is_the_same_as_a_float(&self, number: usize) -> bool {
+        /// A `Float` holds each whole number up to here.
+        const LARGEST: i32 = 1 << 24;
+        let text = self.tree.leaf(number).unwrap_or_default();
+        let is_exact = text
+            .parse()
+            .is_ok_and(|of: i32| (-LARGEST..=LARGEST).contains(&of) && (of != 0 || text == "0"));
+        let Some(call) = self.tree.parent(number).filter(|_| is_exact) else {
+            return false;
+        };
+        match self.scoped.roles[call] {
+            Role::Operator(
+                Op::Less | Op::Equal | Op::Library(Head::Greater | Head::AtMost | Head::AtLeast),
+            ) => true,
+            Role::Operator(Op::Add | Op::Subtract | Op::Multiply | Op::Divide) => {
+                self.is_surely_a_float(self.tree.children(call)[1])
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether the text shows that this is a `Float` and no number that the model may take for an `Int`.
+    fn is_surely_a_float(&self, node: usize) -> bool {
+        match self.scoped.roles[node] {
+            Role::Operator(Op::Add | Op::Subtract | Op::Multiply | Op::Divide) => {
+                let first = self.tree.children(node).get(1);
+                first.is_some_and(|&first| self.is_surely_a_float(first))
+            }
+            // A field of a vector.
+            Role::Name(_) => self.tree.fields(node).ends_with(['x', 'y', 'z', 'w']),
+            _ => {
+                let text = self.tree.leaf(node);
+                text.is_some_and(|text| text.contains('.') && leaf::kind(text) == Kind::Number)
+            }
+        }
+    }
+
     /// What is wrong with a hole of every shape is wrong whatever stands there (TYPE-35): of the shapes that fit where
     /// the hole and what depends on it stand, the findings of the one with the fewest. What is found once nothing fixes
     /// these types any more comes by itself.
     pub(super) fn whatever_there(&mut self, given_up: &[Type]) {
-        let is_written = |&&id: &&usize| self.scoped.is_a_written_hole(self.tree, id);
-        let holes: Vec<usize> = self.seen.iter().filter(is_written).copied().collect();
+        let is_open = |&&id: &&usize| {
+            self.scoped.is_a_written_hole(self.tree, id) || self.choices.contains_key(&id)
+        };
+        let holes: Vec<usize> = self.seen.iter().filter(is_open).copied().collect();
         let mut open = Vec::new();
         for hole in holes {
             open.extend(
@@ -282,7 +413,11 @@ impl Checker<'_, '_> {
         let mut left_out = Vec::new();
         for (v, hole) in open {
             let mut found: Vec<(FoundIn, Tries)> = Vec::new();
-            for (shape, tries) in self.shapes(v, hole, &counts) {
+            let shapes = match self.choices.get(&hole) {
+                Some(choices) => choices.iter().map(|&of| (of, Tries::Both)).collect(),
+                None => self.shapes(v, hole, &counts),
+            };
+            for (shape, tries) in shapes {
                 if self.types.is_large() {
                     return;
                 }
@@ -330,7 +465,7 @@ impl Checker<'_, '_> {
                 self.unstated.get_or_insert(FAULT);
             }
             let found = of_the_rule.cloned().unwrap_or_default();
-            if self.tree.leaf(hole).is_none() {
+            if self.tree.leaf(hole).is_none() && !self.choices.contains_key(&hole) {
                 left_out.extend(found.into_keys());
                 continue;
             }
@@ -405,17 +540,20 @@ impl Checker<'_, '_> {
                 atoms.push(self.types.atom(Name::Rigid(variable)));
             }
         }
-        let vectors = ["Vec2", "Vec3", "IVec2", "IVec3", "Color"];
-        for of in vectors.into_iter().filter_map(Vector::named) {
-            atoms.push(self.types.atom(Name::Vector(of)));
+        for of in Vector::ALL {
+            // It comes behind others of the library.
+            if of != Vector::STEREO {
+                atoms.push(self.types.atom(Name::Vector(of)));
+            }
         }
         atoms.push(self.types.atom(Name::StrokeId));
         atoms.extend([SHOW_TIME, DURATION, WALL_TIME, DATE, TIME_OF_DAY]);
         atoms.push(self.types.atom(Name::Camera));
-        for name in ["Quat", "Pose", "Hit", "Stereo"] {
+        for name in ["Quat", "Pose", "Hit"] {
             atoms.push(self.types.atom(Name::Unbuilt(name)));
         }
-        atoms.push(AUDIO);
+        atoms.push(self.types.atom(Name::Vector(Vector::STEREO)));
+        atoms.extend([AUDIO, LAYOUT]);
         let to_write = [false, true].map(|is_a_picture| Name::ToWrite { is_a_picture });
         let places = [Name::Size, Name::Place].into_iter();
         let places = places.flat_map(|of| [Dimensions::Two, Dimensions::Three].map(of));

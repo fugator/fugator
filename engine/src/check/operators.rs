@@ -9,10 +9,11 @@
 //! of the texel of each argument, and what they give for one texel each is lifted ([`super::texels`]).
 
 use super::types::{
-    ANY, BOOL, DURATION, FLOAT, INT, Left, Name, SHOW_TIME, TIME_OF_DAY, Type, WALL_TIME,
+    ANY, AUDIO, BOOL, DURATION, FLOAT, INT, LAYOUT, Left, Name, SHOW_TIME, TIME_OF_DAY, Type,
+    WALL_TIME,
 };
 use super::waiting::Later;
-use super::{Checker, MISFIT};
+use super::{Checker, Fault, MISFIT};
 use crate::library::{Head, Noise, Spatial, Vector};
 use crate::op::Op;
 use crate::scope::Common;
@@ -35,16 +36,19 @@ pub(super) enum What {
     /// `min`, `max` or `clamp`.
     Bounds(Head),
     /// `dot`, `length`, `distance`, `normalize`, `limit-length` or `fbm`: vectors of one type, none of them a
-    /// colour.
+    /// colour or a sample.
     Whole(Head),
     /// `-` over one value.
     Negation,
     /// A name of the library over one value.
     One(Head),
+    /// `is-nan` or `finite?` over a value, or `finite` over two.
+    OfFloats(Head),
     /// `vec2`, `vec3`, `ivec2` or `ivec3`.
     Vector(Vector),
     Seconds,
     Cycle,
+    Pan,
 }
 
 /// Whether `+`, `-`, `*` and `/` are over this operator, each pair from the left (LIB-03).
@@ -59,10 +63,17 @@ impl Checker<'_, '_> {
     }
 
     /// The type of a call with a finding: what the rule of its name says whatever its arguments are
-    /// (TYPE-30), but any beside any type and beside a hole; `length` and `distance` give a `Float` there, too.
+    /// (TYPE-30), but any beside any type and beside a hole; `length` and `distance` give a `Float` there, too, and
+    /// `is-nan` and `finite?` a `Bool`.
     fn always(&mut self, op: Op, args: &[(Type, usize)]) -> Type {
         match self.has_a_hole(args) {
-            true if !matches!(op, Op::Library(Head::Length | Head::Distance)) => ANY,
+            true if !matches!(
+                op,
+                Op::Library(Head::Length | Head::Distance | Head::IsNan | Head::IsFinite)
+            ) =>
+            {
+                ANY
+            }
             _ => self.gives(op),
         }
     }
@@ -74,7 +85,7 @@ impl Checker<'_, '_> {
             Op::Modulo => INT,
             Op::Library(head) => match head {
                 Head::And | Head::Or | Head::Greater | Head::AtMost | Head::AtLeast => BOOL,
-                Head::NotEqual => BOOL,
+                Head::NotEqual | Head::IsNan | Head::IsFinite => BOOL,
                 Head::FloorInt | Head::CeilInt | Head::RoundInt | Head::Int => INT,
                 Head::Float | Head::Length | Head::Distance => FLOAT,
                 Head::Sin | Head::Cos | Head::Tan | Head::Asin | Head::Acos | Head::Atan => FLOAT,
@@ -82,6 +93,7 @@ impl Checker<'_, '_> {
                 Head::Smoothstep | Head::Step | Head::Noise { .. } | Head::Luma => FLOAT,
                 Head::Rgb | Head::Rgba | Head::Over => self.of_vectors(Vector::COLOR),
                 Head::Fade | Head::ShiftHue | Head::GradientMap => self.of_vectors(Vector::COLOR),
+                Head::Stereo => self.of_vectors(Vector::STEREO),
                 Head::Cross | Head::Place => self.of_vectors(Vector::VEC3),
                 Head::Turn => self.spatial(Spatial::Quat),
                 Head::Pose { .. } | Head::Compose | Head::Invert => self.spatial(Spatial::Pose),
@@ -89,7 +101,7 @@ impl Checker<'_, '_> {
                     let hit = self.spatial(Spatial::Hit);
                     self.option(hit)
                 }
-                Head::UnitCircle | Head::Rotate => self.of_vectors(Vector::VEC2),
+                Head::UnitCircle | Head::Rotate | Head::Extent => self.of_vectors(Vector::VEC2),
                 _ => ANY,
             },
             _ => ANY,
@@ -116,7 +128,7 @@ impl Checker<'_, '_> {
             }
             Head::Sin | Head::Cos | Head::Tan | Head::Asin | Head::Acos | Head::Atan => vec![FLOAT],
             Head::Exp | Head::Log => vec![FLOAT],
-            Head::Atan2 | Head::Pow => vec![FLOAT; 2],
+            Head::Atan2 | Head::Pow | Head::Stereo => vec![FLOAT; 2],
             Head::Cross => vec![space; 2],
             Head::Over => vec![colour; 2],
             Head::AngleOf => vec![circle],
@@ -126,6 +138,7 @@ impl Checker<'_, '_> {
             Head::Turn => vec![space, FLOAT],
             Head::Compose => vec![self.spatial(Spatial::Pose); 2],
             Head::Invert => vec![self.spatial(Spatial::Pose)],
+            Head::Extent => vec![LAYOUT],
             Head::Pose { pos, rot, scale } => {
                 let quat = self.spatial(Spatial::Quat);
                 let fields = [(pos, space), (rot, quat), (scale, FLOAT)].into_iter();
@@ -219,6 +232,17 @@ impl Checker<'_, '_> {
                 return FLOAT;
             }
             return self.per_texel_of(FLOAT, FLOAT, &whole, id);
+        }
+        // They take or give what is no texel, and so do not go over rasters (LIB-59).
+        if let Op::Library(head @ (Head::Extent | Head::Stereo | Head::Pan)) = op {
+            if !op.takes(whole.len()) {
+                self.miscalled(id, nodes);
+                return self.always(op, &whole);
+            }
+            return match head {
+                Head::Pan => self.pan(id, whole),
+                _ => self.of_the_library(id, head, whole),
+            };
         }
         let args = self.seen_as_texels(&whole);
         let of = if !op.takes(args.len()) {
@@ -321,7 +345,7 @@ impl Checker<'_, '_> {
     /// The type of a call whose arguments must be known first: now, or once none of them is a type that
     /// nothing has fixed. An argument that the call may not have whatever stands beside it is wrong at
     /// once.
-    fn computed(&mut self, call: Call) -> Type {
+    pub(super) fn computed(&mut self, call: Call) -> Type {
         if self.unknown(&call.args) {
             return ANY;
         }
@@ -334,7 +358,7 @@ impl Checker<'_, '_> {
         if self.wrong_ones(&call) {
             return self.refused(&call);
         }
-        let out = self.types.left(self.line(call.node), Left::Waits);
+        let out = self.of_what_waits(&call);
         self.computed.push((call.clone(), out, false));
         self.soon(Later::Computed {
             call: call.clone(),
@@ -344,10 +368,21 @@ impl Checker<'_, '_> {
         out
     }
 
+    /// The type of a call that waits: no function, unless a sign of the program gives one (SIGN-05).
+    pub(super) fn of_what_waits(&mut self, call: &Call) -> Type {
+        let line = self.line(call.node);
+        match self.a_sign_gives_a_function(call) {
+            true => self.types.left(line, Left::Waits),
+            false => self.types.valued(line),
+        }
+    }
+
     /// The arguments of the call are known, or one is there that it may not have.
     pub(super) fn computes(&mut self, call: &Call, out: Type) {
         let of = if self.is_wrong_now(call) && self.wrong_ones(call) {
             self.refused(call)
+        } else if matches!(call.what, What::OfFloats(Head::Finite)) && self.unknown(&call.args) {
+            self.finite_beside_a_hole(call, out)
         } else {
             self.typed_call(call)
         };
@@ -390,6 +425,7 @@ impl Checker<'_, '_> {
                     | Name::Duration
                     | Name::Civil(_)
                     | Name::Audio
+                    | Name::Layout
                     | Name::Option
             )
         )
@@ -411,9 +447,11 @@ impl Checker<'_, '_> {
             What::Pair(..) => self.is_computed_with(of) || self.is_in_a_sign(call, k),
             What::Bounds(_) => self.is_computed_with(of),
             What::Negation | What::One(_) | What::Seconds => true,
+            // FINITE-04. The others say what is wrong once their argument is known.
+            What::OfFloats(head) => head != Head::Finite || self.is_of_floats(of),
             What::Whole(head) => match self.types.name(of) {
                 // LIB-36; over an `IVec2` a `length` would be the root of an `Int` (LIB-37).
-                Some(Name::Vector(of)) => !(of.is_a_color() || of.of_int && head != Head::Dot),
+                Some(Name::Vector(of)) => of.is_a_vector() && !(of.of_int && head != Head::Dot),
                 _ => false,
             },
             What::Vector(vector) => match self.types.name(of) {
@@ -426,6 +464,10 @@ impl Checker<'_, '_> {
                 Some(Name::ShowTime) => k == 0, // TIME-19
                 _ => false,
             },
+            What::Pan => {
+                let is_a_sample = self.types.vector(of) == Some(Vector::STEREO);
+                is_a_sample || self.types.is_number(of) || self.types.now(of) == AUDIO
+            }
         }
     }
 
@@ -437,7 +479,7 @@ impl Checker<'_, '_> {
     }
 
     /// Whether there are such arguments: each is a finding.
-    fn wrong_ones(&mut self, call: &Call) -> bool {
+    pub(super) fn wrong_ones(&mut self, call: &Call) -> bool {
         let wrong = self.not_there(call);
         for &k in &wrong {
             self.mismatched(call.args[k]);
@@ -449,7 +491,9 @@ impl Checker<'_, '_> {
         let args: Vec<Type> = call.args.iter().map(|&(of, _)| of).collect();
         self.give_up(&args);
         match call.what {
-            What::One(head) | What::Whole(head) => self.gives(Op::Library(head)),
+            What::One(head) | What::Whole(head) | What::OfFloats(head) => {
+                self.gives(Op::Library(head))
+            }
             What::Vector(vector) => self.types.atom(Name::Vector(vector)),
             What::Cycle => FLOAT,
             _ => ANY,
@@ -475,6 +519,7 @@ impl Checker<'_, '_> {
             return own;
         }
         match call.what {
+            What::Pan => self.panned(call),
             What::Pair(..) if has_a_hole => ANY,
             What::Pair(op, _) => self.pair(call, op),
             What::Negation => self.negation(call),
@@ -487,6 +532,7 @@ impl Checker<'_, '_> {
             What::Bounds(_) => self.in_bounds(call),
             What::Whole(head) => self.over_vectors(call, head),
             What::One(head) => self.of_one(call, head),
+            What::OfFloats(_) => self.over_floats(call),
             What::Seconds => self.in_seconds(call),
         }
     }
@@ -498,6 +544,13 @@ impl Checker<'_, '_> {
             unreachable!("a pair")
         };
         if self.is_of_the_library(a.0) || self.is_of_the_library(b.0) {
+            // STEREO-58: a sample is no texel.
+            if [a, b]
+                .iter()
+                .any(|&(of, _)| self.types.vector(of) == Some(Vector::STEREO))
+            {
+                self.no_raster_beside(call.node);
+            }
             // FILE-20: or sounds.
             return match self.pair_of_sounds(call.node, op, [a, b]) {
                 Some(of) => of,
@@ -601,16 +654,21 @@ impl Checker<'_, '_> {
             head,
             Head::Dot | Head::Length | Head::Distance | Head::Normalize
         );
+        let is_of_floats = matches!(head, Head::IsNan | Head::IsFinite | Head::Finite);
         if self.unknown(&args) {
-            return match is_whole {
+            return match is_whole || is_of_floats {
                 true => self.always(op, &args),
                 false => ANY,
             };
         }
-        if is_whole {
+        if is_whole || is_of_floats {
+            let what = match is_whole {
+                true => What::Whole(head),
+                false => What::OfFloats(head),
+            };
             let of = self.computed(Call {
                 node: id,
-                what: What::Whole(head),
+                what,
                 args,
             });
             return match self.gives(op) {
@@ -688,7 +746,7 @@ impl Checker<'_, '_> {
         if !self.may_become_a_vector(&call) {
             return self.typed_call(&call);
         }
-        let out = self.types.left(self.line(call.node), Left::Waits);
+        let out = self.types.valued(self.line(call.node));
         self.computed.push((call.clone(), out, false));
         self.soon(Later::NumberOrVector { call, out });
         out
@@ -728,7 +786,10 @@ impl Checker<'_, '_> {
             // One that has become any type by now makes no difference to the others, unlike one that had it before.
             self.in_bounds(&call)
         };
-        self.becomes(of, out, node);
+        // Else its place has a finding, and what is wrong with the arguments is one of its own (TYPE-25).
+        if !self.types.is_any(out) {
+            self.becomes(of, out, node);
+        }
     }
 
     /// The type of such a call; `(clamp x lo hi)` is `(min (max x lo) hi)` (LIB-16).
@@ -767,7 +828,11 @@ impl Checker<'_, '_> {
             };
         }
         self.soon(Later::Ordering { of: a.0, node: id });
-        a.0
+        // Of two functions, which have their finding, neither is smaller (TYPE-30).
+        match self.types.is_function(a.0) {
+            true => ANY,
+            false => a.0,
+        }
     }
 
     /// A name over one number, or per component over a vector (LIB-17 to LIB-28, LIB-33).
@@ -794,6 +859,62 @@ impl Checker<'_, '_> {
             Head::Sqrt | Head::Floor | Head::Ceil | Head::Round | Head::Fract if fits => FLOAT,
             _ => self.gives(Op::Library(head)),
         }
+    }
+
+    /// Whether this is a `Float`, or a vector or a colour of them (FINITE-04).
+    fn is_of_floats(&self, of: Type) -> bool {
+        match self.types.name(of) {
+            Some(Name::Vector(of)) => !of.of_int,
+            _ => self.types.now(of) == FLOAT,
+        }
+    }
+
+    /// `is-nan` and `finite?` over one value, and `finite` over two of one type: its type (FINITE-04).
+    fn over_floats(&mut self, call: &Call) -> Type {
+        let (of, node) = call.args[0];
+        if let [a, b] = call.args[..]
+            && self.alike(a, b).is_none()
+        {
+            return ANY;
+        }
+        if self.is_of_floats(of) {
+            return self.types.now(of);
+        }
+        if self.is_of_the_library(of) {
+            self.mismatched((of, node));
+            return ANY;
+        }
+        match self.expect(FLOAT, of, node, MISFIT) {
+            true => FLOAT,
+            false => ANY,
+        }
+    }
+
+    /// `finite` where a hole leaves open what one of its arguments is, or both: what it gives has the type of the other one,
+    /// or that of what stands in the hole, so a `Float`, a vector or a colour of them and never anything else (FINITE-04,
+    /// TYPE-35).
+    fn finite_beside_a_hole(&mut self, call: &Call, out: Type) -> Type {
+        let first = call.args[0].0;
+        if !self.types.is_any(first) {
+            return self.types.now(first);
+        }
+        let mut args = call.args.iter().map(|&(of, _)| of);
+        let of = match args.find(|&of| !self.types.is_any(of)) {
+            Some(other) => self.types.now(other),
+            None if self.leaves_only_a_float(out) => FLOAT,
+            None => ANY,
+        };
+        if of == FLOAT || self.fault == Some(Fault::TakesFloats) {
+            return FLOAT;
+        }
+        self.felt.entry(Fault::TakesFloats).or_default();
+        of
+    }
+
+    /// Whether the use of what `finite` gives leaves only a `Float` for it: it is known, and no vector or colour of them.
+    fn leaves_only_a_float(&self, out: Type) -> bool {
+        let is_open = self.types.is_any(out) || self.types.is_plain(out);
+        self.types.now(out) == FLOAT || !is_open && !self.is_of_floats(out)
     }
 
     /// `dot`, `length`, `distance` and `normalize` over vectors, two of one type (LIB-36 to LIB-39), and
@@ -908,7 +1029,7 @@ fn is_per_component(head: Head) -> bool {
 
 /// Whether the components of the one may stand in the other where it is built (LIB-31).
 fn is_a_part(part: Vector, of: Vector) -> bool {
-    part.of_int == of.of_int && !part.is_a_color()
+    part.of_int == of.of_int && part.is_a_vector()
 }
 
 /// The type of the components of a vector.

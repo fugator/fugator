@@ -3,10 +3,28 @@
 //! looked at when they come, as the model does, which knows no events there.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
+use crate::column::Names;
+use crate::identity::bits;
 use crate::library::{ERR, Generic, OK, Vector};
-use crate::scope::{Declared, Defined, Dimensions, Parts};
+use crate::part::FAULT;
+use crate::port::TYPE_AT_A_PORT;
+use crate::scope::{Declared, Defined, Dimensions, Geometry, Parts};
+use crate::sound;
 use crate::{Events, Step, Texels, Value};
+
+/// How a value is looked at for its type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Look {
+    /// Of the rasters only a picture in colour has one, and nothing that has points.
+    Plain,
+    /// Rasters of any texels, what has points, events and cameras too.
+    Whole,
+    /// As the model looks at a type that is written in the text: a value of a type that it does not know there has it
+    /// with `true`, and has it not without.
+    AsWritten(bool),
+}
 
 impl Declared {
     /// Whether the engine sends values of this type: all but functions and those of a type that nobody knows, also
@@ -27,6 +45,11 @@ impl Declared {
             && self.holds_only(types, &|of| {
                 !matches!(of, Declared::Raster(..) | Declared::Events(_))
             })
+    }
+
+    /// Whether a raster can lie in a value of this type.
+    pub(crate) fn can_hold_a_raster(&self, types: &[Defined]) -> bool {
+        !self.holds_only(types, &|of| !matches!(of, Declared::Raster(..)))
     }
 
     /// Whether this holds of the type and of each that can lie in it.
@@ -61,24 +84,154 @@ impl Declared {
 
     /// Whether this value has the type.
     pub(crate) fn is_type_of(&self, value: &Value, types: &[Defined]) -> bool {
-        self.has_the_value(value, types, false)
+        self.has_the_value(value, types, Look::Plain)
+    }
+
+    /// The same also for a raster of any texels, for what has points, for events and for a camera.
+    pub(crate) fn is_type_of_any(&self, value: &Value, types: &[Defined]) -> bool {
+        self.has_the_value(value, types, Look::Whole)
     }
 
     /// Whether this value has the type, and a port of an island carries it where the model looks at it: it does not
-    /// know the types of keywords and ids there, nor the records of `79-poses`.
+    /// know the types of keywords, ids, events and cameras there, nor that of a raster or the records of `79-poses`.
     pub(crate) fn is_carried(&self, value: &Value, types: &[Defined]) -> bool {
-        self.has_the_value(value, types, true)
+        self.has_the_value(value, types, Look::AsWritten(false))
+    }
+
+    /// Whether this value has another type as far as the model knows, which lets it pass where it does not know the type.
+    pub(crate) fn is_known_as_another(&self, value: &Value, types: &[Defined]) -> bool {
+        !self.has_the_value(value, types, Look::AsWritten(true))
+    }
+
+    /// The type that a value says of itself, with [`Declared::Untyped`] for what it leaves open, such as the type of the
+    /// elements of an empty list. None where it has no type of this version, or the model says none, as of a curve and of
+    /// a record of `79-poses`; the reason to stop where the engine does not look. The walk is as deep as the value.
+    pub(crate) fn of_value(
+        value: &Value,
+        types: &[Defined],
+    ) -> Result<Option<Declared>, &'static str> {
+        /// The type of all these; none where one has none or another one than those before.
+        fn of_all<'v>(
+            values: impl Iterator<Item = &'v Value>,
+            types: &[Defined],
+        ) -> Result<Option<Declared>, &'static str> {
+            let mut out = Some(Declared::Untyped);
+            for value in values {
+                let next = Declared::of_value(value, types)?;
+                out = out.zip(next).and_then(|(all, of)| all.together_with(&of));
+            }
+            Ok(out)
+        }
+
+        let named = |name: &str| {
+            let is_it = |of: &Defined| match &of.parts {
+                Parts::Record(_) => of.names.name == name,
+                Parts::Enum(_) => of.names.parts.iter().any(|case| case == name),
+            };
+            let of = Declared::Named(types.iter().position(is_it)?);
+            of.is_carried(value, types).then_some(of)
+        };
+        Ok(Some(match value {
+            Value::Int(_) => Declared::Int,
+            Value::Float(_) => Declared::Float,
+            Value::Bool(_) => Declared::Bool,
+            Value::String(_) => Declared::String,
+            Value::Unit => Declared::Unit,
+            Value::ShowTime(_) => Declared::ShowTime,
+            Value::Duration(_) => Declared::Duration,
+            Value::Civil(of, _) => Declared::Civil(*of),
+            Value::Vector(components) => Declared::Vector(Vector::of_these(components)),
+            Value::Stereo(_) => Declared::Vector(Vector::STEREO),
+            Value::Keyword(_) | Value::Id(_) => return Ok(None),
+            Value::List(values) => {
+                let of = of_all(values.iter(), types)?;
+                return Ok(of.map(|of| Declared::List(Arc::new(of))));
+            }
+            Value::Pair(parts) => {
+                let of = [&parts[0], &parts[1]].map(|part| Declared::of_value(part, types));
+                let [first, second] = of;
+                let both = first?.zip(second?);
+                return Ok(both.map(|(a, b)| Declared::Pair(Arc::new([a, b]))));
+            }
+            Value::Map(entries) => {
+                let keys = of_all(entries.iter().map(|(key, _)| key), types)?;
+                let values = of_all(entries.iter().map(|(_, value)| value), types)?;
+                let both = keys.zip(values);
+                return Ok(both.map(|(k, v)| Declared::Map(Arc::new([k, v]))));
+            }
+            Value::Case { name, payload } => match Generic::of(name) {
+                Some(of @ (Generic::Some | Generic::None | Generic::Ok | Generic::Err)) => {
+                    let Some(held) = of_all(payload.iter(), types)? else {
+                        return Ok(None);
+                    };
+                    match of {
+                        Generic::Ok => Declared::Result(Arc::new([held, Declared::Untyped])),
+                        Generic::Err => Declared::Result(Arc::new([Declared::Untyped, held])),
+                        _ => Declared::Option(Arc::new(held)),
+                    }
+                }
+                _ => return Ok(named(name)),
+            },
+            Value::Record { name, .. } => return Ok(named(name)),
+            Value::Audio(_) => Declared::Audio,
+            Value::Layout(_) => Declared::Layout,
+            Value::OscMessage { .. } => Declared::OscMessage,
+            Value::ToWrite { content, .. } => Declared::ToWrite {
+                is_a_picture: matches!(**content, Value::Raster { .. }),
+            },
+            // The model takes each of colours for a picture, whatever its dimensions.
+            Value::Raster { size, texels }
+                if size.len() != Dimensions::Two.count()
+                    && matches!(texels, Texels::Vector(of) if of.len() == Vector::COLOR.count) =>
+            {
+                return Err(FAULT);
+            }
+            Value::Raster { .. } | Value::Medium(_) => {
+                let color = Arc::new(Declared::Vector(Vector::COLOR));
+                let of = Declared::Raster(Dimensions::Two, color);
+                return Ok(of.is_type_of(value, types).then_some(of));
+            }
+            Value::Curve(_) | Value::Mesh(_) | Value::Anim(_) => return Ok(None),
+            _ => return Err(TYPE_AT_A_PORT),
+        }))
+    }
+
+    /// The one type of two values of which these are the types, each with what the other leaves open.
+    fn together_with(&self, other: &Declared) -> Option<Declared> {
+        let two = |a: &[Declared; 2], b: &[Declared; 2]| {
+            let first = a[0].together_with(&b[0])?;
+            Some(Arc::new([first, a[1].together_with(&b[1])?]))
+        };
+        Some(match (self, other) {
+            (Declared::Untyped, of) | (of, Declared::Untyped) => of.clone(),
+            (Declared::List(a), Declared::List(b)) => Declared::List(Arc::new(a.together_with(b)?)),
+            (Declared::Option(a), Declared::Option(b)) => {
+                Declared::Option(Arc::new(a.together_with(b)?))
+            }
+            (Declared::Result(a), Declared::Result(b)) => Declared::Result(two(a, b)?),
+            (Declared::Pair(a), Declared::Pair(b)) => Declared::Pair(two(a, b)?),
+            (Declared::Map(a), Declared::Map(b)) => Declared::Map(two(a, b)?),
+            (a, b) => (a == b).then(|| a.clone())?,
+        })
     }
 
     /// The walk is as deep as the value.
-    fn has_the_value(&self, value: &Value, types: &[Defined], at_a_port: bool) -> bool {
-        let is_unknown = match self {
-            Declared::Keyword | Declared::Id => true,
-            Declared::Named(k) => !types[*k].is_as_written(),
-            _ => false,
-        };
-        if at_a_port && is_unknown {
-            return false;
+    fn has_the_value(&self, value: &Value, types: &[Defined], look: Look) -> bool {
+        if let Look::AsWritten(unknown) = look {
+            let is_unknown = match self {
+                Declared::Keyword
+                | Declared::Id
+                | Declared::StrokeId
+                | Declared::Camera
+                | Declared::Events(_)
+                | Declared::Raster(..)
+                | Declared::Geometry(..) => true,
+                Declared::Named(k) => !types[*k].is_as_written(),
+                _ => false,
+            };
+            if is_unknown {
+                return unknown;
+            }
         }
         match (self, value) {
             (Declared::Int, Value::Int(_))
@@ -90,6 +243,7 @@ impl Declared {
             | (Declared::ShowTime, Value::ShowTime(_))
             | (Declared::Duration, Value::Duration(_))
             | (Declared::Audio, Value::Audio(_))
+            | (Declared::Layout, Value::Layout(_))
             | (Declared::OscMessage, Value::OscMessage { .. })
             | (Declared::Id, Value::Id(_)) => true,
             (Declared::ToWrite { is_a_picture }, Value::ToWrite { content, .. }) => {
@@ -98,6 +252,33 @@ impl Declared {
             (Declared::Civil(of), Value::Civil(is, _)) => of == is,
             (Declared::Vector(of), Value::Vector(components)) => {
                 *of == Vector::of_these(components)
+            }
+            (Declared::Vector(of), Value::Stereo(_)) => *of == Vector::STEREO,
+            // All its texels have one type.
+            (Declared::Raster(dimensions, of), Value::Raster { size, texels })
+                if look == Look::Whole =>
+            {
+                let mut texels = texels.values();
+                size.len() == dimensions.count()
+                    && texels
+                        .next()
+                        .is_none_or(|texel| of.has_the_value(&texel, types, look))
+            }
+            (Declared::Geometry(Geometry::Curve, of), Value::Curve(points))
+            | (Declared::Geometry(Geometry::Mesh, of), Value::Mesh(points))
+            | (Declared::Geometry(Geometry::Anim, of), Value::Anim(points))
+                if look == Look::Whole =>
+            {
+                let mut points = points.iter();
+                points.all(|point| of.has_the_value(point, types, look))
+            }
+            (Declared::Events(of), Value::Events(events)) if look == Look::Whole => {
+                let mut values = events.values.iter();
+                values.all(|value| of.has_the_value(value, types, look))
+            }
+            (Declared::Camera, Value::Record { name, fields }) if look == Look::Whole => {
+                let of = Names::of_a_camera();
+                of.name == *name && of.parts.iter().eq(fields.iter().map(|(field, _)| field))
             }
             (Declared::Raster(Dimensions::Two, of), Value::Raster { size, texels }) => {
                 let Texels::Vector(channels) = texels else {
@@ -109,39 +290,45 @@ impl Declared {
                     && channels.len() == Vector::COLOR.count
                     && channels.all(|channel| matches!(channel, Texels::Float(_)))
             }
+            // It stands for a raster of colours.
+            (Declared::Raster(Dimensions::Two, of), Value::Medium(picture)) => {
+                **of == Declared::Vector(Vector::COLOR) && picture.is_seen()
+            }
             (Declared::List(of), Value::List(values)) => values
                 .iter()
-                .all(|value| of.has_the_value(value, types, at_a_port)),
+                .all(|value| of.has_the_value(value, types, look)),
             (Declared::Option(of), Value::Case { name, payload }) => {
                 match (Generic::of(name), &payload[..]) {
-                    (Some(Generic::Some), [value]) => of.has_the_value(value, types, at_a_port),
+                    (Some(Generic::Some), [value]) => of.has_the_value(value, types, look),
                     (Some(Generic::None), []) => true,
                     _ => false,
                 }
             }
             (Declared::Result(of), Value::Case { name, payload }) => {
                 match (Generic::of(name), &payload[..]) {
-                    (Some(Generic::Ok), [value]) => of[OK].has_the_value(value, types, at_a_port),
-                    (Some(Generic::Err), [error]) => of[ERR].has_the_value(error, types, at_a_port),
+                    (Some(Generic::Ok), [value]) => of[OK].has_the_value(value, types, look),
+                    (Some(Generic::Err), [error]) => of[ERR].has_the_value(error, types, look),
                     _ => false,
                 }
             }
             (Declared::Pair(of), Value::Pair(parts)) => {
                 let mut each = of.iter().zip(&parts[..]);
-                each.all(|(of, value)| of.has_the_value(value, types, at_a_port))
+                each.all(|(of, value)| of.has_the_value(value, types, look))
             }
             (Declared::Map(of), Value::Map(entries)) => entries.iter().all(|(key, value)| {
-                of[0].has_the_value(key, types, at_a_port)
-                    && of[1].has_the_value(value, types, at_a_port)
+                of[0].has_the_value(key, types, look) && of[1].has_the_value(value, types, look)
             }),
             (Declared::Named(k), Value::Record { name, fields }) => {
                 let Defined { names, parts, .. } = &types[*k];
                 let Parts::Record(of) = parts else {
                     return false;
                 };
-                let mut each = of.iter().zip(fields);
+                let mut each = of.iter().zip(&names.parts).zip(fields);
                 names.name == *name
-                    && each.all(|(of, (_, value))| of.has_the_value(value, types, at_a_port))
+                    && of.len() == fields.len()
+                    && each.all(|((of, part), (field, value))| {
+                        part == field && of.has_the_value(value, types, look)
+                    })
             }
             (Declared::Named(k), Value::Case { name, payload }) => {
                 let Defined { names, parts, .. } = &types[*k];
@@ -151,7 +338,8 @@ impl Declared {
                 let case = names.parts.iter().position(|case| case == name);
                 case.is_some_and(|case| {
                     let mut each = cases[case].iter().zip(payload);
-                    each.all(|(of, value)| of.has_the_value(value, types, at_a_port))
+                    cases[case].len() == payload.len()
+                        && each.all(|(of, value)| of.has_the_value(value, types, look))
                 })
             }
             _ => false,
@@ -163,9 +351,10 @@ impl Declared {
 /// from which messages they come.
 pub(crate) fn same(a: &Value, b: &Value) -> bool {
     match (a, b) {
-        (Value::Float(a), Value::Float(b)) => a.to_bits() == b.to_bits(),
+        (Value::Float(a), Value::Float(b)) => bits(*a) == bits(*b),
         (Value::List(a), Value::List(b))
         | (Value::Vector(a), Value::Vector(b))
+        | (Value::Stereo(a), Value::Stereo(b))
         | (Value::Curve(a), Value::Curve(b))
         | (Value::Mesh(a), Value::Mesh(b))
         | (Value::Anim(a), Value::Anim(b)) => all(a, b, same),
@@ -207,9 +396,11 @@ pub(crate) fn same(a: &Value, b: &Value) -> bool {
                 _ => a == b,
             };
             (&a.name, a.time) == (&b.name, b.time)
-                && a.factor.to_bits() == b.factor.to_bits()
+                && bits(a.factor) == bits(b.factor)
+                && all(&a.places, &b.places, |a, b| bits(*a) == bits(*b))
                 && all(&a.call, &b.call, is_one)
         }),
+        (Value::Layout(a), Value::Layout(b)) => a.is_the_same(b),
         (
             Value::ToWrite { name, content },
             Value::ToWrite {
@@ -242,6 +433,7 @@ pub(crate) fn same(a: &Value, b: &Value) -> bool {
             Value::Float(_)
             | Value::List(_)
             | Value::Vector(_)
+            | Value::Stereo(_)
             | Value::Curve(_)
             | Value::Mesh(_)
             | Value::Anim(_)
@@ -254,6 +446,7 @@ pub(crate) fn same(a: &Value, b: &Value) -> bool {
             | Value::Case { .. }
             | Value::Raster { .. }
             | Value::Audio(_)
+            | Value::Layout(_)
             | Value::ToWrite { .. }
             | Value::OscMessage { .. },
             _,
@@ -272,7 +465,7 @@ fn same_part((name, a): &(String, Value), (other, b): &(String, Value)) -> bool 
 
 fn same_texels(a: &Texels, b: &Texels) -> bool {
     match (a, b) {
-        (Texels::Float(a), Texels::Float(b)) => all(a, b, |a, b| a.to_bits() == b.to_bits()),
+        (Texels::Float(a), Texels::Float(b)) => all(a, b, |a, b| bits(*a) == bits(*b)),
         (Texels::Vector(a), Texels::Vector(b)) => all(a, b, same_texels),
         (Texels::Others(a), Texels::Others(b)) => all(a, b, same),
         _ => a == b,
@@ -283,7 +476,14 @@ fn same_texels(a: &Texels, b: &Texels) -> bool {
 pub(crate) fn depth(value: &Value) -> usize {
     let mut most = 0;
     each_part(value, &mut |part| most = most.max(depth(part)));
-    1 + most
+    match value {
+        // Something stands in a list also where it has no elements.
+        Value::List(_) | Value::Pool { .. } => 1 + most.max(1),
+        // These have a list of their vertices, and a map has one of pairs.
+        Value::Curve(_) | Value::Mesh(_) | Value::Anim(_) => 2 + most.max(1),
+        Value::Map(_) => 3 + most,
+        _ => 1 + most,
+    }
 }
 
 /// Whether it is a raster or one lies in it.
@@ -298,6 +498,7 @@ fn each_part<'v>(value: &'v Value, see: &mut dyn FnMut(&'v Value)) {
     match value {
         Value::List(values)
         | Value::Vector(values)
+        | Value::Stereo(values)
         | Value::Curve(values)
         | Value::Mesh(values)
         | Value::Anim(values)
@@ -319,7 +520,7 @@ fn each_part<'v>(value: &'v Value, see: &mut dyn FnMut(&'v Value)) {
         }),
         Value::ToWrite { content, .. } => see(content),
         // What they hold cannot hold one of them.
-        Value::Raster { .. } | Value::Audio(_) => {}
+        Value::Raster { .. } | Value::Audio(_) | Value::Layout(_) => {}
         Value::Int(_)
         | Value::Float(_)
         | Value::Bool(_)
@@ -344,6 +545,7 @@ const _: () = assert!(NUMBERS_IN_A_VALUE * size_of::<f32>() <= size_of::<Value>(
 pub(crate) fn load(value: &Value) -> usize {
     match value {
         Value::Raster { texels, .. } => 1 + room(texels),
+        Value::Medium(picture) => 1 + picture.numbers().div_ceil(NUMBERS_IN_A_VALUE),
         _ => size(value),
     }
 }
@@ -364,6 +566,7 @@ pub(crate) fn size(value: &Value) -> usize {
         Value::String(text) | Value::Keyword(text) => 1 + text.len(),
         Value::List(values)
         | Value::Vector(values)
+        | Value::Stereo(values)
         | Value::Curve(values)
         | Value::Mesh(values)
         | Value::Anim(values)
@@ -372,7 +575,8 @@ pub(crate) fn size(value: &Value) -> usize {
         } => 1 + values.iter().map(size).sum::<usize>(),
         Value::Record { fields, .. } => 1 + fields.iter().map(|(_, of)| size(of)).sum::<usize>(),
         Value::Events(events) => 1 + events.values.iter().map(size).sum::<usize>(),
-        Value::Audio(voices) => 1 + voices.len(),
+        Value::Audio(voices) => sound::size(voices),
+        Value::Layout(text) => text.elements(),
         Value::ToWrite { name, content } => 1 + name.len() + size(content),
         Value::Raster { size, .. } => size.iter().map(|&side| side as usize).product(),
         Value::OscMessage { address, arguments } => {
@@ -384,5 +588,58 @@ pub(crate) fn size(value: &Value) -> usize {
             1 + (entries.iter().map(|(key, value)| size(key) + size(value))).sum::<usize>()
         }
         _ => 1,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::column::{Data, Names};
+
+    /// A value that comes from outside is as deep as the column that is made of it, so that nothing comes in with which a
+    /// program could not compute.
+    #[test]
+    fn a_value_is_as_deep_as_its_column() {
+        let list = |values: &[Value]| Value::List(values.to_vec());
+        let map = |value: &Value| Value::Map(vec![(Value::Int(1), value.clone())]);
+        // The one record that needs no definition.
+        let names = Names::of_a_camera();
+        let record = |value: &Value| Value::Record {
+            name: names.name.clone(),
+            fields: names
+                .parts
+                .iter()
+                .map(|name| (name.clone(), value.clone()))
+                .collect(),
+        };
+        let vector = Value::Vector(vec![Value::Float(1.0), Value::Float(2.0)]);
+        let mut values = vec![
+            Value::Int(1),
+            Value::String("a".to_string()),
+            list(&[]),
+            Value::Map(Vec::new()),
+            Value::Curve(vec![vector.clone(), vector.clone()]),
+            Value::Mesh(Vec::new()),
+            Value::Pool {
+                places: vec![None, Some(vector.clone())],
+                on_the_gpu: false,
+            },
+            vector,
+        ];
+        for _ in 0..3 {
+            for value in &values {
+                assert_eq!(depth(value), Data::of(value, 1, &[]).depth(), "{value:?}");
+            }
+            let deeper = values.iter().flat_map(|value| {
+                let pair = Value::Pair(Box::new([value.clone(), Value::Int(1)]));
+                [
+                    list(&[value.clone(), value.clone()]),
+                    map(value),
+                    record(value),
+                    pair,
+                ]
+            });
+            values = deeper.collect();
+        }
     }
 }

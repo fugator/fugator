@@ -1641,6 +1641,14 @@ Ebenso ein Texel aus einem Raster, das sein Parameter wäre:
   (z 1))
 ```
 
+Die Zahl bleibt ein `Int`, wie ohne `w` ([[NUM-08]]), und ist für einen zu groß ([[NUM-12]]):
+
+```fuga finding=E-TYP-09@3 size=2x1
+(let [z (fn [q] (+ q 1))
+      w (fn [r] (generate (rel 1.0) (fn [p] (+ r (z (texel r p.px))))))]
+  (z 3000000000))
+```
+
 Was ein falscher Gebrauch offen lässt, legt auch dann nichts mehr fest, und kein `E-TYP-01` kommt dazu ([[TYPE-20]]):
 
 ```fuga finding=E-TYP-09@3

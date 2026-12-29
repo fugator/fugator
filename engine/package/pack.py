@@ -29,8 +29,8 @@ PROGRAMS = [
 LICENCE = re.compile(r'(un)?licen[cs]e|copying|copyright|notice', re.I)
 # The crates that carry no text of their licence. Someone has read the code of each for notices of others: all of them
 # allow Apache-2.0, whose text names nobody, and what more has to stand beside a program lies in licences/<name>.txt.
-BARE = {'accesskit', 'dasp_sample', 'ecolor', 'egui', 'egui-winit', 'egui_tiles', 'emath', 'epaint', 'profiling',
-        'spirv'}
+BARE = {'accesskit', 'dasp_sample', 'ecolor', 'egui', 'egui-winit', 'egui_tiles', 'emath', 'epaint',
+        'nokhwa-bindings-linux', 'nokhwa-bindings-macos', 'nokhwa-bindings-windows', 'nokhwa-core', 'profiling', 'spirv'}
 APACHE = re.compile(r'Apache License\s+Version 2\.0, January 2004.*END OF TERMS AND CONDITIONS', re.S)
 
 
@@ -120,8 +120,11 @@ def licences(crates, target):
     library = pathlib.Path(asked.stdout.strip(), 'share', 'doc', 'rust', 'COPYRIGHT-library.html')
     holds(plain(library.read_text(encoding='utf-8')), 'Rust, die Standardbibliothek')
     holds((ENGINE / 'src' / 'unicode' / 'LICENSE').read_text(encoding='utf-8'), 'Daten von Unicode')
+    holds((ENGINE / 'media' / 'font' / 'OFL.txt').read_text(encoding='utf-8'), 'Inter')
     listed = [f'{name} {version}: {crate["license"]}, {crate["repository"] or crate["source"]}'
               for (name, version), crate in sorted(crates.items())]
+    listed.append('Dazu Inter 4.001, die Schrift für Texte ohne eigene, mit einem leeren Kästchen für ein Zeichen, das ihr '
+                  'fehlt: OFL-1.1, https://github.com/rsms/inter')
     if target.endswith('msvc'):
         listed.append('Dazu die Laufzeit von C aus Visual Studio, von Microsoft.')
     parts = ['In den Programmen dieses Ordners steckt, was andere geschrieben haben. Hier steht, was, und darunter\n'

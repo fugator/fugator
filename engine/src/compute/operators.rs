@@ -1,7 +1,7 @@
 //! Calls of the eight operators (`20-expressions`), lane by lane; over a raster they are lifted
 //! (`compute/lifted.rs`), and over vectors and colours they compute per component.
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::civil::over_civil;
 use super::components::over_all;
@@ -12,7 +12,7 @@ use super::mixing::Way;
 use super::time::over_times;
 use super::{Key, Walk};
 use crate::arithmetic;
-use crate::column::{Column, Data, Mask, Names, finite_in_both};
+use crate::column::{Column, Data, Mask, Names};
 use crate::library::Head;
 use crate::op::Op;
 use crate::{Lack, Voice};
@@ -25,7 +25,12 @@ impl Walk<'_, '_, '_> {
         op: Op,
         active: Mask,
     ) -> Result<Column, &'static str> {
-        let instance = at.0;
+        let (instance, id) = at;
+        if self.typed.unread.contains(&id) {
+            // No rule says what comes of two Int, but the one that reads it has no value (TYPE-35).
+            let first = self.computed((instance, nodes[0])).data.clone();
+            return Ok(Column::new(first, active));
+        }
         if let Some(mean) = self.all_mixed(at) {
             return Ok(Column::new(mean, active));
         }
@@ -135,8 +140,6 @@ pub(super) fn apply(op: Op, args: &[&Column], active: Mask) -> Column {
         }
         _ => unreachable!("the checker gives the arguments their types"),
     };
-    // A step from the left that leaves the finite numbers does not come back into them: the
-    // arguments are finite, and infinity or NaN beside a finite number stays one or the other.
     Column::new(data, active)
 }
 
@@ -183,32 +186,28 @@ fn over_sounds(op: Op, args: &[&Column], active: Mask) -> Column {
 /// What this gives over vectors, colours or records: for each component by itself, a number beside them with
 /// each (LIB-33, LIB-34, LIB-43).
 fn per_component(
-    names: &Rc<Names>,
+    names: &Arc<Names>,
     args: &[&Column],
     active: Mask,
     of_one: impl Fn(&[&Column], Mask) -> Column,
 ) -> Column {
-    let mut finite = None;
     let components = (0..names.parts.len()).map(|k| {
         let args = args.iter().map(|arg| match &arg.data {
             Data::Record(of) => Column {
                 data: of.fields()[k].clone(),
                 active: arg.active.clone(),
-                finite: arg.finite.clone(),
             },
             _ => (*arg).clone(),
         });
         let args: Vec<Column> = args.collect();
         let args: Vec<&Column> = args.iter().collect();
         let component = of_one(&args, active.clone());
-        finite = finite_in_both(finite.as_ref(), component.finite.as_ref());
         component.data
     });
     let components = components.collect();
     Column {
         data: Data::record(names, components, active.len()),
         active,
-        finite,
     }
 }
 

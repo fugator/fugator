@@ -1,15 +1,18 @@
-//! What reads the pictures, films and sounds of a program that plays, what plays its sound and what listens for it. The engine itself has
-//! none, as that takes crates from outside (ADR-0160 sentence 3): `engine/media/` brings one, and without it such a
-//! file is as one that no one can read.
+//! What reads the pictures, films, sounds and fonts of a program that plays, what plays its sound and what listens for
+//! it, and what opens the cameras and the devices for MIDI. The engine itself has none, as that takes crates from
+//! outside (ADR-0160 sentence 3, ADR-0173 sentence 3): `engine/media/` brings one, and without it such a file is as one
+//! that no one can read, and such a device as one that is not there.
 
 use std::fmt::Debug;
 use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use crate::medium::{Fit, Medium};
+use crate::medium::{Fit, Medium, Placed};
+use crate::pan;
+use crate::typeface::Face;
 
 /// How many units of show time a second has.
 pub const SECOND: i128 = crate::island::SECOND;
@@ -23,17 +26,32 @@ pub trait Media: Debug + Send + Sync {
     /// threads read at once.
     fn opens(&self, of: &Opening<'_>) -> Result<Opened, String>;
 
+    /// The font that it brings along for each text that names none (LETTER-02); without one the engine sets such a text in
+    /// the test font of the model, whose signs are boxes.
+    fn font(&self) -> Option<Face> {
+        None
+    }
+
     /// Opens an output for sound, or says why that is not possible.
     fn speaks(&self, of: &Output<'_>) -> Result<Box<dyn Speaker>, String>;
 
     /// Opens a microphone, or says why that is not possible.
     fn listens(&self, of: &Input<'_>) -> Result<Box<dyn Microphone>, String>;
+
+    /// Opens a camera, or says why that is not possible.
+    fn looks(&self, of: &Sight<'_>) -> Result<Box<dyn Camera>, String>;
+
+    /// Opens the instrument for MIDI of this name, or all of them, or says why that is not possible.
+    fn is_played_on(&self, device: Option<&str>) -> Result<Box<dyn Instruments>, String>;
+
+    /// Opens the device of this name that takes MIDI, or says why that is not possible.
+    fn plays_on(&self, device: &str) -> Result<Box<dyn Synth>, String>;
 }
 
 /// A source that is to be read.
 #[derive(Clone, Copy, Debug)]
 pub struct Opening<'o> {
-    /// `Image`, `Images`, `Video` or `Sound`.
+    /// `Image`, `Images`, `Video`, `Sound` or `Font`.
     pub kind: &'static str,
     /// The name of the source in the program.
     pub source: &'o str,
@@ -57,18 +75,34 @@ pub struct Opening<'o> {
 
 /// How long the show goes on. All that have it see when it begins.
 #[derive(Clone, Debug, Default)]
-pub struct Show(Arc<Mutex<Option<Instant>>>);
+pub struct Show(Arc<Mutex<Begins>>);
+
+/// When a show begins, and with which time: with another one than 0 where it goes on after one before.
+#[derive(Clone, Copy, Debug, Default)]
+struct Begins {
+    at: Option<Instant>,
+    time: Duration,
+}
 
 impl Show {
+    fn known(&self) -> MutexGuard<'_, Begins> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// It began then.
     pub fn begins(&self, at: Instant) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(at);
+        self.known().at = Some(at);
+    }
+
+    /// It begins with this time.
+    pub(crate) fn goes_on(&self, time: Duration) {
+        self.known().time = time;
     }
 
     /// Its time at this instant; none before it has begun.
     pub fn time(&self, now: Instant) -> Option<Duration> {
-        let begun = *self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        Some(now.saturating_duration_since(begun?))
+        let Begins { at, time } = *self.known();
+        Some(time + now.saturating_duration_since(at?))
     }
 }
 
@@ -97,6 +131,9 @@ pub struct Opened {
     pub unreadable: Vec<(String, String)>,
 }
 
+/// Why a device is not there that neither opens nor says why.
+pub const NO_ANSWER: &str = "it does not answer";
+
 /// An `AudioOut` as the program declares it.
 #[derive(Clone, Copy, Debug)]
 pub struct Output<'o> {
@@ -115,6 +152,10 @@ pub trait Speaker: Send {
 
     /// What a tick gives it. It comes in the order of the ticks, and also late.
     fn plays(&mut self, tick: Played);
+
+    /// The samples that an island has computed for it from one tick of `show` to the next (DEVICE-76). They come in
+    /// their order, and also late.
+    fn samples(&mut self, samples: Samples);
 
     /// Why it does not play any more, if so.
     fn problem(&mut self) -> Option<String>;
@@ -145,7 +186,82 @@ pub trait Microphone: Send {
     /// What it has heard since it was asked last, with a sample for each channel, twice the same where it has one.
     fn hears(&mut self) -> Vec<[f32; 2]>;
 
+    /// What an island in the clock of samples reads of it for this time (DEVICE-20): a sample for each, with one for the
+    /// left and one for the right as above, and silence where it has heard nothing. They come a little later than it heard
+    /// them, as late as it takes, and it is asked for them after [`Microphone::hears`], the next ones in each tick of
+    /// `show`. Islands of the same rate and the same block hear the same at the same time.
+    fn samples(&mut self, of: Stretch) -> Vec<[f32; 2]>;
+
     /// Why it hears nothing any more, if so.
+    fn problem(&mut self) -> Option<String>;
+}
+
+/// The time of ticks that follow each other in an island in the clock of samples.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stretch {
+    /// How long after the begin of the run the first of them lies, in units of show time.
+    pub at: i128,
+    /// How many of them last a second.
+    pub rate: u32,
+    pub count: usize,
+    /// How many of them the island computes at once.
+    pub block: usize,
+}
+
+/// A `Camera` as the program declares it.
+#[derive(Clone, Copy, Debug)]
+pub struct Sight<'s> {
+    /// The name behind `:device`; none for the one that the system takes.
+    pub device: Option<&'s str>,
+    /// How large its pictures are for the program (DEVICE-35).
+    pub size: [u32; 2],
+    /// How many pictures it is to deliver in a second, if the program says so.
+    pub rate: Option<f32>,
+}
+
+/// A camera that is open.
+pub trait Camera: Send {
+    /// What it is, for a person.
+    fn says(&self) -> String;
+
+    /// The newest picture that has come since it was asked last, on a raster as large as the program says: it fills that,
+    /// and what stands over is cut off (DEVICE-36).
+    fn sees(&mut self) -> Option<Arc<Placed>>;
+
+    /// Why it sees nothing any more, if so.
+    fn problem(&mut self) -> Option<String>;
+}
+
+/// The instruments that a `MidiIn` stands for.
+pub trait Instruments: Send {
+    /// What they are, for a person.
+    fn says(&self) -> String;
+
+    /// What has come from them since it was asked last, in its order.
+    fn hears(&mut self) -> Vec<Midi>;
+
+    /// Why none of them is there any more, if so.
+    fn problem(&mut self) -> Option<String>;
+}
+
+/// What comes from an instrument. Each has a number of its own as long as it is there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Midi {
+    /// A message of three bytes: what it is and on which channel, and two numbers.
+    Message { from: u32, bytes: [u8; 3] },
+    /// This one is gone, while another one is still there (DEVICE-26).
+    Gone { from: u32 },
+}
+
+/// A device that takes MIDI and is open. When it is dropped, what it was given last still goes out.
+pub trait Synth: Send {
+    /// What it is, for a person.
+    fn says(&self) -> String;
+
+    /// Gives it a message of three bytes. That does not wait until it is out.
+    fn sends(&mut self, bytes: [u8; 3]);
+
+    /// Why it takes none any more, if so.
     fn problem(&mut self) -> Option<String>;
 }
 
@@ -157,6 +273,27 @@ pub struct Played {
     pub lasts: i128,
     /// The voices that sound in it. One that sounded before and is not among them ends (FILE-12).
     pub voices: Vec<Sounding>,
+}
+
+/// Samples of an output for sound that follow each other, as an island in the clock of samples gives them (DEVICE-76).
+/// Where the next ones do not begin at their end, nobody gives anything between them (DEVICE-64); what is there already
+/// for a time that comes again does not count any more.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Samples {
+    /// When the tick of `show` lay with which they come, and when the first of them lies: how long after the begin of the
+    /// run, in units of show time.
+    pub given: i128,
+    pub at: i128,
+    /// How many of them last a second.
+    pub rate: u32,
+    /// How many of them the island computes at once: an output fades out in no more than that where nobody gives anything
+    /// any more (DEVICE-64).
+    pub block: u32,
+    /// `Panic` is on: they go on, and none is heard (CUE-49).
+    pub is_silent: bool,
+    /// Each for the left and the right, twice the same where it is one number (DEVICE-77), and none where a tick of the
+    /// island gives nothing. They may be beyond what a device plays, or not finite (DEVICE-79, DEVICE-98).
+    pub samples: Vec<Option<[f32; 2]>>,
 }
 
 /// A voice in a tick.
@@ -178,6 +315,19 @@ pub struct Sounding {
     pub time: i128,
     /// How loud it is from the begin of the tick to its end, in a straight line (FILE-23).
     pub factor: [f32; 2],
+    /// Where each `pan` has put it, the inner one first, in the tick before and in this one (STEREO-47, STEREO-51).
+    pub places: [Vec<f32>; 2],
+}
+
+impl Sounding {
+    /// With which factors the left and the right of the file play on the left and on the right, in the tick before and
+    /// in this one; between them they change in a straight line (STEREO-48, STEREO-49, STEREO-54, STEREO-62). A file
+    /// with one channel has the same on both.
+    pub fn sides(&self, is_mono: bool) -> [[[f32; 2]; 2]; 2] {
+        self.places
+            .each_ref()
+            .map(|places| pan::through(is_mono, places))
+    }
 }
 
 /// What a voice does in a tick.

@@ -24,26 +24,33 @@ use std::ops::ControlFlow;
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::civil::Setting;
+use crate::bytes::ENGINE;
+use crate::civil::{Setting, WallClock};
 use crate::content::reading::{Fails, value_in_file};
+use crate::desk;
+use crate::device::PICTURE;
 use crate::dmx::Levels;
+use crate::finite;
 use crate::island::{Clock, SECOND};
+use crate::kept;
 use crate::kernel::{By, Device};
 pub use crate::light::Falls;
-use crate::media::Played;
-use crate::medium::Medium;
+use crate::media::{Played, Samples, Stretch};
+use crate::medium::{Medium, Placed};
 use crate::message::Heard;
 use crate::mode::Mode;
 use crate::osc::Message;
 use crate::port::Load;
 use crate::read::apart;
 use crate::scope::Declared;
-use crate::session::{Judged, Version};
+use crate::session::{Judged, Loaded, Version};
 use crate::shelf::Shelf;
 use crate::source::{self, Happens, NO_LINE, Script, Show, Written};
+use crate::typeface::{Face, Faces};
+use crate::zone::{UTC, Zone};
 use crate::{
-    Finding, Input, Outcome, Place, Program, Recording, Size, Tick, Value, block, carried, content,
-    message, module, read, session,
+    Finding, Given, Input, Outcome, Place, Program, Recording, Size, Tick, Value, block, carried,
+    content, message, module, read, session,
 };
 
 /// The reason to stop at a program with lines `;; ===`: when it changes to the next version, a
@@ -55,6 +62,9 @@ pub const VERSIONS: &str = "a program of several versions is only rehearsed";
 /// either: a rehearsal of a script has no mode.
 pub const UNFINISHED: &str = "what goes out hangs on something unfinished";
 
+/// Why a file cannot be read in which a field is missing: no record holds what stands for that.
+const NO_ELSE: &str = "what stands behind the :else of a field is no value of its type that a line of a script can hold";
+
 /// Another version of the program that plays.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct New {
@@ -62,6 +72,9 @@ pub struct New {
     /// Whether every loss is confirmed (SWAP-12), as by `confirm` in a line `;; === swap k confirm`.
     pub confirm: bool,
 }
+
+/// What a host still does with another version of the program once that is read and checked.
+pub type Looks = Box<dyn FnOnce(&Comes<'_>) + Send>;
 
 /// What became of another version. Its findings stand beside each.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,19 +104,32 @@ pub enum Incoming {
     Words(String, String),
     /// What the device of this name says, as a line of a script has it behind the name.
     Says(String, String),
-    /// These keys are held at the `Keyboard` of this name (DEVICE-28).
-    Held(String, Vec<String>),
+    /// The control of this number stands at this place between 0 and 1, for the `Bindings` of this name (CUE-39).
+    Turns(String, u8, f32),
+    /// This is held at the device of this name (DEVICE-28, DEVICE-32).
+    Held(String, Holds),
     /// The device of this name has gone (DEVICE-52).
     Gone(String),
     /// It has come back.
     Back(String),
     /// A line that sets the wall clock as the computer has it.
     Clock(String),
+    /// The camera of this name has delivered this picture, which is as large as the program says (DEVICE-35).
+    Picture(String, Arc<Placed>),
     /// Something new stands in the file of the `File` of this name.
     File(String, Contents),
     /// This stands from now on in the picture, the film, the sound or the folder of this name; none where no one can
     /// read what stands there now.
     Medium(String, Option<Medium>),
+}
+
+/// What is held at a device.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Holds {
+    /// The names of the keys, at a `Keyboard`.
+    Keys(Vec<String>),
+    /// The fingers on the picture, at a `Touch`: each with its `id`, and where it is.
+    Fingers(Vec<(i64, [f32; 2])>),
 }
 
 /// What stands in the file of a source, as the host has read it.
@@ -133,9 +159,22 @@ pub struct Unreadable {
 pub struct Sent {
     /// The name of the device.
     pub device: String,
+    /// The name of the island that sends it.
+    pub island: String,
     /// How long after the begin of the run the tick begins that sends it.
     pub at: Duration,
+    /// What the wall clock shows in that tick (TIME-22); none where nobody has told the program one.
+    pub wall_clock: Option<WallClock>,
     pub message: Value,
+}
+
+/// A tick of an island in a program with a `MidiOut`: where one that sends to it computes no more, or lacks a value for
+/// it, the notes there are to end (FALLBACK-13).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Computed {
+    pub island: String,
+    /// The names of the devices to which it has a `send` without a value in this tick.
+    pub lacks: Vec<String>,
 }
 
 /// What there is to see of a program while it runs, for a host that looks into it ([`Host::looks`]).
@@ -172,7 +211,7 @@ pub struct Held {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Peripheral {
     pub name: String,
-    /// Such as `OscIn`.
+    /// Such as `OscIn`, and `Bindings` where a declaration for the desk names a control of MIDI (CUE-39).
     pub kind: &'static str,
     /// The options by which the host opens it, as they are written: a version that says the same of the device
     /// takes it over as it is, open or not (DEVICE-54).
@@ -181,8 +220,24 @@ pub struct Peripheral {
     pub is_set_up: bool,
     /// The names of the fields of the record that a `CsvLog` takes, in their order (FILE-81).
     pub fields: Vec<String>,
+    /// Whether one of them is a `WallTime`: then the file has no column `time` (FILE-78).
+    pub has_a_wall_time: bool,
     /// Whether the program reads the film without a time, so that it shows the picture of the time of the show (FILE-02).
     pub goes_by_the_clock: bool,
+}
+
+/// What the islands of a program that go on over a restart (STORE-22, STORE-24) leave to its next start.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Snapshot {
+    /// The version of the program that has computed them.
+    pub text: Arc<str>,
+    /// How they stand. Only the engine that has written it can read it.
+    pub state: Vec<u8>,
+}
+
+impl Snapshot {
+    /// What tells the engine that has written one from every other.
+    pub const ENGINE: &str = ENGINE;
 }
 
 /// What stands around a program that plays: it has the clock, and it knows what happens outside.
@@ -192,8 +247,69 @@ pub trait Host {
         Mode::Develop
     }
 
-    /// The program has no error, only these hints, and begins now.
+    /// The font that a text is set in which names none (LETTER-02); without one that is the test font of the model.
+    fn font(&self) -> Option<Face> {
+        None
+    }
+
+    /// The program has no error, only these hints, and begins now. Where it goes on from the one that stopped, what is found
+    /// between the two stands among them (STORE-29): which hint for a swap has no effect or can go, and which `Stored` may
+    /// have another name now.
     fn begins(&mut self, findings: &[Finding]);
+
+    /// What lies in the data folder of the project: what the `Stored` held after the runs before (STORE-20). This is asked
+    /// once, before the first tick.
+    fn kept(&mut self) -> Vec<kept::File> {
+        Vec::new()
+    }
+
+    /// This `Stored` of the program that begins, or of the version that has taken the place of another one, holds what lay in
+    /// this file.
+    fn finds(&mut self, _stored: &str, _file: &str) {}
+
+    /// In this file lies something for a `Stored` of this name, and none of the program that begins reads it: perhaps it has
+    /// another name now, and `:was` is missing (STORE-17).
+    fn leaves(&mut self, _stored: &str, _file: &str) {}
+
+    /// What lies in this file, or in this folder, cannot be read or taken for this reason. Where a `Stored` of the program
+    /// looks there, the program does not play, and a version to come does not take the place of the one that does.
+    fn cannot_take(&mut self, _file: &str, _why: &str) {}
+
+    /// What the program left when it stopped, if there is something, or why that is of no use. This is asked before the first
+    /// tick, and once more whenever what came is of no use: for what was left before that.
+    fn snapshot(&mut self) -> Option<Result<Snapshot, String>> {
+        None
+    }
+
+    /// Whether what its islands left may get lost where the program that begins has no place for it (STORE-30).
+    fn confirms(&self) -> bool {
+        false
+    }
+
+    /// These islands go on where they were when the program stopped (STORE-23), and with them the show time: it begins
+    /// with this one. Every other time that the host is told is counted from the begin of the run.
+    fn goes_on(&mut self, _islands: &[String], _at: Duration) {}
+
+    /// The program with these findings does not begin, as this became of it: the version performs that has computed what is
+    /// left (STORE-30).
+    fn stays_with(&mut self, _text: &str, _change: Change<'_>, _findings: &[Finding]) {}
+
+    /// The state of the island of this name is to be there again when the program begins the next time (STORE-22,
+    /// STORE-24), and for this reason it is not, or will not be.
+    fn forgets(&mut self, _island: &str, _why: &str) {}
+
+    /// Whether someone keeps what the program leaves to its next start. If not, nobody gathers it.
+    fn keeps_snapshots(&self) -> bool {
+        false
+    }
+
+    /// The next start is to find this; none where nothing goes on over a restart any more. It is said behind the ticks that
+    /// change it, for a large one only now and then, and at the end of the run.
+    fn snaps(&mut self, _snapshot: Option<Snapshot>) {}
+
+    /// These files are to stand in the data folder from now on, so that the program finds there what was saved last. It is
+    /// said behind the ticks that save something.
+    fn keeps(&mut self, _files: Vec<kept::File>) {}
 
     /// The devices of the program that begins, or of the version that has taken the place of another one; of
     /// two with one name the first. The program takes each that is set up for open until the host says that it
@@ -223,6 +339,12 @@ pub trait Host {
     /// [`begins_at`]); none ends the run before that tick.
     fn comes_in(&mut self, k: u64) -> Option<Vec<Incoming>>;
 
+    /// What the microphone of this name has heard for these ticks of an island in the clock of samples, a sample for each
+    /// of them (DEVICE-20); none where it is not open. The island computes them next.
+    fn hears(&mut self, _microphone: &str, _ticks: Stretch) -> Option<Vec<[f32; 2]>> {
+        None
+    }
+
     /// The run has taken a line in tick `k` of `show`, or it says why it goes on without it: what has come in, or
     /// what a device delivers of it.
     fn judged(&mut self, k: u64, of: &Incoming, line: &str, judged: Result<(), &'static str>);
@@ -230,6 +352,15 @@ pub trait Host {
     /// No entry of the device of this name takes a message: none has its address, or its arguments do not fit
     /// (DEVICE-12).
     fn passes_by(&mut self, _device: &str, _message: &Message) {}
+
+    /// Cues or controls of the desk that turn, and no line of their own since, have moved the faders of these Controls to
+    /// these values since the last tick of `main` (CUE-23, CUE-24, CUE-40): a desk that shows where its faders stand
+    /// shows them there. Each comes with its name, before the next such tick is given.
+    fn moves(&mut self, _faders: Vec<(&str, Value)>) {}
+
+    /// These expressions have no value that a cue, a control of the desk or a `Send` could use, or one that is not finite,
+    /// so what they were for did not happen since the last tick of `main` (CUE-65): each as it is written, with its line.
+    fn drops(&mut self, _expressions: Vec<Place>) {}
 
     /// The entries of the `Serial` of this name do not take a line: it has more words than there are entries, or
     /// fewer, or one does not fit (DEVICE-07).
@@ -266,14 +397,33 @@ pub trait Host {
     /// the tick of `show`, in the order of the ticks. What was heard there before goes on until then (FILE-11).
     fn sounds(&mut self, _output: &str, _tick: Played) {}
 
+    /// The samples that an island has computed for the output of this name in a tick of `show`, in their order
+    /// (DEVICE-76).
+    fn samples(&mut self, _output: &str, _samples: Samples) {}
+
     /// What the program has sent to devices that take messages, in its order, after each tick of `show`.
     fn sends(&mut self, _sent: Vec<Sent>) {}
 
+    /// The ticks that the islands of a program with a `MidiOut` have computed, after each tick of `show`.
+    fn computes(&mut self, _ticks: Vec<Computed>) {}
+
     /// Another version of the program, if there is one. It is asked for behind the ticks that begin with
-    /// one of `show`, so that the version is read and checked in what is left until the next; and not
-    /// while one waits for its tick.
+    /// one of `show`, and not while one is read and checked or waits for its tick.
     fn changes(&mut self) -> Option<New> {
         None
+    }
+
+    /// What is still to be done with that version once it is read and checked, beside the ticks where they go on: before
+    /// [`Host::loads`] or [`Host::changed`] says more of it.
+    fn looks_at_it(&mut self) -> Option<Looks> {
+        None
+    }
+
+    /// Whether the ticks go on while another version is read and checked, so that it takes the place of the one that plays a
+    /// little later and none of them is late for that. If not, they wait for it, and the tick from which on it plays depends
+    /// on no computer.
+    fn goes_on_beside(&self) -> bool {
+        false
     }
 
     /// What became of the version it gave last. This is said before the lines of its tick are judged.
@@ -298,42 +448,51 @@ pub fn play(
     device: Option<&mut (dyn Device + 'static)>,
     host: &mut dyn Host,
 ) -> Outcome {
-    let (size, mode) = (program.size, host.mode());
+    let (size, mode, faces) = (program.size, host.mode(), Faces::from(host.font()));
     let (texts, pairs, modules) = (Shelf::new(), Shelf::new(), Shelf::new());
     let mut names = Vec::new();
     // The program, or the version that comes after another one, with its findings.
-    let mut load = |text: String, before: Option<&Version<'_>>| {
+    let mut load = |text: String, before: Option<&Version<'_>>| -> Loaded<'_> {
         let nothing = |reason: &'static str| crate::stop(reason, Vec::new());
         let text: &str = texts.keep(text);
         if !matches!(block::versions(text), Ok(None)) {
-            return Err(nothing(VERSIONS));
+            return Err(nothing(VERSIONS).into());
         }
         let read = match crate::read_as_far(text).map_err(nothing)? {
             Ok(read) => read,
             Err(finding) => {
                 let findings = vec![finding];
-                return Err(Outcome::Error { findings });
+                return Err(Outcome::Error { findings }.into());
             }
         };
         let pairs = pairs.keep(apart::Names::of(&read));
         let read = read.with_pairs_apart(pairs);
         let program = modules.keep(module::read(text, &read, None).map_err(nothing)?);
-        let version = crate::version(text, &read, program, size, Some(&mut names));
+        let given = Given {
+            program: Program { text, size },
+            faces: Some(&faces),
+        };
+        let version = crate::version(given, &read, program, Some(&mut names));
         let mut version = version.map_err(|of| crate::stop(of, Vec::new()))?;
         let mut findings = version.checked.findings.clone();
         if let Some(before) = before {
             findings.extend(crate::renamed([before, &version]).map_err(nothing)?);
         }
-        let findings = crate::passed(std::slice::from_ref(&version), findings)?;
+        let mut findings = crate::passed(std::slice::from_ref(&version), findings)?;
+        if let Some(before) = before {
+            // Where it is not known what a hint names, the swap says so itself.
+            findings.extend(crate::hinted_between([before, &version]).unwrap_or_default());
+            crate::in_order(&mut findings);
+        }
         if let Some(node) = version.checked.hanging.filter(|_| mode != Mode::Develop) {
             version.scoped.stops_at(node, UNFINISHED);
-            return Err(crate::stop(version.stopped(UNFINISHED), findings));
+            return Err(crate::stop(version.stopped(UNFINISHED), findings).into());
         }
         Ok((version, findings))
     };
-    let (version, findings) = match load(program.text.to_string(), None) {
+    let (version, mut findings) = match load(program.text.to_string(), None) {
         Ok(loaded) => loaded,
-        Err(outcome) => return outcome,
+        Err(of) => return of.into(),
     };
     let judged = |version: &Version<'_>, show: &mut Show, k: u64, line: &str| {
         let line = Input::Script {
@@ -344,11 +503,11 @@ pub fn play(
         let script =
             Script::of(&version.tree, &version.scoped, &line).map_err(|halt| halt.reason)?;
         let happens = script.happens(version, show.clock(), |value, clock| {
-            crate::value_beside(version, size, value, clock)
+            crate::value_beside(version, size, value, None, clock)
         });
         let happens = happens.map_err(|halt| halt.reason)?;
         let mut happens = happens.into_iter();
-        happens.try_for_each(|of| show.take(of, &version.scoped, &version.checked))
+        happens.try_for_each(|of| show.take(of, version))
     };
     let mut takes = |version: &Version<'_>, show: &mut Show, k: u64, incoming: &Incoming| {
         let mut one = |line: String| {
@@ -358,13 +517,27 @@ pub fn play(
         let (name, says) = match incoming {
             Incoming::Line(line) | Incoming::Clock(line) => return one(line.clone()),
             Incoming::Says(name, says) => return one(format!("{name} {says}")),
-            Incoming::Held(name, keys) => return one(message::held(version, name, keys)),
+            Incoming::Turns(name, control, at) => {
+                if !version
+                    .binds(name)
+                    .any(|of| *of == desk::Source::Turns(*control))
+                {
+                    return Judged::PassesBy;
+                }
+                let at = message::written(&Value::Float(*at));
+                return one(format!("{name} (midi-cc {control}) {at}"));
+            }
+            Incoming::Held(name, holds) => return one(message::held(version, name, holds)),
             Incoming::Gone(name) => return one(format!("{name} :gone")),
             Incoming::Back(name) => return one(format!("{name} :back")),
             Incoming::Message(name, message) => (name, Ok(message)),
             Incoming::Words(name, line) => (name, Err(line)),
             Incoming::File(name, contents) => {
                 let judged = stands(version, size, show, k, (name, contents));
+                return judged.unwrap_or(Judged::PassesBy);
+            }
+            Incoming::Picture(name, picture) => {
+                let judged = sees(version, show, k, (name, picture));
                 return judged.unwrap_or(Judged::PassesBy);
             }
             Incoming::Medium(name, medium) => {
@@ -378,7 +551,7 @@ pub fn play(
             return Judged::PassesBy;
         };
         let device = &scoped.outside.sources.devices[number];
-        let zone = show.clock().map(|clock| &clock.zone);
+        let zone = show.clock().map(|clock| &*clock.zone);
         let heard = match says {
             Ok(message) => message::heard(version, device, message, zone),
             Err(line) => message::read(version, device, line, zone),
@@ -391,7 +564,7 @@ pub fn play(
                 let output = device.output(entry).ok_or(NO_LINE);
                 let judged = output.and_then(|output| {
                     let happens = Happens::delivered(k, number, output, value);
-                    show.take(happens, scoped, &version.checked)
+                    show.take(happens, version)
                 });
                 Some((line, judged))
             }
@@ -403,8 +576,8 @@ pub fn play(
         });
         Judged::Lines(lines.collect())
     };
-    host.begins(&findings);
-    let ended = session::play(version, By::of(device), host, &mut load, &mut takes);
+    let by = By::of(device);
+    let ended = session::play(version, &mut findings, by, host, &mut load, &mut takes);
     match ended {
         Ok(()) => Outcome::Values {
             findings,
@@ -434,10 +607,18 @@ impl Source<'_> {
         }
         let device = scoped.outside.sources.device(&self.of.name)?;
         let (path, of) = device.path(tree).zip(device.file.as_ref())?;
-        let value = value_of(self.version, self.size, (&path, &of.declared), None, bytes);
+        // How the wall clock stands, and in which zone, makes no difference here.
+        let clock = Setting {
+            from: 0,
+            micros: 0,
+            zone: Arc::new(Zone::fixed(0)),
+        };
+        let clock = (Some(&clock), Some(&*clock.zone));
+        let value = value_of(self.version, self.size, (&path, &of.declared), clock, bytes);
         Some(value.is_ok_and(|value| {
             let can_come = Load::can_come(carried::load(&value), source::BESIDE_CONTENT);
-            can_come && message::written_as(&value, &of.declared, self.version, None).is_ok()
+            let line = message::written_as(&value, &of.declared, self.version, Some(&UTC));
+            can_come && line.is_ok()
         }))
     }
 
@@ -452,45 +633,73 @@ impl Source<'_> {
     }
 }
 
-/// Says each source of a program that reads from a file; none where it is no program.
-pub(crate) fn sources(text: &str, size: Size, hears: &mut dyn FnMut(&Source<'_>)) {
-    let Ok(Ok(read)) = crate::read_as_far(text) else {
-        return;
-    };
-    let program = module::read(text, &read, None);
-    let version = program
-        .as_ref()
-        .ok()
-        .and_then(|program| crate::version(text, &read, program, size, None).ok());
-    let Some(version) = &version else { return };
-    for (line, of) in version.sources_and_lines() {
-        hears(&Source {
-            line,
-            of,
-            version,
-            size,
+/// A program that is to play, or another version of one.
+pub struct Comes<'v> {
+    pub(crate) text: &'v str,
+    pub(crate) size: Size,
+    /// The same where it is read and checked already and nothing stands against it.
+    pub(crate) version: Option<&'v Version<'v>>,
+}
+
+impl Comes<'_> {
+    /// Says each of its sources that reads from a file; none where it is no program.
+    pub(crate) fn sources(&self, hears: &mut dyn FnMut(&Source<'_>)) {
+        if let Some(version) = self.version {
+            return self.sources_of(version, hears);
+        }
+        let Ok(Ok(read)) = crate::read_as_far(self.text) else {
+            return;
+        };
+        let program = module::read(self.text, &read, None);
+        let given = Given::new(Program {
+            text: self.text,
+            size: self.size,
         });
+        let version = program
+            .as_ref()
+            .ok()
+            .and_then(|program| crate::version(given, &read, program, None).ok());
+        if let Some(version) = &version {
+            self.sources_of(version, hears);
+        }
+    }
+
+    fn sources_of(&self, version: &Version<'_>, hears: &mut dyn FnMut(&Source<'_>)) {
+        for (line, of) in version.sources_and_lines() {
+            hears(&Source {
+                line,
+                of,
+                version,
+                size: self.size,
+            });
+        }
     }
 }
 
-/// The value of this type that stands in the file at this path (FILE-49, FILE-50).
+/// The value of this type that stands in the file at this path (FILE-49, FILE-50), beside a clock that is set so, or in
+/// this time zone.
 fn value_of(
     version: &Version<'_>,
     size: Size,
     (path, of): (&str, &Declared),
-    clock: Option<&Setting>,
+    (clock, zone): (Option<&Setting>, Option<&Zone>),
     bytes: &[u8],
 ) -> Result<Value, Fails> {
     let (tree, scoped) = (&version.tree, &version.scoped);
-    let mut computes = |node: usize| {
+    let mut computes = |node: usize, of: &Declared| {
         let value = Written {
-            text: &tree.text(node),
+            // Its module reads the names once more.
+            text: tree.nodes()[node].written(),
             module: version.modules.in_the_block(tree, node),
         };
-        crate::value_beside(version, size, &value, clock)
+        match crate::value_beside(version, size, &value, Some(of), clock) {
+            Ok(value) if !finite::is_finite(&value) => Err(NO_ELSE),
+            Err(NO_LINE) => Err(NO_ELSE),
+            of => of,
+        }
     };
     let text = content::text_of(bytes);
-    value_in_file(path, &text, of, (tree, scoped), &mut computes)
+    value_in_file((path, &text), of, (tree, scoped), zone, &mut computes)
 }
 
 /// What a source takes of what stands in its file, with the lines that say the same (FILE-43, FILE-44, FILE-47);
@@ -509,15 +718,14 @@ fn stands(
     let (content, of) = device.content.zip(device.file.as_ref())?;
     let path = device.path(tree)?;
     let clock = show.clock().cloned();
-    let clock = clock.as_ref();
+    let zone = clock.as_ref().map(|clock| &*clock.zone);
+    let clock = (clock.as_ref(), zone);
     let value = |bytes: &[u8]| value_of(version, size, (&path, &of.declared), clock, bytes);
     let mut lines = Vec::new();
     let mut take = |value: Result<Option<Value>, &'static str>| {
         let line = value.and_then(|value| {
             let says = match &value {
-                Some(value) => {
-                    message::written_as(value, &of.declared, version, clock.map(|of| &of.zone))?
-                }
+                Some(value) => message::written_as(value, &of.declared, version, zone)?,
                 None => ":unreadable".to_string(),
             };
             Ok((says, value))
@@ -525,7 +733,7 @@ fn stands(
         let (says, judged) = match line {
             Ok((says, value)) => {
                 let happens = Happens::stands(k, number, content, value);
-                (says, show.take(happens, scoped, &version.checked))
+                (says, show.take(happens, version))
             }
             Err(reason) => ("what stands in its file".to_string(), Err(reason)),
         };
@@ -578,8 +786,32 @@ fn shows(
     let says = medium.map_or_else(|| ":unreadable".to_string(), Medium::line);
     let value = medium.map(|medium| Value::Medium(Arc::new(medium.clone())));
     let happens = Happens::stands(k, number, content, value);
-    let judged = show.take(happens, &version.scoped, &version.checked);
+    let judged = show.take(happens, version);
     Some(Judged::Lines(vec![(format!("{name} {says}"), judged)]))
+}
+
+/// What comes of a picture that a camera has delivered, with a line that lets one come there; none where the program has
+/// no camera of this name. No line says what stands in the picture, so that of the recording is transparent.
+fn sees(
+    version: &Version<'_>,
+    show: &mut Show,
+    k: u64,
+    (name, picture): (&str, &Arc<Placed>),
+) -> Option<Judged> {
+    let mut devices = version.scoped.outside.sources.devices.iter();
+    let number = devices.position(|of| of.name == name)?;
+    let output = version.scoped.outside.sources.devices[number].brings(PICTURE)?;
+    let line = message::seen(version, name, picture.size());
+    let judged = line.and_then(|line| {
+        let value = Value::Medium(Arc::new(Medium::seen(Arc::clone(picture))));
+        let happens = Happens::delivered(k, number, output, value);
+        show.take(happens, version)?;
+        Ok(line)
+    });
+    Some(Judged::Lines(vec![match judged {
+        Ok(line) => (line, Ok(())),
+        Err(reason) => (format!("{name} {PICTURE}"), Err(reason)),
+    }]))
 }
 
 /// What has come in as a line of a script, for this tick of `show`; none where it is more than one
