@@ -1044,8 +1044,8 @@ def lines_unbounded(node, facts, unknown):
     found, inside = following(facts), [place for place in bodies_only(facts) if lies_in(node.path, place)]
     ways, by_line = found.arriving(node), {}
 
-    def may_call(hole):                                  # what stands in the GPU body makes no Seq, but a name around it may be one
-        return not any(lies_in(hole.path, place) for place in inside) or any(
+    def may_call(hole, form):                            # what stands in the GPU body makes no Seq, but a name around it may be one
+        return not any(lies_in(hole.path, place) for place in inside) or not lies_in(hole.path, form.path) and any(
             lies_in(hole.path, b.place) and getattr(resolved(typ), 'name', '?') in ('List', '?') for b, typ in typing(facts).own.items())
 
     def arrives(way):                                    # a Seq
@@ -1053,7 +1053,7 @@ def lines_unbounded(node, facts, unknown):
         if False not in kinds:                           # else a list arrives in one branch that is none for sure
             part = Shape(of_parameters(kinds) or kinds)  # nor is a parameter one that no call gives anything
             may_come = part.kinds == of_parameters(kinds) and any(    # nothing calls the function here yet, and what comes into a hole may (FIND-17)
-                may_call(hole) for form in functions_around((*way, node.path)[0], facts) for hole in naming_holes(form, facts))
+                may_call(hole, form) for form in functions_around((*way, node.path)[0], facts) for hole in naming_holes(form, facts))
             if found.lost(node, ways[way] if may_come else part):
                 not_modelled('fn-flow', f'ob in Zeile {node.line} eine Seq ankommt')
             if may_come:
