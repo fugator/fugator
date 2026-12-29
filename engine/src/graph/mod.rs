@@ -166,6 +166,8 @@ pub struct Node {
     pub line: u32,
     /// The bytes of the text it stands for.
     pub range: Range<usize>,
+    /// The bytes of the expression in it that gives the value: `0.5` where a `(let […] 0.5)` stands there.
+    pub last: Range<usize>,
     /// The bytes of the expression whose value leaves a region at its lower edge; none where it has no such.
     pub result: Option<Range<usize>>,
     /// Whether it takes one more input behind those that it has, as `+` does.

@@ -163,8 +163,10 @@ Two clicks on a value in a node, on an open input `_`, or on a node that is itse
 one types something else: a number, a name, or a whole expression. It goes into the text with Enter, or as soon as one
 presses something else, and Escape leaves it as it was; a field that one leaves empty gives a hole. What is no
 expression is red, and nothing is written. In the same way two clicks on the name of a node, or on the head of a
-definition, an island or a declaration, open a field for another name, which then stands wherever the program reads it.
-What goes over several lines is typed in the text, and so is all that stands in a declaration.
+definition, an island or a declaration, open a field for another name, which then stands wherever the file reads it.
+Where another file of the program reads it, too, nothing is written, and the line below says so: "rename" in the text
+area writes several files at once. What goes over several lines is typed in the text, and so is a comment and all that
+stands in a declaration.
 
 One draws a wire from a pin to another one, in either direction, or lets go of it on a value that stands in a node, or
 on the node itself, where it goes to the first input that is open or is one more, as with `+`. Where a wire goes in
