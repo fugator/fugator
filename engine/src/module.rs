@@ -16,6 +16,8 @@
 //!   allow such a block.
 //! - [`part::FAULT`]: where the model does what a rule of the modules contradicts.
 
+pub mod links;
+
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
@@ -622,6 +624,10 @@ struct Words {
     /// Those that are written otherwise than in the text.
     written: HashMap<usize, String>,
     unseen: HashMap<usize, Unseen>,
+    /// Those that name an island or a declaration, if there is one of that name.
+    named: Vec<usize>,
+    /// Those that the program writes as the text does, though a definition of the root can have that name.
+    same: Vec<usize>,
     prefixes: HashMap<usize, Prefix>,
     /// Somewhere the model takes a word for something else, against the rules.
     has_a_fault: bool,
@@ -1809,6 +1815,7 @@ impl<'a> Within<'_, '_, 'a> {
                         names
                             .iter()
                             .for_each(|&name| self.is_seen(name, unique, out));
+                        out.named.extend(names);
                     }
                 }
                 let names = self.view.hiding(head, children);
@@ -1865,6 +1872,8 @@ impl<'a> Within<'_, '_, 'a> {
         let (word, why) = self.meaning(first);
         if word != first {
             out.written.insert(node, format!("{word}{rest}"));
+        } else if self.many && why.is_none() {
+            out.same.push(node);
         }
         if why.is_none() && word != first && is_prefixed(first) {
             let prefix = first.split_once('/').expect("it has a prefix").0;
