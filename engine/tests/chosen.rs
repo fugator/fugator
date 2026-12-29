@@ -6,6 +6,7 @@ use std::ops::Range;
 
 use fugator::edit::{Change, Refusal};
 use fugator::graph::{Graph, Kind, of_text};
+use fugator::{Finding, Outcome, Program, Recording, Tick, run};
 use specs::programs;
 
 #[path = "shared/specs.rs"]
@@ -92,6 +93,18 @@ fn what_is_chosen_goes() {
             "(output wand (|> a (blur 2) «(tint b)» (fade 3)))",
             "(let [blur1 (|> a (blur 2))] (output wand (|> _ (fade 3))))",
         ),
+        (
+            "(hold-when (< 2 t) «(+ t 1)» :init 0)",
+            "(hold-when (< 2 t) _ :init 0)",
+        ),
+        (
+            "«(sequence (stay (sin 1.0) :for 1.0) (stay (cos 1.0)))»",
+            "_",
+        ),
+        (
+            "(sequence «(if c (wait 1) (stay (sin 1)))» (stay 2))",
+            "(sequence (stay 2))",
+        ),
     ] {
         assert_eq!(deleted(marked, false).as_deref(), Ok(after), "{marked}");
     }
@@ -128,6 +141,11 @@ fn what_came_in_goes_on() {
             "(let [a (noise t) b «a»] (mix b 2))",
             "(let [a (noise t)] (mix a 2))",
         ),
+        // An effect gives nothing, so nothing goes on.
+        (
+            "(let [a (noise t)] «(output wand a)» (output boden a))",
+            "(let [a (noise t)] (output boden a))",
+        ),
     ] {
         assert_eq!(deleted(marked, true).as_deref(), Ok(after), "{marked}");
     }
@@ -158,6 +176,24 @@ fn a_definition_goes_where_nothing_reads_it() {
             Ok("(sin 1)"),
         ),
         ("«(defenum E (A) (B))»\n(is (A) :A)", read("A")),
+        // Two that read each other go together, or not at all.
+        (
+            "«(defop f [] -> Float (g))»\n«(defop g [] -> Float (f))»\n(sin 1)",
+            Ok("(sin 1)"),
+        ),
+        (
+            "«(defop f [] -> Float (g))»\n(defop g [] -> Float (f))\n(sin 1)",
+            read("f"),
+        ),
+        // A string and a line of a script say nothing of what stands below them.
+        (
+            "(Control a :default \"x\n; y\")\n«(defop f [] -> Float 1.0)»\n(sin 1)",
+            Ok("(Control a :default \"x\n; y\")\n(sin 1)"),
+        ),
+        (
+            "(sin 1)\n;; @ 5 tuer 1\n«(defop f [] -> Float 1.0)»\n",
+            Ok("(sin 1)\n;; @ 5 tuer 1\n"),
+        ),
         (
             "«(use farben)»\n(sin 1)",
             Err(Refusal::Stays("use".to_string())),
@@ -165,6 +201,25 @@ fn a_definition_goes_where_nothing_reads_it() {
     ] {
         let after = after.map(str::to_string);
         assert_eq!(deleted(marked, false), after, "{marked}");
+    }
+}
+
+/// What only types know the checker says, and what nobody knows stays.
+#[test]
+fn what_types_need_stays() {
+    for marked in [
+        "(defrecord P (a Int))\n«(derive Eq P)»\n(= (P :a 1) (P :a 1))",
+        "(defrecord Meter (n Float))\n«(defop + [(a Meter) (b Meter)] -> Meter (Meter :n (+ a.n b.n)))»\n(+ (Meter :n 1.0) (Meter :n 2.0))",
+        "«(Venue Foyer (Output wand :size (px 16 16)))»\n(Touch tisch :output wand)\n(sin 1)",
+        // The second would take the call without a word.
+        "«(defop f [(a Int)] -> Int 1)»\n(defop f [(a Float)] -> Int 2)\n(f 1)",
+        "(defop f [(a Float)] -> Int 2)\n«(defop f [(a Int)] -> Int 1)»\n(f 1)",
+        // With a hole in the program its errors do not say all.
+        "(defrecord P (a Int))\n«(derive Eq P)»\n(= (P :a _) (P :a 1))",
+        "(defrecord Meter (n Float))\n«(defop + [(a Meter) (b Meter)] -> Meter (Meter :n (+ a.n b.n)))»\n(+ (Meter :n _) (Meter :n 2.0))",
+    ] {
+        let after = deleted(marked, false);
+        assert!(after.is_err(), "{marked}\n{after:?}");
     }
 }
 
@@ -189,20 +244,26 @@ fn heads(text: &str) -> BTreeMap<&str, usize> {
     out
 }
 
+/// The codes of the errors that the checker finds in a program; none where the engine cannot say them.
+fn errors(text: &str) -> Option<Vec<String>> {
+    let findings = match run(&Program::new(text), &Recording::ticks(0)) {
+        Outcome::Error { findings } | Outcome::Values { findings, .. } => findings,
+        _ => return None,
+    };
+    let errors = findings.into_iter().filter(Finding::is_error);
+    Some(errors.map(|of| of.code).collect())
+}
+
 /// Over the programs of the specification, one node or several of each: they are gone in the graph of the new text, and every
 /// other one is there that lies in none of them.
 #[test]
 fn no_other_node_goes() {
     let mut chance = Chance(3);
-    let (mut gone, mut refused) = (0, 0);
+    let (mut gone, mut refused, mut asked, mut wrong) = (0, 0, 0, 0);
     for text in programs().iter().step_by(3) {
         let Ok(graph) = of_text(text) else { continue };
-        // A gesture knows one version of a program, and a branch or a method is a part of its form.
-        let is_one = |&node: &usize| {
-            let of = &graph.nodes[node];
-            let is_a_part = of.parent.is_some() && of.kind == Kind::Definition;
-            graph.is_one_to_choose(node) && of.kind != Kind::Branch && !is_a_part
-        };
+        // A gesture knows one version of a program.
+        let is_one = |&node: &usize| graph.is_one_to_choose(node);
         let is_of_several = text.contains(";; ===");
         let ones: Vec<usize> = (0..graph.nodes.len()).filter(is_one).collect();
         let ones = if is_of_several { Vec::new() } else { ones };
@@ -215,13 +276,18 @@ fn no_other_node_goes() {
             let change = match graph.delete(text, &nodes, goes_on) {
                 Ok(change) => change,
                 // Something reads a form, or nobody can say who would miss it.
-                Err(Refusal::Read(_) | Refusal::Stays(_)) => continue,
+                Err(Refusal::Read(_) | Refusal::Stays(_) | Refusal::Finds(_)) => continue,
                 Err(_) => {
                     refused += 1;
                     continue;
                 }
             };
             holds(text, &change);
+            // Where a hole stays it can lack what somebody needs, but no form comes to stand where it does not belong.
+            if !goes_on && errors(text) == Some(Vec::new()) {
+                asked += 1;
+                wrong += usize::from(errors(&change.text).is_some_and(|of| !of.is_empty()));
+            }
             let (before, after) = (heads(text), heads(&change.text));
             let is_within = |node: usize, others: &[usize]| {
                 let of = &graph.nodes[node].range;
@@ -264,4 +330,46 @@ fn no_other_node_goes() {
         }
     }
     assert!(gone > 5000 && refused < 10, "{gone} {refused}");
+    assert!(asked > 1500 && wrong < 10, "{asked} {wrong}");
+}
+
+/// What a program gives in some ticks; none where the engine does not compute it.
+fn values(text: &str) -> Option<Vec<Tick>> {
+    match run(&Program::new(text), &Recording::ticks(3)) {
+        Outcome::Values { ticks, .. } => Some(ticks),
+        _ => None,
+    }
+}
+
+/// Whoever takes a form out of a program that has no error has none afterwards, and where it was a definition, the program
+/// gives what it gave: the definition was one that nothing needed.
+#[test]
+fn a_program_needs_nothing_that_goes() {
+    let (mut gone, mut same) = (0, 0);
+    for text in programs().iter().step_by(3) {
+        let Ok(graph) = of_text(text) else { continue };
+        if errors(text) != Some(Vec::new()) {
+            continue;
+        }
+        let nodes = 0..graph.nodes.len();
+        let is_one = |&node: &usize| graph.nodes[node].parent.is_none();
+        let forms = nodes.filter(|node| is_one(node) && graph.is_one_to_choose(*node));
+        for form in forms {
+            let Ok(change) = graph.delete(text, &[form], false) else {
+                continue;
+            };
+            holds(text, &change);
+            let new = &change.text;
+            assert!(errors(new).is_none_or(|of| of.is_empty()), "{text}\n{new}");
+            gone += 1;
+            // An island and a device do something by themselves.
+            if graph.nodes[form].kind == Kind::Definition
+                && let (Some(before), Some(after)) = (values(text), values(new))
+            {
+                assert!(before == after, "{text}\n{new}");
+                same += 1;
+            }
+        }
+    }
+    assert!(gone > 60 && same > 20, "{gone} {same}");
 }
