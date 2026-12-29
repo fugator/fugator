@@ -1052,6 +1052,44 @@ Welchen Typ das Feld hat, ist dann offen, aber es ist einer:
   (not p.x))
 ```
 
+Was die Felder eines Parameters sind, sagt niemand, solange niemand den `fn` ruft, ob ein Loch darin steht oder nicht:
+
+```fuga clean value=3 unfinished=1
+(let [f (fn [p] (if (= (count p.x) _) (+ p.x 1) 2))] 3)
+```
+
+```fuga clean value=3
+(let [f (fn [p] (if (= (count p.x) 1) (+ p.x 1) 2))] 3)
+```
+
+```fuga finding=E-TYP-09@1 unfinished=1,1
+(let [f (fn [p] (if (= (count p.x) _) (+ p.x 1) 2))] (f _))
+```
+
+Ebenso kann `q` hier noch auf der CPU oder auf der GPU liegen ([[GPU-79]]). Der Körper sagt nur, dass es dort ein `Float` ist, und auch das erst mit der Größe. Eine Sammlung wird aber auf keiner der beiden Seiten daraus:
+
+```fuga clean value=1.0 unfinished=1
+(let [z (fn [q] (let [a (generate _ (fn [p] (if true q p.uv.x)))] q.x))] 1.0)
+```
+
+```fuga clean value=1.0
+(let [z (fn [q] (let [a (generate (pixels 2 2) (fn [p] (if true q p.uv.x)))] q.x))] 1.0)
+```
+
+```fuga finding=E-TYP-07@1 unfinished=1
+(let [z (fn [q] (let [a (generate _ (fn [p] (if true q p.uv.x)))] (fold 0 q (fn [a x] a))))] 1.0)
+```
+
+`count` gibt eine Zahl, auf der CPU oder auf der GPU, und nie ein Bild:
+
+```fuga finding=E-TYP-09@1 unfinished=1
+(texel (count _) (ivec2 0 0))
+```
+
+```fuga finding=E-TYP-09@1 unfinished=1
+(let [n (count _)] (texel n (ivec2 0 0)))
+```
+
 Was an einer Stelle herauskommt, die der Prüfer nicht kennt, gilt ihm wie ein Loch ([[FIND-03]], [[FIND-12]]):
 
 ```fuga finding=E-TYP-09@1 open=library

@@ -453,6 +453,12 @@ def left_open(use, facts):
     return any(ANY in parts_of(typ) for typ, calls in types_at_use(use, facts))
 
 
+def not_known(path, facts):
+    """May this form call what it gets, or leave it be (FIND-17): not_chosen, and a call of a method whose instance a hole leaves open?"""
+    methods = [i.path for i in facts.notes.get('interfaces', [])]
+    return not_chosen(path, facts) or any(use.path == path + (0,) and use.binding is not None and use.binding.place in methods and left_open(use, facts) for use in facts.uses)
+
+
 def all_ways(use, facts):
     """The same, and each way there may be where no type says one, as in a generic defop that nothing calls."""
     return ways_of(use, facts) or [[form] for form in led_to(use, facts) if not left_open(use, facts)] + [[]] * (use.binding is None)
@@ -633,7 +639,7 @@ def computed_per_element(nodes, facts, also=()):
     for node in nodes:
         there = [worth for place, worth in bodies_computed(facts) if lies_in(node.path, place)]
         begun = [(*body, function[2]) for worth in there for function in functions_from(node.path, worth, facts) for body in bodies_of(function, facts)]
-        found += begun or [(node.path, worth, None) for worth in there if node.path in bodies or not not_chosen(node.path, facts)]
+        found += begun or [(node.path, worth, None) for worth in there if node.path in bodies or not not_known(node.path, facts)]
     return bodies_reached(list(dict.fromkeys(found)), facts)
 
 
@@ -703,6 +709,26 @@ def asked_there(holds, facts):
             yield interface, node_at(facts, place), {line} if holds(dict(worth).get(var, ANY)) else set()
 
 
+def gives_one_of(node, facts):
+    """The expressions of which this form gives on one: its branches, or what stands last in it."""
+    head = built_in(node, facts)
+    return [branch.items[-1] for branch in node.items[2:]] if head == 'match' else node.items[{'if': 2, 'let': -1, 'do': -1}[head]:] if head in ('if', 'let', 'do') else []
+
+
+def only_holes(node, facts):
+    """Is this a hole, or a form that gives on nothing but holes?"""
+    parts = gives_one_of(node, facts)
+    return is_blank(node) or bool(parts) and all(only_holes(e, facts) for e in parts)
+
+
+def typed_from_beside(node, facts):
+    """Does only another branch, or another function in its place, say what type these holes have? Then that one is at fault,
+    and no hole beside it (FIND-17)."""
+    around = [form for n in (1, 2) if len(node.path) > n for form in [node_at(facts, node.path[:-n])] if any(e.path == node.path for e in gives_one_of(form, facts))]
+    return only_holes(node, facts) and (any(not only_holes(form, facts) or typed_from_beside(form, facts) for form in around)
+                                        or any(fn.items[-1].path == node.path for fn, owner in facts.notes.get('fns', [])))
+
+
 def met_on_the_gpu(wanted, facts):
     """The lines at which a GPU body has a value of the wanted type: as the value of an expression, or inside what it
     compares, orders or hashes, which reads every field (IFACE-07; an instance of Lerp says itself what it reads). That
@@ -714,7 +740,7 @@ def met_on_the_gpu(wanted, facts):
 
     def standing(node):
         return lines_where(wants, final_type(node, t), node, facts)
-    found = [standing(node_at(facts, path)) for path in t.types]
+    found = [standing(node) for path in t.types for node in [node_at(facts, path)] if not typed_from_beside(node, facts)]
     found += [lines for interface, node, lines in asked_there(lambda typ: carries(typ, wanted, t), facts) if interface != 'Lerp']
     found += [lines for interface, node, lines in asked_there(wants, facts) if interface != 'Lerp' and not any(standing(a) for a in getattr(node, 'items', ()))]
     return sorted(set().union(*found))
@@ -761,7 +787,7 @@ def runs_from(function, facts):
     values += [(fn, ()) for fn, owner in facts.notes.get('fns', []) if fn is function]
     for value, calls in values:
         found, elsewhere = goes_to(value, facts)
-        places += [(p, value.path, calls) for p in [call for call, args in found] + [e for e in elsewhere if not not_chosen(e[:-1], facts)]]
+        places += [(p, value.path, calls) for p in [call for call, args in found] + [e for e in elsewhere if not not_known(e[:-1], facts)]]
     return places
 
 
@@ -777,7 +803,7 @@ def pool_bodies(facts):
 
 GPU_BODIES.append(pool_bodies)
 IN_GPU_BODY.append(lambda node, facts: any(lies_in(node.path, body) for body in bodies_written(facts)))
-IN_GPU_BODY.append(lambda node, facts: any(form.items[0].text == 'fn' and not_chosen(form.path[:-1], facts) for form in functions_around(node.path, facts)))      # a hole may make one of it (FIND-17)
+IN_GPU_BODY.append(lambda node, facts: any(form.items[0].text == 'fn' and not_known(form.path[:-1], facts) for form in functions_around(node.path, facts)))      # a hole may make one of it (FIND-17)
 ```
 
 ![[GPU-06]]

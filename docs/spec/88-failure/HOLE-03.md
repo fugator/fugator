@@ -51,3 +51,13 @@ Wie viele Argumente ein solcher Aufruf hat und welche Typen sie haben, prüft ni
       z 2]
   1)
 ```
+
+Wo das Wort einer Angabe steht, darf kein Ausdruck stehen, also auch kein Loch; dahinter schon:
+
+```fuga finding=E-AUFRUF-01@1 unfinished=1
+(pulse-every 2 _ 0)
+```
+
+```fuga clean value=_ unfinished=1
+(pulse-every 2 :phase _)
+```

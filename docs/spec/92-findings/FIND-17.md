@@ -515,3 +515,11 @@ Was ein Operator bekommt, der noch nicht dasteht, muss nicht in den GPU-Körper 
 ```fuga clean value=_ unfinished=1 size=2x1
 (generate (rel 1.0) (_ [1 2]))
 ```
+
+Umgekehrt kann hier mit einer `Int` im Loch die Instanz gemeint sein, die `g` in ihrem GPU-Körper ruft. Dann ist `(count ps)` dort eine `Int` wie die 0 ([[GPU-79]]):
+
+```fuga clean value=_ unfinished=3
+(definterface Malt [t] (mal [(x t) (g (Fn [Bool] Int))] -> (Volume Int)))
+(instance Malt Int (mal [x g] (generate (vox 2 1 1) (fn [p] (g true)))))
+(let [ps (pool Int :capacity 2)] (mal _ (fn [x] (if x (count ps) 0))))
+```

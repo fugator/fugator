@@ -1128,10 +1128,10 @@ def settle(t):
             unify(own, cell, t.trail)                     # first what is computed from the cell, then what is written into it
             waiting(t)
             fits_cell(own, written, node.items[1], t)
+    unused(t)
     whatever_there(under + alone, t)
     either_number(under + alone, t)
     floats_there(around + alone, t)
-    unused(t)
     on_both_sides(under + alone, t)
     waits, other = {path: seen(typ, t) for path, typ in t.types.items() if isinstance(seen(typ, t), Var)}, set()
     given_up = lambda: {path for path in waits if seen(t.types[path], t) == ANY}
@@ -1345,7 +1345,8 @@ def whatever_there(given_up, t):
     later = findings_now(t)
     undo(t.trail, start)
     holes = [(path, typ) for path, typ in t.types.items() if is_blank(node_at(t.facts, path)) or path in t.ways]
-    fields = [(b.at, typ) for b, typ in t.own.items() if '.' in b.name and {*open_vars(typ)} & {v for g in given_up for v in open_vars(g)}]
+    idle = only_unused(t)                                 # what its fields are no call says, with a hole or without one (N1)
+    fields = [(b.at, typ) for b, typ in t.own.items() if '.' in b.name and not idle(b) and {*open_vars(typ)} & {v for g in given_up for v in open_vars(g)}]
     for v, path in [(v, path) for path, typ in holes + fields for v in open_vars(typ)]:
         found = []
         around = {('E-TYP', p[:-1]) for p, typ in t.types.items() if v in open_vars(typ)}
@@ -1470,6 +1471,12 @@ def meet(b, t):
 IN_GPU_BODY = []          # functions(node, facts) -> does the node stand in a GPU body, as the text writes it? (chapter 66)
 
 
+def hangs_on_a_hole(typ, t):
+    """May what stands in a hole still fix this type?"""
+    there = {id(v) for hole in beside(t.holes, t) for v in open_vars(hole)}
+    return any(id(v) in there for v in open_vars(typ))
+
+
 def on_either_side(want, node, t):
     """The type a use in a GPU body wants of a name: there a T is a (GpuValue T) too, and what another use on the top
     level or a call may still fix is which of the two it is. Where the type of the use is open, it is not known yet
@@ -1482,8 +1489,15 @@ def on_either_side(want, node, t):
 
         def known():
             return resolved(either) == ANY or any(shape(typ) in ('Texture', 'Volume') for typ in (whole, either))
+
+        def at_the_end():                                 # no other use says it
+            if hangs_on_a_hole(whole, t):                 # what stands there does, or nothing
+                t.later = [(lambda: not all(isinstance(resolved(typ), Var) for typ in (whole, either)),
+                            lambda: t.expect(either, whole if isinstance(resolved(whole), Var) else on_either_side(whole, node, t), node, text_of(node)), node.path), *t.later]
+            elif open_vars(whole):
+                t.expect(either, whole, node, text_of(node))
         t.later = [(known, lambda: t.expect(either, whole, node, text_of(node)), node.path), *t.later]
-        t.at_end.append(lambda: open_vars(whole) and t.expect(either, whole, node, text_of(node)))    # no other use says it
+        t.at_end.append(at_the_end)
         return either
     if whole.args and shape(whole) == '':
         return Con(whole.name, tuple(on_either_side(a, node, t) for a in whole.args))

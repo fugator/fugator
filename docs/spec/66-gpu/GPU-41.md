@@ -943,6 +943,59 @@ Was ein Ausgang von zwei Islands eines Namens gibt, zeigt ebenso erst die Repara
   (generate (rel 1.0) (fn [p] (count xs))))
 ```
 
+Steht neben einem String ein Loch, ist nur der String falsch; ins Loch passt auch etwas anderes, sobald er weg ist ([[FIND-17]]):
+
+```fuga finding=E-GPU-04@1 unfinished=2 size=2x1
+(generate (rel 1.0) (fn [p] (if (< p.uv.x 0.5) "a"
+  _)))
+```
+
+```fuga finding=E-GPU-04@1 unfinished=2,3 size=2x1
+(generate (rel 1.0) (fn [p] (if (< p.uv.x 0.5) "a" (if true
+  _
+  _))))
+```
+
+```fuga finding=E-GPU-04@1 unfinished=2 size=2x1
+(generate (rel 1.0) (fn [p] (match (Some 1) ((Some n) "a") (_
+  _))))
+```
+
+Ebenso, wenn der String aus einem anderen `fn` kommt:
+
+```fuga finding=E-GPU-04@2 unfinished=4 size=2x1
+(let [h (fn [f] (generate (rel 1.0) f))
+      a (h (fn [p] "a"))
+      b (h (fn [p] (let [q 1]
+        _)))]
+  1)
+```
+
+Verlangt der Aufruf selbst einen String, wird auch im Loch keiner daraus, der hier steht:
+
+```fuga finding=E-GPU-04@3 unfinished=3 size=2x1
+(defop laut [(s String)] -> Float 1.0)
+(generate (rel 1.0) (fn [p] (laut
+  _)))
+```
+
+```fuga finding=E-GPU-04@3,E-GPU-04@4,E-GPU-04@5 unfinished=4,5 size=2x1
+(defop laut [(s String)] -> Float 1.0)
+(generate (rel 1.0) (fn [p] (laut
+  (if true
+    _
+    _))))
+```
+
+Mit einer Map ist es dasselbe:
+
+```fuga finding=E-GPU-04@2,E-GPU-04@3 unfinished=4 size=2x1
+(let [m {1 0.5}]
+  (generate (rel 1.0) (fn [p] (let [n (if (< p.uv.x 0.5)
+      m
+      _)] 1.0))))
+```
+
 ## Modell
 
 ```python
@@ -1101,7 +1154,7 @@ def list_on_the_gpu(facts):
         yield Finding('E-GPU-04', line, 'eine Liste wechselnder Länge im GPU-Körper; (bounded liste n)')
     lines = set(met_on_the_gpu(STRING, facts))
     for node in [node_at(facts, path) for path in t.types]:
-        if not out_of_field(node, facts):                # a field with a map: GPU-28
+        if not out_of_field(node, facts) and not typed_from_beside(node, facts):      # a field with a map: GPU-28
             lines |= named_there('Map', node, facts)
     for line in sorted(lines):
         yield Finding('E-GPU-04', line, 'ein String oder eine Map im GPU-Körper')
