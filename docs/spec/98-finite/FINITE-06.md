@@ -66,7 +66,7 @@ Ebenso die beiden Hälften eines Paars, und was an den Plätzen eines Pools steh
 ## Modell
 
 ```python
-IN_ORDER = {Raster: 'texels', Case: 'payload', Curve: 'vertices', Mesh: 'vertices', Anim: 'keys'}     # class -> where its parts stand, one behind the other
+IN_ORDER = {Raster: 'texels', Case: 'payload', Curve: 'vertices', Mesh: 'vertices', Anim: 'keys', OscMessage: 'arguments'}     # class -> where its parts stand, one behind the other
 BY_NAME = {Record: 'fields', Layers: 'fields', MapValue: 'entries'}                                   # class -> where its parts stand, each with its name or its key
 
 
