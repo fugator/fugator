@@ -2386,6 +2386,37 @@ impl Data {
         }
     }
 
+    /// Whether the value in this lane is of so few parts that it can be taken and compared in every tick: no raster,
+    /// no pool, no events and none that is kept as a whole, and of its elements no more than `left`, which are counted down.
+    pub(crate) fn is_of_few(&self, lane: usize, left: &mut usize) -> bool {
+        match self {
+            Data::Raster(_)
+            | Data::Away(_)
+            | Data::Pool(_)
+            | Data::Audio(_)
+            | Data::Layout(_)
+            | Data::ToWrite(_)
+            | Data::OscMessage(_) => false,
+            // Those of one tick are not there in the next.
+            Data::Events(of) => of[lane].values.is_empty(),
+            Data::Record(of) => of.fields.iter().all(|part| part.is_of_few(lane, left)),
+            Data::Case(of) => {
+                let mut payloads = of.payloads.iter();
+                let payload = payloads.find(|(number, _)| *number == of.case[lane]);
+                payload.is_none_or(|(_, of)| of.iter().all(|part| part.is_of_few(lane, left)))
+            }
+            Data::List(of) => {
+                let (begin, length) = of.spans[lane];
+                let Some(rest) = left.checked_sub(length) else {
+                    return false;
+                };
+                *left = rest;
+                (begin..begin + length).all(|lane| of.of.is_of_few(lane, left))
+            }
+            _ => true,
+        }
+    }
+
     /// Texels as they lie on the CPU, once they were brought there.
     pub(crate) fn here(&self) -> &Data {
         match self {

@@ -496,7 +496,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 let of = &scoped.outside.outputs[output];
                 let fed = self.fed.as_mut().expect("it is one of a sample");
                 fed.reads.insert(*read);
-                of.owner != self.walk.turn.owner
+                of.owner != self.walk.turn.owner && self.walk.reads_now(*read).is_ok()
             }
             Role::Moment(of) => !matches!(of, Moment::Now | Moment::WallClock),
             Role::EveryWhen { body, .. } | Role::ResetWhen { body, .. } => is_one(body),
@@ -1809,6 +1809,11 @@ impl Walk<'_, '_, '_> {
     pub(super) fn reads_now(&self, read: usize) -> Result<Option<Value>, &'static str> {
         let read = &self.scoped.outside.reads[read];
         let there = self.turn.read(self.tree, self.scoped, read, &[true])?;
+        // It is compared in every tick: a picture or a long list is no part of a kernel, but for the walk.
+        let is_of_few = |there: &Column| there.data.is_of_few(0, &mut MOST_ITEMS.clone());
+        if !there.as_ref().is_none_or(is_of_few) {
+            return Err(NO_KERNEL);
+        }
         Ok(there.map(|there| there.value(0)))
     }
 

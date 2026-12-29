@@ -255,3 +255,30 @@ fn it_reads_and_feeds_the_ports() {
         }
     }
 }
+
+/// PORT-04, PORT-05: lists of any length and events that lie at a port, whole and in parts.
+#[test]
+fn it_reads_lists_of_any_length_at_a_port() {
+    let island = "(defisland slow :tick 30 :out [
+        (few (List Float) :init [1.0 2.0]) (many (List Float) :init []) (grows (List Int) :init [])
+        (all (Events Float))]
+      (let [c (+ (prev c 0.0) 0.37)]
+        (do (send [c 1.0 (* 2.0 c)] -> few)
+            (send (for-each [k (range 500)] (* c (float k))) -> many)
+            (send (range (int (* 20.0 c)) :max 1000) -> grows)
+            (when (> (fract c) 0.4) (send c -> all)))))";
+    for body in [
+        "(+ (sum (port slow few)) (float (count-up)))",
+        "(+ (sum (port slow many)) (float (count-up)))",
+        "(+ (* 2 (count (port slow grows))) (count-up))",
+        "(+ (sum (for-each [e (port slow all)] e)) (float (count-up)))",
+        "[(port slow few) (port slow many)]",
+        "(let [f (port slow few)] (+ (count f) (count (prev f f)) (count-up)))",
+    ] {
+        let outcome = all_ways(&format!("{DEFOPS}{island}\n{}", top(body)), 20);
+        assert!(
+            matches!(outcome, Outcome::Values { .. }),
+            "{body}: {outcome:?}"
+        );
+    }
+}
