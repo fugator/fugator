@@ -295,6 +295,21 @@ impl Screen {
         }
         is_given
     }
+
+    /// Takes the value of a tick, which is to be seen as long as the program, or the version that performs, has given nothing
+    /// to an output: whoever takes the `output` away from around a picture still sees it. Gives none where an output shows
+    /// something.
+    fn is_worth(&mut self, value: Option<Value>) -> Option<Result<Picture, String>> {
+        if self.shows.is_some() && !self.is_of_a_version_before {
+            return None;
+        }
+        let nothing = || Err(NO_VALUE.to_string());
+        let picture = value.map_or_else(nothing, Picture::try_from);
+        if picture.is_ok() {
+            (self.shows, self.is_of_a_version_before) = (None, false);
+        }
+        self.shows.is_none().then_some(picture)
+    }
 }
 
 /// What a tick gives, as text, with its picture kept, or why it has none: what an output shows, or else the value. Under
@@ -331,11 +346,11 @@ fn shown(
     let mut kept = Ok(());
     if let Some(keep) = keep {
         let is_new = screen.is_given(effects, gives);
+        let value = screen.is_worth(value);
         let output = screen.shows.as_ref().map(|(name, _)| name.clone());
         let is_new = is_new || output.is_none();
         let given = screen.shows.as_ref().map(|(_, picture)| picture.clone());
-        let nothing = || Err(NO_VALUE.to_string());
-        match given.unwrap_or_else(|| value.map_or_else(nothing, Picture::try_from)) {
+        match value.or(given).unwrap_or_else(|| Err(NO_VALUE.to_string())) {
             Ok(picture) => {
                 if let (Some(gives), None) = (gives, &output) {
                     gives(MAIN, picture.clone());
@@ -1599,5 +1614,14 @@ mod tests {
         assert_eq!(then(Vec::new()), "a");
         assert_eq!(then(vec![given("b", 0.6, true)]), "b");
         assert_eq!(then(vec![given("a", 0.7, true)]), "b");
+
+        // A version that gives nothing to an output shows its value, if that is a picture.
+        let grey = |grey| Some(given("", grey, true).value);
+        assert!(screen.is_worth(grey(0.8)).is_none());
+        screen.is_of_a_version_before = true;
+        assert!(screen.is_worth(Some(Value::Int(1))).is_none());
+        assert!(screen.is_worth(None).is_none() && screen.shows.is_some());
+        assert!(screen.is_worth(grey(0.8)).unwrap().is_ok());
+        assert!(screen.is_worth(grey(0.9)).unwrap().is_ok());
     }
 }

@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2};
 use fugator::command::{At, LOSS, Placed, Reason, Shown, State, Told, UNKNOWN};
-use fugator::mapping::{Mapping, Side, Surface, beside};
+use fugator::mapping::{Beam, Mapping, Side, Surface, beside};
 use fugator::picture::Picture;
 use fugator::play::{Held, Host, Incoming, Seen, play};
 use fugator::project::{File, Project};
@@ -16,7 +16,7 @@ use fugator::shown::shown_value;
 use fugator::touch::Touched;
 use fugator::{Finding, Program, Size, Texels, Tick, Value};
 use fugator_window::areas::Areas;
-use fugator_window::desk::{ALONE, Asked, DARK, Desk, Elsewhere, Onto};
+use fugator_window::desk::{ALONE, Asked, DARK, Desk, Elsewhere, Onto, Projected};
 use fugator_window::kept::Kept;
 use fugator_window::paint::PICTURE;
 use fugator_window::performer::{Latest, News};
@@ -32,6 +32,11 @@ const PROGRAM: &str = "\
 (Control on :default false)
 (Control free :default 0.5)
 (if (fired? flash) 0.0 (if (control on) (control speed) (+ (control free) (float (control many)))))";
+
+/// One with two outputs for a picture.
+const VENUE: &str = "\
+(Venue halle (Output links :display 1) (Output rechts :display 2))
+(output links (generate (pixels 8 4) (fn [p] 0.5)))";
 
 /// The program of one file.
 fn project(text: &str) -> Project {
@@ -261,7 +266,12 @@ fn pictures(shape: &egui::Shape, into: &mut Vec<Rect>) {
 fn lines(asked: &[Asked]) -> Vec<String> {
     let line = |of: &Asked| match of {
         Asked::Line(line) => line.clone(),
-        Asked::Confirm | Asked::Again | Asked::Programs | Asked::On(_) => {
+        Asked::Confirm
+        | Asked::Again
+        | Asked::Programs
+        | Asked::On(_)
+        | Asked::Throws(..)
+        | Asked::Back(_) => {
             panic!("no line in {asked:?}")
         }
     };
@@ -1399,13 +1409,7 @@ fn a_finger_on_the_picture_is_for_the_program() {
 fn the_picture_goes_to_another_screen() {
     let mut table = Table::new(PROGRAM);
     let screen = "DISPLAY2  1920x1080  60 Hz".to_string();
-    let screens = vec![screen.clone()];
-    let onto = |on, rate, is_gone| Elsewhere {
-        screens: screens.clone(),
-        on,
-        rate,
-        is_gone,
-    };
+    let free = |screens: &[&String]| screens.iter().map(|of| (*of).clone()).collect();
     let chooses = |table: &mut Table, button: &str, entry: &str| {
         table.clicks(table.place(button).center());
         table.settles();
@@ -1414,22 +1418,96 @@ fn the_picture_goes_to_another_screen() {
         assert!(!table.shows("a window of its own"), "the list closes");
         asked
     };
-    table.desk.is_elsewhere(onto(None, 0, false));
+    table.desk.is_elsewhere(Elsewhere {
+        screens: free(&[&screen]),
+        projectors: Vec::new(),
+    });
     table.settles();
-    let on = Some(Onto::Screen(screen.clone()));
+    let on = Onto::Screen(screen.clone());
     let asked = chooses(&mut table, "projector", &screen);
     assert_eq!(asked, [Asked::On(on.clone())]);
-    table.desk.is_elsewhere(onto(on.clone(), 60, false));
+    let mut there = Elsewhere {
+        screens: Vec::new(),
+        projectors: vec![projected(1, on, "main", 60)],
+    };
+    table.desk.is_elsewhere(there.clone());
     table.settles();
     let button = "projector: 60 pictures a second";
     let asked = chooses(&mut table, button, "a window of its own");
-    assert_eq!(asked, [Asked::On(Some(Onto::Window))]);
+    assert_eq!(asked, [Asked::On(Onto::Window)]);
     let asked = chooses(&mut table, button, "only in this window");
-    assert_eq!(asked, [Asked::On(None)]);
+    assert_eq!(asked, [Asked::Back(None)]);
     assert!(!table.shows("is gone"));
-    table.desk.is_elsewhere(onto(on, 0, true));
+    there.projectors[0].is_gone = true;
+    table.desk.is_elsewhere(there);
     table.settles();
     assert!(table.shows(&format!("{screen} is gone")));
     // The picture stays at the desk, too.
     table.picture();
+}
+
+fn projected(id: usize, on: Onto, beam: &str, rate: usize) -> Projected {
+    Projected {
+        id,
+        on,
+        beam: Some(Beam::read(beam)),
+        size: [1920, 1080],
+        rate,
+        is_gone: false,
+    }
+}
+
+/// Of several projectors one says for each what it throws, or lets one go; what both throw is a part of one picture.
+#[test]
+fn each_projector_throws_what_one_says() {
+    let mut table = Table::new(VENUE);
+    let screen = |k: usize| Onto::Screen(format!("DISPLAY{k}  1920x1080  60 Hz"));
+    table.desk.is_elsewhere(Elsewhere {
+        screens: Vec::new(),
+        projectors: vec![
+            projected(3, screen(2), "links", 60),
+            projected(5, screen(3), "rechts", 50),
+        ],
+    });
+    table.settles();
+    let button = table
+        .place("2 projectors: 60, 50 pictures a second")
+        .center();
+    table.clicks(button);
+    table.settles();
+    // Those of the second one stand below those of the first. The part that nobody throws yet stands there, too.
+    let below = |table: &Table, text: &str| {
+        let all = table.texts.iter().filter(|(of, _)| of == text);
+        let all = all.map(|(_, at)| at.center());
+        all.max_by(|a, b| a.y.total_cmp(&b.y)).unwrap()
+    };
+    let asked = table.clicks(below(&table, "links 2"));
+    assert_eq!(asked, [Asked::Throws(5, Beam::read("links 2"))]);
+    // The list stays, so that one can go on.
+    table.settles();
+    let asked = table.clicks(below(&table, "close"));
+    assert_eq!(asked, [Asked::Back(Some(5))]);
+}
+
+/// The desk shows the picture of any output of a `Venue`, and the mapping that belongs to it.
+#[test]
+fn the_desk_turns_to_an_output() {
+    let mut table = Table::new(VENUE);
+    assert_eq!(table.desk.outputs(), ["links", "rechts"]);
+    table.desk.is_of(Some("links".to_string()));
+    table.settles();
+    assert_eq!(table.desk.turned_to(), None);
+    table.clicks(table.place("rechts").center());
+    assert_eq!(table.desk.turned_to(), Some("rechts"));
+    assert_eq!(table.desk.output(), Some("rechts"));
+    // What the program gives first changes nothing of that, and a version without this output shows what it gives.
+    table.desk.is_of(Some("links".to_string()));
+    assert_eq!(table.desk.output(), Some("rechts"));
+    table.is_told(swapped(PROGRAM));
+    assert_eq!(table.desk.turned_to(), None);
+    table.desk.is_of(Some("main".to_string()));
+    assert_eq!(table.desk.output(), Some("main"));
+    // A program with one output has nothing to choose.
+    table.settles();
+    assert!(!table.shows("links"));
 }

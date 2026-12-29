@@ -5,9 +5,10 @@ use std::path::{Path, PathBuf};
 
 use egui::epaint::{Mesh, Vertex};
 use egui::{Color32, Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Shape, Vec2};
-use fugator::mapping::{Mapping, Point, Side, Surface, beside};
+use fugator::mapping::{Beam, Mapping, Point, Side, Surface, beside};
 use fugator_window::mapping::{
-    FLAT, FRONT, GONE, GRID, MIRRORS, Mapper, NEW, REPLACES, TURNS, UNDO,
+    BESIDE, FLAT, FRONT, GONE, GRID, MIRRORS, Mapper, NEW, REPLACES, SOFT, SOFTENS, TURNS, UNDO,
+    Wall,
 };
 use fugator_window::paint::PICTURE;
 
@@ -18,6 +19,9 @@ const PICTURE_SIZE: [u32; 2] = [160, 90];
 struct Table {
     context: egui::Context,
     mapper: Mapper,
+    /// The projectors beside it, and what one has chosen to see last.
+    wall: Wall,
+    chosen: Option<Beam>,
     is_seen: bool,
     /// In seconds; each frame takes a sixtieth.
     time: f64,
@@ -44,6 +48,8 @@ impl Table {
         let mut table = Table {
             context,
             mapper,
+            wall: Wall::default(),
+            chosen: None,
             is_seen: true,
             time: 0.0,
             texts: Vec::new(),
@@ -63,7 +69,8 @@ impl Table {
         };
         let output = self.context.run_ui(input, |ui| {
             if self.is_seen {
-                self.mapper.show(Some(PICTURE_SIZE), ui);
+                let chosen = self.mapper.show(Some(PICTURE_SIZE), &self.wall, ui);
+                self.chosen = chosen.or(self.chosen.take());
             }
             self.mapper.keep(ui);
         });
@@ -560,4 +567,137 @@ fn the_seam_lies_outside() {
             assert!(!inside.contains(of.pos) && inside.expand(1.01).contains(of.pos));
         }
     }
+}
+
+fn beam(number: usize) -> Beam {
+    let output = "wand".to_string();
+    Beam { output, number }
+}
+
+/// Two projectors that throw one picture: a button shares it out, each has its own surfaces in the file, and one goes back
+/// over that where one sees it. What the other one throws changes at once, though one does not see it.
+#[test]
+fn two_projectors_share_a_picture() {
+    let file = file("shared");
+    let mut table = Table::new(&file);
+    assert!(!table.has(BESIDE), "one projector shares with nobody");
+    let beams = vec![beam(1), beam(2)];
+    table.wall = Wall {
+        shared: beams.iter().map(|of| (of.clone(), [1920, 1080])).collect(),
+        beams,
+    };
+    table.settles();
+    let before = table.mapper.throws(&beam(2));
+    assert!(before.is_plain());
+    table.presses(BESIDE);
+    let of = |table: &Table, name: &str| table.mapper.mapping().surfaces(name).to_vec();
+    let (left, right) = (of(&table, "wand"), of(&table, "wand 2"));
+    assert_eq!((left.len(), right.len()), (1, 1));
+    let (l, r) = (left[0].soft(), right[0].soft());
+    assert!(l[1] > 0.0 && l[1] == r[3], "{l:?} {r:?}");
+    assert_eq!([l[0], l[2], l[3], r[0], r[1], r[2]], [0.0; 6]);
+    assert!(!table.mapper.throws(&beam(2)).is(&before));
+    let same = table.mapper.throws(&beam(2));
+    assert!(same.is(&table.mapper.throws(&beam(2))), "nothing changed");
+    assert_eq!(Mapping::of(&file).as_ref(), Ok(table.mapper.mapping()));
+
+    // One chooses the other one. What was one step for both goes back for both.
+    table.presses("wand 2");
+    assert_eq!(table.chosen, Some(beam(2)));
+    table.mapper.is_of(Some("wand 2".to_string()));
+    table.settles();
+    assert!(table.mapper.throws(&beam(2)).is(table.mapper.thrown()));
+    table.presses(UNDO);
+    assert_eq!(table.mapper.mapping(), &Mapping::default());
+
+    // What one has done with one of them since stays when one goes back at the other.
+    table.presses(BESIDE);
+    table.presses(NEW);
+    let sees = |table: &mut Table, name: &str| {
+        table.mapper.is_of(Some(name.to_string()));
+        table.settles();
+    };
+    sees(&mut table, "wand");
+    for _ in 0..2 {
+        table.presses(UNDO);
+        assert_eq!(
+            (of(&table, "wand").len(), of(&table, "wand 2").len()),
+            (0, 2)
+        );
+    }
+    sees(&mut table, "wand 2");
+    table.presses(UNDO);
+    assert_eq!(of(&table, "wand 2"), right);
+    table.presses(UNDO);
+    assert_eq!(table.mapper.mapping(), &Mapping::default());
+}
+
+/// The edges become soft where the parts of the picture overlap, after one has moved them, and hard where they do not any
+/// more.
+#[test]
+fn edges_become_soft_where_they_overlap() {
+    let mut table = Table::new(&file("softens"));
+    let beams = vec![beam(1), beam(2)];
+    table.wall = Wall {
+        shared: beams.iter().map(|of| (of.clone(), [1024, 768])).collect(),
+        beams,
+    };
+    table.settles();
+    table.presses(BESIDE);
+    let wide = |table: &Table| table.surfaces()[0].soft()[1];
+    let before = wide(&table);
+    // The right edge of the first part goes to the left, first a little and then as far as nothing overlaps.
+    for (to, is_soft) in [(0.5, true), (0.3, false)] {
+        for k in [1, 2] {
+            let [x, y] = table.corners(0, Side::Picture)[k];
+            assert!(x > to);
+            table.drags(
+                table.at(Side::Picture, [x, y]),
+                table.at(Side::Picture, [to, y]),
+            );
+        }
+        table.settles();
+        table.presses(SOFTENS);
+        assert_eq!(wide(&table) > 0.0, is_soft);
+        assert!(wide(&table) < before);
+    }
+}
+
+/// How soft an edge is one can say as a number, too, and all that one does with it at once is one step.
+#[test]
+fn an_edge_is_as_soft_as_one_says() {
+    let mut table = Table::new(&file("soft"));
+    table.presses(NEW);
+    table.presses(SOFT);
+    assert!(table.has("curve of the projector"));
+    let numbers = |table: &Table| -> Vec<Rect> {
+        let numbers = table.texts.iter().filter(|(of, _)| of.ends_with(" %"));
+        numbers.map(|(_, at)| *at).collect()
+    };
+    let at = numbers(&table)[1].center();
+    table.takes(at, at + Vec2::new(60.0, 0.0));
+    table.frame(vec![Event::PointerMoved(at + Vec2::new(120.0, 0.0))]);
+    table.lets_go(at + Vec2::new(120.0, 0.0));
+    table.settles();
+    let soft = table.surfaces()[0].soft();
+    assert!(
+        soft[1] > 0.0 && soft[0] == 0.0 && soft[2] == 0.0 && soft[3] == 0.0,
+        "{soft:?}"
+    );
+    // The wall shows it on the right, and nothing else changes there.
+    let faint = |mesh: &Mesh| {
+        let faint = mesh
+            .vertices
+            .iter()
+            .filter(|of| of.color.a() < 255 && of.color.a() > 0);
+        faint.map(|of| of.pos.x).fold(f32::MAX, f32::min)
+    };
+    let wall = table.at(Side::Wall, [0.5, 0.0]).x;
+    let wide = table.meshes.iter().map(faint).fold(f32::MAX, f32::min);
+    assert!(wide > wall && wide < f32::MAX, "{wide}");
+    table.types(Key::Escape, Modifiers::NONE);
+    table.settles();
+    table.presses(UNDO);
+    assert_eq!(table.surfaces()[0].soft(), [0.0; 4]);
+    assert_eq!(table.surfaces().len(), 1);
 }
