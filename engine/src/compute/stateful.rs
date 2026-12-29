@@ -19,9 +19,10 @@ use super::taken::{
 };
 use super::{Walk, both};
 use crate::check::LARGE_TYPES;
-use crate::column::{Column, Data, Lists, Mask, Names, Of, Piece, Raster};
+use crate::column::{Column, Counts, Data, Lists, Mask, Names, Of, Piece, Raster};
 use crate::effect::SIGNATURES;
 use crate::exact;
+use crate::part::FAULT;
 use crate::scope::{Declared, RASTER_SIGNATURES};
 use crate::stateful::Stateful;
 use crate::time;
@@ -29,9 +30,6 @@ use crate::time;
 /// In a body on the GPU the text does not show whether that value comes from outside as one on the GPU, or whether the
 /// body has read it as its number (GPU-79, #694).
 const HELD: &str = "what a compared value holds";
-/// Whether two pools are one value where their places show the same, but were filled in another way, no rule says
-/// (#642).
-pub(super) const POOLS_THAT_SHOW_THE_SAME: &str = "pools that show the same";
 
 /// What the cell of a `time-true` holds where its condition did not: it has run, and no time goes on.
 const NONE: i64 = i64::MIN;
@@ -233,13 +231,13 @@ impl Walk<'_, '_, '_> {
         let Some(before) = before.filter(|_| lanes.contains(&true)) else {
             return Ok(vec![false; lanes.len()]);
         };
-        let same = self.compare(|left| like_lanes(before, now, lanes, true, left))?;
-        let is_a_pool = |data: &Data, _: &[usize], _: Option<&_>| matches!(data, Data::Pool(_));
-        let others: Vec<usize> = (0..lanes.len()).filter(|&k| lanes[k] && !same[k]).collect();
-        if now.any_within(&others, None, &self.scoped.types, &is_a_pool)
-            && self.compare(|left| like_lanes(before, now, lanes, false, left))? != same
+        let same = self.compare(|left| like_lanes(before, now, lanes, Counts::Bits, left))?;
+        // To the model it is a part of a pool how often the places were filled that it has lost, against INCR-41.
+        if (before.has_lost_places() || now.has_lost_places())
+            && self.compare(|left| like_lanes(before, now, lanes, Counts::BitsAndLost, left))?
+                != same
         {
-            return Err(POOLS_THAT_SHOW_THE_SAME);
+            return Err(FAULT);
         }
         Ok(same)
     }

@@ -10,7 +10,7 @@ use super::guide::{NONE, What, Where};
 use super::hints::{Into, Start};
 use super::pools::{Cell, In};
 use super::{Key, NEW, NO_CALL, OLD, Pair, Side, Swap, Whose, active, guide};
-use crate::column::{Column, Data};
+use crate::column::{Column, Counts, Data};
 use crate::compute::cells::Cells as State;
 use crate::compute::instances::TOP;
 use crate::part::HINTS;
@@ -110,7 +110,7 @@ fn are_same(columns: [&Column; 2], lanes: [usize; 2]) -> Result<bool, &'static s
         let only: Vec<bool> = (0..data.len()).map(|k| k == lane).collect();
         data.bring_in(&only)?;
     }
-    let are_same = one.same(other, &[lanes], true, &mut left);
+    let are_same = one.same(other, &[lanes], Counts::Bits, &mut left);
     Ok(left > 0 && are_same == [true])
 }
 
