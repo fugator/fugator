@@ -333,6 +333,8 @@ pub enum Refusal {
     Outside(String),
     /// Nobody can say who would miss a form with this head.
     Stays(String),
+    /// What it gives hangs on when the step of a `sequence` begins that it stands in, so it cannot stand outside of it.
+    Step,
 }
 
 impl fmt::Display for Refusal {
@@ -385,6 +387,7 @@ impl fmt::Display for Refusal {
                     "this goes only in the text, as others may need it: {head}"
                 )
             }
+            Refusal::Step => write!(f, "it begins with its step and cannot stand outside of it"),
         }
     }
 }

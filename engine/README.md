@@ -1039,8 +1039,13 @@ stand that it chose itself. `src/edit/mod.rs` lists the gestures and why one is 
   result, and who dissolves one has to look at where its signature made a `Float` of an `Int`,
   because the copy does not. `Graph::group` and `Graph::dissolve` do both (`src/graph/grouped.rs`): they ask the checker
   for the types, write a `(float _)` where an `Int` would come to stand for a `Float`, and refuse what would give the
-  program another value or an error that it did not have. `tests/grouped.rs` groups nodes in the programs of `docs/spec`
-  and dissolves the calls again, and each program has to give the same afterwards.
+  program another value or an error that it did not have. Where the program gives something else only in a tick with a
+  number that is not finite, or in which a value is missing, they do it and say so (`Beside::Finite`, `Beside::Missing`).
+  `tests/grouped.rs` groups nodes in the programs of `docs/spec` and dissolves the calls again, and each program has to
+  give the same afterwards.
+- What an action of a `sequence` needs, and what a step waits for, gets its names in that step (STEP-37). An argument of
+  another step that lasts can have one only outside of the `sequence`, so nothing there gets one that keeps a value or
+  reads `(entered?)` (`Refusal::Step`).
 
 `tests/edit.rs` holds the texts that gestures are to give, 31 of them first written by hand, and
 random gestures one after another.

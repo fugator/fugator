@@ -172,8 +172,10 @@ call of it where the last of them lay, with a field in which one types a better 
 outside becomes the parameters, with the types that the checker knows; what stands in one of them and is not chosen gets
 a name and goes in as one, too. They need one result: where two of them are read elsewhere, nothing is written, and the
 line below says which. Ctrl+Shift+G, or the button "dissolve", puts what a definition does in place of the call that is
-chosen; the definition stays for other calls. Both leave what the program gives as it is, but for the numbers of
-`random`, which hang on the names around it: then the line below says so.
+chosen; the definition stays for other calls. Both leave what the program gives as it is, but in three things, and then the
+line below says so: the numbers of `random` hang on the names around it; a name that a `prev` looks back at holds its last
+value in place of a number that is not finite; and a definition rests as a whole in a tick in which a value is missing that
+goes into it, also where it would not need it.
 
 Two clicks on a value in a node, on an open input `_`, or on a node that is itself a value open a field over it, in which
 one types something else: a number, a name, or a whole expression. It goes into the text with Enter, or as soon as one

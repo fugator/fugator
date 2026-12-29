@@ -20,15 +20,25 @@ pub(super) fn written(text: &str, gesture: &Gesture) -> Result<Change, Refusal> 
     draft.change()
 }
 
-/// The names that these nodes read from outside, in the order they read them, and the node in whose place a call of a
-/// definition with them would stand.
-pub(crate) fn read_by_these(text: &str, nodes: &[Place]) -> Result<(Vec<String>, Stands), Refusal> {
+/// What nodes read from outside, in the order they read it, and in whose place a call of a definition with them would stand.
+pub(crate) struct ReadByThese {
+    pub(crate) names: Vec<String>,
+    /// Those of them of which only these nodes read the last value, and others the value.
+    pub(crate) held: Vec<String>,
+    pub(crate) call: Stands,
+}
+
+pub(crate) fn read_by_these(text: &str, nodes: &[Place]) -> Result<ReadByThese, Refusal> {
     let tree = alone(text)?;
     let meanings = Meanings::of(&tree);
     let mut draft = Draft::new(text, &meanings);
     let of = draft.selected(nodes)?;
     let names = of.names.into_iter().map(|(name, _)| name);
-    Ok((names.collect(), draft.stands(of.node)))
+    Ok(ReadByThese {
+        names: names.collect(),
+        held: of.held,
+        call: draft.stands(of.node),
+    })
 }
 
 /// Where a node stands, in bytes of the text.
@@ -114,6 +124,8 @@ struct Selected {
     node: usize,
     /// The names that they read from outside, in the order they read them.
     names: Vec<(String, Key)>,
+    /// Those of them of which only they read the last value, and others the value.
+    held: Vec<String>,
 }
 
 /// Reads a text that is one module in one version.
@@ -653,8 +665,12 @@ impl Draft<'_, '_> {
         }
         let nested = self.tree.children(node).iter().copied();
         let others = nested.filter(|&child| Some(child) != through);
-        self.leave(&others.collect::<Vec<_>>())?;
         let whole = self.whole(node);
+        // What stands in a step is bound there, so where that goes as a whole it needs another place.
+        let steps = self.tree.around(whole).filter(|&k| self.holds_steps(k));
+        let steps = steps.filter(|_| through.is_none() && self.body_of(whole).len() > 1);
+        let home = self.meanings.home(steps.unwrap_or(whole));
+        self.leave(&others.collect::<Vec<_>>(), home)?;
         if let Some(kept) = through {
             self.cut(self.range(node), self.value(kept));
         } else if let Some((form, number)) = self.binding_of(whole) {
@@ -671,38 +687,32 @@ impl Draft<'_, '_> {
 
     /// Keeps the nodes nested in one that goes. A function without a name is there only for the call it is given to, an
     /// effect only for the body that it stands in, and a step only for its `sequence` (STEP-05).
-    fn leave(&mut self, inputs: &[usize]) -> Result<(), Refusal> {
+    /// They get their names in this body, or in the one that they stand in.
+    fn leave(&mut self, inputs: &[usize], home: Option<Home>) -> Result<(), Refusal> {
         for &child in inputs {
             let is_its_own = self.meanings.form(child) == Some("fn")
                 || self.is_an_effect(self.whole(child))
                 || self.is_a_step(child);
-            if !is_its_own && self.holds_a_node(child) && self.meanings.slot(child) == Slot::Value {
-                self.name(child, None, None)?;
+            let around = self.tree.around(child).and_then(|k| self.meanings.form(k));
+            // A step that waits has a context of its own (STEP-37), and still one input.
+            let is_an_input = self.meanings.slot(child) == Slot::Value
+                || matches!(around, Some("wait" | "wait-for" | "stay"));
+            if is_its_own || !is_an_input || !self.holds_a_node(child) {
+                continue;
             }
+            let child = self.whole(child);
+            match home.filter(|_| !self.got_a_name(child)) {
+                Some(home) => self.name_at(home, child, None, None)?,
+                None => self.name(child, None, None)?,
+            };
         }
         Ok(())
-    }
-
-    /// Whether an expression is a step of a `sequence`, which can stand nowhere else.
-    fn is_a_step(&self, node: usize) -> bool {
-        let waits = self.meanings.form(node);
-        if let Some("wait" | "wait-for" | "stay" | "repeat" | "together") = waits {
-            return true;
-        }
-        let Some(around) = self.tree.around(node) else {
-            return false;
-        };
-        let before = self.tree.children(around)[self.tree.number(node).max(1) - 1];
-        // Behind `:times` stands a value.
-        let is_a_value = self.tree.keyword(before).is_some();
-        let holds = self.meanings.form(around);
-        matches!(holds, Some("sequence" | "repeat" | "together")) && !is_a_value
     }
 
     /// Takes a stage out of its chain.
     fn delete_stage(&mut self, node: usize, inputs: &[usize]) -> Result<(), Refusal> {
         let chain = self.tree.around(node).ok_or(Refusal::Chain)?;
-        self.leave(inputs)?;
+        self.leave(inputs, None)?;
         let items = self.tree.children(chain);
         if items.len() == 3 {
             self.cut(self.range(chain), vec![Piece::Old(self.range(items[1]))]);
@@ -1036,6 +1046,7 @@ impl Draft<'_, '_> {
         };
         // What the selection reads from outside becomes its parameters, in the order it reads them.
         let mut names: Vec<(String, Key)> = Vec::new();
+        let mut held = Vec::new();
         for leaf in 0..self.tree.size() {
             if !within(self.range(leaf).start) || self.meanings.slot(leaf) == Slot::Binder {
                 continue;
@@ -1067,12 +1078,25 @@ impl Draft<'_, '_> {
             if self.meanings.slot(leaf) == Slot::Back && !self.are_together(binder, node) {
                 return Err(Refusal::Before(text.to_string()));
             }
+            if self.meanings.slot(leaf) == Slot::Back && !held.contains(&text) {
+                let readers = self.readers_of(binder).into_iter();
+                let mut others = readers.filter(|&k| !within(self.range(k).start)).peekable();
+                let is_read = others.peek().is_some();
+                if is_read && others.all(|k| self.meanings.slot(k) != Slot::Back) {
+                    held.push(text);
+                }
+            }
             let named = (text.to_string(), self.range(binder).start);
             if !names.contains(&named) {
                 names.push(named);
             }
         }
-        Ok(Selected { body, node, names })
+        Ok(Selected {
+            body,
+            node,
+            names,
+            held: held.into_iter().map(str::to_string).collect(),
+        })
     }
 
     fn group(
@@ -1087,7 +1111,10 @@ impl Draft<'_, '_> {
             return Err(Refusal::Taken(wanted.to_string()));
         }
         let key = self.key();
-        let Selected { body, node, names } = self.selected(places)?;
+        let selected = self.selected(places)?;
+        let Selected {
+            body, node, names, ..
+        } = selected;
         let mut pieces = vec![
             Piece::new("(defop "),
             Piece::Name(wanted.to_string(), key),

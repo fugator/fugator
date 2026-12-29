@@ -36,6 +36,12 @@ pub enum Beside {
     Text,
     /// What several islands and devices send at the same time counts in the order of their names (ISLAND-25, SRC-07).
     Order,
+    /// A name that a `prev` looks back at holds its last value where the new one is not finite (FINITE-16), and now another
+    /// one does.
+    Finite,
+    /// A call is not computed where one of the values is missing that go into it (FAIL-03), also where its definition would
+    /// not need it.
+    Missing,
     /// The engine does not know all that the program has, so it cannot look for any of these.
     Unknown,
 }
@@ -46,6 +52,8 @@ impl fmt::Display for Beside {
             Beside::Random => "random gives other numbers by it",
             Beside::Text => "a text of the program can have the new name",
             Beside::Order => "what islands and devices send at once can come in another order by it",
+            Beside::Finite => "a number that is not finite is held at another place by it",
+            Beside::Missing => "where a value that goes into the definition is missing, all of it rests",
             Beside::Unknown => "the engine does not know all of this program and cannot say what else changes by it",
         })
     }

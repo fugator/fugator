@@ -1,13 +1,13 @@
 //! A change of a text while it comes about: what is cut out of it and what is put in, and how the
 //! new text is laid out.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 
 use super::{Change, Kept, Refusal, Splice, ways};
 use crate::block::divides;
 use crate::leaf::{self, Kind};
-use crate::meaning::{Home, Meaning, Meanings, Slot, before_the_point};
+use crate::meaning::{Home, Meaning, Meanings, Slot, before_the_point, keeps_or_begins};
 use crate::read::{self, Item, Tree};
 
 /// What a name is known by through the change: where the name that it means was bound in the old
@@ -533,6 +533,20 @@ impl<'t, 'a> Draft<'t, 'a> {
             return Ok((name, key));
         }
         let home = self.meanings.home(node).ok_or(Refusal::Fixed)?;
+        if self.is_in_a_step(node) && self.hangs_on_its_context(node, &mut BTreeSet::new()) {
+            return Err(Refusal::Step);
+        }
+        self.name_at(home, node, wanted, left)
+    }
+
+    /// Gives a node a name that is bound at a place. It has none so far.
+    pub(super) fn name_at(
+        &mut self,
+        home: Home,
+        node: usize,
+        wanted: Option<&str>,
+        left: Option<Vec<Piece>>,
+    ) -> Result<(String, Key), Refusal> {
         if self.is_an_effect(node) {
             return Err(Refusal::Effect);
         }
@@ -579,25 +593,79 @@ impl<'t, 'a> Draft<'t, 'a> {
     /// The expressions of the body in which a node is one of several, or could be: those of a `let`,
     /// of a body with a context of its own, or of the top level, where they are those of `main`
     /// (TICK-06).
-    fn body_of(&self, node: usize) -> Vec<usize> {
+    pub(super) fn body_of(&self, node: usize) -> Vec<usize> {
         let slot = self.meanings.slot(node);
         let around = match self.tree.around(node) {
             Some(around) => self.tree.children(around),
             None => self.tree.tops(),
         };
+        // In a `sequence` one effect follows another.
+        if self.is_a_step(node) && self.tree.around(node).is_some_and(|k| self.holds_steps(k)) {
+            let steps = around[1..].iter().copied();
+            return steps.filter(|&k| self.is_a_step(k)).collect();
+        }
         match slot {
             Slot::Result | Slot::Top => {
                 let alike = |&&k: &&usize| self.meanings.slot(k) == slot;
                 around.iter().filter(alike).copied().collect()
             }
             Slot::Body { first, last } => around[first..=last].to_vec(),
-            // LET-14: `(do a …)` is a body, and in a `sequence` one effect follows another.
+            // LET-14: `(do a …)` is a body.
             Slot::Value => match self.tree.around(node).and_then(|k| self.meanings.form(k)) {
-                Some("do" | "sequence") => around[1..].to_vec(),
+                Some("do") => around[1..].to_vec(),
                 _ => Vec::new(),
             },
             _ => Vec::new(),
         }
+    }
+
+    /// Whether what stands in this form are the steps of a `sequence`.
+    pub(super) fn holds_steps(&self, form: usize) -> bool {
+        let of = self.meanings.form(form);
+        matches!(of, Some("sequence" | "repeat" | "together"))
+    }
+
+    /// Whether an expression is a step of a `sequence`, which can stand nowhere else.
+    pub(super) fn is_a_step(&self, node: usize) -> bool {
+        let waits = self.meanings.form(node);
+        if let Some("wait" | "wait-for" | "stay" | "repeat" | "together") = waits {
+            return true;
+        }
+        let Some(around) = self.tree.around(node).filter(|&k| self.holds_steps(k)) else {
+            return false;
+        };
+        // Behind `:times` stands a value.
+        let before = self.tree.children(around)[self.tree.number(node).max(1) - 1];
+        self.tree.keyword(node).is_none() && self.tree.keyword(before).is_none()
+    }
+
+    /// Whether a node is computed for a step of a `sequence` and can have a name only outside of that: one in it would be
+    /// computed once, when the `sequence` arrives there.
+    fn is_in_a_step(&self, mut node: usize) -> bool {
+        while self.meanings.slot(node) == Slot::Value
+            && let Some(around) = self.tree.around(node)
+        {
+            if self.holds_steps(around) {
+                return true;
+            }
+            node = around;
+        }
+        false
+    }
+
+    /// Whether something in it, or in a definition that it calls, keeps a value or reads whether its context begins.
+    fn hangs_on_its_context(&self, node: usize, seen: &mut BTreeSet<usize>) -> bool {
+        let is_one = |k: usize| match self.tree.name(k).map(|name| (name, self.meanings.means(k))) {
+            Some((_, Meaning::Bound(of))) => {
+                let definition = self.tree.around(of);
+                let definition = definition.filter(|&form| self.tree.head(form) == Some("defop"));
+                definition
+                    .is_some_and(|form| seen.insert(form) && self.hangs_on_its_context(form, seen))
+            }
+            Some((name, _)) => keeps_or_begins(name),
+            None => false,
+        };
+        (node..self.tree.end(node)).any(is_one)
     }
 
     /// Whether a node is an effect and gives no value: a call of one of the forms that do nothing
@@ -624,6 +692,9 @@ impl<'t, 'a> Draft<'t, 'a> {
                                 | "prev"
                                 | "readback"
                                 | "hold-when"
+                                | "wait"
+                                | "wait-for"
+                                | "stay"
                         )
                     )
             })

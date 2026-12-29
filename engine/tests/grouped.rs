@@ -15,7 +15,7 @@ use specs::programs;
 mod specs;
 
 /// Of how many programs of the specification one is tried.
-const EACH: usize = 1;
+const EACH: usize = 12;
 
 /// The text without the signs around what is chosen in it, and the nodes between them.
 fn marked(text: &str) -> (String, Vec<usize>) {
@@ -93,6 +93,12 @@ fn nodes_become_a_definition() {
             "(let [a (sin 0.5)]\n  «(prev a 0.0)»)",
             "(defop group1 [(a Float)] -> Float (prev a 0.0))\n\n(let [a (sin 0.5)]\n  (group1 a))",
         ),
+        // What a step computes begins with it, and so does what it reads (STEP-37).
+        (
+            "(sequence (repeat (stay «(if (entered?) 1 2)» :for 0.5)))",
+            "(defop group1 [(entered1 Bool)] -> Int (if entered1 1 2))\n\n\
+             (sequence (repeat (stay (let [entered1 (entered?)] (group1 entered1)) :for 0.5)))",
+        ),
     ] {
         assert_eq!(group(text).as_deref(), Ok(new), "{text}");
     }
@@ -158,6 +164,11 @@ fn what_no_definition_can_do_is_refused() {
             "(let [n 1] (if (< n 2) «(prev n 0)» 0))",
             Refusal::Before(name("n")),
         ),
+        // An argument of a step that lasts has a name only outside of the `sequence`, where nothing begins with the step.
+        (
+            "(defop f [(b Bool)] -> Unit (sequence (wait-for b)))\n(sequence (wait 1) «(f (entered?))»)",
+            Refusal::Step,
+        ),
     ] {
         assert_eq!(group(text), Err(why), "{text}");
     }
@@ -165,6 +176,49 @@ fn what_no_definition_can_do_is_refused() {
     let text = "(defop f [] -> Float (/ 7 2))\n(let [a «(f)»] a)";
     let why = Refusal::Becomes(name("Int"), name("Float"));
     assert_eq!(dissolve(text), Err(why));
+}
+
+/// Whoever looks back at a name holds its last value where the new one is not finite (FINITE-16). Where that goes into a
+/// definition, and others read the name, it is said.
+#[test]
+fn who_holds_a_value_is_said() {
+    for (text, beside) in [
+        ("(let [a (sin 0.5) b LAST] (+ a b))", &[Beside::Finite][..]),
+        // Others hold it, too, or nobody else reads it, or it cannot be a number that is not finite.
+        ("(let [a (sin 0.5) b LAST] (+ a b (prev a 1.0)))", &[]),
+        ("(let [a (sin 0.5) b LAST] b)", &[]),
+        ("(let [a (int 0.5) b LAST] (+ a b))", &[]),
+    ] {
+        let text = text.replace("LAST", "«(+ a «(prev a _)»)»");
+        let (text, nodes) = marked(&text);
+        let of = of_text(&text).unwrap().group(&Program::new(&text), &nodes);
+        assert_eq!(of.unwrap().beside, beside, "{text}");
+    }
+}
+
+/// A call is not computed where a value is missing that goes into it (FAIL-03), also where its definition does not need it.
+/// Where one can be, it is said, on the way there and on the way back.
+#[test]
+fn it_is_said_where_a_value_can_be_missing() {
+    for (value, is_said) in [
+        ("(first! [1])", true),
+        ("(if (= n 1) (raise \"no\") 1)", true),
+        ("_", true),
+        ("(try (first! [1]) :else 0)", false),
+        ("(+ n 1)", false),
+    ] {
+        let beside = if is_said { &[Beside::Missing][..] } else { &[] };
+        let text = format!("(let [n 1 a {value}] «(if (= n 1) 0 a)»)");
+        let (text, nodes) = marked(&text);
+        let of = of_text(&text).unwrap().group(&Program::new(&text), &nodes);
+        let of = of.unwrap();
+        assert_eq!(of.beside, beside, "{text}");
+        let new = of.change.text;
+        let graph = of_text(&new).unwrap();
+        let call = graph.nodes.iter().rposition(|node| node.title == "group1");
+        let back = graph.dissolve(&Program::new(&new), call.unwrap());
+        assert_eq!(back.unwrap().1, beside, "{new}");
+    }
 }
 
 /// What a program gives in some ticks, if it can be computed; none where a recursion does not end: that computes what it
@@ -179,11 +233,24 @@ fn computed(text: &str) -> Option<Vec<Tick>> {
     }
 }
 
+/// Whether they are the same, where also what is not a number is like itself. A program that gives nothing for a hole can give
+/// something afterwards: the hole can leave open which of several definitions is meant (SIGN-09), and a signature says it.
+fn is_alike(before: &[Tick], after: &[Tick]) -> bool {
+    let is_open = |of: &Tick| of.lack.as_ref().is_some_and(|of| of.unfinished);
+    before == after
+        || format!("{before:?}") == format!("{after:?}")
+        || before.iter().all(is_open) && before.iter().all(|of| of.effects.is_empty())
+}
+
 /// How often the programs were changed, and what is wrong with them then.
 #[derive(Default)]
 struct Tried {
     grouped: usize,
     dissolved: usize,
+    /// How often it was said that a number that is not finite counts elsewhere, or that a value can be missing, and how
+    /// often the program gives something else by that.
+    told: [usize; 2],
+    others: [usize; 2],
     wrong: Vec<String>,
 }
 
@@ -208,8 +275,15 @@ impl Tried {
             let new = &of.change.text;
             // The numbers of `random` hang on the names around it, which the change says.
             let is_same = |new: &str, beside: &[Beside]| {
-                !beside.is_empty() || computed(new).is_none_or(|after| after == before)
+                !beside.is_empty() || computed(new).is_none_or(|after| is_alike(&before, &after))
             };
+            // Only in a program with such a number, or in which such a value is missing.
+            for (k, beside) in [Beside::Finite, Beside::Missing].into_iter().enumerate() {
+                if of.beside == [beside] {
+                    self.told[k] += 1;
+                    self.others[k] += usize::from(!is_same(new, &[]));
+                }
+            }
             if !is_same(new, &of.beside) {
                 self.wrong.push(format!("{text}\nbecomes\n{new}"));
             }
@@ -260,5 +334,10 @@ fn a_program_gives_the_same_afterwards() {
         wrong.len(),
         some.join("\n\n=====\n")
     );
-    assert!(grouped > 0 && dissolved > 0, "{grouped} {dissolved}");
+    let told = [count(|of| of.told[0]), count(|of| of.told[1])];
+    let others = [count(|of| of.others[0]), count(|of| of.others[1])];
+    let says = format!("{grouped} {dissolved} {told:?} {others:?}");
+    assert!(grouped > 1000 && dissolved > 1000, "{says}");
+    assert!(told.iter().all(|&of| of > 0), "{says}");
+    println!("{says}");
 }

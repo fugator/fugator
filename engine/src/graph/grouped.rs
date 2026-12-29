@@ -11,7 +11,7 @@ use super::{End, Graph, Kind, Node, Wire};
 use crate::edit::{self, Beside, Called, Change, Gesture, Place, Refusal, change_at, new_error};
 use crate::leaf;
 use crate::unfinished::Expected;
-use crate::{Finding, Program, findings_and_types, named};
+use crate::{Finding, Program, findings_and_types, findings_of, named};
 
 /// What comes of nodes that one groups.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -74,7 +74,7 @@ impl Graph {
             text: &change.text,
             ..*program
         };
-        let (next, name) = grouped(&of_it, &places)?;
+        let (next, name, others) = grouped(&of_it, &places)?;
         let mut change = change.then(next);
         // Nothing else of the text holds the name.
         let call = change.text.find(&format!("({name}"));
@@ -82,7 +82,8 @@ impl Graph {
         let name = call + 1..call + 1 + name.len();
         let call = module(&change.text, &name)?.expression_at(call);
         change.put = vec![(0, call.ok_or(Refusal::Place)?)];
-        let beside = beside(program, None, &change.text)?;
+        let mut beside = beside(program, None, &change.text)?;
+        beside.extend(others);
         Ok(Grouped {
             change,
             name,
@@ -160,7 +161,12 @@ impl Graph {
             have_these_types(&Program { text, ..*program }, goes)?;
         }
         // The definition stays, with the errors that stand in it, and here they stand once more.
-        let beside = beside(program, Some(&moved(&of.definition, by)), &change.text)?;
+        let mut beside = beside(program, Some(&moved(&of.definition, by)), &change.text)?;
+        let given = of.given.iter().filter(|given| given.is_given);
+        let values = given.map(|given| &text[moved(&given.value, by)]);
+        if can_be_missing(program, &moved(&of.call.whole, by), values) {
+            beside.push(Beside::Missing);
+        }
         Ok((change, beside))
     }
 }
@@ -185,17 +191,21 @@ fn have_these_types(
     Ok(())
 }
 
-/// Puts the nodes at these places into a definition, and says its name.
-fn grouped(program: &Program<'_>, places: &[Range<usize>]) -> Result<(Change, String), Refusal> {
+/// Puts the nodes at these places into a definition, and says its name and what changes beside it.
+fn grouped(
+    program: &Program<'_>,
+    places: &[Range<usize>],
+) -> Result<(Change, String, Vec<Beside>), Refusal> {
     let text = program.text;
     let module = module(text, places.first().ok_or(Refusal::Place)?)?;
     let by = module.range.start;
     let nodes = places.iter().map(|at| module.place(at));
     let nodes = nodes.collect::<Result<Vec<Place>, _>>()?;
-    let (names, stands) = edit::read_by_these(&text[module.range.clone()], &nodes)?;
+    let read = edit::read_by_these(&text[module.range.clone()], &nodes)?;
+    let (names, call) = (read.names, read.call);
     let mut probes = Probes::of(program);
-    probes.stand(moved(&stands.whole, by), names.clone());
-    let asked = [moved(&stands.node, by)];
+    probes.stand(moved(&call.whole, by), names.clone());
+    let asked = [moved(&call.node, by)];
     let (types, result) = probes.types(&asked).ok_or(Refusal::Gives)?;
     let types = names.into_iter().zip(types.into_iter().flatten());
     let types = types.map(|(name, of)| match of {
@@ -203,6 +213,14 @@ fn grouped(program: &Program<'_>, places: &[Range<usize>]) -> Result<(Change, St
         None => Err(Refusal::Type(name)),
     });
     let types = types.collect::<Result<Vec<_>, _>>()?;
+    let can_be_another = |(name, of): &(String, String)| {
+        read.held.contains(name) && !["Int", "Bool", "String", "Keyword"].contains(&&**of)
+    };
+    let finite = types.iter().any(can_be_another).then_some(Beside::Finite);
+    let values = types.iter().map(|(name, _)| &**name);
+    let missing = can_be_missing(program, &moved(&call.whole, by), values);
+    let beside = finite.into_iter().chain(missing.then_some(Beside::Missing));
+    let beside = beside.collect();
     let result = result.into_iter().next().flatten();
     let result = result.ok_or(Refusal::Gives)?;
     let name = free("group", text);
@@ -212,7 +230,41 @@ fn grouped(program: &Program<'_>, places: &[Range<usize>]) -> Result<(Change, St
         types,
         result,
     };
-    Ok((change_at(text, places[0].start, &gesture)?, name))
+    Ok((change_at(text, places[0].start, &gesture)?, name, beside))
+}
+
+/// Whether one of these values, which this expression sees, can be missing in a tick (FAIL-38). The checker is asked for the
+/// hint on a `catch` that has nothing to catch.
+fn can_be_missing<'v>(
+    program: &Program<'_>,
+    around: &Range<usize>,
+    values: impl Iterator<Item = &'v str>,
+) -> bool {
+    let text = program.text;
+    let name = free("probe", text);
+    let mut new = format!("{}(let [", &text[..around.start]);
+    let mut lines = Vec::new();
+    // A number is never missing: where the hint fails there, too, the checker gives none for this program.
+    for (number, value) in values.chain(["0"]).enumerate() {
+        new += "\n";
+        lines.push(1 + new.matches('\n').count());
+        new += &format!("{name}-{number} (catch {value})");
+    }
+    new += &format!("]\n{})", &text[around.clone()]);
+    new += &text[around.end..];
+    let program = Program {
+        text: &new,
+        ..*program
+    };
+    let Some(findings) = findings_of(&program) else {
+        return true;
+    };
+    let has_a_hint = |line: &usize| {
+        let there = |of: &&Finding| usize::try_from(of.line) == Ok(*line);
+        let mut there = findings.iter().filter(there);
+        there.any(|of| of.code == "W-HINWEIS-31")
+    };
+    lines.last().is_some_and(has_a_hint) && !lines.iter().all(has_a_hint)
 }
 
 /// The first of these names with a number that no word of the text holds.
