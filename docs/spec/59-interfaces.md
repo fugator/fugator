@@ -526,7 +526,9 @@ def variable_has(interface):
 def wants_where(interface, whole, node, t):
     """E-TYP-13 at the defop the node stands in, with the suggestion of every interface it lacks there (IFACE-03): one
     finding per line, that of the first defop there, whose text grows with each interface; a :where not written so has
-    its finding already (IFACE-06)."""
+    its finding already (IFACE-06). An instance has no :where (NR-249)."""
+    if any(lies_in(node.path, form.path) for form in t.facts.notes.get('instance-forms', [])):
+        leave_open(t.facts, 'NR-249', f'{interface} für {whole.name} in Zeile {node.line}')
     for d, b in t.facts.notes.get('defops', []):
         written = option_value(d, ':where')
         if lies_in(node.path, d.path) and (written is None or where_parts(written) is not None):
@@ -578,9 +580,8 @@ def where_holds(interface, typ, node, t):
         whole = seen(typ, t)
         if stands_for_any(whole, t):
             note_yes(interface, interface in HAS, whole, node, t)
-            for d, b in t.facts.notes.get('defops', []):
-                if lies_in(node.path, d.path) and not named_in_where(interface, whole, node, t):
-                    wants_where(interface, whole, d, t)
+            if not named_in_where(interface, whole, node, t):
+                wants_where(interface, whole, node, t)
         elif not has_instance(whole):
             lacking, inside = f'es gibt keine Instanz ({interface} {show_type(whole)})', has_instance(in_a_body(whole))
             if interface == 'Lerp' and shape(whole):
@@ -1055,6 +1056,8 @@ Der Weg führt auch über den bloßen Namen eines Operators im Innern eines ande
 ![[IFACE-16]]
 
 ![[NR-96]]
+
+![[NR-249]]
 
 ![[IFACE-17]]
 
