@@ -41,7 +41,7 @@ Auch ein Film mit 29,97 Bildern je Sekunde rechnet genau, nicht mit einer gerund
 
 Eine Zahl ist keine Zeit:
 
-```fuga finding=E-TYP-09@2
+```fuga finding=E-TYP-09@2 size=1x1
 (Video film :file "wal.mp4")
 (texture film 1.5)
 ```

@@ -27,7 +27,7 @@ Satz S14c zu P14 ([[ADR-0125]]). Der letzte Schritt gilt ohne Ende, auch wenn hi
 Eine Dauer gilt bis zu ihrem Ende; genau nach 2 s kommt der nächste Schritt:
 
 ```pycon
->>> licht = '(DmxOut buehne :universe 0 :in [(nebel Float :at 40 :fallback [:hold 2.0 (value 0.0)])])'
+>>> licht = '(DmxOut buehne :universe 1 :in [(nebel Float :at 40 :fallback [:hold 2.0 (value 0.0)])])'
 >>> [shown_after(licht, 'buehne.nebel', s) for s in (1.9, 2.0)]
 [':hold', '(value 0.0)']
 ```

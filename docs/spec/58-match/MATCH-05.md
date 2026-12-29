@@ -46,6 +46,21 @@ Das gilt auch, wenn der Typ des Werts erst aus einem Aufruf folgt. Hier bekommt 
   (f (Ruhe)))
 ```
 
+Es zählt das Wort, wie es dasteht. Hier hat das Enum `F` des Moduls auch einen Fall `Ruhe`; `Ruhe` im Muster heißt trotzdem wie ein Fall von `Modus`, dem Typ des Werts, den das Muster als `(x/Ruhe)` schreibt:
+
+```fuga finding=E-MUSTER-03@6
+(module haupt)
+(use a :as x)
+(defenum F (Ruhe))
+(match (x/welcher)
+  ((x/Malen) 1)
+  (Ruhe 2))
+;; ---
+(module a)
+(defenum Modus (Malen) (Ruhe))
+(defop welcher [] -> Modus (Ruhe))
+```
+
 ## Modell
 
 Den Befund findet der Prüfer der Typen ([[54-types]], `pattern_type` in [[58-match]]); die Regel gibt ihn.

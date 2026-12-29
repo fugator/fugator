@@ -4,8 +4,9 @@
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
+use super::layout::Point;
 use super::places::Places;
-use super::{Graph, Kind, Opened, names};
+use super::{Graph, Kind, Opened, face, names};
 use crate::edit::Change;
 
 /// For each node of the graph of a changed text the number that it had in the graph of the one before, if it was there.
@@ -47,16 +48,37 @@ fn pair(
 
 impl Places {
     /// The places for the graph after a gesture, by which of its nodes was [which](same) before: one that is called
-    /// something else now stays where it was, as far as its region has places.
+    /// something else now stays where it was, as far as its region has places. A new one that someone has put
+    /// somewhere has the middle of its upper edge at this point of the layout with all closed, and so does what it takes
+    /// something from stay where it was.
     pub fn follow(
         &self,
         (before, layout): (&Graph, &Opened),
         after: &Graph,
         same: &[Option<usize>],
+        put: Option<(usize, Point)>,
     ) -> Places {
         let mut out = self.clone();
         let (was, is) = (names(before), names(after));
         let layout = layout.closed();
+        let put = put.map(|(new, at)| {
+            let width = face::of(&after.nodes[new]).width;
+            let at = Point {
+                x: at.x - width / 2.0,
+                ..at
+            };
+            (new, at)
+        });
+        // Where one lies that has a place: a new one only if someone has put it somewhere.
+        let corner = |new: usize| match same[new] {
+            Some(old) => Some(layout.boxes[old].corner()),
+            None => put.filter(|(of, _)| *of == new).map(|(_, at)| at),
+        };
+        let from = |new: usize, region: Option<usize>| match after.nodes[new].with {
+            Some(other) => corner(other),
+            None => layout.point_of(region),
+        };
+        let counted = |at: Point, from: Point| [at.x - from.x, at.y - from.y].map(rounded);
         let renamed = same.iter().enumerate();
         let renamed = renamed.filter_map(|(new, old)| Some((new, (*old)?)));
         let renamed: Vec<_> = renamed.filter(|&(new, old)| was[old] != is[new]).collect();
@@ -68,16 +90,20 @@ impl Places {
             if region(new) != before.nodes[old].parent.map(Some) {
                 continue;
             }
-            let from = match after.nodes[new].with {
-                Some(other) => same[other].map(|other| layout.boxes[other].corner()),
-                None => layout.point_of(before.nodes[old].parent),
-            };
-            if let Some(from) = from {
-                let at = layout.boxes[old].corner();
-                let at = [at.x - from.x, at.y - from.y].map(|n| n.round() as i64);
+            if let Some(from) = from(new, before.nodes[old].parent) {
+                let at = counted(layout.boxes[old].corner(), from);
                 out.call(self, &was[old], &is[new], at);
             }
         }
+        if let Some((new, at)) = put
+            && let Some(from) = from(new, after.nodes[new].parent.and_then(|k| same[k]))
+        {
+            out.put(&is[new], counted(at, from));
+        }
         out
     }
+}
+
+fn rounded(of: f64) -> i64 {
+    of.round() as i64
 }

@@ -9,7 +9,7 @@
 //! The program may itself be a block of several modules. In the other files a line that would divide a
 //! block is the comment that it is for Fuga (READ-02).
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -21,9 +21,10 @@ use crate::leaf::{self, Kind};
 use crate::lighting::Lighting;
 use crate::media::Media;
 use crate::mode::Mode;
-use crate::module::{self, Named};
+use crate::module::{self, InAFile, Named};
 use crate::read::is_space;
 use crate::touch::TouchScreen;
+use crate::typeface::Face;
 
 /// The line between two files, as between two modules of a block.
 const BETWEEN: &str = "\n;; ---\n";
@@ -85,9 +86,10 @@ impl Project {
     /// The program with every one of the others that is a module it reaches (MOD-33). The error says
     /// why they make no program.
     ///
-    /// A file that cannot be read tells no name. Where a `use` names a module that no file is, and such
-    /// a file writes `module` before that name, it is taken for that module, so that its error is found
-    /// and not only that the module is missing.
+    /// A file with several modules or versions, or with something before its `module`, as a recording, is none of them, and
+    /// a file that cannot be read tells no name. Only where a `use` names a module that no file is, a file is taken for it
+    /// that cannot be read and writes `module` before that name, or else one that has this module first of all: so its error
+    /// is found, and not only that the module is missing.
     pub fn new(program: File, others: Vec<File>) -> Result<Project, String> {
         // Each module with the number of its file, those of the program first.
         let mut modules: Vec<(usize, Named)> = Vec::new();
@@ -95,10 +97,11 @@ impl Project {
         let mut next = VecDeque::from_iter(root.is_some().then_some(0));
         modules.extend(root.into_iter().flatten().map(|of| (0, of)));
         let mut files = vec![program];
-        let mut broken = Vec::new();
+        let (mut broken, mut beside) = (Vec::new(), Vec::new());
         for file in others {
-            match module::named(&block::undivided(&file.text)) {
-                Some(of) => modules.extend(of.into_iter().map(|of| (files.len(), of))),
+            match module::in_a_file(&file.text) {
+                Some(of) if of.is_whole => modules.push((files.len(), of.named)),
+                Some(of) => beside.push((files.len(), of.named)),
                 None => broken.push(files.len()),
             }
             files.push(file);
@@ -113,17 +116,23 @@ impl Project {
             if !reached.contains(file) {
                 reached.push(*file);
             }
-            for name in &of.uses {
-                let is_it = |k: &usize| modules[*k].1.name.as_deref() == Some(name.as_str());
+            for name in of.uses.clone() {
+                let is_it = |of: &(usize, Named)| of.1.name.as_ref() == Some(&name);
                 let before = next.len();
-                next.extend((0..modules.len()).filter(is_it));
-                if next.len() == before && !module::is_a_library(name) {
-                    let mut broken = broken.iter();
-                    if let Some(&file) = broken.find(|&&file| says(&files[file].text, name)) {
-                        // It stands last: its brackets may reach into what is behind it.
-                        reached.push(file);
-                        break 'modules;
-                    }
+                next.extend((0..modules.len()).filter(|&k| is_it(&modules[k])));
+                if next.len() > before || module::is_a_library(&name) {
+                    continue;
+                }
+                let says_it = |file: &&usize| says(&files[**file].text, &name);
+                if let Some(&file) = broken.iter().find(says_it) {
+                    // It stands last: its brackets may reach into what is behind it.
+                    reached.push(file);
+                    break 'modules;
+                }
+                if let Some(at) = beside.iter().position(is_it) {
+                    next.push_back(modules.len());
+                    modules.push(beside.remove(at));
+                    seen.push(false);
                 }
             }
         }
@@ -169,17 +178,38 @@ impl Project {
         Ok(())
     }
 
+    /// The file in which a piece of what is [written](Project::written) stands, and where it stands there; none where it is
+    /// in several files or in none.
+    pub fn placed(&self, piece: Range<usize>) -> Option<(&File, Range<usize>)> {
+        self.files().zip(self.places()).find_map(|(file, own)| {
+            let is_there = own.start <= piece.start && piece.end <= own.end;
+            is_there.then(|| (file, piece.start - own.start..piece.end - own.start))
+        })
+    }
+
+    /// Where a place of a file stands in what is [written](Project::written); none where the program has no such file, or
+    /// that has no such place.
+    pub fn written_at(&self, file: &str, at: usize) -> Option<usize> {
+        let mut files = self.files().zip(self.places());
+        let (_, own) = files.find(|(of, _)| of.name == file)?;
+        (at <= own.len()).then_some(own.start + at)
+    }
+
+    /// Where each file stands in what is [written](Project::written).
+    pub(crate) fn places(&self) -> impl Iterator<Item = Range<usize>> {
+        let mut begins = 0;
+        self.files().map(move |file| {
+            let own = begins..begins + file.text.len();
+            begins = own.end + BETWEEN.len();
+            own
+        })
+    }
+
     /// The project after a gesture that replaces these pieces of what is [written](Project::written); none where they
     /// stand in several files or in none.
     pub fn after(&self, splices: &[Splice]) -> Option<After> {
         let first = splices.first()?.range.start;
-        let mut begins = 0;
-        let own = self.files().map(|file| {
-            let own = begins..begins + file.text.len();
-            begins = own.end + BETWEEN.len();
-            own
-        });
-        let own: Vec<Range<usize>> = own.collect();
+        let own: Vec<Range<usize>> = self.places().collect();
         let file = own.partition_point(|own| own.end + BETWEEN.len() <= first);
         let own = own.get(file)?;
         // What comes behind the last line of a file stands before the line between it and the next one.
@@ -254,6 +284,24 @@ impl Project {
         self
     }
 
+    /// The project when its program had this text, as [`Project::text`] gave it: which files it had then, nobody knows any
+    /// more, so that all of it stands in the one that is the program.
+    pub(crate) fn as_it_was(&self, text: &str) -> Project {
+        let of = |text: &str| {
+            let name = self.program().name.clone();
+            let text = text.to_string();
+            Project {
+                text: text.clone(),
+                written: text.len(),
+                files: vec![(1, File { name, text })],
+                ..self.clone()
+            }
+        };
+        let written = text.rfind(BETWEEN).map(|end| of(&text[..end]).performing());
+        let written = written.filter(|written| written.text == text);
+        written.unwrap_or_else(|| of(text))
+    }
+
     /// The project of this folder: from it on count the paths in the program (FILE-74).
     pub fn in_folder(self, folder: &Path) -> Project {
         let here = folder.as_os_str().is_empty();
@@ -280,6 +328,11 @@ impl Project {
             media: media.map(MediaOf),
             ..self
         }
+    }
+
+    /// The font in which its texts are set that name none (LETTER-02), if something brings one along.
+    pub fn font(&self) -> Option<Face> {
+        self.media()?.font()
     }
 
     pub(crate) fn media(&self) -> Option<&Arc<dyn Media>> {
@@ -362,6 +415,55 @@ impl Project {
     }
 }
 
+/// Which of the files with these texts, by their numbers, are only parts of a program among them: modules that a `use`
+/// reaches from it (MOD-33). Of those that name one another in a circle each counts as a program, as nothing says which
+/// one is. A file with several modules or versions in itself, as a recording, is no part and reaches no module of its own
+/// elsewhere.
+pub fn parts(texts: &[String]) -> Vec<usize> {
+    let file = |text: &String| module::in_a_file(text).unwrap_or_else(|| by_its_words(text));
+    let files: Vec<InAFile> = texts.iter().map(file).collect();
+    let mut called: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (k, of) in files.iter().enumerate().filter(|(_, of)| of.is_whole) {
+        let name = of.names.first().map_or("", String::as_str);
+        called.entry(name).or_default().push(k);
+    }
+    called.remove("");
+    let used = |(by, of): (usize, &InAFile)| -> Vec<usize> {
+        let others = of.named.uses.iter().filter(|name| !of.names.contains(name));
+        let files = others
+            .filter_map(|name| called.get(name.as_str()))
+            .flatten();
+        files.copied().filter(|&k| k != by).collect()
+    };
+    let used: Vec<Vec<usize>> = files.iter().enumerate().map(used).collect();
+    let reaches = |from: usize| {
+        let mut found = vec![false; used.len()];
+        let mut next = vec![from];
+        while let Some(k) = next.pop() {
+            if !std::mem::replace(&mut found[k], true) {
+                next.extend(&used[k]);
+            }
+        }
+        found
+    };
+    let reaches: Vec<Vec<bool>> = (0..used.len()).map(reaches).collect();
+    let is_part = |&k: &usize| (0..used.len()).any(|of| reaches[of][k] && !reaches[k][of]);
+    (0..used.len()).filter(is_part).collect()
+}
+
+/// What the words of a text say that cannot be read, as while somebody writes it.
+fn by_its_words(text: &str) -> InAFile {
+    let names: Vec<String> = said(text).map(str::to_string).collect();
+    InAFile {
+        is_whole: names.len() == 1 && words(text).next() == Some("module"),
+        named: Named {
+            name: names.first().cloned(),
+            uses: said_to_use(text),
+        },
+        names,
+    }
+}
+
 /// This name, or with the first number behind it that makes it one that is not taken.
 fn unused(name: &str, is_taken: impl Fn(&str) -> bool) -> String {
     let numbered = (2_u64..).map(|k| format!("{name}{k}"));
@@ -416,14 +518,37 @@ fn one_module(file: File) -> Result<File, String> {
 /// Whether a text that cannot be read has the word `module` with this name behind it, not in a
 /// comment.
 fn says(text: &str, name: &str) -> bool {
+    said(text).any(|of| of == name)
+}
+
+/// The names that stand there behind the word `module`.
+fn said(text: &str) -> impl Iterator<Item = &str> {
+    let pairs = words(text).zip(words(text).skip(1));
+    pairs.filter_map(|(word, name)| (word == "module").then_some(name))
+}
+
+/// What stands in a text between spaces, brackets and comments.
+fn words(text: &str) -> impl Iterator<Item = &str> {
     let between = |c: char| is_space(c) || BRACKETS.contains(&c);
-    let words = || {
-        let lines = text.lines().filter_map(|line| line.split(';').next());
-        lines
-            .flat_map(move |line| line.split(between))
-            .filter(|word| !word.is_empty())
-    };
-    words()
-        .zip(words().skip(1))
-        .any(|pair| pair == ("module", name))
+    let words = without_comments(text).flat_map(move |line| line.split(between));
+    words.filter(|word| !word.is_empty())
+}
+
+/// The modules that a text which cannot be read names in a `use`.
+fn said_to_use(text: &str) -> Vec<String> {
+    let text: Vec<&str> = without_comments(text).collect();
+    let text = text.join("\n");
+    let forms = text.split('(').filter_map(|of| of.strip_prefix("use"));
+    let forms = forms.filter(|of| of.starts_with(is_space));
+    let names = forms.flat_map(|of| {
+        let within = of.split(BRACKETS).next().unwrap_or_default();
+        let words = within.split(is_space).filter(|word| !word.is_empty());
+        words.take_while(|word| !word.starts_with(':'))
+    });
+    names.map(str::to_string).collect()
+}
+
+/// The lines of a text, each up to its comment.
+fn without_comments(text: &str) -> impl Iterator<Item = &str> {
+    text.lines().filter_map(|line| line.split(';').next())
 }

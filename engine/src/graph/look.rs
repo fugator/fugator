@@ -252,6 +252,16 @@ pub(super) fn of_a_marker() -> Ink {
     Ink::line(NAME, 1.0, None)
 }
 
+/// What a hand holds in a score, over what stands there.
+pub(super) fn of_what_is_held() -> Ink {
+    Ink::line(CHOSEN, 1.6, None)
+}
+
+/// The ground alone, so that a word can be read where others stand.
+pub(super) fn of_the_ground() -> Ink {
+    Ink::fill(GROUND)
+}
+
 /// A word that stands back behind the others.
 pub(super) fn of_a_quiet_word() -> Letters {
     of_a_word(Role::Line, Kind::Form)

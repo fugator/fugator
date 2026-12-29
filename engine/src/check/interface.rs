@@ -1,12 +1,13 @@
 //! What the text asks of a type (`59-interfaces`, `54-types`): `=`, `<`, an instance of an interface, and
 //! that it can be a key.
 
+use super::places::Side;
 use super::types::{ANY, FLOAT, ID, INT, Left, Name, STRING, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT, Met};
 use crate::part::LIBRARY;
 use crate::scope::{Common, Declared, Dimensions};
-use std::rc::Rc;
+use std::sync::Arc;
 
 impl Checker<'_, '_> {
     /// `<` needs a type with `Ord`, never two functions (FN-27); of two vectors or two ids no table of the
@@ -188,7 +189,7 @@ impl Checker<'_, '_> {
             Some(texel)
                 if !self.types.has_sides(of) && self.has_an_instance(interface, texel, node) =>
             {
-                self.sides.push((node, "E-TYP-12"));
+                self.sides.push(Side::new(node, "E-TYP-12"));
             }
             _ => self.report("E-TYP-12", self.line(node)),
         }
@@ -214,7 +215,7 @@ impl Checker<'_, '_> {
             return self.scoped.is_maybe_given(&interface.name, &interface.name);
         };
         // An instance for a value on the GPU has its own open question.
-        let on_the_gpu = Declared::Raster(Dimensions::Zero, Rc::new(of.clone()));
+        let on_the_gpu = Declared::Raster(Dimensions::Zero, Arc::new(of.clone()));
         [of, on_the_gpu].iter().any(|of| {
             let is_there = interface.instances.contains_key(of);
             is_there || (self.scoped).is_maybe_given(&interface.name, &self.scoped.written(of))

@@ -46,7 +46,7 @@ Unter `:in` und `:out` stehen die Ports der Island, ein Eintrag je Port ([[PORT-
 class Entry:
     """An entry under :in or :out as it is written: (name Type keyword value …)."""
     node: object
-    name: object
+    name: object          # of the port; under :in the body knows it by the word in the node, which may carry the mark of a module (chapter 70)
     type: object
     options: tuple        # (keyword, value)
 
@@ -68,7 +68,7 @@ def entry_of(node, words):
     pairs = tuple(zip(node.items[2::2], node.items[3::2]))
     if not all(is_keyword(key) and key.text in words for key, value in pairs):
         return None
-    return Entry(node, node.items[0], node.items[1], pairs)
+    return Entry(node, replace(node.items[0], text=node.items[0].text.partition('{')[0]), node.items[1], pairs)
 
 
 def entries(head, side):
@@ -169,7 +169,7 @@ def scan_defisland(node, scope, owner, facts):
     if head.get(':size') is not None:
         scan(head.get(':size'), scope, None, facts)
     inputs = entries(head, ':in')
-    frame = Inputs([Binding(e.name.text, e.name.line, node.path, i) for i, e in enumerate(inputs)], len(inputs), head)
+    frame = Inputs([bound_as(e.node.items[0], node.path, i) for i, e in enumerate(inputs)], len(inputs), head)
     facts.bindings.extend(frame.bindings)
     for b, e in zip(frame.bindings, inputs):
         facts.note('inputs', (b, e))
@@ -520,7 +520,7 @@ Liest ein Tick mehr als eine Nachricht, kommt es auf ihre Reihenfolge an: `:late
 > `:exact` und das Journal (kern 7 Nr. 5 und 6, kern 4.2 Nr. 3): In `:exact`-Islands steht der Tick der Zustellung im Journal, für eine nicht exakte Island als Nummer des sendenden Ticks (NE 8.2), und jede Änderung eines `Stored` ([[STORE-02]]). Der Automat zeigt, welche Ticks möglich sind; welcher es in einem Lauf war, hielte das Journal fest.
 
 > [!missing] overrun
-> Rückstand und Überlast (kern 7 Nr. 5, `brainstorming/ne-abschluss.md` 6.6): `:on-overrun`, `:max-catchup`, ausgelassene Ticks und Hänger. Im Lauf eines Programms rechnet jeder Tick ohne Dauer; im Automaten rechnet jede Island jeden ihrer Ticks, und wie lange ein Tick dauert, lässt er offen.
+> Rückstand und Überlast (kern 7 Nr. 5, `brainstorming/ne-abschluss.md` 6.6): `:on-overrun`, `:max-catchup`, ausgelassene Ticks und Hänger. Im Lauf eines Programms rechnet jeder Tick ohne Dauer; im Automaten rechnet jede Island jeden ihrer Ticks, und wie lange ein Tick dauert, lässt er offen. Dazu gehört, was ein `AudioIn` an `level` liefert, wenn eine Show Sekunden hinterherhinkt ([[DEVICE-19]]).
 
 > [!missing] phase
 > `:phase` an festen Takten, das die Verzögerung zwischen Islands verkleinert (E15).

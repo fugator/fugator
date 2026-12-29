@@ -1,6 +1,6 @@
 //! What reads the pictures, films and sounds of a program that plays, what plays its sound (`87-files`), and what listens
 //! for it and opens the cameras and the devices for MIDI (`86-devices`): the part of the engine that rests on the crates
-//! of ADR-0160 and ADR-0173.
+//! of ADR-0160, ADR-0173 and ADR-0179.
 //!
 //! [`Files`] is given to the engine as its [`Media`]. `README.md` says which files it reads.
 
@@ -13,23 +13,28 @@ mod font;
 mod h264;
 mod hap;
 mod held;
+mod later;
 mod microphone;
 mod midi;
 mod mixer;
 mod pictures;
+mod places;
 mod plan;
 mod resample;
 mod sound;
 mod speaker;
 mod still;
+mod stream;
 
 use std::num::NonZero;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use fugator::media::{
-    Camera, Input, Instruments, Media, Microphone, Opened, Opening, Output, Sight, Speaker, Synth,
+    Camera, Input, Instruments, Media, Microphone, Opened, Opening, Output, SECOND, Sight, Speaker,
+    Synth,
 };
+use fugator::typeface::Face;
 
 /// Reads files, and opens the outputs for sound, the microphones, the cameras and the devices for MIDI of this computer.
 #[derive(Debug, Default)]
@@ -45,10 +50,10 @@ It reads
   Video              MP4 and MOV with H.264; MOV with HAP, HAP Alpha, HAP Q or HAP Q Alpha
   Sound              WAV, FLAC, MP3, Ogg with Vorbis, and AAC in MP4, M4A or ADTS, with one or two
                      channels; also beside a film
-  Font               TrueType and OpenType; what is written still has letters of the engine's own
+  Font               TrueType and OpenType; what is written without one stands in Inter
 and play gives the sound of the program to its AudioOut, a device of this computer, and an AudioIn
-hears how loud it is at a microphone. A Camera sees with one of this computer, a MidiIn hears what
-is played on its instruments, and a MidiOut plays on one.";
+hears a microphone. A Camera sees with one of this computer, a MidiIn hears what is played on its
+instruments, and a MidiOut plays on one.";
 
 impl Media for Files {
     fn about(&self) -> &'static str {
@@ -64,6 +69,10 @@ impl Media for Files {
             "Font" => font::font(of),
             kind => Err(format!("no {kind} is read")),
         }
+    }
+
+    fn font(&self) -> Option<Face> {
+        Some(font::brought_along())
     }
 
     fn speaks(&self, of: &Output<'_>) -> Result<Box<dyn Speaker>, String> {
@@ -102,6 +111,12 @@ fn guarded<T>(does: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
 
 fn locked<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
     of.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// These units of show time in seconds.
+fn seconds(units: i128) -> f64 {
+    let whole = units.div_euclid(SECOND);
+    whole as f64 + units.rem_euclid(SECOND) as f64 / SECOND as f64
 }
 
 /// When the program read something: by the clock, in which tick of `show`, and after how many of them the island that read

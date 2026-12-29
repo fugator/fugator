@@ -86,6 +86,8 @@ Den Wert von `now` in einem Tick ohne Nummer, wie ihn ein Treiber allein rechnet
 
 ![[TIME-18]]
 
+![[TIME-49]]
+
 ![[TIME-10]]
 
 ![[TIME-11]]

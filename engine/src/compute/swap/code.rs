@@ -12,7 +12,7 @@ use std::rc::Rc;
 
 use super::Side;
 use crate::leaf::{self, Kind};
-use crate::read::{Bracket, Item, Tree};
+use crate::read::{Bracket, Item, Tree, is_of_a_hold, is_of_a_try};
 use crate::scope::Role;
 
 /// The numbers of the codes of both versions.
@@ -146,9 +146,12 @@ impl Codes {
         let gap = self.word(" _");
         let all = 0..words.len();
         let whole = self.within(side, &signs, all.clone(), |id| words[id], |_| None);
-        let gaps = |id: usize| match side.is_a_literal(id) {
-            true => gap,
-            false => words[id],
+        // How many others stand around a `hold-when` does not count (SWAP-53).
+        let held = [" of hold-when", " of try"].map(|word| self.word(word));
+        let gaps = |id: usize| match side.tree.leaf(id) {
+            _ if side.is_a_literal(id) => gap,
+            Some(name) if is_of_a_hold(name) => held[usize::from(is_of_a_try(name))],
+            _ => words[id],
         };
         let masked = self.within(side, &signs, all.clone(), gaps, |_| None);
         let between = match steps.is_empty() {
@@ -222,24 +225,25 @@ impl Codes {
     }
 
     /// The code of the expression of a cell, with a gap for each literal and one word for each of its `own` uses, whatever
-    /// field path stands behind it (SWAP-60, SWAP-61). As the rules see it and as the model does, to which a hole looks
-    /// like the gap of a literal.
+    /// field path stands behind it (SWAP-60, SWAP-61), and with the names that are told. As the rules see it and as the
+    /// model does, to which a hole looks like the gap of a literal.
     pub(super) fn of_content(
         &mut self,
         side: Side<'_>,
         code: &Code,
         node: usize,
-        own: &HashSet<usize>,
+        (own, told): (&HashSet<usize>, &HashMap<usize, String>),
     ) -> [u32; 2] {
         let nodes = node..side.scoped.ends[node];
         // No text of a program has a space before it.
-        let words = own.iter().filter(|used| nodes.contains(used));
-        let words: HashMap<usize, u32> = words
-            .map(|&used| {
-                let word = format!(" own.{}", side.tree.fields(used));
-                (used, self.word(&word))
-            })
-            .collect();
+        let mut words: HashMap<usize, u32> = HashMap::new();
+        for (&leaf, name) in told.iter().filter(|(leaf, _)| nodes.contains(leaf)) {
+            words.insert(leaf, self.word(name));
+        }
+        for &used in own.iter().filter(|used| nodes.contains(used)) {
+            let word = format!(" own.{}", side.tree.fields(used));
+            words.insert(used, self.word(&word));
+        }
         let gaps = [self.word(" _"), self.word("_")];
         gaps.map(|gap| {
             let leaf = |id: usize| {
@@ -273,7 +277,7 @@ impl Codes {
                 nodes = form..ends[form];
                 let leaf = |id: usize| match side.is_a_literal(id) {
                     true => literal(id),
-                    false => code.whole[id],
+                    false => code.masked[id],
                 };
                 let known = |id: usize| {
                     let is_one = steps.is_some_and(|steps| steps.contains(&id));

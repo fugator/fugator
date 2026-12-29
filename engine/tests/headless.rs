@@ -12,6 +12,7 @@ use fugator::command::{Answer, At, Placed, Rehearsal, as_text, in_short, rehears
 use fugator::picture::Picture;
 use fugator::project::{File, Project};
 use fugator::shown::{shortened_value, shown_value};
+use fugator::typeface::Faces;
 use fugator::{Outcome, Place, Program, Recording, Size, Texels, Tick, Value, run, run_each};
 
 /// Programs with values and effects, islands, a script and several versions, with records of a
@@ -44,13 +45,19 @@ fn program(text: &str) -> Program<'_> {
 fn each(text: &str, ticks: usize, most: usize) -> (Vec<Tick>, Outcome) {
     let mut given = Vec::new();
     let recording = Recording::of_block(text, ticks);
-    let outcome = run_each(&program(text), &recording, None, &mut |tick| {
-        given.push(tick);
-        match given.len() < most {
-            true => ControlFlow::Continue(()),
-            false => ControlFlow::Break(()),
-        }
-    });
+    let outcome = run_each(
+        &program(text),
+        &Faces::default(),
+        &recording,
+        None,
+        &mut |tick| {
+            given.push(tick);
+            match given.len() < most {
+                true => ControlFlow::Continue(()),
+                false => ControlFlow::Break(()),
+            }
+        },
+    );
     (given, outcome)
 }
 
@@ -599,7 +606,7 @@ const PLACES: &[(&str, &str, u32)] = &[
     ("1\n;; === swap 2\n\n(hel 1)", "hel", 4),
     ("\n(defop f [(x Flaot)] -> Float x)", "Flaot", 2),
     // A form that the engine lacks, and an operator whose code it does not know.
-    ("(+ 1\n   (pan 2 0.1))", "pan", 2),
+    ("(+ 1\n   (Keep 2))", "Keep", 2),
     (
         "(+ 1 (f 1))\n(defnative f [(x Int)] -> Int\n  :crate \"a\" :symbol \"f\")",
         "f",

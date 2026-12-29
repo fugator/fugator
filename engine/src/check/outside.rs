@@ -11,6 +11,7 @@ use super::waiting::Later;
 use super::{Checker, MISFIT, SIGNATURES};
 use crate::device::{self, Shows};
 use crate::effect::Goal;
+use crate::library::Vector;
 use crate::port::{Entry, How, Output, Owner, Read};
 use crate::scope::{Declared, Role};
 use crate::source::Control;
@@ -289,7 +290,10 @@ impl Checker<'_, '_> {
         let known = self.known.clone().zip(read.output);
         let of = known.as_ref();
         let of = of.and_then(|(known, output)| known.outputs[*output].as_ref());
-        let is_to_come = |(_, output): &(_, usize)| self.scoped.outside.outputs[*output].may_come;
+        let is_to_come = |(_, output): &(_, usize)| {
+            let of = &self.scoped.outside.outputs[*output];
+            of.may_come || of.owner == Owner::Main && of.is_unread
+        };
         let value = match of {
             Some(of) => self.declared(of),
             // What a hole may bring to `main` begins with what the reader says (PORT-43).
@@ -351,7 +355,7 @@ impl Checker<'_, '_> {
             return self.one_of(read.node, vec![of, events]);
         }
         if output.is_some_and(|output| output.is_mono_or_stereo) {
-            let stereo = self.types.atom(Name::Unbuilt("Stereo"));
+            let stereo = self.types.atom(Name::Vector(Vector::STEREO));
             return self.one_of(read.node, vec![FLOAT, stereo]);
         }
         if self.is_no_way(read.no_word) {

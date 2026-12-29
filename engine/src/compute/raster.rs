@@ -17,7 +17,7 @@ use super::{Task, Walk, blocks, port};
 use crate::Size;
 use crate::arithmetic::whole;
 use crate::check::NON_FINITE;
-use crate::column::{Away, Column, Data, Extent, LOST, Mask, Raster, TexelPlace};
+use crate::column::{Column, Data, Extent, LOST, Mask, Raster, TexelPlace};
 use crate::kernel::{By, Computed, Field, Kept, Outside, Refusal};
 use crate::library::Vector;
 use crate::part::FAULT;
@@ -345,11 +345,7 @@ impl<'t> Walk<'t, '_, '_> {
     ) -> Result<Raster, &'static str> {
         // The CPU reads few of them, and the next kernel does so on the device.
         let texels = self.ask_the_device(&of.ready, size, true)?;
-        let texels = texels.into_iter().map(|of| match of {
-            Computed::Here(texels) => Data::of_a_kernel(texels),
-            Computed::There(there) => Data::Away(Rc::new(Away::new(there))),
-        });
-        let mut leaves = texels.map(Rc::new);
+        let mut leaves = texels.into_iter().map(Data::computed).map(Rc::new);
         let texels = self.data_of(&of.value, &mut leaves, size.texels() as usize);
         // The kernel gives them in their format.
         Ok(Raster::new(size, Rc::new(texels)))
@@ -404,6 +400,7 @@ impl<'t> Walk<'t, '_, '_> {
                 port::without_a_value(&ready.readers, &needed).unwrap_or(NON_FINITE)
             }
             Refusal::TooLarge => LARGE,
+            Refusal::NotYet => unreachable!("only a drawing waits for the device"),
             Refusal::Lost(_) => LOST,
         })?;
         if let Some(reason) = port::without_a_value(&ready.readers, &given.needed) {
@@ -758,7 +755,7 @@ pub(super) fn vector_of_a_place(places: &[TexelPlace], field: Field) -> Data {
     let count = places.first().map_or(2, |p| p.size.sides().len());
     let components = (0..count).map(|k| field_of_a_place(places, field, k));
     let of_int = field != Field::Uv;
-    let vector = Vector { of_int, count };
+    let vector = Vector::new(of_int, count);
     Data::record(&vector.names(), components.collect(), places.len())
 }
 

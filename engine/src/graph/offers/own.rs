@@ -8,6 +8,7 @@ use super::{Input, Item};
 use crate::edit::module_at;
 use crate::leaf::{Initial, initial};
 use crate::meaning::{Meaning, Meanings};
+use crate::module::carried;
 use crate::read::{self, Tree, is_space};
 
 /// What reads a declaration with this head: the node with its name.
@@ -38,7 +39,8 @@ fn modules(text: &str) -> Option<Vec<(Range<usize>, Module<'_>)>> {
         let own = &text[range.clone()];
         let tree = read::read(own).ok()?;
         let names = tree.tops().iter().filter_map(|&top| match tree.head(top) {
-            Some("module") => tree.name(*tree.children(top).get(1)?),
+            // It can have points in it.
+            Some("module") => tree.leaf(*tree.children(top).get(1)?),
             _ => None,
         });
         let name = names.into_iter().next();
@@ -60,20 +62,52 @@ fn modules(text: &str) -> Option<Vec<(Range<usize>, Module<'_>)>> {
 /// The nodes that the program defines, those of the module first in which this byte of its text stands, but for an operator
 /// that leads to the one in whose body that is.
 pub(super) fn items(text: &str, at: usize) -> Vec<Item> {
+    gathered(text, at, true)
+}
+
+/// All nodes that the program defines, those of the module first in which this byte of its text stands.
+pub(super) fn all(text: &str, at: usize) -> Vec<Item> {
+    gathered(text, at, false)
+}
+
+/// The names of what the other modules define that the one of this place uses, as it writes them: those of declarations and
+/// types, too, which are no node.
+pub(super) fn names(text: &str, at: usize) -> Vec<String> {
+    let modules = modules(text).unwrap_or_default();
+    let is_there = |(range, _): &&(Range<usize>, _)| range.start <= at && at <= range.end;
+    let own = modules.iter().find(is_there);
+    let mut found = Vec::new();
+    for used in own.iter().flat_map(|(_, of)| of.uses()) {
+        for (_, module) in used.of(&modules) {
+            let names = module.names().into_iter();
+            let names = names.filter(|name| used.shows(name));
+            found.extend(names.map(|name| format!("{}{name}", used.prefix)));
+        }
+    }
+    found
+}
+
+/// These nodes, with those or without that lead back to the operator around the place.
+fn gathered(text: &str, at: usize, leads_nowhere: bool) -> Vec<Item> {
     let modules = modules(text).unwrap_or_default();
     let is_there = |(range, _): &(Range<usize>, _)| range.start <= at && at <= range.end;
     let Some(own) = modules.iter().position(is_there) else {
         return Vec::new();
     };
     let (range, here) = &modules[own];
-    let around = here.operator_around(at - range.start);
+    let around = here
+        .operator_around(at - range.start)
+        .filter(|_| leads_nowhere);
     let leads = leading_to(&modules, around.map(|name| (own, name)));
     let leads = |module: usize, name: &str| leads.iter().any(|&of| of == (module, name));
     let mut found = here.items("", |name| !leads(own, name));
     let mut names: HashSet<String> = found.iter().map(|of| of.name.clone()).collect();
     for used in here.uses() {
         for (k, module) in used.of(&modules) {
-            let items = module.items(&used.prefix, |name| used.shows(name) && !leads(k, name));
+            let private = module.private();
+            let is_one =
+                |name: &str| used.shows(name) && !private.contains(name) && !leads(k, name);
+            let items = module.items(&used.prefix, is_one);
             let items = items.into_iter();
             found.extend(items.filter(|of| names.insert(of.name.clone())));
         }
@@ -213,6 +247,44 @@ impl<'t> Module<'t> {
             }));
         }
         found
+    }
+
+    /// What it keeps from other modules: the names behind `:private`, and the cases of an enumeration among them (MOD-26,
+    /// MOD-28).
+    fn private(&self) -> HashSet<&'t str> {
+        let tree = &self.tree;
+        let tops = |head: &'static str| {
+            let tops = tree.tops().iter().copied();
+            tops.filter(move |&top| tree.head(top) == Some(head))
+        };
+        let parts = tops("module").flat_map(|top| tree.children(top).windows(2));
+        let named = parts.filter(|of| tree.keyword(of[0]) == Some(":private"));
+        let named = named.flat_map(|of| tree.children(of[1]));
+        let mut names: HashSet<&str> = named.filter_map(|&of| tree.leaf(of)).collect();
+        for top in tops("defenum") {
+            let parts = tree.children(top);
+            let name = parts.get(1).and_then(|&of| tree.leaf(of));
+            if name.is_some_and(|of| names.contains(of)) {
+                let case = |&of: &usize| tree.leaf(of).or(tree.head(of));
+                names.extend(parts[2..].iter().filter_map(case));
+            }
+        }
+        names
+    }
+
+    /// The names of all that it defines and declares and that other modules can see, but for those of signs, which stand in
+    /// no module. A case or a method is hidden with what it belongs to (MOD-28, MOD-29).
+    fn names(&self) -> Vec<&'t str> {
+        let private = self.private();
+        let tops = self.tree.tops().iter();
+        let named = tops.flat_map(|&top| carried(&self.tree, top));
+        let shown = named.filter(|(name, owner)| {
+            let is_hidden = |of: &str| private.contains(of);
+            name.starts_with(char::is_alphabetic)
+                && !is_hidden(name)
+                && !owner.is_some_and(is_hidden)
+        });
+        shown.map(|(name, _)| name).collect()
     }
 
     /// The nodes that it defines, as far as their names are among these.

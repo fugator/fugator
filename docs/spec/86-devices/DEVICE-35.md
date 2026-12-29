@@ -28,3 +28,10 @@ Steht dort etwas anderes als zwei Zahlen, hält das Modell an (Kasten `signature
 (Camera kamera :size [1 [1 2]])
 1
 ```
+
+Zahlen sind nur die Ziffern 0 bis 9 ([[READ-12]]); hier steht eine arabische:
+
+```fuga clean open=signatures
+(Camera kamera :size [٣ 1])
+1
+```

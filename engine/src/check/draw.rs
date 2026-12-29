@@ -11,6 +11,7 @@ use super::{Checker, MISFIT, raster::ByRaster};
 use crate::draw::{FieldDrawn, Kind};
 use crate::leaf;
 use crate::library::{Spatial, Vector};
+use crate::part::FAULT;
 use crate::scope::{
     Declared, Dimensions, Drawing, Draws, FIELDS_OF_A_CAMERA, Geometry, Parts, Role, Says,
 };
@@ -145,13 +146,7 @@ impl<'t> Checker<'t, '_> {
     /// a parameter that is a curve or a mesh of it (DRAW-97). The key of an animation is a record with a `t` that is
     /// a `Duration` (ANIM-03), and nothing says that of a type variable (ANIM-04).
     pub(super) fn vertex(&mut self, geometry: Geometry, of: Type, node: usize, is_built: bool) {
-        let places = [
-            Vector {
-                count: 2,
-                ..Vector::VEC3
-            },
-            Vector::VEC3,
-        ];
+        let places = [Vector::VEC2, Vector::VEC3];
         let is_an_anim = geometry == Geometry::Anim;
         let is_one = match self.types.name(of) {
             Some(Name::Vector(of)) => !is_an_anim && places.contains(&of),
@@ -409,11 +404,7 @@ impl<'t> Checker<'t, '_> {
     /// value of a pixel for a place of the stroke and the element (DRAW-59); without it that is the colour of the
     /// stroke (DRAW-69).
     fn slots_of_a_stroke(&mut self, id: usize, drawing: &Drawing, element: Type, value: Type) {
-        let vec2 = Vector {
-            count: 2,
-            ..Vector::VEC3
-        };
-        let vec2 = self.types.atom(Name::Vector(vec2));
+        let vec2 = self.types.atom(Name::Vector(Vector::VEC2));
         let point = self.types.atom(Name::StrokePoint);
         let grow = self.types.function(&[element], FLOAT);
         let offset = self.types.function(&[element, vec2, FLOAT], FLOAT);
@@ -584,7 +575,7 @@ impl<'t> Checker<'t, '_> {
                 Parts::Enum(cases) => cases.iter().all(Vec::is_empty),
                 Parts::Record(_) => false,
             },
-            Some(Name::Vector(_)) => true,
+            Some(Name::Vector(of)) => of != Vector::STEREO,
             _ => [FLOAT, INT, BOOL].contains(&self.types.now(of)),
         }
     }
@@ -611,8 +602,7 @@ impl<'t> Checker<'t, '_> {
                 unreachable!("something is drawn")
             };
             let value = self.types.off_the_gpu(drawn.value);
-            self.fields_of_a_target(drawn.node, drawing, value);
-            self.value_of_a_target(drawn.node, drawing, value);
+            self.what_is_wrong_with_a_target(drawn.node, drawing, value);
             match drawn.over {
                 Over::Mesh => {}
                 Over::Strokes(element, vertex) => {
@@ -623,6 +613,39 @@ impl<'t> Checker<'t, '_> {
                 }
             }
         }
+    }
+
+    /// What is wrong with the target of a drawing. What hangs on a type with two definitions has no finding of its own
+    /// (TYPE-36), but the model takes one of them for it: so the engine says nothing where neither has one.
+    fn what_is_wrong_with_a_target(&mut self, node: usize, drawing: &Drawing, value: Type) {
+        let values = self.with_this_name(value);
+        let has_two = !values.is_empty();
+        let mut is_wrong = false;
+        for of in values.into_iter().chain((!has_two).then_some(value)) {
+            let before = self.there.len();
+            self.fields_of_a_target(node, drawing, of);
+            self.value_of_a_target(node, drawing, of);
+            if has_two {
+                is_wrong |= self.there.len() > before;
+                self.there.truncate(before);
+            }
+        }
+        if is_wrong {
+            self.unstated.get_or_insert(FAULT);
+        }
+    }
+
+    /// The types with the name of this one, where two definitions have it, else none.
+    fn with_this_name(&mut self, of: Type) -> Vec<Type> {
+        let scoped = self.scoped;
+        let Some(Name::Defined(number)) = self.types.name(of) else {
+            return Vec::new();
+        };
+        let one = &scoped.types[number];
+        let all = scoped.types.iter().enumerate();
+        let all = all.filter(|(_, of)| one.has_two && of.names.name == one.names.name);
+        all.map(|(number, _)| self.types.atom(Name::Defined(number)))
+            .collect()
     }
 
     /// DRAW-45, DRAW-90, LETTER-39: nothing is drawn in a GPU body.

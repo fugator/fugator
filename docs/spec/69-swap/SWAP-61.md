@@ -111,6 +111,14 @@ Wo nicht feststeht, ob ein geändertes Literal Struktur ist, steht auch der Hash
   spur)
 ```
 
+Ein Loch ist kein Wert-Literal. Mit ihm ist der Ausdruck ein anderer, und das Bild beginnt neu:
+
+```fuga clean value=2x1[1;1],2x1[2;2],2x1[1;1],2x1[2;2] unfinished=3
+(let [s (+ (prev s (fill (pixels 2 1) 0)) (if true 1 5))] s)
+;; === swap 2
+(let [u (+ (prev u (fill (pixels 2 1) 0)) (if true 1 _))] u)
+```
+
 ## Modell
 
 ```python

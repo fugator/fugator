@@ -13,6 +13,7 @@
 
 use std::collections::BTreeMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use super::cells::{Cells, Key};
 use super::collections::Loop;
@@ -505,7 +506,11 @@ pub(crate) fn mixed_alone(
         while let Some(needed) = walk.needs_of_the_methods(at)
             && !needed.is_empty()
         {
-            walk.compute_these(needed)?;
+            walk.compute_these(needed.clone())?;
+            // Where a fader stands whose `lerp` gives no value, no rule says, and the model fails (#1016).
+            if !walk.are_there(&needed) {
+                return Err(FAULT);
+            }
             walk.advance_the_mixing(at)?;
         }
         let mixed = walk.all_mixed(at).ok_or(FAULT)?;
@@ -921,7 +926,7 @@ impl Builder<'_, '_, '_, '_> {
                 let fields = ways.iter().zip(x.fields.iter().zip(&y.fields));
                 let fields = fields.map(|(way, (a, b))| self.mixed_by(way, [a, b], share));
                 let fields = fields.collect::<Result<_, _>>()?;
-                let held = self.record(Rc::clone(&x.names), fields)?;
+                let held = self.record(Arc::clone(&x.names), fields)?;
                 self.with(held, a.step.into_iter().chain(b.step))
             }
             Way::Own(method) => {

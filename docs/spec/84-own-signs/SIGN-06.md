@@ -38,6 +38,16 @@ Und wo eine Rechnung aus Zahlen daneben steht; `(* 2 3)` ist der erste Schritt:
   m.wert)
 ```
 
+Was eine Rechnung gibt, in der der bloße Name eines Operators steht ([[FN-05]]), weiß der Prüfer, bevor er das Zeichen wählt; das Größte aus 0, 0.25 und 0.5 ist ein `Float`:
+
+```fuga clean value=1.5
+(defrecord Meter (wert Float))
+(defop + [(k Int) (m Meter)] -> Meter m)
+(defop + [(k Float) (m Meter)] -> Meter (Meter :wert (+ k m.wert)))
+(let [m (+ (fold 0 [0.25 0.5] max) (Meter :wert 1.0))]
+  m.wert)
+```
+
 Andere Festlegungen des Zeichens stören nicht, wenn an dieser Stelle keine Zahl steht:
 
 ```fuga clean value=6.0

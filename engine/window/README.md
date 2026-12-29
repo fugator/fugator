@@ -3,9 +3,9 @@
 The part of the engine that opens a window ([ADR-0153](../../docs/decisions/ADR-0153.md)), and the only one that
 depends on egui, egui-winit and winit ([ADR-0154](../../docs/decisions/ADR-0154.md)) and on egui_tiles
 ([ADR-0163](../../docs/decisions/ADR-0163.md)). It shows the picture of a program while it performs, and beside it the
-Controls, triggers and lists of cues with which one plays it and the graph of its text. Its rasters a GPU computes
-([../gpu/](../gpu/README.md)), and its pictures, films, sounds and fonts [../media/](../media/README.md) reads and
-plays, whose crates nothing here uses. Painting comes after that; so far there is none.
+Controls, triggers and lists of cues with which one plays it, the graph of its text and the text itself. Its rasters a
+GPU computes ([../gpu/](../gpu/README.md)), and its pictures, films, sounds and fonts [../media/](../media/README.md)
+reads and plays, whose crates nothing here uses. Painting comes after that; so far there is none.
 
 It is a workspace of its own with its own `Cargo.lock`, so the engine in the folder above and the parts for the GPU
 and for pictures, films and sound build without it.
@@ -17,7 +17,12 @@ src/shell.rs        the window, as the system gives it
 src/start.rs        the page on which one chooses a program
 src/desk.rs         what stands in it and what one does there
 src/sheet.rs        the graph of the program, laid on a sheet that one moves and enlarges
-src/sheet/          the wires that one draws in it, the list of new nodes, and the text that they change
+src/sheet/          the wires that one draws in it, the list of new nodes, the parts of a score that one moves, and the
+                    text that all of them change
+src/text.rs         the text of the program, in which one types
+src/text/           a file of it: what is typed there and not sent yet, and how that and a change of others become one;
+                    the list of words below the cursor, and the line that finds and replaces
+src/listed.rs       how a node stands in a list, in the graph and in the text
 src/areas.rs        its areas, and where one has put them
 src/kept.rs         what it still knows of them after a restart
 src/performer.rs    the program that performs, on a thread of its own
@@ -57,8 +62,9 @@ when the window is closed, and with 2 where it cannot open one, or where the pro
 someone reads standard error.
 
 **Without a program**, as at a double click, it begins with a page: the programs (`*.fuga`) that lie beside
-`fugator-window` or in a folder there, each with the comment of its first line. A click opens one, and "programs" at the
-lower edge leads back. A program can also be dropped on the window, at any time. The page looks again every second, and
+`fugator-window` or in a folder there, each with the comment of its first line. A click opens one, and "programs" at
+the lower edge leads back. A file that is a module of another one there stands below these in a line of its own, and
+can be opened, too. A program can also be dropped on the window, at any time. The page looks again every second, and
 it says which GPU computes and which one draws.
 
 With Windows it is a program without a console, so where nobody reads its standard error, the page says why a program
@@ -100,26 +106,32 @@ be saved (#757).
 
 **Whoever moves a Control** writes the line that `play` takes on standard input, such as `speed 1.5`, so with
 `--record evening.fuga` a performance can be computed again (ADR-0091); one that begins anew writes `evening-2.fuga`.
-A Control of `Float` or `Int` with a `:range` is a slider, without one a number to drag, a `Bool` is a box, and for
-every other type one types an expression and Enter; above that field stands where a line or a cue took it last. A
-number can be typed, too, and counts with Enter. A trigger is a button, and so is each list of cues: `(Go l)` goes on in
-it. Where the engine does not take a line, the fader goes back and the reason stands below. A Control shows where its
-fader stands, also while a cue moves it, not what `show` sends on its way there under `:slew`.
+Where the disk is full, the program performs on, and the desk says behind which tick the recording has ended.
+A Control of `Float` or `Int` with a `:range` is a slider, without one a number to drag, a `Bool` is a box. Where the
+`:default` is a case of an enum of the program of which no case holds anything, each case is a button, and the one on
+which the fader stands is lit. For every other type one types an expression and Enter; above that field stands where a
+line or a cue took it last. A number can be typed, too, and counts with Enter. A trigger is a button, and so is each
+list of cues: `(Go l)` goes on in it. Where the engine does not take a line, the fader goes back and the reason stands
+below. A Control shows where its fader stands, also while a cue moves it, not what `show` sends on its way there under
+`:slew`.
 
 **A key** that the program names in its `Bindings` writes its line, such as `Desk (key :space)`, at once and not only with
 the next picture (CUE-41). It is called as browsers call it, in lower case, whatever Shift does to it, and one that is held
 counts once. The window then does nothing else with it: Escape is `Panic` where the program says so and does not leave the
 whole screen, which F11 always does. While one types a text or a number, a key is a letter of that. As long as `Panic` is
-on, the picture is black, and a line below says why (CUE-49).
+on, the picture is black, and a line below says why (CUE-49). A control of a MIDI device that a `Bind` names moves its
+fader, too (CUE-39).
 
 **The graph** is that of the text that performs, as `fugator graph` draws it (`../README.md`, "The graph of a program").
 Until one moves it, all of it is seen, or its upper part where the words would be too small else. The mouse drags the
 sheet and its wheel enlarges what lies under the pointer. A trackpad moves it with two fingers and enlarges it with a
 pinch where the system tells it from a wheel, as macOS does; with Windows two fingers enlarge it, too. The button
 "whole", or two clicks beside the graph, shows all of it until one moves it again, and "100%" makes it as large as it is
-meant to be read. A click on a node lights it with the wires at it, and below stand its line, with the name of its file
-where there are several, what it keeps, reads and does, and its text. When a file is saved, the graph follows as soon as
-the new version performs, and a sheet that was moved stays where it is.
+meant to be read, where what is chosen stays where one sees it, or else what is in the middle. Of a program in several
+files each has its part of the graph, and above those behind the first stands the name of the file. A click on a node
+lights it with the wires at it, and below stand its line, with the name of its file where there are several, what it
+keeps, reads and does, and its text. When a file is saved, the graph follows as soon as the new version performs, and a
+sheet that was moved stays where it is.
 
 One draws a wire from a pin to another one, in either direction, or lets go of it on a value that stands in a node, or
 on the node itself, where it goes to the first input that is open or is one more, as with `+`. Where a wire goes in
@@ -143,8 +155,8 @@ nodes of the library by topic and the `defop` of the program and its modules, ea
 stand the types of the marked one and the comment above its definition. One types to search, goes through it with the
 arrows, and takes one with Enter or a click; Escape or a click beside it closes it. For a wire it holds only the nodes
 with which the checker finds no new error at this place, and the input that the wire goes into is bright. To find that
-out takes some tenths of a second, and in the largest programs up to two seconds on four slow cores; meanwhile one can
-type, and half of the processor stays for the program that performs.
+out takes some tenths of a second on four slow cores, and in the largest programs up to two seconds, or three before an
+input with a value; meanwhile one can type, and half of the processor stays for the program that performs.
 
 The node goes where the list was opened, with a hole `_` at each other input, and what lay there makes room. On a wire
 it goes between the two nodes, and into an input with a value it takes that along. On free ground it gets a name from
@@ -164,6 +176,25 @@ the arrow of the line that led there is bright for a moment. On an open `Timelin
 each `playhead` does. Where such a form runs in several contexts, as in a `for-each`, each of them lights its own box,
 with their number behind the time, and each head has a line; a closed `states` says what the first of them holds and in
 how many it is so, as in `Rot  1.2 s 3/4`. What is seen is always that of the version whose graph one sees.
+
+In an open `Timeline` one takes a Key, a Clip, a loop or a marker with the mouse and moves it along the scale, a Key
+also up and down by its value, where that is a number in the text. The end of a Clip that has one of its own, and
+either end of a loop, move by themselves. So does the beginning of a Clip, whose picture or sound stays where it is at
+each time, as `:from` goes along. At its two upper corners one draws in how it comes and goes, `:fade-in` and
+`:fade-out`; back at the edge the word is gone again. While one holds something, a bright line and a number say where it would
+stand, and Escape lets it be. The text gets that once one lets go: only the numbers become others, and each stays
+written as it was, `4:30` as a time of the clock and `2.5` in seconds. How large the steps are goes by how large one
+sees the scale: the larger it is shown, the finer they are. A Key and a Clip stay between those beside them, and a loop
+between the others.
+
+Two clicks on the row of a track put a Key there, as high as one has clicked, or a Clip of the source of the one before
+it, also where that one goes on until the next one comes, and two clicks on the scale a marker. Along the scale one
+draws a loop, and a click on the `+` before it puts a new track below the others, with one Key. Two clicks on a Key give
+the way to it the next curve: `:in`, `:out`, `:in-out`, and then none again. Delete, or the button "delete" below the
+graph, takes away what one has chosen with a click, a track by its name; the last one of a track stays, and so does the
+last one of all, and a track or a marker that the program reads. All of it goes into the file, and back out of it with
+"undo", as with a wire. Not there yet are names and values that one types in the score, a new track with Clips, and a
+score that is larger than its node.
 
 One takes a node with the mouse, a region such as a `for-each` or a `defop` by its words above, and puts it somewhere
 else (ADR-0158). A node without a name goes with the one in whose text it stands: whoever moves `licht` moves the
@@ -185,13 +216,13 @@ cannot be written, which the window tries again every two seconds. Whoever gives
 that node placed anew, and the others where they were; only where there is no room for its new name between them, what
 follows goes down or aside.
 
-**The graph, the picture and the Controls** are areas that one moves (ADR-0163). One takes an area by its tab, or all
+**The graph, the text, the picture and the Controls** are areas that one moves (ADR-0163). One takes an area by its tab, or all
 that lie over each other by the bar beside their tabs, and lets go at an edge of another area, so that it lies beside
 it, above or below, or in its middle or among its tabs, so that both lie over each other and a click brings each to the
 front. The line between two areas moves, too. No area can be closed. One that has nothing to show, as the Controls of a
 program without any, is not seen meanwhile and comes back where it was, in front if it was there. A window begins with
-the graph in its left half and the picture above the Controls in the right one; when the window becomes larger, each
-area grows with it.
+the graph above the text in its left half and the picture above the Controls in the right one; when the window becomes
+larger, each area grows with it.
 
 Where the areas are belongs to the window and not to a program, so they stay when another one is opened, and also
 after a restart: as soon as one has let go of an area, that is kept in the file `fugator/areas.txt` where the system
@@ -199,18 +230,19 @@ has the settings of programs (`%APPDATA%` with Windows, `~/Library/Application S
 `$XDG_CONFIG_HOME` or `~/.config`). The button "areas as at first" in the lowest line, which is there once something
 was moved, brings back the beginning and removes the file. A file that this window does not understand counts as none
 and stays as it is until something is moved, as a later version may have written it. In one from before there was a
-graph, the graph comes to the left of what it says.
+graph, the graph comes to the left of what it says, and where there was no text yet, that lies behind the graph.
 
 **F11** makes the picture fill the screen on which the window is, without the pointer, and F11 brings everything back to
 where it was; Escape does the latter too, unless the program takes that key.
 
 **The keys of the window** are for the `Keyboard` of the program, if it has one (DEVICE-28 to DEVICE-31), and then do
-nothing else in the window: a space does not press the button that was used last. F11, and Escape while the picture fills
-the screen, stay with the window, and so does everything as long as one types into a field. Whoever goes to another
-window lets go of every key. `pressed` and `released` have the names that the W3C gives the keys, such as `"a"`,
-`"Shift"`, `"ArrowLeft"` or `" "`; `text` has what is typed, but neither Enter nor what is pressed together with Control
-or the key of the system. A key that was down before the window came to the front counts from when it is pressed anew.
-What of this holds asks #823. The window hears all keyboards as one, so a `Keyboard` with a `:device` of its own is gone.
+nothing else in the window: a space does not press the button that was used last, and over the graph the buttons do what
+Delete and Ctrl+Z do else. F11, and Escape while the picture fills the screen, stay with the window, and so does
+everything as long as one types into a field. Whoever goes to another window lets go of every key. `pressed` and
+`released` have the names that the W3C gives the keys, such as `"a"`, `"Shift"`, `"ArrowLeft"` or `" "`; `text` has what
+is typed, but neither Enter nor what is pressed together with Control or the key of the system. A key that was down
+before the window came to the front counts from when it is pressed anew. What of this holds asks #823. The window hears
+all keyboards as one, so a `Keyboard` with a `:device` of its own is gone.
 
 **The fingers on the picture** are for the `Touch` of the program, if it has one (DEVICE-32, DEVICE-33). One that begins
 on the picture counts until it is lifted, also where it has left the picture; one that begins elsewhere is for the window,
@@ -222,12 +254,48 @@ has an error or something would get lost, the one before plays on, and below sta
 that takes the new one all the same. Where the engine has stopped, or the first program had an error, the next one that
 is saved with another text begins anew, and so does the program as its files are, with the button for it.
 
+**The text** of the program stands below the graph at first, each file under its name. One types in it as in any editor,
+and nothing half typed performs: only with Ctrl and Enter, with Ctrl and S or with the button "send" it goes into its file,
+and from there on it is like any other version that is saved, also with an error in it, where the program before plays on.
+A star beside its name says that a file holds something that is not sent. Enter begins the next line where the form goes
+on in which one writes, Tab moves on by two, and Ctrl and Z takes back what one has typed since something else came into
+the file. What the engine says about a line stands behind it, and its number has the same colour. The bracket at the
+cursor and the other one that belongs to it have a frame. A node on which one clicks in the graph is marked in the text
+and comes into sight there, in whichever file; the other way round, a click in the text lights the node that stands there,
+and brings it into sight if it is not.
+
+Below a word that one types stand those that begin like it, from its second letter on: first the names in the same form,
+then what the program defines, also in its other files, then the library with what each node takes and gives. Behind a
+colon they are the keywords that the engine knows of the form around it, but for those that it has. Tab takes the marked
+one. Up and down go through them, and Enter takes one only behind that: else it begins a line, as without a list. Where
+the marked one is what one has typed already, these keys do what they do without a list. Escape closes it, and Ctrl and
+space open it wherever a word can stand. What a node of the program takes is known once it is sent.
+
+Ctrl and F open a line above the text for what one looks for, which is at first what is chosen there. All places have a
+colour, the line counts them, and Enter or F3 goes to the next one, with Shift to the one before. "whole words" leaves
+out what stands within a longer one, but not a name of which a field stands there: `p` is one in `p.uv`, and none in
+`a.p`. "replace" puts what stands in the second field in the chosen place and goes on to the next, "all" does so
+everywhere in this file, and one step back takes back all of that. Large and small letters are not the same, as in a
+program.
+
+A gesture in the graph writes into the same file, and so may another editor. The area looks at its files ten times a
+second. What has changed there is seen at once, and the cursor stays where it is in the text. What one has typed meanwhile
+stands in the new text, too, if both are in different lines, and the area says so. Where they are in the same, nothing is
+sent until one says which of them counts there; in all other lines both stay, whatever one says. Every line that nobody
+has touched stays as it is in the file, to the byte.
+
+What is typed and not sent stays when another program takes the place of this one: its file stands beside those of that
+program until it is sent. When one closes the window, that says first what would be lost, and closes with the next time.
+
 **When a graphics card is lost**, as when its driver starts anew, the engine stops with that reason, and whatever begins
 after it opens the card again. The window looks by itself, twice a second, whether the card it had is there again. After
 five seconds it takes the first that draws into it, be it one made of software, and stays with that.
 
-Below stand the findings, how it is with each device of the program and the last message it did not take, the effects
-of the last tick, how many pictures were shown within the last second, and how many ticks have been late.
+Below stand the findings, how it is with each device of the program and the last message it did not take, the effects of
+the last tick, how many pictures were shown within the last second, and how many ticks have been late. A click on a
+finding, or on the reason why the program before plays on, leads to its line in the text, also where that lies behind
+the graph, and to the node there, unless the graph is still that of the text before; a file that only the new version
+has is not there yet. The name of a file with an error is red while another one is open.
 
 ## How it is built
 
@@ -252,11 +320,21 @@ Two features of the crates stay off for their licences (ADR-0083, ADR-0154): `de
 those of the computer (Segoe UI and Consolas with Windows), and `clipboard` of egui-winit, so what one copies in the
 window can only be pasted there.
 
+The text is cut into its colours by the engine (`../src/lexed.rs`), which does so also where nobody can read it, as while
+one types a string. With 2100 lines in it a frame took less than a millisecond here, and about 5 while one types, on one
+slow core and without what draws it on the graphics card. The engine finds the words, too
+(`../src/graph/offers/words.rs`), by those colours alone. What the library takes and gives it asks of the checker the
+first time, on a thread of its own.
+
 ## Not there yet
+
+In the text: finding in all files at once, going from a name to its definition, giving it another name everywhere,
+changing several places at once, and pasting what comes from another program (see above). One step back goes only up to
+the last change that came from outside.
 
 In the graph: deleting a node, and typing its values and any name. In the list of nodes: effects such as `send` and
 `output`, forms with branches or names of their own such as `match`, `cond` and `let`, a short sentence to each node
 of the library, a node into a wire through the edge of a region, and the first node of a file that has none. Of a
-program that the engine does not know as a whole the list holds everything, also for a wire. Beside the graph a field
-for the text, which becomes an area like the others, painting with mouse or pen, a window of its own for a projector
-or for an area on a second screen, and a view of a list of cues that says which one is active.
+program that the engine does not know as a whole the list holds everything, also for a wire. Beside the graph
+painting with mouse or pen, a window of its own for a projector or for an area on a second screen, and a view of a list
+of cues that says which one is active.

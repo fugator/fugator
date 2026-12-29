@@ -2778,7 +2778,7 @@ fn another_name_leaves_a_node_where_it_was_put() {
         let now =
             now.unwrap_or_else(|| panic!("no {:?} in\n{text}\n{}", graph.nodes[node], change.text));
         assert!(new.nodes[now].names.iter().any(|name| name == "z"));
-        let after = Opened::of(&new, &places.follow((graph, &layout), &new, &same));
+        let after = Opened::of(&new, &places.follow((graph, &layout), &new, &same, None));
         let in_its_region = |graph: &Graph, layout: &Opened, node: usize| {
             let (at, ground) = (layout.seen.boxes[node], layout.ground(graph, node));
             [at.x - ground.x, at.y - ground.y]

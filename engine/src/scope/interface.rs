@@ -10,11 +10,12 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::defop::Reading;
 use super::{Declared, Defop, Dimensions, Role, Scoped, Walk};
 use crate::leaf::{self, begins_small};
+use crate::library::Vector;
 use crate::module;
 use crate::part::{self, LIBRARY};
 use crate::read::Tree;
@@ -351,27 +352,30 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
     }
 
+    /// Whether a method names the type parameter in the type of a parameter or in its result (IFACE-19).
+    pub(super) fn names_its_type(&self, method: &WrittenMethod, parameter: &str) -> bool {
+        let types = method.params.iter().map(|&(_, of)| of);
+        let mut types = types.chain([method.result]);
+        types.any(|of| self.names_within(of).any(|name| name == parameter))
+    }
+
     /// Reads the signatures of an interface.
     fn define_interface(&mut self, written: WrittenInterface<'a>, parameter: &'a str) {
         let interface = self.out.interfaces.len();
         let mut methods = Vec::new();
-        for WrittenMethod {
-            node,
-            name,
-            params,
-            result,
-        } in written.methods
-        {
+        for method in written.methods {
+            if !self.names_its_type(&method, parameter) {
+                self.found("E-FORM-03", self.line(method.node));
+            }
+            let WrittenMethod {
+                node,
+                name,
+                params,
+                result,
+            } = method;
             let mut reading = Reading::signature([parameter]);
             let types = params.iter().map(|&(_, of)| of).chain([result]);
             let types: Vec<usize> = types.collect();
-            // IFACE-19.
-            if !types
-                .iter()
-                .any(|&of| self.names_within(of).any(|name| name == parameter))
-            {
-                self.found("E-FORM-03", self.line(node));
-            }
             // A name with a capital letter is a type wherever a type stands (TYPE-08). Where the type parameter has
             // such a name, the model takes it for the parameter instead.
             let is_named_as = |node: usize| {
@@ -929,10 +933,9 @@ impl Scoped {
             (Common::Eq, Declared::Id | Declared::StrokeId) => true,
             // Whoever asks looks for them, too ([`Self::asks_the_library`]).
             (Common::Eq, Declared::Geometry(..) | Declared::Layout) => true,
-            (
-                Common::Eq | Common::Hash,
-                Declared::Bool | Declared::Keyword | Declared::Vector(_),
-            ) => true,
+            (Common::Eq | Common::Hash, Declared::Bool | Declared::Keyword) => true,
+            (Common::Eq, Declared::Vector(_)) => true,
+            (Common::Hash, Declared::Vector(of)) => *of != Vector::STEREO,
             (
                 Common::Eq | Common::Ord | Common::Hash,
                 Declared::Int
@@ -943,7 +946,7 @@ impl Scoped {
                 | Declared::Civil(_),
             ) => true,
             (Common::Lerp, Declared::Float) => true,
-            (Common::Lerp, Declared::Vector(of)) => ["Vec2", "Vec3", "Color"].contains(&of.name()),
+            (Common::Lerp, Declared::Vector(of)) => !of.of_int,
             _ => false,
         };
         is_there
@@ -1059,6 +1062,12 @@ impl Declared {
         innermost
     }
 
+    /// Whether a definition stands in it, whose number says nothing without the others.
+    pub(crate) fn names_a_definition(&self) -> bool {
+        let innermost = self.innermost();
+        innermost.iter().any(|of| matches!(of, Declared::Named(_)))
+    }
+
     /// The records and enums of the program that it names.
     pub(crate) fn named(&self) -> Vec<usize> {
         match self {
@@ -1074,7 +1083,7 @@ impl Declared {
             Declared::Function(parts) => {
                 let params = parts.0.iter().map(|part| part.with(variable, of));
                 let result = parts.1.with(variable, of);
-                Declared::Function(Rc::new((params.collect(), result)))
+                Declared::Function(Arc::new((params.collect(), result)))
             }
             other => other.with_args(|part| part.with(variable, of)),
         }

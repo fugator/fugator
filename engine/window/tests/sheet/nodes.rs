@@ -216,6 +216,61 @@ fn only_the_new_node_goes_there() {
     assert!(is_near(desk.table.node("sin"), sin) && is_near(desk.table.node("max"), max));
 }
 
+/// The same where neither end of the wire has a name, and what is in front of the new node goes with that one from then on.
+/// What lies above stays where it was, and what lies below makes room, but goes nowhere else.
+#[test]
+fn a_new_node_goes_between_two_without_a_name() {
+    let program = "(let [a (sin 0.5)]\n  (+ a (max (floor (cos a)) 0.5)))";
+    for (title, input) in [("max", 0), ("+", 1), ("floor", 0)] {
+        let mut desk = Desk::new("a nameless wire", program);
+        let boxes = |desk: &Desk| ["sin", "cos", "floor", "max", "+"].map(|of| desk.table.node(of));
+        let before = boxes(&desk);
+        let wire = desk.table.sheet.wire_of(title, input).expect("a wire");
+        desk.table.clicks_twice(wire);
+        desk.offers();
+        desk.takes("abs");
+        let node = desk.table.node("abs");
+        assert!((node.center_top() - wire).length() < 2.0, "{node} {wire}");
+        let after = boxes(&desk);
+        for (is, was) in after.iter().zip(&before) {
+            assert!(!is.intersects(node), "{title}: {is} lies on {node}");
+            let goes = is.min - was.min;
+            let is_below = was.bottom() > wire.y;
+            let is_right = goes.x.abs() < 2.0 && goes.y > -2.0 && (is_below || goes.y < 2.0);
+            assert!(is_right, "{title}: {after:?} and {before:?}");
+        }
+        desk.takes_back();
+        desk.table.settles();
+        let after = boxes(&desk);
+        let is_back = after
+            .iter()
+            .zip(&before)
+            .all(|(is, was)| is_near(*is, *was));
+        assert!(is_back, "{title}: {after:?} and {before:?}");
+    }
+}
+
+/// Beside a node that is open, which takes more room than when it is closed, the new one lies where one wants it, too.
+#[test]
+fn a_new_node_lies_beside_an_open_one() {
+    let program = "\
+(let [first (states (Aus) ((Aus) (to (Standby) :after 2.0)))
+      then (sin 0.5)]
+  (list first then))";
+    for by in [[70.0, -35.0], [30.0, 15.0], [-185.0, 40.0]] {
+        let mut desk = Desk::new("beside an open one", program);
+        let opener = desk.table.sheet.opener_of("states").expect("a sign");
+        desk.table.clicks(opener);
+        desk.table.settles();
+        let at = desk.table.node("states").right_bottom() + Vec2::from(by);
+        desk.table.clicks_twice(at);
+        desk.offers();
+        desk.takes("fbm");
+        let node = desk.table.node("fbm");
+        assert!((node.center_top() - at).length() < 2.0, "{node} and {at}");
+    }
+}
+
 /// A wire through the edge of a region takes no node, and the line below says so; one in the region does.
 #[test]
 fn a_wire_through_an_edge_has_no_list() {

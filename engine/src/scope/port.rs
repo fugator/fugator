@@ -2,7 +2,7 @@
 //! which outputs a program has, who reads them, and what the checker finds on that without types.
 
 use std::collections::HashSet;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::defop::{Declared, Reading};
 use super::device::is_a_declaration;
@@ -106,17 +106,19 @@ impl<'a> Walk<'_, 'a> {
             outside.add("show", output);
         }
         let entries = island.inputs.iter().chain(&island.outputs);
-        outside.heads.extend(entries.filter_map(|entry| entry.init));
+        let inits = entries.filter_map(|entry| entry.init);
+        outside.heads.extend(inits.chain(island.size));
         outside.islands.push(island);
     }
 
     /// The outputs of `main` (PORT-32): what its expressions send to, unless that is an island, a
-    /// declaration, an output for a picture, `show` or `system`.
+    /// declaration, an output for a picture, `show` or `system`. Where the arrow is missing, nobody reads what the
+    /// `send` sends.
     fn outputs_of_main(&mut self) {
         let tree = self.tree;
         for main in self.out.main(tree) {
             for node in main..self.out.ends[main] {
-                let Some(&[_, value, _, target]) = tree.call_of(node) else {
+                let Some(&[_, value, arrow, target]) = tree.call_of(node) else {
                     continue;
                 };
                 let Some(target) = tree
@@ -131,8 +133,10 @@ impl<'a> Walk<'_, 'a> {
                     || outside.sink(target).is_some()
                     || outside.written.contains(target);
                 if !is_taken && outside.of_main(target).is_none() {
+                    let is_unread = tree.leaf(arrow) != Some("->");
                     let output = Output {
-                        first: Some(value),
+                        first: (!is_unread).then_some(value),
+                        is_unread,
                         ..Output::new(Owner::Main, target)
                     };
                     outside.add("main", output);
@@ -241,7 +245,7 @@ impl<'a> Walk<'_, 'a> {
         self.out.outside.islands = islands;
         // A `Folder` delivers the name of each file that is written, or why it is not (FILE-89).
         let result = [Declared::String, Declared::Named(self.out.error)];
-        let result = Declared::Result(Rc::new(result));
+        let result = Declared::Result(Arc::new(result));
         let outside = &mut self.out.outside;
         for device in &outside.sources.devices {
             if let Ports::Files(port) = device.kind.ports

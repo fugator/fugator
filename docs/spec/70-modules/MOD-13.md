@@ -87,6 +87,44 @@ Bindet das Modul den Namen selbst, meint er die Bindung ([[LET-08]]):
 (defop glow [(x Float)] -> Float (* (helfer x) 0.5))
 ```
 
+Ein Typ und ein Fall sind keine Werte; was die Bindung verdeckt, sind Werte. So bleibt `K` hinter `(List` und `A` im Muster der Name, den das Modul nicht sieht, auch neben einem Eingang, der so heißt ([[PORT-20]]):
+
+```fuga finding=E-NAME-07@4
+(module haupt)
+(use buehne)
+(let [K 1]
+  (count (list (List K))))
+;; ---
+(module buehne)
+(use kram)
+(defop q [] -> Int 1)
+;; ---
+(module kram)
+(defrecord K (x Int))
+```
+
+```fuga finding=E-NAME-07@7,E-NAME-07@8
+(module haupt)
+(use buehne)
+(defrecord K (x Int))
+(port welt n)
+;; ---
+(module buehne)
+(defisland welt :tick 60 :in [(K Int :init 0) (l (List K) :init [])] :out [(n Int :init 0)]
+  (send (count (list (List K))) -> n))
+```
+
+```fuga finding=E-MUSTER-02@8,E-NAME-07@8
+(module haupt)
+(use buehne)
+(defenum E (A) (B Int))
+(port welt n)
+;; ---
+(module buehne)
+(defisland welt :tick 60 :in [(A Int :init 0)] :out [(n Int :init 0)]
+  (send (match (Some 1) ((A) 1) (_ 2)) -> n))
+```
+
 Auch in einem Zweig, der wie das Lesen eines `Stored` aussieht, und hinter einem Wort, das eine Bindung verdeckt: Hier ist `control` eine Zahl, und nichts liest ein Control ([[LET-11]]):
 
 ```fuga clean value=1

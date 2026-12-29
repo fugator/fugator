@@ -10,9 +10,10 @@
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use super::types::{BOOL, FLOAT, INT, Name, Type, Types};
-use super::{Checked, Checker, Compared, SIGNATURES, Typed, sources};
+use super::{Checked, Checker, Compared, Fault, SIGNATURES, Typed, sources};
 use crate::Finding;
 use crate::collection::Operation;
 use crate::leaf::{self, Kind};
@@ -21,7 +22,7 @@ use crate::module::Modules;
 use crate::part::FAULT;
 use crate::port::Owner;
 use crate::read::Tree;
-use crate::scope::{Declared, Dimensions, Role, Scoped, Stays, resolve_with, stays};
+use crate::scope::{Declared, Defined, Dimensions, Role, Scoped, Stays, resolve_with, stays};
 
 /// How many expressions the checker looks at to see where one compared value is made.
 const FOLLOWED: usize = 1000;
@@ -44,6 +45,15 @@ pub(super) struct Known {
     pub(super) merged: bool,
 }
 
+impl Known {
+    /// Whether a raster can come out of one of these outputs, also where the text of the program has none: what waits over
+    /// a swap may be one.
+    pub(super) fn brings_a_raster(&self, types: &[Defined]) -> bool {
+        let mut outputs = self.outputs.iter().flatten();
+        outputs.any(|of| of.can_hold_a_raster(types))
+    }
+}
+
 /// A program without the numbers in its Controls, as the checker sees it first.
 struct First {
     checked: Checked,
@@ -62,12 +72,9 @@ fn first(tree: &Tree<'_>, scoped: &Scoped) -> First {
     let felt = checker.felt.clone();
     let open = checker.open_outputs.clone();
     let mut checked = checker.checked(&in_a_tick);
-    for fault in felt {
-        let with_it = Checker {
-            fault: Some(fault),
-            ..Checker::new(tree, scoped, None, Types::new(), HashMap::new())
-        };
-        beside_the_model(with_it, &counts, &mut checked);
+    for (fault, loops) in felt {
+        let other = Checker::other_look(tree, scoped, fault, loops);
+        beside_the_model(other, &counts, &mut checked);
     }
     First {
         checked,
@@ -82,10 +89,10 @@ fn without_open_numbers(of: &Declared) -> Declared {
     match of {
         Declared::Int => Declared::Untyped,
         Declared::Pair(parts) => {
-            Declared::Pair(Rc::new([0, 1].map(|k| without_open_numbers(&parts[k]))))
+            Declared::Pair(Arc::new([0, 1].map(|k| without_open_numbers(&parts[k]))))
         }
         Declared::Raster(dimensions, texel) => {
-            Declared::Raster(*dimensions, Rc::new(without_open_numbers(texel)))
+            Declared::Raster(*dimensions, Arc::new(without_open_numbers(texel)))
         }
         _ => of.clone(),
     }
@@ -228,12 +235,18 @@ pub(crate) fn takes_from_main(
     first.takes_what_is_sent(output, message) && !with_it.say_more_than(&before)
 }
 
-/// Stops where a fault of the model makes a difference: this one has it, and the other counts are without it.
+/// Stops where a fault of the model makes a difference: the one of these two looks has it, and the other is without it.
 fn beside_the_model(checker: Checker<'_, '_>, with: &Counts, first: &mut Checked) {
     let mut checker = checker.rounds();
     checker.finish();
     let without = checker.what_counts();
-    if (&without.found, &without.there) != (&with.found, &with.there) {
+    if checker.fault == Some(Fault::TakesForTheCpu) {
+        // Only what is found on both sides is wrong whatever comes there (FIND-17).
+        let mut found = with.found.iter().chain(&with.there);
+        if found.any(|of| !without.found.contains(of) && !without.there.contains(of)) {
+            first.unstated.get_or_insert(FAULT);
+        }
+    } else if (&without.found, &without.there) != (&with.found, &with.there) {
         first.unstated.get_or_insert(FAULT);
     } else if without != *with {
         first.open.get_or_insert(FAULT);
@@ -618,7 +631,7 @@ impl Checker<'_, '_> {
             let of = match self.types.vector(held).filter(|_| is_a_list) {
                 Some(of) => Some(FromOutside::Vectors(of)),
                 None => self.types.written(held).map(|held| match is_a_list {
-                    true => FromOutside::Of(Declared::List(Rc::new(held))),
+                    true => FromOutside::Of(Declared::List(Arc::new(held))),
                     false => FromOutside::Of(held),
                 }),
             };

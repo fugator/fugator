@@ -85,6 +85,13 @@ Ein Fehler, den es dann gibt, steht darum auch in einem `fn`, den niemand benutz
   1)
 ```
 
+Ebenso ohne einen Namen im Programm, hier neben einem Control ohne `:default`, das eine Zahl oder ein Vektor sein kann ([[SRC-29]]):
+
+```fuga finding=E-PORT-02@1,E-TYP-09@1
+(not (min (control hell) 2))
+(Control hell)
+```
+
 Neben einer Zahl steht der Befund wie bei `+` an dem Wert, der keine Zahl ist:
 
 ```fuga finding=E-TYP-09@2

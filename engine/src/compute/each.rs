@@ -14,6 +14,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use super::cells::{CaseName, Element, ElementKey, Key, Quick};
 use super::collections::Loop;
@@ -25,6 +26,7 @@ use super::stands::unchanged;
 use super::{Task, Walk, add, over};
 use crate::Step;
 use crate::column::{Column, Data, Extent, Lists, Mask, Pools};
+use crate::part::FAULT;
 use crate::port::Position;
 use crate::row::Row;
 use crate::scope::Role;
@@ -145,7 +147,7 @@ pub(super) fn keys_of(values: &Data) -> Vec<ElementKey> {
                 there.into_iter().map(|case| (case, of(case))).collect();
             let key = |(lane, &case): (usize, &usize)| {
                 let parts = payloads[&case].iter().map(|part| part[lane].clone());
-                let of = Rc::clone(names);
+                let of = Arc::clone(names);
                 ElementKey::Case(CaseName { of, case }, parts.collect())
             };
             cases.iter().enumerate().map(key).collect()
@@ -534,6 +536,10 @@ impl<'t> Walk<'t, '_, '_> {
             None => Vec::new(),
         };
         let on_the_gpu = each.pools.as_ref().is_some_and(lie_on_the_gpu);
+        if on_the_gpu && self.typed.stays.sends[id] {
+            // It is wrong (GPU-36), but the model finds that only where nothing else could be meant (FIND-17, #1016).
+            return Err(FAULT);
+        }
         let on_the_device = self.turn.by.is_a_device() && on_the_gpu;
         if stateless {
             let elements = each.around.len();

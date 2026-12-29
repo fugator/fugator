@@ -13,6 +13,9 @@ use crate::scope::Role;
 /// How many expressions the comparison looks at before it is too large.
 const MOST_LOOKED_AT: usize = 1 << 16;
 
+/// How deep names, arguments and calls may lie one behind the other: each takes room on the stack.
+const MOST_DEEP: usize = 1000;
+
 /// The forms and the names of the island that read what no name of the program holds, so that it may be another value in
 /// the next tick (INCR-09). `count` reads only how many pictures a folder has.
 const READING: [&str; 20] = [
@@ -84,13 +87,33 @@ struct Arg<'a> {
     known: RefCell<HashMap<(Vec<&'a str>, bool), Shown>>,
 }
 
-/// What is given at a place: what the calls on the way there give the parameters, by their bindings; the places of the
-/// calls that lead to the operators around it; and what the names that a `let` binds stand for there.
+/// What is given at a place: what the last call on the way there gives the parameters, by their bindings; the operator that
+/// it runs, with the places of the calls that lead to it; what is given where that call stands; and what the names that a
+/// `let` binds stand for there.
 #[derive(Default)]
 struct Given<'a> {
-    args: HashMap<usize, Rc<Arg<'a>>>,
-    places: HashMap<usize, Vec<usize>>,
+    args: Vec<(usize, Rc<Arg<'a>>)>,
+    places: Option<(usize, Rc<[usize]>)>,
+    outer: Option<Rc<Given<'a>>>,
     known: Known<'a>,
+}
+
+impl<'a> Given<'a> {
+    /// This and what is given where the calls on the way stand, from the inside out.
+    fn all(&self) -> impl Iterator<Item = &Given<'a>> {
+        std::iter::successors(Some(self), |given| given.outer.as_deref())
+    }
+
+    fn arg(&self, binding: usize) -> Option<&Rc<Arg<'a>>> {
+        let mut args = self.all().flat_map(|given| given.args.iter().rev());
+        args.find(|(of, _)| *of == binding).map(|(_, arg)| arg)
+    }
+
+    fn places_of(&self, operator: usize) -> &[usize] {
+        let mut places = self.all().filter_map(|given| given.places.as_ref());
+        let places = places.find(|(of, _)| *of == operator);
+        places.map_or(&[], |(_, places)| places)
+    }
 }
 
 /// What is asked of a place: the size of the raster there, or of the field behind these names; or the value itself.
@@ -128,6 +151,8 @@ struct Sizes<'c, 't, 'a> {
     broken: HashSet<&'a str>,
     is_misread: bool,
     looked_at: usize,
+    /// Of how many expressions one inside the other the size is asked just now.
+    deep: usize,
 }
 
 /// The calls over rasters whose sizes the text does not show to be equal.
@@ -221,6 +246,7 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
             broken: broken.map(|(name, _)| *name).collect(),
             is_misread: false,
             looked_at: 0,
+            deep: 0,
         };
         let nodes = 0..scoped.roles.len();
         sizes.is_its_own = sizes.reaching(nodes.clone().filter(|&node| sizes.has_its_own(node)));
@@ -318,6 +344,14 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
         }
     }
 
+    /// Where something lies too deep, it is too large as well.
+    fn count(&mut self, deep: usize) {
+        self.looked_at += match deep > MOST_DEEP {
+            true => MOST_LOOKED_AT + 1,
+            false => 1,
+        };
+    }
+
     /// Whether the text shows, on one of the ways of calls to this place, two sizes that are not the same.
     fn is_loose(&mut self, id: usize) -> bool {
         let rasters = self.checker.lifted_there(id);
@@ -336,7 +370,7 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
 
     /// What is given at this place, once for each way of calls that leads to it.
     fn ways_to(&mut self, id: usize, seen: &mut Vec<usize>) -> Vec<Rc<Given<'a>>> {
-        self.looked_at += 1;
+        self.count(seen.len());
         let mut around = self.around[id];
         while let Some(function) = around.filter(|function| seen.contains(function)) {
             around = self.around[function];
@@ -348,6 +382,7 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
         seen.push(function);
         for call in self.calls_of(function) {
             for outer in self.ways_to(call, seen) {
+                self.count(seen.len());
                 if self.is_large() {
                     // Nobody asks for them any more.
                     break;
@@ -371,11 +406,10 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
         seen: &[usize],
     ) -> Rc<Given<'a>> {
         let (tree, scoped) = (self.checker.tree, self.checker.scoped);
-        let (mut args, mut places) = (outer.args.clone(), outer.places.clone());
+        let mut args = Vec::new();
         // What a `fn` reads it reads at its own place, whoever calls it (FN-20).
-        if matches!(scoped.roles[function], Role::Defop(_)) {
-            places.insert(function, self.place_in(call, outer));
-        }
+        let is_an_operator = matches!(scoped.roles[function], Role::Defop(_));
+        let places = is_an_operator.then(|| (function, self.place_in(call, outer).into()));
         for &node in &tree.children(call)[1..] {
             let given = self.checker.meant.given_to(tree, scoped, call, node);
             let given = given.into_iter().filter(|&(of, _)| of == function);
@@ -388,13 +422,14 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
                         seen: seen.to_vec(),
                         known: RefCell::default(),
                     };
-                    args.insert(binding, Rc::new(arg));
+                    args.push((binding, Rc::new(arg)));
                 }
             }
         }
         Rc::new(Given {
             args,
             places,
+            outer: Some(outer.clone()),
             known: RefCell::default(),
         })
     }
@@ -405,7 +440,7 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
         let mut place = vec![node];
         let mut function = Some(node);
         while let Some(form) = function {
-            place.extend(given.places.get(&form).into_iter().flatten());
+            place.extend(given.places_of(form));
             function = self.around[form];
         }
         place
@@ -418,7 +453,7 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
         seen: &mut Vec<usize>,
         asked: Asked<'_, 'a>,
     ) -> Shown {
-        self.looked_at += 1;
+        self.count(self.deep);
         let tree = self.checker.tree;
         let parts = tree.children(node);
         // Of an operator that is not chosen yet the text says nothing either.
@@ -429,6 +464,7 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
         }
         let is_known = seen.contains(&node);
         seen.push(node);
+        self.deep += 1;
         let shown = match is_known {
             true => {
                 let args = parts.get(1..).unwrap_or_default();
@@ -438,6 +474,7 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
             false => self.shown_by(node, given, seen, asked),
         };
         seen.pop();
+        self.deep -= 1;
         shown
     }
 
@@ -628,7 +665,7 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
             };
             return self.made(first, asked, Vec::new());
         };
-        if let Some(arg) = given.args.get(&binding).cloned() {
+        if let Some(arg) = given.arg(binding).cloned() {
             let key = (fields.clone(), asked.whole);
             if let Some(known) = arg.known.borrow().get(&key) {
                 return known.clone();

@@ -4,6 +4,7 @@
 
 use std::collections::HashSet;
 
+use super::collections::without_a_type;
 use super::{Given, Kinds, Role, Scoped, Walk};
 use crate::collection::Operation;
 use crate::leaf::{self, Kind};
@@ -36,13 +37,40 @@ impl Walk<'_, '_> {
             | Role::Miscalled {
                 gives: Given::Pool { side, .. },
                 ..
-            } => *side == Kinds::GPU_POOL,
+            } => matches!(*side, Kinds::GPU_POOL | Kinds::EITHER_POOL),
             _ => false,
         };
-        if self.out.roles.iter().any(is_there) {
+        // Also without one: what a hole brings may be a pool, and a texture has its values there.
+        let is_a_loop = |role: &Role| matches!(role, Role::ForEach { .. });
+        if (self.out.roles.iter()).any(|role| is_there(role) || is_a_loop(role)) {
             // Before the types are known, each `for-each` counts as if its body gave a value.
+            let kinds = super::kinds(self.tree, &self.out, |_| true);
             let sides = super::sides_of_pools(self.tree, &self.out, None);
-            let is_there = |pool: usize| sides[pool].only() == Some(Kinds::GPU_POOL);
+            let without_a_type = without_a_type(self.tree, &self.out);
+            let is_one = |of: Kinds| of.only() == Some(Kinds::GPU_POOL);
+            // The model asks for the side only what has the type of a pool.
+            let is_there = |pool: usize| match without_a_type[pool] {
+                true => is_one(kinds[pool]),
+                false => is_one(sides[pool]),
+            };
+            for role in &self.out.roles {
+                let Role::ForEach { pairs, body, .. } = role else {
+                    continue;
+                };
+                let pool = pairs[0].1;
+                // The model takes what is appended to a hole for a list.
+                let rests_on_a_hole = sides[pool] == Kinds::NONE;
+                let is_elsewhere = sides[pool].only() == Some(Kinds::POOL)
+                    || matches!(kinds[pool].only(), Some(Kinds::LIST | Kinds::SEQ))
+                        && !rests_on_a_hole;
+                if !is_there(pool) && !is_elsewhere {
+                    let body = body[0]..self.out.ends[body[body.len() - 1]];
+                    self.out.unsure_loops.push((pool, body));
+                    if is_one(sides[pool]) {
+                        self.out.missed_pools.insert(pool);
+                    }
+                }
+            }
             self.out.may_be_on_the_gpu = self.out.inside(&self.out.written_bodies(is_there));
         }
         // An operator that is not chosen yet may make a GPU body of what it gets (FIND-17).
@@ -149,6 +177,14 @@ impl Scoped {
     /// not chosen yet may make one (FIND-17).
     pub(crate) fn may_be_in_a_gpu_body(&self, node: usize) -> bool {
         self.may_be_on_the_gpu.get(node) == Some(&true)
+    }
+
+    /// What the [`Scoped::unsure_loops`] around this node go over.
+    pub(crate) fn unsure_loops_around(&self, node: usize) -> impl Iterator<Item = usize> {
+        let loops = self.unsure_loops.iter();
+        loops
+            .filter(move |(_, body)| body.contains(&node))
+            .map(|&(pool, _)| pool)
     }
 
     /// The bodies that what stands here calls, each with the line of the call: a `defop`, and a function that a
