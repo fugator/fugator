@@ -239,9 +239,13 @@ class Clock:
         """When the tick could begin: at its time, on the sample clock at that of the first of its block."""
         return self.time(k - k % self.block)
 
+    def known(self, k):
+        """When it is due and the island knows so: of a tick after a change it does not before the change (LAG-26)."""
+        return max(self.due(k), self.part(k)[4])
+
     def begins(self, k):
         """When it begins: when it is due, or when the island computes again."""
-        now = max(self.due(k), self.part(k)[4])           # a tick after a change is not computed before it
+        now = self.known(k)
         while any(start <= now < end for start, end in self.stands):
             now = max(end for start, end in self.stands if start <= now < end)
         return now
@@ -256,7 +260,7 @@ class Clock:
     def next_run(self, k):
         """The first tick from k on that the island computes. It leaves out one that was due longer ago than it catches up,
         unless it is the last one due (LAG-02, LAG-08)."""
-        while self.begins(k) - self.due(k) > self.catchup and self.due(k - k % self.block + self.block) <= self.begins(k):
+        while self.begins(k) - self.due(k) > self.catchup and self.known(k - k % self.block + self.block) <= self.begins(k):
             k += self.block - k % self.block
         return k
 
