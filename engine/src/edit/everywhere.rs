@@ -2,60 +2,97 @@
 //!
 //! Which places those are the text says ([`links`]). What is only called the same, as in a string, in a comment or by
 //! another binding, stays. Afterwards every word has to mean what it meant, and the checker has to find what it found: where
-//! that is not so, as where the new name is taken or hides another one, nothing is written and the reason is given.
+//! that is not so, as where the new name is taken or hides another one, nothing is written and the reason is given. The same
+//! holds where the name itself says something to whoever is outside of the program. What else hangs on a name, as the
+//! numbers of `random` do, stands beside the change ([`Beside`]).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 use std::ops::Range;
 
 use super::gestures::{name, name_of_a_definition, one};
 use super::{Refusal, Splice};
 use crate::block;
+use crate::device::{Kind as Device, Ports};
 use crate::leaf::{self, Kind};
 use crate::lexed::{Sort, pieces};
 use crate::links::{Link, link_at, links};
 use crate::meaning::defines_an_operator;
+use crate::module::{is_a_declaration, is_given, without_a_prefix, without_fields};
 use crate::project::replaced;
 use crate::read::{self, Tree};
-use crate::{Program, findings_of};
+use crate::unfinished::Expected;
+use crate::{Program, findings_and_places, findings_and_types};
+
+/// The operators of the library that write a value as a text.
+const WRITES: [&str; 2] = ["str", "format"];
+
+/// What a new name changes, although every word means what it meant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Beside {
+    /// `random` mixes the names around it into its numbers (RAND-02, RAND-04).
+    Random,
+    /// The text of a value says the name of its case (TEXT-06).
+    Text,
+    /// What several islands send at the same time counts in the order of their names (ISLAND-25).
+    Order,
+}
+
+impl fmt::Display for Beside {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Beside::Random => "random gives other numbers by it",
+            Beside::Text => "a text of the program says the new name",
+            Beside::Order => "what several islands send at once comes in another order by it",
+        })
+    }
+}
+
+/// A name that becomes another one everywhere.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Renamed {
+    /// In the order of the text.
+    pub splices: Vec<Splice>,
+    pub beside: Vec<Beside>,
+}
 
 /// The places at which a program names what the name here means, in the order of the text, the one that gives it among them;
 /// none where no place in it gives the name.
 pub fn places(text: &str, at: usize) -> Option<Vec<Range<usize>>> {
+    let tree = read::read(text).ok()?;
     let links = links(text)?;
-    let own = link_at(&links, at)?;
-    let of = Roots::of(&links);
-    let root = of.root(own);
-    let same = links.iter().filter(|link| of.root(link) == root);
-    Some(same.map(|link| link.at.clone()).collect())
+    let given = Given::of(text, &tree, &links, at)?;
+    let in_a_script = given.in_a_script().unwrap_or_default();
+    Some(given.places(in_a_script))
 }
 
 /// The name at this place of a program becomes another one, wherever it is meant.
-pub fn everywhere(text: &str, at: usize, to: &str) -> Result<Vec<Splice>, Refusal> {
+pub fn everywhere(text: &str, at: usize, to: &str) -> Result<Renamed, Refusal> {
     if !matches!(block::versions(text), Ok(None)) {
         return Err(Refusal::Several);
     }
     let tree = read::read(text).map_err(|_| Refusal::Unread)?;
     let before = links(text).ok_or(Refusal::Unread)?;
-    let own = link_at(&before, at).ok_or(Refusal::Place)?;
-    let of = Roots::of(&before);
-    let root = of.root(own);
-    let is_meant = |link: &&Link| of.root(link) == root;
-    let was = &text[own.at.clone()];
-    fits(&tree, root, was, to)?;
+    let given = Given::of(text, &tree, &before, at).ok_or(Refusal::Place)?;
+    let was = given.name();
+    given.fits(to)?;
     if was == to {
-        return Ok(Vec::new());
+        return Ok(Renamed::default());
     }
-    let meant: Vec<&Link> = before.iter().filter(is_meant).collect();
-    let splices = meant.iter().map(|link| Splice {
-        range: link.at.clone(),
+    if given.is_known_outside() {
+        return Err(Refusal::Outside(was.to_string()));
+    }
+    let read = || Refusal::Read(was.to_string());
+    let places = given.places(given.in_a_script().ok_or_else(read)?);
+    let splices = places.into_iter().map(|range| Splice {
+        range,
         text: to.to_string(),
     });
     let splices: Vec<Splice> = splices.collect();
     let after = replaced(text, &splices);
     let taken = || Refusal::Taken(to.to_string());
-    let read = || Refusal::Read(was.to_string());
-    let is_left = is_left(text, was, &before, is_a_field(&tree, root));
-    if is_left == Left::AsAField {
+    let left = given.left();
+    if left == Left::Read {
         return Err(read());
     }
 
@@ -73,16 +110,26 @@ pub fn everywhere(text: &str, at: usize, to: &str) -> Result<Vec<Splice>, Refusa
         return Err(taken());
     }
     // Some words only the checker knows, as it knows the types.
-    let found = |text: &str| {
-        let findings = findings_of(&Program::new(text))?;
-        Some(findings)
-    };
-    match (found(text), found(&after)) {
-        (Some(before), Some(after)) if before == after => Ok(splices),
-        (None, None) if is_left == Left::Nothing => Ok(splices),
-        _ if is_left != Left::Nothing => Err(read()),
-        _ => Err(taken()),
+    let known = |text: &str| findings_and_places(&Program::new(text));
+    let mut beside = Vec::new();
+    match (known(text), known(&after)) {
+        (Some(before), Some(after)) if before.0 == after.0 => {
+            beside.extend((before.1 != after.1).then_some(Beside::Random));
+        }
+        (None, None) if left == Left::Nothing => {}
+        _ if left == Left::Nothing && is_there(text, to) => return Err(taken()),
+        _ => return Err(read()),
     }
+    beside.extend(given.is_written_as_a_text().then_some(Beside::Text));
+    beside.extend(given.comes_in_another_order(to).then_some(Beside::Order));
+    Ok(Renamed { splices, beside })
+}
+
+/// Whether a text or the library has something of this name.
+fn is_there(text: &str, name: &str) -> bool {
+    let pieces = pieces(text);
+    let mut words = pieces.iter().map(|(of, _)| &text[of.clone()]);
+    is_given(name) || words.any(|word| word.split(['.', '/', ':']).any(|of| of == name))
 }
 
 /// Where the links of a text end, each by the place where its name begins.
@@ -106,66 +153,363 @@ impl<'l> Roots<'l> {
     }
 }
 
-/// Whether this can be the name of what has its name here: of the same kind as before, as a capital begins a type.
-fn fits(tree: &Tree<'_>, root: usize, was: &str, to: &str) -> Result<(), Refusal> {
-    let no = || Refusal::Name(to.to_string());
-    let around = named_in(tree, root);
-    let is_one = one(to).is_ok_and(|tree| tree.leaf(0) == Some(to));
-    match around.and_then(|form| tree.head(form)) {
-        Some("Cue") if is_one && leaf::kind(to) == Kind::Number => return Ok(()),
-        Some("module") if is_one && leaf::kind(to) == Kind::FieldPath => return Ok(()),
-        Some(head) if defines_an_operator(head) => name_of_a_definition(to)?,
-        _ => name(to)?,
-    };
-    let is_a_number = leaf::kind(was) == Kind::Number;
-    (is_a_number || leaf::initial(was) == leaf::initial(to))
-        .then_some(())
-        .ok_or_else(no)
-}
-
-/// The bracket in which the name stands that is given at this place.
-fn named_in(tree: &Tree<'_>, root: usize) -> Option<usize> {
-    let mut nodes = 0..tree.size();
-    let is_it =
-        |&node: &usize| tree.leaf(node).is_some() && tree.nodes()[node].range().start == root;
-    tree.around(nodes.find(is_it)?)
-}
-
-/// Whether it is the field of a record: where that is read only types say.
-fn is_a_field(tree: &Tree<'_>, root: usize) -> bool {
-    let around = named_in(tree, root).and_then(|part| tree.around(part));
-    around.is_some_and(|form| tree.head(form) == Some("defrecord"))
+/// What a place of a program gives its name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum What<'t> {
+    /// A definition or a declaration on the top level, a case, a method or a preset.
+    Whole,
+    /// An input or an output of the island or the declaration of this name.
+    Entry(&'t str),
+    /// A cue of the list of this name.
+    Cue(&'t str),
+    /// A field of a record.
+    Field,
+    /// Something else, which only the form around it knows.
+    Within,
 }
 
 /// What else in a text has the name, in a word of which no place says what it means.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Left {
     Nothing,
-    /// A word.
     AWord,
-    /// A field behind a point.
-    AsAField,
+    /// The program reads by it what has the name, or may do so.
+    Read,
 }
 
-fn is_left(text: &str, name: &str, links: &[Link], is_a_field: bool) -> Left {
-    let is_known = |at: usize| links.binary_search_by_key(&at, |of| of.at.start).is_ok();
-    let mut left = Left::Nothing;
-    for (piece, sort) in pieces(text) {
-        if matches!(sort, Sort::Comment | Sort::String) {
-            continue;
-        }
-        let word = &text[piece.clone()];
-        let mut at = piece.start;
-        for part in word.split(['.', '/', ':']) {
-            if part == name && !is_known(at) {
-                let is_behind = at > piece.start && text[..at].ends_with('.');
-                match is_a_field && is_behind {
-                    true => return Left::AsAField,
-                    false => left = Left::AWord,
-                }
+/// A name that a program gives at a place, and the program.
+struct Given<'g, 't> {
+    text: &'t str,
+    tree: &'g Tree<'t>,
+    links: &'g [Link],
+    roots: Roots<'g>,
+    /// Where the name begins, and its leaf.
+    root: usize,
+    node: usize,
+}
+
+impl<'g, 't> Given<'g, 't> {
+    /// What the name at this place of the text means.
+    fn of(
+        text: &'t str,
+        tree: &'g Tree<'t>,
+        links: &'g [Link],
+        at: usize,
+    ) -> Option<Given<'g, 't>> {
+        let roots = Roots::of(links);
+        let root = roots.root(link_at(links, at)?);
+        let is_it =
+            |&node: &usize| tree.leaf(node).is_some() && tree.nodes()[node].range().start == root;
+        Some(Given {
+            node: (0..tree.size()).find(is_it)?,
+            text,
+            tree,
+            links,
+            roots,
+            root,
+        })
+    }
+
+    fn name(&self) -> &'t str {
+        self.tree.leaf(self.node).unwrap_or_default()
+    }
+
+    /// The form on the top level in which the name is given.
+    fn form(&self) -> usize {
+        self.top(self.node)
+    }
+
+    fn top(&self, node: usize) -> usize {
+        let tops = self.tree.tops();
+        tops[tops.partition_point(|&top| top <= node) - 1]
+    }
+
+    /// The name of a form on the top level.
+    fn name_of(&self, form: usize) -> &'t str {
+        let name = self.tree.children(form).get(1);
+        name.and_then(|&name| self.tree.leaf(name))
+            .unwrap_or_default()
+    }
+
+    fn what(&self) -> What<'t> {
+        let (tree, form) = (self.tree, self.form());
+        let Some(around) = tree.around(self.node) else {
+            return What::Within;
+        };
+        let is_first = tree.number(self.node) == 0;
+        let is_in = tree.around(around) == Some(form);
+        match (tree.head(form), tree.head(around)) {
+            (Some("module" | "use"), _) => What::Within,
+            _ if around == form => What::Whole,
+            (Some("defenum" | "definterface"), _) if is_in && is_first => What::Whole,
+            (Some("defrecord"), _) if is_in && is_first => What::Field,
+            (_, Some("Preset")) => What::Whole,
+            (_, Some("Cue")) => What::Cue(self.name_of(form)),
+            (Some(head), _)
+                if is_first && (head == "defisland" || is_a_declaration(tree, form)) =>
+            {
+                What::Entry(self.name_of(form))
             }
-            at += part.len() + 1;
+            _ => What::Within,
         }
     }
-    left
+
+    /// Whether it is a case of an enum.
+    fn is_a_case(&self) -> bool {
+        let is_the_enum =
+            self.tree.number(self.node) == 1 && self.tree.around(self.node) == Some(self.form());
+        self.tree.head(self.form()) == Some("defenum") && self.what() == What::Whole && !is_the_enum
+    }
+
+    /// Whether this can be the name of what has its name here: of the same kind as before, as a capital begins a type.
+    fn fits(&self, to: &str) -> Result<(), Refusal> {
+        let (tree, was) = (self.tree, self.name());
+        let is_one = one(to).is_ok_and(|tree| tree.leaf(0) == Some(to));
+        match tree.around(self.node).and_then(|form| tree.head(form)) {
+            Some("Cue") if is_one && leaf::kind(to) == Kind::Number => return Ok(()),
+            Some("module") if is_one && leaf::kind(to) == Kind::FieldPath => return Ok(()),
+            Some(head) if defines_an_operator(head) => name_of_a_definition(to)?,
+            _ => name(to)?,
+        };
+        let is_a_number = leaf::kind(was) == Kind::Number;
+        (is_a_number || leaf::initial(was) == leaf::initial(to))
+            .then_some(())
+            .ok_or_else(|| Refusal::Name(to.to_string()))
+    }
+
+    /// The places that mean it: those that the text says, and these in the lines of a script.
+    fn places(&self, in_a_script: Vec<Range<usize>>) -> Vec<Range<usize>> {
+        let same = self.links.iter();
+        let same = same.filter(|link| self.roots.root(link) == self.root);
+        let mut places: Vec<Range<usize>> = same.map(|link| link.at.clone()).collect();
+        places.extend(in_a_script);
+        places.sort_unstable_by_key(|of| of.start);
+        places
+    }
+
+    /// Where the lines of a script name it (ADR-0091); none where one cannot say whether they do.
+    fn in_a_script(&self) -> Option<Vec<Range<usize>>> {
+        let (what, name) = (self.what(), self.name());
+        let mut found = Vec::new();
+        for (begin, said) in block::said_in_a_script(self.text) {
+            let (mut depth, mut number) = (0, 0);
+            // The word before, and the one before that.
+            let mut before = ["", ""];
+            let mut first = "";
+            for (piece, sort) in pieces(said) {
+                let word = &said[piece.clone()];
+                let is_alone = depth == 0;
+                if sort == Sort::Bracket {
+                    let opens = "([{".contains(word);
+                    depth = if opens {
+                        depth + 1
+                    } else {
+                        usize::saturating_sub(depth, 1)
+                    };
+                    number += usize::from(is_alone && opens);
+                    continue;
+                }
+                if sort == Sort::Comment {
+                    break;
+                }
+                let is_a_port = is_alone && number == 1 && self.has_ports(first);
+                let own = without_fields(word);
+                let is_it = sort != Sort::String
+                    && match what {
+                        What::Whole => !is_a_port && own == name,
+                        What::Entry(of) => is_a_port && of == first && own == name,
+                        What::Cue(of) => before == [of, ":cue"] && word == name,
+                        // Which record has it only types say.
+                        What::Field if word.strip_prefix(':') == Some(name) => return None,
+                        What::Field | What::Within => false,
+                    };
+                if is_it {
+                    let start = begin + piece.start;
+                    found.push(start..start + name.len());
+                }
+                if is_alone {
+                    first = if number == 0 { word } else { first };
+                    number += 1;
+                }
+                before = [before[1], word];
+            }
+        }
+        // Which of several modules a line means is not said here.
+        let is_another = |link: &&Link| {
+            link.at == link.to && link.at.start != self.root && &self.text[link.at.clone()] == name
+        };
+        let mut others = self.links.iter().filter(is_another);
+        let is_sure = found.is_empty()
+            || what != What::Whole
+            || !others.any(|link| {
+                let other = Given::of(self.text, self.tree, self.links, link.at.start);
+                other.is_some_and(|of| of.what() == What::Whole)
+            });
+        is_sure.then_some(found)
+    }
+
+    /// Whether this is the name of an island or of a device, behind which a line of a script names one of its entries.
+    fn has_ports(&self, name: &str) -> bool {
+        let mut tops = self.tree.tops().iter();
+        tops.any(|&form| {
+            self.name_of(form) == name
+                && (self.tree.head(form) == Some("defisland") || self.device(form).is_some())
+        })
+    }
+
+    /// The kind of the device that a form declares.
+    fn device(&self, form: usize) -> Option<&'static Device> {
+        Device::of(without_a_prefix(self.tree.head(form)?))
+    }
+
+    /// Whether something that comes into the program or leaves it says the name: an output of an `OscIn` that has no address
+    /// of its own (DEVICE-02), and a case or a field of what a device or a file brings or takes (DEVICE-04, FILE-53).
+    fn is_known_outside(&self) -> bool {
+        let tree = self.tree;
+        match self.what() {
+            What::Entry(_) => {
+                let takes = self.device(self.form()).map(|of| of.ports);
+                let entry = tree
+                    .around(self.node)
+                    .map_or(&[][..], |of| tree.children(of));
+                takes == Some(Ports::Outputs)
+                    && !entry.iter().any(|&of| tree.leaf(of) == Some(":at"))
+            }
+            What::Field => self.is_of_a_device(),
+            What::Whole => self.is_a_case() && self.is_of_a_device(),
+            What::Cue(_) | What::Within => false,
+        }
+    }
+
+    /// Whether a device names the type that is defined here, or one in which it stands.
+    fn is_of_a_device(&self) -> bool {
+        let tops = self.tree.tops().iter().copied();
+        let mut todo: Vec<usize> = tops.filter(|&form| self.device(form).is_some()).collect();
+        let mut seen = BTreeSet::new();
+        while let Some(form) = todo.pop() {
+            if !seen.insert(form) {
+                continue;
+            }
+            for (_, to) in self.links_in(form) {
+                let is_a_type = matches!(self.tree.head(to), Some("defrecord" | "defenum"));
+                todo.extend(is_a_type.then_some(to));
+            }
+        }
+        seen.contains(&self.form())
+    }
+
+    /// The links of the words in a form, each with the form on the top level to which it leads.
+    fn links_in(&self, form: usize) -> impl Iterator<Item = (&'g Link, usize)> {
+        let of = self.tree.nodes()[form].range();
+        let links = self.links.iter();
+        let links = links.filter(move |link| of.start <= link.at.start && link.at.start < of.end);
+        links.map(|link| {
+            let (to, tops) = (self.roots.root(link), self.tree.tops());
+            let behind = tops.partition_point(|&top| self.tree.nodes()[top].range().start <= to);
+            (link, tops[behind - 1])
+        })
+    }
+
+    /// Whether the program may write the name of the case as a text.
+    fn is_written_as_a_text(&self) -> bool {
+        if !self.is_a_case() {
+            return false;
+        }
+        let tree = self.tree;
+        let is_one = |&node: &usize| {
+            let word = tree.leaf(node).map(without_a_prefix);
+            let start = tree.nodes()[node].range().start;
+            word.is_some_and(|word| WRITES.contains(&word)) && !self.roots.0.contains_key(&start)
+        };
+        let mut values = Vec::new();
+        for node in (0..tree.size()).filter(is_one) {
+            match tree.headed_by(node) {
+                Some(call) => {
+                    let of = tree.children(call)[1..].iter();
+                    values.extend(of.map(|&of| tree.nodes()[of].range()));
+                }
+                // Something else calls it.
+                None => return true,
+            }
+        }
+        let own = self.name_of(self.form());
+        let is_own = |of: Expected| match of {
+            Expected::Type(of) => {
+                let mut names = of.split(|c: char| "()[] ".contains(c));
+                names.any(|name| without_a_prefix(name) == own)
+            }
+            _ => false,
+        };
+        let mut types = Vec::new();
+        let program = Program::new(self.text);
+        findings_and_types(&program, |_| (values, &mut types));
+        types.into_iter().flatten().any(|of| is_own(of.taken))
+    }
+
+    /// Whether it is an island that sends to where another one sends, too, and that comes before it by the one name and behind
+    /// it by the other.
+    fn comes_in_another_order(&self, to: &str) -> bool {
+        let tree = self.tree;
+        let is_an_island = |form: usize| tree.head(form) == Some("defisland");
+        if self.what() != What::Whole || !is_an_island(self.form()) {
+            return false;
+        }
+        let mut senders: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+        for &form in tree.tops() {
+            let sender = if is_an_island(form) {
+                self.name_of(form)
+            } else {
+                "main"
+            };
+            let own = tree.nodes()[form].range();
+            let calls = (form..tree.end(form)).filter_map(|node| tree.call_of(node));
+            for call in calls.filter(|call| matches!(tree.leaf(call[0]), Some("send" | "emit"))) {
+                let pairs = call.windows(2);
+                let goals = pairs.filter(|pair| tree.leaf(pair[0]) == Some("->"));
+                for goal in goals.map(|pair| pair[1]) {
+                    let at = tree.nodes()[goal].range().start;
+                    let link = self.roots.0.get(&at);
+                    // What it sends to itself nobody else does.
+                    if !link.is_some_and(|link| own.contains(&self.roots.root(link))) {
+                        let goal = tree.leaf(goal).unwrap_or_default();
+                        let goal = senders.entry(without_a_prefix(goal)).or_default();
+                        goal.insert(sender);
+                    }
+                }
+            }
+        }
+        let was = self.name();
+        let mut beside = senders.values().filter(|of| of.contains(was)).flatten();
+        beside.any(|&other| other != was && (was < other) != (to < other))
+    }
+
+    /// What else has the name.
+    fn left(&self) -> Left {
+        let (text, name) = (self.text, self.name());
+        let is_a_field = self.what() == What::Field;
+        let moved = self.tree.tops().iter();
+        let moved = moved.filter(|&&form| self.tree.head(form) == Some("Moved"));
+        let moved: Vec<Range<usize>> = moved.map(|&form| self.tree.nodes()[form].range()).collect();
+        let mut left = Left::Nothing;
+        for (piece, sort) in pieces(text) {
+            if matches!(sort, Sort::Comment | Sort::String) {
+                continue;
+            }
+            let word = &text[piece.clone()];
+            let mut at = piece.start;
+            for part in word.split(['.', '/', ':']) {
+                if part == name && !self.roots.0.contains_key(&at) {
+                    // Where a field is read only types say, and what a `Moved` names it finds by the name (SWAP-39).
+                    let is_behind = at > piece.start && text[..at].ends_with('.');
+                    let is_moved = moved.iter().any(|of| of.contains(&at));
+                    match is_a_field && is_behind || is_moved {
+                        true => return Left::Read,
+                        false => left = Left::AWord,
+                    }
+                }
+                at += part.len() + 1;
+            }
+        }
+        left
+    }
 }

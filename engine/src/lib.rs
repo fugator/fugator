@@ -861,6 +861,21 @@ fn findings_of(program: &Program<'_>) -> Option<Vec<Finding>> {
     Some(found)
 }
 
+/// The same, and beside it where the numbers of `random` in the program come from ([`scope::identity::of_random`]).
+fn findings_and_places(program: &Program<'_>) -> Option<(Vec<Finding>, Vec<String>)> {
+    let tree = match read_as_far(program.text).ok()? {
+        Ok(tree) => tree,
+        Err(finding) => return Some((vec![finding], Vec::new())),
+    };
+    let pairs = apart::Names::of(&tree);
+    let tree = tree.with_pairs_apart(&pairs);
+    let written = module::read(program.text, &tree, None).ok()?;
+    let version = version(Given::new(*program), &tree, &written, None).ok()?;
+    let places = scope::identity::of_random(&version.tree, &version.scoped);
+    let places = places.into_iter().map(str::to_string).collect();
+    Some((version.checked.findings, places))
+}
+
 /// Gives what the checker finds in such a program, and then writes what it knows of the expressions that stand at these
 /// bytes of the text, a hole or any other; none where the engine cannot say all of it.
 fn findings_and_types<'o>(

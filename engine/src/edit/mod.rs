@@ -31,7 +31,7 @@ use std::ops::Range;
 
 use crate::block;
 
-pub use everywhere::{everywhere, places};
+pub use everywhere::{Beside, Renamed, everywhere, places};
 
 /// The place of a node in the tree of the text.
 pub type Place = Vec<usize>;
@@ -298,6 +298,8 @@ pub enum Refusal {
     Beside,
     /// The program reads it under this name.
     Read(String),
+    /// Something outside of the program knows it by this name, such as who sends a message.
+    Outside(String),
 }
 
 impl fmt::Display for Refusal {
@@ -325,6 +327,12 @@ impl fmt::Display for Refusal {
             Refusal::Last => write!(f, "it is the only one there, and one has to stay"),
             Refusal::Beside => write!(f, "what stands beside it would not fit any more"),
             Refusal::Read(name) => write!(f, "the program still reads it: {name}"),
+            Refusal::Outside(name) => {
+                write!(
+                    f,
+                    "something outside of the program knows it by this name: {name}"
+                )
+            }
         }
     }
 }

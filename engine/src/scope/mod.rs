@@ -63,7 +63,7 @@ mod file;
 mod function;
 mod generic;
 mod gpu;
-mod identity;
+pub(crate) mod identity;
 mod interface;
 mod island;
 mod lettering;

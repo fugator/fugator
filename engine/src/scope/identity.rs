@@ -49,6 +49,38 @@ pub(super) fn add(tree: &Tree<'_>, modules: &Modules, scoped: &mut Scoped) {
     without_a_place(tree, scoped, &of_drawings);
 }
 
+/// Where the numbers of `random` in a program come from but for the tick and the salts (RAND-04): the call sites of its
+/// calls, and those of the operators in which one stands, in the order of the text.
+pub(crate) fn of_random<'s>(tree: &Tree<'_>, scoped: &'s Scoped) -> Vec<&'s str> {
+    let mut sites: Vec<(&usize, &String)> = scoped.sites.iter().collect();
+    sites.sort_unstable();
+    let mut draws: HashSet<usize> = HashSet::new();
+    let is_one = |node: usize, draws: &HashSet<usize>| match scoped.roles[node] {
+        Role::Make(maker) => maker.is_random(),
+        Role::Call { defop, .. } => draws.contains(&defop),
+        _ => false,
+    };
+    loop {
+        let tops = tree.tops();
+        let inside = sites.iter().filter(|of| is_one(*of.0, &draws));
+        let operators = inside.filter_map(|(node, _)| {
+            let top = tops[tops.partition_point(|top| top <= *node) - 1];
+            match scoped.roles[top] {
+                Role::Defop(defop) => Some(defop),
+                _ => None,
+            }
+        });
+        let operators: Vec<usize> = operators.collect();
+        let before = draws.len();
+        draws.extend(operators);
+        if draws.len() == before {
+            break;
+        }
+    }
+    let random = sites.into_iter().filter(|of| is_one(*of.0, &draws));
+    random.map(|of| of.1.as_str()).collect()
+}
+
 /// The call site of each call of `random`, `new-id` and an operator of the program, as a text
 /// (RAND-02): the island or definition it stands in, the names of the `let` and the branches around
 /// it from outside in, and the number of the call among those of its kind under the innermost of
