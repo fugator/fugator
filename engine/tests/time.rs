@@ -137,6 +137,33 @@ fn each_island_has_its_own_time() {
     }
 }
 
+/// LAG-14: what the language counts itself counts the whole time of a tick, however short the longest `tick-dt` is.
+#[test]
+fn a_short_tick_dt_shortens_no_waiting() {
+    let counts = [
+        "(count (filter [(time-true true) (time-true (< 2 c))] (fn [t] (< (seconds 0.05) t))))",
+        "(sequence (stay 0 :for 0.05) (stay 1 :for 0.04) (stay 2))",
+        "(match (states (A) ((A) (to (B) :after 0.05)) ((B) (to (A) :after 0.02))) ((A) 1) ((B) 2))",
+        "(debounce (if (< c 2) 1 2) 0.04)",
+        "(if (pulse-rate 30.0) 1 0)",
+        "(delay c 0.05)",
+        "(count (retain (if (< c 2) [1 2] [2 3]) :key (fn [k] k) :for 0.05))",
+        "(round-int (* 100.0 (seconds (playhead m))))",
+        "(round-int (* 100.0 (seconds (time-scaled 2.0))))",
+        "(round-int (* 100.0 (xfade (if (< c 2) (A) (B)) :time 0.1 ((A) 1.0) ((B) 0.0))))",
+    ];
+    for count in counts {
+        let island = |head: &str| {
+            ticks(&format!(
+                "(defenum Z (A) (B)) (Timeline m (Loop 0:00.02 0:00.1)) \
+                 (defisland a :tick 60 {head} :out [(n Int :init 0)] \
+                   (let [c (+ (prev c -1) 1)] (send {count} -> n))) (port a n)"
+            ))
+        };
+        assert_eq!(island(":max-dt 0.001"), island(""), "{count}");
+    }
+}
+
 /// The lines with this finding, whether the program computes or not.
 fn found(code: &str, text: &str) -> Vec<u32> {
     let findings = match run(&Program::new(text), &Recording::ticks(1)) {
