@@ -167,8 +167,19 @@ struct Again<'v> {
 struct Early {
     come: Vec<Incoming>,
     judged: Vec<Judged>,
-    /// The sources that show it to the version that plays, too; none where that is the one that has read it.
-    goes_on: Option<HashSet<String>>,
+    /// The sources that the version that plays reads anew. Those that it has beside them go on.
+    anew: Vec<Peripheral>,
+}
+
+impl Early {
+    /// Whether it comes from a source that goes on in this version.
+    fn goes_on(&self, version: &Version<'_>, of: &Incoming) -> bool {
+        let (Incoming::File(name, _) | Incoming::Medium(name, _)) = of else {
+            return false;
+        };
+        let is_in = |of: &[Peripheral]| of.iter().any(|of| of.name == *name);
+        is_in(&version.sources(None)) && !is_in(&self.anew)
+    }
 }
 
 /// Why a program cannot take the place of the version that goes on.
@@ -218,7 +229,7 @@ fn begins_again<'v>(
         Early {
             come,
             judged,
-            goes_on: None,
+            anew: Vec::new(),
         }
     });
     let ahead = session.computed(of, now, by.again())?;
@@ -238,11 +249,8 @@ fn begins_again<'v>(
             match session.swapped([&before, version], host.confirms(), &mut Ahead::default()) {
                 Ok(Some(after)) => {
                     session = after;
-                    let names = |of: Vec<Peripheral>| of.into_iter().map(|source| source.name);
-                    let anew = HashSet::<String>::from_iter(names(version.sources(Some(&before))));
-                    let all = names(version.sources(None));
                     if let Some(early) = &mut early {
-                        early.goes_on = Some(all.filter(|name| !anew.contains(name)).collect());
+                        early.anew = version.sources(Some(&before));
                     }
                 }
                 Ok(None) => stays = Some((before, Refused::Loses)),
@@ -358,20 +366,15 @@ fn plays<'s, 'v: 's, 'l: 's>(
     found.extend(more.map_err(|reason| version.stopped(reason))?);
     let falls = session.lights.fall_as(&mut version);
     falls.map_err(|reason| version.stopped(reason))?;
-    // What goes on has shown it.
-    let goes_on = early.as_mut().map(|early| early.goes_on.take());
-    if !matches!(goes_on, Some(None)) {
-        host.loads(&version.sources(None));
+    match &early {
+        Some(early) => host.loads(&early.anew),
+        None => host.loads(&version.sources(None)),
     }
     let mut loaded = host.loaded(true).unwrap_or_default();
-    loaded.retain(|of| match (&goes_on, of) {
-        (None, _) => true,
-        (Some(None), _) => false,
-        (Some(Some(goes_on)), Incoming::File(name, _) | Incoming::Medium(name, _)) => {
-            !goes_on.contains(name)
-        }
-        (Some(Some(_)), _) => true,
-    });
+    if let Some(early) = &early {
+        // The program has read the others.
+        loaded.retain(|of| !early.goes_on(&version, of));
+    }
     host.opens(&version.peripherals());
     host.falls_back(session.lights.falls());
     for (file, why) in kept.unreadable() {
@@ -395,8 +398,13 @@ fn plays<'s, 'v: 's, 'l: 's>(
         };
         host.stays_with(version.text, change, findings);
     }
-    if let Some(Early { come, judged, .. }) = early {
-        tells_of_what_came(0, &come, judged, host);
+    if let Some(early) = &mut early {
+        let judged = std::mem::take(&mut early.judged);
+        for (of, judged) in early.come.iter().zip(judged) {
+            if early.goes_on(&version, of) {
+                tells_of_what_came(0, std::slice::from_ref(of), vec![judged], host);
+            }
+        }
     }
     let mut leaves = Leaves::of(version.text);
     let went_on = ahead.is_some();

@@ -12,7 +12,9 @@ use std::time::Duration;
 use fugator::kept;
 use fugator::media::{SECOND, Stretch};
 use fugator::medium::{Inside, Medium};
-use fugator::play::{Change, Contents, Host, Incoming, New, Peripheral, Sent, Snapshot, play};
+use fugator::play::{
+    Change, Contents, Host, Incoming, New, Peripheral, Sent, Snapshot, Unreadable, play,
+};
 use fugator::{Finding, Outcome, Program, Size, Tick};
 
 /// Ticks of `show` in a second.
@@ -33,8 +35,10 @@ struct Breaks {
     is_ended: bool,
     /// What comes in with which.
     lines: Vec<(u64, &'static str)>,
-    /// The sources whose files the program reads: of a sound, or `f` and `g`, in which stands 0.25.
-    reads: Vec<String>,
+    /// The sources whose files the program reads, and whether the show has begun: then only those that it reads anew.
+    reads: Vec<Peripheral>,
+    is_playing: bool,
+    has_read: Vec<String>,
     /// Another version, and from which tick of `show` on it is there.
     changes: Option<(u64, String)>,
     is_over: bool,
@@ -86,25 +90,33 @@ impl Host for Breaks {
     }
 
     fn loads(&mut self, sources: &[Peripheral]) {
-        self.reads = sources.iter().map(|of| of.name.clone()).collect();
+        let is_anew = |one: &Peripheral| sources.iter().any(|of| of.name == one.name);
+        self.reads.retain(|of| !self.is_playing && !is_anew(of));
+        self.reads.extend_from_slice(sources);
     }
 
     fn loaded(&mut self, _: bool) -> Option<Vec<Incoming>> {
-        let stands = |name: &String| match name.as_str() {
-            "f" | "g" => {
-                let contents = Contents {
-                    bytes: Ok(b"0.25".to_vec()),
-                    before: None,
-                    is_whole: true,
-                };
-                Incoming::File(name.clone(), contents)
-            }
+        let stands = |of: &Peripheral| match of.kind {
+            "File" => Some(Incoming::File(of.name.clone(), contents(of)?)),
             _ => {
                 let medium = Medium::sound((60 * SECOND) as i64, Arc::new(Nothing));
-                Incoming::Medium(name.clone(), Some(medium))
+                Some(Incoming::Medium(of.name.clone(), Some(medium)))
             }
         };
-        Some(self.reads.iter().map(stands).collect())
+        Some(self.reads.iter().filter_map(stands).collect())
+    }
+
+    fn opens(&mut self, devices: &[Peripheral]) {
+        self.is_playing = true;
+        self.reads = devices.to_vec();
+    }
+
+    /// The program has read what stands in the file that its source names now.
+    fn reads(&mut self, source: &str, read: &Contents, fails: Result<(), Unreadable>) {
+        let of = self.reads.iter().find(|of| of.name == source).unwrap();
+        assert_eq!(read.bytes, contents(of).unwrap().bytes, "{source}");
+        assert_eq!(fails.is_ok(), read.bytes.is_ok(), "{source}");
+        self.has_read.push(source.to_string());
     }
 
     fn comes_in(&mut self, k: u64) -> Option<Vec<Incoming>> {
@@ -149,6 +161,22 @@ impl Host for Breaks {
         let is_there = matches!(change, Change::Swapped { .. });
         assert!(is_there, "{change:?} {findings:?}");
     }
+}
+
+/// What stands in the file of a `File`; none where it is not there.
+fn contents(of: &Peripheral) -> Option<Contents> {
+    let bytes = match &*of.options[":file"] {
+        "\"a.json\"" => Ok(b"0.25".to_vec()),
+        "\"b.json\"" => Ok(b"0.75".to_vec()),
+        "\"c.json\"" => Err("it cannot be read".to_string()),
+        _ => return None,
+    };
+    let (before, is_whole) = (None, true);
+    Some(Contents {
+        bytes,
+        before,
+        is_whole,
+    })
 }
 
 /// Performs a program until it breaks off before this tick of `show`, behind what is left of the run before.
@@ -297,8 +325,8 @@ fn an_island_goes_on_with_the_tick_behind_the_last() {
     }
 }
 
-/// STORE-22, STORE-29, FILE-40: where an island goes on before `main` can, the wall clock and what stands in a file are there
-/// for it, too, whether the program is still the one that has broken off or has another source now.
+/// STORE-22, STORE-29, FILE-40, FILE-47: where an island goes on before `main` can, the wall clock and what stands in a file are
+/// there for it, too. Where the program has changed since, it is as if that had been a change while it plays.
 #[test]
 fn an_island_that_is_ahead_reads_what_comes_from_outside() {
     let before = "(File f :file \"a.json\" :type Float :else 5.0)";
@@ -312,19 +340,44 @@ fn an_island_that_is_ahead_reads_what_comes_from_outside() {
             many,
             "x (+ (float wall-clock.time.second) (file f))",
         );
-        let further = text.replacen(
-            before,
-            &format!("{before}\n{}", before.replace("File f", "File g")),
-            1,
-        );
-        let elsewhere = text.replace("a.json", "b.json");
-        let whole = until(&text, &lines, 110, None);
-        for ends in [1, 2, 3, 59, 61, 62, 97, 99] {
+        let of = |file: &str| text.replace("a.json", file);
+        let further = before
+            .replace("File f", "File g")
+            .replace("a.json", "b.json");
+        let further = format!("{further}\n{text}");
+        let watched = text.replace(":else", ":watch true :else");
+        for ends in [1, 2, 3, 59, 61, 62, 97] {
             let one = until(&text, &lines, ends, None);
-            for then in [&text, &further, &elsewhere] {
+            let others = [
+                &of("b.json"),
+                &of("c.json"),
+                &of("d.json"),
+                &further,
+                &watched,
+                &text,
+            ];
+            for then in others {
+                // The next tick of `main`.
+                let now = ends.next_multiple_of(2);
+                let whole = Breaks {
+                    ends: 110,
+                    lines: lines.to_vec(),
+                    changes: Some((now, then.clone())).filter(|_| *then != text),
+                    ..Breaks::default()
+                };
+                let whole = performed(&text, whole);
                 let other = until(then, &lines, 110, one.left.clone());
                 assert_eq!(other.forgets, [""; 0]);
                 assert_eq!(sent(&[&one, &other]), sent(&[&whole]), "{ends}\n{then}");
+                // Once each, and nothing of a file that no source names any more.
+                let is_there = then.contains("c.json") || !then.contains("d.json");
+                let read =
+                    ["f", "g"].map(|of| other.has_read.iter().filter(|one| *one == of).count());
+                assert_eq!(
+                    read,
+                    [is_there.into(), then.contains("File g").into()],
+                    "{ends}\n{then}"
+                );
             }
         }
     }

@@ -329,7 +329,8 @@ pub trait Host {
     fn opens(&mut self, _devices: &[Peripheral]) {}
 
     /// The version that is to come reads the files of these sources or, in the beginning, the program. A source that
-    /// goes on from the version before is none of them.
+    /// goes on from the version before is none of them. In the beginning that can be said for the version that has broken
+    /// off and then for the program: a source that is there only the first time goes on as it was read for that one.
     fn loads(&mut self, _sources: &[Peripheral]) {}
 
     /// What stands in these files: it comes in with the first tick. None while that is still being read, unless the
