@@ -25,11 +25,12 @@ class Binding:
     line: int
     place: tuple          # the path of the form that binds the name
     index: int            # position among the names of that form
+    at: tuple = None      # the path of the name itself; None for what a definition of the program defines
 
 
 def bound_as(name, place, index):
     """The binding of a name that stands in the program; one with a prefix is not the name behind it (MOD-24)."""
-    return Binding(as_code(name), name.line, place, index)
+    return Binding(as_code(name), name.line, place, index, name.path)
 
 
 @dataclass(eq=False)

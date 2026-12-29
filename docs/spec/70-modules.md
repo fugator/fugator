@@ -26,7 +26,7 @@ Wo ein Wort ohne Vorsatz einen Namen meint, den das Modul nicht sieht, schreibt 
 
 Welchen Namen ein Wort meint, hängt an seiner Stelle im Aufruf, und in einer Kette `|>` steht das erste Wort nicht dort: In `(|> p/hell (control))` nennt `p/hell` eine Deklaration, denn die Kette schreibt `(control p/hell)` aus ([[DEFOP-31]]). Was eine Kette ist, hängt wieder an den Namen, denn eine Bindung kann `|>` verdecken ([[LET-11]]). Deshalb liest der Leser ein Programm mit Ketten mehrmals: Er setzt an die Stelle jeder Kette, die er findet, ihren Aufruf und liest die Module neu, bis er keine mehr findet; in einer Deklaration, die eine Kette ausschreibt, sieht er die nächste erst dann.
 
-Nicht umgeschrieben werden die Wörter, die keinen Namen eines Moduls nennen: das Feld eines Records oder eines Payloads, der Name einer Island, eines Ports, eines Controls und einer Deklaration, ein Ziel hinter `->` und alles in `module` und `use`. Ein Wort, das ein `let`, ein Parameter oder ein Muster bindet, schreibt der Leser im ganzen Modul gleich um; so bleibt die Bindung, was sie war ([[LET-08]]).
+Nicht umgeschrieben werden die Wörter, die keinen Namen eines Moduls nennen: das Feld eines Records oder eines Payloads, der Name einer Island, eines Ports, eines Controls und einer Deklaration, ein Ziel hinter `->` und alles in `module` und `use`. Ein Wort, das ein `let`, ein Parameter, ein Muster oder ein Eingang im Kopf einer Island bindet, schreibt der Leser im ganzen Modul gleich um; so bleibt die Bindung, was sie war ([[LET-08]], [[PORT-20]]). Der Port zu einem Eingang heißt weiter, wie er geschrieben steht (`entry_of` in [[60-islands]]).
 
 Ein Wort mit Vorsatz, das einen Namen meint, schreibt der Leser auf ihn um und merkt es ihm an (`Prefixed` in [[10-reading]]): `x/pi` wird zu einem `pi`, das kein `let`, kein Parameter und kein Muster verdeckt ([[MOD-21]]). Nennt der Vorsatz ein Modul der Bibliothek (`OfLibrary`), verdeckt es auch kein eigener `defop` und keine eigene Methode ([[DEFOP-08]]); ein eigener Record oder Fall, der wie einer der Bibliothek heißt, hat im Programm ohnehin eine Nummer ([[MOD-30]]). Welcher Vorsatz es war, sieht danach niemand mehr. Wo die Fassungen eines Swaps, zwei Startwerte ([[PREV-04]]) oder eine Kante von Hand ([[STATE-17]]) nach ihrem Text verglichen werden, sind `pi` und `x/pi` zwei Texte (`as_code`), denn dort kann `pi` etwas anderes meinen.
 
@@ -286,8 +286,9 @@ NO_CALLS.append(no_calls)
 
 def kept(node, taken):
     """The places under a form, counted from the form, where a word names no definition of a module: the field of a
-    record or of a payload, the name of an island, of its entries and of what stands after :from and :to, what a form
-    reads, a port, a target, and the word that begins a line of a states."""
+    record or of a payload, the name of an island, of its outputs and of what stands after :from and :to, what a form
+    reads, a port, a target, and the word that begins a line of a states. An input binds its name for the body (PORT-20)
+    and is written like every name that is bound."""
     if not is_call(node) or node.items[0].text in taken:
         return set()
     head, items = node.items[0].text, node.items
@@ -296,7 +297,7 @@ def kept(node, taken):
     if head == 'defenum':
         return {(i, j, 0) for i, c in enumerate(items) if is_call(c) for j, p in enumerate(c.items) if payload_part(p) is not p}
     if head == 'defisland':
-        return {(1,)} | {(i, j, 0) for i, j, e in island_entries(node)} | named_after(node, ':from', ':to')
+        return {(1,)} | {(i, j, 0) for i, j, e in island_entries(node) if text_of(node.items[i - 1]) == ':out'} | named_after(node, ':from', ':to')
     if head == 'states':                                 # to and back-to begin a line of a group (94-states)
         return {(i, j, 0) for i, g in enumerate(items) if i > 1 and isinstance(g, Seq) and not is_keyword(items[i - 1])
                 for j, line in enumerate(g.items) if is_form(line, 'to') or is_form(line, 'back-to')}
@@ -502,6 +503,8 @@ def in_one(text, trees, every=False):
             m.places.append((k,))
             names = in_names(s, m, program, forced)
             flat.append(placed(renamed(tree, (k,), *names, names_itself(tree)), (k,)))       # the name of a declaration stays (MOD-15)
+            binds = {(k, i, j, 0) for i, j, e in island_entries(tree)} if is_form(tree, 'defisland') else ()
+            forced[:] = [f for f in forced if f[1] not in binds]             # an input binds its name, whatever a module calls so (PORT-20)
             forced += [('E-NAME-07', place, w, m) for place, w in unique_words(tree, (k,), names[2])
                        if w in unique and w not in s.unique and not s.outside]
     out = Program(flat)
@@ -711,7 +714,7 @@ def own_words(m, form):
 
 ## Welche Namen ein Modul sieht
 
-Ein Wort, zu dem der Leser sich gemerkt hat, dass das Modul seinen Namen nicht sieht, meldet die Regel des Befunds nur, wo das Wort im Programm einen Namen eines Moduls meint: wo es kein `let`, kein Parameter und kein Muster bindet und keine solche Bindung meint ([[LET-08]]). Er steht an jeder solchen Stelle ([[FIND-05]]).
+Ein Wort, zu dem der Leser sich gemerkt hat, dass das Modul seinen Namen nicht sieht, meldet die Regel des Befunds nur, wo das Wort im Programm einen Namen eines Moduls meint: wo es kein `let`, kein Parameter, kein Muster und kein Eingang einer Island bindet und keine solche Bindung meint ([[LET-08]], [[PORT-20]]). Er steht an jeder solchen Stelle ([[FIND-05]]).
 
 ```python
 def defines(b, facts):
@@ -721,8 +724,8 @@ def defines(b, facts):
 
 
 def meant_here(place, word, facts):
-    """The word at this place means a name of a module: it names an island or a declaration, or no binding of the let,
-    of a parameter or of a pattern."""
+    """The word at this place means a name of a module: it names an island or a declaration, or it neither means nor is a name
+    that something binds there; a type and a case never do, whatever has their name (PORT-20)."""
     if names_unique(place, facts):
         return True
     use = next((u for u in facts.uses if u.path == place), None)
@@ -730,7 +733,7 @@ def meant_here(place, word, facts):
         return use.binding is None or defines(use.binding, facts)
     if small(word) and not is_prefixed(word):
         return False                                      # a type variable (TYPE-08) or the name of a method in an instance
-    return not any(b.name == word and b.place == place[:len(b.place)] and not defines(b, facts) for b in facts.bindings)
+    return not any(b.at is not None and lies_in(place, b.at) for b in facts.bindings)
 
 
 def names_unique(place, facts):
