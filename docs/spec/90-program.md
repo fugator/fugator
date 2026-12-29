@@ -38,15 +38,15 @@ def check(trees, size=None):
 
 def healed_by_a_name(facts, told, size):
     """Of these findings, each (code, line), those that came from a name with two definitions (TYPE-36): a repair takes them
-    away and brings no other, or none leaves them. What is wrong with a name itself stays. Where a repaired program stops
-    and this one does not, it says nothing."""
+    away and brings no other but hints, or none leaves them. What is wrong with a name itself stays. Where a repaired
+    program stops and this one does not, it says nothing."""
     taken, alone = [], []
     for named, gone in repairs(facts) if any(not code.startswith('E-NAME') for code, _ in told) else ():
         still, stops = said_there(facts, named, size)
         for there, lines in [(still, ())] + ([(left, gone[1]) for left, more in [said_there(facts, gone[0], size)]
                                               if left <= still and more <= stops] if gone else []):      # else something needs what is gone
             taken.append({(code, line) for code, line in told - there if not code.startswith('E-NAME') and line not in lines} if stops <= {*facts.undetermined} else set())
-            alone += [taken[-1]] if there <= told else []
+            alone += [taken[-1]] if all(code.startswith('W-') for code, _ in there - told) else []
     return set().union(*alone, set.intersection(*taken) if taken else ())
 
 
