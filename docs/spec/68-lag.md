@@ -134,7 +134,7 @@ def positive(text, zero=False):
 
 ## Was der Text nicht sagt
 
-![[NR-251]]
+![[NR-253]]
 
 ## Was das Modell weglässt
 

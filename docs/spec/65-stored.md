@@ -358,7 +358,7 @@ def run_versions(vs, text, ticks, size, last=None):
         s = restart(s, read(nxt.text), nxt.confirm) if nxt.kind == 'restart' else SWAPS[0](s, read(nxt.text), nxt.confirm)
         if tried and tried[0] != (s.islands is not before):
             if waited:
-                open_question('NR-251', 'ob ein Swap etwas verliert, das erst der letzte Tick davor anlegt')
+                open_question('NR-253', 'ob ein Swap etwas verliert, das erst der letzte Tick davor anlegt')
             not_modelled('lag-swaps', 'der zweite Swap einer Lücke hängt an einem Tick zwischen beiden')
 
 
