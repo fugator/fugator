@@ -122,7 +122,7 @@ Ebenso, wenn ein Name noch fehlt; dort hält der Prüfer ohnehin an:
 (output wand (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
 ```
 
-Was falsch geschrieben ist, gilt wie ein Loch ([[FIND-12]]). Auch hier ist noch offen, welcher Ausgang der erste wird, und keines der beiden `:rate` ist schon falsch: neben einem `output`, das nicht fertig dasteht, neben einem `let` ohne Wert und neben dem Aufruf eines `defop`, dem der Typ des Ergebnisses fehlt:
+Eine falsch geschriebene Form gilt wie ein Loch, und jeder Gebrauch des Namens, den sie nennt, auch ([[FIND-12]]). Auch hier ist noch offen, welcher Ausgang der erste wird, und keines der beiden `:rate` ist schon falsch: neben einem `output`, das nicht fertig dasteht, neben einem `let` ohne Wert und neben einem `defop`, dem der Typ des Ergebnisses fehlt, ob `main` ihn aufruft oder nur seinen Namen nennt:
 
 ```fuga clean open=signatures
 (Venue Foyer
@@ -146,6 +146,25 @@ Was falsch geschrieben ist, gilt wie ein Loch ([[FIND-12]]). Auch hier ist noch 
   (Output boden :display 2 :rate 30))
 (defop zeige [] (output wand (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0)))))
 (zeige)
+(output boden (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
+```
+
+```fuga finding=E-FORM-03@4
+(Venue Foyer
+  (Output wand :display 1 :rate 30)
+  (Output boden :display 2 :rate 30))
+(defop zeige [] (output wand (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0)))))
+zeige
+(output boden (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
+```
+
+Ein Aufruf mit falschen Argumenten ist keine falsch geschriebene Form. Aus ihm wird kein `output`, und der Befund steht:
+
+```fuga finding=E-GERAET-02@2,E-AUFRUF-01@4
+(Venue Foyer
+  (Output wand :display 1 :rate 30)
+  (Output boden :display 2 :rate 30))
+(sum)
 (output boden (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
 ```
 
@@ -217,10 +236,10 @@ def is_rate(written):
 
 def not_settled(facts):
     """The places where the text does not say yet what main computes: the holes, and what is like one (FIND-12), a form that
-    is not written as it must be, an output that is not, and a form that uses the name of a definition that is not."""
-    apart = facts.notes.get('apart', {})
-    used = [u.path[:-1] for u in facts.uses if u.binding is not None and u.binding.at is None and u.binding.place in apart]
-    return facts.notes.get('holes', []) + facts.notes.get('unread-outputs', []) + [node_at(facts, path) for path in [*apart, *used]]
+    is not written as it must be, an output that is not, and each call and each reading of the name of a definition that is not."""
+    apart, calls = facts.notes.get('apart', {}), {id(head): call for call, head in facts.notes.get('calls', [])}
+    used = [calls.get(id(u)) or node_at(facts, u.path) for u in facts.uses if u.binding is not None and u.binding.at is None and u.binding.place in apart]
+    return facts.notes.get('holes', []) + facts.notes.get('unread-outputs', []) + [node_at(facts, path) for path in apart] + used
 
 
 def may_write_first(facts):
