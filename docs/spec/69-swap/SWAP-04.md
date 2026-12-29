@@ -361,6 +361,48 @@ Tauschen zwei Module ihren Code, wandern beide Operatoren, und jeder nimmt seine
 (defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) (* 100 s))] n))
 ```
 
+Passen zu einem gewanderten Operator zwei der neuen Fassung und zu einem anderen nur einer davon, bekommt jeder einen, und beide zählen weiter. `(x/zaehler 1)` kann hier der aus `e` oder der aus `f` sein, denn `mal` in `a` ist dasselbe mit anderem Körper; `(y/zaehler 10)` ist nur der aus `f`:
+
+```fuga clean value=[1|10],[2|20],[3|30],[33|31],[63|32]
+(module haupt)
+(use b :as x)
+(use d :as y)
+[(x/zaehler 1) (y/zaehler 10)]
+;; ---
+(module a)
+(defop mal [(x Int)] -> Int (* 1 x))
+;; ---
+(module b)
+(use a)
+(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) (mal s))] n))
+;; ---
+(module c)
+(defop mal [(x Int)] -> Int (* 1 x))
+;; ---
+(module d)
+(use c)
+(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) (mal s))] n))
+;; === swap 3
+(module haupt)
+(use e :as x)
+(use f :as y)
+[(x/zaehler 10) (y/zaehler 1)]
+;; ---
+(module a)
+(defop mal [(x Int)] -> Int (* 3 x))
+;; ---
+(module e)
+(use a)
+(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) (mal s))] n))
+;; ---
+(module f)
+(use g)
+(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) (mal s))] n))
+;; ---
+(module g)
+(defop mal [(x Int)] -> Int (* 1 x))
+```
+
 „Sein Code ist unverändert, solange seine Namen dasselbe meinen“ (ebenda). In `b` steht `zaehler` mit demselben Text wie in `a`, aber `mal` meint dort ein anderes. Es ist ein anderer Operator, die Zelle ist verloren ([[SWAP-12]]), und ohne `confirm` lehnt der Swap ab:
 
 ```fuga clean value=1,2,3,4,5
@@ -495,9 +537,13 @@ def kin_of(a, b):
     here = {n for form in new.values() for n in names_given(form)}
     went = [(x, y) for x, y in same if (x, x) not in same and (y, y) not in same]
     into = [(x, y) for x, y in same if x not in here and (y, y) in same and [v for v, _ in same].count(x) == 1]
-    alike = went + into + [(y, y) for _, y in into]
-    called = {x: f'({min(w for v, w in alike if v == x)})' for x, _ in alike}
-    there = {y: min(called[v] for v, w in alike if w == y) for _, y in alike}
+    fits, there = {}, {}
+    for x, y in sorted(went + into + [(y, y) for _, y in into]):
+        fits.setdefault(x, []).append(y)
+    called = {x: f'({min(v for v in fits if fits[v] == fits[x])})' for x in fits}
+    for x in sorted(fits, key=lambda x: len(fits[x])):              # who has the fewest to choose from comes first
+        there |= {y: called[x] for y in [y for y in fits[x] if y not in there][:1]}
+    there = {y: called[x] for x in fits for y in fits[x]} | there
     return (called, there), ({x: name for x, name in called.items() if x not in here or (x, x) in same}, there)
 
 
