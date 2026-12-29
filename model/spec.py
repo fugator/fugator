@@ -45,9 +45,12 @@ Fenced blocks in chapters and in the notes a chapter embeds:
 A box `> [!missing] word` in a chapter names a part of the language the model does not
 contain yet; what follows it, up to the next box, embed or heading, belongs to it.
 
-    python model/spec.py check    [--vault DIR] [--with NOTE ...] [--sources DIR] [--no-drivers] [--no-examples] [-v]
+    python model/spec.py check    [--vault DIR] [--with NOTE ...] [--sources DIR] [--no-drivers] [--no-examples]
+                                  [--examples-in NOTE ...] [-v]
                                   --no-examples runs neither the examples nor the count of the lines they reach; the
                                   self-test uses it where a copy has the model code and examples of one it ran (ADR-0102)
+                                  --examples-in NOTE, once for each note, runs only the examples of these notes, in
+                                  seconds, and does not count which lines they reach (ADR-0185)
                                   --share FILE, once for each of the N files `share` wrote, takes what the drivers
                                   spread over the cores from there; exit code 2 where one is missing or what the
                                   drivers read has changed since (ADR-0142)
@@ -531,16 +534,13 @@ class Spec:
                     self.references.append((note, b.line + node.lineno - 1, node.func.id, node.args[pos].value))
 
     # ---- examples ----
-    def examples(self):
-        """The examples in the order they run: (note, block)."""
-        return [(note, b) for note in self.loaded for b in note.blocks if b.lang in ('pycon', 'fuga')]
+    def examples(self, only=()):
+        """The examples in the order they run, or those in the notes named: (note, block)."""
+        return [(note, b) for note in self.loaded for b in note.blocks if b.lang in ('pycon', 'fuga') and (not only or note.path.stem in only)]
 
     def run_example(self, note, b):
         """(verdict, detail) of one example."""
         return self.run_doctest(note, b) if b.lang == 'pycon' else self.run_fuga(b)
-
-    def run_examples(self):
-        return [(note, b) + self.run_example(note, b) for note, b in self.examples()]       # (note, block, verdict, detail)
 
     def run_doctest(self, note, b):
         mod = (note.home or note).module
@@ -962,8 +962,7 @@ class Spec:
         else:
             if self.share:
                 items = items[self.share[0] - 1::self.share[1]]
-            cores = len(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else os.cpu_count() or 1
-            n = min(cores, len(items), 61 if sys.platform == 'win32' else cores)    # Windows takes at most 61 processes
+            n = min(cores(), len(items), 61 if sys.platform == 'win32' else cores())    # Windows takes at most 61 processes
             if n <= 1 and not self.share:
                 return [json.loads(json.dumps(part(api, items)))]
             state = (self.digest, hashlib.sha256(Path(path).read_bytes()).hexdigest())
@@ -986,6 +985,11 @@ class Spec:
 
 class ShareCrashed(Exception):
     """A share of a driver crashed in its own process; the text is the line that process wrote about it."""
+
+
+def cores():
+    """How many cores this process may use."""
+    return len(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else os.cpu_count() or 1
 
 
 def driver_part(vault, overlays, path, name, items):
@@ -1139,10 +1143,41 @@ def traced_by_steps(spec, fn, names):
         sys.settrace(old)
 
 
-def checked(vault, overlays=()):
+def checked(vault, overlays=(), only=()):
+    """The loaded vault and (note, block, verdict, detail) of its examples, or of those in the notes named, in the order
+    they stand in, with the lines they reach counted. Where there are more cores than one, they split the notes with
+    examples among them, each in a process of its own that loads the vault itself; the examples of one note run in one
+    process, in their order."""
     spec = Spec(vault, overlays)
-    results = traced(spec, lambda: (spec.load(), spec.run_examples())[1])
-    return spec, results
+    traced(spec, spec.load)
+    chosen = spec.examples(only)
+    n = min(cores(), len({note.name for note, _ in chosen}), 61 if sys.platform == 'win32' else cores())    # Windows takes at most 61 processes
+    if n <= 1:
+        return spec, traced(spec, lambda: [(note, b) + spec.run_example(note, b) for note, b in chosen])
+    with ProcessPoolExecutor(n, mp_context=multiprocessing.get_context('spawn')) as pool:
+        done = list(pool.map(examples_part, [str(vault)] * n, [tuple(overlays)] * n, [tuple(only)] * n, range(n), [n] * n))
+    if any(seen != spec.digest for _, _, seen in done):
+        raise RuntimeError('the notes changed while their examples ran; run check again')
+    verdicts = {}
+    for found, executed, _ in done:
+        verdicts.update(found)
+        for path, lines in executed.items():
+            spec.executed.setdefault(path, set()).update(lines)
+    return spec, [(note, b) + verdicts[i] for i, (note, b) in enumerate(chosen)]
+
+
+def examples_part(vault, overlays, only, k, n):
+    """The verdicts on the examples of every n-th note with one, from the k-th on, by their place among all that run,
+    the lines they reach and what was read, in a process of its own (checked)."""
+    spec = Spec(vault, overlays)
+
+    def work():
+        spec.load()
+        chosen = spec.examples(only)
+        order = {name: i for i, name in enumerate(dict.fromkeys(note.name for note, _ in chosen))}
+        return {i: spec.run_example(note, b) for i, (note, b) in enumerate(chosen) if order[note.name] % n == k}
+
+    return with_room(traced, spec, work), {path: sorted(lines) for path, lines in spec.executed.items()}, spec.digest
 
 
 # ---- the instructions for agents ----------------------------------------------------------
@@ -1300,6 +1335,9 @@ def cmd_check(args):
     if args['no_examples'] and args['with']:
         print('--no-examples and --with do not go together: --with compares what the examples give')
         return 2
+    if args['examples_in'] and (args['no_examples'] or args['with']):
+        print('--examples-in goes neither with --no-examples nor with --with: it runs the examples of the notes it names, and no others')
+        return 2
     if args['share'] and args['with']:
         print('--share and --with do not go together: a share holds what the drivers give without a proposal')
         return 2
@@ -1311,7 +1349,11 @@ def cmd_check(args):
         spec, results = Spec(args['vault']), None
         spec.load()
     else:
-        spec, results = checked(args['vault'], args['with'])
+        spec, results = checked(args['vault'], args['with'], args['examples_in'])
+    missing = sorted(set(args['examples_in']) - {note.path.stem for note in spec.notes.values()})
+    if missing:
+        print('--examples-in names a note the vault does not have: ' + ', '.join(missing))
+        return 2
     spec.worked = worked
     replaced = spec.check_vault()
     rows = spec.register()
@@ -1334,7 +1376,9 @@ def cmd_check(args):
         if verdict != 'ok' or args['verbose']:
             print(f"  {verdict:8} {note.path.name}:{b.line} [{b.owner.ident if b.owner else '-'}] {detail}")
         ok = ok and verdict in ('ok', 'no expectation')
-    print('Examples: ' + (', '.join(f'{n} {v}' for v, n in sorted(tally.items())) if results is not None else 'not run (--no-examples)'))
+    named = f"only those in {', '.join(args['examples_in'])} (--examples-in)" if args['examples_in'] else ''
+    print('Examples: ' + (', '.join(([f'{n} {v}' for v, n in sorted(tally.items())] or ['none']) + [named] * bool(named)) if results is not None
+                          else 'not run (--no-examples)'))
     for e, notes in rows:
         for n in notes:
             ok = False
@@ -1352,10 +1396,11 @@ def cmd_check(args):
           'the others only their old source')
     sealed = [n for n in spec.notes.values() if n.type == 'decision' and n.status in SEALED]
     print(f"Seals: {sum(1 for n in sealed if n.meta.get('seal') == seal_of(n))} of {len(sealed)} decided decisions are sealed and unchanged")
-    holes = spec.uncovered(replaced) if results is not None else []
+    counted_all = results is not None and not named
+    holes = spec.uncovered(replaced) if counted_all else []
     total = sum(len(v) for v in spec.executable.values())
-    print(f'Code: {total} lines, ' + (f'{sum(len(l) for _, _, l in holes)} of them reached by no example' if results is not None
-                                      else 'which of them the examples reach is not counted (--no-examples)'))
+    print(f'Code: {total} lines, ' + (f'{sum(len(l) for _, _, l in holes)} of them reached by no example' if counted_all else
+                                      f"which of them the examples reach is not counted ({'--examples-in' if named else '--no-examples'})"))
     for note, ident, lines in holes:
         ok = False
         print(f"  UNREACHED {note.path.name} [{ident}] line {', '.join(map(str, lines))}")
@@ -1445,7 +1490,7 @@ def cmd_queue(args):
 
 
 def cmd_register(args):
-    spec, _ = checked(args['vault'], args['with'])
+    spec = Spec(args['vault'], args['with']).load()    # the table shows nothing an example gives, so none runs
     print('| id | kind | title | chapter | source | decisions | diagnostic |')
     print('| --- | --- | --- | --- | --- | --- | --- |')
     for e, _ in spec.register():
@@ -1985,12 +2030,20 @@ def cmd_risk(args):
 
 
 INPUTS = ('model code and examples', 'small programs', 'corpus', 'expectations', 'tools')
+UNREAD = ('model/selftest.py', 'model/mcp_server.py')    # under model/, but neither the drivers nor mutation.py nor a verdict reads them (ADR-0185)
+
+
+def tool_files(root):
+    """The files under model/ which the drivers, mutation.py and the verdicts of risk read, by their path."""
+    return {path.relative_to(root).as_posix(): path.read_bytes().replace(b'\r\n', b'\n') for path in sorted((root / 'model').rglob('*'))
+            if path.is_file() and '__pycache__' not in path.parts and path.relative_to(root).as_posix() not in UNREAD}
 
 
 def inputs(vault):
     """What the drivers, mutation.py and the verdicts of risk read, as one sum per part (ADR-0101): every block of
     python, pycon or fuga of every note with its attributes, and what each chapter needs and embeds; every block
-    small; the files of the corpus; the expectations of decided decisions; every file under model/ beside the vault.
+    small; the files of the corpus; the expectations of decided decisions; every file under model/ beside the vault but
+    those in UNREAD.
     The wording, the status and every other line of a note are not in it, nor are the notes without such blocks:
     neither the model nor a driver reads them."""
     spec = Spec(vault)
@@ -2016,8 +2069,8 @@ def inputs(vault):
         for path in sorted(p for p in (home / folder).rglob('*') if p.is_file()):
             add('corpus', path.relative_to(home).as_posix(), path.read_bytes().replace(b'\r\n', b'\n'))
     add('expectations', sorted(spec.expectations().items()))
-    for path in sorted(p for p in (root / 'model').rglob('*') if p.is_file() and '__pycache__' not in p.parts):
-        add('tools', path.relative_to(root).as_posix(), path.read_bytes().replace(b'\r\n', b'\n'))
+    for rel, content in tool_files(root).items():
+        add('tools', rel, content)
     return {part: s.hexdigest() for part, s in sums.items()}
 
 
@@ -2067,7 +2120,7 @@ def with_room(fn, *args):
 
 def main(argv):
     cmd = argv[1] if len(argv) > 1 and not argv[1].startswith('-') else 'check'
-    valued = ('--vault', '--drivers', '--sources', '--with', '--ticks', '--base', '--examples-of', '--share')    # each takes the word after it
+    valued = ('--vault', '--drivers', '--sources', '--with', '--ticks', '--base', '--examples-of', '--examples-in', '--share')    # each takes the word after it
     switches = valued + ('--no-verdicts', '--no-drivers', '--no-examples', '-v')    # only these: a program may begin with -
 
     def option(name, default):
@@ -2079,6 +2132,7 @@ def main(argv):
             'sources': option('--sources', str(Path(vault) / 'brainstorming')),
             'with': [argv[i + 1] for i, a in enumerate(argv) if a == '--with'],
             'share': [argv[i + 1] for i, a in enumerate(argv) if a == '--share'],
+            'examples_in': [argv[i + 1] for i, a in enumerate(argv) if a == '--examples-in'],
             'names': [a for i, a in enumerate(argv) if i >= 2 and i not in taken and a not in switches],
             'ticks': option('--ticks', '4'), 'base': option('--base', ''), 'examples_of': option('--examples-of', ''),
             'no_verdicts': '--no-verdicts' in argv,
