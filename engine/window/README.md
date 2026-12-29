@@ -152,9 +152,11 @@ are chosen moves all of them. A click beside the nodes and Escape let all go.
 
 Delete or Backspace over the graph, or the button "delete" below it, takes what is chosen out of the text, and a hole
 `_` stays where it was read. What stood in a node without a name of its own, and is not chosen, stays as a node that
-nobody reads; what lies in a region goes with it. With Ctrl, or the button "take out", what comes in at the first wire
-of a node goes on to where the node was read. A definition or a declaration goes only where nothing in the program reads
-it any more, else the line below says what is read. In an open `states` or `Timeline` the keys take away only the part
+nobody reads; what lies in a region goes with it, and so do an effect, a `fn` and the steps of a `sequence` that stand
+in it. With Ctrl, or the button "take out", what comes in at the first wire of a node goes on to where the node was
+read; an effect gives nothing, and only goes. A definition or a declaration goes only where nothing in the program needs
+it any more, else the line below says what is read, or which error the program would have. A branch of a `match` and a
+method are parts of their form and go only with it. In an open `states` or `Timeline` the keys take away only the part
 that is chosen there, and the node itself once one has chosen it by its head.
 
 Ctrl+C copies what is chosen, or the button "copy", and Ctrl+X takes it out besides. Ctrl+V puts it in where the pointer
@@ -177,8 +179,10 @@ Two clicks on a value in a node, on an open input `_`, or on a node that is itse
 one types something else: a number, a name, or a whole expression. It goes into the text with Enter, or as soon as one
 presses something else, and Escape leaves it as it was; a field that one leaves empty gives a hole. What is no
 expression is red, and nothing is written. In the same way two clicks on the name of a node, or on the head of a
-definition, an island or a declaration, open a field for another name, which then stands wherever the program reads it.
-What goes over several lines is typed in the text, and so is all that stands in a declaration.
+definition, an island or a declaration, open a field for another name, which then stands wherever the file reads it.
+Where another file of the program reads it, too, nothing is written, and the line below says so: "rename" in the text
+area writes several files at once. What goes over several lines is typed in the text, and so is a comment and all that
+stands in a declaration.
 
 One draws a wire from a pin to another one, in either direction, or lets go of it on a value that stands in a node, or
 on the node itself, where it goes to the first input that is open or is one more, as with `+`. Where a wire goes in

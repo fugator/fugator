@@ -630,6 +630,7 @@ impl Draft<'_, '_> {
         let stage = self.is_a_stage(node);
         let through = match through {
             None => None,
+            Some(_) if self.is_an_effect(self.whole(node)) => return Err(Refusal::Effect),
             // The first input of a stage is the value before it.
             Some(1) if stage => {
                 return self.delete_stage(node, children.get(1..).unwrap_or(&[]));
@@ -668,17 +669,34 @@ impl Draft<'_, '_> {
         Ok(())
     }
 
-    /// Keeps the nodes nested in one that goes. A function without a name is there only for the call it is given to, and an
-    /// effect only for the body that it stands in.
+    /// Keeps the nodes nested in one that goes. A function without a name is there only for the call it is given to, an
+    /// effect only for the body that it stands in, and a step only for its `sequence` (STEP-05).
     fn leave(&mut self, inputs: &[usize]) -> Result<(), Refusal> {
         for &child in inputs {
-            let is_its_own =
-                self.meanings.form(child) == Some("fn") || self.is_an_effect(self.whole(child));
+            let is_its_own = self.meanings.form(child) == Some("fn")
+                || self.is_an_effect(self.whole(child))
+                || self.is_a_step(child);
             if !is_its_own && self.holds_a_node(child) && self.meanings.slot(child) == Slot::Value {
                 self.name(child, None, None)?;
             }
         }
         Ok(())
+    }
+
+    /// Whether an expression is a step of a `sequence`, which can stand nowhere else.
+    fn is_a_step(&self, node: usize) -> bool {
+        let waits = self.meanings.form(node);
+        if let Some("wait" | "wait-for" | "stay" | "repeat" | "together") = waits {
+            return true;
+        }
+        let Some(around) = self.tree.around(node) else {
+            return false;
+        };
+        let before = self.tree.children(around)[self.tree.number(node).max(1) - 1];
+        // Behind `:times` stands a value.
+        let is_a_value = self.tree.keyword(before).is_some();
+        let holds = self.meanings.form(around);
+        matches!(holds, Some("sequence" | "repeat" | "together")) && !is_a_value
     }
 
     /// Takes a stage out of its chain.

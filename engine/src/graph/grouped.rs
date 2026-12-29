@@ -8,7 +8,7 @@ use std::ops::Range;
 
 use super::hand::{Module, module, written};
 use super::{End, Graph, Kind, Node, Wire};
-use crate::edit::{self, Beside, Called, Change, Gesture, Place, Refusal, change_at};
+use crate::edit::{self, Beside, Called, Change, Gesture, Place, Refusal, change_at, new_error};
 use crate::leaf;
 use crate::unfinished::Expected;
 use crate::{Finding, Program, findings_and_types, named};
@@ -429,14 +429,9 @@ fn beside(
     let (Some(before), Some(after)) = (named(before), after) else {
         return Ok(vec![Beside::Unknown]);
     };
-    let errors = before.findings.iter().filter(|of| of.is_error());
-    let again = errors.clone().filter(is_twice);
-    let mut known: Vec<&str> = errors.chain(again).map(|of| &*of.code).collect();
-    for of in after.findings.iter().filter(|of| of.is_error()) {
-        match known.iter().position(|code| *code == of.code) {
-            Some(at) => drop(known.swap_remove(at)),
-            None => return Err(Refusal::Finds(of.code.clone())),
-        }
+    let again = before.errors().filter(is_twice);
+    if let Some(of) = new_error(before.errors().chain(again), &after) {
+        return Err(Refusal::Finds(of.code.clone()));
     }
     if after.is_open && !before.is_open {
         return Ok(vec![Beside::Unknown]);

@@ -1,56 +1,219 @@
-//! Takes a form on the top level out of a program.
+//! Takes forms on the top level out of a program.
 
+use std::collections::BTreeSet;
 use std::ops::Range;
 
+use super::everywhere::{Given, What};
 use super::{Change, Refusal, Splice};
 use crate::block;
 use crate::lexed::{Sort, pieces};
-use crate::links::links;
+use crate::links::{Link, links};
+use crate::meaning::defines_an_operator;
 use crate::module::without_fields;
-use crate::read;
+use crate::read::{self, Tree};
+use crate::{Finding, Named, Program, named};
 
 /// The forms of which no name says who would miss them.
 const STAY: [&str; 3] = ["module", "use", "instance"];
 
-/// Takes the form that stands at these bytes out of a program: a definition, an island or a declaration of which nothing
-/// else in the program reads a name. What is said beside it goes with it: a comment behind it, and those in the lines
-/// directly above, unless the file begins with them.
-pub fn without(text: &str, form: &Range<usize>) -> Result<Change, Refusal> {
+/// The one of which only the checker says it.
+const DERIVE: &str = "derive";
+
+/// Takes the forms that stand at these bytes out of a program, all at once: definitions, islands and declarations of which
+/// nothing that stays reads a name. What only types know, as which `defop` of `+` a call takes, the checker is asked for: it
+/// has to find no error that it did not find before. What is said beside a form goes with it: a comment behind it, and those
+/// in the lines directly above, unless the file begins with them.
+pub fn without(text: &str, forms: &[Range<usize>]) -> Result<Change, Refusal> {
     if !matches!(block::versions(text), Ok(None)) {
         return Err(Refusal::Several);
     }
     let tree = read::read(text).map_err(|_| Refusal::Unread)?;
-    let mut tops = tree.tops().iter().copied();
-    let top = tops.find(|&top| tree.nodes()[top].range() == *form);
-    let head = top.and_then(|top| tree.head(top)).ok_or(Refusal::Place)?;
-    if STAY.contains(&head) {
+    let mut tops = Vec::new();
+    for form in forms {
+        let is_it = |&top: &usize| tree.nodes()[top].range() == *form;
+        let top = tree.tops().iter().copied().find(is_it);
+        let top = top.filter(|&top| tree.head(top).is_some());
+        tops.push(top.ok_or(Refusal::Place)?);
+    }
+    tops.sort_unstable();
+    tops.dedup();
+    let heads: Vec<&str> = tops.iter().filter_map(|&top| tree.head(top)).collect();
+    if let Some(head) = heads.iter().find(|head| STAY.contains(head)) {
         return Err(Refusal::Stays(head.to_string()));
     }
     let links = links(text).ok_or(Refusal::Unread)?;
-    let is_in = |of: &Range<usize>| form.contains(&of.start);
-    let given = links.iter().filter(|link| is_in(&link.to));
-    if let Some(link) = given.clone().find(|link| !is_in(&link.at)) {
-        return Err(Refusal::Read(text[link.at.clone()].to_string()));
-    }
-    let names: Vec<&str> = given.map(|link| &text[link.to.clone()]).collect();
-    for (_, said) in block::said_in_a_script(text) {
-        for (piece, sort) in pieces(said) {
-            let word = without_fields(&said[piece]);
-            if !matches!(sort, Sort::Comment | Sort::String) && names.contains(&word) {
-                return Err(Refusal::Read(word.to_string()));
-            }
-        }
-    }
-    let range = with_what_is_said(text, form);
-    let gone = Splice {
-        range,
-        text: String::new(),
+    let gone = Gone {
+        text,
+        tree: &tree,
+        links: &links,
+        tops,
     };
-    Ok(Change::replacing(text, vec![gone]))
+    gone.is_not_read()?;
+    let comments = read::comments(text, &tree);
+    let comments = comments.into_iter().map(|of| of.start).collect();
+    let mut splices: Vec<Splice> = Vec::new();
+    for &top in &gone.tops {
+        let range = with_what_is_said(text, &tree.nodes()[top].range(), &comments);
+        // What stands between two of them goes with the first.
+        let start = splices.last().map_or(0, |of| of.range.end).max(range.start);
+        splices.push(Splice {
+            range: start..range.end.max(start),
+            text: String::new(),
+        });
+    }
+    let change = Change::replacing(text, splices);
+    let known = |text: &str| named(&Program::new(text));
+    let (before, after) = (known(text), known(&change.text));
+    if let (Some(before), Some(after)) = (&before, &after)
+        && let Some(of) = new_error(before.errors(), after)
+    {
+        return Err(Refusal::Finds(of.code.clone()));
+    }
+    // An error that stands there, a hole or what the engine does not know can hide one.
+    let is_sure = |of: &Named| !of.is_open && of.errors().next().is_none();
+    if !before.as_ref().is_some_and(is_sure) || !after.as_ref().is_some_and(is_sure) {
+        if heads.contains(&DERIVE) {
+            return Err(Refusal::Stays(DERIVE.to_string()));
+        }
+        gone.is_nowhere_named()?;
+    }
+    Ok(change)
 }
 
-/// The bytes of a form with its comments and the end of its line, and with the empty lines behind it, if one stands before it.
-fn with_what_is_said(text: &str, form: &Range<usize>) -> Range<usize> {
+/// The first error that a program has beyond these.
+pub(crate) fn new_error<'f>(
+    before: impl Iterator<Item = &'f Finding>,
+    after: &'f Named,
+) -> Option<&'f Finding> {
+    let mut known: Vec<&str> = before.map(|of| &*of.code).collect();
+    after.errors().find(|of| {
+        let at = known.iter().position(|code| *code == of.code);
+        at.map(|at| known.swap_remove(at)).is_none()
+    })
+}
+
+/// Forms that are to go, and the program in which they stand.
+struct Gone<'g, 't> {
+    text: &'t str,
+    tree: &'g Tree<'t>,
+    links: &'g [Link],
+    /// In the order of the text.
+    tops: Vec<usize>,
+}
+
+impl<'t> Gone<'_, 't> {
+    fn holds(&self, of: &Range<usize>) -> bool {
+        let mut tops = self.tops.iter();
+        tops.any(|&top| self.tree.nodes()[top].range().contains(&of.start))
+    }
+
+    /// Refuses where a word that stays means a name that one of them gives, or where a line of a script says one.
+    fn is_not_read(&self) -> Result<(), Refusal> {
+        let given = self.links.iter().filter(|link| self.holds(&link.to));
+        if let Some(link) = given.clone().find(|link| !self.holds(&link.at)) {
+            return Err(Refusal::Read(self.text[link.at.clone()].to_string()));
+        }
+        let names: BTreeSet<&str> = given.map(|link| &self.text[link.to.clone()]).collect();
+        for (_, said) in block::said_in_a_script(self.text) {
+            for (piece, sort) in pieces(said) {
+                let word = without_fields(&said[piece]);
+                if !matches!(sort, Sort::Comment | Sort::String) && names.contains(word) {
+                    return Err(Refusal::Read(word.to_string()));
+                }
+            }
+        }
+        // Of several definitions of one name types say which a call takes, and without one of them it can take another.
+        for &top in &self.tops {
+            let Some((_, name)) = self.definition(top) else {
+                continue;
+            };
+            let mut others = self.tree.tops().iter();
+            let has_another = others.any(|&other| {
+                !self.tops.contains(&other)
+                    && self.module(other) == self.module(top)
+                    && self.definition(other).is_some_and(|(_, of)| of == name)
+            });
+            if has_another && self.is_named(name) {
+                return Err(Refusal::Read(name.to_string()));
+            }
+        }
+        Ok(())
+    }
+
+    /// The name of a definition, and its node.
+    fn definition(&self, top: usize) -> Option<(usize, &'t str)> {
+        self.tree
+            .head(top)
+            .filter(|head| defines_an_operator(head))?;
+        let node = *self.tree.children(top).get(1)?;
+        Some((node, self.tree.leaf(node)?))
+    }
+
+    /// Which of the forms with the head `module` stands before a form.
+    fn module(&self, top: usize) -> Option<usize> {
+        let tops = self.tree.tops().iter().copied();
+        let before = tops.take_while(|&of| of <= top);
+        before
+            .filter(|&of| self.tree.head(of) == Some("module"))
+            .last()
+    }
+
+    /// Whether a word that stays can mean a definition of this name: one that leads to another one of them, or nowhere.
+    fn is_named(&self, name: &str) -> bool {
+        let tops = self.tree.tops().iter();
+        let given = tops.filter_map(|&top| self.definition(top));
+        let given: BTreeSet<usize> = given
+            .map(|(node, _)| self.tree.nodes()[node].range().start)
+            .collect();
+        let mut words = self.words(name).filter(|at| !given.contains(at));
+        words.any(|at| {
+            let link = self.links.iter().find(|link| link.at.start == at);
+            link.is_none_or(|link| given.contains(&link.to.start))
+        })
+    }
+
+    /// Refuses where a word that stays has a name that one of them gives, and nothing says what it means.
+    fn is_nowhere_named(&self) -> Result<(), Refusal> {
+        let given = self.links.iter().filter(|link| link.at == link.to);
+        let given = given.filter(|link| self.holds(&link.at));
+        let given = given.filter(|link| {
+            let of = Given::of(self.text, self.tree, self.links, link.at.start);
+            of.is_some_and(|of| matches!(of.what(), What::Whole | What::Entry(_) | What::Cue(_)))
+        });
+        let mut names: BTreeSet<&str> = given.map(|link| &self.text[link.at.clone()]).collect();
+        let tops = self.tops.iter();
+        names.extend(tops.filter_map(|&top| Some(self.definition(top)?.1)));
+        let links: BTreeSet<usize> = self.links.iter().map(|link| link.at.start).collect();
+        let is_open = |name: &&str| self.words(name).any(|at| !links.contains(&at));
+        match names.into_iter().find(is_open) {
+            Some(name) => Err(Refusal::Read(name.to_string())),
+            None => Ok(()),
+        }
+    }
+
+    /// Where this name begins in the words that stay.
+    fn words<'n>(&'n self, name: &'n str) -> impl Iterator<Item = usize> + 'n {
+        let pieces = pieces(self.text).into_iter();
+        let words = pieces
+            .filter(|(of, sort)| !matches!(sort, Sort::Comment | Sort::String) && !self.holds(of));
+        words.filter_map(move |(of, _)| {
+            let word = &self.text[of.clone()];
+            if word == name {
+                return Some(of.start);
+            }
+            let mut at = of.start;
+            word.split(['.', '/', ':']).find_map(|part| {
+                let begins = at;
+                at += part.len() + 1;
+                (part == name).then_some(begins)
+            })
+        })
+    }
+}
+
+/// The bytes of a form with its comments, of which it says where they begin, and with the end of its line, and with the
+/// empty lines behind it, if one stands before it.
+fn with_what_is_said(text: &str, form: &Range<usize>, comments: &BTreeSet<usize>) -> Range<usize> {
     let line = |at: usize| text[..at].rfind('\n').map_or(0, |end| end + 1);
     let is_blank = |of: &str| of.trim().is_empty();
     let begins = line(form.start);
@@ -71,7 +234,8 @@ fn with_what_is_said(text: &str, form: &Range<usize>) -> Range<usize> {
     while start > 0 {
         let above = line(start - 1);
         let said = &text[above..start];
-        if !said.trim_start().starts_with(';') || block::divides(said) {
+        let is_of_it = comments.contains(&(above + said.len() - said.trim_start().len()));
+        if !is_of_it || block::divides(said) || block::is_of_a_script(said) {
             break;
         }
         start = above;

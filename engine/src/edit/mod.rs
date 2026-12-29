@@ -38,6 +38,7 @@ pub use clip::Clip;
 pub use everywhere::{Beside, Renamed, everywhere, places};
 pub(crate) use gestures::declared;
 pub(crate) use gestures::{Called, called, read_by_these};
+pub(crate) use without::new_error;
 pub use without::without;
 
 /// The place of a node in the tree of the text.

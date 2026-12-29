@@ -159,7 +159,7 @@ impl<'l> Roots<'l> {
 
 /// What a place of a program gives its name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum What<'t> {
+pub(super) enum What<'t> {
     /// A definition or a declaration on the top level, a case, a method or a preset.
     Whole,
     /// An input or an output of the island or the declaration of this name.
@@ -182,7 +182,7 @@ enum Left {
 }
 
 /// A name that a program gives at a place, and the program.
-struct Given<'g, 't> {
+pub(super) struct Given<'g, 't> {
     text: &'t str,
     tree: &'g Tree<'t>,
     links: &'g [Link],
@@ -194,7 +194,7 @@ struct Given<'g, 't> {
 
 impl<'g, 't> Given<'g, 't> {
     /// What the name at this place of the text means.
-    fn of(
+    pub(super) fn of(
         text: &'t str,
         tree: &'g Tree<'t>,
         links: &'g [Link],
@@ -235,7 +235,7 @@ impl<'g, 't> Given<'g, 't> {
             .unwrap_or_default()
     }
 
-    fn what(&self) -> What<'t> {
+    pub(super) fn what(&self) -> What<'t> {
         let (tree, form) = (self.tree, self.form());
         let Some(around) = tree.around(self.node) else {
             return What::Within;

@@ -122,7 +122,10 @@ impl Drawn {
         };
         let size = size.max(LETTERS);
         let height = size + 7.0;
-        let place = match self.named_at(typing.field.range()) {
+        // The lower edge of a node that holds others, or a diagram, is far from its name.
+        let is_small = |&node: &usize| !graph.nodes[node].region && !graph.nodes[node].is_open;
+        let node = self.named_at(typing.field.range());
+        let place = match node.filter(is_small) {
             Some(node) => {
                 let node = brush.rect(&seen.boxes[node]);
                 let y = node.max.y - height - (scale * FREE).max(4.0);
@@ -143,6 +146,10 @@ impl Sheet {
     /// A piece of the text gets a field in which one types it anew.
     pub(super) fn has_a_field(&mut self, field: Field) {
         let Some(Ok(drawn)) = &self.drawn else { return };
+        if drawn.version != self.written.version() {
+            // In the text stands something else by now than one has clicked on.
+            return;
+        }
         let text = drawn.project.written();
         if text[field.range().clone()].contains('\n') {
             self.refused = Some(LINES.to_string());
@@ -162,6 +169,8 @@ impl Sheet {
             }
             Typed::Text { typed, is_entered } => (typed, is_entered),
         };
+        // What was refused before is another matter.
+        self.refused = None;
         let (Some(mut typing), Some(Ok(drawn))) = (self.typing.take(), &self.drawn) else {
             return;
         };

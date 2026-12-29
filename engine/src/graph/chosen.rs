@@ -10,9 +10,11 @@ use crate::edit::{Change, Clip, Gesture, Refusal, without};
 
 impl Graph {
     /// Whether one can choose a node with others: not `main`, which is only where the others stand, nor a line that
-    /// divides the text.
+    /// divides the text, nor what is a part of its form, as a branch of a `match` and a method are.
     pub fn is_one_to_choose(&self, node: usize) -> bool {
-        !matches!(self.nodes[node].kind, Kind::Main | Kind::Divider)
+        let of = &self.nodes[node];
+        let is_a_method = of.kind == Kind::Definition && of.parent.is_some();
+        !matches!(of.kind, Kind::Main | Kind::Divider | Kind::Branch) && !is_a_method
     }
 
     /// Copies these nodes, and says which node each copy is of. What stands in the text of one, or lies in it, goes with it.
@@ -62,7 +64,7 @@ impl Graph {
         let of = |node: &usize| &self.nodes[*node];
         let is_on_the_sheet = |node: &usize| of(node).parent.is_none();
         let all: BTreeSet<usize> = nodes.iter().copied().collect();
-        let (mut forms, mut inner): (Vec<usize>, Vec<usize>) =
+        let (forms, mut inner): (Vec<usize>, Vec<usize>) =
             all.into_iter().partition(is_on_the_sheet);
         // What lies in a form that goes does so, too.
         let is_in_one = |node: &usize| {
@@ -73,7 +75,6 @@ impl Graph {
         // The last first, and what is nested in another one before that.
         let from_the_end = |node: &usize| (Reverse(of(node).range.start), of(node).range.end);
         inner.sort_by_key(from_the_end);
-        forms.sort_by_key(from_the_end);
         let mut change = Change::none(text);
         for node in inner {
             let Some(at) = now(&change, &of(&node).range) else {
@@ -82,24 +83,11 @@ impl Graph {
             let next = self.goes(node, &change, &at, goes_on)?;
             change = change.then(next);
         }
-        // One can be read by another one that goes, too.
-        while !forms.is_empty() {
-            let mut left = Vec::new();
-            let mut why = None;
-            for &node in &forms {
-                let at = now(&change, &of(&node).range).ok_or(Refusal::Place)?;
-                match without(&change.text, &at) {
-                    Ok(next) => change = change.then(next),
-                    Err(refusal) => {
-                        why = why.or(Some(refusal));
-                        left.push(node);
-                    }
-                }
-            }
-            if let Some(why) = why.filter(|_| left.len() == forms.len()) {
-                return Err(why);
-            }
-            forms = left;
+        if !forms.is_empty() {
+            let places = forms.iter().map(|node| now(&change, &of(node).range));
+            let places = places.collect::<Option<Vec<_>>>().ok_or(Refusal::Place)?;
+            let next = without(&change.text, &places)?;
+            change = change.then(next);
         }
         Ok(change)
     }
