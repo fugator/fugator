@@ -3,6 +3,7 @@
 
 use std::ops::ControlFlow;
 use std::sync::Arc;
+use std::time::Duration;
 
 use fugator::glance::{Glance, Looked, Many};
 use fugator::graph::drawing::Mark;
@@ -215,6 +216,10 @@ fn a_show_is_only_read() {
             for of in show {
                 let same = all.iter().find(|all| all.at == of.at);
                 let same = same.unwrap_or_else(|| panic!("{of:?} in {text}"));
+                if of.more {
+                    assert!(same.places >= of.places, "{same:?} {of:?} in {text}");
+                    continue;
+                }
                 assert_eq!(same.places, of.places, "{same:?} {of:?} in {text}");
                 let is_a_pulse = matches!(same.gives, Some(Glance::Value(Value::Bool(_))));
                 assert!(
@@ -247,7 +252,11 @@ fn a_branch_that_does_not_run_rests() {
             assert!(looked.gives.is_some());
             if let Some(rests) = looked.rests {
                 let ticks = (rests.as_secs_f64() * 60.0).round() as usize;
-                assert_eq!(ticks, tick - 18, "{looked:?} in {text}");
+                // It is known of the ticks that were looked at, ten in a second.
+                assert!(
+                    (tick - 18..tick - 12).contains(&ticks),
+                    "{looked:?} in {text}"
+                );
                 assert!(rested.is_none_or(|before| before < rests));
                 rested = Some(rests);
             }
@@ -352,6 +361,7 @@ fn a_number_is_short_and_near() {
         let looked = Looked {
             at: 0..1,
             places: 1,
+            more: false,
             gives: Some(Glance::Value(Value::Float(x))),
             range: None,
             lacks: None,
@@ -403,4 +413,188 @@ fn a_stage_gives_what_its_call_does() {
         };
         assert!(of("(* 2)").is_some() && of("(+ late)").is_some() && of("(twice)").is_some());
     }
+}
+
+/// Each look at this expression, with its tick.
+fn looks_at<'l>(looks: &'l Looks, text: &str, expression: &str) -> Vec<(usize, &'l Looked)> {
+    let found = looks.anew();
+    found
+        .filter_map(|(tick, seen)| Some((tick, at(text, expression, seen)?)))
+        .collect()
+}
+
+/// Beginning to look ends no program that goes on without: what is computed once more for it counts towards no limit.
+#[test]
+fn a_look_ends_no_program() {
+    let deep = |k: usize| format!("(if (< n {}) 0 (deep {}))", 5 * k + 5, 900 + k);
+    let calls: Vec<String> = (0..5).map(deep).collect();
+    let text = format!(
+        "(defop deep [(k Int)] -> Int (if (< k 1) 0 (+ 1 (deep (- k 1)))))
+         (let [n (+ (prev n 0) 1)] (+ {}))",
+        calls.join(" ")
+    );
+    let unseen = plays(&text, None);
+    for from in [0, 14, 40] {
+        let seen = plays_from(&text, Some(Mode::Develop), from);
+        assert_eq!(seen.ticks, unseen.ticks);
+        let (_, last) = seen.anew().last().expect("a look");
+        assert!(at(&text, "(deep 904)", last).is_some());
+    }
+}
+
+/// What an operator computes for calls that stand, for some that are computed and for others that nobody needs any more is
+/// told apart: only the places are counted that the value of the program hangs on.
+#[test]
+fn only_what_is_needed_counts() {
+    let sums = |second: &str, last: &str| {
+        format!(
+            "(defop sq [(x Int)] -> Int (* x x))
+             (let [n (+ (prev n 0) 1) k (if (< n 10) 0 1)
+                   a (fold 0 (range (+ 3 k)) (fn [s x] (+ s (sq x))))
+                   b {second}]
+               {last})"
+        )
+    };
+    let gone = "(if (< n 11) (fold 0 (range 3) (fn [s x] (+ s (sq (+ x 100 n))))) 0)";
+    let runs = "(fold 0 (range 2) (fn [s x] (+ s (sq (+ x n)))))";
+    for last in ["(+ a b)", "(+ b a)"] {
+        for from in [0, 25] {
+            let text = sums(gone, last);
+            let seen = plays_from(&text, Some(Mode::Develop), from);
+            let looks = looks_at(&seen, &text, "(* x x)");
+            assert!(looks.iter().any(|(tick, _)| *tick > 40));
+            for (tick, of) in looks.iter().filter(|(tick, _)| *tick > 12) {
+                assert_eq!((of.places, of.more), (4, false), "{tick}: {of:?}");
+                assert_eq!(of.range, Some([0.0, 9.0]), "{tick}: {of:?}");
+            }
+            let text = sums(runs, last);
+            let seen = plays_from(&text, Some(Mode::Develop), from);
+            for (tick, of) in looks_at(&seen, &text, "(* x x)") {
+                let of_a = if tick < 9 { 3 } else { 4 };
+                assert_eq!((of.places, of.more), (of_a + 2, false), "{tick}: {of:?}");
+                let n = tick as f64 + 1.0;
+                assert_eq!(
+                    of.range,
+                    Some([0.0, (n + 1.0) * (n + 1.0)]),
+                    "{tick}: {of:?}"
+                );
+            }
+        }
+    }
+}
+
+/// Where some elements stand and others are computed one sees all of them, or that there may be more.
+#[test]
+fn elements_that_stand_are_not_forgotten() {
+    for m in ["(if (= x 0) n (* x 3000))", "(if (= x 3) late x)", "x"] {
+        for body in ["s", "(if (< x 2) (+ s 1) (- s 1))"] {
+            let each = format!("(let [m {m} s (sum (range (+ m 1)))] {body})");
+            let text = counting(&format!("(sum (for-each [x (range 5)] {each}))"));
+            for mode in [Mode::Develop, Mode::Show] {
+                for (tick, of) in looks_at(&plays(&text, Some(mode)), &text, "(+ m 1)") {
+                    let is_all = of.places == 5 && !of.more;
+                    assert!(is_all || of.more, "{mode:?} {tick}: {of:?} in {text}");
+                    assert_eq!(of.rests, None, "{mode:?} {tick}: {of:?} in {text}");
+                    assert!(is_all || mode == Mode::Show, "{tick}: {of:?} in {text}");
+                }
+            }
+        }
+    }
+}
+
+/// Events are seen that came between two looks, also in a show, and the last of them is the one that came last.
+#[test]
+fn events_are_seen_that_came_between_two_looks() {
+    let text = "\
+(defisland a :tick 60
+  :out [(e (Events Int))]
+  (let [n (+ (prev n 0) 1)]
+    (when (= (mod n 7) 0) (for-each [i (range 12)] (send i -> e)))))
+(count (port a e))";
+    for mode in [Mode::Develop, Mode::Show] {
+        let mut ago = Vec::new();
+        for (tick, of) in looks_at(&plays(text, Some(mode)), text, "(port a e)") {
+            let Some((Glance::Many(Many::Events, 12, last), since)) = &of.came else {
+                assert!(tick < 14 && of.came.is_none(), "{mode:?} {tick}: {of:?}");
+                continue;
+            };
+            assert_eq!(last.last(), Some(&Glance::Value(Value::Int(11))), "{of:?}");
+            assert!(since.as_secs_f64() < 0.15, "{mode:?} {tick}: {of:?}");
+            ago.push(*since);
+        }
+        ago.sort_unstable();
+        ago.dedup();
+        assert!(ago.len() > 2, "{mode:?} {ago:?}");
+    }
+}
+
+/// Where several islands compute one operator it rests only once all of them have left it, since the last one did.
+#[test]
+fn an_operator_of_several_islands_rests_with_the_last_one() {
+    let island = |name: &str, until: usize| {
+        format!(
+            "(defisland {name} :tick 60 :out [(o Int :init 0)]
+               (let [n (+ (prev n 0) 1)] (send (if (< n {until}) (f n) 0) -> o)))"
+        )
+    };
+    let text = format!(
+        "(defop f [(x Int)] -> Int (+ x (* x 2)))\n{}\n{}\n(+ (port a o) (port b o))",
+        island("a", 5),
+        island("b", 40)
+    );
+    let seen = plays(&text, Some(Mode::Develop));
+    let looks = looks_at(&seen, &text, "(* x 2)");
+    assert!(looks.iter().any(|(_, of)| of.rests.is_some()));
+    for (tick, of) in looks {
+        match of.rests {
+            None => assert!(tick < 42, "{tick}: {of:?}"),
+            Some(rests) => {
+                assert!(tick > 36, "{tick}: {of:?}");
+                let since = (tick as f64 - 38.0) / 60.0;
+                assert!(rests.as_secs_f64() < since + 0.15, "{tick}: {of:?}");
+            }
+        }
+    }
+}
+
+/// A word never claims to be all where there may be more, as long as there is room to say so.
+#[test]
+fn a_word_says_that_there_may_be_more() {
+    let of = |places: usize, more: bool, gives: Option<Glance>| Looked {
+        at: 0..1,
+        places,
+        more,
+        range: gives.as_ref().filter(|_| places > 1).map(|_| [0.25, 7.5]),
+        gives,
+        lacks: None,
+        rests: None,
+        came: None,
+    };
+    let number = || Some(Glance::Value(Value::Float(0.25)));
+    for places in [1, 2, 700] {
+        let word = |more: bool| graph::in_a_word(&of(places, more, number()), 22).text;
+        let sign = format!("×{places}+");
+        assert!(word(true).starts_with(&sign), "{}", word(true));
+        assert!(!word(false).contains('+'), "{}", word(false));
+        for longest in 4..22 {
+            let said = graph::in_a_word(&of(places, true, number()), longest).text;
+            assert!(said.chars().count() <= longest, "{said}");
+        }
+    }
+    // Events are known by themselves, also where nothing else is.
+    let event = Glance::Many(Many::Events, 1, vec![Glance::Value(Value::Int(4711))]);
+    let came = Looked {
+        came: Some((event, Duration::from_millis(100))),
+        ..of(0, true, None)
+    };
+    assert_eq!(graph::in_a_word(&came, 10).text, "4711");
+    let lines = graph::in_lines(&came);
+    assert!(
+        lines.iter().any(|line| line.text.contains("4711")),
+        "{lines:?}"
+    );
+    assert!(
+        lines.iter().all(|line| !line.text.contains("0 places")),
+        "{lines:?}"
+    );
 }

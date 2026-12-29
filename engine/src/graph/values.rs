@@ -144,6 +144,14 @@ fn room(graph: &Graph, layout: &Layout, node: usize, place: &Rect) -> f64 {
     ends - place.x - 4.0
 }
 
+/// Whether it gives events, also where one knows no more of it than which came.
+fn gives_events(of: &Looked) -> bool {
+    match &of.gives {
+        Some(gives) => matches!(gives, Glance::Many(Many::Events, ..)),
+        None => of.came.is_some(),
+    }
+}
+
 /// What an expression gives, in no more than so many characters.
 pub fn in_a_word(of: &Looked, longest: usize) -> Said {
     let quiet = |text: &str| Said {
@@ -162,10 +170,7 @@ pub fn in_a_word(of: &Looked, longest: usize) -> Said {
             field: None,
         };
     }
-    let Some(gives) = &of.gives else {
-        return quiet("off");
-    };
-    if let Glance::Many(Many::Events, ..) = gives {
+    if gives_events(of) {
         let Some((Glance::Many(_, _, events), ago)) = &of.came else {
             return quiet("·");
         };
@@ -176,23 +181,35 @@ pub fn in_a_word(of: &Looked, longest: usize) -> Said {
             field: None,
         };
     }
-    let text = match (of.places, of.range) {
-        (0 | 1, _) => glance(gives, longest),
-        (places, Some(range)) => {
-            let times = format!("×{places}");
-            between(&times, range, longest).unwrap_or(times)
+    let Some(gives) = &of.gives else {
+        return quiet("off");
+    };
+    let times = match of.more {
+        true => format!("×{}+", of.places),
+        false => format!("×{}", of.places),
+    };
+    let is_the_only_one = of.places <= 1 && !of.more;
+    let text = match of.range {
+        _ if is_the_only_one => glance(gives, longest),
+        Some(range) => between(&times, range, longest).unwrap_or(times),
+        None if of.places == 1 => {
+            let left = longest.saturating_sub(columns(&times) + 1);
+            match left >= SHORTEST {
+                true => format!("{times} {}", glance(gives, left)),
+                false => times,
+            }
         }
-        (places, None) => format!("×{places}"),
+        None => times,
     };
     // Most of them are false most of the time.
-    if of.places <= 1 && *gives == Glance::Value(Value::Bool(false)) {
+    if is_the_only_one && *gives == Glance::Value(Value::Bool(false)) {
         return quiet("false");
     }
     let field = match gives {
         Glance::Colour(of) => Some(on_a_screen(*of)),
         _ => None,
     };
-    let field = field.filter(|_| of.places <= 1);
+    let field = field.filter(|_| is_the_only_one);
     Said {
         text: if field.is_some() {
             String::new()
@@ -250,26 +267,35 @@ pub fn in_lines(of: &Looked) -> Vec<Said> {
             look::of_a_missing_value(),
         );
     }
-    if of.places > 1 {
-        put(format!("in {} places", of.places), quiet);
+    let more = if of.more { ", there may be more" } else { "" };
+    if of.places > 1 || of.places == 1 && of.more {
+        put(
+            match of.places {
+                1 => format!("in 1 place{more}"),
+                places => format!("in {places} places{more}"),
+            },
+            quiet,
+        );
         if let Some([least, most]) = of.range {
             let [least, most] = [least, most].map(|x| number(x, 12));
             put(format!("from {least} to {most}"), value);
         }
-        put("in the first of them:".to_string(), quiet);
+        if of.places > 1 {
+            put("in the first of them:".to_string(), quiet);
+        }
     } else if of.rests.is_some_and(|rests| rests >= STAYS) && of.gives.is_some() {
         put("it gave last:".to_string(), quiet);
     }
-    let gives = match (&of.gives, &of.came) {
-        (Some(Glance::Many(Many::Events, ..)), Some((came, ago))) => {
+    let gives = match &of.came {
+        _ if !gives_events(of) => of.gives.as_ref(),
+        Some((came, ago)) => {
             put(format!("events, {} ago:", spoken(*ago)), quiet);
             Some(came)
         }
-        (Some(Glance::Many(Many::Events, ..)), None) => {
-            put("no event yet".to_string(), quiet);
+        None => {
+            put("no event seen yet".to_string(), quiet);
             None
         }
-        (gives, _) => gives.as_ref(),
     };
     for text in gives.map(lines_of).unwrap_or_default() {
         put(text, value);
@@ -303,9 +329,14 @@ fn lines_of(of: &Glance) -> Vec<String> {
                 Many::Events => "events",
                 Many::Points => "points",
             };
-            let head = (*kind != Many::Events).then(|| format!("{length} {what}"));
+            let head = Some(format!("{length} {what}"));
             let more = length - first.len();
-            let more = (more > 0 && !first.is_empty()).then(|| format!("and {more} more"));
+            let more = (more > 0 && !first.is_empty()).then_some(more);
+            if *kind == Many::Events {
+                let before = more.map(|more| format!("{more} before these"));
+                return before.into_iter().chain(first.iter().map(all)).collect();
+            }
+            let more = more.map(|more| format!("and {more} more"));
             head.into_iter()
                 .chain(first.iter().map(all))
                 .chain(more)

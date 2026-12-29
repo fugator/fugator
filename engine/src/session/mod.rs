@@ -463,15 +463,14 @@ fn turn(
         elements: &checked.elements,
         post,
         by,
-        glances: island.glances.as_mut().filter(|_| island.is_looked_at),
+        glances: island.glances.as_mut(),
     };
     island.ticks += 1;
     let cells = &mut island.cells;
     let typed = &checked.typed;
     let (value, sent, unsent) =
         compute::tick(tree, scoped, typed, &island.roots, cells, &mut turn)?;
-    // In a show it is one tick that is looked at, and then a while none.
-    island.is_looked_at &= turn.glances.as_deref().is_some_and(Glances::keep);
+    island.is_looked_at = false;
     if let Some((sounds, out)) = &mut out {
         match turn.samples {
             true => sounds.takes_samples(&scoped.outside, &turn, &sent, &mut out.sampled),

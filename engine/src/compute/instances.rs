@@ -280,7 +280,7 @@ impl Frame {
     /// Each node of its code that has a value in some lane, or none and why.
     pub(super) fn all_computed(
         &self,
-    ) -> impl Iterator<Item = (usize, Option<&Column>, Option<&Lacks>)> {
+    ) -> impl Iterator<Item = (usize, Option<&Rc<Column>>, Option<&Lacks>)> {
         let columns = self.columns.iter().enumerate();
         columns.filter_map(|(k, column)| {
             let node = self.base + k;
@@ -288,7 +288,7 @@ impl Frame {
                 true => None,
                 false => self.lacks.get(node),
             };
-            (column.is_some() || lacks.is_some()).then_some((node, column.as_deref(), lacks))
+            (column.is_some() || lacks.is_some()).then_some((node, column.as_ref(), lacks))
         })
     }
 
@@ -945,6 +945,7 @@ impl<'t> Walk<'t, '_, '_> {
             ..Frame::top()
         };
         self.frames.insert(callee, frame, nodes);
+        self.is_made_for(callee, base, at);
         Ok(callee)
     }
 

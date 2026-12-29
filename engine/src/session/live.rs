@@ -36,6 +36,9 @@ use crate::{Civil, Finding, Outcome, Place, Stopped};
 /// reads a number.
 const BETWEEN_LOOKS: u64 = 12;
 
+/// For so many places at which it looks one tick more lies between, so that a large program is not held up all the time.
+const PLACES_A_TICK: usize = 1024;
+
 /// An island that ticks more often in a second than this has no time for anyone who looks at its expressions.
 const TOO_QUICK: i128 = 1000;
 
@@ -555,7 +558,9 @@ fn plays<'s, 'v: 's, 'l: 's>(
         if !ticks.is_empty() && host.looks() {
             if k >= anew_from {
                 values = session.glances(&version);
-                anew_from = k + BETWEEN_LOOKS;
+                let places = session.running.iter().filter_map(|of| of.glances.as_ref());
+                let places: usize = places.map(Glances::places).sum();
+                anew_from = k + BETWEEN_LOOKS + (places / PLACES_A_TICK) as u64;
             }
             host.sees(session.seen(&version, &values));
         }
@@ -760,7 +765,7 @@ impl Session {
         }
     }
 
-    /// From now on someone looks in this way at what the expressions give, and in a show into this tick, if it `is_due`.
+    /// From now on someone looks in this way at what the expressions give, and in this tick, if that `is_due`.
     fn is_watched(&mut self, watching: Watching, is_due: bool) {
         for island in &mut self.running {
             let is_too_quick = island.samples || island.clock.rate > TOO_QUICK * island.clock.step;
@@ -776,7 +781,10 @@ impl Session {
             {
                 island.glances = Glances::new(watching);
             }
-            island.is_looked_at |= is_due || watching == Watching::Keeps;
+            island.is_looked_at |= is_due;
+            if let Some(glances) = &mut island.glances {
+                glances.look(island.is_looked_at);
+            }
         }
     }
 
@@ -790,7 +798,7 @@ impl Session {
             };
             let (clock, now) = (island.clock, island.begun);
             let ago = |ticks: u64| lasts(clock.time(now) - clock.time(now.saturating_sub(ticks)));
-            let given = glances.given(tree, stays).into_iter();
+            let given = glances.given(tree, &version.scoped, stays).into_iter();
             out.extend(given.filter_map(|of| {
                 let node = &tree.nodes()[of.node];
                 // What stands only for something else, such as the halves of a pair that is taken apart, is nowhere in the
@@ -801,6 +809,7 @@ impl Session {
                 let looked = Looked {
                     at: node.range(),
                     places: of.places,
+                    more: of.more,
                     gives: of.gives,
                     range: of.range,
                     lacks: of.lacks.map(|(text, places)| (text.to_string(), places)),
@@ -821,6 +830,8 @@ impl Session {
             }
             is_the_same
         });
+        // Where one knows no place, but there may be some, there is nothing to say but which events came.
+        out.retain(|(_, of)| of.places > 0 || !of.more || of.lacks.is_some() || of.came.is_some());
         out.into_iter().map(|(_, of)| of).collect()
     }
 }

@@ -194,12 +194,14 @@ how many it is so, as in `Rot  1.2 s 3/4`. What is seen is always that of the ve
 Beside the output of each other node stands what it gives just now, ten times in a second: a number with four digits, a
 colour as a small field, the size of a list and its first elements, the name of a record, `none` where there is no
 value. An event is bright for a moment and then stays with its value. What several calls or elements compute says how
-many there are, and between which numbers they lie, `×8 0.1…0.9`. A node that nobody has needed for a second, as in a
-branch that does not run, says `off`. The word takes no place from the graph: it is short where the next node is near, and
-none is there where the graph is shown so small that one could not read it. Whoever rests the mouse on a node sees more of
-the value beside it: all digits, all fields, why there is none, for how long it has not been computed. The button "values"
-below the graph hides all of that, and then the engine does not gather it. In `--mode show` and `installation` nothing is
-computed for it, so fewer nodes say something (`../README.md`).
+many there are, and between which numbers they lie, `×8 0.1…0.9`; `×8+` says that there may be more places, of which
+nothing is known. A node that has given something and that nobody has needed for a second since then, as in a branch
+that runs no more, says `off`. One of a branch that has not run since the graph is watched says nothing. The word takes
+no place from the graph: it is short where the next node is near, and none is there where the graph is shown so small
+that one could not read it. Whoever rests the mouse on a node sees more of the value beside it: all digits, all fields,
+why there is none, for how long it has not been computed. The button "values" below the graph hides all of that, and
+then the engine does not gather it. In `--mode show` and `installation` one sees the graph only in an unlocked window,
+and nothing is computed for it, so fewer nodes say something (`../README.md`).
 
 In an open `Timeline` one takes a Key, a Clip, a loop or a marker with the mouse and moves it along the scale, a Key
 also up and down by its value, where that is a number in the text. The end of a Clip that has one of its own, and

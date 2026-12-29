@@ -612,7 +612,6 @@ impl<'t> Walk<'t, '_, '_> {
                         continue;
                     }
                     Next::Stood => {
-                        self.is_seen_to_stand(at);
                         todo.pop();
                         continue;
                     }
@@ -680,6 +679,7 @@ impl<'t> Walk<'t, '_, '_> {
                         let column = self.shows(at, column.into())?;
                         let frame = self.frames.get_mut(&at.0).expect("it computes");
                         frame.set(at.1, column);
+                        self.is_computed_in_one_go(at);
                         if !self.reaches_the_limit {
                             todo.pop();
                         }

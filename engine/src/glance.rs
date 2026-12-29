@@ -39,6 +39,9 @@ pub struct Looked {
     pub at: Range<usize>,
     /// In how many places it gives something: for each call of the operator and for each element in which it stands.
     pub places: usize,
+    /// Whether it may give something in more places, of which nothing is known: what stands is not computed again, and in a
+    /// show not even for whoever looks.
+    pub more: bool,
     /// What it gives in the first of them, or gave when it was computed last; none where it has not given anything yet.
     pub gives: Option<Glance>,
     /// The smallest and the largest number, where it gives one in several places.
@@ -64,7 +67,7 @@ pub enum Glance {
     Record(String, Vec<(String, Glance)>, usize),
     /// A case of an enum with its payload.
     Case(String, Vec<Glance>),
-    /// How many elements it has, of what kind, and the first of them.
+    /// How many elements it has, of what kind, and the first of them; of events the last.
     Many(Many, usize, Vec<Glance>),
     /// How many texels a raster has in each direction.
     Picture(Vec<u32>),
@@ -88,20 +91,28 @@ pub enum Many {
 impl Looked {
     /// The same expression runs elsewhere, too.
     pub(crate) fn joins(&mut self, other: &Looked) {
-        if other.places == 0 {
-            return;
-        }
-        if self.places == 0 {
-            self.clone_from(other);
-            return;
-        }
         let of = |of: &Looked| of.range.or(of.gives.as_ref()?.number().map(|x| [x; 2]));
-        self.range = match (of(self), of(other)) {
-            (Some([a, b]), Some([c, d])) => Some([a.min(c), b.max(d)]),
-            (one, other) => one.or(other),
-        };
+        self.more |= other.more;
+        match (self.places, other.places) {
+            (_, 0) if self.places > 0 => {}
+            // Neither runs: what the one gave that has run last.
+            (0, 0) if self.rests <= other.rests => {}
+            (0, _) => {
+                self.gives.clone_from(&other.gives);
+                (self.range, self.rests) = (other.range, other.rests);
+            }
+            _ => {
+                self.range = match (of(self), of(other)) {
+                    (Some([a, b]), Some([c, d])) => Some([a.min(c), b.max(d)]),
+                    (one, other) => one.or(other),
+                };
+            }
+        }
         self.places += other.places;
-        self.lacks = self.lacks.take().or(other.lacks.clone());
+        self.lacks = match (self.lacks.take(), &other.lacks) {
+            (Some((text, places)), Some((_, more))) => Some((text, places + more)),
+            (one, other) => one.or(other.clone()),
+        };
         let ago = |of: &Looked| of.came.as_ref().map(|(_, ago)| *ago);
         if ago(self).is_none_or(|own| ago(other).is_some_and(|ago| ago < own)) {
             self.came.clone_from(&other.came);
@@ -173,8 +184,9 @@ impl Glance {
             }
             Data::Events(of) => {
                 let events = &of[lane].values;
-                let first = events.iter().take(ELEMENTS).map(Glance::of_a_value);
-                Glance::Many(Many::Events, events.len(), first.collect())
+                let last = events[events.len().saturating_sub(ELEMENTS)..].iter();
+                let last = last.map(Glance::of_a_value).collect();
+                Glance::Many(Many::Events, events.len(), last)
             }
             Data::Raster(of) => Glance::Picture(of[lane].size.sides().to_vec()),
             Data::Audio(_) => Glance::Other("Audio"),

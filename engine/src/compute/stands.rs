@@ -29,6 +29,7 @@ use std::rc::Rc;
 use super::cells::Key;
 use super::collections::EXPRESSION;
 use super::instances::{Lanes, TOP, lasts};
+use super::limits::ForALook;
 use super::{Task, Walk, both, within};
 use crate::column::{Column, Counts, Data, Mask, Raster};
 use crate::scope::{Role, Stay};
@@ -161,6 +162,8 @@ struct Open {
     before: u64,
     /// Whether it stands in some of the lanes that need it.
     stands: bool,
+    /// What counted before, where it is computed only for whoever looks into it.
+    for_a_look: Option<ForALook>,
 }
 
 enum Stage {
@@ -292,10 +295,22 @@ impl Walk<'_, '_, '_> {
     /// What was begun at this place ends, if it is an expression that may stand: in no lane that needs it has it a value.
     pub(super) fn ends_without_a_value(&mut self, at: Key) {
         if self.lacks_any && self.opens.is_last(at) {
-            self.opens.of.borrow_mut().pop();
+            let open = self.opens.of.borrow_mut().pop();
+            if let Some(before) = open.and_then(|open| open.for_a_look) {
+                self.ends_for_a_look(before);
+            }
             self.cells.stood.remove(&at);
             self.does_not_stand(at);
         }
+    }
+
+    /// The expressions that may stand and in which the walk computes now.
+    pub(super) fn computed_around(&self) -> Vec<Key> {
+        let opens = self.opens.of.borrow();
+        let computed = opens
+            .iter()
+            .filter(|open| matches!(open.stage, Stage::IsComputed(_)));
+        computed.map(|open| open.at).collect()
     }
 
     /// Notes that something has no value on which what the walk computes now hangs: that does not stand.
@@ -385,6 +400,7 @@ impl Walk<'_, '_, '_> {
             rests,
             before: self.steps + self.looks,
             stands: false,
+            for_a_look: None,
         });
     }
 
@@ -525,18 +541,20 @@ impl Walk<'_, '_, '_> {
     ) -> Result<Next, &'static str> {
         let (instance, id) = at;
         let stood = &self.cells.stood[&at];
+        let (value, steps) = (Rc::clone(&stood.value), stood.steps);
         let nowhere;
-        let stands = if self.is_looked_at() && without(active, stands).contains(&true) {
-            // Whoever looks sees what is in it for all lanes, so all are computed, or none.
+        let is_for_a_look = self.is_computed_for_a_look(at, (&value, steps), [stands, active]);
+        let stands = if is_for_a_look {
             nowhere = vec![false; stands.len()];
             &nowhere[..]
         } else {
             stands
         };
+        let stood = &self.cells.stood[&at];
         let rest = without(active, stands);
         let is_known = without(&stood.lanes, &rest).contains(&true);
         if stands.contains(&true) {
-            let value = Rc::clone(&stood.value);
+            self.is_seen_to_stand(at, stands);
             self.weigh(at, &value)?;
             let frame = self.frames.get_mut(&instance).expect("it computes");
             if frame.column(id).is_none() && value.active[..] == *stands {
@@ -557,7 +575,8 @@ impl Walk<'_, '_, '_> {
             self.opens.of.borrow_mut().pop();
             return Ok(Next::Stood);
         }
-        let rests = !stands.contains(&true) && self.does_not_stand(at);
+        let rests = !is_for_a_look && !stands.contains(&true) && self.does_not_stand(at);
+        let for_a_look = is_for_a_look.then(|| self.begins_for_a_look());
         let mut opens = self.opens.of.borrow_mut();
         let open = opens.last_mut().expect("it has begun");
         #[cfg(test)]
@@ -566,12 +585,16 @@ impl Walk<'_, '_, '_> {
         open.stage = Stage::IsComputed(true);
         open.rests = rests;
         open.stands = stands.contains(&true);
+        open.for_a_look = for_a_look;
         Ok(Next::IsComputed(rest.into(), open.number, true))
     }
 
     /// The value of the expression at this place is computed: it stands from now on.
     pub(super) fn stands_from_now_on(&mut self, at: Key) {
-        let open = self.opens.of.borrow_mut().pop().expect("it has begun");
+        let mut open = self.opens.of.borrow_mut().pop().expect("it has begun");
+        if let Some(before) = open.for_a_look.take() {
+            self.ends_for_a_look(before);
+        }
         debug_assert_eq!(open.at, at, "what is computed for it ends before it");
         if open.rests {
             return;

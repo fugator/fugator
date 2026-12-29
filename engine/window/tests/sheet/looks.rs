@@ -14,6 +14,7 @@ fn looked(at: Range<usize>, gives: f32) -> Looked {
     Looked {
         at,
         places: 1,
+        more: false,
         gives: Some(Glance::Value(Value::Float(gives))),
         range: None,
         lacks: None,
