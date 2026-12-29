@@ -1,0 +1,77 @@
+; Bildlook: schärfer, körnig, wie ein alter Fernseher, nur Umrisse, dunkle Ecken
+(module fx.look :private [recolored tick-number])
+
+; Dieselbe Deckung mit anderen Farben. Die Farben eines Bildes sind schon mit ihrer Deckung malgenommen, (rgba …) täte
+; es noch einmal.
+(defop recolored [(c Color) (r Float) (g Float) (b Float)] -> Color
+  (let [a (max 0.0001 c.a)] (rgba (/ r a) (/ g a) (/ b a) c.a)))
+
+; Die Zahl der Ticks, bei 9999 wieder von vorn
+(defop tick-number [] -> Int
+  (let [n (mod (+ (prev n 0) 1) 9999)] n))
+
+; Macht ein Bild schärfer. amount: 0 ändert nichts, 1 ist viel
+(defop sharpen [(image (Texture Color)) (amount Float)] -> (Texture Color)
+  (generate (size-of image) (fn [p]
+    (let [step (vec2 (/ 1.0 (float p.size.x)) (/ 1.0 (float p.size.y)))
+          c    (texel image p.px)
+          near (* 0.25 (+ (sample image (+ p.uv (vec2 step.x 0.0))) (sample image (- p.uv (vec2 step.x 0.0)))
+                          (sample image (+ p.uv (vec2 0.0 step.y))) (sample image (- p.uv (vec2 0.0 step.y)))))
+          one  (fn [x y] (max 0.0 (+ x (* 2.0 amount (- x y)))))]
+      (recolored c (one c.r near.r) (one c.g near.g) (one c.b near.b))))))
+
+; Zeigt nur die Umrisse als helle Linien vor Schwarz. amount: wie kräftig; wide: wie breit die Linien sind
+(defop outlines [(image (Texture Color)) (amount Float) :wide (wide Float :default 1.0)] -> (Texture Color)
+  (generate (size-of image) (fn [p]
+    (let [x    (/ wide (float p.size.x))
+          y    (/ wide (float p.size.y))
+          at   (fn [dx dy] (sqrt (max 0.0 (luma (sample image (+ p.uv (vec2 (* dx x) (* dy y))))))))
+          a    (- (at 1.0 0.0) (at -1.0 0.0))
+          b    (- (at 0.0 1.0) (at 0.0 -1.0))
+          line (clamp (* 4.0 amount (length (vec2 a b))) 0.0 1.0)]
+      (rgb line line line)))))
+
+; Körnung wie bei einem Film. amount: wie stark
+(defop grain [(image (Texture Color)) (amount Float)] -> (Texture Color)
+  (let [n (tick-number)]
+    (generate (size-of image) (fn [p]
+      (let [c (texel image p.px)
+            k (+ 1.0 (* amount (- (hash-float p.px.x p.px.y n) 0.5)))]
+        (recolored c (* k c.r) (* k c.g) (* k c.b)))))))
+
+; Schiebt Rot und Blau auseinander, wie bei einer billigen Linse. amount: wie weit
+(defop split-colors [(image (Texture Color)) (amount Float)] -> (Texture Color)
+  (generate (size-of image) (fn [p]
+    (let [way (* (* 0.06 amount) (- p.uv (vec2 0.5 0.5)))
+          c   (texel image p.px)
+          r   (sample image (- p.uv way))
+          b   (sample image (+ p.uv way))]
+      (recolored c r.r c.g b.b)))))
+
+; Zeilen wie auf einem alten Fernseher. amount: wie dunkel sie sind; count: wie viele
+(defop scanlines [(image (Texture Color)) (amount Float) :count (count Float :default 240.0)] -> (Texture Color)
+  (generate (size-of image) (fn [p]
+    (let [dark (+ 0.5 (* 0.5 (cos (* tau count p.uv.y))))
+          c    (texel image p.px)
+          k    (- 1.0 (* (clamp amount 0.0 1.0) dark))]
+      (recolored c (* k c.r) (* k c.g) (* k c.b))))))
+
+; Macht die Ecken dunkel und lenkt den Blick in die Mitte. amount: wie dunkel
+(defop vignette [(image (Texture Color)) (amount Float)] -> (Texture Color)
+  (generate (size-of image) (fn [p]
+    (let [d (- p.uv (vec2 0.5 0.5))
+          c (texel image p.px)
+          k (- 1.0 (* (clamp amount 0.0 1.0) (smoothstep 0.1 0.5 (dot d d))))]
+      (recolored c (* k c.r) (* k c.g) (* k c.b))))))
+
+; Eine Störung: Streifen des Bildes springen zur Seite. amount: wie weit und wie oft
+(defop glitch [(image (Texture Color)) (amount Float)] -> (Texture Color)
+  ; Alle vier Ticks ein neuer Sprung
+  (let [n (floor-int (/ (float (tick-number)) 4.0))]
+    (generate (size-of image) (fn [p]
+      (let [row  (floor-int (* 24.0 p.uv.y))
+            is-on (< (hash-float row n 1) (* 0.5 amount))
+            way  (if is-on (* (* 0.3 amount) (- (hash-float row n 2) 0.5)) 0.0)
+            c    (sample image (+ p.uv (vec2 way 0.0)) :edge :wrap)
+            r    (sample image (+ p.uv (vec2 (* 1.3 way) 0.0)) :edge :wrap)]
+        (recolored c r.r c.g c.b))))))

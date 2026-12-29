@@ -1,0 +1,26 @@
+; Masken: nur einen Teil eines Bildes zeigen; wo nichts ist, wird es durchsichtig
+(module fx.mask)
+
+; Zeigt nur einen Kreis. size: 1 ist so hoch wie das Bild; x und y: wo die Mitte ist; soft: wie weich der Rand ist
+(defop circle-mask [(image (Texture Color)) (size Float) :x (x Float :default 0.5) :y (y Float :default 0.5)
+                    :soft (soft Float :default 0.02)] -> (Texture Color)
+  (generate (size-of image) (fn [p]
+    (let [shape (/ (float p.size.x) (float p.size.y))
+          far   (length (vec2 (* shape (- p.uv.x x)) (- p.uv.y y)))
+          r     (* 0.5 size)]
+      (* (texel image p.px) (- 1.0 (smoothstep (- r (max 0.0001 soft)) r far)))))))
+
+; Lässt ein Bild an seinen Rändern verschwinden, damit man an der Wand keine Kante sieht. amount: wie weit herein
+(defop soft-edges [(image (Texture Color)) (amount Float)] -> (Texture Color)
+  (generate (size-of image) (fn [p]
+    (let [shape (/ (float p.size.x) (float p.size.y))
+          wide  (* 0.5 (clamp amount 0.0002 1.0))
+          near  (fn [d] (smoothstep 0.0 wide d))
+          x     (* shape (min p.uv.x (- 1.0 p.uv.x)))
+          y     (min p.uv.y (- 1.0 p.uv.y))]
+      (* (texel image p.px) (near x) (near y))))))
+
+; Zeigt ein Bild nur dort, wo das zweite hell ist, wie durch eine Schablone
+(defop stencil [(image (Texture Color)) (mask (Texture Color))] -> (Texture Color)
+  (generate (size-of image) (fn [p]
+    (* (texel image p.px) (clamp (luma (sample mask p.uv)) 0.0 1.0)))))

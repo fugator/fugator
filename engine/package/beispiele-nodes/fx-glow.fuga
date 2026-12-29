@@ -1,0 +1,7 @@
+; Zeigt fx.glow: Punkte, die leuchten
+(use fx.glow fx.pattern)
+(Control leuchten :default 0.8 :range [0.0 3.0] :slew 0.2)
+(Control weite    :default 0.4 :range [0.0 1.0] :slew 0.2)
+
+(glow (dots (rgb 0.0 0.0 0.01) (rgb 0.2 0.8 1.0) 4.0 :size 0.25)
+      (control leuchten) :size (control weite) :from 0.2)

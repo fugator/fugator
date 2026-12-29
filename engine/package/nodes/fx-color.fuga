@@ -1,0 +1,39 @@
+; Farbe: Helligkeit, Kontrast, Sättigung, Farbton und ganz andere Farben
+(module fx.color :private [graded])
+
+; Eine Zahl heller oder dunkler, mit Kontrast um ein mittleres Grau
+(defop graded [(x Float) (bright Float) (contrast Float)] -> Float
+  (* 0.18 (pow (/ (* bright (max 0.0 x)) 0.18) contrast)))
+
+; Stellt ein Bild ein; bei 1 bleibt jeder Regler ohne Wirkung. hue dreht die Farben einmal herum, von 0 bis 1
+(defop grade [(image (Texture Color)) :bright (bright Float :default 1.0) :contrast (contrast Float :default 1.0)
+              :saturation (saturation Float :default 1.0) :hue (hue Float :default 0.0)] -> (Texture Color)
+  (generate (size-of image) (fn [p]
+    (let [c    (texel image p.px)
+          d    (rgba (graded c.r bright contrast) (graded c.g bright contrast) (graded c.b bright contrast) 1.0)
+          gray (luma d)
+          e    (shift-hue d hue)
+          one  (fn [x] (max 0.0 (mix gray x saturation)))]
+      (* c.a (rgb (one e.r) (one e.g) (one e.b)))))))
+
+; Malt ein Bild mit zwei Farben neu: dark für das Dunkle, light für das Helle. amount: wie sehr
+(defop two-tone [(image (Texture Color)) (dark Color) (light Color) (amount Float)] -> (Texture Color)
+  (generate (size-of image) (fn [p]
+    (let [c (texel image p.px)]
+      (lerp c (* c.a (lerp dark light (clamp (sqrt (luma c)) 0.0 1.0))) (clamp amount 0.0 1.0))))))
+
+; Lässt nur wenige Stufen je Farbe übrig, wie ein Siebdruck. steps: wie viele, ab 2
+(defop posterize [(image (Texture Color)) (steps Int)] -> (Texture Color)
+  (generate (size-of image) (fn [p]
+    (let [c    (texel image p.px)
+          last (float (- (max steps 2) 1))
+          ; Die Wurzel verteilt die Stufen so, wie man sie sieht.
+          one  (fn [x] (let [s (/ (round (* last (sqrt (max 0.0 x)))) last)] (* s s)))]
+      (* c.a (rgb (one c.r) (one c.g) (one c.b)))))))
+
+; Kehrt ein Bild um, wie ein Negativ. amount: wie sehr
+(defop invert [(image (Texture Color)) (amount Float)] -> (Texture Color)
+  (generate (size-of image) (fn [p]
+    (let [c   (texel image p.px)
+          one (fn [x] (let [s (- 1.0 (sqrt (clamp x 0.0 1.0)))] (* s s)))]
+      (lerp c (* c.a (rgb (one c.r) (one c.g) (one c.b))) (clamp amount 0.0 1.0))))))

@@ -1,0 +1,41 @@
+; Weichzeichnen: rundum, in eine Richtung und aus der Mitte heraus
+(module fx.blur :private [pass])
+
+; Ein Durchgang: 17 Stellen auf einer Linie, die Mitte zählt am meisten. step ist der Weg von einer zur nächsten, als
+; Teil der Höhe des Bildes.
+(defop pass [(image (Texture Color)) (step Vec2)] -> (Texture Color)
+  (generate (size-of image) (fn [p]
+    (let [way (vec2 (/ (* step.x (float p.size.y)) (float p.size.x)) step.y)]
+      (/ (iterate (rgba 0.0 0.0 0.0 0.0) 17
+           (fn [sum i]
+             (let [k (float (- i 8))]
+               (+ sum (* (exp (* -0.06 k k)) (sample image (+ p.uv (* k way))))))))
+         7.2137)))))
+
+; Macht ein Bild weich. amount: 0 ist scharf, 1 ist nur noch Farbe
+(defop blur [(image (Texture Color)) (amount Float)] -> (Texture Color)
+  (let [wide (* 0.03 (max 0.0 amount))
+        fine (* 0.17 wide)]
+    ; Erst fein, dann weit: So bleiben zwischen den Stellen des weiten Durchgangs keine Streifen.
+    (|> image
+        (pass (vec2 fine 0.0))
+        (pass (vec2 0.0 fine))
+        (pass (vec2 wide 0.0))
+        (pass (vec2 0.0 wide)))))
+
+; Verwischt ein Bild in eine Richtung, wie bei schneller Bewegung. turn: 0 ist waagrecht, 0.25 senkrecht
+(defop smear [(image (Texture Color)) (amount Float) :turn (turn Float :default 0.0)] -> (Texture Color)
+  (let [wide  (* 0.03 (max 0.0 amount))
+        along (vec2 (cos (* tau turn)) (sin (* tau turn)))]
+    (|> image
+        (pass (* (* 0.17 wide) along))
+        (pass (* wide along)))))
+
+; Zieht ein Bild zu Strahlen, die aus einem Punkt kommen. x und y: wo er liegt, 0 bis 1
+(defop rays [(image (Texture Color)) (amount Float)
+             :x (x Float :default 0.5) :y (y Float :default 0.5)] -> (Texture Color)
+  (generate (size-of image) (fn [p]
+    (let [way (* (/ (clamp amount 0.0 1.0) 32.0) (- (vec2 x y) p.uv))]
+      (/ (iterate (rgba 0.0 0.0 0.0 0.0) 32
+           (fn [sum i] (+ sum (sample image (+ p.uv (* (float i) way))))))
+         32.0)))))

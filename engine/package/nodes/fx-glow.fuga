@@ -1,0 +1,16 @@
+; Leuchten: Was hell ist, strahlt auf seine Umgebung aus
+(module fx.glow)
+(use fx.blur)
+
+; Lässt helle Stellen strahlen. amount: wie stark; size: wie weit; from: ab welcher Helligkeit
+(defop glow [(image (Texture Color)) (amount Float)
+             :size (size Float :default 0.4) :from (from Float :default 0.5)] -> (Texture Color)
+  (let [bright (generate (size-of image) (fn [p]
+                 (let [c (texel image p.px)]
+                   (* c (smoothstep from (+ from 0.3) (luma c))))))
+        near   (blur bright (* 0.3 size))
+        far    (blur near size)]
+    (generate (size-of image) (fn [p]
+      (let [c     (texel image p.px)
+            shine (* amount (+ (texel near p.px) (texel far p.px)))]
+        (+ c shine))))))

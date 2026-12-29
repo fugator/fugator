@@ -1,0 +1,38 @@
+; Mischen: zwei Bilder übereinander, wie die Ebenen in einem Bildprogramm
+(module fx.blend :private [mixed])
+
+; Das untere Bild, so weit durch die Mischung ersetzt, wie das obere dort deckt und amount es will.
+(defop mixed [(below Color) (both Color) (above Color) (amount Float)] -> Color
+  (lerp below both (* (clamp amount 0.0 1.0) above.a)))
+
+; Legt das Licht des zweiten Bildes dazu: Schwarz ändert nichts. amount: wie viel davon
+(defop add-light [(below (Texture Color)) (above (Texture Color)) (amount Float)] -> (Texture Color)
+  (generate (size-of below) (fn [p]
+    (let [a (texel below p.px) b (* amount (sample above p.uv))]
+      (+ a b)))))
+
+; Hellt auf wie zwei Projektoren, wird aber nie heller als Weiß
+(defop screen [(below (Texture Color)) (above (Texture Color)) (amount Float)] -> (Texture Color)
+  (generate (size-of below) (fn [p]
+    (let [a (texel below p.px) b (* (clamp amount 0.0 1.0) (sample above p.uv))]
+      (- (+ a b) (* a b))))))
+
+; Dunkelt ab: Weiß ändert nichts, Schwarz macht schwarz
+(defop multiply [(below (Texture Color)) (above (Texture Color)) (amount Float)] -> (Texture Color)
+  (generate (size-of below) (fn [p]
+    (let [a (texel below p.px) b (sample above p.uv)]
+      (mixed a (* a b) b amount)))))
+
+; Zeigt nur, worin sich die Bilder unterscheiden
+(defop difference [(below (Texture Color)) (above (Texture Color)) (amount Float)] -> (Texture Color)
+  (generate (size-of below) (fn [p]
+    (let [a (texel below p.px) b (sample above p.uv)
+          d (rgba (abs (- a.r b.r)) (abs (- a.g b.g)) (abs (- a.b b.b)) 1.0)]
+      (mixed a d b amount)))))
+
+; Macht Helles heller und Dunkles dunkler: gut, um Licht oder Papier auf ein Bild zu legen
+(defop overlay [(below (Texture Color)) (above (Texture Color)) (amount Float)] -> (Texture Color)
+  (generate (size-of below) (fn [p]
+    (let [a (texel below p.px) b (sample above p.uv)
+          one (fn [x y] (if (< x 0.18) (/ (* x y) 0.18) (- 1.0 (/ (* (- 1.0 x) (- 1.0 y)) 0.82))))]
+      (mixed a (rgb (one a.r b.r) (one a.g b.g) (one a.b b.b)) b amount)))))

@@ -1,0 +1,75 @@
+; Muster, die sich bewegen: Streifen, Punkte, Karos, Wolken und Wellen, von einer Farbe zur anderen
+(module fx.pattern :private [phase drift])
+
+; Eine Zeit, die mit speed läuft und bei 1 von vorn beginnt; ändert man speed, springt sie nicht.
+(defop phase [(speed Float)] -> Float
+  (let [at (fract (+ (prev at 0.0) (* speed (seconds tick-dt))))] at))
+
+; Ein Weg hin und wieder zurück, so lang, dass man es nicht merkt; so wird die Zahl auch nach Wochen nicht ungenau.
+(defop drift [(speed Float)] -> Float
+  (* 128.0 (abs (- (* 2.0 (phase (/ speed 256.0))) 1.0))))
+
+; Streifen, die wandern. count: wie viele; speed: wie viele in der Sekunde vorbeiziehen; turn: 0.25 legt sie quer;
+; soft: 0 ist hart, 1 fließt ineinander
+(defop stripes [(a Color) (b Color) (count Float) :speed (speed Float :default 0.2)
+                :turn (turn Float :default 0.0) :soft (soft Float :default 0.05)] -> (Texture Color)
+  (let [t (phase speed)]
+    (generate (rel 1.0) (fn [p]
+      (let [shape (/ (float p.size.x) (float p.size.y))
+            q     (rotate (vec2 (* shape (- p.uv.x 0.5)) (- p.uv.y 0.5)) (* -1.0 tau turn))
+            wave  (abs (- (* 2.0 (fract (- (* q.x (/ count shape)) t))) 1.0))
+            edge  (* 0.5 (max 0.01 soft))]
+        (lerp a b (smoothstep (- 0.5 edge) (+ 0.5 edge) wave)))))))
+
+; Punkte in Reihen. count: wie viele übereinander; size: 1 füllt fast alles
+(defop dots [(a Color) (b Color) (count Float) :size (size Float :default 0.5)] -> (Texture Color)
+  (generate (rel 1.0) (fn [p]
+    (let [shape (/ (float p.size.x) (float p.size.y))
+          x     (- (fract (* count shape p.uv.x)) 0.5)
+          y     (- (fract (* count p.uv.y)) 0.5)
+          far   (length (vec2 x y))
+          r     (* 0.5 size)]
+      (lerp b a (smoothstep (- r 0.03) (+ r 0.03) far))))))
+
+; Ein Karo wie auf dem Schachbrett. count: wie viele Felder übereinander
+(defop checker [(a Color) (b Color) (count Float)] -> (Texture Color)
+  (generate (rel 1.0) (fn [p]
+    (let [shape (/ (float p.size.x) (float p.size.y))
+          field (+ (floor (* count shape p.uv.x)) (floor (* count p.uv.y)))]
+      (if (< (fract (* 0.5 field)) 0.25) a b)))))
+
+; Wolken, die sich langsam verändern. size: wie groß; speed: wie schnell
+(defop clouds [(a Color) (b Color) :size (size Float :default 0.4) :speed (speed Float :default 0.15)] -> (Texture Color)
+  (let [t (drift speed)
+        n (/ 1.0 (max 0.01 size))]
+    (generate (rel 1.0) (fn [p]
+      (let [shape (/ (float p.size.x) (float p.size.y))
+            x (* n shape p.uv.x)
+            y (* n p.uv.y)
+            ; Dreimal dasselbe Rauschen, jedes Mal feiner und schwächer
+            h (+ (noise3 (vec3 x y t))
+                 (* 0.5 (noise3 (vec3 (* 2.0 x) (* 2.0 y) (+ 9.0 t))))
+                 (* 0.25 (noise3 (vec3 (* 4.0 x) (* 4.0 y) (+ 23.0 t)))))]
+        (lerp a b (smoothstep -0.6 0.6 h)))))))
+
+; Weiche Wellen, die ineinanderlaufen, wie in alten Demos. size: wie groß; speed: wie schnell
+(defop waves [(a Color) (b Color) :size (size Float :default 0.4) :speed (speed Float :default 0.1)] -> (Texture Color)
+  (let [t (* tau (phase speed))
+        n (/ 3.0 (max 0.01 size))]
+    (generate (rel 1.0) (fn [p]
+      (let [shape (/ (float p.size.x) (float p.size.y))
+            x (* n shape (- p.uv.x 0.5))
+            y (* n (- p.uv.y 0.5))
+            h (+ (sin (+ x t)) (sin (- (* 0.8 y) t)) (sin (+ (* 0.6 (+ x y)) t))
+                 (sin (- (length (vec2 x y)) (* 2.0 t))))]
+        (lerp a b (+ 0.5 (* 0.125 h))))))))
+
+; Ein Verlauf von a nach b. turn: 0 geht nach rechts, 0.25 nach unten
+(defop ramp [(a Color) (b Color) :turn (turn Float :default 0.25)] -> (Texture Color)
+  (generate (rel 1.0) (fn [p]
+    (let [x (cos (* tau turn))
+          y (sin (* tau turn))
+          ; So reicht der Verlauf bei jeder Drehung genau von Ecke zu Ecke.
+          wide (+ (abs x) (abs y))
+          at (+ 0.5 (/ (+ (* x (- p.uv.x 0.5)) (* y (- p.uv.y 0.5))) wide))]
+      (lerp a b (clamp at 0.0 1.0))))))

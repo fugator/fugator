@@ -1,0 +1,31 @@
+; Freistellen: eine Farbe, das Dunkle oder das Helle eines Bildes durchsichtig machen
+(module fx.key :private [plain])
+
+; Eine Farbe ohne ihre Helligkeit
+(defop plain [(c Color)] -> Vec3
+  (/ (vec3 c.r c.g c.b) (max 0.001 (max c.r (max c.g c.b)))))
+
+; Nimmt den Hintergrund weg, vor dem gefilmt wurde. color: seine Farbe; amount: wie viel um sie herum mitgeht
+(defop key-color [(image (Texture Color)) (color Color) (amount Float)] -> (Texture Color)
+  (generate (size-of image) (fn [p]
+    (let [c    (texel image p.px)
+          far  (distance (plain c) (plain color))
+          keep (smoothstep amount (+ amount 0.3) far)
+          ; Was vom Hintergrund auf die Person scheint: Grün höchstens so stark wie die anderen, bei Blau ebenso
+          is-green (and (>= color.g color.r) (>= color.g color.b))
+          is-blue  (and (> color.b color.g) (> color.b color.r))
+          g    (if is-green (min c.g (max c.r c.b)) c.g)
+          b    (if is-blue (min c.b (max c.r c.g)) c.b)]
+      (rgba c.r g b (* c.a keep))))))
+
+; Macht das Dunkle durchsichtig: gut für Feuer, Rauch und Licht vor Schwarz. amount: bis zu welcher Helligkeit
+(defop key-dark [(image (Texture Color)) (amount Float) :soft (soft Float :default 0.1)] -> (Texture Color)
+  (generate (size-of image) (fn [p]
+    (let [c (texel image p.px)]
+      (* c (smoothstep amount (+ amount (max 0.001 soft)) (luma c)))))))
+
+; Macht das Helle durchsichtig: gut für Tinte und Schrift auf Papier. amount: ab welcher Helligkeit
+(defop key-bright [(image (Texture Color)) (amount Float) :soft (soft Float :default 0.1)] -> (Texture Color)
+  (generate (size-of image) (fn [p]
+    (let [c (texel image p.px)]
+      (* c (- 1.0 (smoothstep (- amount (max 0.001 soft)) amount (luma c))))))))
