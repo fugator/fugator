@@ -15,7 +15,8 @@ use crate::pass::{Pass, Results};
 use crate::wgsl::{BUFFERS, HALF, WORKGROUP};
 
 /// How many texels of a picture one of the raster shows at most: where the picture is much larger than the raster, one group
-/// of the shader would take long.
+/// of the shader would take long. All groups together read each texel of a picture that is larger than the raster about four
+/// times, and a film has 2^27 at most.
 const MOST_SHOWN: usize = 1 << 12;
 
 /// How many textures make a picture at most. No film has more.

@@ -118,8 +118,10 @@ GPU, with four cores that other work shared, a pass over such a film took 31 to 
 A picture of a film in HAP goes up in the blocks of four by four texels in which it stands in its file, all four channels at
 once: 1 to 3 MB for one of 1920 × 1080 texels. A shader finds in them the bits that the CPU would find, and lays them on the
 raster in the same steps. It takes no compressed texture for that, as each card has its own way to round between the colours
-of a block. The CPU still does it where it reads the texels itself, where the film is turned by its file, where a texel of
-the raster shows more than 4096 of the picture, and where four channels find no room in one buffer.
+of a block. On the card it takes 16 bytes for each texel of the raster, also where the program reads one channel alone. The
+CPU still does it where it reads the texels itself, where the film is turned by its file, where a texel of the raster shows
+more than 4096 of the picture, where more than two textures make a picture, and where the blocks or the four channels find no
+room in one buffer.
 
 So long takes a tick with a drawing onto a `generate`, measured on 28 December 2026 on four processors, on the CPU alone and
 with the driver of Mesa in software, whose GPU is the same processors; bringing the picture back is part of it:

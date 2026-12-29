@@ -87,6 +87,11 @@ impl InBlocks {
         &self.curve
     }
 
+    /// How much memory its blocks take.
+    pub fn bytes(&self) -> usize {
+        self.textures.iter().map(|of| 4 * of.words.len()).sum()
+    }
+
     /// The share of the light that an opacity of 8 bits stands for.
     pub fn share(opacity: u8) -> f32 {
         f32::from(opacity) / 255.0

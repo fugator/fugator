@@ -1,6 +1,6 @@
 //! A picture that came from a file or a camera, for a device that reads it so
-//! ([`takes_channels`](crate::kernel::Device::takes_channels)): it stays as it came, in binary16, and the CPU makes `Float`
-//! of a channel only where it reads one.
+//! ([`takes_channels`](crate::kernel::Device::takes_channels)): it stays as it came, in binary16 or in blocks
+//! ([`crate::blocks`]), and the CPU makes `Float` of a channel only where it reads one.
 
 use std::any::Any;
 use std::cell::RefCell;

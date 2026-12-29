@@ -234,6 +234,11 @@ impl Placed {
         self.unpacked();
     }
 
+    /// Whether its texels are here, so that no one who reads them has to wait.
+    pub fn is_unpacked(&self) -> bool {
+        self.channels.get().is_some()
+    }
+
     /// Whether someone has read its texels here, and not on a device.
     pub fn is_read(&self) -> bool {
         self.is_read.load(Ordering::Relaxed)
@@ -505,7 +510,7 @@ fn parts(count: u32, begin: f64, length: f64, side: u32) -> Shares {
 
 /// What stands in a file, for one that plays a program: its pictures, or its sound, which only what plays it knows.
 pub trait Inside: Any + Debug + Send + Sync {
-    /// The number of the picture that stands where this one is asked for: this one, as soon as it is unpacked, and until
+    /// The number of the picture that stands where this one is asked for: this one, as soon as it is ready, and until
     /// then the one of a film that was shown last before this tick of `show` (FILE-06, MEDIA-06); none before the first.
     /// What it gives stays there until the next tick of `show` begins. Whoever asks for a picture is about to show it, so
     /// what follows it can be made ready for this raster. `every`: how many ticks of `show` begin from one tick of the

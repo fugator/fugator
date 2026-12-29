@@ -110,7 +110,8 @@ An `Image` keeps its file and what it is on up to four rasters. Of a folder the 
 and those beside them; half a second after no one reads them any more they go, but for those that the program read
 last. For a film 3 to 12 pictures are ready ahead of each place at which the program shows it, beside the one that
 stands there and the one before it: all these take up to 256 MB, or more where that is not enough for three ahead at
-each place, such as 330 MB for four places in a film of 1920 x 1080 texels. They go when no one has read the film for a
+each place, such as 330 MB for four places in a film of 1920 x 1080 texels. What a picture in HAP takes in blocks counts,
+too. They go when no one has read the film for a
 second, but for the one that was shown last. All this stays for four ticks at least of the island that read it, as
 these may be slow. A sound keeps up to 12 MB of its samples, about half a minute.
 
@@ -122,8 +123,21 @@ How long a jump in a film takes, during which the last picture stands (FILE-06),
   would come too late are left out. Backwards such a film mostly stands still, and where a program jumps in each tick
   no new picture comes until it rests. For both, write a film with a whole picture in every tenth, or as HAP.
 - A picture in HAP is unpacked only as far as its blocks where a GPU shows it, which does the rest itself
-  ([gpu/](../gpu/README.md), "What goes up and what comes back"). A film does not know who reads it: it unpacks the first ones
-  whole, and those that follow only as long as someone reads their texels here. MEASURED
+  ([gpu/](../gpu/README.md), "What goes up and what comes back"). A film does not know who reads it. So it unpacks its
+  pictures to their texels ahead of the program until four ticks have shown it, and from then on only where someone reads the
+  texels on the CPU, up to 600 ticks after the last time. Whoever does so for the first time later than that waits in this
+  tick until one picture is unpacked, or a few, as those that are ready then stand in blocks, too.
+- So much time takes a picture of a film in HAP on four processors that other work shared, from the file to where a GPU
+  takes it, and to its texels on the CPU, as each did before, in the mean of 30:
+
+  | | 1920 x 1080 | 3840 x 2160 |
+  | --- | --- | --- |
+  | HAP, for a GPU | 2 ms | 6 ms |
+  | HAP, on the CPU | 17 ms | 53 ms |
+  | HAP Q, for a GPU | 3 ms | 12 ms |
+  | HAP Q, on the CPU | 23 ms | 100 ms |
+
+  What the shader takes on a card was not measured.
 - At most four threads unpack one film, each at a place of its own. A program that shows it at more places at once
   sees the last pictures stand.
 
