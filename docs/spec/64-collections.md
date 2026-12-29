@@ -340,7 +340,7 @@ def type_pool(node, t):
     if len(node.items) > 1 and written_type_arg(node.items[1], t):
         e = type_from(node.items[1], t)
         fixed_size(e, node.items[1], pool_on_gpu(node, t), t)
-    elif got is not None and not is_blank(node.items[1]):
+    elif got is not None and not is_blank(node.items[1]) and not (is_name(node.items[1]) and like_a_hole(t.use_at[node.items[1].path], t)):
         t.report('E-TYP-03', node.items[1].line, 'am Kopf des Pools steht kein Typ')
     if got is None:
         return Con('Pool', (e,))                          # E-AUFRUF-01 (take), which says nothing against its type (TYPE-30)

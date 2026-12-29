@@ -81,3 +81,19 @@ Auch wo der eigene Name selbst falsch ist ([[REC-13]]): `sin` meint in Zeile 2 d
 (defenum sin (A))
 (sin "x")
 ```
+
+Heißt daneben ein Operator so, gilt dasselbe, gleich welche Definition oben steht. Die Nachrichten von `sens` sind die der Bibliothek ([[DEVICE-02]]):
+
+```fuga finding=E-NAME-04@3
+(OscIn sens :port 9000 :out [(m (Events OscMessage))])
+(defrecord OscMessage (x Int))
+(defop OscMessage [] -> Int 1)
+(count (port sens m))
+```
+
+```fuga finding=E-NAME-04@2
+(OscIn sens :port 9000 :out [(m (Events OscMessage))])
+(defop OscMessage [] -> Int 1)
+(defrecord OscMessage (x Int))
+(count (port sens m))
+```
