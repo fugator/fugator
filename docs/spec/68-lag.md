@@ -28,7 +28,7 @@ def paced(islands, name, clock):
     which the island computes nothing."""
     clock = islands.display if clock is DISPLAY else clock
     stands = tuple((begins, ends) for who, begins, ends in islands.host.stands if who in (None, name))
-    return replace(clock, stands=stands, catchup=caught_up(islands.heads.get(name), clock)) if stands else clock
+    return replace(clock, stands=stands, catchup=caught_up(islands.heads.get(name), clock), swap=islands.coming.get(name, (math.inf, math.inf))) if stands else clock
 
 
 PACED.append(paced)
@@ -129,3 +129,40 @@ def positive(text, zero=False):
 ![[LAG-32]]
 
 ![[LAG-33]]
+
+## Was der Text nicht sagt
+
+![[NR-253]]
+
+## Was das Modell weglässt
+
+> [!missing] lag-swaps
+> Mehrere Swaps in einer Lücke, von denen ein späterer nur deshalb abgelehnt wird, weil ein Tick zwischen ihnen Zustand anlegt: Welcher Tick vor dem ersten der letzte fällige war ([[LAG-12]]), hängt dann an dem Tick, der danach kommt.
+
+`uhr` steht hier über beide Swaps. In der mittleren Fassung legt `main` den Zähler `z` an, den die dritte verlöre:
+
+```fuga clean open=lag-swaps ticks=5
+(defisland uhr :tick 120 :max-catchup 0.0 :out [(n Int :init 0)] (send 1 -> n))
+(port uhr n)
+;; @ 1 uhr :stands 0.0542
+;; === swap 2
+(defisland uhr :tick 10 :max-catchup 0.0 :out [(n Int :init 0)] (send 2 -> n))
+(let [z (+ (prev z 0) 1)] (+ (* 10 z) (port uhr n)))
+;; === swap 3
+(defisland uhr :tick 120 :max-catchup 0.0 :out [(n Int :init 0)] (send 3 -> n))
+(port uhr n)
+```
+
+Kommt der zweite Swap erst nach der Lücke, steht alles fest. `uhr` steht hier von 42 bis 70 Millisekunden, der erste Swap kommt bei 67, der zweite bei 83. Er wird abgelehnt, denn `main` hat da schon ihren Zähler:
+
+```fuga clean value=0,1,1,1,11,21,31,42
+(defisland uhr :tick 20 :out [(n Int :init 0)] (send 1 -> n))
+(port uhr n)
+;; @ 5 uhr :stands 0.028
+;; === swap 4
+(defisland uhr :tick 20 :out [(n Int :init 0)] (send 2 -> n))
+(let [z (+ (prev z 0) 1)] (+ (* 10 z) (port uhr n)))
+;; === swap 5
+(defisland uhr :tick 20 :out [(n Int :init 0)] (send 3 -> n))
+(port uhr n)
+```
