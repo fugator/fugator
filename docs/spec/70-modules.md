@@ -410,7 +410,7 @@ def renamed(node, place, rename, keep, taken, skip=frozenset(), refs=frozenset()
         here = place + (i,)
         if (i,) in goals and isinstance(item, Atom):
             return keep(item, here, True)
-        if counts and i == 1 and isinstance(item, Atom) and is_prefixed(item.text) and (folder := keep(item, here, sure=False)) is not item:
+        if counts and i == 1 and isinstance(item, Atom) and (folder := keep(item, here, sure=False)) is not item:
             return folder
         return renamed(item, here, rename, keep, hiding(node, i, taken), *({p[1:] for p in places if p[:1] == (i,)} for places in (skip, refs, plain)))
     return Seq(node.open, tuple(read(i, item) for i, item in enumerate(node.items)), node.line)
@@ -456,7 +456,10 @@ def in_names(s, m, program, forced, many):
     def keep(atom, place, target=False, sure=True):
         """An island or a declaration with a prefix: that of the module :as names (MOD-21), if :only does not leave it
         out (MOD-53); where it has none of the name, but a definition, it is no island and no declaration, else, and at
-        a target, MOD-23 reports it. Not sure: any other word may stand there, and rename says what it is."""
+        a target, MOD-23 reports it. Not sure: any other word may stand there, and rename says what it is; a source of
+        the name without a prefix comes before a definition (ADR-0133)."""
+        if not sure and atom.text in s.unique and any(atom.text in island_heads(u.forms).devices for u in program):
+            return Atom(atom.text, atom.line)
         alias, _, name = atom.text.partition('/')
         name, dot, entry = name.partition('.')
         u = s.prefixed.get(alias) if name in s.chosen.get(alias, {name}) else None
