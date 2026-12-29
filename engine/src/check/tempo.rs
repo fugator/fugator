@@ -39,7 +39,8 @@ struct Following<'s, 'a> {
     /// and a call or the bare name of a `defop`; all in reading order.
     changing: Vec<usize>,
     reaching: Vec<(usize, From)>,
-    /// How many more places it goes to, and how many more times it looks where a name or a call there has its value from.
+    /// How many more places it goes to, and how many more times it looks at an expression, or where a name or a call there
+    /// has its value from.
     places: usize,
     looks: usize,
 }
@@ -178,6 +179,7 @@ impl<'s, 'a> Following<'s, 'a> {
         let mut todo = vec![(node, calls.clone())];
         let mut seen: HashSet<(usize, Calls)> = todo.iter().cloned().collect();
         while let Some((node, calls)) = todo.pop() {
+            self.looks = self.looks.checked_sub(1).ok_or(LARGE)?;
             let part = (node, self.tree.end(node));
             if !within(&self.changing, |node| node, part).is_empty() {
                 return Ok(true);
