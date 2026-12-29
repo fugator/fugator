@@ -519,6 +519,7 @@ impl<'t> Walk<'t, '_, '_> {
             slower: there(frame.slower()),
             around: Some((instance, around)),
             name: None,
+            owed: Vec::new(),
         }
     }
 

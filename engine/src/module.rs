@@ -1960,11 +1960,15 @@ impl<'a> Within<'_, '_, 'a> {
     }
 
     /// A word that is a name or a field path (LET-07). One that an input binds is written like every name that something
-    /// binds, whatever a module calls so (PORT-20).
+    /// binds, whatever a module calls so (PORT-20). The arrow is no name (E-NAME-04), and
+    /// stays what it is in a program that has a single module.
     fn word(&self, node: usize, text: &'a str, is_of_an_input: bool, out: &mut Words) {
         let Some(first) = self.view.path(node) else {
             return;
         };
+        if first == "->" && !self.many {
+            return;
+        }
         let rest = &text[first.len()..];
         let (word, why) = self.meaning(first);
         if word != first {

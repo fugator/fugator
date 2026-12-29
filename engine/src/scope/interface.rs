@@ -90,6 +90,20 @@ impl Interface {
         methods.map(Vec::as_slice)
     }
 
+    /// The form of the instance for a type, as [`Interface::methods_at`].
+    pub(crate) fn form_at(&self, of: &Declared) -> Option<&usize> {
+        let form = self.forms.get(of);
+        form.or_else(|| self.forms.get(&of.in_a_body()))
+    }
+
+    /// The `derive` that gives it to a record or an enum.
+    pub(crate) fn derive_of(&self, of: &Declared) -> Option<usize> {
+        match of {
+            Declared::Named(of) => self.derived.get(of).copied(),
+            _ => None,
+        }
+    }
+
     /// The leaf of the name of a method.
     pub(super) fn name_of(&self, method: usize) -> usize {
         self.methods[method].name
@@ -963,6 +977,26 @@ impl Scoped {
         is_there
             || interface.instances.contains_key(of)
             || !self.maybe_given.is_empty() && self.is_maybe_given(common.name(), &self.written(of))
+    }
+
+    /// Whether only the program says that a type has this interface, one of the library or one of its own: any type may have
+    /// one of its own; one of the library a record has, an enum, but for `=` (IFACE-01), and for `Lerp` all that the library
+    /// does not mix itself.
+    pub(crate) fn asks_the_program(&self, common: Option<Common>, of: &Declared) -> bool {
+        let is_a_variable = matches!(of, Declared::Variable(_));
+        let is_an_enum = matches!(of, Declared::Named(of) if self.types[*of].is_an_enum());
+        let is_a_record = matches!(of, Declared::Named(_)) && !is_an_enum;
+        let is_mixed = match of {
+            Declared::Float => true,
+            Declared::Vector(of) => !of.of_int,
+            _ => false,
+        };
+        match common {
+            None => !is_a_variable,
+            Some(Common::Lerp) => !is_mixed,
+            Some(Common::Eq) => is_a_record,
+            Some(_) => is_a_record || is_an_enum,
+        }
     }
 
     /// Whether a curve, a mesh, a text that is set or a record of the library lies in it, also in a list or in an enum:

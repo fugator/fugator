@@ -79,6 +79,8 @@ enum Sort {
     /// A value from here that holds one.
     From(usize, usize),
     Lost,
+    /// What a default of the run gets that is told from others.
+    Itself,
 }
 
 /// By which methods the types of a run differ, its code, the arguments, and the sort of the run around a `fn`.
@@ -312,10 +314,13 @@ impl<'r, 'v> Runs<'r, 'v> {
                 Role::Apply(used) => {
                     calls.clear();
                     let used = &scoped.uses[*used];
+                    // It gives no function, whichever it is.
+                    if self.shape(used.binding) == Shape::Function {
+                        break Meant::Other(at);
+                    }
                     match self.meant((used.node, run), deep + 1)? {
                         Meant::Function(function) => at = self.end_of(function, at),
                         Meant::Never => break Meant::Never,
-                        _ if self.shape(used.binding) == Shape::Function => break Meant::Other(at),
                         _ => break Meant::Lost,
                     }
                 }
@@ -462,6 +467,10 @@ impl<'r, 'v> Runs<'r, 'v> {
         }
         let scoped = self.version.side.scoped;
         let of = self.all[run].of;
+        let types = told_apart(scoped, &self.all[run].types)?;
+        // A default stands in the run for which it is the argument, but it sees no parameter of that (DEFOP-39).
+        let itself = self.number_of((types.clone(), of.code, vec![Sort::Itself], 0));
+        self.all[run].sort = Some(itself);
         let params = match &scoped.roles[of.code] {
             Role::Fn { params, .. } => params,
             &Role::Defop(operator) => &scoped.defops[operator].params,
@@ -495,11 +504,14 @@ impl<'r, 'v> Runs<'r, 'v> {
             true => self.sort(of.at.1, deep + 1)?,
             false => 0,
         };
-        let types = told_apart(scoped, &self.all[run].types)?;
-        let next = self.sorts.len() + 1;
-        let sort = *(self.sorts.entry((types, of.code, sorts, around))).or_insert(next);
+        let sort = self.number_of((types, of.code, sorts, around));
         self.all[run].sort = Some(sort);
         Ok(sort)
+    }
+
+    fn number_of(&mut self, of: Sorts) -> usize {
+        let next = self.sorts.len() + 1;
+        *self.sorts.entry(of).or_insert(next)
     }
 }
 
