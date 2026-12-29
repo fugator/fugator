@@ -620,9 +620,9 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
   - where two branches of an `xfade` run together that have no mean and that only a hole beside them keeps from being an
     error (FADE-20, #940), where an entry of one keeps the weight 0 (FADE-33), and where a value that is not finite goes
     into the cell of a name in a pattern of a `states` (FINITE-05; both #937);
-  - where a line of a `states` with `:when` alone leads to the state that holds, and it holds a pool that only elements
-    which are gone from it since had filled in another order: to the model that is another state (STATES-16, INCR-41,
-    #1097);
+  - where two pools are one value, but only elements which are gone from them since had filled the places in another order,
+    at a line of a `states` with `:when` alone, or where one of them has lost a filled place with a swap, there and at a
+    `changed?` or a `debounce`: to the model they are two (STATES-16, STATE-06, INCR-41, #1097);
   - where a type variable or a type parameter has the name of an own type (REC-13, TYPE-08), a method or a pattern the word
     of a definition (REC-16, MATCH-02), and at a `cond` where what the model reads otherwise gives other findings: the
     engine checks the program once more as the model reads it. Behind a word in a `cond` that is written wrong it reads what

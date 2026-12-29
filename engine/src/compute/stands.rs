@@ -1043,13 +1043,13 @@ pub(super) fn unchanged(then: &Data, now: &Data, lanes: &[[usize; 2]]) -> Vec<bo
             let is_same = length == 0
                 || !unchanged(&a.of, &b.of, &ends).contains(&false) && {
                     let mut left = COMPARED;
-                    then.same(now, lanes, Counts::Bits, &mut left)[0] && left > 0
+                    then.same(now, lanes, Counts::BitsAndPast, &mut left)[0] && left > 0
                 };
             vec![is_same]
         }
         _ if is_told_by_its_bits(then) && is_told_by_its_bits(now) => {
             let mut left = COMPARED;
-            let same = then.same(now, lanes, Counts::Bits, &mut left);
+            let same = then.same(now, lanes, Counts::BitsAndPast, &mut left);
             match left {
                 0 => vec![false; lanes.len()],
                 _ => same,

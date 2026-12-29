@@ -21,7 +21,7 @@ use super::{Task, Walk, port};
 use crate::arithmetic;
 use crate::collection::{Operation, PoolKind};
 use crate::column::{
-    Column, Data, Filling, Function, Lists, Mask, Of, Piece, Place, Pools, one_after_the_other,
+    Column, Data, Function, Lists, Mask, Of, Past, Piece, Place, Pools, one_after_the_other,
 };
 use crate::effect::SIGNATURES;
 use crate::library::Vector;
@@ -150,12 +150,19 @@ pub(super) fn empty_lists(active: Mask) -> Column {
 }
 
 /// Pools of so many places, which lie one after the other.
-fn pools_of(lengths: Vec<usize>, places: Vec<Place>, values: Lists, kinds: Vec<PoolKind>) -> Pools {
+fn pools_of(
+    lengths: Vec<usize>,
+    places: Vec<Place>,
+    values: Lists,
+    kinds: Vec<PoolKind>,
+    pasts: Vec<Past>,
+) -> Pools {
     Pools {
         values,
         spans: one_after_the_other(lengths),
         places: Rc::new(places),
         kinds,
+        pasts,
     }
 }
 
@@ -517,17 +524,20 @@ impl Walk<'_, '_, '_> {
         };
         self.leave(at);
         let places = |&length: &usize| {
-            let mut places = vec![Place::default(); length];
+            let (mut places, mut past) = (vec![Place::default(); length], Past::default());
             if calls > 0 {
-                let mut filling = Filling::default();
                 let each = places.iter_mut().enumerate();
-                each.for_each(|(k, place)| filling.fill(place, k));
+                each.for_each(|(k, place)| past.fill(place, k));
             }
-            places
+            (places, past)
         };
-        let places = lengths.iter().flat_map(places).collect();
+        let (places, pasts): (Vec<_>, Vec<_>) = lengths.iter().map(places).unzip();
+        let places = places.into_iter().flatten().collect();
         let kinds = vec![kind; active.len()];
-        Column::new(Data::Pool(pools_of(lengths, places, values, kinds)), active)
+        Column::new(
+            Data::Pool(pools_of(lengths, places, values, kinds, pasts)),
+            active,
+        )
     }
 
     /// The value of an option that the operation needs.
@@ -877,7 +887,8 @@ impl Walk<'_, '_, '_> {
                     ..*place
                 };
                 let places = (0..active.len()).flat_map(on).map(&mut stays).collect();
-                Data::Pool(pools_of(lengths, places, lists, pools.kinds.clone()))
+                let (kinds, pasts) = (pools.kinds.clone(), pools.pasts.clone());
+                Data::Pool(pools_of(lengths, places, lists, kinds, pasts))
             }
         };
         Column::new(data, active)
@@ -899,6 +910,7 @@ impl Walk<'_, '_, '_> {
         let mut filled = vec![0; active.len()];
         let mut places = Vec::new();
         let mut pieces: Vec<Piece<'_>> = Vec::new();
+        let mut pasts = pools.pasts.clone();
         for lane in on() {
             let mut own = pools.places(lane).to_vec();
             let (old, begin, _) = pools.values.piece(lane);
@@ -912,7 +924,6 @@ impl Walk<'_, '_, '_> {
             let mut oldest: Vec<usize> = pools.filled(lane).collect();
             oldest.sort_unstable_by_key(|&place| own[place].since);
             let mut oldest = VecDeque::from(oldest);
-            let mut filling = Filling::after(&own);
             let (from, begin, length) = new.piece(lane);
             for k in begin..begin + length {
                 let next = match empty.pop_front() {
@@ -924,7 +935,7 @@ impl Walk<'_, '_, '_> {
                 };
                 held[place] = Some((from, k, 1));
                 oldest.push_back(place);
-                filling.fill(&mut own[place], place);
+                pasts[lane].fill(&mut own[place], place);
             }
             lengths[lane] = own.len();
             filled[lane] = held.iter().flatten().count();
@@ -932,7 +943,13 @@ impl Walk<'_, '_, '_> {
             places.append(&mut own);
         }
         let values = Lists::of_lengths(filled, Data::joined(&pieces));
-        Ok(pools_of(lengths, places, values, pools.kinds.clone()))
+        Ok(pools_of(
+            lengths,
+            places,
+            values,
+            pools.kinds.clone(),
+            pasts,
+        ))
     }
 }
 
@@ -941,11 +958,11 @@ impl Walk<'_, '_, '_> {
 pub(super) fn begun(pools: &Pools, start: &Pools, active: &[bool]) -> Pools {
     let (mut lengths, mut filled) = (vec![0; active.len()], vec![0; active.len()]);
     let (mut places, mut pieces) = (Vec::new(), Vec::new());
+    let mut pasts = pools.pasts.clone();
     for lane in (0..active.len()).filter(|&lane| active[lane]) {
         let from = places.len();
         places.extend_from_slice(pools.places(lane));
         let own = &mut places[from..];
-        let mut filling = Filling::after(own);
         let ((old, old_from, _), (new, new_from, _)) =
             (pools.values.piece(lane), start.values.piece(lane));
         let (mut olds, mut news) = (old_from.., new_from..);
@@ -963,14 +980,14 @@ pub(super) fn begun(pools: &Pools, start: &Pools, active: &[bool]) -> Pools {
             place.awaits = false;
             if let Some(value) = begun {
                 pieces.push((new, value, 1));
-                filling.fill(place, k);
+                pasts[lane].fill(place, k);
             }
         }
         lengths[lane] = own.len();
         filled[lane] = own.iter().filter(|place| place.filled).count();
     }
     let values = Lists::of_lengths(filled, Data::joined(&pieces));
-    pools_of(lengths, places, values, pools.kinds.clone())
+    pools_of(lengths, places, values, pools.kinds.clone(), pasts)
 }
 
 impl Walk<'_, '_, '_> {

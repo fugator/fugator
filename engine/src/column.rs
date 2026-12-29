@@ -280,18 +280,22 @@ pub(crate) struct Pools {
     pub(crate) spans: Vec<(usize, usize)>,
     pub(crate) places: Rc<Vec<Place>>,
     pub(crate) kinds: Vec<PoolKind>,
+    pub(crate) pasts: Vec<Past>,
 }
 
-/// What makes two values the same ([`Data::same`]).
+/// What makes two values the same ([`Data::same`]), and what counts of two pools beside what INCR-41 names.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Counts {
     /// Every bit: the two zeros of a `Float` are two values.
     Bits,
-    /// What an equality compares: they are one.
+    /// The same, and how often the places were filled that the pools have lost with a swap.
+    BitsAndLost,
+    /// The same as for the bits, and in which order the places were filled each time.
+    BitsAndPast,
+    /// What an equality compares: the two zeros are one.
     Value,
-    /// The same, and of two pools also in which order their places were filled each time. No rule makes that a part of the
-    /// value (INCR-41).
-    Past,
+    /// The same, and in which order the places were filled each time.
+    ValueAndPast,
 }
 
 /// A place of a pool.
@@ -300,46 +304,51 @@ pub(crate) struct Place {
     pub(crate) filled: bool,
     /// How often it was filled: its generation (COLL-24).
     pub(crate) generation: u32,
-    /// When it was filled last (COLL-26): how many elements had come into its pool before.
+    /// When it was filled last, among the places of its pool (COLL-26).
     pub(crate) since: u64,
-    /// Which places of its pool had been filled until then, each time, in their order: as a number that two others hardly
-    /// have in common.
-    pub(crate) past: u16,
     /// A swap has brought it, and the next `prev` that reads the pool puts there what its start value has
     /// there (SWAP-32). Until then it is not filled.
     pub(crate) awaits: bool,
 }
 
-/// The next filling of a place in a pool.
-#[derive(Clone, Copy, Default)]
-pub(crate) struct Filling {
-    since: u64,
-    past: u16,
+/// What has come into a pool, those with it that are gone since.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Past {
+    /// How many elements.
+    come: u64,
+    /// Into which places, in their order: a number that two others do not have in common.
+    order: u64,
+    /// How often the places behind its last one were filled, which a swap has taken away, up to the last that was filled
+    /// at all: with these numbers they come back, and no element of them does (COLL-24, SWAP-31).
+    lost: Option<Rc<Vec<u32>>>,
 }
 
-impl Filling {
-    /// The one that comes next in a pool with these places.
-    pub(crate) fn after(places: &[Place]) -> Filling {
-        let ever = places.iter().filter(|place| place.generation > 0);
-        let last = ever.max_by_key(|place| place.since);
-        last.map_or(Filling::default(), |last| Filling {
-            since: last.since + 1,
-            past: last.past,
-        })
-    }
-
-    /// This place, with this number in its pool, once it is filled anew.
+impl Past {
+    /// An element comes into this place, which has this number.
     pub(crate) fn fill(&mut self, place: &mut Place, number: usize) {
-        let past = (u32::from(self.past) << 16 | self.since as u32 & 0xffff) ^ number as u32;
-        self.past = (past.wrapping_mul(0x9e37_79b1) >> 16) as u16;
         *place = Place {
             filled: true,
             generation: place.generation + 1,
-            since: self.since,
-            past: self.past,
+            since: self.come,
             awaits: false,
         };
-        self.since += 1;
+        self.come += 1;
+        let order = (self.order ^ (number as u64 + 1)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        self.order = order ^ order >> 32;
+    }
+
+    /// Of a pool with these places so many stay, or so many are there now: how often each of those that come was filled.
+    pub(crate) fn resize(&mut self, places: &[Place], length: usize) -> Vec<u32> {
+        let lost = self.lost.take();
+        let lost = lost.iter().flat_map(|lost| lost.iter().copied());
+        let gone = places.iter().skip(length).map(|place| place.generation);
+        let mut lost: Vec<u32> = gone.chain(lost).collect();
+        let more = length.saturating_sub(places.len());
+        let mut come: Vec<u32> = lost.drain(..more.min(lost.len())).collect();
+        come.resize(more, 0);
+        lost.truncate(lost.iter().rposition(|&n| n > 0).map_or(0, |last| last + 1));
+        self.lost = (!lost.is_empty()).then(|| Rc::new(lost));
+        come
     }
 }
 
@@ -392,6 +401,9 @@ impl Pools {
         let kinds = pieces
             .iter()
             .map(|&(pools, begin, length)| &pools.kinds[begin..begin + length]);
+        let pasts = pieces
+            .iter()
+            .map(|&(pools, begin, length)| &pools.pasts[begin..begin + length]);
         let values = pieces
             .iter()
             .map(|&(pools, begin, length)| (&pools.values, begin, length));
@@ -400,6 +412,7 @@ impl Pools {
             spans,
             places,
             kinds: kinds.flatten().copied().collect(),
+            pasts: pasts.flatten().cloned().collect(),
         }
     }
 
@@ -813,6 +826,7 @@ impl Data {
                 spans: pick(&v.spans, lanes),
                 places: Rc::clone(&v.places),
                 kinds: pick(&v.kinds, lanes),
+                pasts: pick(&v.pasts, lanes),
             }),
             Data::Size(v) => Data::Size(pick(v, lanes)),
             Data::TexelPlace(v) => Data::TexelPlace(pick(v, lanes)),
@@ -861,6 +875,7 @@ impl Data {
                 grow(&mut v.values.spans, lanes);
                 grow(&mut v.spans, lanes);
                 grow(&mut v.kinds, lanes);
+                grow(&mut v.pasts, lanes);
             }
             Data::Size(v) => grow(v, lanes),
             Data::TexelPlace(v) => grow(v, lanes),
@@ -1368,6 +1383,7 @@ impl Data {
                     spans: vec![(0, places.len()); lanes],
                     places: Rc::new(places.iter().map(place).collect()),
                     kinds: vec![kind; lanes],
+                    pasts: vec![Past::default(); lanes],
                 })
             }
             Value::Size(sides) => Data::Size(vec![Extent::of(sides); lanes]),
@@ -1923,6 +1939,20 @@ impl Data {
         }
     }
 
+    /// Whether a pool in it, in whichever lane, has lost places with a swap that were filled.
+    pub(crate) fn has_lost_places(&self) -> bool {
+        match self.here() {
+            Data::Pool(of) => of.pasts.iter().any(|past| past.lost.is_some()),
+            Data::List(of) => of.of.has_lost_places(),
+            Data::Record(of) => of.fields.iter().any(Data::has_lost_places),
+            Data::Case(of) => {
+                let mut parts = of.payloads.iter().flat_map(|(_, parts)| parts);
+                parts.any(Data::has_lost_places)
+            }
+            _ => false,
+        }
+    }
+
     /// For each entry whether the value in this lane is that of the other one, in the lane beside it, bit for bit
     /// (INCR-10, STATE-06), or as [`Counts`] says otherwise. Two pools are the same where their places show the same and
     /// were filled as often, their elements came in the same order, and both have one `:overflow` (INCR-41). Two rasters
@@ -2042,9 +2072,9 @@ impl Data {
         match (self.here(), other.here()) {
             (Data::Int(a), Data::Int(b)) => return each(a, b, lanes),
             (Data::Float(a), Data::Float(b)) => {
-                let is_same = |&[k, l]: &[usize; 2]| {
-                    bits(a[k]) == bits(b[l]) || what != Counts::Bits && a[k] == b[l]
-                };
+                let is_a_value = matches!(what, Counts::Value | Counts::ValueAndPast);
+                let is_same =
+                    |&[k, l]: &[usize; 2]| bits(a[k]) == bits(b[l]) || is_a_value && a[k] == b[l];
                 return lanes.iter().map(is_same).collect();
             }
             (Data::Bool(a), Data::Bool(b)) => return each(a, b, lanes),
@@ -2084,8 +2114,10 @@ impl Data {
             (Data::List(a), Data::List(b)) => in_lists(&mut same, (a, b), lanes, what, left),
             (Data::Pool(a), Data::Pool(b)) => {
                 let kinds = |[i, j]: [usize; 2]| a.kinds[i] == b.kinds[j];
-                let pasts = |[a, b]: [&[Place]; 2]| {
-                    what != Counts::Past || Filling::after(a).past == Filling::after(b).past
+                let pasts = |[i, j]: [usize; 2]| match what {
+                    Counts::Bits | Counts::Value => true,
+                    Counts::BitsAndLost => a.pasts[i].lost == b.pasts[j].lost,
+                    Counts::BitsAndPast | Counts::ValueAndPast => a.pasts[i] == b.pasts[j],
                 };
                 let spans = |[i, j]: [usize; 2]| [a.spans[i], b.spans[j]];
                 same = once(lanes, spans, |[i, j]| {
@@ -2093,10 +2125,10 @@ impl Data {
                     let steps = COMPARED.saturating_mul(16 + places[0].len() + places[1].len());
                     *left = left.saturating_sub(steps);
                     let [x, y] = places.map(|of| of.iter().map(|place| place.filled));
-                    *left == 0 || x.eq(y) && a.order(i) == b.order(j) && pasts(places)
+                    *left == 0 || x.eq(y) && a.order(i) == b.order(j)
                 });
                 for (same, &lane) in same.iter_mut().zip(lanes) {
-                    *same &= kinds(lane);
+                    *same &= kinds(lane) && pasts(lane);
                 }
                 in_lists(&mut same, (&a.values, &b.values), lanes, what, left);
             }

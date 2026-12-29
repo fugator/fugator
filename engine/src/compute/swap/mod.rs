@@ -760,7 +760,6 @@ impl<'v, 'c> Swap<'v, 'c> {
         }
         // ENTER-13: the top level is a context that stays.
         swap.to.ticks = from.ticks;
-        swap.to.dropped = from.dropped;
         if !hints.are_none() {
             swap.follows_the_hints()?;
         }
@@ -944,7 +943,6 @@ impl<'v, 'c> Swap<'v, 'c> {
             by_the_rules: (!self.guides.are_none()).then_some(self.versions.each_ref()),
             ways: &mut self.ways,
             exact: self.exact,
-            generation: self.from.dropped,
         };
         // That of a `readback` comes from what it looks back at (GPU-71).
         let begins = [OLD, NEW].map(|side| {
@@ -955,16 +953,11 @@ impl<'v, 'c> Swap<'v, 'c> {
             };
             (node, pair.calls[side])
         });
-        let Refitted {
-            column,
-            lost,
-            dropped,
-        } = refit.refitted(begins, cell, column, &lanes)?;
+        let Refitted { column, lost } = refit.refitted(begins, cell, column, &lanes)?;
         if lost {
             let firm = self.is_a_loss(pair.lying(), of, Some(held))?;
             self.cut = self.cut.max(firm);
         }
-        self.to.dropped = self.to.dropped.max(dropped);
         Ok(column)
     }
 

@@ -647,7 +647,7 @@ impl<'t> Walk<'t, '_, '_> {
         let same = self.compare(|left| like_lanes(a, b, lanes, Counts::Value, left))?;
         // To the model two pools are two states also where only what was in them before came in another order, against
         // INCR-41.
-        if self.compare(|left| like_lanes(a, b, lanes, Counts::Past, left))? != same {
+        if self.compare(|left| like_lanes(a, b, lanes, Counts::ValueAndPast, left))? != same {
             return Err(FAULT);
         }
         Ok(same.into())

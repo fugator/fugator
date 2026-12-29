@@ -1,7 +1,7 @@
 //! Columns as bytes ([`crate::bytes`]).
 
 use super::{
-    Away, Column, Data, Extent, Function, Lists, Names, Of, Origin, Place, Pools, Raster,
+    Away, Column, Data, Extent, Function, Lists, Names, Of, Origin, Past, Place, Pools, Raster,
     TexelPlace,
 };
 use crate::bytes::{In, InBytes, Out, Puts, in_bytes};
@@ -17,13 +17,14 @@ in_bytes!(Pools {
     values,
     spans,
     places,
-    kinds
+    kinds,
+    pasts
 });
+in_bytes!(Past { come, order, lost });
 in_bytes!(Place {
     filled,
     generation,
     since,
-    past,
     awaits
 });
 in_bytes!(PoolKind { ring, on_the_gpu });
