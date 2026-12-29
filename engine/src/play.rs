@@ -16,8 +16,7 @@
 //! each that came later, is the rehearsal of the same run; [`swap_line`] writes that line.
 //!
 //! No tick is left out, however late it is: what a program gives never depends on how long the engine
-//! takes. What `:on-overrun` and `:max-catchup` do instead no rule says yet (box `overrun` of
-//! `60-islands`).
+//! takes. What `:on-overrun` and `:max-catchup` do instead (`68-lag`), this does not do yet (#1094).
 
 use std::collections::BTreeMap;
 use std::ops::ControlFlow;

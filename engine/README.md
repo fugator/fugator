@@ -604,6 +604,9 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
   names something for some calls of an operator only where an `every-when` calls this operator and nothing but the code of
   the operator differs in its body (SWAP-46), or two that bring different values to one name which the same tick computed:
   which of them counts no rule says (SWAP-67, #1065);
+- `a rate of the display` (#1093): the `Output` whose pictures `main` counts has a `:rate` other than 60 (LAG-21, LAG-22);
+- `a line of a script on the computer` (#1093): one that says since when an island stands still or how many pictures the
+  screen shows, `;; @ 4 :stands 0.5` or `;; @ 0 wand :shows 144` (LAG-27, LAG-28);
 - `fault of the model` (#796): the model says something else than a rule. The issue names the faults, each with the
   issue that says at which programs, and the comments in the code name each place; the largest groups are in
   `src/compute/swap/mod.rs`, `src/module.rs` and `src/scope/`. So it is
@@ -686,7 +689,7 @@ chapters of `docs/spec/`, or the number of an open question:
 | `library`, `signatures`, `holes` | `20-expressions` |
 | `function-inside` | `50-fn` |
 | `options`, `instances` | `52-defop` |
-| `journal`, `overrun`, `phase`, `cluster`, `offline`, `time-values` | `60-islands` |
+| `journal`, `hang`, `phase`, `cluster`, `offline`, `time-values` | `60-islands` |
 | `builtin-targets`, `emit-hint`, `effect-purity` | `62-effects` |
 | `fn-flow`, `show-engine` | `63-transitions` |
 | `pool-domains` | `64-collections` |
@@ -726,7 +729,7 @@ A short program can ask for more than any computer does, so there are limits (AD
 | `larger types than the engine counts` | types that hold one another more than 64 deep, one that the text writes in a signature, a field or a case more than 8 deep, or the type of a cell that a swap compares more than 16 deep or of more than 256 parts; one of more than 16 deep where a value is shown, sent or compared that holds one of the GPU, or of more than 4096 characters where a hole expects it; more steps through the types of a program than 16 777 216 |
 | `more findings than the engine counts` | more than 10 000 findings on state (PURE-09) or bodies that the GPU bodies reach (GPU-25), more than 65 536 calls to follow to the types with which methods are called (IFACE-11), or more than 200 methods each in the body of the one before (INCR-18) |
 | `rewrites that write too much` | what `prev … :reset` and `hold-when` stand for has 1 048 576 nodes more than the text, as a start value stands twice behind `:reset`, and doubles with each one in the start value of another |
-| `more calls than the hints follow` | the hints of `reset-when` and `every-when` go through more than 67 108 864 nodes, or an island leads to a native operator on more than 65 536 ways (NATIVE-33); what computes for each element has more than 4 194 304 expressions to look at; the seconds of the show, or what is multiplied by them, reach more than 65 536 places and ways of calls (STATE-52); the sizes of rasters that are lifted together have more than 65 536 parts and ways of calls, with what the calls give in place of each parameter, or lie behind more than 1000 names and calls, one behind the other; or, beside a hole, a function is reached on more ways of calls than there are functions and 4096 beyond, or the start values of `prev` have more than 4 194 304 parts to compare |
+| `more calls than the hints follow` | the hints of `reset-when` and `every-when` go through more than 67 108 864 nodes, or an island leads to a native operator on more than 65 536 ways (NATIVE-33); what computes for each element has more than 4 194 304 expressions to look at; the seconds of the show, or what is multiplied by them, or what a `prev` gives, reach more than 65 536 places and ways of calls (STATE-52, STATE-57); the sizes of rasters that are lifted together have more than 65 536 parts and ways of calls, with what the calls give in place of each parameter, or lie behind more than 1000 names and calls, one behind the other; or, beside a hole, a function is reached on more ways of calls than there are functions and 4096 beyond, or the start values of `prev` have more than 4 194 304 parts to compare |
 | `a function that is handed on further than the engine follows` | a swap with an `every-when` in a program whose functions go to forms and operators that call them: more than 200 operators that hand one on, more than 4096 expressions to look at for one, or 4 194 304 for all of them (EVERY-25) |
 | `a Seq that a function passes on` | following the values of a program to where a `Seq` arrives (COLL-69) takes too long |
 | `more ways to compare two versions than the engine tries`, `more ways to a pool than the engine follows` | a swap between two versions with too many ways to pair them |
@@ -785,7 +788,7 @@ src/library.rs        the names of the library over numbers, Bool, vectors and c
 src/text.rs           the functions over text, the pattern of a format, and the text of a number
 src/check/            the checker of types, and all findings together; in listed.rs what is unfinished, in
                       hanging.rs whether something that goes out hangs on it, and in tempo.rs where the seconds of
-                      the show go (STATE-52)
+                      the show go (STATE-52), and what a `prev` gives (STATE-57)
 src/unfinished.rs     what a program still lacks, for whoever shows it
 src/exact.rs          sin, exp, pow and their like, rounded exactly
 src/noise.rs          the noise at a place
@@ -1142,7 +1145,8 @@ cmd 7` for an input without `:from`.
   rehearsal. A file of several versions, with lines `;; ===`, is only rehearsed.
 - No tick is left out. One that was done only after the next was to begin says how `late` it was, and
   those after it follow without a pause until they are on time again. What `:on-overrun` and
-  `:max-catchup` do instead no rule says yet (box `overrun` of `60-islands`).
+  `:max-catchup` do instead `68-lag` says, and the engine does not do it yet: it reads both and finds what is wrong
+  there (LAG-04), but catches up with every tick (#1093, #1094).
 - What a tick gives is told at once. Where the engine stops at a tick of an island before the next one of
   `main`, that of `main` has been told already; `run` leaves it out.
 

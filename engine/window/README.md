@@ -72,10 +72,9 @@ did not begin, and where there is no window either, the editor opens with the re
 error is to say, someone has to redirect. The folder that one can hand on is made by [../package](../package/README.md).
 
 **What performs** is what `fugator play` performs, tick by tick, with the clock of a run without a screen: 60 ticks of
-`main` a second, and with what `fugator-media play` reads and plays. What a clock of the screen would be, the model
-does not know (box `display-clock` of `60-islands`), nor does any rule say that the picture grows with the window. So
-its size comes from the call, as with `play`, or else is 1280 by 720, and the window shows it as large as it fits,
-over black. A window that is slower than the program leaves pictures out, never a tick.
+`main` a second, and with what `fugator-media play` reads and plays. That `main` computes a tick for each picture the
+screen shows (LAG-21) is still to come (#1093, #1094). No rule says that the picture grows with the window. So its size
+comes from the call, as with `play`, or else is 1280 by 720, and the window shows it as large as it fits, over black. A window that is slower than the program leaves pictures out, never a tick.
 
 **When no picture comes any more**, because the program gives none, hangs or has ended, the last one stays, as long as
 someone works on the program. With `--mode rehearsal`, `show` or `installation` the wall goes to what stands behind the
