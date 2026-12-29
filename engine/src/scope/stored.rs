@@ -101,6 +101,7 @@ impl Walk<'_, '_> {
             written,
             spelled: Rc::default(),
             start,
+            file: file.and_then(|file| leaf::text_of(tree.leaf(file)?)),
             was,
         });
         self.children(node, start.as_slice(), context);

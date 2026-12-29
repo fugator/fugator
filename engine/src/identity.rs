@@ -106,7 +106,7 @@ struct Parts {
 #[derive(Clone, Debug, PartialEq, Hash)]
 pub(crate) struct Made {
     /// The number of the run.
-    pub(crate) run: u32,
+    pub(crate) run: u64,
     /// The call site.
     pub(crate) site: String,
     /// The number of the tick.
@@ -129,6 +129,11 @@ impl std::hash::Hash for Id {
 impl Id {
     pub(crate) fn new(made: Option<Made>, from: Vec<Value>) -> Id {
         Id(Arc::new(Parts { made, from }))
+    }
+
+    /// What it comes from: where and when it was made, and the arguments.
+    pub(crate) fn parts(&self) -> (Option<&Made>, &[Value]) {
+        (self.0.made.as_ref(), &self.0.from)
     }
 }
 

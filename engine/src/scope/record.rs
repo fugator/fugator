@@ -5,6 +5,7 @@ use std::borrow::Cow;
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use super::defop::Reading;
 use super::interface::Common;
@@ -298,13 +299,14 @@ pub(crate) struct Spelled {
     /// As the model reads it, which tells the modules apart by their numbers in the block.
     by_number: Spelling,
     /// With the name of each module instead.
-    by_module: Spelling,
+    by_module: Arc<Spelling>,
 }
 
+/// The text of a type and those of the definitions.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-struct Spelling {
-    text: String,
-    definitions: BTreeSet<String>,
+pub(crate) struct Spelling {
+    pub(crate) text: String,
+    pub(crate) definitions: BTreeSet<String>,
 }
 
 impl Spelled {
@@ -316,6 +318,11 @@ impl Spelled {
             true => Ok(is_same),
             false => Err(FAULT),
         }
+    }
+
+    /// How it is written where a module goes by its name: that means the same in every run.
+    pub(crate) fn by_module(&self) -> &Arc<Spelling> {
+        &self.by_module
     }
 }
 
@@ -355,7 +362,7 @@ impl Scoped {
         };
         Spelled {
             by_number,
-            by_module,
+            by_module: Arc::new(by_module),
         }
     }
 
