@@ -71,7 +71,7 @@ struct Current {
     outside: Vec<Task>,
     /// Whether nothing is left to draw: a device has drawn all of it, or it comes out as the last one here.
     is_drawn: bool,
-    /// What its picture hangs on, where the next one may come out the same, and the last picture where it is this one.
+    /// What its picture hangs on, if that is to be kept for the next tick, and the last picture where it comes out as that.
     of: Option<Of>,
     again: Option<Data>,
     /// What counted before the CPU began to draw it in the place of a device that is not ready yet.
@@ -336,11 +336,9 @@ impl<'t> Walk<'t, '_, '_> {
         if let Some(picture) = current.again {
             return picture;
         }
-        let values = current.target.values();
         let picture = current.target.done();
         if let Some(of) = current.of {
-            let at = (at, current.lane);
-            self.cells.pictures.keep(at, of, (&picture, values));
+            self.cells.pictures.keep((at, current.lane), of, &picture);
         }
         picture
     }
@@ -354,17 +352,17 @@ impl<'t> Walk<'t, '_, '_> {
         if !self.lets_stand || !self.frames[&at.0].lets_stand() {
             return false;
         }
-        let (at, of) = (
+        let (at, drawn) = (
             (at, current.lane),
             (strokes, &current.rays, &current.target),
         );
-        match self.cells.pictures.find(at, of, self.cells.ticks) {
+        match self.cells.pictures.find(at, drawn, self.cells.ticks) {
             Found::Again(picture) => {
                 current.again = Some(picture);
                 current.is_drawn = true;
             }
-            Found::Another => current.of = Of::new(of.0, of.1, of.2),
-            Found::Rests => {}
+            Found::Another(of) => current.of = Some(of),
+            Found::Alone => {}
         }
         current.is_drawn
     }
@@ -654,7 +652,10 @@ impl<'t> Walk<'t, '_, '_> {
                     current.outside = tasks;
                     return Ok(false);
                 }
-                OnADevice::NotYet => current.aside = Some(self.counts_not()),
+                OnADevice::NotYet => {
+                    current.aside = Some(self.counts_not());
+                    current.of = None;
+                }
                 OnADevice::Not => {}
             }
             current.target.bring()?;

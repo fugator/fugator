@@ -63,11 +63,6 @@ impl Stroked {
             && self.groups == strokes.groups
             && self.points.iter().zip(points).all(|(a, b)| a.is(b))
     }
-
-    /// How many plain values it holds, without those that the program has anyway.
-    pub(super) fn size(&self) -> usize {
-        self.points.len() * (size_of::<Point>() / size_of::<f32>())
-    }
 }
 
 impl Strokes {
@@ -79,6 +74,13 @@ impl Strokes {
             curves: self.curves_cut_up().collect(),
             points: points.collect::<Vec<_>>().concat(),
         }
+    }
+
+    /// About how many plain values [`Self::stroked`] takes.
+    pub(super) fn size(&self) -> usize {
+        let points: usize = self.points.iter().map(|(points, _)| points.len()).sum();
+        let of_an_element = 14;
+        points * (size_of::<Point>() / size_of::<f32>()) + self.count * of_an_element
     }
 
     fn curves_cut_up(&self) -> impl Iterator<Item = (usize, u32)> + '_ {

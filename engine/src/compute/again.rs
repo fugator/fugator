@@ -1,7 +1,8 @@
 //! A drawing of strokes that comes out as the last one at its place. A function of it may read the time, so that the
 //! drawing never stands (INCR-06), and give the same nevertheless, as `:grow` does once all strokes have grown. Then its
 //! functions are asked in each tick. But where all that the picture hangs on is, bit for bit, what it was, nothing is
-//! drawn: the last picture has the same texels.
+//! drawn: the last picture is the one that would come out. What the CPU has drawn only because a device was not ready yet is
+//! not kept, so that the device draws it once it is.
 //!
 //! To keep a picture and all points costs time, too. So where the pictures come out as others again and again, none is kept
 //! for some ticks ([`Restless`]).
@@ -20,7 +21,8 @@ use super::target::{Began, Target};
 use crate::column::Data;
 use crate::draw::Rays;
 
-/// So many plain values all that is kept has at most: about eight pictures of 1920 × 1080 texels.
+/// So many plain values the pictures of `main` have at most, and those of each island, with what they hang on: about eight of
+/// 1920 × 1080 texels.
 const MOST: usize = 1 << 26;
 
 /// What a picture of strokes hangs on, beside what is the same for all drawings at its place.
@@ -28,15 +30,22 @@ pub(super) struct Of {
     strokes: Stroked,
     view: [u32; 15],
     target: Began,
+    /// How many plain values it takes, and its picture.
+    holds: usize,
 }
 
 impl Of {
-    /// None where the target keeps more than what is drawn into.
-    pub(super) fn new(strokes: &Strokes, rays: &Rays, target: &Target) -> Option<Of> {
+    /// None where the target keeps more than what is drawn into, and where there is room for fewer plain values.
+    fn new((strokes, rays, target): (&Strokes, &Rays, &Target), room: usize) -> Option<Of> {
+        let holds = target.values().saturating_add(strokes.size());
+        if holds > room {
+            return None;
+        }
         Some(Of {
             target: target.began()?,
             view: rays.bits_of_the_view(),
             strokes: strokes.stroked(),
+            holds,
         })
     }
 
@@ -61,8 +70,6 @@ struct Last {
 struct Kept {
     of: Rc<Of>,
     picture: Data,
-    /// How many plain values it takes.
-    holds: usize,
 }
 
 /// The last picture of each drawing of strokes, by its place and its lane.
@@ -76,55 +83,52 @@ pub(super) struct Pictures {
 pub(super) enum Found {
     /// The last picture at its place, as another one with the same texels: it comes out as that one.
     Again(Data),
-    /// Its own is to be kept.
-    Another,
-    /// Nobody asks for its own.
-    Rests,
+    /// It comes out as another one, which hangs on this.
+    Another(Of),
+    /// Its own is not to be kept.
+    Alone,
 }
 
 impl Pictures {
     pub(super) fn find(
         &mut self,
         at: (Key, usize),
-        (strokes, rays, target): (&Strokes, &Rays, &Target),
+        drawn: (&Strokes, &Rays, &Target),
         tick: u64,
     ) -> Found {
         let last = self.last.entry(at).or_default();
         last.asked = tick;
-        let Some(kept) = &last.kept else {
-            return match last.restless.rests(tick) {
-                true => Found::Rests,
-                false => Found::Another,
-            };
-        };
-        if kept.of.is(strokes, rays, target)
-            && let Some(picture) = kept.picture.as_others()
-        {
-            last.restless = Restless::default();
-            return Found::Again(picture);
+        if let Some(kept) = &last.kept {
+            if kept.of.is(drawn.0, drawn.1, drawn.2)
+                && let Some(picture) = kept.picture.as_others()
+            {
+                last.restless = Restless::default();
+                return Found::Again(picture);
+            }
+            self.holds -= kept.of.holds;
+            last.kept = None;
+            if last.restless.has_changed(tick) {
+                return Found::Alone;
+            }
         }
-        self.holds -= kept.holds;
-        last.kept = None;
-        match last.restless.has_changed(tick) {
-            true => Found::Rests,
-            false => Found::Another,
+        if last.restless.rests(tick) {
+            return Found::Alone;
         }
+        Of::new(drawn, MOST - self.holds).map_or(Found::Alone, Found::Another)
     }
 
-    /// Keeps the picture of a drawing that has just been asked for, if there is room.
-    pub(super) fn keep(&mut self, at: (Key, usize), of: Of, (picture, texels): (&Data, usize)) {
-        let holds = texels.saturating_add(of.strokes.size());
+    /// Keeps the picture of a drawing that has just been asked for, if there is still room.
+    pub(super) fn keep(&mut self, at: (Key, usize), of: Of, picture: &Data) {
         let Some(last) = self.last.get_mut(&at) else {
             return;
         };
-        if last.kept.is_some() || holds > MOST - self.holds {
+        if last.kept.is_some() || of.holds > MOST - self.holds {
             return;
         }
-        self.holds += holds;
+        self.holds += of.holds;
         last.kept = Some(Kept {
             of: Rc::new(of),
             picture: picture.clone(),
-            holds,
         });
     }
 
@@ -134,7 +138,7 @@ impl Pictures {
         self.last.retain(|_, last| {
             let stays = last.asked == tick;
             if !stays && let Some(kept) = &last.kept {
-                *holds -= kept.holds;
+                *holds -= kept.of.holds;
             }
             stays
         });

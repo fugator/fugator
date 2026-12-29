@@ -76,6 +76,8 @@ struct Draws {
     /// Whether it leaves to the CPU what that draws fast, as while it still compiles a shader.
     is_not_ready: bool,
     not_yet: usize,
+    /// After so many drawings that it has left to the CPU it is ready.
+    ready_after: Option<usize>,
 }
 
 /// What a drawing asks a device for.
@@ -114,6 +116,7 @@ impl Device for Draws {
         }
         if self.is_not_ready && drawing.is_light() {
             self.not_yet += 1;
+            self.is_not_ready = self.ready_after != Some(self.not_yet);
             return Err(Refusal::NotYet);
         }
         let tiles = drawing.sheet().map(|sheet| sheet.tiles);
@@ -272,7 +275,7 @@ fn strokes_that_come_out_as_before_are_not_drawn_again() {
     }
 }
 
-/// INCR-06: each of these changes the picture, and be it by one bit, so it is drawn anew.
+/// INCR-06: each of these changes something that the picture hangs on, and be it by one bit, so it is drawn anew.
 #[test]
 fn strokes_are_drawn_again_when_anything_of_them_changes() {
     for options in [
@@ -312,6 +315,27 @@ fn strokes_are_drawn_again_when_anything_of_them_changes() {
     // Only the last picture is kept.
     let back = "beide :grow (fn [s] (if (= n 3) 0.5 1.0))";
     assert_eq!(strokes_are_drawn(back, 4), 3);
+}
+
+/// GPU-90: what the CPU has drawn in the place of a device that is not ready yet does not stay in the place of its picture.
+#[test]
+fn strokes_come_from_the_device_once_it_is_ready() {
+    let text = "(defrecord Strich (curve (Curve Vec2)) (width Float) (color Color))
+        (let [n (+ (prev n 0) 1)]
+          (draw-strokes [(Strich :curve (curve [(vec2 -1.5 0.0) (vec2 -0.5 0.5) (vec2 0.5 0.5) (vec2 1.5 0.0)]) :width 0.3 :color (rgb 0.9 0.5 0.1))]
+            :grow (fn [s] (min (float n) 1.0))))";
+    let program = Program {
+        text,
+        size: Size::Of(16, 9),
+    };
+    let mut device = Draws {
+        is_not_ready: true,
+        ready_after: Some(3),
+        ..Draws::default()
+    };
+    let with = run_on(&program, &Recording::ticks(6), &mut device);
+    assert!(matches!(with, Outcome::Values { .. }), "{with:?}");
+    assert_eq!((device.not_yet, device.asked.len()), (3, 1));
 }
 
 /// INCR-06: strokes that change now and then are drawn as often as that, and those that have moved for long stand soon
