@@ -128,9 +128,14 @@ pub struct Wall {
     outputs: Vec<Chain>,
     /// How often it was said that the program has other outputs.
     versions: u64,
+    /// The output that it stands in front of, whatever others are given; none where it is the one that is given something
+    /// first.
+    is_of: Option<String>,
     /// The output that it shows, once one was given something.
     output: Option<String>,
     last: Option<Picture>,
+    /// When the show began.
+    begun: Instant,
     /// When the last picture came, or when the show began: from then on its chain counts.
     since: Instant,
     /// When the last picture came, also from the program before.
@@ -178,8 +183,10 @@ impl Wall {
             size,
             outputs: Vec::new(),
             versions: 0,
+            is_of: None,
             output: None,
             last: None,
+            begun: now,
             since: now,
             came: now,
             shows: Seen::Last,
@@ -190,12 +197,23 @@ impl Wall {
         }
     }
 
+    /// The wall in front of this output, for the same program, that was given nothing yet.
+    pub fn beside(&self, output: &str) -> Wall {
+        Wall {
+            is_of: Some(output.to_string()),
+            outputs: self.outputs.clone(),
+            versions: self.versions,
+            is_dark: self.is_dark,
+            ..Wall::new(self.mode, self.size, self.begun)
+        }
+    }
+
     /// The show of a program begins now. It has given no picture yet, so its wall is black (FALLBACK-05), to which it
     /// fades from what is still to be seen of the program before.
     pub fn begins(&mut self, now: Instant) {
         self.outputs.clear();
         (self.output, self.last, self.shows) = (None, None, Seen::Last);
-        (self.since, self.is_new) = (now, self.seen.is_some());
+        (self.begun, self.since, self.is_new) = (now, now, self.seen.is_some());
         self.is_dark = false;
         self.fade = self.seen.clone().map(|from| Fade {
             from,
@@ -261,10 +279,11 @@ impl Wall {
         self.output.as_deref()
     }
 
-    /// The name of the first output, whose chain stands before one was given something (FALLBACK-09). Only where such
-    /// chains count one knows it.
+    /// The name of the first output, whose chain stands before one was given something (FALLBACK-09), or of the one that
+    /// it stands in front of. Only where such chains count one knows the first.
     pub fn first(&self) -> Option<&str> {
-        self.outputs.first().map(|(name, _)| name.as_str())
+        let first = self.outputs.first().map(|(name, _)| name.as_str());
+        self.is_of.as_deref().or(first)
     }
 
     /// How large the picture is that is to be seen; none as long as nothing is but the black before the first one.
@@ -363,7 +382,8 @@ impl Wall {
             lasts,
         };
         let mut outputs = self.outputs.iter();
-        let is_it = |(name, _): &&Chain| self.output.as_ref().is_none_or(|of| of == name);
+        let output = self.is_of.as_ref().or(self.output.as_ref());
+        let is_it = |(name, _): &&Chain| output.is_none_or(|of| of == name);
         let written = outputs.find(is_it).and_then(|(_, chain)| chain.as_ref());
         match (self.mode, written) {
             (Mode::Develop, _) => vec![stays(None)],
@@ -653,6 +673,25 @@ mod tests {
         wall.begins(begun + seconds(7.0));
         wall.takes("a", grey(1.0), begun + seconds(8.0));
         assert_eq!(seen(&mut wall, begun + seconds(9.0)), Some(1.0));
+    }
+
+    /// DEVICE-63, FALLBACK-01: of two outputs each has its own picture and its own chain, and a wall in front of one goes by
+    /// that before it was given something.
+    #[test]
+    fn a_wall_stands_in_front_of_its_output() {
+        let begun = Instant::now();
+        let mut first = Wall::new(Mode::Show, Size::Of(4, 2), begun);
+        let version = first.is_for_another().unwrap();
+        let of = |light| Some(vec![step(Seen::Last, Some(1.0)), step(still(light), None)]);
+        first.has(version, &outputs([("a", of(0.25)), ("b", of(0.5))]));
+        first.takes("a", grey(1.0), begun);
+        let mut second = first.beside("b");
+        assert_eq!((second.output(), second.first()), (None, Some("b")));
+        assert_eq!(seen(&mut second, begun + seconds(2.0)), Some(0.5));
+        assert_eq!(seen(&mut first, begun + seconds(2.0)), Some(0.25));
+        second.takes("b", grey(0.75), begun + seconds(3.0));
+        assert_eq!(seen(&mut second, begun + seconds(3.6)), Some(0.75));
+        assert_eq!((second.output(), first.output()), (Some("b"), Some("a")));
     }
 
     /// Reading the files of a version can take longer than reading those of the next one.

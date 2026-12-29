@@ -25,10 +25,12 @@ use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 
 use fugator::command::{
-    Changed, END, Performance, Rehearsal, State, Taken, Told, as_text, in_short, perform, rehearse,
+    Changed, END, Performance, Rehearsal, State, Taken, Told, Watches, as_text, in_short, perform,
+    perform_and_look, rehearse,
 };
 use fugator::dmx::Levels;
 use fugator::osc::{Argument, Message, messages};
+use fugator::picture::Picture;
 use fugator::play::{Change, Falls, Host, Incoming, New, Peripheral, play, script_line, swap_line};
 use fugator::project::{File, Project};
 use fugator::{Finding, Outcome, Program, Recording, Size, Tick, Value, run};
@@ -1306,6 +1308,57 @@ fn performed(
     hears: impl FnMut(&Told),
 ) -> Vec<Told> {
     performed_as(&project(text), ticks, changes, hears)
+}
+
+/// DEVICE-63, DEVICE-73: whoever wants the pictures of all outputs gets each with its name, also that of one that is given
+/// nothing first, and the same as where the program has no other output.
+#[test]
+fn each_output_gives_its_pictures() {
+    let given = |text: &str| {
+        let (_send, lines) = channel();
+        let performance = Performance {
+            size: Size::Of(3, 2),
+            ticks: Some(4),
+            lines: &lines,
+            writes: false,
+            confirm: false,
+            changes: None,
+        };
+        let mut pictures = Vec::new();
+        let watches = Watches {
+            keep: Some(&mut |_, _| Ok(None)),
+            gives: Some(&mut |output: &str, picture: Picture| {
+                pictures.push((output.to_string(), picture));
+            }),
+            look: None,
+        };
+        let mut hear = |_| Ok(());
+        perform_and_look(
+            &project(text),
+            &performance,
+            None,
+            in_short,
+            watches,
+            &mut hear,
+        )
+        .unwrap();
+        pictures
+    };
+    let venue = "(Venue halle (Output links :display 1) (Output rechts :display 2))";
+    let count = "(let [n (+ (prev n 0) 1)] (do";
+    let links = "(when (> n 2) (output links (generate (rel 1.0) (fn [p] p.uv.x))))";
+    let rechts = "(output rechts (generate (rel 1.0) (fn [p] (* 0.1 (float n)))))";
+    let both = given(&format!("{venue}\n{count} {links} {rechts}))"));
+    for (name, text) in [("links", links), ("rechts", rechts)] {
+        let alone = given(&format!("{venue}\n{count} {text}))"));
+        let of: Vec<_> = both.iter().filter(|(of, _)| of == name).cloned().collect();
+        assert!(!alone.is_empty());
+        assert_eq!(of, alone, "{name}");
+    }
+    // The value of a program that names no output is what `main` shows (DEVICE-72).
+    let value = given("(generate (rel 1.0) (fn [p] p.uv.y))");
+    let main = given("(output main (generate (rel 1.0) (fn [p] p.uv.y)))");
+    assert_eq!((value.len(), &value), (4, &main));
 }
 
 /// Performs a project on the network for so many ticks, and gives what was told. Those that come while a version of it is
