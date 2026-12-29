@@ -5,12 +5,13 @@ use std::collections::BTreeSet;
 use egui::text::CCursor;
 use egui::text_selection::CCursorRange;
 use egui::{Id, Key, KeyboardShortcut, Modifiers, TextEdit, Ui};
-use fugator::edit::{Refusal, Splice, everywhere, places};
+use fugator::edit::{Beside, Refusal, Splice, everywhere, places};
 use fugator::links::links;
 use fugator::project::Project;
 
 use super::NOWHERE;
-use super::find::WIDTH;
+use super::find::{WIDTH, Written};
+use super::lines::{Hunk, moved};
 use super::page::Page;
 use super::ways::{Step, as_typed};
 
@@ -21,6 +22,9 @@ pub const RENAMES: KeyboardShortcut = KeyboardShortcut::new(Modifiers::NONE, Key
 pub const RENAME: &str = "rename";
 pub const NEW_NAME: &str = "new name";
 pub const GIVES: &str = "rename everywhere";
+
+/// What the line says where the name is not there any more.
+pub const GONE: &str = "this name does not stand there any more.";
 
 /// The line in which a name gets another one.
 pub(super) struct Naming {
@@ -36,8 +40,8 @@ pub(super) struct Naming {
 
 /// What comes of the line.
 pub(super) enum Named {
-    /// The texts of these files become those.
-    Everywhere(Vec<(usize, String)>),
+    /// These files get other texts, and this is another one by it as well.
+    Everywhere(Vec<Written>, Vec<Beside>),
     /// It closes.
     Leaves,
 }
@@ -87,8 +91,10 @@ impl Naming {
     }
 
     /// What there is to say when it has the new name.
-    pub fn is_given(&self) -> String {
-        format!("{}: {}", self.typed.trim(), self.stands())
+    pub fn is_given(&self, beside: &[Beside]) -> String {
+        let beside = beside.iter().map(|of| format!("; {of}"));
+        let beside: String = beside.collect();
+        format!("{}: {}{beside}", self.typed.trim(), self.stands())
     }
 
     /// In how many places of how many files the name stands.
@@ -106,7 +112,14 @@ impl Naming {
         &self.from
     }
 
-    pub fn shows(&mut self, project: &Project, pages: &[Page], ui: &mut Ui) -> Option<Named> {
+    /// Shows the line. `cursor` says where the cursor of a page stands.
+    pub fn shows(
+        &mut self,
+        project: &Project,
+        pages: &[Page],
+        cursor: impl Fn(&Page) -> usize,
+        ui: &mut Ui,
+    ) -> Option<Named> {
         let asked = ui.horizontal_wrapped(|ui| {
             ui.label(&self.name);
             let field = TextEdit::singleline(&mut self.typed).id(Self::field());
@@ -131,8 +144,8 @@ impl Naming {
         if !asked.inner? {
             return Some(Named::Leaves);
         }
-        match self.given(project, pages) {
-            Ok(texts) => Some(Named::Everywhere(texts)),
+        match self.given(project, pages, cursor) {
+            Ok((texts, beside)) => Some(Named::Everywhere(texts, beside)),
             Err(problem) => {
                 self.problem = Some(problem);
                 // One has it under the hand to type another one.
@@ -142,23 +155,42 @@ impl Naming {
         }
     }
 
-    /// The texts of the files in which it has the new name.
-    fn given(&self, project: &Project, pages: &[Page]) -> Result<Vec<(usize, String)>, String> {
+    /// The texts of the files in which it has the new name, and what else is another one by that.
+    fn given(
+        &self,
+        project: &Project,
+        pages: &[Page],
+        cursor: impl Fn(&Page) -> usize,
+    ) -> Result<(Vec<Written>, Vec<Beside>), String> {
         let unread = || Refusal::Unread.to_string();
         let (k, at) = self.from.by_now(pages).ok_or_else(unread)?;
         let of = as_typed(project, pages).ok_or_else(unread)?;
         let place = of.written_at(&pages[k].name, at).ok_or_else(unread)?;
-        let splices = everywhere(of.written(), place, self.typed.trim());
-        let splices = splices.map_err(|refusal| refusal.to_string())?;
-        let splices = in_files(&of, pages, splices).ok_or_else(unread)?;
-        let mut texts: Vec<(usize, String)> = Vec::new();
-        for (k, splice) in splices.into_iter().rev() {
-            if texts.last().is_none_or(|of| of.0 != k) {
-                texts.push((k, pages[k].text.clone()));
-            }
-            let (_, text) = texts.last_mut().expect("it was put there");
-            text.replace_range(splice.range, &splice.text);
+        // Somebody else can have written another name there since the line was opened.
+        let there = places(of.written(), place).unwrap_or_default();
+        if there.first().map(|of_it| &of.written()[of_it.clone()]) != Some(&self.name) {
+            return Err(format!("{}: {GONE}", self.name));
         }
-        Ok(texts)
+        let given = everywhere(of.written(), place, self.typed.trim());
+        let given = given.map_err(|refusal| refusal.to_string())?;
+        let splices = in_files(&of, pages, given.splices).ok_or_else(unread)?;
+        let mut texts = Vec::new();
+        for file in splices.chunk_by(|a, b| a.0 == b.0) {
+            let k = file[0].0;
+            let (mut text, mut hunks) = (String::new(), Vec::new());
+            let (before, mut at) = (&pages[k].text, 0);
+            for (_, splice) in file {
+                let was = splice.range.clone();
+                text += &before[at..was.start];
+                at = was.end;
+                let is = text.len()..text.len() + splice.text.len();
+                text += &splice.text;
+                hunks.push(Hunk { was, is });
+            }
+            text += &before[at..];
+            let at = moved(&hunks, cursor(&pages[k]));
+            texts.push((k, text, at));
+        }
+        Ok((texts, given.beside))
     }
 }

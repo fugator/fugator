@@ -43,10 +43,20 @@ pub(super) struct Find {
     place: Option<(Id, Range<usize>)>,
 }
 
+/// A file that one sees.
+#[derive(Clone, Copy)]
+pub(super) struct One<'t> {
+    pub title: &'t str,
+    pub text: &'t str,
+    /// Where the cursor stands in it.
+    pub cursor: usize,
+    /// Whether it is one of the program; else it is left from one before, as something typed in it is not sent.
+    pub is_of_it: bool,
+}
+
 /// What one sees where one looks for it.
 pub(super) struct Seen<'t> {
-    /// The files, each by what it is called and with its text.
-    pub files: Vec<(&'t str, &'t str)>,
+    pub files: Vec<One<'t>>,
     /// The number of the one that is open, and what is chosen in it.
     pub open: usize,
     pub chosen: Range<usize>,
@@ -57,13 +67,15 @@ pub(super) struct Seen<'t> {
 /// A place in the file of this number.
 type There = (usize, Range<usize>);
 
+/// The text that a file gets, by its number, and where the cursor stands in that.
+pub(super) type Written = (usize, String, usize);
+
 /// What comes of the line that is open for it.
 pub(super) enum Does {
     /// This is chosen in the text of this file from now on, and whoever is through with finding goes on in the text.
     Chooses(usize, Range<usize>, bool),
-    /// The texts of these files become those, and this is chosen in this file then. Whoever is through with that goes on in the
-    /// text.
-    Writes(Vec<(usize, String)>, usize, Range<usize>, bool),
+    /// These files get other texts, and this is chosen in this file then. Whoever is through with that goes on in the text.
+    Writes(Vec<Written>, usize, Range<usize>, bool),
     /// It closes.
     Leaves,
 }
@@ -84,8 +96,7 @@ impl Find {
 
     /// Opens it to look for what is chosen in the text, if anything is.
     pub fn opens(&mut self, text: &str, chosen: &Range<usize>, is_everywhere: bool, ui: &Ui) {
-        self.is_open = true;
-        self.is_everywhere = is_everywhere;
+        (self.is_open, self.is_everywhere, self.replaced) = (true, is_everywhere, None);
         if !chosen.is_empty() && !text[chosen.clone()].contains('\n') {
             self.sought = text[chosen.clone()].to_string();
         }
@@ -140,25 +151,26 @@ impl Find {
         found.filter(is_one).collect()
     }
 
+    /// Whether one looks in the file of this number: in the one that is open, and else in all of the program.
+    fn is_seen(&self, seen: &Seen<'_>, k: usize) -> bool {
+        k == seen.open || self.is_everywhere && seen.files[k].is_of_it
+    }
+
     /// The place that comes next behind this one, or before it. Behind the last one of a file come those of the next file, or
     /// those of the same one again, where one looks only there.
     fn beside(&self, seen: &Seen<'_>, (own, at): (usize, usize), goes_back: bool) -> Option<There> {
-        let places = |k: usize| self.places(seen.files[k].1);
+        let places = |k: usize| self.places(seen.files[k].text);
         let mut here = places(own).into_iter();
         let found = match goes_back {
             true => here.rfind(|of| of.end <= at),
             false => here.find(|of| of.start >= at),
         };
-        let all = if self.is_everywhere {
-            seen.files.len()
-        } else {
-            1
-        };
-        let mut others = (1..=all).map(|k| match goes_back {
-            _ if all == 1 => own,
+        let all = seen.files.len();
+        let others = (1..=all).map(|k| match goes_back {
             true => (own + all - k) % all,
             false => (own + k) % all,
         });
+        let mut others = others.filter(|k| self.is_seen(seen, *k));
         let first = |k: usize| {
             let mut places = places(k).into_iter();
             let of = if goes_back {
@@ -200,16 +212,15 @@ impl Find {
             };
             let sought = field(&mut self.sought, sought, SOUGHT, ui);
             goes_on |= is_entered(&sought, ui);
-            let is_seen = |k: usize| self.is_everywhere || k == own;
             let files = seen.files.iter().enumerate();
             counts = files
-                .map(|(k, (_, text))| match is_seen(k) {
-                    true => self.places(text).len(),
+                .map(|(k, of)| match self.is_seen(seen, k) {
+                    true => self.places(of.text).len(),
                     false => 0,
                 })
                 .collect();
             let all: usize = counts.iter().sum();
-            let mut here = self.places(seen.files[own].1).into_iter();
+            let mut here = self.places(seen.files[own].text).into_iter();
             let place = here.position(|of| of == *chosen);
             let before: usize = counts[..own].iter().sum();
             let says = match (place, all) {
@@ -274,8 +285,8 @@ impl Find {
         let mut does = does.inner;
         if self.is_everywhere && counts.iter().any(|count| *count > 0) {
             ui.horizontal_wrapped(|ui| {
-                for (k, (name, _)) in seen.files.iter().enumerate().filter(|of| counts[of.0] > 0) {
-                    let of = ui.selectable_label(k == own, format!("{name}  {}", counts[k]));
+                for (k, of) in seen.files.iter().enumerate().filter(|of| counts[of.0] > 0) {
+                    let of = ui.selectable_label(k == own, format!("{}  {}", of.title, counts[k]));
                     if of.clicked() {
                         let first = self.beside(seen, (k, 0), false);
                         does = first.map(|(k, place)| Does::Chooses(k, place, true));
@@ -289,11 +300,11 @@ impl Find {
     /// The text with something else in the chosen place, where the next place is chosen.
     fn replaces(&self, seen: &Seen<'_>, is_done: bool) -> Does {
         let (own, place) = (seen.open, &seen.chosen);
-        let text = seen.files[own].1;
+        let text = seen.files[own].text;
         let then = [&text[..place.start], &self.by, &text[place.end..]].concat();
         let end = place.start + self.by.len();
         let mut files = seen.files.clone();
-        files[own].1 = &then;
+        files[own].text = &then;
         let after = Seen {
             files,
             chosen: end..end,
@@ -302,27 +313,27 @@ impl Find {
         let (k, place) = self
             .beside(&after, (own, end), false)
             .unwrap_or((own, end..end));
-        Does::Writes(vec![(own, then.clone())], k, place, is_done)
+        Does::Writes(vec![(own, then.clone(), end)], k, place, is_done)
     }
 
-    /// The texts with something else in all places. The cursor stays where it is in what stands there.
+    /// The texts with something else in all places. Each cursor stays where it is in what stands there.
     fn replaces_all(&mut self, seen: &Seen<'_>) -> Does {
         let own = seen.open;
-        let is_seen = |k: usize| self.is_everywhere || k == own;
         let (mut texts, mut places) = (Vec::new(), 0);
         let mut cursor = seen.chosen.end;
-        for (k, (_, text)) in seen.files.iter().enumerate().filter(|of| is_seen(of.0)) {
-            let found = self.places(text);
+        let files = seen.files.iter().enumerate();
+        for (k, of) in files.filter(|of| self.is_seen(seen, of.0)) {
+            let found = self.places(of.text);
             if found.is_empty() {
                 continue;
             }
             places += found.len();
-            let at = if k == own { cursor } else { 0 };
-            let (then, at) = self.instead(text, &found, at);
+            let at = if k == own { cursor } else { of.cursor };
+            let (then, at) = self.instead(of.text, &found, at);
             if k == own {
                 cursor = at;
             }
-            texts.push((k, then));
+            texts.push((k, then, at));
         }
         self.replaced = Some((places, texts.len()));
         Does::Writes(texts, own, cursor..cursor, true)

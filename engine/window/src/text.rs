@@ -31,12 +31,13 @@ use fugator::project::Project;
 use crate::texts::in_a_line;
 pub use find::{ALL, BEFORE, BY, EVERYWHERE, FINDS, FINDS_ALL, NEXT, ONE, SOUGHT, WHOLE};
 pub use list::ASKS;
-pub use naming::{GIVES, NEW_NAME, RENAME, RENAMES};
+pub use naming::{GIVES, GONE, NEW_NAME, RENAME, RENAMES};
 pub use page::{BOTH, TORN, is_the_same};
+pub use together::ALONE;
 pub use ways::{BACK, DEFINES, RETURNS, TO_IT};
 /// What the window says when it is to close with something in it that is not sent, behind the names of the files.
 pub const UNSENT: &str = "What is typed here is not sent. Close the window once more to let it go.";
-use find::{Does, Find, Seen as Sought};
+use find::{Does, Find, One, Seen as Sought, Written};
 use lines::{Counts, hunks, moved};
 use list::{Heard, List, Picked};
 use naming::{Named, Naming};
@@ -92,8 +93,10 @@ struct Painted {
 /// The text of the program.
 #[derive(Default)]
 pub struct Text {
-    /// Its files, that of the program first.
+    /// Its files, that of the program first. Behind them stand those of one before in which something is typed and not sent.
     pages: Vec<Page>,
+    /// How many of them are of this program.
+    files: usize,
     /// The one that is seen.
     open: usize,
     /// The node that is chosen in the graph: its file as the program has it, and its place there.
@@ -112,6 +115,8 @@ pub struct Text {
     names: Option<Step>,
     /// What one has changed in several files at once.
     together: Together,
+    /// Why nothing was sent when one wanted that last.
+    problem: Option<String>,
     field: Field,
     /// The program as it was heard of last.
     project: Option<Project>,
@@ -165,6 +170,7 @@ impl Text {
             let page = there.map(|k| before.remove(k));
             self.pages.push(page.unwrap_or_else(|| Page::of(file)));
         }
+        self.files = self.pages.len();
         self.pages.extend(before.into_iter().filter(Page::is_typed));
         let is_open = |of: &Page| Some(&of.name) == open.as_ref();
         let open = self.pages.iter().position(is_open);
@@ -364,15 +370,18 @@ impl Text {
         self.asks_for_a_name(ui);
         let page = &self.pages[self.open];
         let has_the_hand = ui.memory(|of| of.has_focus(id(page)));
+        self.together.looks(&self.pages);
         if has_the_hand {
             self.goes_together(ui);
         }
+        // Whoever has just replaced something sends it from there.
+        let is_heard = has_the_hand || self.field.find.has_the_hand(ui);
         // With Shift each of them means all files, so that is asked first.
         let is_pressed = |[one, other]: [&KeyboardShortcut; 2]| {
             let is_it = |input: &mut egui::InputState| {
                 input.consume_shortcut(one) | input.consume_shortcut(other)
             };
-            has_the_hand && ui.input_mut(is_it)
+            is_heard && ui.input_mut(is_it)
         };
         let mut are_sent = is_pressed([&SENDS_ALL, &SAVES_ALL]);
         let mut is_sent = is_pressed([&SENDS, &SAVES]);
@@ -397,7 +406,8 @@ impl Text {
             let send = ui.add_enabled(is_typed, egui::Button::new("send"));
             let keys = ui.ctx().format_shortcut(&SENDS);
             is_sent |= send.on_hover_text(keys).clicked();
-            if self.pages.iter().filter(|of| of.is_typed()).count() > 1 {
+            let of_it = &self.pages[..self.files];
+            if of_it.iter().filter(|of| of.is_typed()).count() > 1 {
                 let send = ui.button(TOGETHER);
                 let keys = ui.ctx().format_shortcut(&SENDS_ALL);
                 are_sent |= send.on_hover_text(keys).clicked();
@@ -421,9 +431,12 @@ impl Text {
             }
         });
         if are_sent {
-            self.sends((0..self.pages.len()).collect(), ui.ctx());
+            self.sends((0..self.files).collect(), ui.ctx());
         } else if is_sent {
             self.sends(vec![self.open], ui.ctx());
+        }
+        if let Some(problem) = &self.problem {
+            ui.colored_label(ui.visuals().warn_fg_color, problem);
         }
         let page = &mut self.pages[self.open];
         let mut before = None;
@@ -502,6 +515,7 @@ impl Text {
     /// Writes what is typed in these files into them, all at once: a version that performs has all of it or nothing. Where
     /// one of them cannot be written none is, and one sees which.
     fn sends(&mut self, which: Vec<usize>, context: &Context) {
+        self.problem = None;
         let which: Vec<usize> = which
             .into_iter()
             .filter(|&k| self.pages[k].is_typed())
@@ -525,7 +539,7 @@ impl Text {
         let typed = |&k: &usize| Some((k, self.pages[k].typed_over()?));
         let (which, typed): (Vec<usize>, Vec<Rewritten>) = which.iter().filter_map(typed).unzip();
         if let Err(problem) = put_all_back(&typed) {
-            self.pages[self.open].says = Some(problem);
+            self.problem = Some(problem);
             return;
         }
         for (k, of) in which.into_iter().zip(typed) {
@@ -537,20 +551,19 @@ impl Text {
         }
     }
 
-    /// These files get other texts at once, and this is chosen in one of them then. In every other one the cursor stays where it
-    /// is in what stands there.
+    /// These files get other texts at once, and this is chosen in one of them then, if in any.
     fn change_to(
         &mut self,
-        texts: Vec<(usize, String)>,
+        texts: Vec<Written>,
         chosen: Option<(usize, &Range<usize>)>,
         context: &Context,
     ) {
         let mut change = Vec::new();
-        for (k, text) in texts {
+        for (k, text, at) in texts {
             let page = &mut self.pages[k];
             let place = match chosen {
                 Some((own, place)) if own == k => place.clone(),
-                _ => still(page, &text, context),
+                _ => at..at,
             };
             change.push(Changed {
                 file: page.name.clone(),
@@ -564,8 +577,8 @@ impl Text {
 
     /// Takes a change of several files back in all of them, or brings it again.
     fn goes_together(&mut self, ui: &Ui) {
-        let next = |goes| self.together.next(goes, &self.pages, self.open);
-        let [back, on] = [Goes::Back, Goes::On].map(next);
+        let own = &self.pages[self.open].name;
+        let [back, on] = [Goes::Back, Goes::On].map(|goes| self.together.next(goes, own));
         let is_pressed = |of: &[KeyboardShortcut]| {
             ui.input_mut(|input| of.iter().any(|of| input.consume_shortcut(of)))
         };
@@ -573,16 +586,37 @@ impl Text {
         let is_shifted = ui.input(|input| input.modifiers.shift);
         let (goes, number) = if let Some(on) = on.filter(|_| is_pressed(&GOES_ON)) {
             (Goes::On, on)
-        } else if let Some(back) = back.filter(|_| !is_shifted && is_pressed(&[GOES_BACK])) {
+        } else if let Some(back) = back.filter(|_| !is_shifted) {
+            // What one has typed since in this file goes back first, and what one has typed in another one stays.
+            let Some((before, others)) = self.together.alone(back, own, &self.pages) else {
+                return;
+            };
+            if !is_pressed(&[GOES_BACK]) {
+                return;
+            }
+            if !others.is_empty() {
+                let others: Vec<&str> = others.into_iter().map(title).collect();
+                let says = format!("{ALONE} {}", others.join(", "));
+                let before = before.clone();
+                self.steps(vec![(self.open, before)], Goes::Back, ui.ctx());
+                self.field.says = Some(says);
+                return;
+            }
             (Goes::Back, back)
         } else {
             return;
         };
-        for (k, text) in self.together.steps(goes, number, &self.pages) {
+        let steps = self.together.steps(goes, number, &self.pages);
+        self.steps(steps, goes, ui.ctx());
+    }
+
+    /// These files get the texts that they had before a step, or behind it.
+    fn steps(&mut self, texts: Vec<(usize, String)>, goes: Goes, context: &Context) {
+        for (k, text) in texts {
             let page = &mut self.pages[k];
-            if goes == Goes::On || !goes_back(page, &text, ui.ctx()) {
-                let place = still(page, &text, ui.ctx());
-                becomes(page, text, &place, ui.ctx());
+            if goes == Goes::On || !goes_back(page, &text, context) {
+                let place = still(page, &text, context);
+                becomes(page, text, &place, context);
             }
         }
         (self.field.goes, self.field.says) = (None, None);
@@ -609,15 +643,17 @@ impl Text {
         let Some(naming) = &mut self.naming else {
             return;
         };
-        let named = naming.shows(project, &self.pages, ui);
+        let context = ui.ctx().clone();
+        let cursor = |of: &Page| chosen(&context, id(of), &of.text).map_or(0, |of| of.end);
+        let named = naming.shows(project, &self.pages, cursor, ui);
         let Some(naming) = named.is_some().then(|| self.naming.take()).flatten() else {
             return;
         };
         let from = naming.from().by_now(&self.pages);
-        if let Some(Named::Everywhere(texts)) = named {
+        if let Some(Named::Everywhere(texts, beside)) = named {
             let is_one = !texts.is_empty();
             self.change_to(texts, None, ui.ctx());
-            self.field.says = is_one.then(|| naming.is_given());
+            self.field.says = is_one.then(|| naming.is_given(&beside));
             self.field.find.forgets();
         }
         if let Some((k, at)) = from {
@@ -650,10 +686,14 @@ impl Text {
             true => find.goes_to(id(page), place.clone()),
             false => place = find.chosen(id(page), place),
         }
-        let files = self.pages.iter();
-        let files = files
-            .map(|of| (title(&of.name), of.text.as_str()))
-            .collect();
+        let files = self.pages.iter().enumerate();
+        let files = files.map(|(k, of)| One {
+            title: title(&of.name),
+            text: &of.text,
+            cursor: chosen(ui.ctx(), id(of), &of.text).map_or(0, |of| of.end),
+            is_of_it: k < self.files,
+        });
+        let files = files.collect();
         let sought = Sought {
             files,
             open: self.open,

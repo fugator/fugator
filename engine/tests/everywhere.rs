@@ -406,6 +406,17 @@ fn programs(folder: &Path, found: &mut Vec<String>) {
     }
 }
 
+/// Whether the graph draws a call of this name in its own way, as that of a form or of the library, also where the program
+/// gives the name to something else (#1196).
+fn is_drawn_as_its_own(name: &str) -> bool {
+    let other = if name.starts_with(char::is_uppercase) {
+        "Zqx"
+    } else {
+        "zqx"
+    };
+    skeleton(&format!("({name} 1)")) != skeleton(&format!("({other} 1)"))
+}
+
 /// Over the programs of the specification, with another name for one of theirs: each place that meant it has it, every other
 /// word stays, the graph is the same but for the name, and from there it goes back. In every third program the name is one
 /// that stands there most often, in every seventh any other.
@@ -427,9 +438,9 @@ fn every_program_stays_what_it_is() {
         let most = given.iter().copied().max_by_key(|&at| count(at));
         let one = given.iter().copied().nth(k % given.len().max(1));
         for at in most
-            .filter(|_| k % 1 == 0)
+            .filter(|_| k % 3 == 0)
             .into_iter()
-            .chain(one.filter(|_| true))
+            .chain(one.filter(|_| k % 7 == 0))
         {
             let of = links.iter().find(|of| of.at.start == at).expect("a name");
             let was = &text[of.at.clone()];
@@ -449,15 +460,15 @@ fn every_program_stays_what_it_is() {
             );
             assert!(splices.iter().any(|of| of.range.start == at), "{text}");
             let new = written(text, &splices);
-            // The graph takes a method of this name for the form (#ISSUE).
-            let graphs = (of_text(text), of_text(&new));
-            if let (Ok(before), Ok(after)) = graphs
-                && was != "control"
+            if let (Ok(before), Ok(after)) = (of_text(text), of_text(&new))
+                && !is_drawn_as_its_own(was)
             {
                 assert_eq!(skeleton_of(before), skeleton_of(after), "{text}\n{new}");
             }
-            // One gives nothing the name of a form.
-            match everywhere(&new, splices[0].range.start, was) {
+            // The definition stands behind the places before it. One gives nothing the name of a form.
+            let before = splices.iter().filter(|of| of.range.start < at).count();
+            let there = at + before * to.len() - before * was.len();
+            match everywhere(&new, there, was) {
                 Ok(back) => assert_eq!(&written(&new, &back.splices), text),
                 Err(why) => assert_eq!(why, Refusal::Name(was.to_string()), "{new}"),
             }

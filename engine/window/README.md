@@ -266,9 +266,9 @@ and nothing half typed performs: only with Ctrl and Enter, with Ctrl and S or wi
 and from there on it is like any other version that is saved, also with an error in it, where the program before plays on.
 A star beside its name says that a file holds something that is not sent. Where that are several, the button "send all", or
 the same keys with Shift, sends them at once: no version performs that has one without the other, and where one cannot be
-written, none is. Enter begins the next line where the form goes
-on in which one writes, Tab moves on by two, and Ctrl and Z takes back what one has typed since something else came into
-the file. What the engine says about a line stands behind it, and its number has the same colour. The bracket at the
+written, none is, and the area says why. These keys count in the line for finding, too. Enter begins the next line where
+the form goes on in which one writes, Tab moves on by two, and Ctrl and Z takes back what one has typed since something
+else came into the file. What the engine says about a line stands behind it, and its number has the same colour. The bracket at the
 cursor and the other one that belongs to it have a frame. A node on which one clicks in the graph is marked in the text
 and comes into sight there, in whichever file; the other way round, a click in the text lights the node that stands there,
 and brings it into sight if it is not.
@@ -300,9 +300,11 @@ F2 or the button "rename" opens a line in which the name at the cursor gets anot
 every place that means it: behind the prefix of a module and behind `:only`, as a keyword, as a cue or as what an input
 reads. What is only called the same stays, as in a comment, in a string or by another binding. The line says in how many
 places the name stands. Where the new one is taken, or a word would mean something else by it, or only types say who reads
-the name, nothing changes and the line says why. What comes of it is typed and not sent: a star says in which files, "send
-all" sends it, and Ctrl and Z takes it back in all of them, as long as nobody has typed anything there since. What the
-program would lose by it, such as the value of a `Stored`, it says when that is sent, as with any other change.
+the name, or a device or a file goes by it, nothing changes and the line says why. What comes of it is typed and not sent:
+a star says in which files, "send all" sends it, and Ctrl and Z takes it back in all of them. Where somebody has typed on
+in one of the files since, that one keeps what it has, and the area says that the step went back only here. What changes
+although every word means the same it says at once, such as other numbers of `random`; what the program would lose, such as
+the value of a `Stored`, it says when that is sent, as with any other change.
 
 A gesture in the graph writes into the same file, and so may another editor. The area looks at its files ten times a
 second. What has changed there is seen at once, and the cursor stays where it is in the text. What one has typed meanwhile
@@ -311,7 +313,8 @@ sent until one says which of them counts there; in all other lines both stay, wh
 has touched stays as it is in the file, to the byte.
 
 What is typed and not sent stays when another program takes the place of this one: its file stands beside those of that
-program until it is sent. When one closes the window, that says first what would be lost, and closes with the next time.
+program until it is sent. It is none of its files, so "all files" and "send all" leave it out. When one closes the
+window, that says first what would be lost, and closes with the next time.
 
 **When a graphics card is lost**, as when its driver starts anew, the engine stops with that reason, and whatever begins
 after it opens the card again. The window looks by itself, twice a second, whether the card it had is there again. After

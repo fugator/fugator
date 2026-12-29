@@ -2,6 +2,9 @@
 
 use super::page::Page;
 
+/// What the area says where a step goes back in this file alone, before the names of the others.
+pub const ALONE: &str = "One step went back only here, as this has another text since:";
+
 /// How many of them it knows.
 const STEPS: usize = 20;
 
@@ -10,6 +13,14 @@ pub(super) struct Changed {
     pub file: String,
     pub before: String,
     pub after: String,
+}
+
+impl Changed {
+    /// Whether the file has this one of its texts.
+    fn stands(&self, pages: &[Page], text: fn(&Changed) -> &String) -> bool {
+        let page = pages.iter().find(|page| page.name == self.file);
+        page.is_some_and(|page| page.text == *text(self))
+    }
 }
 
 /// The changes that hold, and those that were taken back, the last one last.
@@ -39,26 +50,31 @@ impl Together {
         self.undone.clear();
     }
 
-    /// The number of the change that a step of this file takes back, or brings again. All of its files have to stand as it
-    /// has left them: what one has typed since in one of them goes back first, and there alone.
-    pub fn next(&self, goes: Goes, pages: &[Page], own: usize) -> Option<usize> {
+    /// Whoever types on behind a step back has nothing any more that would come again.
+    pub fn looks(&mut self, pages: &[Page]) {
+        let is_there = |of: &Changed| of.stands(pages, |of| &of.before);
+        self.undone.retain(|of| of.iter().all(is_there));
+    }
+
+    /// The number of the change that a step of this file could take back, or bring again.
+    pub fn next(&self, goes: Goes, own: &str) -> Option<usize> {
         let changes = match goes {
             Goes::Back => &self.done,
             Goes::On => &self.undone,
         };
-        let stands = |of: &Changed| {
-            let page = pages.iter().find(|page| page.name == of.file);
-            let there = if goes == Goes::Back {
-                &of.after
-            } else {
-                &of.before
-            };
-            page.is_some_and(|page| page.text == *there)
-        };
-        let own = &pages.get(own)?.name;
-        changes
-            .iter()
-            .rposition(|of| of.iter().any(|of| of.file == *own) && of.iter().all(stands))
+        let is_in = |of: &Vec<Changed>| of.iter().any(|of| of.file == *own);
+        changes.iter().rposition(is_in)
+    }
+
+    /// The text that this file had before the change, where it stands as that has left it, and the files of the change that do
+    /// not any more.
+    pub fn alone(&self, number: usize, own: &str, pages: &[Page]) -> Option<(&String, Vec<&str>)> {
+        let change = &self.done[number];
+        let stands = |of: &&Changed| of.stands(pages, |of| &of.after);
+        let own = change.iter().find(|of| of.file == own).filter(stands)?;
+        let others = change.iter().filter(|of| !stands(of));
+        let others = others.map(|of| of.file.as_str()).collect();
+        Some((&own.before, others))
     }
 
     /// Goes this step: the files, each with the text that it gets.
