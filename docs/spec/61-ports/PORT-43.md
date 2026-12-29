@@ -125,3 +125,11 @@ Ein Leser `(port main p)` nennt ihn auch nicht. Dort erwartet der Prüfer nichts
 (send 1.5 -> p)
 (port main p :init 0)
 ```
+
+Ebenso hält das Modell an, wo ein Befund daran hängt: Mit dem `Int` des `:init` wäre das `not` falsch, mit dem `Bool`, den `main` an `q` sendet, ist es richtig:
+
+```fuga clean open=signatures unfinished=1
+(do _
+    (send (= 1 (port main p :init 0)) -> q)
+    (not (port main q :init 1)))
+```

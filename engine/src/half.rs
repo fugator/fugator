@@ -2,7 +2,9 @@
 //! (RASTER-50).
 
 use crate::column::Data;
+use crate::kernel::Blocks;
 use crate::library::Vector;
+use crate::row::Row;
 
 /// `x` rounded to the nearest number of binary16, at a tie to the one with an even last digit; infinity where that
 /// would be beyond the largest.
@@ -22,6 +24,14 @@ pub(crate) fn half(x: f32) -> f32 {
         false => size + large - large,
     };
     f32::from_bits(rounded.to_bits() | sign)
+}
+
+/// Whether `x` is a number of binary16: 0, or one that is neither as small that it has fewer digits there nor infinite.
+/// Of the small ones it does not know.
+pub(crate) fn is_half(x: f32) -> bool {
+    let size = x.to_bits() & 0x7fff_ffff;
+    let is_common = (size >= 113 << 23) & (size <= LARGEST.to_bits());
+    (size == 0) | (is_common & (size & 0x1fff == 0))
 }
 
 /// The sixteen bits of the number of binary16 that is nearest to `x`, at a tie of the one with an even last digit, and of
@@ -44,6 +54,38 @@ pub(crate) fn from_bits(bits: u16) -> f32 {
     // Its digits in their places in binary32, where the same power stands for another one: also for the smallest.
     let size = f32::from_bits(bits << 13) * f32::from_bits((127 + 112) << 23);
     f32::from_bits(size.to_bits() | sign << 16)
+}
+
+/// The numbers with these bits, which are finite, in rows as long as these.
+pub(crate) fn floats<const N: usize>(rows: [&[u16]; N]) -> [Row<f32>; N] {
+    /// For so many numbers more a thread more is worth its beginning.
+    const FOR_A_THREAD: usize = 1 << 18;
+    let all: usize = rows.iter().map(|row| row.len()).sum();
+    let threads = Blocks::default().threads.min(all / FOR_A_THREAD).max(1);
+    let part = |row: &[u16]| row.len().div_ceil(threads).max(1);
+    let mut floats = rows.map(|row| Row::any(0.0, row.len()));
+    let mut parts: Vec<Vec<(&mut [f32], &[u16])>> = (0..threads).map(|_| Vec::new()).collect();
+    for (floats, row) in floats.iter_mut().zip(rows) {
+        let of_a_row = floats.chunks_mut(part(row)).zip(row.chunks(part(row)));
+        parts
+            .iter_mut()
+            .zip(of_a_row)
+            .for_each(|(parts, of)| parts.push(of));
+    }
+    let write = |parts: Vec<(&mut [f32], &[u16])>| {
+        for (floats, bits) in parts {
+            let pairs = floats.iter_mut().zip(bits);
+            pairs.for_each(|(float, &bits)| *float = from_bits(bits));
+        }
+    };
+    let mine = parts.pop();
+    std::thread::scope(|scope| {
+        for of_a_thread in parts {
+            scope.spawn(move || write(of_a_thread));
+        }
+        mine.into_iter().for_each(write);
+    });
+    floats
 }
 
 /// The largest number of binary16.
@@ -88,8 +130,52 @@ fn has_a_colour(values: &Data) -> bool {
 mod tests {
     use super::*;
 
+    /// Of the numbers of binary16 [`is_half`] knows all but the smallest, and no other; and sixteen times one of them has
+    /// it as its mean, step by step.
+    #[test]
+    fn a_number_of_binary16_is_the_mean_of_itself() {
+        for bits in 0..=u16::MAX {
+            let power = bits >> 10 & 0x1f;
+            let is_one = power < 0x1f && (power > 0 || bits & 0x3ff == 0);
+            // Infinity and NaN have no number here.
+            let x = if power < 0x1f {
+                from_bits(bits)
+            } else {
+                f32::NAN
+            };
+            assert_eq!(is_half(x), is_one, "{x}");
+            assert!(!is_one || x == 0.0 || !is_half(x.next_up()), "{x}");
+            if is_one {
+                assert_eq!(half(crate::draw::mean(&[x; 16])).to_bits(), x.to_bits());
+            }
+        }
+        assert!(!is_half(f32::INFINITY) && !is_half(65536.0));
+    }
+
+    /// However many threads share the rows, each number is that of its bits.
+    #[test]
+    fn rows_have_the_numbers_of_their_bits() {
+        for len in [0, 1, 5, 63_489, 300_001] {
+            let row = |k: usize| (0..len).map(|x| ((x + 9 * k) % 0x7c00) as u16).collect();
+            let rows: [Vec<u16>; 4] = [0, 1, 2, 3].map(row);
+            let given = floats(rows.each_ref().map(Vec::as_slice));
+            for (row, given) in rows.iter().zip(given) {
+                let due = row.iter().map(|&bits| from_bits(bits));
+                assert!(due.map(f32::to_bits).eq(given.iter().map(|x| x.to_bits())));
+            }
+        }
+    }
+
+    /// `x` rounded in units of its last place.
+    fn by_division(x: f32) -> f32 {
+        // The place of the last of eleven digits, or that of the smallest number of binary16.
+        let last = ((x.to_bits() >> 23 & 0xff) as i32 - 127).max(-14) - 10;
+        let part = f32::from_bits(((127 + last) as u32) << 23);
+        (x / part).round_ties_even() * part
+    }
+
     /// Each finite number of binary16 has its own bits, those of the standard, and what lies between two of them becomes
-    /// the one that `half` says.
+    /// the nearest one.
     #[test]
     fn the_bits_are_those_of_the_nearest() {
         let known = [1.0, 2f32.powi(-24), -LARGEST];
@@ -103,7 +189,9 @@ mod tests {
             }
             let middle = (x + from_bits(bits + 1)) / 2.0;
             for x in [middle.next_down(), middle, middle.next_up()] {
-                assert_eq!(from_bits(nearest(x)).to_bits(), half(x).to_bits(), "{x}");
+                let [given, rounded] = [half(x), from_bits(nearest(x))];
+                assert_eq!(given.to_bits(), by_division(x).to_bits(), "{x}");
+                assert_eq!(given.to_bits(), rounded.to_bits(), "{x}");
             }
         }
         for x in [65519.0, 65520.0, 1e9, f32::INFINITY] {

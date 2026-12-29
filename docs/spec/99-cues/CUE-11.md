@@ -43,6 +43,13 @@ Beide Grenzen und eine Zahl ohne Punkt:
 (Presets Looks (Preset zu {w 0.0}) (Preset auf {w 1}))
 ```
 
+Zu einem Control ohne `:default` sagt das Modell schon nicht, was sein `:range` bedeutet ([[72-sources]]), also auch hier nichts:
+
+```fuga clean open=library
+(Control n :range [0 4])
+(Cues M (Cue 1 :set {n 5}))
+```
+
 ## Modell
 
 ```python

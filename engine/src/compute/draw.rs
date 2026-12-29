@@ -3,25 +3,38 @@
 //! (`triangles.rs`, `strokes.rs`, `texts.rs`), and in the end, band by band of the target (`target.rs`), what is in
 //! the pixels that the shapes cover. The numbers in between come from `crate::draw`.
 
+use std::cell::Cell;
+use std::collections::VecDeque;
 use std::rc::Rc;
 
 use super::cells::Key;
-use super::kernel::NO_KERNEL;
+use super::collections::ELEMENTS;
+use super::fragment::{Fragment, Hits, Learns, Made};
 use super::lifted::one_of;
+use super::limits::Aside;
 use super::raster::AT_ONCE;
 use super::strokes::{self, Strokes};
-use super::target::{Painting, Target};
+use super::target::{Holds, Painting, Target};
 use super::texts::{self, Texts};
 use super::triangles::{self, Triangles};
 use super::{Task, Walk};
-use crate::Lack;
-use crate::column::{Column, Data, Mask, Piece};
-use crate::draw::{Camera, Rays, Shape, V3, View};
+use crate::column::{Column, Data, LOST, Mask, Piece};
+use crate::draw::{self, BESIDE, Band, Camera, Drawn, Rays, Room, Shape, V3, Values, View};
+use crate::drawing::{Drawing, Mixes, Steps};
+use crate::kernel::{Blocks, By, Refusal};
 use crate::part::FAULT;
-use crate::scope::{Drawing, Draws, Says};
+use crate::scope::{self, Draws, Says};
+use crate::{Lack, Texels};
 
-/// After how many hits their values are computed and mixed, before the next shape.
-const HITS: usize = 1 << 16;
+/// How many steps of the engine that shapes cover with are worth a thread of its own: to start one takes far less.
+const WORTH_A_THREAD: usize = 1 << 21;
+
+/// How many bands each thread covers before their values are computed, so that the threads end at about the same time.
+const BANDS_OF_A_THREAD: usize = 4;
+
+/// How many bands there are ahead at most: what covers one counts only when its values are computed, and takes some
+/// megabytes until then.
+const MOST_BANDS: usize = 32;
 
 /// How many steps count for each element that a drawing makes.
 const STEPS_OF_AN_ELEMENT: usize = 16;
@@ -44,12 +57,32 @@ struct Current {
     /// The slot that computes.
     call: Option<Call>,
     shapes: Vec<Shape>,
-    painting: Option<Painting>,
+    /// The bands that are painted, once there are shapes: the first one now, the others after it.
+    bands: VecDeque<Painting>,
+    /// On how many threads the shapes cover them.
+    threads: usize,
     /// How many of the elements of the tick it holds, and how many of these until all its shapes are drawn.
     elements: usize,
     lasting: usize,
     /// Why it has no value, where a slot has none for an element (FAIL-02).
     why: Option<Lack>,
+    /// What must be computed before a device can draw it.
+    outside: Vec<Task>,
+    /// Whether a device has drawn all of it.
+    is_drawn: bool,
+    /// What counted before the CPU began to draw it in the place of a device that is not ready yet.
+    aside: Option<Aside>,
+}
+
+/// What a device says to a drawing.
+enum OnADevice {
+    IsDrawn,
+    /// These expressions outside `:fragment` must be computed before.
+    Needs(Vec<Task>),
+    /// The CPU draws it.
+    Not,
+    /// The CPU draws it until the device is ready.
+    NotYet,
 }
 
 enum Scene {
@@ -106,6 +139,24 @@ impl Scene {
         }
     }
 
+    /// The value of each hit without `:fragment`.
+    fn colors(&self, band: &Band, shapes: &[Shape], rays: &Rays) -> Data {
+        match self {
+            Scene::Mesh(of) => Triangles::without_a_slot(&of.fragments(band, shapes, rays)),
+            Scene::Strokes(_) => Strokes::without_a_slot(band, shapes),
+            Scene::Texts(of) => of.colors(&band.hits),
+        }
+    }
+
+    /// Where these hits lie in the shapes.
+    fn hits(&self, band: &Band, shapes: &[Shape], rays: &Rays) -> Hits {
+        match self {
+            Scene::Mesh(of) => of.hits(band, shapes, rays),
+            Scene::Strokes(of) => of.hits(band, shapes),
+            Scene::Texts(_) => unreachable!("no device draws a text"),
+        }
+    }
+
     /// How many plain values `:fragment` gets for each hit.
     fn of_a_hit(&self) -> usize {
         match self {
@@ -116,16 +167,44 @@ impl Scene {
     }
 }
 
+impl Scene {
+    /// What a target holds after these shapes, a raster for each part of it, as the CPU paints it.
+    fn painted(
+        &self,
+        mut target: Target,
+        (rays, shapes): (&Rays, &[Shape]),
+        fragment: Option<&Fragment>,
+    ) -> Result<Vec<Texels>, &'static str> {
+        target.bring()?;
+        let mut row = 0;
+        while let Some(mut painting) = target.paint_from(row) {
+            while painting.band.shapes < shapes.len() {
+                let band = vec![&mut painting.band];
+                draw::cover(band, (rays, shapes), usize::MAX, 1);
+                let values = match fragment {
+                    Some(of) => of.on_the_cpu(&self.hits(&painting.band, shapes, rays))?,
+                    None => self.colors(&painting.band, shapes, rays),
+                };
+                let hits = painting.band.take_hits();
+                target.mix(&mut painting, &hits, &values);
+            }
+            row = painting.band.rows.end;
+            target.take(painting);
+        }
+        Ok(target.painted())
+    }
+}
+
 impl Current {
     /// What a slot gets.
     fn asks(&self, says: Says) -> Call {
-        let (given, lanes) = match (&self.scene, &self.painting) {
+        let (given, lanes) = match (&self.scene, self.bands.front()) {
             (Scene::Mesh(of), Some(painting)) => {
                 let given = of.fragments(&painting.band, &self.shapes, &self.rays);
                 (given, painting.band.hits.len())
             }
             (Scene::Strokes(of), Some(painting)) => {
-                let given = of.fragments(&painting.band, &self.shapes, &self.rays);
+                let given = of.fragments(&painting.band, &self.shapes);
                 (given, painting.band.hits.len())
             }
             (Scene::Mesh(of), None) => of.asks(says),
@@ -152,27 +231,44 @@ impl Current {
         }
     }
 
+    /// Adds the bands behind the first one that several threads cover with it.
+    fn look_ahead(&mut self) {
+        let many = if self.threads > 1 {
+            (BANDS_OF_A_THREAD * self.threads).min(MOST_BANDS)
+        } else {
+            1
+        };
+        while self.bands.len() < many {
+            let last = self.bands.back().expect("there is the first");
+            let Some(next) = self.target.paint_from(last.band.rows.end) else {
+                break;
+            };
+            self.bands.push_back(next);
+        }
+    }
+
     /// Mixes the values of the hits; whether the whole target is painted then.
     fn painted(&mut self, values: Option<Data>) -> Result<bool, &'static str> {
-        let mut painting = self.painting.take().expect("it paints");
+        if self.is_drawn {
+            return Ok(true);
+        }
+        let mut painting = self.bands.pop_front().expect("it paints");
         if !painting.band.hits.is_empty() {
             let (band, shapes, rays) = (&painting.band, &self.shapes, &self.rays);
-            let values = values.unwrap_or_else(|| match &self.scene {
-                Scene::Mesh(of) => Triangles::without_a_slot(&of.fragments(band, shapes, rays)),
-                Scene::Strokes(_) => Strokes::without_a_slot(band, shapes, rays),
-                Scene::Texts(of) => of.colors(&band.hits),
-            });
-            let hits = std::mem::take(&mut painting.band.hits);
+            let values = values.unwrap_or_else(|| self.scene.colors(band, shapes, rays));
+            let hits = painting.band.take_hits();
             self.target.mix(&mut painting, &hits, &values);
         }
-        if painting.shapes < self.shapes.len() {
-            self.painting = Some(painting);
+        if painting.band.shapes < self.shapes.len() {
+            self.bands.push_front(painting);
             return Ok(false);
         }
         let next = painting.band.rows.end;
-        self.target.take(painting)?;
-        self.painting = self.target.paint_from(next);
-        Ok(self.painting.is_none())
+        self.target.take(painting);
+        if self.bands.is_empty() {
+            self.bands.extend(self.target.paint_from(next));
+        }
+        Ok(self.bands.is_empty())
     }
 }
 
@@ -182,7 +278,7 @@ impl<'t> Walk<'t, '_, '_> {
     pub(super) fn begin_draw(
         &mut self,
         at: Key,
-        drawing: &'t Drawing,
+        drawing: &'t scope::Drawing,
         active: &[bool],
     ) -> Result<bool, &'static str> {
         let (instance, _) = at;
@@ -193,10 +289,9 @@ impl<'t> Walk<'t, '_, '_> {
         }
         let mut drawings = match self.drawn.remove(&at) {
             Some(drawings) => drawings,
-            // What computes on the device would stand still behind the CPU.
-            None if self.turn.by.is_a_device() => return Err(NO_KERNEL),
             None => {
-                self.asks_for_the_font(at.1);
+                // The font is loaded, too, where no text is set yet (LETTER-03).
+                _ = self.fonts_of(at.1);
                 if self.draws_in_no_way(instance, drawing, active) {
                     return Ok(false);
                 }
@@ -211,6 +306,10 @@ impl<'t> Walk<'t, '_, '_> {
                     drawings.current = Some(current);
                     self.drawn.insert(at, drawings);
                     return Ok(false);
+                }
+                if let Some(aside) = current.aside.take() {
+                    self.counts_again(aside);
+                    current.elements = current.lasting;
                 }
                 self.elements -= current.elements;
                 if current.why.is_some() {
@@ -235,7 +334,7 @@ impl<'t> Walk<'t, '_, '_> {
     fn drawing_in(
         &mut self,
         at: Key,
-        drawing: &Drawing,
+        drawing: &scope::Drawing,
         lane: usize,
     ) -> Result<Current, &'static str> {
         let (instance, _) = at;
@@ -273,7 +372,8 @@ impl<'t> Walk<'t, '_, '_> {
                         _ => unreachable!("the checker gives it the type Float"),
                     }
                 });
-                let text = self.set(instance, &drawing.lettering(), lane)?;
+                let fonts = self.fonts_of(at.1);
+                let text = self.set(instance, &drawing.lettering(), &fonts, lane)?;
                 Scene::Texts(Texts::of_one(Rc::new(text), opacity.unwrap_or(1.0)))
             }
             Draws::Mesh => {
@@ -293,21 +393,26 @@ impl<'t> Walk<'t, '_, '_> {
             slots: 0,
             call: None,
             shapes: Vec::new(),
-            painting: None,
+            bands: VecDeque::new(),
+            threads: 1,
             elements,
             lasting: 0,
             why: None,
+            outside: Vec::new(),
+            is_drawn: false,
+            aside: None,
         };
         if view.is_none() {
-            current.painting = current.target.paint_from(0);
+            current.target.bring()?;
+            current.bands.extend(current.target.paint_from(0));
             current.slots = current.scene.slots().len();
             while !current.painted(None)? {}
         }
         Ok(current)
     }
 
-    /// Draws boxes that need no slot onto a target.
-    pub(super) fn paints_boxes(
+    /// Draws texts that need no slot onto a target.
+    pub(super) fn paints_texts(
         &mut self,
         texts: Texts,
         target: Target,
@@ -322,13 +427,18 @@ impl<'t> Walk<'t, '_, '_> {
             slots: 0,
             call: None,
             shapes: Vec::new(),
-            painting: None,
+            bands: VecDeque::new(),
+            threads: 1,
             elements,
             lasting: 0,
             why: None,
+            outside: Vec::new(),
+            is_drawn: false,
+            aside: None,
         };
         loop {
-            self.shapes_cover(&mut current)?;
+            let covers = self.shapes_cover(&mut current, None)?;
+            assert!(covers, "without a slot nothing must be computed before");
             if current.painted(None)? {
                 break;
             }
@@ -340,7 +450,7 @@ impl<'t> Walk<'t, '_, '_> {
     /// The instances of `draw` in the order of their collection (DRAW-26 to DRAW-29), and how many they are.
     fn instances(
         &self,
-        drawing: &Drawing,
+        drawing: &scope::Drawing,
         instance: usize,
         lane: usize,
         mut part: impl FnMut(&Data, usize, usize) -> Data,
@@ -351,6 +461,7 @@ impl<'t> Walk<'t, '_, '_> {
         let at = (instance, instances);
         if let Data::Raster(rasters) = &self.computed(at).data {
             let texels = rasters[lane].texels();
+            texels.bring()?;
             return Ok((part(texels, 0, texels.len()), texels.len()));
         }
         let lists = self.elements_in(at);
@@ -383,20 +494,26 @@ impl<'t> Walk<'t, '_, '_> {
     fn draw_on(
         &mut self,
         at: Key,
-        drawing: &Drawing,
+        drawing: &scope::Drawing,
         current: &mut Current,
     ) -> Result<bool, &'static str> {
         while let Some(&says) = current.scene.slots().get(current.slots) {
             let call = current.call.take();
             match (says, &call) {
                 (_, Some(_)) => {}
-                (Says::Fragment, None) => self.shapes_cover(current)?,
+                (Says::Fragment, None) => {
+                    let slot = drawing.option(says).map(|slot| (at.0, slot));
+                    if !self.shapes_cover(current, slot)? {
+                        return Ok(false);
+                    }
+                }
                 (_, None) => self.hold(current, current.scene.makes(says))?,
             }
             let slot = drawing.option(says);
             let given = slot.map(|slot| &self.computed((at.0, slot)).data);
             let answer = match (slot, given) {
                 (None, _) | (_, None) => None,
+                _ if current.is_drawn => None,
                 // A value that holds for each element (LETTER-33).
                 (_, Some(value)) if !matches!(value, Data::Function(_)) => {
                     let Scene::Texts(of) = &current.scene else {
@@ -452,35 +569,209 @@ impl<'t> Walk<'t, '_, '_> {
         Ok(elements)
     }
 
-    /// Lets the next shapes cover the band.
-    fn shapes_cover(&mut self, current: &mut Current) -> Result<(), &'static str> {
-        if current.painting.is_none() {
-            self.hold(current, current.scene.makes(Says::Fragment))?;
-            current.lasting = current.elements;
-            current.shapes = match &mut current.scene {
-                Scene::Mesh(of) => of.shapes(&current.rays),
-                Scene::Strokes(of) => of.shapes(&current.rays),
-                Scene::Texts(of) => of.shapes(&current.rays),
-            };
-            current.painting = current.target.paint_from(0);
+    /// Lets the next shapes cover the band; or not yet, where something outside this slot must be computed before.
+    fn shapes_cover(
+        &mut self,
+        current: &mut Current,
+        slot: Option<Key>,
+    ) -> Result<bool, &'static str> {
+        if current.bands.is_empty() {
+            // Else a device has waited with them.
+            if std::mem::take(&mut current.outside).is_empty() {
+                if let Scene::Texts(of) = &mut current.scene {
+                    self.look_at_signs(of, &current.rays)?;
+                }
+                self.hold(current, current.scene.makes(Says::Fragment))?;
+                current.lasting = current.elements;
+                current.shapes = match &mut current.scene {
+                    Scene::Mesh(of) => of.shapes(&current.rays),
+                    Scene::Strokes(of) => of.shapes(&current.rays),
+                    Scene::Texts(of) => of.shapes(&current.rays),
+                };
+            }
+            match self.drawn_by_a_device(current, slot)? {
+                OnADevice::IsDrawn => {
+                    current.is_drawn = true;
+                    return Ok(true);
+                }
+                OnADevice::Needs(tasks) => {
+                    current.outside = tasks;
+                    return Ok(false);
+                }
+                OnADevice::NotYet => current.aside = Some(self.counts_not()),
+                OnADevice::Not => {}
+            }
+            current.target.bring()?;
+            current.bands.extend(current.target.paint_from(0));
+            current.threads = self.threads_for(current);
         }
-        // Until enough texels wait for their values.
-        let Some(painting) = &mut current.painting else {
-            return Ok(());
+        let Some(painting) = current.bands.front() else {
+            return Ok(true);
         };
-        while painting.shapes < current.shapes.len() && painting.band.hits.len() < HITS {
-            let shape = &current.shapes[painting.shapes];
-            self.more_steps(painting.band.work(&current.rays, shape))?;
-            painting
-                .band
-                .cover(&current.rays, painting.shapes as u32, shape);
-            painting.shapes += 1;
+        if painting.band.covered.is_none() {
+            if painting.band.shapes == 0 {
+                current.look_ahead();
+            }
+            let bands = current.bands.iter_mut().map(|painting| &mut painting.band);
+            let what = (&current.rays, &current.shapes[..]);
+            draw::cover(bands.collect(), what, self.steps_left(), current.threads);
         }
-        let hits = painting.band.hits.iter();
-        let work = hits.map(|hit| current.shapes[hit.shape as usize].work_of_a_hit(hit.part));
-        self.more_steps(work.fold(0, usize::saturating_add))?;
+        let painting = &current.bands[0];
+        self.more_steps(painting.band.covered.expect("it is covered"))?;
         let hits = painting.band.hits.len();
-        self.hold(current, hits.saturating_mul(current.scene.of_a_hit()))
+        self.hold(current, hits.saturating_mul(current.scene.of_a_hit()))?;
+        Ok(true)
+    }
+
+    /// Lets the device draw all shapes at once (ADR-0184), with the kernel of this slot where there is one.
+    fn drawn_by_a_device(
+        &mut self,
+        current: &mut Current,
+        slot: Option<Key>,
+    ) -> Result<OnADevice, &'static str> {
+        let (target, shapes, rays) = (&current.target, &current.shapes[..], &current.rays);
+        if !self.turn.by.is_a_device() {
+            return Ok(OnADevice::Not);
+        }
+        let fragment = match slot {
+            // No texel asks for it.
+            Some(_) if shapes.is_empty() => None,
+            Some(slot) => match self.fragment_of(slot, current) {
+                Ok(Made::Fragment(fragment)) => Some(fragment),
+                Ok(Made::Needs(tasks)) => return Ok(OnADevice::Needs(tasks)),
+                Err(_) => return Ok(OnADevice::Not),
+            },
+            None => None,
+        };
+        let rasters = fragment.as_ref().map(|of| of.rasters()).unwrap_or_default();
+        let kernel = match fragment.as_ref().map(|of| of.for_a_device(&rasters)) {
+            Some(None) => return Ok(OnADevice::Not),
+            of => of.flatten(),
+        };
+        let content = target.content();
+        let before: Vec<_> = content.before.iter().map(Holds::one).collect();
+        let rasters_before = content.before.iter().filter_map(Holds::each);
+        let is_a_color = matches!(content.fields[..], [Mixes::AsAColor]);
+        let of_the_corners = match &current.scene {
+            Scene::Mesh(of) if fragment.is_none() && !shapes.is_empty() => {
+                of.colors_of_the_corners()
+            }
+            _ => Vec::new(),
+        };
+        let values = match (&current.scene, &fragment) {
+            _ if shapes.is_empty() => Values::OfTheCorners(&[]),
+            (_, None) if !is_a_color => return Ok(OnADevice::Not),
+            (Scene::Mesh(_), None) => Values::OfTheCorners(&of_the_corners),
+            (Scene::Mesh(of), Some(_)) => Values::FromVertices(of.for_a_device().1),
+            (Scene::Strokes(_), None) => Values::OfTheStrokes,
+            (Scene::Strokes(of), Some(fragment)) => Values::FromPoints {
+                elements: of.for_a_device().0,
+                reads_the_color: fragment.reads_the_color(),
+                reads_the_place: fragment.reads_the_place(),
+            },
+            (Scene::Texts(_), _) => return Ok(OnADevice::Not),
+        };
+        let drawn = Drawn {
+            rays,
+            shapes,
+            values,
+            blend: target.blend(),
+            before: &before,
+            has_depths: content.has_depths,
+            asks_the_middle: (content.fields.iter()).any(|field| matches!(field, Mixes::Never(..))),
+        };
+        let steps = Steps {
+            of_a_hit: fragment.as_ref().map_or(0, |of| of.made()),
+            numbers: current.scene.of_a_hit(),
+            most: self.steps_left_on_the_device(),
+            made: Cell::new(0),
+            left: self.in_its_place,
+            takes: Cell::new(0.0),
+        };
+        let on_the_cpu = || {
+            let fragment = fragment.as_deref();
+            let texels = current
+                .scene
+                .painted(target.again(), (rays, shapes), fragment);
+            texels.map_err(str::to_string)
+        };
+        let sides = [target.width, target.height].map(|side| side as u32);
+        let threads = Blocks::default().threads;
+        let drawing = Drawing::new(
+            (drawn, kernel),
+            (sides, content.fields.clone(), rasters_before.collect()),
+            threads,
+            &steps,
+            &on_the_cpu,
+        );
+        let By::Device(device) = &mut self.turn.by else {
+            unreachable!("a device draws it")
+        };
+        let parts = match device.draw(&drawing) {
+            Ok(parts) => parts,
+            Err(Refusal::TooLarge | Refusal::NotFinite(_)) => return Ok(OnADevice::Not),
+            Err(Refusal::NotYet) => {
+                self.in_its_place -= steps.takes.get();
+                return Ok(OnADevice::NotYet);
+            }
+            Err(Refusal::Lost(_)) => return Err(LOST),
+        };
+        self.on_the_device = self.on_the_device.saturating_add(steps.made.get());
+        let parts = parts.into_iter().map(Data::computed).collect();
+        current.target.is_drawn(parts);
+        Ok(OnADevice::IsDrawn)
+    }
+
+    /// The kernel of this slot for the shapes of a drawing.
+    fn fragment_of(&self, slot: Key, current: &Current) -> Result<Made, &'static str> {
+        let Data::Function(functions) = &self.computed(slot).data else {
+            unreachable!("the checker gives a slot its function")
+        };
+        let of = match &current.scene {
+            Scene::Mesh(of) => {
+                let (vertices, _, instances) = of.for_a_device();
+                (vertices, instances)
+            }
+            Scene::Strokes(of) => (Learns::APoint, of.for_a_device().1),
+            Scene::Texts(_) => unreachable!("a text has no such slot"),
+        };
+        self.fragment(functions[current.lane], of, &current.target.drawn())
+    }
+
+    /// How many threads are worth the shapes of a drawing.
+    fn threads_for(&self, current: &Current) -> usize {
+        let threads = match &self.turn.by {
+            By::Cpu(blocks) => blocks.threads,
+            By::Device(_) => Blocks::default().threads,
+        };
+        let Some(first) = current.bands.front().filter(|_| threads > 1) else {
+            return 1;
+        };
+        let (rays, height) = (&current.rays, current.target.height);
+        let work = first.band.work_of_all(height, rays, &current.shapes);
+        threads.min(work / WORTH_A_THREAD + 1)
+    }
+
+    /// Looks what one sees of the signs of some texts. A drawing of a font with very many corners is coarser, rather than
+    /// none.
+    fn look_at_signs(&mut self, of: &mut Texts, rays: &Rays) -> Result<(), &'static str> {
+        let held = self.room_for(of.sizes_make())?;
+        of.is_seen_by(rays);
+        self.elements -= held;
+        for beside in BESIDE {
+            // What the values of its hits take must have room, too.
+            let points = self.steps_left() / STEPS_OF_AN_ELEMENT + 1;
+            let mut room = Room {
+                corners: self.elements_left() / 2 / texts::A_CORNER,
+                points,
+            };
+            let has_room = of.has_lines(beside, &mut room);
+            self.more_steps((points - room.points) * STEPS_OF_AN_ELEMENT)?;
+            if has_room {
+                return Ok(());
+            }
+        }
+        Err(ELEMENTS)
     }
 
     /// Takes over what a slot has given in the lanes that it computed, and lets it compute the next ones.
@@ -535,14 +826,22 @@ impl<'t> Walk<'t, '_, '_> {
     }
 
     /// What a drawing needs: what a slot computes now, or its arguments and options.
-    pub(super) fn needs_of_draw(&self, at: Key, drawing: &Drawing, active: &Mask) -> Vec<Task> {
+    pub(super) fn needs_of_draw(
+        &self,
+        at: Key,
+        drawing: &scope::Drawing,
+        active: &Mask,
+    ) -> Vec<Task> {
         let current = self
             .drawn
             .get(&at)
             .and_then(|drawings| drawings.current.as_ref());
-        match current.and_then(|current| current.call.as_ref()) {
-            Some(call) => self.needs_of_the_applied(at, &vec![true; call.now]),
-            None => Task::each(at.0, drawing.parts(), active),
+        match current {
+            Some(Current {
+                call: Some(call), ..
+            }) => self.needs_of_the_applied(at, &vec![true; call.now]),
+            Some(current) if !current.outside.is_empty() => current.outside.clone(),
+            _ => Task::each(at.0, drawing.parts(), active),
         }
     }
 

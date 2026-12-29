@@ -38,7 +38,7 @@ Steht auf oberster Ebene kein Ausdruck, hat `main` keinen und ist leer ([[TICK-0
 
 ```python
 DEFINITIONS = ('module', 'use', 'defop', 'defrecord', 'defenum', 'definterface', 'instance', 'defisland',   # kern 1.1
-               'derive')                                                                                     # IFACE-07
+               'derive', 'defnative')                                                                        # IFACE-07, NATIVE-23
 
 
 def is_definition(tree, trees, brought=()):

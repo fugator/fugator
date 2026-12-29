@@ -20,6 +20,7 @@
 use std::collections::BTreeMap;
 use std::ops::Range;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use super::cells::Key;
 use super::held::{Held, What, number_of};
@@ -405,6 +406,11 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
         }
     }
 
+    /// How many more steps the texels of this tick may make on a device.
+    pub(super) fn steps_left_on_the_device(&self) -> u64 {
+        MOST_ON_THE_DEVICE.saturating_sub(self.on_the_device)
+    }
+
     /// A function that stands outside the delegate.
     pub(super) fn outside(&self, of: Function) -> Result<Callee, &'static str> {
         let callee = self.callee(&[of], &[true])?;
@@ -519,7 +525,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
     }
 
     /// The kernel that gives this value for each texel, part by part.
-    fn that_gives(mut self, value: Held) -> Result<OfATexel, &'static str> {
+    pub(super) fn that_gives(mut self, value: Held) -> Result<OfATexel, &'static str> {
         if !value.can_be_given() {
             return Err(NO_KERNEL);
         }
@@ -658,7 +664,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             return self.with(held, ways);
         }
         let vector = args.iter().find_map(|arg| match &arg.what {
-            What::Record(of) => Some(Rc::clone(&of.names)),
+            What::Record(of) => Some(Arc::clone(&of.names)),
             _ => None,
         });
         if let Some(names) = vector {
@@ -1316,7 +1322,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 self.selected(&args)?
             }
             Role::Record { of, values, .. } => {
-                let names = Rc::clone(&walk.scoped.types[*of].names);
+                let names = Arc::clone(&walk.scoped.types[*of].names);
                 let values = values_of(values);
                 let fields = values.iter().map(|&value| self.given((body, value)));
                 let fields = fields.collect();
@@ -1374,7 +1380,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                                 number.expect("the checker passes only fields of the record");
                             fields[number] = self.given((body, value));
                         }
-                        let names = Rc::clone(&of.names);
+                        let names = Arc::clone(&of.names);
                         let changed = self.record(names, fields)?;
                         let elements = self.steps_of_elements(body, &values_of(values));
                         self.with(changed, held.step.into_iter().chain(elements))?

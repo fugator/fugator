@@ -20,6 +20,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
+use std::sync::LazyLock;
 
 use crate::desk::{Board, is_of_the_desk};
 use crate::leaf::{self, Kind};
@@ -121,26 +122,66 @@ const INTERFACES: &str = "Eq Ord Hash Lerp";
 /// The types that decided text gives the library without saying in which module they lie (REC-14).
 const TYPES: &str = "GpuValue Texture Volume Pool Retained Curve Mesh Camera OscMessage";
 
+/// In which of the lists above a name stands: a bit for each module of the library, and behind them one for each of the
+/// others. Every word of a program is looked up here, some more than once.
+static LISTED: LazyLock<HashMap<&str, u32>> = LazyLock::new(|| {
+    let modules = OF_THE_LIBRARY.iter().enumerate();
+    let modules = modules.map(|(of, (_, names))| (1 << of, *names));
+    let others = [
+        (OF_NO_KNOWN_MODULE, INTERFACES),
+        (OF_NO_KNOWN_MODULE, TYPES),
+        (IS_IN_NO_MODULE, IN_NO_MODULE),
+        (IS_BUILT_IN, BUILT_IN),
+        (IS_GIVEN, GIVEN),
+    ];
+    let mut listed = HashMap::new();
+    for (bit, names) in modules.chain(others) {
+        for name in names.split(' ') {
+            *listed.entry(name).or_default() |= bit;
+        }
+    }
+    listed
+});
+
+const IN_A_MODULE: u32 = (1 << OF_THE_LIBRARY.len()) - 1;
+const OF_NO_KNOWN_MODULE: u32 = IN_A_MODULE + 1;
+const IS_IN_NO_MODULE: u32 = OF_NO_KNOWN_MODULE << 1;
+const IS_BUILT_IN: u32 = OF_NO_KNOWN_MODULE << 2;
+const IS_GIVEN: u32 = OF_NO_KNOWN_MODULE << 3;
+
+/// Whether a name stands in one of these lists.
+fn stands_in(lists: u32, name: &str) -> bool {
+    LISTED.get(name).is_some_and(|of| of & lists != 0)
+}
+
 /// Whether a name is one of the library.
 fn is_of_the_library(name: &str) -> bool {
-    OF_THE_LIBRARY.iter().any(|(_, names)| holds(names, name))
-        || holds(INTERFACES, name)
-        || holds(TYPES, name)
+    stands_in(IN_A_MODULE | OF_NO_KNOWN_MODULE, name)
+}
+
+/// All names that a node could have which no program defines.
+#[cfg(test)]
+pub(crate) fn names_of_nodes() -> std::collections::BTreeSet<&'static str> {
+    let of_the_library = OF_THE_LIBRARY.iter().map(|(_, names)| *names);
+    let names = of_the_library.chain([IN_NO_MODULE, GIVEN]);
+    names.flat_map(str::split_whitespace).collect()
+}
+
+/// The names that no program defines: those of the library and of what is built in.
+pub(crate) fn names<'n>() -> impl Iterator<Item = &'n str> {
+    let of_the_library = OF_THE_LIBRARY.iter().map(|(_, names)| *names);
+    let names = of_the_library.chain([GIVEN, IN_NO_MODULE, BUILT_IN, INTERFACES, TYPES]);
+    names.flat_map(str::split_whitespace)
 }
 
 /// Whether every module sees the name without a `use` (MOD-05).
 pub(crate) fn is_given(name: &str) -> bool {
-    holds(GIVEN, name) || is_of_the_library(name) || holds(IN_NO_MODULE, name) || is_built_in(name)
+    LISTED.contains_key(name)
 }
 
 /// Whether it is a built-in type or a case of one (MOD-31).
 pub(crate) fn is_built_in(name: &str) -> bool {
-    holds(BUILT_IN, name)
-}
-
-/// Whether one of the words, with a space between each two, is this name.
-fn holds(words: &str, name: &str) -> bool {
-    words.split(' ').any(|word| word == name)
+    stands_in(IS_BUILT_IN, name)
 }
 
 /// Whether it is a name with a prefix: a `/` stands between two characters (MOD-20).
@@ -219,6 +260,7 @@ pub(crate) fn as_written(value: &mut Value) {
             | Value::Civil(..)
             | Value::Id(_)
             | Value::Vector(_)
+            | Value::Stereo(_)
             | Value::Size(_)
             | Value::Layout(_)
             | Value::ToWrite { .. }
@@ -527,17 +569,47 @@ pub(crate) struct Named {
     pub(crate) uses: Vec<String>,
 }
 
+impl Named {
+    fn of(module: &Module<'_>) -> Named {
+        let uses = module.uses.iter().flat_map(|used| &used.modules);
+        Named {
+            name: module.name.map(str::to_string),
+            uses: uses.map(|name| name.to_string()).collect(),
+        }
+    }
+}
+
 /// The modules of a text; none where it cannot be read.
 pub(crate) fn named(text: &str) -> Option<Vec<Named>> {
     let tree = read::read(text).ok()?;
     let modules = View { tree: &tree }.pieces(text, tree.tops()).ok()?;
-    let named = modules.iter().map(|of| Named {
-        name: of.name.map(str::to_string),
-        uses: (of.uses.iter().flat_map(|used| &used.modules))
-            .map(|name| name.to_string())
-            .collect(),
-    });
-    Some(named.collect())
+    Some(modules.iter().map(Named::of).collect())
+}
+
+/// A file as one module, where a program has more than its own file.
+pub(crate) struct InAFile {
+    pub(crate) named: Named,
+    /// Whether it is that module and nothing else. A file with a second `module`, whatever divides the two, or with
+    /// something before the first one, is no module: a recording has all of a program in itself.
+    pub(crate) is_whole: bool,
+    /// The names of all modules in it.
+    pub(crate) names: Vec<String>,
+}
+
+/// This text as one module; none where it cannot be read.
+pub(crate) fn in_a_file(text: &str) -> Option<InAFile> {
+    let text = crate::block::undivided(text);
+    let tree = read::read(&text).ok()?;
+    let view = View { tree: &tree };
+    let is_one = |of: &usize| tree.head(*of) == Some("module");
+    let modules: Vec<usize> = tree.tops().iter().copied().filter(is_one).collect();
+    let name = |&of: &usize| tree.call_of(of)?.get(1).map(|&name| view.text(name));
+    let names = modules.iter().filter_map(name).map(str::to_string);
+    Some(InAFile {
+        named: Named::of(&view.module(0, tree.tops().to_vec()).ok()?),
+        is_whole: modules.len() == 1 && tree.tops().first() == modules.first(),
+        names: names.collect(),
+    })
 }
 
 /// The places in the text of a program where a word with the prefix of a module of the library means what that one
@@ -552,8 +624,7 @@ pub(crate) fn of_the_library_in(text: &str, tree: &Tree<'_>) -> HashSet<usize> {
         let sight = view.sight(m, &all, all.len() > 1);
         let holds_it = |prefix: &str, name: &str| {
             let library = sight.library.get(prefix);
-            library.is_some_and(|&of| holds(OF_THE_LIBRARY[of].1, name))
-                && sight.chooses(prefix, name)
+            library.is_some_and(|&of| stands_in(1 << of, name)) && sight.chooses(prefix, name)
         };
         for node in m.forms.iter().flat_map(|&form| form..tree.end(form)) {
             let word = tree.leaf(node).filter(|word| is_prefixed(word));
@@ -931,6 +1002,12 @@ fn in_program(module: &Module<'_>, name: &str, sort: Sort, many: bool) -> String
     } else {
         format!("{name}{{{}}}", module.index)
     }
+}
+
+/// The names that a form on the top level defines or declares, a case and a method each with the name of what it belongs to.
+pub(crate) fn carried<'a>(tree: &Tree<'a>, form: usize) -> Vec<(&'a str, Option<&'a str>)> {
+    let carried = View { tree }.carried(form).into_iter();
+    carried.map(|of| (of.name, of.owner)).collect()
 }
 
 /// The tree of a text, looked at form by form.
@@ -1988,11 +2065,10 @@ pub(crate) fn is_a_declaration(tree: &Tree<'_>, form: usize) -> bool {
 /// A name with the prefix of a module of the library (MOD-21, MOD-23): the name, where that module
 /// holds it; a name that another holds, or none, it does not see.
 fn of_the_library<'a>(word: &'a str, name: &'a str, library: usize) -> (Cow<'a, str>, Option<Why>) {
-    if holds(OF_THE_LIBRARY[library].1, name) {
+    if stands_in(1 << library, name) {
         return (name.into(), None);
     }
-    let lies_elsewhere =
-        holds(IN_NO_MODULE, name) || OF_THE_LIBRARY.iter().any(|(_, names)| holds(names, name));
+    let lies_elsewhere = stands_in(IN_A_MODULE | IS_IN_NO_MODULE, name);
     let why = if lies_elsewhere {
         Why::Hidden
     } else {

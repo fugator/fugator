@@ -62,7 +62,8 @@ each a JSON array of the definitions of a program, the path, the type and the `:
 why it is there. `model.py` asks the model for what the `File` gives (`value_in_file`), or in which line the content
 cannot be read (FILE-45), at each of them, at the same text in Windows-1252 and at damaged copies of it, twenty per
 kind of damage. The engine reads the same bytes in a program that plays, and must give the same value, or name the
-same line. What the message says beside the line is not compared. A copy with a power of four digits or more is left
+same line. What the message says beside the line is not compared, neither where it stands in the text of an `Error`
+(FILE-46). The clock of the computer has the zone +01:00 on both sides. A copy with a power of four digits or more is left
 out, as the model writes such a number out.
 
 ## What the host does with voices, late pictures and a new version

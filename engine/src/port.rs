@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 use std::sync::Arc;
 
+use crate::bytes::in_bytes;
 use crate::carried;
 use crate::check;
 use crate::civil::Setting;
@@ -24,6 +25,8 @@ use crate::compute::{self, Side};
 use crate::device::{self, CONTENT, Declaration, Sink, Sounding};
 use crate::earlier::{self, Before, Mail, Offsets, Reader, Reads, Times};
 use crate::effect::Goal;
+use crate::finite::is_finite;
+use crate::heard::Heard;
 use crate::island::{Clock, Island};
 use crate::kernel::{Blocks, By};
 use crate::late::Stands;
@@ -227,6 +230,33 @@ pub(crate) struct Read {
     pub(crate) is_input: bool,
 }
 
+/// How islands tick whose ticks come to one place.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Clocks {
+    /// One computes no samples, as `main`.
+    pub(crate) whole: bool,
+    /// One computes a sample in each tick.
+    pub(crate) samples: bool,
+    /// One computes a block of them in each tick.
+    pub(crate) blocks: bool,
+}
+
+impl Clocks {
+    /// All of them compute one sample in each tick.
+    pub(crate) const SAMPLES: Clocks = Clocks {
+        whole: false,
+        samples: true,
+        blocks: false,
+    };
+
+    /// None of them computes samples.
+    pub(crate) const WHOLE: Clocks = Clocks {
+        whole: true,
+        samples: false,
+        blocks: false,
+    };
+}
+
 /// What a program has beside `main`, and what goes in and out there.
 #[derive(Debug, Default)]
 pub(crate) struct Outside {
@@ -241,9 +271,9 @@ pub(crate) struct Outside {
     pub(crate) sinks: Vec<Sink>,
     /// Each place that gives something to an output for sound, for each island that comes there.
     pub(crate) sounds: Vec<Sounding>,
-    /// Each `audio` and `(silence)` that an island on the sample or the block clock comes to: no rule says of
-    /// what type it is there (FILE-19).
-    pub(crate) sampled: HashSet<usize>,
+    /// How the islands tick that come to an `audio`, a `(silence)` or a `pan` (FILE-19, STEREO-60); where none comes to
+    /// it, it is not there.
+    pub(crate) clocks: HashMap<usize, Clocks>,
     /// Each place that reads the samples of a microphone for an island that computes none (DEVICE-21).
     pub(crate) misheard: Vec<usize>,
     /// The walk has met a `Venue` that is written as one.
@@ -258,7 +288,7 @@ pub(crate) struct Outside {
     /// Each output by who has it and its name; of two the first.
     names: HashMap<(String, String), usize>,
     pub(crate) reads: Vec<Read>,
-    /// What stands under `:init` in the heads of the islands, in reading order.
+    /// What stands under `:init` and behind `:size` in the heads of the islands, in reading order.
     pub(crate) heads: Vec<usize>,
     pub(crate) sources: Sources,
     pub(crate) stored: Declarations,
@@ -346,7 +376,7 @@ impl Outside {
         before.iter().any(|of| of.name == self.islands[island].name)
     }
 
-    /// The first `:init` in the head of an island at or before a node.
+    /// The last of these expressions in the heads of islands that begins at a node or before it.
     pub(crate) fn head_at(&self, node: usize) -> Option<usize> {
         let after = self.heads.partition_point(|&init| init <= node);
         after.checked_sub(1).map(|k| self.heads[k])
@@ -468,6 +498,12 @@ pub(crate) struct Position {
     number: u64,
 }
 
+in_bytes!(Position {
+    sender,
+    sent,
+    number
+});
+
 impl Events {
     /// The events of all of these in the order of their messages, at one position that of the earlier one first
     /// (EACH-33).
@@ -541,6 +577,8 @@ pub(crate) struct Post {
     sent: u64,
     /// The reads of events that have run on the sample clock, each with who computed it.
     heard: RefCell<HashSet<(Owner, usize)>>,
+    /// What the microphones have heard for the ticks to come.
+    pub(crate) microphones: Heard,
     /// The devices, as [`Sources::devices`] has them.
     opened: Vec<Opened>,
     /// What the `Stored` hold.
@@ -590,6 +628,7 @@ impl Post {
             mixed: HashSet::new(),
             sent: 0,
             heard: RefCell::default(),
+            microphones: Heard::default(),
             opened: opened.collect(),
             store: Store::default(),
             pictures: RefCell::default(),
@@ -666,8 +705,8 @@ impl Post {
         Ok(())
     }
 
-    /// The picture that this message has brought to an output, if it is one.
-    fn picture_of(&self, output: usize, letter: &Letter) -> Option<Raster> {
+    /// The picture that this message has brought to an output, if it is one; as it came for a device that reads it so.
+    fn picture_of(&self, output: usize, letter: &Letter, as_it_came: bool) -> Option<Raster> {
         let size = match &letter.value {
             Value::Raster { size, .. } => Extent::of(size),
             Value::Medium(picture) if picture.is_seen() => Extent::of(&picture.size()),
@@ -682,7 +721,7 @@ impl Post {
         }
         let texels = match &letter.value {
             Value::Raster { texels, .. } => Rc::new(Data::of_texels(texels, &[])),
-            Value::Medium(picture) => picture.texels()?,
+            Value::Medium(picture) => picture.texels(as_it_came)?,
             _ => return None,
         };
         last.insert(output, (of_this, Rc::clone(&texels)));
@@ -830,8 +869,24 @@ fn may_wait_at_main(
             [was, is] => was == is,
         };
         let now = sides[1].checked.elements[to].as_ref();
-        let is_one = |letter: &Letter| now.is_none_or(|now| now.is_type_of(&letter.value, types));
-        return Ok(is_the_same && (!is_read_there || letters.iter().all(is_one)));
+        let Some(now) = now.filter(|_| is_the_same && is_read_there) else {
+            return Ok(is_the_same);
+        };
+        let values = letters.iter().map(|letter| &letter.value);
+        let others: Vec<&Value> = values
+            .filter(|value| !now.is_type_of_any(value, types))
+            .collect();
+        return match others[..] {
+            [] => Ok(true),
+            _ if others
+                .iter()
+                .any(|value| now.is_known_as_another(value, types)) =>
+            {
+                Ok(false)
+            }
+            // The model lets a value of another type pass where it does not know the type of the port.
+            _ => Err(FAULT),
+        };
     }
     if !is_read_there {
         return Ok(true);
@@ -1026,15 +1081,23 @@ impl Post {
         self.last(output).or_else(|| self.went.get(&output))
     }
 
-    /// The outputs of these islands go on over a restart after what has gone out there last (PORT-53); its messages do not
-    /// arrive (STORE-28).
-    pub(crate) fn goes_on(&mut self, before: &Post, outside: &Outside, islands: &[Owner]) {
-        for (output, of) in outside.outputs.iter().enumerate() {
-            let is_one = !of.events && islands.contains(&of.owner);
-            if let Some(last) = before.went(output).filter(|_| is_one) {
-                self.went.insert(output, last.clone());
-            }
-        }
+    /// What went out last at each output for values of this owner, by the number of the output.
+    pub(crate) fn went_out(
+        &self,
+        outside: &Outside,
+        by: Owner,
+    ) -> impl Iterator<Item = (usize, &Value)> {
+        let outputs = outside.outputs.iter().enumerate();
+        let of_it = outputs.filter(move |(_, of)| !of.events && of.owner == by);
+        of_it.filter_map(|(output, _)| Some((output, self.went(output)?)))
+    }
+
+    /// These outputs go on over a restart after what has gone out there last (PORT-53); its messages do not arrive
+    /// (STORE-28). None where one of them is not there.
+    pub(crate) fn goes_on(&mut self, went: Vec<(usize, Value)>) -> Option<()> {
+        let are_there = went.iter().all(|&(output, _)| output < self.letters.len());
+        self.went.extend(went);
+        are_there.then_some(())
     }
 
     /// Whether of each output at most one message is left that left before this time, and this island has read it.
@@ -1200,7 +1263,7 @@ pub(crate) struct Turn<'r> {
     /// How many ticks of the island in this run come before it (RAND-03).
     pub(crate) since: u64,
     /// The number of the run among those of the block (ID-03).
-    pub(crate) run: u32,
+    pub(crate) run: u64,
     pub(crate) clock: Clock,
     /// It computes on the sample clock.
     pub(crate) samples: bool,
@@ -1297,6 +1360,45 @@ impl Turn<'_> {
         Ok(found)
     }
 
+    /// The last message of an output that brings values which this tick or one before it reads; of these, those for which
+    /// this holds arrive like events.
+    fn arrived(&self, output: usize, is_event: impl Fn(&Letter) -> bool) -> Option<&Letter> {
+        let has_arrived = |letter: &&Letter| {
+            // Nothing stands behind an `:offset` here, so it does not stop.
+            let mail = Mail {
+                offset: is_event(letter).then_some(""),
+                ..Mail::VALUES
+            };
+            let tick = self.reader().arrival(&mail, letter.times());
+            tick.is_ok_and(|tick| tick <= self.k.into())
+        };
+        self.post.letters[output].iter().rev().find(has_arrived)
+    }
+
+    /// Whether this device is there for the tick (DEVICE-52).
+    fn is_there(&self, scoped: &Scoped, device: usize) -> bool {
+        let of = scoped.outside.sources.devices[device].there;
+        let last = self.arrived(of, |_| false);
+        last.map_or(self.post.opened[device].there, |letter| {
+            letter.value == Value::Bool(true)
+        })
+    }
+
+    /// The sample that this tick reads of a microphone, if this output brings those of one that hears (DEVICE-20). One
+    /// that is gone for the program is silent (DEVICE-43), and as events there is none, as nobody sends one (PORT-03).
+    fn hears_now(&self, scoped: &Scoped, read: &Read, output: usize) -> Option<Value> {
+        let Owner::Device(device) = scoped.outside.outputs[output].owner else {
+            return None;
+        };
+        if read.events {
+            return None;
+        }
+        let is_stereo = matches!(self.elements[output], Some(Declared::Vector(_)));
+        let heard = &self.post.microphones;
+        let sample = heard.at(self.owner, output, self.k, is_stereo);
+        sample.filter(|_| self.is_there(scoped, device))
+    }
+
     /// What the tick reads from a port, none where that is the start value (PORT-04, PORT-05) or the picture of a camera
     /// that has brought none yet.
     pub(crate) fn read(
@@ -1308,6 +1410,9 @@ impl Turn<'_> {
     ) -> Result<Option<Column>, &'static str> {
         let output = read.output.expect("the checker saw the output");
         let of = &scoped.outside.outputs[output];
+        if let Some(sample) = self.hears_now(scoped, read, output) {
+            return Ok(Some(Column::of(&sample, active, &[])));
+        }
         let letters = &self.post.letters[output];
         let mail = Mail {
             sender: scoped.outside.name_of(of.owner),
@@ -1347,7 +1452,9 @@ impl Turn<'_> {
             if !is_seen {
                 return Err(TYPE_AT_A_PORT);
             }
-            let picture = last.and_then(|last| self.post.picture_of(output, &letters[last]));
+            let as_they_came = self.by.takes_channels();
+            let picture =
+                last.and_then(|last| self.post.picture_of(output, &letters[last], as_they_came));
             return Ok(Some(match picture {
                 Some(raster) => {
                     let rasters = Data::Raster(vec![raster; active.len()]);
@@ -1422,6 +1529,10 @@ impl Turn<'_> {
                             element.is_plain() && element.is_type_of(&value, &scoped.types)
                         }
                         Owner::Show if is_a_control => element.is_type_of(&value, &scoped.types),
+                        // The model knows the picture of a camera.
+                        Owner::Device(_) if matches!(element, Declared::Raster(..)) => {
+                            element.is_type_of(&value, &scoped.types)
+                        }
                         // Also at an input without a `:from`, which reads from `show`.
                         _ => element.is_carried(&value, &scoped.types),
                     }
@@ -1433,6 +1544,35 @@ impl Turn<'_> {
             // Nothing is sent there yet.
             None if of.may_come || of.is_unread => Ok(()),
             _ => Err(TYPE_AT_A_PORT),
+        }
+    }
+
+    /// Whether the model takes this start value where the reader has one of its own. The port of a microphone carries a
+    /// sound to it and the reader has samples (FILE-19): it takes only silence, or a value that is not finite, for which
+    /// silence stands (FINITE-18).
+    pub(crate) fn hears(
+        &self,
+        scoped: &Scoped,
+        read: &Read,
+        start: &Column,
+    ) -> Result<(), &'static str> {
+        let output = read.output.expect("the checker saw the output");
+        if read.init.is_none() || !scoped.outside.sources.is_a_microphone(output) {
+            return Ok(());
+        }
+        let is_loud = |sample: &Value| *sample != Value::Float(0.0);
+        let is_heard = |value: Value| match &value {
+            Value::Stereo(sides) => sides.iter().any(is_loud),
+            sample => is_loud(sample),
+        };
+        let mut starts = (0..start.active.len()).filter(|&lane| start.active[lane]);
+        let is_heard = starts.any(|lane| {
+            let value = start.value(lane);
+            is_finite(&value) && is_heard(value)
+        });
+        match is_heard {
+            true => Err(FAULT),
+            false => Ok(()),
         }
     }
 
@@ -1448,32 +1588,18 @@ impl Turn<'_> {
     ) -> Result<Value, &'static str> {
         let of = &scoped.outside.sources.devices[device];
         let Opened {
-            there,
-            since,
-            ref loaded,
+            since, ref loaded, ..
         } = self.post.opened[device];
-        let last = |output: usize| {
-            // Nothing stands behind an `:offset` here, so it does not stop.
-            let is_event =
-                |letter: &Letter| output == of.heard && matches!(letter.value, Value::Bool(true));
-            let arrived = |letter: &&Letter| {
-                let mail = Mail {
-                    offset: is_event(letter).then_some(""),
-                    ..Mail::VALUES
-                };
-                let tick = self.reader().arrival(&mail, letter.times());
-                tick.is_ok_and(|tick| tick <= self.k.into())
-            };
-            self.post.letters[output].iter().rev().find(arrived)
-        };
         let now = self.clock.time(self.k);
         // What was there when the run began, or with the swap that brought it, the source has read then (FILE-70, FILE-71,
         // MEDIA-02).
-        let heard = last(of.heard).map(|letter| now - letter.sent);
+        let is_event = |letter: &Letter| matches!(letter.value, Value::Bool(true));
+        let heard = self.arrived(of.heard, is_event);
+        let heard = heard.map(|letter| now - letter.sent);
         let heard = heard.or(loaded.as_ref().map(|_| now - since));
         Ok(match status {
             Status::Ok => {
-                let is_there = last(of.there).map_or(there, |l| l.value == Value::Bool(true));
+                let is_there = self.is_there(scoped, device);
                 let is_late = |t: i64| heard.is_none_or(|heard| heard > i128::from(t));
                 Value::Bool(is_there && !of.timeout(tree).is_some_and(is_late))
             }
@@ -1524,6 +1650,7 @@ fn a_message_for_a_version_to_come_takes_no_room() {
         mixed: HashSet::new(),
         sent: 0,
         heard: RefCell::default(),
+        microphones: Heard::default(),
         opened: Vec::new(),
         store: Store::default(),
         pictures: RefCell::default(),

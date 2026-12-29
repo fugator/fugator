@@ -136,7 +136,7 @@ def cues_of(tree):
 
 def source_of(node):
     """('midi-cc', n) or ('key', ':t'), what a Bind listens to; None where it is written otherwise."""
-    if is_form(node, 'midi-cc') and len(node.items) == 2 and text_of(node.items[1]).isdecimal() and int(node.items[1].text) < 128:
+    if is_form(node, 'midi-cc') and len(node.items) == 2 and of_digits(text_of(node.items[1])) and int(node.items[1].text) < 128:
         return 'midi-cc', int(node.items[1].text)
     return ('key', node.items[1].text) if is_form(node, 'key') and len(node.items) == 2 and is_keyword(node.items[1]) else None
 
@@ -252,6 +252,23 @@ Hier heißen ein Preset, ein Cue und ein Eingang wie ein Operator des Moduls, un
 (Bindings Desk (Bind (key :space) (Go M :cue einlass)))
 (defisland welt :tick 120 :in [(cmd (Events Int)) (zahl (Events Int))] :out [(n Int :init 0)]
   (let [n (+ (prev n 0) (fold 0 zahl (fn [a b] (+ a b))))] (send n -> n)))
+```
+
+Auch `Preset`, `Cue` und `Bind` bleiben die Wörter der Show, wo ein Typ oder ein Fall des Moduls so heißt:
+
+```fuga clean value=0.0,0.0,1.0,1.0
+(module haupt)
+(use pult)
+(control w)
+;; @ 2 Desk (key :space)
+;; ---
+(module pult)
+(defrecord Preset (nummer Int))
+(defenum Art (Cue) (Bind))
+(Control w :default 0.0 :range [0 1])
+(Presets Looks (Preset hell {w 1.0}))
+(Cues M (Cue 1 :recall hell))
+(Bindings Desk (Bind (key :space) (Go M)))
 ```
 
 ```python

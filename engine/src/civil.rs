@@ -6,6 +6,8 @@
 //! the wall clock is, only a time zone says ([`Zone`], TIME-23).
 
 use std::collections::HashSet;
+use std::sync::Arc;
+use std::time::SystemTime;
 
 use crate::island::SECOND;
 use crate::leaf::{self, Kind};
@@ -157,7 +159,7 @@ impl Field {
 pub(crate) struct Setting {
     pub(crate) from: i128,
     pub(crate) micros: i64,
-    pub(crate) zone: Zone,
+    pub(crate) zone: Arc<Zone>,
 }
 
 impl Setting {
@@ -165,6 +167,7 @@ impl Setting {
     /// stands there; none where it names none.
     pub(crate) fn written(line: &str, from: i128) -> Option<Setting> {
         let (micros, zone) = Zone::read(line)?;
+        let zone = Arc::new(zone);
         Some(Setting { from, micros, zone })
     }
 
@@ -177,6 +180,41 @@ impl Setting {
     pub(crate) fn shows(&self, begins: i128) -> Result<i64, &'static str> {
         let since = (begins - self.from).div_euclid(MICRO);
         i64::try_from(i128::from(self.micros) + since).map_err(|_| LONG)
+    }
+
+    /// The same with the time zone in which it is read; none where it is out of reach.
+    pub(crate) fn tells(&self, begins: i128) -> Option<WallClock> {
+        Some(WallClock {
+            micros: self.shows(begins).ok()?,
+            zone: Arc::clone(&self.zone),
+        })
+    }
+}
+
+/// A point that a wall clock shows, and the time zone in which it is read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WallClock {
+    micros: i64,
+    zone: Arc<Zone>,
+}
+
+impl WallClock {
+    /// The clock of the computer at this moment, read in this zone.
+    pub(crate) fn at(moment: SystemTime, zone: &Arc<Zone>) -> WallClock {
+        WallClock {
+            micros: zone::point_of(moment),
+            zone: Arc::clone(zone),
+        }
+    }
+
+    /// What it shows, as in `2026-12-22 18:00:03` (TIME-43).
+    pub(crate) fn text(&self) -> String {
+        self.text_of(Civil::WallTime, self.micros)
+    }
+
+    /// The text of a value in its time zone (TIME-43).
+    pub(crate) fn text_of(&self, of: Civil, value: i64) -> String {
+        text(of, value, &self.zone)
     }
 }
 

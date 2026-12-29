@@ -12,7 +12,7 @@ use crate::mode::Mode;
 use crate::picture::Picture;
 use crate::project::Project;
 use crate::read::apart;
-use crate::{Finding, Size, module, read_as_far, version};
+use crate::{Finding, Given, Program, Size, module, read_as_far, version};
 
 /// How long it fades from one step to the next, and at most back to the pictures of the program (FALLBACK-07,
 /// FALLBACK-08).
@@ -65,7 +65,8 @@ impl Outputs {
         let pairs = apart::Names::of(&read);
         let read = read.with_pairs_apart(&pairs);
         let written = module::read(text, &read, None).ok()?;
-        let version = version(text, &read, &written, size, None).ok()?;
+        let given = Given::new(Program { text, size });
+        let version = version(given, &read, &written, None).ok()?;
         let has_an_error = version.checked.findings.iter().any(Finding::is_error);
         if has_an_error {
             return None;

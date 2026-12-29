@@ -316,6 +316,11 @@ impl Checker<'_, '_> {
         match name {
             Name::Function => out.function = true,
             Name::Raster(_) => out.raster = true,
+            // No program writes it, but a cell holds one, and an output carries it.
+            Name::Size(_) => {
+                out.add(name.word());
+                return Some(());
+            }
             Name::List
             | Name::Pool
             | Name::Option

@@ -2,14 +2,15 @@
 type: rule
 id: SWAP-64
 title: "Ein Bild in einer neuen Größe"
-status: interpretation
-source: "Auslegung von E17 Regel 10 („Größe eines Rasters wird umgerechnet … Gilt auch ohne Swap bei geänderter Bezugsgröße“) mit [[RASTER-77]]"
+status: decided
+decisions:
+  - "[[ADR-0176]]"
 ---
 # SWAP-64 Ein Bild in einer neuen Größe
 
 > Gibt ein Swap einem Raster im Startwert einer Zelle eine andere Größe, liest `prev` das Raster, das dabei in der Zelle liegt, danach in dieser Größe.
 
-E17 Regel 10 rechnet die Größe eines Rasters beim Swap um; welche Größe die neue ist, sagt [[RASTER-77]] nur für eine geänderte Bezugsgröße: die im Startwert in diesem Tick. Hier gilt dasselbe für eine Größe, die der Swap im Text ändert. Umgerechnet wird wie dort ([[RASTER-58]]). Aus einem Bild mit halber Auflösung wird eines mit voller, bei 4 × 1:
+Satz aus [[ADR-0176]], so wie er bis dahin als Auslegung stand. E17 Regel 10 rechnet die Größe eines Rasters beim Swap um; welche Größe die neue ist, sagt [[RASTER-77]] nur für eine geänderte Bezugsgröße: die im Startwert in diesem Tick. Hier gilt dasselbe für eine Größe, die der Swap im Text ändert. Umgerechnet wird wie dort ([[RASTER-58]]). Aus einem Bild mit halber Auflösung wird eines mit voller, bei 4 × 1:
 
 ```fuga clean value=2x1[0.25;0.75],2x1[0.25;0.75],4x1[0.25;0.375;0.625;0.75],4x1[0.25;0.375;0.625;0.75] size=4x1
 (let [s (prev s (generate (rel 0.5) (fn [p] p.uv.x)))]
@@ -839,7 +840,7 @@ def after_swap(held, cell, fields, begins, node, run, whole=None, resize=lambda:
     there when a swap changed the size in what the cell begins with, at the size it has there now (RASTER-77). It comes as
     another object, so that what was read once is no longer changed. begins gives the start value, resize what stands behind
     :resize; only a raster that is converted asks for that (INCR-04)."""
-    waits = run.island.islands and run.island.islands.resized.get(run.island.name, {}).get(cell) or ()
+    waits = run.island and run.island.islands and run.island.islands.resized.get(run.island.name, {}).get(cell) or ()
     if waits and isinstance(held, tuple):                # what an operator with state keeps, or a list
         after = [after_swap(v, cell, fields, begins, node, run, None, resize) for v in held]
         return held if all(a is v for a, v in zip(after, held)) else type(held)(after)

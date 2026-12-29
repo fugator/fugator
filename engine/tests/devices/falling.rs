@@ -17,6 +17,15 @@ struct Packet {
     levels: Vec<u8>,
 }
 
+/// Says so once it goes, also by a panic.
+struct Ends<'e>(&'e AtomicBool);
+
+impl Drop for Ends<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
 /// The packets of sACN that come in while this runs.
 fn lit(runs: impl FnOnce()) -> Vec<Packet> {
     let receiver = port_for_light(5568);
@@ -41,8 +50,10 @@ fn lit(runs: impl FnOnce()) -> Vec<Packet> {
                 }
             }
         });
+        // A test that fails in there ends, too.
+        let ends = Ends(&is_over);
         runs();
-        is_over.store(true, Ordering::Relaxed);
+        drop(ends);
         packets.join().unwrap()
     })
 }
@@ -82,29 +93,40 @@ fn stand(channels: std::ops::Range<usize>, given: &[&str]) -> Vec<Vec<u8>> {
     stood.collect()
 }
 
-/// Lets a program perform for so many ticks, with each of these versions once so many ticks are told.
+/// Lets a program perform for so many ticks, with each of these versions once so many ticks are told. Those that come while
+/// one is read are none of them.
 fn swapped(first: &str, ticks: usize, versions: &[(usize, String)], mut hears: impl FnMut(&Told)) {
-    let (_send, lines) = channel();
+    let (send, lines) = channel();
     let (change, changing) = channel();
     let performance = Performance {
         size: Size::Unknown,
-        ticks: Some(ticks),
+        ticks: Some(ticks + LONG),
         lines: &lines,
         writes: false,
+        confirm: false,
         changes: Some(&changing),
     };
-    let mut swaps = 0;
+    let (mut swaps, mut sent, mut told) = (0, 0, 0);
     let mut hear = |of: Told| {
         hears(&of);
-        swaps += usize::from(matches!(of, Told::Swapped { .. }));
-        if let Told::Tick { number, .. } = of {
-            for (_, text) in versions.iter().filter(|(after, _)| *after == number) {
-                let version = Changed::Version {
-                    project: Ok(project(text)),
-                    confirm: false,
-                };
-                change.send(version).unwrap();
+        match of {
+            Told::Swapped { .. } => swaps += 1,
+            Told::Kept { .. } => panic!("{of:?}"),
+            Told::Tick { .. } if swaps == sent => {
+                told += 1;
+                if let Some((_, text)) = versions.iter().find(|(after, _)| *after == told) {
+                    let version = Changed::Version {
+                        project: Ok(project(text)),
+                        confirm: false,
+                    };
+                    change.send(version).unwrap();
+                    sent += 1;
+                }
+                if told == ticks {
+                    send.send(Ok(END.to_string())).unwrap();
+                }
             }
+            _ => {}
         }
         Ok(())
     };
@@ -150,10 +172,11 @@ fn a_lamp_falls_back_once_nothing_new_comes() {
         of_b[1].0,
         Duration::from_millis(600)
     ));
+    // Each step has its time from the begin, so one that is late takes nothing from the next.
     assert!(is_after(
-        of_b[1].0 - little,
+        begun - little,
         of_b[2].0,
-        Duration::from_millis(200)
+        Duration::from_millis(800)
     ));
     let shown = ["(output s.c [1 2])", "(output s.c [7 7 7])"];
     assert_eq!(levels(&runs(&packets, 2..5)), stand(2..5, &shown));
@@ -193,22 +216,23 @@ fn a_lamp_falls_back_over_a_swap() {
         assert_ne!(lamps, LAMPS);
         format!("{lamps}(let [n (+ (prev n 0) 1)] (if (= n 1) (output s.a 1) (nothing)))")
     };
-    let another = ":fallback [:hold 0.3 (value 3)]";
+    let another = |hold: &str| format!(":fallback [:hold {hold} (value 3)]");
+    let longer = ":fallback [:hold 1.2 (value 4)]".to_string();
     let shown = ["(output s.a 1)", "(output s.a 3)"];
     for (first, versions, falls) in [
-        (another.replace('3', "4"), vec![(8, of(another))], 300),
-        (String::new(), vec![(8, of(another))], 300),
+        (longer, vec![(8, of(&another("1.0")))], 1000),
+        (String::new(), vec![(8, of(&another("1.0")))], 1000),
         // Where the last value came longer ago than the chain holds it, it is over at once.
-        (String::new(), vec![(30, of(another))], 500),
+        (String::new(), vec![(30, of(&another("0.3")))], 500),
         (
-            another.to_string(),
-            vec![(5, of("")), (12, of(another))],
-            300,
+            another("1.0"),
+            vec![(5, of("")), (12, of(&another("1.0")))],
+            1000,
         ),
     ] {
         let mut begun = None;
         let packets = lit(|| {
-            swapped(&of(&first), 50, &versions, |of| {
+            swapped(&of(&first), 80, &versions, |of| {
                 if let Told::Tick { .. } = of {
                     begun.get_or_insert_with(Instant::now);
                 }
@@ -229,15 +253,20 @@ fn a_lamp_that_has_fallen_back_does_so_again() {
         format!("{lamps}(let [n (+ (prev n 0) 1)] (if (= n 1) (output s.a 1) (nothing)))")
     };
     let without = LAMPS.replace(":fallback [:hold 0.3 (value 4)]", "");
+    let mut back = None;
     let packets = lit(|| {
         let versions = [(25, of(&without)), (35, of(LAMPS))];
-        swapped(&of(LAMPS), 45, &versions, |_| {});
+        swapped(&of(LAMPS), 45, &versions, |of| {
+            if let Told::Swapped { .. } = of {
+                back = Some(Instant::now());
+            }
+        });
     });
     let [given, fallen] = ["(output s.a 1)", "(output s.a 4)"];
     let shown = [given, fallen, given, fallen];
     let of_a = runs(&packets, 0..1);
     assert_eq!(levels(&of_a), stand(0..1, &shown));
-    let again = of_a[3].0 - of_a[2].0;
+    let again = of_a[3].0.saturating_duration_since(back.unwrap());
     assert!(again < Duration::from_millis(280), "{again:?}");
 }
 

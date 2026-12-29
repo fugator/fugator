@@ -319,6 +319,25 @@ Lässt ein Loch offen, welche Instanz ein Aufruf auf der CPU nimmt ([[HOLE-03]])
   (generate (rel 1.0) (fn [p] (let [s (nimm (Bild :t r :n p.uv.x))] (+ k s.n)))))
 ```
 
+Hält eine Funktion sich selbst, folgt der Prüfer jeder genau so, wie sie steht. Hier gibt `um` der Funktion darunter eine andere, als es bekommt, und das `if` rechnet darum nie auf der GPU:
+
+```fuga clean value=2x1[1.0;1.0] size=2x1
+(let [um   (fn [f] (fn [q] (f (fn [p] 1.0))))
+      ruf  (fn [h] (h (fn [p] (if (= "a" "b") 1.0 2.0))))
+      zwei (fn [d] (ruf (um (um d))))]
+  (zwei (fn [q] (generate (rel 1.0) q))))
+```
+
+Das kommt immer zu einem Ende, wo die Typen passen und kein Name im Kreis steht. Sonst kann ein `fn` sich selbst ohne Ende bekommen, und der Prüfer hört auf, sobald eine Funktion sich selbst hält:
+
+```fuga finding=E-TYP-09@1
+(let [x (fn [y] (y (fn [z] (y z))))] (x x))
+```
+
+```fuga finding=E-KAUSAL-01@1,E-REIN-01@1
+(let [x (fn [y] (prev y (x x)))] x)
+```
+
 Einen Record ohne `(derive Lerp …)` mischt niemand Feld für Feld ([[IFACE-28]]); hier fehlt nur die Instanz:
 
 ```fuga finding=E-TYP-12@4 size=2x1
@@ -354,35 +373,18 @@ def bodies_written(facts):
     return [node.path for hook in GPU_BODIES for node in hook(facts)]
 
 
-def gpu_bodies(facts, beside=None):
-    """The GPU bodies and what a call in one reaches: (the place of a body, the line of the call in a GPU body through
-    which it is reached, None in a GPU body itself). A call that lifts a defop or a method computes its body per texel (GPU-05),
-    and so does an instance of Lerp with which the library mixes texel by texel (FADE-52).
-    beside: the place of a defop whose calls are not followed."""
-    found = bodies_at([node for hook in GPU_BODIES for node in hook(facts)], facts)
-    found += [(form.path, call.line) for call, head in facts.notes.get('calls', []) if lifts(call.path, facts) for form in one_way(head, facts)]
-    found += [(form.path, use.line) for use in mixes(facts) for form in one_way(use, facts, True)]
-    return with_called(found, facts, beside)
+def computed_on_the_gpu(facts):
+    """The GPU bodies and what a call in one reaches (computed_per_element), also those of the functions that come there as a
+    value. A call that lifts a defop or a method computes its body per texel (GPU-05), and so does an instance of Lerp with
+    which the library mixes texel by texel (FADE-52)."""
+    if 'on-the-gpu' not in facts.notes:                   # once: every rule on GPU bodies asks for it, at many places
+        facts.notes['on-the-gpu'] = computed_per_element([node for hook in GPU_BODIES for node in hook(facts)], facts, bodies_lifted(facts))
+    return facts.notes['on-the-gpu']
 
 
-def bodies_at(nodes, facts):
-    """These bodies as places that nothing had to call: of a name the fn it stands for, of any other node the node."""
-    behind = [(node, behind_names(node, facts)) for node in nodes]
-    return [((fn if built_in(fn, facts) == 'fn' else node).path, None) for node, fn in behind]
-
-
-def with_called(found, facts, beside=None):
-    """These places, each with a line or None, and the bodies the calls there reach, each with the line of the first call.
-    beside: the place of a defop whose calls are not followed."""
-    todo = list(found)
-    while todo:
-        place, line = todo.pop()
-        for callee, at in called_from(place, facts):
-            entry = (callee, line or at)
-            if entry not in found and callee != beside:
-                found.append(entry)
-                todo.append(entry)
-    return found
+def gpu_bodies(facts):
+    """The same, each only as (its place, its line)."""
+    return [(place, line) for place, worth, line in computed_on_the_gpu(facts)]
 
 
 def lifts(place, facts):
@@ -408,9 +410,10 @@ def types_fixed(use, facts):
 
 
 def types_at_use(use, facts, worth=None):
-    """The types the place of this use fixes for the type variables of what it names, in a defop also through what its
-    calls give, each with these calls (at_calls); or only what they are in one call of it (worth, from bodies_computed)."""
-    types = types_fixed(use, facts).values()
+    """The types the place of this use fixes for the type variables that choose where the name leads (choosing), in a defop
+    also through what its calls give, each with these calls (at_calls); or only what they are in one call of it (worth,
+    from bodies_computed)."""
+    types = choosing(use, types_fixed(use, facts), facts).values()
     return ([there for typ in types for there in ((typ, ()), *at_calls(typ, use.path, facts))] if worth is None
             else [(substituted(typ, dict(worth)), ()) for typ in types])
 
@@ -429,8 +432,8 @@ def ways_and_calls(use, facts, texels=None, worth=None):
         if texels not in (None, texel_by_texel(typ, use, facts)):
             continue
         if use.binding is not None:
-            name = show_type(resolved(typ).args[0] if shape(typ) == 'GpuValue' else typ)
-            taken = [inst for key, inst in table.items() if key == (node_at(facts, use.binding.place).items[1].text, name)]
+            own = instance_for(node_at(facts, use.binding.place).items[1].text, typ, table)
+            taken = [] if own is None else [own]
         else:
             taken = instances_at('Lerp', typ, table, fields)
         way = [m for m in forms if any(lies_in(m.path, inst.path) for inst in taken)]
@@ -521,6 +524,11 @@ def functions_given(place, worth, facts):
     return [(form.path, frozenset((name, typ) for name, typ in types.items() if typ in once), use.line) for form in ways_led(use, worth, facts)]
 
 
+def types_in(worth):
+    """Of what the names are worth only the types of the type variables."""
+    return frozenset(pair for pair in worth if isinstance(pair[0], str))
+
+
 def functions_within(worth):
     """The functions that come to the parameters there, and those that come to theirs."""
     return [f for name, functions in worth if isinstance(functions, frozenset) for function in functions for f in (function, *functions_within(function[1]))]
@@ -542,6 +550,13 @@ def unwound(functions, worth):
                                    [(place, frozenset(), line) for place, there, line in (function, *within)]))
 
 
+def holds_itself(functions, facts):
+    """Does one of them hold itself, in a program whose types do not fit or with a name in a circle (CYCLE-01)? Only there a
+    fn can come to itself for ever; elsewhere what holds itself comes to an end."""
+    again = any(f[0] == function[0] for function in functions for f in functions_within(function[1]))
+    return again and bool(typing(facts).found or circles(facts))
+
+
 def ways_led(use, worth, facts, texels=None):
     """The defops and the methods the name at this use leads to in one call of the operator it stands in, on all its ways there."""
     return [form for way in ways_of(use, facts, texels, worth) for form in way] if sure(use, facts) else []
@@ -549,21 +564,24 @@ def ways_led(use, worth, facts, texels=None):
 
 def bodies_of(function, facts, call=None, worth=None):
     """What such a function computes when this call calls it, where the names are worth that, or, without a call, the library:
-    the place of its body with what the names are worth there, and each default that the call leaves in place.
+    the places of its body, that of its value first, with what the names are worth there, and each default that the call leaves in place.
     worth: None where the functions that the call gives count already where they stand."""
     place, there, line = function
     form = node_at(facts, place)
-    params, given, defaults = [b for b in facts.bindings if b.place == place], {}, {}
+    params, given, defaults, begins = [b for b in facts.bindings if b.place == place], {}, {}, 2
     if any(form is defop for defop, own in facts.notes.get('defops', [])):
+        begins = 5
         positional, named = param_parts(defop_parts(form)[1]) or ((), ())
         given = dict(passed(call, form)) if call is not None and (positional or named) else {}
         defaults = {p.items[0].text: p.items[3] for word, p in named if len(p.items) == 4 and p.items[0].text not in given}
     elif call is not None:
         given = {b.name: e for b in params for k, e in enumerate(call.items[1:]) if k == b.index}
-    come = {b: functions_from(defaults[b.name].path, frozenset(), facts) if b.name in defaults else functions_from(given[b.name].path, worth, facts)
+    come = {b: functions_from(defaults[b.name].path, types_in(there), facts) if b.name in defaults else functions_from(given[b.name].path, worth, facts)
             for b in params if b.name in defaults or b.name in given and worth is not None}
-    come = {id(b): unwound(functions, worth or ()) if place in forms_in_circle(facts) else functions for b, functions in come.items() if functions}
-    return [(form.items[-1].path, frozenset({**dict(there), **come}.items())), *[(e.path, frozenset()) for e in defaults.values()]]
+    come = {id(b): unwound(functions, worth or ()) if place in forms_in_circle(facts) or holds_itself(functions, facts) else functions
+            for b, functions in come.items() if functions}
+    known = frozenset({**dict(there), **come}.items())
+    return [(e.path, known) for e in reversed(form.items[begins:])] + [(e.path, types_in(there)) for e in defaults.values()]
 
 
 def bodies_begun(place, worth, facts, given=None, texels=None):
@@ -606,15 +624,22 @@ def bodies_lifted(facts):
     return [entry for place, worth in bodies_computed(facts) for entry in bodies_begun(place, worth, facts, None, True)]
 
 
-def bodies_per_element(nodes, facts, also=()):
-    """The bodies that compute per element, and those they reach, each as in with_called: of the function that comes to each of
+def computed_per_element(nodes, facts, also=()):
+    """The bodies that compute per element, and those they reach, each as (its place, what the names are worth there, the line
+    of the call or of the name that leads there, None for what stands there itself): of the function that comes to each of
     these nodes, whoever gives it, or the node itself where it is a body; and these also."""
     found = list(also)
     for node in nodes:
         there = [worth for place, worth in bodies_computed(facts) if lies_in(node.path, place)]
         begun = [(*body, function[2]) for worth in there for function in functions_from(node.path, worth, facts) for body in bodies_of(function, facts)]
         found += begun or [(node.path, worth, None) for worth in there]
-    return [(place, line) for place, worth, line in bodies_reached(list(dict.fromkeys(found)), facts)]
+    return bodies_reached(list(dict.fromkeys(found)), facts)
+
+
+def belongs_to(place, body):
+    """Does what stands at this place, which binds a name or holds a state, belong to this body: in it, or as the form
+    whose body it is, for its parameters?"""
+    return lies_in(place, body) or place == body[:-1]
 
 
 def calls_of(facts, wanted):
@@ -660,26 +685,21 @@ def at_calls(typ, path, facts, way=()):
     return [m for place, there in inner if there != typ for m in ((there, (*way, place)), *at_calls(there, place, facts, (*way, place)))]
 
 
-def types_there(typ, node, facts):
-    """What the type at this node is where a GPU body comes to it: the type itself, and in a defop what its calls give for
-    its type variables (GPU-80), each with the defop whose calls lead to other types (beside in gpu_bodies)."""
-    return [(typ, None)] + [(there, node.path[:1]) for there, calls in at_calls(typ, node.path, facts)]
-
-
-def lines_where(holds, typ, node, place, facts):
-    """The lines at which a GPU body has at this place a type of which this holds, one of those the type at the node has
-    there (types_there); the place is the node itself, or a call of the function it names."""
-    return {line for there, beside in types_there(typ, node, facts) if holds(there) for line in reported(place, gpu_bodies(facts, beside))}
+def lines_where(holds, typ, node, facts):
+    """The lines at which a GPU body has at this node a type of which this holds: the type there, with what the call that the
+    body computes gives for its type variables (GPU-80)."""
+    return {node.line if line is None else line for place, worth, line in computed_on_the_gpu(facts)
+            if lies_in(node.path, place) and holds(substituted(typ, dict(types_in(worth))))}
 
 
 def asked_there(holds, facts):
-    """The interface, the place and the lines (lines_where) of each type of which an interface is asked (note_yes); what
-    the bare name of a defop asks, each call of it asks too (FN-05)."""
-    bare = [use.path for use, defop in bare_operator_names(facts)]
-    for interface, whole, node in facts.notes.get('has', []):
-        calls = goes_to(node, facts)[0] if node.path in bare else ()
-        for place in [node] + [node_at(facts, call) for call, args in calls]:
-            yield interface, place, lines_where(holds, whole, node, place, facts)
+    """The interface, the node and the lines (lines_where) of each type of which an interface is asked (note_yes), and what a
+    defop asks with :where, at each call of it there, whoever gives it (FN-05)."""
+    yield from ((interface, node, lines_where(holds, whole, node, facts)) for interface, whole, node in facts.notes.get('has', []))
+    for place, worth, line in computed_on_the_gpu(facts):
+        signature = typing(facts).signatures.get(place[:-1])
+        for interface, var in signature.where if signature is not None else ():
+            yield interface, node_at(facts, place), {line} if holds(dict(worth).get(var, ANY)) else set()
 
 
 def met_on_the_gpu(wanted, facts):
@@ -692,7 +712,7 @@ def met_on_the_gpu(wanted, facts):
         return resolved(typ) == wanted
 
     def standing(node):
-        return lines_where(wants, final_type(node, t), node, node, facts)
+        return lines_where(wants, final_type(node, t), node, facts)
     found = [standing(node_at(facts, path)) for path in t.types]
     found += [lines for interface, node, lines in asked_there(lambda typ: carries(typ, wanted, t), facts) if interface != 'Lerp']
     found += [lines for interface, node, lines in asked_there(wants, facts) if interface != 'Lerp' and not any(standing(a) for a in getattr(node, 'items', ()))]

@@ -9,7 +9,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
-use fugator::command::{CONFIRM, Changed, LOSS, Performance, Told, in_short, perform};
+use fugator::command::{CONFIRM, Changed, END, ENDED, LOSS, Performance, Told, in_short, perform};
 use fugator::files::{NOTHING_IN_IT, Record, Watched, as_recorded, files_of};
 use fugator::play::{Change, Host, Incoming, New, VERSIONS, play, swap_line};
 use fugator::project::{File, Project};
@@ -23,6 +23,12 @@ enum Came {
     Wrong,
     Kept(String),
 }
+
+/// For a test that waits for something: it does not come for ever.
+const LONG: usize = 60 * 60;
+
+/// How many ticks of `show` a run still has behind its last version where they go on beside it.
+const BEHIND: u64 = 8;
 
 /// A host without a clock.
 #[derive(Default)]
@@ -39,6 +45,10 @@ struct Stage {
     came: Vec<(Came, Vec<Finding>)>,
     /// What was said to each line, and of how many versions something was told by then.
     judged: Vec<(usize, Result<(), &'static str>)>,
+    /// Whether the ticks go on while a version is read; then the last ones are so many behind the last version.
+    is_beside: bool,
+    /// The ticks of `show` behind which a version was given.
+    asked: Vec<u64>,
 }
 
 impl Host for Stage {
@@ -46,6 +56,13 @@ impl Host for Stage {
 
     fn comes_in(&mut self, k: u64) -> Option<Vec<Incoming>> {
         self.now = k;
+        if self.is_beside {
+            // It is no use to compute thousands of them meanwhile.
+            std::thread::sleep(Duration::from_micros(50));
+            if !self.versions.is_empty() || self.came.len() < self.asked.len() {
+                self.ends = k + BEHIND;
+            }
+        }
         let now = self.lines.iter().filter(|(of, _)| *of == k);
         let line = |line: &str| Incoming::Line(line.to_string());
         (k < self.ends).then(|| now.map(|of| line(of.1)).collect())
@@ -62,9 +79,15 @@ impl Host for Stage {
 
     fn changes(&mut self) -> Option<New> {
         let now = self.now;
-        self.versions
-            .pop_if(|(from, _)| *from <= now)
-            .map(|of| of.1)
+        let next = self.versions.pop_if(|(from, _)| *from <= now)?;
+        // One at a time is on its way.
+        assert_eq!(self.asked.len(), self.came.len());
+        self.asked.push(now);
+        Some(next.1)
+    }
+
+    fn goes_on_beside(&self) -> bool {
+        self.is_beside
     }
 
     fn changed(&mut self, change: Change<'_>, findings: &[Finding]) {
@@ -215,6 +238,72 @@ fn a_version_goes_on_as_in_a_block() {
         }
     }
     assert!(swapped > 0 && lost > 0, "{swapped} {lost}");
+}
+
+/// Plays a program that does not wait for its versions, which are there from the fifth tick of `main` on.
+fn played_beside(text: &str, later: &[&str]) -> Stage {
+    let later = later.iter().rev().map(|text| {
+        let text = text.to_string();
+        let confirm = true;
+        (9, New { text, confirm })
+    });
+    let mut stage = Stage {
+        versions: later.collect(),
+        is_beside: true,
+        ..Stage::default()
+    };
+    let outcome = play(&Program::new(text), None, &mut stage);
+    assert!(matches!(outcome, Outcome::Values { .. }), "{text}");
+    stage
+}
+
+/// SWAP-01, SWAP-03: the ticks can go on while a version is read and checked. Then it takes its place a little later, and
+/// the run is that of the block with a swap there.
+#[test]
+fn the_ticks_go_on_beside_a_version() {
+    // It takes a while to read so many.
+    let many = |k: usize| format!("\n(defop f{k} [(x Float)] -> Float (* x (sin (+ x 0.5))))");
+    let many: String = (0..200).map(many).collect();
+    let mut meanwhile = 0;
+    for [one, other] in EDITS {
+        for [from, to] in [[one, other], [other, one]] {
+            let to = format!("{to}{many}");
+            let stage = played_beside(from, &[&to, from]);
+            let ticks = stage.ticks.len();
+            let [(Came::Swapped(first), _), (second, _)] = &stage.came[..] else {
+                panic!("{from}: {:?}", stage.came);
+            };
+            meanwhile += 2 * first - stage.asked[0];
+            let mut later = vec![(*first, to.as_str(), true)];
+            match second {
+                Came::Swapped(second) => later.push((*second, *from, true)),
+                Came::Kept(why) => {
+                    // The block stops for that, too.
+                    let whole = block(from, &[later[0], (first + 1, from, true)]);
+                    let outcome = run(&Program::new(&whole), &Recording::ticks(ticks));
+                    let is_so =
+                        |of: &Outcome| matches!(of, Outcome::Stop { reason, .. } if reason == why);
+                    assert!(is_so(&outcome), "{whole}: {why}");
+                }
+                other => panic!("{from}: {other:?}"),
+            }
+            let whole = block(from, &later);
+            assert_eq!(stage.ticks, rehearsed(&whole, ticks), "{whole}");
+        }
+    }
+    assert!(meanwhile > EDITS.len() as u64 * 2, "{meanwhile}");
+}
+
+/// SWAP-01: a version that is not taken changes nothing either where the ticks do not wait for it.
+#[test]
+fn a_version_that_is_not_taken_ends_no_tick() {
+    let text = "(let [n (+ (prev n 0) 1)] n)";
+    let wrong = ["(", "(+ 1 true)", "(Pen)", "1\n;; === swap 2\n2"];
+    let stage = played_beside(text, &wrong);
+    assert_eq!(stage.came.len(), wrong.len());
+    let is_taken = |(came, _): &(Came, _)| matches!(came, Came::Swapped(_));
+    assert!(!stage.came.iter().any(is_taken), "{:?}", stage.came);
+    assert_eq!(stage.ticks, rehearsed(text, stage.ticks.len()));
 }
 
 /// SWAP-01: what has an error, what the engine lacks, from the beginning or only in the first tick, what
@@ -411,19 +500,27 @@ fn a_start_value_is_that_of_the_version_that_plays() {
     }
 }
 
-/// STORE-19: what is found only between two versions stands beside the new one.
+/// STORE-19, SWAP-44, SWAP-45: what is found only between two versions stands beside the new one.
 #[test]
 fn a_version_has_the_findings_of_its_change() {
     let stored = |name: &str| {
         format!("(Stored {name} :type Int :else 0)\n(let [n (stored {name})] (Save {name} n) n)")
     };
-    let (one, other) = (stored("s"), stored("t"));
-    let (stage, _) = played(&one, &[(2, &other, true)], &[], 5);
+    found_between(&stored("s"), &stored("t"));
+    let hints = "(Moved [main n] [main m])\n(Moved [main o] [main m])\n";
+    let renamed = COUNTS.replace("[n (+ (prev n 0) 1)] n", "[m (+ (prev m 0) 1)] m");
+    found_between(COUNTS, &format!("{hints}{renamed}"));
+    found_between(COUNTS, &format!("{hints}{COUNTS}"));
+}
+
+/// Plays `one` and then `other`, and holds what is told of that against what is found in the block of both.
+fn found_between(one: &str, other: &str) {
+    let (stage, _) = played(one, &[(2, other, true)], &[], 5);
     let found = |text: &str| match run(&Program::new(text), &Recording::ticks(1)) {
         Outcome::Values { findings, .. } => findings,
         other => panic!("{other:?}"),
     };
-    let whole = found(&block(&one, &[(2, &other, true)]));
+    let whole = found(&block(one, &[(2, other, true)]));
     let lines = one.lines().count() as u32 + 1;
     let own: Vec<Finding> = whole
         .into_iter()
@@ -433,8 +530,9 @@ fn a_version_has_the_findings_of_its_change() {
             ..of
         })
         .collect();
+    assert!(!own.is_empty(), "{other}");
     assert_eq!(stage.came[0].1, own);
-    assert!(own.len() > found(&other).len());
+    assert!(own.len() > found(other).len());
 }
 
 fn project(text: &str) -> Project {
@@ -449,24 +547,29 @@ fn project(text: &str) -> Project {
 /// change is sent, or where there is none a word that confirms a loss then. Gives everything but the ticks
 /// and that the show begins, and after which tick it was told.
 fn performed(text: &str, first: Vec<Changed>, then: Vec<Option<Changed>>) -> Vec<(usize, Told)> {
-    let (_keep, lines) = channel();
-    performed_with(text, &lines, first, then)
+    performed_with(text, &[], first, then)
 }
 
 /// The same with these lines.
 fn performed_with(
     text: &str,
-    lines: &Receiver<Result<String, String>>,
+    all: &[&str],
     first: Vec<Changed>,
     then: Vec<Option<Changed>>,
 ) -> Vec<(usize, Told)> {
+    let (says, lines) = channel();
+    all.iter()
+        .for_each(|line| says.send(Ok(line.to_string())).unwrap());
     let (send, changes) = channel();
+    // While a version is read, the ticks do not count: how many come, that depends on the computer.
+    let (mut is_read, mut counts) = (!first.is_empty(), 0);
     first.into_iter().for_each(|of| send.send(of).unwrap());
     let performance = Performance {
         size: fugator::Size::Unknown,
-        ticks: Some(20),
-        lines,
+        ticks: Some(LONG),
+        lines: &lines,
         writes: false,
+        confirm: false,
         changes: Some(&changes),
     };
     let mut then = then.into_iter();
@@ -476,13 +579,23 @@ fn performed_with(
             Told::Tick { number, .. } => {
                 ticks += 1;
                 assert_eq!(number, ticks);
+                counts += usize::from(!is_read);
+                if counts == 20 {
+                    // Where nobody hears it any more, the last one has been.
+                    let _ = says.send(Ok(END.to_string()));
+                }
             }
             Told::Findings(_) | Told::Begins => {}
             _ => {
+                is_read &= !matches!(
+                    of,
+                    Told::Swapped { .. } | Told::Kept { .. } | Told::Refused { .. }
+                );
                 told.push((ticks, of));
                 if let Some(next) = then.next() {
                     let now = || Changed::Confirm(Instant::now());
                     send.send(next.unwrap_or_else(now)).unwrap();
+                    is_read = true;
                 }
             }
         }
@@ -490,7 +603,7 @@ fn performed_with(
     };
     let show = project(text);
     perform(&show, &performance, None, in_short, None, &mut hear).unwrap();
-    assert_eq!(ticks, 20);
+    assert_eq!(counts, 20);
     told
 }
 
@@ -530,6 +643,52 @@ fn a_performance_tells_of_a_version() {
     assert!(kept.starts_with("{\"kept\": \"it has an error\", \"findings\": [{"));
 }
 
+/// Of a version for which no tick is left somebody is told all the same.
+#[test]
+fn a_version_that_comes_too_late_is_told_of() {
+    let (_keep, lines) = channel();
+    let (send, changes) = channel();
+    let performance = Performance {
+        size: fugator::Size::Unknown,
+        ticks: Some(3),
+        lines: &lines,
+        writes: false,
+        confirm: false,
+        changes: Some(&changes),
+    };
+    let mut told = Vec::new();
+    let mut hear = |of: Told| {
+        if matches!(of, Told::Tick { number: 3, .. }) {
+            send.send(version(DOUBLED, false)).unwrap();
+        }
+        told.push(of);
+        Ok(())
+    };
+    let show = project(COUNTS);
+    perform(&show, &performance, None, in_short, None, &mut hear).unwrap();
+    let is_kept = |of: &Told| matches!(of, Told::Kept { reason, .. } if reason.says == ENDED);
+    assert!(told.last().is_some_and(is_kept), "{told:?}");
+    assert!(!told[..told.len() - 1].iter().any(is_kept), "{told:?}");
+}
+
+/// SWAP-42: where the engine does not follow a hint yet, the version before plays on, and the line of that hint is told.
+#[test]
+fn a_version_stays_out_at_the_line_of_its_hint() {
+    let elements = |name: &str| {
+        format!("(for-each [x [1 2] :key x]\n  (let [{name} (+ (prev {name} 0) x)] {name}))")
+    };
+    let hints = "(Moved [main zz] [main yy])\n(Moved [main for-each (key 1) n] [main for-each (key 1) m])\n";
+    let next = format!("{hints}{}", elements("m"));
+    let told = performed(&elements("n"), vec![version(&next, true)], Vec::new());
+    let [(_, Told::Kept { reason, .. })] = &told[..] else {
+        panic!("{told:?}");
+    };
+    assert!(
+        reason.at.as_ref().is_some_and(|at| at.line == 2),
+        "{reason:?}"
+    );
+}
+
 /// The first version that reads the wall clock finds it set, whatever the ones before mean by its name.
 #[test]
 fn a_version_may_be_the_first_to_read_the_wall_clock() {
@@ -544,11 +703,8 @@ fn a_version_may_be_the_first_to_read_the_wall_clock() {
         assert!(ticks(&is_set) <= ticks(&is_swapped), "{told:?}");
     }
     // Who moves such a Control has not set the clock.
-    let (send, lines) = channel();
-    send.send(Ok("wall-clock 0.7".to_string())).unwrap();
-    drop(send);
     let first = vec![version(clock, true)];
-    let told = performed_with(own, &lines, first, Vec::new());
+    let told = performed_with(own, &["wall-clock 0.7"], first, Vec::new());
     assert!(told.iter().any(|(_, of)| is_set(of)), "{told:?}");
     // A name that only begins like it is no clock, and neither is a comment.
     let other = "(let [n (+ (prev n 0) 1) wall-left 1] (+ n wall-left)) ; no wall-clock";
@@ -712,6 +868,95 @@ fn a_recording_is_no_version() {
     expected.push(apart);
     assert_eq!(files, expected);
     std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// A program begins with its recording beside it (MOD-33), also where its root has no name, or where a module names the
+/// root (MOD-47): that has the modules of the program in itself, and is none of them.
+#[test]
+fn a_recording_is_no_module() {
+    for (module, uses) in [("", ""), ("(module abend)\n", "(use abend)\n")] {
+        let folder = folder("beside");
+        let show = folder.join("show.fuga");
+        let bild = format!("(module abend.bild)\n{uses}(defenum Sky (Night) (Dawn))");
+        let text = format!("{module}(use abend.bild)\n(+ 1 2)");
+        std::fs::write(&show, text).unwrap();
+        std::fs::write(folder.join("bild.fuga"), bild).unwrap();
+        let folders = [folder.clone()];
+        let gathered = || Watched::gathered(&show, &folders, None).unwrap().0;
+        let before = gathered();
+        let text = before.text().to_string();
+        let recording = as_recorded(&before.performing()).unwrap();
+        std::fs::write(folder.join("evening.fuga"), recording).unwrap();
+        let now = gathered();
+        assert_eq!((now.text(), now.files().count()), (&*text, 2));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+}
+
+/// Files of a folder, each with its name and its text.
+type Beside<'a> = &'a [(&'a str, &'a str)];
+
+/// Which files a program gets beside its own, from a folder with these.
+#[test]
+fn a_file_is_the_module_that_it_is_whole() {
+    let bild = "(module bild)\n(defenum Sky (Night) (Dawn))";
+    let ton = "(module ton)\n(def laut 1.0)";
+    let cases: &[(&str, Beside, &[&str])] = &[
+        // What divides a block divides no file, and a string is no form.
+        (
+            "(use bild ton)",
+            &[
+                ("a", "(module bild)\n;; ---\n(def s \"the module bild\")"),
+                ("b", ton),
+            ],
+            &["a", "b"],
+        ),
+        // Several versions of a module are not that module.
+        (
+            "(use bild)",
+            &[("a", &format!("{bild}\n;; ===\n{bild}")), ("b", bild)],
+            &["b"],
+        ),
+        // Where no file is the module, one is taken that has it first, and the others are found all the same.
+        (
+            "(use bild ton)",
+            &[("a", &format!("(use ton)\n{bild}")), ("b", ton)],
+            &["a", "b"],
+        ),
+        (
+            "(use bild ton)",
+            &[("a", &format!("{bild}\n;; ---\n(module mehr)")), ("b", ton)],
+            &["a", "b"],
+        ),
+        (
+            "(use bild)",
+            &[("a", &format!("(sin 1.0)\n{bild}")), ("b", bild)],
+            &["b"],
+        ),
+        // One that cannot be read comes before that: it is the one on which somebody works.
+        (
+            "(use bild)",
+            &[("a", &format!("(use ton)\n{bild}")), ("b", &bild[1..])],
+            &["b"],
+        ),
+        ("(use bild)", &[("a", &bild[1..]), ("b", bild)], &["b"]),
+        // One that can be read and has no module of this name is none, whatever its words say.
+        (
+            "(use bild)",
+            &[("a", "(def s \"now module bild plays\")"), ("b", ton)],
+            &[],
+        ),
+    ];
+    for (program, others, expected) in cases {
+        let file = |(name, text): &(&str, &str)| File {
+            name: name.to_string(),
+            text: text.to_string(),
+        };
+        let others = others.iter().map(file).collect();
+        let project = Project::new(file(&("show", program)), others).unwrap();
+        let names: Vec<&str> = project.files().map(|file| &*file.name).collect();
+        assert_eq!(names[1..], **expected, "{program} {:?}", project.text());
+    }
 }
 
 /// What is no file can be read only once.

@@ -5,9 +5,11 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 use std::time::{Duration, SystemTime};
 
+use crate::block;
 use crate::command::{Changed, Told};
+use crate::edit::Splice;
 use crate::play::{recorded, script_line, swap_line};
-use crate::project::{File, Project};
+use crate::project::{File, Project, replaced};
 
 /// Where the program itself comes from.
 #[derive(Clone, Debug)]
@@ -264,14 +266,73 @@ pub fn told(path: &Path, problem: &io::Error) -> String {
     format!("{}: {problem}", path.display())
 }
 
+/// Writes a gesture into a file: these pieces are replaced in the text that the graph shows of it. It gives what stood in
+/// the file and what stands there now. Where the file holds another text by now, it stays as it is, and the error says so.
+pub fn rewrite(path: &Path, shown: &str, splices: &[Splice]) -> Result<(String, String), String> {
+    let before = std::fs::read_to_string(path).map_err(|e| told(path, &e))?;
+    let after = if before == shown {
+        replaced(&before, splices)
+    } else if block::undivided(&before) == shown {
+        // Of a module in a file of its own the graph shows a line that would divide a block with another sign.
+        let own = splices.iter().map(|of| Splice {
+            range: of.range.clone(),
+            text: block::divided(&of.text, &before),
+        });
+        replaced(&before, &own.collect::<Vec<_>>())
+    } else {
+        return Err(format!("{}: {ANOTHER_TEXT}", path.display()));
+    };
+    writes_whole(path, &after).map_err(|e| told(path, &e))?;
+    Ok((before, after))
+}
+
+/// Puts a text back into a file where one stands that a gesture made of it.
+pub fn put_back(path: &Path, from: &str, to: &str) -> Result<(), String> {
+    let now = std::fs::read_to_string(path).map_err(|e| told(path, &e))?;
+    if now != from {
+        return Err(format!("{}: {ANOTHER_TEXT}", path.display()));
+    }
+    writes_whole(path, to).map_err(|e| told(path, &e))
+}
+
+/// Why a gesture is not written into a file.
+pub const ANOTHER_TEXT: &str = "the file holds another text by now, so this is not written into it";
+
+/// Puts a file with this text in the place of the one that is there, which stays until the new one is all there; a link to
+/// one stays a link, and one that nobody may write stays as it is. That it has come to the disk is not waited for: a
+/// picture would come too late for it.
+pub(crate) fn writes_whole(file: &Path, text: &str) -> io::Result<()> {
+    let real = file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
+    let permissions = std::fs::metadata(&real).ok().map(|of| of.permissions());
+    if permissions.as_ref().is_some_and(|of| of.readonly()) {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    let name = real.file_name().unwrap_or_default().to_string_lossy();
+    let part = real.with_file_name(format!(".{name}.{}.part", std::process::id()));
+    let written = std::fs::write(&part, text);
+    let written = written.and_then(|()| match permissions {
+        Some(of) => std::fs::set_permissions(&part, of),
+        None => Ok(()),
+    });
+    let written = written.and_then(|()| std::fs::rename(&part, &real));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    written
+}
+
 /// A recording on its way into a file.
 #[derive(Debug)]
 pub struct Record {
     to: PathBuf,
     /// What it begins with.
     program: String,
-    /// The file, once something has come of the performance.
-    file: Option<std::fs::File>,
+    /// The file, once something has come of the performance, and how much of it is whole lines.
+    file: Option<(std::fs::File, u64)>,
+    /// The number of the last tick, counted from 1.
+    ticks: usize,
+    /// Whether it has ended, as the file took no more.
+    is_over: bool,
 }
 
 impl Record {
@@ -285,6 +346,8 @@ impl Record {
             to: to.to_path_buf(),
             program,
             file: None,
+            ticks: 0,
+            is_over: false,
         })
     }
 
@@ -303,42 +366,88 @@ impl Record {
         &self.to
     }
 
+    /// Whether it has ended before the performance, as the file took no more.
+    pub fn is_over(&self) -> bool {
+        self.is_over
+    }
+
     /// Writes down what is told, as far as it belongs in a recording: the program, in a file that was
     /// not there before, and each line that was taken and each version that came after the first, at
     /// once, so that all of them are there however the performance ends. A program that gives no tick
     /// leaves no file.
-    pub fn hear(&mut self, of: &Told) -> Result<(), String> {
-        self.write(of).map_err(|e| told(&self.to, &e))
-    }
-
-    fn write(&mut self, of: &Told) -> io::Result<()> {
-        let behind = match of {
-            Told::Took { at, line, .. } | Told::Heard { at, line, .. } => {
-                script_line(*at, line).unwrap_or_default() + "\n"
-            }
-            Told::Swapped {
-                from,
-                project,
-                confirm,
-                ..
-            } => {
-                let text =
-                    recorded(project.text()).ok_or_else(|| io::Error::other(NOT_RECORDED))?;
-                format!("{}\n{text}", swap_line(*from as u64 - 1, *confirm))
-            }
-            Told::Tick { .. } | Told::Moved { .. } => String::new(),
-            _ => return Ok(()),
+    ///
+    /// Where the file takes no more, as the disk is full, the recording ends with the last line that is whole, once and
+    /// for all, and this gives what there is to tell of it: with a hole in it `run` would give another evening. It fails
+    /// only where there is no file to begin with.
+    pub fn hear(&mut self, of: &Told) -> Result<Option<Told>, String> {
+        if self.is_over {
+            return Ok(None);
+        }
+        if let Told::Swapped {
+            from: 1, project, ..
+        } = of
+        {
+            // The program does not begin: this one does.
+            self.program = as_recorded(project)?;
+            return Ok(None);
+        }
+        let after = self.ticks;
+        if let Told::Tick { number, .. } = of {
+            self.ticks = *number;
+        }
+        let Some(behind) = behind(of) else {
+            return Ok(None);
         };
-        let file = match &mut self.file {
+        let (file, whole) = match &mut self.file {
             Some(file) => file,
             none => {
-                let mut file = std::fs::File::create_new(&self.to)?;
-                file.write_all(self.program.as_bytes())?;
-                none.insert(file)
+                let file = std::fs::File::create_new(&self.to).map_err(|e| told(&self.to, &e))?;
+                none.insert((file, 0))
             }
         };
-        file.write_all(behind.as_bytes())
+        let begins = if *whole == 0 { &self.program } else { "" };
+        let written = behind.and_then(|behind| {
+            for text in [begins, &behind] {
+                file.write_all(text.as_bytes())?;
+                *whole += text.len() as u64;
+            }
+            Ok(())
+        });
+        let Err(problem) = written else {
+            return Ok(None);
+        };
+        // Should not even that be done, half a line stays at its end, and `run` may take another number from it.
+        let _ = match *whole {
+            0 => std::fs::remove_file(&self.to),
+            whole => file.set_len(whole),
+        };
+        self.is_over = true;
+        Ok(Some(Told::Lost {
+            name: self.to.display().to_string(),
+            after,
+            reason: problem.to_string(),
+        }))
     }
+}
+
+/// What this adds to a recording; none where it does not even begin one.
+fn behind(of: &Told) -> Option<io::Result<String>> {
+    Some(match of {
+        Told::Took { at, line, .. } | Told::Heard { at, line, .. } => {
+            Ok(script_line(*at, line).unwrap_or_default() + "\n")
+        }
+        Told::Swapped {
+            from,
+            project,
+            confirm,
+            ..
+        } => match recorded(project.text()) {
+            Some(text) => Ok(format!("{}\n{text}", swap_line(*from as u64 - 1, *confirm))),
+            None => Err(io::Error::other(NOT_RECORDED)),
+        },
+        Told::Tick { .. } | Told::Moved { .. } => Ok(String::new()),
+        _ => return None,
+    })
 }
 
 /// Why a program cannot stand in a recording.

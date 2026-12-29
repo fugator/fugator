@@ -25,6 +25,12 @@ class Binding:
     line: int
     place: tuple          # the path of the form that binds the name
     index: int            # position among the names of that form
+    at: tuple = None      # the path of the name itself; None for what a definition of the program defines
+
+
+def bound_as(name, place, index):
+    """The binding of a name that stands in the program; one with a prefix is not the name behind it (MOD-24)."""
+    return Binding(as_code(name), name.line, place, index, name.path)
 
 
 @dataclass(eq=False)
@@ -111,10 +117,12 @@ def definitions(trees, *heads, no_calls=frozenset()):
     """Each form with one of these heads that names something, in the order of the text, also one that is not written as
     it must be or does not stand on the top level: its name is taken all the same (FIND-11)."""
     for i, tree in enumerate(trees):
+        if not isinstance(tree, Seq):
+            continue
         if is_call(tree) and tree.items[0].text in heads and len(tree.items) > 1 and is_name(tree.items[1]) and (i,) not in no_calls:
             yield tree
         inner = {p[1:] for p in no_calls if p[:1] == (i,)} | {p for places in NO_CALLS for p in places(tree)}
-        yield from definitions(getattr(tree, 'items', ()), *heads, no_calls=inner)
+        yield from definitions(tree.items, *heads, no_calls=inner)
 
 
 def nameless(node, scope, facts):
@@ -249,6 +257,8 @@ def begins_with_name(node):
 def resolve(atom, scope, owner, in_prev=False):
     """Which binding a name means; the binding forms say how (chapter 30)."""
     name = atom.text.split('.')[0]                   # of a field path, the name before its first point (LET-07)
+    if isinstance(atom, Prefixed):                   # no form hides it, and one of the library no definition either (MOD-21)
+        scope = () if isinstance(atom, OfLibrary) else tuple(frame for frame in scope if not frame.bindings)
     for lookup in LOOKUPS:
         found = lookup(name, scope, in_prev)
         if found is not None:
@@ -259,7 +269,8 @@ def resolve(atom, scope, owner, in_prev=False):
 def under_a_hole(hole, scope, facts):
     """An expression in a hole here may fix the type of every name it can use, but not of one in whose value the hole
     stands (TYPE-35)."""
-    facts.notes.setdefault('under-unknown', []).extend(b for b in in_sight(scope) if not lies_in(hole.path, b.place + (1, 2 * b.index + 1)))
+    around = [b for frame in facts.notes.get('lets', []) for b in frame.bindings if lies_in(hole.path, b.place + (1, 2 * b.index + 1))]
+    facts.notes.setdefault('beside-holes', []).extend(b for b in in_sight(scope) if b not in around)
 
 
 def in_sight(scope):
@@ -299,7 +310,7 @@ def facts_of(trees):
     return gather(trees)
 ```
 
-Ein Name kann gelten, ohne dass das Programm ihn bindet: die eingebauten Operatoren und Werte, die kern 1.3 beim Namen nennt, die Fälle `Ok`, `Err`, `Some` und `None` (kern 2 Nr. 4) und die Namen der Bibliothek. Bindet ein `let` denselben Namen, verdeckt die Bindung ihn im ganzen `let` ([[LET-08]]).
+Ein Name kann gelten, ohne dass das Programm ihn bindet: die eingebauten Operatoren und Werte, die kern 1.3 beim Namen nennt, die Fälle `Ok`, `Err`, `Some` und `None` (kern 2 Nr. 4) und die Namen der Bibliothek. Bindet ein `let` denselben Namen, verdeckt die Bindung ihn im ganzen `let` ([[LET-08]]). Einen Namen mit Vorsatz bindet nichts ([[MOD-24]]), also verdeckt ihn auch nichts, was eine Form bindet ([[MOD-21]]): Der Prüfer (`resolve`) und das Rechnen (`where_meant`) suchen ihn nur unter dem, was die Definitionen geben. Dem Baum sieht man ihn an (`Prefixed` in [[10-reading]]).
 
 Am Kopf eines Aufrufs meint der Name einer der siebzehn Kernformen aus kern 1.1 immer die Form, denn kein Programm darf ihn binden ([[LET-10]]). Das Modell kennt sie alle. Jeder andere Kopf ist ein Name wie jeder andere, auch der Kopf einer Umschreibung wie `every` und ein eingebauter Name wie `entered?`, die das Modell als Form liest: Verdeckt ihn eine Bindung in Sicht, ist der Aufruf der Aufruf ihres Werts ([[LET-08]], [[LET-11]]).
 
@@ -532,7 +543,7 @@ Was `sin`, `exp` und die anderen Funktionen der Bibliothek auf der CPU ergeben, 
 ![[NR-77]]
 
 > [!missing] library
-> Der Korpus benutzt 558 verschiedene Köpfe (`abgleich.md` Abschnitt 1). Das Modell kennt die Formen seiner Kapitel, diese acht Operatoren und die Namen, die [[73-library]], [[74-time]], [[78-math]] und [[88-failure]] bringen. Ein Programm, das etwas anderes benutzt, ist nicht bestimmt. Unter einem Kopf, den das Modell nicht kennt, liest der Prüfer nichts, auch keinen Namen ([[ADR-0010]]).
+> Der Korpus benutzt 558 verschiedene Köpfe (`abgleich.md` Abschnitt 1). Das Modell kennt die Formen seiner Kapitel, diese acht Operatoren und die Namen, die [[73-library]], [[74-time]], [[78-math]] und [[88-failure]] bringen. Ein Programm, das etwas anderes benutzt, ist nicht bestimmt, auch wo der Name allein als Funktionswert steht. Unter einem Kopf, den das Modell nicht kennt, liest der Prüfer nichts, auch keinen Namen ([[ADR-0010]]).
 
 ```fuga clean open=library
 (no-such-op 3)
@@ -558,6 +569,12 @@ Was unter dem unbekannten Kopf steht, ist für den Prüfer kein Name. In den Pro
 ```fuga clean open=library size=2x1
 (let [p (generate (rel 1.0) (fn [p] (no-such-op p)))]
   p)
+```
+
+Der bloße Name eines Operators, den das Modell kennt, steht für einen `fn` ([[FN-05]]). An einem Namen, den es nicht kennt, hält es auch dort an; der einer Form ist ein Fehler ([[LIB-64]]):
+
+```fuga clean open=library
+(let [f no-such-op] 1)
 ```
 
 Was außerhalb steht, prüft er weiter:
@@ -704,7 +721,7 @@ Das gilt an jeder Stelle einer Deklaration, auch in einem Eintrag, für einen Ty
 ```
 
 ```fuga clean open=holes unfinished=1,1
-(DmxOut b :universe 0 :in [(front _ :at 1) (nebel Float :at 2 :fallback [:hold _ (value 0.0)])])
+(DmxOut b :universe 1 :in [(front _ :at 1) (nebel Float :at 2 :fallback [:hold _ (value 0.0)])])
 1
 ```
 
@@ -938,9 +955,23 @@ def kept_in(cell, value, run):
     return value if isinstance(value, NoValue) else GUARD['kept'](cell, value, run)
 
 
-def form_here(head, env):
-    """Is the head of a call that of a form, which no binding hides?"""
-    return head in FORMS and (head in CORE_FORMS or head not in env.places)
+TYPES = '{types}'         # what the records and enums give; no word carries a curly bracket (READ-01)
+
+
+def where_meant(atom, env):
+    """The environment that says what this name means: behind the prefix of a module of the library that of the records and
+    enums, among which those of the library stand (MOD-21)."""
+    return env.values.get(TYPES, env) if isinstance(atom, OfLibrary) else env
+
+
+def is_bound(atom, env):
+    """Is this name, or of a field path the one before its first point, one that a form or a definition gives here?"""
+    return atom.text.split('.')[0] in where_meant(atom, env).places
+
+
+def form_here(node, env):
+    """Is this the call of a form, which no binding hides?"""
+    return is_call(node) and node.items[0].text in FORMS and (node.items[0].text in CORE_FORMS or not is_bound(node.items[0], env))
 
 
 def unwritten(node):
@@ -968,7 +999,7 @@ def evaluate(node, env, run):
 
 def behind(part, node, env):
     """What stands behind the part of a call that has no value; nothing at a form of which it does not run then."""
-    if not isinstance(node, Seq) or is_call(node) and node.items[0].text in OWN_NEEDS and form_here(node.items[0].text, env):
+    if not isinstance(node, Seq) or is_call(node) and node.items[0].text in OWN_NEEDS and form_here(node, env):
         return ()
     k = next((k for k, item in enumerate(node.items) if item is part), len(node.items))
     return node.items[k + 1:]
@@ -978,7 +1009,7 @@ def value_at(node, env, run):
     if is_number(node):
         if '.' in node.text:
             return number_of(node)
-        whole = run.types.get(written(node.path)) != 'Float' and INT_MIN <= integer(node.text) <= INT_MAX    # beside a hole one that is too big for an Int is a Float (TYPE-39)
+        whole = run.types.get(written(node.path)) != 'Float'
         return number_of(node) if whole else as_float(node)
     if is_bool(node):
         return node.text == 'true'
@@ -991,13 +1022,13 @@ def value_at(node, env, run):
     if is_blank(node) or is_call(node) and is_blank(node.items[0]):    # never a value (HOLE-01, HOLE-03)
         raise Missing(HOLE, None if is_blank(node) else node.items[0])
     head = node.items[0].text if is_call(node) else ''
-    if head in IN_TEXT and head not in env.places and unwritten(node) or (UNWRITTEN, written(node.path)) in run.types:    # nothing in it runs (HOLE-05)
+    if head in IN_TEXT and not is_bound(node.items[0], env) and unwritten(node) or (UNWRITTEN, written(node.path)) in run.types:    # nothing in it runs (HOLE-05)
         raise Missing(HOLE, node)
     if is_name(node) or begins_with_name(node):
         value = value_of_name(node, env, False, run)
-    elif form_here(head, env):
+    elif form_here(node, env):
         value = FORMS[head](node, env, run)
-    elif head.split('.')[0] in env.places:
+    elif head and is_bound(node.items[0], env):
         called = value_of_name(node.items[0], env, True, run)
         # Python counts a call of an object among its C calls, which 1000 calls inside each other exceed (PURE-59)
         value = called.__call__([tried(evaluate, a, env, run) if k in getattr(called, 'unread', ()) else evaluate(a, env, run)
@@ -1012,8 +1043,9 @@ def value_at(node, env, run):
 def value_of_name(node, env, called, run):
     """The value of a name, or of a field path after it, at the place where it stands."""
     name, *path = node.text.split('.')
-    if name in env.values:
-        value = env.values[name]
+    values = where_meant(node, env).values
+    if name in values:
+        value = values[name]
     else:                                                 # a name the language gives and no let binds
         assert name in NAMES, f'{name} has no value here; the checker must reject this or stop'
         value = NAMES[name](node, run)

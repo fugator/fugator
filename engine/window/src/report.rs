@@ -4,6 +4,8 @@
 use std::panic::{set_hook, take_hook};
 use std::sync::{Mutex, PoisonError};
 
+use fugator::line::aside;
+
 /// The last panic, with its place.
 static PANIC: Mutex<Option<String>> = Mutex::new(None);
 
@@ -13,7 +15,7 @@ static TOLD: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// Takes a line that a device tells about itself, for the window and for standard error. A device is opened by a
 /// function that holds nothing (`fugator::command::Opens`), so the line waits here.
 pub fn tell(line: &str) {
-    eprintln!("{line}");
+    aside(&format!("{line}\n"));
     let mut told = TOLD.lock().unwrap_or_else(PoisonError::into_inner);
     told.push(line.to_string());
 }
@@ -41,7 +43,7 @@ pub fn last_panic() -> String {
 /// Says why there is no window, or none any more: on standard error, and where nobody reads that, in the editor that
 /// Windows brings.
 pub fn fails(problem: &str) {
-    eprintln!("{problem}");
+    aside(&format!("{problem}\n"));
     #[cfg(windows)]
     if !is_heard() {
         let file = std::env::temp_dir().join("fugator-window.txt");

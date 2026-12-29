@@ -21,9 +21,11 @@ use std::sync::OnceLock;
 use std::thread::available_parallelism;
 
 use crate::Texels;
+use crate::drawing::Drawing;
 use crate::library::Head;
 use crate::op::Op;
 
+pub use crate::came::Channel;
 pub use crate::compute::Traced;
 pub use crate::reading::Edge;
 
@@ -264,8 +266,8 @@ impl Kernel {
         &self.steps
     }
 
-    /// Whether every number is finite that stands in its text or comes from outside. Those that a device keeps are, and of
-    /// those that it computes only the texels can say it.
+    /// Whether every number is finite that stands in its text or comes from outside. Those that a device keeps are, and
+    /// those of a picture that came; of those that it computes only the texels can say it.
     pub(crate) fn starts_from_finite_numbers(&self, outside: Outside<'_>) -> bool {
         /// So many numbers are looked at in one go.
         const AT_ONCE: usize = 1 << 12;
@@ -491,7 +493,8 @@ pub enum Slice<'a> {
     Float(&'a [f32]),
     /// Of a `Bool` each.
     Bool(&'a [bool]),
-    /// Those that a device has computed and kept ([`Device::keep`]).
+    /// Those that a device has computed and kept ([`Device::keep`]), or a [`Channel`] of a picture that came from
+    /// outside.
     There(&'a Rc<dyn There>),
 }
 
@@ -519,8 +522,8 @@ impl Slice<'_> {
     }
 }
 
-/// Texels that lie where a device computed them, as long as someone has this. Whoever reads them later
-/// has them by this alone, so that no others can be taken for them.
+/// Texels that lie where a device computed them, or as they came from outside ([`Channel`]), as long as someone has this.
+/// Whoever reads them later has them by this alone, so that no others can be taken for them.
 pub trait There: fmt::Debug {
     fn kind(&self) -> Kind;
 
@@ -534,7 +537,7 @@ pub trait There: fmt::Debug {
     /// Brings them to the CPU, or says why the device is gone.
     fn read(&self) -> Result<Texels, String>;
 
-    /// What the device made, by which it knows them.
+    /// What the device made, by which it knows them, or the [`Channel`].
     fn as_any(&self) -> &dyn Any;
 }
 
@@ -585,6 +588,9 @@ pub enum Refusal {
     NotFinite(Vec<bool>),
     /// The raster is larger than what computes it takes.
     TooLarge,
+    /// The device still gets ready for this drawing, which can take seconds, and until then the CPU draws it. Only where
+    /// that takes it no long time ([`crate::drawing::Drawing::is_light`]).
+    NotYet,
     /// The device is gone, for this reason, as after a crash of its driver. It computes nothing more.
     Lost(String),
 }
@@ -610,6 +616,18 @@ pub trait Device {
         outside: Outside<'_>,
     ) -> Result<Kept, Refusal> {
         self.texels(kernel, sides, outside).map(Kept::from)
+    }
+
+    /// Draws shapes onto a raster of colours (ADR-0184) and gives it as a raster of `Float` for each part of them, which
+    /// may stay on the device. Where it refuses and is not gone, the CPU draws, as it does for a device that does not draw.
+    fn draw(&mut self, _: &Drawing<'_>) -> Result<Vec<Computed>, Refusal> {
+        Err(Refusal::TooLarge)
+    }
+
+    /// Whether it reads the pictures of files and cameras as they came, each channel as a [`Channel`]. One that does not
+    /// gets a `Float` for each texel.
+    fn takes_channels(&self) -> bool {
+        false
     }
 }
 
@@ -687,6 +705,14 @@ impl<'d> By<'d> {
 
     pub(crate) fn is_a_device(&self) -> bool {
         matches!(self, By::Device(_))
+    }
+
+    /// Whether the pictures of files and cameras stay as they came ([`Device::takes_channels`]).
+    pub(crate) fn takes_channels(&self) -> bool {
+        match self {
+            By::Cpu(_) => false,
+            By::Device(device) => device.takes_channels(),
+        }
     }
 
     /// How the CPU computes what does not go to the device.

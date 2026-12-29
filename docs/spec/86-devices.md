@@ -35,8 +35,8 @@ Welche Angaben eine Art kennt, was der Host braucht, um das Gerät zu öffnen, u
 | `MidiIn` | `:device`, `:channel` | keine; ohne `:device` alle | `:device`, `:channel` |
 | `Gpio` | `:pin`, `:invert` | `:pin` | `:pin` |
 | `Keyboard` | `:device` | keine | `:device` |
-| `Touch` | `:device`, `:output` | keine | `:device` |
-| `Camera` | `:device`, `:size`, `:fps` | keine | `:device` |
+| `Touch` | `:device`, `:output` | keine; ohne `:output` jedes Bild ([[PLUG-07]]) | `:device` |
+| `Camera` | `:device`, `:size`, `:fps` | keine; ohne `:device` das Standardgerät | `:device` |
 | `Tracker` | `:api`, `:device`, `:filter` | keine; ohne `:api` der erste Sensor, den der Host findet | `:api`, `:device` |
 | `Pen` | `:device`, `:api`, `:filter`, `:fit` ([[SRC-03]]) | keine | `:device` |
 | `AudioOut` | `:device`, `:channels` (sonst 2), `:rate` (sonst 48000) | keine | `:device` |
@@ -44,7 +44,7 @@ Welche Angaben eine Art kennt, was der Host braucht, um das Gerät zu öffnen, u
 | `OscOut` | `:address`, `:port` | beide | beide |
 | `MidiOut` | `:device`, `:channel` (sonst 1) | `:device` | `:device`, `:channel` |
 
-Kein `:device` und `:device :default` sind dasselbe. Ein DMX-Kanal hält seinen letzten Wert ([[DEVICE-63]]). Hängt daran etwas, was gefährlich ist, wenn es stehen bleibt, etwa Nebel, gehört ein `:fallback` an den Eintrag ([[FALLBACK-01]]).
+Kein `:device` und `:device :default` sind dasselbe. Ein Text dahinter ist der Name eines Geräts oder ein Teil davon ([[PLUG-01]], [[PLUG-02]]), eine Zahl zählt die Geräte der Art ([[PLUG-04]]). Ein DMX-Kanal hält seinen letzten Wert ([[DEVICE-63]]). Hängt daran etwas, was gefährlich ist, wenn es stehen bleibt, etwa Nebel, gehört ein `:fallback` an den Eintrag ([[FALLBACK-01]]).
 
 Was eine Angabe wie `:baud` tut, tut der Host; das Modell liest ihren Wert nicht. Drei Typen, die ein Gerät liefert, schreibt das Modell mit Namen, die kein Programm schreiben kann: das Bild einer Kamera, denn einen Rastertyp an einem Port kennt es noch nicht (Kasten `island-rasters` in [[67-rasters]]), und den Ton an `audio`, weil sein Typ vom Takt des Lesers abhängt ([[DEVICE-20]]).
 
@@ -76,7 +76,7 @@ def image_size(tree):
     if size is None:
         return 1920, 1080
     numbers = [text_of(n) for n in size.items] if isinstance(size, Seq) and size.open == '[' and len(size.items) == 2 else ['']
-    return tuple(int(n) for n in numbers) if all(n.isdecimal() and int(n) > 0 for n in numbers) else None
+    return tuple(int(n) for n in numbers) if all(of_digits(n) and int(n) > 0 for n in numbers) else None
 
 
 def audio_type(tree):
@@ -192,7 +192,7 @@ Ein Eintrag ist kein Ausdruck, auch wenn er heißt wie eine Form; ein Loch in ih
 ```
 
 ```fuga clean open=holes unfinished=1
-(DmxOut b :universe 0 :in [(if Float :at _)])
+(DmxOut b :universe 1 :in [(if Float :at _)])
 1
 ```
 
@@ -350,6 +350,10 @@ Was der Host aus einer Nachricht macht, zeigt `delivered`: Aus der Adresse und d
 
 ![[DEVICE-07]]
 
+![[PLUG-09]]
+
+![[PLUG-10]]
+
 ![[DEVICE-16]]
 
 ### Mikrofon
@@ -363,6 +367,10 @@ Was der Host aus einer Nachricht macht, zeigt `delivered`: Aus der Adresse und d
 ![[DEVICE-21]]
 
 ![[DEVICE-22]]
+
+![[PLUG-14]]
+
+![[PLUG-15]]
 
 > [!missing] sound-types
 > `Block`: der Typ, in dem eine Island einen ganzen Block Samples auf einmal liest und ausgibt ([[DEVICE-20]], [[DEVICE-76]]). Das Modell kennt ihn nicht; es rechnet Ton Sample für Sample und hält an einer Island mit `:tick (block n :of f)` an. Er kommt mit dem Paket zum Ton. Es hält auch an einem `audio` oder `silence` in einem Operator an, den eine Island im Sample-Takt und eine andere erreichen: Dort hat es zwei Typen ([[FILE-19]]), und der Prüfer der Typen liest einen Körper nur einmal.
@@ -383,6 +391,8 @@ Zwei Records und ein Enum gibt die Bibliothek; das Modell liest sie wie Definiti
 
 ![[DEVICE-26]]
 
+![[PLUG-06]]
+
 ![[DEVICE-27]]
 
 ![[DEVICE-28]]
@@ -393,9 +403,19 @@ Zwei Records und ein Enum gibt die Bibliothek; das Modell liest sie wie Definiti
 
 ![[DEVICE-30]]
 
+![[PLUG-11]]
+
+![[PLUG-12]]
+
+![[PLUG-13]]
+
 ![[DEVICE-32]]
 
 ![[DEVICE-33]]
+
+![[PLUG-07]]
+
+![[PLUG-08]]
 
 ![[DEVICE-61]]
 
@@ -406,6 +426,37 @@ Zwei Records und ein Enum gibt die Bibliothek; das Modell liest sie wie Definiti
 ![[DEVICE-35]]
 
 ![[DEVICE-36]]
+
+> [!missing] camera-fill
+> Aus welchen Texeln der Host einen Texel von `image` mischt, wenn die Kamera ein Bild anderer Größe liefert ([[DEVICE-36]]), und was `image` nach einem Swap zeigt, der `:size` ändert, bis das nächste Bild kommt. Das Modell hält an, wo jemand ein solches Bild liest, auch wo er nur nach seiner Größe fragt, die [[DEVICE-35]] nennt: Ein Raster, von dem es nur die Größe weiß, hat es nicht.
+
+```fuga clean open=camera-fill ticks=2
+(Camera k :size [2 2])
+(port k image)
+;; @ 1 k image (generate (pixels 1 1) (fn [p] (rgb 1.0 0.0 0.0)))
+```
+
+Liefert sie die Größe, die `:size` sagt, ist es ihr Bild:
+
+```fuga clean value=1x1,1x1
+(Camera k :size [1 1])
+(size-of (port k image))
+;; @ 1 k image (generate (pixels 1 1) (fn [p] (rgb 1.0 0.0 0.0)))
+```
+
+```python
+def fills(islands, device, port, value):
+    tree = islands.heads.devices.get(device)
+    if tree is not None and tree.items[0].text == 'Camera' and value.size != image_size(tree):
+        not_modelled('camera-fill', f'das Bild von {device} in einer anderen Größe als sein :size')
+
+
+UNFIT.append(fills)
+```
+
+![[PLUG-05]]
+
+![[PLUG-17]]
 
 ### Leute vor einem Sensor
 
@@ -549,6 +600,8 @@ def since_heard(turn, device):
 
 ![[NR-242]]
 
+![[PLUG-16]]
+
 ![[DEVICE-56]]
 
 ## Die Deklaration
@@ -558,6 +611,14 @@ def since_heard(turn, device):
 ![[DEVICE-58]]
 
 ![[DEVICE-59]]
+
+![[PLUG-01]]
+
+![[PLUG-02]]
+
+![[PLUG-04]]
+
+![[PLUG-03]]
 
 ### In mehreren Modulen
 
@@ -868,6 +929,8 @@ Womit und wohin der Host die Kanäle sendet, sagen ihm `:protocol` und `:address
 
 ![[NR-243]]
 
+![[LIGHT-08]]
+
 ![[LIGHT-05]]
 
 ### Nachrichten
@@ -934,6 +997,8 @@ def scan_lamps(node, scope, owner, facts):
 
 ![[FALLBACK-05]]
 
+![[FALLBACK-14]]
+
 ![[FALLBACK-06]]
 
 ![[FALLBACK-09]]
@@ -944,8 +1009,20 @@ def scan_lamps(node, scope, owner, facts):
 
 ![[NR-165]]
 
+![[FALLBACK-15]]
+
+![[FALLBACK-16]]
+
 ![[FALLBACK-07]]
 
 ![[FALLBACK-08]]
 
+![[FALLBACK-17]]
+
+![[FALLBACK-19]]
+
+![[FALLBACK-20]]
+
 ![[FALLBACK-13]]
+
+![[FALLBACK-18]]

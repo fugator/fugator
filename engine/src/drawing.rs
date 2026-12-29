@@ -1,0 +1,199 @@
+//! What a device draws in the place of the CPU (ADR-0184): the shapes of a `draw` or a `draw-strokes` (`77-draw`) onto the
+//! fields of a target. The CPU has built the shapes; the device says which probes they cover and mixes their values there.
+
+use std::cell::Cell;
+use std::fmt;
+
+use crate::Texels;
+use crate::draw::Drawn;
+use crate::kernel::{Kernel, Kind, Outside, Raster, Slice};
+
+pub use crate::draw::{FOR_THE_DEVICE, Sheet, TILE};
+
+/// So many steps for the values of texels the CPU makes in about a second, and no longer than that it draws in a tick in the
+/// place of a device ([`Drawing::is_light`]).
+pub(crate) const A_SECOND: f64 = 2147483648.0;
+
+/// For so many of them counts a step of `:fragment`, for which the CPU walks through the program, and a number that a shape
+/// has in a texel.
+const OF_A_STEP: usize = 8;
+const OF_A_NUMBER: usize = 4;
+
+/// A drawing before a device draws it.
+pub struct Drawing<'a> {
+    /// How many texels the target has to each side.
+    pub sides: [u32; 2],
+    /// The fields of the target into which a value mixes.
+    pub fields: Vec<Mixes>,
+    /// The texels of the target before: a raster for each part of each field, and then one for their depths where it has
+    /// some. Those of which all texels have the same stand in the [`Sheet`] in place of here.
+    pub before: Vec<Slice<'a>>,
+    /// What gives the value of a shape in a texel, where the program says it.
+    pub fragment: Option<Fragment<'a>>,
+    drawn: Drawn<'a>,
+    threads: usize,
+    steps: &'a Steps,
+    on_the_cpu: &'a dyn Fn() -> Result<Vec<Texels>, String>,
+}
+
+/// How the values of a field mix into its texels, and of how many parts they are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mixes {
+    /// A colour: four numbers, which its raster holds in binary16 (RASTER-50).
+    AsAColor,
+    /// So many numbers, which mix in each probe of a texel (DRAW-40).
+    AsNumbers(usize),
+    /// So many parts of this type that do not mix: those at the middle of the texel (DRAW-44).
+    Never(usize, Kind),
+}
+
+impl Mixes {
+    pub fn parts(self) -> usize {
+        match self {
+            Mixes::AsAColor => 4,
+            Mixes::AsNumbers(parts) | Mixes::Never(parts, _) => parts,
+        }
+    }
+
+    /// The type of its parts.
+    pub fn kind(self) -> Kind {
+        match self {
+            Mixes::AsAColor | Mixes::AsNumbers(_) => Kind::Float,
+            Mixes::Never(_, kind) => kind,
+        }
+    }
+}
+
+/// `:fragment` (DRAW-34, DRAW-65): a kernel, of which each texel that a shape covers is a lane. It gives the parts of the
+/// value that mixes into the target there.
+#[derive(Clone, Copy, Debug)]
+pub struct Fragment<'a> {
+    pub kernel: &'a Kernel,
+    pub outside: Outside<'a>,
+    /// For the first rasters from outside what stands for the texel of the lane ([`crate::kernel::Step::Texel`]); none for one
+    /// of which no such texel is read, and all behind these are such.
+    pub takes: &'a [Option<Takes>],
+}
+
+/// What stands for the texel of a raster in a texel that a shape covers. The raster has a number for each vertex of all
+/// instances of a mesh, or one for each instance or element; what of them belongs to a shape, its numbers in the [`Sheet`]
+/// say.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Takes {
+    /// The number between those of the three corners (DRAW-35).
+    Between,
+    /// That of the first corner, of a field that does not mix.
+    First,
+    /// A part of the point of a stroke (DRAW-65): four of its colour, the share, and three of the normal.
+    Point(usize),
+    /// That of the instance or the element.
+    Element,
+}
+
+/// The steps that the values of the shapes take.
+#[derive(Debug)]
+pub(crate) struct Steps {
+    /// How many `:fragment` makes at most in a texel for each shape that covers it.
+    pub(crate) of_a_hit: u64,
+    /// How many numbers the shape has there.
+    pub(crate) numbers: usize,
+    /// How many all of them may make, and how many they make at most, once the [`Sheet`] is there.
+    pub(crate) most: u64,
+    pub(crate) made: Cell<u64>,
+    /// How many the CPU may still make in this tick in the place of a device, and how many it makes for this drawing, once
+    /// the device has asked.
+    pub(crate) left: f64,
+    pub(crate) takes: Cell<f64>,
+}
+
+impl fmt::Debug for Drawing<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut drawing = f.debug_struct("Drawing");
+        drawing.field("sides", &self.sides).finish_non_exhaustive()
+    }
+}
+
+impl<'a> Drawing<'a> {
+    pub(crate) fn new(
+        (drawn, fragment): (Drawn<'a>, Option<Fragment<'a>>),
+        (sides, fields, before): ([u32; 2], Vec<Mixes>, Vec<Slice<'a>>),
+        threads: usize,
+        steps: &'a Steps,
+        on_the_cpu: &'a dyn Fn() -> Result<Vec<Texels>, String>,
+    ) -> Drawing<'a> {
+        Drawing {
+            sides,
+            fields,
+            before,
+            fragment,
+            drawn,
+            threads,
+            steps,
+            on_the_cpu,
+        }
+    }
+
+    /// The same onto these texels, and with these rasters for what `:fragment` takes from outside.
+    pub fn with(&self, before: Vec<Slice<'a>>, rasters: &'a [Raster<'a>]) -> Drawing<'a> {
+        let fragment = self.fragment.map(|of| Fragment {
+            outside: Outside {
+                rasters,
+                ..of.outside
+            },
+            ..of
+        });
+        Drawing {
+            fields: self.fields.clone(),
+            before,
+            fragment,
+            ..*self
+        }
+    }
+
+    /// The shapes in numbers; none where a device that computes in binary32 leaves the drawing to the CPU.
+    pub fn sheet(&self) -> Option<Sheet> {
+        let sheet = self.drawn.sheet(self.threads)?;
+        let hits = (sheet.entries * TILE * TILE) as u64;
+        let made = hits.saturating_mul(self.steps.of_a_hit);
+        self.steps.made.set(made);
+        (made <= self.steps.most).then_some(sheet)
+    }
+
+    /// Whether the CPU draws it, with all that it draws in this tick in the place of a device, in less than about a second.
+    /// Only such a drawing may a device that is not ready yet leave to it ([`crate::kernel::Refusal::NotYet`]): for any other
+    /// one it is better to wait until the device is ready.
+    pub fn is_light(&self) -> bool {
+        let of_a_hit = usize::try_from(self.steps.of_a_hit).unwrap_or(usize::MAX);
+        let of_a_hit = of_a_hit.saturating_mul(OF_A_STEP);
+        let of_a_hit = of_a_hit.saturating_add(self.steps.numbers * OF_A_NUMBER);
+        let takes = self.drawn.takes(of_a_hit);
+        self.steps.takes.set(takes);
+        takes <= self.steps.left
+    }
+
+    /// Whether the target has depths (DRAW-47). Then the device gives them, too, behind the parts of the fields.
+    pub fn has_depths(&self) -> bool {
+        self.drawn.has_depths
+    }
+
+    /// Whether its shapes are triangles; else they are strokes.
+    pub fn is_of_triangles(&self) -> bool {
+        self.drawn.is_of_triangles()
+    }
+
+    /// Whether the value of some stroke hangs on the place of its centre line to which a texel belongs (DRAW-65).
+    pub fn needs_the_place(&self) -> bool {
+        self.drawn.needs_places()
+    }
+
+    /// What the CPU gives, which a comparison asks for: a raster for each part of each field, and then the depths.
+    pub fn on_the_cpu(&self) -> Result<Vec<Texels>, String> {
+        (self.on_the_cpu)()
+    }
+
+    /// Whether some probe of the texel in this column and row lies so near an edge of a shape that a device may see it on
+    /// the other side (GPU-90).
+    pub fn is_near_an_edge(&self, texel: [usize; 2]) -> bool {
+        self.drawn.is_near_an_edge(texel)
+    }
+}

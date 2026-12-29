@@ -5,7 +5,7 @@ title: "Was ein Loch noch heilen kann"
 status: proposed
 decisions:
   - "[[ADR-0150]]"
-implementation: "Für die Typen `hole` und `settle` ([[TYPE-35]]), wo eine Angabe im Text stehen muss `unwritten` ([[HOLE-05]]). Sonst jede Regel für sich: `output_there`, `type_read` und `venue_unfinished` in [[61-ports]], `still_named` in [[LINE-28]], `still_states` in [[STATES-22]], `starts_empty` in [[PORT-07]], `pool_kinds` in [[64-collections]], `bounded_lists` und `one_way` in [[66-gpu]], `taken_as_written` in [[54-types]], `audio_type` in [[86-devices]], `not_chosen` und `naming_holes` in [[52-defop]], `size_lacks` in [[67-rasters]], `size_shown` in [[88-failure]], `stands_in` in [[INCR-18]]"
+implementation: "Für die Typen `hole` und `settle` ([[TYPE-35]]), wo eine Angabe im Text stehen muss `unwritten` ([[HOLE-05]]). Sonst jede Regel für sich: `output_there`, `type_read` und `venue_unfinished` in [[61-ports]], `still_named` in [[LINE-28]], `still_states` in [[STATES-22]], `starts_empty` in [[PORT-07]], `pool_kinds` und `from_a_hole` in [[64-collections]], `bounded_lists` und `one_way` in [[66-gpu]], `taken_as_written` in [[54-types]], `audio_type` in [[86-devices]], `not_chosen` und `naming_holes` in [[52-defop]], `size_lacks` in [[67-rasters]], `size_shown` in [[88-failure]], `stands_in` in [[INCR-18]]"
 ---
 # FIND-17 Was ein Loch noch heilen kann
 
@@ -430,6 +430,24 @@ Welche Instanz `(hell _)` nimmt, sagt erst der Inhalt des Lochs. Rechnet sie auf
 (definterface Hell [t] (hell [(x t)] -> t))
 (instance Hell Float (hell [x] (iterate x 3 (fn [y i] (* y 0.5)))))
 (generate (rel 1.0) (fn [p] (+ (* 0.0 (seconds now)) (hell _))))
+```
+
+Ob im GPU-Körper eine Rekursion liegt ([[GPU-37]]), sagt auch erst er, denn die Instanz für `Int` ruft nichts. Dass der Aufruf auf der CPU die andere nimmt, entscheidet es nicht:
+
+```fuga clean value=_ unfinished=5 size=2x1
+(definterface Hell [t] (hell [(a t)] -> Float))
+(instance Hell Bool (hell [a] (heller a)))
+(instance Hell Int (hell [a] 1.0))
+(defop heller [(a t)] -> Float :where [(Hell t)] (hell a))
+(let [x (heller true)] (generate (rel 1.0) (fn [p] (heller _))))
+```
+
+```fuga finding=E-GPU-06@5 size=2x1
+(definterface Hell [t] (hell [(a t)] -> Float))
+(instance Hell Bool (hell [a] (heller a)))
+(instance Hell Int (hell [a] 1.0))
+(defop heller [(a t)] -> Float :where [(Hell t)] (hell a))
+(generate (rel 1.0) (fn [p] (heller true)))
 ```
 
 Steht die Instanz fest und ruft kein GPU-Körper sie auf, sind sie es nicht, und der Aufruf bekommt den Hinweis. Ob das `iterate` selbst in jedem Tick neu rechnet, weiß das Modell nicht:

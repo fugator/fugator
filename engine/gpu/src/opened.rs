@@ -6,13 +6,15 @@ use std::sync::Arc;
 
 use fugator::Texels;
 use fugator::command::Opened;
+use fugator::drawing::Drawing;
 use fugator::kernel::{Computed, Device, Given, Kept, Kernel, Kind, Outside, Refusal, There};
+use fugator::line::aside;
 
 use crate::Gpu;
 
 /// The GPU, told on standard error. Without one nothing computes in its place (GPU-09).
 pub fn open() -> Result<Opened, String> {
-    open_telling(|line| eprintln!("{line}"))
+    open_telling(|line| aside(&format!("{line}\n")))
 }
 
 /// The GPU, and to whom a line is told about each one that is passed over, the one that is taken, and why that is gone.
@@ -43,6 +45,19 @@ struct Teller {
 impl Teller {
     fn lost(&self, why: &str) {
         (self.tell)(&format!("lost     {}: {why}", self.name));
+    }
+
+    /// Lets these tell, too, where they are gone once someone reads them.
+    fn hears_of(&self, texels: &mut [Computed]) {
+        for of in texels {
+            if let Computed::There(there) = of {
+                let there = ToldThere {
+                    there: Rc::clone(there),
+                    teller: self.clone(),
+                };
+                *of = Computed::There(Rc::new(there));
+            }
+        }
     }
 }
 
@@ -76,19 +91,23 @@ impl Device for Told {
         match &mut kept {
             Err(Refusal::Lost(why)) => self.teller.lost(why),
             Err(_) => {}
-            Ok(kept) => {
-                for of in &mut kept.texels {
-                    if let Computed::There(there) = of {
-                        let there = ToldThere {
-                            there: Rc::clone(there),
-                            teller: self.teller.clone(),
-                        };
-                        *of = Computed::There(Rc::new(there));
-                    }
-                }
-            }
+            Ok(kept) => self.teller.hears_of(&mut kept.texels),
         }
         kept
+    }
+
+    fn draw(&mut self, drawing: &Drawing<'_>) -> Result<Vec<Computed>, Refusal> {
+        let mut drawn = self.gpu.draw(drawing);
+        match &mut drawn {
+            Err(Refusal::Lost(why)) => self.teller.lost(why),
+            Err(_) => {}
+            Ok(texels) => self.teller.hears_of(texels),
+        }
+        drawn
+    }
+
+    fn takes_channels(&self) -> bool {
+        self.gpu.takes_channels()
     }
 }
 
