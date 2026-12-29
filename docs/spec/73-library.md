@@ -966,9 +966,9 @@ def fits_nowhere(node, t):
         return ANY
     if numbers_right(name):
         return t.var(node.line)
-    if given(name) and not capital(name):
-        leave_open(t.facts, 'NR-248', f'{node.text} in Zeile {node.line}')
-        return t.hole(node)
+    if name in (*KERN_FORMS, 'to', 'back-to') or given(name) and not capital(name):
+        t.report('E-FORM-03', node.line, f'{node.text} ist kein Operator und steht nicht allein (LIB-64)')
+        return ANY
     return None
 
 
@@ -985,6 +985,8 @@ UNBOUND_STATE.append(with_state)
 ![[LIB-63]]
 
 ![[NR-248]]
+
+![[LIB-64]]
 
 ## Records und Enums der Bibliothek
 
