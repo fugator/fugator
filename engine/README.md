@@ -829,6 +829,9 @@ src/exact.rs          `exp`, rounded from as many digits as it takes, and in exa
 src/stateful.rs       the operators with state of the library and what each takes
 src/island.rs         the clocks of the islands
 src/pace.rs           what the script says of the computer: when it stands still, and what its screens show
+src/refresh.rs        how many pictures a second the screen shows on which a window stands
+src/behind.rs         which island leaves out ticks in a performance, what takes the time, and when that is told
+src/asleep.rs         how long the computer has slept while a program performs
 src/civil.rs          days, times of day and the points of the wall clock: how they are counted, what a
                       text says of them, and the patterns of format-time
 src/zone.rs           a time zone with the changes of its clocks, and the line of a script that names it; in zone/
@@ -1640,8 +1643,8 @@ With `--json` each thing that is told is one line of data, in the order it happe
 restart goes on from (STORE-29); where one is an error, nothing follows. `at` is the tick of `show`, 120 in
 a second, and `after` the number of the last tick of `main` before it, 0 before the first. `device` is the
 name of one, with what it is `open` as, why it is `gone`, or that the program no longer has it, `closed`.
-`heard` is a line that came from a device or from the clock of the computer, or one that says that a picture was not there
-in time, as `took` is one that was typed. `found` is the name of a `Stored` with the `file` in which a run before has
+`heard` is a line that came from a device or from the computer, as `took` is one that was typed: what its clock shows,
+that a picture was not there in time, how long it stood still, and how many pictures its screen shows. `found` is the name of a `Stored` with the `file` in which a run before has
 left something for it, `left` one that the program does not have, `resumed` an island that goes on, and `missed` a message that nothing was taken of.
 `behind` is an island that leaves out ticks: it `computes` so many `of` those that it has `a_second`, `"ticks"`,
 `"pictures"` or `"blocks"`; one `takes` so many milliseconds and `has` so many; `where` is the place in the program that

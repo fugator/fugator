@@ -920,7 +920,11 @@ fn the_command_tells_a_performance_as_data() {
     for k in 1..=5 {
         assert_eq!(begins(&format!("{{\"tick\": {k}, \"value\": ")), 1, "{out}");
     }
-    assert_eq!(out.lines().count(), 8, "{out}");
+    // The computer may have stood still meanwhile, which is told, too (LAG-29).
+    let stood = out
+        .lines()
+        .filter(|line| line.starts_with("{\"heard\": \":stands "));
+    assert_eq!(out.lines().count() - stood.count(), 8, "{out}");
     // What has an error or stops before its first tick leaves no recording.
     for (program, told) in [("(", 1), ("(Pen)", 2)] {
         std::fs::write(show, program).unwrap();
