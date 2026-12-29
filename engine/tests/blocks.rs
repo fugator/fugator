@@ -49,6 +49,25 @@ fn blocks_give_what_the_delegate_gives() {
     }
 }
 
+/// COLL-77: a number that is not one among the others, first, last and between them, in a list that a loop goes over.
+#[test]
+fn the_largest_beside_what_is_no_number_is_the_same() {
+    for number in [
+        "(/ (float k) zero)",
+        "(/ zero (float (mod k 2)))",
+        "(/ zero (float (- 2 k)))",
+    ] {
+        for of in ["min-of", "max-of"] {
+            let text = format!(
+                "(let [n (+ (prev n 0) 1) zero (* 0.0 (float n)) l (for-each [k (range 3)] {number})]
+                   (generate (vox 20 10 1) (fn [p] ({of} (bounded (filter (bounded l 4) (fn [x] (< p.px.x 15))) 3) :else 7.0))))"
+            );
+            let outcome = both_ways(&Program::new(&text), 2);
+            assert!(matches!(outcome, Outcome::Values { .. }), "{outcome:?}");
+        }
+    }
+}
+
 /// The same in every tick of a way that a cue goes from one case of an enum to another (CUE-28, CUE-29).
 #[test]
 fn a_blend_of_a_cue_gives_the_same_in_blocks() {

@@ -17,7 +17,6 @@ use std::sync::Arc;
 use super::again::Pictures;
 use super::ahead::Open;
 use super::each::Arranged;
-use super::formula::Known;
 use super::habit::Habit;
 use super::instances::{Frames, Lanes, TOP};
 use super::readback::Held;
@@ -333,8 +332,8 @@ pub(crate) struct Cells {
     pub(super) pictures: Pictures,
     /// What the ticks have found out of the body of each `for-each`. It is no state either.
     pub(super) habits: BTreeMap<Key, Habit>,
-    /// What the ticks have found out of each node of the program. It is no state either.
-    pub(super) known: Vec<Known>,
+    /// The value in one lane of each literal of the program that the ticks have read. It is no state either.
+    pub(super) literals: Vec<Option<Rc<Column>>>,
     /// The memory of the instances of the tick before.
     pub(super) frames: Frames,
 }

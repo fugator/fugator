@@ -87,6 +87,8 @@ pub(super) struct Frame {
     outward: usize,
     /// A column for each node of its code that has been computed.
     columns: Vec<Option<Rc<Column>>>,
+    /// The places of those, some of them more than once: a program has far more nodes than most ticks compute.
+    filled: Vec<usize>,
     /// For a node that is computed and has no value in some lanes, why (FAIL-01).
     lacks: Notes<Lacks>,
     /// For each call of a `defop` in it and each `for-each` that has begun, the instance it computes in.
@@ -169,6 +171,7 @@ impl Frame {
             around: None,
             outward: 0,
             columns: Vec::new(),
+            filled: Vec::new(),
             lacks: Notes::default(),
             called: Notes::default(),
             begun: Notes::default(),
@@ -188,6 +191,7 @@ impl Frame {
     fn becomes(&mut self, frame: Frame, nodes: usize) {
         *self = Frame {
             columns: std::mem::take(&mut self.columns),
+            filled: std::mem::take(&mut self.filled),
             lacks: std::mem::take(&mut self.lacks),
             called: std::mem::take(&mut self.called),
             begun: std::mem::take(&mut self.begun),
@@ -202,7 +206,9 @@ impl Frame {
 
     /// Nothing is left of it but its memory.
     fn empty(&mut self) {
-        self.columns.clear();
+        for place in self.filled.drain(..) {
+            self.columns[place] = None;
+        }
         self.lacks.0.clear();
         self.called.0.clear();
         self.begun.0.clear();
@@ -350,7 +356,10 @@ impl Frame {
     pub(super) fn set(&mut self, node: usize, column: impl Into<Rc<Column>>) {
         let column = column.into();
         match &mut self.columns[node - self.base] {
-            place @ None => *place = Some(column),
+            place @ None => {
+                *place = Some(column);
+                self.filled.push(node - self.base);
+            }
             place => {
                 let mut old = place.take().map(Rc::unwrap_or_clone);
                 Column::keep(&mut old, Rc::unwrap_or_clone(column));
@@ -367,6 +376,7 @@ impl Frame {
     /// A node that has not been computed takes the column of another one.
     pub(super) fn share(&mut self, node: usize, column: Rc<Column>) {
         self.columns[node - self.base] = Some(column);
+        self.filled.push(node - self.base);
     }
 
     /// Why this node has no value, in each lane in which it is computed and has none.

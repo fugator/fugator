@@ -210,6 +210,8 @@ pub(super) struct Body {
     branches: BTreeMap<usize, Vec<Branch>>,
     /// The round of a loop that computes it.
     pub(super) round: usize,
+    /// For how many elements one like it is written out.
+    pub(super) times: usize,
 }
 
 /// A branch of a `match` that a texel can take.
@@ -241,6 +243,7 @@ impl Body {
             called: BTreeMap::new(),
             branches: BTreeMap::new(),
             round: 0,
+            times: 1,
         }
     }
 
@@ -268,6 +271,8 @@ pub(super) struct Builder<'w, 't, 'a, 'r> {
     pub(super) rounds: Vec<Round>,
     /// Which of them gets the next step.
     pub(super) round: usize,
+    /// For how many elements the next body is written out.
+    pub(super) times: usize,
     /// The loops that are being written, by their node.
     pub(super) making: BTreeMap<At, Making>,
     /// In the kernel of a sample what waits for the bodies of elements, by its node.
@@ -438,6 +443,7 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
                 called: BTreeMap::new(),
                 branches: BTreeMap::new(),
                 round: 0,
+                times: 1,
             });
             builder.one_given_at((0, node), false)
         })
@@ -490,6 +496,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 depth: 0,
             }],
             round: 0,
+            times: 1,
             making: BTreeMap::new(),
             unrolled: BTreeMap::new(),
             first: BTreeMap::new(),
@@ -999,12 +1006,23 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
     /// program makes it recurse (ADR-0053 sentence 5).
     pub(super) fn walk_through(&mut self, last: At) -> Result<(), &'static str> {
         let mut todo = vec![last];
+        let walked = self.goes_through(&mut todo);
+        if walked.is_err()
+            && let Some(&at) = todo.last()
+        {
+            self.fails_in_a_tick(at);
+        }
+        walked
+    }
+
+    fn goes_through(&mut self, todo: &mut Vec<At>) -> Result<(), &'static str> {
         while let Some(&at) = todo.last() {
             if self.held(at).is_some() {
                 todo.pop();
                 continue;
             }
             self.round = self.bodies[at.0].round;
+            self.times = self.bodies[at.0].times;
             self.begins_in_a_tick(at);
             let mut before = self.before(at);
             self.more_parts(1 + before.len())?;
@@ -1304,6 +1322,10 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         }
         if self.is_of_the_time_alone(node) {
             return self.of_the_time(node).map(Some);
+        }
+        if walk.typed.uncovered.contains(&node) {
+            // It has no value where no branch fits, and no step says that.
+            return Err(NO_KERNEL);
         }
         if self.fed.is_some() {
             self.can_be_in_a_sample(at)?;
@@ -2037,6 +2059,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         if self.bodies.len() >= self.most {
             return Err(self.too_large());
         }
+        self.is_written_out(of.base)?;
         let params = self.walk.params(of.base);
         let held = params.iter().copied().zip(given);
         let held: BTreeMap<usize, Held> = held.filter_map(|(k, of)| Some((k, of?))).collect();
@@ -2059,6 +2082,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             called: BTreeMap::new(),
             branches: BTreeMap::new(),
             round: self.round,
+            times: self.times,
         });
         Ok(self.bodies.len() - 1)
     }

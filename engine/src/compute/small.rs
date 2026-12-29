@@ -103,6 +103,32 @@ pub(super) enum Code {
     HighOfFloat,
     Seconds,
     Cycle,
+    /// These only a list for one value has ([`super::alone::run`]). Where `a` does not hold, it goes on so many steps later.
+    Unless,
+    /// It goes on with the one that lies so many before.
+    Back,
+    /// The texel that the step with the number `a` reads; in a sample a side of a source, whose number and that of the side
+    /// stand behind the four words of the time.
+    Read,
+}
+
+impl Code {
+    /// Whether it calls a function that is rounded once: that takes far longer than any other.
+    pub(super) fn is_rounded_once(self) -> bool {
+        matches!(
+            self,
+            Code::Sin
+                | Code::Cos
+                | Code::Tan
+                | Code::Asin
+                | Code::Acos
+                | Code::Atan
+                | Code::Exp
+                | Code::Log
+                | Code::Atan2
+                | Code::Pow
+        )
+    }
 }
 
 /// How many numbers a small step takes at most.
@@ -347,6 +373,7 @@ pub(super) fn compute<const N: usize>(small: &Small, row: &mut [Lanes<N>]) {
             let period = units_of([low, high].into_iter()) as i64;
             time::share(units_of([a, b, c, d].into_iter()), period).bits()
         }),
+        Code::Unless | Code::Back | Code::Read => unreachable!("such a list has none"),
     }
 }
 
@@ -540,8 +567,10 @@ pub(super) fn small_of(
                 }
                 Words::Seconds => (Code::Seconds, Kind::Float),
                 Words::Cycle => (Code::Cycle, Kind::Float),
-                // It is read between the small steps.
-                Words::Sound(..) => return None,
+                Words::Sound(source, side) => {
+                    [from[4], from[5]] = [*source as u32, *side as u32];
+                    (Code::Read, Kind::Float)
+                }
             }
         }
         _ => return None,

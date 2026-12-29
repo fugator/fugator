@@ -295,6 +295,13 @@ const TIMES: &[&str] = &[
     "(do (when (> x 0.3) (send (seconds x) -> time)) (when (= (mod n 30) 1) (send now -> point)) x)",
     "(seconds (+ (port slow span) (seconds x)))",
     "(if (ended? gong (seconds x)) 1.0 0.0)",
+    // In loops, also as what goes from round to round.
+    "(iterate x 20 (fn [a i] (+ (* 0.5 a) (seconds (seconds (* t (float i)))))))",
+    "(iterate x 20 (fn [a i] (+ (* 0.5 a) (cycle now (seconds (+ 0.01 (* 0.001 (float i))))))))",
+    "(seconds (iterate (seconds x) 20 (fn [a i] (+ a (seconds (* 0.001 (float i)))))))",
+    "(seconds (- (iterate now 20 (fn [a i] (+ a (seconds (* x (float i)))))) now))",
+    "(seconds (iterate (seconds 0.0) 20 (fn [a i] (if (> (float i) (* 40.0 x)) a (+ a tick-dt)))))",
+    "(float (iterate n 20 (fn [a i] (if (< (seconds x) (seconds (* 0.02 (float i)))) (mod (* a 3) 101) (+ a 1)))))",
 ];
 
 /// Bodies with the same state, each of which can take the place of another one. In them `R`, `A` and `B` stand for the

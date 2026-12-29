@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use super::registers::Registers;
-use super::{Around, Here, On};
+use super::{Around, Here, MANY, On};
 use crate::compute::small::{Small, kind_of, small_of};
 use crate::kernel::{Field, Kernel, Kind, Need, Step};
 
@@ -16,12 +16,12 @@ pub(super) struct Register {
 }
 
 /// That a condition holds, or that it does not, where another guard lets a texel come to it.
-pub(super) struct Guard {
-    pub(super) around: usize,
-    pub(super) condition: usize,
-    pub(super) holding: bool,
+pub(in crate::compute) struct Guard {
+    pub(in crate::compute) around: usize,
+    pub(in crate::compute) condition: usize,
+    pub(in crate::compute) holding: bool,
     /// The step with which all of its conditions are known.
-    known: usize,
+    pub(in crate::compute) known: usize,
 }
 
 /// What the end of a round puts into a state for the next one.
@@ -34,7 +34,7 @@ pub(super) struct Update {
 }
 
 /// The guard of what every texel needs.
-pub(super) const ALWAYS: usize = 0;
+pub(in crate::compute) const ALWAYS: usize = 0;
 
 pub(super) struct Plan<'k> {
     pub(super) kernel: &'k Kernel,
@@ -78,7 +78,7 @@ pub(super) struct Plan<'k> {
 }
 
 /// The lanes in which a value hangs on a guess, if there are any.
-pub(super) type Guessed<const N: usize> = Option<Box<On<N>>>;
+pub(super) type Guessed = Option<Box<On>>;
 
 /// How many middles there are at most: more texels than any screen has in a row.
 const MOST_MIDDLES: u32 = 1 << 16;
@@ -216,10 +216,10 @@ impl<'k> Plan<'k> {
 
     /// For each step of a kernel without loops the lanes in which its value hangs on a mark that the kernel asks
     /// for, once its values are there; none where there are no such lanes.
-    pub(super) fn guessed<const N: usize>(&self, registers: &Registers<N>) -> Vec<Guessed<N>> {
-        let mut guessed: Vec<Guessed<N>> = vec![None; self.needs.len()];
+    pub(super) fn guessed(&self, registers: &Registers) -> Vec<Guessed> {
+        let mut guessed: Vec<Guessed> = vec![None; self.needs.len()];
         for &mark in self.kernel.asks() {
-            guessed[mark] = Some(Box::new([true; N]));
+            guessed[mark] = Some(Box::new([true; MANY]));
         }
         for step in 0..self.needs.len() {
             let Some(of) = guessed[step].take() else {
@@ -227,7 +227,7 @@ impl<'k> Plan<'k> {
             };
             for need in &self.needs[step] {
                 let on = self.under(&of, need, registers);
-                let by = guessed[need.by].get_or_insert_with(|| Box::new([false; N]));
+                let by = guessed[need.by].get_or_insert_with(|| Box::new([false; MANY]));
                 or(by, &on);
             }
             guessed[step] = Some(of);
@@ -237,28 +237,28 @@ impl<'k> Plan<'k> {
 
     /// The lanes that surely need each step of a kernel without loops, once its values are there: those that
     /// need it whatever stands for the marks ([`Kernel::trace_with`]).
-    pub(super) fn needed<const N: usize>(
+    pub(super) fn needed(
         &self,
         lanes: usize,
-        guessed: &[Guessed<N>],
-        registers: &Registers<N>,
-    ) -> Vec<On<N>> {
+        guessed: &[Guessed],
+        registers: &Registers,
+    ) -> Vec<On> {
         self.needed_from(0, lanes, guessed, registers)
     }
 
     /// The same for the steps from this one on; of those before it, it says nothing.
-    fn needed_from<const N: usize>(
+    fn needed_from(
         &self,
         first: usize,
         lanes: usize,
-        guessed: &[Guessed<N>],
-        registers: &Registers<N>,
-    ) -> Vec<On<N>> {
+        guessed: &[Guessed],
+        registers: &Registers,
+    ) -> Vec<On> {
         let last = self.needs.len() - 1;
-        let mut needed = vec![[false; N]; last + 1];
+        let mut needed = vec![[false; MANY]; last + 1];
         needed[last][..lanes].fill(true);
         for step in (first..last).rev() {
-            let mut on = [false; N];
+            let mut on = [false; MANY];
             for need in &self.needs[step] {
                 let by = self.under(&needed[need.by], need, registers);
                 match need.under {
@@ -272,13 +272,9 @@ impl<'k> Plan<'k> {
     }
 
     /// For each note the lanes that need its mark, once a block has said that each lane has what it needs.
-    pub(super) fn noted<const N: usize>(
-        &self,
-        lanes: usize,
-        registers: &Registers<N>,
-    ) -> Vec<On<N>> {
+    pub(super) fn noted(&self, lanes: usize, registers: &Registers) -> Vec<On> {
         let (_, notes) = self.kernel.gives();
-        let mut all = [false; N];
+        let mut all = [false; MANY];
         all[..lanes].fill(true);
         if self.to_note == 0 {
             return vec![all; notes.len()];
@@ -294,7 +290,7 @@ impl<'k> Plan<'k> {
     }
 
     /// Those of these lanes in which the condition of the need holds.
-    fn under<const N: usize>(&self, lanes: &On<N>, need: &Need, registers: &Registers<N>) -> On<N> {
+    fn under(&self, lanes: &On, need: &Need, registers: &Registers) -> On {
         let Some((condition, holding)) = need.under else {
             return *lanes;
         };
@@ -305,14 +301,14 @@ impl<'k> Plan<'k> {
     }
 }
 
-fn or<const N: usize>(all: &mut On<N>, more: &On<N>) {
+fn or(all: &mut On, more: &On) {
     all.iter_mut()
         .zip(more)
         .for_each(|(all, more)| *all |= more);
 }
 
 /// The guards of a kernel, and for each step which one it has.
-fn guards(needs: &[Vec<Need>]) -> (Vec<Guard>, Vec<usize>) {
+pub(in crate::compute) fn guards(needs: &[Vec<Need>]) -> (Vec<Guard>, Vec<usize>) {
     let mut guards = vec![Guard {
         around: ALWAYS,
         condition: 0,

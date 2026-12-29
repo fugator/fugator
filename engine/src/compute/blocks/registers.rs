@@ -3,38 +3,38 @@
 //! of a register, whatever it says of a single one, so that the compiler makes several at once.
 
 use super::plan::{Plan, Register};
-use super::{Block, Here, middle};
-use crate::compute::small::{self, Lanes, bits_of};
+use super::{Block, Here, Lanes, MANY, On, middle};
+use crate::compute::small::{self, bits_of};
 use crate::kernel::{Field, Kind, Read, Scalar, Step};
 use crate::reading::{self, Edge};
 
 #[derive(Clone)]
-pub(super) struct Registers<const N: usize> {
-    pub(super) rows: Vec<Lanes<N>>,
+pub(super) struct Registers {
+    pub(super) rows: Vec<Lanes>,
 }
 
-impl<const N: usize> Registers<N> {
-    pub(super) fn of(plan: &Plan<'_>) -> Registers<N> {
+impl Registers {
+    pub(super) fn of(plan: &Plan<'_>) -> Registers {
         Registers {
-            rows: vec![[0; N]; plan.count],
+            rows: vec![[0; MANY]; plan.count],
         }
     }
 
     /// The numbers of this register.
-    pub(super) fn row(&self, of: Register) -> &Lanes<N> {
+    pub(super) fn row(&self, of: Register) -> &Lanes {
         &self.rows[of.number]
     }
 
     /// The lanes in which this condition is so.
-    pub(super) fn where_it_is(&self, condition: Register, holding: bool) -> [bool; N] {
+    pub(super) fn where_it_is(&self, condition: Register, holding: bool) -> On {
         let holding = u32::from(holding);
-        let mut on = [false; N];
+        let mut on = [false; MANY];
         each(&mut on, self.row(condition), |of| of == holding);
         on
     }
 
     /// Puts these numbers there, in the lanes that are `on`.
-    pub(super) fn put(&mut self, to: Register, values: &Lanes<N>, on: &[bool; N]) {
+    pub(super) fn put(&mut self, to: Register, values: &Lanes, on: &On) {
         let to = self.rows[to.number].iter_mut();
         for ((to, &value), &on) in to.zip(values).zip(on) {
             *to = if on { value } else { *to };
@@ -42,7 +42,7 @@ impl<const N: usize> Registers<N> {
     }
 
     /// Computes a step that has a register of its own.
-    pub(super) fn compute(&mut self, plan: &Plan<'_>, at: usize, block: &Block<'_, N>) {
+    pub(super) fn compute(&mut self, plan: &Plan<'_>, at: usize, block: &Block<'_>) {
         if let Some(step) = &plan.small[at] {
             return small::compute(step, &mut self.rows);
         }
@@ -74,7 +74,7 @@ impl<const N: usize> Registers<N> {
                     _ => to.fill(first),
                 });
             }
-            Step::Place(Field::Size, k) => self.rows[to] = [block.sides[*k]; N],
+            Step::Place(Field::Size, k) => self.rows[to] = [block.sides[*k]; MANY],
             Step::Place(Field::Uv, k) => {
                 let side = block.sides[*k];
                 block.along(*k, &mut self.rows[to], |first, to| {
@@ -108,21 +108,21 @@ impl<const N: usize> Registers<N> {
     }
 
     fn fill(&mut self, to: usize, value: Scalar) {
-        self.rows[to] = [bits_of(value); N];
+        self.rows[to] = [bits_of(value); MANY];
     }
 
     /// Which texel each lane reads, as [`reading::texel`] finds it, and what stands there.
-    fn read(&mut self, plan: &Plan<'_>, read: &Read, to: usize, block: &Block<'_, N>) {
+    fn read(&mut self, plan: &Plan<'_>, read: &Read, to: usize, block: &Block<'_>) {
         let raster = &block.outside.rasters[read.raster];
-        let mut at = [0_i32; N];
-        let mut inside = [true; N];
+        let mut at = [0_i32; MANY];
+        let mut inside = [true; MANY];
         let mut row = 1;
         for (&(step, next), &side) in read.at.iter().zip(raster.sides) {
             let kind = plan.registers[step].kind;
             let from = self.row(plan.registers[step]);
             // No raster has more texels than an `Int` counts.
             let (n, next) = (side as i32, i32::from(next));
-            let mut index = [0; N];
+            let mut index = [0; MANY];
             match (read.edge, kind) {
                 // What lies outside stays there, and no sum leaves an `Int`.
                 (Edge::Clamp | Edge::Zero, Kind::Int) => {
@@ -188,7 +188,7 @@ fn put<T: Copy>(to: &mut [u32], values: &[T], bits: impl Fn(T) -> u32) {
 }
 
 #[inline(always)]
-fn each<A: Copy, R, const N: usize>(to: &mut [R; N], a: &[A; N], of: impl Fn(A) -> R) {
+fn each<A: Copy, R>(to: &mut [R; MANY], a: &[A; MANY], of: impl Fn(A) -> R) {
     for (to, &a) in to.iter_mut().zip(a) {
         *to = of(a);
     }
@@ -196,7 +196,7 @@ fn each<A: Copy, R, const N: usize>(to: &mut [R; N], a: &[A; N], of: impl Fn(A) 
 
 /// The same with what stands there as the first of the two.
 #[inline(always)]
-fn over<A: Copy, B: Copy, const N: usize>(to: &mut [A; N], b: &[B; N], of: impl Fn(A, B) -> A) {
+fn over<A: Copy, B: Copy>(to: &mut [A; MANY], b: &[B; MANY], of: impl Fn(A, B) -> A) {
     for (to, &b) in to.iter_mut().zip(b) {
         *to = of(*to, b);
     }

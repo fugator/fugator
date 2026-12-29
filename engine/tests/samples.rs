@@ -521,6 +521,10 @@ fn an_island_plays_a_file_the_same_with_a_kernel() {
         "(let [t (seconds (/ (float (mod n 500)) 6000.0)) x (audio b t) y (audio b (- t))] (stereo (+ x.right y.left) y.right))",
         "(cloud (for-each [k (range 5)] (grain (* 0.01 (float k)))))",
         "(cloud (for-each [k (if (< (mod n 900) 500) [2 5 1] [1 2]) :key k] (grain (* 0.01 (float k)))))",
+        // Beside a loop, and at a time that one computes.
+        "(* (iterate 0.5 20 (fn [q i] (fract (+ (* q 3.0) (* 0.01 (float (+ n i))))))) (audio a (seconds (/ (float (mod n 700)) 6000.0))))",
+        "(audio b (iterate (seconds 0.0) 20 (fn [q i] (+ q (seconds (* 0.0001 (float (mod (+ n i) 90))))))))",
+        "(let [t (- (iterate now 9 (fn [q i] (+ q (seconds (* 0.01 (float (- (mod n 5) i))))))) (every-when (= (mod n 700) 1) now))] (+ (audio a t) (audio b (- t))))",
         // What is loaded only once it is read (FILE-40).
         "(if (< n 1500) (silence) (audio d))",
         "(if (= n 1234) (audio d) (audio a))",
