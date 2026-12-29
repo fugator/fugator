@@ -598,8 +598,6 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
   the GPU can lie, where the text does not show that all of it is made in the body, as at `(with r :g x)` with `r` from
   outside. The body reads a single value of the GPU as its number (GPU-79), and only one that lies in a value from
   outside is one of the GPU still, which it does not compare (STATE-41);
-- `pools that show the same` (#642): whether a `changed?` or a `debounce` takes two pools for one value where their
-  places show the same, but were filled in another way, or of which only one is a `:ring` (STATE-06);
 - `definition that wanders to another module` (#1113): a swap at which something wanders to another module and its names
   alone do not tell so, because something else has its old name now, or because that module had the same already (SWAP-70,
   SWAP-71): where it is an interface, or a type of which a value or a port would have to come over;
@@ -622,6 +620,9 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
   - where two branches of an `xfade` run together that have no mean and that only a hole beside them keeps from being an
     error (FADE-20, #940), where an entry of one keeps the weight 0 (FADE-33), and where a value that is not finite goes
     into the cell of a name in a pattern of a `states` (FINITE-05; both #937);
+  - where two pools are one value, but only elements which are gone from them since had filled the places in another order,
+    at a line of a `states` with `:when` alone, or where one of them has lost a filled place with a swap, there and at a
+    `changed?` or a `debounce`: to the model they are two (STATES-16, STATE-06, INCR-41, #1097);
   - where a type variable or a type parameter has the name of an own type (REC-13, TYPE-08), a method or a pattern the word
     of a definition (REC-16, MATCH-02), and at a `cond` where what the model reads otherwise gives other findings: the
     engine checks the program once more as the model reads it. Behind a word in a `cond` that is written wrong it reads what

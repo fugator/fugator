@@ -311,8 +311,6 @@ pub(crate) struct Cells {
     /// The lanes in which the body of an `every-when` runs once more although its condition may not hold:
     /// a swap has changed it, and there it has not run since (EVERY-16).
     pub(super) forced: BTreeMap<Key, Vec<bool>>,
-    /// The highest generation of a place of a pool that fell away with a swap (SWAP-31).
-    pub(super) dropped: u32,
     /// The cells in which a part may lie that was never finite there ([`super::taken`]).
     pub(super) partly: BTreeSet<Key>,
     /// For a cell of whose lanes a tick has left out some that hold something: the tick that computed each last, counted

@@ -17,10 +17,11 @@ use super::cells::{Automaton, Key};
 use super::collections::{EXPRESSION, Loop};
 use super::instances::{Callee, Types};
 use super::lacking::Lacks;
+use super::lifted::like_lanes;
 use super::taken::{is_finite, settled};
 use super::{Task, Walk, both};
 use crate::Value;
-use crate::column::{Column, Data, Mask, Piece};
+use crate::column::{Column, Counts, Data, Mask, Piece};
 use crate::finite;
 use crate::part::FAULT;
 use crate::row::Row;
@@ -643,17 +644,13 @@ impl<'t> Walk<'t, '_, '_> {
         for data in [a, b] {
             data.bring_in(lanes)?;
         }
-        self.more_steps(a.text().saturating_add(a.entries(true)))?;
-        let mut same = super::lifted::same_lanes(a, b, lanes);
-        for lane in on(&without(lanes, &same)) {
-            // The two zeros of a `Float` are equal.
-            same[lane] = are_alike((a, lane), (b, lane)) && a.value(lane) == b.value(lane);
-            let is_a_pool = |data: &Data, _: &[usize], _: Option<&_>| matches!(data, Data::Pool(_));
-            if same[lane] && a.any_within(&[lane], None, &self.scoped.types, &is_a_pool) {
-                return Err(super::stateful::POOLS_THAT_SHOW_THE_SAME);
-            }
+        let same = self.compare(|left| like_lanes(a, b, lanes, Counts::Value, left))?;
+        // To the model two pools are two states also where only what was in them before came in another order, against
+        // INCR-41.
+        if self.compare(|left| like_lanes(a, b, lanes, Counts::ValueAndPast, left))? != same {
+            return Err(FAULT);
         }
-        Ok(same)
+        Ok(same.into())
     }
 
     /// The line leads to these states, for as long as `since` says.
