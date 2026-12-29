@@ -7,6 +7,7 @@ use std::cell::Cell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 
+use super::again::{Found, Of};
 use super::cells::Key;
 use super::collections::{ELEMENTS, MOST_STEPS};
 use super::fragment::{Fragment, Hits, Learns, Made};
@@ -68,8 +69,11 @@ struct Current {
     why: Option<Lack>,
     /// What must be computed before a device can draw it.
     outside: Vec<Task>,
-    /// Whether a device has drawn all of it.
+    /// Whether nothing is left to draw: a device has drawn all of it, or it comes out as the last one here.
     is_drawn: bool,
+    /// What its picture hangs on, where the next one may come out the same, and the last picture where it is this one.
+    of: Option<Of>,
+    again: Option<Data>,
     /// What counted before the CPU began to draw it in the place of a device that is not ready yet.
     aside: Option<Aside>,
 }
@@ -315,7 +319,8 @@ impl<'t> Walk<'t, '_, '_> {
                     self.drawn.insert(at, drawings);
                     return Ok(false);
                 }
-                drawings.given[current.lane] = Some(current.target.done());
+                let lane = current.lane;
+                drawings.given[lane] = Some(self.picture_of(at, current));
             }
             let mut lanes = active.iter().zip(&drawings.given);
             let Some(lane) = lanes.position(|(&a, given)| a && given.is_none()) else {
@@ -324,6 +329,44 @@ impl<'t> Walk<'t, '_, '_> {
             };
             drawings.current = Some(self.drawing_in(at, drawing, lane)?);
         }
+    }
+
+    /// What a drawing gives that is done.
+    fn picture_of(&mut self, at: Key, current: Current) -> Data {
+        if let Some(picture) = current.again {
+            return picture;
+        }
+        let values = current.target.values();
+        let picture = current.target.done();
+        if let Some(of) = current.of {
+            let at = (at, current.lane);
+            self.cells.pictures.keep(at, of, (&picture, values));
+        }
+        picture
+    }
+
+    /// Whether these strokes come out as the last ones at this place. Else they may say what their picture hangs on.
+    fn come_again(&mut self, at: Key, current: &mut Current) -> bool {
+        let Scene::Strokes(strokes) = &current.scene else {
+            return false;
+        };
+        // In an instance that is gone with the tick the next one finds nothing.
+        if !self.lets_stand || !self.frames[&at.0].lets_stand() {
+            return false;
+        }
+        let (at, of) = (
+            (at, current.lane),
+            (strokes, &current.rays, &current.target),
+        );
+        match self.cells.pictures.find(at, of, self.cells.ticks) {
+            Found::Again(picture) => {
+                current.again = Some(picture);
+                current.is_drawn = true;
+            }
+            Found::Another => current.of = Of::new(of.0, of.1, of.2),
+            Found::Rests => {}
+        }
+        current.is_drawn
     }
 
     /// The drawing of this lane before its first slot computes.
@@ -396,6 +439,8 @@ impl<'t> Walk<'t, '_, '_> {
             why: None,
             outside: Vec::new(),
             is_drawn: false,
+            of: None,
+            again: None,
             aside: None,
         };
         if view.is_none() {
@@ -430,6 +475,8 @@ impl<'t> Walk<'t, '_, '_> {
             why: None,
             outside: Vec::new(),
             is_drawn: false,
+            of: None,
+            again: None,
             aside: None,
         };
         loop {
@@ -499,7 +546,10 @@ impl<'t> Walk<'t, '_, '_> {
                 (_, Some(_)) => {}
                 (Says::Fragment, None) => {
                     let slot = drawing.option(says).map(|slot| (at.0, slot));
-                    if !self.shapes_cover(current, slot)? {
+                    let begins = current.bands.is_empty() && slot.is_none();
+                    if !(begins && self.come_again(at, current))
+                        && !self.shapes_cover(current, slot)?
+                    {
                         return Ok(false);
                     }
                 }

@@ -2477,6 +2477,11 @@ impl Identity {
         self.whole.strong_count() == 0
     }
 
+    /// Whether that one has the same texels in the same memory, be it another one or not.
+    pub(crate) fn has_the_texels_of(&self, raster: &Raster) -> bool {
+        std::ptr::eq(self.whole.as_ptr(), Rc::as_ptr(&raster.whole)) && self.fields == raster.fields
+    }
+
     pub(crate) fn is(&self, raster: &Raster) -> bool {
         let is_no_other = match (&self.other, &raster.other) {
             (None, None) => true,

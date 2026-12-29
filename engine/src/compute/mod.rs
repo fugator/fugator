@@ -32,8 +32,8 @@
 //!   are places in one (`67-rasters`);
 //! - [`readback`]: `readback` (`66-gpu`);
 //! - [`resized`]: the rasters whose size a swap changes (`69-swap`);
-//! - [`draw`]: `draw` and `draw-strokes` (`77-draw`), with [`triangles`], [`strokes`] and their [`target`], and
-//!   [`vertex`]: cameras (`76-camera`), curves and meshes;
+//! - [`draw`]: `draw` and `draw-strokes` (`77-draw`), with [`triangles`], [`strokes`] and their [`target`],
+//!   [`again`]: strokes that come out as in the last tick, and [`vertex`]: cameras (`76-camera`), curves and meshes;
 //! - [`lifted`]: operators and `select` over rasters (`67-rasters`);
 //! - [`kernel`]: the delegate of a `generate`, for a device that computes in the place of the CPU;
 //! - [`held`]: what a node gives while a kernel is built, [`outside`] what comes into one from
@@ -58,6 +58,7 @@
 //! need it later, such as a name read in both branches of an `if`, it goes through the three steps
 //! again for those alone, and its column takes them over.
 
+mod again;
 mod animation;
 mod blocks;
 mod branch;
@@ -1421,6 +1422,7 @@ impl<'t> Walk<'t, '_, '_> {
             all.retain(|of| !of.raster.is_gone());
             !all.is_empty()
         });
+        self.cells.pictures.end_a_tick(self.cells.ticks);
         self.cells.ticks += 1;
         self.cells.frames = self.frames.at_the_end();
         Ok(())

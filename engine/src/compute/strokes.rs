@@ -46,7 +46,46 @@ pub(super) struct Strokes {
     points: Vec<(Vec<Point>, f32)>,
 }
 
+/// Strokes once all slots but `:fragment` have answered, to tell whether others are the same.
+pub(super) struct Stroked {
+    groups: Vec<Vec<usize>>,
+    whole: Vec<usize>,
+    /// Of each curve how many points it has, and the bits of its length.
+    curves: Vec<(usize, u32)>,
+    points: Vec<Point>,
+}
+
+impl Stroked {
+    pub(super) fn is_of(&self, strokes: &Strokes) -> bool {
+        let points = strokes.points.iter().flat_map(|(points, _)| points);
+        self.whole == strokes.whole
+            && self.curves.iter().copied().eq(strokes.curves_cut_up())
+            && self.groups == strokes.groups
+            && self.points.iter().zip(points).all(|(a, b)| a.is(b))
+    }
+
+    /// How many plain values it holds, without those that the program has anyway.
+    pub(super) fn size(&self) -> usize {
+        self.points.len() * (size_of::<Point>() / size_of::<f32>())
+    }
+}
+
 impl Strokes {
+    pub(super) fn stroked(&self) -> Stroked {
+        let points = self.points.iter().map(|(points, _)| &points[..]);
+        Stroked {
+            groups: self.groups.clone(),
+            whole: self.whole.clone(),
+            curves: self.curves_cut_up().collect(),
+            points: points.collect::<Vec<_>>().concat(),
+        }
+    }
+
+    fn curves_cut_up(&self) -> impl Iterator<Item = (usize, u32)> + '_ {
+        let curves = self.points.iter();
+        curves.map(|(points, length)| (points.len(), length.to_bits()))
+    }
+
     pub(super) fn new(elements: Data, count: usize) -> Strokes {
         Strokes {
             elements,

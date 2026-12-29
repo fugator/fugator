@@ -228,6 +228,133 @@ fn a_device_draws_in_each_tick() {
     }
 }
 
+/// How often a device draws strokes in so many ticks: with these options, where `n` counts the ticks from 1.
+fn strokes_are_drawn(options: &str, ticks: usize) -> usize {
+    let text = format!(
+        "(defrecord Punkt (pos Vec2) (width Float) (color Color))
+         (defrecord Strich (id Int) (nr Int) (curve (Curve Punkt)) (color Color))
+         (let [n (+ (prev n 0) 1) t (float n)
+               p (fn [x y] (Punkt :pos (vec2 x y) :width 0.3 :color (rgba 0.9 0.8 0.4 0.75)))
+               a (curve [(p -1.5 -0.5) (p -0.5 0.9) (p 0.5 0.9) (p 1.5 -0.5)])
+               b (curve [(p 0.0 -0.9) (p 0.2 0.2) (p 0.2 0.4) (p 0.0 0.9)])
+               beide [(Strich :id 1 :nr 1 :curve a :color (rgb 0.9 0.2 0.1)) (Strich :id 2 :nr 2 :curve b :color (rgb 0.1 0.9 0.5))]
+               grund (fill (rel 1.0) (rgb 0.2 0.1 0.0))
+               blick (fn [z fov near far] (camera :eye (vec3 0.0 0.0 z) :target (vec3 0.0 0.0 0.0) :up (vec3 0.0 1.0 0.0)
+                                         :fov fov :near near :far far))]
+           (draw-strokes {options}))"
+    );
+    asked(&text, Size::Of(16, 9), ticks).len()
+}
+
+/// INCR-06: where all that the picture of some strokes hangs on is what it was in the last tick, it is that picture, though the
+/// drawing reads something that changes.
+#[test]
+fn strokes_that_come_out_as_before_are_not_drawn_again() {
+    for options in [
+        "beide :grow (fn [s] (min t 1.0))",
+        "beide :offset (fn [s p u] (* 0.0 t))",
+        "beide :width (fn [s] (+ 1.0 (* 0.0 t)))",
+        "beide :color (fn [s] (if (< t 0.0) (rgb 0.0 0.0 0.0) s.color))",
+        "beide :order (fn [s] (* t (float s.nr)))",
+        "beide :id (fn [s] (+ s.id n))",
+        "beide :grow (fn [s] (min t 1.0)) :into grund",
+        "beide :grow (fn [s] (min t 1.0)) :depth true",
+        "beide :grow (fn [s] (min t 1.0)) :camera (blick (+ 5.0 (* 0.0 t)) 50.0 0.1 100.0)",
+        // A point behind the last whole piece draws nothing.
+        "[(Strich :id 1 :nr 1 :curve (curve (for-each [k (range (+ 4 (mod n 2)))] (p (float (- k 2)) 0.0))) :color (rgb 0.9 0.2 0.1))]",
+        // Those without a point draw nothing, in each tick the same.
+        "(filter beide (fn [s] (< (* t (float s.nr)) 0.0))) :grow (fn [s] (min t 1.0))",
+        // Onto a picture that is the last one itself.
+        "beide :grow (fn [s] (min t 1.0)) :into (draw-strokes beide :grow (fn [s] (min t 0.5)))",
+    ] {
+        let pictures = 1 + options.matches("(draw-strokes").count();
+        assert_eq!(strokes_are_drawn(options, 4), pictures, "{options}");
+    }
+}
+
+/// INCR-06: each of these changes the picture, and be it by one bit, so it is drawn anew.
+#[test]
+fn strokes_are_drawn_again_when_anything_of_them_changes() {
+    for options in [
+        "beide :grow (fn [s] (* t 0.125))",
+        "beide :offset (fn [s p u] (* t 0.01))",
+        "beide :width (fn [s] (* t 0.1))",
+        "beide :color (fn [s] (fade s.color (/ 1.0 t)))",
+        "beide :color (fn [s] (rgb 0.5 (if (= (mod n 2) 0) 0.5 0.50000006) 0.5))",
+        // The order, and which of them are one stroke.
+        "beide :order (fn [s] (if (= (mod n 2) 0) s.nr (- 0 s.nr)))",
+        "beide :id (fn [s] (if (= (mod n 2) 0) s.nr 1))",
+        // Other strokes, and as many.
+        "(if (= (mod n 2) 0) beide (reverse beide))",
+        "(take beide (mod n 3))",
+        // The last one goes on straight, and has all points that it had.
+        "(let [gerade (for-each [k (range (+ 4 (* 3 (mod n 2))))] (p (* 0.5 (float (- k 3))) 0.0))]
+           [(Strich :id 1 :nr 1 :curve (curve gerade) :color (rgb 0.9 0.2 0.1))])",
+        // The same curves, now in one stroke, now in two: one without a point stands for the other.
+        "(let [c (rgba 0.9 0.2 0.1 0.5) leer (curve (take [(p 0.0 0.0)] 0)) odd (= (mod n 2) 1)]
+           [(Strich :id 1 :nr 1 :curve a :color c) (Strich :id 1 :nr 2 :curve (if odd b leer) :color c)
+            (Strich :id 2 :nr 3 :curve (if odd leer b) :color c)])",
+        // What lies around them.
+        "beide :size (pixels (+ 8 n) 8)",
+        "beide :camera (blick (+ 5.0 t) 50.0 0.1 100.0)",
+        "beide :camera (blick 5.0 (+ 50.0 t) 0.1 100.0)",
+        "beide :camera (blick 5.0 50.0 (* 0.1 t) 100.0)",
+        "beide :blend (if (= (mod n 2) 0) :add :max)",
+        "beide :camera (blick 5.0 50.0 0.1 (+ 50.0 t))",
+        "beide :depth true :camera (blick 5.0 50.0 0.1 (+ 50.0 t))",
+        "beide :into (fill (rel 1.0) (rgb 0.0 (* t 0.1) 0.0))",
+        "beide :into (generate (rel 1.0) (fn [p] (rgb p.uv.x (* t 0.1) 0.0)))",
+        // More may stand in a function for each texel than is compared.
+        "beide :fragment (fn [f s] (* f.color t))",
+    ] {
+        assert_eq!(strokes_are_drawn(options, 4), 4, "{options}");
+    }
+    // Only the last picture is kept.
+    let back = "beide :grow (fn [s] (if (= n 3) 0.5 1.0))";
+    assert_eq!(strokes_are_drawn(back, 4), 3);
+}
+
+/// INCR-06: strokes that change now and then are drawn as often as that, and those that have moved for long stand soon
+/// after they have come to rest. What no tick asks for goes with that tick.
+#[test]
+fn strokes_that_change_now_and_then() {
+    let twice_each = "beide :grow (fn [s] (* 0.05 (float (- n (mod n 2)))))";
+    assert_eq!(strokes_are_drawn(twice_each, 12), 7);
+    let come_to_rest = strokes_are_drawn("beide :grow (fn [s] (min (* t 0.1) 1.0))", 30);
+    assert!((10..20).contains(&come_to_rest), "{come_to_rest}");
+    let text = "(defrecord Strich (curve (Curve Vec2)) (width Float) (color Color))
+        (let [n (+ (prev n 0) 1)]
+          (if (= (mod n 2) 0) (fill (rel 1.0) (rgb 0.0 0.0 0.0))
+            (draw-strokes [(Strich :curve (curve [(vec2 -1.5 0.0) (vec2 1.5 0.0)]) :width 0.3 :color (rgb 0.9 0.5 0.1))]
+              :grow (fn [s] (min (float n) 1.0)))))";
+    assert_eq!(asked(text, Size::Of(16, 9), 6).len(), 3);
+}
+
+/// INCR-19: each element has its own picture.
+#[test]
+fn each_element_keeps_the_picture_of_its_strokes() {
+    let of = |list: &str, key: &str, ticks| {
+        let text = format!(
+            "(defrecord Strich (curve (Curve Vec2)) (width Float) (color Color))
+             (let [n (+ (prev n 0) 1) t (float n)]
+               (for-each [k {list} {key}]
+                 (draw-strokes [(Strich :curve (curve [(vec2 -1.5 0.0) (vec2 0.0 (* 0.3 (float k))) (vec2 0.5 0.2) (vec2 1.5 0.0)])
+                                        :width 0.3 :color (rgb 0.9 0.5 0.1))]
+                   :grow (fn [s] (min t 1.0)))))"
+        );
+        asked(&text, Size::Of(16, 9), ticks).len()
+    };
+    for key in ["", ":key k"] {
+        assert_eq!(of("[1 2 3]", key, 4), 3, "{key}");
+        assert_eq!(of("(if (< n 3) [1 2 3] [1 2 3 4])", key, 4), 4, "{key}");
+        assert_eq!(of("[n]", key, 4), 4, "{key}");
+    }
+    let turned = "(if (= (mod n 2) 0) [1 2 3] [3 1 2])";
+    assert_eq!(of(turned, ":key k", 4), 3);
+    // Without a key it is the place in the list that makes it the same element.
+    assert_eq!(of(turned, "", 4), 12);
+}
+
 /// A device that leaves to the CPU what that would draw fast, and is gone at anything else. It keeps what it said.
 #[derive(Default)]
 struct Weighs(Vec<bool>);

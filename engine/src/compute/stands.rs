@@ -62,6 +62,25 @@ pub(super) struct Restless {
     until: u64,
 }
 
+impl Restless {
+    /// Whether nobody watches in this tick.
+    pub(super) fn rests(&self, tick: u64) -> bool {
+        self.since < tick && tick <= self.until
+    }
+
+    /// It is found changed once more. Whether nobody watches it for a while from the next tick on.
+    pub(super) fn has_changed(&mut self, tick: u64) -> bool {
+        self.times = self.times.saturating_add(1);
+        let Some(more) = self.times.checked_sub(PATIENCE) else {
+            return false;
+        };
+        // The first rest, then twice as long each time.
+        let rest = (REST << more.min(u64::BITS / 2)).min(LONGEST_REST);
+        (self.since, self.until) = (tick, tick + rest);
+        true
+    }
+}
+
 /// The value of an expression, and what it read when it was computed.
 #[derive(Clone)]
 pub(super) struct Stood {
@@ -255,25 +274,19 @@ impl Walk<'_, '_, '_> {
 
     /// Whether what this expression reads is written down in this tick.
     fn is_watched(&self, at: Key) -> bool {
-        let ticks = self.cells.ticks;
-        let rests = |of: &Restless| of.since < ticks && ticks <= of.until;
-        !self.cells.restless.get(&at).is_some_and(rests)
+        let restless = self.cells.restless.get(&at);
+        !restless.is_some_and(|of| of.rests(self.cells.ticks))
     }
 
     /// The expression does not stand in any lane, though it was watched. Whether nobody watches it for a while from
     /// the next tick on.
     fn does_not_stand(&mut self, at: Key) -> bool {
-        let ticks = self.cells.ticks;
         let of = self.cells.restless.entry(at).or_default();
-        of.times = of.times.saturating_add(1);
-        let Some(more) = of.times.checked_sub(PATIENCE) else {
-            return false;
-        };
-        // The first rest, then twice as long each time.
-        let rest = (REST << more.min(u64::BITS / 2)).min(LONGEST_REST);
-        (of.since, of.until) = (ticks, ticks + rest);
-        self.cells.stood.remove(&at);
-        true
+        let rests = of.has_changed(self.cells.ticks);
+        if rests {
+            self.cells.stood.remove(&at);
+        }
+        rests
     }
 
     /// What was begun at this place ends, if it is an expression that may stand: in no lane that needs it has it a value.

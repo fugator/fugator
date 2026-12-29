@@ -14,6 +14,7 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use super::again::Pictures;
 use super::each::Arranged;
 use super::formula::Known;
 use super::habit::Habit;
@@ -338,6 +339,8 @@ pub(crate) struct Cells {
     pub(super) stood: BTreeMap<Key, Stood>,
     /// What was found changed each time.
     pub(super) restless: BTreeMap<Key, Restless>,
+    /// The last picture of each drawing of strokes. It is no state either.
+    pub(super) pictures: Pictures,
     /// What the ticks have found out of the body of each `for-each`. It is no state either.
     pub(super) habits: BTreeMap<Key, Habit>,
     /// What the ticks have found out of each node of the program. It is no state either.
