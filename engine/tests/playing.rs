@@ -760,7 +760,10 @@ fn the_command_records_a_performance() {
     assert!(told.contains("refused  flush: "), "{told}");
     assert!(told.lines().all(|line| !line.starts_with("tick")), "{told}");
     let recording = std::fs::read_to_string(record).unwrap();
-    assert_eq!(Recording::of_block(&recording, 0).inputs().len(), 2);
+    // On a busy computer it also has a line for each time in which that has stood still.
+    let lines = recording.lines().filter(|line| line.starts_with(";; @ "));
+    let flashes = lines.filter(|line| !line.contains(" :stands "));
+    assert_eq!(flashes.count(), 2, "{recording}");
     let run = fugator(&["run", record, "--ticks", "10"], "");
     assert_eq!(text(&run.stdout), text(&played.stdout));
     assert_eq!(text(&run.stdout).lines().count(), 10);
@@ -821,7 +824,10 @@ fn the_command_sets_the_wall_clock_as_the_computer_has_it() {
     // Whoever sets the clock has it from then on.
     let own = "wall-clock 2001-02-03T04:05:06+07:00";
     let recording = performed("own.fuga", "UTC0", own);
-    assert!(recording.trim_end().ends_with(own), "{recording}");
+    let mut lines = recording
+        .lines()
+        .filter(|line| line.contains(" wall-clock "));
+    assert!(lines.next_back().unwrap().ends_with(own), "{recording}");
     std::fs::remove_dir_all(folder).unwrap();
 }
 
