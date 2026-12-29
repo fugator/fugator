@@ -1,6 +1,6 @@
 //! Projection mapping: which part of a picture goes where on what a projector throws. It is measured where the projector
 //! stands, so a file beside the program keeps it, `show.mapping.json` for `show.fuga`: no value and no finding of the
-//! program depends on it.
+//! program depends on it (ADR-0196).
 //!
 //! A [`Surface`] has four corners in the picture and four on the wall. In between it goes as a plane does that a projector
 //! hits from the side: straight lines stay straight, and what is farther away becomes smaller. One that is bent has a grid

@@ -263,12 +263,12 @@ surface covers is black there. "test grid on the wall" shows lines and names in 
 F11 shows the same on the screen on which the window itself is, but there nothing can be dragged. The tab of the mapping
 is always there, also for a program without a picture, which then has nothing to lay on a wall.
 
-The mapping is no part of the program: `show` paints its picture as before, and no Cue and no Control moves a point. It
-stands in a file beside the program, `malen.mapping.json` for `malen.fuga` (`../src/mapping.rs`), for each output by its
-name, and is written as soon as one lets go. Where that fails, a red line below says why, and it is tried again every two
-seconds. What another window has written there for another output meanwhile stays. A program without that file throws its
-whole picture. A file that cannot be read is not written over: the area says what is wrong with it, and only "replace it"
-begins anew. A soft edge between two projectors is not in it.
+The mapping is no part of the program (ADR-0196): `show` paints its picture as before, and no Cue and no Control moves a
+point. It stands in a file beside the program, `malen.mapping.json` for `malen.fuga` (`../src/mapping.rs`), for each
+output by its name, and is written as soon as one lets go. Where that fails, a red line below says why, and it is tried
+again every two seconds. What another window has written there for another output meanwhile stays. A program without
+that file throws its whole picture. A file that cannot be read is not written over: the area says what is wrong with it,
+and only "replace it" begins anew. A soft edge between two projectors is not in it.
 
 **"projector"** in the lowest line shows the picture on another screen, too, while the window with the graph and the
 Controls stays where it is. The list there has every other screen of the computer, each with its size and how many
@@ -299,9 +299,9 @@ before the window came to the front counts from when it is pressed anew. What of
 all keyboards as one, so a `Keyboard` with a `:device` of its own is gone.
 
 **The fingers on the picture** are for the `Touch` of the program, if it has one (DEVICE-32, DEVICE-33). On a projector,
-and while the picture is alone on the screen, a finger is at the place of the picture that the mapping shows there; one that goes where the
-mapping shows nothing stays where it was last until it comes back or is lifted. One that begins
-on the picture counts until it is lifted, also where it has left the picture; one that begins elsewhere is for the window,
+and while the picture is alone on the screen, a finger is at the place of the picture that the mapping shows there; one
+that goes where the mapping shows nothing stays where it was last until it comes back or is lifted. One that begins on
+the picture counts until it is lifted, also where it has left the picture; one that begins elsewhere is for the window,
 as a mouse is. A mouse is no finger. The window does not learn from the system whether there is a touch screen, so a
 `Touch` is there in every window, nor does it tell two screens apart; and macOS says nothing of fingers.
 
