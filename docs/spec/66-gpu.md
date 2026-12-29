@@ -408,9 +408,10 @@ def types_fixed(use, facts):
 
 
 def types_at_use(use, facts, worth=None):
-    """The types the place of this use fixes for the type variables of what it names, in a defop also through what its
-    calls give, each with these calls (at_calls); or only what they are in one call of it (worth, from bodies_computed)."""
-    types = types_fixed(use, facts).values()
+    """The types the place of this use fixes for the type variables that choose where the name leads (choosing), in a defop
+    also through what its calls give, each with these calls (at_calls); or only what they are in one call of it (worth,
+    from bodies_computed)."""
+    types = choosing(use, types_fixed(use, facts), facts).values()
     return ([there for typ in types for there in ((typ, ()), *at_calls(typ, use.path, facts))] if worth is None
             else [(substituted(typ, dict(worth)), ()) for typ in types])
 
