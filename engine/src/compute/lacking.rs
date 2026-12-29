@@ -8,7 +8,7 @@
 //! A loop is left there, and without state it begins anew for the lanes that go on.
 
 use std::collections::HashSet;
-use std::rc::Rc;
+use std::sync::Arc as Rc;
 
 use super::cells::Key;
 use super::collections::Loop;

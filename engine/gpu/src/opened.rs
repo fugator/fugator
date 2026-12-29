@@ -1,7 +1,7 @@
 //! The GPU as the device of a command, which says on standard error what becomes of it.
 
 use std::any::Any;
-use std::rc::Rc;
+use std::sync::Arc as Rc;
 use std::sync::Arc;
 
 use fugator::Texels;

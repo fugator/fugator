@@ -5,7 +5,7 @@
 //!
 //! What it finds out of a node, it keeps for the next ticks, and so it does the value of a literal.
 
-use std::rc::Rc;
+use std::sync::Arc as Rc;
 
 use super::cells::Key;
 use super::collections::EXPRESSION;
@@ -274,7 +274,7 @@ impl Walk<'_, '_, '_> {
         self.parts += formula.compare;
         Ok(Some(Column {
             data,
-            active: Rc::clone(active),
+            active: active.clone(),
         }))
     }
 

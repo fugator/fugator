@@ -12,7 +12,7 @@
 //! mixed: one branch of an `xfade` alone gives its number, and beside a hole there is no value.
 
 use std::collections::BTreeMap;
-use std::rc::Rc;
+use std::sync::Arc as Rc;
 use std::sync::Arc;
 
 use super::cells::{Cells, Key};

@@ -5,7 +5,7 @@
 //! the picture and for each row; a kernel reads them.
 
 use std::ops::Range;
-use std::rc::Rc;
+use std::sync::Arc as Rc;
 
 use super::Walk;
 use super::composed::{Lanes, Steps};

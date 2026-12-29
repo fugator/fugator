@@ -8,7 +8,7 @@
 //! each other: the one that stands first in the text comes next, and so most lanes compute together.
 
 use std::collections::BTreeMap;
-use std::rc::Rc;
+use std::sync::Arc as Rc;
 
 use super::cells::{Key, Standing};
 use super::collections::{EXPRESSION, Loop};

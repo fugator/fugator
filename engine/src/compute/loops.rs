@@ -11,7 +11,7 @@
 //! round, whether or not anyone reads it, so that both stop at the same (IF-02). A list that
 //! is handed on where maybe no one goes over it has a loop of its own for that.
 
-use std::rc::Rc;
+use std::sync::Arc as Rc;
 use std::sync::Arc;
 
 use super::held::{Among, Held, What};

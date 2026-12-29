@@ -117,8 +117,7 @@ impl Version<'_> {
                     if k == ticks {
                         row.take().into_iter().for_each(|row| post.book.tells(row));
                     }
-                    let around = (&mut *post, &mut lights, None);
-                    turn(self, run, island, around, by.again(), false).ok()?;
+                    turn(self, run, island, (&mut *post, &mut lights), by.again()).ok()?;
                 }
             }
             if post.book.lacks() {

@@ -10,15 +10,20 @@ use std::collections::BTreeMap;
 use std::ops::{Deref, DerefMut};
 use std::thread::LocalKey;
 
+use Row::{Many, One};
+
 /// From so many values on a row is long. The memory of a shorter one comes and goes quickly.
 const LONG: usize = 1 << 10;
 
 /// For so many ticks of `main` memory stays that no row takes.
 const TICKS: u32 = 8;
 
-/// Numbers or bits, one after the other.
-#[derive(Debug, PartialEq)]
-pub(crate) struct Row<T: InRows>(Vec<T>);
+/// Numbers or bits, one after the other. Most of a program computes one at a time, and that one needs no memory of its own.
+#[derive(Debug)]
+pub(crate) enum Row<T: InRows> {
+    One(T),
+    Many(Vec<T>),
+}
 
 /// What lies in rows.
 pub(crate) trait InRows: Copy + Default + 'static {
@@ -114,37 +119,49 @@ impl<T: InRows> Row<T> {
     pub(crate) fn all(value: T, many: usize) -> Row<T> {
         match many {
             LONG.. => std::iter::repeat_n(value, many).collect(),
-            _ => Row(vec![value; many]),
+            1 => One(value),
+            _ => Many(vec![value; many]),
         }
     }
 
     /// So many values, whichever they are, for one who puts another in the place of each. Where it takes no
     /// memory of a row, they are this one.
     pub(crate) fn any(value: T, many: usize) -> Row<T> {
+        if many == 1 {
+            return One(value);
+        }
         let mut values = memory(many);
         values.resize(many, value);
-        Row(values)
+        Many(values)
     }
 
     /// These parts, one after the other.
     pub(crate) fn joined(parts: &[&[T]]) -> Row<T> {
-        let mut memory = memory(parts.iter().map(|part| part.len()).sum());
+        let many = parts.iter().map(|part| part.len()).sum();
+        if let (1, Some(one)) = (many, parts.iter().find_map(|part| part.first())) {
+            return One(*one);
+        }
+        let mut memory = memory(many);
         memory.clear();
         for part in parts {
             memory.extend_from_slice(part);
         }
-        Row(memory)
+        Many(memory)
     }
 
     /// So many values, the new ones this one.
     pub(crate) fn resize(&mut self, many: usize, value: T) {
-        if many > self.0.capacity() {
-            let mut memory = memory(many);
-            memory.clear();
-            memory.extend_from_slice(self);
-            *self = Row(memory);
+        match self {
+            _ if many == 1 => *self = One(self.first().copied().unwrap_or(value)),
+            Many(values) if many <= values.capacity() => values.resize(many, value),
+            _ => {
+                let mut memory = memory(many);
+                memory.clear();
+                memory.extend(self.iter().take(many));
+                memory.resize(many, value);
+                *self = Many(memory);
+            }
         }
-        self.0.resize(many, value);
     }
 }
 
@@ -168,8 +185,10 @@ pub(crate) fn a_tick_is_over() {
 
 impl<T: InRows> Drop for Row<T> {
     fn drop(&mut self) {
-        if self.0.capacity() >= LONG {
-            leave(std::mem::take(&mut self.0));
+        if let Many(values) = self
+            && values.capacity() >= LONG
+        {
+            leave(std::mem::take(values));
         }
     }
 }
@@ -186,7 +205,13 @@ fn leave<T: InRows>(memory: Vec<T>) {
 
 impl<T: InRows> Default for Row<T> {
     fn default() -> Row<T> {
-        Row(Vec::new())
+        Many(Vec::new())
+    }
+}
+
+impl<T: InRows + PartialEq> PartialEq for Row<T> {
+    fn eq(&self, other: &Row<T>) -> bool {
+        self[..] == other[..]
     }
 }
 
@@ -200,20 +225,29 @@ impl<T: InRows> Deref for Row<T> {
     type Target = [T];
 
     fn deref(&self) -> &[T] {
-        &self.0
+        match self {
+            One(value) => std::slice::from_ref(value),
+            Many(values) => values,
+        }
     }
 }
 
 impl<T: InRows> DerefMut for Row<T> {
     fn deref_mut(&mut self) -> &mut [T] {
-        &mut self.0
+        match self {
+            One(value) => std::slice::from_mut(value),
+            Many(values) => values,
+        }
     }
 }
 
 impl<T: InRows> FromIterator<T> for Row<T> {
     fn from_iter<I: IntoIterator<Item = T>>(values: I) -> Row<T> {
-        let values = values.into_iter();
-        let (many, _) = values.size_hint();
+        let mut values = values.into_iter();
+        let (many, at_most) = values.size_hint();
+        if at_most == Some(1) {
+            return values.next().map_or_else(Row::default, One);
+        }
         if many < LONG {
             // They can still be more than they say.
             return Row::from(values.collect::<Vec<T>>());
@@ -223,7 +257,7 @@ impl<T: InRows> FromIterator<T> for Row<T> {
         memory.clear();
         memory.extend(values);
         match memory.capacity() == had {
-            true => Row(memory),
+            true => Many(memory),
             // They were more than they said.
             false => Row::from(memory),
         }
@@ -238,25 +272,34 @@ fn comes_from_elsewhere<T: InRows>(values: &Vec<T>) {
 
 impl<T: InRows> From<&[T]> for Row<T> {
     fn from(values: &[T]) -> Row<T> {
+        if let [one] = values {
+            return One(*one);
+        }
         let mut memory = memory(values.len());
         memory.clear();
         memory.extend_from_slice(values);
-        Row(memory)
+        Many(memory)
     }
 }
 
 impl<T: InRows> From<Vec<T>> for Row<T> {
     fn from(values: Vec<T>) -> Row<T> {
+        if let [one] = values[..] {
+            return One(one);
+        }
         if values.capacity() >= LONG {
             comes_from_elsewhere(&values);
         }
-        Row(values)
+        Many(values)
     }
 }
 
 impl<T: InRows> From<Row<T>> for Vec<T> {
     fn from(mut row: Row<T>) -> Vec<T> {
-        std::mem::take(&mut row.0)
+        match &mut row {
+            One(value) => vec![*value],
+            Many(values) => std::mem::take(values),
+        }
     }
 }
 
@@ -283,6 +326,13 @@ mod tests {
 
     fn row(many: usize) -> Row<i32> {
         Row::from(vec![1; many])
+    }
+
+    fn capacity(of: &Row<i32>) -> usize {
+        match of {
+            One(_) => 0,
+            Many(values) => values.capacity(),
+        }
     }
 
     #[test]
@@ -332,7 +382,7 @@ mod tests {
         let mut last = row(LONG);
         for make in ways {
             for many in (LONG..64 * LONG).step_by(LONG / 2) {
-                let before = last.0.capacity();
+                let before = capacity(&last);
                 last = make(many);
                 let held: usize = left().iter().sum();
                 assert!(held <= before, "{held} beside {many}");
@@ -342,7 +392,7 @@ mod tests {
 
         // So does one that grows.
         for many in (64 * LONG..128 * LONG).step_by(LONG / 2) {
-            let before = last.0.capacity();
+            let before = capacity(&last);
             last.resize(many, 1);
             let held: usize = left().iter().sum();
             assert!(held <= before, "{held} beside {many}");

@@ -16,9 +16,10 @@ use std::any::Any;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::num::NonZero;
-use std::rc::Rc;
+use std::sync::Arc as Rc;
 use std::sync::OnceLock;
 use std::thread::available_parallelism;
+use std::time::Duration;
 
 use crate::Texels;
 use crate::drawing::Drawing;
@@ -524,7 +525,7 @@ impl Slice<'_> {
 
 /// Texels that lie where a device computed them, or as they came from outside ([`Channel`]), as long as someone has this.
 /// Whoever reads them later has them by this alone, so that no others can be taken for them.
-pub trait There: fmt::Debug {
+pub trait There: fmt::Debug + Send + Sync {
     fn kind(&self) -> Kind;
 
     /// How many they are.
@@ -598,7 +599,7 @@ pub enum Refusal {
 /// What computes rasters in the place of the CPU (ADR-0119). The part for the GPU is one; it has a
 /// crate of its own, because it needs crates from outside (ADR-0117). Every number in the text of a kernel and
 /// from outside is finite: it does not compute with others yet (#657).
-pub trait Device {
+pub trait Device: Send {
     /// The texels of a raster with these two or three sides, each by the kernel with this from outside.
     fn texels(
         &mut self,
@@ -650,6 +651,9 @@ pub struct Blocks {
     /// Whether an expression that is not small stands as long as nothing changes that it reads, in place of being
     /// computed in every tick (INCR-06). On a device it always does.
     pub stands: bool,
+    /// From how long a tick of an island on it is worth a thread of its own beside another one that begins at the same
+    /// time (ISLAND-04).
+    pub beside: Duration,
 }
 
 impl Blocks {
@@ -660,6 +664,7 @@ impl Blocks {
         for_a_part: 0,
         rounds: usize::MAX,
         stands: false,
+        beside: Duration::MAX,
     };
 }
 
@@ -674,6 +679,7 @@ impl Default for Blocks {
             for_a_part: 1,
             rounds: 16,
             stands: true,
+            beside: Duration::from_micros(200),
         }
     }
 }
@@ -683,7 +689,7 @@ pub(crate) enum By<'d> {
     /// The CPU, some of them in blocks.
     Cpu(Blocks),
     /// A device, and what a program has on the GPU beside them.
-    Device(&'d mut (dyn Device + 'static)),
+    Device(&'d mut (dyn Device + 'd)),
 }
 
 impl<'d> By<'d> {
@@ -699,7 +705,7 @@ impl<'d> By<'d> {
     pub(crate) fn again(&mut self) -> By<'_> {
         match self {
             By::Cpu(blocks) => By::Cpu(*blocks),
-            By::Device(device) => By::Device(*device),
+            By::Device(device) => By::Device(&mut **device),
         }
     }
 

@@ -7,7 +7,7 @@
 
 use std::array;
 use std::collections::VecDeque;
-use std::rc::Rc;
+use std::sync::Arc as Rc;
 
 use super::cells::Key;
 use super::each::Each;

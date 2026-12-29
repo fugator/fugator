@@ -7,7 +7,7 @@
 //! where that is not finite either (FINITE-13, FINITE-14). So no such part leaves this file and [`super::cells`].
 
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
+use std::sync::Arc as Rc;
 use std::sync::Arc;
 
 use super::Walk;
@@ -731,7 +731,7 @@ impl Walk<'_, '_, '_> {
         self.strays.insert(at);
         Ok(Rc::new(Column {
             data: shown(data, &column),
-            active: Rc::clone(&column.active),
+            active: column.active.clone(),
         }))
     }
 
@@ -791,7 +791,7 @@ impl Walk<'_, '_, '_> {
         match self.waits_for_parts(place, &held.data) {
             true => Rc::new(Column {
                 data: settled(held.data.clone()),
-                active: Rc::clone(&held.active),
+                active: held.active.clone(),
             }),
             false => Rc::clone(held),
         }
@@ -802,7 +802,7 @@ impl Walk<'_, '_, '_> {
         match self.is_guarded && !is_finite(&start.data, &start.active) {
             true => Column {
                 data: as_a_start(&start.data),
-                active: Rc::clone(&start.active),
+                active: start.active.clone(),
             },
             false => start.clone(),
         }

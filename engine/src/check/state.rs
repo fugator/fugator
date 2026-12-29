@@ -2,7 +2,7 @@
 //! `44-every-when`): a condition is a `Bool`, the branches of a form get their type together, and the
 //! start value alone gives a cell its type (PREV-07, PREV-08).
 
-use std::rc::Rc;
+use std::sync::Arc as Rc;
 
 use super::types::{ANY, KEYWORD, Name, Type};
 use super::waiting::Later;

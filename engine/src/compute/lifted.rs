@@ -5,7 +5,7 @@
 //! (`compute/raster.rs`). Where a device computes the texels, all of them become kernels.
 
 use std::ops::Range;
-use std::rc::Rc;
+use std::sync::Arc as Rc;
 
 use super::cells::Key;
 use super::held::{Agree, Held};

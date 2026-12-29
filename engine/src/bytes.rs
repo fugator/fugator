@@ -6,7 +6,7 @@
 
 use std::any::{Any, TypeId};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::rc::Rc;
+use std::sync::Arc as Rc;
 use std::sync::Arc;
 
 use crate::civil::Civil;
@@ -42,7 +42,7 @@ pub(crate) trait InBytes: Sized {
 pub(crate) struct Out {
     pub(crate) bytes: Vec<u8>,
     /// The number of each thing that several may have, by what it is and its place in memory.
-    shared: HashMap<(TypeId, *const ()), usize>,
+    shared: HashMap<(TypeId, usize), usize>,
     depth: usize,
 }
 
@@ -67,7 +67,7 @@ impl Out {
         at: *const T,
         puts: impl FnOnce(&mut Out) -> Puts,
     ) -> Puts {
-        let at = (TypeId::of::<T>(), at.cast());
+        let at = (TypeId::of::<T>(), at.cast::<()>().addr());
         if let Some(number) = self.shared.get(&at) {
             return (number + 1).puts(self);
         }
@@ -303,17 +303,6 @@ impl<T: InBytes + 'static> InBytes for Rc<T> {
 
     fn takes(from: &mut In<'_>) -> Option<Rc<T>> {
         from.once(|from| T::takes(from).map(Rc::new))
-    }
-}
-
-/// The same: these are of the version, which another thread has read.
-impl InBytes for Arc<Names> {
-    fn puts(&self, out: &mut Out) -> Puts {
-        out.once(Arc::as_ptr(self), |out| Names::puts(self, out))
-    }
-
-    fn takes(from: &mut In<'_>) -> Option<Arc<Names>> {
-        from.once(|from| Names::takes(from).map(Arc::new))
     }
 }
 

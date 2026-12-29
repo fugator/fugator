@@ -1,7 +1,7 @@
 //! What a tick reads of a `Timeline` (`95-timeline`): the value of a track, the picture and the sound of its clips, and
 //! the two forms that hold a place on it until the next tick.
 
-use std::rc::Rc;
+use std::sync::Arc as Rc;
 use std::sync::{Mutex, PoisonError};
 use std::thread;
 

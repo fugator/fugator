@@ -11,7 +11,7 @@
 //! What a `prev` in the delegate gives is its start value in the first tick and what it looks back at
 //! from then on (PREV-06). These are two expressions, so such a delegate has two kernels.
 
-use std::rc::Rc;
+use std::sync::Arc as Rc;
 use std::sync::Arc;
 
 use super::held::{Held, What, number_of};

@@ -11,7 +11,7 @@
 //! It needs only its `start`: without that it has no value and does not begin (STATES-33). A line that lacks a value
 //! does not count (STATES-31), and without what stands behind `:events` no event comes (STATES-32).
 
-use std::rc::Rc;
+use std::sync::Arc as Rc;
 
 use super::cells::{Automaton, Key};
 use super::collections::{EXPRESSION, Loop};

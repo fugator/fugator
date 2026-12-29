@@ -3,6 +3,7 @@
 
 use fugator::kernel::Blocks;
 use fugator::{Outcome, Program, Recording, Size, run_in_blocks};
+use std::time::Duration;
 
 /// So many that something is watched no more and then again.
 const TICKS: usize = 14;
@@ -77,6 +78,7 @@ fn both_ways(text: &str) -> Outcome {
         for_a_part: 0,
         rounds: 0,
         stands: true,
+        beside: Duration::ZERO,
     };
     let as_ever = Blocks {
         stands: true,

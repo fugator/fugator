@@ -6,7 +6,7 @@
 //! elements a `for-each` has and what an instance holds makes no difference to it.
 
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::sync::Arc as Rc;
 
 use super::body::Led;
 use super::content::{Into as Leads, stands_in};

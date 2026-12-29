@@ -1,7 +1,7 @@
 //! `match` (`58-match`): each lane takes the first branch whose pattern fits its value (MATCH-03),
 //! and the names in that pattern get the parts of the value (MATCH-02).
 
-use std::rc::Rc;
+use std::sync::Arc as Rc;
 
 use super::cells::Key;
 use super::{Task, Walk, add, both};

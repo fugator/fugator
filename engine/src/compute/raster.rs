@@ -5,7 +5,7 @@
 //! raster that is large enough ([`Blocks`](crate::kernel::Blocks)).
 
 use std::cmp::Reverse;
-use std::rc::Rc;
+use std::sync::Arc as Rc;
 
 use super::blocks::{How, Refused};
 use super::cells::Key;

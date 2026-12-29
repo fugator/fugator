@@ -1,7 +1,7 @@
 //! What the functions over text and `format` give (`82-text`), lane by lane.
 
 use std::borrow::Cow;
-use std::rc::Rc;
+use std::sync::Arc as Rc;
 
 use super::Walk;
 use crate::civil::{self, Civil};

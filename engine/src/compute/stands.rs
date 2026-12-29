@@ -24,7 +24,7 @@ mod tests;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
-use std::rc::Rc;
+use std::sync::Arc as Rc;
 
 use super::cells::Key;
 use super::collections::EXPRESSION;
@@ -95,7 +95,7 @@ struct Read {
     /// In which of its own lanes it did.
     lanes: Vec<bool>,
     /// The lanes there in which it did.
-    there: Rc<[bool]>,
+    there: Mask,
     /// For each of its lanes the one there that it sees; none in its own instance.
     sees: Option<Lanes>,
     value: Rc<Column>,
@@ -115,7 +115,7 @@ enum Found {
 /// What the walk reads at a place for an expression that may stand.
 struct Noted {
     at: Key,
-    there: Rc<[bool]>,
+    there: Mask,
     needed: bool,
 }
 
@@ -158,7 +158,7 @@ pub(super) enum Next {
     /// It has its value.
     Stood,
     /// It is computed in these lanes, and has this number. Whether that begins now.
-    IsComputed(Rc<[bool]>, usize, bool),
+    IsComputed(Mask, usize, bool),
 }
 
 /// The expressions that may stand and are begun.
@@ -296,7 +296,7 @@ impl Walk<'_, '_, '_> {
         &mut self,
         at: Key,
         around: usize,
-        active: &Rc<[bool]>,
+        active: &Mask,
     ) -> Result<Next, &'static str> {
         if !self.opens.is_last(at) {
             self.open(at, around, active);
@@ -308,7 +308,7 @@ impl Walk<'_, '_, '_> {
                 match &mut open.stage {
                     Stage::IsComputed(has_begun) => {
                         let begins = !std::mem::replace(has_begun, true);
-                        let lanes = Rc::clone(active);
+                        let lanes = active.clone();
                         #[cfg(test)]
                         if begins {
                             tests::is_computed(self.tree, at, &lanes);
@@ -508,7 +508,7 @@ impl Walk<'_, '_, '_> {
         &mut self,
         at: Key,
         stands: &[bool],
-        active: &Rc<[bool]>,
+        active: &Mask,
     ) -> Result<Next, &'static str> {
         let (instance, id) = at;
         let stood = &self.cells.stood[&at];
@@ -785,9 +785,9 @@ impl Open {
             return;
         }
         // Each lane comes to it once.
-        let there: Rc<[bool]> = match known.as_deref() {
+        let there: Mask = match known.as_deref() {
             Some(known) => without(&task.active, known).into(),
-            None => Rc::clone(&task.active),
+            None => task.active.clone(),
         };
         let is_there = |noted: &Noted| noted.at == task.at && within(&there, &noted.there);
         match needed {

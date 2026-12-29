@@ -1,7 +1,7 @@
 //! Lists, pools and the operations over collections (`64-collections`): the elements of a list have one
 //! type (COLL-05), a function is no element (FN-27), and what each operation takes and gives.
 
-use std::rc::Rc;
+use std::sync::Arc as Rc;
 
 use super::places::Side;
 use super::types::{ANY, BOOL, FLOAT, INT, Left, Name, Type};

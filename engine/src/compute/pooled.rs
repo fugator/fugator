@@ -22,7 +22,7 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::ops::Range;
-use std::rc::Rc;
+use std::sync::Arc as Rc;
 
 use super::cells::{Element, ElementKey, Key, is_new};
 use super::collections::MOST_ELEMENTS;

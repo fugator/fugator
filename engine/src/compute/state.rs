@@ -2,7 +2,7 @@
 //! comes to the cells at its end (TICK-02).
 
 use std::borrow::Cow;
-use std::rc::Rc;
+use std::sync::Arc as Rc;
 
 use super::cells::Key;
 use super::civil::civil_on;

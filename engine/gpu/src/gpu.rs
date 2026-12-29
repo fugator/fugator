@@ -4,7 +4,7 @@ use std::any::Any;
 use std::collections::HashMap;
 use std::panic::resume_unwind;
 use std::pin::pin;
-use std::rc::Rc;
+use std::sync::Arc as Rc;
 use std::sync::Arc;
 use std::task::{Context, Poll, Wake};
 use std::thread::{self, JoinHandle, Thread};
@@ -539,7 +539,7 @@ impl Gpu {
                 let card = Arc::clone(&self.card);
                 let made = card.ask(|| came::unpacked(&card, &mut self.unpacks, channel.halves()));
                 let made = Rc::new(made.map_err(refused)?);
-                channel.keep(Rc::clone(&made) as Rc<dyn Any>);
+                channel.keep(Rc::clone(&made) as Rc<dyn Any + Send + Sync>);
                 made
             }
         };

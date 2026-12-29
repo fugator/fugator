@@ -5,7 +5,7 @@
 //! after the other in the order of the text.
 
 use std::collections::HashSet;
-use std::rc::Rc;
+use std::sync::Arc as Rc;
 
 use super::types::{ANY, BOOL, FLOAT, INT, Name, Type, UNIT};
 use super::waiting::Later;

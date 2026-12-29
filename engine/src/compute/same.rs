@@ -4,7 +4,7 @@
 //! has; only `hash` asks for its text.
 
 use std::collections::BTreeSet;
-use std::rc::Rc;
+use std::sync::Arc as Rc;
 
 use super::held::{Held, What, number_of};
 use super::kernel::{Around, At, Builder, NO_KERNEL, Slower};

@@ -13,7 +13,7 @@
 //! an instance for this one time with a lane for each element. It has no state (COLL-58).
 
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
+use std::sync::Arc as Rc;
 use std::sync::Arc;
 
 use super::cells::{CaseName, Element, ElementKey, Key, Quick};
@@ -47,7 +47,7 @@ pub(super) struct Arranged {
     pub(super) in_order: bool,
     /// For each lane the element in it, whether there is one, and the lane around that; without one these say nothing.
     element: Rc<[usize]>,
-    on: Rc<[bool]>,
+    on: Mask,
     seen: Lanes,
     /// What it went over, if those are lists, and what each binder had then, by the lanes of the elements.
     from: Vec<Rc<Column>>,

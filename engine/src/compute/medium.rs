@@ -1,7 +1,7 @@
 //! What a tick reads of the pictures, films, sounds and fonts of a program (`87-files`), and what it makes for a
 //! `Folder`.
 
-use std::rc::Rc;
+use std::sync::Arc as Rc;
 
 use std::sync::Arc;
 
@@ -240,7 +240,7 @@ impl<'t> Walk<'t, '_, '_> {
     pub(super) fn content_of(&self, of: usize) -> Option<Arc<Medium>> {
         let content = self.turn.reads_content(self.scoped, of);
         if content.is_none() {
-            self.turn.post.asked.borrow_mut().insert(of);
+            self.turn.post.asked.lock().unwrap().insert(of);
         }
         content
     }
@@ -376,7 +376,7 @@ impl<'t> Walk<'t, '_, '_> {
                 let finds = || content.stands(number, onto, every);
                 let stands = match content.names(number) {
                     Some(name) => {
-                        let mut stands = self.turn.post.stands.borrow_mut();
+                        let mut stands = self.turn.post.stands.lock().unwrap();
                         stands.instead_of(of, (name, number), finds)
                     }
                     None => finds(),
@@ -411,7 +411,7 @@ impl<'t> Walk<'t, '_, '_> {
             onto,
         };
         let now = self.turn.clock.time(self.turn.k);
-        let mut pictures = self.turn.post.pictures.borrow_mut();
+        let mut pictures = self.turn.post.pictures.lock().unwrap();
         if let Some(raster) = pictures.shown(of, &picture, now) {
             return Ok(raster);
         }
@@ -502,7 +502,7 @@ impl Builder<'_, '_, '_, '_> {
         let of = reads.of.expect("the checker saw the source");
         let content = walk.turn.reads_content(walk.scoped, of);
         if content.is_none() {
-            walk.turn.post.asked.borrow_mut().insert(of);
+            walk.turn.post.asked.lock().unwrap().insert(of);
         }
         let content = content.as_ref();
         let declared = &walk.scoped.outside.sources.devices[of];

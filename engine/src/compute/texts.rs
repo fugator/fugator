@@ -3,7 +3,7 @@
 //! A sign that one does not see is left out before its picture has lines, and how many lines each one has depends on how
 //! large one sees it alone: so a long text costs what is seen of it, however near the camera passes by a part of it.
 
-use std::rc::Rc;
+use std::sync::Arc as Rc;
 use std::sync::Arc;
 
 use super::draw::ascending;

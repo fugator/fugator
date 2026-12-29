@@ -19,7 +19,7 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
-use std::rc::Rc;
+use std::sync::Arc as Rc;
 use std::sync::LazyLock;
 
 use crate::desk::{Board, is_of_the_desk};

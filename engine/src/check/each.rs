@@ -3,7 +3,7 @@
 //! COLL-19 to COLL-21, COLL-54, COLL-57, COLL-64, EACH-31, EACH-32).
 
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
+use std::sync::Arc as Rc;
 
 use super::types::{INT, Left, Name, Type, Types, UNIT};
 use super::waiting::Later;

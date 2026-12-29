@@ -6,7 +6,7 @@
 //! A vector and a colour are records of their components, so each step here runs over the values of one
 //! component in a row. In a kernel each component has steps of its own.
 
-use std::rc::Rc;
+use std::sync::Arc as Rc;
 
 use super::held::{Held, What};
 use super::kernel::{Builder, NO_KERNEL};

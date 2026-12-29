@@ -2,7 +2,7 @@
 //! screens show (LAG-28). It holds for all versions of a run, and with it the clock of each island as the computer keeps
 //! up with it: with the times in which it stands still, and on the display with the rate of its screen (LAG-21 to LAG-26).
 
-use std::rc::Rc;
+use std::sync::Arc as Rc;
 
 use crate::device::Shows;
 use crate::island::{CATCHUP, Clock, Display, FAST, SECOND};

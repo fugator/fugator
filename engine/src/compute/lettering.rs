@@ -1,7 +1,7 @@
 //! Text that is set (`96-lettering`) in a tick: `layout`, what `text` sets for itself, and `hud`, which draws one into a
 //! picture. What else draws a text stands with the drawings (`draw.rs`, `texts.rs`).
 
-use std::rc::Rc;
+use std::sync::Arc as Rc;
 
 use super::Walk;
 use super::cells::Key;

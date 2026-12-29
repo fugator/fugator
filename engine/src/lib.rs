@@ -73,6 +73,7 @@ mod library;
 mod light;
 pub mod lighting;
 pub mod line;
+mod mask;
 pub mod mcp;
 mod meaning;
 mod meant;
@@ -132,7 +133,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::iter;
 use std::ops::{ControlFlow, Range};
-use std::rc::Rc;
+use std::sync::Arc as Rc;
 use std::sync::Arc;
 
 use block::Versions;

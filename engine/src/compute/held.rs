@@ -3,7 +3,7 @@
 //! for numbers and `Bool`; that a value is made of others, only the text of the program says, the
 //! same for all texels. So an `if` over two records is one over each of their fields.
 
-use std::rc::Rc;
+use std::sync::Arc as Rc;
 use std::sync::Arc;
 
 use super::composed::Steps;

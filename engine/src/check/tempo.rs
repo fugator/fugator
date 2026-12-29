@@ -8,7 +8,7 @@
 //! calls by which the number has come into the bodies around it.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::rc::Rc;
+use std::sync::Arc as Rc;
 
 use super::Checker;
 use super::types::SHOW_TIME;

@@ -135,7 +135,7 @@ mod vertex;
 use std::cell::{Cell, RefCell};
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::rc::Rc;
+use std::sync::Arc as Rc;
 
 use crate::check::{LARGE_TYPES, Typed};
 use crate::column::{Column, Data, Mask, Pools};
@@ -215,7 +215,7 @@ impl Task {
     ) -> impl Iterator<Item = Task> {
         nodes.into_iter().map(move |node| Task {
             at: (instance, node),
-            active: Rc::clone(active),
+            active: active.clone(),
         })
     }
 }
@@ -571,11 +571,11 @@ impl<'t> Walk<'t, '_, '_> {
             let mut is_new = std::mem::take(&mut next.is_new);
             let waits_in = next.waits_in.take();
             let mut active: Mask = match self.column(at) {
-                None if !self.lacks_any => Rc::clone(&next.task.active),
+                None if !self.lacks_any => next.task.active.clone(),
                 _ => self.missing(at, &next.task.active).into(),
             };
             if !active.contains(&true) {
-                let task = Rc::clone(&next.task.active);
+                let task = next.task.active.clone();
                 self.ends_without_a_value(at);
                 let is_needed = by + 1 < todo.len();
                 match is_needed && self.reaches_the_limit && self.is_given_up(at, &task) {
@@ -654,7 +654,7 @@ impl<'t> Walk<'t, '_, '_> {
                     } else {
                         todo[done..].reverse();
                         if asks_once || self.asks_no_more(at, &active) {
-                            todo[done - 1].waits_in = Some(Rc::clone(&active));
+                            todo[done - 1].waits_in = Some(active.clone());
                         }
                     }
                 }
@@ -705,7 +705,7 @@ impl<'t> Walk<'t, '_, '_> {
             let compared = self.compared(at);
             self.more_steps(compared.saturating_mul(active.len()))?;
             self.parts += compared;
-            let column = self.compute(at, Rc::clone(&active))?;
+            let column = self.compute(at, active.clone())?;
             let active = match self.failed.take() {
                 None => active,
                 Some(why) => {
@@ -719,7 +719,7 @@ impl<'t> Walk<'t, '_, '_> {
             let column = match column.active == active {
                 true => column,
                 false => Column {
-                    active: Rc::clone(&active),
+                    active: active.clone(),
                     ..column
                 },
             };
@@ -888,7 +888,7 @@ impl<'t> Walk<'t, '_, '_> {
                 let lanes = active.iter().zip(&**begun);
                 lanes.map(|(&a, &b)| a && !b).collect()
             }
-            None => Rc::clone(active),
+            None => active.clone(),
         };
         if !active.contains(&true) {
             return Ok(());
@@ -951,7 +951,7 @@ impl<'t> Walk<'t, '_, '_> {
         };
         if begun {
             let frame = self.frames.get_mut(&at.0).expect("it computes");
-            frame.begins(at.1, Rc::clone(active));
+            frame.begins(at.1, active.clone());
         }
         Ok(())
     }
@@ -1396,7 +1396,7 @@ impl<'t> Walk<'t, '_, '_> {
             if self.is_guarded && !is_taken {
                 let held = || self.cells.values.get(&place).map(|cell| &**cell);
                 if let Some(data) = taken(&column, held)? {
-                    let active = Rc::clone(&column.active);
+                    let active = column.active.clone();
                     is_partly = has_never(&data, &active);
                     column = Rc::new(Column { data, active });
                 }

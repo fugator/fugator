@@ -1,7 +1,7 @@
 //! What fails with a text and what catches it (`88-failure`): `raise`, `catch`, `and-then` and the names of the
 //! library that end with `!`.
 
-use std::rc::Rc;
+use std::sync::Arc as Rc;
 
 use super::cells::Key;
 use super::lacking::Lacks;

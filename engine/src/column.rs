@@ -15,14 +15,15 @@
 mod bytes;
 
 use std::borrow::Cow;
-use std::cell::{OnceCell, RefCell};
+use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap};
 use std::hash;
 use std::ops::Range;
-use std::rc::{Rc, Weak};
 use std::slice;
 use std::sync::Arc;
+use std::sync::OnceLock;
+use std::sync::{Arc as Rc, Weak};
 
 use crate::civil::Civil;
 use crate::collection::PoolKind;
@@ -31,6 +32,7 @@ use crate::identity::{Hash, Id, bits};
 use crate::kernel::{Channel, Computed, Kind, Slice, There};
 use crate::lettering::Layout;
 use crate::library::Vector;
+pub(crate) use crate::mask::Mask;
 use crate::port::Position;
 use crate::row::{InRows, Row};
 use crate::scope::{Declared, Defined, FIELDS_OF_A_CAMERA, Geometry, Parts};
@@ -103,7 +105,7 @@ pub(crate) struct Away {
     there: Rc<dyn There>,
     /// The names of the enum, where they are the numbers of its cases.
     pub(crate) cases: Option<Arc<Names>>,
-    here: OnceCell<Data>,
+    here: OnceLock<Data>,
 }
 
 impl Away {
@@ -111,7 +113,7 @@ impl Away {
         Away {
             there,
             cases: None,
-            here: OnceCell::new(),
+            here: OnceLock::new(),
         }
     }
 
@@ -2675,9 +2677,6 @@ fn resized(lanes: &[bool], many: usize) -> Mask {
     lanes.iter().copied().take(many).chain(new).collect()
 }
 
-/// Lanes, each on or off. Whoever computes under the same lanes shares it.
-pub(crate) type Mask = Rc<[bool]>;
-
 /// A column with its mask.
 #[derive(Clone, Debug)]
 pub(crate) struct Column {
@@ -2741,7 +2740,7 @@ impl Column {
         match column.active == *active {
             true => Rc::clone(column),
             false => Rc::new(Column {
-                active: Rc::clone(active),
+                active: active.clone(),
                 ..Column::clone(column)
             }),
         }
@@ -2795,7 +2794,7 @@ impl Column {
 
     /// The lanes that compute, to turn them on or off.
     pub(crate) fn lanes_mut(&mut self) -> &mut [bool] {
-        Rc::make_mut(&mut self.active)
+        self.active.to_mut()
     }
 
     /// How much the value in one lane is once it is written out.

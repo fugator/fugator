@@ -6,7 +6,7 @@
 //! default of a parameter where the call gives nothing for it.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::rc::Rc;
+use std::sync::Arc as Rc;
 
 use super::Checker;
 use super::types::Type;

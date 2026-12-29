@@ -3,7 +3,7 @@
 //! tick of the new version that it reaches.
 
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
+use std::sync::Arc as Rc;
 
 use crate::island::{Clock, Moment};
 

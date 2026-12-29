@@ -6,7 +6,7 @@
 //! and only the value of the program shows where it lies.
 
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::sync::Arc as Rc;
 
 use super::Walk;
 use super::lifted::Texel;

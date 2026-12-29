@@ -3,7 +3,7 @@
 //! `:resize` names it (RASTER-71, RASTER-72). An operator with state that goes on from such a raster goes on in the size
 //! of what it is given. What a tick of the new version computes keeps its size.
 
-use std::rc::Rc;
+use std::sync::Arc as Rc;
 
 use super::Walk;
 use super::blocks::middle;

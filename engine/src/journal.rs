@@ -4,10 +4,9 @@
 //! What it reads does not depend on where in the tick it does. So a tick goes in as the answers to what it asks, each only
 //! where it is another one than before, and most ticks as nothing but their number.
 
-use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
-use std::sync::Arc;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::bytes::{In, InBytes, Out, Puts, in_bytes};
 use crate::carried::same;
@@ -115,83 +114,122 @@ pub(crate) enum Journal {
 #[derive(Debug, Default)]
 pub(crate) struct Reads {
     /// What each island has been told last.
-    known: HashMap<(usize, Asked), Rc<Told>>,
+    known: HashMap<(usize, Asked), Arc<Told>>,
     /// A tick has asked for something that does not stand there.
-    lacks: bool,
+    lacks: AtomicBool,
 }
 
 /// How a row of ticks of one island begins, and what one of them was told.
 const TICKS: u8 = 0;
 const TOLD: u8 = 1;
 
-/// What is written.
+/// What is written. Several islands can compute at the same time.
 #[derive(Debug, Default)]
 pub(crate) struct Writes {
     /// The islands that go on over a restart.
-    islands: HashSet<usize>,
-    out: Out,
-    /// The island that computes, if it is one of them.
-    at: Option<usize>,
-    /// How many of its ticks stand in no row yet: all but the last of them have asked for nothing new.
+    islands: BTreeMap<usize, Mutex<Notes>>,
+    /// Their ticks, in the order in which they have begun.
+    rows: Vec<Ticks>,
+}
+
+/// Some ticks of an island, of which all but the last have asked for nothing new.
+#[derive(Debug)]
+struct Ticks {
+    island: usize,
     ticks: u32,
+    /// What the last one was told, as it is written; that of the last row of an island is still with its notes.
+    told: Vec<u8>,
+}
+
+/// What an island is told.
+#[derive(Debug, Default)]
+struct Notes {
+    /// Where the ticks stand of which the last one computes, once it has computed one.
+    row: Option<usize>,
+    /// What that one was told that is new.
+    out: Out,
     /// What each has read last, since the snapshot.
-    known: HashMap<(usize, Asked), Known>,
+    known: HashMap<Asked, Known>,
     /// Why it cannot be gone on with.
     broken: Option<&'static str>,
 }
 
 impl Writes {
     pub(crate) fn of(islands: HashSet<usize>) -> Writes {
+        let islands = islands.into_iter();
         Writes {
-            islands,
-            ..Writes::default()
+            islands: islands.map(|of| (of, Mutex::default())).collect(),
+            rows: Vec::new(),
         }
     }
 
     /// A tick of this island begins.
     fn begins(&mut self, owner: Owner) {
-        let island = match owner {
-            Owner::Island(island) if self.islands.contains(&island) => Some(island),
-            _ => None,
-        };
-        if self.at != island || self.ticks == 0 {
-            self.ends_the_row();
-            self.at = island;
-        }
-        self.ticks += u32::from(island.is_some());
-    }
-
-    /// What comes now belongs to the last tick that has begun.
-    fn ends_the_row(&mut self) {
-        let ticks = std::mem::take(&mut self.ticks);
-        if let Some(island) = self.at.filter(|_| ticks > 0) {
-            let puts = TICKS.puts(&mut self.out);
-            let puts = puts.and_then(|()| (island, ticks).puts(&mut self.out));
-            puts.expect("numbers can always be kept");
-        }
-    }
-
-    fn notes(&mut self, island: usize, asked: Asked, known: Known, answer: Answer<'_>) {
-        let key = (island, asked);
-        if self.broken.is_some() || self.known.get(&key) == Some(&known) {
+        let Owner::Island(island) = owner else {
             return;
-        }
-        self.ends_the_row();
-        let out = &mut self.out;
-        out.begins_anew();
-        let puts = TOLD.puts(out).and_then(|()| asked.puts(out));
-        match puts.and_then(|()| answer.puts(out)) {
-            Ok(()) => drop(self.known.insert(key, known)),
-            Err(why) => self.broken = Some(why),
+        };
+        let Some(notes) = self.islands.get_mut(&island) else {
+            return;
+        };
+        let notes = notes.get_mut().unwrap_or_else(PoisonError::into_inner);
+        notes.ends_the_row(&mut self.rows);
+        match self.rows.last_mut() {
+            Some(last) if last.island == island && last.told.is_empty() => last.ticks += 1,
+            _ => {
+                notes.row = Some(self.rows.len());
+                self.rows.push(Ticks {
+                    island,
+                    ticks: 1,
+                    told: Vec::new(),
+                });
+            }
         }
     }
 
     /// What has come since the last time, or why nothing can come any more.
     pub(crate) fn takes(&mut self) -> Result<Vec<u8>, &'static str> {
-        self.ends_the_row();
-        self.at = None;
-        let came = std::mem::take(&mut self.out);
-        self.broken.map_or(Ok(came.bytes), Err)
+        let mut broken = None;
+        for notes in self.islands.values_mut() {
+            let notes = notes.get_mut().unwrap_or_else(PoisonError::into_inner);
+            notes.ends_the_row(&mut self.rows);
+            notes.row = None;
+            broken = broken.or(notes.broken);
+        }
+        let mut out = Out::default();
+        for Ticks {
+            island,
+            ticks,
+            told,
+        } in self.rows.drain(..)
+        {
+            let puts = TICKS.puts(&mut out);
+            let puts = puts.and_then(|()| (island, ticks).puts(&mut out));
+            puts.expect("numbers can always be kept");
+            out.bytes.extend(told);
+        }
+        broken.map_or(Ok(out.bytes), Err)
+    }
+}
+
+impl Notes {
+    /// What comes now belongs to another tick.
+    fn ends_the_row(&mut self, rows: &mut [Ticks]) {
+        if let Some(row) = self.row {
+            rows[row].told.append(&mut self.out.bytes);
+        }
+    }
+
+    fn takes(&mut self, asked: Asked, known: Known, answer: Answer<'_>) {
+        if self.broken.is_some() || self.known.get(&asked) == Some(&known) {
+            return;
+        }
+        let out = &mut self.out;
+        out.begins_anew();
+        let puts = TOLD.puts(out).and_then(|()| asked.puts(out));
+        match puts.and_then(|()| answer.puts(out)) {
+            Ok(()) => drop(self.known.insert(asked, known)),
+            Err(why) => self.broken = Some(why),
+        }
     }
 }
 
@@ -233,11 +271,11 @@ impl Row {
 
 /// The journal of a run, into which the readers of a tick write.
 #[derive(Debug, Default)]
-pub(crate) struct Book(RefCell<Journal>);
+pub(crate) struct Book(Journal);
 
 impl Book {
     pub(crate) fn journal(&mut self) -> &mut Journal {
-        self.0.get_mut()
+        &mut self.0
     }
 
     /// A tick of this island begins.
@@ -249,16 +287,16 @@ impl Book {
 
     /// The last tick of this row is computed next.
     pub(crate) fn tells(&mut self, row: Row) {
-        if let Journal::Read(reads) = self.0.get_mut() {
+        if let Journal::Read(reads) = &mut self.0 {
             let told = row.told.into_iter();
-            let told = told.map(|(asked, told)| ((row.island, asked), Rc::new(told)));
+            let told = told.map(|(asked, told)| ((row.island, asked), Arc::new(told)));
             reads.known.extend(told);
         }
     }
 
     /// Whether a tick that was computed once more has asked for something that does not stand there.
     pub(crate) fn lacks(&mut self) -> bool {
-        matches!(self.0.get_mut(), Journal::Read(reads) if reads.lacks)
+        matches!(&mut self.0, Journal::Read(reads) if reads.lacks.load(Ordering::Relaxed))
     }
 
     /// Whether ticks are computed once more, and then what one is told.
@@ -266,15 +304,17 @@ impl Book {
         &self,
         owner: Owner,
         asked: Asked,
-    ) -> Option<Result<Rc<Told>, &'static str>> {
-        let Journal::Read(reads) = &mut *self.0.borrow_mut() else {
+    ) -> Option<Result<Arc<Told>, &'static str>> {
+        let Journal::Read(reads) = &self.0 else {
             return None;
         };
         let told = match owner {
-            Owner::Island(island) => reads.known.get(&(island, asked)).map(Rc::clone),
+            Owner::Island(island) => reads.known.get(&(island, asked)).map(Arc::clone),
             _ => None,
         };
-        reads.lacks |= told.is_none();
+        if told.is_none() {
+            reads.lacks.store(true, Ordering::Relaxed);
+        }
         Some(told.ok_or(NOT_ASKED))
     }
 
@@ -286,10 +326,11 @@ impl Book {
         known: impl FnOnce() -> Known,
         answer: Answer<'_>,
     ) {
-        if let Journal::Written(writes) = &mut *self.0.borrow_mut()
-            && let Some(island) = writes.at.filter(|&at| owner == Owner::Island(at))
+        if let (Journal::Written(writes), Owner::Island(island)) = (&self.0, owner)
+            && let Some(notes) = writes.islands.get(&island)
         {
-            writes.notes(island, asked, known(), answer);
+            let mut notes = notes.lock().unwrap_or_else(PoisonError::into_inner);
+            notes.takes(asked, known(), answer);
         }
     }
 }

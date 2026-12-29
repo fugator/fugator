@@ -4,7 +4,7 @@
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
+use std::sync::Arc as Rc;
 
 use super::forms::{Version, VersionOf};
 use super::guide::{Reads, Seen, WHOLE};

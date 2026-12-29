@@ -5,7 +5,7 @@
 //! their list as `retain` does ([`super::retain`]).
 
 use std::collections::HashSet;
-use std::rc::Rc;
+use std::sync::Arc as Rc;
 use std::sync::Arc;
 
 use super::cells::{Entry, Key, Retained};

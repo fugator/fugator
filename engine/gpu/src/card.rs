@@ -5,7 +5,7 @@ use std::any::Any;
 use std::collections::VecDeque;
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
-use std::rc::Rc;
+use std::sync::Arc as Rc;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use fugator::Texels;

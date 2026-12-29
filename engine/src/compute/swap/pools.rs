@@ -7,7 +7,7 @@
 //! versions say the same there.
 
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
+use std::sync::Arc as Rc;
 
 use super::code::Codes;
 use super::fleeting::Side;

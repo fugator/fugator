@@ -147,7 +147,7 @@ impl<'v> Swap<'v, '_> {
         of: Of,
         column: Option<&Column>,
     ) -> Result<Side, &'static str> {
-        let versions = std::rc::Rc::clone(&self.versions);
+        let versions = std::sync::Arc::clone(&self.versions);
         let side = versions[OLD].side;
         if lying.there {
             return Ok(Side::There);
@@ -294,7 +294,7 @@ impl<'v> Swap<'v, '_> {
     /// Each expression of the island that has state on the CPU, sends or saves, with what decides whether it
     /// computes.
     fn logic(&mut self, with_the_open: bool) -> Result<Vec<In>, &'static str> {
-        let versions = std::rc::Rc::clone(&self.versions);
+        let versions = std::sync::Arc::clone(&self.versions);
         let scoped = versions[OLD].side.scoped;
         let mut out = Vec::new();
         for (nodes, calls) in self.bodies_run(OLD)? {
@@ -401,7 +401,7 @@ impl<'v> Swap<'v, '_> {
 
     /// Everything that the values of these expressions may come from.
     fn sources_of(&mut self, from: Vec<In>) -> Result<HashSet<In>, &'static str> {
-        let versions = std::rc::Rc::clone(&self.versions);
+        let versions = std::sync::Arc::clone(&self.versions);
         let (version, scoped) = (&versions[OLD], versions[OLD].side.scoped);
         let (mut seen, mut todo) = (HashSet::new(), from);
         while let Some(of) = todo.pop() {
@@ -482,7 +482,7 @@ impl<'v> Swap<'v, '_> {
     /// The same of all state in this form and in what it calls. A `prev` on a name that is bound outside of the form reads
     /// the cell there.
     fn firmest(&mut self, form: usize, calls: usize) -> Result<Firm, &'static str> {
-        let versions = std::rc::Rc::clone(&self.versions);
+        let versions = std::sync::Arc::clone(&self.versions);
         let scoped = versions[OLD].side.scoped;
         let whole = form..scoped.ends[form];
         let run = Run {
@@ -640,7 +640,7 @@ impl<'v> Swap<'v, '_> {
         if self.looks {
             return Ok(());
         }
-        let versions = std::rc::Rc::clone(&self.versions);
+        let versions = std::sync::Arc::clone(&self.versions);
         let side = versions[OLD].side;
         let cells = self.from;
         let mut todo = vec![lying];

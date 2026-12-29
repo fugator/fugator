@@ -2,7 +2,7 @@
 
 use super::cells::Key;
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::sync::Arc as Rc;
 
 use super::instances::{Callee, Context, INSTANCES, Lanes, MOST_INSTANCES, Types};
 use super::{Task, Walk, both};

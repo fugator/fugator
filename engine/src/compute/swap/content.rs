@@ -3,7 +3,7 @@
 //! it, and neither does a literal that only gives a value (SWAP-61).
 
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
+use std::sync::Arc as Rc;
 
 use super::alike::STRUCTURE;
 use super::fleeting::{Light, Lying, Of};

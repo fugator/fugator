@@ -4,7 +4,7 @@
 //! and so is one that begins anew with `:resize :reset`.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::rc::Rc;
+use std::sync::Arc as Rc;
 
 use super::fleeting::{Firm, Of};
 use super::{Key, NEW, OLD, Pair, Side, Swap, active};

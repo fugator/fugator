@@ -2,7 +2,7 @@
 //! it learns of the shape there the device computes: what lies between the corners of a triangle (DRAW-35), or the point of
 //! a stroke (DRAW-65).
 
-use std::rc::Rc;
+use std::sync::Arc as Rc;
 use std::sync::Arc;
 
 use super::blocks::{self, How};

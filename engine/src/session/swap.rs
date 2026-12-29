@@ -1,7 +1,7 @@
 //! A swap in a run (`69-swap`): the islands of the new version go on where those of the old one
 //! were.
 
-use std::rc::Rc;
+use std::sync::Arc as Rc;
 
 use super::{Running, Session, Version};
 use crate::compute::{Ahead, Firm, Roots, SideOf, carried, ended, said};
@@ -223,7 +223,7 @@ mod tests {
         let computed = |session: &mut Session, version: &Version<'_>, ticks: u64| {
             let mut given = session::Given::default();
             while let Some(now) = session.next_before(Some(Clock::DISPLAY.due(ticks))) {
-                let computed = session.compute(version, now, &mut given, By::of(None));
+                let computed = session.compute(version, now, &mut given, By::of(None), None);
                 assert!(computed.is_ok());
             }
             given.ticks

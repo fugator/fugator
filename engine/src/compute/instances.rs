@@ -19,7 +19,7 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::ops::Range;
-use std::rc::Rc;
+use std::sync::Arc as Rc;
 
 use super::cells::{Element, Key};
 use super::collections::EXPRESSION;
@@ -644,7 +644,7 @@ impl<'t> Walk<'t, '_, '_> {
                 // That of a parameter `_` needs no value.
                 None => {
                     let nothing = Data::Unit(vec![(); active.len()]);
-                    Column::new(nothing, Rc::clone(active)).into()
+                    Column::new(nothing, active.clone()).into()
                 }
             },
         });

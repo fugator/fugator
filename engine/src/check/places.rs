@@ -3,7 +3,7 @@
 //! where both have met, that is a finding (GPU-81, GPU-82); in a GPU body they have one (GPU-79).
 
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::rc::Rc;
+use std::sync::Arc as Rc;
 
 use super::elements::Computed;
 use super::types::{Place, Shape, Type, UNIT};

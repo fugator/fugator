@@ -1,7 +1,7 @@
 //! A GPU whose every raster is compared with the CPU, texel by texel and to the bit.
 
 use std::any::Any;
-use std::rc::Rc;
+use std::sync::Arc as Rc;
 
 use fugator::Texels;
 use fugator::drawing::{Drawing, Mixes};
