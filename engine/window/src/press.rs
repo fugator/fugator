@@ -1,7 +1,7 @@
 //! Two buttons for a show: one that acts as soon as it is pressed, and one that acts only once it was held for a while,
 //! so that no wrong grip does what it does.
 
-use egui::{Button, Color32, Rect, Response, Sense, Ui};
+use egui::{Button, Color32, Event, Rect, Response, Ui};
 
 /// How long one holds a button that a single click is not to press, in seconds.
 pub const HELD: f64 = 0.8;
@@ -10,13 +10,16 @@ pub const HELD: f64 = 0.8;
 /// place in the window tells it from others, whatever stands on it.
 pub(crate) fn at_once(button: Button<'_>, ui: &mut Ui) -> bool {
     let shown = ui.add(button);
-    let is_down = shown.is_pointer_button_down_on();
+    let is_down = shown.is_pointer_button_down_on() && ui.input(|of| of.pointer.primary_down());
+    // A key that is held writes itself again and again, and that is no further press.
+    let is_again = |of: &Event| matches!(of, Event::Key { repeat: true, .. });
+    let is_clicked = shown.clicked() && !ui.input(|of| of.events.iter().any(is_again));
     let was_down = ui.data_mut(|of| {
         let was = of.get_temp_mut_or_default::<bool>(shown.id);
         std::mem::replace(was, is_down)
     });
     // It goes down and comes up between two frames where these are slow, and a key presses it without a finger.
-    !was_down && (is_down || shown.clicked())
+    !was_down && (is_down || is_clicked)
 }
 
 /// A button that one has to hold.
@@ -39,10 +42,16 @@ impl Hold {
     /// Shows it, filled as far as its time is over, and says once that it is.
     pub(crate) fn show(&mut self, button: Button<'_>, ui: &mut Ui) -> bool {
         // A finger that has pressed another button in the same place, and is still down, does not hold this one.
-        let shown = ui.push_id("held", |ui| ui.add(button.sense(Sense::click_and_drag())));
-        let shown = shown.inner;
-        let now = ui.input(|of| of.time);
-        if !(shown.is_pointer_button_down_on() && shown.contains_pointer()) {
+        let shown = ui.push_id("held", |ui| ui.add(button)).inner;
+        let (now, is_down, at) = ui.input(|of| {
+            let pointer = &of.pointer;
+            (of.time, pointer.primary_down(), pointer.interact_pos())
+        });
+        // Only its beginning is what egui calls a press: a finger that rests is one no longer after a while.
+        let begins = shown.is_pointer_button_down_on() && shown.contains_pointer();
+        let goes_on = !matches!(self.since, Since::Free);
+        let is_there = at.is_some_and(|at| shown.interact_rect.contains(at));
+        if !(is_down && is_there && (begins || goes_on)) {
             self.since = Since::Free;
             return false;
         }

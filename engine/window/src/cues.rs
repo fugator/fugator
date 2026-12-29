@@ -2,11 +2,14 @@
 //! how far the active one has come, with a button for `Go`, a way to any other cue, and `Panic`. What it gives are lines
 //! that a script knows (ADR-0091).
 
-use egui::{Button, Color32, RichText, ScrollArea, Ui, Vec2};
+use egui::{Button, Color32, RichText, ScrollArea, Stroke, StrokeKind, Ui, Vec2};
 use fugator::movable::{Cue, CueList};
 use fugator::play::OnCue;
 
 use crate::press::{Hold, at_once};
+
+/// The line for `Panic`, and for its end.
+const LINE: &str = "(Panic)";
 
 /// What stands on the button for `Panic`, and on the one that ends it.
 pub const PANIC: &str = "PANIC";
@@ -15,9 +18,8 @@ pub const LIGHT: &str = "Panic is on. Hold for picture and sound";
 /// What stands in the place of the button for `Go` where that does nothing.
 pub const END: &str = "(the last cue is there)";
 
-/// How long `Panic` is not taken a second time, in seconds: who is in a hurry presses twice, and the second time would
-/// end it (CUE-48).
-const CALM: f64 = 1.0;
+/// What stands on either as long as the program has not taken the last one.
+pub const COMES: &str = "Panic is on its way to the program";
 
 /// How high the buttons are with which one plays, and a cue in its list.
 const BIG: f32 = 48.0;
@@ -39,9 +41,19 @@ pub(crate) struct Cues {
     opened: Option<(String, String)>,
     /// Whether what is active has become another one, so that it comes into sight.
     is_new: bool,
-    /// When `Panic` was pressed last.
-    pressed: Option<f64>,
+    asked: Asked,
     light: Hold,
+}
+
+/// Where the last `(Panic)` of the button is. As long as nobody can see what it did, no other one is sent: who sees
+/// nothing happen presses again, and the second would end what the first has begun (CUE-48).
+#[derive(Clone, Copy, Default)]
+enum Asked {
+    #[default]
+    Nothing,
+    Sent,
+    /// The program has taken it behind the tick with this number, and the next one shows it.
+    Taken(usize),
 }
 
 /// How it is with the program that performs.
@@ -76,6 +88,27 @@ impl Cues {
         self.stands = stands.to_vec();
     }
 
+    /// The program has taken this line behind the tick with this number.
+    pub(crate) fn took(&mut self, line: &str, after: usize) {
+        if line == LINE && matches!(self.asked, Asked::Sent) {
+            self.asked = Asked::Taken(after);
+        }
+    }
+
+    /// The program does not take this line.
+    pub(crate) fn refused(&mut self, line: &str) {
+        if line == LINE {
+            self.asked = Asked::Nothing;
+        }
+    }
+
+    /// One sees the tick with this number.
+    pub(crate) fn sees(&mut self, number: usize) {
+        if matches!(self.asked, Asked::Taken(after) if number > after) {
+            self.asked = Asked::Nothing;
+        }
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.lists.is_empty()
     }
@@ -96,20 +129,38 @@ impl Cues {
                 lines.extend(self.panics(runs, ui));
                 ui.add_space(6.0);
             });
+        // It stands below the cues and not among them, where another one would lie under the finger that has just clicked.
+        if let Some((list, cue)) = self.opened_one() {
+            egui::Panel::bottom("goes").show(ui, |ui| {
+                ui.add_space(6.0);
+                let goes = Button::new(format!("go to {} now", called(cue)));
+                let goes = goes.min_size(Vec2::new(0.0, ROW)).truncate();
+                if ui.add_enabled(!runs.has_ended, goes).clicked() {
+                    lines.push(format!("(Go {} :cue {})", list.name, cue.key));
+                }
+                ui.add_space(6.0);
+            });
+        }
         egui::CentralPanel::default().show(ui, |ui| {
             if self.lists.is_empty() {
                 ui.weak("The program has no list of cues.");
                 return;
             }
-            for list in &self.lists {
-                let stands = self.stands.iter().find(|of| of.list == list.name);
-                let go = match self.lists.len() {
-                    1 => "GO".to_string(),
-                    _ => format!("GO {}", list.name),
-                };
-                let is_pressed = ui.push_id(&list.name, |ui| goes_on(&go, list, stands, runs, ui));
-                lines.extend(is_pressed.inner.then(|| line(&list.name)));
-            }
+            // However many there are, one gets to each of them, and to the cues.
+            let most = 0.5 * ui.available_height();
+            let buttons = ScrollArea::vertical().id_salt("lists").max_height(most);
+            buttons.show(ui, |ui| {
+                for list in &self.lists {
+                    let stands = self.stands.iter().find(|of| of.list == list.name);
+                    let go = match self.lists.len() {
+                        1 => "GO".to_string(),
+                        _ => format!("GO {}", list.name),
+                    };
+                    let is_pressed =
+                        ui.push_id(&list.name, |ui| goes_on(&go, list, stands, runs, ui));
+                    lines.extend(is_pressed.inner.then(|| line(&list.name)));
+                }
+            });
             ui.separator();
             let all = ScrollArea::vertical().auto_shrink(false);
             all.show(ui, |ui| {
@@ -126,10 +177,8 @@ impl Cues {
                             stands,
                             is_new: self.is_new,
                         };
-                        let row = ui.push_id((&list.name, &cue.key), |ui| {
-                            of.show(&mut self.opened, runs, ui)
-                        });
-                        lines.extend(row.inner);
+                        let id = (&list.name, &cue.key);
+                        ui.push_id(id, |ui| of.show(&mut self.opened, ui));
                     }
                 }
             });
@@ -148,21 +197,27 @@ impl Cues {
             let says = RichText::new(says).strong().color(Color32::WHITE);
             Button::new(says.size(16.0)).min_size(size)
         };
+        if runs.has_ended {
+            self.asked = Asked::Nothing;
+        }
+        let is_on_its_way = !matches!(self.asked, Asked::Nothing);
+        let says = |says| if is_on_its_way { COMES } else { says };
         let is_pressed = ui.add_enabled_ui(!runs.has_ended, |ui| match runs.is_dark {
-            true => {
-                // Once it is on, nobody presses it in a hurry any more; the next time it goes on at once again.
-                self.pressed = None;
-                self.light.show(button(LIGHT), ui)
-            }
-            false => {
-                let now = ui.input(|of| of.time);
-                let is_calm = self.pressed.is_none_or(|at| now - at >= CALM);
-                let is_pressed = at_once(button(PANIC).fill(RED), ui) && is_calm;
-                self.pressed = is_pressed.then_some(now).or(self.pressed);
-                is_pressed
-            }
+            true => self.light.show(button(says(LIGHT)), ui),
+            false => at_once(button(says(PANIC)).fill(RED), ui),
         });
-        is_pressed.inner.then(|| "(Panic)".to_string())
+        if !is_pressed.inner || is_on_its_way {
+            return None;
+        }
+        self.asked = Asked::Sent;
+        Some(LINE.to_string())
+    }
+
+    /// The list and the cue that one has clicked on.
+    fn opened_one(&self) -> Option<(&CueList, &Cue)> {
+        let (list, key) = self.opened.as_ref()?;
+        let list = self.lists.iter().find(|of| of.name == *list)?;
+        Some((list, list.cues.iter().find(|of| of.key == *key)?))
     }
 }
 
@@ -174,13 +229,6 @@ fn line(list: &str) -> String {
 /// Shows which cue the next `Go` brings, on the button for that behind the word `go`, and says whether it was pressed.
 fn goes_on(go: &str, list: &CueList, stands: Option<&OnCue>, runs: Runs, ui: &mut Ui) -> bool {
     let named = |key: &String| list.cues.iter().find(|of| of.key == *key);
-    if let Some(gone) = stands
-        .and_then(|of| of.cue.as_ref())
-        .filter(|of| named(of).is_none())
-    {
-        // CUE-54.
-        ui.weak(format!("cue {gone} is active and not in the text any more"));
-    }
     let next = stands.and_then(|of| of.next.as_ref()).and_then(named);
     let is_over = stands.is_some_and(|of| of.next.is_none());
     let says = match next {
@@ -196,7 +244,13 @@ fn goes_on(go: &str, list: &CueList, stands: Option<&OnCue>, runs: Runs, ui: &mu
         button = button.fill(GREEN);
     }
     let is_there = !is_over && !runs.has_ended;
-    ui.add_enabled_ui(is_there, |ui| at_once(button, ui)).inner
+    let is_pressed = ui.add_enabled_ui(is_there, |ui| at_once(button, ui));
+    let active = stands.and_then(|of| of.cue.as_ref());
+    if let Some(gone) = active.filter(|of| named(of).is_none()) {
+        // CUE-54.
+        ui.weak(format!("cue {gone} is active and not in the text any more"));
+    }
+    is_pressed.inner
 }
 
 /// How a cue is called, and what it is.
@@ -217,13 +271,8 @@ struct Row<'c> {
 }
 
 impl Row<'_> {
-    /// A click on it does nothing yet but show the button that goes there: so no wrong grip does.
-    fn show(
-        &self,
-        opened: &mut Option<(String, String)>,
-        runs: Runs,
-        ui: &mut Ui,
-    ) -> Option<String> {
+    /// A click on it does nothing yet but bring the button that goes there: so no wrong grip does.
+    fn show(&self, opened: &mut Option<(String, String)>, ui: &mut Ui) {
         let (list, key) = (&self.list.name, &self.cue.key);
         let is_it = |of: Option<&String>| of == Some(key);
         let is_active = is_it(self.stands.and_then(|of| of.cue.as_ref()));
@@ -258,16 +307,14 @@ impl Row<'_> {
         if is_active && self.is_new {
             row.scroll_to_me(None);
         }
-        let this = (list.clone(), key.clone());
-        let is_open = opened.as_ref() == Some(&this);
+        let this = Some((list.clone(), key.clone()));
+        if *opened == this {
+            let edge = Stroke::new(2.0, WAY);
+            ui.painter()
+                .rect_stroke(row.rect, 2.0, edge, StrokeKind::Inside);
+        }
         if row.clicked() {
-            *opened = (!is_open).then_some(this);
+            *opened = if *opened == this { None } else { this };
         }
-        if !is_open {
-            return None;
-        }
-        let goes = Button::new(format!("go to {key} now")).min_size(Vec2::new(0.0, ROW));
-        let is_pressed = ui.indent("goes", |ui| ui.add_enabled(!runs.has_ended, goes).clicked());
-        is_pressed.inner.then(|| format!("(Go {list} :cue {key})"))
     }
 }

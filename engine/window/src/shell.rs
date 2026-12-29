@@ -241,7 +241,7 @@ impl Shell {
     /// Whether the window can close. Where something is typed and not sent, it says so, once.
     fn lets_go(&mut self) -> bool {
         if let Some(Stage { desk, .. }) = &mut self.stage {
-            return desk.lets_go();
+            return desk.lets_go(Instant::now());
         }
         let lets_go = self.unsent.lets_go();
         self.start.trouble(self.unsent.warns());

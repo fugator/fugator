@@ -118,7 +118,7 @@ fn a_program_says_what_its_cues_are() {
 (Presets Looks (Preset calm {w 0.0}) (Preset storm {w 1.0}))
 (Cues Evening :update-fade 2
   (Cue 1 \"Doors \\\"open\\\"\" :recall calm)
-  (Cue 12.5 \"Storm\" :recall storm :fade (* 2.0 4.0))
+  (Cue 12.5 \"Storm\" :recall storm :fade 8)
   (Cue 3 :set {w 0.25} :fade 0.5)
   (Cue out :fade (at! [1.0] 4))
   (Cue end \"End\" :fade -1.0))

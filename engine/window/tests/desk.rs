@@ -17,7 +17,7 @@ use fugator::shown::shown_value;
 use fugator::touch::Touched;
 use fugator::{Finding, Program, Size, Texels, Tick, Value};
 use fugator_window::areas::Areas;
-use fugator_window::cues::{END, LIGHT, PANIC};
+use fugator_window::cues::{COMES, END, LIGHT, PANIC};
 use fugator_window::desk::{
     ALONE, Asked, DARK, Desk, Elsewhere, LOCKED, Onto, Projected, SHOW as TO_THE_SHOW, UNLOCK,
 };
@@ -62,6 +62,8 @@ struct Table {
     pictures: Vec<Rect>,
     /// The words of its graph.
     graph: Vec<(String, Rect)>,
+    /// The number of the last tick.
+    number: usize,
 }
 
 impl Table {
@@ -90,6 +92,7 @@ impl Table {
             version: 1,
         });
         let mut table = Table {
+            number: 1,
             context,
             desk,
             areas: Areas::default(),
@@ -1559,8 +1562,9 @@ impl Table {
             next: next.map(str::to_string),
             on_its_way: cue.map(|_| [2.0, 8.0]),
         }];
+        self.number += 1;
         self.desk.takes(&Latest {
-            number: 2,
+            number: self.number,
             shown: Shown {
                 value: None,
                 effects: Vec::new(),
@@ -1579,6 +1583,35 @@ impl Table {
             version: 1,
         });
         self.settles();
+    }
+
+    /// The program takes the line of the button for `Panic` behind the last tick.
+    fn takes_the_panic(&mut self) {
+        self.is_told(Told::Took {
+            at: 0,
+            after: self.number,
+            line: "(Panic)".to_string(),
+        });
+    }
+
+    /// What a finger on the screen does, as the window hears it: it is a mouse, too.
+    fn touches(&mut self, at: Pos2, seconds: f64) -> Vec<Asked> {
+        let touch = |phase| Event::Touch {
+            device_id: egui::TouchDeviceId(1),
+            id: egui::TouchId(1),
+            phase,
+            pos: at,
+            force: None,
+        };
+        let begins = touch(egui::TouchPhase::Start);
+        let mut asked = self.frame(vec![begins, Event::PointerMoved(at), button(at, true)]);
+        for _ in 0..(seconds * 60.0) as usize {
+            asked.extend(self.frame(Vec::new()));
+        }
+        let ends = touch(egui::TouchPhase::End);
+        asked.extend(self.frame(vec![ends, button(at, false), Event::PointerGone]));
+        self.settles();
+        asked
     }
 
     /// Holds what is there for so many seconds; a frame takes a sixtieth.
@@ -1641,14 +1674,14 @@ fn a_cue_is_reached_in_two_steps() {
     let row = table.place("2  Storm").center();
     assert_eq!(table.clicks(row), []);
     table.settles();
-    let goes = table.place("go to 2 now").center();
+    let goes = table.place("go to 2  Storm now").center();
     assert_eq!(lines(&table.clicks(goes)), ["(Go Evening :cue 2)"]);
     table.settles();
     assert!(!table.shows("go to"));
     // A second click on it takes the button away.
     table.clicks(row);
     table.settles();
-    assert!(table.shows("go to 2 now"));
+    assert!(table.shows("go to 2  Storm now"));
     table.clicks(row);
     table.settles();
     assert!(!table.shows("go to"));
@@ -1664,12 +1697,14 @@ fn panic_goes_on_at_once_and_ends_on_purpose() {
     let mut asked = table.clicks(at);
     asked.extend(table.clicks(at));
     assert_eq!(lines(&asked), ["(Panic)"]);
+    table.takes_the_panic();
     table.stands(None, Some("1"), true);
     assert!(table.shows(LIGHT) && !table.shows(PANIC) && !table.shows(DARK));
     let at = table.place(LIGHT).center();
     assert_eq!(table.clicks(at), []);
     assert_eq!(table.holds(at, 0.5 * HELD), []);
     assert_eq!(lines(&table.holds(at, 3.0 * HELD)), ["(Panic)"]);
+    table.takes_the_panic();
     table.stands(None, Some("1"), false);
     assert_eq!(
         lines(&table.clicks(table.place(PANIC).center())),
@@ -1694,11 +1729,13 @@ fn a_finger_that_stays_down_presses_one_button() {
     };
     table.frame(vec![Event::PointerMoved(at)]);
     assert_eq!(lines(&table.frame(vec![button(at, true)])), ["(Panic)"]);
+    table.takes_the_panic();
     table.stands(None, Some("1"), true);
     assert_eq!(waits(&mut table), []);
     assert_eq!(table.frame(vec![button(at, false)]), []);
     table.frame(vec![button(at, true)]);
     assert_eq!(lines(&waits(&mut table)), ["(Panic)"]);
+    table.takes_the_panic();
     table.stands(None, Some("1"), false);
     assert_eq!(waits(&mut table), []);
     assert_eq!(table.frame(vec![button(at, false)]), []);
@@ -1745,7 +1782,7 @@ fn a_locked_desk_only_plays() {
     assert!(table.desk.is_locked());
     // It panics where one of them is no line.
     let lines = lines(&asked);
-    for line in ["flash", "(Go Evening)", "(Go Evening :cue 1)", "(Panic)"] {
+    for line in ["flash", "(Go Evening)", "(Panic)"] {
         assert!(lines.iter().any(|of| of == line), "{line}");
     }
 }
@@ -1760,16 +1797,24 @@ fn a_locked_desk_says_what_it_does_not_do() {
     table.settles();
     assert!(table.shows("locked: another program"));
     // That is not what one has to do once more.
-    assert!(!table.desk.lets_go());
+    let now = Instant::now();
+    let later = |seconds| now + Duration::from_secs_f64(seconds);
+    assert!(!table.desk.lets_go(now));
     table.settles();
     assert!(table.shows("Close it once more"));
-    assert!(table.desk.lets_go());
+    // A double click, or a key that is held, is no second wish.
+    assert!(!table.desk.lets_go(later(0.2)) && !table.desk.lets_go(later(1.1)));
+    assert!(table.desk.lets_go(later(3.0)));
     // After a while it is as before.
-    for _ in 0..600 {
-        table.frame(Vec::new());
+    assert!(!table.desk.lets_go(later(10.0)));
+    if let Some(before) = now.checked_sub(Duration::from_secs(7)) {
+        table.desk.lets_go(before);
+        table.settles();
+        assert!(!table.shows(LOCKED));
     }
-    assert!(!table.shows(LOCKED) && !table.desk.lets_go());
     table.types(ALONE);
+    // Whoever sees the picture alone is not to see the desk.
+    assert!(!table.desk.lets_go(later(20.0)) && table.desk.is_alone());
     table.types(Key::Escape);
     assert!(table.desk.is_alone());
     table.types(ALONE);
@@ -1782,7 +1827,7 @@ fn a_locked_desk_says_what_it_does_not_do() {
     table.holds(at, 2.0 * HELD);
     assert!(!table.desk.is_locked() && !table.shows(LOCKED));
     assert!(table.desk.sheet().place().is_some() && table.shows("programs"));
-    assert!(table.desk.allows("another program") && table.desk.lets_go());
+    assert!(table.desk.allows("another program") && table.desk.lets_go(now));
 }
 
 /// In a show and in an installation nobody works on the program, so the desk begins locked, and it says its mode.
@@ -1828,4 +1873,144 @@ fn a_locked_desk_says_only_what_is_wrong() {
     table.clicks(table.place(TO_THE_SHOW).center());
     table.settles();
     assert!(!table.shows("lamps") && table.shows("phone is gone"));
+}
+
+/// Who sees nothing happen presses again. As long as the first `(Panic)` was not taken and its tick not seen, there is no
+/// second one, which would end it (CUE-48).
+#[test]
+fn a_slow_program_gets_one_panic() {
+    let mut table = Table::of_a_show(EVENING);
+    table.stands(None, Some("1"), false);
+    let at = table.place(PANIC).center();
+    assert_eq!(lines(&table.clicks(at)), ["(Panic)"]);
+    for _ in 0..200 {
+        table.frame(Vec::new());
+    }
+    assert!(table.shows(COMES));
+    assert_eq!(table.clicks(at), []);
+    table.stands(None, Some("1"), false);
+    assert_eq!(table.clicks(at), []);
+    table.takes_the_panic();
+    assert_eq!(table.clicks(at), []);
+    table.stands(None, Some("1"), true);
+    assert!(table.shows(LIGHT) && !table.shows(COMES));
+}
+
+/// egui calls a finger that rests no press any more after a while, and holding goes on all the same.
+#[test]
+fn a_finger_unlocks_and_brings_the_light_back() {
+    let mut table = Table::of_a_show(EVENING);
+    table.stands(None, Some("1"), false);
+    let at = table.place("GO   1  Doors").center();
+    assert_eq!(lines(&table.touches(at, 3.0)), ["(Go Evening)"]);
+    let at = table.place(PANIC).center();
+    assert_eq!(lines(&table.touches(at, 3.0)), ["(Panic)"]);
+    table.takes_the_panic();
+    table.stands(None, Some("1"), true);
+    let at = table.place(LIGHT).center();
+    assert_eq!(table.touches(at, 0.5 * HELD), []);
+    assert_eq!(lines(&table.touches(at, 3.0)), ["(Panic)"]);
+    let at = table.place(UNLOCK).center();
+    table.touches(at, 0.5 * HELD);
+    assert!(table.desk.is_locked());
+    table.touches(at, 3.0);
+    assert!(!table.desk.is_locked());
+}
+
+/// A key that is held on the button goes on by one cue, and so does the other button of the mouse by none.
+#[test]
+fn a_key_that_is_held_goes_on_once() {
+    let mut table = Table::of_a_show(EVENING);
+    table.stands(None, Some("1"), false);
+    let enter = Event::Key {
+        key: Key::Enter,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    let mut asked = Vec::new();
+    for _ in 0..40 {
+        table.types(Key::Tab);
+        asked = (0..5)
+            .flat_map(|_| table.frame(vec![enter.clone()]))
+            .collect();
+        table.types(Key::Enter);
+        if asked.contains(&Asked::Line("(Go Evening)".to_string())) {
+            break;
+        }
+    }
+    assert_eq!(lines(&asked), ["(Go Evening)"]);
+    let at = table.place("GO   1  Doors").center();
+    let other = |pressed| Event::PointerButton {
+        pos: at,
+        button: PointerButton::Secondary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    table.frame(vec![Event::PointerMoved(at)]);
+    assert_eq!(table.frame(vec![other(true)]), []);
+    assert_eq!(table.frame(vec![other(false)]), []);
+}
+
+/// Whatever is said below, no button for the show moves, and an error leads nowhere while the text is not there.
+#[test]
+fn no_message_moves_a_button_away() {
+    let mut table = Table::of_a_show(EVENING);
+    table.stands(None, Some("1"), false);
+    let names = ["GO   1  Doors", "2  Storm", PANIC];
+    let before = names.map(|of| table.place(of));
+    let areas = table.areas.text();
+    table.is_told(Told::Refused {
+        line: "(Go Evening)".to_string(),
+        reason: "no reason".to_string(),
+    });
+    let error = |k: u32| Placed {
+        code: UNKNOWN.to_string(),
+        error: true,
+        file: "show.fuga".to_string(),
+        line: k,
+    };
+    table.is_told(Told::Findings((1..9).map(error).collect()));
+    table.settles();
+    assert_eq!(names.map(|of| table.place(of)), before);
+    let at = table.place(UNLOCK).center();
+    for up in 1..20 {
+        table.clicks(Pos2::new(60.0, at.y - 15.0 * up as f32));
+    }
+    assert_eq!(table.areas.text(), areas);
+    // Nor does the button that goes to a cue lie where another cue was.
+    let third = table.place("3").center();
+    table.clicks(table.place("2  Storm").center());
+    table.settles();
+    assert_eq!(table.place("3").center(), third);
+}
+
+/// However many lists there are, one gets to the button of each.
+#[test]
+fn many_lists_scroll() {
+    let list = |k: usize| format!("(Cues L{k} (Cue 1 :set {{w 1.0}}))");
+    let lists: Vec<String> = (0..20).map(list).collect();
+    let program = format!(
+        "(Control w :default 0.0)\n{}\n(control w)",
+        lists.join("\n")
+    );
+    let mut table = Table::of_a_show(&program);
+    let first = table.place("GO L0").center();
+    assert!(table.shows(PANIC));
+    table.frame(vec![Event::PointerMoved(first)]);
+    let wheel = Event::MouseWheel {
+        source: egui::MouseWheelSource::Wheel,
+        unit: egui::MouseWheelUnit::Point,
+        delta: Vec2::new(0.0, -5000.0),
+        phase: egui::TouchPhase::Move,
+        modifiers: Modifiers::NONE,
+    };
+    table.frame(vec![wheel]);
+    for _ in 0..60 {
+        table.frame(Vec::new());
+    }
+    table.settles();
+    let last = table.place("GO L19").center();
+    assert_eq!(lines(&table.clicks(last)), ["(Go L19)"]);
 }

@@ -5,6 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use egui::containers::menu::{MenuButton, MenuConfig};
 use egui::{
@@ -41,7 +42,7 @@ pub const ALONE: Key = Key::F11;
 pub const DARK: &str = "Panic is on: the picture is black, and the program goes on";
 
 /// What stands on the buttons that lead to the view for the show and back.
-pub const SHOW: &str = "show";
+pub const SHOW: &str = "lock for a show";
 pub const UNLOCK: &str = "hold to unlock";
 
 /// What stands before that which a locked desk does not let happen.
@@ -50,8 +51,11 @@ pub const LOCKED: &str = "locked";
 /// What a locked desk says when the window is to close.
 const CLOSES: &str = "closing the window, which ends the show. Close it once more to do so";
 
-/// How long the desk says that something is locked, in seconds.
-const SAID: f64 = 6.0;
+/// How long the desk says that something is locked.
+const SAID: Duration = Duration::from_secs(6);
+
+/// Who wants to close the window twice within this time is in a hurry, or holds a key, and has not read it yet.
+const HURRY: Duration = Duration::from_secs(1);
 
 /// How wide the cues are at first in the view for the show, in points.
 const CUES: f32 = 400.0;
@@ -197,8 +201,8 @@ pub struct Desk {
     /// Whether one plays the show and nothing can be changed.
     is_locked: bool,
     unlocks: Hold,
-    /// What is locked, as someone has just wanted it, and until when that is said; none before one could see it.
-    refuses: Option<(&'static str, Option<f64>)>,
+    /// What is locked, and when someone wanted it last.
+    refuses: Option<(&'static str, Instant)>,
     elsewhere: Elsewhere,
     rate: Rate,
 }
@@ -428,7 +432,7 @@ impl Desk {
     /// Whether this may happen, which would change or end the show. Where it is locked, the desk says so.
     pub fn allows(&mut self, what: &'static str) -> bool {
         if self.is_locked {
-            self.refuses = Some((what, None));
+            self.refuses = Some((what, Instant::now()));
         }
         !self.is_locked
     }
@@ -547,17 +551,23 @@ impl Desk {
         self.text.unsent()
     }
 
-    /// Whether the window can close. Where something is typed and not sent, or the desk is locked, it says so where one
-    /// sees it, and closes when one wants that once more.
-    pub fn lets_go(&mut self) -> bool {
-        let is_said = self.refuses.is_some_and(|of| of.0 == CLOSES);
-        if !is_said && !self.allows(CLOSES) {
-            self.is_alone = false;
-            return false;
+    /// Whether the window can close, as someone wants it now. Where something is typed and not sent, or the desk is locked, it
+    /// says so where one sees it, and closes when one wants that once more.
+    pub fn lets_go(&mut self, now: Instant) -> bool {
+        if !self.is_locked {
+            let lets_go = self.text.lets_go();
+            self.is_alone &= lets_go;
+            return lets_go;
         }
-        let lets_go = self.text.lets_go();
-        self.is_alone &= lets_go;
-        lets_go
+        let before = self.refuses.filter(|of| of.0 == CLOSES);
+        let before = before.map(|of| now.saturating_duration_since(of.1));
+        let lets_go = before.is_some_and(|of| (HURRY..SAID).contains(&of));
+        if !lets_go {
+            // The picture stays alone where it is so: whoever sees it is not to see the desk.
+            self.refuses = Some((CLOSES, now));
+        }
+        // What is typed and not sent is said with it.
+        self.text.lets_go() && lets_go
     }
 
     /// Whether nothing is to be seen but the picture, on the whole screen (ADR-0155 sentence 2).
@@ -578,6 +588,7 @@ impl Desk {
             self.sheet.runs(latest.seen.clone());
             self.cues.stand(&latest.seen.cues);
         }
+        self.cues.sees(latest.number);
         self.latest = Some(Seen {
             number: latest.number,
             late: latest.late,
@@ -672,8 +683,9 @@ impl Desk {
     fn is_told(&mut self, told: Told) {
         match told {
             Told::Findings(findings) => self.findings = findings,
-            Told::Took { line, .. } => {
+            Told::Took { line, after, .. } => {
                 self.is_judged(&line);
+                self.cues.took(&line, after);
                 self.refused = None;
                 // What the engine has counts, also where the line was sent before the program was another one.
                 for fader in &mut self.faders {
@@ -688,6 +700,7 @@ impl Desk {
             }
             Told::Refused { line, reason } => {
                 self.is_judged(&line);
+                self.cues.refused(&line);
                 self.refused = Some(format!("refused  {line}: {reason}"));
             }
             Told::Swapped {
@@ -805,6 +818,11 @@ impl Desk {
             ui.ctx().set_cursor_icon(CursorIcon::None);
             return asked;
         }
+        if self.is_locked {
+            // It takes the whole height, so that nothing that is said below moves a button away under the finger.
+            let of_cues = egui::Panel::right("cues").default_size(CUES);
+            of_cues.show(ui, |ui| self.goes(ui, &mut asked));
+        }
         egui::Panel::bottom("says").show(ui, |ui| self.says(areas, ui, &mut asked));
         if self.is_locked {
             self.plays(ui, &mut asked);
@@ -901,11 +919,9 @@ impl Desk {
         }
     }
 
-    /// The view for the show: the picture with the Controls below it, and beside them the cues and `Panic`. There is nothing
-    /// in it with which one changes the program.
+    /// The view for the show beside the cues and `Panic`: the picture with the Controls below it. There is nothing in it with
+    /// which one changes the program.
     fn plays(&mut self, ui: &mut Ui, asked: &mut Vec<Asked>) {
-        let of_cues = egui::Panel::right("cues").default_size(CUES);
-        of_cues.show(ui, |ui| self.goes(ui, asked));
         if !(self.faders.is_empty() && self.triggers.is_empty()) {
             let height = 0.35 * ui.available_height();
             let of_controls = egui::Panel::bottom("controls").default_size(height);
@@ -982,14 +998,15 @@ impl Desk {
         if self.is_dark() && !self.is_locked {
             ui.colored_label(red, DARK);
         }
-        if let Some((what, until)) = &mut self.refuses {
-            let now = ui.input(|of| of.time);
-            let until = *until.get_or_insert(now + SAID);
-            ui.colored_label(yellow, format!("{LOCKED}: {what}"));
-            ui.ctx()
-                .request_repaint_after_secs((until - now).max(0.0) as f32);
-            if now >= until || !self.is_locked {
-                self.refuses = None;
+        if let Some((what, at)) = self.refuses {
+            match SAID.checked_sub(at.elapsed()).filter(|_| self.is_locked) {
+                Some(left) => {
+                    ui.colored_label(yellow, format!("{LOCKED}: {what}"));
+                    let unsent = self.text.warns().filter(|_| what == CLOSES);
+                    unsent.map(|of| ui.colored_label(yellow, of));
+                    ui.ctx().request_repaint_after(left);
+                }
+                None => self.refuses = None,
             }
         }
         if self.thrown().has_a_grid() {
@@ -1064,7 +1081,8 @@ impl Desk {
                 }
             }
         });
-        if let Some((file, line)) = goes {
+        // The areas stay as they are while nobody sees them.
+        if let Some((file, line)) = goes.filter(|_| !self.is_locked) {
             self.text.goes_to(file, line);
             areas.brings(Area::Text);
         }

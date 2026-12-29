@@ -257,24 +257,28 @@ left of what it says, where there was no text yet, that lies behind the graph, w
 picture, and where there were no cues or no log, those lie behind the Controls.
 
 **The cues** stand below each other as in the text, each with its name, its title and how long it fades. The active one is
-marked "now", and while its values are on their way a bar says how far they are; "next" marks the one that the next `Go`
-brings (CUE-14, CUE-15), also after a new version has taken a cue away (CUE-54). The big button beside `Panic` says that
-one, too, and sends `(Go l)` as soon as it is pressed, not when it is let go of. Behind the last cue it does nothing
-(CUE-17). To reach another cue (CUE-16), one clicks it and then the button "go to 4 now" that comes with it, so a click on
-the list alone changes nothing. What stands there comes from the tick whose picture one sees.
+marked "now", and a bar says how much of its fade is over since the `Go`; what a new version changes about the active cue
+moves in the time of its `:update-fade`, and no bar says so. "next" marks the cue that the next `Go` brings (CUE-14,
+CUE-15), also after a new version has taken a cue away (CUE-54). The big button above says that one, too, and sends
+`(Go l)` as soon as it is pressed, not when it is let go of. Behind the last cue it does nothing (CUE-17). To reach another
+cue (CUE-16), one clicks it and then the button that comes below the list, such as "go to 4  Morning now", so a click on the
+list alone changes nothing. What stands there comes from the tick whose picture one sees.
 
 **PANIC** makes the picture black and the sound silent at the first press (CUE-46, CUE-47), in every program, also in one
 without `Bindings`. As a second `(Panic)` would end it (CUE-48), the button then has other words and has to be held for 0.8
-seconds, so that who presses twice in a hurry stays in the dark. The next tick takes it, as it takes every line, so it
-does nothing to a program that hangs or has ended.
+seconds. The next tick takes it, as it takes every line: in a program that hangs nothing happens until it goes on, and the
+button says so and sends no second one meanwhile, however often one presses.
 
-**The view for the show**, behind the button "show" in the lowest line, holds only what one plays with: the picture, the
-Controls below it, and at the right the cues and PANIC. The window is locked then. There is no graph, no text and no
-mapping, and no way to another program, and below stands only what is broken or gone; a file that is dropped on it is not taken, F11, Escape and closing do nothing to
-a projector, and the window itself closes only when one wants it a second time within six seconds. A line below says what
-was not done. Where the picture fills the screen, F11 leaves that and Escape does not. The areas are as before when one leaves that view, for which one holds "hold to unlock" just as long. With
-`--mode show` and `--mode installation` the window begins in it, and the lowest line says the mode in every one. What the
-engine takes from elsewhere, as a new version from an editor or a line, it takes as before: the lock is one of this window.
+**The view for the show**, behind the button "lock for a show" in the lowest line, holds only what one plays with: the
+picture, the Controls below it, and at the right the cues and PANIC, which nothing that is said moves away. The window is
+locked then. There is no graph, no text and no mapping, no way to another program, and below stands only what is broken or
+gone. A file that is dropped on it is not taken; F11, Escape and closing do nothing to a projector; and the window itself
+closes only when one wants it a second time, between one and six seconds after the first. A line below says what was not
+done. Where the picture fills the screen, F11 leaves that and nothing else does. The areas are as before when one leaves
+that view, for which one holds "hold to unlock" just as long. With `--mode show` and `--mode installation` the window
+begins in it, and the lowest line says the mode in every one. The lock is one of this window: a new version from an editor
+and a line from elsewhere are taken as before, and with macOS Cmd+Q ends everything unasked. While one finger moves a
+Control, a second one presses nothing, as egui hears only the first.
 
 **F11** makes the picture fill the screen on which the window is, without the pointer, and F11 brings everything back to
 where it was; Escape does the latter too, unless the program takes that key. There the picture lies as the mapping says,
