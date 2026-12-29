@@ -152,3 +152,17 @@ def positive(text, zero=False):
 (defisland uhr :tick 120 :max-catchup 0.0 :out [(n Int :init 0)] (send 3 -> n))
 (port uhr n)
 ```
+
+Kommt der zweite Swap erst nach der Lücke, steht alles fest. `uhr` steht hier von 42 bis 70 Millisekunden, der erste Swap kommt bei 67, der zweite bei 83. Er wird abgelehnt, denn `main` hat da schon ihren Zähler:
+
+```fuga clean value=0,1,1,1,11,21,31,42
+(defisland uhr :tick 20 :out [(n Int :init 0)] (send 1 -> n))
+(port uhr n)
+;; @ 5 uhr :stands 0.028
+;; === swap 4
+(defisland uhr :tick 20 :out [(n Int :init 0)] (send 2 -> n))
+(let [z (+ (prev z 0) 1)] (+ (* 10 z) (port uhr n)))
+;; === swap 5
+(defisland uhr :tick 20 :out [(n Int :init 0)] (send 3 -> n))
+(port uhr n)
+```

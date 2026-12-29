@@ -52,6 +52,20 @@ Das gilt auch, wo `main` davor stand und weniger Ticks gerechnet hat, als die Tr
 (let [b (+ (prev b 0) 1)] (* 100 b))
 ```
 
+Und wenn eine Fassung, die noch in denselben Stillstand fällt, nicht einmal zu lesen ist, steht der Befund davor trotzdem da ([[SWAP-52]]):
+
+```fuga finding=W-SWAP-01@6,E-READ-01@9
+(let [a (+ (prev a 0) 1)] a)
+;; @ 1 :stands 0.1
+;; === swap 2
+(let [a (+ (prev a 0) 1)] (* 10 a))
+;; === swap 3
+(Moved [main aa] [main a])
+(let [a (+ (prev a 0) 1)] (* 10 a))
+;; === swap 4
+(let [a (+ 1
+```
+
 In der ersten Fassung eines Programms meldet ihn niemand; der Prüfer sieht einer einzelnen Fassung nicht an, ob sie auf eine andere folgt ([[SWAP-35]]).
 
 Hat eine spätere Fassung einen Fehler, sagt `check` trotzdem, was davor keine Wirkung hatte ([[SWAP-52]]):

@@ -145,6 +145,23 @@ Fallen mehrere Swaps in eine Lücke, gilt das über alle Fassungen. `uhr` steht 
 (port uhr n)
 ```
 
+Es zählt der erste Tick danach, gleich aus welcher Fassung. Kommt hier die seltene als dritte, dann hat die zweite schon die Ticks bei 33 und 42 fällig, und der bei 25 fällt wieder aus. Der letzte fällige ist der bei 42, denn der nächste kommt erst bei 100:
+
+```fuga clean value=0,1,1,1,2,2,2,3
+(defisland uhr :tick 120 :max-catchup 0.0 :out [(n Int :init 0)]
+  (let [n (+ (prev n 0) 1)] (send n -> n)))
+(port uhr n)
+;; @ 1 uhr :stands 0.05
+;; === swap 2
+(defisland uhr :tick 120 :max-catchup 0.0 :out [(n Int :init 0)]
+  (let [n (+ (prev n 0) 1)] (send n -> n)))
+(port uhr n)
+;; === swap 3
+(defisland uhr :tick 10 :max-catchup 0.0 :out [(n Int :init 0)]
+  (let [n (+ (prev n 0) 1)] (send n -> n)))
+(port uhr n)
+```
+
 Beginnt statt des Swaps ein Neustart mit einem neuen Programm, ist es ebenso, und er fragt nicht nach einem Zustand, den er ohnehin fallen lässt ([[STORE-29]]). Der letzte Tick vor dem Neustart bei 67 ist der bei 58; `main` liest danach, was er gespeichert hat:
 
 ```fuga clean value=0,8,8,8,58,58
