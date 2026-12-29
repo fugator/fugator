@@ -9,11 +9,15 @@ use std::thread::JoinHandle;
 use super::request::Given;
 use super::{in_brief, named};
 use crate::Size;
-use crate::command::{Changed, Keep, Opened, Performance, State, Taken, Told, computes, perform};
+use crate::command::{
+    Changed, Keep, Opened, Performance, State, Taken, Told, Watches, computes, perform_and_look,
+};
 use crate::files::{Record, as_recorded};
 use crate::json::Json;
 use crate::picture::Picture;
+use crate::play::Seen;
 use crate::project::Project;
+use crate::sight::{Question, Sight};
 
 /// What has been told of it, as far as someone may still ask for it.
 #[derive(Debug, Default)]
@@ -87,6 +91,8 @@ pub(super) struct Performing {
     /// Where the recording goes.
     record: Option<PathBuf>,
     shared: Arc<Shared>,
+    /// What there is to see of its expressions, once someone asks.
+    sight: Arc<Sight>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -102,6 +108,8 @@ impl Performing {
         let recorded = record.as_ref().map(|record| record.to().to_path_buf());
         let shared = Arc::new(Shared::default());
         let ending = Ending(Arc::clone(&shared));
+        let sight = Arc::new(Sight::default());
+        let seen = Arc::clone(&sight);
         let thread = std::thread::spawn(move || {
             let shared = &ending.0;
             let performance = Performance {
@@ -123,6 +131,11 @@ impl Performing {
                 let lost = lost.transpose()?.flatten();
                 if let Told::Tick { shown, .. } = &mut of {
                     shown.hide_no_raster();
+                }
+                match &of {
+                    Told::Begins => seen.has(Some(&project)),
+                    Told::Swapped { project, .. } => seen.has(Some(project)),
+                    _ => {}
                 }
                 let mut is_to_end = false;
                 shared.change(|known| {
@@ -154,8 +167,17 @@ impl Performing {
                 }
             };
             let device = computes(&mut device);
-            let keep = Some(&mut keep as Keep<'_>);
-            let ended = perform(&project, &performance, device, in_brief, keep, &mut hear);
+            let mut look = |of: Seen| seen.sees(&of);
+            let watches = Watches {
+                keep: Some(&mut keep as Keep<'_>),
+                look: Some(&mut look),
+                values: Some(seen.values()),
+                costs: Some(seen.costs()),
+                ..Watches::default()
+            };
+            let ended =
+                perform_and_look(&project, &performance, device, in_brief, watches, &mut hear);
+            seen.has(None);
             shared.change(|known| {
                 let ended = if known.is_to_end { Ok(()) } else { ended };
                 known.ended = Some(ended);
@@ -166,6 +188,7 @@ impl Performing {
             changes,
             record: recorded,
             shared,
+            sight,
             thread: Some(thread),
         }
     }
@@ -234,6 +257,15 @@ impl Performing {
         entries.extend(known.beside_the_ticks());
         let given = known.given(entries);
         Given { pictures, ..given }
+    }
+
+    /// What its expressions give and what they cost.
+    pub(super) fn asked(&self, question: &Question) -> Result<Given, String> {
+        let data = self.sight.asked(question)?;
+        Ok(Given {
+            data,
+            pictures: Vec::new(),
+        })
     }
 
     pub(super) fn stop(&mut self) {

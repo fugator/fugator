@@ -107,6 +107,7 @@ mod serial;
 mod session;
 mod shelf;
 pub mod shown;
+pub mod sight;
 mod sign;
 mod sound;
 mod source;

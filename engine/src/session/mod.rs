@@ -19,6 +19,7 @@ mod live;
 mod swap;
 
 use std::ops::ControlFlow;
+use std::time::Instant;
 
 use crate::block::{Kind, Stage};
 use crate::check::Checked;
@@ -106,9 +107,9 @@ struct Running {
     glances: Option<Glances>,
     /// Whether its next tick is looked at.
     is_looked_at: bool,
-    /// What its expressions cost, as long as someone asks, and before which tick of `show` none is measured again.
+    /// What its expressions cost, as long as someone asks, and from which tick of `show` on, or from when, the next one is measured.
     costs: Option<Costs>,
-    is_measured_from: u64,
+    is_measured_from: (u64, Instant),
 }
 
 impl Running {
@@ -294,7 +295,7 @@ impl Session {
             glances: None,
             is_looked_at: false,
             costs: None,
-            is_measured_from: 0,
+            is_measured_from: (0, Instant::now()),
         };
         let mut running = vec![main];
         for (index, island) in scoped.outside.islands.iter().enumerate() {
@@ -316,7 +317,7 @@ impl Session {
                 glances: None,
                 is_looked_at: false,
                 costs: None,
-                is_measured_from: 0,
+                is_measured_from: (0, Instant::now()),
             });
         }
         running.sort_by(|a, b| a.name.cmp(&b.name));

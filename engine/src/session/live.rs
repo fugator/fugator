@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::ops::ControlFlow;
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::{Duration, Instant};
 
 use super::beside::Beside;
 use super::leaves::Leaves;
@@ -47,6 +48,9 @@ const BETWEEN_COSTS: u64 = 60;
 /// change, so that what comes back every few ticks is not met each time or never.
 const BETWEEN_MEASURED: u64 = 11;
 const MORE_BETWEEN: u64 = 17;
+
+/// After how long it measures the next tick, and says what is known, where the ticks take so long that those take longer.
+const LONGEST_BETWEEN: Duration = Duration::from_secs(1);
 
 /// An island that ticks more often in a second than this has no time for anyone who looks at its expressions.
 const TOO_QUICK: i128 = 1000;
@@ -452,6 +456,7 @@ fn plays<'s, 'v: 's, 'l: 's>(
     let (mut values, mut anew_from) = (Arc::default(), 0);
     // What they cost, as someone has seen it last, from which tick on that is told anew, and where they stand in the text.
     let (mut costs, mut told_from, mut stand) = (None, 0, None);
+    let mut told_at = Instant::now();
     let mut k = 0;
     while let Some(come) = host.comes_in(k) {
         let watching = match (host.looks() && host.watches(), host.mode()) {
@@ -464,6 +469,7 @@ fn plays<'s, 'v: 's, 'l: 's>(
         session.is_measured(is_measured, k, by.again());
         if !is_measured {
             (costs, told_from) = (None, k + BETWEEN_COSTS);
+            told_at = Instant::now();
         }
         let incoming = with_loaded(std::mem::take(&mut loaded), come);
         let end = Clock::SHOW.begins(from + k + 1);
@@ -572,13 +578,12 @@ fn plays<'s, 'v: 's, 'l: 's>(
         if host.keeps_snapshots() {
             leaves.tell(host, (&mut session, &version), &kept, done);
         }
-        if is_measured && k >= told_from {
+        if is_measured && (k >= told_from || told_at.elapsed() >= LONGEST_BETWEEN) {
             let stand = stand.get_or_insert_with(|| version.stands());
-            costs = session
-                .costs(stand, by.tells_time())
-                .map(Arc::new)
-                .or(costs);
-            told_from = k + BETWEEN_COSTS;
+            if let Some(told) = session.costs(stand, by.tells_time()) {
+                (costs, told_from) = (Some(Arc::new(told)), k + BETWEEN_COSTS);
+                told_at = Instant::now();
+            }
         }
         if !ticks.is_empty() && host.looks() {
             if k >= anew_from {
@@ -824,10 +829,10 @@ impl Session {
             self.running.iter_mut().for_each(|of| of.costs = None);
             return;
         }
-        let timed = by.timed();
+        let (timed, now) = (by.timed(), Instant::now());
         for (number, island) in (0..).zip(&mut self.running) {
             let costs = island.costs.get_or_insert_with(|| {
-                island.is_measured_from = k + BETWEEN_MEASURED;
+                island.is_measured_from = (k + BETWEEN_MEASURED, now + LONGEST_BETWEEN);
                 Costs::new()
             });
             if !timed.is_empty() {
@@ -835,10 +840,12 @@ impl Session {
             }
             if costs.is_on() && costs.has_measured() {
                 let any = (k + number).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 33;
-                island.is_measured_from = k + BETWEEN_MEASURED + any % MORE_BETWEEN;
+                let next = k + BETWEEN_MEASURED + any % MORE_BETWEEN;
+                island.is_measured_from = (next, now + LONGEST_BETWEEN);
                 costs.measures(false);
-            } else if !costs.is_on() && k >= island.is_measured_from {
-                costs.measures(true);
+            } else if !costs.is_on() {
+                let (from, at) = island.is_measured_from;
+                costs.measures(k >= from || now >= at);
             }
         }
     }
