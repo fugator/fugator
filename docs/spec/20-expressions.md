@@ -27,6 +27,11 @@ class Binding:
     index: int            # position among the names of that form
 
 
+def bound_as(name, place, index):
+    """The binding of a name that stands in the program; one with a prefix is not the name behind it (MOD-24)."""
+    return Binding(as_code(name), name.line, place, index)
+
+
 @dataclass(eq=False)
 class Use:
     name: str
