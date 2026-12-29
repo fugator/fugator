@@ -379,7 +379,7 @@ def traced(node, calls, side, read=lambda node: node):
     head = isinstance(node, Seq) and built_in(node, side.facts)
     if head in OPERATORS:
         return f"({' '.join([head] + [traced(n, calls, side, read) for n in node.items[1:]])})"
-    return ' '.join([UNTRACED] + [text_of(read(n)) for n in [*depended(node, side).values(), *(side.nodes[c] for c in calls)]])
+    return ' '.join([UNTRACED] + [as_code(read(n)) for n in [*depended(node, side).values(), *(side.nodes[c] for c in calls)]])
 
 
 def passed_on(node, side):
