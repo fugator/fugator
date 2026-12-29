@@ -133,6 +133,10 @@ Hat neben dem Loch ein anderer Weg keinen Warteschritt, bleibt der Fehler, was a
 ```
 
 ```fuga finding=E-ABLAUF-02@1 unfinished=1
+(sequence (repeat (if false _ (nothing))))
+```
+
+```fuga finding=E-ABLAUF-02@1 unfinished=1
 (sequence (repeat (let [x 1] (if false _ (nothing)))))
 ```
 
