@@ -363,7 +363,7 @@ fn of_the_rasters(
     let each = pairs.all().map(|(k, there)| {
         let raster = &rasters[k];
         let texels = raster.texels();
-        if !has_one(how, texels, None) {
+        if !lies_in(how, raster) {
             return raster.clone();
         }
         let other = other.zip(there).map(|(of, there)| &of[there]);
@@ -444,8 +444,7 @@ fn has_one(how: How, data: &Data, lanes: Option<&[usize]>) -> bool {
         Data::Raster(of) => {
             let mut met = HashSet::new();
             let mut is_one = |raster: &Raster| {
-                let texels = raster.texels();
-                met.insert(std::ptr::from_ref(texels)) && has_one(how, texels, None)
+                met.insert(std::ptr::from_ref(raster.texels())) && lies_in(how, raster)
             };
             match lanes {
                 Some(lanes) => lanes.iter().any(|&lane| is_one(&of[lane])),
@@ -455,6 +454,13 @@ fn has_one(how: How, data: &Data, lanes: Option<&[usize]>) -> bool {
         // What lies on a device is finite: there the engine stops at any other number (#657).
         _ => false,
     }
+}
+
+/// Whether one lies in a raster. A body asks this of the same raster for each part of its texels, so that what is finite
+/// throughout is looked at once: there no part was `never` finite either, as that is a NaN.
+fn lies_in(how: How, raster: &Raster) -> bool {
+    !raster.is_finite(|whole| !has_one(How::Taken, whole, None))
+        && has_one(how, raster.texels(), None)
 }
 
 /// So many numbers are looked at in one go.
@@ -584,7 +590,18 @@ pub(super) fn shown(held: Data, new: &Column) -> Data {
 
 /// These values as a start value beside a guard: the neutral value for each part that is not finite.
 pub(super) fn as_a_start(start: &Data) -> Data {
-    settled(as_the_first(start.clone()))
+    let anew = |start: &Data| settled(as_the_first(start.clone()));
+    match start {
+        // A body asks this for each part of its texels, and always of the same raster.
+        Data::Raster(of) => {
+            let each = of.iter().map(|raster| match lies_in(How::Taken, raster) {
+                true => raster.as_a_start(anew),
+                false => raster.clone(),
+            });
+            Data::Raster(each.collect())
+        }
+        _ => anew(start),
+    }
 }
 
 /// The same for a value outside of the walk.

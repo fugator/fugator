@@ -115,6 +115,39 @@ fn what_was_never_finite_comes_from_the_start_value() {
     ]);
 }
 
+/// FINITE-15, PREV-02: the texels of a raster begin with what its start value is, in every part of them. What else reads
+/// that raster still sees what it is.
+#[test]
+fn a_raster_begins_with_its_start_value() {
+    let of = |start: &str, read: &str, before: &str| {
+        format!(
+            "(let [still (generate (rel 10.0) (fn [p] {start}))
+                   r (generate (rel 10.0) (fn [p] (+ (* 0.5 (texel (prev r {read}) p.px)) (float p.px.x))))]
+               [r (generate (rel 10.0) (fn [p] {before}))])"
+        )
+    };
+    let is_bad = "(= (mod p.px.x 7) 3)";
+    let [bad, good] = ["BAD", "0.0"].map(|x| format!("(if {is_bad} {x} p.uv.y)"));
+    let parts = |x: &str| format!("(vec2 {x} BAD)");
+    let pairs = [
+        (
+            of(&bad, "still", "(texel still p.px)"),
+            of(&good, "still", &bad),
+        ),
+        (
+            of(&parts("p.uv.x"), "still.x", "(texel still.y p.px)"),
+            of("p.uv.x", "still", "BAD"),
+        ),
+        (
+            of(&parts("p.uv.x"), "still.y", "(texel still.x p.px)"),
+            of("p.uv.x", "(fill (rel 10.0) 0.0)", "(texel still p.px)"),
+        ),
+    ];
+    for (one, other) in &pairs {
+        alike(&[(one, other)]);
+    }
+}
+
 /// STATE-24, STATE-28, STATE-29, STATE-42, STATE-43, STATE-46, EVERY-02, HOLD-WHEN: what holds something for another tick
 /// takes it as a cell does.
 #[test]
