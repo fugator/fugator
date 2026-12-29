@@ -44,6 +44,18 @@ Ein Zähler, der bei 60 Bildern nach einer Sekunde auf 60 steht, steht hier auf 
 ;; @ 0 wand :shows 50
 ```
 
+Sagt ein `output`, wie sein Bild auf den Ausgang passt ([[RASTER-27]]), zählt es wie jedes andere, hier wieder `wand`:
+
+```fuga clean value=0,1,2
+(Venue Foyer (Output boden :display 2) (Output wand :display 1))
+(defop schwarz [] -> (Texture Color) (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
+(output wand (schwarz) :fit :cover)
+(output boden (schwarz))
+(round-int (* 50.0 (seconds now)))
+;; @ 0 boden :shows 144
+;; @ 0 wand :shows 50
+```
+
 Ohne `Venue` ist es der Ausgang `main`:
 
 ```fuga clean value=0,1,2
@@ -70,7 +82,7 @@ def first_output(trees):
     bodies, found, met = {d.items[1].text: d for d in definitions(trees, 'defop')}, [], list(expressions(trees))
     for tree in met:                                      # it grows on the way
         for n in inside(tree):
-            if is_call(n) and n.items[0].text == 'output' and len(n.items) == 3 and text_of(n.items[1]) in shown:
+            if is_call(n) and n.items[0].text == 'output' and len(n.items) in (3, 5) and text_of(n.items[1]) in shown:
                 found.append(n)
             if is_name(n) and n.text in bodies:
                 met.append(bodies.pop(n.text))

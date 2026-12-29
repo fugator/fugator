@@ -51,6 +51,25 @@ Steht dort etwas anderes als eine positive Zahl, oder steht `:rate` an einem and
 (output boden (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
 ```
 
+Mit `:fit` am ersten `output` ([[RASTER-27]]) ist es ebenso; `:rate` gehört dann weiter an `wand` und nicht an `boden`:
+
+```fuga finding=E-GERAET-02@3
+(Venue Foyer
+  (Output wand :display 1)
+  (Output boden :display 2 :rate 30))
+(output wand (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))) :fit :cover)
+(output boden (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
+```
+
+```fuga clean value=0,1,2
+(Venue Foyer
+  (Output wand :display 1 :rate 30)
+  (Output boden :display 2))
+(output wand (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))) :fit :cover)
+(output boden (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
+(round-int (* 30.0 (seconds now)))
+```
+
 Schreibt `main` noch an gar keinen, ist nichts falsch: Wer mit der `Venue` beginnt, hat das `output` noch vor sich. Bis dahin rechnet `main` mit 60 ([[LAG-21]]):
 
 ```fuga clean value=0,1,2
