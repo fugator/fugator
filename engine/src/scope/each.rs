@@ -157,8 +157,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                     ..
                 } => self.out.bindings[self.out.uses[*used].binding].form() + 1,
                 Role::Prev { .. } if self.out.unbound.contains(&id) => 0,
-                Role::Prev { .. } | Role::EveryWhen { .. } | Role::Entered { .. } => usize::MAX,
-                role if role.cells() > 0 => usize::MAX,
+                role if role.is_state(self.tree) => usize::MAX,
                 Role::Call { defop, .. } | Role::Bare { defop, .. } => {
                     let defop = &self.out.defops[*defop];
                     if defop.stateful || defop.reads {

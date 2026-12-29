@@ -9,6 +9,7 @@ use super::collections::is_of_collections;
 use super::matching::{branches_of_a_match, fading_of};
 use super::names::circles;
 use super::rates::something_ticks;
+use super::unknown;
 use super::{GpuBody, Hole, MANY_FINDINGS, Role, Scoped};
 use crate::check::Ways;
 use crate::collection::Operation;
@@ -74,16 +75,20 @@ const NO: Stands = 2;
 /// Only an instance knows it.
 const UNKNOWN: Stands = 4;
 
-/// Whether the text describes what a call with this head computes, also where it is not written as it must be (FIND-09). It
-/// does not of a type, of a declaration and of a name that has a value.
+/// Whether the text describes what a call with this head computes, also where it is not written as it must be (FIND-09): of
+/// a declaration, that it computes nothing. It does not of a type and of a name that has a value.
 fn is_of_an_expression(head: &str) -> bool {
     let is_none = matches!(
         head,
         "frame" | "now" | "tick-dt" | "tick-rate" | "wall-clock"
     );
-    module::is_given(head)
-        && !is_none
-        && (matches!(head, "Some" | "None") || !leaf::begins_with_a_capital(head))
+    let computes = matches!(head, "Some" | "None") || !leaf::begins_with_a_capital(head);
+    is_declared(head) || module::is_given(head) && !is_none && computes
+}
+
+/// Whether a call with this head is a declaration, wherever it stands.
+fn is_declared(head: &str) -> bool {
+    matches!(head, "Pen" | "Stored" | "Timeline") || unknown::is_declared(head)
 }
 
 /// Where each function is named: a `defop` by its name, the `fn` that a `let` binds by the bound name, any other
@@ -500,6 +505,7 @@ impl<'x, 'a> Small<'x, 'a> {
                 }
             };
             let is_a_form = self.is_a_loop(id);
+            within.misses |= self.comes_back_by_a_value(id)?;
             let (of, computed) = match self.size_of(id)? {
                 Size::Small => continue,
                 Size::NotSmall => return Ok(true),
@@ -591,6 +597,9 @@ impl<'x, 'a> Small<'x, 'a> {
             }
             _ if self.out.mixes(self.tree, id) => return self.size_of_a_method(id),
             Role::Call { .. } | Role::Apply(_) => self.function_named(id)?,
+            Role::Hole { .. } if self.tree.head(id).is_some_and(is_declared) => {
+                return Ok(Size::Small);
+            }
             // Which function it is that is wrong, nobody says.
             Role::Hole { of, .. }
                 if !matches!(of, Hole::Builder | Hole::Case) && self.tree.leaf(id).is_none() =>
@@ -613,7 +622,10 @@ impl<'x, 'a> Small<'x, 'a> {
         };
         Ok(match &self.out.roles[function] {
             Role::Fn { body, .. } => Size::OfTheBody(function, body),
-            Role::Defop(defop) if !self.is_recursive(function)? => {
+            Role::Defop(defop)
+                if matches!(self.out.roles[id], Role::Apply(_))
+                    || !self.is_recursive(function)? =>
+            {
                 Size::OfTheBody(function, &self.out.defops[*defop].body)
             }
             Role::Hole { .. } => self.size_of_an_unread(function)?,
@@ -906,6 +918,12 @@ impl<'x, 'a> Small<'x, 'a> {
         body.map_or(Ok(true), |body| self.look(&body, Some(id)))
     }
 
+    /// Whether a part of this form is a name that two definitions define and that the model follows to one of them.
+    pub(super) fn is_beside_one_of_two(&self, id: usize) -> bool {
+        let mut parts = self.tree.children(id).iter();
+        parts.any(|&part| !self.out.followed_by_the_model(part).is_empty())
+    }
+
     /// The expressions of the branches of a `match` or an `xfade`.
     fn expressions_of(&self, branches: &[usize]) -> Vec<usize> {
         let branches = branches.iter();
@@ -978,14 +996,30 @@ impl<'x, 'a> Small<'x, 'a> {
             _ if is_in_a_body() => return Err(GPU_WORK),
             _ => return Ok(None),
         };
-        if let Role::Bare { .. } | Role::Name(_) = &self.out.roles[delegate] {
-            // Nor is an operator that comes back to itself (INCR-18).
-            let function = self.function_named(delegate)?;
-            if self.is_recursive(function)? {
-                return Ok(None);
-            }
-        }
         self.computed_by(delegate).map(Some)
+    }
+
+    /// Whether an operator that comes back to itself is called here as the value of a name, or by a form that gets it. That is
+    /// not small (INCR-18), but the model finds it only where the body of the operator shows it, not by a default ([`Within::misses`]).
+    fn comes_back_by_a_value(&self, id: usize) -> Result<bool, &'static str> {
+        let named = match &self.out.roles[id] {
+            Role::Apply(_) => id,
+            Role::Generate { delegate, .. } => *delegate,
+            Role::Operation { args, .. } => match args.last() {
+                Some(&delegate) => delegate,
+                None => return Ok(false),
+            },
+            _ => return Ok(false),
+        };
+        let is_a_value = matches!(
+            self.out.roles[named],
+            Role::Apply(_) | Role::Bare { .. } | Role::Name(_)
+        );
+        let function = is_a_value.then(|| self.function_named(named));
+        match function {
+            Some(Ok(function)) => self.is_recursive(function),
+            _ => Ok(false),
+        }
     }
 
     /// Whether something that is not small stands in this function, which native code calls for each element (INCR-31).

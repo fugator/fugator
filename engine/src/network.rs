@@ -6,6 +6,7 @@
 //! program goes on without it (DEVICE-60). Over a swap one stays open whose declaration opens the same
 //! (DEVICE-54).
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{BuildHasher, RandomState};
 use std::io::{self, ErrorKind};
@@ -17,9 +18,11 @@ use crate::command::{State, Told, in_part};
 use crate::dmx::{Levels, Protocol, Sender, Universe};
 use crate::inlet::Ears;
 use crate::keys::{Held, Stroke};
+use crate::last::Beside;
 use crate::leaf::text_of;
 use crate::light::Falls;
 use crate::message::written;
+use crate::named::Named;
 use crate::nodes::{ASKS, Nodes, Ports};
 use crate::osc::{self, Argument, Message};
 use crate::play::{Incoming, Peripheral, Sent};
@@ -68,6 +71,8 @@ pub(crate) struct Network {
     untold: Vec<Told>,
     /// Whether a program performs, which hears that.
     performs: bool,
+    /// Who sends the last light where all of this is broken off: from the first light on, if there can be someone.
+    beside: OnceCell<Option<Beside>>,
 }
 
 /// The light, as the program gave it last.
@@ -93,6 +98,16 @@ impl Light {
         let mut levels = *self.levels.get(device)?;
         for (of, since) in self.falls.iter().filter(|(of, _)| of.device == device) {
             of.stand(now.saturating_sub(*since), &mut levels);
+        }
+        Some(levels)
+    }
+
+    /// Where they stand once nobody sends to them any more: a lamp with a chain at its last step, and one without at what
+    /// came last (FALLBACK-19).
+    fn last_levels(&self, device: &str) -> Option<Levels> {
+        let mut levels = *self.levels.get(device)?;
+        for (of, _) in self.falls.iter().filter(|(of, _)| of.device == device) {
+            of.end(&mut levels);
         }
         Some(levels)
     }
@@ -132,8 +147,8 @@ enum Plan {
     Messages(SocketAddrV4),
     /// Light goes out to there. The packets are counted on when the device is opened again.
     Light(Box<Universe>, To),
-    /// Lines of text come in and go out at the serial port of this name, so many bits a second.
-    Serial(String, u32),
+    /// Lines of text come in and go out at the first serial port that this means, so many bits a second.
+    Serial(Named, u32),
     /// What happens to the keys comes in from the window.
     Keys,
     /// The fingers on the picture of the window come in, or only those on the picture of the output of this name.
@@ -210,6 +225,7 @@ impl Default for Network {
             light: Light::default(),
             untold: Vec::new(),
             performs: false,
+            beside: OnceCell::new(),
         }
     }
 }
@@ -266,17 +282,26 @@ impl Network {
         // What became of the devices until now stands before that.
         let mut told: Vec<_> = std::mem::take(&mut self.untold);
         told.extend(closed);
-        before.retain(|open| devices.contains(&open.of));
+        let plans: Vec<Plan> = devices
+            .iter()
+            .filter_map(planned)
+            .filter_map(Result::ok)
+            .collect();
+        for mut open in before.extract_if(.., |open| !devices.contains(&open.of)) {
+            // Nobody else is there to put these lamps out (FALLBACK-20).
+            if !plans.iter().any(|plan| plan.lights_the_same(&open.plan)) {
+                open.lets_go(&self.light, self.begun.elapsed());
+            }
+            if let Some(Some(beside)) = self.beside.get_mut() {
+                beside.hears(&open.of.name, &Vec::new());
+            }
+        }
         self.missed.clear();
         for of in devices {
             if let Some(stays) = before.iter().position(|open| open.of == *of) {
                 let mut open = before.swap_remove(stays);
-                let says = open
-                    .plan
-                    .as_ref()
-                    .ok()
-                    .filter(|_| open.is_open() && !open.is_told);
-                let state = says.map(|plan| State::Open(plan.says()));
+                let is_news = open.is_open() && !open.is_told;
+                let state = is_news.then(|| State::Open(open.says()));
                 told.extend(state.and_then(|state| open.tells(state)));
                 self.devices.push(open);
                 continue;
@@ -492,6 +517,16 @@ impl Network {
                 continue;
             }
             let packet = universe.packet(&levels, now);
+            self.beside.get_or_init(Beside::begin);
+            if let Some(Some(beside)) = self.beside.get_mut()
+                && let Some(last) = self.light.last_levels(name)
+            {
+                let mut universe = universe.clone();
+                let packets = [vec![universe.packet(&last, now)], universe.ends()].concat();
+                let to = to.all().iter();
+                let packets = to.flat_map(|to| packets.iter().map(|of| (*to, of.clone())));
+                beside.hears(name, &packets.collect());
+            }
             let sent = to.all().to_vec().into_iter().map(|address| {
                 let result = sent(socket, address, &packet);
                 to.has_sent(*address.ip(), result, now)
@@ -619,6 +654,29 @@ impl Open {
         state.and_then(|state| self.tells(state))
     }
 
+    /// Lets its lamps stand as they are to once nobody sends to them any more, if it sends to some.
+    fn lets_go(&mut self, light: &Light, now: Duration) {
+        let last = light.last_levels(&self.of.name);
+        if let (Some(Link::Socket(socket)), Ok(Plan::Light(universe, to)), Some(levels)) =
+            (&self.link, &mut self.plan, last)
+        {
+            let packet = universe.packet(&levels, now);
+            for &address in to.all() {
+                // Nobody is left to hear that it did not get there.
+                let _ = sent(socket, address, &packet);
+            }
+        }
+    }
+
+    /// What it is: a port with the name by which it was opened, everything else as it is to be opened.
+    fn says(&self) -> String {
+        match (&self.plan, &self.link) {
+            (Ok(Plan::Serial(_, baud)), Some(Link::Port(port))) => port_at(&port.name, *baud),
+            (Ok(plan), _) => plan.says(),
+            (Err(_), _) => String::new(),
+        }
+    }
+
     fn is_open(&self) -> bool {
         matches!(
             self.link,
@@ -648,13 +706,12 @@ impl Open {
             return None;
         };
         let opened = opening.hears()?;
-        let says = self.plan.as_ref().map(Plan::says).unwrap_or_default();
         Some(match opened {
             Ok(port) => {
                 self.link = Some(Link::Port(Box::new(port)));
-                State::Open(says)
+                State::Open(self.says())
             }
-            Err(problem) => State::Gone(format!("{says}: {problem}")),
+            Err(problem) => State::Gone(format!("{}: {problem}", self.says())),
         })
     }
 
@@ -694,6 +751,16 @@ impl Open {
             port.closes();
         }
         self.again = now + AGAIN;
+    }
+}
+
+/// The lamps stand as they are to once `play` ends (FALLBACK-19).
+impl Drop for Network {
+    fn drop(&mut self) {
+        let now = self.begun.elapsed();
+        for open in &mut self.devices {
+            open.lets_go(&self.light, now);
+        }
     }
 }
 
@@ -757,7 +824,9 @@ impl Plan {
     /// Whether a device is there that belongs to the window, which has one of the kind or none.
     fn is_of_the_window(device: &Peripheral, what: &str, is_there: bool) -> Result<(), String> {
         let named = device.options.get(":device").map(String::as_str);
-        match named.filter(|named| *named != ":default") {
+        // It is the first of its kind (PLUG-04).
+        let is_the_first = |named: &str| Named::read(named) == Some(Named::Number(Some(0)));
+        match named.filter(|named| *named != ":default" && !is_the_first(named)) {
             _ if !is_there => Err(format!(
                 "a {} is there where the program performs in a window; here the line `{} :back` says that it is there, \
                  and then lines say what it delivers",
@@ -798,7 +867,7 @@ impl Plan {
 
     fn serial<'o>(option: impl Fn(&str) -> Option<&'o str>) -> Result<Plan, String> {
         let written = option(":device").unwrap_or_default();
-        let port = text_of(written)
+        let port = Named::read(written)
             .ok_or_else(|| format!(":device {written} is no name of a serial port"))?;
         let baud = option(":baud").unwrap_or_default();
         let rate = baud.parse().ok().filter(|&baud| baud > 0);
@@ -814,7 +883,9 @@ impl Plan {
                 socket.set_nonblocking(true)?;
                 socket
             }
-            Plan::Serial(name, baud) => return Ok(Link::Opening(Opening::begin(name, *baud))),
+            Plan::Serial(named, baud) => {
+                return Ok(Link::Opening(Opening::begin(named, *baud)));
+            }
             Plan::Keys => return Ok(Link::Keys(Held::default())),
             Plan::Fingers(_) => return Ok(Link::Fingers(Fingers::default())),
             Plan::Light(_, To::Answering(..)) => {
@@ -838,6 +909,15 @@ impl Plan {
         }))
     }
 
+    /// Whether light goes out as from the other one: to the same universe, and not only to somewhere else.
+    fn lights_the_same(&self, other: &Result<Plan, String>) -> bool {
+        let (Plan::Light(universe, to), Ok(Plan::Light(of, there))) = (self, other) else {
+            return false;
+        };
+        let is_elsewhere = matches!((to, there), (To::This(to), To::This(there)) if to != there);
+        universe.is_the_same(of) && !is_elsewhere
+    }
+
     fn says(&self) -> String {
         match self {
             Plan::Osc(port) => format!("OSC on port {port}"),
@@ -845,7 +925,9 @@ impl Plan {
             Plan::Keys => "the keyboard of the window".to_string(),
             Plan::Fingers(None) => "the picture of the window".to_string(),
             Plan::Fingers(Some(output)) => format!("the picture of {output} in the window"),
-            Plan::Serial(name, baud) => format!("the serial port {name} at {baud} baud"),
+            Plan::Serial(Named::By(name), baud) => port_at(name, *baud),
+            Plan::Serial(Named::Number(Some(k)), baud) => port_at(&format!("number {k}"), *baud),
+            Plan::Serial(Named::Number(None), baud) => port_at("of that number", *baud),
             Plan::Light(universe, To::This(to)) => format!("{universe} to {}", to.ip()),
             Plan::Light(universe, To::Answering(to, problems)) => match to.as_deref() {
                 None => format!("{universe} to the devices that answer"),
@@ -860,6 +942,10 @@ impl Plan {
             },
         }
     }
+}
+
+fn port_at(name: &str, baud: u32) -> String {
+    format!("the serial port {name} at {baud} baud")
 }
 
 /// The address behind `:address`: four numbers, and no name that a server would have to be asked for.
@@ -1008,13 +1094,11 @@ mod tests {
         device
             .set_read_timeout(Some(Duration::from_secs(5)))
             .unwrap();
-        let mut network = Network {
-            ports: Ports {
-                here: "127.0.0.1:0".parse().unwrap(),
-                there: device.local_addr().unwrap().port(),
-                only: Some([127, 0, 0, 1].into()),
-            },
-            ..Network::default()
+        let mut network = Network::default();
+        network.ports = Ports {
+            here: "127.0.0.1:0".parse().unwrap(),
+            there: device.local_addr().unwrap().port(),
+            only: Some([127, 0, 0, 1].into()),
         };
         let file = File {
             name: "a.fuga".to_string(),
