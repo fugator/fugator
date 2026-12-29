@@ -174,6 +174,14 @@ Das gilt auch, wo ein `let` oder ein Operator die Funktion gibt:
   (generate (rel 1.0) (fn [p] (fold (seconds now) xs (mal 2.0)))))
 ```
 
+Ein Operator, der sich in einem GPU-Körper selbst aufruft, bleibt ein Fehler ([[GPU-37]]), auch mit einer Schleife darin, und klein ist er nicht ([[INCR-07]]):
+
+```fuga finding=E-GPU-06@3,W-KOSTEN-02@3 open=rates size=2x1
+(defop tief [(x Float)] -> Float
+  (if (> x 1.0) x (tief (fold x (range 3) (fn [y i] (+ y 0.5))))))
+(generate (rel 1.0) (fn [p] (tief (* p.uv.x (seconds now)))))
+```
+
 Welche Funktion ein Parameter nennt, weiß es nicht (Kasten `small-instances`):
 
 ```fuga clean open=small-instances size=2x1

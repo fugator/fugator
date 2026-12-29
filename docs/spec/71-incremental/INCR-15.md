@@ -99,7 +99,14 @@ Ein Loch macht nichts teuer: Was seinen Wert daraus bekommt, rechnet nie ([[FAIL
 (for-each [x _] (* x (seconds now)))
 ```
 
-Ebenso im Körper einer Methode, die der GPU-Körper aufruft:
+Steht statt des Delegates etwas, das keine Funktion ist, sagt das nur [[TYPE-04]]:
+
+```fuga finding=E-TYP-09@2
+(let [ps (pool Float :capacity 2 :init (fn [i] 1.5))]
+  (filter ps (seconds now)))
+```
+
+Fest ist die Arbeit auch im Körper einer Methode, die der GPU-Körper aufruft:
 
 ```fuga clean size=2x1 value=2x1[0.03125;0.09375]
 (definterface Hell [t] (hell [(x t)] -> t))
