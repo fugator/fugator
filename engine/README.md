@@ -866,6 +866,8 @@ src/meaning.rs        what each node of a text is and what each name in it means
 src/edit/             writes a gesture of the graph into the text, below
 src/graph/            the graph of a text: its nodes and wires, where they lie by themselves or where one
                       has put them, and the page, the picture and the data of it, below
+src/mapping.rs        where the surfaces of a mapping throw the picture, and their file beside the program,
+                      for the window (window/README.md)
 src/line.rs           the command line, for every program that is the engine
 src/main.rs           the command fugator, below
 tests/                relations every answer keeps, whatever the program (AGENTS.md rule 30); in

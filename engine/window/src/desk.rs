@@ -20,10 +20,12 @@ use fugator::typeface::Faces;
 use fugator::{Program, Size, Value};
 
 use crate::areas::{Area, Areas};
+use crate::mapping::{MEASURES, Mapper};
 use crate::paint::PICTURE;
 use crate::performer::{Latest, News};
 use crate::sheet::Sheet;
 use crate::text::{Text, called};
+use crate::thrown::Thrown;
 
 /// The key that makes the picture fill the screen, and brings everything back.
 pub const ALONE: Key = Key::F11;
@@ -56,6 +58,8 @@ pub struct Desk {
     sheet: Sheet,
     /// Its text.
     text: Text,
+    /// Where its picture goes on the wall.
+    mapper: Mapper,
     /// How many versions of a program it has heard of.
     versions: usize,
     faders: Vec<Fader>,
@@ -262,6 +266,7 @@ impl Desk {
             size,
             sheet,
             text: Text::default(),
+            mapper: Mapper::default(),
             versions: 0,
             faders: Vec::new(),
             triggers: Vec::new(),
@@ -291,6 +296,33 @@ impl Desk {
     /// Where one puts the nodes of its graph is kept in this file.
     pub fn keeps_places_in(&mut self, file: PathBuf) {
         self.sheet.keeps_in(file);
+    }
+
+    /// Which part of its picture goes where on the wall is kept in this file.
+    pub fn keeps_mapping_in(&mut self, file: PathBuf) {
+        self.mapper.keeps_in(file);
+    }
+
+    /// The picture is that of this output; none before the program gave one.
+    pub fn is_of(&mut self, output: Option<String>) {
+        self.mapper.is_of(output);
+    }
+
+    /// What a projector throws of the picture. While `Panic` is on that is no test grid either (CUE-49).
+    pub fn thrown(&self) -> Thrown {
+        match self.is_dark() {
+            true => self.mapper.thrown().without_a_grid(),
+            false => self.mapper.thrown().clone(),
+        }
+    }
+
+    fn is_dark(&self) -> bool {
+        self.latest.as_ref().is_some_and(|of| of.shown.is_dark)
+    }
+
+    /// Where which part of its picture goes, as it stands there.
+    pub fn mapper(&self) -> &Mapper {
+        &self.mapper
     }
 
     /// Its graph, as it stands there.
@@ -349,10 +381,16 @@ impl Desk {
         self.picture = Some(picture.size().into());
     }
 
-    /// Where a place of the window lies on the picture, or beside it; none while no picture is to be seen.
+    /// Where a place of the window lies on the picture, or beside it; none while no picture is to be seen, or where the
+    /// wall shows nothing of it.
     pub fn on_the_picture(&self, at: Pos2) -> Option<Place> {
         let ((stands, _), size) = (self.stands?, self.picture?);
-        let at = (at - stands.min) / stands.size() * Vec2::from(size.map(|side| side as f32));
+        let mut at = (at - stands.min) / stands.size();
+        if self.is_alone {
+            let there = self.thrown().back([at.x, at.y].map(f64::from))?;
+            at = Vec2::from(there.map(|of| of as f32));
+        }
+        let at = at * Vec2::from(size.map(|side| side as f32));
         Some(Place {
             at: [at.x, at.y].map(f64::from),
             size,
@@ -363,7 +401,12 @@ impl Desk {
     pub fn is_picture(&self, at: Pos2, context: &Context) -> bool {
         let is_there = |(stands, layer): (Rect, LayerId)| {
             // Nothing lies over the panels where no layer has the place.
-            stands.contains(at) && context.layer_id_at(at).is_none_or(|top| top == layer)
+            let is_there = match self.is_alone && !self.thrown().is_plain() {
+                // A surface reaches beyond the picture where the screen does.
+                true => self.on_the_picture(at).is_some(),
+                false => stands.contains(at),
+            };
+            is_there && context.layer_id_at(at).is_none_or(|top| top == layer)
         };
         self.stands.is_some_and(is_there)
     }
@@ -381,6 +424,7 @@ impl Desk {
                 (self.problem, self.kept, self.refused) = (None, None, None);
                 self.has_ended = false;
                 self.sheet.begins(project.clone());
+                self.mapper.begins();
                 self.has(&project);
             }
             News::Ended(problem) => {
@@ -518,15 +562,12 @@ impl Desk {
         egui::Panel::bottom("says").show(ui, |ui| self.says(areas, ui, &mut asked));
         let presses_nothing = self.triggers.is_empty() && self.lists.is_empty();
         let moves_nothing = self.faders.is_empty() && presses_nothing;
-        let seen: &[Area] = if moves_nothing {
-            &[Area::Graph, Area::Text, Area::Picture]
-        } else {
-            &Area::ALL
-        };
+        let mut seen = Area::ALL.to_vec();
+        seen.retain(|area| *area != Area::Controls || !moves_nothing);
         let filled = Frame::NONE.fill(ui.visuals().panel_fill);
         let central = egui::CentralPanel::default().frame(filled);
         central.show(ui, |ui| {
-            areas.show(ui, seen, |area, ui| match area {
+            areas.show(ui, &seen, |area, ui| match area {
                 Area::Graph => {
                     self.sheet.show(ui);
                     if let Some((marked, is_new)) = self.sheet.choice() {
@@ -544,6 +585,7 @@ impl Desk {
                     }
                 }
                 Area::Picture => self.sees(ui),
+                Area::Mapping => self.mapper.show(self.picture, ui),
                 Area::Controls => self.moves(ui, &mut asked),
             });
         });
@@ -556,8 +598,13 @@ impl Desk {
         ui.painter().rect_filled(place, 0.0, Color32::BLACK);
         if let Some(size) = self.picture {
             let place = fitted(size, place, ui.pixels_per_point());
-            let whole = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
-            ui.painter().image(PICTURE, place, whole, Color32::WHITE);
+            if self.is_alone {
+                // That is what stands before the public.
+                self.thrown().paint(ui.painter(), place);
+            } else {
+                let whole = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+                ui.painter().image(PICTURE, place, whole, Color32::WHITE);
+            }
             self.stands = Some((place, ui.layer_id()));
         } else if let Some(shown) = self.latest.as_ref().map(|of| &of.shown)
             && let Some(value) = shown.value.as_ref().filter(|_| !shown.is_dark)
@@ -611,8 +658,11 @@ impl Desk {
         for problem in self.problem.iter().chain(&self.refused).chain(&unsent) {
             ui.colored_label(red, problem);
         }
-        if self.latest.as_ref().is_some_and(|of| of.shown.is_dark) {
+        if self.is_dark() {
             ui.colored_label(red, DARK);
+        }
+        if self.thrown().has_a_grid() {
+            ui.colored_label(yellow, MEASURES);
         }
         let mut goes = None;
         if let Some(reason) = &self.kept {

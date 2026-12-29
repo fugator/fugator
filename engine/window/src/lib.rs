@@ -11,6 +11,7 @@ pub mod kept;
 pub mod keys;
 pub mod light;
 mod listed;
+pub mod mapping;
 pub mod paint;
 pub mod performer;
 pub mod report;
@@ -18,6 +19,7 @@ pub mod sheet;
 mod shell;
 pub mod start;
 pub mod text;
+pub mod thrown;
 pub mod touch;
 
 pub use fonts::of_this_computer;

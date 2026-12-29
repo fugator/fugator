@@ -20,6 +20,7 @@ use fugator::graph::beside;
 use fugator::keys::Stroke;
 use fugator::lighting::Lighting;
 use fugator::line::aside;
+use fugator::mapping;
 use fugator::mode::Mode;
 
 use crate::areas::Areas;
@@ -340,6 +341,7 @@ impl Shell {
         let name = call.program.file_name().unwrap_or_default();
         let mut desk = Desk::new(name.to_string_lossy().into_owned(), call.size);
         desk.keeps_places_in(beside(&call.program));
+        desk.keeps_mapping_in(mapping::beside(&call.program));
         desk.takes_over(std::mem::take(&mut self.unsent));
         self.stage = Some(Stage { desk, performer });
         self.start.trouble(None);
@@ -418,6 +420,7 @@ impl Shell {
                     desk.trouble(problem);
                 }
             }
+            desk.is_of(performer.output());
             shows_again = performer.shows_again();
         }
         let input = drawing.input.take_egui_input(&window);
