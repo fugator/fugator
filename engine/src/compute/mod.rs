@@ -112,6 +112,7 @@ mod renew;
 mod resized;
 mod retain;
 mod same;
+mod samples;
 mod sequence;
 mod sides;
 mod spatial;
@@ -172,6 +173,7 @@ use taken::{has_never, lies_never, taken};
 
 pub(crate) use cells::Cells;
 pub(crate) use mixing::{ToMix, mixed_alone};
+pub(crate) use samples::{Sent, Ways, block};
 pub(crate) use swap::{
     Ahead, Firm, Roots, Side, SideOf, carried, define_the_same, ended, is_one_open, said, same_type,
 };

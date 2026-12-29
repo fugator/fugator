@@ -2194,7 +2194,7 @@ fn values_of(parts: &[Data], lane: usize) -> Vec<Value> {
 }
 
 /// The value with these names whose parts have these values.
-fn named_as(names: &Names, values: Vec<Value>) -> Value {
+pub(crate) fn named_as(names: &Names, values: Vec<Value>) -> Value {
     let named = |values: Vec<Value>| names.parts.iter().cloned().zip(values).collect();
     match names.of {
         Of::Vector => {

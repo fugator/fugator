@@ -72,6 +72,7 @@ fn compared_for(ticks: usize, programs: impl Iterator<Item = String>) -> [usize;
         for_a_part: 0,
         rounds: 0,
         stands: true,
+        samples: true,
     };
     for text in programs {
         let recording = Recording::of_block(&text, ticks);

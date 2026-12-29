@@ -17,6 +17,7 @@ use crate::op::Op;
 use crate::row::Row;
 use plan::{Plan, Register};
 use queue::{Queue, Turn, Unsure};
+pub(super) use registers::floor;
 use registers::{Registers, Taken};
 
 mod plan;

@@ -20,6 +20,7 @@ const IN_BLOCKS: Blocks = Blocks {
     for_a_part: 0,
     rounds: 0,
     stands: true,
+    samples: true,
 };
 
 /// What the comparison counted.

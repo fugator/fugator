@@ -211,7 +211,12 @@ impl Builder<'_, '_, '_, '_> {
         let (body, node) = at;
         let of = &self.walk.scoped.outside.reads[read];
         let reason = match self.message(of) {
-            Ok(Some(there)) => return self.held_outside(&there, 0, self.type_of(node)),
+            Ok(Some(there)) => {
+                return match self.port_of_a_sample(read, &there)? {
+                    Some(held) => Ok(held),
+                    None => self.held_outside(&there, 0, self.type_of(node)),
+                };
+            }
             Ok(None) => {
                 let start = match of.init {
                     Some(init) => self.start_of_its_own(self.given((body, init)))?,

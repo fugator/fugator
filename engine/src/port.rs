@@ -1399,6 +1399,50 @@ impl Turn<'_> {
         sample.filter(|_| self.is_there(scoped, device))
     }
 
+    /// Whether a microphone brings the samples of this reader, another one to each tick.
+    pub(crate) fn is_heard(&self, scoped: &Scoped, read: &Read, output: usize) -> bool {
+        !read.events && scoped.outside.sources.is_a_microphone(output)
+    }
+
+    /// The first tick from this one on that reads something else from a port than the one before it, or that reads an
+    /// event; this one where it is not worth a look.
+    pub(crate) fn reads_the_same_until(
+        &self,
+        tree: &Tree<'_>,
+        scoped: &Scoped,
+        read: &Read,
+    ) -> u64 {
+        let output = read.output.expect("the checker saw the output");
+        let of = &scoped.outside.outputs[output];
+        let mail = Mail {
+            sender: scoped.outside.name_of(of.owner),
+            port: &of.name,
+            is_own: of.owner == self.owner,
+            offset: of.events.then(|| read.offset_written(tree)),
+        };
+        let (letters, reader) = (&self.post.letters[output], self.reader());
+        let is_of_one_version = letters
+            .front()
+            .is_none_or(|letter| !reader.was_before(letter.times()));
+        if !is_of_one_version || self.post.mixed.contains(&output) {
+            return self.k;
+        }
+        let Ok((clock, offset)) = reader.counts(&mail) else {
+            return self.k;
+        };
+        let tick = |letter: &Letter| clock.arrival(letter.sent, letter.leaves, offset);
+        let next = letters.partition_point(|letter| tick(letter) <= self.k);
+        let is_here = |letter: &Letter| tick(letter) == self.k;
+        if read.events
+            && next
+                .checked_sub(1)
+                .is_some_and(|last| is_here(&letters[last]))
+        {
+            return self.k;
+        }
+        letters.get(next).map_or(u64::MAX, tick)
+    }
+
     /// What the tick reads from a port, none where that is the start value (PORT-04, PORT-05) or the picture of a camera
     /// that has brought none yet.
     pub(crate) fn read(

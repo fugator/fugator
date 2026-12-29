@@ -77,9 +77,11 @@ fn both_ways(text: &str) -> Outcome {
         for_a_part: 0,
         rounds: 0,
         stands: true,
+        samples: true,
     };
     let as_ever = Blocks {
         stands: true,
+        samples: true,
         ..Blocks::NONE
     };
     for stands in [as_ever, as_kernels] {
