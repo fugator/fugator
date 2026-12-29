@@ -129,3 +129,26 @@ def positive(text, zero=False):
 ![[LAG-32]]
 
 ![[LAG-33]]
+
+## Was der Text nicht sagt
+
+![[NR-251]]
+
+## Was das Modell weglässt
+
+> [!missing] lag-swaps
+> Mehrere Swaps in einer Lücke, von denen ein späterer nur deshalb abgelehnt wird, weil ein Tick zwischen ihnen Zustand anlegt: Welcher Tick vor dem ersten der letzte fällige war ([[LAG-12]]), hängt dann an dem Tick, der danach kommt.
+
+`uhr` steht hier über beide Swaps. In der mittleren Fassung legt `main` den Zähler `z` an, den die dritte verlöre:
+
+```fuga clean open=lag-swaps ticks=5
+(defisland uhr :tick 120 :max-catchup 0.0 :out [(n Int :init 0)] (send 1 -> n))
+(port uhr n)
+;; @ 1 uhr :stands 0.0542
+;; === swap 2
+(defisland uhr :tick 10 :max-catchup 0.0 :out [(n Int :init 0)] (send 2 -> n))
+(let [z (+ (prev z 0) 1)] (+ (* 10 z) (port uhr n)))
+;; === swap 3
+(defisland uhr :tick 120 :max-catchup 0.0 :out [(n Int :init 0)] (send 3 -> n))
+(port uhr n)
+```

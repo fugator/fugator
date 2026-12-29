@@ -1657,10 +1657,10 @@ def run_islands(trees, name, ticks, faders=None, size=None, text=None):
 
 
 def next_moment(islands, done, end=math.inf):
-    """When the next tick of an island begins that it computes, of those due before `end`: the time and, where several
+    """When the next tick of an island begins that it computes, of those due before `end` that the island knows by then (LAG-26): the time and, where several
     waited for it, when it was due (LAG-11); None if there is none. done says how many ticks each island has begun."""
     ahead = [(clock, clock.next_run(k)) for clock, k in ((islands.clock(n), k) for n, k in done.items())]
-    return min((clock.moment(k) for clock, k in ahead if clock.due(k) < end), default=None)
+    return min((clock.moment(k) for clock, k in ahead if clock.known(k) < end), default=None)
 
 
 def next_instant(islands, cells, done, size=None, end=math.inf):

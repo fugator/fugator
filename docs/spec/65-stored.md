@@ -305,41 +305,71 @@ def over(s, end):
     return {n: max(k, first_from(s.islands.clock(n), end)) for n, k in s.done.items()}
 
 
-def know_the_next(s, nxt, end):
-    """The islands that still have a tick to compute from before the swap at `end`: which of them is the last one due hangs on the
-    first tick of the next version, which is this one where the swap is refused (LAG-02, LAG-08, LAG-12)."""
-    new = SWAPS[0](replace(s, done=over(s, end)), read(nxt.text), nxt.confirm)
-    s.islands.coming = {n: (end, new.islands.clock(n).known(new.done[n]) if n in new.done else math.inf) for n in s.done}
+def know_the_next(s, rest, end):
+    """The islands that still have a tick to compute from before `end`, when the version ends: which of them is the last one due
+    hangs on the first tick after it, in the first version of `rest` that has one before it ends, too (LAG-02, LAG-08, LAG-12).
+    Says of each swap it has tried for that whether it is accepted."""
+    clocks = {n: s.islands.clock(n) for n in s.done}
+    waits = max(clock.begins(first_from(clock, end) - clock.block) for n, clock in clocks.items() if s.done[n] < first_from(clock, end))
+    firsts, accepted, now, at = dict.fromkeys(s.done, math.inf), [], s, end
+    for nxt, later in zip(rest, rest[1:] + [None]):
+        before = replace(now, done=over(now, at))
+        now = begin(read(nxt.text), {}, at, before=now.islands) if nxt.kind == 'restart' else SWAPS[0](before, read(nxt.text), nxt.confirm)
+        accepted.append(now.islands is not before.islands)
+        at = now.islands.clock('main').due(later.after) if later else math.inf
+        for n in now.done:
+            first = now.islands.clock(n).known(now.done[n])
+            if firsts.get(n) == math.inf and first < at:
+                firsts[n] = first
+        if at > waits:
+            break
+    s.islands.coming = {n: (end, first) for n, first in firsts.items()}
     s.islands.arrivals.clear()                           # a tick that is computed now after all reads, too
+    return accepted
 
 
 def run_session(text, ticks, size=None):
     """What main gives in its first ticks over the runs and versions of a block (ADR-0076): its value and its effects
     in each tick."""
-    return session_after(text, ticks, size)[0]
+    return run_versions(versions(text), text, ticks, size)[0]
 
 
-def session_after(text, ticks, size=None):
-    """What run_session gives, and the session as it stands then."""
-    vs, seen = versions(text), []
+def session_before(i, text, size=None):
+    """The session as version i of a block comes upon it (69-swap); a later one may be broken."""
+    return run_versions(versions(text)[:i + 1], text, math.inf, size, i)[1]
+
+
+def run_versions(vs, text, ticks, size, last=None):
+    seen, tried = [], []
     s = begin(read(vs[0].text), {}, text=text)
     s.size = size
-    for v, nxt in zip(vs, vs[1:] + [None]):
+    for i, nxt in enumerate(vs[1:] + [None], 1):
         end = s.islands.clock('main').due(nxt.after) if nxt else math.inf
-        for until in (end, math.inf):                    # what begins before the swap, then what waited
-            while (now := next_moment(s.islands, s.done, end)) is not None and now[0] < until:
-                clock = s.islands.clock('main')
-                if len(seen) == ticks and now >= clock.moment(clock.next_run(s.done['main'])):
-                    return seen, s
-                for n, value, effects in next_instant(s.islands, s.cells, s.done, size, end):
-                    s.ran.add(n)
-                    seen += [(value, effects)] if n == 'main' else []
-            if len(seen) == ticks:
-                return seen, s
-            if over(s, end) != s.done:
-                know_the_next(s, nxt, end)
-        s.done = over(s, end)
+        if runs_until(s, seen, ticks, end, end):
+            return seen, s
+        waited = over(s, end) != s.done
+        tried = know_the_next(s, vs[i:], end) if waited else tried[1:]
+        runs_until(s, seen, ticks, end, math.inf)        # what waited; whether it runs hangs on the swap, so go on to that
+        if i == last:
+            return seen, s
+        s.done, before = over(s, end), s.islands
         s = restart(s, read(nxt.text), nxt.confirm) if nxt.kind == 'restart' else SWAPS[0](s, read(nxt.text), nxt.confirm)
+        if tried and tried[0] != (s.islands is not before):
+            if waited:
+                open_question('NR-251', 'ob ein Swap etwas verliert, das erst der letzte Tick davor anlegt')
+            not_modelled('lag-swaps', 'der zweite Swap einer Lücke hängt an einem Tick zwischen beiden')
+
+
+def runs_until(s, seen, ticks, end, until):
+    """Computes the ticks due before `end` that begin before `until`, what main gives into `seen`; True once main has all its ticks."""
+    while (now := next_moment(s.islands, s.done, end)) is not None and now[0] < until:
+        clock = s.islands.clock('main')
+        if len(seen) == ticks and now >= clock.moment(clock.next_run(s.done['main'])):
+            return True
+        for n, value, effects in next_instant(s.islands, s.cells, s.done, s.size, end):
+            s.ran.add(n)
+            seen += [(value, effects)] if n == 'main' else []
+    return len(seen) == ticks
 
 
 def restart(s, trees, confirm):
