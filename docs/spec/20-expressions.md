@@ -955,13 +955,13 @@ def kept_in(cell, value, run):
     return value if isinstance(value, NoValue) else GUARD['kept'](cell, value, run)
 
 
-OUTSIDE, TYPES = '{outside}', '{types}'      # what the definitions give, and those of records and enums; no word carries a curly bracket (READ-01)
+TYPES = '{types}'         # what the records and enums give; no word carries a curly bracket (READ-01)
 
 
 def where_meant(atom, env):
-    """The environment that says what this name means: behind a prefix that of the definitions, and where the module is one
-    of the library that of the records and enums, among which those of the library stand (MOD-21)."""
-    return env.values.get(TYPES if isinstance(atom, OfLibrary) else OUTSIDE, env) if isinstance(atom, Prefixed) else env
+    """The environment that says what this name means: behind the prefix of a module of the library that of the records and
+    enums, among which those of the library stand (MOD-21)."""
+    return env.values.get(TYPES, env) if isinstance(atom, OfLibrary) else env
 
 
 def is_bound(atom, env):

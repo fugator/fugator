@@ -38,6 +38,14 @@ Ebenso, wo der bloße Name des Operators im GPU-Körper steht; er steht für den
     (g p.uv.x))))
 ```
 
+Ebenso, wo der Weg zurück nur über einen bloßen Namen führt; hier ruft `dunkel` über `fold` wieder `hell` auf:
+
+```fuga finding=E-GPU-06@3 size=2x1
+(defop hell [(a Float) (n Int)] -> Float (if (= n 0) a (dunkel a (- n 1))))
+(defop dunkel [(a Float) (n Int)] -> Float (fold a (range 3) hell))
+(generate (rel 1.0) (fn [p] (hell p.uv.x 3)))
+```
+
 Ebenso eine Methode, die sich selbst aufruft, auch über einen Operator:
 
 ```fuga finding=E-GPU-06@3 size=2x1
