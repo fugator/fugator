@@ -423,6 +423,20 @@ fn soft_edges_add_up_to_the_whole() {
                 let (a, b) = (soft(&before), soft(&mapping));
                 assert!((0..4).all(|k| (a[k] - b[k]).abs() < 1e-5), "{a:?} {b:?}");
             }
+            // An edge goes along with its part of the picture, as for a projector that hangs upside down or stands behind
+            // the wall.
+            let turns = |of: &mut Surface| (0..2).for_each(|_| of.turns());
+            let changes: [fn(&mut Surface); 2] = [turns, Surface::mirrors];
+            for changes in changes {
+                let mut mapping = before.clone();
+                for beam in &beams {
+                    mapping.change(beam, |of| changes(&mut of[0]));
+                }
+                for k in 0..200 {
+                    let light = light(&mapping, &beams, [(f64::from(k) + 0.37) / 200.0, 0.4]);
+                    assert!((light - 1.0).abs() < 1e-4, "{count} {overlap} {light}");
+                }
+            }
         }
     }
 }

@@ -163,8 +163,20 @@ impl Beamers {
 fn shares_out(beams: &mut [Option<Beam>], outputs: &[String], is_another: bool) {
     let is_there = |of: &Beam| outputs.contains(&of.output);
     if is_another {
-        for beam in &mut *beams {
-            *beam = beam.take().filter(is_there);
+        // A further part of a picture is nothing by itself.
+        let is_first = |of: &Beam| {
+            beams
+                .iter()
+                .flatten()
+                .any(|beam| *beam == Beam::of(&of.output))
+        };
+        let stays = |of: &Beam| is_there(of) && is_first(of);
+        let stay: Vec<bool> = beams
+            .iter()
+            .map(|of| of.as_ref().is_some_and(stays))
+            .collect();
+        for (beam, stays) in beams.iter_mut().zip(stay) {
+            *beam = beam.take().filter(|_| stays);
         }
     }
     for k in 0..beams.len() {
@@ -227,5 +239,8 @@ mod tests {
         assert_eq!(thrown(["main", "main 2"], &["a", "b"], true), ["a", "b"]);
         assert_eq!(thrown(["b", "a"], &["a", "b"], true), ["b", "a"]);
         assert_eq!(thrown(["a", "b"], &["b", "c"], true), ["c", "b"]);
+        assert_eq!(thrown(["a", "a 2"], &["a", "b"], true), ["a", "a 2"]);
+        assert_eq!(thrown(["a 2"], &["a"], true), ["a"]);
+        assert_eq!(thrown(["a 3", "a 2"], &["a"], true), ["a", "a 2"]);
     }
 }

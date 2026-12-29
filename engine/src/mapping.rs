@@ -460,15 +460,17 @@ impl Surface {
         places.all(|at| plane.depth(plus(at, self.bend(at))) >= least)
     }
 
-    /// Turns what is seen on it by a quarter, with the clock.
+    /// Turns what is seen on it by a quarter, with the clock. An edge stays as soft as it is, wherever it comes to lie.
     pub fn turns(&mut self) {
         self.from.rotate_right(1);
+        self.soft.rotate_right(1);
     }
 
     /// Shows its picture as a mirror does, left as right.
     pub fn mirrors(&mut self) {
         self.from.swap(0, 1);
         self.from.swap(2, 3);
+        self.soft.swap(1, 3);
     }
 
     /// Gives it a grid with so many cells across and down. It stays bent as it was, as far as that many points can say it;

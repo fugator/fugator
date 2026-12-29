@@ -270,6 +270,8 @@ struct Screen {
     /// The name of the output and what it shows, or why that is no picture.
     shows: Option<(String, Result<Picture, String>)>,
     is_of_a_version_before: bool,
+    /// Whether the version that performs has no such output.
+    is_gone: bool,
 }
 
 impl Screen {
@@ -289,24 +291,31 @@ impl Screen {
             }
             if is_of_it {
                 self.shows = Some((target, picture));
-                self.is_of_a_version_before = false;
+                (self.is_of_a_version_before, self.is_gone) = (false, false);
                 is_given = true;
             }
         }
         is_given
     }
 
-    /// Takes the value of a tick, which is to be seen as long as the program, or the version that performs, has given nothing
-    /// to an output: whoever takes the `output` away from around a picture still sees it. Gives none where an output shows
-    /// something.
+    /// A version with these outputs performs from now on. What is shown stays (DEVICE-63).
+    fn goes_on(&mut self, outputs: &[String]) {
+        self.is_of_a_version_before = true;
+        let shows = self.shows.as_ref();
+        self.is_gone = shows.is_some_and(|(name, _)| !outputs.contains(name));
+    }
+
+    /// Takes the value of a tick. It is to be seen as long as nothing was given to an output, and where the version that
+    /// performs has not got that output any more: whoever deletes a `Venue` sees the picture that is the value then. Gives
+    /// none where an output shows something.
     fn is_worth(&mut self, value: Option<Value>) -> Option<Result<Picture, String>> {
-        if self.shows.is_some() && !self.is_of_a_version_before {
+        if self.shows.is_some() && !self.is_gone {
             return None;
         }
         let nothing = || Err(NO_VALUE.to_string());
         let picture = value.map_or_else(nothing, Picture::try_from);
         if picture.is_ok() {
-            (self.shows, self.is_of_a_version_before) = (None, false);
+            (self.shows, self.is_gone) = (None, false);
         }
         self.shows.is_none().then_some(picture)
     }
@@ -1032,7 +1041,10 @@ impl Host for Stage<'_, '_, '_, '_> {
             self.network.now().show_begins();
             let _ = self.tell(Told::Begins);
         }
-        self.screen.is_of_a_version_before = true;
+    }
+
+    fn shows_at(&mut self, outputs: &[String]) {
+        self.screen.goes_on(outputs);
     }
 
     fn loads(&mut self, sources: &[Peripheral]) {
@@ -1606,7 +1618,8 @@ mod tests {
         assert_eq!(then(vec![given("b", 0.4, true)]), shows("a", 0.2));
         assert_eq!(then(vec![given("a", 0.5, true)]), shows("a", 0.5));
 
-        screen.is_of_a_version_before = true;
+        let outputs = |of: &[&str]| of.iter().map(ToString::to_string).collect::<Vec<_>>();
+        screen.goes_on(&outputs(&["a", "b"]));
         let mut then = |effects: Vec<Effect>| {
             screen.is_given(effects, &mut None);
             screen.shows.as_ref().unwrap().0.clone()
@@ -1615,10 +1628,12 @@ mod tests {
         assert_eq!(then(vec![given("b", 0.6, true)]), "b");
         assert_eq!(then(vec![given("a", 0.7, true)]), "b");
 
-        // A version that gives nothing to an output shows its value, if that is a picture.
+        // An output keeps its picture whatever the value is, until a version has no such output.
         let grey = |grey| Some(given("", grey, true).value);
         assert!(screen.is_worth(grey(0.8)).is_none());
-        screen.is_of_a_version_before = true;
+        screen.goes_on(&outputs(&["b"]));
+        assert!(screen.is_worth(grey(0.8)).is_none());
+        screen.goes_on(&outputs(&["main"]));
         assert!(screen.is_worth(Some(Value::Int(1))).is_none());
         assert!(screen.is_worth(None).is_none() && screen.shows.is_some());
         assert!(screen.is_worth(grey(0.8)).unwrap().is_ok());

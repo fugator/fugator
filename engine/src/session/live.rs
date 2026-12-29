@@ -374,6 +374,7 @@ fn plays<'s, 'v: 's, 'l: 's>(
     host.loads(&version.sources(None));
     let mut loaded = host.loaded(true).unwrap_or_default();
     host.opens(&version.peripherals());
+    host.shows_at(&version.picture_outputs());
     host.falls_back(session.lights.falls());
     for (file, why) in kept.unreadable() {
         host.cannot_take(file, why);
@@ -512,6 +513,7 @@ fn plays<'s, 'v: 's, 'l: 's>(
                     };
                     host.changed(change, &new.findings);
                     host.opens(&new.version.peripherals());
+                    host.shows_at(&new.version.picture_outputs());
                     tells_of_stored(found, host);
                     tell(host, &come, judged);
                     (session, given) = (after, Some(computed));
@@ -701,6 +703,12 @@ impl Version<'_> {
     fn begins_anew(&self, why: &str, host: &mut dyn Host) {
         self.to_resume()
             .for_each(|island| host.forgets(island, why));
+    }
+
+    fn picture_outputs(&self) -> Vec<String> {
+        let sinks = self.scoped.outside.sinks.iter();
+        let pictures = sinks.filter(|of| of.shows == Shows::Picture);
+        pictures.map(|of| of.name.clone()).collect()
     }
 
     /// The devices of the program, of two with one name the first, and each `Bindings` with a control of MIDI.

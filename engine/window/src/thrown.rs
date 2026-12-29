@@ -16,8 +16,8 @@ const FIELDS: usize = 8;
 /// Into how many pieces each of its lines is cut.
 const PIECES: usize = 32;
 
-/// At how many places it is drawn at once: in the area, and by a projector.
-const PLACES: usize = 2;
+/// For how many places its triangles are kept: for the area, and for projectors that throw the same.
+const PLACES: usize = 8;
 
 /// The colours of the surfaces, one after the other.
 const COLOURS: [Color32; 6] = [

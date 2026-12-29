@@ -1489,6 +1489,34 @@ fn each_projector_throws_what_one_says() {
     assert_eq!(asked, [Asked::Back(Some(5))]);
 }
 
+/// Whoever looks at the part of a projector sees the first one again when that projector is closed.
+#[test]
+fn a_closed_projector_leaves_no_part_behind() {
+    let mut table = Table::new(PROGRAM);
+    let thrown = |beams: &[&str]| Elsewhere {
+        screens: Vec::new(),
+        projectors: (1..)
+            .zip(beams)
+            .map(|(id, beam)| projected(id, Onto::Window, beam, 60))
+            .collect(),
+    };
+    table.desk.is_of(Some("main".to_string()));
+    table.desk.is_elsewhere(thrown(&["main", "main 2"]));
+    table.settles();
+    table.clicks(table.place("mapping").center());
+    table.settles();
+    table.clicks(table.place("main 2").center());
+    let seen = |table: &Table, name: &str| {
+        let of = table.desk.mapper().thrown();
+        table.desk.throws(&Beam::read(name)).is(of)
+    };
+    assert!(seen(&table, "main 2") && !seen(&table, "main"));
+    table.desk.is_elsewhere(thrown(&["main 2"]));
+    assert!(seen(&table, "main 2"));
+    table.desk.is_elsewhere(thrown(&["main"]));
+    assert!(seen(&table, "main") && !seen(&table, "main 2"));
+}
+
 /// The desk shows the picture of any output of a `Venue`, and the mapping that belongs to it.
 #[test]
 fn the_desk_turns_to_an_output() {

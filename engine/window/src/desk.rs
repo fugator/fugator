@@ -539,6 +539,15 @@ impl Desk {
     /// Where else the picture can be seen, and is.
     pub fn is_elsewhere(&mut self, elsewhere: Elsewhere) {
         self.elsewhere = elsewhere;
+        // Nobody sees any more where a further part of the picture goes once its projector is closed.
+        let thrown = |of: &Beam| {
+            let mut projectors = self.elsewhere.projectors.iter();
+            projectors.any(|projector| projector.beam.as_ref() == Some(of))
+        };
+        let first = self.beam.as_ref().filter(|of| of.number > 1 && !thrown(of));
+        if let Some(first) = first.map(|of| Beam::of(&of.output)) {
+            self.turns_to(first);
+        }
     }
 
     /// Where a place of the window lies on the picture, or beside it; none while no picture is to be seen, or where the
