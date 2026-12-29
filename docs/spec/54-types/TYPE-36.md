@@ -127,7 +127,16 @@ Ein Befund, den die Reparatur wegnimmt, hängt am Namen. Hier gibt jedes der bei
 (w (fn [xs] (generate (vox 2 1 1) (fn [p] (sum (if true xs (range 2)))))))
 ```
 
-Ebenso bei drei Definitionen eines Namens. Ohne zwei der drei `a` gibt nur eine Island an `boxen` ([[PORT-46]]):
+Ebenso bei drei Definitionen eines Namens. In zweien der drei `f` ist die `Seq` ein Fehler, im dritten nicht:
+
+```fuga finding=E-NAME-02@2,E-NAME-02@3
+(defop f [(xs (List Int))] -> (List Int) (append xs [1]))
+(defop f [(xs (List Int))] -> (List Int) (append xs [2]))
+(defop f [(xs (List Int))] -> Int (count xs))
+(f (range 2))
+```
+
+Bleibt nur eines der drei `a`, gibt nur eine Island an `boxen` ([[PORT-46]]):
 
 ```fuga finding=E-NAME-02@3,E-NAME-02@4
 (AudioOut boxen :channels 1)
