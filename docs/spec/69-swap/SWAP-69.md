@@ -2,15 +2,16 @@
 type: rule
 id: SWAP-69
 title: "Welches Bild noch das von vorher ist"
-status: interpretation
-source: "Auslegung von [[SWAP-64]], „das Raster, das dabei in der Zelle liegt“"
+status: decided
+decisions:
+  - "[[ADR-0180]]"
 implementation: "`after_swap` in [[SWAP-64]]: Es ist dasselbe Objekt."
 ---
 # SWAP-69 Welches Bild noch das von vorher ist
 
 > Legt die neue Fassung das Bild, das beim Swap in einer Zelle lag, nur wieder in diese Zelle, ist es noch dasselbe Bild, solange die Zelle nicht neu beginnt; rechnet sie es neu, ist es ein anderes, auch wenn jedes Texel gleich bleibt.
 
-[[SWAP-64]] rechnet das Bild um, das beim Swap in der Zelle liegt; was die neue Fassung hineinlegt, behält seine Größe. Offen ist dort, was gilt, wenn sie das alte Bild selbst wieder hineinlegt. Weitergereicht wird es durch einen Namen, eine Zelle, einen Zweig, einen Aufruf oder einen Record. `s` ist hier in jedem Tick das Bild, das `b` aus dem ersten hält, und `prev` liest es in der neuen Größe:
+[[SWAP-64]] rechnet das Bild um, das beim Swap in der Zelle liegt; was die neue Fassung hineinlegt, behält seine Größe. Dieser Satz sagt, was gilt, wenn sie das alte Bild selbst wieder hineinlegt. Weitergereicht wird es durch einen Namen, eine Zelle, einen Zweig, einen Aufruf oder einen Record. `s` ist hier in jedem Tick das Bild, das `b` aus dem ersten hält, und `prev` liest es in der neuen Größe:
 
 ```fuga clean value=2x1[0.0;0.0],2x1[0.25;0.75],1x1[0.5],1x1[0.5],1x1[0.5] size=2x1
 (let [t (+ (prev t 0) 1)
@@ -102,4 +103,4 @@ Auch eine Überblendung rechnet ihr Bild, selbst wenn nur einer ihrer Zweige lä
 
 Beginnt die Zelle nach dem Swap neu, etwa in einem `reset-when` oder in einem neuen Element, liegt in ihr nichts mehr von vorher. Legt die neue Fassung dasselbe Bild hinein, ist es eines, das sie hineinlegt, und behält seine Größe; die Beispiele dazu stehen in [[SWAP-64]].
 
-Das ist nicht entschieden. Dagegen spricht, dass ein Programm sonst nirgends sieht, ob ein Bild dasselbe ist oder nur gleich aussieht. Gälte dagegen jedes Bild, das die neue Fassung in die Zelle legt, als ihres, bliebe ein gehaltenes Bild in seiner alten Größe, sobald ein Tick vergeht, in dem es niemand liest: Im Beispiel mit `(= (mod t 3) 0)` in [[SWAP-64]] käme die neue Größe nie an.
+Ein Programm sieht sonst nirgends, ob ein Bild dasselbe ist oder nur gleich aussieht. Gälte aber jedes Bild, das die neue Fassung in die Zelle legt, als ihres, bliebe ein gehaltenes Bild in seiner alten Größe, sobald ein Tick vergeht, in dem es niemand liest: Im Beispiel mit `(= (mod t 3) 0)` in [[SWAP-64]] käme die neue Größe nie an.

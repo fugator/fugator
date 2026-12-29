@@ -47,7 +47,7 @@ Ein Bild, das nicht die ganze Fläche füllt, lässt am Rand das darunter sehen 
 [0.5]
 ```
 
-```fuga finding=E-TYP-09@4
+```fuga finding=E-TYP-09@4 size=1x1
 (Image titel :file "titel.png")
 (Timeline stueck
   (Track v (Clip titel 0:00)))
@@ -56,7 +56,7 @@ Ein Bild, das nicht die ganze Fläche füllt, lässt am Rand das darunter sehen 
 
 Wie `(texture film)` ist es ein Raster aus `Color` mit zwei Dimensionen:
 
-```fuga finding=E-GROESSE-01@3
+```fuga finding=E-GROESSE-01@3 size=1x1
 (Image titel :file "titel.png")
 (Timeline stueck (Track v (Clip titel 0:00)))
 (+ (texture stueck.v (seconds 0.0)) (generate (vox 2 2 2) (fn [p] 1.0)))

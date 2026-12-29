@@ -481,7 +481,7 @@ Ein Keyword ist an diesen Angaben ein Wert wie jeder andere ([[TYPE-19]]), ebens
 
 ## Was der Text über eine Sammlung zeigt
 
-Für einige Regeln muss der Prüfer wissen, was für eine Sammlung an einer Stelle steht und wie lang sie ist, bevor das Programm läuft. Er sieht es nur, wo der Text es zeigt: an einer Liste in eckigen Klammern oder aus `list` oder `iterate-all`, an `range` und `bounded`, die eine `Seq` liefern ([[COLL-06]]), an einem Pool, an einem Namen, den ein `let` an so etwas bindet, und an `for-each`, `filter`, `append`, `prev`, `if` und `let`, die die Art weitergeben ([[EACH-03]], [[COLL-08]], [[COLL-09]]). Ein `for-each` gibt die Art seiner ersten Sammlung nur weiter, wo der Prüfer sieht, dass sein Körper nicht den Typ `Unit` hat ([[LET-12]]); sonst ist er keine Sammlung, oder der Prüfer weiß es nicht ([[EFFECT-05]]). Ein `if` kann zwei Arten haben, eine je Zweig; eine Art hat die Sammlung dort nur, wenn beide Zweige dieselbe zeigen. Ein `prev` gibt die Art seines Startwerts; zeigt der Text, dass er einen Pool der anderen Seite schreibt, hält das Modell an ([[NR-247]]), und wo der Text es nicht zeigt, erst in dem Tick, der ihn in die Zelle schreibt. Wo der Text es nicht zeigt, etwa an einem Parameter, nimmt der Prüfer den Typ der Sammlung ([[54-types]]): Ein Pool hat den Typ `Pool`, eine Liste und eine `Seq` haben beide den Typ einer Liste ([[COLL-06]]). Am Typ `Pool` ist es ein Pool, am Typ einer Liste eine Liste; ob dort eine `Seq` ankommt, leitet er aus dem Programm ab ([[COLL-69]], Abschnitt „Wo eine `Seq` ankommt“). Eine Länge kennt der Prüfer, wo der Text sie hinschreibt ([[COLL-66]]), und nach einem `for-each` darüber ([[COLL-67]]).
+Für einige Regeln muss der Prüfer wissen, was für eine Sammlung an einer Stelle steht und wie lang sie ist, bevor das Programm läuft. Er sieht es nur, wo der Text es zeigt: an einer Liste in eckigen Klammern oder aus `list` oder `iterate-all`, an `range` und `bounded`, die eine `Seq` liefern ([[COLL-06]]), an einem Pool, an einem Namen, den ein `let` an so etwas bindet, und an `for-each`, `filter`, `append`, `prev`, `if` und `let`, die die Art weitergeben ([[EACH-03]], [[COLL-08]], [[COLL-09]]). Ein `for-each` gibt die Art seiner ersten Sammlung nur weiter, wo der Prüfer sieht, dass sein Körper nicht den Typ `Unit` hat ([[LET-12]]); sonst ist er keine Sammlung, oder der Prüfer weiß es nicht ([[EFFECT-05]]). Ein `if` kann zwei Arten haben, eine je Zweig; eine Art hat die Sammlung dort nur, wenn beide Zweige dieselbe zeigen. Ein `prev` gibt die Art seines Startwerts; zeigt der Text, dass er einen Pool der anderen Seite schreibt, ist es ein Fehler ([[COLL-78]]), und wo der Text es nicht zeigt, hält das Modell in dem Tick an, der ihn in die Zelle schreibt ([[NR-247]]). Wo der Text es nicht zeigt, etwa an einem Parameter, nimmt der Prüfer den Typ der Sammlung ([[54-types]]): Ein Pool hat den Typ `Pool`, eine Liste und eine `Seq` haben beide den Typ einer Liste ([[COLL-06]]). Am Typ `Pool` ist es ein Pool, am Typ einer Liste eine Liste; ob dort eine `Seq` ankommt, leitet er aus dem Programm ab ([[COLL-69]], Abschnitt „Wo eine `Seq` ankommt“). Eine Länge kennt der Prüfer, wo der Text sie hinschreibt ([[COLL-66]]), und nach einem `for-each` darüber ([[COLL-67]]).
 
 Zeigen beide Zweige eines `if` eine Liste, ist das Ziel eines `append` eine Liste, auch wo das Programm anderswo mit `range` eine `Seq` bildet:
 
@@ -594,8 +594,7 @@ def pool_sides(node, facts, seen=()):
         return kinds_of(node, facts)
     follow = lambda part: pool_sides(part, facts, (*seen, node.path))
     if head == 'prev':
-        begins = follow(node.items[2])
-        return begins and begins | follow(node.items[1]) - {None}      # what it writes may lie on the other (NR-247)
+        return follow(node.items[2])                      # its cell lies where its start value does (COLL-78)
     if is_name(node):
         parts = [bound_expression(node, facts)]
     elif head in ('let', *LAST):
@@ -709,11 +708,13 @@ POOL_KINDS.append(lies_on_the_gpu)
 
 
 def on_one_side(original):
-    """The type of a prev as before. The model stops where the text shows for its start value and for what it writes that they
-    lie on both sides (NR-247)."""
+    """The type of a prev as before. A pool that it writes lies on the side of its start value (COLL-78); the model stops where
+    the text shows both for that (NR-247)."""
     def typed(node, t):
         begins, writes = pool_sides(node.items[2], t.facts), pool_sides(node.items[1], t.facts, (node.path,)) & SIDES
-        if begins and begins <= SIDES and writes and len(begins | writes) == 2:
+        if len(begins) == 1 and begins < SIDES and writes - begins:
+            t.report('E-TYP-05', node.line, 'der prev schreibt einen Pool auf der anderen Seite als sein Startwert: CPU und GPU; ein :domain am Startwert gleicht sie an')
+        elif begins == SIDES and writes:
             leave_open(t.facts, 'NR-247', f'der Pool im prev in Zeile {node.line} wechselt zwischen CPU und GPU')
         return original(node, t)
     return typed
@@ -1067,6 +1068,8 @@ Den Typ eines `prev` gibt sein Startwert ([[PREV-07]]); hier ist der innere `for
 ![[COLL-21]]
 
 ![[NR-62]]
+
+![[COLL-78]]
 
 ![[NR-247]]
 
