@@ -111,6 +111,8 @@ if resource:                                # PyPy gives no thread more than the
     most = resource.getrlimit(resource.RLIMIT_STACK)[1]
     resource.setrlimit(resource.RLIMIT_STACK, (ROOM if most == resource.RLIM_INFINITY else min(ROOM, most), most))
 sys.setrecursionlimit(50_000)               # the model needs a dozen calls of Python and more for one of a program
+PYPY = sys.implementation.name == 'pypy'    # it takes the limit for 768 bytes of stack each, and on Windows ends at some 2900 calls whatever the limit (ADR-0187)
+COUNTS = hasattr(sys, 'monitoring')         # whether the lines that the examples reach can be counted (traced)
 
 LEFT_OUT = ('brainstorming', 'research', '_templates', '.obsidian', '.trash')
 KINDS = {'rule': 'rules', 'interpretation': 'interpretations', 'guarantee': 'guarantees', 'assumption': 'assumptions',
@@ -540,7 +542,13 @@ class Spec:
 
     def run_example(self, note, b):
         """(verdict, detail) of one example."""
-        return self.run_doctest(note, b) if b.lang == 'pycon' else self.run_fuga(b)
+        room = sys.getrecursionlimit()
+        if PYPY and b.lang == 'fuga' and b.want().get('open') == 'depth':    # it stops at the end of the stack, which reaches far once PyPy is warm (ADR-0187)
+            sys.setrecursionlimit(2_000)
+        try:
+            return self.run_doctest(note, b) if b.lang == 'pycon' else self.run_fuga(b)
+        finally:
+            sys.setrecursionlimit(room)
 
     def run_doctest(self, note, b):
         mod = (note.home or note).module
@@ -1099,13 +1107,14 @@ def tb_where(e):
 
 
 def traced(spec, fn):
-    """Run fn and note which lines of the notes executed. Where Python has sys.monitoring (3.12 and newer), each place
-    is reported the first time it runs and then no more, so that counting costs once per line and not at every step,
-    as a trace function does; Python 3.11 and PyPy have only the trace function (#242)."""
+    """Run fn and note which lines of the notes executed, where Python has sys.monitoring (3.12 and newer). Each place is
+    reported the first time it runs and then no more, so that counting costs once per line. Python 3.11 and PyPy have
+    only a trace function, which costs at every step and which Python takes away where an example ends at the end of the
+    stack; there no lines are counted (ADR-0187)."""
+    if not COUNTS:
+        return fn()
     names = {str(n.path) for n in spec.notes.values()}
-    watch = getattr(sys, 'monitoring', None)
-    if watch is None:
-        return traced_by_steps(spec, fn, names)
+    watch = sys.monitoring
     tool = watch.COVERAGE_ID
 
     def line(code, number):
@@ -1123,24 +1132,6 @@ def traced(spec, fn):
         watch.set_events(tool, 0)
         watch.register_callback(tool, watch.events.LINE, None)
         watch.free_tool_id(tool)
-
-
-def traced_by_steps(spec, fn, names):
-    """traced with a trace function, called at every line of the notes."""
-    def local(frame, event, arg):
-        if event == 'line':
-            spec.executed.setdefault(frame.f_code.co_filename, set()).add(frame.f_lineno)
-        return local
-
-    def tracer(frame, event, arg):
-        return local if frame.f_code.co_filename in names else None
-
-    old = sys.gettrace()
-    sys.settrace(tracer)
-    try:
-        return fn()
-    finally:
-        sys.settrace(old)
 
 
 def checked(vault, overlays=(), only=()):
@@ -1396,11 +1387,11 @@ def cmd_check(args):
           'the others only their old source')
     sealed = [n for n in spec.notes.values() if n.type == 'decision' and n.status in SEALED]
     print(f"Seals: {sum(1 for n in sealed if n.meta.get('seal') == seal_of(n))} of {len(sealed)} decided decisions are sealed and unchanged")
-    counted_all = results is not None and not named
-    holes = spec.uncovered(replaced) if counted_all else []
+    uncounted = '--no-examples' if results is None else '--examples-in' if named else '' if COUNTS else 'this Python has no sys.monitoring'
+    holes = [] if uncounted else spec.uncovered(replaced)
     total = sum(len(v) for v in spec.executable.values())
-    print(f'Code: {total} lines, ' + (f'{sum(len(l) for _, _, l in holes)} of them reached by no example' if counted_all else
-                                      f"which of them the examples reach is not counted ({'--examples-in' if named else '--no-examples'})"))
+    print(f'Code: {total} lines, ' + (f'which of them the examples reach is not counted ({uncounted})' if uncounted else
+                                      f'{sum(len(l) for _, _, l in holes)} of them reached by no example'))
     for note, ident, lines in holes:
         ok = False
         print(f"  UNREACHED {note.path.name} [{ident}] line {', '.join(map(str, lines))}")
