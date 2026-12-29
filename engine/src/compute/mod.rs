@@ -61,6 +61,7 @@
 
 mod again;
 mod ahead;
+mod alone;
 mod animation;
 mod blocks;
 mod branch;
@@ -599,7 +600,7 @@ impl<'t> Walk<'t, '_, '_> {
             };
             if is_new
                 && at.0 == TOP
-                && let Some(column) = self.from_ahead(at)
+                && let Some(column) = self.what_is_ahead(at)
             {
                 if self.typed.stays.of[at.1] == Stay::Moves {
                     // Of which it is a part, that does not stand.

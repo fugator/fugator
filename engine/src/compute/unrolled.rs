@@ -1,6 +1,7 @@
 //! Lists in the kernel of a sample ([`super::samples`]). Where the kernel of a texel goes over a list in a loop
 //! ([`super::loops`]), this one is written out for each of its elements: so each voice of a `for-each` has a place
-//! of its own for its state in the row of numbers that goes from sample to sample.
+//! of its own for its state in the row of numbers that goes from sample to sample. Only a long `range` is gone over in a
+//! loop here, too.
 //!
 //! How many elements a list has, which of them a `filter` keeps and which keys they have, the kernel takes from
 //! what the numbers say as it is made. Where that hangs on a number that a sample computes, the kernel says so
@@ -216,6 +217,15 @@ impl<'t> Builder<'_, 't, '_, '_> {
         lists: &[Held],
         in_a_circle: bool,
     ) -> Result<Option<Held>, &'static str> {
+        if lists.iter().any(|of| matches!(of.what, What::List(_))) {
+            // Each round of a loop goes over another element, and no state is there for each of them.
+            if self.has_state_in_elements(at) || self.has_cells(at.1) {
+                return Err(NO_KERNEL);
+            }
+            let held = self.each_of(at, lists, in_a_circle)?;
+            let also: Vec<usize> = lists.iter().filter_map(|list| list.step).collect();
+            return self.with(held, also).map(Some);
+        }
         let mut all = Vec::new();
         for list in lists {
             match short_items_of(list)? {
@@ -446,8 +456,17 @@ impl<'t> Builder<'_, 't, '_, '_> {
         if all.into_iter().any(|of| matches!(of.what, What::Unknown)) {
             return Ok(Some(What::Unknown.into()));
         }
+        // What goes over a long `range` is a loop here, too.
+        let is_long = |of: &Held| matches!(of.what, What::List(_));
+        if args.iter().any(is_long) {
+            return self.operation(at, of, args, option);
+        }
         match (of, args) {
+            (Operation::Iterate | Operation::IterateUntil, _) => {
+                self.operation(at, of, args, option)
+            }
             (Operation::Range, [n]) => {
+                let given = n;
                 let mut n = self.number(n)?;
                 if let Some(most) = &option {
                     let most = self.number(most)?;
@@ -455,7 +474,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 }
                 let many = usize::try_from(self.int_now(n)?).unwrap_or(0);
                 if many > MOST_ITEMS {
-                    return Err(NO_KERNEL);
+                    return self.operation(at, of, std::slice::from_ref(given), option);
                 }
                 let mark = self.as_now(&[n])?;
                 let places = (0..many).map(|k| self.int(k).map(Held::of_step));

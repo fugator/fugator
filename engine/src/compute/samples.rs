@@ -16,6 +16,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use super::ahead::{Ahead, Beside};
+use super::alone::{self, List};
 use super::cells::{Branch, Cells, ElementKey, Key, off};
 use super::collections::empty_lists;
 use super::effect::Place;
@@ -55,6 +56,13 @@ const MOST_BLOCKS: u32 = 6;
 
 /// Why there is no kernel for the next sample, though there may be one for that after it.
 pub(super) const NOT_NOW: &str = "no kernel for this sample";
+
+/// Why there is no kernel with loops, though there may be one without them.
+pub(super) const LOOPS: &str = "no kernel with these loops";
+
+/// How many steps the loops of a tick, or of a sample, make at most. The walk computes those that make more, and
+/// counts them in its own way.
+const MOST_IN_LOOPS: u64 = 1 << 22;
 
 /// Where kernels end after few samples again and again, the walk computes at most as many samples before the next one as
 /// that takes to make, times two to the power of this.
@@ -915,6 +923,8 @@ pub(crate) struct Way {
     finite: Vec<(When, u32)>,
     /// The numbers that must be what they were when it was made, each with when that counts.
     expects: Vec<(When, u32, u32)>,
+    /// The cells that would hold lists of another length after it than the ones that it reads there.
+    others_in: Vec<At>,
     /// Where the number of the sample lies, counted from 1.
     number: u32,
     cells: Vec<OfACell>,
@@ -948,6 +958,8 @@ pub(crate) struct Way {
     /// the others say when something is needed.
     given: Vec<Given>,
     values: usize,
+    /// Whether some of the steps are a loop.
+    has_loops: bool,
     /// Of what it reads anew, what no sample leaves itself.
     anew: Vec<(Feed, u32, Kind)>,
     /// Whether some of that lies in cells.
@@ -969,10 +981,8 @@ type Leaves = (At, When, Wrote, Vec<(u32, Kind)>);
 type Update = Box<dyn Fn(&mut Writer)>;
 
 /// Writes the small steps down.
-struct Writer {
-    row: Row,
-    once: Vec<Small>,
-    each: Vec<Small>,
+struct Writer<'k> {
+    list: List<'k>,
     behind: Vec<Small>,
     /// Which places of the row a sample leaves something in for the next one, and where it is copied to before.
     kept: BTreeMap<u32, Option<u32>>,
@@ -980,10 +990,9 @@ struct Writer {
     feeds: BTreeMap<Feed, u32>,
 }
 
-impl Writer {
+impl Writer<'_> {
     fn place(&mut self, value: u32) -> u32 {
-        self.row.push(value);
-        (self.row.len() - 1) as u32
+        self.list.place(value)
     }
 
     /// A place that lasts from sample to sample.
@@ -993,11 +1002,8 @@ impl Writer {
         place
     }
 
-    fn each(&mut self, code: Code, [a, b, c]: [u32; 3]) -> u32 {
-        let to = self.place(0);
-        let from = [a, b, c, 0];
-        self.each.push(Small { code, from, to });
-        to
+    fn each(&mut self, code: Code, from: [u32; 3]) -> u32 {
+        self.list.each(code, from)
     }
 
     /// What lies at this place while the sample is computed, also once it leaves something there.
@@ -1096,70 +1102,41 @@ impl Way {
             lies,
             fed,
         } = of;
-        let steps = ready.kernel.steps();
-        let used = ready.kernel.used();
-        let mut writer = Writer {
-            row: Vec::new(),
-            once: Vec::new(),
-            each: Vec::new(),
-            behind: Vec::new(),
-            kept: BTreeMap::new(),
-            feeds: BTreeMap::new(),
-        };
+        let mut list = List::default();
+        let mut of_feeds: BTreeMap<Feed, u32> = BTreeMap::new();
         let mut feeds: Vec<(Feed, u32, Kind)> = Vec::new();
-        // Of each step where its number lies, of which kind it is, and whether it is the same in all samples.
-        let mut places: Vec<(u32, Kind, bool)> = Vec::with_capacity(steps.len());
-        for (k, step) in steps.iter().enumerate() {
-            let nowhere = (0, Kind::Bool, false);
-            if !used[k] {
-                places.push(nowhere);
-                continue;
-            }
-            let of = |step: usize| places[step];
-            let given = match step {
-                Step::Literal(value) => (writer.place(bits_of(*value)), kind_of(*value), true),
-                Step::Outside(outside) => {
-                    let value = ready.values[*outside];
-                    (writer.place(bits_of(value)), kind_of(value), true)
-                }
-                Step::Mark => (writer.place(1), Kind::Bool, true),
+        let places = list.take(&ready.kernel, false, |list, step| {
+            let value = match step {
+                Step::Literal(value) => *value,
+                Step::Outside(outside) => ready.values[*outside],
+                Step::Mark => Scalar::Bool(true),
                 Step::Texel(raster) => {
                     let value = texel(ready.rasters[*raster].texels()).ok_or(NO_KERNEL)?;
-                    match fed.feeds.get(raster) {
-                        None => (writer.place(bits_of(value)), kind_of(value), true),
-                        Some(feed) => {
-                            let place = match writer.feeds.get(feed) {
-                                Some(&place) => place,
-                                None => {
-                                    let place = writer.lasting(0);
-                                    writer.feeds.insert(*feed, place);
-                                    feeds.push((*feed, place, kind_of(value)));
-                                    place
-                                }
-                            };
-                            (place, kind_of(value), false)
-                        }
-                    }
+                    let kind = kind_of(value);
+                    let Some(feed) = fed.feeds.get(raster) else {
+                        return Ok(Some((list.place(bits_of(value)), kind, true)));
+                    };
+                    let place = of_feeds.entry(*feed).or_insert_with(|| {
+                        let place = list.place(0);
+                        feeds.push((*feed, place, kind));
+                        place
+                    });
+                    return Ok(Some((*place, kind, false)));
                 }
-                Step::With(value, _) => of(*value),
-                Step::Give(..) => nowhere,
-                step => {
-                    let to = writer.place(0);
-                    let lies = |step: usize| (of(step).0, of(step).1);
-                    let (small, kind) = small_of(step, lies, to).ok_or(NO_KERNEL)?;
-                    let is_the_same = step.takes().iter().all(|&(step, _)| of(step).2);
-                    match is_the_same {
-                        true => writer.once.push(small),
-                        false => writer.each.push(small),
-                    }
-                    (to, kind, is_the_same)
-                }
+                _ => return Ok(None),
             };
-            places.push(given);
-        }
-        let values = writer.each.len();
+            Ok(Some((list.place(bits_of(value)), kind_of(value), true)))
+        })?;
+        let values = list.each.len();
+        let has_loops = !ready.kernel.loops().is_empty();
+        let mut writer = Writer {
+            list,
+            behind: Vec::new(),
+            kept: feeds.iter().map(|&(_, place, _)| (place, None)).collect(),
+            feeds: of_feeds,
+        };
         let marks = after.iter().map(|of| ready.kernel.gives().1[of.note].mark);
-        let needed = needed(&ready, marks, &places, &mut writer);
+        let needed = needed(&ready, marks, &places, &mut writer)?;
 
         let number = writer.lasting(0);
         let mut way = Way {
@@ -1169,6 +1146,7 @@ impl Way {
             feeds,
             finite: Vec::new(),
             expects: Vec::new(),
+            others_in: Vec::new(),
             number,
             cells: Vec::new(),
             branches: Vec::new(),
@@ -1189,6 +1167,7 @@ impl Way {
             sources: Vec::new(),
             given: Vec::new(),
             values,
+            has_loops,
             anew: Vec::new(),
             reads_other_cells: false,
         };
@@ -1216,6 +1195,7 @@ impl Way {
                     if !way.has_the_lengths(of.at, held, &parts)? {
                         // After a sample that needs this mark the cell holds other elements.
                         way.expects.push((when, writer.place(0), 1));
+                        way.others_in.push(of.at);
                         continue;
                     }
                     parts
@@ -1261,9 +1241,9 @@ impl Way {
             what.push((of.at, when, of.what, parts));
         }
         way.lay_out(what, &mut writer, walk)?;
-        go::<1>(&writer.once, writer.row.as_chunks_mut().0);
-        way.first = writer.row;
-        way.steps = writer.each;
+        go::<1>(&writer.list.once, writer.list.row.as_chunks_mut().0);
+        way.first = writer.list.row;
+        way.steps = writer.list.each;
         way.behind = writer.behind;
         let cells: BTreeSet<At> = way.cells.iter().map(|of| of.at).collect();
         let branches: BTreeSet<At> = way.branches.iter().map(|of| of.at).collect();
@@ -1330,7 +1310,7 @@ impl Way {
     }
 
     /// Finds the place of a feed, or makes one where no step reads it.
-    fn fed(&mut self, feed: Feed, kind: Kind, writer: &mut Writer) -> u32 {
+    fn fed(&mut self, feed: Feed, kind: Kind, writer: &mut Writer<'_>) -> u32 {
         match writer.feeds.get(&feed) {
             Some(&place) => place,
             None => {
@@ -1346,7 +1326,7 @@ impl Way {
     fn lay_out(
         &mut self,
         what: Vec<Leaves>,
-        writer: &mut Writer,
+        writer: &mut Writer<'_>,
         walk: &Walk<'_, '_, '_>,
     ) -> Result<(), &'static str> {
         let mut resets = Vec::new();
@@ -1572,8 +1552,12 @@ fn needed(
     ready: &Ready,
     marks: impl Iterator<Item = usize>,
     places: &[(u32, Kind, bool)],
-    writer: &mut Writer,
-) -> BTreeMap<usize, When> {
+    writer: &mut Writer<'_>,
+) -> Result<BTreeMap<usize, When>, &'static str> {
+    let mut in_a_round = vec![None; places.len()];
+    for of in ready.kernel.loops() {
+        in_a_round[of.begin + 1..=of.next].fill(Some(of.begin));
+    }
     let always = ready.kernel.always_needed(&ready.values);
     let needs = ready.kernel.needs();
     let mut all: BTreeSet<usize> = BTreeSet::new();
@@ -1581,6 +1565,11 @@ fn needed(
     let asked = todo.clone();
     while let Some(step) = todo.pop() {
         if all.insert(step) && !always[step] {
+            // What a round has needed no one knows once the loop has ended.
+            let is_in_a_round = |need: &Need| in_a_round[need.by].is_some_and(|of| of != step);
+            if needs[step].iter().any(is_in_a_round) {
+                return Err(LOOPS);
+            }
             todo.extend(needs[step].iter().map(|need| need.by));
         }
     }
@@ -1613,7 +1602,7 @@ fn needed(
         when.insert(step, of);
     }
     let asked = asked.into_iter().map(|mark| (mark, when[&mark]));
-    asked.collect()
+    Ok(asked.collect())
 }
 
 /// What the samples of a segment have sent.
@@ -2175,10 +2164,24 @@ impl Cells {
 }
 
 impl Way {
+    /// Computes the steps; not all of them, if its loops do not end soon.
+    fn goes_through(&self, row: &mut Row) -> bool {
+        if !self.has_loops {
+            go::<1>(&self.steps, row.as_chunks_mut().0);
+            return true;
+        }
+        let mut left = MOST_IN_LOOPS;
+        alone::run(&self.steps, row, &mut left, |_, _| {
+            unreachable!("no step of a tick reads a raster")
+        })
+    }
+
     /// What a tick of `main` computes ahead: whether all numbers in it are finite that have to be.
     pub(super) fn begins(&self, row: &mut Row) -> bool {
         row[self.number as usize] += 1;
-        go::<1>(&self.steps, row.as_chunks_mut().0);
+        if !self.goes_through(row) {
+            return false;
+        }
         let is_finite = |&(when, place): &(When, u32)| {
             let is_so = match when {
                 When::Always => true,
@@ -2222,6 +2225,19 @@ impl Way {
             Feed::OfTheTime(node) => Some(node),
             _ => None,
         })
+    }
+
+    /// Where the expressions of the top level or its names stand that bring lists of another length to a cell than it
+    /// reads there: such a tick only the walk can compute.
+    pub(super) fn others_in(&self) -> Vec<usize> {
+        let of_the_top = |&at: &At| {
+            let mut at = at;
+            while let Some(call) = self.calls[at.0] {
+                at = call;
+            }
+            at.1
+        };
+        self.others_in.iter().map(of_the_top).collect()
     }
 
     /// The expressions whose values it gives.
@@ -2314,7 +2330,9 @@ impl Way {
             for of in sounds {
                 of.feeds(t, &mut row);
             }
-            go::<1>(&self.steps, row.as_chunks_mut().0);
+            if !self.goes_through(&mut row) {
+                break;
+            }
             let is_so = |when: When| match when {
                 When::Always => true,
                 When::If(place) => row[place as usize] != 0,

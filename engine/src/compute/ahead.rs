@@ -18,7 +18,7 @@ use super::held::{Held, What};
 use super::instances::TOP;
 use super::kernel::{At, Body, Builder, MOST_OF_A_TICK, NO_KERNEL};
 use super::pooled::{Elements, State, Wrote};
-use super::samples::{Fed, Feed, OfASample, Row, Way, Ways};
+use super::samples::{Fed, Feed, LOOPS, OfASample, Row, Way, Ways};
 use super::small::{kind_of, small_of};
 use super::{Task, Walk};
 use crate::check::Unfinished;
@@ -48,6 +48,8 @@ pub(super) struct Beside {
     left: BTreeSet<usize>,
     /// Those that read nothing but the time.
     of_the_time: Rc<BTreeSet<usize>>,
+    /// Whether it leaves all loops to it.
+    without_loops: bool,
     /// Of what may stand, or moves, and has begun how many steps there were before it, and how many of them moved.
     begun: BTreeMap<At, (usize, usize)>,
     /// How many of the steps so far lie in what moves, and how many in what may stand.
@@ -218,14 +220,19 @@ impl Builder<'_, '_, '_, '_> {
         }
         let anew = steps - from - (beside.moves - moved);
         beside.anew += anew;
+        let is_a_loop = |step: &Step| matches!(step, Step::Loop(_));
+        if self.steps[from..].iter().any(is_a_loop) {
+            return Err(NO_KERNEL);
+        }
         match anew > MOST_ANEW || beside.anew > MOST_ANEW_IN_ALL {
             true => Err(NO_KERNEL),
             false => Ok(()),
         }
     }
 
-    /// Whether each step from this one on is a small one, or none.
+    /// Whether each step from this one on is a small one, or none, or one of a loop.
     fn are_small(&self, from: usize) -> bool {
+        let has_loops = self.beside().is_some_and(|of| !of.without_loops);
         self.steps[from..].iter().all(|step| match step {
             Step::Literal(_)
             | Step::Outside(_)
@@ -233,6 +240,11 @@ impl Builder<'_, '_, '_, '_> {
             | Step::Mark
             | Step::With(..)
             | Step::Give(..) => true,
+            Step::Loop(_)
+            | Step::State(..)
+            | Step::While(..)
+            | Step::Next(..)
+            | Step::After(..) => has_loops,
             step => small_of(step, |of| (0, kind_of(self.zero(of))), 0).is_some(),
         })
     }
@@ -306,6 +318,8 @@ impl Walk<'_, '_, '_> {
             return Ok(());
         }
         ahead.failed = 0;
+        #[cfg(test)]
+        tests::note(0);
         let asked = vec![false; way.way.given().len()];
         self.ahead = Some(Computed {
             of: way,
@@ -344,10 +358,15 @@ impl Walk<'_, '_, '_> {
     }
 
     /// What it gives, if it is: now the walk needs it.
-    pub(super) fn from_ahead(&mut self, (instance, node): super::cells::Key) -> Option<Rc<Column>> {
+    pub(super) fn what_is_ahead(
+        &mut self,
+        (instance, node): super::cells::Key,
+    ) -> Option<Rc<Column>> {
         let ahead = self.ahead.as_mut().filter(|_| instance == TOP)?;
         let number = ahead.number(node)?;
         ahead.asked[number] = true;
+        #[cfg(test)]
+        tests::note(1);
         let data = ahead.of.way.given()[number].made.data(&ahead.row);
         Some(Rc::new(Column::new(data, vec![true])))
     }
@@ -479,20 +498,43 @@ impl Walk<'_, '_, '_> {
         of_the_time: &Rc<BTreeSet<usize>>,
     ) -> Result<OfATick, &'static str> {
         let mut left = BTreeSet::new();
+        let mut without_loops = false;
         loop {
             let all = self.can_be_ahead(roots, &left);
             let beside = || Beside {
                 left: left.clone(),
                 of_the_time: Rc::clone(of_the_time),
+                without_loops,
                 ..Beside::default()
             };
             let built = self.built(|builder| builder.kernel_of_a_tick(code, &all, beside()))?;
             match built {
                 Built::Left(more) => left.extend(more),
                 Built::Kernel(of) => {
-                    let way = self.way_of(*of)?;
+                    let way = match self.way_of(*of) {
+                        Err(LOOPS) if !without_loops => {
+                            without_loops = true;
+                            continue;
+                        }
+                        way => way?,
+                    };
                     if way.is_empty() {
                         return Err(NO_KERNEL);
+                    }
+                    let others = way.others_in();
+                    if !others.is_empty() {
+                        let is_in = |&node: &usize| {
+                            let nodes = node..self.scoped.ends[node];
+                            let name = self.scoped.cell_of(node);
+                            let is_in = |at: &usize| nodes.contains(at) || name == Some(*at);
+                            others.iter().any(is_in)
+                        };
+                        let more: Vec<_> = all.iter().map(|of| of.0).filter(is_in).collect();
+                        if more.is_empty() {
+                            return Err(NO_KERNEL);
+                        }
+                        left.extend(more);
+                        continue;
                     }
                     let mut numbers = vec![0; self.tree.nodes().len()];
                     for (k, given) in (1..).zip(way.given()) {
@@ -602,7 +644,7 @@ impl Builder<'_, '_, '_, '_> {
         self.bodies.push(body);
         let mut more = Vec::new();
         for &(node, is_needed) in all {
-            let from = self.steps.len();
+            let (from, made) = (self.steps.len(), self.made);
             let walked = self.walk_through((0, node));
             let is_there = walked.is_ok()
                 && self.needs.is_empty()
@@ -614,6 +656,7 @@ impl Builder<'_, '_, '_, '_> {
             if !is_there || (is_needed || leaves) && !is_of_numbers(&self.given((0, node))) {
                 self.needs.clear();
                 self.readers.clear();
+                self.made = made;
                 self.leave_to_the_walk(node);
                 more.push(node);
             }
@@ -666,5 +709,79 @@ impl Builder<'_, '_, '_, '_> {
     fn leave_to_the_walk(&mut self, node: usize) {
         let beside = self.fed.as_mut().and_then(|fed| fed.beside.as_mut());
         beside.expect("it is one of a tick").left.insert(node);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use fugator::kernel::Blocks;
+    use fugator::{Outcome, Program, Recording, run_in_blocks};
+
+    thread_local! {
+        /// How many ticks have computed something ahead on this thread, and how many times the walk has asked for it.
+        static AHEAD: Cell<[usize; 2]> = const { Cell::new([0; 2]) };
+    }
+
+    pub(super) fn note(which: usize) {
+        let mut many = AHEAD.get();
+        many[which] += 1;
+        AHEAD.set(many);
+    }
+
+    /// The same for this program in so many ticks.
+    fn ahead(text: &str, ticks: usize) -> [usize; 2] {
+        AHEAD.set([0; 2]);
+        let recording = Recording::of_block(text, ticks);
+        let outcome = run_in_blocks(&Program::new(text), &recording, Blocks::default());
+        assert!(
+            matches!(outcome, Outcome::Values { .. }),
+            "{text}: {outcome:?}"
+        );
+        AHEAD.get()
+    }
+
+    const COUNT: &str =
+        "(defop count-by [(by Int)] -> Int (let [n (mod (+ (prev n 0) by) 1000)] n))\n";
+
+    /// The walk computes the first tick alone, and one more after each swap.
+    #[test]
+    fn a_tick_computes_ahead_what_is_made_of_numbers() {
+        for body in [
+            "n",
+            "(count-by n)",
+            "[(count-by 1) (count-by n)]",
+            "(str (count-by n))",
+            "(if (> n 7) (count-by 1) 0)",
+            "(reset-when (= n 9) (count-by 1))",
+            "(every-when (= (mod n 3) 0) (count-by 1))",
+            "(sum (for-each [k [1 2 n]] (count-by k)))",
+            "(random n)",
+            "(iterate n 100 (fn [a i] (mod (+ (* a 5) i) 1001)))",
+            "(sum (for-each [k (range 100)] (* k n)))",
+        ] {
+            let text =
+                |more: &str| format!("{COUNT}(let [n (+ (prev n 0) 1) more (* n {more})] {body})");
+            let [ticks, asked] = ahead(&text("2"), 40);
+            assert!(ticks == 39 && asked >= ticks, "{body}: {ticks}, {asked}");
+            let swapped = format!("{}\n;; === swap 20\n{}", text("2"), text("3"));
+            let [ticks, _] = ahead(&swapped, 40);
+            assert!(ticks >= 37, "{body}: {ticks}");
+        }
+    }
+
+    /// Of a list that becomes longer the walk computes what hangs on it, and the ticks the rest ahead.
+    #[test]
+    fn what_no_tick_can_compute_ahead_does_not_hold_up_the_rest() {
+        for body in [
+            "(let [xs (append (prev xs (list Int)) [n])] (+ (sum xs) (count-by n)))",
+            "[(str n) (str (count-by n))]",
+            "(do (when (> (count-by 1) 3) (send n -> tap)) (count (port main tap :read :all)))",
+        ] {
+            let text = format!("{COUNT}(let [n (+ (prev n 0) 1)] {body})");
+            let [ticks, asked] = ahead(&text, 40);
+            assert!(ticks >= 38 && asked >= ticks, "{body}: {ticks}, {asked}");
+        }
     }
 }

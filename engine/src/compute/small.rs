@@ -90,6 +90,31 @@ pub(super) enum Code {
     Noise2,
     /// The place at `a`, `b` and `c`, and the seed at `d`.
     Noise3,
+    /// These only a list for one value has ([`super::alone::run`]). Where `a` does not hold, it goes on so many steps later.
+    Unless,
+    /// It goes on with the one that lies so many before.
+    Back,
+    /// The texel that the step with the number `a` reads.
+    Read,
+}
+
+impl Code {
+    /// Whether it calls a function that is rounded once: that takes far longer than any other.
+    pub(super) fn is_rounded_once(self) -> bool {
+        matches!(
+            self,
+            Code::Sin
+                | Code::Cos
+                | Code::Tan
+                | Code::Asin
+                | Code::Acos
+                | Code::Atan
+                | Code::Exp
+                | Code::Log
+                | Code::Atan2
+                | Code::Pow
+        )
+    }
 }
 
 /// A small step: what it computes, from which numbers of the row, and where that goes.
@@ -308,6 +333,7 @@ pub(super) fn compute<const N: usize>(small: &Small, row: &mut [Lanes<N>]) {
         Code::Noise3 => put(row, small, |[x, y, z, seed]| {
             noise([x, y, z].map(f32::of), i32::of(seed)).bits()
         }),
+        Code::Unless | Code::Back | Code::Read => unreachable!("such a list has none"),
     }
 }
 
