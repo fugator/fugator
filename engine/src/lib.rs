@@ -1163,6 +1163,20 @@ fn resolved<'a>(
             if names.values().any(|&count| count > read::MOST_PARAMETERS) {
                 return Err(LARGE_REWRITES);
             }
+            // In a Control the model finds the error of a call where the types of two uses do not fit (#1097).
+            let is_in_a_control = |node| {
+                matches!(
+                    scoped.roles[scope::top_of(&tree, node)],
+                    scope::Role::Source(Some(_))
+                )
+            };
+            let mut stay = scoped
+                .bare
+                .iter()
+                .filter(|(node, _)| !names.contains_key(node));
+            if stay.any(|&(node, _)| is_in_a_control(node)) {
+                return Err(part::FAULT);
+            }
             tree = tree.with_names_called(&names);
             are_called = true;
             continue;
