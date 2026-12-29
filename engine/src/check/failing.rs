@@ -268,8 +268,13 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
         let islands = outside.islands.iter();
         let entries = islands.flat_map(|island| island.inputs.iter().chain(&island.outputs));
         let mut ports: Vec<usize> = entries.map(|entry| entry.node).collect();
-        ports.extend(outside.sources.controls.iter().map(|of| of.node));
-        for device in &outside.sources.devices {
+        // Of two declarations with one name the model finds nothing at the second (E-NAME-02).
+        let controls = outside.sources.controls.iter();
+        let controls = controls.filter(|of| outside.output("show", &of.name) == Some(of.output));
+        ports.extend(controls.map(|of| of.node));
+        let mut names = HashSet::new();
+        let devices = outside.sources.devices.iter();
+        for device in devices.filter(|device| names.insert(&device.name)) {
             let brings_some = device.file.is_some() || !device.kind.brings().is_empty();
             ports.extend(brings_some.then_some(device.node));
             // Where a lamp has nothing to fall back to, that is an error by itself (FAIL-43).

@@ -101,7 +101,14 @@ pub(super) fn add_findings(
         if control.slew.is_some() && !control.has_range {
             codes.push("E-QUELLE-02");
         }
+        let is_computed = || control.computed().any(|value| !is_a_number(tree, value));
         match numbers.remove(&control.node) {
+            Some(Ok(found))
+                if !found.is_empty() && has_a_second_name(scoped, control) && is_computed() =>
+            {
+                checked.place.get_or_insert((part::FAULT, control.node));
+                checked.unstated.get_or_insert(part::FAULT);
+            }
             Some(Ok(found)) => codes.extend(found),
             Some(Err(Stop::Open(reason))) => {
                 checked.place.get_or_insert((reason, control.node));
@@ -125,6 +132,15 @@ pub(super) fn add_findings(
     checked
         .findings
         .sort_by(|a, b| (a.line, &a.code).cmp(&(b.line, &b.code)));
+}
+
+/// Whether an island or a `Timeline` has the name of this Control, too. The finding on that (E-NAME-02) the model has at the
+/// Control where it stands beside the definitions alone, and so it computes none of its numbers: no rule says that what
+/// stands beside a declaration counts for them (FIND-02).
+fn has_a_second_name(scoped: &Scoped, control: &Control) -> bool {
+    let outside = &scoped.outside;
+    outside.is_an_island(&control.name)
+        || outside.timelines.iter().any(|of| of.name == control.name)
 }
 
 /// The codes of the findings on the numbers of a Control, or why nobody knows them.
@@ -177,8 +193,16 @@ fn of_the_desk(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped, checked: &mu
             numbers.extend(found);
         }
     }
-    for (k, &(_, value)) in pairs.iter().enumerate() {
+    for (k, &(control, value)) in pairs.iter().enumerate() {
+        let is_named_twice = || {
+            let control = sources.controls.iter().find(|of| of.node == control);
+            control.is_some_and(|control| has_a_second_name(scoped, control))
+        };
         match numbers.get(&k) {
+            Some(Ok(codes)) if codes.contains(&"E-QUELLE-01") && is_named_twice() => {
+                checked.place.get_or_insert((part::FAULT, value));
+                checked.unstated.get_or_insert(part::FAULT);
+            }
             Some(Ok(codes)) if codes.contains(&"E-QUELLE-01") => {
                 checked.findings.push(Finding {
                     code: "E-QUELLE-01".to_string(),

@@ -123,6 +123,16 @@ impl<'t, 'a> Walk<'t, 'a> {
             ))
         });
         let named: Vec<_> = named.collect();
+        // What stands in the pattern that begins a branch defines nothing, also where the checker does not look (MATCH-01).
+        let branches = self.definitions.no_calls.iter().copied().filter(|&of| {
+            let form = tree.parent(of).and_then(|form| tree.head(form));
+            matches!(form, Some("match" | "xfade"))
+        });
+        let patterns = branches.filter_map(|branch| tree.children(branch).first());
+        let patterns: Vec<_> = patterns.map(|&of| of..tree.end(of)).collect();
+        let defining = named.iter().map(|of| of.0);
+        let in_patterns = defining.filter(|of| patterns.iter().any(|pattern| pattern.contains(of)));
+        self.definitions.in_patterns.extend(in_patterns);
         let types = named
             .iter()
             .filter(|of| matches!(of.1, Sort::Record | Sort::Enum));
@@ -241,7 +251,8 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         let mut first: HashMap<&str, usize> = HashMap::new();
         for of in &self.definitions.all {
-            if of.sort == Sort::Operator {
+            let is_a_pattern = self.definitions.in_patterns.contains(&of.node);
+            if of.sort == Sort::Operator && !is_a_pattern {
                 first
                     .entry(self.leaf(of.name).expect("a name"))
                     .or_insert(of.node);

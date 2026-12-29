@@ -234,7 +234,7 @@ impl Checker<'_, '_> {
             }
             _ if of.is_double => return true,
             (_, Owner::Show) if of.events => self.events_of(UNIT), // SRC-22
-            (_, Owner::Show) => match self.control_of(output).and_then(|k| self.controls[k]) {
+            (_, Owner::Show) => match self.type_of_the_control(output) {
                 Some(of) => of,
                 None => return true,
             },
