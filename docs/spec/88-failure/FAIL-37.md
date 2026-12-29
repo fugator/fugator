@@ -719,6 +719,26 @@ Auch ein Feld kann im Loch stehen, aber kein `t` aus einem anderen `let`:
          (let [t (+ (prev _ 0) 1)] (fill (pixels t 1) 1.0))) -> p)
 ```
 
+In einem Zweig kann wieder ein `if` stehen. Unten passt keine Größe zu der anderen, was auch in den Löchern steht:
+
+```fuga finding=W-HINWEIS-30@2 effects=-,-
+(let [c true d false r (fn [n] (fill (pixels n 1) 1.0))]
+  (send (+ (if c (if d (r 2) (r 2)) (r 3))
+           (if c (r 5) (r 3))) -> q))
+```
+
+```fuga finding=W-HINWEIS-30@2 effects=-,- unfinished=2,2
+(let [c true]
+  (send (+ (if c (fill (pixels 2 _) 1.0) (fill (pixels _ 3) 1.0))
+           (fill (pixels 5 3) 1.0)) -> q))
+```
+
+```fuga clean effects=-,- unfinished=2,2
+(let [c true]
+  (send (+ (if c (fill (pixels 2 _) 1.0) (fill (pixels _ 3) 1.0))
+           (fill (pixels 2 3) 1.0)) -> q))
+```
+
 Hier sagt jede Instanz eine Größe, und keine ist die von `r`; im zweiten Programm ist es die für `Float`:
 
 ```fuga finding=W-HINWEIS-30@7 value=_ unfinished=7

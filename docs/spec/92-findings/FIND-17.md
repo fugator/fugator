@@ -648,6 +648,13 @@ Ruft sie keine Instanz dort, bleibt `(count ps)` ein Wert der GPU:
 (let [ps (pool Int :capacity 2)] (mal _ (fn [x] (if x (count ps) 0))))
 ```
 
+```fuga finding=E-TYP-09@4 unfinished=4
+(definterface Malt [t] (mal [(x t) (f (Fn [Bool] Int)) (g (Fn [Bool] Int))] -> (Volume Int)))
+(instance Malt Int (mal [x f g] (let [n (g true)] (generate (vox 2 1 1) (fn [p] (f true))))))
+(let [ps (pool Int :capacity 2)]
+  (mal _ (fn [x] 1) (fn [x] (if x (count ps) 0))))
+```
+
 ```fuga clean value=_ unfinished=4
 (definterface Malt [t] (mal [(x t) (g (Fn [Bool] Int))] -> (Volume Int)))
 (instance Malt Int (mal [x g] (malt g)))

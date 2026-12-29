@@ -961,6 +961,17 @@ Steht neben einem String ein Loch, ist nur der String falsch; ins Loch passt auc
   _))))
 ```
 
+```fuga finding=E-GPU-04@1,E-GPU-04@2 unfinished=3 size=2x1
+(generate (rel 1.0) (fn [p] (match (Some 1)
+  ((Some n) "a")
+  (_ _))))
+```
+
+```fuga finding=E-GPU-04@1,E-TYP-08@2 unfinished=2 size=2x1
+(generate (rel 1.0) (fn [p] (if (< p.uv.x 0.5) "a"
+  (do 1 _))))
+```
+
 Ebenso, wenn der String aus einem anderen `fn` kommt:
 
 ```fuga finding=E-GPU-04@2 unfinished=4 size=2x1
