@@ -996,6 +996,16 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
     /// program makes it recurse (ADR-0053 sentence 5).
     pub(super) fn walk_through(&mut self, last: At) -> Result<(), &'static str> {
         let mut todo = vec![last];
+        let walked = self.goes_through(&mut todo);
+        if walked.is_err()
+            && let Some(&at) = todo.last()
+        {
+            self.fails_in_a_tick(at);
+        }
+        walked
+    }
+
+    fn goes_through(&mut self, todo: &mut Vec<At>) -> Result<(), &'static str> {
         while let Some(&at) = todo.last() {
             if self.held(at).is_some() {
                 todo.pop();

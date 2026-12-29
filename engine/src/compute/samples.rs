@@ -974,6 +974,13 @@ pub(super) struct Given {
     asked: Option<u32>,
 }
 
+impl Given {
+    /// Whether every tick needs it.
+    pub(super) fn is_needed(&self) -> bool {
+        self.asked.is_none()
+    }
+}
+
 /// What a node leaves for the next sample: where it lies, when, what it is, and where its parts stand.
 type Leaves = (At, When, Wrote, Vec<(u32, Kind)>);
 

@@ -11,6 +11,7 @@
 use std::rc::Rc;
 
 use super::cells::{Cells, Element, ElementKey};
+use super::collections::MOST_ELEMENTS;
 use super::each::keys_of;
 use super::held::{Agree, Held, What};
 use super::kernel::{At, Builder, NO_KERNEL};
@@ -459,6 +460,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         // What goes over a long `range` is a loop here, too.
         let is_long = |of: &Held| matches!(of.what, What::List(_));
         if args.iter().any(is_long) {
+            self.is_no_longer_than_the_walk_takes(of, args)?;
             return self.operation(at, of, args, option);
         }
         match (of, args) {
@@ -526,6 +528,35 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 self.aggregate_in_a_sample(at, of, &list, option).map(Some)
             }
             _ => Err(NO_KERNEL),
+        }
+    }
+
+    /// The walk stops at a list with too many elements. A loop over all of them comes to its own end before that; what
+    /// does not look at each has to know that there are fewer.
+    fn is_no_longer_than_the_walk_takes(
+        &self,
+        of: Operation,
+        args: &[Held],
+    ) -> Result<(), &'static str> {
+        let goes_over_all = matches!(
+            of,
+            Operation::Fold
+                | Operation::Sum
+                | Operation::Mean
+                | Operation::MinOf
+                | Operation::MaxOf
+        );
+        let lists = args.iter().filter_map(|of| match &of.what {
+            What::List(list) => Some(list.lengths()),
+            _ => None,
+        });
+        let is_short = |&length: &usize| match self.steps[length] {
+            Step::Literal(Scalar::Int(n)) => n <= MOST_ELEMENTS as i32,
+            _ => goes_over_all,
+        };
+        match lists.flatten().all(is_short) {
+            true => Ok(()),
+            false => Err(NO_KERNEL),
         }
     }
 

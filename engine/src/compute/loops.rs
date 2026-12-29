@@ -56,6 +56,12 @@ pub(super) struct List {
     is_on_the_gpu: bool,
 }
 
+impl List {
+    pub(super) fn lengths(&self) -> &[usize] {
+        &self.lengths
+    }
+}
+
 #[derive(Clone)]
 pub(super) enum Move {
     /// The element at the place of the round.

@@ -651,6 +651,9 @@ impl<'t> Walk<'t, '_, '_> {
                 self.note_what_it_begins_with(at, &active);
             }
             if waits_in.is_none_or(|lanes| !within(&active, &lanes)) {
+                if is_new && begins_with_a_kernel(&self.scoped.roles[at.1]) {
+                    self.brings_what_is_needed();
+                }
                 self.begin(at, &active)?;
                 if let Some(why) = self.failed.take() {
                     self.has_no_value(at, why);
@@ -1530,6 +1533,15 @@ impl<'t> Walk<'t, '_, '_> {
             let lanes = active.iter().zip(holds);
             lanes.map(|(&a, &h)| a && h == taken).collect()
         }))
+    }
+}
+
+/// Whether a kernel may be made for the node.
+fn begins_with_a_kernel(role: &Role) -> bool {
+    match role {
+        Role::ForEach { .. } | Role::Generate { .. } | Role::Draw(_) => true,
+        Role::Operation { of, .. } => of.has_delegate(),
+        _ => false,
     }
 }
 

@@ -876,7 +876,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
 
     /// The nodes around this one in the body where it stands, from the inside out, each with the one in
     /// it that leads here; then those around the call of that body, up to the body of the `for-each`.
-    fn around(&self, at: At) -> impl Iterator<Item = (At, usize)> {
+    pub(super) fn around(&self, at: At) -> impl Iterator<Item = (At, usize)> {
         let mut here = Some(at);
         std::iter::from_fn(move || {
             loop {
