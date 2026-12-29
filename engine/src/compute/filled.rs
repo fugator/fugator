@@ -5,7 +5,7 @@
 use super::composed::Steps;
 use super::held::{Held, What};
 use super::kernel::{At, Builder, NO_KERNEL};
-use super::taken::filled_raster;
+use super::taken::{filled_raster, lies_never};
 use crate::column::{Data, Of};
 use crate::kernel::{Scalar, Step};
 use crate::library::Head;
@@ -23,11 +23,20 @@ impl Builder<'_, '_, '_, '_> {
     }
 
     /// This value out of a cell, with what the start value has at the same place for each part that was never finite
-    /// (FINITE-13), and the neutral value where that has none (FINITE-14).
+    /// (FINITE-13), and the neutral value where that has none (FINITE-14). The start value comes as it was computed: a
+    /// raster of another size gets that of the cell before its own such parts count as missing.
     pub(super) fn filled(&mut self, held: &Held, start: &Held) -> Result<Held, &'static str> {
         self.more_parts(1)?;
         let what = match (&held.what, &start.what) {
-            (_, What::Unknown) => What::Unknown,
+            (What::Unknown, _) | (_, What::Unknown) => What::Unknown,
+            (What::Either(condition, two), _) => {
+                let two = [self.filled(&two[0], start)?, self.filled(&two[1], start)?];
+                What::Either(*condition, two.into())
+            }
+            (What::OneOf(number, of, left), _) => {
+                let of = of.iter().map(|held| self.filled(held, start));
+                What::OneOf(*number, of.collect::<Result<_, _>>()?, *left)
+            }
             (_, What::Either(condition, two)) => {
                 let two = [self.filled(held, &two[0])?, self.filled(held, &two[1])?];
                 What::Either(*condition, two.into())
@@ -65,12 +74,49 @@ impl Builder<'_, '_, '_, '_> {
                 What::Raster(self.image(filled_raster(of, start))?)
             }
             (What::List(of), What::List(start)) => What::List(self.filled_list(of, start)?.into()),
-            _ => return Ok(held.clone()),
+            // Nothing in it is a number that rounds.
+            (What::Keyword | What::Place(_) | What::Function(_) | What::Other, _) => {
+                held.what.clone()
+            }
+            (What::Same(of), _) if !lies_never(of) => held.what.clone(),
+            _ => return Err(NO_KERNEL),
         };
-        Ok(Held {
+        let held = Held {
             what,
             step: held.step,
-        })
+        };
+        // Whoever reads such a value has the start value computed, whatever is read of it.
+        self.with(held, start.step)
+    }
+
+    /// Whether this value out of a cell has no part that was never finite, as far as its steps say it: a raster, a list
+    /// and what no kernel computes with do not.
+    pub(super) fn is_whole(&mut self, held: &Held) -> Result<usize, &'static str> {
+        self.more_parts(1)?;
+        let holds = self.push(Step::Literal(Scalar::Bool(true)))?;
+        match &held.what {
+            What::Value => Ok(self.are_finite(&[held])?.unwrap_or(holds)),
+            What::Record(of) => self.are_whole(&of.fields),
+            What::Case(of) => {
+                let mut all = vec![holds];
+                for (case, payload) in &of.payloads {
+                    let is_it = self.is_the_case(of.case, *case)?;
+                    let are_whole = self.are_whole(payload)?;
+                    all.push(self.push(Step::If(is_it, are_whole, holds))?);
+                }
+                self.all(all)
+            }
+            What::Keyword | What::Place(_) | What::Function(_) | What::Other => Ok(holds),
+            _ => self.push(Step::Literal(Scalar::Bool(false))),
+        }
+    }
+
+    fn are_whole(&mut self, parts: &[Held]) -> Result<usize, &'static str> {
+        let mut all = vec![self.push(Step::Literal(Scalar::Bool(true)))?];
+        for part in parts {
+            all.push(self.is_whole(part)?);
+        }
+        self.all(all)
     }
 
     fn all_filled(&mut self, held: &[Held], start: &[Held]) -> Result<Vec<Held>, &'static str> {
@@ -99,12 +145,13 @@ impl Builder<'_, '_, '_, '_> {
         }
     }
 
-    /// These numbers, which count as a whole, and the others where one of them is not finite.
+    /// These numbers, which count as a whole, and those of a start value where one of them is not finite.
     fn finite_or(&mut self, parts: &[&Held], others: &[&Held]) -> Result<Vec<Held>, &'static str> {
         let Some(is_finite) = self.are_finite(parts)? else {
             return Ok(parts.iter().map(|&part| part.clone()).collect());
         };
-        let both = parts.iter().zip(others);
+        let others = self.whole_or_none(others)?;
+        let both = parts.iter().zip(&others);
         let both = both.map(|(part, other)| self.either(is_finite, part, other));
         both.collect()
     }

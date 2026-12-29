@@ -22,10 +22,12 @@ const TEXELS: [&str; 3] = [
 ];
 
 /// Start values of a raster `r` of numbers.
-const STARTS: [&str; 7] = [
+const STARTS: [&str; 9] = [
     "(generate (rel 1.0) (fn [q] 7.0))",
     "(generate (rel 1.0) (fn [q] (if (= q.px.x 1) BAD q.uv.x)))",
     "(generate (rel 0.5) (fn [q] q.uv.x))",
+    "(generate (rel 0.5) (fn [q] (if (= q.px.x 0) BAD 20.0)))",
+    "(generate (rel 2.0) (fn [q] (if (= q.px.x 3) BAD q.uv.x)))",
     "r",
     "(if (< t 3) r (generate (rel 1.0) (fn [q] (/ 1.0 (float q.px.x)))))",
     "(fill (size-of r) 2.0)",
@@ -59,7 +61,7 @@ const OF_PARTS: [&str; 4] = [
 ];
 
 /// What the texel `p` reads of cells outside, where `x` is a number.
-const FROM_OUTSIDE: [&str; 14] = [
+const FROM_OUTSIDE: [&str; 21] = [
     "(+ p.uv.x (prev x 5.0))",
     "(prev x p.uv.x)",
     "(prev x (/ 1.0 (float p.px.x)))",
@@ -74,6 +76,13 @@ const FROM_OUTSIDE: [&str; 14] = [
     "(match (prev o (Some p.uv.x)) ((Some a) a) ((None) 4.0))",
     "(let [y (prev w (Some (P :a 1.0 :v (vec2 BAD 2.0) :n 1)))] (match y ((Some b) (+ b.a b.v.x)) ((None) 4.0)))",
     "(max x (min p.uv.x (prev x 5.0)))",
+    "(sum (bounded (prev l (bounded m 1)) 3))",
+    "(+ p.uv.x (sum (for-each [e (bounded (prev ll mm) 4)] (sum (bounded e 4)))))",
+    "(sum (for-each [e (bounded (prev ll (bounded mm 1)) 4)] (sum (bounded e 2))))",
+    "(sum (for-each [e (bounded (prev rs ss) 4)] (texel e p.px)))",
+    "(sum (for-each [e (bounded (prev rs (bounded ss 1)) 4)] (texel e p.px)))",
+    "(sum (for-each [e (bounded (prev rs rs) 1)] (texel e p.px)))",
+    "(let [o (prev q (P :a p.uv.x :v (vec2 BAD 3.0) :n 3))] (+ (float o.n) (prev q.a p.uv.x)))",
 ];
 
 /// Bodies of a `for-each` over a pool on the GPU, whose element is `x` and whose index is `i`; `y` is a number of the element
@@ -168,7 +177,9 @@ fn from_outside(x: &str, read: &str) -> String {
     format!(
         "(let [x {x} q (P :a h :v (vec2 x 1.0) :n t) l [h x 3.0] m [7.0 BAD] e (list Float)
                o (if (= (mod t 4) 2) (None) (Some x)) w (Some (P :a x :v (vec2 h x) :n t))
-               c (if (< (mod t 5) 2) (Lamp x) (Pair h (vec2 x 1.0)))]
+               c (if (< (mod t 5) 2) (Lamp x) (Pair h (vec2 x 1.0))) ll [[h x] [x 2.0 x]] mm [[5.0 6.0] [7.0 BAD]]
+               r (generate (rel 1.0) (fn [q] (if (= q.px.x 1) x h))) rs [(generate (rel 1.0) (fn [q] x)) r]
+               ss [(generate (rel 0.5) (fn [q] (if (= q.px.x 1) BAD q.uv.x))) (generate (rel 1.0) (fn [q] q.uv.x))]]
            (generate (rel 1.0) (fn [p] {read})))"
     )
 }

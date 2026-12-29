@@ -14,7 +14,7 @@ mod not_finite;
 #[path = "../../tests/shared/rasters.rs"]
 mod rasters;
 
-use fugator::{Outcome, Program, Recording, Size, run, run_on};
+use fugator::{Outcome, Program, Recording, Size, Texels, Value, run, run_on};
 use fugator_gpu::{Compared, Gpu};
 use gpus::gpus;
 
@@ -73,13 +73,14 @@ fn a_channel_is_rounded_the_same_on_the_gpu() {
         for text in ends.iter().map(String::as_str).chain([rasters::ROUNDED]) {
             assert_the_same(&rasters::program(text), &recording, &mut compared);
         }
-        assert!(compared.not_finite > 0, "some are infinite");
+        assert_eq!(compared.not_finite, 105, "some are infinite");
     }
 }
 
 /// NUM-22, NUM-10, STATE-43, FINITE-05 to FINITE-17: a number that is not finite may come to the texels from outside, stand
 /// in the text, come out of a cell or be the first one of a cell, and it stays such a number, whatever becomes of it. Also
-/// a GPU whose texels the CPU does not see gives the same.
+/// a GPU whose texels the CPU does not see gives the same, and each NaN with the bits that NUM-24 names: no other NaN may
+/// look like the mark of a cell for a part that was never finite.
 #[test]
 fn a_number_that_is_not_finite_is_the_same_on_the_gpu() {
     let bodies = |x: &str| {
@@ -113,12 +114,43 @@ fn a_number_that_is_not_finite_is_the_same_on_the_gpu() {
         println!("{}", compared.counted());
     }
     for mut gpu in gpus().into_iter().filter(is_exact) {
+        let mut all_nan = 0;
         for text in &texts {
             let (program, recording) = (not_finite::program(text), not_finite::recording(text));
             let with = run_on(&program, &recording, &mut gpu);
             let without = run(&program, &recording);
             assert_eq!(format!("{with:?}"), format!("{without:?}"), "{text}");
+            let Outcome::Values { ticks, .. } = with else {
+                panic!("{text}: {with:?}");
+            };
+            let nan = ticks
+                .iter()
+                .filter_map(|tick| tick.value.as_ref())
+                .flat_map(nan_in);
+            for bits in nan {
+                assert_eq!(bits, f32::NAN.to_bits(), "{text}");
+                all_nan += 1;
+            }
         }
+        assert!(all_nan > 0, "some texels are NaN");
+    }
+}
+
+/// The bits of each NaN among the texels of this value.
+fn nan_in(value: &Value) -> Vec<u32> {
+    fn of_texels(texels: &Texels) -> Vec<u32> {
+        match texels {
+            Texels::Float(all) => {
+                let nan = all.iter().filter(|x| x.is_nan());
+                nan.map(|x| x.to_bits()).collect()
+            }
+            Texels::Vector(parts) => parts.iter().flat_map(of_texels).collect(),
+            _ => Vec::new(),
+        }
+    }
+    match value {
+        Value::Raster { texels, .. } => of_texels(texels),
+        _ => Vec::new(),
     }
 }
 

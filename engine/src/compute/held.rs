@@ -1025,7 +1025,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
     }
 
     /// These numbers, which count as a whole, and zeros where one of them is not finite.
-    fn whole_or_none(&mut self, parts: &[&Held]) -> Result<Vec<Held>, &'static str> {
+    pub(super) fn whole_or_none(&mut self, parts: &[&Held]) -> Result<Vec<Held>, &'static str> {
         let Some(is_finite) = self.are_finite(parts)? else {
             return Ok(parts.iter().map(|&part| part.clone()).collect());
         };

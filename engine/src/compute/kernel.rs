@@ -1090,7 +1090,8 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 // The start value only where a value is missing.
                 Target::Name(used) => match self.cell_owner(body, used) {
                     (Around::Outside(instance, lane), name)
-                        if self.starts((instance, name), lane) != Ok(true) =>
+                        if self.starts((instance, name), lane, self.path_behind(used))
+                            != Ok(true) =>
                     {
                         Vec::new()
                     }
@@ -1126,13 +1127,17 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         cell.filter(|cell| cell.active.get(lane) == Some(&true))
     }
 
-    /// Whether a `prev` that reads this cell needs its start value: where it holds nothing in this lane (PREV-06), or a part
-    /// was never finite in it (FINITE-13).
-    fn starts(&self, at: At, lane: usize) -> Result<bool, &'static str> {
+    /// Whether a `prev` that reads this cell behind this path needs its start value: where it holds nothing in this lane
+    /// (PREV-06), or a part of what is read was never finite in it (FINITE-13).
+    fn starts(&self, at: At, lane: usize, path: &str) -> Result<bool, &'static str> {
         let (instance, name) = at;
         match self.cell(instance, name, lane) {
             None => Ok(true),
-            Some(cell) => self.waits(at, &cell.data),
+            Some(_) if !self.walk.cells.partly.contains(&at) => Ok(false),
+            Some(cell) => {
+                let (held, lane) = self.walk.in_a_lane(&cell.data, lane, path)?;
+                self.waits(at, &held.pick(&[lane]))
+            }
         }
     }
 
@@ -1506,13 +1511,15 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                         if self.walk.waits_in((instance, name), lane, at.3) {
                             return Err(NO_KERNEL);
                         }
-                        let waits = self.starts((instance, name), lane)?;
+                        let waits = self.starts((instance, name), lane, at.3)?;
                         let start = waits.then(|| self.given((body, *start)));
-                        let start = start.map(|start| self.as_the_guard_has_it(&start));
                         match (self.in_the_cell(at, self.type_of(node))?, start) {
-                            (Some(held), Some(start)) => self.filled(&held, &start?)?,
+                            (Some(held), Some(start)) => self.filled(&held, &start)?,
                             (Some(held), None) => held,
-                            (None, start) => start.expect("else the cell holds a value")?,
+                            (None, start) => {
+                                let start = start.expect("else the cell holds a value");
+                                self.as_the_guard_has_it(&start)?
+                            }
                         }
                     }
                 },

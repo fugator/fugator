@@ -92,21 +92,22 @@ impl Source {
     fn made_of(&self, shape: impl FnOnce(Rc<Shape>) -> Shape) -> Move {
         let of = match &self.of {
             Of::Place => Of::Place,
-            Of::Outside { of, begin, places } => Of::Outside {
+            Of::Outside {
+                of,
+                begin,
+                places,
+                start,
+            } => Of::Outside {
                 of: Rc::new(shape(Rc::clone(of))),
                 begin: *begin,
                 places: *places,
+                start: start.clone(),
             },
         };
         Move::Source(Source {
             of,
             length: self.length,
         })
-    }
-
-    fn is_a_list_from_its_begin(&self) -> bool {
-        let of = &self.of;
-        matches!(of, Of::Outside { begin, places, .. } if begin.is_none() && places.is_none())
     }
 }
 
@@ -121,6 +122,8 @@ enum Of {
         begin: Option<usize>,
         /// Of a pool the raster of the numbers of its places.
         places: Option<usize>,
+        /// The start value, where a part of these was never finite: its element at the same place has that part.
+        start: Option<Rc<Source>>,
     },
 }
 
@@ -259,10 +262,13 @@ impl<'t> Builder<'_, 't, '_, '_> {
             // It gives a list, also of a pool.
             let of = match &of.of {
                 Of::Place => Of::Place,
-                Of::Outside { of, begin, .. } => Of::Outside {
+                Of::Outside {
+                    of, begin, start, ..
+                } => Of::Outside {
                     of: Rc::clone(of),
                     begin: *begin,
                     places: None,
+                    start: start.clone(),
                 },
             };
             return Ok(source(of, length, false));
@@ -290,10 +296,16 @@ impl<'t> Builder<'_, 't, '_, '_> {
             lengths.push(length);
             let of = match &source.of {
                 Of::Place => Of::Place,
-                Of::Outside { of, begin, places } => Of::Outside {
+                Of::Outside {
+                    of,
+                    begin,
+                    places,
+                    start,
+                } => Of::Outside {
                     of: Rc::new(Shape::Late(mark, Rc::clone(of))),
                     begin: *begin,
                     places: *places,
+                    start: start.clone(),
                 },
             };
             moves.push(Move::Source(Source { of, length }));
@@ -317,7 +329,13 @@ impl<'t> Builder<'_, 't, '_, '_> {
             is_on_the_gpu: list.is_on_the_gpu,
         };
         Ok(match &list.moves[..] {
-            [Move::Source(Source { of: Of::Place, .. })] => as_it_is(list.moves.clone()),
+            // One that takes parts of a start value has nothing else that is not finite.
+            [
+                Move::Source(Source {
+                    of: Of::Place | Of::Outside { start: Some(_), .. },
+                    ..
+                }),
+            ] => as_it_is(list.moves.clone()),
             [Move::Source(source)] => as_it_is(vec![source.made_of(Shape::Start)]),
             moves => as_it_is([moves, &[Move::Start]].concat()),
         })
@@ -327,10 +345,10 @@ impl<'t> Builder<'_, 't, '_, '_> {
     /// never finite ([`Builder::filled`]). There is a kernel only where that is a list from outside too, and no pool, or
     /// has no element.
     pub(super) fn filled_list(&mut self, list: &List, start: &List) -> Result<List, &'static str> {
-        let [Move::Source(start)] = &start.moves[..] else {
+        let [Move::Source(first)] = &start.moves[..] else {
             return Err(NO_KERNEL);
         };
-        let has_none = match self.steps[start.length] {
+        let has_none = match self.steps[first.length] {
             Step::Literal(length) => length == Scalar::Int(0),
             Step::Outside(length) => self.outside_of(length) == Scalar::Int(0),
             _ => false,
@@ -338,16 +356,31 @@ impl<'t> Builder<'_, 't, '_, '_> {
         if has_none {
             return self.list_as_a_start(list);
         }
-        match (&list.moves[..], &start.of) {
+        match (&list.moves[..], &first.of) {
             (
-                [Move::Source(source)],
-                Of::Outside {
-                    of,
-                    begin: None,
-                    places: None,
-                },
-            ) if source.is_a_list_from_its_begin() => Ok(List {
-                moves: vec![source.made_of(|cell| Shape::Filled(cell, Rc::clone(of)))],
+                [
+                    Move::Source(Source {
+                        of:
+                            Of::Outside {
+                                of,
+                                begin,
+                                places: None,
+                                start: None,
+                            },
+                        length,
+                    }),
+                ],
+                Of::Outside { places: None, .. },
+            ) => Ok(List {
+                moves: vec![Move::Source(Source {
+                    of: Of::Outside {
+                        of: Rc::clone(of),
+                        begin: *begin,
+                        places: None,
+                        start: Some(Rc::new(first.clone())),
+                    },
+                    length: *length,
+                })],
                 lengths: list.lengths.clone(),
                 has_gaps: list.has_gaps,
                 is_on_the_gpu: list.is_on_the_gpu,
@@ -1010,12 +1043,22 @@ impl<'t> Builder<'_, 't, '_, '_> {
     fn of_a_source(&mut self, of: &Of, at: usize) -> Result<Held, &'static str> {
         match of {
             Of::Place => Ok(Held::of_step(at)),
-            Of::Outside { of, begin, .. } => {
+            Of::Outside {
+                of, begin, start, ..
+            } => {
                 let place = match begin {
                     Some(begin) => self.push(Step::Call(Op::Add, vec![*begin, at]))?,
                     None => at,
                 };
-                self.element_at(of, place)
+                let held = self.element_at(of, place)?;
+                let Some(start) = start else {
+                    return Ok(held);
+                };
+                let first = self.of_a_source(&start.of, at)?;
+                let filled = self.filled(&held, &first)?;
+                let none = self.as_a_start(&held)?;
+                let has_one = self.push(Step::Call(Op::Less, vec![at, start.length]))?;
+                self.either(has_one, &filled, &none)
             }
         }
     }
@@ -1493,7 +1536,12 @@ pub(super) fn list_from_outside(
     length: usize,
 ) -> Held {
     let places = pool.map(|(places, _)| places);
-    let of = Of::Outside { of, begin, places };
+    let of = Of::Outside {
+        of,
+        begin,
+        places,
+        start: None,
+    };
     source(of, length, pool.is_some_and(|(_, there)| there))
 }
 

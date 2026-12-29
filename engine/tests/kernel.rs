@@ -269,6 +269,58 @@ fn what_a_vector_comes_of_counts() {
     }
 }
 
+/// FINITE-13, PREV-06: where a part of what a cell holds was never finite, its start value is computed, whatever is read of
+/// it, and for an element whose cell holds a whole value it is not.
+#[test]
+fn a_start_value_counts_where_a_part_was_never_finite() {
+    let defined =
+        "(defenum E (A) (B Int)) (defrecord R (a Float) (n Int)) (defenum C (X Float) (Y Int))
+         (defop f [(k Int)] -> Vec2 (vec2 1.0 2.0)) (defop g [(k Int)] -> R (R :a 1.0 :n 2))
+         (defop h [(k Int)] -> C (X 3.0))";
+    for (value, start, read) in [
+        ("NUMBER", "(float START)", "w"),
+        ("(vec2 NUMBER 1.0)", "(f START)", "w.x"),
+        ("(R :a NUMBER :n 1)", "(g START)", "(float w.n)"),
+        ("(X NUMBER)", "(h START)", "(match w ((X a) a) ((Y n) 1.0))"),
+    ] {
+        for (body, is_missing) in [
+            (
+                "(let [v VALUE] (generate (vox 2 1 1) (fn [p] (let [w (prev v START)] READ))))",
+                [("1.0", false), ("(/ 0.0 0.0)", true)],
+            ),
+            (
+                "(for-each [x (pool Int :capacity 2 :init (fn [k] k))] (let [v VALUE w (prev v START)] READ))",
+                [
+                    ("(if (= x 0) (/ 0.0 0.0) 1.0)", false),
+                    ("(if (= x 1) (/ 0.0 0.0) 1.0)", true),
+                ],
+            ),
+        ] {
+            let needs = match body.contains("for-each") {
+                true => format!("(if (= x 1) {READER} 1)"),
+                false => READER.to_string(),
+            };
+            for (number, stops) in is_missing {
+                let body = body.replace("VALUE", value).replace("NUMBER", number);
+                let body = body.replace("(prev v START)", &format!("(prev v {start})"));
+                let body = body.replace("START", &format!("(if (< t 2) 1 {needs})"));
+                let body = body.replace("READ)", &format!("{read})"));
+                let text = format!(
+                    "{defined} (let [t (+ (prev t 0) 1) o (when (> t 9) (send (A) -> z))] {body})"
+                );
+                let (program, recording) = (Program::new(&text), Recording::ticks(3));
+                let mut device = StepByStep::default();
+                let with = run_on(&program, &recording, &mut device);
+                assert!(!device.kernels.is_empty(), "{text}");
+                let is_stop = matches!(with, Outcome::Stop { .. });
+                assert_eq!(is_stop, stops, "{text}: {with:?}");
+                let without = run(&program, &recording);
+                assert_eq!(shown(&with), shown(&without), "{text}");
+            }
+        }
+    }
+}
+
 /// RAND-05, RAND-06: a script can set a Control to a keyword that stands nowhere in the program. Its hash is
 /// the same with a kernel, which compares it with those that do.
 #[test]

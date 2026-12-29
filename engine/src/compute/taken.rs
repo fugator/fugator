@@ -649,7 +649,10 @@ fn as_the_first_raster(raster: Raster) -> Raster {
 /// What a cell holds of a raster, with what its start value has at the same place for each part of a texel that was never
 /// finite, else the neutral value (FINITE-13, FINITE-14).
 pub(super) fn filled_raster(held: Raster, start: Raster) -> Raster {
-    let [held, start] = [held, start].map(|of| Data::Raster(vec![of]));
+    if !has_one(How::Filled, held.texels(), None) {
+        return held;
+    }
+    let [held, start] = [held, as_the_first_raster(start)].map(|of| Data::Raster(vec![of]));
     let filled = parted(How::Filled, &held, Some(&start), &Pairs::AsTheyLie(1));
     match settled(filled) {
         Data::Raster(mut rasters) => rasters.remove(0),

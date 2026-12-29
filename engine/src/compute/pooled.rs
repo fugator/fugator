@@ -984,17 +984,16 @@ impl<'t> Builder<'_, 't, '_, '_> {
         }
     }
 
-    /// Whether a part lies in the cell at this place that was never finite ([`Builder::waits`]).
-    fn waits_at(&self, (body, node): At) -> Result<bool, &'static str> {
-        let instance = self.bodies[body].state.and_then(|state| state.instance);
-        let at = (instance.unwrap_or_default(), node);
-        let cell = self
-            .walk
-            .cells
-            .values
-            .get(&at)
-            .filter(|_| instance.is_some());
-        cell.map_or(Ok(false), |cell| self.waits(at, &cell.data))
+    /// Whether a part lies behind this path in the cell at this place that was never finite ([`Builder::waits`]).
+    fn waits_at(&self, (body, node): At, path: &str) -> Result<bool, &'static str> {
+        let Some(instance) = self.bodies[body].state.and_then(|state| state.instance) else {
+            return Ok(false);
+        };
+        let at = (instance, node);
+        let cell = self.walk.cells.values.get(&at);
+        cell.map_or(Ok(false), |cell| {
+            self.waits(at, &cell.data.behind(fields_of(path)))
+        })
     }
 
     /// What the cell at this place holds of each element, which is like this value: the step that says
@@ -1059,10 +1058,13 @@ impl<'t> Builder<'_, 't, '_, '_> {
             return Ok(What::Unknown.into());
         }
         let (held, mut value) = self.cell_of_each(at, path, start)?;
-        let start = self.as_the_guard_has_it(start)?;
-        if self.waits_at(at)? {
-            value = self.filled(&value, &start)?;
+        if self.waits_at(at, path)? {
+            // An element without such a part has no need of its start value.
+            let filled = self.filled(&value, start)?;
+            let is_whole = self.is_whole(&value)?;
+            value = self.either(is_whole, &value, &filled)?;
         }
+        let start = self.as_the_guard_has_it(start)?;
         self.either(held, &value, &start)
     }
 
@@ -1081,7 +1083,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             return Ok(What::Unknown.into());
         }
         let (mut held, mut last) = self.cell_of_each(at, "", value)?;
-        if self.waits_at(at)? {
+        if self.waits_at(at, "")? {
             held = self.holds_a_value(at, held, &last)?;
             // There is no start value.
             last = self.as_a_start(&last)?;
@@ -1151,11 +1153,10 @@ impl<'t> Builder<'_, 't, '_, '_> {
         };
         if of == Stateful::Smooth {
             let (mut ran, mut before) = (ran, before);
-            if self.waits_at(at)? {
+            if self.waits_at(at, "")? {
                 ran = self.holds_a_value(at, ran, &before)?;
                 // Its start value is the one that goes in now (STATE-44).
-                let start = self.as_the_guard_has_it(&like)?;
-                before = self.filled(&before, &start)?;
+                before = self.filled(&before, &like)?;
             }
             return self.smooth(at, (ran, &before), &like, &args[1]);
         }
