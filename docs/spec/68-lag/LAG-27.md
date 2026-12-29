@@ -72,7 +72,6 @@ def standing(name, text, trees):
 def stands_still(islands, line):
     begins, (num, den) = SHOW.time(line.k), line.value
     islands.host.stands.append((line.word, begins, begins + num * SECOND // den))
-    busy_ticks(islands)
 
 
 HOST_LINES[':stands'] = standing, stands_still

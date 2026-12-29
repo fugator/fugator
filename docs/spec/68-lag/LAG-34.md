@@ -103,6 +103,29 @@ Ein Swap bricht keinen Tick ab: Er rechnet in der alten Fassung zu Ende, und die
 (port welt n)
 ```
 
+Welchen Tick eine Zeile meint, sagt der Takt, den die Island dann hat. Nach dem Swap bei 17 Millisekunden rechnet `welt` hier alle 10, und der erste Tick ab 25 liegt bei 30 statt bei 33. Er ist bei 60 fertig, und bei 33 und 50 liest `main` den Tick davor:
+
+```fuga clean value=0,0,20,20,60
+(defisland welt :tick 60 :out [(ms Int :init 0)]
+  (send (round-int (* 1000.0 (seconds now))) -> ms))
+(port welt ms)
+;; @ 3 welt :takes 0.030
+;; === swap 1
+(defisland welt :tick 100 :out [(ms Int :init 0)]
+  (send (round-int (* 1000.0 (seconds now))) -> ms))
+(port welt ms)
+```
+
+Ebenso, wenn ein Bildschirm seine Rate ändert ([[LAG-28]]). Ab 25 Millisekunden zeigt er hier 100 Bilder in der Sekunde, und der nächste Tick von `main` liegt bei 27 ([[LAG-26]]):
+
+```fuga clean value=0,17,27,77,87
+(Venue Foyer (Output wand :display 1))
+(output wand (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
+(round-int (* 1000.0 (seconds now)))
+;; @ 3 main :takes 0.05
+;; @ 3 wand :shows 100
+```
+
 `s` ist eine Zahl über 0 und zählt vom Beginn des Ticks bis zu seinem Ende, auch wenn dazwischen etwas steht ([[LAG-27]]). `i` ist `main` oder eine Island des Programms; `show` rechnet nichts, was lange dauert. Ohne Island ist die Zeile falsch:
 
 ```pycon
@@ -167,7 +190,7 @@ Eine Aufnahme sagt damit, was [[LAG-29]] verlangt: eine Zeile für jeden Tick, d
 
 ## Modell
 
-Welchen Tick eine Zeile meint, steht fest, sobald eine Fassung beginnt: Wann ihre Ticks beginnen, hängt nur am Drehbuch. Ein Tick vor einem Swap bleibt, was er in der alten Fassung war.
+Welchen Tick eine Zeile meint, steht fest, sobald eine Fassung beginnt und das Drehbuch gelesen ist: Wann ihre Ticks beginnen, hängt nur an ihm. Ein Tick vor einem Swap bleibt, was er in der alten Fassung war.
 
 ```python
 def lasting(name, text, trees):
@@ -179,7 +202,6 @@ def lasting(name, text, trees):
 def takes_long(islands, line):
     num, den = line.value
     islands.host.takes.append((line.word, SHOW.time(line.k), num * SECOND // den))
-    busy_ticks(islands)
 
 
 def busy_ticks(islands, text=None):
@@ -194,7 +216,7 @@ def busy_ticks(islands, text=None):
             while clock.begins(k) < since or any(who == name and clock.moment(k) <= moment for who, moment, _ in host.busy.values()):
                 k = clock.next_run(k + 1)
             begins = clock.begins(k)
-            if clock.known(k - k % clock.block + clock.block) <= begins and any(who != name and ends == begins for who, _, ends in host.stands):
+            if clock.known(k + clock.block) <= begins and any(who != name and ends == begins for who, _, ends in host.stands):
                 not_modelled('lag-order', f'wann nach dem Stillstand die anderen fälligen Ticks beginnen, während {name} rechnet')
             host.busy[n] = name, clock.moment(k), begins + lasts
 
