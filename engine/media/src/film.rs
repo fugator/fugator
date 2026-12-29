@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
+use fugator::blocks::InBlocks;
 use fugator::media::{Lies, Opened, Opening, Show};
 use fugator::medium::{Inside, Medium, Onto, Picture, Placed};
 
@@ -44,7 +45,38 @@ pub(crate) trait Unpack: Send {
     fn unpack(&mut self, place: usize, is_wanted: &dyn Fn(usize) -> bool) -> Unpacked;
 }
 
-pub(crate) type Unpacked = Result<Option<Box<dyn Picture + Send>>, String>;
+pub(crate) type Unpacked = Result<Option<Shot>, String>;
+
+/// A picture as far as a film unpacks it.
+pub(crate) enum Shot {
+    Whole(Box<dyn Picture + Send>),
+    /// A device can do the rest itself.
+    InBlocks(InBlocks),
+}
+
+impl Shot {
+    fn size(&self) -> [u32; 2] {
+        match self {
+            Shot::Whole(picture) => picture.size(),
+            Shot::InBlocks(blocks) => blocks.size(),
+        }
+    }
+
+    /// It on a raster, turned clockwise by so many quarters.
+    fn laid(self, quarters: u8, onto: Onto) -> Arc<Placed> {
+        let [width, height] = onto.size;
+        let lies = match quarters % 2 {
+            1 => [height, width],
+            _ => [width, height],
+        };
+        let onto = Onto { size: lies, ..onto };
+        let placed = match self {
+            Shot::Whole(picture) => Placed::of(&*picture, onto, threads()),
+            Shot::InBlocks(blocks) => Placed::in_blocks(blocks, onto, threads()),
+        };
+        Arc::new(placed.turned(quarters))
+    }
+}
 
 /// How the pictures of a file are packed.
 enum How {
@@ -118,6 +150,9 @@ struct State {
     count: u64,
     /// How many ticks of `show` have begun.
     tick: u64,
+    /// For how many pictures the film still does what a device could do. No one says whether one shows it, but whoever
+    /// reads it here does so again.
+    whole: usize,
     is_over: bool,
     /// The heads whose threads have found nothing to do since the program asked last.
     #[cfg(test)]
@@ -133,6 +168,18 @@ impl State {
     fn is_ready(&self, place: usize, onto: Onto) -> bool {
         let mut ready = self.ready.iter();
         ready.any(|of| of.place == place && of.onto == onto)
+    }
+
+    /// Whether the next picture is to be unpacked to its texels, as those of now or before were read here. Those that are
+    /// ready are then, too.
+    fn unpacks_whole(&mut self) -> Option<Vec<Arc<Placed>>> {
+        let mut ready = self.ready.iter();
+        self.whole = match ready.any(|of| of.placed.is_read()) {
+            true => MOST,
+            false => self.whole.saturating_sub(1),
+        };
+        let ready = self.ready.iter().map(|of| Arc::clone(&of.placed));
+        (self.whole > 0).then(|| ready.collect())
     }
 
     /// How many pictures are to be ready behind each one that stands.
@@ -247,8 +294,8 @@ impl Films {
         let how = How::of(track, order)?;
         let mut unpacks = how.begins(file, threads());
         let mut unpack = |place: usize| {
-            let picture = unpacks.unpack(plan.in_the_file(place), &|_| true)?;
-            picture.ok_or_else(|| "it shows no picture".to_string())
+            let shot = unpacks.unpack(plan.in_the_file(place), &|_| true)?;
+            shot.ok_or_else(|| "it shows no picture".to_string())
         };
         let first = unpack(0)?;
         let mut size = first.size();
@@ -259,13 +306,19 @@ impl Films {
             size: of.size.unwrap_or(size),
             fit: of.fit,
         };
-        let ready = |place: usize, picture: &dyn Picture| Ready {
-            place,
-            onto,
-            placed: laid(picture, quarters, onto),
+        let ready = |place: usize, shot: Shot| {
+            let placed = shot.laid(quarters, onto);
+            // Who reads it is not known yet.
+            placed.unpacks();
+            Ready {
+                place,
+                onto,
+                placed,
+            }
         };
         let mut state = State {
-            ready: vec![ready(0, &*first)],
+            ready: vec![ready(0, first)],
+            whole: MOST,
             ..State::default()
         };
         // Where the program shows it as soon as it is open: the first picture, but for one that goes by the clock of a show
@@ -287,9 +340,9 @@ impl Films {
             let there = plan.place(plan.number_in(seconds, of.loops));
             let is_there = there <= place;
             if !is_there {
-                let Ok(picture) = unpack(there) else { break };
+                let Ok(shot) = unpack(there) else { break };
                 place = there;
-                state.ready.push(ready(place, &*picture));
+                state.ready.push(ready(place, shot));
             }
             state.shown = Some((place, onto));
             if is_there {
@@ -360,17 +413,6 @@ fn named(packed: [u8; 4]) -> String {
         _ => return format!("of the kind {:?}", String::from_utf8_lossy(&packed)),
     };
     name.to_string()
-}
-
-/// Lays a picture on a raster and turns it.
-fn laid(picture: &dyn Picture, quarters: u8, onto: Onto) -> Arc<Placed> {
-    let [width, height] = onto.size;
-    let lies = match quarters % 2 {
-        1 => [height, width],
-        _ => [width, height],
-    };
-    let placed = Placed::of(picture, Onto { size: lies, ..onto }, threads());
-    Arc::new(placed.turned(quarters))
 }
 
 impl Shared {
@@ -453,9 +495,15 @@ impl Shared {
                 }
                 let is_wanted = |at: usize| self.is_wanted(id, &lacks, place, at);
                 let unpacks = &mut unpacks;
+                let whole = locked(&self.state).unpacks_whole();
                 let placed = guarded(|| {
-                    let picture = unpacks.unpack(self.plan.in_the_file(place), &is_wanted)?;
-                    Ok(picture.map(|picture| laid(&*picture, self.quarters, onto)))
+                    let shot = unpacks.unpack(self.plan.in_the_file(place), &is_wanted)?;
+                    let placed = shot.map(|shot| shot.laid(self.quarters, onto));
+                    if let Some(ready) = whole {
+                        let all = ready.iter().chain(&placed);
+                        all.for_each(|placed| placed.unpacks());
+                    }
+                    Ok(placed)
                 });
                 let mut state = locked(&self.state);
                 let was_wanted = !matches!(placed, Ok(None));
@@ -848,8 +896,45 @@ mod tests {
                 self.stage.sleeps();
                 self.at += 1;
             }
-            Ok(Some(Box::new(Grey)))
+            Ok(Some(Shot::Whole(Box::new(Grey))))
         }
+    }
+
+    /// As long as the texels of its pictures are read here, a film unpacks those that follow in its own threads, and else it
+    /// leaves that to the device that shows them.
+    #[test]
+    fn a_film_unpacks_whole_only_what_is_read_here() {
+        let picture = |place: usize| {
+            let block = fugator::blocks::Texture::of(fugator::blocks::Kind::Colours, &[0; 8]);
+            let blocks = InBlocks::new([4, 2], vec![block], vec![0.0; 256].into());
+            let placed = Shot::InBlocks(blocks.expect("it is there")).laid(0, ONTO);
+            Ready {
+                place,
+                onto: ONTO,
+                placed,
+            }
+        };
+        let mut state = State {
+            ready: vec![picture(0)],
+            whole: MOST,
+            ..State::default()
+        };
+        let mut count = 0;
+        while state.unpacks_whole().is_some() {
+            count += 1;
+            assert!(count <= MOST, "nobody reads them");
+        }
+        assert!(count >= LEAST, "nobody knows yet who reads them");
+        state.ready.push(picture(1));
+        assert!(state.unpacks_whole().is_none());
+        state.ready[1].placed.texel(0, 0);
+        let ready = state.unpacks_whole().expect("one was read here");
+        assert_eq!(ready.len(), 2);
+        // A film that is turned is unpacked here in any case.
+        let turned = picture(0).placed;
+        assert!(turned.packed().is_some());
+        let blocks = turned.packed().unwrap().blocks.clone();
+        assert!(Shot::InBlocks(blocks).laid(1, ONTO).packed().is_none());
     }
 
     /// A film on such a stage.

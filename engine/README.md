@@ -866,6 +866,7 @@ src/content/          what stands in the file of a program: text, JSON, tables, 
 src/disk/             the files of a program that plays, on the disk: reads, watches and writes them
 src/medium.rs         what stands in a picture, a film or a sound, and how a picture lies on a raster
 src/came.rs           a picture of a file or a camera as it came, for a GPU
+src/blocks.rs         a picture in blocks of four by four texels, which a GPU can unpack
 src/late.rs           which pictures were not there yet when a tick read them, and what stood instead
 src/sound.rs          the voices that a program gives to its outputs, from tick to tick
 src/sampled.rs        the samples that islands in the clock of samples give to them, from tick to tick

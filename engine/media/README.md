@@ -121,6 +121,9 @@ How long a jump in a film takes, during which the last picture stands (FILE-06),
   1080 texels a jump then takes some 3 seconds on four processors. Meanwhile the program goes on, and pictures that
   would come too late are left out. Backwards such a film mostly stands still, and where a program jumps in each tick
   no new picture comes until it rests. For both, write a film with a whole picture in every tenth, or as HAP.
+- A picture in HAP is unpacked only as far as its blocks where a GPU shows it, which does the rest itself
+  ([gpu/](../gpu/README.md), "What goes up and what comes back"). A film does not know who reads it: it unpacks the first ones
+  whole, and those that follow only as long as someone reads their texels here. MEASURED
 - At most four threads unpack one film, each at a place of its own. A program that shows it at more places at once
   sees the last pictures stand.
 
