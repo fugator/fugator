@@ -730,6 +730,35 @@ fn only_a_program_that_reads_the_wall_clock_has_it() {
     }
 }
 
+/// Someone says that a device is there that the engine does not open itself (DEVICE-52): that counts, too, where the
+/// line has come before the first tick, and the lines behind it are for that device.
+#[test]
+fn a_line_that_waits_as_the_program_begins_says_that_a_device_is_there() {
+    for (device, line) in [
+        ("(Keyboard d)", "d pressed \"1\""),
+        (
+            "(Touch d)",
+            "d held [(TouchPoint :id 1 :pos (vec2 0.0 0.0))]",
+        ),
+        ("(AudioIn d)", "d level 0.5"),
+        ("(Gpio d :pin 17)", "d held true"),
+    ] {
+        let text = format!("{device}\n(if (ok? d) 1 0)");
+        let (told, result) = performed(&text, 3, &["d :back", line], |_| Ok(()));
+        assert_eq!(result, Ok(()));
+        let told: Vec<Told> = told.into_iter().map(|(of, _)| of).collect();
+        let took = |of: &str| {
+            told.iter()
+                .position(|told| matches!(told, Told::Took { at: 0, line, .. } if line == of))
+        };
+        let gone = told
+            .iter()
+            .position(|told| matches!(told, Told::Heard { at: 0, line, .. } if line == "d :gone"));
+        assert!(gone.is_some() && gone < took("d :back"), "{told:?}");
+        assert!(took("d :back") < took(line), "{told:?}");
+    }
+}
+
 /// A line that someone types calls what a module defines by the name of that module, whichever is the last one, and
 /// the recording gives the same again (ZS-10).
 #[test]
