@@ -259,8 +259,7 @@ def computed_options(declaration, program):
     if typ not in (INT, FLOAT) or slew is not None and typ != FLOAT:
         leave_open(program, 'library', f'der :default des Control in Zeile {declaration.line} ist keine Zahl, die :range oder :slew kennt')
         return None
-    run = Run({}, {}, types=types_of(tuple(facts.top)))
-    value = lambda x: None if x is None else tried(evaluate, x, definitions_with_holes(facts), run)
+    value = lambda x: None if x is None else checked_value(x, facts, program)
     try:
         numbers = [value(x) for x in (default, *(bounds_of(bounds) or (None, None)), slew)]
         return None if any(isinstance(x, NoValue) for x in numbers) else tuple(numbers)
@@ -268,13 +267,15 @@ def computed_options(declaration, program):
         leave_open(program, getattr(stop, 'question', 'depth'), f'was das Modell für den Control in Zeile {declaration.line} rechnet')
 
 
-def definitions_with_holes(facts):
-    """What the definitions give. A name that is like a hole gives what a hole does (FIND-12), and so does one with a prefix
-    that the reader has left, as it means nothing the program names (unseen)."""
-    env = defined_env(tuple(facts.top))
-    left = {a.text for tree in facts.top for a in atoms(tree) if is_prefixed(a.text)}
-    bind_holes(left.union(facts.notes.get('like-holes', ())), env)
-    return env
+def checked_value(x, facts, program):
+    """What x is worth beside the definitions alone, where the checker computes it; the NoValue where it needs a hole
+    (eval_catch). A name that is like a hole in the program is one here too (bind_holes), and so is one with a prefix that the
+    reader has left, as it means nothing the program names (unseen)."""
+    holes = {a.text for tree in facts.top for a in atoms(tree) if is_prefixed(a.text)}
+    holes = holes.union(*(f.notes.get('like-holes', ()) for f in (facts, program)))
+    trees = tuple(facts.top)
+    run = Run({}, {}, types={**types_of(trees), HOLES: holes})
+    return tried(evaluate, x, bind_holes(run, defined_env(trees)), run)
 
 
 def faulty(place, facts):

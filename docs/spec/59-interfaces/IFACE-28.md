@@ -116,7 +116,7 @@ def interpolated(typ, a, b, w, node, env, run):
         own = Env({}, {})
         for define in DEFINED:
             define(trees, own)
-        bind_holes(env.values.get(HOLES, ()), own)
+        bind_holes(run, own)
         method = instance_parts(inst)[2][0][0]
         return Bound(method, own, trees).__call__([a, b, w], run, node)    # .__call__: calling the object counts three times in Python 3.13, too often on Windows for 1000 calls
     if shape(typ):                                        # IFACE-37

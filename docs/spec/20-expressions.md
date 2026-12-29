@@ -956,15 +956,15 @@ def kept_in(cell, value, run):
 
 
 TYPES = '{types}'         # what the records and enums give; no word carries a curly bracket (READ-01)
-HOLES = '{holes}'         # the names bind_holes has bound
+HOLES = '{holes}'         # among the types of a run in which the checker computes (checked_value): the names that are like a hole
 
 
-def bind_holes(names, env):
-    """These names, which the definitions on the top level leave open, give what a hole does (FIND-12), also where something
-    begins anew with the definitions (IFACE-28)."""
-    for name in names:
+def bind_holes(run, env):
+    """Where the checker computes, a name that is like a hole gives what a hole does (FIND-12). Whatever begins there with the
+    definitions alone asks this."""
+    for name in run.types.get(HOLES, ()):
         env.values[name], env.places[name] = HOLE, ()
-    env.values[HOLES] = names
+    return env
 
 
 def where_meant(atom, env):
