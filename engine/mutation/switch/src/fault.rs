@@ -17,7 +17,7 @@ const ENDS: u32 = 3;
 pub const NONE: u32 = u32::MAX;
 /// No fault is on, and `reached` tells which could have been.
 pub const LOOK: u32 = u32::MAX - 1;
-/// As `LOOK`, but each goes into the file that the variable `REACHED` names.
+/// As `LOOK`, but each goes into the folder that the variable `REACHED` names.
 const WRITE: u32 = u32::MAX - 2;
 /// The thread has not asked yet.
 const NEW: u32 = u32::MAX - 3;
@@ -33,7 +33,7 @@ thread_local! {
     static REACHED: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
 }
 
-/// The faults this process has written into the file.
+/// The faults this process has written into the folder.
 static WRITTEN: Mutex<Vec<u64>> = Mutex::new(Vec::new());
 
 #[inline(always)]
@@ -97,18 +97,14 @@ fn first(bits: &mut Vec<u64>, n: u32) -> bool {
     new
 }
 
-/// Another process, or a thread that ends in the middle, may write into the same file: so one line at a time.
+/// An empty file for each, with its number as the name: a test may let its programs write only small files, and another
+/// process may write down the same one.
 fn written(n: u32) {
-    use std::io::Write;
     let mut before = WRITTEN.lock().unwrap_or_else(|e| e.into_inner());
     if first(&mut before, n) {
-        let path = std::env::var_os("REACHED").expect("REACHED names a file");
-        let file = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path);
-        file.and_then(|mut file| file.write_all(format!("{n}\n").as_bytes()))
-            .expect("the file of REACHED can be written");
+        let folder = std::env::var_os("REACHED").expect("REACHED names a folder");
+        std::fs::File::create(std::path::Path::new(&folder).join(n.to_string()))
+            .expect("the folder of REACHED takes a file");
     }
 }
 
