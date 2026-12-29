@@ -1443,8 +1443,29 @@ impl Turn<'_> {
         letters.get(next).map_or(u64::MAX, tick)
     }
 
+    /// That a tick has run this read of events, which a swap asks for ([`Post::offsets`]).
+    pub(crate) fn has_run(&self, scoped: &Scoped, read: &Read) {
+        if self.samples
+            && read
+                .output
+                .is_some_and(|of| scoped.outside.outputs[of].events)
+        {
+            let mut heard = self.post.heard.borrow_mut();
+            heard.insert((self.owner, read.node));
+        }
+    }
+
+    /// Whether a swap knows of this read by now, or never asks for it.
+    pub(crate) fn is_known_to_run(&self, scoped: &Scoped, read: &Read) -> bool {
+        let is_of_events = read
+            .output
+            .is_some_and(|of| scoped.outside.outputs[of].events);
+        !(self.samples && is_of_events)
+            || self.post.heard.borrow().contains(&(self.owner, read.node))
+    }
+
     /// What the tick reads from a port, none where that is the start value (PORT-04, PORT-05) or the picture of a camera
-    /// that has brought none yet.
+    /// that has brought none yet. Whether it runs the read, it says apart ([`Turn::has_run`]).
     pub(crate) fn read(
         &self,
         tree: &Tree<'_>,
@@ -1464,10 +1485,6 @@ impl Turn<'_> {
             is_own: of.owner == self.owner,
             offset: of.events.then(|| read.offset_written(tree)),
         };
-        if of.events && self.samples {
-            let mut heard = self.post.heard.borrow_mut();
-            heard.insert((self.owner, read.node));
-        }
         let come = self.come(output, &mail)?;
         if !read.events {
             // Of those of one tick the last one (PORT-04).

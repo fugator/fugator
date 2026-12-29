@@ -142,6 +142,10 @@ const BODIES: &[&str] = &[
     "(let [p (prev x 0.0) q (prev p 0.0)] (- p q))",
     // What comes from another island.
     "(low t w)",
+    "(every-when (> x 0.4) (smooth t 0.01))",
+    "(every-when (= (mod n 3) 0) (smooth (float n) 0.1))",
+    "(every-when (pulse-every 5) (smooth t x))",
+    "(reset-when (> x 0.45) (every-when (= (mod n 3) 0) (smooth x 0.01)))",
     "(if (> w 0.5) (let [c (+ (prev c 0.0) w)] c) 1.0)",
     "(if (changed? (> x 0.0)) 1.0 0.0)",
 ];
@@ -256,6 +260,35 @@ fn another_version_goes_on_with_the_same() {
                     "{text}: {outcome:?}"
                 );
             }
+        }
+    }
+}
+
+/// A read of events that no sample has run is none for the version after it, which reads them at another offset; one that
+/// has run is one (ISLAND-33, SWAP-01).
+#[test]
+fn a_swap_knows_which_reads_of_events_have_run() {
+    let first = [
+        "(if (< n 0) (count (port s e :offset 3)) 0)",
+        "(if (< n 0) (count (port s e :offset 3)) (count (port s e :offset 40)))",
+        "(if (> n 50) (count (port s e :offset 3)) 0)",
+        "(if (> n 50) (count (port s e :offset 3)) (count (port s e :offset 40)))",
+        "(if (= n 90) (if (fired? (port s e :offset 3)) 1 0) 0)",
+        "(if (= (mod n 7) 9) (count (port s e :offset 3)) (count (port s e)))",
+    ];
+    let then = ["(count (port s e :offset 60))", "(count (port s e))"];
+    for (first, then) in first.iter().flat_map(|a| then.iter().map(move |b| (a, b))) {
+        let version = |reads: &str| {
+            format!(
+                "(defisland s :tick 60 :out [(e (Events Int))] (send 1 -> e))\n\
+                 (defisland k :tick 6000 :block 50 :out [(m Int :init 0)]\n\
+                 (let [n (+ (prev n 0) 1) c (+ (prev c 0) {reads})] (send c -> m)))\n\
+                 (port k m)"
+            )
+        };
+        for swap in 1..5 {
+            let text = format!("{}\n;; === swap {swap}\n{}", version(first), version(then));
+            both_ways(&text, 9);
         }
     }
 }

@@ -141,6 +141,8 @@ pub(super) enum Wrote {
     Sent(Goal, Held, usize),
     /// A definition that was called: a swap looks for its call, whether or not it holds state.
     Called,
+    /// A read of events, by its number: a swap asks whether it has run.
+    Heard(usize),
     /// A `for-each` over a list in the body: a swap looks for one that has elements. The note of this
     /// number says for which elements of the pool it has some.
     Elements(usize),
@@ -742,6 +744,7 @@ impl Walk<'_, '_, '_> {
                     self.cells.elements_of(of_the_list, now.collect(), &ran);
                 }
                 Wrote::Called => {}
+                Wrote::Heard(_) => unreachable!("only a sample says it"),
                 Wrote::Sent(..) => unreachable!("no element acts"),
             }
         }
@@ -786,12 +789,19 @@ impl Walk<'_, '_, '_> {
 impl<'t> Builder<'_, 't, '_, '_> {
     /// What each element has in a column with a lane for each of them.
     pub(super) fn of_each_element(&mut self, data: &Data) -> Result<Held, &'static str> {
+        if self.fed.is_some() {
+            return Err(NO_KERNEL);
+        }
         let shape = self.shape_of(data, Type::Unknown)?;
         self.at_the_place(&shape)
     }
 
     /// The step of a `Bool` from outside for each element.
     pub(super) fn flag(&mut self, of_lane: impl Fn(usize) -> bool) -> Result<usize, &'static str> {
+        // What a cell says to the first of many samples it does not say to the next one.
+        if self.fed.is_some() {
+            return Err(NO_KERNEL);
+        }
         let elements = self.elements.as_ref().expect("it has some");
         let flags = elements.lanes.iter().map(|&lane| of_lane(lane)).collect();
         self.flags(Data::Bool(flags))
@@ -884,9 +894,10 @@ impl<'t> Builder<'_, 't, '_, '_> {
             // The cell of an input runs in every tick (PREV-03).
             Role::Read(read) => {
                 self.fed.is_some()
-                    && scoped.outside.reads[*read].is_input
-                    && scoped.cell_of(node).is_some()
+                    && (self.is_the_first_run(*read)
+                        || scoped.outside.reads[*read].is_input && scoped.cell_of(node).is_some())
             }
+            Role::Fired(read) => self.fed.is_some() && self.is_the_first_run(*read),
             Role::Body { bound, .. } => bound.iter().any(|&k| scoped.cell_of(k).is_some()),
             // The first `if` of a `cond` keeps the bits of all cases, for they lie side by side (COND-03).
             Role::If { .. } if self.walk.tree.goes_on(node) => false,
@@ -1364,9 +1375,15 @@ impl<'t> Builder<'_, 't, '_, '_> {
                         Some((mark, (body, name), None, (body, k)))
                     }));
                 }
-                Role::Read(_) => {
-                    let name = scoped.cell_of(node).ok_or(NO_KERNEL)?;
-                    cells.push((mark, (body, name), None, (body, node)));
+                Role::Read(read) | Role::Fired(read) => {
+                    if self.is_the_first_run(*read) {
+                        notes.add(mark, at, None, Vec::new(), Wrote::Heard(*read));
+                    }
+                    if scoped.outside.reads[*read].is_input
+                        && let Some(name) = scoped.cell_of(node)
+                    {
+                        cells.push((mark, (body, name), None, (body, node)));
+                    }
                 }
                 Role::Prev {
                     target: Target::Expression(of) | Target::Unsaid(of),

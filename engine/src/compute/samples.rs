@@ -151,6 +151,12 @@ impl<'t> Builder<'_, 't, '_, '_> {
         Ok((held, value))
     }
 
+    /// Whether a swap does not know yet that this read of events runs.
+    pub(super) fn is_the_first_run(&self, read: usize) -> bool {
+        let read = &self.walk.scoped.outside.reads[read];
+        !self.walk.turn.is_known_to_run(self.walk.scoped, read)
+    }
+
     /// What a port gives, if that is made of numbers alone: another message does not ask for another kernel then.
     pub(super) fn port_of_a_sample(
         &mut self,
@@ -659,6 +665,8 @@ pub(crate) struct Way {
     resets: Vec<(usize, std::ops::Range<usize>, u32)>,
     /// The bodies that a call has begun, where another version may ask for that.
     called: Vec<(usize, u32)>,
+    /// The reads of events that had not run before.
+    heard: Vec<(usize, u32)>,
     sends: Vec<OfASend>,
     calls: Vec<Option<At>>,
     /// The readers of ports.
@@ -994,6 +1002,7 @@ impl Way {
             everies: Vec::new(),
             resets: Vec::new(),
             called: Vec::new(),
+            heard: Vec::new(),
             sends: Vec::new(),
             calls,
             reads: Vec::new(),
@@ -1020,7 +1029,7 @@ impl Way {
             let parts = match &of.what {
                 Wrote::Cell(_, parts) | Wrote::Sent(.., parts) => next(*parts),
                 Wrote::Branch | Wrote::Every(..) => next(1),
-                Wrote::Reset | Wrote::Pulse | Wrote::Called => Vec::new(),
+                Wrote::Reset | Wrote::Pulse | Wrote::Called | Wrote::Heard(_) => Vec::new(),
                 Wrote::Cases(_) | Wrote::Elements(_) => return Err(NO_KERNEL),
             };
             // A `send` reads the row before the sample leaves anything.
@@ -1210,6 +1219,11 @@ impl Way {
                     updates.push(Box::new(move |writer| writer.sets(when, called)));
                     self.called.push((at.0, called));
                 }
+                Wrote::Heard(read) => {
+                    let heard = writer.lasting(0);
+                    updates.push(Box::new(move |writer| writer.sets(when, heard)));
+                    self.heard.push((read, heard));
+                }
                 Wrote::Sent(goal, held, _) => {
                     let value = Made::of(&held, &mut parts.into_iter()).ok_or(NO_KERNEL)?;
                     self.sends.push(OfASend { goal, when, value });
@@ -1300,8 +1314,8 @@ fn needed(
                 (Some(When::If(a)), When::If(b)) => When::If(writer.each(Code::Or, [a, b, 0])),
             });
         }
-        let never = || When::If(0);
-        when.insert(step, so_far.unwrap_or_else(never));
+        let of = so_far.unwrap_or_else(|| When::If(writer.place(0)));
+        when.insert(step, of);
     }
     let asked = asked.into_iter().map(|mark| (mark, when[&mark]));
     asked.collect()
@@ -1363,6 +1377,23 @@ impl Walk<'_, '_, '_> {
         most: u64,
     ) -> Result<Option<Sent>, &'static str> {
         let k = self.turn.k;
+        // Up to the sample that reads something else.
+        let end = |walk: &Self, way: &Way| {
+            let reads = way.reads.iter().map(|&read| {
+                let read = &walk.scoped.outside.reads[read];
+                walk.turn.reads_the_same_until(walk.tree, walk.scoped, read)
+            });
+            reads.fold(k + most, u64::min)
+        };
+        let is_long = |end: u64| end >= k + FEWEST;
+        // A new kernel, too, needs enough samples that read the same.
+        if ways
+            .way
+            .as_ref()
+            .is_some_and(|way| !is_long(end(self, way)))
+        {
+            return Ok(None);
+        }
         let mut row = None;
         if let Some(way) = &ways.way
             && self.is_the_same_way(way)
@@ -1382,13 +1413,8 @@ impl Walk<'_, '_, '_> {
             return Ok(None);
         };
         ways.failed = 0;
-        // Up to the sample that reads something else.
-        let mut end = k + most;
-        for read in &way.reads {
-            let read = &self.scoped.outside.reads[*read];
-            end = end.min(self.turn.reads_the_same_until(self.tree, self.scoped, read));
-        }
-        if end < k + FEWEST {
+        let end = end(self, way);
+        if !is_long(end) {
             return Ok(None);
         }
         let (sent, row) = way.go(row, self.turn.since, (end - k) as usize);
@@ -1543,6 +1569,12 @@ impl Walk<'_, '_, '_> {
         for &(body, called) in &way.called {
             if holds(called) {
                 place(self, (body, 0));
+            }
+        }
+        for &(read, heard) in &way.heard {
+            if holds(heard) {
+                let read = &self.scoped.outside.reads[read];
+                self.turn.has_run(self.scoped, read);
             }
         }
         for of in way
