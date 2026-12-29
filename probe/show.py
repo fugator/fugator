@@ -41,6 +41,55 @@ class Lamps(threading.Thread):
         return [channels for when, channels in self.heard if when >= begin]
 
 
+class Box(threading.Thread):
+    """A box that takes Art-Net, on this computer at 127.0.0.2: it answers questions and hears its light."""
+    HERE = '127.0.0.2'
+
+    def __init__(self, universe=0):
+        super().__init__(daemon=True)
+        self.universe, self.heard, self.questions = universe, [], []
+        self.light = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.light.bind((self.HERE, 6454))
+        self.light.settimeout(1)
+        self.start()
+
+    def hears_questions(self):
+        """On the way that goes out by itself, where the question to everyone goes. The program listens there, too."""
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as out:
+            out.connect(('192.0.2.1', 9))
+            own = out.getsockname()[0]
+        asked = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        asked.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        asked.bind((own, 6454))
+
+        def hears():
+            while True:
+                got, whom = asked.recvfrom(2000)
+                if got.startswith(b'Art-Net\0\0\x20'):
+                    self.questions.append((time.time(), whom))
+        threading.Thread(target=hears, daemon=True).start()
+        return own
+
+    def answers(self):
+        got = bytearray(239)
+        got[:10], got[10:14], got[14:16] = b'Art-Net\0\0\x21', socket.inet_aton(self.HERE), struct.pack('<H', 6454)
+        got[18], got[19], got[190] = self.universe >> 8, self.universe >> 4 & 15, self.universe & 15
+        got[26:30], got[173], got[174], got[182] = b'Test', 1, 0x80, 0x80
+        self.light.sendto(got, ('127.0.0.1', 6454))
+
+    def run(self):
+        while True:
+            try:
+                got = self.light.recv(2000)
+            except OSError:
+                continue
+            if got.startswith(b'Art-Net\0\0\x50'):
+                self.heard.append((time.time(), struct.unpack('<H', got[14:16])[0], tuple(got[18:37])))
+
+    def since(self, begin):
+        return [(universe, channels) for when, universe, channels in self.heard if when >= begin]
+
+
 def osc(address, *numbers):
     def text(of):
         of = of.encode() + b'\0'
@@ -59,12 +108,13 @@ class Show(trial.Window):
     def steps(self):
         return [('first page', self.opens), ('HIER STARTEN', self.finds), ('close', self.closes),
                 ('with a recording', self.begins), ('space', self.space), ('keys', self.keys), ('lightning', self.flash),
-                ('the lamps', self.lights), ('the phone', self.phone), ('free play', self.free),
+                ('the lamps', self.lights), ('the phone', self.phone), ('Art-Net', self.art_net), ('free play', self.free),
                 ('a changed file', self.changed), ('a wrong file', self.wrong),
                 ('its cues', self.its_cues), ('its panic', self.its_panic), ('F11', self.fills),
                 ('back to waiting', self.waiting), ('close', self.closes), ('full HD', self.large), ('close', self.closes),
                 # A computer without a graphics card needs more than ten minutes for the four of the show.
-                *([('without a camera', self.camera), ('close', self.closes), ('cues', self.cues), ('close', self.closes)]
+                *([('without a camera', self.camera), ('close', self.closes), ('cues', self.cues), ('close', self.closes),
+                   *([('without a desk', self.desk), ('close', self.closes)] if (self.folder / 'proben' / 'pult.fuga').exists() else [])]
                   if (self.folder / 'proben').exists() else []),
                 *([('by itself', self.alone), ('close', self.closes)] if 'SHOW_ALONE' in os.environ else [])]
 
@@ -170,6 +220,52 @@ class Show(trial.Window):
         osc('/los')
         self.waits(lambda: next((of for of in self.recorded()[before:] if ' los' in of), None), 'no start comes', 60)
         return repr(line)
+
+    def art_net(self):
+        """The lamps go to a box that takes Art-Net: to its address first, and then to whoever answers."""
+        try:
+            box = Box()
+        except OSError as why:
+            return f'not tried: no box beside the program here, {why}'
+        file = self.program.with_name('2-geraete.fuga')
+        text = file.read_text(encoding='utf-8')
+        own = re.search(r'\(DmxOut\s+(\S+)\s+:protocol :art-net :universe 0', text)
+        name = own[1] if own else 'lampen'
+        old = own[0] if own else re.search(r'\(DmxOut\s+lampen\s+:universe 1', text)[0]
+        said = []
+        try:
+            # Under Wine only one of a computer can listen at the port.
+            for more in (f' :address "{box.HERE}"', '')[:1 if 'SHOW_WINE' in os.environ else 2]:
+                before, begin = self.swaps(), time.time()
+                file.write_text(text.replace(old, f'(DmxOut {name} :protocol :art-net :universe 0{more}'), encoding='utf-8')
+                if more or not own:
+                    self.waits(lambda: self.swaps() > before, 'it does not take the new address', 60)
+                if not more:
+                    time.sleep(5)
+                    said.append(f'{len(box.questions)} questions before')
+                    try:
+                        said.append(f'listens at {box.hears_questions()}')
+                    except OSError as why:
+                        said.append(f'cannot hear the questions: {why}')
+                    self.shot('n5b-nobody-answers')
+                    for _ in range(4):
+                        box.answers()
+                        time.sleep(1.5)
+                    begin = time.time()
+                    box.answers()
+                self.waits(lambda: len({of for _, of in box.since(begin)}) > 3, f'no light comes{more}', 60)
+                universes = {of for of, _ in box.since(begin)}
+                holds(universes == {0}, universes)
+                said.append(f'{len(box.since(begin))} packets{more}, last {box.heard[-1][2]}')
+                self.shot('n5a-art-net-address' if more else 'n5c-who-answers')
+            said.append(f'{len(box.questions)} questions, the last from {box.questions[-1][1] if box.questions else None}')
+        finally:
+            before = self.swaps()
+            file.write_text(text, encoding='utf-8')
+        if not own:
+            self.waits(lambda: self.swaps() > before, 'it does not go back', 60)
+        self.fine()
+        return '; '.join(said)
 
     def free(self):
         self.key('f', ord('F'))
@@ -316,6 +412,13 @@ class Show(trial.Window):
         self.runs()
         self.shot('p4-back')
         return heard
+
+    def desk(self):
+        self.plays_a_trial('pult')
+        time.sleep(4)
+        self.shot('p5-no-desk')
+        self.fine()
+        return [of for of in self.recorded() if of.startswith(';; @')][:4]
 
     def alone(self):
         """Nobody is there: small, so that a computer without a graphics card keeps up with the clock."""
