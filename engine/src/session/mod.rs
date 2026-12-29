@@ -23,7 +23,7 @@ use std::ops::ControlFlow;
 use crate::block::{Kind, Stage};
 use crate::check::Checked;
 use crate::civil::WallClock;
-use crate::compute::{self, Cells};
+use crate::compute::{self, Cells, Ways};
 use crate::device::Shows;
 use crate::earlier::{Before, Reads};
 use crate::effect::Goal;
@@ -40,7 +40,7 @@ use crate::scope::Scoped;
 use crate::shelf::Shelf;
 use crate::sound::Sounds;
 use crate::source::{Halt, Happens, Show};
-use crate::{Input, Size, Tick, Value};
+use crate::{Effect, Input, Size, Tick, Value};
 
 use left::Rest;
 pub(crate) use live::{After, Judged, Loaded, play};
@@ -100,6 +100,8 @@ struct Running {
     /// What it was before the last swap.
     before: Before,
     cells: Cells,
+    /// How many of its samples are computed at once, if it has any.
+    ways: Ways,
 }
 
 impl Running {
@@ -281,6 +283,7 @@ impl Session {
             resumed: false,
             before: Before::Nothing,
             cells: Cells::new(keeps),
+            ways: Ways::default(),
         };
         let mut running = vec![main];
         for (index, island) in scoped.outside.islands.iter().enumerate() {
@@ -298,6 +301,7 @@ impl Session {
                 resumed: false,
                 before: Before::Nothing,
                 cells: Cells::new(keeps),
+                ways: Ways::default(),
             });
         }
         running.sort_by(|a, b| a.name.cmp(&b.name));
@@ -379,6 +383,10 @@ impl Session {
             while island.begins() == now {
                 let out = given.out.as_mut().map(|out| (&mut *sounds, out));
                 let out = (&mut *post, &mut *lights, out);
+                let (out, are_there) = samples(version, *number, island, out, by.again())?;
+                if are_there {
+                    continue;
+                }
                 let tick = turn(version, *number, island, out, by.again(), show.is_dark())?;
                 if island.owner == Owner::Main {
                     given.ticks.push(tick);
@@ -424,6 +432,78 @@ impl Session {
     }
 }
 
+/// Where goes what a tick sends.
+type WaysOut<'o> = (
+    &'o mut Post,
+    &'o mut Lights,
+    Option<(&'o mut Sounds, &'o mut Out)>,
+);
+
+/// The next ticks of an island in the clock of samples, all that can be computed at once, and their messages on their
+/// way; whether there are any.
+fn samples<'o>(
+    version: &Version<'_>,
+    run: u64,
+    island: &mut Running,
+    (post, lights, mut out): WaysOut<'o>,
+    by: By<'_>,
+) -> Result<(WaysOut<'o>, bool), &'static str> {
+    let Version {
+        tree,
+        scoped,
+        checked,
+        ..
+    } = version;
+    let (Owner::Island(index), By::Cpu(blocks)) = (island.owner, &by) else {
+        return Ok(((post, lights, out), false));
+    };
+    let outside = &scoped.outside;
+    // An instrument asks of each tick to which outputs nothing went.
+    if !island.samples || !blocks.samples || outside.has_instruments() {
+        return Ok(((post, lights, out), false));
+    }
+    let (k, clock) = (island.begun, island.clock);
+    let mut turn = Turn {
+        owner: island.owner,
+        name: &island.name,
+        k,
+        since: island.ticks,
+        run,
+        clock,
+        samples: true,
+        before: &island.before,
+        longest: island.longest,
+        elements: &checked.elements,
+        post,
+        by,
+    };
+    let program = (tree, scoped, &checked.typed);
+    let body = (outside.islands[index].node, &island.roots[..]);
+    let most = clock.block() - k % clock.block();
+    let cells = &mut island.cells;
+    let sent = compute::block(program, body, cells, &mut turn, &mut island.ways, most)?;
+    let Some(compute::Sent { mut all, ends }) = sent else {
+        return Ok(((post, lights, out), false));
+    };
+    let many = ends.len() as u64;
+    let mut begin = 0;
+    for (k, &end) in (k..).zip(&ends) {
+        let sent = &mut all[begin..end];
+        begin = end;
+        if let Some((sounds, out)) = &mut out {
+            sounds.takes_samples(outside, (island.owner, k, clock), sent, &mut out.sampled);
+        }
+        tells(
+            version,
+            (&island.name, clock, k),
+            (post, lights, &mut out),
+            sent,
+        )?;
+    }
+    (island.begun, island.ticks) = (island.begun + many, island.ticks + many);
+    Ok(((post, lights, out), true))
+}
+
 /// The next tick of an island, and its messages on their way.
 fn turn(
     version: &Version<'_>,
@@ -463,7 +543,10 @@ fn turn(
         compute::tick(tree, scoped, typed, &island.roots, cells, &mut turn)?;
     if let Some((sounds, out)) = &mut out {
         match turn.samples {
-            true => sounds.takes_samples(&scoped.outside, &turn, &sent, &mut out.sampled),
+            true => {
+                let of = (turn.owner, turn.k, turn.clock);
+                sounds.takes_samples(&scoped.outside, of, &sent, &mut out.sampled);
+            }
             false => out.heard.extend(sounds.hear((tree, scoped), &turn, &sent)),
         }
     }
@@ -481,41 +564,9 @@ fn turn(
             lacks: lacks.collect(),
         });
     }
-    let mut effects = Vec::new();
-    post.next_tick();
-    for (goal, effect) in sent {
-        let (sent, leaves) = (island.clock.time(k), island.clock.begins(k));
-        let sink = match goal {
-            Goal::Main(output) | Goal::Own(output) => {
-                post.send(output, sent, leaves, &effect.value)?;
-                outside.outputs[output].to // PORT-45
-            }
-            Goal::Shown(sink) | Goal::Told(sink) => Some(sink),
-            Goal::Stored(stored) => {
-                let stored = &outside.stored.all[stored];
-                let store = &mut post.store;
-                store.save(stored, &island.name, (sent, leaves), &effect.value)?;
-                None
-            }
-            Goal::None => None,
-        };
-        match sink {
-            Some(sink) if matches!(outside.sinks[sink].shows, Shows::Messages(_)) => {
-                if let Some((_, out)) = &mut out {
-                    out.told.push(Told {
-                        sink,
-                        island: island.name.clone(),
-                        leaves,
-                        wall_clock: post.clock.as_ref().and_then(|clock| clock.tells(leaves)),
-                        message: effect.value.clone(),
-                    });
-                }
-            }
-            Some(sink) => lights.give((sent, leaves), outside, sink, &effect.value),
-            None => {}
-        }
-        effects.push(effect);
-    }
+    let to = (&mut *post, &mut *lights, &mut out);
+    tells(version, (&island.name, island.clock, k), to, &sent)?;
+    let effects = sent.into_iter().map(|(_, effect)| effect).collect();
     let (value, lack) = match value {
         Some(Err(lack)) => (None, Some(lack)),
         value => (value.and_then(Result::ok), None),
@@ -526,6 +577,50 @@ fn turn(
         effects,
         is_dark,
     })
+}
+
+/// Brings what a tick has sent on its way.
+fn tells(
+    version: &Version<'_>,
+    (name, clock, k): (&str, Clock, u64),
+    (post, lights, out): (&mut Post, &mut Lights, &mut Option<(&mut Sounds, &mut Out)>),
+    all: &[(Goal, Effect)],
+) -> Result<(), &'static str> {
+    let outside = &version.scoped.outside;
+    post.next_tick();
+    for (goal, effect) in all {
+        let (sent, leaves) = (clock.time(k), clock.begins(k));
+        let sink = match *goal {
+            Goal::Main(output) | Goal::Own(output) => {
+                post.send(output, sent, leaves, &effect.value)?;
+                outside.outputs[output].to // PORT-45
+            }
+            Goal::Shown(sink) | Goal::Told(sink) => Some(sink),
+            Goal::Stored(stored) => {
+                let stored = &outside.stored.all[stored];
+                let store = &mut post.store;
+                store.save(stored, name, (sent, leaves), &effect.value)?;
+                None
+            }
+            Goal::None => None,
+        };
+        match sink {
+            Some(sink) if matches!(outside.sinks[sink].shows, Shows::Messages(_)) => {
+                if let Some((_, out)) = out {
+                    out.told.push(Told {
+                        sink,
+                        island: name.to_string(),
+                        leaves,
+                        wall_clock: post.clock.as_ref().and_then(|clock| clock.tells(leaves)),
+                        message: effect.value.clone(),
+                    });
+                }
+            }
+            Some(sink) => lights.give((sent, leaves), outside, sink, &effect.value),
+            None => {}
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

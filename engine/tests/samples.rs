@@ -4,10 +4,13 @@
 
 use std::collections::BTreeMap;
 use std::ops::ControlFlow;
+use std::sync::Arc;
 use std::time::Duration;
 
+use fugator::kernel::Blocks;
 use fugator::media::{SECOND, Samples, Stretch};
-use fugator::play::{Change, Host, Incoming, New, begins_at, play};
+use fugator::medium::{Inside, Medium};
+use fugator::play::{Change, Host, Incoming, New, begins_at, play, play_in_blocks};
 use fugator::{Finding, Outcome, Program, Tick, Value};
 
 /// A host without a clock.
@@ -16,6 +19,8 @@ struct Stage<'l> {
     lines: Vec<(u64, &'l str)>,
     /// Another version, and the tick of `show` from which on it is there.
     version: Option<(u64, String)>,
+    /// Whether it comes also where cells are lost.
+    confirms: bool,
     /// How many ticks of `show` there are, and the one that is computed.
     ends: u64,
     now: u64,
@@ -24,7 +29,24 @@ struct Stage<'l> {
     samples: Vec<(u64, String, Samples)>,
     /// Whether the microphones hear something, and what they were asked for.
     hears: bool,
+    /// Whether they say too few samples at a time.
+    lacks: bool,
     asked: Vec<(u64, String, Stretch)>,
+    /// The sources that the program has read while nothing stood in them, and in which tick of `show`.
+    used: Vec<(u64, Vec<String>)>,
+    /// What stands in the files of sources from a tick of `show` on: how many samples there are, or that no one can read
+    /// it.
+    files: Vec<(u64, &'l str, Option<i64>)>,
+}
+
+/// A sound that says of each sample which one it is.
+#[derive(Debug)]
+struct Counts;
+
+impl Inside for Counts {
+    fn sample(&self, number: u64, rate: u32, _: bool) -> Option<[f32; 2]> {
+        Some([number as f32 / rate as f32, -(number as f32)])
+    }
 }
 
 /// What a microphone hears for the tick of this number of an island.
@@ -38,7 +60,14 @@ impl Host for Stage<'_> {
     fn comes_in(&mut self, k: u64) -> Option<Vec<Incoming>> {
         self.now = k;
         let now = self.lines.iter().filter(|(of, _)| *of == k);
-        (k < self.ends).then(|| now.map(|of| Incoming::Line(of.1.to_string())).collect())
+        let lines = now.map(|of| Incoming::Line(of.1.to_string()));
+        let files = self.files.iter().filter(|(of, ..)| *of == k);
+        let files = files.map(|(_, name, many)| {
+            let lasts = |many: i64| many * (SECOND / 6_000) as i64;
+            let medium = many.map(|many| Medium::sound(lasts(many), Arc::new(Counts)));
+            Incoming::Medium(name.to_string(), medium)
+        });
+        (k < self.ends).then(|| lines.chain(files).collect())
     }
 
     fn judged(&mut self, _: u64, _: &Incoming, line: &str, judged: Result<(), &'static str>) {
@@ -50,10 +79,20 @@ impl Host for Stage<'_> {
         ControlFlow::Continue(())
     }
 
+    fn uses(&mut self, sources: Vec<&str>) {
+        let sources = sources.into_iter().map(str::to_string);
+        self.used.push((self.now, sources.collect()));
+    }
+
     fn hears(&mut self, microphone: &str, ticks: Stretch) -> Option<Vec<[f32; 2]>> {
         self.asked.push((self.now, microphone.to_string(), ticks));
         let first = ticks.at * i128::from(ticks.rate) / SECOND;
-        let all = (first..first + ticks.count as i128).map(hummed);
+        let many = if self.lacks {
+            ticks.count * 2 / 3
+        } else {
+            ticks.count
+        };
+        let all = (first..first + many as i128).map(hummed);
         self.hears.then(|| all.collect())
     }
 
@@ -64,7 +103,7 @@ impl Host for Stage<'_> {
     fn changes(&mut self) -> Option<New> {
         let now = self.now;
         let (_, text) = self.version.take_if(|of| of.0 <= now)?;
-        let confirm = false;
+        let confirm = self.confirms;
         Some(New { text, confirm })
     }
 
@@ -383,4 +422,147 @@ fn a_swap_goes_on_hearing() {
     let asked = asked(&stage);
     let missing: Vec<u64> = (0..24).filter(|k| !asked.contains(k)).collect();
     assert_eq!(missing.len(), 1, "{asked:?}");
+}
+
+/// Its samples may be computed one after the other as a kernel (`Blocks::samples`), and that changes no bit: neither
+/// where a microphone goes and comes back or says too few samples, nor over a swap, nor where it is read only now and
+/// then.
+#[test]
+fn an_island_hears_the_same_with_a_kernel() {
+    let lines = vec![
+        (5, "mic level 0.3"),
+        (9, "mic :gone"),
+        (17, "mic :back"),
+        (19, "mic level 0.6"),
+    ];
+    let mono = [
+        "audio",
+        "(let [y (+ (* 0.9 (prev y 0.0)) (* 0.1 audio))] y)",
+        "(* audio (port mic level))",
+        "(if (> audio 0.5) (let [n (+ (prev n 0.0) 0.001)] n) audio)",
+        "(if (pulse-every 7) audio 0.0)",
+        "(every-when (> audio 0.4) audio)",
+        "(reset-when (< audio 0.01) (let [y (+ (* 0.5 (prev y 0.0)) audio)] y))",
+        "(+ audio (port mic audio))",
+        "(if (ok? mic) audio 0.25)",
+        "(- audio (prev audio 0.0))",
+        // Where it hears nothing the reader begins with a value of its own, which has to be silent (FILE-19).
+        "(port mic audio :init 0.0)",
+        "(port mic audio :init 0.3)",
+        "(port mic audio :init (port mic level))",
+        "(port mic audio :init (* 0.0 (port mic level)))",
+        "(let [n (+ (prev n 0.0) 0.001)] (port mic audio :init n))",
+        "(let [n (+ (prev n 0.0) 0.001)] (if (> n 1.2) (port mic audio :init 0.3) n))",
+    ];
+    let stereo = [
+        "audio",
+        "(port mic audio :init (stereo 0.0 0.0))",
+        "(port mic audio :init (stereo 0.0 0.3))",
+        "(stereo audio.right audio.left)",
+        "(let [y (+ (* 0.9 (prev y 0.0)) (* 0.1 audio.left))] (stereo y audio.right))",
+    ];
+    let channels = [("", &mono[..]), (" :channels 2", &stereo[..])];
+    for clock in [CLOCK, ":tick 12000 :block 200"] {
+        for (options, all) in channels {
+            for (k, reads) in all.iter().enumerate() {
+                let text = hears(clock, options, reads);
+                let version = hears(clock, options, all[(k + 1) % all.len()]);
+                for (hears, lacks) in [(true, false), (true, true), (false, false)] {
+                    let stage = || Stage {
+                        lines: lines.clone(),
+                        hears,
+                        lacks,
+                        ..Stage::default()
+                    };
+                    is_the_same_with_a_kernel(&text, &version, &stage);
+                }
+            }
+        }
+    }
+}
+
+/// The same for the samples of a file, which comes in while the program plays, changes and goes; and for the time since
+/// the last event (FILE-17), which a `reset-when` takes away and a branch that is not taken holds up.
+#[test]
+fn an_island_plays_a_file_the_same_with_a_kernel() {
+    let bodies = [
+        "(audio a)",
+        "(+ (* 0.5 (audio a)) (audio b))",
+        "(audio b :on (port ctl e))",
+        "(audio c :on (port ctl e))",
+        "(let [x (audio a)] (if (> x.left 0.05) x (silence)))",
+        "(let [x (audio a) y (+ (* 0.9 (prev y 0.0)) (* 0.1 x.left))] (stereo y x.right))",
+        "(reset-when (pulse-every 333) (audio b :on (port ctl e)))",
+        "(if (< (mod n 500) 250) (audio b :on (port ctl e)) (silence))",
+        "(if (< (mod n 500) 250) (reset-when (= (mod n 90) 7) (audio b :on (port ctl e))) (audio a))",
+        "(if (ended? a) (audio b) (audio a))",
+        "(if (ended? b) (audio b) (silence))",
+        "(if (ended? a (seconds 0.05)) (audio b) (silence))",
+        "(stereo (seconds (duration a)) 0.0)",
+        "(let [x (half (audio b))] (stereo x.right x.left))",
+        "(every-when (pulse-every 3) (audio b))",
+        "(audio a (seconds (/ (float (mod n 700)) 6000.0)))",
+        // What is loaded only once it is read (FILE-40).
+        "(if (< n 1500) (silence) (audio d))",
+        "(if (= n 1234) (audio d) (audio a))",
+        "(if (ended? d) (audio a) (silence))",
+        "(if (= (mod n 900) 800) (stereo (seconds (duration d)) 0.0) (audio b))",
+        "(if (< n 1100) (audio a) (audio d :on (port ctl e)))",
+        "(every-when (= (mod n 700) 699) (audio d))",
+    ];
+    let text = |body: &str| {
+        format!(
+            "\
+(Sound a :file \"a.wav\" :watch true)
+(Sound b :file \"b.wav\" :loop true :watch true)
+(Sound c :file \"c.wav\" :watch true)
+(Sound d :file \"d.wav\" :preload :on-use :watch true)
+(AudioOut boxen)
+(defisland ctl :tick 11 :out [(e (Events Int))] (send 1 -> e))
+(defop half [(x Stereo)] -> Stereo (* 0.5 x))
+(defisland klang :tick 6000 :block 200 (let [n (+ (prev n 0) 1)] (output boxen {body})))"
+        )
+    };
+    let files = vec![
+        (0, "b", Some(377)),
+        (3, "a", Some(600)),
+        (11, "b", None),
+        (14, "a", Some(1_200)),
+        (15, "b", Some(500)),
+        (15, "c", Some(100)),
+        (18, "d", Some(300)),
+    ];
+    for (k, body) in bodies.iter().enumerate() {
+        let version = text(bodies[(k + 1) % bodies.len()]);
+        let stage = || Stage {
+            files: files.clone(),
+            ..Stage::default()
+        };
+        is_the_same_with_a_kernel(&text(body), &version, &stage);
+    }
+}
+
+/// Plays a program, and another version of it behind that, in both ways on such a stage.
+fn is_the_same_with_a_kernel<'l>(text: &str, version: &str, stage: &dyn Fn() -> Stage<'l>) {
+    let [walked, at_once] = [false, true].map(|samples| {
+        let mut stage = Stage {
+            version: Some((20, version.to_string())),
+            confirms: true,
+            ends: 32,
+            ..stage()
+        };
+        let blocks = Blocks {
+            samples,
+            ..Blocks::default()
+        };
+        let outcome = play_in_blocks(&Program::new(text), blocks, &mut stage);
+        // A microphone does not begin with every value (FILE-19).
+        let is_as_ever = matches!(outcome, Outcome::Values { .. }) && !stage.samples.is_empty();
+        assert!(is_as_ever || text.contains(":init"), "{text} {outcome:?}");
+        // Also what is not a number, or a zero with a sign, stands in it as it is.
+        let (samples, ticks) = (&stage.samples, &stage.ticks);
+        let samples = format!("{samples:?}");
+        (samples, format!("{ticks:?} {outcome:?}"), stage.used)
+    });
+    assert!(walked == at_once, "{text}");
 }

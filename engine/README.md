@@ -435,6 +435,19 @@ then after 4 and so on up to 64. The steps they make for elements have a limit o
 the walk still has all of its own if it goes on after them. What the paragraphs before say of the bits, of what no
 element needs and of the engine's stops holds here, too.
 
+**Samples at once.** An island in the clock of samples computes 48 000 ticks a second, say. So its body becomes a
+kernel, as that of a `for-each` does for one element with state, and a list of small steps made from it goes from
+sample to sample to the end of the block, with all its numbers in one row (`src/compute/samples.rs`). What the cells
+hold comes in at the first sample and goes back to them behind the last, so each block can take the other way than
+the one before. A number that a port gives comes in anew where a message arrives, and what a microphone or a file gives
+for each sample; where a port gives something else, or another file comes in, a kernel is made for it. The walk computes
+the first tick of such an island, a sample that reads an event, one in which a number that is not finite would go to a
+cell that takes none or out of the island, and all samples of a body that has no kernel: one with a loop or the time in
+it, one that plays a file at a time which it computes (`(audio q t)`), one that reads an output of its own, one with a
+`smooth` or an `(audio q :on e)` or the like in an `every-when`, one with state for each element of a `for-each`, or one
+beside voices. Where no kernel can be made, the engine tries again after 2
+blocks, then after 4 and so on up to 64. What the paragraphs before say of the bits holds here, too.
+
 **Little beside the arithmetic.** Under few lanes most of the time goes into what lies around a value, not into the
 value. So the walk computes operators over single numbers that lie in one another, such as `(mod (+ n by) 1000)`, in
 one go under up to 64 lanes, with the names and the cells of a `prev` that they read (`src/compute/formula.rs`); where
@@ -811,7 +824,7 @@ src/column.rs         columns of values with their masks
 src/row.rs            the numbers and bits of a column, in memory that a later one takes over
 src/compute/          one tick: a column for each expression, the instances of the calls and their
                       cells; and in kernel.rs, held.rs, loops.rs, outside.rs, pooled.rs and same.rs
-                      what computes on the GPU as a kernel
+                      what computes on the GPU as a kernel, in samples.rs what computes a block of samples
 src/kernel.rs         a kernel, and what a device has to do that computes one and may keep what comes of it
 src/draw/             drawing as computing with numbers: the camera, triangles, curves, tubes, the probes
                       they cover, how values mix there, and fit-curve; in sheet.rs the same for a device that draws

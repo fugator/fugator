@@ -33,7 +33,7 @@ use crate::dmx::Levels;
 use crate::finite;
 use crate::island::{Clock, SECOND};
 use crate::kept;
-use crate::kernel::{By, Device};
+use crate::kernel::{Blocks, By, Device};
 pub use crate::light::Falls;
 use crate::media::{Played, Samples, Stretch};
 use crate::medium::{Medium, Placed};
@@ -465,6 +465,15 @@ pub fn play(
     device: Option<&mut (dyn Device + 'static)>,
     host: &mut dyn Host,
 ) -> Outcome {
+    plays(program, By::of(device), host)
+}
+
+/// The same without a device, with blocks as they are set: they change nothing in what the run gives.
+pub fn play_in_blocks(program: &Program<'_>, blocks: Blocks, host: &mut dyn Host) -> Outcome {
+    plays(program, By::Cpu(blocks), host)
+}
+
+fn plays(program: &Program<'_>, by: By<'_>, host: &mut dyn Host) -> Outcome {
     let (size, mode, faces) = (program.size, host.mode(), Faces::from(host.font()));
     let (texts, pairs, modules) = (Shelf::new(), Shelf::new(), Shelf::new());
     let mut names = Vec::new();
@@ -605,7 +614,6 @@ pub fn play(
         });
         Judged::Lines(lines.collect())
     };
-    let by = By::of(device);
     let ended = session::play(version, &mut findings, by, host, &mut load, &mut takes);
     match ended {
         Ok(()) => Outcome::Values {
