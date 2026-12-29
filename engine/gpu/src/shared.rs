@@ -38,8 +38,10 @@ pub fn watched(device: &wgpu::Device, tell: impl Fn(&str) + Send + 'static) -> L
     lost
 }
 
-/// How long someone waits for a device at a time. As long as one does, wgpu lets nobody bring a frame to a screen.
-const AT_A_TIME: Duration = Duration::from_millis(1);
+/// How long someone waits for a device at a time. As long as one does, wgpu lets nobody bring a frame to a screen. Below two
+/// milliseconds Direct3D 12 would not wait at all, as wgpu takes only whole ones of what is left, and there it can be up to the
+/// next beat of the clock of Windows, about 16.
+const AT_A_TIME: Duration = Duration::from_millis(2);
 
 /// Waits until the device has done this work and all before it, at most so long; or why that is not so. Where the device took
 /// no work, as one that is gone, it is asked for the last that it took. Others that have the device go on meanwhile.

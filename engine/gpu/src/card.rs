@@ -640,8 +640,7 @@ impl Card {
         if done.is_err() {
             // Not every panic says that the device is gone. Of one that let go wgpu tells only when it
             // is asked, once nothing runs there.
-            let all_done = wgpu::PollType::wait_indefinitely();
-            let asked = AssertUnwindSafe(|| self.device.poll(all_done));
+            let asked = AssertUnwindSafe(|| wait_for(&self.device, None, Duration::MAX));
             let _ = catch_unwind(asked);
             // Direct3D 12 takes the work of a device that is gone for done, but makes no buffer there.
             let made = AssertUnwindSafe(|| {

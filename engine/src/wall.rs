@@ -279,29 +279,37 @@ impl Wall {
         saved.for_each(Picture::leaves_its_device);
         (self.last, self.shows) = (Some(picture), Seen::Last);
         (self.since, self.came, self.is_new) = (now, now, true);
-        self.saves(now);
+        // All walls that hear of the same pictures take the same one, so that the GPU gives one of each output.
+        if self
+            .saves
+            .is_none_or(|saves| now.saturating_duration_since(saves) >= SAVES)
+        {
+            self.saves(now);
+        }
     }
 
-    /// Lets the CPU take the last picture where it is time for that. No tick waits for it.
+    /// Lets the CPU take the last picture. No tick waits for it.
     fn saves(&mut self, now: Instant) {
-        if let (Some(Duration::ZERO), Some(last)) = (self.saves_after(now), &self.last) {
+        let Some(last) = self.last.as_ref().filter(|of| of.there().is_some()) else {
+            return;
+        };
+        if !last.is_here() {
             let of = last.clone();
             let _ = thread::Builder::new().spawn(move || {
                 of.light();
             });
-            self.saves = Some(now);
-            self.saved.swap(0, 1);
-            self.saved[0] = Some(last.clone());
         }
+        self.saves = Some(now);
+        self.saved.swap(0, 1);
+        self.saved[0] = Some(last.clone());
     }
 
-    /// After how long that is; none where the CPU has the last picture already, or takes it.
+    /// After how long the CPU is to take the last picture, if none follows; none where it has or takes it.
     fn saves_after(&self, now: Instant) -> Option<Duration> {
-        let last = self.last.as_ref().filter(|of| !of.is_here())?;
+        let last = self.last.as_ref().filter(|of| of.there().is_some())?;
         let is_taken = self.saved[0].as_ref().is_some_and(|of| of.is(last));
-        let since = self.saves.map(|of| now.saturating_duration_since(of));
-        let after = since.map_or(Duration::ZERO, |since| SAVES.saturating_sub(since));
-        (!is_taken).then_some(after)
+        let since = now.saturating_duration_since(self.came);
+        (!is_taken).then(|| SAVES.saturating_sub(since))
     }
 
     /// A tick says whether `Panic` is on. What comes meanwhile it keeps, so that behind it the wall shows what it would
@@ -334,7 +342,9 @@ impl Wall {
 
     /// What is to be seen now, if that is something else than at the last look; [`Wall::is_seen`] is to hear of it.
     pub fn looks(&mut self, now: Instant) -> Option<Look> {
-        self.saves(now);
+        if self.saves_after(now) == Some(Duration::ZERO) {
+            self.saves(now);
+        }
         let (shows, held, _) = self.step(now);
         if !shows.is_the_same(&self.shows) {
             let black = || Picture::black(self.sides());
@@ -500,7 +510,7 @@ mod tests {
     }
 
     /// A GPU goes with the pictures that lie on it: then the wall shows the last one that the CPU has taken, if it is as
-    /// large and of the same program. It takes at most one each second, but the last one in any case.
+    /// large and of the same program. It takes one each second, and the last one where none follows.
     #[test]
     fn a_wall_outlives_its_gpu() {
         let (mut wall, begun) = wall(Mode::Show, None);
@@ -515,7 +525,9 @@ mod tests {
             wall.last.clone().unwrap()
         };
         let comes = |picture: &Picture| {
+            let ends = Instant::now() + Duration::from_secs(20);
             while !picture.is_here() {
+                assert!(Instant::now() < ends, "the CPU does not take it");
                 thread::yield_now();
             }
         };
@@ -524,31 +536,54 @@ mod tests {
         let second = gives(&mut wall, 0.5, 2.0);
         comes(&second);
         assert!(first.there().is_none() && second.there().is_some());
-        // The next one comes too early for the CPU, which takes it only when nothing follows.
+        // The next one comes too early for the CPU, which takes it only when none follows for as long.
         let third = gives(&mut wall, 0.75, 2.5);
         assert!(second.there().is_none());
-        assert_eq!(wall.next(at(2.6)), Some(seconds(3.0) - seconds(2.6)));
-        assert!(wall.looks(at(2.6)).is_some() && !third.is_here());
-        assert!(wall.looks(at(3.0)).is_none());
+        assert_eq!(wall.next(at(3.25)), Some(seconds(0.25)));
+        assert!(wall.looks(at(3.25)).is_some() && !third.is_here());
+        assert!(wall.looks(at(3.5)).is_none());
         comes(&third);
-        assert_eq!(wall.next(at(3.0)), None);
+        assert!(wall.next(at(3.5)).is_none());
 
         is_gone.store(true, Ordering::Relaxed);
         // The CPU is to take this one, but it is gone.
-        gives(&mut wall, 1.0, 4.0);
-        assert_eq!(seen(&mut wall, at(4.0)), Some(0.75));
-        wall.takes("a", grey(1.0, (2, 4)), at(4.1));
-        assert_eq!(seen(&mut wall, at(4.1)), Some(0.0));
-        gives(&mut wall, 1.0, 4.2);
-        assert_eq!(seen(&mut wall, at(4.2)), Some(0.75));
+        gives(&mut wall, 1.0, 5.0);
+        assert_eq!(seen(&mut wall, at(5.0)), Some(0.75));
+        wall.takes("a", grey(1.0, (2, 4)), at(5.1));
+        assert_eq!(seen(&mut wall, at(5.1)), Some(0.0));
+        gives(&mut wall, 1.0, 5.2);
+        assert_eq!(seen(&mut wall, at(5.2)), Some(0.75));
         // Neither another output nor another program has it.
-        wall.takes("b", grey(1.0, (4, 2)), at(4.3));
-        assert_eq!(seen(&mut wall, at(4.3)), Some(0.0));
+        wall.takes("b", grey(1.0, (4, 2)), at(5.3));
+        assert_eq!(seen(&mut wall, at(5.3)), Some(0.0));
         is_gone.store(false, Ordering::Relaxed);
-        comes(&gives(&mut wall, 0.25, 6.0));
-        wall.begins(at(6.1));
+        comes(&gives(&mut wall, 0.25, 7.0));
+        wall.begins(at(7.1));
         is_gone.store(true, Ordering::Relaxed);
-        assert_eq!(gives(&mut wall, 0.5, 6.2).light()[0][0], 0.0);
+        assert_eq!(gives(&mut wall, 0.5, 7.2).light()[0][0], 0.0);
+    }
+
+    /// Two walls that hear of the same pictures let the CPU take the same ones, also where someone looks only at one of them.
+    #[test]
+    fn two_walls_take_one_picture() {
+        let (mut seen, begun) = wall(Mode::Show, None);
+        let (mut alone, _) = wall(Mode::Show, None);
+        let mut taken = 0;
+        for k in 0..150 {
+            let now = begun + k * TICK;
+            let there = OnAGpu(0.5, Arc::default());
+            let picture = Picture::lying(Arc::new(there), (4, 2));
+            for wall in [&mut seen, &mut alone] {
+                wall.takes("a", picture.clone(), now);
+                let saved = wall.saved[0].as_ref().unwrap();
+                taken += usize::from(saved.is(&picture));
+            }
+            seen.looks(now + TICK / 2);
+            let [seen, alone] = [&seen, &alone].map(|wall| wall.saved[0].as_ref().unwrap());
+            assert!(seen.is(alone));
+        }
+        // At the beginning, and after each second.
+        assert_eq!(taken, 2 * 3);
     }
 
     /// FALLBACK-03, FALLBACK-06, FALLBACK-07: each step has its time, a still that is not there has none, and from one to

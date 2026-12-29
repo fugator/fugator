@@ -431,7 +431,8 @@ The program performs on a thread of its own, so its time does not depend on the 
 that is ready, hands it to the desk, and draws. With 60 ticks a second it draws 60 times, and between two of them only
 where someone does something there.
 
-What is drawn on a projector is drawn by a thread of its own, so that no window waits for the screen of another. Only a picture that several show is made once: while that takes a moment, as in a
+What is drawn on a projector is drawn by a thread of its own, so that no window waits for the screen of another, unless the
+driver holds up the whole device meanwhile. Only a picture that several show is made once: while that takes a moment, as in a
 fade, the others wait for it. The program waits for none. As soon as one of its pictures is on the screen, such a thread
 asks for the place of the next, which is where it waits for the screen; only then does it look what there is to see, so
 the picture is as new as it can be. The thread of the desk keeps the window itself, as the systems want it, and looks once a second which
@@ -440,12 +441,12 @@ screens there are.
 Where the GPU that computes is also the one that draws, both have one device of wgpu (`Host` in [../gpu](../gpu/README.md)),
 and a picture stays there: the window reads its light out of the buffers in which the last pass left it, and hands its work
 over after that of the tick. Of these pictures the CPU gets one a second, beside the ticks, so that a wall still has
-something to show where the GPU goes, and the last one where none follows; the two between which a wall fades, a small one, whose texels the desk says as text,
+something to show where the GPU goes, and the last one where none follows and someone looks at it; the two between which a wall fades, a small one, whose texels the desk says as text,
 and each one where a window lies on the screen of another GPU than the one that computes. A picture straight from a film or a
 camera goes up anew, as does one that the CPU has drawn.
 
-The price is that both hand their work to one queue. Whoever waits for the work of a tick lets go of the device after each
-millisecond (`wait_for` in ../gpu), since wgpu lets no other thread bring a frame to a screen meanwhile. But the frames of all windows
+The price is that both hand their work to one queue. Whoever waits for the work of a tick lets go of the device every
+other millisecond (`wait_for` in ../gpu; under Windows it can be 16), since wgpu lets no other thread bring a frame to a screen meanwhile. But the frames of all windows
 come after the work of the tick that was handed over before them. So where the graphics card takes longer for a tick than a
 screen shows a picture, the windows draw at most once a tick, a wall falls back only once that work is done, and a window that
 changes its size waits for it; the mouse and the keys do not. What that means on a graphics card is not measured yet.
