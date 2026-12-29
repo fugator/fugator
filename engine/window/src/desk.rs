@@ -439,7 +439,11 @@ impl Desk {
                 expression, line, ..
             } => self.refused = Some(format!("dropped  line {line}: {expression}")),
             // The ticks come another way, and what a device delivers the program shows.
-            Told::Begins | Told::Tick { .. } | Told::Heard { .. } => {}
+            Told::Begins
+            | Told::Found { .. }
+            | Told::Left { .. }
+            | Told::Tick { .. }
+            | Told::Heard { .. } => {}
         }
     }
 

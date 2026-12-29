@@ -128,7 +128,11 @@ impl Performing {
                         Told::Took { .. } | Told::Refused { .. } => known.judged.push(of),
                         Told::Device { name, state } => known.is_with_a_device(name, state),
                         Told::Missed { .. } | Told::Dropped { .. } => known.missed.push(of),
-                        Told::Begins | Told::Heard { .. } | Told::Moved { .. } => {}
+                        Told::Begins
+                        | Told::Found { .. }
+                        | Told::Left { .. }
+                        | Told::Heard { .. }
+                        | Told::Moved { .. } => {}
                         Told::Swapped { .. } | Told::Kept { .. } => known.changed = Some(of),
                         Told::Tick { .. } => {
                             known.tick = Some(of);

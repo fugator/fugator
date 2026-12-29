@@ -52,6 +52,7 @@ mod identity;
 mod inlet;
 mod island;
 pub mod json;
+pub mod kept;
 pub mod kernel;
 pub mod keys;
 mod late;
