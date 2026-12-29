@@ -139,7 +139,7 @@ Ein Muster bindet seine Namen wie das eines `match` ([[MATCH-02]]): das der Grup
 def pattern_frame(place, pattern, facts):
     """The names a pattern binds at this place, noted as the scanner of match notes them."""
     names = pattern_names(pattern)
-    frame = Frame([Binding(n.text, n.line, place, i) for i, n in enumerate(names)], len(names))
+    frame = Frame([bound_as(n, place, i) for i, n in enumerate(names)], len(names))
     facts.bindings.extend(frame.bindings)
     note_literals(pattern, facts)
     note_twice(names, facts)
@@ -456,10 +456,10 @@ def type_state_time(node, t):
 def eval_state_time(node, env, run):
     """The time of the state that holds here, or of that of x (STATES-20, STATES-21), never below zero (STATES-29)."""
     if len(node.items) == 1:
-        return Duration(max(0, env.values[STATE_TIME]))
+        return time_counted(Duration, max(0, env.values[STATE_TIME]))      # TIME-49
     evaluate(node.items[1], env, run)                     # it needs x (FAIL-02)
     at = env.places[node.items[1].text] + (1, 2 * run.types[('state-time', written(node.path))] + 1)
-    return Duration(max(0, run.fresh[(at, IN_STATE)].time))
+    return time_counted(Duration, max(0, run.fresh[(at, IN_STATE)].time))
 
 
 READING.append('state-time')                              # what stands does not know it by a name (INCR-09)

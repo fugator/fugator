@@ -142,11 +142,12 @@ def caught(path, part, facts):
 
 def run_by(node, facts, seen=()):
     """The parts a call runs that gets the value of this expression: the fn it is, the one a let binds to the name, the
-    defop it names; none where the names lead in a circle (E-KAUSAL-01)."""
+    defop or the methods it names; none where the names lead in a circle (E-KAUSAL-01)."""
     if is_call(node) and node.items[0].text == 'fn':
         return [node.path]
     e = None if node.path in seen else bound_expression(node, facts)
-    return [d.path for use, d in operator_names(facts) if use.path == node.path] + ([] if e is None else run_by(e, facts, (*seen, node.path)))
+    return ([form.path for use in facts.uses if use.path == node.path for form in led_to(use, facts)]
+            + ([] if e is None else run_by(e, facts, (*seen, node.path))))
 
 
 def defaults_run(call, defop):
@@ -166,8 +167,8 @@ def failing(facts):
     """Where a call can fail (FAIL-34): {its place: (the call, what fails in it)}."""
     found = {n.path: (n, f'{n.items[0].text} in Zeile {n.line}') for n in facts.notes.get('forms', [])
              if n.items[0].text == 'raise' or n.items[0].text.endswith('!')}
-    heads = {u.path[:-1]: u for u in facts.notes.get('called', [])}
-    calls = [n for n in [call for call, head in facts.notes.get('calls', [])] + facts.notes.get('forms', []) if n.items[0].text not in KERN_FORMS]
+    heads = {u.path[:-1]: u for u in facts.notes.get('called', []) + mixes(facts)}
+    calls = [n for n in [call for call, head in facts.notes.get('calls', [])] + facts.notes.get('forms', []) if n.path in heads or n.items[0].text not in KERN_FORMS]
     more = bool(found)
     while more:
         more = False
@@ -221,7 +222,7 @@ def size_shown(node, facts, given=None, seen=(), fields=(), whole=False):
         if b is not None and not any(b is x for form, x in facts.notes.get('defops', [])):
             what, taken = what_it_names(b, facts)
             return shown(what, value(taken))
-        return shown((node.text,) if node.path in reading else node.text)
+        return shown((as_code(node),) if node.path in reading else as_code(node))
     if head in ('let', 'do'):
         return more(args[-1])
     if head in ('if', 'match'):
@@ -250,9 +251,21 @@ def size_shown(node, facts, given=None, seen=(), fields=(), whole=False):
             return one_of(found, lambda: shown(place_in(node.path, given))) if found else more(rasters[0])
     if node.path in own:
         return shown(place_in(node.path, given))
+    kept = image_kept(node, facts) if head == 'port' and not whole else None
+    if kept is not None and (':init' not in behind or may_agree(more(behind[':init']), kept)):
+        return kept
     sent = head == 'port' and text_of(args[0]) in written_islands(facts.top)      # an island may send another size, a device or a texture keeps its own
-    stands = node.path not in reading or not whole and not sent
-    return shown(node.open if stands else (node.open,), *map(value, node.items)) if isinstance(node, Seq) else shown(text_of(node))
+    stands = node.path not in reading or not whole and not sent and kept is None
+    return shown(node.open if stands else (node.open,), *map(value, node.items)) if isinstance(node, Seq) else shown(
+        str(number_of(node)) if is_number(node) else text_of(node))
+
+
+def image_kept(read, facts):
+    """The size of the picture this read of a device gives, as its declaration says it (no_image in 86-devices), as size_shown
+    gives one; None where it says none."""
+    first = output_of(island_heads(facts.top), *map(text_of, read.items[1:3])).get(':init')
+    own = [(text_of(n),) for n in first.items[1:]] if isinstance(first, Seq) and text_of(first.items[0]) == 'Bild{leer}' else []
+    return ('(', ('pixels',), *own) if own else None
 
 
 def binding_at(node, facts):
@@ -383,7 +396,7 @@ def way_on(q, facts, outward, into):
         return [], [], []
     if head == 'prev':
         return [up.path] if k > 1 else [], [], []
-    if head == 'xfade' and not is_keyword(up.items[k - 1]):
+    if head == 'xfade' and any(q == pair.path for pair in xfade_parts(up)[2]):
         return [up.path], [], []
     if head == 'fn':
         calls, elsewhere = goes_to(up, facts)
@@ -416,10 +429,12 @@ Was dann stehen bleibt oder nicht geschieht, nennt `STAYS` ([[40-state]]): eine 
 def cells_kept(facts):
     out = []
     for p in facts.notes.get('prevs', []):
-        b = p.target and p.target.binding
-        if p.target is None:
+        b = binding_at(p.of, facts)
+        if is_blank(p.of):
+            continue                                      # over a hole there is none (HOLE-04)
+        if p.target is None and b is None:
             out.append(Stays(p.of.path, f'die Zelle des {p.head} in Zeile {p.line}', 'cell'))
-        elif b is not None and built_in(form := tree_at(facts, b.place), facts) != 'defop':
+        elif b is not None and built_in(form := tree_at(facts, b.place), facts) not in ('defop', 'defisland'):     # what an input reads comes from elsewhere
             pairs = built_in(form, facts) in ('let', 'for-each')
             source = b.place + (1, 2 * b.index + 1) if pairs else b.place[:-1] + (1,)      # of a branch what its match looks at
             hidden = b.name.partition(' von ')[2]

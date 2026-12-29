@@ -74,6 +74,18 @@ Ein Wert mit einem anderen Typ ist `E-GROESSE-03` ([[RASTER-73]], [[RASTER-78]])
   s)
 ```
 
+Ein `raise` nennt kein Keyword, und neben einem Loch bleibt ein anderer Wert keines:
+
+```fuga finding=E-GROESSE-03@1,W-HINWEIS-30@1
+(let [s (prev s (fill (pixels 2 1) 0.0) :resize (raise "x"))]
+  s)
+```
+
+```fuga finding=E-GROESSE-03@1 unfinished=1
+(let [s (prev s (fill (pixels 2 1) 0.0) :resize (if true _ 7))]
+  s)
+```
+
 Literale darin haben auch für einen Swap ihren Typ. In Fassung B steht die 3 in einer Größe und ist Struktur, die 2 hinter `:resize` ist ein Wert. Beide sind ein `Int`, und welches der beiden `mod` das der alten Fassung ist, weiß das Modell nicht ([[SWAP-27]], [[SWAP-54]]):
 
 ```fuga clean open=structure ticks=4

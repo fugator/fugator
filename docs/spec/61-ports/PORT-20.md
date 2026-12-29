@@ -50,6 +50,184 @@ Der Name eines Eingangs ist im Körper ein Name wie einer, den ein `let` bindet.
 (port b m)
 ```
 
+Auch in einem Programm aus mehreren Modulen verdeckt er dort, was ein Modul so nennt, das eigene der Island oder ein anderes ([[LET-08]]):
+
+```fuga clean value=1,6,6
+(module haupt)
+(use buehne)
+(defop cmd [] -> Int 1)
+(+ (port welt n) (cmd))
+;; ---
+(module buehne)
+(defisland welt :tick 120 :in [(cmd Int :init 5)] :out [(n Int :init 0)]
+  (send cmd -> n))
+```
+
+```fuga clean value=0,5,5
+(module haupt)
+(use buehne)
+(port welt n)
+;; ---
+(module buehne)
+(defop cmd [] -> Int 1)
+(defisland welt :tick 120 :in [(cmd Int :init 5)] :out [(n Int :init 0)]
+  (send cmd -> n))
+```
+
+```fuga clean value=1,6,6
+(module haupt)
+(use buehne)
+(defop cmd [] -> Int 1)
+(+ (port welt n) (cmd))
+;; ---
+(module buehne)
+(defrecord K (x Int))
+(defisland welt :tick 120 :in [(cmd K :init (K :x 5))] :out [(n Int :init 0)]
+  (send cmd.x -> n))
+```
+
+Ein `prev` liest auch dort seine Zelle:
+
+```fuga clean value=0,5,5
+(module haupt)
+(use buehne)
+(port welt n)
+;; ---
+(module buehne)
+(defop cmd [] -> Int 1)
+(defisland welt :tick 120 :in [(cmd Int :init 5)] :out [(n Int :init 0)]
+  (send (prev cmd 9) -> n))
+```
+
+Wo ein Wort keinen Wert nennt, verdeckt er nichts: In einem Muster heißt der Fall wie zuvor ([[MATCH-01]], [[MATCH-05]]), und hinter `(List` steht ein Typ ([[COLL-05]]):
+
+```fuga clean value=0,2,2
+(module haupt)
+(use buehne)
+(port welt n)
+;; ---
+(module buehne)
+(defenum E (A) (B Int))
+(defisland welt :tick 120 :in [(A Int :init 5)] :out [(n Int :init 0)]
+  (send (match (B 2) ((A) 1) ((B q) q)) -> n))
+```
+
+```fuga finding=E-MUSTER-03@8
+(module haupt)
+(use buehne)
+(port welt n)
+;; ---
+(module buehne)
+(defenum E (A) (B Int))
+(defisland welt :tick 120 :in [(A Int :init 5)] :out [(n Int :init 0)]
+  (send (match (B 2) (A 1)) -> n))
+```
+
+```fuga clean value=0,0
+(module haupt)
+(use buehne)
+(port welt n)
+;; ---
+(module buehne)
+(defrecord K (x Int))
+(defisland welt :tick 120 :in [(K Int :init 5)] :out [(n Int :init 0)]
+  (send (count (list (List K))) -> n))
+```
+
+Bindet der Körper den Namen noch einmal, gilt die innere Bindung:
+
+```fuga clean value=0,3,3
+(module haupt)
+(use buehne)
+(port welt n)
+;; ---
+(module buehne)
+(defop cmd [] -> Int 1)
+(defenum E (A) (B Int))
+(defisland welt :tick 120 :in [(cmd Int :init 5)] :out [(n Int :init 0)]
+  (send (match (B 2) ((A) cmd) ((B cmd) (+ cmd 1))) -> n))
+```
+
+Liest er von `show`, nennt sein Name auch das Control ([[PORT-41]]). Was ein anderes Modul so nennt, geht weder den Kopf noch den Körper etwas an:
+
+```fuga clean value=0.0,0.5,0.5
+(module haupt)
+(use buehne)
+(defop hell [] -> Float 1.0)
+(port welt n)
+;; ---
+(module buehne)
+(Control hell :default 0.5)
+(defisland welt :tick 60 :in [(hell Float :from show)] :out [(n Float :init 0.0)]
+  (send hell -> n))
+```
+
+Ein Control, das das Modul nicht sieht, bleibt `E-NAME-07` ([[MOD-13]]):
+
+```fuga finding=E-NAME-07@7
+(module haupt)
+(use buehne)
+(Control hell :default 0.5)
+(port welt n)
+;; ---
+(module buehne)
+(defisland welt :tick 60 :in [(hell Float :from show)] :out [(n Float :init 0.0)]
+  (send hell -> n))
+```
+
+Der Name eines Ausgangs steht im Körper nur hinter `->` für den Ausgang ([[PORT-13]]); sonst meint er dort, was das Modul so nennt:
+
+```fuga clean value=0,1,1
+(module haupt)
+(use buehne)
+(port welt n)
+;; ---
+(module buehne)
+(defop n [] -> Int 1)
+(defisland welt :tick 120 :out [(n Int :init 0)]
+  (send (n) -> n))
+```
+
+Für den Eingang steht der Name nur im Körper. Im Kopf meint er, was er außerhalb der Island meint, auch hinter dem `:init` eines anderen Eingangs, und ebenso in jedem Operator, den der Körper aufruft:
+
+```fuga clean value=0,1,1
+(module haupt)
+(use buehne)
+(port welt n)
+;; ---
+(module buehne)
+(defop cmd [] -> Int 1)
+(defisland welt :tick 120 :in [(cmd Int :init (cmd))] :out [(n Int :init 0)]
+  (send cmd -> n))
+```
+
+```fuga clean value=0.0,6.2831854820251465,6.2831854820251465
+(defisland welt :tick 120 :in [(pi Float :init 1.0) (b Float :init (* 2.0 pi))] :out [(n Float :init 0.0)]
+  (send b -> n))
+(port welt n)
+```
+
+```fuga clean value=0,3,3
+(defop a [] -> Int 3)
+(defisland welt :tick 120 :in [(a Int :init 7) (b Int :init (a))] :out [(n Int :init 0)]
+  (send b -> n))
+(port welt n)
+```
+
+```fuga clean value=0.0,6.2831854820251465,6.2831854820251465
+(defop g [] -> Float (* 2.0 pi))
+(defisland welt :tick 120 :in [(pi Float :init 1.0)] :out [(n Float :init 0.0)]
+  (send (g) -> n))
+(port welt n)
+```
+
+```fuga clean value=0,4,4
+(defop g [] -> Int (abs -4))
+(defisland welt :tick 120 :in [(abs Int :init 1)] :out [(n Int :init 0)]
+  (send (g) -> n))
+(port welt n)
+```
+
 Darum heißt ein Eingang auch nicht wie eine Kernform ([[LET-10]]):
 
 ```fuga finding=E-NAME-04@2

@@ -2,15 +2,16 @@
 type: rule
 id: FINITE-27
 title: "Ein Event, das nicht auf ein `states` wartet"
-status: interpretation
-source: "Auslegung von STATE-47 (ADR-0162) für das `states` aus ADR-0145"
+status: decided
+decisions:
+  - "[[ADR-0176]]"
 implementation: "`Tick.value` in [[94-states]]"
 ---
 # FINITE-27 Ein Event, das nicht auf ein `states` wartet
 
 > Ein Event, in dem eine Zahl nicht endlich ist, wartet in einem `states` nicht auf den nächsten Tick.
 
-Hinter einem Event, das den Zustand gewechselt hat, warten die anderen ([[STATES-13]]), und damit überdauern sie den Tick. Für `gather` sagt [[STATE-47]], was dann gilt: Ein Event hat keinen alten Wert, und eine 0 darin wäre ein Event, das es nie gab. In dem Tick, in dem es kommt, zählt es wie jedes andere; `e` ist hier 1 und 2, und aus der 2 wird Unendlich:
+Satz aus [[ADR-0176]], so wie er bis dahin als Auslegung von [[STATE-47]] stand. Hinter einem Event, das den Zustand gewechselt hat, warten die anderen ([[STATES-13]]), und damit überdauern sie den Tick. Für `gather` sagt [[STATE-47]], was dann gilt: Ein Event hat keinen alten Wert, und eine 0 darin wäre ein Event, das es nie gab. In dem Tick, in dem es kommt, zählt es wie jedes andere; `e` ist hier 1 und 2, und aus der 2 wird Unendlich:
 
 ```fuga clean value=1,2,2,2
 (defenum Z (A) (B) (C))

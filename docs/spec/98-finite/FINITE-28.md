@@ -2,15 +2,16 @@
 type: rule
 id: FINITE-28
 title: "Ein Zustand mit etwas darin, das nie endlich war"
-status: interpretation
-source: "Auslegung von FINITE-13 und FINITE-14 (ADR-0162) für das `states` aus ADR-0145, wie STEP-60 für einen Namen im Ablauf"
+status: decided
+decisions:
+  - "[[ADR-0176]]"
 implementation: "`Tick.value` in [[94-states]]"
 ---
 # FINITE-28 Ein Zustand mit etwas darin, das nie endlich war
 
 > Wechselt ein `states` in einen Zustand, in dem ein Teil nicht endlich ist und für den es keinen alten Wert hat, gibt es vom nächsten Tick an dort den neutralen Wert seines Typs.
 
-Der Zustand eines `states` ist eine Zelle ([[STATES-05]]), und für ihren alten Wert gilt [[FINITE-11]]: derselbe Fall des Enums. Hat sie keinen, liest ein `prev` den Teil aus seinem Startwert ([[FINITE-13]]). Ein `states` rechnet `start` nur in seinem ersten Tick, und darum bleibt nur der neutrale Wert ([[FINITE-14]]), wie bei einem Namen im Ablauf ([[STEP-60]]). Im Tick des Wechsels gilt das Ziel, wie es gerechnet ist:
+Satz aus [[ADR-0176]], so wie er bis dahin als Auslegung von [[FINITE-13]] und [[FINITE-14]] stand. Der Zustand eines `states` ist eine Zelle ([[STATES-05]]), und für ihren alten Wert gilt [[FINITE-11]]: derselbe Fall des Enums. Hat sie keinen, liest ein `prev` den Teil aus seinem Startwert ([[FINITE-13]]). Ein `states` rechnet `start` nur in seinem ersten Tick, und darum bleibt nur der neutrale Wert ([[FINITE-14]]), wie bei einem Namen im Ablauf ([[STEP-60]]). Im Tick des Wechsels gilt das Ziel, wie es gerechnet ist:
 
 ```fuga clean value=-1.0,inf,0.0,0.0
 (defenum Z (Zu) (Auf Float))

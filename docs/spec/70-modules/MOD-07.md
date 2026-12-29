@@ -153,6 +153,22 @@ Vor den Zweigen steht ein Aufruf: `(control lang)` liest das Control, auch wo ei
 (defop lang [] -> Int 2)
 ```
 
+Bringen zwei Module einen `defop` dieses Namens, bleibt es dabei; mehrdeutig wäre erst ein Wort, das ihn meint ([[MOD-12]]):
+
+```fuga clean value=1.0
+(module haupt)
+(use zeit)
+(use takt)
+(match 1 (_ (control lang)))
+;; ---
+(module zeit)
+(Control lang :default 1.0)
+(defop lang [] -> Int 2)
+;; ---
+(module takt)
+(defop lang [] -> Int 3)
+```
+
 ```fuga clean value=0.5
 (module haupt)
 (use zeit)
@@ -162,6 +178,18 @@ Vor den Zweigen steht ein Aufruf: `(control lang)` liest das Control, auch wo ei
 (module zeit)
 (Control lang :default 1.0)
 (defop lang [] -> Int 2)
+```
+
+Mit Vorsatz ebenso ([[MOD-21]]):
+
+```fuga clean value=0.5
+(module haupt)
+(use zeit :as z)
+(defenum Look (Hell) (Dunkel))
+(xfade (Hell) :time (control z/lang) ((Hell) 0.5) ((Dunkel) 1.0))
+;; ---
+(module zeit)
+(Control lang :default 1.0)
 ```
 
 Ein eigenes Rechenzeichen ist kein Name; `use` bringt es nicht, und es gilt auch ohne `use` ([[SIGN-02]], [[SIGN-04]]).

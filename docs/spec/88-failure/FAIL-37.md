@@ -312,16 +312,16 @@ Ein `fn` liest dort, wo er steht ([[RAND-02]]): Zwei Aufrufe desselben `fn` gebe
   (send (+ r s) -> p))
 ```
 
-Steht der Name eines Operators für eine Funktion, ist jeder solche Name ein `fn` für sich ([[FN-05]]); ein `let`, das ihn bindet, gibt nur diesem einen einen Namen:
+Steht der Name eines Operators für eine Funktion, ist jeder solche Name ein `fn` für sich ([[FN-05]]); ein `let`, das ihn bindet, gibt nur diesem einen einen Namen. Oben hat jeder seine eigenen Zufallszahlen ([[RAND-11]]), und in den Ticks 1 und 4 sind die Raster verschieden groß; darunter ist es ein `fn`, und sie sind immer gleich:
 
-```fuga finding=W-KOSTEN-02@2,W-KOSTEN-02@3,W-HINWEIS-30@4 open=call-sites
+```fuga finding=W-KOSTEN-02@2,W-KOSTEN-02@3,W-HINWEIS-30@4 value=_,(),(),_
 (defop g [(s Int) (x Int)] -> Int (+ x (floor-int (* 3.0 (random 1)))))
 (let [r (fill (pixels (fold 0 [1 2] g) 1) 1.0)
       s (fill (pixels (fold 0 [1 2] g) 1) 1.0)]
   (send (+ r s) -> p))
 ```
 
-```fuga finding=W-KOSTEN-02@3,W-KOSTEN-02@4 open=call-sites
+```fuga finding=W-KOSTEN-02@3,W-KOSTEN-02@4 value=(),(),(),()
 (defop g [(s Int) (x Int)] -> Int (+ x (floor-int (* 3.0 (random 1)))))
 (let [f g
       r (fill (pixels (fold 0 [1 2] f) 1) 1.0)
@@ -375,6 +375,16 @@ Bei einem `match` zählen auch die Muster:
       r (match e ((A) (fill (pixels 1 1) 1.0)) (_ (fill (pixels 2 1) 1.0)))
       s (match e ((B) (fill (pixels 1 1) 1.0)) (_ (fill (pixels 2 1) 1.0)))]
   (send (+ r s) -> p))
+```
+
+Auch `max` und `c/max` sind zwei Texte, denn `max` ist hier ein eigener Operator ([[MOD-21]]). Die Größen sind verschieden, und das Ersatzbild kommt:
+
+```fuga clean value=1x1x1[9.0]
+(use core :as c)
+(defop max [(a Int) (b Int)] -> Int 3)
+(try (+ (generate (vox (max 1 2) 1 1) (fn [p] 1.0))
+        (generate (vox (c/max 1 2) 1 1) (fn [p] 2.0)))
+  :else (generate (vox 1 1 1) (fn [p] 9.0)))
 ```
 
 Ein Name in einem Muster steht für den Teil des Werts, den das `match` ansieht, nicht für eine Größe:
@@ -507,7 +517,7 @@ Das gilt auch hinter einem Aufruf und hinter einem Blick zurück:
 
 Ein Bild von außen und eine Kamera behalten ihre Größe, und eine Rückkopplung darüber ist kein Grund für einen Hinweis; zwei Bilder können verschieden groß sein:
 
-```fuga clean ticks=1
+```fuga clean ticks=1 size=1x1
 (Image bild :file "a.png")
 (let [t (texture bild)
       z (+ (* 0.9 (prev z t)) (* 0.1 t))]
@@ -521,7 +531,7 @@ Ein Bild von außen und eine Kamera behalten ihre Größe, und eine Rückkopplun
   (output main z))
 ```
 
-```fuga finding=W-HINWEIS-30@3 ticks=1
+```fuga finding=W-HINWEIS-30@3 ticks=1 size=1x1
 (Image bild :file "a.png")
 (Image zwei :file "b.png")
 (output main (+ (texture bild) (texture zwei)))
@@ -826,6 +836,129 @@ Wie die Hinweise nennen, was stehen bliebe:
 ['der Ausgang f']
 ```
 
+Nennt keine Zelle, keine Wirkung, kein Ausgang und kein Port den Wert, der fehlt, bleibt nichts stehen. Der Zustand eines `xfade` ist die Zeit seiner Blende, und die hängt an keinem Zweig, was vor den Zweigen auch steht; und ein `prev` über einem Eingang blickt auf das zurück, was von außen kommt, nicht auf einen Ausdruck im Text:
+
+```fuga clean value=1.0
+(defenum S (A) (B))
+(xfade (A) :time 0.1 :inactive :reset ((A) (first! [1.0])) ((B) 0.0))
+```
+
+```fuga clean value=_ effects=1->n ticks=1
+(defisland i :tick 60 :in [(z Int :init 0)] :out [(o Int :init 0)] (send (prev z 0) -> o))
+(do (send 1 -> n) (at! [1] 1))
+```
+
+Das Bild eines Geräts behält seine Größe ([[DEVICE-35]]). Beginnt ein `port` mit einem `:init` anderer Größe, wechselt sie mit dem ersten Bild, und die Zelle hat noch die alte ([[RASTER-76]]):
+
+```fuga finding=W-HINWEIS-30@4 value=3x1
+(Camera k :size [2 1])
+(let [b (port k image :init (generate (pixels 3 1) (fn [p] (rgb 0.0 0.0 0.0))))
+      spur
+        (lerp (prev spur b) b 0.5)]
+  (size-of spur))
+```
+
+```fuga clean value=2x1
+(Camera k :size [2 1])
+(let [b (port k image :init (generate (pixels 2 1) (fn [p] (rgb 0.0 0.0 0.0))))
+      spur (lerp (prev spur b) b 0.5)]
+  (size-of spur))
+```
+
+```fuga clean value=2x1
+(Camera k :size [2 1])
+(let [b (port k image)
+      spur (lerp (prev spur b) b 0.5)]
+  (size-of spur))
+```
+
+Seine Größe steht in seiner Deklaration, also zeigt der Text sie, auch neben einem Raster derselben Größe:
+
+```fuga clean value=2x1
+(Camera k :size [2 1])
+(let [b (port k image :init (generate (size-of (port k image)) (fn [p] (rgb 0.0 0.0 0.0))))
+      spur (lerp (prev spur b) b 0.5)]
+  (size-of spur))
+```
+
+```fuga clean value=2x1
+(Camera k :size [2 1])
+(let [b (port k image)
+      spur (lerp (prev spur b) (generate (pixels 02 1) (fn [p] (rgb 0.0 0.0 0.0))) 0.5)]
+  (size-of spur))
+```
+
+Ein Gerät ohne Bild hat keine:
+
+```fuga clean value=2x1[0.0;0.0]
+(Control k)
+(+ (port show k :init (fill (pixels 2 1) 0.0)) (fill (pixels 2 1) 0.0))
+```
+
+Lässt ein Loch die eine oder die andere Größe offen, gibt es keinen Hinweis ([[FIND-17]]):
+
+```fuga clean unfinished=2
+(Camera k :size [2 1])
+(let [b (port k image :init (generate (pixels _ 1) (fn [p] (rgb 0.0 0.0 0.0))))
+      spur (lerp (prev spur b) b 0.5)]
+  (size-of spur))
+```
+
+```fuga clean open=signatures unfinished=1
+(Camera k :size _)
+(let [b (port k image :init (generate (pixels 3 1) (fn [p] (rgb 0.0 0.0 0.0))))
+      spur (lerp (prev spur b) b 0.5)]
+  (size-of spur))
+```
+
+Ein `readback` über einem Namen hält dessen Wert wie ein `prev` ([[GPU-54]]), auch wo der Name schon den Aufruf verdeckt, der scheitern kann:
+
+```fuga finding=W-HINWEIS-30@1 value=0.0,1.0
+(let [s (first! [(mean (fill (pixels 2 1) 1.0) :else 0.0)])] (readback s 0.0))
+```
+
+Was eine Methode tut, zählt wie der Körper eines `defop`, auch wo die Bibliothek mit ihr mischt ([[IFACE-28]]):
+
+```fuga finding=W-HINWEIS-30@2 value=() effects=1->p
+(instance Lerp Int (lerp [a b t] (first! [a])))
+(send (lerp 1 2 0.5) -> p)
+```
+
+```fuga finding=W-HINWEIS-30@2 value=0,1
+(instance Lerp Int (lerp [a b t] (first! [a])))
+(let [s (smooth (count [1]) 0.1)] (prev s 0))
+```
+
+```fuga finding=W-HINWEIS-30@3 effects=1->p value=()
+(defenum S (A) (B))
+(instance Lerp Int (lerp [a b t] (first! [a])))
+(send (xfade (A) :time 0.1 ((A) 1) ((B) 2)) -> p)
+```
+
+```fuga finding=W-HINWEIS-30@3 value=() effects=0->p
+(definterface Z [t] (zeig [(a t) (b t)] -> t))
+(instance Z Int (zeig [a b] (first! [a])))
+(send (fold 0 [1 2] zeig) -> p)
+```
+
+```fuga clean value=() effects=0->p
+(definterface Z [t] (zeig [(a t) (b t)] -> t))
+(instance Z Int (zeig [a b] a))
+(send (fold 0 [1 2] zeig) -> p)
+```
+
+Ein `smooth` hält, was es mischt ([[STATE-24]]); scheitert das Mischen, bekommt sein Zustand keinen neuen Wert:
+
+```fuga finding=W-HINWEIS-30@2 value=1
+(instance Lerp Int (lerp [a b t] (first! [a])))
+(smooth (count [1]) 0.1)
+```
+
+```fuga clean value=1
+(instance Lerp Int (lerp [a b t] (first! [a])))
+(lerp 1 2 0.5)
+```
+
 ## Modell
 
 ```python
@@ -835,6 +968,8 @@ def fails_unseen(facts):
     places += [(n, f'{n.items[0].text} über zwei Raster, deren Größen der Text nicht zeigt', True) for n in loose_sizes(facts)]
     for node, what, outward in places:
         kept = kept_after(node.path, facts, resting=True, outward=outward, into=False)
+        if any(node.path == n.path for n, _ in facts.notes.get('state-calls', [])):      # it fails in its own work, where a smooth mixes
+            kept = [k for k in cells_kept(facts) if k.path == node.path] + kept
         if kept:
             yield Finding('W-HINWEIS-30', node.line, f'hier kann etwas scheitern ({what}); dann bleibt ohne neuen Wert: {", ".join(dict.fromkeys(k.name for k in kept))}')
 ```

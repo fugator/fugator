@@ -209,7 +209,7 @@ def named_in(node):
 def tracks_named(node, facts):
     """The Track a form reads, where named_part says that there is one (LINE-28); more only where a name stands twice."""
     name, part = named_in(node)
-    return [track for tree in facts.notes['timelines'] if text_of(tree.items[1]) == name
+    return [track for tree in facts.notes.get('timelines', []) if text_of(tree.items[1]) == name
             for track in named_parts(tree, 'Track') if text_of(track.items[1]) == part]
 
 
@@ -416,7 +416,7 @@ def eval_playhead(node, env, run):
     else:
         now = moved(run.cells[(node.path, HEAD)], tick_dt(node.path, run) if behind.get(':run', True) else 0, loops, leave)
     run.fresh[(node.path, HEAD)] = now
-    return Duration(now.at)
+    return time_counted(Duration, now.at)                      # TIME-49
 ```
 
 ![[LINE-21]]

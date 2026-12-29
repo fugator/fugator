@@ -115,9 +115,13 @@ impl Places {
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::io;
     use std::ops::Range;
     use std::path::PathBuf;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, Instant};
+
+    use fugator::media::Lies;
 
     use super::*;
     use crate::container::Cut;
@@ -153,6 +157,21 @@ mod tests {
     struct Kept {
         places: Places,
         path: PathBuf,
+        is_shut: Arc<AtomicBool>,
+    }
+
+    /// A file that cannot be opened for as long as this says so, or for ten seconds: whoever waits for it is found out.
+    #[derive(Debug)]
+    struct Shuts(PathBuf, Arc<AtomicBool>);
+
+    impl Lies for Shuts {
+        fn opens(&self, name: Option<&str>) -> io::Result<fs::File> {
+            let begin = Instant::now();
+            while self.1.load(Ordering::Relaxed) && begin.elapsed() < Duration::from_secs(10) {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            self.0.opens(name)
+        }
     }
 
     impl Drop for Kept {
@@ -163,10 +182,16 @@ mod tests {
 
     fn kept(channels: u16, rate: u32, samples: &[f32]) -> Kept {
         let path = file(channels, rate, samples);
-        let sound = Sound::of(&(Arc::new(path.clone()) as _), Cut::default()).unwrap();
+        let is_shut = Arc::default();
+        let lies = Shuts(path.clone(), Arc::clone(&is_shut));
+        let sound = Sound::of(&(Arc::new(lies) as _), Cut::default()).unwrap();
         let lasts = samples.len() as f64 / f64::from(channels);
         let places = Places::of(sound, lasts);
-        Kept { places, path }
+        Kept {
+            places,
+            path,
+            is_shut,
+        }
     }
 
     /// FILE-07, FILE-13.
@@ -218,8 +243,21 @@ mod tests {
         for next in 19..=22 {
             as_soon_as(|| of.sound.block(next));
         }
-        // Nothing waits: what is not there is not heard, and what no one reads is not unpacked.
+        // What no one reads is not unpacked. As soon as the last one is there that was wanted, all others are, too.
+        let unpacks_all = |of: &Places| {
+            of.sound.wants(5);
+            as_soon_as(|| of.sound.block(5));
+        };
+        unpacks_all(of);
+        assert!(of.sound.block(18).is_none() && of.sound.block(25).is_none());
+        // Nothing waits: what is not there is not heard.
+        let far = kept(1, 48_000, &samples);
+        far.is_shut.store(true, Ordering::Relaxed);
+        let of = &far.places;
         assert_eq!(of.sample(30 * block + block / 2, 48_000, false), None);
+        far.is_shut.store(false, Ordering::Relaxed);
+        as_soon_as(|| of.sound.block(30));
+        unpacks_all(of);
         assert!(of.sound.block(25).is_none() && of.sound.block(29).is_none());
         // Behind the end of a loop comes its begin, and before that its end.
         let _ = of.sample(0, 48_000, true);

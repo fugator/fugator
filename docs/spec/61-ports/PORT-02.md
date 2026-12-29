@@ -40,8 +40,8 @@ def entries_twice(facts):
     for node in facts.notes.get('islands', []):
         head = island_head(node)
         for side in (':in', ':out'):
-            names = [e.name.text for e in entries(head, side)]
+            names = [as_code(e.name) for e in entries(head, side)]
             for i, e in enumerate(entries(head, side)):
-                if e.name.text in names[:i]:
+                if names[i] in names[:i]:
                     yield Finding('E-NAME-02', e.node.line, f'{e.name.text} steht zweimal unter {side} der Island {head.name.text}')
 ```

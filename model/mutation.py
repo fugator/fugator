@@ -13,8 +13,9 @@ reaches code that is new or changed here or that changed or went since REF, and 
 example reached at REF which changed or went since; where there is such an example, also every change at a
 line loading reaches. A function or class on the top level counts as changed as a whole; where another
 statement on the top level changed, so does each function or class it names, and each line that names what it
-writes into. An example that is new can only notice more, so it touches nothing. All changes are made if a file under model/ changed or if
-the examples both have run in another order. The report says which and why.
+writes into. An example that is new can only notice more, so it touches nothing. All changes are made if a file under model/ changed,
+beside selftest.py and mcp_server.py, which mutation.py does not read (ADR-0185), or if the examples both have run in
+another order. The report says which and why.
 
 --part K/N runs every N-th of the changes, in the order they are made, starting with
 the K-th; the N parts together make each change of the whole run once.
@@ -214,6 +215,8 @@ def traced(model):
         for now[0], (note, b) in enumerate(model.examples()):
             if watch:
                 watch.restart_events()
+            else:
+                sys.settrace(call)                       # Python takes it away where an example ends at the end of the stack
             began = time.monotonic()
             sound = sound and model.run_example(note, b)[0] in PASS
             seconds.append(time.monotonic() - began)
@@ -280,6 +283,8 @@ def reached(vault):
             now[0] = 0
             if watch:
                 watch.restart_events()
+            else:
+                sys.settrace(call)                       # Python takes it away where an example ends at the end of the stack
             model.run_example(note, b)
             each.append(now[0])
     finally:
@@ -369,10 +374,8 @@ def touched(vault, base):
     lines ('note:line') at which every change is touched, and why all changes are made (None if not), with a summary."""
     root = Path(vault).resolve().parent
     files, name = tool.base_tree(base, root)
-    if any(rel.startswith('model/') for rel in files) and \
-            {rel: content for rel, content in files.items() if rel.startswith('model/')} != \
-            {p.relative_to(root).as_posix(): p.read_bytes().replace(b'\r\n', b'\n')
-             for p in (root / 'model').rglob('*') if p.is_file() and '__pycache__' not in p.parts}:
+    before = {rel: content for rel, content in files.items() if rel.startswith('model/') and rel not in tool.UNREAD}
+    if before and before != tool.tool_files(root):
         return None, None, 'a file under model/ is not the same as at the base', name
     with tempfile.TemporaryDirectory(prefix='fugator-mutation-base-') as tmp:
         for rel, content in files.items():

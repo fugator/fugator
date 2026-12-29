@@ -48,9 +48,9 @@ def duration_of_float(x):
     return Duration(max(-2**63, min(2**63 - 1, int_of(units_in, x))))
 
 
-def units_in(x):
-    """x seconds as the nearest whole number of units, at a tie the even one."""
+def units_in(x, second=SECOND):
+    """x times a span, a second where none is named, as the nearest whole number of units, at a tie the even one."""
     num, den = x.as_integer_ratio()
-    units, rest = divmod(num * SECOND, den)
+    units, rest = divmod(num * second, den)
     return units + (2 * rest > den or 2 * rest == den and units % 2 == 1)
 ```
