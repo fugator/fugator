@@ -3974,3 +3974,8 @@
 ["(Control c :default\n (let [f +]\n  (+ (f 1.0 2.0)\n     (f 1.0 2.0 3.0))))\n1", "uses of a bare name that want different numbers of arguments (LIB-63, TYPE-22), and what it costs (INCR-28)"]
 ["(Control c :default 0.0 :range [0.0\n (let [f +]\n  (+ (f 1.0 2.0)\n     (f 1.0 2.0 3.0)))])\n1", "uses of a bare name that want different numbers of arguments (LIB-63, TYPE-22), and what it costs (INCR-28)"]
 ["(Control c :default\n (let [f +]\n  (+ (f 1.0 2.0 3.0)\n     (f 1.0 2.0 4.0))))\n(control c)", "uses of a bare name that want different numbers of arguments (LIB-63, TYPE-22), and what it costs (INCR-28)"]
+["(let [n (+ (prev n (let [f +] (f 1 2 3))) 1)] n)", "the bare name of an operator in a start value and in the keys of a track, whose type is found alone (LIB-63, PREV-07, LINE-07, #958)"]
+["(let [f + n (+ (prev n (+ (f 1 2) (f 1 2 3))) 1)] n)", "the bare name of an operator in a start value and in the keys of a track, whose type is found alone (LIB-63, PREV-07, LINE-07, #958)"]
+["(Timeline s (Marker m 0:01) (Track t (Key 0:00 (let [f +] (f 1.0 2.0 3.0))) (Key 0:01 2.0)))\n(track s.t (seconds 0.0))", "the bare name of an operator in a start value and in the keys of a track, whose type is found alone (LIB-63, PREV-07, LINE-07, #958)"]
+["(let [n (+ (prev n (let [f +] (+ (f 1 2) (f 1 2 3)))) 1)] n)", "the bare name of an operator in a start value and in the keys of a track, whose type is found alone (LIB-63, PREV-07, LINE-07, #958)"]
+["(Timeline s (Marker m 0:01) (Track t (Key 0:00 (let [f +] (+ (f 1.0 2.0) (f 1.0 2.0 3.0)))) (Key 0:01 2.0)))\n(track s.t (seconds 0.0))", "the bare name of an operator in a start value and in the keys of a track, whose type is found alone (LIB-63, PREV-07, LINE-07, #958)"]
