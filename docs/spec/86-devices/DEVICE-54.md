@@ -35,8 +35,15 @@ Eine Angabe, die dasteht wie das, was ohne sie gilt, etwa `:device :default` ode
 
 ```python
 def opened_again(islands, g, now):
-    """At the time of the swap the device disappears and comes back, with the declaration it has now, if that says enough (DEVICE-58)."""
-    k = first_from(SHOW, now)
+    """At the time of the swap the device disappears and comes back, with the declaration it has now, if that says enough
+    (DEVICE-58). The letters of the lines that come later wait meanwhile: what they bring is not held yet."""
+    k, later = first_from(SHOW, now), []
+    for key in [key for key in islands.letters if key[0] == g]:
+        later += [l for l in islands.letters[key] if l.message.tick > k]
+        islands.letters[key] = [l for l in islands.letters[key] if l.message.tick <= k]
     for written_ in (':gone', ':back') if set_up(islands.heads.devices[g]) else (':gone',):
         deliver(islands, ScriptLine(k, None, 'device', g, written_, None))
+    for l in sorted(later, key=lambda l: (l.message.tick, l.message.n)):
+        if not any(withheld(islands, g, l.port, l.value) for withheld in WITHHELD):
+            islands.post(l)
 ```

@@ -247,7 +247,7 @@ Auch, was sich dort ein Operator merkt, bleibt. Für keines der Elemente ist es 
 
 Ein Zuordnungshinweis gilt auch für ein Bild ([[SWAP-35]]). Hier heißt das Nachbild anders und klingt jetzt aus, und es beginnt dort, wo es war:
 
-```fuga clean value=2x1[1.0;1.0],2x1[2.0;2.0],2x1[3.0;3.0],2x1[2.5;2.5],2x1[2.25;2.25] size=2x1
+```fuga finding=W-HINWEIS-39@5 value=2x1[1.0;1.0],2x1[2.0;2.0],2x1[3.0;3.0],2x1[2.5;2.5],2x1[2.25;2.25] size=2x1
 (let [s (+ (prev s (fill (rel 1.0) 0.0)) 1.0)]
   s)
 ;; === swap 3

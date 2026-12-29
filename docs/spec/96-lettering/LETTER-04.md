@@ -23,5 +23,5 @@ Satz N4 zu P2 ([[ADR-0161]]). Die Probeschrift hat jedes Zeichen; hier steht je 
 ```python
 def picture_of(sign, font, brought):
     """Whose picture stands for a sign. font, and brought, the one Fugator brings along: sign -> what its picture there is."""
-    return 'its own' if usable(font, sign) else 'brought along' if usable(brought, sign) else 'an empty box'
+    return 'its own' if usable(font, sign) else 'brought along' if usable(brought, sign) else 'a gap' if sign in WHITE_SPACE else 'an empty box'    # LETTER-68
 ```
