@@ -152,13 +152,15 @@ impl Project {
                 reached.push(*file);
             }
             for name in of.uses.clone() {
+                let mut is_there = module::is_a_library(&name);
                 for place in &places {
                     let is_it = |of: &(usize, Named)| {
                         place.contains(&of.0) && of.1.name.as_ref() == Some(&name)
                     };
                     let before = next.len();
                     next.extend((0..modules.len()).filter(|&k| is_it(&modules[k])));
-                    if next.len() > before || module::is_a_library(&name) {
+                    is_there |= next.len() > before;
+                    if is_there {
                         break;
                     }
                     let says_it =
@@ -172,8 +174,15 @@ impl Project {
                         next.push_back(modules.len());
                         modules.push(beside.remove(at));
                         seen.push(false);
+                        is_there = true;
                         break;
                     }
+                }
+                // It may be in a file of which nothing at all could be read.
+                let is_dark = |file: &usize| files[*file].text.is_empty();
+                let dark = problems.keys().copied().filter(is_dark).min();
+                if let Some(file) = dark.filter(|_| !is_there) {
+                    return Err(problems.remove(&file).unwrap_or_default());
                 }
             }
         }

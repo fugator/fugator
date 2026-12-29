@@ -8,6 +8,7 @@ use std::time::{Duration, SystemTime};
 use crate::block;
 use crate::command::{Changed, Told};
 use crate::edit::Splice;
+use crate::module;
 use crate::play::{recorded, script_line, swap_line};
 use crate::project::{File, Project, Shelved, replaced};
 
@@ -89,7 +90,7 @@ pub fn gathered_with(
     for shelf in shelves.iter().filter(|of| of.is_dir()) {
         let files = files_of(std::slice::from_ref(shelf), record).unwrap_or_default();
         let files = files.into_iter().filter(|path| is_new(path));
-        on_shelves.push(files.map(|path| shelved(&path, within)).collect());
+        on_shelves.push(files.map(|path| on_a_shelf(&path, within)).collect());
     }
     let project = Project::with_shelves(program, others, on_shelves)?;
     Ok(match folder {
@@ -185,6 +186,16 @@ fn shelved(path: &Path, within: Option<&Path>) -> Shelved {
     }
 }
 
+/// A file on a shelf. One that an editor has saved with two bytes for each letter can be read, but as nothing one can use.
+fn on_a_shelf(path: &Path, within: Option<&Path>) -> Shelved {
+    let mut of = shelved(path, within);
+    if of.problem.is_none() && of.file.text.contains('\0') {
+        of.file.text = of.file.text.replace('\0', "");
+        of.problem = Some(format!("{}: {NO_TEXT}", of.file.name));
+    }
+    of
+}
+
 /// A program in files that can change while it plays. It is looked at again and again, as no file says by
 /// itself that it has changed.
 #[derive(Debug)]
@@ -198,11 +209,23 @@ pub struct Watched {
     /// How many looks to come still read them, although they look the same: a file can change twice
     /// within what a clock tells apart.
     settles: u32,
-    /// The files of the last program that could be read, and for how many looks one of them is gone or empty.
-    reached: Vec<PathBuf>,
+    /// The files of the last program that had modules in files, each with the name of its module, and for how many looks
+    /// one of them is gone or empty.
+    reached: Vec<(PathBuf, String)>,
     lacks: u32,
     /// What was read last, or why it could not be.
     last: Result<Project, String>,
+}
+
+/// The files of a program behind its first, each with the name of the module in it.
+fn modules_of(project: &Project) -> impl Iterator<Item = (PathBuf, String)> {
+    let files = project.files().skip(1);
+    files.filter_map(|of| {
+        Some((
+            PathBuf::from(&of.name),
+            module::in_a_file(&of.text)?.named.name?,
+        ))
+    })
 }
 
 /// How a file looks from outside: its path, its length and when it was written, as far as it is there.
@@ -261,25 +284,21 @@ impl Watched {
         project.map(Project::performing)
     }
 
-    /// Remembers the files of this program.
+    /// Remembers the files of this program. One without any may be broken, so it keeps those of the last one.
     fn reaches(&mut self, project: &Project) {
-        let files = project.files().map(|of| PathBuf::from(&of.name));
-        self.reached = files.skip(1).collect();
+        let of: Vec<_> = modules_of(project).collect();
+        if !of.is_empty() {
+            self.reached = of;
+        }
     }
 
-    /// The first module of the last program whose file is there and has nothing in it, or cannot be read.
-    fn hollow(&self) -> Option<&PathBuf> {
-        let is_hollow = |path: &&PathBuf| {
+    /// The modules of the last program whose files are there and have nothing in them, or cannot be read.
+    fn hollow(&self) -> Vec<(PathBuf, String)> {
+        let is_hollow = |(path, _): &&(PathBuf, String)| {
             let text = std::fs::read(path).unwrap_or_default();
             path.is_file() && text.trim_ascii().is_empty()
         };
-        self.reached.iter().find(is_hollow)
-    }
-
-    /// Whether this program has a module that the last one did not have.
-    fn has_another(&self, project: &Project) -> bool {
-        let mut files = project.files().skip(1);
-        files.any(|of| !self.reached.iter().any(|path| path == Path::new(&of.name)))
+        self.reached.iter().filter(is_hollow).cloned().collect()
     }
 
     fn looks(&self) -> Vec<Look> {
@@ -311,19 +330,22 @@ impl Watched {
             return None;
         }
         self.settles = self.settles.checked_sub(1)?;
-        let hollow = self.hollow().map(|of| of.display().to_string());
-        let is_whole = hollow.is_none() && self.reached.iter().all(|of| of.is_file());
+        let hollow = self.hollow();
+        let is_whole = hollow.is_empty() && self.reached.iter().all(|of| of.0.is_file());
         self.lacks = if is_whole { 0 } else { self.lacks + 1 };
         if (1..Watched::LACKS).contains(&self.lacks) {
             return None;
         }
         let read = self.read();
-        let read = match hollow {
-            Some(file) if read.as_ref().is_ok_and(|of| self.has_another(of)) => {
-                Err(format!("{file}: {NOTHING_IN_IT}"))
+        // A module may come from another file, but not as its own has nothing in it.
+        let read = read.and_then(|project| {
+            let names: Vec<String> = modules_of(&project).map(|(_, name)| name).collect();
+            let instead = hollow.iter().find(|(_, name)| names.contains(name));
+            match instead {
+                Some((path, _)) => Err(format!("{}: {NOTHING_IN_IT}", path.display())),
+                None => Ok(project),
             }
-            _ => read,
-        };
+        });
         if read == self.last || self.has_changed() {
             return None;
         }
