@@ -97,6 +97,7 @@ import subprocess     # noqa: E402
 import tarfile        # noqa: E402
 import tempfile       # noqa: E402
 import threading      # noqa: E402
+import time           # noqa: E402
 import types          # noqa: E402
 from concurrent.futures import ProcessPoolExecutor    # noqa: E402
 from dataclasses import dataclass, field    # noqa: E402
@@ -952,14 +953,14 @@ class Spec:
 
     def spread(self, path, api, part, items):
         """api.spread(part, items) of the driver at this path: part, a function at the top of that driver, works on
-        the items split over the cores, the k-th share holding every n-th item from the k-th on, each share in a process
-        of its own. What each share returns comes back as JSON gives it back, in the order of the shares, and so does it
-        with one core, where part runs here. Every process is started the way Windows starts one, on every system, so it
-        loads the vault itself (driver_part); the cases of the guarantees it counts are added to those counted here, also
-        when it crashes. A crash is raised here with the line the process wrote about it; when more than one share
-        crashes, that of the first. With `share` several computers each do so with their share of the items, and
-        check --share takes what all of them returned from their files, share after share: a report must not depend on
-        the order of what comes back (ADR-0142)."""
+        the items split over the cores, the k-th share holding every n-th item from the k-th on, each share in a
+        process of its own, also with one core, so that there is a clock over every item (Clocked). What each share
+        returns comes back as JSON gives it back, in the order of the shares. Every process is started the way Windows
+        starts one, on every system, so it loads the vault itself (driver_part); the cases of the guarantees it counts
+        are added to those counted here, also when it crashes. A crash is raised here with the line the process wrote
+        about it; when more than one share crashes, that of the first. With `share` several computers each do so with
+        their share of the items, and check --share takes what all of them returned from their files, share after
+        share: a report must not depend on the order of what comes back (ADR-0142)."""
         if not items:
             return [json.loads(json.dumps(part(api, items)))]
         call = [Path(path).name, part.__name__, hashlib.sha256(repr(items).encode('utf-8')).hexdigest()]
@@ -971,8 +972,6 @@ class Spec:
             if self.share:
                 items = items[self.share[0] - 1::self.share[1]]
             n = min(cores(), len(items), 61 if sys.platform == 'win32' else cores())    # Windows takes at most 61 processes
-            if n <= 1 and not self.share:
-                return [json.loads(json.dumps(part(api, items)))]
             state = (self.digest, hashlib.sha256(Path(path).read_bytes()).hexdigest())
             overlays = [note.name for note in self.overlays]
             with ProcessPoolExecutor(max(n, 1), mp_context=multiprocessing.get_context('spawn')) as pool:
@@ -1000,15 +999,72 @@ def cores():
     return len(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else os.cpu_count() or 1
 
 
+LONG = 120                                           # seconds a driver may work on one item; the slowest takes some 4 (ADR-0188)
+
+
+class Clocked(list):
+    """The items of a share under a clock while it is entered: when the driver has worked on one of them for LONG seconds,
+    the main thread of the process is interrupted, as at the keyboard, and `over` says so. The clock counts its own
+    seconds, so that a machine that stands still does not end anything. It reaches loops in Python, not one long call
+    into C."""
+
+    def __init__(self, items):
+        super().__init__(items)
+        self.at, self.now, self.over = 0, None, False
+        self.left, self.clock = threading.Event(), threading.Thread(target=self.watch, daemon=True)
+
+    def __iter__(self):
+        for self.at, self.now in enumerate(super().__iter__(), 1):
+            yield self.now
+        self.at = 0
+
+    def __enter__(self):
+        signal.signal(signal.SIGINT, signal.default_int_handler)    # started in the background, a process ignores the interrupt
+        self.clock.start()
+        return self
+
+    def __exit__(self, *_):
+        self.left.set()
+        self.clock.join()                                # it has rung in here or never rings
+
+    def watch(self):
+        at, seconds = 0, 0
+        while not self.left.wait(1):
+            before, at = at, self.at
+            seconds = seconds + 1 if at and at == before else 0
+            if seconds >= LONG:
+                self.over = True
+                return _thread.interrupt_main()
+
+
+def watched(check_text):
+    """The function check_text of the model, and a list that holds the text of its last call."""
+    last = ['']
+
+    @functools.wraps(check_text)
+    def check(text, *rest, **named):
+        last[0] = text
+        return check_text(text, *rest, **named)
+    return check, last
+
+
 def driver_part(vault, overlays, path, name, items):
     """One share of the work of a driver, in a process of its own (Spec.spread): the vault loaded again, the same
-    decisions on top, the function of the driver by its name. It sends back what that returns as JSON, the cases of the
-    guarantees counted on the way, the line of its crash or None, and what it read, so that a change is noticed."""
+    decisions on top, the function of the driver by its name, a clock over its items. It sends back what that returns as
+    JSON, the cases of the guarantees counted on the way, the line of its crash or None, and what it read, so that a
+    change is noticed."""
     spec = Spec(vault, overlays)
-    seen = (spec.digest, hashlib.sha256(Path(path).read_bytes()).hexdigest())
+    seen, items = (spec.digest, hashlib.sha256(Path(path).read_bytes()).hexdigest()), Clocked(items)
     try:
         spec.load()
-        return json.dumps(runpy.run_path(path)[name](spec.api(), items)), spec.cases, None, seen
+        api = spec.api()
+        api.check_text, last = watched(api.check_text)
+        with items:
+            return json.dumps(runpy.run_path(path)[name](api, items)), spec.cases, None, seen
+    except KeyboardInterrupt as e:
+        if not items.over:                               # somebody at the keyboard
+            raise
+        return None, spec.cases, f'no end within {LONG} s at {items.now}, the program checked last: {last[0]} ({tb_where(e)})', seen
     except Exception as e:                               # noqa: BLE001
         return None, spec.cases, f'{type(e).__name__}: {e} ({tb_where(e)})', seen
 
@@ -1965,7 +2021,7 @@ def cmd_risk(args):
             before = fingerprint(Path(tmp) / 'docs', drivers, root / 'docs')
             after = fingerprint(root / 'docs', drivers, Path(tmp) / 'docs')
         if before is None or after is None:
-            found.append(('B', 'the model does not load on one side, so verdicts cannot be compared', 'model'))
+            found.append(('B', 'the model does not load or a driver crashes on one side, so verdicts cannot be compared', 'model'))
         else:
             endless = [[case for case, v in side.items() if v == NO_END] for side in (before, after)]
             questions = {Path(rel).stem for rel, text in old.items()
