@@ -51,9 +51,9 @@ Sagt ein `output`, wie sein Bild auf den Ausgang passt ([[RASTER-27]]), zählt e
 (defop schwarz [] -> (Texture Color) (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
 (output wand (schwarz) :fit :cover)
 (output boden (schwarz))
-(round-int (* 50.0 (seconds now)))
+(round-int (* 30.0 (seconds now)))
 ;; @ 0 boden :shows 144
-;; @ 0 wand :shows 50
+;; @ 0 wand :shows 30
 ```
 
 Bindet das Programm einen Namen selbst, meint er dort seinen Wert und nicht den Operator ([[LET-08]]). Hier ruft `main` das obere `zeige` nicht auf, und danach ist `output` eine Funktion, die zwei Zahlen addiert:
@@ -62,18 +62,18 @@ Bindet das Programm einen Namen selbst, meint er dort seinen Wert und nicht den 
 (Venue Foyer (Output boden :display 2) (Output wand :display 1))
 (defop zeige [] -> Unit (output boden (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0)))))
 (let [zeige (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0)))] (output wand zeige))
-(round-int (* 50.0 (seconds now)))
+(round-int (* 30.0 (seconds now)))
 ;; @ 0 boden :shows 144
-;; @ 0 wand :shows 50
+;; @ 0 wand :shows 30
 ```
 
 ```fuga finding=W-KOSTEN-02@4 value=[0|3],[1|3],[2|3]
 (Venue Foyer (Output boden :display 2) (Output wand :display 1))
 (defop drei [] -> Int (let [output (fn [a b] (+ a b)) boden 1] (output boden 2)))
 (output wand (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
-[(round-int (* 50.0 (seconds now))) (drei)]
+[(round-int (* 30.0 (seconds now))) (drei)]
 ;; @ 0 boden :shows 144
-;; @ 0 wand :shows 50
+;; @ 0 wand :shows 30
 ```
 
 Ebenso, wenn `output` ein eigener `defop` ist ([[DEFOP-08]]) oder eine Methode ([[IFACE-10]]). `main` schreibt dann an keinen Ausgang und rechnet mit 60:
