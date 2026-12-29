@@ -150,7 +150,7 @@ class Body:
         self.element = element and Spot(element)
         for s in self.spots + [self.element] * bool(element):
             self.at.setdefault(s.node.path, s)
-        self.binders = [(s, b) for b in side.facts.bindings for s in [self.at.get(cell_place(b, side.facts))] if s and b.at is not None    # not the name of the defop
+        self.binders = [(s, b) for b in side.facts.bindings for s in [self.at.get(cell_place(b, side.facts))] if s and b.at is not None    # not the name of a defop, which is bound around it
                         and (s is self.element or head_of(s.node) != 'for-each') and not is_blank(s.node)]
         bound = [(s, b.name) for s, b in self.binders if (() if s is self.element else s.node.path, b.name) not in self.moved]
         self.names = by_stelle([(s, n) for s, n in bound if s is not self.element])
@@ -474,11 +474,8 @@ def as_written(labels):
 
 def bound_in(body, way):
     """Each name bound in a body, with its Stelle and what a hint names by it."""
-    own = [b for d, b in body.side.facts.notes.get('defops', [])]
     order = {s: i for i, s in enumerate([body.element] + body.spots)}            # first the names of an element
     for s, b in sorted(body.binders, key=lambda binder: order[binder[0]]):
-        if any(b is o for o in own):                     # the name of a defop is bound around it, not in its body
-            continue
         labels, bound, _ = stelle(s.labels, s.bound, b.name)
         yield labels, bound, b.name, Named(way, (() if s is body.element else s.node.path, b.name), bound_value(s.node, b.name), bound=b)
 

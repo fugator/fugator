@@ -212,6 +212,10 @@ Ob ein `xfade` mit dem `lerp` des Programms mischt, das scheitern kann ([[FAIL-3
 (let [f (fn [] (pulse-every 2 :phase -1))] (f))
 ```
 
+```fuga finding=E-FORM-03@1
+(let [f (fn [] (pulse-every "jeden zweiten"))] (f))
+```
+
 Auch was für eine Sammlung sie ist, sagt eine falsch geschriebene Form nicht ([[COLL-65]], [[COLL-13]]):
 
 ```fuga finding=E-FORM-02@1

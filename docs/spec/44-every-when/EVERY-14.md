@@ -108,9 +108,11 @@ def scan_pulse_every(node, scope, owner, facts):
         facts.note('miscounted', node)                   # E-FORM-03 (EVERY-21)
     if wrong_phase:
         facts.note('misphased', node)                    # E-FORM-03 (EVERY-24)
-    if wrong_count or wrong_phase:
+    wrong = wrong_count or wrong_phase                   # like a hole (FIND-12), but a bare name has its state (FN-15)
+    if not wrong or any(is_name(e) and ' ' in e.text for e in node.items[1:]):      # a name that the reader wrote for it (73-library)
+        facts.note('pulses', node)
+    if wrong:
         return apart(node, node.items[1:], scope, owner, facts)
-    facts.note('pulses', node)
     for item in node.items[1:]:
         scan(item, scope, owner, facts)
 
