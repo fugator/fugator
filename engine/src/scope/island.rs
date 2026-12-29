@@ -7,7 +7,7 @@
 use super::events::Paths;
 use super::{Context, Frame, Role, Scoped, Step, Walk};
 use crate::calls::LARGE;
-use crate::island::{Clock, Island, MAX_DT, SECOND};
+use crate::island::{CATCHUP, Clock, FAST, Island, MAX_DT, SECOND};
 use crate::leaf::{self, Kind};
 use crate::part::ISLAND_RASTERS;
 use crate::read::Tree;
@@ -17,8 +17,6 @@ use crate::time;
 const CLUSTER: &str = "cluster";
 /// The box of the model at a run without a clock of its own.
 const OFFLINE: &str = "offline";
-/// The reason to stop at a clock with more ticks in a second than show time has units.
-const FAST: &str = "faster clocks than the engine counts";
 
 /// The words of the head of an island (ISLAND-09, ISLAND-11, ISLAND-12), each with the box of the
 /// model where another package says what it does.
@@ -83,6 +81,13 @@ impl Walk<'_, '_> {
             Some(node) => self.above_zero(node)?,
             None => MAX_DT,
         };
+        // The clock of the display does not catch up, and that of samples only where its head says how far (LAG-08).
+        let skips = of(":on-overrun").and_then(text) == Some(":skip") || of(":block").is_some();
+        let catches_up = match of(":max-catchup").and_then(|node| self.seconds(node)) {
+            Some(longest) => longest,
+            None if skips || display => 0,
+            None => CATCHUP,
+        };
         let exact = of(":replicate").and_then(text) == Some(":exact");
         let mut boxes: Vec<&'static str> = Vec::new();
         for (word, value) in &pairs {
@@ -107,6 +112,7 @@ impl Walk<'_, '_> {
             blocks: rate.is_none() && !display,
             exact,
             longest,
+            catches_up,
             boxes,
             resume: of(":resume"),
             guard: of(":nan-guard"),
@@ -127,17 +133,24 @@ impl Walk<'_, '_> {
     }
 
     /// A number above 0, written as a literal: so many seconds (ISLAND-40, ISLAND-41).
-    fn above_zero(&mut self, node: usize) -> Option<i128> {
+    fn above_zero(&self, node: usize) -> Option<i128> {
         let text = self.leaf(node)?;
-        if leaf::kind(text) != Kind::Number || text.starts_with('-') {
+        let is_above = leaf::kind(text) == Kind::Number && text.parse::<f32>().ok()? > 0.0;
+        is_above.then(|| self.seconds(node))?
+    }
+
+    /// A number from 0 on, written as a literal: so many seconds.
+    fn seconds(&self, node: usize) -> Option<i128> {
+        let text = self.leaf(node)?;
+        if leaf::kind(text) != Kind::Number {
             return None;
         }
-        if !text.contains('.') {
-            let seconds = text.parse().unwrap_or(i32::MAX);
-            return (seconds > 0).then(|| time::of_int(seconds).into());
-        }
-        let seconds: f32 = text.parse().expect("a number with a point");
-        (seconds > 0.0).then(|| time::of_float(seconds).into())
+        let seconds: f32 = text.parse().ok()?;
+        let units = match text.contains('.') {
+            true => time::of_float(seconds),
+            false => time::of_int(text.parse().unwrap_or(i32::MAX)),
+        };
+        (seconds >= 0.0).then(|| units.into())
     }
 
     /// `(block n :of f)` (ISLAND-10).
@@ -149,9 +162,8 @@ impl Walk<'_, '_> {
             return None;
         }
         Some(Clock {
-            rate: self.positive(rate)?,
             step: self.positive(samples)?,
-            block: 1,
+            ..Clock::raster(self.positive(rate)?)
         })
     }
 

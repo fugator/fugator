@@ -2,7 +2,9 @@
 //! each other, `session/` says.
 
 use std::ops::Add;
+use std::sync::Arc;
 
+use crate::bytes::in_bytes;
 use crate::leaf::{self, Kind};
 use crate::port::Entry;
 use crate::read::Tree;
@@ -10,23 +12,110 @@ use crate::read::Tree;
 /// The units of show time in a second (ISLAND-01).
 pub(crate) const SECOND: i128 = 254_016_000_000;
 
+/// So long ago a tick may have been due and is still computed, where the head of its island says nothing else (LAG-03).
+pub(crate) const CATCHUP: i128 = SECOND / 10;
+
+/// The reason to stop at a clock with more ticks in a second than show time has units.
+pub(crate) const FAST: &str = "faster clocks than the engine counts";
+
 /// 100 ms, the longest `tick-dt` outside `:exact` where the head names no other (ISLAND-28).
 pub(crate) const MAX_DT: i128 = SECOND / 10;
 
+/// When a tick begins, and with it leaves what it sends: the time, and where several ticks waited for it, when this one was
+/// due (LAG-11).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Moment {
+    pub(crate) begins: i128,
+    pub(crate) due: i128,
+}
+
+impl Moment {
+    /// That of a tick that did not wait.
+    pub(crate) const fn at(time: i128) -> Moment {
+        Moment {
+            begins: time,
+            due: time,
+        }
+    }
+}
+
 /// Where the ticks of an island lie in show time, and when they begin.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Clock {
     /// Ticks in a second; on the block clock samples in a second (ISLAND-21).
     pub(crate) rate: i128,
-    /// On the block clock the samples of a tick, else 1.
+    /// On the block clock the samples of a tick, on the clock of the display what the rate is divided by (LAG-23), else 1.
     pub(crate) step: i128,
     /// On the sample clock the ticks of a block, which begin together (ISLAND-22), else 1.
     pub(crate) block: u64,
+    /// It is the clock of the display, whose ticks send when they begin (ISLAND-24).
+    pub(crate) screen: bool,
+    /// Where something of the computer changes it; most clocks have none.
+    pub(crate) pace: Option<Arc<Pace>>,
 }
 
+/// What the computer does to a clock (`68-lag`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Pace {
+    /// How the clock of the display has changed, in the order of its ticks (LAG-26).
+    turns: Vec<Change>,
+    /// From when to when the island computes nothing (LAG-27), in their order; between two of them is some time.
+    stands: Vec<(i128, i128)>,
+    /// So long ago a tick may have been due and is still computed (LAG-02).
+    catchup: i128,
+}
+
+/// After this tick the ticks of the display follow each other at another rate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Change {
+    tick: u64,
+    /// The time of that tick.
+    time: i128,
+    rate: i128,
+    step: i128,
+    /// Since when that is known: no tick after it begins earlier.
+    known: i128,
+}
+in_bytes!(Change {
+    tick,
+    time,
+    rate,
+    step,
+    known
+});
+
+impl Change {
+    /// The show time of this tick, which comes after the change.
+    fn time_of(&self, k: u64) -> i128 {
+        self.time + i128::from(k - self.tick) * self.step * SECOND / self.rate
+    }
+
+    /// The first tick whose time lies after `t`, for a `t` that is not before the change.
+    fn after(&self, t: i128) -> u64 {
+        let k = ((t - self.time + 1) * self.rate - 1) / (self.step * SECOND) + 1;
+        self.tick
+            .saturating_add(u64::try_from(k).unwrap_or(u64::MAX))
+    }
+}
+
+/// Where the ticks of a display lie: its first rate, and how it has changed.
+#[derive(Clone, Debug)]
+pub(crate) struct Display {
+    rate: i128,
+    step: i128,
+    turns: Vec<Change>,
+}
+in_bytes!(Display { rate, step, turns });
+
 impl Clock {
-    /// The clock of a screen, and without one 60 ticks in a second (ISLAND-23).
-    pub(crate) const DISPLAY: Clock = Clock::raster(60);
+    /// The clock of a screen, and without one 60 ticks in a second (ISLAND-23, LAG-25).
+    pub(crate) const DISPLAY: Clock = Clock {
+        rate: 60,
+        step: 1,
+        block: 1,
+        screen: true,
+        pace: None,
+    };
     /// The clock of the island `show` (PORT-27).
     pub(crate) const SHOW: Clock = Clock::raster(120);
 
@@ -35,6 +124,8 @@ impl Clock {
             rate,
             step: 1,
             block: 1,
+            screen: false,
+            pace: None,
         }
     }
 
@@ -43,46 +134,159 @@ impl Clock {
         self.block
     }
 
-    /// The show time of tick `k` (ISLAND-01, ISLAND-21).
-    pub(crate) fn time(&self, k: u64) -> i128 {
-        i128::from(k) * self.step * SECOND / self.rate
+    /// The last change of which this holds, where it holds of all before that as well, and without one the beginning.
+    fn last_change(&self, holds: impl Fn(&Change) -> bool) -> Change {
+        let turns = self.turns();
+        match turns.partition_point(holds).checked_sub(1) {
+            Some(last) => turns[last],
+            None => Change {
+                tick: 0,
+                time: 0,
+                rate: self.rate,
+                step: self.step,
+                known: 0,
+            },
+        }
     }
 
-    /// When tick `k` begins: with the first tick of its block.
-    pub(crate) fn begins(&self, k: u64) -> i128 {
+    /// The last change before tick `k`.
+    fn change_before(&self, k: u64) -> Change {
+        self.last_change(|of| of.tick < k)
+    }
+
+    /// The show time of tick `k` (ISLAND-01, ISLAND-21).
+    pub(crate) fn time(&self, k: u64) -> i128 {
+        self.change_before(k).time_of(k)
+    }
+
+    /// When tick `k` is due: with the first tick of its block (LAG-01).
+    pub(crate) fn due(&self, k: u64) -> i128 {
         self.time(k - k % self.block)
+    }
+
+    /// When tick `k` begins: when it is due, or when the island computes again.
+    pub(crate) fn begins(&self, k: u64) -> i128 {
+        self.moment(k).begins
+    }
+
+    /// When tick `k` begins and when it is due.
+    pub(crate) fn moment(&self, k: u64) -> Moment {
+        let due = self.due(k);
+        let Some(pace) = &self.pace else {
+            return Moment::at(due);
+        };
+        let known = self.change_before(k).known.max(due);
+        let begins = pace.standstill_at(known).map_or(known, |of| of.1);
+        Moment { begins, due }
+    }
+
+    /// The send time of what tick `k` sends (ISLAND-02): on the display it is known only once the tick begins (ISLAND-24).
+    pub(crate) fn sends(&self, k: u64) -> i128 {
+        match self.screen {
+            true => self.begins(k),
+            false => self.time(k),
+        }
+    }
+
+    /// The first tick from `k` on that the island computes: it leaves out one that was due longer ago than it catches up,
+    /// but for the last one that is due (LAG-02, LAG-08).
+    pub(crate) fn next_run(&self, k: u64) -> u64 {
+        match &self.pace {
+            Some(pace) => self.next_behind(pace, k),
+            None => k,
+        }
+    }
+
+    fn next_behind(&self, pace: &Pace, mut k: u64) -> u64 {
+        loop {
+            let Moment { begins, due } = self.moment(k);
+            if begins - due <= pace.catchup {
+                return k;
+            }
+            // Nobody knows yet of a change that comes later.
+            let last = self.last_change(|of| of.known <= begins).after(begins) - 1;
+            let last = last - last % self.block;
+            let to = last.min(self.first_from(begins - pace.catchup));
+            if to <= k {
+                return k;
+            }
+            k = to;
+        }
+    }
+
+    /// The first of the ticks right before tick `k` that the island leaves out; `k` itself where there is none. Only for a
+    /// clock that is not that of the display.
+    pub(crate) fn left_out(&self, k: u64) -> u64 {
+        let Some(pace) = &self.pace else {
+            return k;
+        };
+        match k.checked_sub(1) {
+            Some(before) if self.next_run(before) != before => {
+                let stands = pace.standstill_at(self.due(before));
+                stands.map_or(k, |of| self.first_from(of.0))
+            }
+            _ => k,
+        }
     }
 
     /// How many ticks of `show` begin from one block of ticks to the next, at least one.
     pub(crate) fn ticks_of_show(&self) -> u64 {
-        Clock::SHOW.begun(self.time(self.block) - 1).max(1)
+        Clock::SHOW
+            .begun(Moment::at(self.time(self.block) - 1))
+            .max(1)
     }
 
     /// The first tick whose time lies after `t`, for a `t` that is not before the show.
     fn after(&self, t: i128) -> u64 {
-        let k = ((t + 1) * self.rate - 1) / (self.step * SECOND) + 1;
-        u64::try_from(k).unwrap_or(u64::MAX)
+        self.last_change(|of| of.time <= t).after(t)
     }
 
-    /// How many ticks have begun at time `t`: all of each block that has.
-    fn begun(&self, t: i128) -> u64 {
-        self.after(t).div_ceil(self.block) * self.block
+    /// How many ticks have begun at this moment: all of each block that has, of those that begin at that time for they
+    /// waited only the ones due until then.
+    fn begun(&self, until: Moment) -> u64 {
+        let blocks = self.after(until.begins).div_ceil(self.block);
+        if self.pace.is_none() && until.due == until.begins {
+            return blocks * self.block;
+        }
+        let has_begun = |blocks: u64| blocks == 0 || self.moment(blocks * self.block - 1) <= until;
+        if has_begun(blocks) {
+            return blocks * self.block;
+        }
+        // One block has begun after the other.
+        let (mut some, mut all) = (0, blocks);
+        while some + 1 < all {
+            let middle = some + (all - some) / 2;
+            match has_begun(middle) {
+                true => some = middle,
+                false => all = middle,
+            }
+        }
+        some * self.block
     }
 
-    /// The first tick that begins at time `t` or later.
+    /// The first tick that is due at time `t` or later.
     pub(crate) fn first_from(&self, t: i128) -> u64 {
         match t {
             0 => 0,
-            _ => self.begun(t - 1),
+            _ => self.after(t - 1).div_ceil(self.block) * self.block,
         }
     }
 
     /// The tick that reads a message with this send time that leaves at `leaves`: the first after
     /// its send time that has not begun by then (ISLAND-03, ISLAND-05, ISLAND-32), and for events
     /// on the sample clock so many samples later (ISLAND-33).
-    pub(crate) fn arrival(&self, sent: i128, leaves: i128, offset: u64) -> u64 {
-        let sent = sent + i128::from(offset) * SECOND / self.rate;
-        self.after(sent).max(self.begun(leaves))
+    pub(crate) fn arrival(&self, sent: i128, leaves: Moment, offset: u64) -> u64 {
+        let sent = match offset {
+            0 => sent,
+            _ => sent + i128::from(offset) * SECOND / self.rate,
+        };
+        let after = self.after(sent);
+        // Of one that leaves at its send time no tick that lies later has begun.
+        let is_on_time = leaves == Moment::at(sent) && self.pace.is_none() && self.block == 1;
+        match is_on_time {
+            true => after,
+            false => after.max(self.begun(leaves)),
+        }
     }
 
     /// The time that ends with tick `k`: since the tick that the island computed last, which lay at this time, in the first
@@ -100,6 +304,174 @@ impl Clock {
             whole,
             beat,
         }
+    }
+
+    /// The clock without what is known of it only from this time on.
+    pub(crate) fn known_before(&self, now: i128) -> Clock {
+        let mut turns = self.turns().to_vec();
+        turns.retain(|turn| turn.known < now);
+        self.with_turns(turns)
+    }
+
+    /// The clock of the display with each of these rates from a time on, in their order: the next tick lies a new period
+    /// after the last one that lies at the second time or before (LAG-26).
+    pub(crate) fn turned(self, rates: impl Iterator<Item = ((i128, i128), i128, i128)>) -> Clock {
+        let mut now = self.last_change(|_| true);
+        let (mut begins, mut turns) = ((self.rate, self.step), self.turns().to_vec());
+        for ((rate, step), at, last) in rates {
+            if (now.rate, now.step) == (rate, step) {
+                continue;
+            }
+            let tick = if at == 0 { 0 } else { now.after(last) - 1 };
+            now = Change {
+                tick,
+                time: now.time_of(tick),
+                rate,
+                step,
+                known: at,
+            };
+            match at {
+                0 => begins = (rate, step),
+                _ => turns.push(now),
+            }
+        }
+        let (rate, step) = begins;
+        Clock { rate, step, ..self }.with_turns(turns)
+    }
+
+    /// Where the ticks of this clock of a display lie, whatever it has stood through.
+    pub(crate) fn display(&self) -> Display {
+        Display {
+            rate: self.rate,
+            step: self.step,
+            turns: self.turns().to_vec(),
+        }
+    }
+
+    /// The clock of this display on a computer that never stands still.
+    pub(crate) fn of(Display { rate, step, turns }: Display) -> Clock {
+        let clock = Clock {
+            rate,
+            step,
+            ..Clock::DISPLAY
+        };
+        clock.with_turns(turns)
+    }
+
+    fn turns(&self) -> &[Change] {
+        self.pace.as_ref().map_or(&[], |pace| &pace.turns)
+    }
+
+    fn with_turns(&self, turns: Vec<Change>) -> Clock {
+        let pace = (!turns.is_empty()).then(|| Pace {
+            turns,
+            ..Pace::default()
+        });
+        Clock {
+            pace: pace.map(Arc::new),
+            ..self.clone()
+        }
+    }
+
+    /// The clock of an island that computes nothing from the first to the second of each of these times, and then still
+    /// computes what was due so long ago.
+    pub(crate) fn standing(&self, mut stands: Vec<(i128, i128)>, catchup: i128) -> Clock {
+        stands.retain(|(from, to)| from < to);
+        stands.sort_unstable();
+        // One that begins where another one ends goes on with it.
+        stands.dedup_by(|next, last| {
+            let is_one = next.0 <= last.1;
+            if is_one {
+                last.1 = last.1.max(next.1);
+            }
+            is_one
+        });
+        if stands.is_empty() {
+            return self.clone();
+        }
+        let pace = Pace {
+            turns: self.turns().to_vec(),
+            stands,
+            catchup,
+        };
+        Clock {
+            pace: Some(Arc::new(pace)),
+            ..self.clone()
+        }
+    }
+}
+
+/// How far an island is on its clock.
+#[derive(Clone, Debug)]
+pub(crate) struct Pulse {
+    clock: Clock,
+    /// How many ticks have begun, or were left out.
+    begun: u64,
+    /// The next tick that it computes, and when that begins.
+    next: u64,
+    moment: Moment,
+}
+
+impl Pulse {
+    /// That of an island on this clock of which so many ticks have begun or are left out.
+    pub(crate) fn new(clock: Clock, begun: u64) -> Pulse {
+        let next = clock.next_run(begun);
+        let moment = clock.moment(next);
+        Pulse {
+            clock,
+            begun,
+            next,
+            moment,
+        }
+    }
+
+    pub(crate) fn clock(&self) -> &Clock {
+        &self.clock
+    }
+
+    pub(crate) fn begun(&self) -> u64 {
+        self.begun
+    }
+
+    /// The next tick that the island computes.
+    pub(crate) fn next(&self) -> u64 {
+        self.next
+    }
+
+    /// When that begins.
+    pub(crate) fn moment(&self) -> Moment {
+        self.moment
+    }
+
+    /// When the next tick is due that the island has neither computed nor left out.
+    pub(crate) fn is_due(&self) -> i128 {
+        self.clock.due(self.begun)
+    }
+
+    /// From now on so many ticks have begun or are left out.
+    pub(crate) fn goes_to(&mut self, begun: u64) {
+        self.begun = begun;
+        self.next = self.clock.next_run(begun);
+        self.moment = self.clock.moment(self.next);
+    }
+
+    /// The island computes no more what was due before this time. Gives how many ticks that are.
+    pub(crate) fn leaves_out(&mut self, end: i128) -> u64 {
+        let first = self.clock.first_from(end);
+        let left_out = first.saturating_sub(self.begun);
+        if left_out > 0 {
+            self.goes_to(first);
+        }
+        left_out
+    }
+}
+
+impl Pace {
+    /// The standstill in which this time lies.
+    fn standstill_at(&self, time: i128) -> Option<(i128, i128)> {
+        let after = self.stands.partition_point(|of| of.0 <= time);
+        let last = *self.stands.get(after.checked_sub(1)?)?;
+        (time < last.1).then_some(last)
     }
 }
 
@@ -173,6 +545,8 @@ pub(crate) struct Island {
     pub(crate) exact: bool,
     /// The longest `tick-dt` outside `:exact`: 100 ms, or what stands behind `:max-dt` (ISLAND-40).
     pub(crate) longest: i128,
+    /// So long ago one of its ticks may have been due and is still computed (LAG-02, LAG-04).
+    pub(crate) catches_up: i128,
     /// The boxes of the model at the words of its head.
     pub(crate) boxes: Vec<&'static str>,
     /// What stands behind its `:resume`.
@@ -247,7 +621,14 @@ mod tests {
 
     #[test]
     fn an_island_begins_again_after_so_many_ticks_of_show() {
-        let of = |rate, step, block| Clock { rate, step, block }.ticks_of_show();
+        let of = |rate, step, block| {
+            let clock = Clock {
+                step,
+                block,
+                ..Clock::raster(rate)
+            };
+            clock.ticks_of_show()
+        };
         // A slow one, `main`, `show` itself, a faster one, and blocks of samples.
         let all = [
             of(1, 1, 1),

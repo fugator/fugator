@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use fugator::command::{CONFIRM, Changed, END, ENDED, LOSS, Performance, Told, in_short, perform};
 use fugator::files::{NOTHING_IN_IT, Record, Watched, as_recorded, files_of};
+use fugator::media::Played;
 use fugator::play::{Change, Host, Incoming, New, VERSIONS, play, swap_line};
 use fugator::project::{File, Project};
 use fugator::{Finding, Outcome, Program, Recording, Tick, run};
@@ -49,6 +50,10 @@ struct Stage {
     is_beside: bool,
     /// The ticks of `show` behind which a version was given.
     asked: Vec<u64>,
+    /// When each tick of `main` begins, and when the next one does.
+    lie: Vec<[Duration; 2]>,
+    /// What an output for sound got with each.
+    heard: Vec<Played>,
 }
 
 impl Host for Stage {
@@ -72,9 +77,17 @@ impl Host for Stage {
         self.judged.push((self.came.len(), judged));
     }
 
+    fn lies(&mut self, at: Duration, next: Duration) {
+        self.lie.push([at, next]);
+    }
+
     fn gives(&mut self, tick: Tick) -> ControlFlow<()> {
         self.ticks.push(tick);
         ControlFlow::Continue(())
+    }
+
+    fn sounds(&mut self, _: &str, tick: Played) {
+        self.heard.push(tick);
     }
 
     fn changes(&mut self) -> Option<New> {
@@ -402,6 +415,105 @@ fn a_line_is_for_the_version_that_plays() {
         assert!(judged.eq(expected), "{:?}", stage.judged);
         assert_eq!(stage.ticks[6..], whole.ticks[6..]);
     }
+}
+
+/// A program whose `main` computes so many ticks a second, and says when each of them lies.
+fn at_a_rate(rate: &str, more: &str) -> String {
+    format!(
+        "(Venue F (Output w :display 1 :rate {rate}))\n(Control k :default 1)\n\
+         (defisland a :tick 90 :out [(n Int :init 0)] (let [c (+ (prev c 0) (control k))] (send c -> n)))\n\
+         (output w (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))\n\
+         (let [n (+ (prev n 0) (control k)) t (time-true true)]\n\
+         \x20 [(round-int (* 10000.0 (seconds now))) (round-int (* 10000.0 (seconds t))) (+ {more} (port a n))])"
+    )
+}
+
+/// SWAP-01, LAG-12, LAG-22: `main` has the rate that its first output says, also while it plays. A version comes in before the
+/// next tick of `main`, wherever that lies between two of `show`: the run is that of the block. What came before that tick is
+/// for the version that played, so with one that gives the same the run is as if none had come.
+#[test]
+fn a_version_comes_in_at_any_rate() {
+    let lines = [(5, "k 3"), (11, "k 7"), (12, "k 2"), (31, "k 5")];
+    for (one, other) in [
+        ("50", "50"),
+        ("59.94", "24"),
+        ("24", "144"),
+        ("7.3", "7.3"),
+        ("100", "33.3"),
+    ] {
+        let (one, other) = (at_a_rate(one, "n"), at_a_rate(other, "(* n 1000)"));
+        let (whole, _) = played(&one, &[], &lines, 40);
+        for from in [0, 3, 4, 5, 10, 11, 12, 17] {
+            let (stage, _) = played_from(&one, &[(from, &other, true)], &[], 40);
+            let [(Came::Swapped(first), _)] = stage.came[..] else {
+                panic!("{one}: {:?}", stage.came);
+            };
+            let block = block(&one, &[(first, &other, true)]);
+            assert!(stage.ticks.len() > 4 && first < 20, "{block}");
+            assert_eq!(
+                stage.ticks,
+                rehearsed(&block, stage.ticks.len()),
+                "{from}: {block}"
+            );
+            let same = one.clone() + "\n; the same";
+            let (stage, _) = played_from(&one, &[(from, &same, true)], &lines, 40);
+            assert_eq!(stage.came[0].0, Came::Swapped(first));
+            assert!(stage.judged.iter().all(|(_, of)| of.is_ok()));
+            assert_eq!(stage.ticks, whole.ticks, "{from}: {one}");
+        }
+    }
+}
+
+/// LAG-26, FILE-23: a tick of `main` and what is heard with it last until the next one begins, also behind a version with
+/// another rate.
+#[test]
+fn a_tick_lasts_until_the_next_one() {
+    let sounds = |rate: &str, more: &str| {
+        format!(
+            "(Venue F (Output w :display 1 :rate {rate}))\n(Sound gong :file \"gong.wav\" :loop true)\n\
+             (AudioOut boxen :device \"x\")\n\
+             (output w (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))\n(output boxen (audio gong))\n{more}"
+        )
+    };
+    for (one, other) in [("60", "60"), ("10", "60"), ("60", "10"), ("100", "23.976")] {
+        let later = [(20, &*sounds(other, "2"), true)];
+        let lines = [(0, "gong (Sound :duration 5.0)")];
+        let (stage, _) = played_from(&sounds(one, "1"), &later, &lines, 40);
+        assert!(matches!(stage.came[0].0, Came::Swapped(_)));
+        assert_eq!(stage.lie.len(), stage.ticks.len());
+        assert!(stage.heard.len() > 5);
+        // Only with the last tick before the change nobody knows of it.
+        let breaks = |of: usize| assert!(of <= usize::from(one != other), "{one} {other}: {of}");
+        breaks(
+            stage
+                .lie
+                .windows(2)
+                .filter(|of| of[0][1] != of[1][0])
+                .count(),
+        );
+        let ends = |of: &Played| of.at + of.lasts;
+        breaks(
+            stage
+                .heard
+                .windows(2)
+                .filter(|of| ends(&of[0]) != of[1].at)
+                .count(),
+        );
+    }
+}
+
+/// LAG-27, LAG-28: what a script says of the computer nobody tells the program that plays.
+#[test]
+fn a_line_on_the_computer_does_not_come_in() {
+    let lines = [
+        (2, ":stands 0.5"),
+        (2, "main :stands 0.5"),
+        (2, "w :shows 144"),
+    ];
+    let text = at_a_rate("50", "n");
+    let (stage, _) = played(&text, &[], &lines, 9);
+    assert!(stage.judged.len() == 3 && stage.judged.iter().all(|(_, of)| of.is_err()));
+    assert_eq!(stage.ticks, played(&text, &[], &[], 9).0.ticks);
 }
 
 /// Something is written, and taken away again: the run goes on as if nothing had been, whatever was

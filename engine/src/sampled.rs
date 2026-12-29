@@ -51,7 +51,8 @@ impl Sampled {
             output: self.output.clone(),
             first,
             samples: self.samples[left..].to_vec(),
-            ..*self
+            clock: self.clock.clone(),
+            is_silent: self.is_silent,
         })
     }
 
@@ -96,7 +97,7 @@ impl Blocks {
                 self.0.retain(|of| of.output != output);
                 self.0.push(Sampled {
                     output: output.to_string(),
-                    clock,
+                    clock: clock.clone(),
                     first: k,
                     is_silent,
                     samples: Vec::new(),

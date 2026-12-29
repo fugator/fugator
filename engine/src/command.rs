@@ -569,6 +569,7 @@ pub fn perform_and_look(
         hear,
         begun: None,
         ticks: 0,
+        lies: [Duration::ZERO; 2],
         performs: project.clone(),
         coming: None,
         known: None,
@@ -635,9 +636,6 @@ pub const ENDED: &str = "the program has ended before it could take its place";
 
 /// Why a version is not taken that would lose something.
 pub const LOSS: &str = "something that the program holds would get lost";
-
-/// How many ticks of `show` begin with each one of `main` (PORT-27, ISLAND-23).
-const OF_SHOW: u64 = 2;
 
 /// How the wall clock of a performance goes.
 #[derive(Default)]
@@ -737,6 +735,8 @@ struct Stage<'s, 'k, 'l, 'h> {
     hear: Hear<'h>,
     begun: Option<Instant>,
     ticks: usize,
+    /// When the last one of them begins, counted from the begin of the run, and when the next one does.
+    lies: [Duration; 2],
     performs: Project,
     /// The version that is on its way, whether a loss is confirmed, and its sources, once they are known.
     coming: Option<(Project, bool, Vec<Reads>)>,
@@ -767,10 +767,10 @@ pub(crate) fn in_part(mut message: String) -> String {
 }
 
 impl Stage<'_, '_, '_, '_> {
-    /// How long after its begin tick `k` of `show` is now.
-    fn since(&self, k: u64) -> Duration {
+    /// How long this time of the run is ago.
+    fn since(&self, at: Duration) -> Duration {
         let begun = self.begun.map_or(Duration::ZERO, |begun| begun.elapsed());
-        begun.saturating_sub(begins_at(k))
+        begun.saturating_sub(at)
     }
 
     /// Tells it; after a problem nothing more.
@@ -1010,7 +1010,7 @@ impl Host for Stage<'_, '_, '_, '_> {
 
     fn comes_in(&mut self, k: u64) -> Option<Vec<Incoming>> {
         // The last tick of `main` ends as in a rehearsal: when the next one would begin.
-        let is_over = |ticks| k >= OF_SHOW * ticks as u64;
+        let is_over = |ticks| self.ticks >= ticks && begins_at(k) >= self.lies[1];
         if self.performance.ticks.is_some_and(is_over) || self.failed.is_some() {
             return None;
         }
@@ -1179,11 +1179,22 @@ impl Host for Stage<'_, '_, '_, '_> {
         }
     }
 
+    fn lies(&mut self, at: Duration, next: Duration) {
+        self.lies = [at, next];
+    }
+
     fn gives(&mut self, tick: Tick) -> ControlFlow<()> {
         if self.failed.is_some() {
             return ControlFlow::Break(());
         }
-        let k = OF_SHOW * self.ticks as u64;
+        if self
+            .performance
+            .ticks
+            .is_some_and(|ticks| self.ticks >= ticks)
+        {
+            // On a quick display it comes with the same tick of `show` as the last one that was asked for.
+            return ControlFlow::Break(());
+        }
         self.ticks += 1;
         let (keep, screen) = (&mut self.keep, &mut self.screen);
         let (mut shown, kept) = shown(self.ticks, tick, self.show, keep, screen);
@@ -1191,11 +1202,12 @@ impl Host for Stage<'_, '_, '_, '_> {
             // The show goes on without it, and the next tick tries again.
             (shown.given, shown.no_picture) = (None, Some(problem));
         }
-        let since = self.since(k);
+        let [at, next] = self.lies;
+        let since = self.since(at);
         self.tell(Told::Tick {
             number: self.ticks,
             shown,
-            late: (since > begins_at(OF_SHOW)).then_some(since),
+            late: (since > next - at).then_some(since),
         })
     }
 

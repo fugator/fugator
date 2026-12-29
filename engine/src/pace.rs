@@ -1,0 +1,288 @@
+//! What the script says of the computer (`68-lag`): when it computes nothing (LAG-27), and how many pictures a second its
+//! screens show (LAG-28). It holds for all versions of a run, and with it the clock of each island as the computer keeps
+//! up with it: with the times in which it stands still, and on the display with the rate of its screen (LAG-21 to LAG-26).
+
+use std::rc::Rc;
+
+use crate::device::Shows;
+use crate::island::{CATCHUP, Clock, Display, FAST, SECOND};
+use crate::leaf::{self, Kind};
+use crate::port::Outside;
+use crate::read::{self, is_space};
+use crate::source::NO_LINE;
+use crate::time::LONG;
+
+/// So many pictures a second: a fraction in its lowest terms, the number above and the one below.
+pub(crate) type Rate = (i128, i128);
+
+/// The display without a screen, and without a rate in the text (LAG-25).
+const ALONE: Rate = (Clock::DISPLAY.rate, Clock::DISPLAY.step);
+
+/// The reason to stop at a display of which one tick lasts for hours.
+const SLOW: &str = "a slower display than the engine counts";
+
+/// What one line of a script says of the computer.
+#[derive(Clone, Debug)]
+pub(crate) enum Host {
+    /// From the first time to the second one this island computes nothing, or none does.
+    Stands(Option<String>, i128, i128),
+    /// From this time on the screen of this output shows so many pictures a second, or none.
+    Shows(i128, String, Option<Rate>),
+}
+
+/// Up to this time of the show a standstill can last, some 420 days: the numbers of the ticks behind it can be counted on
+/// every clock.
+const LONGEST: i128 = i64::MAX as i128;
+
+/// The words by which a line of a script says something of the computer.
+const STANDS: &str = ":stands";
+const SHOWS: &str = ":shows";
+
+/// Whether a line of a script with this word says something of the computer, and not of the program.
+pub(crate) fn is_of_the_computer(word: &str) -> bool {
+    matches!(word, STANDS | SHOWS)
+}
+
+impl Host {
+    /// What stands behind the tick of a line of a script, which begins at this time, where it says something of the computer
+    /// on which this program runs; or why it is no such line.
+    pub(crate) fn written(
+        text: &str,
+        now: i128,
+        program: &Outside,
+    ) -> Option<Result<Host, &'static str>> {
+        let word = |text: &'_ str| -> (String, String) {
+            let (word, rest) = text.split_once(' ').unwrap_or((text, ""));
+            (word.to_string(), rest.trim_matches(is_space).to_string())
+        };
+        let (first, rest) = word(text);
+        let (name, says, number) = match is_of_the_computer(&first) {
+            true => (None, first, rest),
+            false => {
+                let (says, number) = word(&rest);
+                (Some(first), says, number)
+            }
+        };
+        match &*says {
+            STANDS => Some(Host::standing(name, now, &number, program)),
+            SHOWS => Some(Host::showing(name, now, &number, program)),
+            _ => None,
+        }
+    }
+
+    /// For so many seconds from this time on the island computes nothing, or none does (LAG-27).
+    fn standing(
+        name: Option<String>,
+        now: i128,
+        number: &str,
+        program: &Outside,
+    ) -> Result<Host, &'static str> {
+        let is_one =
+            |name: &String| matches!(&**name, "main" | "show") || program.is_an_island(name);
+        if !name.as_ref().is_none_or(is_one) || !is_a_number(number) || is_nothing(number) {
+            return Err(NO_LINE);
+        }
+        let (above, below) = exactly(number).ok_or(LONG)?;
+        let lasts = above.checked_mul(SECOND).ok_or(LONG)?.div_euclid(below);
+        let until = now.checked_add(lasts).filter(|&until| until <= LONGEST);
+        Ok(Host::Stands(name, now, until.ok_or(LONG)?))
+    }
+
+    /// The screen of the output of this name shows so many pictures a second from this time on, or none (LAG-28).
+    fn showing(
+        name: Option<String>,
+        now: i128,
+        number: &str,
+        program: &Outside,
+    ) -> Result<Host, &'static str> {
+        let shows_pictures = |name: &String| {
+            let sink = program.sink(name);
+            sink.is_some_and(|sink| program.sinks[sink].shows == Shows::Picture)
+        };
+        let name = name.filter(shows_pictures).ok_or(NO_LINE)?;
+        if !is_a_number(number) {
+            return Err(NO_LINE);
+        }
+        let rate = match is_nothing(number) {
+            true => None,
+            false => Some(exactly(number).and_then(counted).ok_or(beyond(number))?),
+        };
+        Ok(Host::Shows(now, name, rate))
+    }
+}
+
+/// Whether this text is one number, not below 0.
+fn is_a_number(text: &str) -> bool {
+    let tree = read::read(text).ok();
+    let leaf = tree.as_ref().and_then(|tree| match tree.tops() {
+        &[top] => tree.leaf(top),
+        _ => None,
+    });
+    leaf == Some(text) && leaf::kind(text) == Kind::Number && !text.starts_with('-')
+}
+
+/// Whether this number is 0.
+fn is_nothing(number: &str) -> bool {
+    number.bytes().all(|of| matches!(of, b'0' | b'.'))
+}
+
+/// The computer on which a run goes on over its versions.
+#[derive(Clone, Debug)]
+pub(crate) struct Computer {
+    says: Rc<Vec<Host>>,
+    /// The clock of the display of the version that runs.
+    display: Clock,
+}
+
+impl Default for Computer {
+    fn default() -> Computer {
+        Computer::of(Vec::new())
+    }
+}
+
+impl Computer {
+    /// One of which a script says this, in the order of its lines.
+    pub(crate) fn of(says: Vec<Host>) -> Computer {
+        Computer {
+            says: Rc::new(says),
+            display: Clock::DISPLAY,
+        }
+    }
+
+    /// One of which no script says anything, and whose display has gone like this until now.
+    pub(crate) fn with_display(display: Display) -> Computer {
+        Computer {
+            display: Clock::of(display),
+            ..Computer::default()
+        }
+    }
+
+    /// Where the ticks of the display lie.
+    pub(crate) fn display(&self) -> Display {
+        self.display.display()
+    }
+
+    /// The same as a version begins at this time whose `main` writes to this output first and says that rate there: what
+    /// has changed before that stays, for the ticks before it lay where they lay (LAG-26).
+    pub(crate) fn with(&self, output: Option<&str>, written: Option<Rate>, now: i128) -> Computer {
+        let of_this = |of: &Host| match of {
+            Host::Shows(from, name, rate) if Some(&**name) == output => Some((*from, *rate)),
+            _ => None,
+        };
+        // The lines of a script stand in the order of their ticks.
+        let screens: Vec<(i128, Option<Rate>)> = self.says.iter().filter_map(of_this).collect();
+        let begun = screens.partition_point(|of| of.0 <= now);
+        let shows = begun.checked_sub(1).and_then(|last| screens[last].1);
+        // The tick at a swap is one of the new version (LAG-12).
+        let first = (rate_of_the_display(written, shows), now, now - 1);
+        let later = screens[begun..].chunk_by(|one, other| one.0 == other.0);
+        let later = later.filter_map(|of| {
+            let &(at, shows) = of.last()?;
+            Some((rate_of_the_display(written, shows), at, at))
+        });
+        let display = self.display.known_before(now);
+        let display = display.turned(std::iter::once(first).chain(later));
+        Computer {
+            says: Rc::clone(&self.says),
+            display,
+        }
+    }
+
+    /// The clock of the island of this name as the computer keeps up with it, where this is the one that its head writes
+    /// and a tick that was due so long ago is still computed.
+    pub(crate) fn clock(&self, name: &str, written: &Clock, catchup: i128) -> Clock {
+        let clock = match written.screen {
+            true => &self.display,
+            false => written,
+        };
+        let stands = self.says.iter().filter_map(|of| match of {
+            Host::Stands(who, from, to) if who.as_ref().is_none_or(|who| who == name) => {
+                Some((*from, *to))
+            }
+            _ => None,
+        });
+        clock.standing(stands.collect(), catchup)
+    }
+
+    /// The clock of `show` as the computer keeps up with it.
+    pub(crate) fn clock_of_show(&self) -> Clock {
+        self.clock("show", &Clock::SHOW, CATCHUP)
+    }
+
+    /// Whether this time lies within a standstill, neither at its begin nor at its end.
+    pub(crate) fn stands_at(&self, now: i128) -> bool {
+        let holds = |of: &Host| matches!(of, Host::Stands(_, from, to) if *from < now && now < *to);
+        self.says.iter().any(holds)
+    }
+}
+
+/// How many ticks a second the display has: what the text says, or what the screen shows, or as many as without both. Where
+/// the screen shows nearly a multiple of what the text says, each tick belongs to one of its pictures (LAG-21 to LAG-25).
+fn rate_of_the_display(written: Option<Rate>, screen: Option<Rate>) -> Rate {
+    let (Some(written), Some(screen)) = (written, screen) else {
+        return written.or(screen).unwrap_or(ALONE);
+    };
+    // Both over one denominator.
+    let (pictures, ticks) = (screen.0 * written.1, written.0 * screen.1);
+    // The nearest multiple, of two the smaller one.
+    let times = (2 * pictures - ticks + 2 * ticks - 1).div_euclid(2 * ticks);
+    match times > 0 && 100 * (pictures - times * ticks).abs() <= pictures {
+        true => lowest(screen.0, screen.1 * times),
+        false => written,
+    }
+}
+
+/// The fraction in its lowest terms.
+fn lowest(above: i128, below: i128) -> Rate {
+    let (mut a, mut b) = (above, below);
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    (above / a, below / a)
+}
+
+/// The reason to stop at a number that is no rate for a clock: at one below 1 it is the denominator that is too large.
+pub(crate) fn beyond(number: &str) -> &'static str {
+    match number.parse().is_ok_and(|number: f64| number < 1.0) {
+        true => SLOW,
+        false => FAST,
+    }
+}
+
+/// The rate that this number says, exactly as a program reads it (NUM-08 to NUM-10); none where it is too large or too small
+/// for a clock.
+pub(crate) fn rate_of_a_number(text: &str) -> Option<Rate> {
+    if !text.contains('.') {
+        return counted((text.parse().ok()?, 1));
+    }
+    let number: f32 = text.parse().ok()?;
+    // It is this many times a power of two.
+    let (many, power) = match (number.to_bits() & 0x7f_ffff, number.to_bits() >> 23) {
+        (part, 0) => (part, -149),
+        (_, 255..) => return None,
+        (part, power) => (part | 0x80_0000, power as i32 - 150),
+    };
+    match u32::try_from(power) {
+        Ok(power) => counted((i128::from(many).checked_mul(1i128.checked_shl(power)?)?, 1)),
+        Err(_) => counted((many.into(), 1i128.checked_shl(power.unsigned_abs())?)),
+    }
+}
+
+/// A number above 0 as a fraction, exactly as it stands in a line of the script; none where that has more digits than the
+/// engine counts.
+fn exactly(text: &str) -> Option<Rate> {
+    let (whole, part) = text.split_once('.').unwrap_or((text, ""));
+    // Zeros at the end of it say nothing.
+    let part = part.trim_end_matches('0');
+    let below = 10i128.checked_pow(part.len().try_into().ok()?)?;
+    Some(lowest(format!("{whole}{part}").parse().ok()?, below))
+}
+
+/// This fraction in its lowest terms, where a clock can count so many ticks a second.
+fn counted((above, below): Rate) -> Option<Rate> {
+    if above <= 0 {
+        return None;
+    }
+    let (above, below) = lowest(above, below);
+    (above <= SECOND && below <= SECOND).then_some((above, below))
+}

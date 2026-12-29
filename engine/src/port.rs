@@ -27,7 +27,7 @@ use crate::earlier::{self, Before, Mail, Offsets, Reader, Reads, Times};
 use crate::effect::Goal;
 use crate::finite::is_finite;
 use crate::heard::Heard;
-use crate::island::{Clock, Island, Lapse, Limit};
+use crate::island::{Clock, Island, Lapse, Limit, Moment};
 use crate::journal::{Answer, Asked, Book, Known, Told};
 use crate::kernel::{Blocks, By};
 use crate::late::Stands;
@@ -540,7 +540,7 @@ impl Events {
 struct Letter {
     number: u64,
     sent: i128,
-    leaves: i128,
+    leaves: Moment,
     value: Value,
     size: usize,
 }
@@ -620,7 +620,7 @@ pub(crate) struct Post {
     latest: u64,
     /// The latest times at which a message was sent and left that the run found every island to have
     /// behind it: those before it may be dropped.
-    behind: Option<(i128, i128)>,
+    behind: Option<Times>,
     /// What it holds, and at how much it looks next for messages to drop.
     held: Load,
     full: Load,
@@ -673,7 +673,7 @@ impl Post {
         &mut self,
         output: usize,
         sent: i128,
-        leaves: i128,
+        leaves: Moment,
         value: &Value,
     ) -> Result<(), &'static str> {
         let size = carried::load(value);
@@ -704,7 +704,7 @@ impl Post {
     pub(crate) fn weigh(
         &mut self,
         output: usize,
-        at: i128,
+        (sent, leaves): Times,
         weights: &Value,
     ) -> Result<(), &'static str> {
         let letters = self.weights.entry(output).or_default();
@@ -715,8 +715,8 @@ impl Post {
         self.held.take(size)?;
         letters.push_back(Letter {
             number: 0,
-            sent: at,
-            leaves: at,
+            sent,
+            leaves,
             value: weights.clone(),
             size,
         });
@@ -843,7 +843,7 @@ impl Post {
 }
 
 /// Remembers that a message with these times is no longer there, beside the latest times of those before.
-fn is_dropped(last: &mut Option<(i128, i128)>, (sent, leaves): (i128, i128)) {
+fn is_dropped(last: &mut Option<Times>, (sent, leaves): Times) {
     let (s, l) = last.unwrap_or((sent, leaves));
     *last = Some((sent.max(s), leaves.max(l)));
 }
@@ -1138,7 +1138,7 @@ impl Post {
     pub(crate) fn has_read_all_before(&self, time: i128, island: &Reads) -> bool {
         let gone = self.gone.values().map(|of| &of.letters);
         self.letters.iter().chain(gone).all(|letters| {
-            let mut before = letters.iter().filter(|letter| letter.leaves < time);
+            let mut before = letters.iter().filter(|letter| letter.leaves.due < time);
             let is_read = |letter: &Letter| island.has_behind(letter.times(), self.latest);
             before.next().is_none_or(is_read) && before.next().is_none()
         })
@@ -1285,7 +1285,7 @@ pub(crate) struct Turn<'r> {
     pub(crate) since: u64,
     /// The number of the run among those of the block (ID-03).
     pub(crate) run: u64,
-    pub(crate) clock: Clock,
+    pub(crate) clock: &'r Clock,
     /// The time of the tick that the island computed before, if there was one (ISLAND-27).
     pub(crate) last: Option<i128>,
     /// It computes on the sample clock.
@@ -1321,13 +1321,14 @@ fn as_events(events: Events, active: &[bool]) -> Column {
 impl<'r> Turn<'r> {
     /// A tick of `show` that computes an expression of a declaration or a script: it reads nothing.
     pub(crate) fn of_show(post: &'r mut Post) -> Self {
+        static SHOW: Clock = Clock::SHOW;
         Turn {
             owner: Owner::Show,
             name: "show",
             k: 0,
             since: 0,
             run: 0,
-            clock: Clock::SHOW,
+            clock: &SHOW,
             last: None,
             samples: false,
             before: &Before::Nothing,
@@ -1369,7 +1370,10 @@ impl Turn<'_> {
         if is_of_one_version && !self.post.mixed.contains(&output) {
             // Then no later one comes to an earlier tick.
             let (clock, offset) = reader.counts(mail)?;
-            let tick = |letter: &Letter| clock.arrival(letter.sent, letter.leaves, offset);
+            let tick = |letter: &Letter| {
+                let at = clock.arrival(letter.sent, letter.leaves, offset);
+                self.clock.next_run(at)
+            };
             let end = letters.partition_point(|letter| tick(letter) <= self.k);
             let Some(last) = end.checked_sub(1).map(|last| tick(&letters[last])) else {
                 return Ok(None);
@@ -1378,11 +1382,11 @@ impl Turn<'_> {
             return Ok(Some((last.into(), (begin..end).collect())));
         }
         let mut found: Option<(i128, Vec<usize>)> = None;
-        let mut past: Option<i128> = None;
+        let mut past: Option<Moment> = None;
         for (k, letter) in letters.iter().enumerate().rev() {
             // One leaves when it was sent, or before (ISLAND-22): so what was sent before the time at which one left that
             // an earlier tick has read left before it, too, and came no later.
-            if past.is_some_and(|left| letter.sent <= left) {
+            if past.is_some_and(|left| letter.sent <= left.due) {
                 break;
             }
             let tick = reader.arrival(mail, letter.times())?;
@@ -1602,7 +1606,10 @@ impl Turn<'_> {
             return None;
         }
         let letters = self.post.weights.get(&output)?;
-        let arrives = |letter: &Letter| self.clock.arrival(letter.sent, letter.leaves, 0);
+        let arrives = |letter: &Letter| {
+            let at = self.clock.arrival(letter.sent, letter.leaves, 0);
+            self.clock.next_run(at)
+        };
         let last = letters.partition_point(|letter| arrives(letter) <= self.k);
         letters.get(last.checked_sub(1)?)
     }
@@ -1833,12 +1840,12 @@ fn a_message_for_a_version_to_come_takes_no_room() {
         let (now, then) = (Clock::DISPLAY.begins(k), Clock::DISPLAY.begins(k + 1));
         for _ in 0..MOST_LETTERS / 32 {
             for output in 0..2 {
-                let sent = post.send(output, now, then, &Value::Int(k as i32));
+                let sent = post.send(output, now, Moment::at(then), &Value::Int(k as i32));
                 assert_eq!(sent, Ok(()), "in tick {k}");
             }
         }
         let there = || vec![reads(Clock::DISPLAY, k + 1)];
-        post.forget(there, Some(reads(to_come, 0)));
+        post.forget(there, Some(reads(to_come.clone(), 0)));
         for letters in &post.letters {
             assert_eq!(letters.back().map(|of| of.sent), Some(now));
         }

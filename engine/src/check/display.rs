@@ -8,10 +8,16 @@ use super::Checker;
 use crate::device::Shows;
 use crate::effect::head_of;
 use crate::leaf::{self, Kind};
+use crate::pace::{self, Rate};
 use crate::scope::{Role, is_an_output, top_of};
 
-/// The reason to stop at a clock of the display with another rate than the one without a screen.
-const RATE: &str = "a rate of the display";
+/// The output for pictures that `main` writes to first, whose screen says how often it computes (LAG-21).
+#[derive(Clone, Debug)]
+pub(crate) struct Display {
+    pub(crate) output: String,
+    /// What stands behind its `:rate` (LAG-22).
+    pub(crate) rate: Option<Rate>,
+}
 
 /// What computes once a picture.
 pub(super) struct Pictures<'c, 'a, 's> {
@@ -54,8 +60,8 @@ impl Pictures<'_, '_, '_> {
     }
 }
 
-/// The first output for pictures that `main` writes to in the text (LAG-21).
-struct First {
+/// What the text says of the first output for pictures that `main` writes to (LAG-21).
+struct Found {
     /// Its name; none where `main` writes to none.
     name: Option<String>,
     /// The names of the outputs before it, and whether `main` may still write to another one before it (FIND-17).
@@ -82,7 +88,7 @@ impl<'a, 's> Checker<'a, 's> {
         }
     }
 
-    fn first_output(&self) -> First {
+    fn first_output(&self) -> Found {
         let (tree, scoped) = (self.tree, self.scoped);
         let of_main = self.reached(scoped.main(tree));
         let is_written = |&node: &usize| is_an_output(tree, node, &scoped.roles[node]);
@@ -101,7 +107,7 @@ impl<'a, 's> Checker<'a, 's> {
         let mut others = outputs.clone().filter(|&node| is_open && !of_main[node]);
         let may_be_another = unsettled.any(is_before) || others.any(|node| is_before(&node));
         let before = outputs.filter(|&node| of_main[node] && is_before(&node));
-        First {
+        Found {
             name: first.map(name),
             before: before.map(name).collect(),
             may_be_another,
@@ -134,30 +140,47 @@ impl<'a, 's> Checker<'a, 's> {
         })
     }
 
-    /// `:rate` at an output: a number above 0, and only at the first one that `main` writes to (LAG-22).
+    /// The first output that `main` writes to, and `:rate` at an output: a number above 0, and only at that one (LAG-22).
     pub(super) fn rates_of_the_display(&mut self) {
         let (tree, outside) = (self.tree, &self.scoped.outside);
-        let rate_of = |name: &str| outside.sinks[outside.sink(name)?].rate;
-        let of_pictures = outside.of_pictures.iter();
-        let rates = of_pictures.filter_map(|(node, name)| Some((*node, name, rate_of(name)?)));
-        let rates: Vec<_> = rates.filter(|&(.., rate)| !tree.is_blank(rate)).collect();
-        if rates.is_empty() {
+        // Without a `Venue` it is the output `main` (LAG-21).
+        if !outside
+            .sinks
+            .iter()
+            .any(|sink| sink.shows == Shows::Picture)
+        {
             return;
         }
+        let rate_of = |name: &str| outside.sinks[outside.sink(name)?].rate;
+        let rate_of = |name: &str| rate_of(name).filter(|&rate| !tree.is_blank(rate));
+        let number = |rate: usize| {
+            let text = tree.leaf(rate);
+            text.filter(|&text| leaf::kind(text) == Kind::Number)
+        };
+        let is_a_rate = |rate: usize| {
+            let number = number(rate).map(|text| text.parse().expect("it is a number"));
+            number.is_some_and(|number: f32| number > 0.0)
+        };
         let first = self.first_output();
-        let is_first = |name: &str| first.name.as_deref() == Some(name);
-        for (node, name, rate) in rates {
-            let number = tree
-                .leaf(rate)
-                .filter(|&text| leaf::kind(text) == Kind::Number);
-            let number = number.map(|text| text.parse().expect("it is a number"));
-            let is_a_rate = number.is_some_and(|number: f32| number > 0.0);
-            let is_elsewhere = first.name.is_some() && !is_first(name) && !first.may_be_another;
-            if !is_a_rate || is_elsewhere {
-                self.found_there("E-GERAET-02", self.line(node));
-            } else if is_first(name) && number != Some(60.0) {
-                self.leave_open(RATE);
-            }
+        let is_elsewhere = |name: &str| {
+            first.name.as_ref().is_some_and(|first| first != name) && !first.may_be_another
+        };
+        let of_pictures = outside.of_pictures.iter();
+        let rates = of_pictures.filter_map(|(node, name)| Some((*node, name, rate_of(name)?)));
+        let faults = rates.filter(|(_, name, rate)| !is_a_rate(*rate) || is_elsewhere(name));
+        let faults: Vec<usize> = faults.map(|(node, ..)| node).collect();
+        let written = first.name.as_deref().and_then(rate_of);
+        let written = written.filter(|&rate| is_a_rate(rate)).and_then(number);
+        let rate = written.map(|number| pace::rate_of_a_number(number).ok_or(pace::beyond(number)));
+        if let Some(Err(reason)) = rate {
+            self.leave_open(reason);
+        }
+        self.display = first.name.map(|output| Display {
+            output,
+            rate: rate.and_then(Result::ok),
+        });
+        for node in faults {
+            self.found_there("E-GERAET-02", self.line(node));
         }
     }
 }

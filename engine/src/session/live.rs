@@ -2,7 +2,6 @@
 //! between two it can bring another version of the program.
 
 use std::collections::{BTreeMap, HashSet};
-use std::ops::ControlFlow;
 use std::sync::{Arc, Mutex};
 use std::thread;
 
@@ -21,6 +20,7 @@ use crate::kernel::By;
 use crate::media::{Played, Samples, Stretch};
 use crate::medium::Look;
 use crate::module::{Called, as_written};
+use crate::pace::Computer;
 use crate::play::{
     self, Change, Comes, Computed, Head, Held, Host, Incoming, Peripheral, Seen, Sent, Snapshot,
     Unreadable, lasts,
@@ -220,7 +220,7 @@ fn begins_again<'v>(
     } = after;
     let found = kept.fills(&mut session.post.store, of);
     let found = found.map_err(|unfit| format!("{}: {}", unfit.reason, unfit.why))?;
-    let (from, now) = (session.show.begins(), session.now());
+    let (from, now) = (session.show.is_due(), session.now());
     let mut early = (from < now).then(|| {
         host.loads(&of.sources(None));
         let come = host.loaded(true).unwrap_or_default();
@@ -358,7 +358,7 @@ fn plays<'s, 'v: 's, 'l: 's>(
             if let Some(why) = why {
                 version.begins_anew(&why, host);
             }
-            let session = Session::begin(&version, kept.run(), 0, true);
+            let session = Session::begin(&version, kept.run(), 0, true, &Computer::default());
             session.map_err(|reason| version.stopped(reason))?
         }
     };
@@ -427,16 +427,42 @@ fn plays<'s, 'v: 's, 'l: 's>(
     let mut done = from;
     let mut k = 0;
     while let Some(come) = host.comes_in(k) {
-        let incoming = with_loaded(std::mem::take(&mut loaded), come);
-        let end = Clock::SHOW.begins(from + k + 1);
+        let mut incoming = with_loaded(std::mem::take(&mut loaded), come);
+        let [start, end] = [from + k, from + k + 1].map(|k| Clock::SHOW.due(k));
         let mut given = None;
-        let times = [begins, end];
-        let is_with_main = k > 0 && session.now() == Clock::SHOW.begins(from + k);
+        // Another version comes with a tick of `main`, and on a display of its own rate that lies where it lies.
+        let now = session.now();
+        let is_with_main = k > 0 && now < end;
         let mut is_loaded = |new: &mut Waiting<'_>| {
             new.loaded = new.loaded.take().or_else(|| host.loaded(false));
             new.loaded.is_some()
         };
         if let Some(mut new) = waiting.take_if(|new| is_with_main && is_loaded(new)) {
+            if now > start {
+                // What was due before that belongs to the version before, and with it what has come in (LAG-12).
+                let come = std::mem::take(&mut incoming);
+                let judged = session.takes_in(&version, from + k, &come, takes);
+                tells_of_what_came(k, &come, judged, host);
+                session.listens(&version, [begins, now], &HashSet::new(), host);
+                let computed = session.computed(&version, now, by.again());
+                // Without a tick of `main` there is nothing to look at.
+                let Given { out, .. } = computed.map_err(|reason| version.stopped(reason))?;
+                let files = kept.takes(&version.scoped.outside.stored, &mut session.post.store);
+                if !files.is_empty() {
+                    host.keeps(files);
+                }
+                let dropped = session.show.dropped(&version);
+                if !dropped.is_empty() {
+                    host.drops(dropped);
+                }
+                session.tells_of_media(&version, k, host);
+                let out =
+                    version.goes_out(out.unwrap_or_default(), begins, Clock::SHOW.time(from + k));
+                if !out.sent.is_empty() {
+                    host.stands(false);
+                }
+                out.tell(host);
+            }
             // What still came of the file that a source of this name read before is none of its content, and what still
             // came from a device or that it is gone says nothing of the one that is opened anew in its place
             // (DEVICE-54).
@@ -485,8 +511,12 @@ fn plays<'s, 'v: 's, 'l: 's>(
                     return Err(CAMERA_FILL);
                 }
                 let found = begins_with(&kept, &mut after, &mut new.version, host)?;
-                let judged = after.takes_in(&new.version, from + k, &come, takes);
-                after.listens(&new.version, times, &anew, host);
+                let first = Clock::SHOW.first_from(now);
+                let judged = after.takes_in(&new.version, first, &come, takes);
+                if now > start {
+                    after.show.has_loaded();
+                }
+                after.listens(&new.version, [begins, end], &anew, host);
                 let given = after.computed(&new.version, end, by.again())?;
                 Ok(Some((after, judged, given, found)))
             });
@@ -512,12 +542,12 @@ fn plays<'s, 'v: 's, 'l: 's>(
                 }
             }
         }
-        let Given { ticks, out } = match given {
+        let Given { ticks, lie, out } = match given {
             Some(given) => given,
             None => {
                 let judged = session.takes_in(&version, from + k, &incoming, takes);
                 tells_of_what_came(k, &incoming, judged, host);
-                session.listens(&version, times, &HashSet::new(), host);
+                session.listens(&version, [begins, end], &HashSet::new(), host);
                 let computed = session.computed(&version, end, by.again());
                 computed.map_err(|reason| version.stopped(reason))?
             }
@@ -544,18 +574,16 @@ fn plays<'s, 'v: 's, 'l: 's>(
                 host.drops(dropped);
             }
         }
-        let mut ticks = ticks.into_iter();
-        if ticks.try_for_each(|tick| host.gives(crate::as_written(tick))) == ControlFlow::Break(())
-        {
+        let mut ticks = ticks.into_iter().zip(lie);
+        let goes_on = ticks.try_for_each(|(tick, lies)| {
+            let [at, next] = lies.map(|time| lasts(time - begins));
+            host.lies(at, next);
+            host.gives(crate::as_written(tick))
+        });
+        if goes_on.is_break() {
             break;
         }
-        let devices = &version.scoped.outside.sources.devices;
-        let mut asked: Vec<_> = session.post.asked.get_mut().drain().collect();
-        asked.sort_unstable();
-        host.uses(asked.iter().map(|&of| devices[of].name.as_str()).collect());
-        for (of, late) in session.post.stands.get_mut().told() {
-            host.lacks(k, &format!("{} {}", devices[of].name, late.line()));
-        }
+        session.tells_of_media(&version, k, host);
         let lights = session.lights(&version, end - 1);
         host.shines(session.lights.falls(), &lights);
         let out = out.unwrap_or_default();
@@ -704,8 +732,8 @@ impl Session {
             island.cells.states().map(move |mut of| {
                 as_written(&mut of.state);
                 let taken = of.taken.map(|(line, ticks)| {
-                    let since = island.begun.saturating_sub(ticks);
-                    let ago = island.clock.time(island.begun) - island.clock.time(since);
+                    let (clock, begun) = (island.pulse.clock(), island.pulse.begun());
+                    let ago = clock.time(begun) - clock.time(begun.saturating_sub(ticks));
                     (place(line), lasts(ago))
                 });
                 Held {
@@ -915,6 +943,18 @@ impl Session {
         levels.collect()
     }
 
+    /// Tells the host which sources these ticks have asked for something while nothing stood in them, and what has come too
+    /// late.
+    fn tells_of_media(&mut self, version: &Version<'_>, k: u64, host: &mut dyn Host) {
+        let devices = &version.scoped.outside.sources.devices;
+        let mut asked: Vec<_> = self.post.asked.get_mut().drain().collect();
+        asked.sort_unstable();
+        host.uses(asked.iter().map(|&of| devices[of].name.as_str()).collect());
+        for (of, late) in self.post.stands.get_mut().told() {
+            host.lacks(k, &format!("{} {}", devices[of].name, late.line()));
+        }
+    }
+
     /// Asks the host what the microphones have heard for the ticks that begin before the second of these times, in a run
     /// that has begun at the first one (DEVICE-20); not those of these names, which it has yet to open.
     fn listens(
@@ -929,12 +969,12 @@ impl Session {
         let microphones = version.microphones();
         for (output, of) in microphones.filter(|(_, of)| !anew.contains(&of.name)) {
             for island in self.running.iter().filter(|island| island.samples) {
-                let (clock, first) = (island.clock, island.begun);
+                let (clock, first) = (island.pulse.clock(), island.pulse.begun());
                 let Ok(rate) = u32::try_from(clock.rate) else {
                     continue;
                 };
                 let mut next = first;
-                while clock.begins(next) < end {
+                while clock.due(next) < end {
                     next += clock.block() - next % clock.block();
                 }
                 // What a block computes that is longer than all sense is no reason to fill the memory.
@@ -954,7 +994,7 @@ impl Session {
         }
     }
 
-    /// Computes every tick that begins before the end, and gives those of `main` and what they all send to
+    /// Computes every tick that is due before the end, and gives those of `main` and what they all send to
     /// devices.
     fn computed(
         &mut self,
@@ -963,10 +1003,10 @@ impl Session {
         mut by: By<'_>,
     ) -> Result<Given, &'static str> {
         let mut given = Given {
-            ticks: Vec::new(),
             out: Some(Out::default()),
+            ..Given::default()
         };
-        while let Some(now) = self.next_before(end) {
+        while let Some(now) = self.next_before(Some(end)) {
             let computed = self.compute(version, now, &mut given, by.again());
             computed.map_err(|halt| halt.reason)?;
             self.forget(Some(SLOWEST));
