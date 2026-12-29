@@ -612,6 +612,28 @@ fn a_gpu_that_goes_with_work_that_waits_stops_the_program() {
     assert!(stops + 3 >= asked, "{stops} of {asked}");
 }
 
+/// GPU-16: whether a texel needs a reader of a port for which the engine has no value is asked at once, also where the texels
+/// stay there: so the program stops where the CPU does.
+#[test]
+fn a_reader_without_a_value_stops_only_where_a_texel_needs_it() {
+    for (width, is_needed) in [(9, false), (10, true)] {
+        let text = format!(
+            "(defenum E (A) (B Int))
+             (let [o (send (A) -> z)
+                   r (generate (vox {width} 1 1) (fn [p]
+                       (if (< p.px.x 9) p.px.x (match (port main z :init 1) ((A) 1) ((B n) 2)))))]
+               (size-of (prev r r)))"
+        );
+        let two = Recording::ticks(2);
+        let expected = run(&Program::new(&text), &two);
+        assert_eq!(matches!(expected, Outcome::Stop { .. }), is_needed);
+        for mut gpu in gpus() {
+            let given = run_on(&Program::new(&text), &two, &mut gpu);
+            assert_eq!(given, expected, "{width}");
+        }
+    }
+}
+
 /// GPU-09: so does one that goes at the end of a tick, where until then nobody asked for anything that the tick computes.
 #[test]
 fn a_gpu_that_goes_at_the_end_of_a_tick_stops_the_program() {
