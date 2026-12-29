@@ -586,6 +586,56 @@ Eine Zahl, an deren Typ das Loch nichts ändern kann, bleibt, was sie ohne es w�
   (f 1)))
 ```
 
+Was ein Aufruf gibt, sagt auch nicht, was er nimmt. Das Loch hat hier den Typ dessen, was `size-of` oder `or-else` gibt, und eine Zahl nimmt keines von beiden ([[RASTER-86]], [[FAIL-31]]):
+
+```fuga finding=E-TYP-09@2 unfinished=1
+(readback _
+  (size-of 1))
+```
+
+```fuga finding=E-TYP-09@2 unfinished=1
+(if true _
+  (size-of 1))
+```
+
+```fuga finding=E-TYP-09@2 unfinished=1
+(readback _
+  (or-else 1 2))
+```
+
+Hier kann das Loch nur sagen, welchen Typ das zweite `y` hat, nicht den des ersten ([[LET-06]]):
+
+```fuga finding=E-TYP-01@1,E-TYP-09@1 unfinished=2
+(size-of (fn [y] (fn [y]
+  _)))
+```
+
+Auch dass nichts festlegt, was `min-of` hier nimmt ([[TYPE-29]]), bleibt falsch, und dass `mean` ([[RASTER-54]]) mit `Bool` rechnen soll:
+
+```fuga finding=E-TYP-01@1 unfinished=2
+(min-of (raise "x") :else
+  _)
+```
+
+```fuga finding=E-TYP-07@1 unfinished=2
+(mean (not (raise "x")) :else
+  _)
+```
+
+Erst wenn feststeht, was das erste Argument von `or-else` ist, sagt das zweite etwas. Hier legt es nichts fest, also ist die Zahl ein `Int` ([[NUM-08]]), wo immer das Loch steht:
+
+```fuga finding=E-TYP-01@1,E-TYP-09@3 unfinished=2
+(+ (or-else (raise "x")
+     _)
+   3000000000)
+```
+
+```fuga finding=E-TYP-01@2,E-TYP-09@3 unfinished=1
+(readback _
+  (or-else (raise "x")
+    3000000000))
+```
+
 Den Typ einer Zelle legt ihr Startwert allein fest ([[PREV-07]]), auch wenn das `prev` über einem Loch steht. Ist der Startwert selbst eines, sagt es der Ausdruck dort:
 
 ```fuga finding=E-TYP-09@3 unfinished=2
