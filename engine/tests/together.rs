@@ -35,7 +35,7 @@ fn both_ways(text: &str, ticks: usize) -> Outcome {
 /// one, `OTHER`, sends.
 const BODIES: &[&str] = &[
     "(let [c (+ (prev c 0) 1)] (send c -> n) (when (= (mod c 3) 0) (send c -> e)))",
-    "(let [s (+ (prev s 0.0) (* tick-dt (port OTHER x)))] (send (+ (sin s) 1.0) -> x))",
+    "(let [s (+ (* 0.9 (prev s 0.0)) (port OTHER x))] (send (+ (sin s) 1.0) -> x))",
     "(for-each [w (port OTHER e)] (send (+ w 1) -> e)) (send (count (port OTHER e)) -> n)",
     "(send (random) -> x) (send (int (* 100.0 (random))) -> n)",
     "(send (mod (+ (* 3 (port OTHER n)) 1) 1000) -> n) (send (random) -> x) (send (osc \"/n\" (port OTHER x)) -> o)",
@@ -89,10 +89,10 @@ fn islands_beside_each_other_give_the_same() {
         let outcome = both_ways(&program(&mut seed), 25);
         values += usize::from(matches!(outcome, Outcome::Values { .. }));
     }
-    assert!(values > 100, "{values}");
+    assert_eq!(values, 150);
 }
 
-/// ISLAND-04 with SWAP-01 and STORE-21: also over a swap and a restart.
+/// ISLAND-04 with SWAP-01 and STORE-21: also over a swap and a restart, at which all of their clocks have a tick.
 #[test]
 fn also_over_a_swap_and_a_restart() {
     let mut seed = 4;
@@ -100,11 +100,11 @@ fn also_over_a_swap_and_a_restart() {
     for _ in 0..60 {
         let old = program(&mut seed);
         let new = old.replacen("* 1000.0", "* 10.0", 2);
-        let text = format!("{old}\n;; === swap 7\n{new}\n;; === restart 13\n{new}");
+        let text = format!("{old}\n;; === swap 7\n{new}\n;; === restart 12\n{new}");
         let outcome = both_ways(&text, 20);
         values += usize::from(matches!(outcome, Outcome::Values { .. }));
     }
-    assert!(values > 40, "{values}");
+    assert_eq!(values, 60);
 }
 
 /// ISLAND-04: where some of them stop the program, it stops for the reason of the one that comes first by its name, however
