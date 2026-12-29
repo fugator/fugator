@@ -34,6 +34,7 @@ use std::ops::Range;
 use crate::block;
 
 pub use everywhere::{Beside, Renamed, everywhere, places};
+pub(crate) use without::declared_by_a_chain;
 pub use without::without;
 
 /// The place of a node in the tree of the text.
