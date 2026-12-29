@@ -73,7 +73,7 @@ def mutants(folder, out, chosen, everything, *args, **variables):
     if done.returncode not in (0, 2, 3):      # 2: some are missed, 3: some ran out of time
         raise Stop(f'cargo mutants ended with {done.returncode}')
     found = {}
-    # In every other case, such as a compiler that was killed, nothing was found out about the fault.
+    # In every other case, such as a Cargo that was killed, nothing was found out about the fault.
     known = {'CaughtMutant', 'MissedMutant', 'Timeout', 'Unviable'}
     for outcome in outcomes(out):
         if outcome['scenario'] == 'Baseline':
