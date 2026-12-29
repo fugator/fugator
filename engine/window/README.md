@@ -25,6 +25,7 @@ src/text/           a file of it: what is typed there and not sent yet, and how 
                     the list of words below the cursor, and the line that finds and replaces
 src/log.rs          what was told of the program, in its order; src/log/view.rs shows it and chooses among it
 src/listed.rs       how a node stands in a list, in the graph and in the text
+src/texts.rs        the sentences that explain findings and nodes, which stand in ../../docs/texts/ and not here
 src/areas.rs        its areas, and where one has put them
 src/kept.rs         what it still knows of them after a restart
 src/performer.rs    the program that performs, on a thread of its own
@@ -38,6 +39,7 @@ tests/desk.rs       a mouse and keys at the desk, and the lines that come out
 tests/log.rs        what was told stands in the log, and one chooses among it
 tests/keys.rs       the names of the keys, and what is typed with them
 tests/sheet/        a mouse and a trackpad over the graph
+tests/texts.rs      that something is explained about each finding and each node, and that its example performs
 tests/kept.rs       what is kept, and files that nobody can read
 tests/start.rs      the page on which one chooses a program
 tests/paint.rs      the window drawn into a texture by each GPU, and the texels of the picture in it
@@ -155,7 +157,7 @@ stays.
 A new node comes from a list. Two clicks on free ground between the nodes, or in a region, open it there, two clicks
 on a wire open it for that wire, and a new wire that one lets go of on free ground opens it for this one. It holds the
 nodes of the library by topic and the `defop` of the program and its modules, each with its inputs, and below the list
-stand the types of the marked one and the comment above its definition. One types to search, goes through it with the
+stand the types of the marked one and what it does, with an example, or for a `defop` the comment above it. One types to search, goes through it with the
 arrows, and takes one with Enter or a click; Escape or a click beside it closes it. For a wire it holds only the nodes
 with which the checker finds no new error at this place, and the input that the wire goes into is bright. To find that
 out takes some tenths of a second on four slow cores, and in the largest programs up to two seconds, or three before an
@@ -317,6 +319,14 @@ a row of its own. Ticks that are late share a row from the first one on. Of each
 long show does not fill the memory, and many lines push out no error. The log is that of one program: when another one
 is opened, it is empty.
 
+**A finding says in words** what is wrong and, once for each code, what one can do about it; its code stands beside that.
+So do its line in the text, its node in the graph and its row in the log, without the second part. In the list of new
+nodes, and in that of words below the cursor, the marked node of the library has a sentence and an example, and in the
+first one a word of the sentence finds it, too. None of these sentences stands here: they are the files of
+`../../docs/texts/` (ADR-0191), in German, and a build takes them in. Files of the same names in a folder `texte` beside
+the program go before them, entry by entry; they are read when the window opens. Two reasons to stop have words as well,
+a name that nobody knows and something that would get lost; all others stand there as the engine says them.
+
 ## How it is built
 
 The program performs on a thread of its own, so its time does not depend on the window. The window takes the last tick
@@ -353,8 +363,8 @@ changing several places at once, and pasting what comes from another program (se
 the last change that came from outside.
 
 In the graph: deleting a node, and typing its values and any name. In the list of nodes: effects such as `send` and
-`output`, forms with branches or names of their own such as `match`, `cond` and `let`, a short sentence to each node of
-the library, a node into a wire through the edge of a region, and the first node of a file that has none. Of a program
-that the engine does not know as a whole the list holds everything, also for a wire. Beside the graph painting with
-mouse or pen, a log that is kept in a file, a window of its own for a projector or for an area on a second screen, and a
-view of a list of cues that says which one is active.
+`output`, forms with branches or names of their own such as `match`, `cond` and `let`, a node into a wire through the
+edge of a region, and the first node of a file that has none. Of a program that the engine does not know as a whole the
+list holds everything, also for a wire. Beside the graph painting with mouse or pen, a log that is kept in a file, a
+window of its own for a projector or for an area on a second screen, and a view of a list of cues that says which one is
+active.

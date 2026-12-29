@@ -2,7 +2,7 @@
 //! where one has put them (ADR-0155, ADR-0163), below what the engine has to say. It knows neither the window nor the GPU: it takes
 //! what was told, and gives what was asked for.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 
@@ -25,6 +25,7 @@ use crate::paint::PICTURE;
 use crate::performer::{Latest, News};
 use crate::sheet::Sheet;
 use crate::text::{Text, called};
+use crate::texts::{self, Words, plain, written};
 
 /// The key that makes the picture fill the screen, and brings everything back.
 pub const ALONE: Key = Key::F11;
@@ -443,7 +444,12 @@ impl Desk {
                 (self.findings, self.kept) = (findings, Some(reason));
             }
             Told::Stops(reason) => {
-                self.problem = Some(format!("the engine stops: {}", in_words(&reason)));
+                let mut says = format!("the engine stops: {}", in_words(&reason));
+                if let Some(of) = texts::of_a_reason(&reason) {
+                    says += &plain(&format!("\n{} {}", of.says, of.more));
+                }
+                // The log has heard it already.
+                self.problem = Some(says);
             }
             Told::Resumed { island } => self.resumed.push(island),
             Told::Device { name, state } => {
@@ -554,7 +560,11 @@ impl Desk {
                 }
                 Area::Text => {
                     let kept = self.kept.as_ref();
-                    let kept = kept.and_then(|of| Some((of.at.as_ref()?, of.says.as_str())));
+                    let kept = kept.and_then(|of| {
+                        let words = texts::of_a_reason(of);
+                        let says = words.map_or(of.says.clone(), |words| plain(&words.says));
+                        Some((of.at.as_ref()?, says))
+                    });
                     self.text.show(ui, &self.findings, kept);
                     if let Some(at) = self.text.points() {
                         self.sheet.points_at(at);
@@ -653,6 +663,9 @@ impl Desk {
                     asked.push(Asked::Confirm);
                 }
             });
+            if let Some(of) = texts::of_a_reason(reason) {
+                explains(&format!("{} {}", of.says, of.more), ui);
+            }
         }
         if self.has_ended {
             ui.horizontal_wrapped(|ui| {
@@ -665,11 +678,17 @@ impl Desk {
         let most = LIST * ui.ctx().content_rect().height();
         let list = egui::ScrollArea::vertical().max_height(most);
         list.auto_shrink([false, true]).show(ui, |ui| {
+            let mut before = BTreeSet::new();
             for of in &self.findings {
                 let colour = if of.error { red } else { yellow };
-                let says = format!("{}  {} line {}", of.code, called(&of.file), of.line);
-                if leads(says, colour, &of.file, ui) {
+                let words = texts::of_a_finding(&of.code);
+                if finding(of, words, colour, ui) {
                     goes = Some((&of.file, of.line));
+                }
+                // What one can do about it is said once, however often it is found.
+                let is_new = before.insert(&of.code);
+                if let Some(words) = words.filter(|of| is_new && !of.more.is_empty()) {
+                    explains(&words.more, ui);
                 }
             }
             if !self.resumed.is_empty() {
@@ -726,6 +745,27 @@ pub(crate) fn in_words(reason: &Reason) -> String {
         .as_ref()
         .map_or_else(String::new, |of| format!(": {of}"));
     format!("{}{word}, {} line {line}", reason.says, called(file))
+}
+
+/// Says a finding: what is wrong, and behind that its code and its place. It says whether one has clicked on it to go there.
+fn finding(of: &Placed, words: Option<&Words>, colour: Color32, ui: &mut Ui) -> bool {
+    let place = format!("{}  {} line {}", of.code, called(&of.file), of.line);
+    let Some(words) = words else {
+        return leads(place, colour, &of.file, ui);
+    };
+    let is_clicked = ui.horizontal_wrapped(|ui| {
+        let is_sentence = leads(plain(&words.says), colour, &of.file, ui);
+        let weak = ui.visuals().weak_text_color();
+        leads(place, weak, &of.file, ui) || is_sentence
+    });
+    is_clicked.inner
+}
+
+/// Says below something else what one can do about it.
+fn explains(says: &str, ui: &mut Ui) {
+    let size = egui::TextStyle::Body.resolve(ui.style()).size;
+    let says = written(says, size, ui.visuals().text_color());
+    ui.indent("explains", |ui| ui.add(egui::Label::new(says).wrap()));
 }
 
 /// Says something about a file, and whether one has clicked on it to go there.

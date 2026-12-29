@@ -13,6 +13,7 @@ use fugator::command::{ENDED, Placed, Reason, State, Told};
 
 use crate::desk::in_words;
 use crate::text::called;
+use crate::texts::{self, Words, plain};
 use view::Filter;
 
 /// So many rows of a kind stay at least, and at most a quarter more.
@@ -182,6 +183,7 @@ impl Log {
         for of in findings.iter().filter(|of| !before.contains(of)) {
             let kind = if of.error { Kind::Error } else { Kind::Hint };
             let says = format!("{} line {}", of.code, of.line);
+            let says = explained(says, texts::of_a_finding(&of.code));
             let at = Some((of.file.clone(), of.line));
             // However many a file has, each has a row.
             self.adds(Said::of(kind, called(&of.file), says).at(at));
@@ -204,11 +206,13 @@ impl Log {
             }
             Told::Kept { reason, findings } => {
                 let says = format!("the program before plays on: {}", in_words(reason));
+                let says = explained(says, texts::of_a_reason(reason));
                 self.adds(Said::of(Kind::Error, program, says).at(place(reason)));
                 return self.finds(findings);
             }
             Told::Stops(reason) => {
                 let says = format!("the engine stops: {}", in_words(reason));
+                let says = explained(says, texts::of_a_reason(reason));
                 Said::of(Kind::Error, program, says).at(place(reason))
             }
             Told::Found { stored, file } => Said::of(
@@ -400,6 +404,14 @@ fn source_of(line: &str) -> &str {
     match line.starts_with('(') {
         true => words.next().unwrap_or(first),
         false => first,
+    }
+}
+
+/// This, and behind it what is wrong, where the vault has a sentence for that.
+fn explained(says: String, of: Option<&Words>) -> String {
+    match of {
+        Some(of) => format!("{says}  {}", plain(&of.says)),
+        None => says,
     }
 }
 

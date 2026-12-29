@@ -51,4 +51,4 @@ Die Spezifikation in Lesereihenfolge: [[00-foundations]], [[10-reading]], [[20-e
 
 ## Wie wir arbeiten
 
-[[conventions]] sagt, wo was hingehört und was geprüft wird. Begriffe stehen unter `glossary/`, die Arbeitsdateien bis hierher unter `brainstorming/`. Wie Agenten in diesem Ordner arbeiten, steht in `AGENTS.md` eine Ebene über dem Vault.
+[[conventions]] sagt, wo was hingehört und was geprüft wird. Begriffe stehen unter `glossary/`, die Sätze, mit denen Fugator Fehler und Knoten erklärt, unter `texts/` ([[findings]], [[nodes]]), die Arbeitsdateien bis hierher unter `brainstorming/`. Wie Agenten in diesem Ordner arbeiten, steht in `AGENTS.md` eine Ebene über dem Vault.

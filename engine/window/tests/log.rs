@@ -5,11 +5,12 @@ use std::time::Duration;
 
 use egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2};
 use fugator::Size;
-use fugator::command::{At, Placed, Reason, State, Told};
+use fugator::command::{At, Placed, Reason, State, Told, UNKNOWN};
 use fugator::project::{File, Project};
 use fugator_window::areas::Areas;
 use fugator_window::desk::Desk;
 use fugator_window::performer::News;
+use fugator_window::texts::{of_a_finding, of_a_reason, plain};
 
 const PROGRAM: &str = "(Control speed :default 1.0 :range [0 4])\n(control speed)";
 
@@ -172,9 +173,11 @@ fn told() -> Table {
 #[test]
 fn what_is_over_stays() {
     let mut table = told();
+    let explained = of_a_finding("W-HINWEIS-01").unwrap();
+    let explained = format!("W-HINWEIS-01 line 2  {}", plain(&explained.says));
     let rows = [
         "begins",
-        "W-HINWEIS-01 line 2",
+        &explained,
         "is open: port 9000",
         "is gone: no cable",
         "speed 1.5",
@@ -359,4 +362,26 @@ fn a_row_leads_to_its_line() {
     assert!(table.desk.text().place().is_none());
     table.clicks("the program before plays on: no reason, a.fuga line 2");
     assert!(table.desk.text().place().is_some());
+}
+
+/// A row says what is wrong in the words of the vault (ADR-0191), and by these one finds it.
+#[test]
+fn a_row_explains_itself() {
+    let mut table = told();
+    let reason = Reason {
+        says: UNKNOWN.to_string(),
+        at: None,
+    };
+    let words = plain(&of_a_reason(&reason).unwrap().says);
+    table.hears(Told::Kept {
+        reason: reason.clone(),
+        findings: Vec::new(),
+    });
+    table.hears(Told::Stops(reason));
+    table.settles();
+    assert_eq!(table.count(&words), 2);
+    let word = words.split(' ').next_back().unwrap();
+    table.types(word.trim_end_matches('.'));
+    assert_eq!(table.count(&words), 2);
+    assert!(!table.shows("no cable"));
 }

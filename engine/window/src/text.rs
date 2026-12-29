@@ -24,6 +24,7 @@ use fugator::graph::offers::words::Words;
 use fugator::lexed::{Sort, partner, pieces};
 use fugator::project::Project;
 
+use crate::texts::in_a_line;
 pub use find::{ALL, BEFORE, BY, FINDS, NEXT, ONE, SOUGHT, WHOLE};
 pub use list::ASKS;
 pub use page::{BOTH, TORN, is_the_same};
@@ -49,7 +50,9 @@ const WITHIN: usize = 2;
 /// What the engine says about a line, and whether there is an error in it.
 #[derive(Default)]
 struct Note {
-    says: Vec<String>,
+    codes: Vec<String>,
+    /// Why the program before plays on.
+    kept: Option<String>,
     is_error: bool,
 }
 
@@ -231,7 +234,7 @@ impl Text {
 
     /// Shows the file that is open. The findings are those of the program that was judged last, and `kept` is where the
     /// engine says why that does not perform.
-    pub fn show(&mut self, ui: &mut Ui, findings: &[Placed], kept: Option<(&At, &str)>) {
+    pub fn show(&mut self, ui: &mut Ui, findings: &[Placed], kept: Option<(&At, String)>) {
         self.place = Some(ui.available_rect_before_wrap());
         let now = ui.input(|input| input.time);
         ui.ctx().request_repaint_after_secs(page::PATIENCE as f32);
@@ -263,7 +266,7 @@ impl Text {
                 let sign = if page.is_typed() { " *" } else { "" };
                 let mut title = RichText::new(format!("{}{sign}", title(&page.name)));
                 let is_wrong = |of: &Placed| of.error && of.file == page.name;
-                let is_kept = kept.is_some_and(|(at, _)| at.file == page.name);
+                let is_kept = kept.as_ref().is_some_and(|(at, _)| at.file == page.name);
                 // In the one that is open one sees it at the line.
                 if k != self.open && (is_kept || findings.iter().any(is_wrong)) {
                     title = title.color(ui.visuals().error_fg_color);
@@ -298,18 +301,21 @@ impl Text {
             self.field.find.forgets();
         }
         self.field.finds(page, has_the_hand, ui);
-        let findings = findings.iter().filter(|of| of.file == page.name);
-        let findings = findings.map(|of| (of.line, of.code.as_str(), of.error));
-        let kept = kept.filter(|(at, _)| at.file == page.name);
-        let kept = kept.map(|(at, says)| (at.line, says, true));
         let mut notes: BTreeMap<usize, Note> = BTreeMap::new();
         let places = page.places();
-        for (line, says, is_error) in findings.chain(kept) {
-            if let Some(line) = places.line(line) {
+        for of in findings.iter().filter(|of| of.file == page.name) {
+            if let Some(line) = places.line(of.line) {
                 let note = notes.entry(line).or_default();
-                note.says.push(says.to_string());
-                note.is_error |= is_error;
+                note.codes.push(of.code.clone());
+                note.is_error |= of.error;
             }
+        }
+        if let Some((at, says)) = kept.filter(|(at, _)| at.file == page.name)
+            && let Some(line) = places.line(at.line)
+        {
+            let note = notes.entry(line).or_default();
+            note.kept = Some(says);
+            note.is_error = true;
         }
         let marked = self.marked.as_ref().filter(|of| of.file == page.name);
         let marked = marked.and_then(|of| places.piece(&of.text, of.piece.clone()));
@@ -566,7 +572,7 @@ impl Seen<'_> {
         for (k, line) in self.lines() {
             if let Some(note) = notes.get(&k) {
                 let at = Pos2::new(line.right() + 2.0 * self.wide, line.top());
-                let (says, font) = (note.says.join("  "), self.font.clone());
+                let (says, font) = (note.in_words(), self.font.clone());
                 let painter = ui.painter();
                 painter.text(at, Align2::LEFT_TOP, says, font, note.colour(ui));
             }
@@ -642,6 +648,13 @@ impl Seen<'_> {
 }
 
 impl Note {
+    fn in_words(&self) -> String {
+        let codes: Vec<&str> = self.codes.iter().map(String::as_str).collect();
+        let says = [in_a_line(&codes), self.kept.clone().unwrap_or_default()];
+        let says = says.into_iter().filter(|of| !of.is_empty());
+        says.collect::<Vec<_>>().join("  ")
+    }
+
     fn colour(&self, ui: &Ui) -> Color32 {
         match self.is_error {
             true => ui.visuals().error_fg_color,
