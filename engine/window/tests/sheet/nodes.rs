@@ -5,8 +5,9 @@ use std::time::{Duration, Instant};
 
 use egui::{Event, Key, Pos2, Rect, Vec2};
 use fugator::Size;
-use fugator::graph::offers::Spot;
+use fugator::graph::offers::{Spot, names_of_the_library};
 use fugator::graph::{End, of_text};
+use fugator_window::texts::{of_a_node, plain};
 
 use super::wires::{Desk, with};
 use super::{button, is_near};
@@ -325,6 +326,36 @@ fn the_list_closes() {
     );
 }
 
+/// Below the lines stands what the marked node does, with an example, and a word of that finds it, too. One that the
+/// program defines says what stands above its definition, also where it has the name of another one.
+#[test]
+fn the_list_explains_a_node() {
+    let mut desk = Desk::new("a list that explains", PROGRAM);
+    desk.table.clicks_twice(desk.ground());
+    desk.types("smooth");
+    assert_eq!(desk.offers()[0], "smooth");
+    let words = of_a_node("smooth").unwrap();
+    for part in [&words.says, &words.more] {
+        assert!(desk.table.shows(&plain(part)), "{part}");
+    }
+    // The longest word of what it says finds it.
+    let word = words.says.split(|sign: char| !sign.is_alphabetic());
+    let word = word.max_by_key(|of| of.len()).unwrap();
+    let mut desk = Desk::new("a word that finds", PROGRAM);
+    desk.table.clicks_twice(desk.ground());
+    desk.types(word);
+    let found = desk.offers();
+    assert!(found.iter().any(|of| of == "smooth"), "{word}: {found:?}");
+    assert!(found.len() < 20, "{word}: {found:?}");
+
+    let text = format!("; Mein eigener Knoten\n(defop kreis [(x Float)] -> Float x)\n{PROGRAM}");
+    let mut desk = Desk::new("a node of its own", &text);
+    desk.table.clicks_twice(desk.ground());
+    desk.types("kreis");
+    assert_eq!(desk.offers()[0], "kreis");
+    assert!(desk.table.shows("Mein eigener Knoten"));
+}
+
 /// What one types stays where it is while the lines below it become fewer. At first the topic stands over the first line.
 #[test]
 fn the_list_stays_in_its_place() {
@@ -335,6 +366,18 @@ fn the_list_stays_in_its_place() {
     desk.types("fbm");
     let line = desk.table.sheet.offer_of("fbm").expect("a line");
     assert!((line.bottom() - first.top()).abs() < 1.0, "{line} {first}");
+    // Also with the node about which there is the most to say.
+    let length = |name: &&str| of_a_node(name).map_or(0, |of| of.says.len() + of.more.len());
+    let longest = names_of_the_library().max_by_key(length).unwrap();
+    let mut desk = Desk::new("a list with a long word", PROGRAM);
+    desk.table.clicks_twice(desk.ground());
+    desk.types(longest);
+    desk.offers();
+    let long = desk.table.sheet.offer_of(longest).expect("a line");
+    assert!(
+        (long.top() - line.top()).abs() < 1.0,
+        "{longest}: {long} {line}"
+    );
 }
 
 /// A node, its words and a picture of nothing have no list.

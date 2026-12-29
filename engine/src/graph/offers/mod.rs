@@ -86,6 +86,20 @@ struct Need {
     is_inside: bool,
 }
 
+/// The names of the nodes of the library, in their order.
+pub fn names_of_the_library() -> impl Iterator<Item = &'static str> {
+    trial::library().iter().map(|of| of.name.as_str())
+}
+
+impl Offer {
+    /// Whether it is a node of the library, and not one that the program defines.
+    pub fn is_of_the_library(&self) -> bool {
+        library::TOPICS
+            .iter()
+            .any(|(topic, _)| *topic == self.topic)
+    }
+}
+
 impl Input {
     fn of(name: &str) -> Input {
         let name = name.to_string();
