@@ -647,13 +647,21 @@ fn as_the_first_raster(raster: Raster) -> Raster {
 }
 
 /// What a cell holds of a raster, with what its start value has at the same place for each part of a texel that was never
-/// finite, else the neutral value (FINITE-13, FINITE-14).
-pub(super) fn filled_raster(held: Raster, start: Raster) -> Raster {
-    if !has_one(How::Filled, held.texels(), None) {
-        return held;
+/// finite, else the neutral value (FINITE-13, FINITE-14); where it holds none, the start value as the guard has it.
+pub(super) fn raster_in_place(held: Option<Raster>, start: Raster) -> Raster {
+    if let Some(held) = &held
+        && !has_one(How::Filled, held.texels(), None)
+    {
+        return held.clone();
     }
-    let [held, start] = [held, as_the_first_raster(start)].map(|of| Data::Raster(vec![of]));
-    let filled = parted(How::Filled, &held, Some(&start), &Pairs::AsTheyLie(1));
+    let start = Data::Raster(vec![as_the_first_raster(start)]);
+    let filled = match held {
+        Some(held) => {
+            let held = Data::Raster(vec![held]);
+            parted(How::Filled, &held, Some(&start), &Pairs::AsTheyLie(1))
+        }
+        None => start,
+    };
     match settled(filled) {
         Data::Raster(mut rasters) => rasters.remove(0),
         _ => unreachable!("it is of one type"),

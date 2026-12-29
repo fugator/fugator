@@ -1084,7 +1084,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         }
         let (mut held, mut last) = self.cell_of_each(at, "", value)?;
         if self.waits_at(at, "")? {
-            held = self.holds_a_value(at, held, &last)?;
+            held = self.holds_a_value(held, &last)?;
             // There is no start value.
             last = self.as_a_start(&last)?;
         }
@@ -1152,12 +1152,11 @@ impl<'t> Builder<'_, 't, '_, '_> {
             _ => return Err(NO_KERNEL),
         };
         if of == Stateful::Smooth {
-            let (mut ran, mut before) = (ran, before);
-            if self.waits_at(at, "")? {
-                ran = self.holds_a_value(at, ran, &before)?;
-                // Its start value is the one that goes in now (STATE-44).
-                before = self.filled(&before, &like)?;
-            }
+            // Of a value that was never finite it starts anew with the one that goes in now (STATE-44).
+            let ran = match self.waits_at(at, "")? {
+                true => self.holds_a_value(ran, &before)?,
+                false => ran,
+            };
             return self.smooth(at, (ran, &before), &like, &args[1]);
         }
         let holds = match of {

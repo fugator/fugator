@@ -23,7 +23,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use super::cells::Key;
-use super::held::{Held, What, number_of};
+use super::held::{Held, InPlace, What, number_of};
 use super::instances::{TOP, Types};
 use super::lifted::Texel;
 use super::literal::literal;
@@ -243,6 +243,8 @@ pub(super) struct Builder<'w, 't, 'a, 'r> {
     pub(super) outside: Vec<Scalar>,
     pub(super) rasters: Vec<Raster>,
     pub(super) images: Vec<Image>,
+    /// What it reads in the place of rasters, as some of their texels were not finite.
+    pub(super) in_place: Vec<InPlace>,
     /// What a name from outside gives: by the instance, the expression, the lane and the path to
     /// the field that is read.
     names: BTreeMap<(usize, usize, usize, &'t str), Held>,
@@ -444,6 +446,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             outside: Vec::new(),
             rasters: Vec::new(),
             images: Vec::new(),
+            in_place: Vec::new(),
             names: BTreeMap::new(),
             cells: BTreeMap::new(),
             fields: BTreeMap::new(),

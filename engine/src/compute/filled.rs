@@ -5,7 +5,7 @@
 use super::composed::Steps;
 use super::held::{Held, What};
 use super::kernel::{At, Builder, NO_KERNEL};
-use super::taken::{filled_raster, lies_never};
+use super::taken::lies_never;
 use crate::column::{Data, Of};
 use crate::kernel::{Scalar, Step};
 use crate::library::Head;
@@ -33,17 +33,9 @@ impl Builder<'_, '_, '_, '_> {
                 let two = [self.filled(&two[0], start)?, self.filled(&two[1], start)?];
                 What::Either(*condition, two.into())
             }
-            (What::OneOf(number, of, left), _) => {
-                let of = of.iter().map(|held| self.filled(held, start));
-                What::OneOf(*number, of.collect::<Result<_, _>>()?, *left)
-            }
             (_, What::Either(condition, two)) => {
                 let two = [self.filled(held, &two[0])?, self.filled(held, &two[1])?];
                 What::Either(*condition, two.into())
-            }
-            (_, What::OneOf(number, of, left)) => {
-                let of = of.iter().map(|start| self.filled(held, start));
-                What::OneOf(*number, of.collect::<Result<_, _>>()?, *left)
             }
             (What::Value, What::Value) => return Ok(self.finite_or(&[held], &[start])?.remove(0)),
             (What::Record(of), What::Record(start)) => of.with(match of.names.of {
@@ -71,7 +63,7 @@ impl Builder<'_, '_, '_, '_> {
             }
             (What::Raster(of), What::Raster(start)) => {
                 let [of, start] = [of, start].map(|&of| self.image_of(of).raster.clone());
-                What::Raster(self.image(filled_raster(of, start))?)
+                What::Raster(self.image_in_place(Some(of), start)?)
             }
             (What::List(of), What::List(start)) => What::List(self.filled_list(of, start)?.into()),
             // Nothing in it is a number that rounds.
@@ -156,18 +148,14 @@ impl Builder<'_, '_, '_, '_> {
         both.collect()
     }
 
-    /// Whether the cell at this place holds a value, where this step says whether it has one and this is what it has: not
+    /// Whether a cell that a device reads holds a value, where this step says whether it has one and this is what it has: not
     /// where that was never finite as a whole (FINITE-12).
     pub(super) fn holds_a_value(
         &mut self,
-        (body, node): At,
         has: usize,
         value: &Held,
     ) -> Result<usize, &'static str> {
-        let instance = self.bodies[body].state.and_then(|state| state.instance);
-        let is_one = instance.is_some_and(|of| self.walk.is_one_on_the_gpu((of, node)));
         let whole = match &value.what {
-            _ if is_one => None,
             What::Value => self.are_finite(&[value])?,
             What::Record(of) if of.names.of == Of::Vector => {
                 self.are_finite(&of.fields.iter().collect::<Vec<_>>())?

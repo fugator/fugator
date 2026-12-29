@@ -61,7 +61,7 @@ const OF_PARTS: [&str; 4] = [
 ];
 
 /// What the texel `p` reads of cells outside, where `x` is a number.
-const FROM_OUTSIDE: [&str; 21] = [
+const FROM_OUTSIDE: [&str; 25] = [
     "(+ p.uv.x (prev x 5.0))",
     "(prev x p.uv.x)",
     "(prev x (/ 1.0 (float p.px.x)))",
@@ -82,12 +82,16 @@ const FROM_OUTSIDE: [&str; 21] = [
     "(sum (for-each [e (bounded (prev rs ss) 4)] (texel e p.px)))",
     "(sum (for-each [e (bounded (prev rs (bounded ss 1)) 4)] (texel e p.px)))",
     "(sum (for-each [e (bounded (prev rs rs) 1)] (texel e p.px)))",
+    "(sum (bounded (prev f (for-each [q (bounded m 4)] (* 2.0 q))) 3))",
+    "(sum (for-each [u (prev g us)] u))",
+    "(texel (prev r (fold r (range 2) (fn [c i] (or-else (at ss (- (+ i p.px.x) 1)) c)))) p.px)",
+    "(texel (fold r (range 2) (fn [c i] (or-else (at (bounded (prev rs ss) 4) (- (+ i p.px.x) 1)) c))) p.px)",
     "(let [o (prev q (P :a p.uv.x :v (vec2 BAD 3.0) :n 3))] (+ (float o.n) (prev q.a p.uv.x)))",
 ];
 
 /// Bodies of a `for-each` over a pool on the GPU, whose element is `x` and whose index is `i`; `y` is a number of the element
-/// that is not finite now and then.
-const OF_ELEMENTS: [&str; 26] = [
+/// that is not finite now and then, `z` one from outside.
+const OF_ELEMENTS: [&str; 30] = [
     "y",
     "(let [a (+ (* 0.5 (prev a 1.0)) y)] a)",
     "(let [a (+ (prev a BAD) y)] a)",
@@ -117,6 +121,12 @@ const OF_ELEMENTS: [&str; 26] = [
        ((Lamp a) a) ((Pair a v) (+ a v.x)) ((Dark) 0.0))",
     "(xfade (if (< t 3) (Lamp y) (if (< t 5) (Dark) (Lamp x))) :time 0.05 ((Lamp a) (+ a (prev a 2.0))) (_ 0.5))",
     "(let [n (+ (prev n 0) (if (finite? y) 1 0))] n)",
+    "(let [a (+ (* 0.5 (prev a 1.0)) y)] (+ (fold 0.0 (range 3) (fn [s k] (+ s a))) a))",
+    "(+ x (every-when (= (mod t 2) 0) z))",
+    "(+ x (smooth z 0.05))",
+    "(let [c (if (< (mod t 3) 1) (Lamp y) (Pair x (vec2 y 1.0))) d (prev c (Lamp 1.0))
+           of (fn [c] (match c ((Lamp a) a) ((Pair a v) (+ a v.x)) ((Dark) 9.0)))]
+       (+ (of c) (* 100.0 (of d))))",
 ];
 
 /// The ticks that such a program is computed in, with its swaps.
@@ -179,6 +189,7 @@ fn from_outside(x: &str, read: &str) -> String {
                o (if (= (mod t 4) 2) (None) (Some x)) w (Some (P :a x :v (vec2 h x) :n t))
                c (if (< (mod t 5) 2) (Lamp x) (Pair h (vec2 x 1.0))) ll [[h x] [x 2.0 x]] mm [[5.0 6.0] [7.0 BAD]]
                r (generate (rel 1.0) (fn [q] (if (= q.px.x 1) x h))) rs [(generate (rel 1.0) (fn [q] x)) r]
+               f [h 2.0] us (pool Float :capacity 3) g (for-each [u (pool Float :capacity 3 :init (fn [i] (+ 0.5 (float i))))] (* u x))
                ss [(generate (rel 0.5) (fn [q] (if (= q.px.x 1) BAD q.uv.x))) (generate (rel 1.0) (fn [q] q.uv.x))]]
            (generate (rel 1.0) (fn [p] {read})))"
     )
@@ -186,7 +197,8 @@ fn from_outside(x: &str, read: &str) -> String {
 
 fn of_elements(y: &str, body: &str) -> String {
     format!(
-        "(let [xs (pool Float :capacity 3 :init (fn [i] (+ 0.5 (float i))))]
+        "(let [xs (pool Float :capacity 3 :init (fn [i] (+ 0.5 (float i))))
+               z (mean (generate (rel 1.0) (fn [q] (if (< t 4) BAD (+ h q.uv.x)))) :else 0.0)]
            (for-each [x xs :index i] (let [y {y}] {body})))"
     )
 }

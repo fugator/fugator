@@ -277,11 +277,19 @@ fn a_start_value_counts_where_a_part_was_never_finite() {
         "(defenum E (A) (B Int)) (defrecord R (a Float) (n Int)) (defenum C (X Float) (Y Int))
          (defop f [(k Int)] -> Vec2 (vec2 1.0 2.0)) (defop g [(k Int)] -> R (R :a 1.0 :n 2))
          (defop h [(k Int)] -> C (X 3.0))";
-    for (value, start, read) in [
-        ("NUMBER", "(float START)", "w"),
-        ("(vec2 NUMBER 1.0)", "(f START)", "w.x"),
-        ("(R :a NUMBER :n 1)", "(g START)", "(float w.n)"),
-        ("(X NUMBER)", "(h START)", "(match w ((X a) a) ((Y n) 1.0))"),
+    let of_a_case = "(match w ((X a) a) ((Y n) 1.0))";
+    for (value, start, read, holds_it) in [
+        ("NUMBER", "(float START)", "w", true),
+        ("(vec2 NUMBER 1.0)", "(f START)", "w.x", true),
+        ("(R :a NUMBER :n 1)", "(g START)", "(float w.n)", true),
+        ("(X NUMBER)", "(h START)", of_a_case, true),
+        // Here the value has the other case where the number is not finite.
+        (
+            "(let [n NUMBER] (if (= n n) (X n) (Y 1)))",
+            "(h START)",
+            of_a_case,
+            false,
+        ),
     ] {
         for (body, is_missing) in [
             (
@@ -313,7 +321,7 @@ fn a_start_value_counts_where_a_part_was_never_finite() {
                 let with = run_on(&program, &recording, &mut device);
                 assert!(!device.kernels.is_empty(), "{text}");
                 let is_stop = matches!(with, Outcome::Stop { .. });
-                assert_eq!(is_stop, stops, "{text}: {with:?}");
+                assert_eq!(is_stop, stops && holds_it, "{text}: {with:?}");
                 let without = run(&program, &recording);
                 assert_eq!(shown(&with), shown(&without), "{text}");
             }
