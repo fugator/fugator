@@ -199,7 +199,7 @@ def sight(m, program, many, block):
     taken = [(d.items[1].text, CARRIED[d.items[0].text], None) for d in definitions(m.forms, *CARRIED)
              if len(d.path) > 1 and d not in m.nameless]
     own = carried(m)
-    s = Sight({n: in_program(m, n, kind, many) for n, kind, owner in taken + own if kind not in UNIQUE}, {}, {},
+    s = Sight(dict(sorted((n, in_program(m, n, kind, many)) for n, kind, owner in taken + own if kind not in UNIQUE)), {}, {},      # the mark that one definition of a name gives it stays (MOD-30)
               {n for n, kind, owner in own if kind in UNIQUE})
     for use in uses_of(m):
         pairs = dict(options_of(use, 1 + len(named(use))) or ())

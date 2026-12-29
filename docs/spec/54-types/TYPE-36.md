@@ -126,3 +126,12 @@ Ein Befund, den die Reparatur wegnimmt, hängt am Namen. Hier gibt jedes der bei
 (defop w [(f (Fn [(List Int)] (Volume Int)))] -> (Volume Int) (f (range 2)))
 (w (fn [xs] (generate (vox 2 1 1) (fn [p] (sum (if true xs (range 2)))))))
 ```
+
+Ebenso bei drei Definitionen eines Namens. Ohne zwei der drei `a` gibt nur eine Island an `boxen` ([[PORT-46]]):
+
+```fuga finding=E-NAME-02@3,E-NAME-02@4
+(AudioOut boxen :channels 1)
+(defisland a :tick 48000 :block 256 :out [(l Float :to boxen)] (send 0.0 -> l))
+(defisland a :tick 48000 :block 256 :out [(l Float :to boxen)] (send 0.5 -> l))
+(defisland a :tick 60 :out [(n Int :init 0)] (send 1 -> n))
+```
