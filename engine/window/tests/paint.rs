@@ -18,6 +18,7 @@ use fugator_window::areas::Areas;
 use fugator_window::desk::Desk;
 use fugator_window::paint::{PICTURE, Painter, Target, is_lost};
 use fugator_window::performer::{Latest, News};
+use fugator_window::projector::on_the_wall;
 use gpus::{Gpu, extent};
 
 /// The window, in pixels.
@@ -140,6 +141,45 @@ fn the_picture_is_there_texel_by_texel() {
             let pixel = |x: usize| &window[4 * x..4 * x + 4];
             assert!((0..156).chain(356..512).all(|x| pixel(x) == black));
         }
+    }
+}
+
+/// What a window of this size shows that has nothing but this picture.
+fn alone_on_the_wall(painter: &mut Painter, gpu: &Gpu, of: Option<&Picture>) -> Vec<u8> {
+    if let Some(of) = of {
+        painter.picture(of).unwrap();
+    }
+    let texture = target(gpu);
+    let target = Target {
+        view: &texture.create_view(&Default::default()),
+        size: SIZE,
+        pixels_per_point: 1.0,
+    };
+    painter.paint(target, &on_the_wall(of.map(|of| of.size().into()), SIZE));
+    gpu.read(&texture)
+}
+
+/// A projector gets the same: the picture as large as it fits, in the middle, over black, and black alone before the first
+/// one (DEVICE-69).
+#[test]
+fn the_wall_shows_the_picture_and_nothing_else() {
+    for gpu in Gpu::all() {
+        let mut painter = painter(&gpu);
+        let black = [0, 0, 0, 255];
+        let is_black = |window: &[u8]| window.chunks(4).all(|pixel| pixel == black);
+        assert!(is_black(&alone_on_the_wall(&mut painter, &gpu, None)));
+        let of = picture([200, SIZE[1]]);
+        let window = alone_on_the_wall(&mut painter, &gpu, Some(&of));
+        assert!(lies_at(&window, &of, [156, 0]));
+        for row in window.chunks(4 * SIZE[0] as usize) {
+            assert!(is_black(&row[..4 * 156]) && is_black(&row[4 * 356..]));
+        }
+        let of = picture([SIZE[0], 100]);
+        let window = alone_on_the_wall(&mut painter, &gpu, Some(&of));
+        assert!(lies_at(&window, &of, [0, 78]));
+        assert!(is_black(&window[..4 * SIZE[0] as usize * 78]));
+        // Another program begins: nothing of this one is left.
+        assert!(is_black(&alone_on_the_wall(&mut painter, &gpu, None)));
     }
 }
 

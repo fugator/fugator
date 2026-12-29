@@ -14,6 +14,8 @@ and for pictures, films and sound build without it.
 Cargo.toml          egui, egui_tiles, egui-winit and winit, and wgpu to draw what egui says; no other crate from outside
 src/main.rs         the command fugator-window
 src/shell.rs        the window, as the system gives it
+src/projector.rs    the picture in a window of its own, on a projector or a second screen
+src/canvas.rs       the GPU that draws into a window, and how another one takes its place
 src/start.rs        the page on which one chooses a program
 src/desk.rs         what stands in it and what one does there
 src/sheet.rs        the graph of the program, laid on a sheet that one moves and enlarges
@@ -235,6 +237,25 @@ graph, the graph comes to the left of what it says, and where there was no text 
 **F11** makes the picture fill the screen on which the window is, without the pointer, and F11 brings everything back to
 where it was; Escape does the latter too, unless the program takes that key.
 
+**"projector"** in the lowest line shows the picture on another screen, too, while the window with the graph and the
+Controls stays where it is. The list there has every other screen of the computer, each with its size and how many
+pictures a second it shows, and a window of its own that one puts where one likes. On a screen there is nothing but the
+picture, as large as it fits, over black and without the pointer; without a program, and before its first picture, it is
+black (DEVICE-69). F11 there makes such a window fill the screen on which it is, or lets it go again, and so does Escape
+unless the program takes that key. The keys and fingers there are for the program, too. The list also takes the
+picture back.
+
+Each of the two windows draws at the pace of its own screen and shows the newest picture that is ready then. So a
+projector with 24 or 50 pictures a second slows down neither the program nor the desk, and the wall goes on where the
+desk is slow. The button says how many pictures the projector has shown within the last second. Where that screen goes,
+as when a projector is switched off, its window is hidden at once, so that it does not lie over the Controls, and the desk
+says so; when the screen comes back, the picture is there again, also in another size (DEVICE-74). Under X that part does
+not work: winit does not notice there that a screen has gone. Under Wayland no window can be hidden, so it may be seen
+on another screen then.
+
+Of a program with several outputs both windows show the same one, that to which it gave a picture first. What stands
+behind `:display` of an `Output` chooses no screen, as no rule says yet which one it means.
+
 **The keys of the window** are for the `Keyboard` of the program, if it has one (DEVICE-28 to DEVICE-31), and then do
 nothing else in the window: a space does not press the button that was used last, and over the graph the buttons do what
 Delete and Ctrl+Z do else. F11, and Escape while the picture fills the screen, stay with the window, and so does
@@ -303,6 +324,13 @@ The program performs on a thread of its own, so its time does not depend on the 
 that is ready, hands it to the desk, and draws. With 60 ticks a second it draws 60 times, and between two of them only
 where someone does something there.
 
+What is drawn on a projector is drawn by a third thread with a device of its own on the graphics card, so that
+neither window waits for the screen of the other. Only the picture that both show is made once: while that takes a
+moment, as in a fade, the other one waits for it. The program waits for neither. As soon as one of its pictures is on the screen, it asks for the place
+of the next, which is where it waits for the screen; only then does it look what there is to see, so the picture is as
+new as it can be. The thread of the desk keeps the window itself, as the systems want it, and looks once a second which
+screens there are.
+
 A picture goes from the GPU that computes it over the CPU to the GPU that draws it, also where both are the same: the
 engine gives values, and keeps the device to itself. What that way costs, and whether a program and its window hinder
 each other on one card, needs a computer with a graphics card.
@@ -336,5 +364,10 @@ In the graph: deleting a node, and typing its values and any name. In the list o
 `output`, forms with branches or names of their own such as `match`, `cond` and `let`, a short sentence to each node
 of the library, a node into a wire through the edge of a region, and the first node of a file that has none. Of a
 program that the engine does not know as a whole the list holds everything, also for a wire. Beside the graph
-painting with mouse or pen, a window of its own for a projector or for an area on a second screen, and a view of a list
+painting with mouse or pen, a window of its own for an area other than the picture, and a view of a list
 of cues that says which one is active.
+
+In every window: `:fit` of an `Output` (DEVICE-71, #1167), as each picture is shown as large as it fits.
+
+On a projector: each output of a `Venue` on a screen of its own, the same screen again after a restart, and a computer
+that does not send its screens to sleep during a show, which one has to tell the system so far.

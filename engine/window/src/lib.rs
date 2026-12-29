@@ -5,6 +5,7 @@
 //! moves a Control writes a line of a script (ADR-0091), so that a recording computes the same performance again.
 
 pub mod areas;
+mod canvas;
 pub mod desk;
 mod fonts;
 pub mod kept;
@@ -13,6 +14,7 @@ pub mod light;
 mod listed;
 pub mod paint;
 pub mod performer;
+pub mod projector;
 pub mod report;
 pub mod sheet;
 mod shell;
