@@ -204,7 +204,7 @@ def kind_of(name, facts):
 def reads_well(head, kind, args, options):
     """Is a read of a source of this kind written as the chapter knows it? A place in the folder or a name behind an
     Images, no time behind an Image, a time or :on behind a film or a sound, :else at a texture."""
-    most = {'duration': 1, 'count': 1, 'file': 1, 'texture': {'Image': 1}.get(kind, 2)}.get(head, 2)
+    most = {'duration': 1, 'count': 1, 'file': 1, 'model': 1, 'texture': {'Image': 1}.get(kind, 2)}.get(head, 2)
     least = 2 if head == 'texture' and kind == 'Images' else 1
     known = ({':else'} if head == 'texture' else set()) | ({':on'} if head == 'audio' or head == 'texture' and kind not in ('Image', 'Images') else set())
     return least <= len(args) <= most and set(options) <= known and not (':on' in options and len(args) == 2)

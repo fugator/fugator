@@ -760,7 +760,9 @@ def content_line(k, n, word, tree, text, wrong):
         value = DEVICES[tree.items[0].text].content(written)
     except ValueError:
         raise wrong from None
-    return ScriptLine(k, n, 'device', word, CONTENT, written if value is None else None, value)
+    if value is None or isinstance(value, type(written)):    # an expression: as it is written, or written out (870-models)
+        return ScriptLine(k, n, 'device', word, CONTENT, written if value is None else value)
+    return ScriptLine(k, n, 'device', word, CONTENT, None, value)
 ```
 
 ```pycon
