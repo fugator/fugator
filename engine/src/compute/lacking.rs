@@ -277,6 +277,7 @@ impl<'t> Walk<'t, '_, '_> {
             }
         }
         self.leaves_open(at, &why);
+        self.leaves_unsent(at, why.len());
         let lanes: Vec<bool> = why.iter().map(Option::is_some).collect();
         let frame = self.frames.get_mut(&instance).expect("it computes");
         frame.has_no_value(node, why);
@@ -312,6 +313,56 @@ impl<'t> Walk<'t, '_, '_> {
                 self.add_up(at, &around, &waits, &vec![false; waits.len()]);
             }
             _ => {}
+        }
+    }
+
+    /// Notes what this node would send if it were known whether, or how often, it is the turn of that (FALLBACK-18).
+    fn leaves_unsent(&mut self, (instance, node): Key, lanes: usize) {
+        let (decide, parts): (Vec<usize>, &[usize]) = match &self.scoped.roles[node] {
+            Role::If {
+                condition,
+                then,
+                otherwise,
+            } => (vec![*condition], &[*then, *otherwise]),
+            Role::Match { value, branches }
+            | Role::Fade {
+                value, branches, ..
+            } => (vec![*value], branches),
+            Role::ResetWhen { condition, body }
+            | Role::EveryWhen {
+                condition, body, ..
+            } => (vec![*condition], body),
+            Role::ForEach { pairs, body, .. } => {
+                let collections = pairs.iter().map(|&(_, collection)| collection);
+                (collections.collect(), body)
+            }
+            _ => return,
+        };
+        let mut decide = decide.into_iter().map(|of| (instance, of));
+        if decide.any(|of| (0..lanes).any(|lane| self.lack(of, lane).is_some())) {
+            for &part in parts {
+                self.sends_nothing_of(part);
+            }
+        }
+    }
+
+    /// Notes all that this expression can send, also in the operators it calls, where a note may hang on it.
+    pub(super) fn sends_nothing_of(&mut self, expression: usize) {
+        if !self.scoped.outside.has_instruments() {
+            return;
+        }
+        let mut called = HashSet::new();
+        let mut parts = vec![expression];
+        while let Some(part) = parts.pop() {
+            for role in &self.scoped.roles[part..self.scoped.ends[part]] {
+                match role {
+                    Role::Send { goal, .. } => self.unsent.push(*goal),
+                    Role::Call { defop, .. } if called.insert(*defop) => {
+                        parts.extend(&self.scoped.defops[*defop].body);
+                    }
+                    _ => {}
+                }
+            }
         }
     }
 

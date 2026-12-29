@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use crate::device::Shows;
 use crate::disk::Still;
-use crate::fallback::{self, Of, Shown, Step};
+use crate::fallback::{self, MISSING, Of, Shown, Step};
 use crate::mode::Mode;
 use crate::picture::Picture;
 use crate::project::Project;
@@ -17,11 +17,8 @@ use crate::{Finding, Given, Program, Size, module, read_as_far, version};
 /// How long it fades from one step to the next, and at most back to the pictures of the program (FALLBACK-07,
 /// FALLBACK-08).
 const FADE: Duration = Duration::from_millis(500);
-/// How long a tick of `main` lasts, and so how long a picture stands before the output is without one (FALLBACK-08).
+/// How long a tick of `main` lasts, and so how long a picture stands that is seen.
 const TICK: Duration = Duration::from_nanos(1_000_000_000 / 60);
-/// How long a picture is seen where its chain begins with something else: for its tick, and for one more, so that the wall
-/// does not flicker where the next one comes a little late.
-const SEEN: Duration = Duration::from_nanos(2 * 1_000_000_000 / 60);
 /// How long an installation without a chain stays at the last picture (FALLBACK-09).
 const STAYS: Duration = Duration::from_secs(30);
 
@@ -226,10 +223,13 @@ impl Wall {
     /// A tick has given this output a picture.
     pub fn takes(&mut self, output: &str, picture: Picture, now: Instant) {
         // Whether the tick was late, those before it gave none or no program performed makes no difference (FALLBACK-04).
-        let without = now
-            .saturating_duration_since(self.came)
-            .saturating_sub(TICK);
-        let lasts = without.min(FADE);
+        let without = now.saturating_duration_since(self.came);
+        let is_back = without >= MISSING;
+        let lasts = if is_back {
+            without.min(FADE)
+        } else {
+            Duration::ZERO
+        };
         // A fade that leads back to the pictures already goes on, so that one more that is late does not cut it short.
         // Any other leads away from them, and what is to be seen of it now is where the way back begins.
         let leads_back = matches!(self.shows, Seen::Last) && self.last.is_some();
@@ -336,17 +336,9 @@ impl Wall {
         let since = now.saturating_duration_since(self.since);
         let (step, held) = fallback::now(&chain, since, |of| !matches!(of, Seen::Still(None)));
         let shows = step.map_or(Seen::Black, |k| chain[k].shows.clone());
-        if self.last.is_some() && since < SEEN && !matches!(shows, Seen::Last) {
-            return (Seen::Last, since, Some(SEEN - since));
-        }
         let step = step.filter(|&k| k + 1 < chain.len());
         let lasts = step.and_then(|k| chain[k].lasts);
         let lasts = lasts.map(|lasts| lasts.saturating_sub(held));
-        // Until then the picture was to be seen.
-        let held = match self.last {
-            Some(_) => held.min(since.saturating_sub(SEEN)),
-            None => held,
-        };
         (shows, held, lasts)
     }
 
@@ -459,8 +451,8 @@ mod tests {
         assert_eq!(seen(&mut wall, at(30.0)), Some(0.0));
     }
 
-    /// FALLBACK-04, FALLBACK-08: it fades back as long as it was without a picture, at most half a second, whatever the
-    /// reason. After one tick without that is not to be seen.
+    /// FALLBACK-04, FALLBACK-08: from a quarter of a second on it fades back as long as it was without a picture, at most half
+    /// a second, whatever the reason. A picture that comes sooner is there at once.
     #[test]
     fn a_wall_fades_back_as_long_as_the_picture_was_missing() {
         let of = |comes: f64| {
@@ -479,31 +471,35 @@ mod tests {
             ticks
         };
         let tick = TICK.as_secs_f64();
-        assert_eq!((of(tick), of(1.5 * tick), of(2.0 * tick)), (1, 1, 1));
-        assert!((5..=7).contains(&of(7.0 * tick)));
+        for comes in [tick, 1.5 * tick, 0.1, 0.2, 0.249] {
+            assert_eq!(of(comes), 1, "{comes}");
+        }
+        assert!((14..=16).contains(&of(0.25)));
         assert!((29..=31).contains(&of(10.0)));
     }
 
-    /// FALLBACK-08: where a chain does not begin with the last picture, the pictures that come in time are seen all the
-    /// same, and once none comes it fades to what the chain begins with.
+    /// FALLBACK-08, FALLBACK-14: where a chain does not begin with the last picture, that one is seen until something is
+    /// missing, also of a program that gives only ten in a second. Then the wall fades to what the chain begins with.
     #[test]
-    fn a_picture_is_seen_for_its_tick() {
+    fn a_picture_is_seen_until_something_is_missing() {
         for missing in [None, Some(Seen::Still(None))] {
+            let before = step(Seen::Last, Some(MISSING.as_secs_f64()));
             let chain = missing.into_iter().chain([Seen::Black]);
-            let chain = chain.map(|shows| step(shows, None)).collect();
+            let chain = chain.map(|shows| step(shows, None));
+            let chain = [before].into_iter().chain(chain).collect();
             let (mut wall, begun) = wall(Mode::Show, Some(chain));
-            let mut now = begun;
+            let (mut now, apart) = (begun, seconds(0.1));
             for _ in 0..10 {
-                now += TICK;
+                now += apart;
                 wall.takes("a", grey(0.75), now);
                 assert_eq!(seen(&mut wall, now), Some(0.75));
-                let half = now + TICK / 2;
+                let half = now + apart / 2;
                 assert_eq!(seen(&mut wall, half), None);
-                assert_eq!(wall.next(half), Some(SEEN - TICK / 2));
+                assert_eq!(wall.next(half), Some(MISSING - apart / 2));
             }
-            let light = seen(&mut wall, now + seconds(0.25)).unwrap();
+            let light = seen(&mut wall, now + MISSING + seconds(0.25)).unwrap();
             assert!(0.0 < light && light < 0.75, "{light}");
-            assert_eq!(seen(&mut wall, now + SEEN + FADE), Some(0.0));
+            assert_eq!(seen(&mut wall, now + MISSING + FADE), Some(0.0));
             wall.takes("a", grey(0.75), now + seconds(5.0));
             let light = seen(&mut wall, now + seconds(5.0)).unwrap();
             assert!(0.0 < light && light < 0.375, "{light}");
@@ -514,32 +510,40 @@ mod tests {
     /// it whenever someone looks.
     #[test]
     fn a_picture_that_comes_a_little_late_is_seen_whole() {
-        for first in [None, Some(step(Seen::Last, Some(0.001)))] {
-            let chain = first.into_iter().chain([step(Seen::Black, None)]);
-            let (mut wall, begun) = wall(Mode::Show, Some(chain.collect()));
-            wall.takes("a", grey(0.0), begun);
-            seen(&mut wall, begun);
-            for k in 1..60u32 {
-                let shifts = [0, 500, 12_000, 3000].map(Duration::from_micros);
-                let now = begun + TICK * k + shifts[k as usize % 4];
-                wall.takes("a", grey(1.0), now);
-                assert_eq!(seen(&mut wall, now), Some(1.0), "{k}");
-                let mut looks = now;
-                while let Some(after) = wall.next(looks).filter(|_| looks < now + TICK) {
-                    looks += after.max(Duration::from_millis(1));
-                    let light = (looks < now + TICK).then(|| seen(&mut wall, looks));
-                    assert_eq!(light.flatten(), None, "{k}");
-                }
+        let chain = vec![
+            step(Seen::Last, Some(MISSING.as_secs_f64())),
+            step(Seen::Black, None),
+        ];
+        let (mut wall, begun) = wall(Mode::Show, Some(chain));
+        wall.takes("a", grey(0.0), begun);
+        seen(&mut wall, begun);
+        for k in 1..60u32 {
+            let shifts = [0, 500, 12_000, 3000].map(Duration::from_micros);
+            let now = begun + TICK * k + shifts[k as usize % 4];
+            wall.takes("a", grey(1.0), now);
+            assert_eq!(seen(&mut wall, now), Some(1.0), "{k}");
+            let mut looks = now;
+            while let Some(after) = wall.next(looks).filter(|_| looks < now + TICK) {
+                looks += after.max(Duration::from_millis(1));
+                let light = (looks < now + TICK).then(|| seen(&mut wall, looks));
+                assert_eq!(light.flatten(), None, "{k}");
             }
         }
     }
 
     /// FALLBACK-07, FALLBACK-08: a picture that comes while the wall still fades away from the last one begins where the
-    /// wall is now, and it takes as long as the wall was without one.
+    /// wall is now, and it takes as long as the wall was without one. One that comes sooner is there at once.
     #[test]
     fn a_wall_turns_back_where_it_is() {
-        let chain = vec![step(Seen::Last, Some(0.1)), step(Seen::Black, None)];
-        let (mut wall, begun) = wall(Mode::Show, Some(chain));
+        let chain = || vec![step(Seen::Last, Some(0.1)), step(Seen::Black, None)];
+        let (mut soon, begun) = wall(Mode::Show, Some(chain()));
+        soon.takes("a", grey(0.5), begun);
+        seen(&mut soon, begun);
+        let light = seen(&mut soon, begun + seconds(0.2)).unwrap();
+        assert!(0.0 < light && light < 0.5, "{light}");
+        soon.takes("a", grey(1.0), begun + seconds(0.21));
+        assert_eq!(seen(&mut soon, begun + seconds(0.21)), Some(1.0));
+        let (mut wall, begun) = wall(Mode::Show, Some(chain()));
         wall.takes("a", grey(0.5), begun);
         seen(&mut wall, begun);
         let mut now = begun;

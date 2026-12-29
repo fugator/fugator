@@ -85,16 +85,16 @@ someone works on the program. With `--mode rehearsal`, `show` or `installation` 
 (Venue foyer (Output wand :display 1 :fallback [:last-frame 2.0 (still "pause.png") 30.0 :black]))
 ```
 
-and in an installation without one after 30 seconds to black. From one step to the next it fades for half a second, and
-back as long as it was without a picture, at most half a second; after a single tick without one nothing is to be seen
-of that. A picture that is late counts the same (FALLBACK-04), so those of a program that gives fewer than 30 a second
-fade into each other (#895). Where a chain does not begin with `:last-frame`, a picture is seen for its tick and one more,
-so that the wall does not flicker where the next one comes a little late (#895). That goes for `main` of a program without
-a `Venue`, too. The pictures of the files are read when the show begins and with each new version, beside its ticks, and in
-a rehearsal also when a file changes (FILE-66); the chain of a version counts once they are there, and one that does not
-perform changes nothing. When the show of a program begins anew, or that of another one in its place, the wall fades to
-black, until that one gives a picture (FALLBACK-05). A program that is chosen on the page begins on a black wall. The lamps
-go on as well, in every mode, and also while one sees that page (`../src/lighting.rs`).
+and in an installation without one after 30 seconds to black. The output lacks its picture once none has come for a quarter
+of a second (FALLBACK-14); a picture that is late counts the same (FALLBACK-04). Until then the last one stays, also where a
+chain does not begin with `:last-frame`, and the next one stands there at once, so a program that gives five a second does
+not flicker. From one step to the next the wall fades for half a second, and back as long as the picture was missing, at
+most half a second (FALLBACK-08). That goes for `main` of a program without a `Venue`, too. The pictures of the files are
+read when the show begins and with each new version, beside its ticks, and in a rehearsal also when a file changes
+(FILE-66); the chain of a version counts once they are there, and one that does not perform changes nothing. When the show
+of a program begins anew, or that of another one in its place, the wall fades to black, until that one gives a picture
+(FALLBACK-05). A program that is chosen on the page begins on a black wall. The lamps go on as well, in every mode, and also
+while one sees that page (`../src/lighting.rs`).
 
 While someone works on a program, the value of one that gives no picture stands there, also where the version before was a
 picture.
@@ -240,9 +240,9 @@ nothing else in the window: a space does not press the button that was used last
 Delete and Ctrl+Z do else. F11, and Escape while the picture fills the screen, stay with the window, and so does
 everything as long as one types into a field. Whoever goes to another window lets go of every key. `pressed` and
 `released` have the names that the W3C gives the keys, such as `"a"`, `"Shift"`, `"ArrowLeft"` or `" "`; `text` has what
-is typed, but neither Enter nor what is pressed together with Control or the key of the system. A key that was down
-before the window came to the front counts from when it is pressed anew. What of this holds asks #823. The window hears
-all keyboards as one, so a `Keyboard` with a `:device` of its own is gone.
+is typed, but neither Enter nor what is pressed together with Control or the key of the system (PLUG-11). A key that was
+down before the window came to the front counts from when it is pressed anew (PLUG-12, PLUG-13). The window hears all
+keyboards as one, so a `Keyboard` with a `:device` of its own is gone.
 
 **The fingers on the picture** are for the `Touch` of the program, if it has one (DEVICE-32, DEVICE-33). One that begins
 on the picture counts until it is lifted, also where it has left the picture; one that begins elsewhere is for the window,
