@@ -195,6 +195,21 @@ Welchen Operator der Name nennt, den zwei definieren, zeigt erst die Reparatur (
 (try (port a n) :else 0)
 ```
 
+Ist die Island in Ordnung, hat ihr Port immer einen Wert, und in diesem `try` kann nichts scheitern:
+
+```fuga finding=W-HINWEIS-31@2 value=1
+(defisland a :tick 60 :out [(n Int :init 0)] (send 1 -> n))
+(try (port a n :init 1) :else 0)
+```
+
+Einen Wert, den ein `let` an denselben Namen bindet, betrifft die doppelte Definition nicht:
+
+```fuga finding=E-NAME-02@2,W-HINWEIS-31@3
+(defop f [] -> Int 1)
+(defop f [] -> Int 2)
+(let [f 3] (try (+ f 1) :else 0))
+```
+
 ## Modell
 
 ```python

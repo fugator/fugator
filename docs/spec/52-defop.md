@@ -581,9 +581,9 @@ def functions_around(path, facts):
 
 
 def naming_holes(function, facts):
-    """The holes whose content may name this function: a defop or a method from anywhere, also a use of its name where another
-    definition has it, too; a fn by the name that a let binds to it, in that let."""
-    place, own = function.path, text_of(function.items[1 if function.items[0].text == 'defop' else 0])
+    """The holes whose content may name this function: a defop or a method from anywhere, a defop also by each use of its name
+    where another definition has it, too; a fn by the name that a let binds to it, in that let."""
+    place, own = function.path, text_of(function.items[1])
     scope = () if function.items[0].text != 'fn' else place[:-2] if let_binding(place, facts) is not None else None
     return [hole for hole in facts.notes.get('holes', []) if scope is not None and lies_in(hole.path, scope)] + [use for use in loose_uses(facts) if use.name == own]
 

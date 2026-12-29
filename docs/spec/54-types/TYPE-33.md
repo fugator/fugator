@@ -5,7 +5,7 @@ title: "Ein Name, den zwei Definitionen definieren"
 status: decided
 decisions:
   - "[[ADR-0109]]"
-implementation: "`named_twice` in [[59-interfaces]], `like_a_hole` in [[54-types]], `written_twice` in [[56-records]]"
+implementation: "`named_twice` in [[59-interfaces]], `like_a_hole` in [[54-types]], `written_twice` in [[56-records]], `loose_uses` in [[52-defop]]; zwei Islands lässt `read_heads` in [[60-islands]] aus"
 ---
 # TYPE-33 Ein Name, den zwei Definitionen definieren
 

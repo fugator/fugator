@@ -984,6 +984,22 @@ Welche Methode `doppelt` meint und welches `L`, zeigt erst die Reparatur ([[TYPE
   s)
 ```
 
+```fuga finding=E-NAME-02@2
+(defop breite [] -> Int 1)
+(defop breite [] -> Int 2)
+(send (+ (fill (pixels (breite) 1) 1.0) (fill (pixels 2 1) 1.0)) -> r)
+```
+
+Zwei Größen, in denen der Name nicht steht, zeigt der Text wie sonst:
+
+```fuga finding=E-NAME-02@2,W-HINWEIS-30@5
+(defop breite [] -> Int 1)
+(defop breite [] -> Int 2)
+(let [i (+ (prev i 0) 1)]
+  (send (breite) -> b)
+  (send (+ (fill (pixels i 1) 1.0) (fill (pixels 2 1) 1.0)) -> r))
+```
+
 ## Modell
 
 ```python
