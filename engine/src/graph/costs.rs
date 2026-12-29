@@ -108,7 +108,7 @@ pub fn cost_in_lines(cost: &Cost, tick: Duration) -> Vec<Said> {
         ("to the graphics card", cost.whole.up),
         ("back from it", cost.whole.down),
     ];
-    for (name, count) in moves.into_iter().filter(|(_, count)| *count > 0) {
+    for (name, count) in moves.into_iter().filter(|(_, count)| *count >= 1000) {
         let in_a_second = count as f64 / tick.as_secs_f64().max(1e-9);
         let text = format!(
             "{name} {}, {} a second",
@@ -122,7 +122,7 @@ pub fn cost_in_lines(cost: &Cost, tick: Duration) -> Vec<Said> {
 
 /// What a tick takes altogether.
 pub fn costs_in_a_line(costs: &Costs) -> String {
-    let mut text = format!("{} of {}", spoken(costs.cpu), spoken(costs.tick));
+    let mut text = format!("processor {}", spoken(costs.cpu));
     if let Some(gpu) = costs.gpu.filter(|of| !of.is_zero()) {
         text += &format!(" · graphics card {}", spoken(gpu));
     }
@@ -130,9 +130,9 @@ pub fn costs_in_a_line(costs: &Costs) -> String {
         text += &format!(" · waits {}", spoken(costs.waits));
     }
     if costs.down >= MANY {
-        text += &format!(" · {} back from it", bytes(costs.down));
+        text += &format!(" · {} back", bytes(costs.down));
     }
-    text
+    text + &format!(" · of {}", spoken(costs.tick))
 }
 
 /// The longest of the times that it takes, with the word that says which one it is.
@@ -147,7 +147,7 @@ fn part(of: Duration, tick: Duration) -> f64 {
     of.as_secs_f64() / tick.as_secs_f64().max(1e-9)
 }
 
-/// A time with two or three digits.
+/// A time with up to three digits.
 fn spoken(of: Duration) -> String {
     let ms = of.as_secs_f64() * 1000.0;
     let (number, unit) = if ms < 1.0 {
@@ -174,7 +174,7 @@ fn bytes(of: u64) -> String {
 
 fn digits(number: f64) -> String {
     let behind = match number {
-        ..9.95 => 1,
+        ..99.95 => 1,
         _ => 0,
     };
     format!("{number:.behind$}")

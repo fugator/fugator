@@ -204,6 +204,15 @@ has not been computed. The button "values" below the graph hides all of that, an
 `--mode show` and `installation` one sees the graph only in an unlocked window, and nothing is computed for it, so fewer
 nodes say something (`../README.md`).
 
+The button "times" beside it shows instead what each node costs, to find out where the time of a tick goes: how long it
+takes itself with what it calls, `gpu` before it where the graphics card takes longer and `waits` where the processor
+waits longest for that, and behind it the data that it hands on, from 0.1 MB in a tick on. A region, such as a `generate`
+or a definition, says what all in it takes. The more of the time of a tick that is, the more it stands out: from 1 % on
+green, from 5 % yellow, from 20 % red. Beside the button stands what the whole tick takes. Whoever rests the mouse on a
+node sees all its times with their part of the tick, the data in a second, and what goes to the graphics card and back.
+The program measures only while this is on; at first it is off. An assistant sees the same over MCP
+(`../README.md`, "For a language model").
+
 In an open `Timeline` one takes a Key, a Clip, a loop or a marker with the mouse and moves it along the scale, a Key
 also up and down by its value, where that is a number in the text. The end of a Clip that has one of its own, and
 either end of a loop, move by themselves. So does the beginning of a Clip, whose picture or sound stays where it is at
