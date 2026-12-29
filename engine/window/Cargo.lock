@@ -906,11 +906,13 @@ version = "0.0.0"
 dependencies = [
  "cpal",
  "fugator",
+ "harfrust",
  "image",
  "midir",
  "moxcms",
  "nokhwa",
  "rust_h264",
+ "skrifa",
  "symphonia",
 ]
 

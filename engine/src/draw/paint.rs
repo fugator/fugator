@@ -5,7 +5,7 @@
 use std::ops::Range;
 
 use super::edge::Polygon;
-use super::letters::Letters;
+use super::letters::{Letters, Seen};
 use super::stroke::Stroke;
 use super::triangle::{Plane, Triangle};
 use super::tube::Tube;
@@ -108,6 +108,13 @@ impl Band {
         let [across, down] = self.reached(rays, letters);
         let mut there = vec![0; across.len() * down.len()];
         for seen in &letters.seen {
+            let seen = match seen {
+                Seen::Box(seen) => seen,
+                Seen::Picture(seen) => {
+                    seen.cover(rays, [&across, &down], self.wanted, &mut there);
+                    continue;
+                }
+            };
             let [columns, rows] = seen.reach(rays);
             for row in shared(&rows, &down) {
                 for column in columns.clone() {
@@ -229,7 +236,14 @@ impl Band {
             Shape::Letters(letters) => {
                 let [across, down] = self.reached(rays, letters);
                 let texels = 1 + across.len() * down.len();
-                let work = letters.seen.iter().map(of_a_polygon);
+                let work = letters.seen.iter().map(|seen| match seen {
+                    Seen::Box(seen) => of_a_polygon(seen),
+                    Seen::Picture(seen) => {
+                        let [columns, rows] = seen.reach(rays);
+                        let rows = shared(&rows, &self.rows).len();
+                        1 + 2 * columns.len() * rows + STEPS_OF_AN_EDGE * seen.passes(rays, rows)
+                    }
+                });
                 work.fold(texels, usize::saturating_add)
             }
             Shape::Strokes(strokes) => {
@@ -290,7 +304,7 @@ fn each(mut bits: u32) -> impl Iterator<Item = u32> {
 }
 
 /// What two ranges have in common.
-fn shared(a: &Range<usize>, b: &Range<usize>) -> Range<usize> {
+pub(super) fn shared(a: &Range<usize>, b: &Range<usize>) -> Range<usize> {
     a.start.max(b.start)..a.end.min(b.end)
 }
 
@@ -359,6 +373,9 @@ pub(crate) fn least(depths: &[f32; PROBES]) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::super::curve::Point;
+    use super::super::edge::Polygon;
+    use super::super::letters::{Letters, Seen};
+    use super::super::outline::Region;
     use super::super::view::Camera;
     use super::*;
 
@@ -542,5 +559,57 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// LETTER-36, LETTER-37: a picture covers a probe that its contours go around, as triangles of all their edges tell,
+    /// also where it lies on one of them.
+    #[test]
+    fn a_picture_covers_the_probes_that_its_contours_go_around() {
+        let mut chance = Chance(17);
+        let mut covered = [0; 2];
+        for n in 0..400 {
+            let rays = Rays::new(View::CANVAS, SIDES[0], SIDES[1]);
+            let place = |texel, probe| rays.place(texel, probe);
+            // In each second one the corners have the places of probes, so that many lie on an edge.
+            let on_a_probe = |[x, y]: [f32; 2]| {
+                let texel = [x, y].map(|at| at.clamp(0.0, 0.99));
+                let texel = [0, 1].map(|k| (texel[k] * SIDES[k] as f32) as usize);
+                place(texel, texel[0] % PROBES)
+            };
+            let mut corner = || {
+                let at = [(); 2].map(|()| chance.within(-0.3, 1.3));
+                if n % 2 == 0 { at } else { on_a_probe(at) }
+            };
+            let mut contour = |k: usize| (0..k).map(|_| corner()).collect::<Vec<_>>();
+            let contours = [contour(3 + n % 7), contour(4), contour(n % 4)];
+            let turns = |at: [f32; 2]| -> i32 {
+                let fans = contours.iter().filter(|contour| contour.len() > 2);
+                let triangles = fans.flat_map(|contour| {
+                    let sides = contour[1..].windows(2);
+                    sides.map(|side| [contour[0], side[0], side[1]])
+                });
+                let turns = triangles.map(|[a, b, c]| {
+                    let [[ax, ay], [bx, by], [cx, cy]] = [a, b, c].map(|of| of.map(f64::from));
+                    let area = (bx - ax) * (cy - ay) - (cx - ax) * (by - ay);
+                    let is_inside = Polygon::new(&[a, b, c]).covers(at);
+                    i32::from(is_inside) * if area > 0.0 { 1 } else { -1 }
+                });
+                turns.sum()
+            };
+            let inside: Vec<bool> = probes()
+                .map(|(texel, probe)| turns(place(texel, probe)) != 0)
+                .collect();
+            covered[n % 2] += inside.iter().filter(|&&inside| inside).count();
+            let plane = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+            let seen = vec![Seen::Picture(Region::new(&contours))];
+            let shapes = [Shape::Letters(Letters::new(plane, seen))];
+            for rows in [1, 4, SIDES[1]] {
+                let flat = shown(&rays, &shapes, rows, None);
+                for (n, &inside) in inside.iter().enumerate() {
+                    assert_eq!(flat[n].0.is_some(), inside, "{contours:?} {n}");
+                }
+            }
+        }
+        assert!(covered.iter().all(|&count| count > 1000), "{covered:?}");
     }
 }

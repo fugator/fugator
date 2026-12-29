@@ -24,6 +24,7 @@ use crate::mode::Mode;
 use crate::module::{self, InAFile, Named};
 use crate::read::is_space;
 use crate::touch::TouchScreen;
+use crate::typeface::Face;
 
 /// The line between two files, as between two modules of a block.
 const BETWEEN: &str = "\n;; ---\n";
@@ -309,6 +310,11 @@ impl Project {
             media: media.map(MediaOf),
             ..self
         }
+    }
+
+    /// The font in which its texts are set that name none (LETTER-02), if something brings one along.
+    pub fn font(&self) -> Option<Face> {
+        self.media()?.font()
     }
 
     pub(crate) fn media(&self) -> Option<&Arc<dyn Media>> {

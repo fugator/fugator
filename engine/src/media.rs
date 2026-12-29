@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use crate::medium::{Fit, Medium, Placed};
+use crate::typeface::Face;
 
 /// How many units of show time a second has.
 pub const SECOND: i128 = crate::island::SECOND;
@@ -23,6 +24,12 @@ pub trait Media: Debug + Send + Sync {
     /// Reads what stands there, or says why it cannot. What the first tick may show is unpacked then (FILE-40). Several
     /// threads read at once.
     fn opens(&self, of: &Opening<'_>) -> Result<Opened, String>;
+
+    /// The font that it brings along for each text that names none (LETTER-02); without one the engine sets such a text in
+    /// the test font of the model, whose signs are boxes.
+    fn font(&self) -> Option<Face> {
+        None
+    }
 
     /// Opens an output for sound, or says why that is not possible.
     fn speaks(&self, of: &Output<'_>) -> Result<Box<dyn Speaker>, String>;

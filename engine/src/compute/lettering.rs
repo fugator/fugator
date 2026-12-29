@@ -13,9 +13,10 @@ use crate::Lack;
 use crate::check::BLENDS;
 use crate::column::{Column, Data, Mask, Piece};
 use crate::draw::{Blend, Kind, View};
-use crate::lettering::{ALIGN, ANCHOR, Layout, Setting, set};
+use crate::lettering::{ALIGN, ANCHOR, Fonts, Layout, Setting, set};
 use crate::library::Vector;
 use crate::scope::{Drawing, Lettering, Says, Sets};
+use crate::typeface::Faces;
 
 /// How many steps it takes to set a byte of a text: to find the clusters of it, and where they stand.
 const STEPS_OF_A_BYTE: usize = 24;
@@ -39,7 +40,7 @@ impl Walk<'_, '_, '_> {
         of: &Lettering,
         active: Mask,
     ) -> Result<Column, &'static str> {
-        self.asks_for_the_font(id);
+        let fonts = self.fonts_of(id);
         let choices = of.options.iter().filter_map(|&(sets, value)| {
             let (choice, why) = sets.choice()?;
             Some((value, choice, why))
@@ -48,18 +49,22 @@ impl Walk<'_, '_, '_> {
         let empty = Rc::new(Layout::empty());
         let mut texts = vec![empty; active.len()];
         for lane in (0..active.len()).filter(|&lane| active[lane] && !fails[lane]) {
-            texts[lane] = Rc::new(self.set(instance, of, lane)?);
+            texts[lane] = Rc::new(self.set(instance, of, &fonts, lane)?);
         }
         Ok(Column::new(Data::Layout(texts), active))
     }
 
-    /// A font that the program names is loaded when it waits for that (LETTER-03): the engine reads nothing in it yet.
-    pub(super) fn asks_for_the_font(&self, id: usize) {
-        if let Some(&Some(font)) = self.scoped.fonts.get(&id)
-            && self.turn.content(self.scoped, font).is_none()
-        {
-            self.turn.post.asked.borrow_mut().insert(font);
-        }
+    /// The fonts for the text of this call. One that the program names is loaded when it waits for that, and until then
+    /// the one that is brought along stands in its place (LETTER-03). A recording says only that one is there.
+    pub(super) fn fonts_of(&self, id: usize) -> Fonts {
+        let named = self.scoped.fonts.get(&id).copied().flatten();
+        let content = named.and_then(|font| Some((font, self.content_of(font)?)));
+        let Faces { brought, read } = &self.scoped.faces;
+        let named = content.and_then(|(font, content)| {
+            let name = &self.scoped.outside.sources.devices[font].name;
+            content.face().or_else(|| read.get(name)).cloned()
+        });
+        Fonts::new(named, brought.clone())
     }
 
     /// The text in this lane.
@@ -67,6 +72,7 @@ impl Walk<'_, '_, '_> {
         &mut self,
         instance: usize,
         of: &Lettering,
+        fonts: &Fonts,
         lane: usize,
     ) -> Result<Layout, &'static str> {
         let string = |node: usize| match &self.computed((instance, node)).data {
@@ -92,7 +98,7 @@ impl Walk<'_, '_, '_> {
         let text = string(of.text);
         self.more_steps(text.len().saturating_mul(STEPS_OF_A_BYTE))?;
         self.more_elements(text.len())?;
-        set(&text, setting)
+        set(&text, setting, fonts)
     }
 
     /// In which of these lanes one of the options has a keyword that it does not know: the call has no value there, and
@@ -180,15 +186,18 @@ impl Walk<'_, '_, '_> {
         let setting = setting.and_then(|setting| setting.with(ANCHOR, ":top"));
         let mut setting = setting.expect("there are these");
         setting.size = SIZE_OF_A_HUD;
-        let text = set(&text, setting)?;
+        let text = set(
+            &text,
+            setting,
+            &Fonts::new(None, self.scoped.faces.brought.clone()),
+        )?;
         let color = (None, Some(Kind::Vector(Vector::COLOR)));
         let target = Target::with_the_content(before, lane, false, &[color], Blend::Over);
         let rays = target.rays(View::CANVAS);
         let at = [FROM_THE_EDGE - rays.aspect(), 1.0 - FROM_THE_EDGE, 0.0];
         let [width, height] = text.extent;
         let field = [[-AROUND, width + AROUND], [-(height + AROUND), AROUND]];
-        let boxes = text.signs.iter().map(|sign| [sign.across, sign.up]);
-        let groups = vec![(vec![field], FIELD), (boxes.collect(), WHITE)];
-        self.paints_boxes(Texts::of_boxes(at, groups), target, rays)
+        let texts = Texts::before_a_field(at, (&text, WHITE), (field, FIELD));
+        self.paints_texts(texts, target, rays)
     }
 }

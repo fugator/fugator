@@ -317,9 +317,23 @@ at `:width`, orders the signs of each line from left to right (LETTER-25), and g
 rounded once from what is exact (LETTER-63). `draw-text`, `text` and `hud` draw such boxes like `draw`, each text in a
 plane of the world of its own, seen by the camera, and a probe that several signs of one text cover mixes once
 (LETTER-38). A `Layout` is a value like others: lists, records, cells and ports hold it, and it is the same as another
-where its bits are (STATE-06). How wide a sign is and what one sees of it only the font says (LETTER-19, LETTER-24), and
-the engine has no real one yet: it sets every text with that of the model, whose signs are filled boxes. A `Font` it
-reads as far as to say whether it is there and whether it is one (LETTER-03), and no text looks different with it.
+where its bits are (STATE-06). How wide a sign is, how it joins those beside it and what one sees of it only the font says
+(LETTER-19, LETTER-24). The engine asks it through `Typeface` (`src/typeface.rs`), and what reads one out of a file
+stands in [media/](media/README.md) with [ADR-0179](../docs/decisions/ADR-0179.md): the font of a `Font`, and Inter, which
+holds where a text names none, where its file is no font or not there yet, and for each sign that it does not have
+(LETTER-02 to LETTER-05); a font that was read stays when what comes later cannot be read, as every content does
+(FILE-43). The command `fugator` of this folder has neither and sets every text with the font of the model, whose signs
+are filled boxes. A line that ends where it would be wider than `:width` is set again as far as it goes, as its last
+signs may join otherwise than with those behind them.
+
+The curves of a picture are drawn as lines (`src/draw/flat.rs`), as many as it takes for how large one sees that sign:
+what is drawn lies beside the contours of the font by an eighth of a texel at most, half of the way between two probes,
+as long as no curve of it is some hundred thousand texels long. For a text that leads away from the camera it can be
+half as much again at the edge of a view of 60 degrees, and more than three times as much at one of 120. A sign that
+lies wholly beside what one sees has no corners, so that a long text may pass right by the camera. Where the corners of
+a drawing would take more than half of the elements that the tick may still have, as in a font with thousands of them in
+each sign, they lie twice as far beside the contours, and so on up to two texels; only then the tick stops at one of the
+limits below.
 
 **Animations.** `anim`, `anim-at` and `fit-anim` (`81-animation`) are curves over the time: a key is mixed from
 four like a vertex, and only how far a time lies between two keys comes from the whole numbers of the times,
@@ -663,7 +677,7 @@ A short program can ask for more than any computer does, so there are limits (AD
 | Reason | Where |
 | --- | --- |
 | `more instances than the engine counts` | more than 4096 instances of calls in a tick, or 4 194 304 places in their columns |
-| `more elements than the engine counts` | the lists and pools of a tick get more than 16 777 216 elements together, or the value of `main` holds as many once it is written out, texts counted by their bytes; what `str`, `format`, `split` and the others that make a text read counts as well, an `Int` as 12 bytes and a `Float` as 49, and so do the texts that an `Id` or an event holds |
+| `more elements than the engine counts` | the lists and pools of a tick, and what a drawing holds on the way, such as the corners of the letters that one sees, get more than 16 777 216 elements together, or the value of `main` holds as many once it is written out, texts counted by their bytes; what `str`, `format`, `split` and the others that make a text read counts as well, an `Int` as 12 bytes and a `Float` as 49, and so do the texts that an `Id` or an event holds |
 | `larger values than the engine counts` | a value made of more than 65 536 plain ones, or with values in one another more than 512 deep; a tick that makes or compares values of more than 4 194 304 parts together |
 | `more steps than the engine counts` | more than 4 294 967 296 steps in a tick |
 | `larger sizes than the engine counts` | a size of reference with a side beyond 2^24, times a `Float`, a raster of more than 33 554 432 texels, or rasters of more than 134 217 728 in a tick, where one with more than the four numbers of a colour counts for as many as they fill |
@@ -742,6 +756,9 @@ src/compute/          one tick: a column for each expression, the instances of t
 src/kernel.rs         a kernel, and what a device has to do that computes one and may keep what comes of it
 src/draw/             drawing as computing with numbers: the camera, triangles, curves, tubes, the probes
                       they cover, how values mix there, and fit-curve
+src/typeface.rs       what a font says of a text: its measures, its pictures, and how they join
+src/lettering.rs      a text that is set; in lettering/ which font has a sign, the order of the signs of a line, and
+                      places that are rounded once
 src/shelf.rs          values that come one after another and all stay, such as the versions of a program
 src/reading.rs        which texels a `texel` or a `sample` reads, and how they are mixed
 src/arithmetic.rs     Int in 32 bits, wrapping, and the way from a Float to one
@@ -889,8 +906,8 @@ Beside them:
   `readbacks.rs` what a `readback` waits for.
 - `compute/vertex.rs` makes numbers of vertices, `compute/triangles.rs`, `compute/strokes.rs` and `compute/texts.rs`
   what `src/draw/` covers of them, and `compute/target.rs` holds the raster that is painted.
-- `src/lettering.rs` sets a text without knowing of anything else, with `src/lettering/order.rs` for the order of its
-  signs from left to right.
+- `src/lettering.rs` sets a text without knowing of anything else but its fonts, with `src/lettering/order.rs` for the
+  order of its signs from left to right; `src/draw/outline.rs` covers what the contours of a picture go around.
 - `compute/kernel.rs` builds kernels, with loops and lists in `compute/loops.rs`, what comes from outside in
   `compute/outside.rs`, the elements of a pool and their state in `compute/pooled.rs` and what all texels share
   in `compute/same.rs`, and what orders records and enums in `compute/ordered.rs`; `compute/held.rs` says what a
