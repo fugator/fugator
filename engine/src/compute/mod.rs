@@ -61,6 +61,7 @@
 mod animation;
 mod blocks;
 mod branch;
+mod bytes;
 mod cells;
 mod civil;
 mod collections;

@@ -12,6 +12,8 @@
 //! There is no mask `valid`: no value among these parts can be missing. A hole comes with the box
 //! `holes` and would bring it.
 
+mod bytes;
+
 use std::borrow::Cow;
 use std::cell::{OnceCell, RefCell};
 use std::cmp::Ordering;

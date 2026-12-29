@@ -467,6 +467,7 @@ fn performed_with(
         ticks: Some(20),
         lines,
         writes: false,
+        confirm: false,
         changes: Some(&changes),
     };
     let mut then = then.into_iter();

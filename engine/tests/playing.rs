@@ -406,6 +406,7 @@ fn performed(
         ticks: Some(ticks),
         lines: &receive,
         writes: false,
+        confirm: false,
         changes: None,
     };
     let mut told = Vec::new();
@@ -550,6 +551,7 @@ fn a_performance_ends_with_a_problem() {
         ticks: Some(3),
         lines: &lines,
         writes: false,
+        confirm: false,
         changes: None,
     };
     let picture = project("(generate (rel 1.0) (fn [p] p.uv.x))");
