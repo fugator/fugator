@@ -56,7 +56,7 @@ pub(super) fn name_of_a_definition(text: &str) -> Result<&str, Refusal> {
 
 /// The name that a form on the top level gives something, and whether it is that of a definition
 /// (REC-14) or of an island or a declaration (MOD-15).
-fn declared<'t>(tree: &Tree<'t>, top: usize) -> Option<(bool, &'t str)> {
+pub(crate) fn declared<'t>(tree: &Tree<'t>, top: usize) -> Option<(bool, &'t str)> {
     let head = tree.head(top)?;
     let defines =
         defines_an_operator(head) || matches!(head, "defrecord" | "defenum" | "definterface");

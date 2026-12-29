@@ -1742,7 +1742,8 @@ wires and places as data. Without it the page goes to standard output.
   (PURE-51), and each effect has its number in the order of its definition or island (EFFECT-14). Of an
   operator that is called by a name from a `let` or a parameter it says none of this.
 - It says what a hand can do there, for whoever shows it, such as the window: which end of a wire lies at a point
-  and where one can let go of it (`src/graph/touch.rs`), what of the text that changes (`src/graph/hand.rs`), and
+  and where one can let go of it (`src/graph/touch.rs`), what of the text that changes (`src/graph/hand.rs`), which value or
+  name one can type anew at a point, and where the field for it stands (`src/graph/typed.rs`), and
   which node of the graph after a gesture is which of the one before (`src/graph/same.rs`), so that each stays where
   someone has put it. A wire goes in where its value is seen, in the region where it is computed or one within
   that. It goes in nowhere at the names that a `states`, or a node that stands as its text, reads in several places.

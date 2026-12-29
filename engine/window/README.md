@@ -157,6 +157,13 @@ of a node goes on to where the node was read. A definition or a declaration goes
 it any more, else the line below says what is read. In an open `states` or `Timeline` the keys take away only the part
 that is chosen there, and the node itself once one has chosen it by its head.
 
+Two clicks on a value in a node, on an open input `_`, or on a node that is itself a value open a field over it, in which
+one types something else: a number, a name, or a whole expression. It goes into the text with Enter, or as soon as one
+presses something else, and Escape leaves it as it was; a field that one leaves empty gives a hole. What is no
+expression is red, and nothing is written. In the same way two clicks on the name of a node, or on the head of a
+definition, an island or a declaration, open a field for another name, which then stands wherever the program reads it.
+What goes over several lines is typed in the text, and so is all that stands in a declaration.
+
 One draws a wire from a pin to another one, in either direction, or lets go of it on a value that stands in a node, or
 on the node itself, where it goes to the first input that is open or is one more, as with `+`. Where a wire goes in
 already one takes that off, and lets go of it at another end, or where it goes in nowhere, so that a hole `_` stays.
@@ -480,7 +487,7 @@ In the text: changing several places at once, and pasting what comes from anothe
 point (`ball.pos`) leads to what the name before it means, as only types say of which record it is; for that reason a field
 that the program reads in this way gets no other name. One step back goes only up to the last change that came from outside.
 
-In the graph: typing the values of a node and any name. In the list of nodes: effects such as `send` and
+In the graph: typing what a declaration holds, and the names of parameters. In the list of nodes: effects such as `send` and
 `output`, forms with branches or names of their own such as `match`, `cond` and `let`, a node into a wire through the
 edge of a region, and the first node of a file that has none. Of a program that the engine does not know as a whole the
 list holds everything, also for a wire. Beside the graph painting with mouse or pen, a log that is kept in a file, a

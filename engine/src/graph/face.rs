@@ -18,9 +18,11 @@ use super::{Entry, Inside, Kind, Node};
 /// How high a line of the head and one of the small words is.
 pub(super) const LINE: f64 = 18.0;
 pub(super) const SMALL_LINE: f64 = 14.0;
+/// How far down the first line of a node reaches.
+pub(super) const FIRST: f64 = 4.0 + LINE;
 
 /// From the edge of a node to its words, and between two of them.
-const EDGE: f64 = 10.0;
+pub(super) const EDGE: f64 = 10.0;
 const APART: f64 = 12.0;
 /// From the words to the diagram below them.
 const BEFORE: f64 = 6.0;
@@ -77,6 +79,8 @@ pub(super) struct Face {
     /// Where what stands at each input lies, so that one can let go of a wire over it; none for the inputs that have
     /// a name inside a region.
     pub slots: Vec<Option<Rect>>,
+    /// The row of its names, from the first letter on.
+    pub named: Option<Rect>,
     /// What is seen in it, if it is open, with its place.
     pub shown: Option<(Point, Shown)>,
     /// The row in which a `states` says what it holds, below everything else of its node.
@@ -258,11 +262,16 @@ pub(super) fn of(node: &Node) -> Face {
         line(&mut face, Role::Reads, format!("reads {reads}"));
     }
     if !node.names.is_empty() {
-        line(
-            &mut face,
-            Role::Name,
-            short(&node.names.join(", "), LONGEST_LINE),
-        );
+        let names = short(&node.names.join(", "), LONGEST_LINE);
+        let width = small(&names);
+        let y = line(&mut face, Role::Name, names) - SMALL_LINE;
+        let (x, height) = (EDGE, SMALL_LINE);
+        face.named = Some(Rect {
+            x,
+            y,
+            width,
+            height,
+        });
     }
     if let Some(inside) = node.opens.as_ref().filter(|_| node.is_open) {
         let shown = Shown::of(inside);

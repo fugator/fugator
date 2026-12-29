@@ -40,6 +40,7 @@ pub mod snap;
 mod svg;
 pub mod timeline;
 mod touch;
+mod typed;
 mod ways;
 mod wrong;
 
@@ -51,7 +52,6 @@ use timeline::Timeline;
 pub use build::of_text;
 pub use command::draw;
 pub use data::json;
-pub use hand::rename;
 pub use layout::{Layout, Point, Rect};
 pub use live::live;
 pub use page::page;
@@ -60,6 +60,7 @@ pub use room::Opened;
 pub use same::same;
 pub use svg::svg;
 pub use touch::Loose;
+pub use typed::Field;
 pub use wrong::{Faults, Wrong, wrong};
 
 /// The graph of a text.

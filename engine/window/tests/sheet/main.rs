@@ -4,6 +4,7 @@
 mod chosen;
 mod nodes;
 mod score;
+mod typed;
 mod wires;
 
 use std::path::{Path, PathBuf};
@@ -38,6 +39,8 @@ struct Table {
     sheet: Sheet,
     area: Vec2,
     words: Vec<(String, Rect)>,
+    /// Those of the words that are red.
+    reds: Vec<String>,
     /// How many boxes and wires stand out, one with dashes as many times as it has some.
     lit: usize,
     /// The same of those that are red.
@@ -62,6 +65,7 @@ impl Table {
             sheet: Sheet::default(),
             area,
             words: Vec::new(),
+            reds: Vec::new(),
             lit: 0,
             wrong: 0,
             shapes: 0,
@@ -130,6 +134,8 @@ impl Table {
         for of in &output.shapes {
             words(&of.shape, &mut self.words);
         }
+        let reds = output.shapes.iter().filter_map(|of| red_word(&of.shape));
+        self.reds = reds.collect();
         output.drop_without_applying_deltas();
     }
 
@@ -249,6 +255,13 @@ fn words(shape: &Shape, into: &mut Vec<(String, Rect)>) {
         Shape::Vec(shapes) => shapes.iter().for_each(|of| words(of, into)),
         _ => {}
     }
+}
+
+/// A word that is red.
+fn red_word(shape: &Shape) -> Option<String> {
+    let Shape::Text(of) = shape else { return None };
+    let first = of.galley.job.sections.first()?;
+    (first.format.color == wires::red()).then(|| of.galley.text().to_string())
 }
 
 /// Whether a box or a wire has this colour.

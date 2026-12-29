@@ -6,6 +6,7 @@
 mod chosen;
 mod list;
 mod score;
+mod typed;
 mod wire;
 mod written;
 
@@ -32,7 +33,7 @@ use fugator::graph::offers::Spot;
 use fugator::graph::put::New;
 use fugator::graph::slide::Part;
 use fugator::graph::{
-    self, End, Faults, Graph, Kind, Layout, Opened, Places, Point, live, of_text, rename, same,
+    self, End, Faults, Field, Graph, Kind, Layout, Opened, Places, Point, live, of_text, same,
     wrong,
 };
 use fugator::play::{Head, Seen};
@@ -46,7 +47,8 @@ use crate::texts;
 use chosen::{Chosen, Frames};
 use list::{List, Picked};
 use score::{Slides, Spans};
-use wire::{Done, Drags, Naming, Typed, reach};
+use typed::{Typed, Typing};
+use wire::{Done, Drags, reach};
 use written::{Before, Comes, Written};
 
 /// How small and how large one makes it with the wheel, and how small it is at first: below that nobody reads its words.
@@ -144,8 +146,8 @@ pub struct Sheet {
     put_in: Option<score::Of>,
     /// The gesture behind which the graph is not laid out yet.
     gesture: Option<Arc<Gesture>>,
-    /// The name that one can type for the node that has just got one.
-    naming: Option<Naming>,
+    /// What one types anew, such as the name of a node that has just got one.
+    typing: Option<Typing>,
     /// The list from which one takes a new node.
     list: Option<List>,
     /// Why the last gesture is none, until one presses something.
@@ -622,7 +624,7 @@ impl Sheet {
 
     /// The text of the graph has become another one than that of the last gesture.
     fn is_another(&mut self) {
-        (self.gesture, self.naming, self.drags) = (None, None, None);
+        (self.gesture, self.typing, self.drags) = (None, None, None);
         (self.slides, self.spans, self.put_in) = (None, None, None);
         self.lays_out();
     }
@@ -1001,7 +1003,7 @@ impl Sheet {
         // Of two names the last is that of the new node, if there is one.
         let is_one = puts.is_some() || change.named.len() == 1;
         let named = change.named.last().filter(|_| is_one);
-        self.naming = named.map(|at| Naming::of(&change.text, at.clone()));
+        self.typing = named.map(|at| Typing::of(&change.text, Field::Name(at.clone())));
         let places = self.places.clone();
         // All that lies in the region stays where one sees it, and the new one lies beside that.
         let beside = puts.and_then(|(region, at)| Some((drawn.near(region, at)?, at)));
@@ -1065,7 +1067,7 @@ impl Sheet {
         else {
             return;
         };
-        self.naming = None;
+        self.typing = None;
         let Some((before, open)) = text else {
             // One sees the node go back, and not all others go away from it.
             self.stays = stays;
@@ -1316,9 +1318,9 @@ impl Sheet {
         let begins = hand.drag_started_by(PointerButton::Primary);
         let from = pressed.filter(|_| begins);
         let from = from.map(|at| on_the_sheet(before, at));
-        if begins && self.naming.as_ref().is_some_and(Naming::is_new) {
+        if begins && self.typing.as_ref().is_some_and(Typing::is_new) {
             // One has gone on before the tool could ask for a name.
-            self.naming = None;
+            self.typing = None;
         }
         if ui.input(|input| input.pointer.primary_pressed()) {
             // The graph can be another one before the hand has moved far enough to drag it.
@@ -1394,6 +1396,7 @@ impl Sheet {
         let clicked = at.filter(|_| hand.clicked());
         let mut puts_in = None;
         let mut turns = None;
+        let mut field = None;
         let opener = clicked.and_then(|at| drawn.opener_at(on_the_sheet(view, at)));
         let opens = opener.map(|node| drawn.names[node].clone());
         if let Some(at) = clicked.filter(|_| opens.is_none()) {
@@ -1424,14 +1427,17 @@ impl Sheet {
                 let ground = drawn.graph.ground_at(seen, point(at));
                 let is_beside = !drawn.reaches(at);
                 let spot = wire.map(Spot::Before).or(ground.map(Spot::Free));
+                field = drawn.field_at(at).filter(|_| is_ready);
                 let is_through =
                     matches!(spot, Some(Spot::Before(end)) if !drawn.graph.takes_a_node(end));
-                if is_through {
+                if field.is_some() {
+                    self.list = None;
+                } else if is_through {
                     self.refused = Some(THROUGH.to_string());
                 } else if let Some(spot) = spot.filter(|_| is_ready) {
                     let size = self.size.unwrap_or(Size::Unknown);
                     self.list = Some(List::of(drawn, size, spot, at, None));
-                    (self.chosen, self.naming) = (None, None);
+                    (self.chosen, self.typing) = (None, None);
                 } else if is_beside {
                     self.fits = Fits::Whole;
                 }
@@ -1527,15 +1533,19 @@ impl Sheet {
             }
             _ => Picked::Not,
         };
-        let typed = match &mut self.naming {
-            Some(naming) if is_ready => drawn.named(naming, &brush, ui),
+        let typed = match &mut self.typing {
+            Some(typing) if is_ready => drawn.typed(typing, &brush, ui),
             _ => Typed::Not,
         };
-        self.is_named(typed);
+        self.is_typed(typed);
         self.is_picked(picked);
         self.lets_go(&hand, ui);
         if let Some(new) = puts_in {
             self.puts_in(new);
+            ui.ctx().request_repaint();
+        }
+        if let Some(field) = field {
+            self.has_a_field(field);
             ui.ctx().request_repaint();
         }
         if let Some(key) = turns {
@@ -1559,30 +1569,6 @@ impl Sheet {
                 ui.ctx().request_repaint();
             }
             _ => {}
-        }
-    }
-
-    /// The node that has just got a name is called as one has typed it.
-    fn is_named(&mut self, typed: Typed) {
-        let (name, is_entered) = match typed {
-            Typed::Not => return,
-            Typed::Nothing => {
-                self.naming = None;
-                return;
-            }
-            Typed::Name { name, is_entered } => (name, is_entered),
-        };
-        let (Some(mut naming), Some(Ok(drawn))) = (self.naming.take(), &self.drawn) else {
-            return;
-        };
-        let node = drawn.named_at(&naming.at);
-        let change = rename(drawn.project.written(), &naming.at, &name);
-        let is_none = change.is_err();
-        self.changes(change, node);
-        if is_none && is_entered {
-            // One has it under the hand to type another one.
-            naming.again();
-            self.naming = Some(naming);
         }
     }
 
@@ -1792,15 +1778,6 @@ impl Drawn {
     fn named_at(&self, at: &Range<usize>) -> Option<usize> {
         let mut nodes = self.graph.nodes.iter();
         nodes.position(|of| of.named_at.contains(at))
-    }
-
-    /// Shows the field for the name of a node, where that is there.
-    fn named(&self, naming: &mut Naming, brush: &Brush, ui: &mut Ui) -> Typed {
-        let Some(node) = self.named_at(&naming.at) else {
-            return Typed::Nothing;
-        };
-        let at = brush.rect(&self.layout.seen.boxes[node]);
-        naming.shows(self.project.written(), at, brush.view.scale, ui)
     }
 
     /// Puts what one has let go where it lies, one after the other, and gives the places then.
