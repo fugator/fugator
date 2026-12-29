@@ -1,6 +1,5 @@
 //! A device that wgpu finds, and kernels run on it.
 
-use std::any::Any;
 use std::collections::HashMap;
 use std::panic::resume_unwind;
 use std::pin::pin;
@@ -11,34 +10,24 @@ use std::thread::{self, JoinHandle, Thread};
 
 use fugator::Texels;
 use fugator::drawing::{Drawing, FOR_THE_DEVICE};
-use fugator::kernel::{
-    self, Channel, Computed, Device, Given, Kept, Outside, Raster, Refusal, Slice, There,
-};
-use wgpu::BufferUsages;
+use fugator::kernel::{self, Computed, Device, Given, Kept, Outside, Raster, Refusal, Slice};
 
-use crate::came;
-use crate::card::{Card, Lent, OnTheCard, Travelled, lanes_of, texels_of};
+use crate::card::{Card, Travelled};
 use crate::kernel::{Kernel, bits};
 use crate::lanes::{Kind, Lanes};
+use crate::pass::{Pass, Results, refused, slice_of};
+use crate::shared::Host;
+use crate::trial::tried;
 use crate::wgsl::{self, IN_THE_TABLE, LARGEST_SIDE, WORKGROUP};
-
-/// How many shaders are kept, so that a kernel that comes again in the next tick is not compiled
-/// again. At more, all are forgotten: whoever changes a program leaves many behind.
-const MOST_PIPELINES: usize = 256;
 
 /// A GPU that is ready to compute.
 pub struct Gpu {
     card: Arc<Card>,
     info: wgpu::AdapterInfo,
-    /// How the buffers of every kernel lie, and the shaders so far, each by its text.
-    layout: wgpu::BindGroupLayout,
-    pipelines: HashMap<String, wgpu::ComputePipeline>,
     /// The one that a thread compiles for a drawing, beside the work.
     begun: Option<Begun>,
     /// Whether a drawing waits for its shader.
     waits: bool,
-    /// What makes words of a channel of a picture that came from outside, once there was one.
-    unpacks: Option<wgpu::ComputePipeline>,
 }
 
 /// A shader that a thread compiles.
@@ -56,28 +45,10 @@ impl Drop for Gpu {
     }
 }
 
-/// What one pass computes.
-struct Pass<'a> {
-    shader: String,
-    /// The first words that the shader is given, of which the first two are 0.
-    given: &'a [u32],
-    /// The rasters among the words behind them, each with the first word where it goes.
-    rasters: &'a [(Slice<'a>, usize)],
-    /// How many workgroups compute it.
-    groups: usize,
-    lanes: usize,
-    /// The types of the words that it gives for each lane: the first of all lanes come first.
-    results: &'a [Kind],
-    /// How many words it says for all lanes together, which it finds as 0.
-    together: usize,
-    /// Whether the results stay on the device.
-    stay: bool,
-}
-
 /// Why the GPU did not compute.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
-    /// The adapter gives no device, for the reason it names.
+    /// The adapter gives no device, or one that no program can compute on, for this reason.
     NoDevice(String),
     /// There are more lanes, or more inputs over them, than one pass on this device takes.
     TooLarge,
@@ -97,12 +68,29 @@ impl Gpu {
     /// processor, and one made of software only where no other gives a device; or why there is none. It
     /// tells of each GPU that it passes over, as that one gives no device, by its name and the reason.
     pub fn best(passed_over: impl FnMut(&str)) -> Result<Gpu, String> {
-        let adapters = adapters();
+        Gpu::best_of(adapters(), Gpu::on, passed_over)
+    }
+
+    /// The same one, on a device that the windows of this program have too, which show its pictures from where they lie.
+    pub fn best_to_show(passed_over: impl FnMut(&str)) -> Result<Gpu, String> {
+        let host = Host::now();
+        let on = |adapter: &wgpu::Adapter| {
+            let device = host.opens(adapter).map_err(Error::NoDevice)?;
+            Gpu::of(Card::beside(device), adapter)
+        };
+        Gpu::best_of(host.adapters(), on, passed_over)
+    }
+
+    fn best_of(
+        adapters: Vec<wgpu::Adapter>,
+        on: impl Fn(&wgpu::Adapter) -> Result<Gpu, Error>,
+        passed_over: impl FnMut(&str),
+    ) -> Result<Gpu, String> {
         let why = match adapters.is_empty() {
             true => "wgpu finds no GPU on this computer",
             false => "no GPU of this computer gives a device",
         };
-        let on = |adapter: &wgpu::Adapter| match Gpu::on(adapter) {
+        let on = |adapter: &wgpu::Adapter| match on(adapter) {
             Ok(gpu) => Ok(gpu),
             Err(Error::NoDevice(reason)) => Err(reason),
             Err(Error::TooLarge | Error::Lost(_)) => unreachable!("nothing was computed yet"),
@@ -116,29 +104,18 @@ impl Gpu {
             ..Default::default()
         }))
         .map_err(|reason| Error::NoDevice(reason.to_string()))?;
-        let buffer = |binding, read_only| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::COMPUTE,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Storage { read_only },
-                has_dynamic_offset: false,
-                min_binding_size: None,
-            },
-            count: None,
-        };
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("kernel"),
-            entries: &[buffer(0, true), buffer(1, false), buffer(2, false)],
-        });
-        Ok(Gpu {
-            card: Card::new(device, queue),
+        Gpu::of(Card::alone(device, queue), adapter)
+    }
+
+    fn of(card: Arc<Card>, adapter: &wgpu::Adapter) -> Result<Gpu, Error> {
+        let mut gpu = Gpu {
+            card,
             info: adapter.get_info(),
-            layout,
-            pipelines: HashMap::new(),
             begun: None,
             waits: false,
-            unpacks: None,
-        })
+        };
+        tried(&mut gpu).map_err(Error::NoDevice)?;
+        Ok(gpu)
     }
 
     /// The same GPU, but it draws also while its shader is not compiled yet, in place of leaving that to the CPU: for one who
@@ -158,6 +135,11 @@ impl Gpu {
         self.card.travelled()
     }
 
+    /// How many times it was given work so far.
+    pub fn handed_over(&self) -> u64 {
+        self.card.handed_over()
+    }
+
     /// The name of the device and of its driver.
     pub fn name(&self) -> String {
         let info = &self.info;
@@ -172,8 +154,6 @@ impl Gpu {
 
     /// Runs the kernel once for every lane and reads the result back. Its inputs are given in their
     /// order, with the same number of lanes each; where there is no input there is no lane.
-    ///
-    /// What comes out where a `Float` leaves the finite numbers, WGSL does not say.
     ///
     /// # Panics
     ///
@@ -199,12 +179,15 @@ impl Gpu {
             return Ok(Lanes::from_bits(kind, std::iter::empty()));
         }
         // Before anything is written down that no buffer takes.
-        if self.is_too_large(4 * lanes as u64 * inputs.len() as u64) {
+        if self
+            .card
+            .is_too_large(4 * lanes as u64 * inputs.len() as u64)
+        {
             return Err(Error::TooLarge);
         }
         let given = inputs.iter().flat_map(Lanes::bits);
         let given: Vec<u32> = [0, 0].into_iter().chain(given).collect();
-        let (results, _) = self.run(Pass {
+        let (results, _) = self.card.run(Pass {
             shader: wgsl::shader(kernel, 0),
             given: &given,
             rasters: &[],
@@ -212,6 +195,7 @@ impl Gpu {
             lanes,
             results: &[kind],
             together: 1,
+            asks: true,
             stay: false,
         })?;
         match results {
@@ -220,111 +204,16 @@ impl Gpu {
         }
     }
 
-    fn is_too_large(&self, bytes: u64) -> bool {
-        let limits = self.card.device.limits();
-        bytes > limits.max_storage_buffer_binding_size || bytes > limits.max_buffer_size
-    }
-
-    fn run(&mut self, pass: Pass<'_>) -> Result<(Results, Vec<u32>), Error> {
-        let card = Arc::clone(&self.card);
-        card.ask(|| self.pass(pass))
-    }
-
-    /// The results of a pass, and what it says for all lanes together.
-    fn pass(&mut self, pass: Pass<'_>) -> Result<(Results, Vec<u32>), Error> {
-        let Pass { lanes, results, .. } = pass;
-        let device = &self.card.device;
-        let ends = pass.rasters.iter().map(|(of, first)| first + of.len());
-        let given = 4 * ends.fold(pass.given.len(), usize::max) as u64;
-        let bytes = 4 * (lanes as u64).saturating_mul(results.len() as u64);
-        let more = 4 * (pass.together as u64 + 1);
-        let too_large = [given, bytes].map(|bytes| self.is_too_large(bytes));
-        let read_back = bytes.saturating_add(more) > device.limits().max_buffer_size;
-        let groups =
-            groups(device, pass.groups).filter(|_| !read_back && !too_large.contains(&true));
-        let (across, down) = groups.ok_or(Error::TooLarge)?;
-        let mut work = device.create_command_encoder(&Default::default());
-        let to_read = BufferUsages::STORAGE | BufferUsages::COPY_DST;
-        let there = self.card.lend(to_read, given)?;
-        self.card.write_words(&there, pass.given);
-        for &(of, first) in pass.rasters {
-            let Slice::There(of) = of else {
-                self.card.write(&there, first, of);
-                continue;
-            };
-            let of = of.as_any().downcast_ref::<OnTheCard>();
-            let of = of.expect("others were read before");
-            let (from, to) = (4 * of.first as u64, 4 * first as u64);
-            work.copy_buffer_to_buffer(&of.result, from, &there, to, 4 * of.len as u64);
-        }
-        let computed = BufferUsages::STORAGE | BufferUsages::COPY_SRC;
-        let result = self.card.lend(computed, bytes)?;
-        let said = self.card.lend(computed | BufferUsages::COPY_DST, more)?;
-        self.card.write_words(&said, &vec![0; pass.together]);
-        // The shader counts its lanes by how much it gets.
-        let sizes = [given, bytes, more - 4];
-        let entries = [&there, &result, &said];
-        let entries = [0, 1, 2].map(|k| wgpu::BindGroupEntry {
-            binding: k as u32,
-            resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                buffer: entries[k],
-                offset: 0,
-                size: wgpu::BufferSize::new(sizes[k]),
-            }),
-        });
-        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("kernel"),
-            layout: &self.layout,
-            entries: &entries,
-        });
-        if !self.pipelines.contains_key(&pass.shader) {
-            let pipeline = compiled(device, &self.layout, &pass.shader);
-            self.has_compiled(pass.shader.clone(), pipeline);
-        }
-        let pipeline = &self.pipelines[&pass.shader];
-        {
-            let mut pass = work.begin_compute_pass(&Default::default());
-            pass.set_pipeline(pipeline);
-            pass.set_bind_group(0, &group, &[]);
-            pass.dispatch_workgroups(across, down, 1);
-        }
-        let of_all =
-            |words: &[[u8; 4]]| words.iter().map(|&word| u32::from_le_bytes(word)).collect();
-        if pass.stay {
-            let said = self
-                .card
-                .answer(work, &[(&said, 0, pass.together)], of_all)?;
-            let result = Rc::new(result);
-            let results = results.iter().enumerate().map(|(k, &kind)| OnTheCard {
-                result: Rc::clone(&result),
-                first: k * lanes,
-                len: lanes,
-                kind,
-            });
-            return Ok((Results::There(results.collect()), said));
-        }
-        let words = lanes * results.len();
-        let from = [(&*result, 0, words), (&*said, 0, pass.together)];
-        self.card.answer(work, &from, |all| {
-            let (words, said) = all.split_at(words);
-            let results = results.iter().zip(words.chunks(lanes));
-            let results = results.map(|(&kind, words)| lanes_of(kind, words));
-            (Results::Here(results.collect()), of_all(said))
-        })
-    }
-
     /// Computes with other shaders in the place of those that it has compiled.
     #[cfg(test)]
     pub(crate) fn takes_instead(&mut self, other: impl Fn(&str) -> String) {
-        for (shader, pipeline) in &mut self.pipelines {
-            *pipeline = compiled(&self.card.device, &self.layout, &other(shader));
-        }
+        self.card.takes_instead(other);
     }
 
     /// The words that a shader gives for so many lanes, each a `Float`.
     #[cfg(test)]
     pub(crate) fn numbers(&mut self, shader: String, given: &[u32], lanes: usize) -> Vec<f32> {
-        let passed = self.run(Pass {
+        let passed = self.card.run(Pass {
             shader,
             given,
             rasters: &[],
@@ -332,6 +221,7 @@ impl Gpu {
             lanes,
             results: &[Kind::Float],
             together: 1,
+            asks: true,
             stay: false,
         });
         let (results, _) = passed.expect("the GPU computes them");
@@ -341,18 +231,11 @@ impl Gpu {
         }
     }
 
-    fn has_compiled(&mut self, shader: String, pipeline: wgpu::ComputePipeline) {
-        if self.pipelines.len() >= MOST_PIPELINES {
-            self.pipelines.clear();
-        }
-        self.pipelines.insert(shader, pipeline);
-    }
-
     /// Whether the shader of a drawing may run now. If it is not compiled, a thread begins with it, once it has none before
     /// it: the compiler of Direct3D 12 can take seconds, in which no tick may stand still. One that the CPU cannot draw
     /// meanwhile is waited for.
     fn has_ready(&mut self, shader: &str, is_light: impl FnOnce() -> bool) -> Result<bool, Error> {
-        let is_there = self.pipelines.contains_key(shader);
+        let is_there = self.card.knows(shader);
         let must = self.waits || !is_there && !is_light();
         // Nobody compiles the same twice.
         let is_done =
@@ -362,16 +245,16 @@ impl Gpu {
                 .thread
                 .join()
                 .unwrap_or_else(|fault| resume_unwind(fault))?;
-            self.has_compiled(begun.shader, pipeline);
+            self.card.has_compiled(begun.shader, pipeline);
         }
-        if must || self.pipelines.contains_key(shader) {
+        if must || self.card.knows(shader) {
             return Ok(true);
         }
         if self.begun.is_none() {
-            let (card, layout) = (Arc::clone(&self.card), self.layout.clone());
+            let card = Arc::clone(&self.card);
             let shader = shader.to_string();
             let text = shader.clone();
-            let work = move || card.ask(|| Ok(compiled(&card.device, &layout, &text)));
+            let work = move || card.ask_beside(|| Ok(card.compiled(&text)));
             let thread = thread::Builder::new().spawn(work);
             // Without a thread it is compiled where it is needed.
             let Ok(thread) = thread else {
@@ -399,7 +282,10 @@ impl Gpu {
         // lie in one buffer, one that is there twice only once.
         let lanes = usize::try_from(lanes).map_err(|_| Refusal::TooLarge)?;
         let (_, words) = one_after_another(outside.rasters);
-        if self.is_too_large((lanes.max(words) as u64).saturating_mul(4)) {
+        if self
+            .card
+            .is_too_large((lanes.max(words) as u64).saturating_mul(4))
+        {
             return Err(Refusal::TooLarge);
         }
         let of = Kernel::of_a_raster(kernel, outside);
@@ -407,13 +293,13 @@ impl Gpu {
         given.extend(of_three(sides));
         given.extend(outside.values.iter().map(|&value| bits(value)));
         let mut rasters = laid_out(outside.rasters, 0, &mut given)?;
-        let brought = self.brought(&rasters)?;
+        let brought = self.card.brought(&rasters)?;
         for (place, texels) in &brought {
             rasters[*place].0 = slice_of(texels);
         }
         let shader = wgsl::shader(&of, outside.values.len());
         let results = of.results().into_iter().map(|(_, kind)| kind);
-        let passed = self.run(Pass {
+        let passed = self.card.run(Pass {
             shader,
             given: &given,
             rasters: &rasters,
@@ -421,13 +307,11 @@ impl Gpu {
             lanes,
             results: &results.collect::<Vec<_>>(),
             together: 1 + of.asks().len(),
+            asks: !stay || !of.asks().is_empty(),
             stay,
         });
         let (results, said) = passed.map_err(refused)?;
-        let needed = said[1..].iter().map(|&said| said != 0).collect();
-        if said[0] != 0 {
-            return Err(Refusal::NotFinite(needed));
-        }
+        let needed = said.iter().skip(1).map(|&said| said != 0).collect();
         let texels = results.computed();
         Ok(Kept { texels, needed })
     }
@@ -441,7 +325,7 @@ impl Gpu {
         let kinds = kinds.flat_map(|field| vec![field.kind(); field.parts()]);
         let depths = drawing.has_depths().then_some(Kind::Float);
         let kinds: Vec<Kind> = kinds.chain(depths).collect();
-        if self.is_too_large((lanes * 4 * kinds.len()) as u64) {
+        if self.card.is_too_large((lanes * 4 * kinds.len()) as u64) {
             return Err(Refusal::TooLarge);
         }
         let read = drawing.fragment.iter();
@@ -485,11 +369,11 @@ impl Gpu {
             sheet.words.len() + rasters.len() * lanes,
         ));
         rasters.extend(others);
-        let brought = self.brought(&rasters)?;
+        let brought = self.card.brought(&rasters)?;
         for (place, texels) in &brought {
             rasters[*place].0 = slice_of(texels);
         }
-        let passed = self.run(Pass {
+        let passed = self.card.run(Pass {
             shader,
             given: &sheet.words,
             rasters: &rasters,
@@ -497,109 +381,15 @@ impl Gpu {
             lanes,
             results: &kinds,
             together: 1,
+            // Where it says that the CPU has to draw, that comes now.
+            asks: true,
             stay: true,
         });
         let (results, said) = passed.map_err(refused)?;
         match said[0] {
             0 => Ok(results.computed()),
-            _ => Err(Refusal::NotFinite(Vec::new())),
+            _ => Err(Refusal::NotFinite),
         }
-    }
-
-    /// The texels of those rasters that lie on another device or have come from outside, each with its place among these.
-    fn brought(
-        &mut self,
-        rasters: &[(Slice<'_>, usize)],
-    ) -> Result<Vec<(usize, Computed)>, Refusal> {
-        let mut brought = Vec::new();
-        for (place, (of, _)) in rasters.iter().enumerate() {
-            let Slice::There(of) = of else {
-                continue;
-            };
-            let known = of.as_any().downcast_ref::<OnTheCard>();
-            if known.is_some_and(|known| known.is_on(&self.card)) {
-                continue;
-            }
-            let texels = match of.as_any().downcast_ref::<Channel>() {
-                Some(channel) => Computed::There(Rc::new(self.of_a_picture(channel)?)),
-                None => Computed::Here(of.read().map_err(Refusal::Lost)?),
-            };
-            brought.push((place, texels));
-        }
-        Ok(brought)
-    }
-
-    /// A channel of a picture that came from outside, on this card. It goes there once, as it came, for all kernels that
-    /// read it.
-    fn of_a_picture(&mut self, channel: &Channel) -> Result<OnTheCard, Refusal> {
-        let kept = channel.kept().and_then(|kept| kept.downcast::<Lent>().ok());
-        let result = match kept.filter(|kept| kept.is_on(&self.card)) {
-            Some(kept) => kept,
-            None => {
-                let card = Arc::clone(&self.card);
-                let made = card.ask(|| came::unpacked(&card, &mut self.unpacks, channel.halves()));
-                let made = Rc::new(made.map_err(refused)?);
-                channel.keep(Rc::clone(&made) as Rc<dyn Any>);
-                made
-            }
-        };
-        Ok(OnTheCard {
-            result,
-            first: 0,
-            len: channel.len(),
-            kind: Kind::Float,
-        })
-    }
-}
-
-/// Why a kernel is not computed.
-fn refused(error: Error) -> Refusal {
-    match error {
-        Error::Lost(why) => Refusal::Lost(why),
-        Error::TooLarge => Refusal::TooLarge,
-        Error::NoDevice(_) => unreachable!("there is one"),
-    }
-}
-
-/// How many groups of lanes are computed beside each other in each of two directions, so that there are so many groups;
-/// none where the device does not take as many.
-pub(crate) fn groups(device: &wgpu::Device, groups: usize) -> Option<(u32, u32)> {
-    let row = device.limits().max_compute_workgroups_per_dimension;
-    let groups = groups as u64;
-    let (across, down) = match groups <= row.into() {
-        true => (groups as u32, 1),
-        false => (row, groups.div_ceil(row.into())),
-    };
-    let down = u32::try_from(down).ok()?;
-    (down <= row).then_some((across, down))
-}
-
-/// What a pass gives, for each result the values of all lanes.
-enum Results {
-    Here(Vec<Lanes>),
-    There(Vec<OnTheCard>),
-}
-
-impl Results {
-    fn computed(self) -> Vec<Computed> {
-        match self {
-            Results::Here(results) => {
-                let results = results.into_iter().map(texels_of);
-                results.map(Computed::Here).collect()
-            }
-            Results::There(results) => {
-                let results = results.into_iter();
-                results.map(|of| Computed::There(Rc::new(of))).collect()
-            }
-        }
-    }
-}
-
-/// What was brought here, as a pass reads it.
-fn slice_of(texels: &Computed) -> Slice<'_> {
-    match texels {
-        Computed::Here(texels) => slice(texels),
-        Computed::There(there) => Slice::There(there),
     }
 }
 
@@ -613,31 +403,6 @@ pub(crate) fn slice(texels: &Texels) -> Slice<'_> {
             unreachable!("a device gives numbers and bits alone")
         }
     }
-}
-
-/// The pipeline of a shader.
-fn compiled(
-    device: &wgpu::Device,
-    layout: &wgpu::BindGroupLayout,
-    shader: &str,
-) -> wgpu::ComputePipeline {
-    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("kernel"),
-        source: wgpu::ShaderSource::Wgsl(shader.into()),
-    });
-    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: Some("kernel"),
-        bind_group_layouts: &[Some(layout)],
-        immediate_size: 0,
-    });
-    device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-        label: Some("kernel"),
-        layout: Some(&layout),
-        module: &module,
-        entry_point: Some("compute"),
-        compilation_options: Default::default(),
-        cache: None,
-    })
 }
 
 impl Device for Gpu {
@@ -674,6 +439,10 @@ impl Device for Gpu {
 
     fn takes_channels(&self) -> bool {
         true
+    }
+
+    fn end_a_tick(&mut self) -> Result<(), String> {
+        self.card.catch_up()
     }
 }
 
@@ -847,28 +616,205 @@ fn a_program_that_finds_no_memory_stops() {
             println!("{} does not say how much memory it has", gpu.name());
             continue;
         }
-        // The least part on which the smaller one computes: a driver takes memory in large pieces, so one
-        // that is enough to open the card can be too little for any program.
-        let mut parts = (1..=100).map(|percent| on_a_part_of_its_memory(percent).remove(at));
-        let mut gpu = parts
-            .find_map(|gpu| {
-                let mut gpu = gpu.ok()?;
-                (run_on(&small, &three, &mut gpu) == computed).then_some(gpu)
-            })
-            .expect("all of its memory is enough");
         let program = Program {
             size: Size::Of(2048, 2048),
             ..Program::new(&large)
         };
-        match run_on(&program, &Recording::ticks(64), &mut gpu) {
-            Outcome::Stop { reason, .. } => assert_eq!(reason, "lost GPU"),
-            other => panic!("{}: {other:?}", gpu.name()),
+        // Where a driver shares the memory of the computer, another program can take it meanwhile, and the smaller
+        // one then loses a card that was whole. So once does not count, if a later one computes. A card that says
+        // itself that it is lost tells nothing of that.
+        let mut broken = 0;
+        for _ in 0..8 {
+            // The least part on which the smaller one computes: a driver takes memory in large pieces, so one
+            // that is enough to open the card can be too little for any program.
+            let mut parts = (1..=100).map(|percent| on_a_part_of_its_memory(percent).remove(at));
+            let mut gpu = parts
+                .find_map(|gpu| {
+                    let mut gpu = gpu.ok()?;
+                    (run_on(&small, &three, &mut gpu) == computed).then_some(gpu)
+                })
+                .expect("all of its memory is enough");
+            match run_on(&program, &Recording::ticks(64), &mut gpu) {
+                Outcome::Stop { reason, .. } => assert_eq!(reason, "lost GPU"),
+                other => panic!("{}: {other:?}", gpu.name()),
+            }
+            let was_lost = gpu.card.ask(|| Ok(())).is_err();
+            match run_on(&small, &three, &mut gpu) {
+                Outcome::Stop { reason, .. } => {
+                    assert_eq!(reason, "lost GPU");
+                    broken += usize::from(!was_lost);
+                }
+                after => {
+                    assert_eq!(after, computed, "{}", gpu.name());
+                    broken = 0;
+                }
+            }
+            assert!(broken < 2, "{} is left broken", gpu.name());
+            if broken == 0 {
+                break;
+            }
         }
-        let was_lost = gpu.card.ask(|| Ok(())).is_err();
-        let after = run_on(&small, &three, &mut gpu);
-        match after {
-            Outcome::Stop { reason, .. } if was_lost => assert_eq!(reason, "lost GPU"),
-            after => assert_eq!(after, computed, "{}", gpu.name()),
+        assert_eq!(broken, 0, "after it no card computes");
+    }
+}
+
+/// A GPU that does this with what each kernel gives.
+#[cfg(test)]
+pub(crate) struct Then<D, F>(pub(crate) D, pub(crate) F);
+
+#[cfg(test)]
+impl<D: Device, F: FnMut(&mut D, Kept) -> Option<Kept>> Device for Then<D, F> {
+    fn texels(
+        &mut self,
+        kernel: &kernel::Kernel,
+        sides: &[u32],
+        outside: Outside<'_>,
+    ) -> Result<Given, Refusal> {
+        self.0.texels(kernel, sides, outside)
+    }
+
+    /// What it does not give back is computed anew.
+    fn keep(
+        &mut self,
+        kernel: &kernel::Kernel,
+        sides: &[u32],
+        outside: Outside<'_>,
+    ) -> Result<Kept, Refusal> {
+        let kept = self.0.keep(kernel, sides, outside)?;
+        match self.1(&mut self.0, kept) {
+            Some(kept) => Ok(kept),
+            None => self.0.keep(kernel, sides, outside),
         }
+    }
+
+    fn end_a_tick(&mut self) -> Result<(), String> {
+        self.0.end_a_tick()
+    }
+}
+
+/// Runs a program on 5 by 3 texels for so many ticks, as the CPU runs it too.
+#[cfg(test)]
+pub(crate) fn ticks(
+    count: usize,
+    body: &str,
+    device: &mut (dyn Device + 'static),
+) -> [fugator::Outcome; 2] {
+    use fugator::{Program, Recording, Size, run, run_on};
+    let program = Program {
+        size: Size::Of(5, 3),
+        ..Program::new(body)
+    };
+    let ticks = Recording::ticks(count);
+    [run_on(&program, &ticks, device), run(&program, &ticks)]
+}
+
+/// In each tick two kernels whose texels stay there: they divide by 0, then by 1 and 2.
+#[cfg(test)]
+const DIVIDES: &str = "(let [t (+ (prev t 0) 1)
+                             r (generate (rel 1.0) (fn [p] (/ (float (+ p.px.x 1)) (- (float t) 1.0))))]
+                         (+ (prev r r) r))";
+
+/// Where memory runs out, the work that waits goes. Whoever asks for what it was to give hears that, and what comes after
+/// it is computed.
+#[test]
+fn work_that_finds_no_memory_gives_nothing() {
+    use std::cell::Cell;
+    for gpu in Gpu::all() {
+        let kernels = Rc::new(Cell::new(0));
+        let asked = Rc::clone(&kernels);
+        let forgets = move |gpu: &mut Gpu, kept: Kept| {
+            // The second one reads what the first one gives.
+            if asked.replace(asked.get() + 1) % 2 == 1 {
+                return Some(kept);
+            }
+            finds_no_memory(gpu);
+            for of in &kept.texels {
+                assert_eq!(there(of).beyond(), kernel::Beyond::Never);
+                assert!(there(of).read().is_err());
+            }
+            None
+        };
+        let [given, expected] = ticks(3, DIVIDES, &mut Then(gpu.unwrap(), forgets));
+        assert_eq!((given, kernels.get()), (expected, 6));
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn finds_no_memory(gpu: &Gpu) {
+    let no_memory = || Err::<(), _>(Error::Lost("no memory".to_string()));
+    assert!(gpu.card.ask(no_memory).is_err());
+}
+
+#[cfg(test)]
+fn there(texels: &Computed) -> &Rc<dyn kernel::There> {
+    match texels {
+        Computed::There(there) => there,
+        Computed::Here(_) => panic!("they did not stay there"),
+    }
+}
+
+/// Nor does a tick go on where only what a pass says is asked for.
+#[test]
+fn a_tick_stops_that_finds_no_memory() {
+    let program = "(let [r (generate (rel 1.0) (fn [p] p.uv.x)) s (+ (prev s r) r)] (size-of s))";
+    for gpu in Gpu::all() {
+        let forgets = |gpu: &mut Gpu, kept: Kept| {
+            finds_no_memory(gpu);
+            Some(kept)
+        };
+        let [given, _] = ticks(1, program, &mut Then(gpu.unwrap(), forgets));
+        let stops = matches!(&given, fugator::Outcome::Stop { reason, .. } if reason == "lost GPU");
+        assert!(stops, "{given:?}");
+    }
+}
+
+/// What a pass says of its texels is nothing that one before it has said in the same buffer, and it is heard also where the
+/// work has gone to the device already.
+#[test]
+fn each_pass_speaks_for_itself() {
+    use std::cell::RefCell;
+
+    use fugator::kernel::Beyond;
+    for gpu in Gpu::all() {
+        let said = Rc::new(RefCell::new(Vec::new()));
+        let hears = Rc::clone(&said);
+        let listens = move |gpu: &mut Gpu, kept: Kept| {
+            let mut heard = hears.borrow_mut();
+            if heard.len() % 2 == 1 {
+                gpu.card.hand_over();
+            }
+            heard.extend(kept.texels.iter().map(|of| there(of).beyond()));
+            Some(kept)
+        };
+        let [given, expected] = ticks(3, DIVIDES, &mut Then(gpu.unwrap(), listens));
+        assert_eq!(given, expected);
+        let said = said.borrow();
+        let (first, others) = said.split_at(2);
+        assert_eq!(first, [Beyond::Some; 2]);
+        assert_eq!(others, [Beyond::Nothing; 4]);
+    }
+}
+
+/// Each pass that waits holds buffers. So they go to the device in parts where they are many, and once in a while the CPU
+/// hears what they say. Each step of this one takes two passes.
+#[test]
+fn many_passes_do_not_wait_together() {
+    use std::cell::Cell;
+    let program = "(let [r (generate (rel 1.0) (fn [p] p.uv.x))]
+                     (sum (fold r (range 2100) (fn [a i] (+ (* a 0.5) (float i))))))";
+    for gpu in Gpu::all() {
+        let most = Rc::new(Cell::new(0));
+        let sees = Rc::clone(&most);
+        let looks = move |gpu: &mut Gpu, kept: Kept| {
+            sees.set(sees.get().max(gpu.card.unheard()));
+            Some(kept)
+        };
+        let mut gpu = Then(gpu.unwrap(), looks);
+        let before = gpu.0.handed_over();
+        let [given, expected] = ticks(1, program, &mut gpu);
+        assert_eq!(given, expected);
+        let handed_over = gpu.0.handed_over() - before;
+        assert!((16..20).contains(&handed_over), "{handed_over} times");
+        assert!((4000..4100).contains(&most.get()), "{most:?} are unheard");
     }
 }

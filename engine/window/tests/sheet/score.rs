@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use egui::{CursorIcon, Event, Key, Modifiers, Pos2, Vec2};
 use fugator::graph::slide::Part;
+use fugator::play::{Head, Seen};
 
 use super::button;
 use super::wires::Desk;
@@ -474,5 +475,84 @@ fn another_text_lets_go_of_a_part() {
         });
         let without = "\n    (Key 0:40 1.0 :ease :in)";
         assert_eq!(desk.text(), program.replace(without, ""), "{name}");
+    }
+}
+
+/// A marker at a time that no step reaches, as large as one sees the scale here.
+fn with_a_marker() -> String {
+    SCORE.replace("(Marker sturm 1:00)", "(Marker sturm 1:05.3)")
+}
+
+/// A part goes to the time of what stands near it, but with Shift in steps. The button turns that around, and stands there
+/// only where there is a score.
+#[test]
+fn a_part_snaps_to_what_is_near() {
+    let program = with_a_marker();
+    let key = Part::Key(0, 1);
+    let snapped = program.replace("(Key 0:40", "(Key 1:05.3");
+    let mut desk = Desk::open("part-snaps", &program);
+    let by = desk.part(Part::Marker(0)).x - desk.part(key).x + 3.0;
+    let goes = |desk: &mut Desk, holds: Modifiers| {
+        desk.table.frame(vec![Event::ModifiersChanged(holds)]);
+        let text = desk.slides(key, Vec2::new(by, 0.0));
+        let none = Event::ModifiersChanged(Modifiers::NONE);
+        desk.table.frame(vec![none]);
+        desk.table.presses(Modifiers::COMMAND, Key::Z);
+        assert_eq!(desk.text(), program);
+        text == snapped
+    };
+    assert!(goes(&mut desk, Modifiers::NONE));
+    assert!(!goes(&mut desk, Modifiers::SHIFT));
+    desk.table.clicks(desk.table.word("snap").center());
+    assert!(!goes(&mut desk, Modifiers::NONE));
+    assert!(goes(&mut desk, Modifiers::SHIFT));
+    desk.table.clicks(desk.table.word("snap").center());
+    assert!(goes(&mut desk, Modifiers::NONE));
+    let sign = desk.table.sheet.opener_of(NAME).expect("a sign");
+    desk.table.clicks(sign);
+    assert!(!desk.table.shows("snap"));
+}
+
+/// What one puts in with two clicks, and a loop that one draws, begin where something else stands, too.
+#[test]
+fn what_is_new_snaps_to_what_is_near() {
+    let program = with_a_marker();
+    let mut desk = Desk::open("part-new-snaps", &program);
+    let marker = desk.part(Part::Marker(0)).x;
+    let row = desk.part(Part::Key(0, 1)).y;
+    desk.table.clicks_twice(Pos2::new(marker + 3.0, row));
+    desk.table.settles();
+    assert!(desk.text().contains("(Key 1:05.3 "), "{}", desk.text());
+    desk.table.presses(Modifiers::COMMAND, Key::Z);
+    let scale = desk.time("0:30").y;
+    let end = desk.part(Part::ClipEnd(1, 0)).x;
+    let begin = desk.part(Part::ClipBegin(1, 0)).x;
+    desk.draws(Pos2::new(begin + 3.0, scale), Pos2::new(end - 3.0, scale));
+    let text = desk.text();
+    assert!(text.contains("(Loop 0:10 0:30)"), "{text}");
+}
+
+/// A playhead that stands still is something that stands there, and one that runs is not.
+#[test]
+fn a_part_snaps_to_a_playhead_that_stands() {
+    let mut desk = Desk::open("part-head", SCORE);
+    let key = Part::Key(0, 1);
+    let (from, to) = (desk.part(key), desk.part(Part::Clip(1, 1)).x);
+    let second = (desk.part(Part::Key(0, 2)).x - desk.part(Part::Key(0, 0)).x) / 120.0;
+    let time = 40.0 + f64::from((to - from.x) / second);
+    let time = (time * 1000.0).round() / 1000.0 + 0.0004;
+    let written = format!("(Key 1:0{:.4}", time - 60.0);
+    let head = |time: f64| Seen {
+        heads: vec![Head { at: 0, time }],
+        ..Seen::default()
+    };
+    let by = Vec2::new(to - from.x + 2.0, 0.0);
+    for (before, stands) in [(time, true), (time - 0.016, false)] {
+        desk.table.sheet.runs(head(before));
+        desk.table.sheet.runs(head(time));
+        let text = desk.slides(key, by);
+        assert_eq!(text.contains(&written), stands, "{written} in {text}");
+        desk.table.presses(Modifiers::COMMAND, Key::Z);
+        assert_eq!(desk.text(), SCORE);
     }
 }

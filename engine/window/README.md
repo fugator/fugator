@@ -1,11 +1,12 @@
 # engine/window
 
-The part of the engine that opens a window ([ADR-0153](../../docs/decisions/ADR-0153.md)), and the only one that
-depends on egui, egui-winit and winit ([ADR-0154](../../docs/decisions/ADR-0154.md)) and on egui_tiles
+The part of the engine that opens a window ([ADR-0153](../../docs/decisions/ADR-0153.md)), and the only one that depends
+on egui, egui-winit and winit ([ADR-0154](../../docs/decisions/ADR-0154.md)) and on egui_tiles
 ([ADR-0163](../../docs/decisions/ADR-0163.md)). It shows the picture of a program while it performs, and beside it the
-Controls, triggers and lists of cues with which one plays it, the graph of its text and the text itself. Its rasters a
-GPU computes ([../gpu/](../gpu/README.md)), and its pictures, films, sounds and fonts [../media/](../media/README.md)
-reads and plays, whose crates nothing here uses. Painting comes after that; so far there is none.
+Controls, triggers and lists of cues with which one plays it, the graph of its text, the text itself, and a log of what
+was told. Its rasters a GPU computes ([../gpu/](../gpu/README.md)), and its pictures, films, sounds and fonts
+[../media/](../media/README.md) reads and plays, whose crates nothing here uses. Painting comes after that; so far there
+is none.
 
 It is a workspace of its own with its own `Cargo.lock`, so the engine in the folder above and the parts for the GPU
 and for pictures, films and sound build without it.
@@ -14,6 +15,9 @@ and for pictures, films and sound build without it.
 Cargo.toml          egui, egui_tiles, egui-winit and winit, and wgpu to draw what egui says; no other crate from outside
 src/main.rs         the command fugator-window
 src/shell.rs        the window, as the system gives it
+src/projector.rs    the picture in a window of its own, on a projector or a second screen
+src/beamers.rs      all such windows, and which of them throws what
+src/canvas.rs       the GPU that draws into a window, and how another one takes its place
 src/start.rs        the page on which one chooses a program
 src/desk.rs         what stands in it and what one does there
 src/sheet.rs        the graph of the program, laid on a sheet that one moves and enlarges
@@ -21,8 +25,13 @@ src/sheet/          the wires that one draws in it, the list of new nodes, the p
                     text that all of them change
 src/text.rs         the text of the program, in which one types
 src/text/           a file of it: what is typed there and not sent yet, and how that and a change of others become one;
-                    the list of words below the cursor, and the line that finds and replaces
+                    the list of words below the cursor, the line that finds and replaces, the ways from a name to its
+                    definition and back, and the line that gives a name another one
+src/log.rs          what was told of the program, in its order; src/log/view.rs shows it and chooses among it
 src/listed.rs       how a node stands in a list, in the graph and in the text
+src/mapping.rs      the surfaces that one lays on the picture and on the wall
+src/thrown.rs       what the wall shows of them, or their test grid
+src/texts.rs        the sentences that explain findings and nodes, which stand in ../../docs/texts/ and not here
 src/areas.rs        its areas, and where one has put them
 src/kept.rs         what it still knows of them after a restart
 src/performer.rs    the program that performs, on a thread of its own
@@ -33,8 +42,11 @@ src/light.rs        the light of a picture, made into the numbers of a screen by
 src/fonts.rs        the fonts, which are those of the computer
 src/report.rs       what went wrong, told where nobody reads standard error
 tests/desk.rs       a mouse and keys at the desk, and the lines that come out
+tests/log.rs        what was told stands in the log, and one chooses among it
 tests/keys.rs       the names of the keys, and what is typed with them
 tests/sheet/        a mouse and a trackpad over the graph
+tests/mapping.rs    a mouse and the arrows on the surfaces, and their file
+tests/texts.rs      that something is explained about each finding and each node, and that its example performs
 tests/kept.rs       what is kept, and files that nobody can read
 tests/start.rs      the page on which one chooses a program
 tests/paint.rs      the window drawn into a texture by each GPU, and the texels of the picture in it
@@ -85,24 +97,23 @@ someone works on the program. With `--mode rehearsal`, `show` or `installation` 
 (Venue foyer (Output wand :display 1 :fallback [:last-frame 2.0 (still "pause.png") 30.0 :black]))
 ```
 
-and in an installation without one after 30 seconds to black. From one step to the next it fades for half a second, and
-back as long as it was without a picture, at most half a second; after a single tick without one nothing is to be seen
-of that. A picture that is late counts the same (FALLBACK-04), so those of a program that gives fewer than 30 a second
-fade into each other (#895). Where a chain does not begin with `:last-frame`, a picture is seen for its tick and one more,
-so that the wall does not flicker where the next one comes a little late (#895). That goes for `main` of a program without
-a `Venue`, too. The pictures of the files are read when the show begins and with each new version, beside its ticks, and in
-a rehearsal also when a file changes (FILE-66); the chain of a version counts once they are there, and one that does not
-perform changes nothing. When the show of a program begins anew, or that of another one in its place, the wall fades to
-black, until that one gives a picture (FALLBACK-05). A program that is chosen on the page begins on a black wall. The lamps
-go on as well, in every mode, and also while one sees that page (`../src/lighting.rs`).
+and in an installation without one after 30 seconds to black. The output lacks its picture once none has come for a quarter
+of a second (FALLBACK-14); a picture that is late counts the same (FALLBACK-04). Until then the last one stays, also where a
+chain does not begin with `:last-frame`, and the next one stands there at once, so a program that gives five a second does
+not flicker. From one step to the next the wall fades for half a second, and back as long as the picture was missing, at
+most half a second (FALLBACK-08). That goes for `main` of a program without a `Venue`, too. The pictures of the files are
+read when the show begins and with each new version, beside its ticks, and in a rehearsal also when a file changes
+(FILE-66); the chain of a version counts once they are there, and one that does not perform changes nothing. When the show
+of a program begins anew, or that of another one in its place, the wall fades to black, until that one gives a picture
+(FALLBACK-05). A program that is chosen on the page begins on a black wall. The lamps go on as well, in every mode, and also
+while one sees that page (`../src/lighting.rs`).
 
 While someone works on a program, the value of one that gives no picture stands there, also where the version before was a
 picture.
 
 The light of a picture goes to the graphics card as the raster holds it, and there the numbers of the screen are made
 of it, the same as those of `Picture::rgba`: the CPU would take longer for them than a tick lasts, for a picture of 1920
-by 1080 in colour. What a graphics card has computed comes to the CPU before that and goes back; that way is still to
-be saved (#757).
+by 1080 in colour. What the graphics card of the window has computed itself, it shows from where it lies.
 
 **Whoever moves a Control** writes the line that `play` takes on standard input, such as `speed 1.5`, so with
 `--record evening.fuga` a performance can be computed again (ADR-0091); one that begins anew writes `evening-2.fuga`.
@@ -152,7 +163,7 @@ stays.
 A new node comes from a list. Two clicks on free ground between the nodes, or in a region, open it there, two clicks
 on a wire open it for that wire, and a new wire that one lets go of on free ground opens it for this one. It holds the
 nodes of the library by topic and the `defop` of the program and its modules, each with its inputs, and below the list
-stand the types of the marked one and the comment above its definition. One types to search, goes through it with the
+stand the types of the marked one and what it does, with an example, or for a `defop` the comment above it. One types to search, goes through it with the
 arrows, and takes one with Enter or a click; Escape or a click beside it closes it. For a wire it holds only the nodes
 with which the checker finds no new error at this place, and the input that the wire goes into is bright. To find that
 out takes some tenths of a second on four slow cores, and in the largest programs up to two seconds, or three before an
@@ -183,9 +194,18 @@ either end of a loop, move by themselves. So does the beginning of a Clip, whose
 each time, as `:from` goes along. At its two upper corners one draws in how it comes and goes, `:fade-in` and
 `:fade-out`; back at the edge the word is gone again. While one holds something, a bright line and a number say where it would
 stand, and Escape lets it be. The text gets that once one lets go: only the numbers become others, and each stays
-written as it was, `4:30` as a time of the clock and `2.5` in seconds. How large the steps are goes by how large one
-sees the scale: the larger it is shown, the finer they are. A Key and a Clip stay between those beside them, and a loop
-between the others.
+written as it was, `4:30` as a time of the clock and `2.5` in seconds. A Key and a Clip stay between those beside them,
+and a loop between the others.
+
+What one moves snaps to what is near: within five points of the time of something else it gets that time, to the
+millionth of a second. That is a marker, either end of a loop, a Key, a Clip where it begins, has come, begins to go
+and ends, 0:00, and a playhead that stands still, but not one that runs. All of a Clip or a loop goes there with its
+beginning or its end, whichever is nearer, and a line that is wider and the name of a marker say so. Two Keys of one
+track do not snap to one another, and neither do two markers or the beginnings of two Clips of one track, as one of
+them would be hidden. What two clicks put in snaps, too, and so do both ends of a loop that one draws. Where nothing
+is near it goes in steps, and how large they are goes by how large one sees the scale: the larger it is shown, the
+finer they are. With Shift nothing snaps, and the button "snap" below the graph turns that around. There is no
+snapping to a beat, as a `Timeline` says none.
 
 Two clicks on the row of a track put a Key there, as high as one has clicked, or a Clip of the source of the one before
 it, also where that one goes on until the next one comes, and two clicks on the scale a marker. Along the scale one
@@ -216,36 +236,98 @@ cannot be written, which the window tries again every two seconds. Whoever gives
 that node placed anew, and the others where they were; only where there is no room for its new name between them, what
 follows goes down or aside.
 
-**The graph, the text, the picture and the Controls** are areas that one moves (ADR-0163). One takes an area by its tab, or all
-that lie over each other by the bar beside their tabs, and lets go at an edge of another area, so that it lies beside
-it, above or below, or in its middle or among its tabs, so that both lie over each other and a click brings each to the
-front. The line between two areas moves, too. No area can be closed. One that has nothing to show, as the Controls of a
-program without any, is not seen meanwhile and comes back where it was, in front if it was there. A window begins with
-the graph above the text in its left half and the picture above the Controls in the right one; when the window becomes
-larger, each area grows with it.
+**The graph, the text, the picture, the mapping, the Controls and the log** are areas that one moves (ADR-0163). One takes an area by
+its tab, or all that lie over each other by the bar beside their tabs, and lets go at an edge of another area, so that
+it lies beside it, above or below, or in its middle or among its tabs, so that both lie over each other and a click
+brings each to the front. The line between two areas moves, too. No area can be closed. One that has nothing to show, as
+the Controls of a program without any, is not seen meanwhile and comes back where it was, in front if it was there. A
+window begins with the graph above the text in its left half and the picture above the Controls in the right one, and
+the mapping lies behind the picture and the log behind the Controls; when the window becomes larger, each area grows with it.
 
-Where the areas are belongs to the window and not to a program, so they stay when another one is opened, and also
-after a restart: as soon as one has let go of an area, that is kept in the file `fugator/areas.txt` where the system
-has the settings of programs (`%APPDATA%` with Windows, `~/Library/Application Support` with macOS, else
-`$XDG_CONFIG_HOME` or `~/.config`). The button "areas as at first" in the lowest line, which is there once something
-was moved, brings back the beginning and removes the file. A file that this window does not understand counts as none
-and stays as it is until something is moved, as a later version may have written it. In one from before there was a
-graph, the graph comes to the left of what it says, and where there was no text yet, that lies behind the graph.
+Where the areas are belongs to the window and not to a program, so they stay when another one is opened, and also after
+a restart: as soon as one has let go of an area, that is kept in the file `fugator/areas.txt` where the system has the
+settings of programs (`%APPDATA%` with Windows, `~/Library/Application Support` with macOS, else `$XDG_CONFIG_HOME` or
+`~/.config`). The button "areas as at first" in the lowest line, which is there once something was moved, brings back
+the beginning and removes the file. A file that this window does not understand counts as none and stays as it is until
+something is moved, as a later version may have written it. In one from before there was a graph, the graph comes to the
+left of what it says, where there was no text yet, that lies behind the graph, where there was no mapping, that lies behind the
+picture, and where there was no log, that lies behind the Controls.
 
 **F11** makes the picture fill the screen on which the window is, without the pointer, and F11 brings everything back to
-where it was; Escape does the latter too, unless the program takes that key.
+where it was; Escape does the latter too, unless the program takes that key. There the picture lies as the mapping says,
+and without one as a whole.
+
+**The mapping** is an area in which one lays the picture on what stands before the projector: the sides of a cube, a
+door, a column. It shows the picture as the program gives it, "the picture", and what the projector throws, "the wall".
+"+ surface" adds a surface. In the picture one says which part it shows, and on the wall one drags its corners to where
+they shall lie; a flat one is thrown as by a projector that stands at an angle, so that straight lines stay straight.
+The numbers behind "grid" divide a surface and give it more points to drag, so that it bends around a column, and "flat"
+takes the bends back. "turn" and "mirror" change which corner of the picture lies in which corner of the wall, and "to
+the front" brings a surface over the others. What one drags lands on a point of another surface when it comes near, but
+not while Alt is down; the arrows move by one texel, with Shift by ten; Escape takes back what one is dragging, and
+"undo" or Ctrl+Z the last step for the output that one sees, with what the same step did for other projectors. A program with a `Keyboard` has these keys, so there one has
+the mouse and the buttons.
+
+The projector shows at once what one drags here: "projector" below puts the picture on its screen, and everything no
+surface covers is black there. "test grid on the wall" shows lines and names in place of the picture there, to measure by.
+F11 shows the same on the screen on which the window itself is, but there nothing can be dragged. The tab of the mapping
+is always there, also for a program without a picture, which then has nothing to lay on a wall.
+
+The mapping is no part of the program (ADR-0196): `show` paints its picture as before, and no Cue and no Control moves a
+point. It stands in a file beside the program, `malen.mapping.json` for `malen.fuga` (`../src/mapping.rs`), for each
+output by its name, and is written as soon as one lets go. Where that fails, a red line below says why, and it is tried
+again every two seconds. What another window has written there for another output meanwhile stays. A program without
+that file throws its whole picture. A file that cannot be read is not written over: the area says what is wrong with it,
+and only "replace it" begins anew.
+
+Where a program has several outputs, or several projectors throw the same one, names above the mapping choose whose
+surfaces one sees. Two projectors that share a picture each have surfaces of their own: those of the first stand in the
+file under the name of the output, those of the second under `wand 2`, and so on. "side by side" gives each of them its
+part of the picture, from left to right in this order, as large as it fits its screen; the number beside it says how much
+of a part overlaps with the next one. Where two projectors light the same place, each fades out, so that their light
+together is that of the picture (ADR-0197). "soft where they overlap" works that out anew after one has changed which
+parts they show, and "soft edge" sets it for each side of a surface by hand, in hundredths of the surface. The fade counts
+on light, so it needs to know how a projector makes light of a number: "curve of the projector" is 2.2 at first, and
+where the seam is brighter or darker than the rest, another number helps. A dark picture still shows the seam, as a
+projector also gives a little light for black, and there two of them do.
+
+**"projector"** in the lowest line shows pictures on other screens, too, on as many at once as the computer has, while the
+window with the graph and the Controls stays where it is. The list there has every other screen, each with its size and
+how many pictures a second it shows, and a window of its own that one puts where one likes. On a screen there is nothing
+but the picture, as large as it fits or as the mapping says, over black and without the pointer; without a program, and
+before its first picture, it is black (DEVICE-69). F11 there makes such a window fill the screen on which it is, or lets
+it go again, and so does Escape unless the program takes that key. The keys and fingers there are for the program, too.
+
+A projector that is new throws the first output of the program that no other one throws, and where all are thrown, the
+first one once more, for a mapping that shares its picture between them. The list has a line for each projector, in which
+one chooses something else for it or closes it. "only in this window" closes all. A projector whose output is gone from
+the text keeps its last picture while the program goes on, unless another output has no projector. With another program
+they are shared out anew. What stands behind `:display` of an `Output` chooses no screen, as no rule says yet which one
+it means, and after a restart one opens the projectors again. Of a program with several outputs the area with the picture
+shows the one that one chooses above it, at first that to which the program gave a picture first.
+
+Each window draws at the pace of its own screen and shows the newest picture that is ready then. So a projector with 24
+or 50 pictures a second slows down neither the program nor the desk nor another projector, and the wall goes on where the
+desk is slow. Nothing makes two projectors change their picture in the same moment, so one can be a picture ahead of the
+other. The button says how many pictures each has shown within the last second. Where a screen goes, as when a projector
+is switched off, its window is hidden at once, so that it does not lie over the Controls, and the desk says so; when the
+screen comes back, the picture is there again, also in another size (DEVICE-74). Under X that part does not work: winit
+does not notice there that a screen has gone. Under Wayland no window can be hidden, so it may be seen on another screen
+then.
 
 **The keys of the window** are for the `Keyboard` of the program, if it has one (DEVICE-28 to DEVICE-31), and then do
 nothing else in the window: a space does not press the button that was used last, and over the graph the buttons do what
 Delete and Ctrl+Z do else. F11, and Escape while the picture fills the screen, stay with the window, and so does
 everything as long as one types into a field. Whoever goes to another window lets go of every key. `pressed` and
 `released` have the names that the W3C gives the keys, such as `"a"`, `"Shift"`, `"ArrowLeft"` or `" "`; `text` has what
-is typed, but neither Enter nor what is pressed together with Control or the key of the system. A key that was down
-before the window came to the front counts from when it is pressed anew. What of this holds asks #823. The window hears
-all keyboards as one, so a `Keyboard` with a `:device` of its own is gone.
+is typed, but neither Enter nor what is pressed together with Control or the key of the system (PLUG-11). A key that was
+down before the window came to the front counts from when it is pressed anew (PLUG-12, PLUG-13). The window hears all
+keyboards as one, so a `Keyboard` with a `:device` of its own is gone.
 
-**The fingers on the picture** are for the `Touch` of the program, if it has one (DEVICE-32, DEVICE-33). One that begins
-on the picture counts until it is lifted, also where it has left the picture; one that begins elsewhere is for the window,
+**The fingers on the picture** are for the `Touch` of the program, if it has one (DEVICE-32, DEVICE-33). On a projector,
+and while the picture is alone on the screen, a finger is at the place of the picture that the mapping shows there; one
+that goes where the mapping shows nothing stays where it was last until it comes back or is lifted. One that begins on
+the picture counts until it is lifted, also where it has left the picture; one that begins elsewhere is for the window,
 as a mouse is. A mouse is no finger. The window does not learn from the system whether there is a touch screen, so a
 `Touch` is there in every window, nor does it tell two screens apart; and macOS says nothing of fingers.
 
@@ -257,12 +339,14 @@ is saved with another text begins anew, and so does the program as its files are
 **The text** of the program stands below the graph at first, each file under its name. One types in it as in any editor,
 and nothing half typed performs: only with Ctrl and Enter, with Ctrl and S or with the button "send" it goes into its file,
 and from there on it is like any other version that is saved, also with an error in it, where the program before plays on.
-A star beside its name says that a file holds something that is not sent. Enter begins the next line where the form goes
-on in which one writes, Tab moves on by two, and Ctrl and Z takes back what one has typed since something else came into
-the file. What the engine says about a line stands behind it, and its number has the same colour. The bracket at the
-cursor and the other one that belongs to it have a frame. A node on which one clicks in the graph is marked in the text
-and comes into sight there, in whichever file; the other way round, a click in the text lights the node that stands there,
-and brings it into sight if it is not.
+A star beside its name says that a file holds something that is not sent. Where that are several, the button "send all",
+or the same keys with Shift, sends them at once: no version performs that has one without the other, and where one cannot
+be written, none is, and the area says why. These keys count in the line for finding, too, and behind the buttons one
+goes on in the text. Enter begins the next line where the form goes on in which one writes, Tab moves on by two, and Ctrl
+and Z takes back what one has typed since something else came into the file. What the engine says about a line stands
+behind it, and its number has the same colour. The bracket at the cursor and the other one that belongs to it have a
+frame. A node on which one clicks in the graph is marked in the text and comes into sight there, in whichever file; the
+other way round, a click in the text lights the node that stands there, and brings it into sight if it is not.
 
 Below a word that one types stand those that begin like it, from its second letter on: first the names in the same form,
 then what the program defines, also in its other files, then the library with what each node takes and gives. Behind a
@@ -276,7 +360,26 @@ colour, the line counts them, and Enter or F3 goes to the next one, with Shift t
 out what stands within a longer one, but not a name of which a field stands there: `p` is one in `p.uv`, and none in
 `a.p`. "replace" puts what stands in the second field in the chosen place and goes on to the next, "all" does so
 everywhere in this file, and one step back takes back all of that. Large and small letters are not the same, as in a
-program.
+program. With "all files", or opened with Shift held, the line looks in every file of the program: behind the last place of
+one comes the first of the next, a row below names the files that have some, each with their number, and leads there, and
+"all" replaces in every one of them, which it says. Nothing of that performs before it is sent, and one step back takes it
+back in all of them.
+
+F12, a click with Ctrl held or the button "definition" leads from a name to the place that gives it: a binding or a
+parameter, a definition, a declaration, an output of an island or a module, also in another file, and the graph follows as
+with a click. Of a name of the library, which has no such place, it is said what it takes and gives, as in the list of
+words. Alt and the left arrow or the button "back" leads to where one was before, step by step, also where lines have come
+or gone meanwhile. What one has typed counts, sent or not, as long as it can be read; else it is what the program has.
+
+F2 or the button "rename" opens a line in which the name at the cursor gets another one, in all files of the program and in
+every place that means it: behind the prefix of a module and behind `:only`, as a keyword, as a cue or as what an input
+reads. What is only called the same stays, as in a comment, in a string or by another binding. The line says in how many
+places the name stands. Where the new one is taken, or a word would mean something else by it, or only types say who reads
+the name, or a device or a file goes by it, nothing changes and the line says why. What comes of it is typed and not sent:
+a star says in which files, "send all" sends it, and Ctrl and Z takes it back in all of them. Where somebody has typed on
+in one of the files since, that one keeps what it has, and the area says that the step went back only here. What changes
+although every word means the same it says at once, such as other numbers of `random`; what the program would lose, such as
+the value of a `Stored`, it says when that is sent, as with any other change.
 
 A gesture in the graph writes into the same file, and so may another editor. The area looks at its files ten times a
 second. What has changed there is seen at once, and the cursor stays where it is in the text. What one has typed meanwhile
@@ -285,7 +388,8 @@ sent until one says which of them counts there; in all other lines both stay, wh
 has touched stays as it is in the file, to the byte.
 
 What is typed and not sent stays when another program takes the place of this one: its file stands beside those of that
-program until it is sent. When one closes the window, that says first what would be lost, and closes with the next time.
+program until it is sent. It is none of its files, so "all files" and "send all" leave it out. When one closes the
+window, that says first what would be lost, and closes with the next time.
 
 **When a graphics card is lost**, as when its driver starts anew, the engine stops with that reason, and whatever begins
 after it opens the card again. The window looks by itself, twice a second, whether the card it had is there again. After
@@ -297,15 +401,55 @@ finding, or on the reason why the program before plays on, leads to its line in 
 the graph, and to the node there, unless the graph is still that of the text before; a file that only the new version
 has is not there yet. The name of a file with an error is red while another one is open.
 
+**The log** keeps what was told since the program was opened, also what holds no more: the findings of each version that
+the one before did not have, when a version began to perform or why it does not, how it was with each device and what it
+delivered, the lines that were taken or refused, and what the program sent. Each row says the time and where it comes
+from, such as a file, a device, a Control or the target of a `send`; more stands there under the mouse, such as the tick.
+The newest stands below and stays in sight until one goes up. One chooses with the buttons of the kinds, of which one or
+several can be on, with the list of where it comes from or a click on that in a row, and with words, all of which are to
+stand in the row, and none of those behind a `-`. "show all" brings everything back, and "empty" forgets all rows. A
+click on a row that has a place in the program, such as a finding, leads to that line of the text.
+
+What comes with nearly every tick, such as the value for a lamp or a slider that moves, has a row for each of its first
+ten values and then one for all that follow, with the last value and their number; after a pause of a quarter of a
+second it begins anew. What is told only once, such as an address of a device that the program does not take, always has
+a row of its own. Ticks that are late share a row from the first one on. Of each kind the last thousand rows stay, so a
+long show does not fill the memory, and many lines push out no error. The log is that of one program: when another one
+is opened, it is empty.
+
+**A finding says in words** what is wrong and, once for each code, what one can do about it; its code stands beside that.
+So do its line in the text, its node in the graph and its row in the log, without the second part. In the list of new
+nodes, and in that of words below the cursor, the marked node of the library has a sentence and an example, and in the
+first one a word of the sentence finds it, too. None of these sentences stands here: they are the files of
+`../../docs/texts/` (ADR-0191), in German, and a build takes them in. Files of the same names in a folder `texte` beside
+the program go before them, entry by entry; they are read when the window opens. Two reasons to stop have words as well,
+a name that nobody knows and something that would get lost; all others stand there as the engine says them.
+
 ## How it is built
 
 The program performs on a thread of its own, so its time does not depend on the window. The window takes the last tick
 that is ready, hands it to the desk, and draws. With 60 ticks a second it draws 60 times, and between two of them only
 where someone does something there.
 
-A picture goes from the GPU that computes it over the CPU to the GPU that draws it, also where both are the same: the
-engine gives values, and keeps the device to itself. What that way costs, and whether a program and its window hinder
-each other on one card, needs a computer with a graphics card.
+What is drawn on a projector is drawn by a thread of its own, so that no window waits for the screen of another, unless the
+driver holds up the whole device meanwhile. Only a picture that several show is made once: while that takes a moment, as in a
+fade, the others wait for it. The program waits for none. As soon as one of its pictures is on the screen, such a thread
+asks for the place of the next, which is where it waits for the screen; only then does it look what there is to see, so
+the picture is as new as it can be. The thread of the desk keeps the window itself, as the systems want it, and looks once a second which
+screens there are.
+
+Where the GPU that computes is also the one that draws, both have one device of wgpu (`Host` in [../gpu](../gpu/README.md)),
+and a picture stays there: the window reads its light out of the buffers in which the last pass left it, and hands its work
+over after that of the tick. Of these pictures the CPU gets one a second, beside the ticks, so that a wall still has
+something to show where the GPU goes, and the last one where none follows and someone looks at it; the two between which a wall fades, a small one, whose texels the desk says as text,
+and each one where a window lies on the screen of another GPU than the one that computes. A picture straight from a film or a
+camera goes up anew, as does one that the CPU has drawn.
+
+The price is that both hand their work to one queue. Whoever waits for the work of a tick lets go of the device every
+other millisecond (`wait_for` in ../gpu; under Windows it can be 16), since wgpu lets no other thread bring a frame to a screen meanwhile. But the frames of all windows
+come after the work of the tick that was handed over before them. So where the graphics card takes longer for a tick than a
+screen shows a picture, the windows draw at most once a tick, a wall falls back only once that work is done, and a window that
+changes its size waits for it; the mouse and the keys do not. What that means on a graphics card is not measured yet.
 
 The graph is laid out on a thread of its own, once for each version, so a large program holds up no picture: here it
 took 4 to 11 ms for programs of 40 to 80 lines and about 50 ms for 800 bindings that hang on each other. To draw it took
@@ -324,17 +468,22 @@ The text is cut into its colours by the engine (`../src/lexed.rs`), which does s
 one types a string. With 2100 lines in it a frame took less than a millisecond here, and about 5 while one types, on one
 slow core and without what draws it on the graphics card. The engine finds the words, too
 (`../src/graph/offers/words.rs`), by those colours alone. What the library takes and gives it asks of the checker the
-first time, on a thread of its own.
+first time, on a thread of its own. Which place gives a name it says as well (`../src/module/links.rs`).
 
 ## Not there yet
 
-In the text: finding in all files at once, going from a name to its definition, giving it another name everywhere,
-changing several places at once, and pasting what comes from another program (see above). One step back goes only up to
-the last change that came from outside.
+In the text: changing several places at once, and pasting what comes from another program (see above). A field behind a
+point (`ball.pos`) leads to what the name before it means, as only types say of which record it is; for that reason a field
+that the program reads in this way gets no other name. One step back goes only up to the last change that came from outside.
 
 In the graph: deleting a node, and typing its values and any name. In the list of nodes: effects such as `send` and
-`output`, forms with branches or names of their own such as `match`, `cond` and `let`, a short sentence to each node
-of the library, a node into a wire through the edge of a region, and the first node of a file that has none. Of a
-program that the engine does not know as a whole the list holds everything, also for a wire. Beside the graph
-painting with mouse or pen, a window of its own for a projector or for an area on a second screen, and a view of a list
-of cues that says which one is active.
+`output`, forms with branches or names of their own such as `match`, `cond` and `let`, a node into a wire through the
+edge of a region, and the first node of a file that has none. Of a program that the engine does not know as a whole the
+list holds everything, also for a wire. Beside the graph painting with mouse or pen, a log that is kept in a file, a
+window of its own for an area other than the picture, and a view of a list of cues that says which one is active.
+
+In every window: `:fit` of an `Output` (DEVICE-71, #1167), as each picture is shown as large as it fits.
+
+On projectors: the same screens again after a restart, less light for black where only one of two projectors shines, so
+that a dark picture has no seam, two screens that change their picture in the same moment, and a computer that does not
+send its screens to sleep during a show, which one has to tell the system so far.

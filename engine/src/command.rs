@@ -32,7 +32,7 @@ use crate::zone::follows::{self, Follows};
 use crate::{Effect, Finding, Outcome, Place, Program, Recording, Size, Tick, Value, run_each};
 
 /// The most texels of a raster that an answer writes out.
-const TEXELS: usize = 64;
+pub(crate) const TEXELS: usize = 64;
 
 /// A rehearsal of a program: it is computed as fast as the engine can, and what happens outside is
 /// what the lines `;; @` of its file say (ADR-0091).
@@ -214,7 +214,13 @@ pub fn rehearse(
             .is_some_and(|limit| begun.elapsed() >= limit)
     };
     let mut each = |tick| {
-        match shown(ticks.len() + 1, tick, show, &mut keep, &mut screen) {
+        match shown(
+            ticks.len() + 1,
+            tick,
+            show,
+            (&mut keep, &mut None),
+            &mut screen,
+        ) {
             (tick, Ok(())) => ticks.push(tick),
             (_, Err(problem)) => failed = Some(problem),
         }
@@ -253,6 +259,9 @@ pub fn rehearse(
     })
 }
 
+/// The name of the output of a program that names none (DEVICE-72).
+const MAIN: &str = "main";
+
 /// What an output for a picture shows, which is the picture of a program that has one: it stays until the
 /// program gives it something else, also over a swap (DEVICE-63). Of several outputs it is the one to which the
 /// program, or the version that performs, gave something first.
@@ -261,21 +270,54 @@ struct Screen {
     /// The name of the output and what it shows, or why that is no picture.
     shows: Option<(String, Result<Picture, String>)>,
     is_of_a_version_before: bool,
+    /// Whether the version that performs has no such output.
+    is_gone: bool,
 }
 
 impl Screen {
-    /// Takes what a tick gives it, and says whether that is something.
-    fn is_given(&mut self, effects: Vec<Effect>) -> bool {
+    /// Takes what a tick gives it, and says whether that is something. Whoever has a screen for every output gets all of
+    /// them.
+    fn is_given(&mut self, effects: Vec<Effect>, gives: &mut Option<Gives<'_>>) -> bool {
         let mut is_given = false;
         for Effect { target, value, .. } in effects.into_iter().filter(|of| of.is_shown) {
             let is_of_it = self.shows.as_ref().is_none_or(|(name, _)| *name == target);
-            if is_of_it || self.is_of_a_version_before {
-                self.shows = Some((target, value.try_into()));
-                self.is_of_a_version_before = false;
+            let is_of_it = is_of_it || self.is_of_a_version_before;
+            if !is_of_it && gives.is_none() {
+                continue;
+            }
+            let picture = value.try_into();
+            if let (Some(gives), Ok(picture)) = (gives.as_mut(), &picture) {
+                gives(&target, Picture::clone(picture));
+            }
+            if is_of_it {
+                self.shows = Some((target, picture));
+                (self.is_of_a_version_before, self.is_gone) = (false, false);
                 is_given = true;
             }
         }
         is_given
+    }
+
+    /// A version with these outputs performs from now on. What is shown stays (DEVICE-63).
+    fn goes_on(&mut self, outputs: &[String]) {
+        self.is_of_a_version_before = true;
+        let shows = self.shows.as_ref();
+        self.is_gone = shows.is_some_and(|(name, _)| !outputs.contains(name));
+    }
+
+    /// Takes the value of a tick. It is to be seen as long as nothing was given to an output, and where the version that
+    /// performs has not got that output any more: whoever deletes a `Venue` sees the picture that is the value then. Gives
+    /// none where an output shows something.
+    fn is_worth(&mut self, value: Option<Value>) -> Option<Result<Picture, String>> {
+        if self.shows.is_some() && !self.is_gone {
+            return None;
+        }
+        let nothing = || Err(NO_VALUE.to_string());
+        let picture = value.map_or_else(nothing, Picture::try_from);
+        if picture.is_ok() {
+            (self.shows, self.is_gone) = (None, false);
+        }
+        self.shows.is_none().then_some(picture)
     }
 }
 
@@ -286,7 +328,7 @@ fn shown(
     number: usize,
     tick: Tick,
     show: fn(&Value) -> String,
-    keep: &mut Option<Keep<'_>>,
+    (keep, gives): (&mut Option<Keep<'_>>, &mut Option<Gives<'_>>),
     screen: &mut Screen,
 ) -> (Shown, Result<(), String>) {
     let Tick {
@@ -312,14 +354,17 @@ fn shown(
     };
     let mut kept = Ok(());
     if let Some(keep) = keep {
-        let is_new = screen.is_given(effects);
+        let is_new = screen.is_given(effects, gives);
+        let value = screen.is_worth(value);
         let output = screen.shows.as_ref().map(|(name, _)| name.clone());
         let is_new = is_new || output.is_none();
         let given = screen.shows.as_ref().map(|(_, picture)| picture.clone());
-        let nothing = || Err(NO_VALUE.to_string());
-        match given.unwrap_or_else(|| value.map_or_else(nothing, Picture::try_from)) {
+        match value.or(given).unwrap_or_else(|| Err(NO_VALUE.to_string())) {
             Ok(picture) => {
-                shown.given = is_new.then(|| output.unwrap_or_else(|| "main".to_string()));
+                if let (Some(gives), None) = (gives, &output) {
+                    gives(MAIN, picture.clone());
+                }
+                shown.given = is_new.then(|| output.unwrap_or_else(|| MAIN.to_string()));
                 match keep(number, Taken { picture, is_dark }) {
                     Ok(at) => shown.picture = at,
                     Err(problem) => kept = Err(problem),
@@ -540,11 +585,29 @@ pub fn perform(
     keep: Option<Keep<'_>>,
     hear: Hear<'_>,
 ) -> Result<(), String> {
-    perform_and_look(project, performance, device, show, keep, None, hear)
+    let watches = Watches {
+        keep,
+        ..Watches::default()
+    };
+    perform_and_look(project, performance, device, show, watches, hear)
 }
 
 /// Takes what there is to see of the program behind a tick, before that is told.
 pub type Look<'l> = &'l mut dyn FnMut(Seen);
+
+/// Takes each picture that a tick gives an output, with the name of that, before the tick is told: `main` for the value of a
+/// program that gives nothing to an output.
+pub type Gives<'g> = &'g mut dyn FnMut(&str, Picture);
+
+/// What someone wants of a performance beside what is told.
+#[derive(Default)]
+pub struct Watches<'w> {
+    /// The picture of each tick, which is that of one output.
+    pub keep: Option<Keep<'w>>,
+    /// The pictures of all outputs, where there is a `keep`, too.
+    pub gives: Option<Gives<'w>>,
+    pub look: Option<Look<'w>>,
+}
 
 /// [`perform`], and someone looks into the program meanwhile.
 pub fn perform_and_look(
@@ -552,19 +615,20 @@ pub fn perform_and_look(
     performance: &Performance<'_>,
     device: Option<&mut (dyn Device + 'static)>,
     show: fn(&Value) -> String,
-    keep: Option<Keep<'_>>,
-    look: Option<Look<'_>>,
+    watches: Watches<'_>,
     hear: Hear<'_>,
 ) -> Result<(), String> {
     let program = Program {
         text: project.text(),
         size: performance.size,
     };
+    let Watches { keep, gives, look } = watches;
     let mut stage = Stage {
         project,
         performance,
         show,
         keep,
+        gives,
         look,
         hear,
         begun: None,
@@ -632,6 +696,9 @@ pub const END: &str = ";; end";
 
 /// Why a version is not taken that was on its way when the program ended.
 pub const ENDED: &str = "the program has ended before it could take its place";
+
+/// Why a program is not taken in which a name stands that nothing binds.
+pub use crate::part::UNKNOWN;
 
 /// Why a version is not taken that would lose something.
 pub const LOSS: &str = "something that the program holds would get lost";
@@ -733,6 +800,7 @@ struct Stage<'s, 'k, 'l, 'h> {
     performance: &'s Performance<'s>,
     show: fn(&Value) -> String,
     keep: Option<Keep<'k>>,
+    gives: Option<Gives<'l>>,
     look: Option<Look<'l>>,
     hear: Hear<'h>,
     begun: Option<Instant>,
@@ -942,6 +1010,20 @@ impl Host for Stage<'_, '_, '_, '_> {
         self.tell_all(told.into_iter().collect());
     }
 
+    fn notes(&mut self, tick: Vec<u8>) {
+        self.disk.notes(tick);
+    }
+
+    fn stands(&mut self, is_the_first_time: bool) {
+        let since = Instant::now();
+        self.disk.stands(is_the_first_time);
+        if let Some(begun) = self.begun.filter(|_| is_the_first_time) {
+            let begun = begun + since.elapsed();
+            self.begun = Some(begun);
+            self.disk.show.begins(begun);
+        }
+    }
+
     fn keeps(&mut self, files: Vec<File>) {
         let told = self.disk.stores(files);
         self.tell_all(told.into_iter().collect());
@@ -973,7 +1055,10 @@ impl Host for Stage<'_, '_, '_, '_> {
             self.network.now().show_begins();
             let _ = self.tell(Told::Begins);
         }
-        self.screen.is_of_a_version_before = true;
+    }
+
+    fn shows_at(&mut self, outputs: &[String]) {
+        self.screen.goes_on(outputs);
     }
 
     fn loads(&mut self, sources: &[Peripheral]) {
@@ -1171,8 +1256,8 @@ impl Host for Stage<'_, '_, '_, '_> {
         }
         let k = OF_SHOW * self.ticks as u64;
         self.ticks += 1;
-        let (keep, screen) = (&mut self.keep, &mut self.screen);
-        let (mut shown, kept) = shown(self.ticks, tick, self.show, keep, screen);
+        let takes = (&mut self.keep, &mut self.gives);
+        let (mut shown, kept) = shown(self.ticks, tick, self.show, takes, &mut self.screen);
         if let Err(problem) = kept {
             // The show goes on without it, and the next tick tries again.
             (shown.given, shown.no_picture) = (None, Some(problem));
@@ -1535,7 +1620,7 @@ mod tests {
         };
         let mut screen = Screen::default();
         let mut then = |effects: Vec<Effect>| {
-            screen.is_given(effects);
+            screen.is_given(effects, &mut None);
             let light = |of: &Result<Picture, String>| of.as_ref().unwrap().light()[0][0];
             let shows = screen.shows.as_ref();
             shows.map(|(name, picture)| (name.clone(), light(picture)))
@@ -1547,13 +1632,25 @@ mod tests {
         assert_eq!(then(vec![given("b", 0.4, true)]), shows("a", 0.2));
         assert_eq!(then(vec![given("a", 0.5, true)]), shows("a", 0.5));
 
-        screen.is_of_a_version_before = true;
+        let outputs = |of: &[&str]| of.iter().map(ToString::to_string).collect::<Vec<_>>();
+        screen.goes_on(&outputs(&["a", "b"]));
         let mut then = |effects: Vec<Effect>| {
-            screen.is_given(effects);
+            screen.is_given(effects, &mut None);
             screen.shows.as_ref().unwrap().0.clone()
         };
         assert_eq!(then(Vec::new()), "a");
         assert_eq!(then(vec![given("b", 0.6, true)]), "b");
         assert_eq!(then(vec![given("a", 0.7, true)]), "b");
+
+        // An output keeps its picture whatever the value is, until a version has no such output.
+        let grey = |grey| Some(given("", grey, true).value);
+        assert!(screen.is_worth(grey(0.8)).is_none());
+        screen.goes_on(&outputs(&["b"]));
+        assert!(screen.is_worth(grey(0.8)).is_none());
+        screen.goes_on(&outputs(&["main"]));
+        assert!(screen.is_worth(Some(Value::Int(1))).is_none());
+        assert!(screen.is_worth(None).is_none() && screen.shows.is_some());
+        assert!(screen.is_worth(grey(0.8)).unwrap().is_ok());
+        assert!(screen.is_worth(grey(0.9)).unwrap().is_ok());
     }
 }

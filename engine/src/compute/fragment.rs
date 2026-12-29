@@ -232,23 +232,19 @@ impl Fragment {
         self.of.ready.rasters_of_a_kernel()
     }
 
-    /// All of it as a device takes it, if that can compute with its numbers.
+    /// All of it as a device takes it.
     pub(super) fn for_a_device<'a>(
         &'a self,
         rasters: &'a [kernel::Raster<'a>],
-    ) -> Option<drawing::Fragment<'a>> {
-        let outside = Outside {
-            values: &self.of.ready.values,
-            rasters,
-        };
-        let kernel = &self.of.ready.kernel;
-        kernel
-            .starts_from_finite_numbers(outside)
-            .then_some(drawing::Fragment {
-                kernel,
-                outside,
-                takes: &self.takes,
-            })
+    ) -> drawing::Fragment<'a> {
+        drawing::Fragment {
+            kernel: &self.of.ready.kernel,
+            outside: Outside {
+                values: &self.of.ready.values,
+                rasters,
+            },
+            takes: &self.takes,
+        }
     }
 
     /// What it gives for these hits on the CPU.

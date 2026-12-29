@@ -9,6 +9,9 @@ use crate::part::LIBRARY;
 use crate::scope::{Common, Declared, Dimensions};
 use std::sync::Arc;
 
+/// The question what an instance needs for a further type variable of its method (`59-interfaces`).
+const OF_A_METHOD: &str = "NR-249";
+
 impl Checker<'_, '_> {
     /// `<` needs a type with `Ord`, never two functions (FN-27); of two vectors or two ids no table of the
     /// library has it (LIB-35, ID-01), and any other type lacks it (IFACE-22).
@@ -18,11 +21,10 @@ impl Checker<'_, '_> {
             return self.report("E-FUNKTION-04", line);
         }
         if !self.has(Common::Ord, of, node) {
-            let code = match self.types.name(of) {
-                Some(Name::Id | Name::Vector(_)) => MISFIT,
-                _ => "E-TYP-12",
-            };
-            self.report(code, line);
+            match self.types.name(of) {
+                Some(Name::Id | Name::Vector(_)) => self.report(MISFIT, line),
+                _ => self.lacks(Common::Ord, of, node),
+            }
         }
     }
 
@@ -33,7 +35,35 @@ impl Checker<'_, '_> {
             return self.report("E-FUNKTION-04", line);
         }
         if !self.has(Common::Eq, of, node) {
-            self.report("E-TYP-12", line);
+            self.lacks(Common::Eq, of, node);
+        }
+    }
+
+    /// A type lacks an interface of the library that this expression needs.
+    fn lacks(&mut self, interface: Common, of: Type, node: usize) {
+        self.lacks_as_it_is(of, node, |checker, inside| {
+            checker.has(interface, inside, node)
+        });
+    }
+
+    /// A type lacks what this expression needs. Where it has this in a GPU body, in which a value on the GPU counts as its
+    /// texel, the place says whether that is a finding (GPU-79); so it does where only the library knows what holds there.
+    fn lacks_as_it_is(&mut self, of: Type, node: usize, has_it: impl Fn(&mut Self, Type) -> bool) {
+        let inside = self.types.in_a_gpu_body(of);
+        if self.types.are_same(inside, self.types.now(of)) {
+            return self.report("E-TYP-12", self.line(node));
+        }
+        let (open, placeless, stops) = (self.open.take(), self.placeless, self.stops.len());
+        let has_it = has_it(self, inside);
+        let only_the_library_knows = self.open.is_some();
+        (self.open, self.placeless) = (open, placeless);
+        self.stops.truncate(stops);
+        if !has_it {
+            return self.report("E-TYP-12", self.line(node));
+        }
+        self.sides.push(Side::new(node, "E-TYP-12"));
+        if only_the_library_knows {
+            self.sides.push(Side::new(node, LIBRARY));
         }
     }
 
@@ -41,7 +71,7 @@ impl Checker<'_, '_> {
     /// the `:where` of its definition names it; where it does not, the finding is there (IFACE-15, IFACE-16),
     /// and nothing more is wrong here.
     pub(super) fn has(&mut self, interface: Common, of: Type, node: usize) -> bool {
-        let has_it = self.has_inside(interface, of);
+        let has_it = self.has_inside(interface, of, node);
         if interface != Common::Lerp {
             self.meets(interface, of, node, has_it);
         }
@@ -61,13 +91,13 @@ impl Checker<'_, '_> {
                 });
             } else if self.types.name(of) == Some(Name::Pair) {
                 for part in self.types.args(of).to_vec() {
-                    todo.push((part, self.has_inside(interface, part)));
+                    todo.push((part, self.has_inside(interface, part, node)));
                 }
             }
         }
     }
 
-    fn has_inside(&mut self, interface: Common, of: Type) -> bool {
+    fn has_inside(&mut self, interface: Common, of: Type, node: usize) -> bool {
         // One that nothing has fixed is an `Int` or a `Float`.
         let is_a_number = self.types.is_number(of) && interface != Common::Lerp;
         self.types.visited += 1;
@@ -81,7 +111,7 @@ impl Checker<'_, '_> {
         }
         if let Some(Name::Rigid(variable)) = name {
             if !(self.scoped).asks_for(variable, self.scoped.common(interface)) {
-                self.lacks_an_interface(variable);
+                self.lacks_an_interface(variable, node);
             }
             return true;
         }
@@ -104,18 +134,18 @@ impl Checker<'_, '_> {
                     parts.retain(|&part| !self.types.is_open(part));
                 }
                 self.scoped.is_maybe_given(interface.name(), &named)
-                    || self.each_has(interface, &parts)
+                    || self.each_has(interface, &parts, node)
             }
             // Whether two curves or two meshes compare, only the library says.
             (Some(Name::Geometry(_)), _) if interface == Common::Eq => {
-                self.leave_open(LIBRARY);
+                self.leave_open_at(node, LIBRARY);
                 true
             }
             (_, Some(of)) => {
                 let has_it = self.scoped.has(interface, &of);
                 // The same of an enum that holds one.
                 if has_it && interface == Common::Eq && self.scoped.asks_the_library(&of) {
-                    self.leave_open(LIBRARY);
+                    self.leave_open_at(node, LIBRARY);
                 }
                 has_it
             }
@@ -126,26 +156,29 @@ impl Checker<'_, '_> {
                 true
             }
             (Some(Name::Pool), _) if interface == Common::Eq => {
-                self.leave_open(LIBRARY);
+                self.leave_open_at(node, LIBRARY);
                 true
             }
             _ => false,
         }
     }
 
-    fn each_has(&mut self, interface: Common, parts: &[Type]) -> bool {
+    fn each_has(&mut self, interface: Common, parts: &[Type], node: usize) -> bool {
         // Each is asked, as each may be a variable whose definition lacks the interface.
-        let has_it: Vec<bool> = (parts.iter().map(|&of| self.has_inside(interface, of))).collect();
+        let has_it = parts.iter().map(|&of| self.has_inside(interface, of, node));
+        let has_it: Vec<bool> = has_it.collect();
         has_it.into_iter().all(|has_it| has_it)
     }
 
     /// The definition lacks an interface in its `:where` (IFACE-03); one that is not written as such has
-    /// its finding already (IFACE-06).
-    fn lacks_an_interface(&mut self, variable: usize) {
+    /// its finding already (IFACE-06). An instance has no `:where`, and what holds there no rule says (NR-249).
+    fn lacks_an_interface(&mut self, variable: usize, node: usize) {
         let of = &self.scoped.variables[variable];
         if of.bounded {
             // It says something of the head of the definition, not of the form that needs the interface (TYPE-22).
             self.find_in((self.line(of.definition), "E-TYP-13"), None);
+        } else {
+            self.leave_open_at(node, OF_A_METHOD);
         }
     }
 
@@ -177,7 +210,7 @@ impl Checker<'_, '_> {
             return;
         }
         if let Some(variable) = variable {
-            self.lacks_an_interface(variable);
+            self.lacks_an_interface(variable, node);
             return;
         }
         match self.types.texel_of(of) {
@@ -186,12 +219,9 @@ impl Checker<'_, '_> {
                 of,
                 node,
             }),
-            Some(texel)
-                if !self.types.has_sides(of) && self.has_an_instance(interface, texel, node) =>
-            {
-                self.sides.push(Side::new(node, "E-TYP-12"));
-            }
-            _ => self.report("E-TYP-12", self.line(node)),
+            _ => self.lacks_as_it_is(of, node, |checker, inside| {
+                checker.has_an_instance(interface, inside, node)
+            }),
         }
     }
 
@@ -271,6 +301,10 @@ impl Checker<'_, '_> {
             if !self.expect(want, got, arg, MISFIT) && want != FLOAT {
                 known = ANY;
             }
+        }
+        if self.types.is_any(known) {
+            // Its method runs here all the same, that for the type of the first one.
+            self.note_mixed(id, fresh);
         }
         self.soon(Later::NoFunction {
             of: known,

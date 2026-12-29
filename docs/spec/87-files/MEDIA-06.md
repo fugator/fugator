@@ -39,5 +39,5 @@ Von einem Ordner fehlt „b.jpg“ in Tick 2 für beide, für `a` in zwei Ticks 
 ```python
 def at_show(time):
     """The tick of show in which this time lies."""
-    return time // SHOW.begins(1)
+    return time // SHOW.time(1)
 ```

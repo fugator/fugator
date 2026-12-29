@@ -51,7 +51,7 @@ RESUMED.append(resumed_first)
 def counted_on(s, new):
     """A swap begins no run: an island counts its ticks on, also at another rate; one that is gone does not come back,
     and a later one of its name begins at 0 (RAND-03, SWAP-03)."""
-    starts = new.islands.starts = s.islands.starts
+    starts = new.islands.starts = dict(s.islands.starts)       # the version before may still have a tick to compute (65-stored)
     for name, first in list(starts):
         if name in new.done:
             starts[(name, first)] += new.done[name] - s.done[name]

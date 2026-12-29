@@ -7,19 +7,99 @@
 //! opacity (LIB-42), and a PNG holds them beside it as they are without. The README names the sentences
 //! this follows.
 
-use std::sync::{Arc, LazyLock};
+use std::any::Any;
+use std::fmt;
+use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError};
 
 use crate::medium::{self, Fit, Onto, Placed};
 use crate::{Texels, Value};
 
 /// A picture in greys or in colours, the first row on top.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct Picture {
     width: u32,
     height: u32,
-    /// The light of each texel, row by row, as the raster holds it: the greys, or the reds, the greens, the
-    /// blues and the opacities. Whoever keeps the same picture for longer shares it.
-    channels: Arc<Vec<Vec<f32>>>,
+    /// Whoever keeps the same picture for longer shares it.
+    light: Arc<dyn Light>,
+    /// What stands in its place where the device is gone on which it lies.
+    before: Option<Arc<Picture>>,
+}
+
+/// The light of each texel, row by row, as the raster holds it: the greys, or the reds, the greens, the blues and the
+/// opacities.
+trait Light: fmt::Debug + Send + Sync {
+    /// It, on the CPU. Where it cannot come there it is that of the other picture, or black.
+    fn comes<'a>(&'a self, or: Option<&'a Picture>) -> &'a [Vec<f32>];
+
+    /// The same where a device has computed it.
+    fn there(&self) -> Option<&There> {
+        None
+    }
+}
+
+/// The CPU has it.
+impl Light for Vec<Vec<f32>> {
+    fn comes<'a>(&'a self, _: Option<&'a Picture>) -> &'a [Vec<f32>] {
+        self
+    }
+}
+
+/// Light that a device has computed.
+#[derive(Debug)]
+struct There {
+    /// Until nobody needs it there any more.
+    lies: Mutex<Option<Arc<dyn Lies>>>,
+    texels: usize,
+    /// The CPU has it too once it needs it.
+    here: OnceLock<Vec<Vec<f32>>>,
+    /// Whoever brings it has this.
+    brings: Mutex<()>,
+    black: OnceLock<Vec<Vec<f32>>>,
+}
+
+impl There {
+    fn lies(&self) -> Option<Arc<dyn Lies>> {
+        let lies = self.lies.lock();
+        lies.unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    fn is_here(&self) -> bool {
+        self.here.get().is_some()
+    }
+}
+
+impl Light for There {
+    fn comes<'a>(&'a self, or: Option<&'a Picture>) -> &'a [Vec<f32>] {
+        if !self.is_here() {
+            // Others wait for it, and do not bring it once more.
+            let _brings = self.brings.lock().unwrap_or_else(PoisonError::into_inner);
+            if !self.is_here()
+                && let Some(light) = self.lies().and_then(|lies| lies.read())
+            {
+                let _ = self.here.set(light);
+            }
+        }
+        let black = || self.black.get_or_init(|| vec![vec![0.0; self.texels]]);
+        match (self.here.get(), or) {
+            (Some(here), _) => here,
+            (None, Some(or)) => or.light(),
+            (None, None) => black(),
+        }
+    }
+
+    fn there(&self) -> Option<&There> {
+        Some(self)
+    }
+}
+
+/// Where the light of a picture lies on a device that computed it, for whoever shows it there.
+pub trait Lies: fmt::Debug + Send + Sync {
+    /// Brings it to the CPU, on any thread, as [`Picture::light`] has it; none where the device is gone or has no memory for
+    /// that.
+    fn read(&self) -> Option<Vec<Vec<f32>>>;
+
+    /// By what someone with the same device knows it.
+    fn as_any(&self) -> &dyn Any;
 }
 
 /// Why a value is no picture that is no raster, which the value shows by itself.
@@ -39,19 +119,80 @@ impl Picture {
     }
 
     /// Its light row by row, as the raster holds it: the greys, or the reds, the greens, the blues and the
-    /// opacities.
+    /// opacities. Where it lies on a device it comes from there, for which this waits, and where that is gone it is that of
+    /// [`Picture::behind`], or black.
     pub fn light(&self) -> &[Vec<f32>] {
-        &self.channels
+        self.light.comes(self.before.as_deref())
+    }
+
+    /// Where it lies on a device; none for one that only the CPU has.
+    pub fn there(&self) -> Option<Arc<dyn Lies>> {
+        self.light.there()?.lies()
+    }
+
+    /// Whether the CPU has its light, so that nothing takes it away any more.
+    pub(crate) fn is_here(&self) -> bool {
+        self.light.there().is_none_or(There::is_here)
+    }
+
+    /// Whether it is this one, and not only one that looks the same.
+    pub(crate) fn is(&self, other: &Picture) -> bool {
+        Arc::ptr_eq(&self.light, &other.light)
+    }
+
+    /// Whoever shows it takes it from the CPU from now on, if that has it, so that its device has room for others.
+    pub(crate) fn leaves_its_device(&self) {
+        if let Some(there) = self.light.there().filter(|of| of.is_here()) {
+            *there.lies.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        }
+    }
+
+    /// The same, but where the device is gone before the CPU has it, this one is to be seen, if it is as large.
+    pub(crate) fn behind(self, before: Option<&Picture>) -> Picture {
+        let before = before.filter(|of| of.size() == self.size());
+        let alone = before.map(|of| Picture {
+            before: None,
+            ..of.clone()
+        });
+        Picture {
+            before: alone.map(Arc::new),
+            ..self
+        }
+    }
+
+    /// One of this size whose light lies on a device.
+    pub(crate) fn lying(lies: Arc<dyn Lies>, (width, height): (u32, u32)) -> Picture {
+        Picture {
+            width,
+            height,
+            light: Arc::new(There {
+                lies: Mutex::new(Some(lies)),
+                texels: width as usize * height as usize,
+                here: OnceLock::new(),
+                brings: Mutex::default(),
+                black: OnceLock::new(),
+            }),
+            before: None,
+        }
+    }
+
+    fn of_light(light: Vec<Vec<f32>>, (width, height): (u32, u32)) -> Picture {
+        Picture {
+            width,
+            height,
+            light: Arc::new(light),
+            before: None,
+        }
     }
 
     /// One without any light.
     pub(crate) fn black((width, height): (u32, u32)) -> Picture {
         let texels = width as usize * height as usize;
-        Picture {
-            width,
-            height,
-            channels: Arc::new(vec![vec![0.0; texels]]),
-        }
+        Picture::of_light(vec![vec![0.0; texels]], (width, height))
+    }
+
+    fn texels(&self) -> usize {
+        self.width as usize * self.height as usize
     }
 
     /// What one sees while it goes over into another picture, of which there is so much already, from 0 to 1: the light
@@ -62,33 +203,17 @@ impl Picture {
             fit: Fit::Contain,
         };
         let laid = (self.size() != to.size()).then(|| Picture::from(&Placed::of(self, onto, 1)));
-        let from = laid.as_ref().unwrap_or(self);
-        let texels = to.width as usize * to.height as usize;
+        let lights = [laid.as_ref().unwrap_or(self), to].map(Picture::light);
+        let texels = to.texels();
         let mut channels = [(); 4].map(|()| Vec::with_capacity(texels));
         for k in 0..texels {
-            let [from, to] = [from.seen(k), to.seen(k)];
+            let [from, to] = lights.map(|light| seen(light, k));
             for ((channel, from), to) in channels.iter_mut().zip(from).zip(to) {
                 channel.push(from + (to - from) * share);
             }
         }
         channels[3].fill(1.0);
-        Picture {
-            channels: Arc::new(channels.into()),
-            ..*to
-        }
-    }
-
-    /// The light of a texel on a screen, where it stands on black, with an opacity of 1.
-    fn seen(&self, k: usize) -> [f32; 4] {
-        let texel = match self.channels.as_slice() {
-            [red, green, blue, opacity] => [red[k], green[k], blue[k], opacity[k]],
-            channels => [channels[0][k]; 4],
-        };
-        if !texel.iter().all(|of| of.is_finite()) {
-            return [0.0, 0.0, 0.0, 1.0];
-        }
-        let [red, green, blue, _] = texel.map(|light| light.clamp(0.0, 1.0));
-        [red, green, blue, 1.0]
+        Picture::of_light(channels.into(), to.size())
     }
 
     /// What an output shows of it, row by row: red, green and blue in sRGB and an opacity of 255, each of 8
@@ -114,7 +239,7 @@ impl Picture {
         let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
         // 8 bits for each channel, colour type 0 (grey) or 6 (colours with their opacity), and no other way
         // than the only ones there are.
-        let kind = if self.channels.len() == 1 { 0 } else { 6 };
+        let kind = if self.light().len() == 1 { 0 } else { 6 };
         chunk(
             b"IHDR",
             &[&width[..], &height, &[8, kind, 0, 0, 0]].concat(),
@@ -133,7 +258,7 @@ impl Picture {
         colours: impl Fn([f32; 4]) -> [u8; 4],
     ) -> Vec<u8> {
         let mut numbers = Vec::new();
-        match self.channels.as_slice() {
+        match self.light() {
             [red, green, blue, opacity] => {
                 numbers.reserve_exact(4 * red.len());
                 let texels = red.iter().zip(green).zip(blue).zip(opacity);
@@ -150,6 +275,26 @@ impl Picture {
     }
 }
 
+/// As long as its light is the same, or lies at the same place.
+impl PartialEq for Picture {
+    fn eq(&self, other: &Picture) -> bool {
+        self.size() == other.size() && (self.is(other) || self.light() == other.light())
+    }
+}
+
+/// The light on a screen of a texel of these channels, where it stands on black, with an opacity of 1.
+fn seen(light: &[Vec<f32>], k: usize) -> [f32; 4] {
+    let texel = match light {
+        [red, green, blue, opacity] => [red[k], green[k], blue[k], opacity[k]],
+        channels => [channels[0][k]; 4],
+    };
+    if !texel.iter().all(|of| of.is_finite()) {
+        return [0.0, 0.0, 0.0, 1.0];
+    }
+    let [red, green, blue, _] = texel.map(|light| light.clamp(0.0, 1.0));
+    [red, green, blue, 1.0]
+}
+
 impl medium::Picture for Picture {
     fn size(&self) -> [u32; 2] {
         [self.width, self.height]
@@ -157,21 +302,17 @@ impl medium::Picture for Picture {
 
     fn row(&self, y: u32, texels: &mut [[f32; 4]]) {
         let from = y as usize * self.width as usize;
+        let light = self.light();
         for (k, texel) in texels.iter_mut().enumerate() {
-            *texel = self.seen(from + k);
+            *texel = seen(light, from + k);
         }
     }
 }
 
 impl From<&Placed> for Picture {
     fn from(placed: &Placed) -> Picture {
-        let [width, height] = placed.size();
-        let channels = placed.channels().map(Vec::from);
-        Picture {
-            width,
-            height,
-            channels: Arc::new(channels.into()),
-        }
+        let light = placed.channels().map(Vec::from);
+        Picture::of_light(light.into(), placed.size().into())
     }
 }
 
@@ -183,6 +324,7 @@ impl TryFrom<Value> for Picture {
     fn try_from(value: Value) -> Result<Picture, String> {
         let (size, texels) = match value {
             Value::Raster { size, texels } if !size.is_empty() => (size, texels),
+            Value::Picture(picture) => return Ok(picture),
             _ => return Err(NO_RASTER.to_string()),
         };
         let &[width, height] = size.as_slice() else {
@@ -202,11 +344,7 @@ impl TryFrom<Value> for Picture {
         let channels = channels.map_err(|of| {
             format!("the texels are {of}, and those of a picture are Float or Color")
         })?;
-        Ok(Picture {
-            width,
-            height,
-            channels: Arc::new(channels),
-        })
+        Ok(Picture::of_light(channels, (width, height)))
     }
 }
 
@@ -401,6 +539,33 @@ mod tests {
             [f32::NAN, f32::INFINITY, f32::NEG_INFINITY].map(grey),
             [0; 3]
         );
+    }
+
+    /// Where a device is gone, each picture that lay there shows the one behind it. It keeps no more than that one, as a wall
+    /// puts one behind the other as long as the show goes on.
+    #[test]
+    fn a_picture_keeps_one_behind_it() {
+        #[derive(Debug)]
+        struct Gone;
+        impl Lies for Gone {
+            fn read(&self) -> Option<Vec<Vec<f32>>> {
+                None
+            }
+            fn as_any(&self) -> &dyn Any {
+                self
+            }
+        }
+        let first = Picture::of_light(vec![vec![0.5; 2]], (2, 1));
+        let second = Picture::lying(Arc::new(Gone), (2, 1)).behind(Some(&first));
+        let third = Picture::lying(Arc::new(Gone), (2, 1)).behind(Some(&second));
+        // The CPU has it not yet, so it stays there.
+        second.leaves_its_device();
+        assert!(second.there().is_some());
+        assert_eq!(
+            (second.light(), third.light()),
+            (first.light(), &[vec![0.0; 2]][..])
+        );
+        assert!(third.before.is_some_and(|of| of.before.is_none()));
     }
 
     /// LIB-42: what is seen through is as bright in the file as the same colour that covers all.

@@ -10,9 +10,10 @@ use super::Walk;
 use super::cells::Key;
 use super::lifted::one_of;
 use super::vertex::numbers;
-use crate::column::{Data, Extent, Names, Of, Raster};
+use crate::column::{Data, Extent, Identity, Names, Of, Raster};
 use crate::draw::{
-    self, Band, Blend, Depths, FAR, FieldDrawn, Hit, Kind, MANY, MIDDLE, ONE, PROBES, Rays, Touched,
+    self, Band, Blend, Changes, Depths, FAR, FieldDrawn, Hit, Kind, MANY, MIDDLE, ONE, PROBES,
+    Rays, Touched,
 };
 use crate::drawing::Mixes;
 use crate::half::{half, is_half};
@@ -27,9 +28,6 @@ use crate::{Size, Texels};
 const DEPTH: &str = "depth";
 const COLOR: &str = "color";
 
-/// How many texels are painted at once, as far as a row has not more: each has seventeen probes.
-const IN_A_BAND: usize = 1 << 14;
-
 pub(super) struct Target {
     pub(super) width: usize,
     pub(super) height: usize,
@@ -41,6 +39,15 @@ pub(super) struct Target {
     /// The fields that stay as they are (DRAW-91).
     kept: Vec<(String, Raster)>,
     gives: Gives,
+    /// The last picture, where only some tiles change.
+    last: Option<Last>,
+}
+
+/// A picture of which a target keeps all but these tiles.
+#[derive(Clone)]
+struct Last {
+    texels: Raster,
+    changes: Rc<Changes>,
 }
 
 /// What comes out.
@@ -153,6 +160,11 @@ impl Before {
         })
     }
 
+    /// The bits that all texels hold, where they hold the same.
+    fn of_all(&self) -> impl Iterator<Item = u32> {
+        self.holds().filter_map(|part| part.one())
+    }
+
     /// The names of the enum of its values.
     fn names(&self) -> &Arc<Names> {
         let names = match self.data() {
@@ -179,6 +191,8 @@ pub(super) struct Content<'t> {
     /// The parts of all these fields, and then the depths, where it has some.
     pub(super) before: Vec<Holds<'t>>,
     pub(super) has_depths: bool,
+    /// The parts of the last picture, where it keeps that but for these tiles.
+    pub(super) last: Option<(Vec<Slice<'t>>, &'t Changes)>,
 }
 
 /// What the texels hold of a part of a field.
@@ -204,6 +218,46 @@ impl Holds<'_> {
             Holds::One(_) => None,
             Holds::Each(texels) => Some(*texels),
             Holds::Cases(cases) => Some(Slice::Int(cases)),
+        }
+    }
+}
+
+/// What a target held before anything was drawn, to tell whether another one holds the same.
+pub(super) struct Began {
+    size: Extent,
+    blend: Blend,
+    /// Of each field into which a value mixes, and of the depths.
+    before: Vec<Was>,
+}
+
+enum Was {
+    /// All texels these bits.
+    All(Vec<u32>),
+    Each(Identity),
+}
+
+impl Began {
+    pub(super) fn is_that_of(&self, target: &Target) -> bool {
+        let mut now = all_before(&target.fields, target.depths.as_ref());
+        (self.size, self.blend) == (target.size, target.blend)
+            && (self.before.iter()).all(|was| now.next().is_some_and(|now| was.is(now)))
+            && now.next().is_none()
+    }
+}
+
+impl Was {
+    fn new(before: &Before) -> Was {
+        match before {
+            Before::All(_) => Was::All(before.of_all().collect()),
+            Before::Each(raster) => Was::Each(raster.identity()),
+        }
+    }
+
+    fn is(&self, before: &Before) -> bool {
+        match (self, before) {
+            (Was::All(was), Before::All(_)) => before.of_all().eq(was.iter().copied()),
+            (Was::Each(was), Before::Each(raster)) => was.has_the_texels_of(raster),
+            _ => false,
         }
     }
 }
@@ -355,14 +409,49 @@ fn all_before<'t>(
 }
 
 impl Target {
-    /// Brings what is drawn into from the device, where the CPU mixes it. The fields that stay as they are stay there.
-    pub(super) fn bring(&self) -> Result<(), &'static str> {
+    /// Brings what is drawn into from the device, where the CPU mixes it, and puts there what it keeps of the last picture. The
+    /// fields that stay as they are stay on the device.
+    pub(super) fn bring(&mut self) -> Result<(), &'static str> {
         for before in all_before(&self.fields, self.depths.as_ref()) {
             if let Before::Each(raster) = before {
                 raster.texels().bring()?;
             }
         }
+        if let Some(last) = &self.last {
+            let texels = last.texels.texels();
+            texels.bring()?;
+            let components = numbers(texels).expect("a colour is made of numbers");
+            let After::Many(after) = &mut self.fields[0].after else {
+                unreachable!("a colour has many probes")
+            };
+            for (after, last) in after.iter_mut().zip(components) {
+                after.copy_from_slice(last);
+            }
+        }
         Ok(())
+    }
+
+    /// Whether it may keep some tiles of the last picture: one of colours alone.
+    pub(super) fn may_keep_tiles(&self) -> bool {
+        let of_a_color = |field: &Field| field.kind == Kind::Vector(Vector::COLOR);
+        matches!(self.gives, Gives::Raster) && self.fields.iter().all(of_a_color)
+    }
+
+    /// Only these tiles are drawn; all others keep what this picture has, which came from a target that began as this one
+    /// does.
+    pub(super) fn keeps_but(&mut self, picture: &Data, changes: Changes) {
+        let Data::Raster(rasters) = picture else {
+            unreachable!("it gives one raster (`may_keep_tiles`)")
+        };
+        self.last = Some(Last {
+            texels: rasters[0].clone(),
+            changes: Rc::new(changes),
+        });
+    }
+
+    /// Lets all of it be drawn. Whether some tiles were to keep the last picture.
+    pub(super) fn keeps_nothing(&mut self) -> bool {
+        self.last.take().is_some()
     }
 
     /// What a device draws onto.
@@ -380,7 +469,31 @@ impl Target {
             fields: self.fields.iter().map(mixes).collect(),
             before: before.flat_map(Before::holds).collect(),
             has_depths: self.depths.is_some(),
+            last: self.last.as_ref().map(|last| {
+                let parts = last.texels.texels().fields().iter();
+                (parts.map(Data::slice).collect(), &*last.changes)
+            }),
         }
+    }
+
+    /// The same, to tell later whether another target begins so; none where it has fields that nothing is drawn into.
+    pub(super) fn began(&self) -> Option<Began> {
+        let before = all_before(&self.fields, self.depths.as_ref());
+        self.kept.is_empty().then(|| Began {
+            size: self.size,
+            blend: self.blend,
+            before: before.map(Was::new).collect(),
+        })
+    }
+
+    /// How many plain values all its texels hold.
+    pub(super) fn values(&self) -> usize {
+        let fields = self.fields.iter().map(|field| match field.kind {
+            Kind::Vector(of) => of.count,
+            _ => 1,
+        });
+        let of_a_texel = fields.sum::<usize>() + usize::from(self.depths.is_some());
+        of_a_texel.saturating_mul(self.width * self.height)
     }
 
     /// The names of the fields into which a value mixes.
@@ -426,7 +539,10 @@ impl Target {
         let depths = self.depths.as_ref();
         let depths = depths.map(|depths| DepthsOfAll::new(depths.before.clone()));
         let (kept, gives) = (self.kept.clone(), self.gives.clone());
-        Target::of(self.size, self.blend, fields.collect(), depths, kept, gives)
+        Target {
+            last: self.last.clone(),
+            ..Target::of(self.size, self.blend, fields.collect(), depths, kept, gives)
+        }
     }
 
     /// How its shapes mix.
@@ -568,12 +684,8 @@ impl Target {
             depths,
             kept,
             gives,
+            last: None,
         }
-    }
-
-    /// How many rows are painted at once.
-    fn rows_of_a_band(&self) -> usize {
-        (IN_A_BAND / self.width).max(1)
     }
 
     /// How many plain values the probes of a band hold.
@@ -584,12 +696,16 @@ impl Target {
             _ => 1,
         });
         let of_a_texel = fields.sum::<usize>() + self.depths.as_ref().map_or(0, |_| PROBES);
-        of_a_texel * self.width * self.rows_of_a_band().min(self.height)
+        of_a_texel * self.width * draw::rows_of_a_band(self.width).min(self.height)
     }
 
-    /// The next rows from this one on, as they are before anything is drawn; none after the last.
+    /// The next rows from this one on in which something changes, as they are before anything is drawn; none after the last.
     pub(super) fn paint_from(&self, row: usize) -> Option<Painting> {
-        let rows = row..self.height.min(row + self.rows_of_a_band());
+        let most = draw::rows_of_a_band(self.width);
+        let [rows, columns] = match &self.last {
+            Some(last) => last.changes.next(row, most)?,
+            None => [row..self.height.min(row + most), 0..self.width],
+        };
         if rows.is_empty() {
             return None;
         }
@@ -615,7 +731,10 @@ impl Target {
             Depths::new(depths)
         });
         let [touched, mixed] = [(); 2].map(|()| Touched::new(texels.len()));
-        let band = Band::new(self.width, rows, wanted, depths);
+        let band = Band {
+            columns,
+            ..Band::new(self.width, rows, wanted, depths)
+        };
         Some(Painting {
             band,
             touched,
@@ -693,8 +812,15 @@ impl Target {
 
     /// Takes the texels of a band whose shapes are all drawn (DRAW-42, DRAW-48).
     pub(super) fn take(&mut self, painting: Painting) {
-        let rows = &painting.band.rows;
+        let Band { rows, columns, .. } = &painting.band;
         let texels = rows.start * self.width..rows.end * self.width;
+        // What it does not keep of the last picture.
+        let (at_once, columns) = match columns.len() == self.width {
+            true => (texels.len(), 0..texels.len()),
+            false => (self.width, columns.clone()),
+        };
+        let rows = (0..texels.len()).step_by(at_once.max(1));
+        let changed = rows.map(|row| row + columns.start..row + columns.end);
         for (field, onto) in self.fields.iter_mut().zip(painting.onto) {
             let mut after = std::mem::replace(&mut field.after, After::One(Vec::new()));
             match (onto, &mut after) {
@@ -704,12 +830,18 @@ impl Target {
                     let count = before.len();
                     for (n, (before, after)) in before.into_iter().zip(after).enumerate() {
                         let after = &mut after[texels.clone()];
-                        match &field.before {
-                            Before::All(_) => {
-                                untouched(field, before, &mut after[..1]);
-                                after.fill(after[0]);
+                        for changed in changed.clone() {
+                            let after = &mut after[changed.clone()];
+                            match &field.before {
+                                Before::All(_) => {
+                                    untouched(field, before, &mut after[..1]);
+                                    after.fill(after[0]);
+                                }
+                                Before::Each(_) => {
+                                    let before = &before[texels.clone()][changed];
+                                    untouched(field, before, after);
+                                }
                             }
-                            Before::Each(_) => untouched(field, &before[texels.clone()], after),
                         }
                         let all = probes.all.iter().skip(n).step_by(count);
                         for (&texel, &x) in painting.touched.texels().iter().zip(all) {

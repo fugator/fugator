@@ -45,7 +45,7 @@ impl Walk<'_, '_> {
         if (self.out.roles.iter()).any(|role| is_there(role) || is_a_loop(role)) {
             // Before the types are known, each `for-each` counts as if its body gave a value.
             let kinds = super::kinds(self.tree, &self.out, |_| true);
-            let sides = super::sides_of_pools(self.tree, &self.out, None);
+            let sides = super::sides_of_pools(self.tree, &self.out);
             let without_a_type = without_a_type(self.tree, &self.out);
             let is_one = |of: Kinds| of.only() == Some(Kinds::GPU_POOL);
             // The model asks for the side only what has the type of a pool.

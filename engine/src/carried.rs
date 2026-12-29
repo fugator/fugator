@@ -426,7 +426,8 @@ pub(crate) fn same(a: &Value, b: &Value) -> bool {
             | Value::Civil(..)
             | Value::Id(_)
             | Value::Size(_)
-            | Value::Medium(_),
+            | Value::Medium(_)
+            | Value::Picture(_),
             _,
         ) => a == b,
         (
@@ -532,7 +533,8 @@ fn each_part<'v>(value: &'v Value, see: &mut dyn FnMut(&'v Value)) {
         | Value::Civil(..)
         | Value::Id(_)
         | Value::Size(_)
-        | Value::Medium(_) => {}
+        | Value::Medium(_)
+        | Value::Picture(_) => {}
     }
 }
 

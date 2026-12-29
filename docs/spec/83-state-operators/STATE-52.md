@@ -146,8 +146,16 @@ def last_into(form, calls, facts):
     return next((k for k in reversed(range(len(calls))) if calls[k].path in into), None)
 
 
-def arriving(node, facts):
-    """(the place, the calls it has gone in by) wherever the number that this expression gives arrives, itself the first."""
+def reckoned_on(place, calls, facts):
+    """The place of the calculation that makes its number from the one at this place, None where another number comes of it."""
+    over = node_at(facts, place[:-1])
+    head = built_in(over, facts)
+    return over.path if head in ('+', '-', '*', 'floor-int', 'ceil-int', 'round-int', 'int') or head == '/' and place[-1] == 1 else None
+
+
+def arriving(node, facts, on=reckoned_on):
+    """(the place, the calls it has gone in by) wherever the number that this expression gives arrives, itself the first; on
+    says through which calculations."""
     places = [(node.path, ())]
     for place, calls in places:                           # grows while it runs, each place once for the same calls
         over = node_at(facts, place[:-1]) if len(place) > 1 else None
@@ -156,8 +164,8 @@ def arriving(node, facts):
         more = [(value_place(place, facts), calls)]
         more += [(u.path, calls) for u in facts.uses if u.binding is not None and u.binding is let_binding(place, facts)]
         more += [(u.path, entered(calls, call)) for u in facts.uses if any(u.binding is b for b in parameters)]
-        if (head in PASSED_ON or head == '/' and place[-1] == 1) and built_in(over, facts):
-            more.append((over.path, calls))
+        if over is not None and on(place, calls, facts) is not None:
+            more.append((on(place, calls, facts), calls))
         if head in ('fn', 'defop') and over.items[-1].path == place:
             k = last_into(over, calls, facts)             # what a call puts in comes out there alone
             more += [(c.path, calls) for c in calls_into(over, facts)] if k is None else [(calls[k].path, calls[:k])]
@@ -165,9 +173,6 @@ def arriving(node, facts):
             if not any(p == q and [c.path for c in inside] == [c.path for c in known] for q, known in places):
                 places.append((p, inside))
     return places
-
-
-PASSED_ON = ('+', '-', '*', 'floor-int', 'ceil-int', 'round-int', 'int')
 
 
 def show_seconds(facts):

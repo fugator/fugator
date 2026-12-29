@@ -193,10 +193,11 @@ def led_to(use, facts):
     if b is None:
         return [m for node in facts.notes.get('instance-forms', []) if use.name in MIXING and node.items[1].text == 'Lerp'
                 for m in node.items[3:] if all(may(use, m, facts) for may in TAKES)]
+    method = any(node.path == b.place for node in facts.notes.get('interfaces', []))
+    if b.index is not None and not method or b.name in facts.notes.get('like-holes', ()):    # of a parameter or of a let; or which one it means shows only the repair (TYPE-33)
+        return []
     if b.index is None:
         return [node for node, defined in facts.notes.get('defops', []) if defined is b]
-    if all(node.path != b.place for node in facts.notes.get('interfaces', [])):            # the name of a parameter or of a let
-        return []
     return [m for node in facts.notes.get('instance-forms', []) for m in node.items[3:]
             if m.items[0].text == b.name and all(may(use, m, facts) for may in TAKES)]
 

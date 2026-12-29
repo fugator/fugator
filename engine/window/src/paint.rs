@@ -2,14 +2,12 @@
 //! the window, and this draws them.
 
 use std::collections::HashMap;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use egui::epaint::{ClippedPrimitive, ImageData, ImageDelta, Mesh, Primitive};
 use egui::{TextureFilter, TextureId, TexturesDelta};
-use fugator::line::aside;
 use fugator::picture::Picture;
+use fugator_gpu::wait_for;
 
 use crate::light::{Light, filled};
 
@@ -44,27 +42,6 @@ fn texel(corner: Corner) -> @location(0) vec4f {
     return corner.colour * textureSample(image, reads, corner.uv);
 }
 ";
-
-/// Whether this device is lost, from now on. What one asks of it then is not made, and wgpu takes each use of that for
-/// a fault of the program and ends it. So an error counts only as long as the device is there: after that the window
-/// draws into nothing until it looks here and takes another one.
-pub fn is_lost(device: &wgpu::Device) -> Arc<AtomicBool> {
-    let is_lost = Arc::new(AtomicBool::new(false));
-    let lost = Arc::clone(&is_lost);
-    device.set_device_lost_callback(move |reason, why| {
-        if reason != wgpu::DeviceLostReason::Destroyed {
-            aside(&format!("lost     the GPU for the window: {why}\n"));
-        }
-        lost.store(true, Ordering::Relaxed);
-    });
-    let lost = Arc::clone(&is_lost);
-    device.on_uncaptured_error(Arc::new(move |error| {
-        if !lost.load(Ordering::Relaxed) {
-            panic!("the GPU for the window: {error}");
-        }
-    }));
-    is_lost
-}
 
 /// Draws the window on a device.
 pub struct Painter {
@@ -409,12 +386,9 @@ impl Painter {
 
     /// Whether the GPU still draws the last frame after this time.
     pub fn is_busy(&self, after: Duration) -> bool {
-        let drawn = self.drawn.clone().map(|drawn| wgpu::PollType::Wait {
-            submission_index: Some(drawn),
-            timeout: Some(after),
-        });
-        let polled = drawn.map(|drawn| self.device.poll(drawn));
-        matches!(polled, Some(Err(wgpu::PollError::Timeout)))
+        let drawn = self.drawn.as_ref();
+        let waited = drawn.map(|drawn| wait_for(&self.device, Some(drawn), after));
+        matches!(waited, Some(Err(wgpu::PollError::Timeout)))
     }
 }
 

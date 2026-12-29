@@ -51,3 +51,13 @@ Wie viele Argumente ein solcher Aufruf hat und welche Typen sie haben, prüft ni
       z 2]
   1)
 ```
+
+`pulse-every` nimmt vor seinen Angaben nur einen Ausdruck. Ein Loch dahinter ist einer zu viel, was auch immer dort stünde; als Wert einer Angabe passt es:
+
+```fuga finding=E-AUFRUF-01@1 unfinished=1
+(pulse-every 2 _ 0)
+```
+
+```fuga clean value=_ unfinished=1
+(pulse-every 2 :phase _)
+```

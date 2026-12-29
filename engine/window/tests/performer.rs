@@ -21,7 +21,7 @@ use fugator::touch::{Place, Touched};
 use fugator::{Outcome, Program, Recording, run};
 use fugator::{Size, Value};
 use fugator_media::Files;
-use fugator_window::performer::{Call, Latest, News, Parts, Performer};
+use fugator_window::performer::{Call, Latest, News, Parts, Performer, View};
 
 const SIZE: Size = Size::Of(4, 2);
 const PROGRAM: &str = "\
@@ -47,6 +47,8 @@ struct Performance {
     performer: Performer,
     woken: Receiver<()>,
     news: Vec<News>,
+    /// The ticks that did something beside their picture, which are not among the news here.
+    ticked: Vec<News>,
 }
 
 impl Performance {
@@ -108,6 +110,7 @@ impl Performance {
             performer,
             woken,
             news: Vec::new(),
+            ticked: Vec::new(),
         }
     }
 
@@ -115,7 +118,11 @@ impl Performance {
     fn until(&mut self, holds: impl Fn(&[News], Option<&Latest>) -> bool) -> Option<Latest> {
         let ends = Instant::now() + PATIENCE;
         loop {
-            self.news.extend(self.performer.news());
+            // Any tick can be late, and what one waits for is then no longer the last thing that was told.
+            let is_a_tick = |of: &News| matches!(of, News::Ticked { .. });
+            let (ticked, news): (Vec<News>, Vec<News>) = self.performer.news().partition(is_a_tick);
+            self.ticked.extend(ticked);
+            self.news.extend(news);
             let latest = self.performer.latest();
             if holds(&self.news, latest.as_ref()) {
                 return latest;
@@ -463,6 +470,25 @@ fn what_cannot_begin_says_why() {
     std::fs::remove_dir_all(folder).unwrap();
 }
 
+/// What a program sends is told of each tick, in their order, also where the window takes only the last one that is ready.
+#[test]
+fn what_is_sent_is_told_of_each_tick() {
+    let mut performance = Performance::of("sent", "(send 1.5 -> somewhere)");
+    while performance.ticked.len() < 30 {
+        performance.until(|_, latest| latest.is_some());
+    }
+    let ticks = performance.ticked.iter().map(|of| match of {
+        News::Ticked {
+            number, effects, ..
+        } => (*number, effects.len()),
+        _ => unreachable!(),
+    });
+    let ticks: Vec<(usize, usize)> = ticks.collect();
+    let each: Vec<(usize, usize)> = (1..=ticks.len()).map(|number| (number, 1)).collect();
+    assert_eq!(ticks, each);
+    performance.closed();
+}
+
 /// DEVICE-28, DEVICE-52: the program hears the keys of the window as long as it has a `Keyboard`, also as another
 /// version and when it begins anew, and nobody else does.
 #[test]
@@ -624,6 +650,150 @@ fn a_wall_without_new_pictures_falls_back() {
     assert!(
         performance.performer.shows().is_none() && performance.performer.shows_again().is_none()
     );
+    performance.closed();
+}
+
+/// Two windows show the same performance, each at the pace of its own screen: a slow one leaves pictures out and sees the
+/// newest that is there, and neither the other nor the program waits for it.
+#[test]
+fn a_slow_screen_holds_up_neither_the_other_nor_the_program() {
+    let performance = Performance::of("screens", PROGRAM);
+    let performer = &performance.performer;
+    // In each tick of this program every texel is brighter.
+    let light = |of: Picture| of.light()[0][0];
+    let next = |view: &View, seen: &mut u64| {
+        let ends = Instant::now() + PATIENCE;
+        loop {
+            if let Some(picture) = view.shows(seen) {
+                return light(picture);
+            }
+            assert!(Instant::now() < ends, "no picture came");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
+    let (fast, mut seen_fast) = (performer.view("main"), 0);
+    let (slow, mut seen_slow) = (performer.view("main"), 0);
+    let mut before = 0.0;
+    for _ in 0..3 {
+        // The slow one looks at nothing meanwhile.
+        let shown: Vec<f32> = (0..10).map(|_| next(&fast, &mut seen_fast)).collect();
+        // The slow one may have been the first to see it.
+        assert!(shown[0] >= before && shown.is_sorted_by(|a, b| a < b));
+        let newest = next(&slow, &mut seen_slow);
+        assert!(newest >= shown[9], "{newest} after {shown:?}");
+        before = newest;
+    }
+    // One that opens later sees at once what is there, though it is nothing new to the others.
+    assert!(performer.view("main").shows(&mut 0).is_some());
+    performance.closed();
+}
+
+/// A picture stays on the GPU that computes it, and the ticks behind it write into none that someone still has. Whoever wants
+/// its light gets that from there meanwhile.
+#[test]
+fn no_tick_writes_into_a_picture_that_someone_has() {
+    let program = "(let [n (+ (prev n 0) 1) r (generate (pixels 200 100) (fn [p] (float n)))]
+  (generate (pixels 200 100) (fn [p] (rgb (texel r p.px) 0.5 (texel r p.px)))))";
+    let opens: Opens = || fugator_gpu::open_to_show(|_| {});
+    let performance = Performance::on("on-the-gpu", program, Some(opens));
+    let (view, mut seen) = (performance.performer.view("main"), 0);
+    let begun = Instant::now();
+    let ends = begun + PATIENCE;
+    let mut all = Vec::new();
+    while all.len() < 30 {
+        all.extend(view.shows(&mut seen));
+        assert!(Instant::now() < ends, "{} pictures came", all.len());
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    // The CPU takes the first one, and one each second, and these leave the GPU.
+    let left = all.iter().filter(|of| of.there().is_none()).count();
+    assert!(left as u64 <= 1 + begun.elapsed().as_secs(), "{left}");
+    let numbers = all.iter().map(|of| {
+        let [red, green, blue, opacity] = of.light() else {
+            panic!("it is in colour")
+        };
+        assert!(red == blue && green.iter().all(|&of| of == 0.5));
+        assert!(opacity.iter().all(|&of| of == 1.0));
+        assert!(red.iter().all(|&of| of == red[0]));
+        red[0]
+    });
+    assert!(numbers.is_sorted_by(|a, b| a < b));
+    performance.closed();
+}
+
+/// DEVICE-63, DEVICE-73: each output of a `Venue` has a picture of its own, which stays where the program gives only the
+/// others something, and the desk turns from one to the other.
+#[test]
+fn each_output_has_its_own_picture() {
+    let venue = "(Venue halle (Output links :display 1) (Output rechts :display 2))";
+    let program = format!(
+        "{venue}
+(let [n (+ (prev n 0) 1)]
+  (do (output links (generate (rel 1.0) (fn [p] (* 0.0001 (float n)))))
+      (when (= n 1) (output rechts {PHOTO}))))"
+    );
+    let mut performance = Performance::of("outputs", &program);
+    performance.until(|_, latest| latest.is_some_and(|of| of.number > 5));
+    let performer = &performance.performer;
+    let once = rehearsed(PHOTO, 1).remove(0).unwrap().rgba();
+    // Also for someone who looks for the first time only now.
+    let seen = performer.view("rechts").shows(&mut 0).unwrap();
+    assert_eq!(seen.rgba(), once);
+    let (links, mut looked) = (performer.view("links"), 0);
+    let first = links.shows(&mut looked).unwrap();
+    assert_ne!(first.rgba(), once);
+
+    assert_eq!(performer.output().as_deref(), Some("links"));
+    performer.turns_to(Some("rechts"));
+    shown_until(performer, &once);
+    assert_eq!(performer.output().as_deref(), Some("rechts"));
+    assert!(performer.shows().is_none(), "its picture stands still");
+    performer.turns_to(None);
+    let ends = Instant::now() + PATIENCE;
+    let light = |of: &Picture| of.light()[0][0];
+    while performer
+        .shows()
+        .is_none_or(|of| light(&of) <= light(&first))
+    {
+        assert!(Instant::now() < ends, "the program does not go on");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+
+    // A version whose value is its picture shows that, at the desk and at a projector.
+    // It goes on with the `n` that the one before has counted, so it takes over without being asked.
+    let bright = "(let [n (+ (prev n 0) 1)] (generate (rel 1.0) (fn [p] (if (> n 0) 1.0 0.0))))";
+    performance.saves(bright);
+    let bright = rehearsed(bright, 1).remove(0).unwrap().rgba();
+    shown_until(&performance.performer, &bright);
+    let seen = performance.performer.view("main").shows(&mut 0).unwrap();
+    assert_eq!(seen.rgba(), bright);
+    performance.closed();
+}
+
+/// FALLBACK-01, FALLBACK-07: each output falls back to what stands behind its own `:fallback`, also one that was never given
+/// anything.
+#[test]
+fn each_output_falls_back_by_itself() {
+    let program = "\
+(Venue saal (Output wand :display 1)
+            (Output seite :display 2 :fallback [:last-frame 0.1 (still \"foto.png\")]))
+(output wand (generate (rel 1.0) (fn [p] 1.0)))";
+    let parts = Parts {
+        media: Some(files),
+        ..Parts::default()
+    };
+    let performance = Performance::in_mode(Mode::Show, "beside", program, true, parts);
+    let performer = &performance.performer;
+    let shown = |of: &str| rehearsed(of, 1).remove(0).unwrap().rgba();
+    let white = shown("(generate (rel 1.0) (fn [p] 1.0))");
+    for (output, expected) in [("seite", shown(PHOTO)), ("wand", white)] {
+        let (view, mut seen) = (performer.view(output), 0);
+        let ends = Instant::now() + PATIENCE;
+        while view.shows(&mut seen).is_none_or(|of| of.rgba() != expected) {
+            assert!(Instant::now() < ends, "{output}");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
     performance.closed();
 }
 

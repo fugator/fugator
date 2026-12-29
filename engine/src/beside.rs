@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
 use crate::command::{State, Told};
-use crate::leaf::text_of;
 use crate::media::{Media, NO_ANSWER};
+use crate::named::Named;
 use crate::play::{Incoming, Peripheral};
 
 /// How long the program waits at its begin for a device: from its first tick on it knows whether that is there
@@ -47,15 +47,14 @@ pub(crate) trait Beside: Send + Sized + 'static {
     }
 }
 
-/// The name behind `:device`; none for the one that the system takes, and an error for what is no name.
-pub(crate) fn named(of: &Peripheral) -> Result<Option<String>, String> {
+/// What stands behind `:device`; none for the one that the system takes, and an error for what says none.
+pub(crate) fn named(of: &Peripheral) -> Result<Option<Named>, String> {
     let word = of.options.get(":device");
     let Some(word) = word.filter(|word| *word != ":default") else {
         return Ok(None);
     };
-    let name = text_of(word);
-    name.map(Some)
-        .ok_or_else(|| format!(":device {word} is no name of a device"))
+    let named = Named::read(word).map(Some);
+    named.ok_or_else(|| format!(":device {word} is no name of a device"))
 }
 
 /// The number behind this option.

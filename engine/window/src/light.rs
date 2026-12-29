@@ -3,6 +3,7 @@
 //! writes them.
 
 use fugator::picture::{Picture, begins};
+use fugator_gpu::Laid;
 
 /// What an output shows (DEVICE-68, DEVICE-70), told in the bits of the light: they stand in the order of the light
 /// itself, and no GPU takes a comparison of them for another, as it may with what is no number.
@@ -17,6 +18,8 @@ struct Told {
     // has, above 17 bits that say from which lower 16 bits on it is the next number.
     first: u32,
     last: u32,
+    // From which word on each channel lies in its buffer.
+    begins: vec4u,
     parts: array<vec4u, PARTS>,
 }
 
@@ -44,11 +47,11 @@ fn number(light: u32) -> f32 {
 @fragment
 fn shows(@builtin(position) at: vec4f) -> @location(0) vec4f {
     let k = u32(at.y) * told.width + u32(at.x);
-    let red = reds[k];
+    let red = reds[told.begins.r + k];
     if told.is_grey != 0 {
         return vec4f(vec3f(select(0.0, number(red), (red & 0x7f800000) != 0x7f800000)), 1.0);
     }
-    let light = vec4u(red, greens[k], blues[k], opacities[k]);
+    let light = vec4u(red, greens[told.begins.g + k], blues[told.begins.b + k], opacities[told.begins.a + k]);
     let is_finite = all((light & vec4u(0x7f800000)) != vec4u(0x7f800000));
     let shown = vec3f(number(light.r), number(light.g), number(light.b));
     return vec4f(select(vec3f(0.0), shown, is_finite), 1.0);
@@ -74,7 +77,7 @@ pub struct Light {
     pipeline: wgpu::RenderPipeline,
     /// What the shader is told.
     told: wgpu::Buffer,
-    /// The channels of the last picture; of one in greys the only one.
+    /// The channels of the last picture that came from the CPU; of one in greys the only one.
     channels: Vec<wgpu::Buffer>,
 }
 
@@ -113,7 +116,7 @@ impl Light {
             multiview_mask: None,
             cache: None,
         });
-        let told = [0, 0, first, last].into_iter().chain(parts);
+        let told = [0, 0, first, last, 0, 0, 0, 0].into_iter().chain(parts);
         let told: Vec<u8> = told.flat_map(u32::to_le_bytes).collect();
         let told = filled(device, queue, &told, wgpu::BufferUsages::UNIFORM);
         Light {
@@ -130,7 +133,7 @@ impl Light {
         bytes.min(limits.max_buffer_size) / 4
     }
 
-    /// Writes the numbers of a picture into a texture of its size.
+    /// Writes the numbers of a picture into a texture of its size. One that lies on this device stays there.
     pub fn shows(
         &mut self,
         device: &wgpu::Device,
@@ -138,31 +141,36 @@ impl Light {
         picture: &Picture,
         to: &wgpu::TextureView,
     ) {
-        let light = picture.light();
-        let size = 4 * light[0].len() as u64;
-        if self.channels.len() != light.len() || self.channels[0].size() != size {
-            let channel = |_: &Vec<f32>| {
-                device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("light"),
-                    size,
-                    usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-                    mapped_at_creation: false,
-                })
-            };
-            self.channels = light.iter().map(channel).collect();
+        let there = picture.there();
+        let there = there
+            .as_ref()
+            .and_then(|there| there.as_any().downcast_ref());
+        let there = there.and_then(|there: &Laid| there.on(device));
+        if there.is_none() {
+            self.takes(device, queue, picture.light());
         }
-        for (channel, light) in self.channels.iter().zip(light) {
-            write(queue, channel, light);
-        }
-        let told = [picture.size().0, u32::from(light.len() == 1)];
-        let told = told.map(u32::to_le_bytes);
+        let brought = || self.channels.iter().map(|channel| (channel, 0));
+        let channels = there.unwrap_or_else(|| brought().collect());
+        let is_grey = channels.len() == 1;
+        let channels: Vec<_> = channels.into_iter().cycle().take(4).collect();
+        let (width, height) = picture.size();
+        let told = [width, u32::from(is_grey)].map(u32::to_le_bytes);
         queue.write_buffer(&self.told, 0, told.as_flattened());
-        let channels = self.channels.iter().cycle().take(4);
-        let entries = std::iter::once(&self.told).chain(channels).enumerate();
-        let entries = entries.map(|(binding, buffer)| wgpu::BindGroupEntry {
-            binding: binding as u32,
-            resource: buffer.as_entire_binding(),
+        let begins: Vec<[u8; 4]> = channels.iter().map(|of| of.1.to_le_bytes()).collect();
+        queue.write_buffer(&self.told, 16, begins.as_flattened());
+        let texels = u64::from(width) * u64::from(height);
+        let channels = channels.into_iter().map(|(buffer, begins)| {
+            let size = wgpu::BufferSize::new(4 * (u64::from(begins) + texels));
+            wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                buffer,
+                offset: 0,
+                size,
+            })
         });
+        let entries = std::iter::once(self.told.as_entire_binding()).chain(channels);
+        let entries = entries
+            .zip(0..)
+            .map(|(resource, binding)| wgpu::BindGroupEntry { binding, resource });
         let bound = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("light"),
             layout: &self.pipeline.get_bind_group_layout(0),
@@ -187,6 +195,25 @@ impl Light {
         pass.draw(0..3, 0..1);
         drop(pass);
         queue.submit([encoder.finish()]);
+    }
+
+    /// Brings this light to the device.
+    fn takes(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, light: &[Vec<f32>]) {
+        let size = 4 * light[0].len() as u64;
+        if self.channels.len() != light.len() || self.channels[0].size() != size {
+            let channel = |_: &Vec<f32>| {
+                device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("light"),
+                    size,
+                    usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                })
+            };
+            self.channels = light.iter().map(channel).collect();
+        }
+        for (channel, light) in self.channels.iter().zip(light) {
+            write(queue, channel, light);
+        }
     }
 }
 
