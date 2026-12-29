@@ -791,6 +791,7 @@ src/main.rs           the command fugator, below
 tests/                relations every answer keeps, whatever the program (AGENTS.md rule 30); in
                       tests/shared/ programs that the tests of gpu/ use too
 benches/              how long a tick takes, as a report and no check; its programs in benches/programs/
+speed/                what the engine needs for the programs of benches/programs/, counted each night (ADR-0194)
 conformance/          the comparison with the model, on whole and on broken programs, and the lists of
                       reasons to stop
 gpu/                  the part that computes on the GPU, a workspace of its own (ADR-0117)
@@ -1547,7 +1548,11 @@ cargo bench --locked --bench ticks
 
 prints for each program in `benches/programs/` how many milliseconds the CPU takes for a tick of it, the best and
 the middle one of nine runs, and which Rust built it. It is a report and no check: nothing passes or fails by a
-time, no pull request waits for it, and at GitHub it does not run. It takes half a minute.
+time, no pull request waits for it, and at GitHub it does not run. It takes a minute or two.
+
+What does not hang on the computer is counted each night at GitHub, on `main` and for the same programs: the
+instructions and the memory that the engine needs for the first tick and for each one behind it. An issue names what
+needs clearly more than before ([speed/README.md](speed/README.md), ADR-0194).
 
 - Reading and checking a program do not count, nor the first ten ticks of a run.
 - A program is a file `*.fuga`: one more in that folder is measured too, and
