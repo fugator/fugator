@@ -76,11 +76,20 @@ Bindet das Programm einen Namen selbst, meint er dort seinen Wert und nicht den 
 ;; @ 0 wand :shows 50
 ```
 
-Ebenso, wenn `output` ein eigener `defop` ist ([[DEFOP-08]]). `main` schreibt dann an keinen Ausgang und rechnet mit 60:
+Ebenso, wenn `output` ein eigener `defop` ist ([[DEFOP-08]]) oder eine Methode ([[IFACE-10]]). `main` schreibt dann an keinen Ausgang und rechnet mit 60:
 
 ```fuga finding=W-KOSTEN-02@4 value=[0|3],[1|3],[2|3]
 (Venue Foyer (Output wand :display 1))
 (defop output [(a Int) (b Int)] -> Int (+ a b))
+(defop summe [(wand Int)] -> Int (output wand 1))
+[(round-int (* 60.0 (seconds now))) (summe 2)]
+;; @ 0 wand :shows 144
+```
+
+```fuga finding=W-KOSTEN-02@5 value=[0|3],[1|3],[2|3]
+(Venue Foyer (Output wand :display 1))
+(definterface Summe [t] (output [(a t) (b t)] -> t))
+(instance Summe Int (output [a b] (+ a b)))
 (defop summe [(wand Int)] -> Int (output wand 1))
 [(round-int (* 60.0 (seconds now))) (summe 2)]
 ;; @ 0 wand :shows 144
@@ -111,7 +120,7 @@ def first_output(facts):
     shown = {name for name, sink in island_heads(facts.top).sinks.items() if sink.what == 'image'}
     bodies, found, met = {d.items[1].text: d for d in definitions(facts.top, 'defop')}, [], list(expressions(facts.top))
     own = {b.at for b in facts.bindings} | {u.path for u in facts.uses if u.binding is not None and u.binding.at is not None}
-    writes = 'output' not in bodies                       # else it is no output anywhere (DEFOP-08)
+    writes = not any(b.at is None and b.name == 'output' for b in facts.bindings)     # else the name means what the program defines
     for tree in met:                                      # it grows on the way
         for n in inside(tree):
             head = n.items[0] if is_call(n) else n
