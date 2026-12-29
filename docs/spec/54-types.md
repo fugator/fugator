@@ -191,6 +191,14 @@ def shape(typ):
     return typ.name if typ.name in RASTERS else ''
 
 
+def in_a_body(typ):
+    """The type as a GPU body takes it, where a value on the GPU counts as its texel (GPU-79), as a part of another type too."""
+    whole = resolved(typ)
+    if isinstance(whole, Var):
+        return whole
+    return in_a_body(whole.args[0]) if shape(whole) == 'GpuValue' else replace(whole, args=tuple(in_a_body(a) for a in whole.args))
+
+
 def one_alone(v):
     """May only one value stand for this open type, no raster of them: a number, what sum or mean adds, or a list or events?"""
     return v.number or v.added or v.listed is not None
@@ -265,7 +273,7 @@ class Typing:
     main: object = None                                     # the type of the value of main
     given: dict = field(default_factory=dict)               # path -> what a call of a name of the library sees of the type there while it is typed (chapter 86)
     lifts: list = field(default_factory=list)               # (the call, its arguments) for each call that a raster may lift (lifted)
-    sides: list = field(default_factory=list)               # (node, text, code) for each place where a (GpuValue T) met a T (expect); what is wrong with it, chapter 66 says
+    sides: list = field(default_factory=list)               # (node, text, code) for each place where a (GpuValue T) met a T (expect), or a type has what the place needs only in a GPU body (lacking); chapter 66 says what is wrong
     unplaced: list = field(default_factory=list)            # the expressions whose place expects nothing (each_alone, miscalled)
     unseen: list = field(default_factory=list)              # the bindings with a use that is like a hole (of_name)
     holes: list = field(default_factory=list)               # the type of each hole and of what is like one (hole)
@@ -347,6 +355,16 @@ class Typing:
     def sided(self, want, got, node, text, code='E-TYP-09'):
         """A (GpuValue T) met a T at this place (sides)."""
         self.sides.append((node, f'{text}: erwartet {show_type(want)}, ist {show_type(got)}', code))
+
+    def lacking(self, text, node, inside):
+        """A type lacks what this place needs. Has it this inside a GPU body, where a value on the GPU is one of its texel, the
+        place says whether that is a finding (sides); so it does where only the library knows what holds there (None)."""
+        if inside is False:
+            self.report('E-TYP-12', node.line, text)
+            return
+        self.sides.append((node, text, 'E-TYP-12'))
+        if inside is None:
+            self.sides.append((node, text, 'library'))
 
     def one_texel(self, got, node, text):
         """The type of this value where a T stands: of a value on the GPU its T, and that is one of the sides."""
@@ -899,8 +917,11 @@ def ordering(typ, node, t):
         whole = seen(typ, t)
         if whole.name == 'Fn':
             t.report('E-FUNKTION-04', node.line, 'Funktionen haben kein <')     # FN-27: functions are not compared
-        elif whole != ANY and not any(answer(whole, node, t) for answer in ORDER):
-            t.report('E-TYP-12', node.line, f'{show_type(whole)} hat kein <')
+        elif whole != ANY and not ordered(whole):
+            t.lacking(f'{show_type(whole)} hat kein <', node, ordered(in_a_body(whole)))
+
+    def ordered(whole):
+        return any(answer(whole, node, t) for answer in ORDER)
     t.soon(check, lambda: compared(seen(typ, t)))
 
 
@@ -916,11 +937,14 @@ def equality(typ, node, t):
         if whole.name == 'Fn':
             t.report('E-FUNKTION-04', node.line, 'Funktionen haben kein =')
             return
-        answer = note_yes('Eq', has_equality(whole, node, t), whole, node, t)
+        answer = equal(whole)
         if answer is None:
             leave_open(t.facts, 'library', f'= an {show_type(whole)} in Zeile {node.line}')
         elif not answer:
-            t.report('E-TYP-12', node.line, f'{show_type(whole)} hat kein =')
+            t.lacking(f'{show_type(whole)} hat kein =', node, equal(in_a_body(whole)))
+
+    def equal(whole):
+        return note_yes('Eq', has_equality(whole, node, t), whole, node, t)
     t.soon(check, lambda: compared(seen(typ, t)))
 ```
 

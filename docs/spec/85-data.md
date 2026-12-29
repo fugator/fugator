@@ -172,6 +172,43 @@ In einem GPU-Körper zählt ein Wert auf der GPU auch als Teil eines Paars wie s
   (f (pair (sum (generate (pixels 2 1) (fn [p] 1.0))) 1)))
 ```
 
+Ebenso vergleicht ihn dort `=`, `<` und was aus ihnen kommt ([[DATA-07]]), auch wo das andere Paar keinen Wert der GPU trägt:
+
+```fuga clean value=2x1[1.0;0.0] size=2x1
+(let [s (sum (generate (pixels 2 1) (fn [p] 1.0)))]
+  (generate (rel 1.0) (fn [p] (if (= (pair s p.px.x) (pair 2.0 0)) 1.0 0.0))))
+```
+
+```fuga clean value=2x1[1.0;0.0] size=2x1
+(let [s (sum (generate (pixels 2 1) (fn [p] 1.0)))
+      q (pair s 0)]
+  (generate (rel 1.0) (fn [p] (if (<= (pair s p.px.x) q) 1.0 0.0))))
+```
+
+```fuga finding=E-TYP-12@2 size=2x1
+(let [s (sum (generate (pixels 2 1) (fn [p] 1.0)))]
+  (= (pair s 1) (pair s 1)))
+```
+
+```fuga finding=E-TYP-12@2 size=2x1
+(let [s (sum (generate (pixels 2 1) (fn [p] 1.0)))]
+  (< (pair s 1) (pair s 1)))
+```
+
+Verlangt ein Operator mit `:where` ein Interface, hat das Paar dort die Instanz des Paars aus den Texeln:
+
+```fuga clean value=2x1[0.9058013558387756;0.9058013558387756] size=2x1
+(defop f [(x t)] -> Float :where [(Hash t)] (hash-float x))
+(let [s (sum (generate (pixels 2 1) (fn [p] 1.0)))]
+  (generate (rel 1.0) (fn [p] (f (pair s 1)))))
+```
+
+```fuga finding=E-TYP-12@3 size=2x1
+(defop f [(x t)] -> Float :where [(Hash t)] (hash-float x))
+(let [s (sum (generate (pixels 2 1) (fn [p] 1.0)))]
+  (f (pair s 1)))
+```
+
 Ein Wert auf der GPU bleibt auch als Teil eines Paars oder einer Map dort, wenn `main` ihn sendet ([[RASTER-93]]):
 
 ```pycon
