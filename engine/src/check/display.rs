@@ -8,6 +8,7 @@ use super::Checker;
 use crate::device::Shows;
 use crate::effect::head_of;
 use crate::leaf::{self, Kind};
+use crate::module::Prefix;
 use crate::scope::{Role, top_of};
 
 /// The reason to stop at a clock of the display with another rate than the one without a screen.
@@ -85,21 +86,40 @@ impl<'a, 's> Checker<'a, 's> {
     fn first_output(&self) -> First {
         let (tree, scoped) = (self.tree, self.scoped);
         let of_main = self.reached(scoped.main(tree));
-        let is_an_output = |&node: &usize| tree.head(node) == Some("output");
+        // What the program names so itself is no operator of the language (LET-08, DEFOP-08), also where that is not written as
+        // it must be.
+        let is_defined = tree.tops().iter().any(|&top| {
+            let name = tree.children(top).get(1);
+            tree.head(top) == Some("defop")
+                && name.is_some_and(|&name| tree.leaf(name) == Some("output"))
+        });
+        let is_its_own = |node: usize| match scoped.roles[node] {
+            Role::Apply(_) | Role::Call { .. } => true,
+            _ => {
+                let head = tree.nodes()[tree.children(node)[0]].prefix();
+                is_defined && head != Some(Prefix::OfTheLibrary)
+            }
+        };
+        let is_an_output = |&node: &usize| tree.head(node) == Some("output") && !is_its_own(node);
         let outputs = (0..scoped.roles.len()).filter(is_an_output);
         let name = |node: usize| tree.children(node).get(1).map(|&name| tree.text(name));
-        // One in which `:fit` is written wrong names its output too.
+        // One that is not written as it must be names its output, too (FIND-12).
         let is_for_pictures = |node: usize| {
             let sink = scoped
                 .outside
                 .sink(name(node).as_deref().unwrap_or_default());
-            matches!(tree.children(node).len(), 3 | 5)
-                && sink.is_some_and(|sink| scoped.outside.sinks[sink].shows == Shows::Picture)
+            sink.is_some_and(|sink| scoped.outside.sinks[sink].shows == Shows::Picture)
         };
         let is_written = |node: usize| matches!(scoped.roles[node], Role::Send { .. });
         let mut of_pictures = outputs.clone().filter(|&node| of_main[node]);
         let first = of_pictures.find(|&node| is_for_pictures(node));
-        let is_before = |&node: &usize| first.is_none_or(|first| node < first);
+        let first = first.and_then(name);
+        // Where it stands in what is not written as it must be, anything can still come before it.
+        let mut written = outputs
+            .clone()
+            .filter(|&node| of_main[node] && is_written(node));
+        let begins = written.find(|&node| first.is_some() && name(node) == first);
+        let is_before = |&node: &usize| begins.is_none_or(|begins| node < begins);
         // What may come into a hole there, or is one: an output, or a call of an operator that has one.
         let mut holes = scoped
             .may_act
@@ -119,7 +139,7 @@ impl<'a, 's> Checker<'a, 's> {
             || others.any(|node| is_before(&node));
         let before = outputs.filter(|&node| of_main[node] && is_written(node) && is_before(&node));
         First {
-            name: first.and_then(name),
+            name: first,
             before: before.filter_map(name).collect(),
             may_be_another,
         }

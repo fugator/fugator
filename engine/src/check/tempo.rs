@@ -16,7 +16,6 @@ use crate::calls::LARGE;
 use crate::hints::{Program, value_place};
 use crate::leaf::{self, Kind};
 use crate::meant::Meant;
-use crate::part::FAULT;
 use crate::read::Tree;
 use crate::scope::{Role, Scoped, Target};
 use crate::time::Moment;
@@ -62,10 +61,9 @@ struct Following<'s, 'a> {
     /// and a call or the bare name of a `defop`; all in reading order.
     changing: Vec<usize>,
     reaching: Vec<(usize, From)>,
-    /// The nodes that compute with the time that a tick takes, or may still do so (STATE-58); and those of a name that the
-    /// program binds and that is written like one of them. Both in reading order.
+    /// The nodes that compute with the time that a tick takes, or may still do so (STATE-58), in
+    /// reading order.
     timed: Vec<usize>,
-    like_timed: Vec<usize>,
     /// How many more places it goes to, and how many more times it looks at an expression, or where a name or a call there
     /// has its value from.
     places: usize,
@@ -142,10 +140,6 @@ impl<'s, 'a> Following<'s, 'a> {
                 Some(name) => unread.contains_key(name) && !bound.contains(&node),
             },
         };
-        let is_like_timed = |&node: &usize| {
-            matches!(scoped.roles[node], Role::Name(_))
-                && matches!(tree.leaf(node), Some("tick-dt" | "tick-rate"))
-        };
         Following {
             tree,
             scoped,
@@ -153,8 +147,7 @@ impl<'s, 'a> Following<'s, 'a> {
             program: Program::new(tree, scoped, meant),
             changing: nodes.clone().filter(is_changing).collect(),
             reaching,
-            timed: nodes.clone().filter(is_timed).collect(),
-            like_timed: nodes.filter(is_like_timed).collect(),
+            timed: nodes.filter(is_timed).collect(),
             places: MOST_PLACES,
             looks: MOST_LOOKS,
         }
@@ -313,10 +306,6 @@ impl<'s, 'a> Following<'s, 'a> {
         while let Some((node, calls)) = all.get(given.len()).cloned() {
             self.looks = self.looks.checked_sub(1).ok_or(LARGE)?;
             let part = (node, self.tree.end(node));
-            if !within(&self.like_timed, |node| node, part).is_empty() {
-                // The model takes the name for the one of the language.
-                return Err(FAULT);
-            }
             let is_timed = !within(&self.timed, |node| node, part).is_empty();
             is_one.push(is_timed);
             let mut names = Vec::new();
