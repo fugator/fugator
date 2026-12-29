@@ -1199,9 +1199,6 @@ impl Sheet {
                     }
                 }
                 // The keys for all these are those of the program where this has a `Keyboard`.
-                if self.has_copied() && ui.small_button("paste").on_hover_text(PASTES).clicked() {
-                    asked = Some(Asked::Pasted);
-                }
                 let is_node = self.goes().is_some();
                 if is_node && ui.small_button("copy").on_hover_text(COPIES).clicked() {
                     asked = Some(Asked::Copied);
@@ -1221,6 +1218,10 @@ impl Sheet {
                     if delete.clicked() {
                         asked = Some(Asked::Gone);
                     }
+                }
+                // It comes in front of the others, so that these stay where they are.
+                if self.has_copied() && ui.small_button("paste").on_hover_text(PASTES).clicked() {
+                    asked = Some(Asked::Pasted);
                 }
                 let left = egui::Layout::left_to_right(egui::Align::Center);
                 let problem = self.refused.as_ref();
