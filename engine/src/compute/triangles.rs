@@ -1,6 +1,6 @@
 //! What `draw` draws (`77-draw`): the triangles of a mesh, once for each instance (DRAW-26, DRAW-29).
 
-use super::vertex::{between, places};
+use super::vertex::{between, numbers, places};
 use crate::column::Data;
 use crate::draw::{self, Band, Hit, Rays, Shape, Triangle};
 use crate::scope::Says;
@@ -118,6 +118,22 @@ impl Triangles {
             between(&self.vertices, &rows),
             self.instances.pick(&instances),
         ]
+    }
+
+    /// For each triangle in their order the colours of its corners, which mix to that of a texel without `:fragment`
+    /// (DRAW-39).
+    pub(super) fn colors_of_the_corners(&self) -> Vec<[[f32; 4]; 3]> {
+        if self.count == 0 || self.of_each == 0 {
+            // What has no vertex has no colours either.
+            return Vec::new();
+        }
+        let colors = self.vertices.field("color").and_then(numbers);
+        let colors = colors.expect("the checker sees it (DRAW-39)");
+        let color = |vertex: usize| std::array::from_fn(|part| colors[part][vertex]);
+        let instances = (0..self.count).map(|instance| instance * self.of_each);
+        let first = |begin| (0..self.of_each / 3).map(move |triangle| begin + 3 * triangle);
+        let corners = |first| [first, first + 1, first + 2].map(color);
+        instances.flat_map(first).map(corners).collect()
     }
 
     /// The value of a texel without `:fragment` (DRAW-39).

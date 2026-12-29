@@ -53,6 +53,14 @@ impl Triangle {
         }
     }
 
+    /// What a device needs to compute [`Triangle::shares`]: a point of the plane, the normal, the square of its length and
+    /// the corners.
+    pub(super) fn numbers(&self) -> Vec<f32> {
+        let Plane { at, normal } = self.plane;
+        let square = [vector::dot(normal, normal)];
+        [&at[..], &normal, &square, self.corners.as_flattened()].concat()
+    }
+
     /// The share of each corner in the value of a texel, where the ray through its middle meets the plane:
     /// that of the triangle opposite the corner (DRAW-35).
     pub(crate) fn shares(&self, texel: [usize; 2], rays: &Rays) -> [f32; 3] {

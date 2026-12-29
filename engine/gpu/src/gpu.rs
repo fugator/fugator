@@ -9,6 +9,7 @@ use std::task::{Context, Poll, Wake};
 use std::thread::{self, Thread};
 
 use fugator::Texels;
+use fugator::drawing::Drawing;
 use fugator::kernel::{
     self, Channel, Computed, Device, Given, Kept, Outside, Raster, Refusal, Slice, There,
 };
@@ -42,6 +43,8 @@ struct Pass<'a> {
     given: &'a [u32],
     /// The rasters among the words behind them, each with the first word where it goes.
     rasters: &'a [(Slice<'a>, usize)],
+    /// How many workgroups compute it.
+    groups: usize,
     lanes: usize,
     /// The types of the words that it gives for each lane: the first of all lanes come first.
     results: &'a [Kind],
@@ -176,6 +179,7 @@ impl Gpu {
             shader: wgsl::shader(kernel, 0),
             given: &given,
             rasters: &[],
+            groups: lanes.div_ceil(WORKGROUP),
             lanes,
             results: &[kind],
             together: 1,
@@ -207,7 +211,8 @@ impl Gpu {
         let more = 4 * (pass.together as u64 + 1);
         let too_large = [given, bytes].map(|bytes| self.is_too_large(bytes));
         let read_back = bytes.saturating_add(more) > device.limits().max_buffer_size;
-        let groups = groups(device, lanes).filter(|_| !read_back && !too_large.contains(&true));
+        let groups =
+            groups(device, pass.groups).filter(|_| !read_back && !too_large.contains(&true));
         let (across, down) = groups.ok_or(Error::TooLarge)?;
         let mut work = device.create_command_encoder(&Default::default());
         let to_read = BufferUsages::STORAGE | BufferUsages::COPY_DST;
@@ -325,10 +330,7 @@ impl Gpu {
         }
         let brought = self.brought(&rasters)?;
         for (place, texels) in &brought {
-            rasters[*place].0 = match texels {
-                Computed::Here(texels) => slice(texels),
-                Computed::There(there) => Slice::There(there),
-            };
+            rasters[*place].0 = slice_of(texels);
         }
         let shader = wgsl::shader(&of, outside.values.len());
         let results = of.results().into_iter().map(|(_, kind)| kind);
@@ -336,6 +338,7 @@ impl Gpu {
             shader,
             given: &given,
             rasters: &rasters,
+            groups: lanes.div_ceil(WORKGROUP),
             lanes,
             results: &results.collect::<Vec<_>>(),
             together: 1 + of.asks().len(),
@@ -346,17 +349,41 @@ impl Gpu {
         if said[0] != 0 {
             return Err(Refusal::NotFinite(needed));
         }
-        let texels = match results {
-            Results::Here(results) => {
-                let results = results.into_iter().map(texels_of);
-                results.map(Computed::Here).collect()
-            }
-            Results::There(results) => {
-                let results = results.into_iter();
-                results.map(|of| Computed::There(Rc::new(of))).collect()
-            }
-        };
+        let texels = results.computed();
         Ok(Kept { texels, needed })
+    }
+
+    /// The colours of a drawing, which stay there.
+    fn drawn(&mut self, drawing: &Drawing<'_>) -> Result<Vec<Computed>, Refusal> {
+        let [width, height] = drawing.sides.map(|side| side as usize);
+        let lanes = width.checked_mul(height).ok_or(Refusal::TooLarge)?;
+        // Nobody lays out what has no room there.
+        if self.is_too_large((lanes as u64).saturating_mul(16)) {
+            return Err(Refusal::TooLarge);
+        }
+        let sheet = drawing.sheet().ok_or(Refusal::TooLarge)?;
+        let before = drawing.before.iter().flatten().enumerate();
+        let before = before.map(|(part, &texels)| (texels, sheet.words.len() + part * lanes));
+        let mut before: Vec<_> = before.collect();
+        let brought = self.brought(&before)?;
+        for (place, texels) in &brought {
+            before[*place].0 = slice_of(texels);
+        }
+        let passed = self.run(Pass {
+            shader: wgsl::drawing(),
+            given: &sheet.words,
+            rasters: &before,
+            groups: sheet.tiles,
+            lanes,
+            results: &[Kind::Float; 4],
+            together: 1,
+            stay: true,
+        });
+        let (results, said) = passed.map_err(refused)?;
+        match said[0] {
+            0 => Ok(results.computed()),
+            _ => Err(Refusal::NotFinite(Vec::new())),
+        }
     }
 
     /// The texels of those rasters that lie on another device or have come from outside, each with its place among these.
@@ -414,11 +441,11 @@ fn refused(error: Error) -> Refusal {
     }
 }
 
-/// How many groups of lanes are computed beside each other in each of two directions, so that there are so many lanes;
+/// How many groups of lanes are computed beside each other in each of two directions, so that there are so many groups;
 /// none where the device does not take as many.
-pub(crate) fn groups(device: &wgpu::Device, lanes: usize) -> Option<(u32, u32)> {
+pub(crate) fn groups(device: &wgpu::Device, groups: usize) -> Option<(u32, u32)> {
     let row = device.limits().max_compute_workgroups_per_dimension;
-    let groups = lanes.div_ceil(WORKGROUP) as u64;
+    let groups = groups as u64;
     let (across, down) = match groups <= row.into() {
         true => (groups as u32, 1),
         false => (row, groups.div_ceil(row.into())),
@@ -431,6 +458,29 @@ pub(crate) fn groups(device: &wgpu::Device, lanes: usize) -> Option<(u32, u32)> 
 enum Results {
     Here(Vec<Lanes>),
     There(Vec<OnTheCard>),
+}
+
+impl Results {
+    fn computed(self) -> Vec<Computed> {
+        match self {
+            Results::Here(results) => {
+                let results = results.into_iter().map(texels_of);
+                results.map(Computed::Here).collect()
+            }
+            Results::There(results) => {
+                let results = results.into_iter();
+                results.map(|of| Computed::There(Rc::new(of))).collect()
+            }
+        }
+    }
+}
+
+/// What was brought here, as a pass reads it.
+fn slice_of(texels: &Computed) -> Slice<'_> {
+    match texels {
+        Computed::Here(texels) => slice(texels),
+        Computed::There(there) => Slice::There(there),
+    }
 }
 
 /// These texels as a kernel reads them.
@@ -496,6 +546,10 @@ impl Device for Gpu {
         outside: Outside<'_>,
     ) -> Result<Kept, Refusal> {
         self.raster(kernel, sides, outside, true)
+    }
+
+    fn draw(&mut self, drawing: &Drawing<'_>) -> Result<Vec<Computed>, Refusal> {
+        self.drawn(drawing)
     }
 
     fn takes_channels(&self) -> bool {

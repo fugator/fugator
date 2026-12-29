@@ -28,7 +28,7 @@ use crate::civil::Civil;
 use crate::collection::PoolKind;
 use crate::half::in_format;
 use crate::identity::{Hash, Id, bits};
-use crate::kernel::{Channel, Kind, Slice, There};
+use crate::kernel::{Channel, Computed, Kind, Slice, There};
 use crate::lettering::Layout;
 use crate::library::Vector;
 use crate::port::Position;
@@ -1194,6 +1194,14 @@ impl Data {
             Texels::Vector(_) | Texels::Others(_) => {
                 unreachable!("a kernel gives numbers and bits alone")
             }
+        }
+    }
+
+    /// Texels where a device has computed them.
+    pub(crate) fn computed(texels: Computed) -> Data {
+        match texels {
+            Computed::Here(texels) => Data::of_a_kernel(texels),
+            Computed::There(there) => Data::Away(Rc::new(Away::new(there))),
         }
     }
 

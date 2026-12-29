@@ -21,6 +21,7 @@ use std::sync::OnceLock;
 use std::thread::available_parallelism;
 
 use crate::Texels;
+use crate::drawing::Drawing;
 use crate::library::Head;
 use crate::op::Op;
 
@@ -612,6 +613,12 @@ pub trait Device {
         outside: Outside<'_>,
     ) -> Result<Kept, Refusal> {
         self.texels(kernel, sides, outside).map(Kept::from)
+    }
+
+    /// Draws shapes onto a raster of colours (ADR-0184) and gives it as a raster of `Float` for each part of them, which
+    /// may stay on the device. Where it refuses and is not gone, the CPU draws, as it does for a device that does not draw.
+    fn draw(&mut self, _: &Drawing<'_>) -> Result<Vec<Computed>, Refusal> {
+        Err(Refusal::TooLarge)
     }
 
     /// Whether it reads the pictures of files and cameras as they came, each channel as a [`Channel`]. One that does not
