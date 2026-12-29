@@ -309,3 +309,35 @@ Der Kern des Bausteins:
                     (append done [(compose (or-else (at done j.parent) root) l)])))
         ((None) done)))))
 ```
+
+## Nachtrag, 29.12.2026, 23:56 UTC
+
+Beim Bauen des Lesers für FBX und glTF fielen vier Lücken auf. Jede bekommt einen Satz, keine eine Karte: Was gilt, folgt aus den Sätzen darüber oder ist auf der Bühne kaum zu sehen.
+
+Das Kapitel heißt `870-models`, denn Kapitel laden in der Folge ihrer Namen, und dieses braucht `87-files`.
+
+> N40. In `images` steht jedes Bild, das wenigstens ein Teil zur Grundfarbe hat und das nicht fehlt, einmal, und kein anderes.
+
+N14 und N30 sagen Folge und Platz, aber nicht, welche Bilder gemeint sind. Eine Figur bringt oft auch Bilder mit, die Falten oder Glanz beschreiben; kein Teil nennt sie, und sie lägen nur im Speicher.
+
+> N41. Eine Bewegung ohne Schlüssel steht nicht in `motions`.
+
+N20 gibt ihr weder Anfang noch Ende. Programme schreiben solche leeren Bewegungen gern mit; `(at m.motions 0)` träfe dann oft eine, die nichts tut.
+
+> N42. Hat das Dreieck keine Fläche oder eine Normale in der Datei keine Länge, ist `normal` (0, 0, 1).
+
+N38 verlangt die Länge 1, die es dort nicht gibt.
+
+> N43. Die Deckkraft in `color` ist die des Materials, wenn eine Datei in glTF `BLEND` sagt, und sonst 1.
+
+N29 nennt die Grundfarbe. In glTF gilt ihre Deckkraft nur bei `BLEND`; ohne den Satz wäre manche Figur durchsichtig, die ihr Programm voll zeigt. In FBX sagen die Programme die Deckkraft auf verschiedene Weisen, und oft steht dort versehentlich 0. Wer eine Figur durchscheinen lassen will, tut es im Programm.
+
+### Beispiele
+
+**N40.** Zwei Teile haben `fell.png`, einer `auge.png`, und die Datei nennt dazwischen `falten.png`: `images` hat zwei Bilder, `fell.png` und `auge.png`.
+
+**N41.** Von drei Bewegungen hat die mittlere keinen Schlüssel: `motions` hat die erste und die dritte.
+
+**N42.** Ein Dreieck mit zweimal derselben Ecke hat an allen dreien (0, 0, 1).
+
+**N43.** Ein Material mit der Deckkraft 0.5 hat in `color` 0.5, wenn die Datei `BLEND` sagt, und 1.0, wenn sie nichts sagt.
