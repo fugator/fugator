@@ -165,9 +165,9 @@ once. Copies lie to each other as the nodes did, a little farther off where some
 that one can move them on. They are joined to each other like the nodes. A wire from elsewhere comes along by its name: it
 comes from what is called so where the copy lies, which can be another node, and leaves a hole `_` where nothing is. A copy
 of a definition gets a name of its own. Calls that were copied with it call the copy, all others go on calling the first
-one. It lies in the file of the one it was copied from, and by Ctrl+V in that of the definition nearest to the pointer. The
-line below says why something does not go in, as a step of a `sequence` by itself or what a program can hold only once. The
-clipboard of the computer gets the same words, for the text area or another program. Once that holds something else,
+one. By Ctrl+D it goes into the file of the one it was copied from, of several into that of the first, and by Ctrl+V into that
+of the definition nearest to the pointer. The line below says why something does not go in, as a step of a `sequence` by
+itself, what a program can hold only once, or a call of a definition that this program does not have. The clipboard of the computer gets the same words, for the text area or another program. Once that holds something else,
 Ctrl+V over the graph says so and puts nothing in.
 
 Two clicks on a value in a node, on an open input `_`, or on a node that is itself a value open a field over it, in which

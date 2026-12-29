@@ -301,6 +301,8 @@ pub enum Refusal {
     Type(String),
     /// The checker would find this error then.
     Finds(String),
+    /// The engine would stop at the program then, for this reason.
+    Stops(String),
     /// The place is in a chain of `|>`, where the gesture cannot be written.
     Chain,
     /// The arguments of the call do not fit the parameters of the definition.
@@ -342,6 +344,12 @@ impl fmt::Display for Refusal {
             }
             Refusal::Type(name) => write!(f, "the type of this name is not given: {name}"),
             Refusal::Finds(code) => write!(f, "the program would have an error by it: {code}"),
+            Refusal::Stops(reason) => {
+                write!(
+                    f,
+                    "the engine could not go on with the program then: {reason}"
+                )
+            }
             Refusal::Chain => write!(f, "this cannot be written into a chain"),
             Refusal::Arguments => write!(f, "the arguments do not fit the definition"),
             Refusal::Divides => write!(f, "a comment there would divide the text"),

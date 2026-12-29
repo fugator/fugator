@@ -212,6 +212,20 @@ fn a_definition_is_copied() {
             "«(defop bis [(n Int)] -> Int (if (< n 1) 0 (bis (- n 1))))»\n(bis 2)",
             "(defop bis [(n Int)] -> Int (if (< n 1) 0 (bis (- n 1))))\n(defop bis2 [(n Int)] -> Int (if (< n 1) 0 (bis2 (- n 1))))\n\n(bis 2)",
         ),
+        // Also where one calls one behind it, and each the other one.
+        (
+            "«(defop viertel [(x Float)] -> Float (halb (halb x)))»\n«(defop halb [(x Float)] -> Float (* x 0.5))»\n(viertel 1.0)",
+            "(defop viertel [(x Float)] -> Float (halb (halb x)))\n(defop halb [(x Float)] -> Float (* x 0.5))\n(defop viertel2 [(x Float)] -> Float (halb2 (halb2 x)))\n\n(defop halb2 [(x Float)] -> Float (* x 0.5))\n\n(viertel 1.0)",
+        ),
+        (
+            "«(defop gerade [(n Int)] -> Bool (if (< n 1) true (ungerade (- n 1))))»\n«(defop ungerade [(n Int)] -> Bool (if (< n 1) false (gerade (- n 1))))»\n(gerade 2)",
+            "(defop gerade [(n Int)] -> Bool (if (< n 1) true (ungerade (- n 1))))\n(defop ungerade [(n Int)] -> Bool (if (< n 1) false (gerade (- n 1))))\n(defop gerade2 [(n Int)] -> Bool (if (< n 1) true (ungerade2 (- n 1))))\n\n(defop ungerade2 [(n Int)] -> Bool (if (< n 1) false (gerade2 (- n 1))))\n\n(gerade 2)",
+        ),
+        // An island takes a control in under the name of that.
+        (
+            "«(Control w)»\n«(defisland i :tick 60 :in [(w Float :from show :init 0.0)] :out [(m Float :init 0.0)] (send w -> m))»\n(port i m)",
+            "(Control w)\n(Control w2)\n(defisland i :tick 60 :in [(w Float :from show :init 0.0)] :out [(m Float :init 0.0)] (send w -> m))\n(defisland i2 :tick 60 :in [(w2 Float :from show :init 0.0)] :out [(m Float :init 0.0)] (send w2 -> m))\n\n(port i m)",
+        ),
         // The cases of an enum have names of their own, too.
         (
             "«(defenum Farbe (Rot) (Blau (w Float)))»\n(let [a «(Blau 1.0)» b «(is a Rot)»] b)",
@@ -266,6 +280,7 @@ fn a_definition_goes_into_a_file() {
 fn what_stands_only_once_is_not_copied() {
     let finds = |code: &str| Refusal::Finds(code.to_string());
     let stays = |head: &str| Refusal::Stays(head.to_string());
+    let stops = |why: &str| Refusal::Stops(why.to_string());
     for (from, why) in [
         (
             "(defrecord M (n Int))\n«(defop - [(a M) (b M)] -> M (M :n (- a.n b.n)))»\n(let [m (- (M :n 1) (M :n 2))] m.n)",
@@ -288,11 +303,42 @@ fn what_stands_only_once_is_not_copied() {
             "(sequence (let [a «(wait-for (> 2 1))»] (send 1.0 -> aus)))",
             Refusal::Step,
         ),
+        // Also deeper in it, what does something would do that in each tick.
+        (
+            "(sequence (|> (wait 0.05) (do «(send 2 -> p)»)))",
+            Refusal::Step,
+        ),
+        (
+            "(sequence (wait 0.05) (reset-when true «(send 1 -> p)»))",
+            Refusal::Step,
+        ),
+        (
+            "(sequence (wait 0.05) (for-each [x [1 2] :key x] «(send x -> p)»))",
+            Refusal::Step,
+        ),
+        // The engine would go on with none of these.
+        (
+            "«(Venue Foyer (Output wand :display 1))»\n1.0",
+            stops("library: Venue"),
+        ),
+        (
+            "(use files :as f)\n«(f/File a :file \"a.txt\" :type String :else \"x\")»\n(f/file a)",
+            stops("library: File"),
+        ),
     ] {
         let (into, _) = marked(from, ['«', '»']);
         assert_eq!(put(from, &into, "main"), Err(why), "{from}");
     }
-    // In another program an own sign can be the only one.
+    // Two that call each other go into another program together.
+    let from = "«(defop viertel [(x Float)] -> Float (halb (halb x)))»\n«(defop halb [(x Float)] -> Float (* x 0.5))»\n«(viertel 1.0)»";
+    let wanted = "(defop viertel [(x Float)] -> Float (halb (halb x)))\n\n(defop halb [(x Float)] -> Float (* x 0.5))\n\n(let [viertel1 (viertel 1.0)] (sin 1.0))";
+    assert_eq!(put(from, "(sin 1.0)", "main").as_deref(), Ok(wanted));
+    // In another program nothing is called so, or an own sign can be the only one.
+    let from = "(defop halb [(x Float)] -> Float (* x 0.5))\n«(halb 1.0)»";
+    assert_eq!(
+        put(from, "(sin 1.0)", "main"),
+        Err(stops("unknown name: halb"))
+    );
     let from = "(defrecord M (n Int))\n«(defop - [(a M) (b M)] -> M a)»\n(sin 1.0)";
     let into = "(defrecord M (n Int))\n(sin 1.0)";
     let wanted = "(defrecord M (n Int))\n(defop - [(a M) (b M)] -> M a)\n\n(sin 1.0)";
@@ -449,7 +495,7 @@ fn computed(text: &str) -> Option<Result<Ticks, Vec<Finding>>> {
 }
 
 /// A copy beside changes nothing of what is there: each node of a program by itself, and all that stands on the sheet at
-/// once, unless the copy does something, too.
+/// once. The program goes on to give the same values.
 #[test]
 fn a_program_gives_the_same_beside_a_copy() {
     let ([nodes, forms, refused], wrong) = tried(EACH, beside);
@@ -498,8 +544,10 @@ fn beside(programs: &mut dyn Iterator<Item = &String>) -> ([usize; 3], Vec<Strin
                 copied.and_then(|(clip, _)| graph.paste(text, region.or(Some(of[0])), &clip));
             let change = match change {
                 Ok(change) => change,
-                // What can stand only once, or belongs to something else.
-                Err(Refusal::Finds(_) | Refusal::Taken(_) | Refusal::Stays(_) | Refusal::Step) => {
+                // An own sign cannot be there twice for the same types. A name can always be another one.
+                Err(Refusal::Taken(name)) if !name.starts_with(char::is_alphabetic) => continue,
+                // What can stand only once, belongs to something else, or would stop the program.
+                Err(Refusal::Finds(_) | Refusal::Stays(_) | Refusal::Step | Refusal::Stops(_)) => {
                     continue;
                 }
                 Err(_) => {
@@ -511,13 +559,12 @@ fn beside(programs: &mut dyn Iterator<Item = &String>) -> ([usize; 3], Vec<Strin
                 Some(_) => nodes += 1,
                 None => forms += 1,
             }
+            // Where the copy does something, too, there are more effects.
             let is_alike = match computed(&change.text) {
-                Some(Ok(after)) => {
-                    after.1 != before.1 || format!("{after:?}") == format!("{before:?}")
+                Some(Ok((values, effects))) => {
+                    effects >= before.1 && format!("{values:?}") == format!("{:?}", before.0)
                 }
-                Some(Err(_)) => false,
-                // The engine does not know all that a program can have twice.
-                None => true,
+                _ => false,
             };
             if !is_alike {
                 wrong.push(format!("{text}\nbecomes\n{}", change.text));

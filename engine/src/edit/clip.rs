@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 
 use super::draft::{Draft, Key, Piece, does_something, words};
-use super::everywhere::{Given, What};
+use super::everywhere::{Given, Roots, What};
 use super::gestures::{declared, one};
 use super::without::STAY;
 use super::{Change, Place, Refusal, in_its_module};
@@ -15,8 +15,9 @@ use crate::leaf::{self, Kind};
 use crate::links::links;
 use crate::meaning::{Home, Meaning, Meanings, Slot, before_the_point};
 use crate::op::Op;
+use crate::part::HOLES;
 use crate::read::{self, Item};
-use crate::{Finding, Program, named};
+use crate::{Finding, Program, named_or_stops};
 
 /// Nodes, definitions and declarations that were copied, in the order of the text.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -28,6 +29,8 @@ pub struct Clip {
 struct Copied {
     /// Whether it stands on the top level: it holds its own names then.
     is_a_form: bool,
+    /// Whether it does something when a `sequence` arrives there, and not in each tick.
+    is_of_a_step: bool,
     /// What gives it its name: a name, or a vector that takes a pair apart; nothing where it has none.
     binder: Vec<Part>,
     /// What each of its names was called.
@@ -129,14 +132,16 @@ impl Clip {
     ) -> Result<Change, Refusal> {
         let mut change = Change::none(text);
         let mut names = self.names_in(text)?;
-        let forms = self.copied.iter().enumerate();
-        for (k, of) in forms.filter(|(_, of)| of.is_a_form) {
-            let at = match text.is_empty() {
-                true => 0,
-                false => place(&change, &(module..module + 1))?.start,
-            };
-            let next = in_its_module(&change.text, at, |text| {
-                drafted(text, |draft| draft.puts_a_form(k, of, &names))
+        let forms = || {
+            let all = self.copied.iter().enumerate();
+            all.filter(|(_, of)| of.is_a_form)
+        };
+        if forms().next().is_some() {
+            // All at once: one can call another one behind it.
+            let next = in_its_module(text, module, |text| {
+                drafted(text, |draft| {
+                    forms().try_for_each(|(k, of)| draft.puts_a_form(k, of, &names))
+                })
             })?;
             change = change.then(next);
         }
@@ -144,8 +149,14 @@ impl Clip {
             let inside = inside.ok_or(Refusal::Place)?;
             change = self.puts_nodes(change, inside, &mut names)?;
         }
-        let known = |text: &str| named(&Program::new(text));
-        if let (Some(before), Some(after)) = (known(text), known(&change.text)) {
+        let known = |text: &str| named_or_stops(&Program::new(text));
+        if let Ok(before) = known(text) {
+            let after = known(&change.text).map_err(|why| Refusal::Stops(why.said()))?;
+            // A hole that a copy leaves is one to fill.
+            let why = after.open.as_ref().filter(|why| why.reason != HOLES);
+            if let (None, Some(why)) = (&before.open, why) {
+                return Err(Refusal::Stops(why.said()));
+            }
             // An error that stands in what was copied stands in its copy, too.
             let was = |of: &&Finding| before.errors().any(|other| other.code == of.code);
             if let Some(of) = after.errors().find(|of| !was(of)) {
@@ -260,6 +271,7 @@ fn given(text: &str, nodes: &[Named]) -> Result<Known, Refusal> {
         return Ok(known);
     }
     let links = links(text).ok_or(Refusal::Unread)?;
+    let roots = Roots::of(&links);
     for (number, top) in forms {
         let within = tree.nodes()[top].range();
         let own = links.iter().filter(|link| link.at == link.to);
@@ -271,7 +283,9 @@ fn given(text: &str, nodes: &[Named]) -> Result<Known, Refusal> {
         });
         let names: Vec<Range<usize>> = names.map(|link| link.at.clone()).collect();
         for link in &links {
-            if let Some(name) = names.iter().position(|of| *of == link.to) {
+            // An island takes a control in under its name, too, and reads that.
+            let root = roots.root(link);
+            if let Some(name) = names.iter().position(|of| of.start == root) {
                 known.words.push((link.at.clone(), number, name));
             }
         }
@@ -401,6 +415,7 @@ fn of_a_module(
             let names = names.chain(of_a_form.filter(|_| is_a_form));
             let copied = Copied {
                 is_a_form,
+                is_of_a_step: draft.is_in_a_sequence(*node) && does_something(&meanings, *node),
                 binder: binder.map_or(Vec::new(), |of| draft.parts(&draft.range(of), &own)),
                 names: names.map(|of| text[of].to_string()).collect(),
                 text: words,
@@ -456,6 +471,12 @@ impl Draft<'_, '_> {
     fn standing(&self, at: &Range<usize>) -> Result<Place, Refusal> {
         let node = (0..self.tree.size()).find(|&node| self.range(node) == *at);
         node.map(|node| self.tree.place(node)).ok_or(Refusal::Place)
+    }
+
+    /// Whether a `sequence` comes to an expression, and does what stands there once.
+    fn is_in_a_sequence(&self, node: usize) -> bool {
+        let mut around = std::iter::successors(self.tree.around(node), |&of| self.tree.around(of));
+        around.any(|of| self.meanings.form(of) == Some("sequence"))
     }
 
     /// The words of a range, where `own` says which of them name something that is copied, too, with the bytes of the name.
@@ -571,6 +592,9 @@ impl Draft<'_, '_> {
     ) -> Result<Vec<Vec<String>>, Refusal> {
         let home = self.home_at(at)?;
         let body = self.in_the_body_of(home)?;
+        if numbers.iter().any(|&k| copied[k].is_of_a_step) && !self.is_in_a_sequence(body) {
+            return Err(Refusal::Step);
+        }
         let mut trees = Vec::new();
         for &k in numbers {
             trees.push(words_of(&copied[k].text, names, 0));

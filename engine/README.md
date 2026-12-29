@@ -1029,8 +1029,10 @@ stand that it chose itself. `src/edit/mod.rs` lists the gestures and why one is 
   into a program, as often as one wants (`src/edit/clip.rs`). The copies read each other as the nodes did, under names
   that are free there, those of definitions and declarations among them, also of the cases of an enum and of methods. What they read
   besides goes by its name where one of that name is seen, which can be another node there, else a hole stands there. It
-  does not go in where the checker finds an error by a code that was not there before, as of what can stand only once.
-  A step of a `sequence` is not copied by itself, nor `use`, `module`, `instance` and what a chain declares. `Graph::copy`
+  does not go in where the checker finds an error by a code that was not there before, as of what can stand only once, nor
+  where the engine would stop at the program then, as at a call of a definition that is not there. A step of a `sequence`
+  is not copied by itself, nor `use`, `module`, `instance` and what a chain declares, and what does something in a step
+  goes into no body outside of a `sequence`, where it would do that in each tick. `Graph::copy`
   and `Graph::paste` do it with the nodes and regions of a graph; `tests/clip.rs` tries it in the programs of `docs/spec`.
 - `edit::everywhere` gives any name another one in all modules at once: a definition, a declaration, a port, a cue, a
   module. It takes the places from `src/module/links.rs`, and afterwards every word has to lead to where it led and the

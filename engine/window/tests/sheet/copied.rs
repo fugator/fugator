@@ -156,7 +156,7 @@ fn a_definition_goes_into_its_file() {
         file
     };
     let read = |of: &Path| std::fs::read_to_string(of).unwrap();
-    let show = "(use farben)\n(farben/hell (sin 0.5))\n";
+    let show = "(module show)\n(use farben :as f)\n(f/hell (sin 0.5))\n";
     let farben = "(module farben)\n(defop hell [(x Float)] -> Float (sqrt x))\n";
     let files = [write("show.fuga", show), write("farben.fuga", farben)];
     let mut desk = Desk::of(files[0].clone(), &files[1..]);
