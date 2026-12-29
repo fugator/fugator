@@ -23,6 +23,8 @@ const AT_ONCE: Blocks = Blocks {
 /// The operators that the bodies call.
 const DEFOPS: &str = "\
 (defrecord Grain (id Int) (left Float))
+(defrecord Point (at Duration) (size Float))
+(Sound gong :file \"gong.wav\")
 (defop saw [(freq Float)] -> Float
   (let [ph (fract (+ (prev ph 0.0) (/ freq tick-rate)))] (- (* 2.0 ph) 1.0)))
 (defop low [(x Float) (a Float)] -> Float
@@ -44,14 +46,21 @@ fn island(clock: &str, body: &str, taps: usize) -> String {
             format!("(when (= (mod q {taps}) 0) (send 1 -> tap))"),
         ),
     };
+    let shows = match body.contains("-> time") {
+        true => "(vec2 (seconds (port klang time)) (seconds (- now (port klang point :init now))))",
+        false => "(vec2 e (port klang last))",
+    };
     format!(
         "{DEFOPS}(AudioOut boxen)
-(defisland slow :tick 30 :out [(w Float :init 0.5)] (let [c (+ (prev c 0.0) 0.37)] (send (fract c) -> w)))
-(defisland klang {clock} :in [(w Float :from slow)] :out [(all (Events Float)) (last Float :init 0.0)]
+(defisland slow :tick 30 :out [(w Float :init 0.5) (span Duration :init (seconds 0.25))]
+  (let [c (+ (prev c 0.0) 0.37)] (send (fract c) -> w) (send (seconds c) -> span)))
+(defisland klang {clock} :in [(w Float :from slow)]
+  :out [(all (Events Float)) (last Float :init 0.0) (time Duration :init (seconds 0.0)) (point ShowTime)]
   (let [n (+ (prev n 0) (+ 1 {counts})) x (- (fract (* (float n) 0.0317)) 0.5) t (saw 310.0)
         out {body}]
     (do (send out -> all) (when (> x -0.2) (send (* 0.5 out) -> last)) (output boxen out))))
-(let [q (+ (prev q 0) 1)] (do {taps} (for-each [e (port klang all)] (vec2 e (port klang last)))))"
+(let [q (+ (prev q 0) 1)] (do {taps}
+  (for-each [e (port klang all)] {shows})))"
     )
 }
 
@@ -240,6 +249,54 @@ const LISTS: &[&str] = &[
     "(sum (for-each [f (range 70)] (let [c (+ (prev c 0) f)] (float c))))",
 ];
 
+/// Times, which a program computes with, keeps in cells and lists, compares and sends. Some are beyond their bounds.
+const TIMES: &[&str] = &[
+    "(seconds (seconds x))",
+    "(seconds (seconds n))",
+    "(cycle now (seconds 0.01))",
+    "(cycle (- now (seconds 5.0)) (seconds (+ 0.01 (* 0.001 x))))",
+    "(cycle (seconds x) (seconds 0.013))",
+    "(cycle now (seconds x))",
+    "(sin (* 2000.0 (cycle now (seconds 1))))",
+    "(cycle (+ now (seconds 30000000) (seconds 30000000)) (seconds 0.01))",
+    "(seconds (- (+ now (seconds 30000000) (seconds 30000000)) now))",
+    "(seconds (- (seconds x)))",
+    "(seconds (- (seconds 0.05) (seconds x) tick-dt))",
+    "(seconds (+ tick-dt (seconds x) (seconds t)))",
+    "(seconds (seconds (* 1000000000.0 (float n))))",
+    "(seconds (+ (seconds (* 1000000.0 (float n))) (seconds (* 1000000.0 (float n)))))",
+    "(seconds (- (seconds (* -1000000.0 (float n))) (seconds (* 1000000.0 (float n)))))",
+    "(seconds (seconds (/ x (max 0.0 t))))",
+    "(let [c (+ (prev c (seconds 0.0)) tick-dt)] (seconds c))",
+    "(let [c (+ (prev c (seconds x)) (seconds (* t (seconds tick-dt))))] (seconds c))",
+    "(let [c (+ (prev c now) (seconds x))] (seconds (- c now)))",
+    "(let [m now] (seconds (- m (prev m (- m (seconds 1.0))))))",
+    "(let [c (if (> x 0.4) (seconds 0.0) (+ (prev c (seconds 0.0)) tick-dt))] (seconds c))",
+    "(let [c (reset-when (> x 0.49) (let [d (+ (prev d (seconds 0.0)) tick-dt)] d))] (seconds c))",
+    "(let [s (every-when (= (mod n 70) 1) now)] (seconds (- now s)))",
+    "(seconds (every-when (= (mod n 9) 1) (seconds x)))",
+    "(seconds (if (> x 0.4) (seconds 0.0) (seconds 0.02)))",
+    "(seconds (+ (if (> x 0.4) (seconds 0.0) (seconds 0.02)) (seconds t)))",
+    "(if (< (seconds x) (seconds 0.1)) 1.0 0.0)",
+    "(if (= (seconds x) (- (seconds (- x)))) 1.0 0.0)",
+    "(if (>= now (+ now (seconds x))) 1.0 0.0)",
+    "(if (<= (seconds x) (seconds t)) (if (> (seconds x) (seconds -0.3)) 1.0 0.5) 0.0)",
+    "(seconds (clamp (seconds x) (seconds -0.1) (seconds 0.1)))",
+    "(seconds (min (seconds x) (max (seconds t) (seconds 0.1))))",
+    "(float (mod (hash (seconds x)) 1000))",
+    "(float (mod (hash now 3) 1000))",
+    "(if (changed? (seconds (float (/ n 50)))) 1.0 0.0)",
+    "(if (changed? (if (> x 0.0) (seconds 1.0) (seconds 2.0))) 1.0 0.0)",
+    "(seconds (or-else (at [(seconds 0.0) (seconds x)] (mod n 3)) tick-dt))",
+    "(seconds (fold (seconds 0.0) [0.1 0.2 x] (fn [a e] (+ a (seconds e)))))",
+    "(let [ps (for-each [p (prev ps [(Point :at (seconds 0.0) :size x)])] (with p :at (+ p.at tick-dt)))]
+       (sum (for-each [p ps] (* p.size (seconds p.at)))))",
+    "(sum (for-each [k [3 1 2] :key k] (let [c (+ (prev c (seconds (float k))) tick-dt)] (cycle c (seconds 0.01)))))",
+    "(do (when (> x 0.3) (send (seconds x) -> time)) (when (= (mod n 30) 1) (send now -> point)) x)",
+    "(seconds (+ (port slow span) (seconds x)))",
+    "(if (ended? gong (seconds x)) 1.0 0.0)",
+];
+
 /// Bodies with the same state, each of which can take the place of another one. In them `R`, `A` and `B` stand for the
 /// conditions of [`CONDITIONS`].
 const VERSIONS: &[&[&str]] = &[
@@ -322,6 +379,16 @@ const VERSIONS: &[&[&str]] = &[
         "(let [xs (append (append (list Float) (filter (prev xs [1.0]) (fn [y] (> y x)))) (if R [0.4] (list Float)))] (sum (bounded xs 5)))",
         "(let [xs (append (append (list Float) (filter (prev xs [2.0 1.0]) (fn [y] (or A (> y 9.0))))) (if R [0.3 0.2] (list Float)))] (sum xs))",
     ],
+    // A cell with a time in it.
+    &[
+        "(let [c (reset-when R (+ (prev c (seconds 0.0)) tick-dt))] (seconds c))",
+        "(let [c (if A (prev c (seconds x)) (+ (prev c (seconds x)) (seconds 0.1)))] (seconds c))",
+        "(let [c (if B (seconds x) (prev c tick-dt))] (cycle c (seconds 0.1)))",
+    ],
+    &[
+        "(let [c (+ (prev c now) tick-dt)] (cycle c (seconds 0.1)))",
+        "(let [c (reset-when R (if A (prev c now) now))] (seconds (- now c)))",
+    ],
 ];
 
 /// When state is taken away, and which branches are taken.
@@ -334,6 +401,11 @@ const CONDITIONS: [[&str; 3]; 3] = [
 #[test]
 fn bodies_give_the_same() {
     all_give_the_same(BODIES, CLOCKS, 8);
+}
+
+#[test]
+fn bodies_with_times_give_the_same() {
+    all_give_the_same(TIMES, SLOW, 12);
 }
 
 #[test]

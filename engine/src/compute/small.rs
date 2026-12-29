@@ -5,19 +5,21 @@
 //!
 //! The walk computes the same with columns (`operators.rs`, `library.rs`). It stays apart, as what this is held against.
 
+use super::in_words::units_of;
 use crate::arithmetic;
 use crate::exact;
 use crate::half::half;
 use crate::identity::{Hash, bits, word_of};
-use crate::kernel::{Kind, Scalar, Step};
+use crate::kernel::{Kind, Scalar, Step, Words};
 use crate::library::Head;
 use crate::noise::noise;
 use crate::op::Op;
+use crate::time;
 
 /// A number of a row: 32 bits for each lane.
 pub(super) type Lanes<const N: usize> = [u32; N];
 
-/// What a small step computes with the numbers of the row at `a`, `b`, `c` and `d`.
+/// What a small step computes with the numbers of the row at `a`, `b`, `c` and `d`, and at two more.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Code {
     Copy,
@@ -90,13 +92,27 @@ pub(super) enum Code {
     Noise2,
     /// The place at `a`, `b` and `c`, and the seed at `d`.
     Noise3,
+    /// What stands over a time in words, and what is made of one, as [`Words`] says it.
+    Carry,
+    Borrow,
+    Below,
+    Sign,
+    LowOfInt,
+    HighOfInt,
+    LowOfFloat,
+    HighOfFloat,
+    Seconds,
+    Cycle,
 }
+
+/// How many numbers a small step takes at most.
+pub(super) const MOST_TAKEN: usize = 6;
 
 /// A small step: what it computes, from which numbers of the row, and where that goes.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Small {
     pub(super) code: Code,
-    pub(super) from: [u32; 4],
+    pub(super) from: [u32; MOST_TAKEN],
     pub(super) to: u32,
 }
 
@@ -308,6 +324,29 @@ pub(super) fn compute<const N: usize>(small: &Small, row: &mut [Lanes<N>]) {
         Code::Noise3 => put(row, small, |[x, y, z, seed]| {
             noise([x, y, z].map(f32::of), i32::of(seed)).bits()
         }),
+        Code::Carry => three(row, small, |a: u32, b: u32, c: u32| {
+            let (sum, first) = a.overflowing_add(b);
+            first | sum.overflowing_add(c).1
+        }),
+        Code::Borrow => three(row, small, |a: u32, b: u32, c: u32| {
+            let (rest, first) = a.overflowing_sub(b);
+            first | rest.overflowing_sub(c).1
+        }),
+        Code::Below => three(row, small, |a: i32, b: i32, c: i32| {
+            i64::from(a) - i64::from(b) < i64::from(c)
+        }),
+        Code::Sign => one(row, small, |a: i32| a >> 31),
+        Code::LowOfInt => one(row, small, |x| time::of_int(x) as u32),
+        Code::HighOfInt => one(row, small, |x| (time::of_int(x) >> 32) as u32),
+        Code::LowOfFloat => one(row, small, |x| time::of_float(x) as u32),
+        Code::HighOfFloat => one(row, small, |x| (time::of_float(x) >> 32) as u32),
+        Code::Seconds => put(row, small, |words: [u32; 4]| {
+            time::in_seconds(units_of(words.into_iter())).bits()
+        }),
+        Code::Cycle => put(row, small, |[a, b, c, d, low, high]| {
+            let period = units_of([low, high].into_iter()) as i64;
+            time::share(units_of([a, b, c, d].into_iter()), period).bits()
+        }),
     }
 }
 
@@ -432,7 +471,7 @@ pub(super) fn small_of(
     of: impl Fn(usize) -> (u32, Kind),
     to: u32,
 ) -> Option<(Small, Kind)> {
-    let mut from = [0; 4];
+    let mut from = [0; MOST_TAKEN];
     let mut take = |steps: &[usize]| {
         for (place, &step) in from.iter_mut().zip(steps) {
             *place = of(step).0;
@@ -483,6 +522,28 @@ pub(super) fn small_of(
             }
             _ => unreachable!("a place has two components or three"),
         },
+        Step::Words(words, args) => {
+            take(args);
+            match words {
+                Words::Carry => (Code::Carry, Kind::Int),
+                Words::Borrow => (Code::Borrow, Kind::Int),
+                Words::Below => (Code::Below, Kind::Bool),
+                Words::Sign => (Code::Sign, Kind::Int),
+                Words::OfSeconds(word) => {
+                    let code = match (is_float(args[0]), word) {
+                        (true, 0) => Code::LowOfFloat,
+                        (true, _) => Code::HighOfFloat,
+                        (false, 0) => Code::LowOfInt,
+                        (false, _) => Code::HighOfInt,
+                    };
+                    (code, Kind::Int)
+                }
+                Words::Seconds => (Code::Seconds, Kind::Float),
+                Words::Cycle => (Code::Cycle, Kind::Float),
+                // It is read between the small steps.
+                Words::Sound(..) => return None,
+            }
+        }
         _ => return None,
     };
     Some((Small { code, from, to }, kind))
@@ -559,7 +620,7 @@ pub(super) mod tests {
                         let arg = |k: u32| values[number / values.len().pow(k) % values.len()];
                         all.push((0..count as u32).map(arg).collect::<Vec<_>>());
                     }
-                    let (from, to) = ([0, 1, 2, 0], 3);
+                    let (from, to) = ([0, 1, 2, 0, 0, 0], 3);
                     let small = Small { code, from, to };
                     for some in all.chunks(LANES) {
                         let mut rows = [[0; LANES]; 4];
@@ -584,6 +645,70 @@ pub(super) mod tests {
                 }
             }
             assert!(computed > 0, "{name}");
+        }
+    }
+
+    fn computed<const M: usize>(code: Code, args: [u32; M]) -> u32 {
+        let (mut from, mut row) = ([0; MOST_TAKEN], [[0]; MOST_TAKEN + 1]);
+        for (k, arg) in args.into_iter().enumerate() {
+            (from[k], row[k]) = (k as u32, [arg]);
+        }
+        let to = MOST_TAKEN as u32;
+        compute(&Small { code, from, to }, &mut row);
+        row[MOST_TAKEN][0]
+    }
+
+    /// TIME-02, TIME-07: what steps over the words of times give is what whole numbers give.
+    #[test]
+    fn words_give_what_whole_numbers_give() {
+        let words = [
+            0,
+            1,
+            2,
+            0x7fff_ffff,
+            0x8000_0000,
+            0x8000_0001,
+            u32::MAX - 1,
+            u32::MAX,
+        ];
+        for a in words {
+            assert_eq!(
+                computed(Code::Sign, [a]),
+                (i64::from(a.cast_signed()) >> 32) as u32
+            );
+            for b in words {
+                for c in [0, 1] {
+                    let [x, y, z] = [a, b, c].map(i64::from);
+                    assert_eq!(computed(Code::Carry, [a, b, c]), ((x + y + z) >> 32) as u32);
+                    let is_less = |x: i64, y: i64| u32::from(x < y + z);
+                    assert_eq!(computed(Code::Borrow, [a, b, c]), is_less(x, y));
+                    let [x, y] = [a, b].map(|of| of.cast_signed().into());
+                    assert_eq!(computed(Code::Below, [a, b, c]), is_less(x, y));
+                }
+                for (c, d) in words.into_iter().zip(words.into_iter().rev()) {
+                    let time = i128::from(d.cast_signed()) << 96
+                        | i128::from(c) << 64
+                        | i128::from(b) << 32
+                        | i128::from(a);
+                    let seconds = f32::from_bits(computed(Code::Seconds, [a, b, c, d]));
+                    assert_eq!(seconds, time::in_seconds(time));
+                    let period = i64::from(d.cast_signed()) << 32 | i64::from(a);
+                    let share = f32::from_bits(computed(Code::Cycle, [a, b, c, d, a, d]));
+                    assert_eq!(share, time::share(time, period));
+                }
+            }
+        }
+        for seconds in [0, 1, -1, 7, i32::MAX, i32::MIN] {
+            let words = [Code::LowOfInt, Code::HighOfInt];
+            let [low, high] = words.map(|code| computed(code, [seconds.cast_unsigned()]));
+            let there = i64::from(high.cast_signed()) << 32 | i64::from(low);
+            assert_eq!(there, time::of_int(seconds));
+        }
+        for seconds in [0.0, -0.25, 1e-13, 3e9, -1e20, f32::INFINITY, f32::NAN] {
+            let words = [Code::LowOfFloat, Code::HighOfFloat];
+            let [low, high] = words.map(|code| computed(code, [seconds.to_bits()]));
+            let there = i64::from(high.cast_signed()) << 32 | i64::from(low);
+            assert_eq!(there, time::of_float(seconds));
         }
     }
 

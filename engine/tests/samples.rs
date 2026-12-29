@@ -502,6 +502,25 @@ fn an_island_plays_a_file_the_same_with_a_kernel() {
         "(let [x (half (audio b))] (stereo x.right x.left))",
         "(every-when (pulse-every 3) (audio b))",
         "(audio a (seconds (/ (float (mod n 700)) 6000.0)))",
+        // At a time that another one follows in each sample: forwards, backwards, at another speed, before the beginning.
+        "(let [t (+ (prev t (seconds 0.0)) tick-dt)] (audio a t))",
+        "(let [t (- (prev t (seconds 0.2)) tick-dt)] (audio b t))",
+        "(let [t (+ (prev t (seconds -0.04)) (seconds (* 1.37 (seconds tick-dt))))] (audio a t))",
+        "(let [t (if (= (mod n 700) 0) (seconds 0.0) (+ (prev t (seconds 0.0)) tick-dt))] (audio b t))",
+        "(let [s (every-when (= (mod n 700) 1) now)] (audio a (- now s)))",
+        "(audio a (seconds (/ (float (/ n 50)) 120.0)))",
+        "(if (< n 1500) (silence) (audio d (seconds (/ (float (mod n 400)) 6000.0))))",
+        "(if (ended? a (seconds (/ (float n) 6000.0))) (audio b) (silence))",
+        "(if (ended? b (seconds (/ (float n) 6000.0))) (audio a) (audio b))",
+        "(if (ended? d (seconds (/ (float (mod n 400)) 6000.0))) (audio a) (audio d))",
+        "(let [t (if (= (mod n 700) 0) (seconds 0.0) (+ (prev t (seconds 0.0)) tick-dt))] (if (ended? a t) (audio b) (silence)))",
+        "(audio a (seconds (* 0.01 (float (- (mod n 5) 2)))))",
+        "(let [t (seconds (/ (float (mod n 500)) 6000.0))] (+ (audio a t) (* 0.5 (audio a t))))",
+        // One side at one time, and one or both at another one.
+        "(let [t (seconds (/ (float (mod n 500)) 6000.0)) x (audio a t) y (audio a (- (seconds 0.08) t))] (stereo x.left y.right))",
+        "(let [t (seconds (/ (float (mod n 500)) 6000.0)) x (audio b t) y (audio b (- t))] (stereo (+ x.right y.left) y.right))",
+        "(cloud (for-each [k (range 5)] (grain (* 0.01 (float k)))))",
+        "(cloud (for-each [k (if (< (mod n 900) 500) [2 5 1] [1 2]) :key k] (grain (* 0.01 (float k)))))",
         // What is loaded only once it is read (FILE-40).
         "(if (< n 1500) (silence) (audio d))",
         "(if (= n 1234) (audio d) (audio a))",
@@ -520,6 +539,11 @@ fn an_island_plays_a_file_the_same_with_a_kernel() {
 (AudioOut boxen)
 (defisland ctl :tick 11 :out [(e (Events Int))] (send 1 -> e))
 (defop half [(x Stereo)] -> Stereo (* 0.5 x))
+(defop cloud [(all (List Stereo))] -> Stereo (fold (silence) all (fn [p q] (+ p q))))
+(defop grain [(from Float)] -> Stereo
+  (let [t (+ (prev t (seconds from)) tick-dt)
+        at (if (> t (seconds 0.07)) (seconds (* 0.5 from)) t)]
+    (* 0.2 (audio b at))))
 (defisland klang :tick 6000 :block 200 (let [n (+ (prev n 0) 1)] (output boxen {body})))"
         )
     };

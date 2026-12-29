@@ -103,6 +103,7 @@ impl<const N: usize> Registers<N> {
             | Step::While(..)
             | Step::Next(..)
             | Step::Give(..) => unreachable!("it computes nothing"),
+            Step::Words(..) => unreachable!("only a sample has a time in words"),
         }
     }
 

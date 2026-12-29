@@ -12,7 +12,7 @@ use std::rc::Rc;
 use super::cells::Key;
 use super::collections::EXPRESSION;
 use super::literal::literal;
-use super::small::{Code, Small, bits_of, code_of, go, kind_of};
+use super::small::{Code, MOST_TAKEN, Small, bits_of, code_of, go, kind_of};
 use super::taken::holds_nothing;
 use super::{Task, Walk};
 use crate::column::{Column, Data, Mask};
@@ -404,7 +404,7 @@ impl Writer {
     }
 
     fn step(&mut self, code: Code, args: &[(u32, Kind)]) -> u32 {
-        let mut from = [0; 4];
+        let mut from = [0; MOST_TAKEN];
         for (from, (place, _)) in from.iter_mut().zip(args) {
             *from = *place;
         }

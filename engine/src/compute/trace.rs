@@ -434,6 +434,7 @@ impl Trace<'_> {
                 let [then, otherwise] = [then, otherwise].map(|&k| Some(self.column(k)));
                 return Column::select(holds(self.column(*condition)), then, otherwise, &on);
             }
+            Step::Words(..) => unreachable!("only a sample has a time in words"),
             Step::With(value, _) => return self.column(*value).clone(),
             Step::State(_, k) => {
                 return self.open.last().expect("it stands in its loop").states[*k].clone();

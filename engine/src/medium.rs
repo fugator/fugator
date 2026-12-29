@@ -984,12 +984,18 @@ impl Medium {
     /// The sample at this time since its beginning, for an island with so many ticks in a second: of two samples the
     /// earlier one (FILE-07). None before the beginning and after the end (FILE-13), and where nobody has unpacked it.
     pub(crate) fn sample_at(&self, time: i128, loops: bool, rate: u32) -> Option<[f32; 2]> {
-        let whole = i128::from(self.duration);
-        let place = match loops {
-            true => time.checked_rem_euclid(whole)?,
-            false => Some(time).filter(|time| (0..whole).contains(time))?,
+        let whole = self.duration;
+        // Far fewer than 128 bits hold nearly every time, and with them this is much shorter.
+        let place = match (loops, i64::try_from(time)) {
+            (true, Ok(time)) => time.checked_rem_euclid(whole)?,
+            (true, Err(_)) => time.checked_rem_euclid(whole.into())? as i64,
+            (false, time) => time.ok().filter(|time| (0..whole).contains(time))?,
         };
-        let number = place * i128::from(rate) / SECOND;
+        let sample = SECOND as i64 / i64::from(rate);
+        let number = match sample * i64::from(rate) == SECOND as i64 {
+            true => place / sample,
+            false => (i128::from(place) * i128::from(rate) / SECOND) as i64,
+        };
         let inside = self.inside.as_ref()?;
         let sample = inside.sample(number as u64, rate, loops)?;
         // A file can also hold what is no number.
@@ -1155,6 +1161,36 @@ mod tests {
         assert_eq!(numbers(2), [[5.0, 4.0, 3.0], [2.0, 1.0, 0.0]]);
         assert_eq!(numbers(3), [[2.0, 5.0], [1.0, 4.0], [0.0, 3.0]]);
         assert_eq!(numbers(4), numbers(0));
+    }
+
+    /// The sample of this number is this number.
+    #[derive(Debug)]
+    struct Numbered;
+
+    impl Inside for Numbered {
+        fn sample(&self, number: u64, _rate: u32, _loops: bool) -> Option<[f32; 2]> {
+            Some([number as f32; 2])
+        }
+    }
+
+    /// FILE-07, FILE-13: the sample of a time is the last one that has begun by then, in a loop also for a time before
+    /// the beginning and for one that 64 bits do not hold.
+    #[test]
+    fn a_sample_is_the_last_one_that_has_begun() {
+        let of = Medium::sound(3_000_000_007, Arc::new(Numbered));
+        let whole = i128::from(of.duration);
+        for rate in [1, 11, 6_000, 44_100, 48_000, 7_000_001] {
+            for time in [0, 1, 5_292_000, 5_291_999, whole - 1] {
+                let number = time * i128::from(rate) / SECOND;
+                let sample = Some([number as f32; 2]);
+                for around in [0, 1, -1, 5, i128::from(i64::MAX), -(1 << 90)] {
+                    let time = time + around * whole;
+                    assert_eq!(of.sample_at(time, true, rate), sample);
+                    let once = sample.filter(|_| around == 0);
+                    assert_eq!(of.sample_at(time, false, rate), once);
+                }
+            }
+        }
     }
 
     /// FILE-26: on a raster as large as it is, a picture is the same.
