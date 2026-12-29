@@ -1,9 +1,12 @@
 //! A stroke as the camera sees it (DRAW-63): the tubes around its straight pieces, together one thing
 //! with one depth (DRAW-72), and what `:fragment` learns of it where a ray passes (DRAW-65).
 
+use std::sync::OnceLock;
+
 use super::curve::{Point, share};
 use super::tree::Tree;
 use super::tube::Tube;
+use super::turns::{each, parts};
 use super::vector::{self, V3};
 use super::view::{MIDDLE, Rays};
 
@@ -12,8 +15,9 @@ use super::view::{MIDDLE, Rays};
 pub(crate) struct Stroke {
     points: Vec<Point>,
     pub(super) tubes: Vec<Tube>,
-    /// Where they lie, if every step with them gives a number.
-    tree: Option<Tree>,
+    /// Where they lie, if every step with them gives a number. It is there once somebody has asked for it: where a device
+    /// draws, nobody does.
+    tree: OnceLock<Option<Tree>>,
     /// The length of the whole curve, before `:grow` ended it.
     whole: f32,
 }
@@ -27,25 +31,54 @@ pub(crate) struct Passed {
     at: V3,
 }
 
+/// So many pieces are worth a thread.
+const FOR_A_THREAD: usize = 256;
+
+/// So many pieces of a stroke one thread builds at once: all of most strokes.
+const AT_ONCE: usize = 1024;
+
 impl Stroke {
-    pub(crate) fn new(points: Vec<Point>, whole: f32, rays: &Rays) -> Stroke {
-        let pairs = points.windows(2);
-        let tubes: Vec<Tube> = pairs
-            .map(|pair| Tube::new(&pair[0], &pair[1], rays))
-            .collect();
-        let tree = Tree::new(&tubes);
-        Stroke {
-            points,
-            tubes,
-            tree,
-            whole,
-        }
+    /// The stroke through these points, on a curve as long as this.
+    #[cfg(test)]
+    pub(super) fn new(points: Vec<Point>, whole: f32, rays: &Rays) -> Stroke {
+        let mut one = Stroke::all(vec![(points, whole)], rays, 1);
+        one.pop().expect("it is there")
+    }
+
+    /// The strokes through these points, each on a curve as long as this, with so many threads at most.
+    pub(crate) fn all(of: Vec<(Vec<Point>, f32)>, rays: &Rays, threads: usize) -> Vec<Stroke> {
+        let pieces = |points: &[Point]| points.len().saturating_sub(1);
+        let turns = of.iter().flat_map(|(points, _)| {
+            let parts = parts(pieces(points), AT_ONCE);
+            parts.map(|part| &points[part.start..=part.end])
+        });
+        let turns: Vec<&[Point]> = turns.collect();
+        let all: usize = of.iter().map(|(points, _)| pieces(points)).sum();
+        let tubes = |points: &[Point]| -> Option<Vec<Tube>> {
+            let pairs = points.windows(2);
+            Some(pairs.map(|of| Tube::new(&of[0], &of[1], rays)).collect())
+        };
+        let tubes = each(turns, threads.min(all / FOR_A_THREAD + 1), tubes);
+        let mut tubes = tubes.expect("each has its pieces").into_iter();
+        let strokes = of.into_iter().map(|(points, whole)| {
+            let parts = pieces(&points).div_ceil(AT_ONCE);
+            let mut of_it = tubes.by_ref().take(parts);
+            let mut first = of_it.next().unwrap_or_default();
+            of_it.for_each(|others| first.extend(others));
+            Stroke {
+                points,
+                tubes: first,
+                tree: OnceLock::new(),
+                whole,
+            }
+        });
+        strokes.collect()
     }
 
     /// The place on its centre line that belongs to the ray through the middle of a texel. None for a
     /// stroke without a piece.
     pub(super) fn passed(&self, texel: [usize; 2], rays: &Rays) -> Option<Passed> {
-        let Some(tree) = &self.tree else {
+        let Some(tree) = self.tree.get_or_init(|| Tree::new(&self.tubes)) else {
             return self.passed_by_each(texel, rays);
         };
         let view = &rays.view;
@@ -140,5 +173,66 @@ impl Stroke {
     pub(crate) fn normal(&self, passed: &Passed) -> V3 {
         let on_line = self.point(passed).place;
         vector::unit_or_zero(vector::minus(passed.at, on_line))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::paint::{Blend, Shape};
+    use super::super::sheet::{Drawn, FOR_THE_DEVICE, Values};
+    use super::super::view::View;
+    use super::*;
+
+    /// Also where a stroke has so many pieces that several threads share them, and where it changes its colour.
+    #[test]
+    fn several_threads_build_as_one_does() {
+        let rays = Rays::new(View::CANVAS, 640, 360);
+        let point = |n: usize| {
+            let angle = n as f32 * 0.7;
+            Point {
+                place: [angle.sin(), (1.3 * angle).cos(), 0.0],
+                width: 0.03,
+                color: [1.0, 0.5, 0.0, 1.0],
+                length: 0.0,
+            }
+        };
+        let lengths = [2, AT_ONCE + 1, 1, 3 * AT_ONCE, 0, 5];
+        let mut points = lengths.map(|length| {
+            let points: Vec<Point> = (0..length).map(point).collect();
+            (points, length as f32)
+        });
+        points[1].0[0].color[2] = 1.0;
+        let built = |threads: usize| Stroke::all(points.to_vec(), &rays, threads);
+        let strokes = built(1);
+        let pieces = strokes.iter().map(|of| of.tubes.len());
+        assert_eq!(
+            pieces.collect::<Vec<_>>(),
+            [1, AT_ONCE, 0, 3 * AT_ONCE - 1, 0, 4]
+        );
+        let whole: Vec<f32> = strokes.iter().map(Stroke::whole).collect();
+        assert_eq!(whole, lengths.map(|length| length as f32));
+        let sheet = |strokes: Vec<Stroke>, threads: usize| {
+            let shapes: Vec<Shape> = strokes
+                .into_iter()
+                .map(|stroke| Shape::Strokes(vec![stroke]))
+                .collect();
+            let drawn = Drawn {
+                rays: &rays,
+                shapes: &shapes,
+                values: Values::OfTheStrokes,
+                blend: Blend::Over,
+                before: &[Some(0); 4],
+                has_depths: false,
+                asks_the_middle: false,
+            };
+            let sheet = drawn.sheet(threads).expect("it is not too much");
+            // The words before those of the device say where the lists begin and end: they are so long that several
+            // threads write them.
+            let long = sheet.words[FOR_THE_DEVICE - 1] - sheet.words[FOR_THE_DEVICE - 2];
+            assert!(long > 1 << 17, "{long}");
+            sheet.words
+        };
+        assert_eq!(format!("{strokes:?}"), format!("{:?}", built(4)));
+        assert_eq!(sheet(strokes, 1), sheet(built(4), 4));
     }
 }

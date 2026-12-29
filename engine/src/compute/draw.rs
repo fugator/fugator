@@ -588,9 +588,10 @@ impl<'t> Walk<'t, '_, '_> {
                 }
                 self.hold(current, current.scene.makes(Says::Fragment))?;
                 current.lasting = current.elements;
+                let threads = self.threads();
                 current.shapes = match &mut current.scene {
-                    Scene::Mesh(of) => of.shapes(&current.rays),
-                    Scene::Strokes(of) => of.shapes(&current.rays),
+                    Scene::Mesh(of) => of.shapes(&current.rays, threads),
+                    Scene::Strokes(of) => of.shapes(&current.rays, threads),
                     Scene::Texts(of) => of.shapes(&current.rays),
                 };
             }
@@ -703,7 +704,7 @@ impl<'t> Walk<'t, '_, '_> {
             texels.map_err(str::to_string)
         };
         let sides = [target.width, target.height].map(|side| side as u32);
-        let threads = Blocks::default().threads;
+        let threads = self.threads();
         let drawing = Drawing::new(
             (drawn, kernel),
             (sides, content.fields.clone(), rasters_before.collect()),
@@ -747,12 +748,17 @@ impl<'t> Walk<'t, '_, '_> {
         self.fragment(functions[current.lane], of, &current.target.drawn())
     }
 
-    /// How many threads are worth the shapes of a drawing.
-    fn threads_for(&self, current: &Current) -> usize {
-        let threads = match &self.turn.by {
+    /// How many threads it may take.
+    fn threads(&self) -> usize {
+        match &self.turn.by {
             By::Cpu(blocks) => blocks.threads,
             By::Device(_) => Blocks::default().threads,
-        };
+        }
+    }
+
+    /// How many threads are worth the shapes of a drawing.
+    fn threads_for(&self, current: &Current) -> usize {
+        let threads = self.threads();
         let Some(first) = current.bands.front().filter(|_| threads > 1) else {
             return 1;
         };

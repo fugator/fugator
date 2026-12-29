@@ -2,6 +2,7 @@
 //! space of the target, and the rays from the eye through its probes.
 
 use super::angle::double_tangent;
+use super::bound::Sight;
 use super::outline::Along;
 use super::vector::{self, V3};
 
@@ -128,6 +129,8 @@ pub(crate) struct Rays {
     pub(super) height: usize,
     /// Width by height.
     pub(super) aspect: f32,
+    /// What the bounds of tubes need of all that.
+    pub(super) sight: Sight,
     /// For each column of probes its place, and what every ray through it has in common.
     across: Vec<(f32, V3)>,
     /// For each row of probes its place, and what is added there.
@@ -145,6 +148,7 @@ impl Rays {
             width,
             height,
             aspect,
+            sight: Sight::new(&view, [width, height], aspect),
             across,
             down,
         }
