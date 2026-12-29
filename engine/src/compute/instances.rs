@@ -105,6 +105,8 @@ pub(super) struct Frame {
     /// The call of an operator that computes it; none for the top level, a `fn` and the elements of
     /// a `for-each`.
     call: Option<Key>,
+    /// The bare name of an operator that it computes, which stands in the instance around.
+    name: Option<usize>,
     /// For a step of a `sequence`, the node of that, and how many steps it has come to before in this tick.
     step: Option<(usize, usize)>,
     /// For the elements of a `for-each` without state which one each lane is, where a `new-id` asks for it.
@@ -173,6 +175,7 @@ impl Frame {
             reader: None,
             slower: None,
             call: None,
+            name: None,
             step: None,
             for_ids: Vec::new(),
         }
@@ -293,6 +296,11 @@ impl Frame {
     /// The call of an operator that computes it.
     pub(super) fn call(&self) -> Option<Key> {
         self.call
+    }
+
+    /// The bare name of an operator that it computes for a call of the value of that name.
+    pub(super) fn name(&self) -> Option<usize> {
+        self.name
     }
 
     pub(super) fn column(&self, node: usize) -> Option<&Column> {
@@ -538,6 +546,8 @@ pub(super) struct Callee {
     pub(super) branch: Option<Context>,
     pub(super) reader: Option<Context>,
     pub(super) slower: Option<Context>,
+    /// The bare name of the operator that it computes: the call of that stands there (RAND-11).
+    pub(super) name: Option<usize>,
 }
 
 /// How much of the memory of a tick these columns take, sixteen lanes as much as a place.
@@ -814,9 +824,6 @@ impl<'t> Walk<'t, '_, '_> {
         let frame = &self.frames[&of.around.as_ref().map_or(at.0, |(around, _)| *around)];
         let counts = self.is_recursive(base);
         let deep = frame.deep + usize::from(counts);
-        if counts && self.takes_other_types(at.0, base, &of.types) {
-            return Err(FAULT);
-        }
         let on_the_gpu = self.is_on_the_gpu(at);
         let stateless = frame.stateless || of.stateless;
         let outward = of.around.as_ref().map_or(0, |_| frame.outward + 1);
@@ -832,6 +839,7 @@ impl<'t> Walk<'t, '_, '_> {
             }
             self.reaches_the_limit = true;
         }
+        let is_called = of.name.is_none() && matches!(scoped.roles[base], Role::Defop(_));
         let callee = if stateless {
             self.stateless += 1;
             STATELESS + self.stateless
@@ -851,7 +859,8 @@ impl<'t> Walk<'t, '_, '_> {
             branch: of.branch,
             reader: of.reader,
             slower: of.slower,
-            call: matches!(scoped.roles[base], Role::Defop(_)).then_some(at),
+            call: is_called.then_some(at),
+            name: of.name,
             ..Frame::top()
         };
         self.frames.insert(callee, frame, nodes);
@@ -864,30 +873,6 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Defop(defop) => self.typed.counted.holds(defop),
             _ => false,
         }
-    }
-
-    /// Whether a call of this operator lies in one that gave another type to a type variable of which its `:where` asks
-    /// something: the model takes the method for the types of the outermost call at every depth (IFACE-11, #794).
-    fn takes_other_types(&self, mut instance: usize, base: usize, types: &Types) -> bool {
-        let variables = &self.scoped.variables[types.first..][..types.of.len()];
-        if variables.iter().all(|of| of.needs.is_empty()) {
-            return false;
-        }
-        let mut outermost = None;
-        loop {
-            let frame = &self.frames[&instance];
-            instance = match (frame.call, &frame.around) {
-                (Some((caller, _)), _) => {
-                    if frame.base == base {
-                        outermost = Some(&frame.types);
-                    }
-                    caller
-                }
-                (None, Some((around, _))) => *around,
-                (None, None) => break,
-            };
-        }
-        outermost.is_some_and(|outermost| outermost.of != types.of)
     }
 
     /// The body that this instance computes for its call.

@@ -21,7 +21,7 @@ use crate::island::Clock;
 use crate::late::Late;
 use crate::leaf::{self, Kind};
 use crate::medium::{Look, Medium};
-use crate::module::without_a_number;
+use crate::module::without_a_mark;
 use crate::part::FAULT;
 use crate::port::{Load, Post, TYPE_AT_A_PORT, to_input};
 use crate::read::{self, Tree, is_space};
@@ -881,7 +881,7 @@ impl Show {
                 return Err(READY);
             }
             Moves::Device(_, Says::Delivers(output))
-                if is_of_another_size(output, &of.value, scoped) =>
+                if scoped.outside.outputs[output].has_another_size(&of.value) =>
             {
                 return Err(ANOTHER_SIZE);
             }
@@ -970,7 +970,7 @@ impl Show {
         self.clock.clone_from(&before.clock);
         let (new, checked) = (&to.scoped, &to.checked);
         let old = &from.scoped.outside;
-        for (of, last) in device::stay([from.side(), to.side()])?
+        for (of, last) in device::stay([from.side(), to.side()])
             .into_iter()
             .enumerate()
         {
@@ -1038,7 +1038,7 @@ impl Show {
         fn as_written(_: usize, leaf: &str) -> Cow<'_, str> {
             match leaf::kind(leaf) {
                 Kind::String => leaf.into(),
-                _ => without_a_number(leaf),
+                _ => without_a_mark(leaf),
             }
         }
         let dropped = dropped.map(|node| Place {
@@ -1344,21 +1344,7 @@ fn is_delivered(
         // Against PORT-17 the model takes this for silence, too.
         Value::Int(0) if is_a_sound => Err(FAULT),
         Value::Float(sample) if is_a_sound && *sample != 0.0 => Err(SIGNATURES),
-        // The model takes a picture of another size, too, against DEVICE-35.
-        _ if is_of_another_size(output, value, scoped) => Err(FAULT),
         _ => fits(output, value, scoped, checked),
-    }
-}
-
-/// Whether it is a picture that is not as large as those of the camera (DEVICE-35).
-fn is_of_another_size(output: usize, value: &Value, scoped: &Scoped) -> bool {
-    let Some(Before::NoPicture(of)) = &scoped.outside.outputs[output].before else {
-        return false;
-    };
-    match value {
-        Value::Raster { size, .. } => size[..] != of[..],
-        Value::Medium(picture) => picture.size() != *of,
-        _ => false,
     }
 }
 

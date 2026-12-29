@@ -316,7 +316,9 @@ impl Checker<'_, '_> {
             true => (b, a),
             false => (a, b),
         };
-        let fit = self.expect(first.0, second.0, second.1, MISFIT);
+        let having = self.having(first.0, second.0, second.1);
+        let beside = Some(first.1);
+        let fit = self.expect_with(first.0, second.0, second.1, MISFIT, Some(&having), beside);
         fit.then_some(first.0)
     }
 

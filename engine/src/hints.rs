@@ -523,7 +523,12 @@ pub(crate) fn hints(tree: &Tree<'_>, scoped: &Scoped, meant: &Meant) -> Option<V
             let functions = functions.filter(|&function| {
                 itself(function) || called[scoped.ends[function]] > called[function]
             });
-            let calls = functions.flat_map(|function| {
+            // The bare name of an operator stands for a `fn`.
+            let names = (0..count).filter(|&node| match scoped.roles[node] {
+                Role::Bare { defop, .. } => of_defops[defop],
+                _ => false,
+            });
+            let calls = functions.chain(names).flat_map(|function| {
                 let way = program.way_of(&[function]);
                 program.calls_on(&way).collect::<Vec<_>>()
             });

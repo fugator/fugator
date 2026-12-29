@@ -4,8 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::{Binding, Context, Frame, Role, Scoped, Step, Walk};
 use crate::leaf::{self, Kind};
-use crate::read::apart;
-use crate::{module, part};
+use crate::module;
 
 /// For each `fn` the expressions of the names from outside that it reads: where one of them has no value, it has none.
 /// So also one that only a `prev` in it looks back at, unless it is bound later and not visible there (FN-03).
@@ -95,10 +94,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             looked: false,
             shows_its_cell: false,
         });
-        self.sight
-            .entry(text)
-            .or_default()
-            .push((frame, 0, binding));
+        self.comes_into_sight(frame, 0, binding);
         if !self.has_an_option_nobody_knows(form) {
             self.is_bound(leaf, text);
         }
@@ -107,8 +103,8 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     /// Brings names into sight that one form binds: the parameters of a `fn` or a `defop` (DEFOP-13), the
     /// binders of a `for-each`. Each later one of the same name has its finding (FN-07, DEFOP-10, IFACE-18,
-    /// EACH-40), also where a vector that takes a pair apart has it: those bind in the body that begins here. The model
-    /// misses one of two where only one of them stands in such a vector and the program defines the name too.
+    /// EACH-40), also where a vector that takes a pair apart has it: those bind in the body that begins here. One with the
+    /// prefix of a module is not the name behind it (MOD-24).
     pub(super) fn parameters(
         &mut self,
         form: usize,
@@ -117,24 +113,19 @@ impl<'t, 'a> Walk<'t, 'a> {
         frame: usize,
     ) -> Vec<usize> {
         let mut names = Vec::new();
-        let mut before = [HashSet::new(), HashSet::new()];
+        let mut before = HashSet::new();
         let tree = self.tree;
         for (&param, given) in params.iter().zip(tree.names_given(params, body)) {
             // _ binds nothing (LET-09, DEFOP-36).
             if self.leaf(param).map(leaf::kind) != Some(Kind::Blank) {
                 names.push(self.bind(form, param, param, frame));
             }
-            let is_a_pair = self.leaf(param).is_some_and(apart::is_a_pair);
-            for name in &given {
-                let is_there = |side: bool| before[usize::from(side)].contains(name);
-                if is_there(is_a_pair) || is_there(!is_a_pair) {
-                    self.found("E-NAME-02", self.line(param));
-                }
-                if !is_there(is_a_pair) && is_there(!is_a_pair) && module::written(name) != *name {
-                    self.unstated_at(param, part::FAULT);
-                }
+            let given = given.into_iter().map(module::written);
+            let given: Vec<_> = given.map(|name| (self.has_a_prefix(param), name)).collect();
+            for _ in given.iter().filter(|&name| before.contains(name)) {
+                self.found("E-NAME-02", self.line(param));
             }
-            before[usize::from(is_a_pair)].extend(given);
+            before.extend(given);
         }
         names
     }

@@ -16,7 +16,6 @@ use super::types::{BOOL, FLOAT, INT, Name, Type, Types};
 use super::{Checked, Checker, Compared, Fault, SIGNATURES, Typed, sources};
 use crate::Finding;
 use crate::collection::Operation;
-use crate::leaf::{self, Kind};
 use crate::library::Vector;
 use crate::module::Modules;
 use crate::part::FAULT;
@@ -366,16 +365,6 @@ impl Checker<'_, '_> {
         roles.map(is_one).collect()
     }
 
-    /// The number literals whose type a hole leaves open.
-    fn open_numbers(&self) -> HashSet<usize> {
-        let roles = &self.scoped.roles;
-        let is_open = |&id: &usize| {
-            let is_a_number = self.tree.leaf(id).map(leaf::kind) == Some(Kind::Number);
-            is_a_number && matches!(roles[id], Role::Literal) && self.types.is_any(self.typ(id))
-        };
-        (0..roles.len()).filter(is_open).collect()
-    }
-
     /// The type of each sum and each mean of vectors (COLL-71).
     fn vectors(&self) -> HashMap<usize, Vector> {
         let roles = self.scoped.roles.iter().enumerate();
@@ -668,10 +657,6 @@ impl Checker<'_, '_> {
             true => self.variables_written(),
             false => HashMap::new(),
         };
-        let open_numbers = match self.scoped.versions {
-            true => self.open_numbers(),
-            false => HashSet::new(),
-        };
         let findings = self.findings();
         let types = &self.scoped.types;
         let element = |of: &Option<Declared>| of.clone().filter(|of| of.can_be_sent(types));
@@ -723,8 +708,6 @@ impl Checker<'_, '_> {
             staying: std::mem::take(&mut self.sequences.staying),
             open_blanks,
             with_values: std::mem::take(&mut self.sequences.with_values),
-            meant: self.meant.clone(),
-            open_numbers,
             seen: None,
             hanging,
         }
