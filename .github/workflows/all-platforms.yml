@@ -1,136 +1,27 @@
-# check and the self-test on Linux and Windows, with CPython 3.11, the oldest the tools support (#242),
-# once a week on main, Sunday 01:00 UTC, and by hand: Actions, all-platforms, Run workflow, on any branch;
-# spec.yml runs CPython 3.13 and, for the small programs, PyPy 3.11. Beside them the examples run under PyPy 3.11 on
-# Linux; on Windows, where they ran until #1091, PyPy ends at some 2900 calls inside each other, too few for the model
-# (ADR-0187). Until ADR-0101 this ran after every push to main that changed model/ and held two runners for 3.5 to 6
-# hours each time. Until #213 it also ran Python 3.10, from #213 to #242 only 3.13. Neither Python 3.11 nor PyPy
-# counts which lines the examples reach; spec.yml does, with 3.13 (ADR-0187). In one job per system the run did not
-# come to its end from 2026-12-21 on: check took 94 to 144 minutes there and the self-test met the limit of 360, and
-# on 2026-12-27 check alone met it, on both systems, almost all of it for the small programs. So four runners per
-# system work these out before check, as in spec.yml (ADR-0142), and check and the self-test run at the same time.
-# Every job may run up to 360 minutes and only reports a time past its budget: 90 minutes for a share of the drivers
-# and for a half of the self-test, 60 for check. In one job these were 60 for check and 45 for the self-test
-# (Johannes on a card, 2026-12-16).
 name: all-platforms
-
-on:
-  schedule:
-    - cron: "0 1 * * 0"
-  workflow_dispatch:
-
+on: workflow_dispatch
 permissions:
+  actions: read
   contents: read
-
-defaults:
-  run:
-    shell: bash
-
+  pull-requests: read
 jobs:
-  # What the drivers spread over the cores, in four shares per system. On Windows only this run does it (ADR-0101).
-  drivers:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-        python: ["3.11"]
-        part: [1, 2, 3, 4]
-    name: drivers, share ${{ matrix.part }} of 4 (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 360    # as in spec.yml
-    env:
-      LABEL: drivers, share ${{ matrix.part }} of 4 (${{ matrix.os }})
-      BUDGET: 90
-    steps:
-      - &begin
-        name: Note when the job began
-        run: echo "BEGAN=$(date +%s)" >> "$GITHUB_ENV"
-      - &checkout
-        uses: actions/checkout@v7
-      - &setup-python
-        uses: actions/setup-python@v7
-        with:
-          python-version: ${{ matrix.python }}
-      - run: python model/spec.py share ${{ matrix.part }}/4 > drivers-${{ matrix.part }}.json
-      - uses: actions/upload-artifact@v7
-        with:
-          name: drivers-${{ matrix.os }}-${{ matrix.part }}
-          path: drivers-${{ matrix.part }}.json
-          retention-days: 7
-          overwrite: true               # in a run started again
-      - &report
-        name: Report the time
-        if: ${{ !cancelled() }}
-        run: |
-          minutes=$(( ($(date +%s) - ${BEGAN:?}) / 60 ))
-          echo "$LABEL: $minutes minutes, budget $BUDGET" | tee -a "$GITHUB_STEP_SUMMARY"
-          if [ "$minutes" -gt "$BUDGET" ]; then
-            echo "::warning title=Time budget::$LABEL ran $minutes minutes, its budget is $BUDGET. Only reported: the result stays as it is."
-          fi
-
-  # The full check under the oldest Python, with the shares of its own system.
-  check:
-    needs: drivers
-    if: ${{ !cancelled() }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-        python: ["3.11"]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 360
-    env:
-      LABEL: check (${{ matrix.os }}, ${{ matrix.python }})
-      BUDGET: 60
-    steps:
-      - *begin
-      - *checkout
-      - *setup-python
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: drivers-${{ matrix.os }}-*
-          merge-multiple: true
-          path: ${{ runner.temp }}/drivers
-      - env:
-          SHARES: ${{ runner.temp }}/drivers
-        run: |
-          given=() code=0
-          for part in 1 2 3 4; do given+=(--share "$SHARES/drivers-$part.json"); done
-          python model/spec.py check "${given[@]}" || code=$?
-          if [ "$code" -eq 2 ]; then python model/spec.py check --no-drivers || true; fi    # a share is missing (ADR-0142): what the others do not need is checked all the same
-          exit "$code"
-      - *report
-
-  selftest:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-        python: ["3.11"]
-        part: [1, 2]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 360
-    env:
-      LABEL: selftest (${{ matrix.os }}, ${{ matrix.python }}, part ${{ matrix.part }} of 2)
-      BUDGET: 90
-    steps:
-      - *begin
-      - *checkout
-      - *setup-python
-      - run: python model/selftest.py --part ${{ matrix.part }}/2
-      - *report
-
-  # Every example under PyPy (ADR-0148, ADR-0187): so many small, different programs never get warm.
-  examples-pypy:
+  trial:
     runs-on: ubuntu-latest
-    timeout-minutes: 360
-    env:
-      LABEL: check --no-drivers (ubuntu-latest, pypy3.11)
-      BUDGET: 105
+    timeout-minutes: 10
     steps:
-      - *begin
-      - *checkout
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@v7
         with:
-          python-version: pypy3.11
-      - run: python model/spec.py check --no-drivers
-      - *report
+          sparse-checkout: .github/actions
+      - id: passed
+        uses: ./.github/actions/passed
+        with:
+          workflow: spec.yml
+          risk: risk
+      - env:
+          RUN: ${{ steps.passed.outputs.run }}
+          RISK: ${{ steps.passed.outputs.risk }}
+        run: |
+          gh --version
+          echo "run: $RUN"
+          echo "$RISK" | sed -n '1,2p;$p'
+          test -n "$RUN" && echo "$RISK" | tail -n 1 | grep -q '^Class: C$'

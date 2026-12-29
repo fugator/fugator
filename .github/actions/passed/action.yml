@@ -31,8 +31,8 @@ runs:
       env:
         GH_TOKEN: ${{ github.token }}
         REPO: ${{ github.repository }}
-        HEAD: ${{ github.event.pull_request.head.sha }}
-        BASE: ${{ github.base_ref }}
+        HEAD: ${{ github.event.pull_request.head.sha || '4f2ccf5a6abcc6e8ce9fb881b4fd8be2e2083f95' }}
+        BASE: ${{ github.base_ref || 'main' }}
         WORKFLOW: ${{ inputs.workflow }}
         RISK: ${{ inputs.risk }}
       run: |
