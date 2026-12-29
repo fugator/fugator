@@ -40,7 +40,7 @@ use crate::source::{Halt, Happens, Show};
 use crate::{Input, Size, Tick, Value};
 
 use left::Rest;
-pub(crate) use live::{Judged, Loaded, play};
+pub(crate) use live::{After, Judged, Loaded, play};
 
 /// The box of the model where an island would begin after a restart at another time than the restart.
 const TIME_VALUES: &str = "time-values";

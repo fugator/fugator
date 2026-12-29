@@ -518,6 +518,7 @@ impl<'t> Walk<'t, '_, '_> {
             reader: there(frame.reader()),
             slower: there(frame.slower()),
             around: Some((instance, around)),
+            name: None,
         }
     }
 

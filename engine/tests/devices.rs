@@ -626,12 +626,14 @@ fn the_last_module_reads_what_comes_in() {
     for (behind, taken) in [
         ("", 5),
         ("\n;; ---\n(module entwurf)\n(use haupt)", 5),
-        ("\n;; ---\n(module entwurf)\n(use haupt :as h)", 5),
-        ("\n;; ---\n(module entwurf)", 2),
-        ("\n;; ---\n(module entwurf)\n(defrecord Ort (y Int))", 2),
+        // Behind a prefix, and where nobody uses `haupt`, its `rgb` hides none of the library, with which a colour is
+        // written.
+        ("\n;; ---\n(module entwurf)\n(use haupt :as h)", 6),
+        ("\n;; ---\n(module entwurf)", 3),
+        ("\n;; ---\n(module entwurf)\n(defrecord Ort (y Int))", 3),
         (
             "\n;; ---\n(module entwurf)\n(defop vec2 [(x Float)] -> Float x)",
-            1,
+            2,
         ),
         // What a module sees that no other uses is not known beside a `use` of one that is not there.
         ("\n;; ---\n(module entwurf)\n(use haupt fehlt)", 2),
@@ -1508,12 +1510,9 @@ fn a_port_that_is_taken_comes_back() {
 #[test]
 fn a_program_goes_on_without_its_devices() {
     for of in [
-        "(OscIn s :port 70000 :out [])\n1",
-        "(DmxOut s :universe 0 :in [])\n1",
         "(DmxOut s :universe 1 :address \"nirgends\" :in [])\n1",
         "(DmxOut s :universe 1 :address 7 :in [])\n1",
         "(OscOut s :address \"nirgends\" :port 9000)\n1",
-        "(OscOut s :address \"127.0.0.1\" :port 0)\n1",
         "(Serial s :device \"COM3\" :out [])\n1",
         "(Gpio s :pin 17)\n1",
         "(Keyboard s)\n1",

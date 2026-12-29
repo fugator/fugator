@@ -7,6 +7,7 @@
 //! the entries are missing ([`ENTRIES`]); and at what another package brings ([`FALLBACK`]).
 
 use std::collections::{HashMap, HashSet};
+use std::ops::RangeInclusive;
 
 use super::definitions::Sort;
 use super::defop::Declared;
@@ -19,6 +20,7 @@ use crate::device::{
     self, CONTENT, Declaration, ELSEWHERE, HEARD, Kind, Ports, SAMPLES, Shows, Sink, Sounding,
     THERE,
 };
+use crate::dmx::Protocol;
 use crate::effect::{Goal, SIGNATURES, head_of};
 use crate::fallback::{self, Of};
 use crate::leaf::{self, Kind as Leaf};
@@ -91,8 +93,10 @@ impl<'a> Walk<'_, 'a> {
         let &[_, name, ref rest @ ..] = children else {
             return;
         };
-        let is_known =
-            matches!(head, "Stored" | "Save" | "Moved" | "Keep") || super::source::is_source(head);
+        // The last ones build a value: what they declare no rule says, but nothing that a name reads or sends to.
+        let is_known = super::source::is_source(head)
+            || matches!(head, "Stored" | "Save" | "Moved" | "Keep")
+            || matches!(head, "Some" | "None" | "Ok" | "Err" | "Error");
         if head == "Venue" {
             let is_known = self.name(name).is_some() && self.names_only_outputs(rest);
             return self.declare_as(tree.text(name), is_known);
@@ -383,10 +387,7 @@ impl<'a> Walk<'_, 'a> {
         self.out.outside.sources.declared.push((node, name));
         self.out.roles[node] = Role::Source(None);
         if is_twice || has_faults {
-            let is_a_camera = of.kind.name == "Camera";
-            // The model reads any digit there, against READ-12.
-            let has_digits = is_a_camera && device::is_in_any_digits(tree, of.option(":size"));
-            self.open_at(node, if has_digits { part::FAULT } else { SIGNATURES });
+            self.open_at(node, SIGNATURES);
         }
         if has_more {
             self.open_at(node, FALLBACK);
@@ -511,6 +512,13 @@ impl<'a> Walk<'_, 'a> {
                     .filter(|&node| !is_one(node))
                     .map(|node| ("E-GERAET-02", node)),
             );
+            let not_there = [self.no_universe(of), self.no_port(of), self.no_picture(of)];
+            found.extend(
+                not_there
+                    .into_iter()
+                    .flatten()
+                    .map(|node| ("E-GERAET-02", node)),
+            );
             self.entries_of_a_device(of, &mut found);
         }
         if self.files(&devices, &mut found) {
@@ -522,6 +530,51 @@ impl<'a> Walk<'_, 'a> {
         for (code, node) in found {
             self.found(code, self.line(node));
         }
+    }
+
+    /// LIGHT-08: what stands behind `:universe` where its protocol has no such one. What a wrong word or a hole behind
+    /// `:protocol` counts from, nobody knows.
+    fn no_universe(&self, of: &Declaration) -> Option<usize> {
+        let written = of
+            .option(":universe")
+            .filter(|_| of.kind.name == "DmxOut")?;
+        let protocol = match of.option(":protocol").map(|word| self.leaf(word)) {
+            None | Some(Some(":sacn")) => Protocol::Sacn,
+            Some(Some(":art-net")) => Protocol::ArtNet,
+            Some(_) => return None,
+        };
+        self.is_no_number_of(written, protocol.universes())
+    }
+
+    /// PLUG-03: the same behind `:port`, of the ports of a network.
+    fn no_port(&self, of: &Declaration) -> Option<usize> {
+        let has_a_port = of.kind.options.contains(&":port");
+        let written = of.option(":port").filter(|_| has_a_port)?;
+        self.is_no_number_of(written, 1..=u16::MAX)
+    }
+
+    fn is_no_number_of(&self, written: usize, there: RangeInclusive<u16>) -> Option<usize> {
+        let is_there = device::is_whole(self.tree, written) && {
+            let number = device::whole(self.tree.text(written).as_str());
+            u16::try_from(number).is_ok_and(|number| there.contains(&number))
+        };
+        (!is_there && !self.tree.is_blank(written)).then_some(written)
+    }
+
+    /// PLUG-08: what stands behind the `:output` of a `Touch` and is no picture of the program.
+    fn no_picture(&self, of: &Declaration) -> Option<usize> {
+        let written = of.option(":output").filter(|_| of.kind.name == "Touch")?;
+        if self.tree.is_blank(written) {
+            return None;
+        }
+        let outside = &self.out.outside;
+        let sink = self.leaf(written).and_then(|name| outside.sink(name));
+        let is_wrong = match sink {
+            Some(sink) => outside.sinks[sink].shows != Shows::Picture,
+            // A hole in a `Venue` may still become it.
+            None => self.name(written).is_none() || !self.lacks_an_output(),
+        };
+        is_wrong.then_some(written)
     }
 
     /// DEVICE-59: two that the host opens as one.

@@ -10,6 +10,10 @@ use super::{Checker, MISFIT};
 use crate::collection::Operation;
 use crate::scope::{Declared, Dimensions, Holder, Parts, Role};
 
+/// Why a program stops that counts a pool on the GPU where a hole behind the `:domain` of another pool leaves open which
+/// of the two it is. What it gives lies there, too (GPU-61), and only a type can say that (#1053).
+const OPEN_SIDE: &str = "side of a pool beside a hole";
+
 impl Checker<'_, '_> {
     /// A list that is written out.
     pub(super) fn list_of(&mut self, id: usize, items: &[usize]) -> Type {
@@ -85,6 +89,7 @@ impl Checker<'_, '_> {
 
     /// The elements of a collection are of this type.
     pub(super) fn element_into(&mut self, collection: Type, node: usize, out: Type) {
+        self.of_any_type.push(out);
         self.soon(Later::Element {
             collection,
             node,
@@ -419,6 +424,9 @@ impl Checker<'_, '_> {
         let side = is_a_pool.then(|| self.pool_on_the_gpu(over));
         if side == Some(None) {
             // It is one of the two, and a hole says which.
+            if self.may_run_over_one_on_the_gpu(over) {
+                self.leave_open_at(node, OPEN_SIDE);
+            }
             return self.holes.push(out);
         }
         let on_the_gpu = self.types.has_sides(collection) || side == Some(Some(true));

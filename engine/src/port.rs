@@ -22,7 +22,7 @@ use crate::check;
 use crate::civil::Setting;
 use crate::column::{Column, Data, Extent, Raster};
 use crate::compute::{self, Side};
-use crate::device::{self, CONTENT, Declaration, Sink, Sounding};
+use crate::device::{self, CAMERA_FILL, CONTENT, Declaration, Sink, Sounding};
 use crate::earlier::{self, Before, Mail, Offsets, Reader, Reads, Times};
 use crate::effect::Goal;
 use crate::finite::is_finite;
@@ -33,7 +33,7 @@ use crate::late::Stands;
 use crate::medium::{Medium, Pictures};
 use crate::part::FAULT;
 use crate::read::Tree;
-use crate::scope::{Declared, Scoped, Spelled, Status};
+use crate::scope::{Declared, Scoped, Spelling, Status};
 use crate::source::Sources;
 use crate::stored::{Declarations, SHAPES, Store};
 use crate::time;
@@ -206,6 +206,18 @@ impl Output {
             before: None,
             first: None,
             may_come: false,
+        }
+    }
+
+    /// Whether this is a picture that is not as large as those of the camera (DEVICE-35).
+    pub(crate) fn has_another_size(&self, value: &Value) -> bool {
+        let Some(device::Before::NoPicture(of)) = &self.before else {
+            return false;
+        };
+        match value {
+            Value::Raster { size, .. } => size[..] != of[..],
+            Value::Medium(picture) => picture.size() != *of,
+            _ => false,
         }
     }
 }
@@ -546,7 +558,7 @@ fn is_mixed(letters: &VecDeque<Letter>) -> bool {
 struct Gone {
     letters: VecDeque<Letter>,
     /// Its type as the head of its island writes it; none for one of `show`.
-    of: Option<Spelled>,
+    of: Option<Spelling>,
 }
 
 /// A device in a run, beside what it delivers.
@@ -908,8 +920,7 @@ fn may_wait_at_main(
     }
     let Side { tree, scoped, .. } = sides[1];
     for kind in &kinds {
-        if !compute::define_the_same(sides, kind)?
-            || !check::takes_from_main(tree, scoped, to, kind)
+        if !compute::define_the_same(sides, kind) || !check::takes_from_main(tree, scoped, to, kind)
         {
             return Ok(false);
         }
@@ -919,6 +930,15 @@ fn may_wait_at_main(
 
 /// What a swap does with what goes in and out (`69-swap`).
 impl Post {
+    /// Whether something in the program reads a camera whose last picture is not as large as `:size` says now.
+    pub(crate) fn shows_another_size(&self, outside: &Outside) -> bool {
+        let mut read = outside.reads.iter().filter_map(|read| read.output);
+        read.any(|output| {
+            let last = self.letters[output].back();
+            last.is_some_and(|last| outside.outputs[output].has_another_size(&last.value))
+        })
+    }
+
     /// A message keeps the type of its port (box `shapes`).
     pub(crate) fn fits(&self, sides: [Side<'_>; 2]) -> Result<(), &'static str> {
         let [old, new] = sides.map(|side| &side.scoped.outside);
@@ -940,7 +960,7 @@ impl Post {
                 (Owner::Island(_), Owner::Island(_)) | (Owner::Show, Owner::Show) => {
                     if let Some((a, b)) = old.entry_of(from).zip(new.entry_of(to)) {
                         let same = from.events == to.events
-                            && sides[0].spelled_at(a.of).is(&sides[1].spelled_at(b.of))?;
+                            && sides[0].spelled_at(a.of) == sides[1].spelled_at(b.of);
                         match same {
                             true => continue,
                             false => return Err(SHAPES),
@@ -987,6 +1007,7 @@ impl Post {
         }
         let [here, there] = [old, new].map(|side| &side.scoped.outside);
         self.store = before.store.clone();
+        self.store.has_come_over = true;
         self.clock.clone_from(&before.clock);
         self.gone = before.gone.clone();
         for (to, output) in there.outputs.iter().enumerate() {
@@ -994,17 +1015,14 @@ impl Post {
             let Some(gone) = self.gone.remove(&name) else {
                 continue;
             };
-            let is_one = match (&gone.of, &spelled(new, output)) {
-                (Some(was), Some(is)) => was.is(is)?,
-                (was, is) => was.is_none() && is.is_none(),
-            };
+            let is_one = gone.of == spelled(new, output);
             // The model does not see that they are of another type.
             if !output.events || !is_one {
                 return Err(FAULT);
             }
             self.letters[to] = gone.letters;
         }
-        for (device, last) in device::stay([old, new])?.into_iter().enumerate() {
+        for (device, last) in device::stay([old, new]).into_iter().enumerate() {
             let Some(last) = last else {
                 continue;
             };
@@ -1139,7 +1157,7 @@ impl Post {
 }
 
 /// The type of an output of an island as its head writes it; none for one of `show`.
-fn spelled(side: Side<'_>, output: &Output) -> Option<Spelled> {
+fn spelled(side: Side<'_>, output: &Output) -> Option<Spelling> {
     let Owner::Island(island) = output.owner else {
         return None;
     };
@@ -1190,22 +1208,9 @@ fn kept(
             continue;
         }
         let has_its_type = match was.entry(name).zip(is.entry(name)) {
-            Some((a, b)) => {
-                a.events == b.events && old.spelled_at(a.of).is(&new.spelled_at(b.of))?
-            }
+            Some((a, b)) => a.events == b.events && old.spelled_at(a.of) == new.spelled_at(b.of),
             // The kind brings it, with a type of the library, whose number is another one in each version.
             None => {
-                let outputs =
-                    [(old, from), (new, *to)].map(|(of, k)| &of.scoped.outside.outputs[k]);
-                // The model keeps the last picture of a camera as large as it was, against DEVICE-35.
-                if let [
-                    Some(device::Before::NoPicture(before)),
-                    Some(device::Before::NoPicture(now)),
-                ] = outputs.map(|of| &of.before)
-                    && before != now
-                {
-                    return Err(FAULT);
-                }
                 let [was, is] = [(was, old), (is, new)]
                     .map(|(of, side)| of.type_brought(side.tree, name, |of| of as usize));
                 was == is
@@ -1429,6 +1434,9 @@ impl Turn<'_> {
             // Of those of one tick the last one (PORT-04).
             let last = come.and_then(|(_, all)| all.last().copied());
             let value = match (last, of.owner) {
+                (Some(last), _) if of.has_another_size(&letters[last].value) => {
+                    return Err(CAMERA_FILL);
+                }
                 (Some(last), _) => &letters[last].value,
                 (None, Owner::Device(device)) if of.name == CONTENT => {
                     match &self.post.opened[device].loaded {
@@ -1528,7 +1536,9 @@ impl Turn<'_> {
                         Owner::Main => {
                             element.is_plain() && element.is_type_of(&value, &scoped.types)
                         }
-                        Owner::Show if is_a_control => element.is_type_of(&value, &scoped.types),
+                        Owner::Show if is_a_control => {
+                            element.is_type_of_any(&value, &scoped.types)
+                        }
                         // The model knows the picture of a camera.
                         Owner::Device(_) if matches!(element, Declared::Raster(..)) => {
                             element.is_type_of(&value, &scoped.types)

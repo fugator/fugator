@@ -463,6 +463,7 @@ impl<'t> Walk<'t, '_, '_> {
                 branch: frame.branch().cloned(),
                 reader: frame.reader().cloned(),
                 slower: frame.slower().cloned(),
+                name: None,
             };
             let place = (instance, arrow.node);
             let callee = self.make(place, of, lanes)?;

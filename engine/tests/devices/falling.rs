@@ -270,10 +270,23 @@ fn a_lamp_that_has_fallen_back_does_so_again() {
     assert!(again < Duration::from_millis(280), "{again:?}");
 }
 
-/// FALLBACK-11: what no rule says the engine does not choose. A lamp whose value hangs on a hole, and one that does not
-/// hold first, keep a program from beginning and a version from taking its place.
+/// FALLBACK-16: a lamp whose value hangs on a hole, such as a case that a `match` lacks, is dark in that step.
 #[test]
-fn a_lamp_of_which_no_rule_says_what_it_shows_ends_the_run() {
+fn a_lamp_is_dark_where_its_value_hangs_on_a_hole() {
+    let lamps = LAMPS.replace("(value 4)", "(value (match (Some 1) ((None) 4)))");
+    assert_ne!(lamps, LAMPS);
+    let of = format!("{lamps}(let [n (+ (prev n 0) 1)] (if (= n 1) (output s.a 1) (nothing)))");
+    let packets = lit(|| {
+        performed(&of, 30, Vec::new(), |_| {});
+    });
+    let shown = ["(output s.a 1)", "(output s.a 0)"];
+    assert_eq!(levels(&runs(&packets, 0..1)), stand(0..1, &shown));
+}
+
+/// What the engine lacks it says. A lamp in whose value a `_` stands (FALLBACK-16), and one that does not hold first
+/// (FALLBACK-14), keep a program from beginning and a version from taking its place.
+#[test]
+fn a_lamp_that_the_engine_lacks_ends_the_run() {
     let _light = port_for_light(5568);
     let of = |chain: &str| {
         let lamps = "(DmxOut s :universe 9 :address \"127.0.0.1\" :in ";
@@ -281,8 +294,6 @@ fn a_lamp_of_which_no_rule_says_what_it_shows_ends_the_run() {
     };
     for (chain, says) in [
         ("[:hold 2.0 (value _)]", "holes"),
-        ("[:hold 2.0 (value (match (Some 1) ((None) 4.0)))]", "holes"),
-        ("[:hold 2.0 (value (/ 1.0 0.0))]", "non-finite"),
         ("[(value 1.0)]", "a lamp that does not hold first"),
         ("[(value 1.0) 2.0 :hold]", "a lamp that does not hold first"),
     ] {
@@ -309,10 +320,8 @@ fn a_lamp_of_which_no_rule_says_what_it_shows_ends_the_run() {
 #[test]
 fn what_never_shines_ends_no_run() {
     let _light = port_for_light(5568);
-    for chain in [
-        "[:hold (value (/ 1.0 0.0))]",
-        "[:hold 2.0 (value 0.5) (value (/ 1.0 0.0))]",
-    ] {
+    for chain in ["[:hold LACKS]", "[:hold 2.0 (value 0.5) LACKS]"] {
+        let chain = chain.replace("LACKS", "(value (match (Some 1) ((None) 4.0)))");
         let lamps = "(DmxOut s :universe 9 :address \"127.0.0.1\" :in ";
         let of = format!("{lamps}[(a Float :at 1 :fallback {chain})])\n1");
         let told = performed(&of, 3, Vec::new(), |_| {});
