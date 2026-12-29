@@ -19,7 +19,8 @@ use fugator_window::areas::Areas;
 use fugator_window::desk::Desk;
 use fugator_window::performer::News;
 use fugator_window::text::{
-    ALL, BACK, BOTH, KEEPS, Marked, NOWHERE, ONE, TAKES, TO_IT, TOGETHER, TORN, Text, UNSENT, WHOLE,
+    ALL, BACK, BOTH, EVERYWHERE, KEEPS, Marked, NOWHERE, ONE, TAKES, TO_IT, TOGETHER, TORN, Text,
+    UNSENT, WHOLE,
 };
 use fugator_window::texts::{in_a_line, of_a_finding, of_a_node, plain};
 
@@ -1726,6 +1727,12 @@ fn one_finds_in_all_files() {
     stands(&field, all, TON);
     field.presses(Modifiers::NONE, Key::F3);
     stands(&field, 1, SHOW);
+    // Without the sign one looks only in the file that is open.
+    field.clicks_on(EVERYWHERE);
+    assert!(field.beside(&format!("1 of {}", counts[0])).is_some());
+    field.clicks_on(EVERYWHERE);
+    stands(&field, 1, SHOW);
+    field.goes_before("(module");
     field.presses(Modifiers::COMMAND | Modifiers::SHIFT, Key::F);
     field.writes("module ton");
     assert!(field.beside("1 of 1").is_some());
@@ -1742,10 +1749,6 @@ fn one_replaces_in_all_files_and_sends_them_together() {
     let (folder, mut field) = with_two_files("together");
     let program = folder.0.join("show.fuga");
     let (_, mut watched) = Watched::gathered(&program, from_ref(&folder.0), None).unwrap();
-    // In the file that is not open the cursor stays where it is, too.
-    field.clicks_on("ton");
-    field.goes_before("eise x)");
-    field.clicks_on("show");
     field.goes_before("(module");
     field.presses(Modifiers::COMMAND | Modifiers::SHIFT, Key::F);
     field.writes("laut");
@@ -1760,6 +1763,10 @@ fn one_replaces_in_all_files_and_sends_them_together() {
     assert_eq!(field.text(), show);
     assert_eq!(folder.holds("show.fuga"), SHOW);
     assert_eq!(folder.holds("ton.fuga"), TON);
+
+    // Who has opened the line anew is not told of that any more.
+    field.presses(Modifiers::COMMAND | Modifiers::SHIFT, Key::F);
+    assert!(field.beside(&said).is_none());
 
     // Someone looks at the files all the time meanwhile.
     let versions = std::thread::spawn(move || {
@@ -1792,6 +1799,30 @@ fn one_replaces_in_all_files_and_sends_them_together() {
     assert_eq!(folder.holds("ton.fuga"), TON);
 }
 
+/// In a file that is not open the cursor stays where it is, too, also between two places of one line.
+#[test]
+fn each_cursor_stays_where_it_is() {
+    let (_folder, mut field) = with_two_files("cursors");
+    field.clicks_on("ton");
+    field.goes_before("leise x)");
+    field.clicks_on("show");
+    field.goes_before("(module");
+    field.presses(Modifiers::COMMAND | Modifiers::SHIFT, Key::F);
+    field.writes("x");
+    let by = field.beside("replace with").expect("a field for it");
+    field.clicks(by.center());
+    field.writes("welle");
+    field.clicks_on(ALL);
+    field.clicks_on("ton *");
+    let ton = TON.replace('x', "welle");
+    assert_eq!(field.text(), ton);
+    // There stands the name of the first operator.
+    field.clicks_on(TO_IT);
+    field.rests();
+    field.types("s");
+    assert_eq!(field.text(), ton.replace("(defop leise", "(defop sleise"));
+}
+
 /// Where one of the files cannot be written, as somebody else has changed the same line in it, none is.
 #[test]
 fn half_of_it_is_never_sent() {
@@ -1804,8 +1835,11 @@ fn half_of_it_is_never_sent() {
     // It has not looked at the file since, so it finds that only now.
     let other = TON.replace("cos x", "sin x");
     folder.writes("ton.fuga", &other);
+    field.clicks_on("show *");
+    field.goes_before("(module");
     field.presses(Modifiers::COMMAND | Modifiers::SHIFT, Key::S);
     assert!(field.beside(TORN).is_some());
+    assert!(field.text().contains("acos x"), "one sees which it is");
     assert_eq!(folder.holds("show.fuga"), SHOW);
     assert_eq!(folder.holds("ton.fuga"), other);
     field.clicks_on(KEEPS);
@@ -1825,4 +1859,75 @@ fn half_of_it_is_never_sent() {
     field.presses(Modifiers::COMMAND | Modifiers::SHIFT, Key::Enter);
     assert_eq!(folder.holds("show.fuga"), shown);
     assert!(field.says("ton.fuga: "));
+    assert!(field.text().contains("abcos x"));
+}
+
+/// Where the last of the files cannot be written, the first has its text again, and one is told why until one sends again.
+#[test]
+fn what_cannot_be_sent_is_said_until_one_sends_again() {
+    let (folder, mut field) = with_two_files("locked");
+    for (title, before) in [("show", "1.0"), ("ton", "cos x")] {
+        field.clicks_on(title);
+        field.goes_before(before);
+        field.types(if title == "show" { "2" } else { "a" });
+    }
+    let last = folder.0.join("ton.fuga");
+    let open = std::fs::metadata(&last).unwrap().permissions();
+    let mut locked = open.clone();
+    locked.set_readonly(true);
+    std::fs::set_permissions(&last, locked).unwrap();
+    field.clicks_on(TOGETHER);
+    std::fs::set_permissions(&last, open).unwrap();
+    assert_eq!(folder.holds("show.fuga"), SHOW);
+    assert_eq!(folder.holds("ton.fuga"), TON);
+    assert!(field.says("ton.fuga: "));
+    field.clicks_on(TOGETHER);
+    assert!(folder.holds("show.fuga").contains("21.0"));
+    assert!(folder.holds("ton.fuga").contains("acos x"));
+    assert!(!field.says("ton.fuga: "));
+}
+
+/// The line for finding can send, too. Where the text becomes another one by that, the place that was chosen is not known
+/// any more.
+#[test]
+fn one_sends_from_the_line_that_finds() {
+    let folder = Folder::of("find-sends", &[("a.fuga", "; Der\ry\n(sin x)\n; x")]);
+    let mut field = Field::of(&folder.project("a.fuga"));
+    field.goes_before("y\n");
+    field.presses(Modifiers::NONE, Key::Enter);
+    field.presses(Modifiers::COMMAND, Key::F);
+    field.writes("x");
+    field.presses(Modifiers::SHIFT, Key::Enter);
+    assert!(field.beside("2 of 2").is_some());
+    field.presses(Modifiers::COMMAND, Key::Enter);
+    let sent = "; Der\r\ny\n(sin x)\n; x";
+    assert_eq!(folder.holds("a.fuga"), sent);
+    assert_eq!(field.text(), sent.replace("\r\n", "\n"));
+    field.presses(Modifiers::NONE, Key::Escape);
+    field.types("y");
+    assert_eq!(field.text(), sent.replace("\r\n", "\n") + "y");
+}
+
+/// What is left from the program before is no file of this one: it is found and sent only by itself.
+#[test]
+fn a_file_of_another_program_stays_out_of_it() {
+    let (folder, mut field) = with_two_files("others");
+    folder.writes("vorher.fuga", "; laut\n(sin 1.0)\n; Ende\n; Ende\n");
+    field.goes_before("1.0");
+    field.types("2");
+    field.has(&folder.project("vorher.fuga"));
+    field.clicks_on("vorher");
+    field.goes_before("1.0");
+    field.types("3");
+    field.presses(Modifiers::COMMAND | Modifiers::SHIFT, Key::F);
+    field.writes("laut");
+    assert!(field.beside("1 of 1").is_some());
+    assert!(field.beside(TOGETHER).is_none());
+    field.presses(Modifiers::COMMAND | Modifiers::SHIFT, Key::Enter);
+    assert!(folder.holds("vorher.fuga").contains("31.0"));
+    assert_eq!(folder.holds("show.fuga"), SHOW);
+    field.clicks_on("show *");
+    field.goes_before("21.0");
+    field.sends();
+    assert!(folder.holds("show.fuga").contains("21.0"));
 }
