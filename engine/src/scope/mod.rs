@@ -956,6 +956,9 @@ pub(crate) struct Scoped {
     pub(crate) blanks: BTreeSet<usize>,
     /// The holes in the fields, the entries and the lists of a declaration, where no expression stands.
     pub(crate) blank_fields: BTreeSet<usize>,
+    /// Whether a hole stands in what a lamp falls back to: nobody says what a run gives then, and yet the program performs, with
+    /// the lamp dark in that step (FALLBACK-16).
+    pub(crate) leaves_a_lamp_open: bool,
     /// The calls that lack what they want written in the text: nothing in them runs (HOLE-05).
     pub(crate) unfinished: HashSet<usize>,
     /// Each `prev` with something behind its start value that may not stand there (PREV-16).
@@ -1867,6 +1870,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 resizes: HashMap::new(),
                 blanks: BTreeSet::new(),
                 blank_fields: BTreeSet::new(),
+                leaves_a_lamp_open: false,
                 unfinished: HashSet::new(),
                 miswritten: HashSet::new(),
                 unbound: HashSet::new(),
