@@ -263,7 +263,7 @@ Ergebnis in jedem Tick: `[-1 0]`.
 (Model puppe :file "puppe.fbx")
 (let [m (model puppe)]
   (match (at m.motions 0) ((Some b) (count b.poses)) ((None) 0)))
-;; @ 0 puppe (Model :motions [(Motion :name "Gehen" :step (/ (seconds 1) 60.0) :poses [[(pose)] [(pose)] [(pose)] [(pose)]])])
+;; @ 0 puppe (Model :motions [(Motion :name "Gehen" :step (seconds (/ 1.0 60.0)) :poses [[(pose)] [(pose)] [(pose)] [(pose)]])])
 ```
 
 Ergebnis in jedem Tick: `4`.
