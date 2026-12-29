@@ -35,8 +35,8 @@ const LONGEST: u32 = 10;
 
 /// How many steps a tick computes anew at most for an expression that stands as long as nothing in it changes: to look
 /// whether something has takes the walk about as long. And how many for all of them together.
-const MOST_ANEW: usize = 1 << 11;
-const MOST_ANEW_IN_ALL: usize = 1 << 14;
+const MOST_ANEW: u64 = 1 << 11;
+const MOST_ANEW_IN_ALL: u64 = 1 << 14;
 
 /// After how many ticks what they have left comes to the cells at the latest, so that no count is too large for 32 bits.
 const MOST_OPEN: u32 = 1 << 20;
@@ -50,11 +50,11 @@ pub(super) struct Beside {
     of_the_time: Rc<BTreeSet<usize>>,
     /// Whether it leaves all loops to it.
     without_loops: bool,
-    /// Of what may stand, or moves, and has begun how many steps there were before it, and how many of them moved.
-    begun: BTreeMap<At, (usize, usize)>,
+    /// Of what may stand, or moves, and has begun how many steps a tick made before it, and how many of them in what moves.
+    begun: BTreeMap<At, (u64, u64)>,
     /// How many of the steps so far lie in what moves, and how many in what may stand.
-    moves: usize,
-    anew: usize,
+    moves: u64,
+    anew: u64,
 }
 
 /// The way of an island, and when it is made.
@@ -193,7 +193,7 @@ impl Builder<'_, '_, '_, '_> {
     /// Notes that the steps of this node begin, in the kernel of a tick.
     pub(super) fn begins_in_a_tick(&mut self, at: At) {
         let stay = self.walk.typed.stays.of.get(at.1);
-        let steps = self.steps.len();
+        let steps = self.made;
         let beside = self.fed.as_mut().and_then(|fed| fed.beside.as_mut());
         if let Some(beside) = beside
             && matches!(stay, Some(Stay::Stands | Stay::Moves))
@@ -206,7 +206,7 @@ impl Builder<'_, '_, '_, '_> {
     /// takes few steps, but for those that every tick computes.
     pub(super) fn ends_in_a_tick(&mut self, at: At) -> Result<(), &'static str> {
         let stay = self.walk.typed.stays.of.get(at.1);
-        let steps = self.steps.len();
+        let steps = self.made;
         let beside = self.fed.as_mut().and_then(|fed| fed.beside.as_mut());
         let Some(beside) = beside else {
             return Ok(());
@@ -215,15 +215,12 @@ impl Builder<'_, '_, '_, '_> {
             return Ok(());
         };
         if stay == Some(&Stay::Moves) {
-            beside.moves = moved + (steps - from);
+            beside.moves = moved + steps.saturating_sub(from);
             return Ok(());
         }
-        let anew = steps - from - (beside.moves - moved);
+        let moves = beside.moves.saturating_sub(moved);
+        let anew = steps.saturating_sub(from + moves);
         beside.anew += anew;
-        let is_a_loop = |step: &Step| matches!(step, Step::Loop(_));
-        if self.steps[from..].iter().any(is_a_loop) {
-            return Err(NO_KERNEL);
-        }
         match anew > MOST_ANEW || beside.anew > MOST_ANEW_IN_ALL {
             true => Err(NO_KERNEL),
             false => Ok(()),
