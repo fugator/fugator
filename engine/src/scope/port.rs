@@ -38,8 +38,11 @@ impl<'a> Walk<'_, 'a> {
     fn gather_outside(&mut self, faulty: &HashSet<usize>) {
         let tree = self.tree;
         self.out.outside = Outside::default();
-        // The name of an island is taken however and wherever it is written (FIND-11).
-        let named = (0..tree.nodes().len()).filter(|&node| tree.head(node) == Some("defisland"));
+        // The name of an island is taken however and wherever it is written (FIND-11), but a pattern defines nothing
+        // (MATCH-01).
+        let none = &self.definitions.no_definitions;
+        let named = (0..tree.nodes().len())
+            .filter(|node| tree.head(*node) == Some("defisland") && !none.contains(node));
         let named = named.filter_map(|node| tree.name(*tree.children(node).get(1)?));
         self.out.outside.written = named.map(str::to_string).collect();
         for &top in tree.tops() {
