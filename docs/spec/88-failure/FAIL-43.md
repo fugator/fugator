@@ -84,6 +84,16 @@ Ruft eine Methode die gleichnamige für einen anderen Typ, ist das kein Kreis:
   :fallback [(value (teile 2))])])
 ```
 
+Ebenso, wo erst ein Loch sagt, welche sie ruft ([[FIND-17]]):
+
+```fuga clean unfinished=3
+(definterface Teil [t] (teile [(x t)] -> Float))
+(instance Teil Float (teile [x] (* 0.5 x)))
+(instance Teil Int (teile [x] (teile _)))
+(DmxOut buehne :universe 1 :in [(nebel Float :at 40
+  :fallback [(value (teile 2))])])
+```
+
 Ein Ersatz, der einfach rechnet, bleibt richtig, und was anderswo im Programm scheitern kann, zählt nicht:
 
 ```fuga clean
@@ -100,7 +110,7 @@ def reached(path, facts):
     """The bodies of the defops and methods that what stands in this part of the program leads to, where no catch lies between."""
     found, todo = [], [path]
     for part in todo:                                     # it grows
-        new = [f.path for u in facts.uses if lies_in(u.path, part) and not caught(u.path, part, facts) for f in led_to(u, facts) if f.path not in found]
+        new = [f.path for u in facts.uses if lies_in(u.path, part) and not caught(u.path, part, facts) for f in leads(u, facts) if f.path not in found]
         found += new
         todo += new
     return found

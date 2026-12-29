@@ -260,6 +260,28 @@ Wer `summe` einmal ruft, kann ihr eine `Seq` geben, etwa `(summe (bounded [1.0 2
 _
 ```
 
+Ebenso eine Funktion, die ein Operator als Parameter bekommt; im Loch kann `(f xs)` stehen, auch wo er sie weitergibt:
+
+```fuga clean value=_ unfinished=1
+(defop aussen [(f (Fn [(List Int)] Int)) (xs (List Int))] -> Int _)
+(let [w (range 2)]
+  (generate (vox 2 1 1) (fn [p] (aussen (fn [q] (sum q)) w))))
+```
+
+```fuga clean value=_ unfinished=1
+(defop innen [(f (Fn [(List Int)] Int)) (xs (List Int))] -> Int _)
+(defop aussen [(f (Fn [(List Int)] Int)) (xs (List Int))] -> Int (innen f xs))
+(let [w (range 2)]
+  (generate (vox 2 1 1) (fn [p] (aussen (fn [q] (sum q)) w))))
+```
+
+```fuga finding=E-GPU-04@3 unfinished=4
+(defop aussen [(f (Fn [(List Int)] Int)) (xs (List Int))] -> Int 1)
+(let [w (range 2)]
+  (generate (vox 2 1 1) (fn [p] (+ (aussen (fn [q] (sum q)) w)
+                                   _))))
+```
+
 Am Kopf eines Aufrufs kann `bounded` stehen, und dann ist die Liste im GPU-Körper richtig ([[GPU-42]]):
 
 ```fuga clean value=_ unfinished=2 size=2x1

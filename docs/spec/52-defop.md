@@ -582,10 +582,13 @@ def functions_around(path, facts):
 
 def naming_holes(function, facts):
     """The holes whose content may name this function: a defop or a method from anywhere, a fn by the name that a let binds to it,
-    in that let."""
-    place = function.path
-    scope = () if function.items[0].text != 'fn' else place[:-2] if let_binding(place, facts) is not None else None
-    return [hole for hole in facts.notes.get('holes', []) if scope is not None and lies_in(hole.path, scope)]
+    in that let, and by the parameter it is given to, in the body that has it, also where that gives it on."""
+    places, scopes = [function.path], [] if function.items[0].text == 'fn' else [()]
+    for place in places if not scopes else ():
+        there = [b for b in (let_binding(place, facts), *parameters_given(place, facts)[1]) if b is not None]
+        scopes += [b.place for b in there]
+        places += [use.path for use in uses_of(there, facts) if use.path not in places]
+    return [hole for hole in facts.notes.get('holes', []) if any(lies_in(hole.path, scope) for scope in scopes)]
 
 
 def calling_holes(function, facts, through=()):
