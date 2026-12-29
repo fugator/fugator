@@ -117,7 +117,7 @@ impl Walk<'_, '_, '_> {
         };
         let (drawn, record) = &self.typed.drawn[&id];
         let target = match given(Says::Into) {
-            Some(target) => Target::with_the_content(target, lane, has_depth, drawn, blend),
+            Some(target) => Target::with_the_content(target, lane, has_depth, drawn, blend)?,
             None => {
                 let size = match (given(Says::Size), self.scoped.size) {
                     (Some(Data::Size(sizes)), _) => sizes[lane],
@@ -203,14 +203,15 @@ impl Target {
         Target::of(size, blend, fields, depths, Vec::new(), gives)
     }
 
-    /// The target that `:into` names, whose rasters lie in this lane.
+    /// The target that `:into` names, whose rasters lie in this lane. What is drawn into comes from the device, as the
+    /// CPU mixes it; the fields that stay as they are stay there.
     pub(super) fn with_the_content(
         of: &Data,
         lane: usize,
         has_depth: bool,
         drawn: &[FieldDrawn],
         blend: Blend,
-    ) -> Target {
+    ) -> Result<Target, &'static str> {
         let raster = |of: &Data| match of {
             Data::Raster(rasters) => rasters[lane].clone(),
             _ => unreachable!("the checker gives a target its rasters"),
@@ -266,18 +267,21 @@ impl Target {
         };
         let fields: Vec<Field> = drawn.iter().map(field).collect();
         let before = fields.iter().map(|field| &field.before);
-        let mut before = before.chain(depths.iter().map(|depths| &depths.before));
-        let size = before.find_map(|before| match before {
-            Before::Each(raster) => Some(raster.size),
-            Before::All(_) => None,
-        });
+        let before = before.chain(depths.iter().map(|depths| &depths.before));
+        let mut size = None;
+        for before in before {
+            if let Before::Each(raster) = before {
+                raster.texels().bring()?;
+                size = size.or(Some(raster.size));
+            }
+        }
         let kept = rasters
             .into_iter()
             .filter_map(|(name, raster)| Some((name?, raster)));
         let kept: Vec<(String, Raster)> = kept.collect();
         let size = size.or(kept.first().map(|(_, raster)| raster.size));
         let size = size.expect("a target has a raster");
-        Target::of(size, blend, fields, depths, kept, gives)
+        Ok(Target::of(size, blend, fields, depths, kept, gives))
     }
 
     fn of(

@@ -7,7 +7,6 @@ use std::rc::Rc;
 
 use super::cells::Key;
 use super::collections::ELEMENTS;
-use super::kernel::NO_KERNEL;
 use super::lifted::one_of;
 use super::raster::AT_ONCE;
 use super::strokes::{self, Strokes};
@@ -194,8 +193,6 @@ impl<'t> Walk<'t, '_, '_> {
         }
         let mut drawings = match self.drawn.remove(&at) {
             Some(drawings) => drawings,
-            // What computes on the device would stand still behind the CPU.
-            None if self.turn.by.is_a_device() => return Err(NO_KERNEL),
             None => {
                 // The font is loaded, too, where no text is set yet (LETTER-03).
                 _ = self.fonts_of(at.1);
@@ -354,6 +351,7 @@ impl<'t> Walk<'t, '_, '_> {
         let at = (instance, instances);
         if let Data::Raster(rasters) = &self.computed(at).data {
             let texels = rasters[lane].texels();
+            texels.bring()?;
             return Ok((part(texels, 0, texels.len()), texels.len()));
         }
         let lists = self.elements_in(at);
