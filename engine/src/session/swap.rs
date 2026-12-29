@@ -132,7 +132,9 @@ impl Session {
                     unreachable!("every version has main")
                 };
                 let node = from.scoped.outside.islands[index].node;
-                lost = lost.max(ended(sides[0], node, &before.cells));
+                if ended(sides[0], node, &before.cells) {
+                    lost = Firm::Yes;
+                }
                 continue;
             };
             // To the model an island that goes on over a restart has computed a tick.
@@ -156,11 +158,13 @@ impl Session {
             island.before = self.before(from, before, island);
             lost = lost.max(of_island.lost);
         }
-        match lost {
-            _ if confirm => {}
-            Firm::Yes => return Ok(None),
-            Firm::Disputed => return Err(FAULT),
-            Firm::No => {}
+        if !confirm {
+            if lost == Firm::Yes {
+                return Ok(None);
+            }
+            if let Some(reason) = lost.stops() {
+                return Err(reason);
+            }
         }
         let islands: Vec<Reads> = session.running.iter().map(Running::reads).collect();
         session.post.take_over(&self.post, sides, &islands)?;
@@ -170,7 +174,7 @@ impl Session {
             true => self.sounds.clone(),
             false => {
                 let devices = to.scoped.outside.sources.devices.iter();
-                let devices = devices.zip(device::stay(sides)?);
+                let devices = devices.zip(device::stay(sides));
                 let stay = devices.filter(|(of, last)| of.is_a_source() && last.is_some());
                 let stay: Vec<&str> = stay.map(|(of, _)| of.name.as_str()).collect();
                 self.sounds.of_another_version(&stay)
@@ -222,25 +226,19 @@ mod tests {
         for [from, to] in others.iter().flat_map(|of| [[&first, of], [of, &first]]) {
             let texts = [&**from, &**to];
             let given = Given::new(Program::new(texts[0]));
-            let outcome = of_versions(
-                &texts,
-                &[],
-                given,
-                &Recording::ticks(1),
-                |versions, _, _| {
-                    let versions = [&versions[0], &versions[1]];
-                    let mut session = Session::begin(versions[0], 0, 0, true)?;
-                    let before = computed(&mut session, versions[0], 20);
-                    assert_eq!(before.len(), 20);
-                    let [known, alone] = [ahead(versions), Ahead::default()].map(|mut ahead| {
-                        let after = session.swapped(versions, true, &mut ahead).unwrap();
-                        computed(&mut after.unwrap(), versions[1], 40)
-                    });
-                    assert_eq!(known.len(), 20);
-                    assert_eq!(known, alone, "{from}\n{to}");
-                    Ok(())
-                },
-            );
+            let outcome = of_versions(&texts, &[], given, &Recording::ticks(1), |block, _, _| {
+                let versions = [&block.versions[0], &block.versions[1]];
+                let mut session = Session::begin(versions[0], 0, 0, true)?;
+                let before = computed(&mut session, versions[0], 20);
+                assert_eq!(before.len(), 20);
+                let [known, alone] = [ahead(versions), Ahead::default()].map(|mut ahead| {
+                    let after = session.swapped(versions, true, &mut ahead).unwrap();
+                    computed(&mut after.unwrap(), versions[1], 40)
+                });
+                assert_eq!(known.len(), 20);
+                assert_eq!(known, alone, "{from}\n{to}");
+                Ok(())
+            });
             assert!(outcome.is_ok(), "{outcome:?}");
         }
     }

@@ -12,11 +12,6 @@ use crate::identity::{Hash, Id, Made, Maker};
 use crate::kernel::{Scalar, Step};
 use crate::library::Vector;
 use crate::part::FAULT;
-use crate::scope::Role;
-
-/// The box of the model where an operator is called as the value of a name, or in a method: the way
-/// to its calls has a call that is no call site (RAND-02).
-const CALL_SITES: &str = "call-sites";
 
 impl Walk<'_, '_, '_> {
     /// The call site of a call (RAND-02): the text of its own place, behind those of the calls of
@@ -28,32 +23,30 @@ impl Walk<'_, '_, '_> {
 
     /// The text of the place of this call.
     fn site(&self, id: usize) -> Result<&str, &'static str> {
-        let site = self.scoped.sites.get(&id).ok_or(CALL_SITES)?;
+        let site = self.scoped.sites.get(&id).ok_or(FAULT)?;
         Ok(site)
     }
 
     /// The call site whose last parts are these, from the inside out, behind those of the calls that
-    /// lead to this instance. In a recursion the model takes the way to the outermost call for that to each (#794).
+    /// lead to this instance.
     fn site_behind<'s>(
         &'s self,
         mut instance: usize,
         mut parts: Vec<&'s str>,
     ) -> Result<String, &'static str> {
-        let mut recursive = Vec::new();
         loop {
             let frame = &self.frames[&instance];
             instance = match (frame.call(), frame.around()) {
                 (Some((caller, call)), _) => {
-                    if self.is_recursive(frame.base()) {
-                        if recursive.contains(&frame.base()) {
-                            return Err(FAULT);
-                        }
-                        recursive.push(frame.base());
-                    }
                     parts.push(self.site(call)?);
                     caller
                 }
-                (None, Some(&(around, _))) => around,
+                (None, Some(&(around, _))) => {
+                    if let Some(name) = frame.name() {
+                        parts.push(self.site(name)?);
+                    }
+                    around
+                }
                 (None, None) => break,
             };
         }
@@ -215,10 +208,6 @@ impl Builder<'_, '_, '_, '_> {
                 (Some(Caller::Outside((instance, call))), _) => {
                     parts.push(self.walk.site(call)?);
                     break instance;
-                }
-                // The delegate, or the function of an operation: its call is no call site.
-                _ if matches!(self.walk.scoped.roles[of.code.start], Role::Defop(_)) => {
-                    return Err(CALL_SITES);
                 }
                 (None, Around::Body(around)) => body = around,
                 (None, Around::Outside(instance, _)) => break instance,

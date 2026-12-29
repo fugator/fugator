@@ -1,6 +1,8 @@
 //! `reset-when`, `every-when`, `every`, `pulse-every` and `(entered?)` (`42-reset-when`,
 //! `44-every-when`, `46-entered`): RESET-01, EVERY-01, EVERY-14, EVERY-21, ENTER-01, DEFOP-34.
 
+use crate::part::FAULT;
+
 use super::{Context, Given, Role, Step, Walk};
 
 impl<'t, 'a> Walk<'t, 'a> {
@@ -97,6 +99,10 @@ impl<'t, 'a> Walk<'t, 'a> {
             Some((every, phase)) => {
                 if every.is_none() && phase.is_none() {
                     self.found("E-FORM-03", self.line(node));
+                }
+                // To the model it counts all the same (#1097), and like a hole it has no state (FIND-12).
+                if !self.fns.is_empty() || !self.starts.is_empty() || self.lies_in(node).is_some() {
+                    self.unstated_at(node, FAULT);
                 }
                 return self.broken(node, "E-FORM-03", args, context);
             }

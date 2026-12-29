@@ -15,6 +15,7 @@ mod rule;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use crate::bytes::in_bytes;
 use crate::civil::{self, DAY, MICROS, Told, WallClock};
 use crate::read::is_space;
 
@@ -29,6 +30,7 @@ pub(crate) struct Zone {
     /// The changes: from which point on they are ahead by how much, in the order of time.
     changes: Vec<(i64, i64)>,
 }
+in_bytes!(Zone { first, changes });
 
 impl Zone {
     /// A zone whose clocks never change, so many seconds ahead of UTC.
