@@ -298,8 +298,9 @@ def givers(interface, typ, t):
             continue
         seen.append(typ)
         on_gpu = Con('GpuValue', (typ,))
-        if (interface, show_type(typ)) in table:
-            places.append(table[(interface, show_type(typ))].path)
+        own = instance_for(interface, typ, table)
+        if own is not None:
+            places.append(own.path)
             continue
         if (interface, show_type(on_gpu)) in table:
             places.append(table[(interface, show_type(on_gpu))].path)
