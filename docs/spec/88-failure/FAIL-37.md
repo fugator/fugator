@@ -517,7 +517,7 @@ Das gilt auch hinter einem Aufruf und hinter einem Blick zurück:
 
 Ein Bild von außen und eine Kamera behalten ihre Größe, und eine Rückkopplung darüber ist kein Grund für einen Hinweis; zwei Bilder können verschieden groß sein:
 
-```fuga clean ticks=1
+```fuga clean ticks=1 size=1x1
 (Image bild :file "a.png")
 (let [t (texture bild)
       z (+ (* 0.9 (prev z t)) (* 0.1 t))]
@@ -531,7 +531,7 @@ Ein Bild von außen und eine Kamera behalten ihre Größe, und eine Rückkopplun
   (output main z))
 ```
 
-```fuga finding=W-HINWEIS-30@3 ticks=1
+```fuga finding=W-HINWEIS-30@3 ticks=1 size=1x1
 (Image bild :file "a.png")
 (Image zwei :file "b.png")
 (output main (+ (texture bild) (texture zwei)))
