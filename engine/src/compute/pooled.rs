@@ -39,6 +39,7 @@ use super::stateful::covered;
 use super::taken::is_finite;
 use super::{Task, Walk, both, raster};
 use crate::column::{Column, Data, Extent};
+use crate::island::Lapse;
 use crate::kernel::{Note, Scalar, Step};
 use crate::library::Head;
 use crate::op::Op;
@@ -681,15 +682,17 @@ impl Walk<'_, '_, '_> {
                     let context = Some(((context, branch), None));
                     self.cells.run(here, context, &runs);
                     let around = match slower {
-                        None => vec![self.turn.tick_dt(); many],
+                        None => vec![self.turn.lapse(); many],
                         Some(Slower::Outside(every, lane)) => {
-                            vec![self.lengths[&every][lane]; many]
+                            vec![self.lapses[&every][lane]; many]
                         }
                         Some(Slower::Inside((body, every))) => {
                             let around =
                                 self.instance_of_a_body(at, body, &of.calls, &mut instances);
-                            let around = self.lengths.get(&(around, every));
-                            around.cloned().unwrap_or_else(|| vec![0; many])
+                            let around = self.lapses.get(&(around, every));
+                            around
+                                .cloned()
+                                .unwrap_or_else(|| vec![Lapse::default(); many])
                         }
                     };
                     self.add_up(here, &around, &ran, &holds);
@@ -1189,7 +1192,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         if !matches!(once, Err(NO_KERNEL)) {
             return once;
         }
-        let length = Held::of_step(self.seconds_of_a_tick(at)?);
+        let length = Held::of_step(self.seconds_of_a_tick(at, |lapse| lapse.dt)?);
         let back = self.call(Op::Subtract, &[&length])?;
         let exponent = self.call(Op::Divide, &[&back, time])?;
         let left = self.name(Head::Exp, &[&exponent])?;

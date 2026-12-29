@@ -65,6 +65,7 @@ use super::kernel::NO_KERNEL;
 use super::renew::OUTERMOST;
 use crate::check::{Checked, LARGE_TYPES, Written};
 use crate::column::Column;
+use crate::island::Lapse;
 use crate::module::{self, Modules};
 use crate::part::{FAULT, HINTS};
 use crate::read::{Tree, is_of_a_hold};
@@ -1113,7 +1114,7 @@ impl<'v, 'c> Swap<'v, 'c> {
 
     /// Each `every-when` of this instance of the old version whose condition or body has lacked a value ever since: it knows
     /// how long that has been so (EVERY-07).
-    fn waiting(&self, instance: usize) -> Vec<(Key, &'c [Option<i128>])> {
+    fn waiting(&self, instance: usize) -> Vec<(Key, &'c [Option<Lapse>])> {
         let cells = self.from;
         let sums = cells.sums.range(range_of(instance)).filter(|(every, of)| {
             let value = cells.values.get(every);

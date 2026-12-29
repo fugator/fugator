@@ -204,7 +204,7 @@ impl<'t> Walk<'t, '_, '_> {
             next: BTreeMap::new(),
             visit: None,
             visits: 0,
-            lengths: self.length(instance, id),
+            lengths: self.whole_time(instance, id),
             value: None,
             lacks: vec![None; active.len()],
             names: BTreeMap::new(),

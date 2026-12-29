@@ -167,7 +167,7 @@ impl<'t> Walk<'t, '_, '_> {
             active: active.to_vec(),
             begins,
             lacks: vec![None; active.len()],
-            lengths: self.length(instance, id),
+            lengths: self.whole_time(instance, id),
             needs,
             stage: Stage::Given,
             state: Data::Unit(Vec::new()),

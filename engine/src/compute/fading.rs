@@ -13,6 +13,7 @@ use super::kernel::{At, Branch, Builder, NO_KERNEL, Slower};
 use super::{Walk, both};
 use crate::Value;
 use crate::column::{Column, Data};
+use crate::island::Lapse;
 use crate::kernel::{Scalar, Step};
 use crate::library::Head;
 use crate::op::Op;
@@ -74,7 +75,7 @@ impl Builder<'_, '_, '_, '_> {
         let ran = self.any(before.values().map(|before| before.has).collect())?;
         let lasts = self.push(Step::Call(Op::Less, vec![zero, time]))?;
         let goes_on = self.both(ran, lasts)?;
-        let length = self.seconds_of_a_tick(at)?;
+        let length = self.seconds_of_a_tick(at, |lapse| lapse.whole)?;
         let share = self.push(Step::Call(Op::Divide, vec![length, time]))?;
         let step = self.push(Step::If(goes_on, share, one))?;
         let mut kept = Vec::new();
@@ -353,15 +354,19 @@ impl Builder<'_, '_, '_, '_> {
         Ok(cases)
     }
 
-    /// The step of the length of the tick at this place, in seconds.
-    pub(super) fn seconds_of_a_tick(&mut self, at: At) -> Result<usize, &'static str> {
+    /// The step of this time of the tick at this place, in seconds.
+    pub(super) fn seconds_of_a_tick(
+        &mut self,
+        at: At,
+        time: fn(&Lapse) -> i128,
+    ) -> Result<usize, &'static str> {
         // The runs of an `every-when` in a body are the ticks there (EVERY-07), and each element has its
         // own: those around the place, from the inside out.
         let (mut inside, mut around) = (Vec::new(), at);
-        let length = loop {
+        let lapse = loop {
             match self.slower(around) {
-                None => break self.walk.turn.tick_dt(),
-                Some(Slower::Outside(every, lane)) => break self.walk.lengths[&every][lane],
+                None => break self.walk.turn.lapse(),
+                Some(Slower::Outside(every, lane)) => break self.walk.lapses[&every][lane],
                 Some(Slower::Inside(every)) => {
                     inside.push(every);
                     around = every;
@@ -369,11 +374,11 @@ impl Builder<'_, '_, '_, '_> {
             }
         };
         if inside.is_empty() {
-            let seconds = self.outside(Scalar::Float(in_seconds(length)))?;
+            let seconds = self.outside(Scalar::Float(in_seconds(time(&lapse))))?;
             return self.number(&seconds);
         }
         let lanes = self.elements.as_ref().ok_or(NO_KERNEL)?.lanes;
-        let mut lengths = vec![length; lanes.len()];
+        let mut lapses = vec![lapse; lanes.len()];
         // Where a `reset-when` takes away what has passed, it takes the weights and what a `smooth` holds
         // as well, and this counts for nothing.
         for (body, node) in inside {
@@ -381,11 +386,11 @@ impl Builder<'_, '_, '_, '_> {
             // What has passed since it was last due (`Walk::add_up`).
             let sums = &self.walk.cells.sums;
             let sums = state.instance.and_then(|of| sums.get(&(of, node)));
-            for (length, &lane) in lengths.iter_mut().zip(lanes) {
-                *length += sums.and_then(|sums| *sums.get(lane)?).unwrap_or(0);
+            for (lapse, &lane) in lapses.iter_mut().zip(lanes) {
+                *lapse = *lapse + sums.and_then(|sums| *sums.get(lane)?).unwrap_or_default();
             }
         }
-        let seconds = lengths.iter().map(|&length| in_seconds(length)).collect();
+        let seconds = lapses.iter().map(|lapse| in_seconds(time(lapse))).collect();
         let row = self.row(Data::Float(seconds))?;
         self.push(Step::Texel(row))
     }

@@ -678,7 +678,7 @@ impl Walk<'_, '_, '_> {
     pub(super) fn note_what_moves(&self, node: usize, is_slower: bool) {
         let of = match self.scoped.roles[node] {
             Role::Moment(Moment::TickDt | Moment::TickRate) if !is_slower => {
-                Some(OfTheTick::Length(self.turn.tick_dt()))
+                Some(OfTheTick::Length(self.turn.lapse().dt))
             }
             Role::Read(read) | Role::Fired(read) => {
                 let found = self.found_at(read).map(|found| match found {
@@ -715,7 +715,7 @@ impl Walk<'_, '_, '_> {
 
     fn is_as_then(&self, of: &OfTheTick) -> bool {
         match of {
-            OfTheTick::Length(length) => *length == self.turn.tick_dt(),
+            OfTheTick::Length(length) => *length == self.turn.lapse().dt,
             OfTheTick::Port(read, then) => match (then, self.found_at(*read)) {
                 (Found::Start(_), Ok(None)) => true,
                 (Found::Message(then), Ok(Some(now))) => {

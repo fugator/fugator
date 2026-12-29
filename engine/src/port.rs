@@ -27,7 +27,7 @@ use crate::earlier::{self, Before, Mail, Offsets, Reader, Reads, Times};
 use crate::effect::Goal;
 use crate::finite::is_finite;
 use crate::heard::Heard;
-use crate::island::{Clock, Island};
+use crate::island::{Clock, Island, Lapse};
 use crate::journal::{Answer, Asked, Book, Known, Told};
 use crate::kernel::{Blocks, By};
 use crate::late::Stands;
@@ -1337,9 +1337,9 @@ impl<'r> Turn<'r> {
 }
 
 impl Turn<'_> {
-    /// `tick-dt` of the island (ISLAND-27, ISLAND-28).
-    pub(crate) fn tick_dt(&self) -> i128 {
-        self.clock.tick_dt(self.k, self.longest)
+    /// The time that ends with this tick of the island (ISLAND-27, ISLAND-28).
+    pub(crate) fn lapse(&self) -> Lapse {
+        self.clock.lapse(self.k, self.longest)
     }
 
     /// The island as it reads.

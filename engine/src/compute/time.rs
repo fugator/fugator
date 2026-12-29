@@ -9,7 +9,7 @@ use super::cells::Key;
 use super::instances::Context;
 use super::{Walk, over, put};
 use crate::column::{Column, Data, Mask};
-use crate::island::SECOND;
+use crate::island::{Lapse, SECOND};
 use crate::op::Op;
 use crate::time::{self, Moment, Timed};
 
@@ -23,29 +23,45 @@ impl Walk<'_, '_, '_> {
         }
     }
 
-    /// `tick-dt` at a node in each lane.
-    pub(super) fn length(&self, instance: usize, node: usize) -> Vec<i128> {
+    /// The time that ends with this tick at a node in each lane.
+    pub(super) fn lapse(&self, instance: usize, node: usize) -> Vec<Lapse> {
         match self.slower(instance, node) {
-            Some((every, lanes)) => over(&self.lengths[&every], &lanes),
-            None => vec![self.turn.tick_dt(); self.frames[&instance].lanes()],
+            Some((every, lanes)) => over(&self.lapses[&every], &lanes),
+            None => vec![self.turn.lapse(); self.frames[&instance].lanes()],
         }
+    }
+
+    /// `tick-dt` at a node in each lane.
+    pub(super) fn tick_dt(&self, instance: usize, node: usize) -> Vec<i128> {
+        let lapse = self.lapse(instance, node);
+        lapse.iter().map(|lapse| lapse.dt).collect()
+    }
+
+    /// The whole time at a node in each lane, as what counts time itself does (LAG-14).
+    pub(super) fn whole_time(&self, instance: usize, node: usize) -> Vec<i128> {
+        let lapse = self.lapse(instance, node);
+        lapse.iter().map(|lapse| lapse.whole).collect()
     }
 
     /// Adds the length of the tick around it to the sum of an `every-when` that is active: its body
     /// takes it where it runs, and where it is due then, it begins anew.
-    pub(super) fn add_up(&mut self, at: Key, around: &[i128], active: &[bool], due: &[bool]) {
+    pub(super) fn add_up(&mut self, at: Key, around: &[Lapse], active: &[bool], due: &[bool]) {
         if self.scoped.slower.is_empty() && !self.cells.keeps {
             return;
         }
         let lanes = active.len();
         let sums = &mut self.cells.sums;
         let sums = sums.entry(at).or_insert_with(|| vec![None; lanes]);
-        let mut since = vec![0; lanes];
+        let mut since = vec![Lapse::default(); lanes];
         for lane in (0..lanes).filter(|&lane| active[lane]) {
-            since[lane] = sums[lane].unwrap_or(0) + around[lane];
-            sums[lane] = Some(if due[lane] { 0 } else { since[lane] });
+            since[lane] = sums[lane].unwrap_or_default() + around[lane];
+            sums[lane] = Some(if due[lane] {
+                Lapse::default()
+            } else {
+                since[lane]
+            });
         }
-        put(self.lengths.entry(at).or_default(), &since, active);
+        put(self.lapses.entry(at).or_default(), &since, active);
     }
 
     pub(super) fn compute_moment(
@@ -57,7 +73,7 @@ impl Walk<'_, '_, '_> {
         let data = match moment {
             Moment::Now => Data::ShowTime(vec![self.turn.clock.time(self.turn.k); active.len()]),
             Moment::WallClock => self.wall_clock(self.tree.fields(id), &active)?,
-            _ => of_a_length(moment, &self.length(instance, id), &active),
+            _ => of_a_length(moment, &self.tick_dt(instance, id), &active),
         };
         Ok(Column::new(data, active))
     }
@@ -70,14 +86,14 @@ impl Walk<'_, '_, '_> {
         moment: Moment,
         slower: Option<(Key, usize)>,
     ) -> Result<Data, &'static str> {
-        let length = || match slower {
-            Some((every, lane)) => self.lengths[&every][lane],
-            None => self.turn.tick_dt(),
+        let lapse = || match slower {
+            Some((every, lane)) => self.lapses[&every][lane],
+            None => self.turn.lapse(),
         };
         match moment {
             Moment::Now => Ok(Data::ShowTime(vec![self.turn.clock.time(self.turn.k)])),
             Moment::WallClock => self.wall_clock(self.tree.fields(node), &[true]),
-            _ => Ok(of_a_length(moment, &[length()], &[true])),
+            _ => Ok(of_a_length(moment, &[lapse().dt], &[true])),
         }
     }
 

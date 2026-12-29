@@ -142,6 +142,7 @@ use crate::column::{Column, Data, Mask, Pools};
 use crate::drawing::A_SECOND;
 use crate::effect::{Goal, SIGNATURES};
 use crate::half::in_format;
+use crate::island::Lapse;
 use crate::kernel::{By, Scalar};
 use crate::library::{Generic, Head};
 use crate::op::Op;
@@ -293,7 +294,7 @@ struct Walk<'t, 'a, 'r> {
     since: BTreeMap<Key, Vec<bool>>,
     /// For an `every-when` that is active, the show time since its last run in each lane, which is
     /// `tick-dt` in its body (EVERY-07).
-    lengths: BTreeMap<Key, Vec<i128>>,
+    lapses: BTreeMap<Key, Vec<Lapse>>,
     /// For a call of function values, or an operation that calls them, its instances.
     applied: BTreeMap<Key, Vec<Applied>>,
     /// The instances of the steps that are over, in which a function stands that they gave.
@@ -512,7 +513,7 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
             shares: BTreeMap::new(),
             entering: BTreeMap::new(),
             since: BTreeMap::new(),
-            lengths: BTreeMap::new(),
+            lapses: BTreeMap::new(),
             applied: BTreeMap::new(),
             outlived: BTreeMap::new(),
             loops: BTreeMap::new(),

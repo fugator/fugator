@@ -372,7 +372,7 @@ impl<'t> Walk<'t, '_, '_> {
             let payload = to.payload(case).1.first();
             payload.map(|place| time_of(place, lane))
         };
-        let lengths = self.length(instance, id);
+        let lengths = self.whole_time(instance, id);
         let cell = self.cells.values.get(&at);
         let before = |lane: usize| {
             let cell = cell.filter(|cell| cell.active.get(lane) == Some(&true))?;
@@ -423,7 +423,7 @@ impl<'t> Walk<'t, '_, '_> {
         let (timeline, marker) = self.read_there(reading);
         let marker = timeline.marker(marker);
         let places = self.read_places(instance, reading);
-        let lengths = self.length(instance, id);
+        let lengths = self.whole_time(instance, id);
         let cell = self.cells.values.get(&at);
         let is_passed = |lane: usize| {
             let before = cell.filter(|cell| cell.active.get(lane) == Some(&true));

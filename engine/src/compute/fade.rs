@@ -156,7 +156,7 @@ impl Walk<'_, '_, '_> {
             unreachable!("the checker gives it the type Float")
         };
         let time = time.clone();
-        let length = self.length(instance, id);
+        let length = self.whole_time(instance, id);
         let of = value.cases().expect("a value of an enum");
         let lanes = active.len();
         let on = || (0..lanes).filter(|&lane| active[lane]);

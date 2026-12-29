@@ -61,7 +61,7 @@ impl Walk<'_, '_, '_> {
         };
         let time = time.clone();
         let (instance, id) = at;
-        let length = self.length(instance, id);
+        let length = self.whole_time(instance, id);
         let before = self.cells.retained.remove(&at);
         let held = |lane: usize| match &before {
             Some(of) if of.values.active[lane] => {

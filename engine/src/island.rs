@@ -1,6 +1,8 @@
 //! Islands (`60-islands`): what is written of one, and when its ticks begin. How they run beside
 //! each other, `session/` says.
 
+use std::ops::Add;
+
 use crate::leaf::{self, Kind};
 use crate::port::Entry;
 use crate::read::Tree;
@@ -83,12 +85,33 @@ impl Clock {
         self.after(sent).max(self.begun(leaves))
     }
 
-    /// `tick-dt` in tick `k`: the time since the tick before, in the first tick the time to the
-    /// second (ISLAND-27, ISLAND-29), at most the longest, where there is one (ISLAND-28).
-    pub(crate) fn tick_dt(&self, k: u64, longest: Option<i128>) -> i128 {
+    /// The time that ends with tick `k`: since the tick before, in the first tick the time to the second (ISLAND-27,
+    /// ISLAND-29). What a program reads of it is at most the longest, where there is one (ISLAND-28).
+    pub(crate) fn lapse(&self, k: u64, longest: Option<i128>) -> Lapse {
         let k = k.max(1);
-        let period = self.time(k) - self.time(k - 1);
-        longest.map_or(period, |longest| period.min(longest))
+        let whole = self.time(k) - self.time(k - 1);
+        let dt = longest.map_or(whole, |longest| whole.min(longest));
+        Lapse { dt, whole }
+    }
+}
+
+/// The time from one tick to the next, in units of show time.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Lapse {
+    /// `tick-dt`, as a program reads it.
+    pub(crate) dt: i128,
+    /// All of it, also what goes beyond the longest `tick-dt`: so much counts the language itself (LAG-14).
+    pub(crate) whole: i128,
+}
+
+impl Add for Lapse {
+    type Output = Lapse;
+
+    fn add(self, more: Lapse) -> Lapse {
+        Lapse {
+            dt: self.dt + more.dt,
+            whole: self.whole + more.whole,
+        }
     }
 }
 

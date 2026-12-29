@@ -28,6 +28,7 @@ use super::lacking::Lacks;
 use super::literal::literal;
 use super::{Task, Walk, either};
 use crate::column::{Column, Data, Mask};
+use crate::island::Lapse;
 use crate::part::FAULT;
 use crate::read::Item;
 use crate::scope::{Declared, Role};
@@ -787,7 +788,7 @@ impl<'t> Walk<'t, '_, '_> {
             clear(&mut self.lost, instance);
             clear(&mut self.entering, instance);
             clear(&mut self.since, instance);
-            clear(&mut self.lengths, instance);
+            clear(&mut self.lapses, instance);
             clear(&mut self.drawn, instance);
         }
         elements
@@ -832,8 +833,8 @@ impl<'t> Walk<'t, '_, '_> {
             for mask in self.taken.range_mut(range.clone()).flat_map(|(_, t)| t) {
                 mask.1.resize(lanes, false);
             }
-            for lengths in self.lengths.range_mut(range.clone()) {
-                lengths.1.resize(lanes, 0);
+            for lapses in self.lapses.range_mut(range.clone()) {
+                lapses.1.resize(lanes, Lapse::default());
             }
             for part in self.applied.range_mut(range.clone()).flat_map(|(_, p)| p) {
                 part.lanes.resize(lanes, false);

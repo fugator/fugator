@@ -4,6 +4,7 @@ use super::cells::{
     Automaton, Branch, CaseName, Cells, Element, ElementKey, Entry, Fading, Retained, Standing,
 };
 use crate::bytes::{In, InBytes, Out, Puts, in_bytes};
+use crate::island::Lapse;
 
 /// Why the engine does not keep the state of an island.
 const RESIZED: &str =
@@ -21,6 +22,7 @@ in_bytes!(Fading {
     value,
     weight
 });
+in_bytes!(Lapse { dt, whole });
 in_bytes!(Retained { values, entries });
 in_bytes!(Entry {
     key,

@@ -25,6 +25,7 @@ use super::stands::{Restless, Stood};
 use crate::Value;
 use crate::column::{Column, Data, Names};
 use crate::identity::Id;
+use crate::island::Lapse;
 use crate::scope::{Reader, Role, Scoped};
 
 /// The number of an instance and a written place in the program.
@@ -285,7 +286,7 @@ pub(crate) struct Cells {
     /// How many activations each `pulse-every` has counted (EVERY-14).
     pub(super) counts: BTreeMap<Key, Vec<u64>>,
     /// For each `every-when` the show time since its last run (EVERY-07).
-    pub(super) sums: BTreeMap<Key, Vec<Option<i128>>>,
+    pub(super) sums: BTreeMap<Key, Vec<Option<Lapse>>>,
     /// The bit of each branch of an `if` or an `xfade` (ENTER-04).
     pub(super) branches: BTreeMap<Key, Vec<Branch>>,
     /// For each `xfade` with a `:time` the cases that have a weight, in the order of the enum.
