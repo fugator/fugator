@@ -118,7 +118,7 @@ pub(crate) use ways::{Counted, Ways};
 
 pub(crate) use draw::BLENDS;
 pub(crate) use each::DOMAINS;
-pub(crate) use listed::{TypeAt, types_at, unfinished};
+pub(crate) use listed::{TypeAt, numbers_of_names, types_at, unfinished};
 pub(crate) use result::{FromOutside, check, takes_from_main};
 pub(crate) use signs::own_calls;
 pub(crate) use sizes::shown_behind;
@@ -215,6 +215,8 @@ pub(crate) struct Typed {
     pub(crate) unread: HashSet<usize>,
     /// The `for-each` that give `Unit`, as their bodies do (EFFECT-05).
     pub(crate) units: HashSet<usize>,
+    /// The functions that a cue sets for a Control. Only one without a `:default` can be one, and nothing reads that.
+    pub(crate) functions_of_cues: HashSet<usize>,
     /// The calls that compute texel by texel where an argument is a raster (RASTER-31, LIB-59).
     pub(crate) lifted: HashSet<usize>,
     /// The arguments of these calls from which they have their size (RASTER-30): the textures and volumes.
@@ -1244,6 +1246,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 self.report("E-AUFRUF-02", self.line(id)); // REC-16
                 ANY
             }
+            Role::BareOperator => self.bare_operator(id),
             Role::Miscalled { args, gives, .. } => {
                 self.miscalled(id, args);
                 self.of_a_miscalled(gives, args)
