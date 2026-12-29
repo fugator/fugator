@@ -274,6 +274,7 @@ class Typing:
     here: tuple = NOWHERE                                   # path of the expression whose type it learns now, also in a check that waited (soon)
     places: dict = field(default_factory=dict)              # (code, line) -> path of the form whose parts do not fit there (report)
     codes: dict = field(default_factory=dict)               # path of an expression -> the code of its place (expect)
+    hangs: dict = field(default_factory=dict)               # path of an expression whose type only what stands in a hole fixes -> the open type it had (settle)
 
     def binding(self, place, index):
         if not self.bound:
@@ -1057,8 +1058,8 @@ def settle(t):
     for check in t.at_end:
         check()
         waiting(t)
-    holes = [] if 'expected' in t.facts.notes else [t.own.get(b, ANY) for b in t.facts.notes.get('under-unknown', []) + t.unseen] + t.holes
-    under = beside(holes, t)
+    unknown, near = ([t.own.get(b, ANY) for b in bs] for bs in (t.facts.notes.get('under-unknown', []) + t.unseen, t.facts.notes.get('beside-holes', [])))
+    under = beside([] if 'expected' in t.facts.notes else unknown + near + t.holes, t)
     alone = [t.types[node.path] for node in t.unplaced if node.path in t.types]
     whatever_there(under + alone, t)
     open_there = {v for typ in under for v in open_vars(typ)}
@@ -1068,7 +1069,11 @@ def settle(t):
             fits_cell(own, written, node.items[1], t)
     either_number(under + alone, t)
     on_both_sides(under + alone, t)
+    waits, other = {path: seen(typ, t) for path, typ in t.types.items() if isinstance(seen(typ, t), Var)}, set()
+    given_up = lambda: {path for path in waits if seen(t.types[path], t) == ANY}
+    findings_now(t, lambda: (leave(unknown + alone, t), other.update(given_up())))
     leave(under + alone, t)
+    t.hangs = {path: waits[path] for path in given_up() - other}
     t.give_up(*beside_any(t))
     unused(t)
     for fix in FAILING:
