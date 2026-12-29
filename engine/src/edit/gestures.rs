@@ -551,6 +551,10 @@ impl Draft<'_, '_> {
                     .get(number)
                     .copied()
                     .filter(|&child| number > 0 && self.meanings.is_an_expression(child));
+                // A `sequence` can have a value, and its steps have a place only in it.
+                if kept.is_some_and(|child| self.is_a_step(child)) {
+                    return Err(Refusal::Effect);
+                }
                 Some(kept.ok_or(Refusal::Place)?)
             }
         };

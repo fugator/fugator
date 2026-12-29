@@ -163,6 +163,12 @@ fn what_came_in_goes_on() {
             "(sequence (let [a «(wait-for (g x))»] (send a -> p)))",
             "(sequence (let [a (g x)] (send a -> p)))",
         ),
+        // A `sequence` with a value leaves none of its steps outside.
+        ("«(sequence (if c (stay a) (stay b)))»", "_"),
+        (
+            "(mix «(sequence (stay a :for 1.0) (stay b))» 2)",
+            "(mix _ 2)",
+        ),
     ] {
         assert_eq!(deleted(marked, true).as_deref(), Ok(after), "{marked}");
     }
