@@ -592,7 +592,9 @@ impl<'x, 'a> Small<'x, 'a> {
             _ if self.out.mixes(self.tree, id) => return self.size_of_a_method(id),
             Role::Call { .. } | Role::Apply(_) => self.function_named(id)?,
             // Which function it is that is wrong, nobody says.
-            Role::Hole { of, .. } if *of != Hole::Builder && self.tree.leaf(id).is_none() => {
+            Role::Hole { of, .. }
+                if !matches!(of, Hole::Builder | Hole::Case) && self.tree.leaf(id).is_none() =>
+            {
                 return Err(INSTANCES);
             }
             // Whether what nobody knows is small, nobody knows either, also where the checker does not look.
@@ -760,6 +762,7 @@ impl<'x, 'a> Small<'x, 'a> {
         let asks = something_ticks(self) || self.out.roles.iter().any(is_keyed);
         let is_looked_for = self.is_looked_for();
         let is_in = |body: usize, node: usize| node <= body && body < self.out.ends[node];
+        let takes_a_native = self.takes_a_native();
         let sends = |form: usize| {
             let mut roles = self.out.roles[form..self.out.ends[form]].iter();
             roles.any(|role| matches!(role, Role::Save { .. } | Role::Send { .. }))
@@ -772,7 +775,7 @@ impl<'x, 'a> Small<'x, 'a> {
                 return false;
             }
             if self.out.has_two_definitions(node) {
-                let is_there = is_looked_for || !self.bodies.is_empty();
+                let is_there = is_looked_for || !self.bodies.is_empty() || takes_a_native;
                 return is_there || self.defined_as(node).any(matters);
             }
             // A second definition stands in the first one: a body there gets what the call hands over.
@@ -783,6 +786,23 @@ impl<'x, 'a> Small<'x, 'a> {
             is_looked_for || followed.any(|form| matters(form) || is_there(form))
         };
         (0..self.out.roles.len()).any(is_met)
+    }
+
+    /// Whether the program has a native operator, and a pool on the GPU that may compute with it for each of its places or
+    /// elements beside the GPU bodies: behind its `:init` (GPU-88), or in a `filter` (GPU-35).
+    fn takes_a_native(&self) -> bool {
+        let mut roles = self.out.roles.iter();
+        if !roles.any(|role| matches!(role, Role::Native(_))) {
+            return false;
+        }
+        let may_be_there = |pool: usize| (self.is_on_the_gpu)(pool) != Ok(false);
+        let mut inits = self.out.inits.iter();
+        let mut filters = self.out.roles.iter().filter_map(|role| match role {
+            Role::Operation { of, args, .. } if *of == Operation::Filter => args.first(),
+            _ => None,
+        });
+        inits.any(|&init| self.tree.parent(init).is_some_and(may_be_there))
+            || filters.any(|&pool| may_be_there(pool))
     }
 
     /// The operators and methods with the name that stands here.

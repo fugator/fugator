@@ -45,6 +45,8 @@ pub(crate) struct Defined {
     pub(crate) meant_elsewhere: HashSet<usize>,
     /// Each type that stands behind a name that two fields of a record have, with the number of the field.
     pub(crate) twice: Vec<(usize, Declared)>,
+    /// Whether another definition has its name, too: what it is then shows only the repair (TYPE-33).
+    pub(crate) has_two: bool,
 }
 
 impl Scoped {
@@ -62,6 +64,17 @@ impl Scoped {
         let mut named = named.filter(|of| matches!(of.parts, Parts::Enum(_)));
         let head = tree.head(call);
         head.is_some_and(|head| named.any(|of| of.names.parts.iter().any(|case| case == head)))
+    }
+
+    /// The first case that has the name of this one, with its enum.
+    pub(crate) fn first_of_a_case(&self, of: usize, case: usize) -> Option<(usize, usize)> {
+        let name = &self.types[of].names.parts[case];
+        let enums = self.types.iter().enumerate();
+        let mut enums = enums.filter(|(_, of)| matches!(of.parts, Parts::Enum(_)));
+        enums.find_map(|(of, defined)| {
+            let mut cases = defined.names.parts.iter();
+            Some((of, cases.position(|of| of == name)?))
+        })
     }
 
     /// The number of this enum.
@@ -454,6 +467,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 parts,
                 meant_elsewhere,
                 twice,
+                has_two: self.definitions.holes.get(of.name) == Some(&true),
             });
         }
         for (_, payload) in later.into_iter().flat_map(|of| of.parts) {
@@ -467,6 +481,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             parts,
             meant_elsewhere: HashSet::new(),
             twice: Vec::new(),
+            has_two: false,
         };
         let of_an_option = vec![vec![Declared::Untyped], Vec::new()];
         let of_a_result = vec![vec![Declared::Untyped], vec![Declared::Untyped]];
