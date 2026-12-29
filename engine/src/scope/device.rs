@@ -509,7 +509,9 @@ impl<'a> Walk<'_, 'a> {
             );
             self.entries_of_a_device(of, &mut found);
         }
-        self.files(&devices, &mut found);
+        if self.files(&devices, &mut found) {
+            self.unstated(part::FAULT);
+        }
         self.out.outside.sources.devices = devices;
         self.fallbacks_of_pictures(&mut found);
         self.two_writers(&mut found);

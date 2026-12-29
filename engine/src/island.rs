@@ -120,6 +120,12 @@ pub(crate) struct Island {
 }
 
 impl Island {
+    /// The `:init` of each entry in its head.
+    pub(crate) fn inits(&self) -> impl Iterator<Item = usize> + '_ {
+        let entries = self.inputs.iter().chain(&self.outputs);
+        entries.filter_map(|entry| entry.init)
+    }
+
     /// The longest `tick-dt` it can have, none where it is exact (ISLAND-28).
     pub(crate) fn longest(&self) -> Option<i128> {
         (!self.exact).then_some(self.longest)
