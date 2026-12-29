@@ -12,11 +12,13 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::{NEW, OLD, Side};
 use crate::module::{self, Called, Modules};
+use crate::part::FAULT;
 use crate::read::Tree;
 use crate::scope::declared_name;
 
-/// With more pairs than that nothing is found: so many definitions of one text are none of a show.
+/// With more pairs than that the engine does not count: so many definitions of one text are none of a show.
 const MOST_PAIRS: usize = 1 << 14;
+const MANY: &str = "more definitions of one text than the engine counts";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum What {
@@ -76,8 +78,8 @@ fn definitions<'t>(tree: &Tree<'t>, told: impl Fn(&'t str) -> Cow<'t, str>) -> V
 }
 
 /// The pairs of definitions of two versions that have the same code, in which each name means the same, by itself or by
-/// such a pair.
-fn same(old: &[Definition<'_>], new: &[Definition<'_>]) -> Vec<[usize; 2]> {
+/// such a pair; nothing where there are too many.
+fn same(old: &[Definition<'_>], new: &[Definition<'_>]) -> Option<Vec<[usize; 2]>> {
     let mut held: HashMap<&str, Vec<usize>> = HashMap::new();
     for (k, of) in old.iter().enumerate() {
         held.entry(&of.code).or_default().push(k);
@@ -89,7 +91,7 @@ fn same(old: &[Definition<'_>], new: &[Definition<'_>]) -> Vec<[usize; 2]> {
     });
     let mut pairs: Vec<[usize; 2]> = pairs.take(MOST_PAIRS + 1).collect();
     if pairs.len() > MOST_PAIRS {
-        return Vec::new();
+        return None;
     }
     loop {
         let names = pairs.iter().flat_map(|&[a, b]| {
@@ -104,7 +106,7 @@ fn same(old: &[Definition<'_>], new: &[Definition<'_>]) -> Vec<[usize; 2]> {
             words.all(|(a, b)| a == b || names.contains(&(a, b)))
         });
         if left.len() == before {
-            return left;
+            return Some(left);
         }
         pairs = left;
     }
@@ -158,7 +160,7 @@ pub(crate) fn called([(was, before), (is, now)]: [(&Tree<'_>, &Modules); 2]) -> 
         Some(name) => module::told(name).into_owned().into(),
         None => module::told(word),
     });
-    let all = same(&old, &new);
+    let all = same(&old, &new).unwrap_or_default();
     let pairs = gone(&old, &new, &all);
     let mut kept: HashMap<&str, &str> = HashMap::new();
     for &[a, b] in &pairs {
@@ -228,9 +230,12 @@ fn into(
 
 /// Gives each interface that alone has wandered to another module its old name, as the model does it, and another one that
 /// has this name now a new one: so what names the first one means the same as before, and what names the other one does
-/// not. These names, each as the old version has it and as the new one is written.
-fn called_as_before(old: &[Definition<'_>], new: &mut [Definition<'_>]) -> Vec<(String, String)> {
-    let pairs = gone(old, new, &same(old, new));
+/// not. These names, each as the old version has it and as the new one is written; nothing where there are too many.
+fn called_as_before(
+    old: &[Definition<'_>],
+    new: &mut [Definition<'_>],
+) -> Option<Vec<(String, String)>> {
+    let pairs = gone(old, new, &same(old, new)?);
     let alone = pairs.iter().filter(|&&[a, b]| {
         let of_these = pairs.iter().filter(|of| of[OLD] == a || of[NEW] == b);
         old[a].what == What::Interface && of_these.count() == 1
@@ -249,7 +254,28 @@ fn called_as_before(old: &[Definition<'_>], new: &mut [Definition<'_>]) -> Vec<(
             }
         }
     }
-    names
+    Some(names)
+}
+
+/// Whether an operator is written as a method is called in the run: to the model, which gives only a type and an interface
+/// that wandered its old name, the two are one then.
+fn has_a_method_like_an_operator(new: &[Definition<'_>], written: &[Vec<String>]) -> bool {
+    let of = |what: What| (0..new.len()).filter(move |&k| new[k].what == what);
+    let methods: HashSet<&String> = of(What::Interface).flat_map(|k| &new[k].told).collect();
+    of(What::Operator).any(|k| methods.contains(&written[k][0]))
+}
+
+/// Whether of definitions that have wandered each one of the old version that has the same code as one of the new version
+/// has the same code as all that this one goes with. That is not so where one of two twins now calls something else; then
+/// the model gives them the first of their names in the order of the alphabet, and one of them can lose its state.
+fn are_all_with_all(went: &[[usize; 2]]) -> bool {
+    let mut with: HashMap<usize, BTreeSet<usize>> = HashMap::new();
+    for &[a, b] in went {
+        with.entry(a).or_default().insert(b);
+    }
+    let mut from: HashMap<usize, usize> = HashMap::new();
+    went.iter()
+        .all(|&[a, b]| with[&a] == with[from.entry(b).or_insert(a)])
 }
 
 /// Whether the words of the new version tell the operator or the interface that wandered from everything else: no other
@@ -309,12 +335,13 @@ pub(crate) struct Kin {
 }
 
 impl Kin {
-    /// Those of these versions.
-    pub(super) fn of(sides: [Side<'_>; 2]) -> Kin {
+    /// Those of these versions; the reason to stop where the model lets the names of modules decide, or confuses two
+    /// definitions.
+    pub(super) fn of(sides: [Side<'_>; 2]) -> Result<Kin, &'static str> {
         let mut out = Kin::default();
         let is_alone = |side: &Side<'_>| !side.modules.are_many() && side.modules.called.is_empty();
         if sides.iter().all(is_alone) {
-            return out;
+            return Ok(out);
         }
         let numbers = sides.map(|side| {
             let defops = side.scoped.defops.iter().enumerate();
@@ -334,7 +361,7 @@ impl Kin {
         });
         let [old, mut new] = all;
         let written: Vec<Vec<String>> = new.iter().map(|of| of.told.clone()).collect();
-        for (was, is) in called_as_before(&old, &mut new) {
+        for (was, is) in called_as_before(&old, &mut new).ok_or(MANY)? {
             let goes_by = GoesBy {
                 one: is.clone(),
                 with_a_prefix: true,
@@ -343,8 +370,14 @@ impl Kin {
             out.words[NEW].insert(is, goes_by);
         }
         let (old, new) = (&old[..], &new[..]);
-        let pairs = same(old, new);
+        if has_a_method_like_an_operator(new, &written) {
+            return Err(FAULT);
+        }
+        let pairs = same(old, new).ok_or(MANY)?;
         let went = gone(old, new, &pairs);
+        if !are_all_with_all(&went) {
+            return Err(FAULT);
+        }
         let there: HashSet<&String> = new.iter().flat_map(|of| &of.told).collect();
         let is_there = |of: &Definition<'_>, k: usize| there.contains(&of.told[k]);
         let into = into(old, new, &pairs, |of| match of.what {
@@ -405,7 +438,7 @@ impl Kin {
                 out.left.operators.insert(a_now);
             }
         }
-        out
+        Ok(out)
     }
 
     pub(super) fn is_empty(&self) -> bool {

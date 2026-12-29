@@ -113,7 +113,7 @@ pub(crate) fn said(sides: [Side<'_>; 2]) -> Result<Said, &'static str> {
         tops.filter(move |&top| moved::is_one(tree, top))
     };
     let mut out = Said::default();
-    out.hints.kin = Kin::of(sides);
+    out.hints.kin = Kin::of(sides)?;
     if hints(NEW).next().is_none() {
         return Ok(out);
     }
