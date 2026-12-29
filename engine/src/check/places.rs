@@ -53,6 +53,16 @@ impl Side {
         Side { node, code, used }
     }
 
+    /// The type of the elements of what stands here met what one of them is used for; `by` is where. The elements stand in
+    /// the body that goes over them, not here.
+    pub(super) fn of_an_element(collection: usize, by: Option<Place>) -> Side {
+        let side = Side::of_a_use(collection, by);
+        Side {
+            used: side.node,
+            ..side
+        }
+    }
+
     /// The type of this use met another; `by` is what fixed it, where something did.
     pub(super) fn of_a_use(used: usize, by: Option<Place>) -> Side {
         let (node, code) = by.map_or((used, MISFIT), |by| (by.node, by.code));
@@ -388,10 +398,11 @@ impl Checker<'_, '_> {
             };
             let on_top = places.into_iter().filter(|&place| runs.is_on_top(place));
             let on_top: Vec<usize> = on_top.collect();
-            let is_used_on_top = match self.types.is_function(self.typ(used)) {
-                true => runs.goes_to(used).into_iter().any(|at| runs.is_on_top(at)),
-                false => runs.is_on_top(used),
+            let uses = match self.types.is_function(self.typ(used)) {
+                true => runs.goes_to(used),
+                false => vec![used],
             };
+            let is_used_on_top = uses.iter().any(|&at| runs.is_on_top(at));
             let is_large = runs.is_large();
             self.places.runs = Some(runs);
             if is_large {
@@ -402,6 +413,9 @@ impl Checker<'_, '_> {
                 for call in on_top {
                     self.report(MISFIT, self.line(call));
                 }
+            } else if !is_used_on_top && !on_top.is_empty() && self.is_on_the_gpu_at(&uses) {
+                // The use fits there (GPU-79), and the model does not know in time that it stands there (#1016).
+                self.unstated.get_or_insert(FAULT);
             } else if !on_top.is_empty() {
                 let (line, code) = match code {
                     "E-TYP-10" => (self.line(node), code),
@@ -432,6 +446,13 @@ impl Checker<'_, '_> {
     /// its own in a GPU body, or that of the call there which reaches it (GPU-23, GPU-25).
     pub(super) fn lines_on_the_gpu(&self, nodes: &[usize]) -> BTreeSet<u32> {
         self.lines_in(&self.places.bodies, nodes)
+    }
+
+    /// Whether one of these nodes stands in a GPU body, or is reached by one.
+    fn is_on_the_gpu_at(&self, nodes: &[usize]) -> bool {
+        nodes
+            .iter()
+            .any(|&node| !self.lines_on_the_gpu(&[node]).is_empty())
     }
 
     /// The same for these bodies.
