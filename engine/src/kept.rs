@@ -16,6 +16,7 @@ use std::fmt::Write;
 use std::slice::from_ref;
 use std::sync::Arc;
 
+use crate::bytes::{In, InBytes, Out, Puts, in_bytes};
 use crate::civil::{Civil, DAY};
 use crate::device::{leaves_the_project, plain};
 use crate::finite::is_finite;
@@ -76,6 +77,39 @@ struct Entry {
     number: u64,
     of: Arc<Spelling>,
     value: Arc<Value>,
+}
+
+/// What was saved in a `Stored`, for what a run leaves to the next one: a file is written once a second at most, and what
+/// the islands do goes on from their last tick (STORE-28).
+#[derive(Clone, Debug)]
+pub(crate) struct Saved {
+    /// The path of the file in which it is to lie, and its name there.
+    path: String,
+    name: String,
+    entry: Entry,
+}
+in_bytes!(Saved { path, name, entry });
+
+impl InBytes for Entry {
+    fn puts(&self, out: &mut Out) -> Puts {
+        self.number.puts(out)?;
+        self.of.text.puts(out)?;
+        let definitions: Vec<String> = self.of.definitions.iter().cloned().collect();
+        definitions.puts(out)?;
+        self.value.as_ref().puts(out)
+    }
+
+    fn takes(from: &mut In<'_>) -> Option<Entry> {
+        let number = InBytes::takes(from)?;
+        let text = InBytes::takes(from)?;
+        let definitions: Vec<String> = InBytes::takes(from)?;
+        let definitions = definitions.into_iter().collect();
+        Some(Entry {
+            number,
+            of: Arc::new(Spelling { text, definitions }),
+            value: Arc::new(InBytes::takes(from)?),
+        })
+    }
 }
 
 impl File {
@@ -159,6 +193,10 @@ pub(crate) struct Kept {
     lies: HashMap<String, String>,
     /// How often something was saved, over all runs.
     number: u64,
+    /// The names of what [`Kept::takes`] has found saved the last time.
+    pub(crate) news: Vec<String>,
+    /// The paths of the files that lack what the run before has saved last.
+    lack: BTreeSet<String>,
 }
 
 /// A `Stored` that finds what it cannot take.
@@ -316,7 +354,8 @@ impl Kept {
     /// now on stays in the old one, too, where the later one counts: so it always lies somewhere, also where only one of the
     /// two can be written, and nothing goes that someone has laid there.
     pub(crate) fn takes(&mut self, stored: &Declarations, store: &mut Store) -> Vec<File> {
-        let mut changed = BTreeSet::new();
+        let mut changed = std::mem::take(&mut self.lack);
+        self.news.clear();
         let saved: HashSet<String> = store.news().map(|(name, _)| name.to_string()).collect();
         // After a swap the text can call the type of what lies here otherwise (SWAP-70).
         let has_come_over = std::mem::take(&mut store.has_come_over);
@@ -349,10 +388,43 @@ impl Kept {
             file.path.clone_from(&path);
             file.entries.insert(name.to_string(), entry);
             self.lies.insert(name.to_string(), path.clone());
+            self.news.push(name.to_string());
             changed.insert(path);
         }
         let files = changed.iter().map(|path| self.files[path].clone());
         files.collect()
+    }
+
+    /// What was saved last under these names.
+    pub(crate) fn saved<'n>(&self, names: impl Iterator<Item = &'n String>) -> Vec<Saved> {
+        let saved = names.filter_map(|name| {
+            let path = self.lies.get(name)?;
+            Some(Saved {
+                path: path.clone(),
+                name: name.clone(),
+                entry: self.files[path].entries.get(name)?.clone(),
+            })
+        });
+        saved.collect()
+    }
+
+    /// The run before has saved this and may have broken off before it lay in its file: there it is to stand from the first
+    /// tick on.
+    pub(crate) fn comes_back(&mut self, saved: Vec<Saved>) {
+        for Saved { path, name, entry } in saved {
+            let lies = self.lies.get(&name).map(|path| &self.files[path]);
+            let is_there = lies.is_some_and(|file| entry.number <= file.entries[&name].number);
+            let mut unreadable = self.unreadable.iter();
+            if is_there || unreadable.any(|file| file.is_on_the_way_to(&path)) {
+                continue;
+            }
+            self.number = self.number.max(entry.number);
+            let file = self.files.entry(path.clone()).or_default();
+            file.path.clone_from(&path);
+            file.entries.insert(name.clone(), entry);
+            self.lies.insert(name, path.clone());
+            self.lack.insert(path);
+        }
     }
 }
 

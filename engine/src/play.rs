@@ -234,6 +234,8 @@ pub struct Snapshot {
     pub text: Arc<str>,
     /// How they stand. Only the engine that has written it can read it.
     pub state: Vec<u8>,
+    /// What each tick of the island `show` since then has said of theirs, in its order ([`Host::notes`]).
+    pub journal: Vec<Vec<u8>>,
 }
 
 impl Snapshot {
@@ -308,6 +310,15 @@ pub trait Host {
     /// change it, for a large one only now and then, and at the end of the run.
     fn snaps(&mut self, _snapshot: Option<Snapshot>) {}
 
+    /// With this the next start computes once more what the islands have computed in this tick of `show`. It goes behind all
+    /// that was said so since the last snapshot, which is too large to be written down behind each tick.
+    fn notes(&mut self, _tick: Vec<u8>) {}
+
+    /// Now messages go out that no start is to send once more: a host that keeps what the program leaves waits, for as long
+    /// as a tick has time for it, until what it was told last stands where the next start finds it. Where nothing of this run
+    /// does yet, before the first messages, it waits for longer, and the show begins that much later.
+    fn stands(&mut self, _is_the_first_time: bool) {}
+
     /// These files are to stand in the data folder from now on, so that the program finds there what was saved last. It is
     /// said behind the ticks that save something.
     fn keeps(&mut self, _files: Vec<kept::File>) {}
@@ -318,7 +329,8 @@ pub trait Host {
     fn opens(&mut self, _devices: &[Peripheral]) {}
 
     /// The version that is to come reads the files of these sources or, in the beginning, the program. A source that
-    /// goes on from the version before is none of them.
+    /// goes on from the version before is none of them. In the beginning that can be said for the version that has broken
+    /// off and then for the program: a source that is there only the first time goes on as it was read for that one.
     fn loads(&mut self, _sources: &[Peripheral]) {}
 
     /// What stands in these files: it comes in with the first tick. None while that is still being read, unless the
