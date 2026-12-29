@@ -833,6 +833,10 @@ pub(crate) struct Scoped {
     pub(crate) lacks_an_output: bool,
     /// The holes that may become an effect (FIND-17).
     pub(crate) may_act: Vec<usize>,
+    /// Whether the model reads an interface in another way than the rules say, so that it knows less of the types.
+    pub(crate) misreads_an_interface: bool,
+    /// The lines of the instances and of the `derive`s after which another module gives the same (MOD-50).
+    pub(crate) given_in_two_modules: Vec<u32>,
     /// The findings that come from the types that the definitions name, each with its line.
     pub(crate) of_types: Vec<(&'static str, u32)>,
     /// For the expression of a binding, whether it is computed with its `let` although no one may
@@ -843,8 +847,10 @@ pub(crate) struct Scoped {
     pub(crate) unstated: Option<&'static str>,
     /// The box or the question the model stops at where the program has no error (FIND-01).
     pub(crate) open: Option<&'static str>,
-    /// Of the reasons to stop those that one node gives, with the first such node of each.
+    /// Of the reasons to stop those that one node gives, each time with its node.
     places: Vec<(&'static str, usize)>,
+    /// The first reason to stop that no one node gives.
+    pub(crate) placeless: Option<&'static str>,
     /// The names in the forms where the checker does not look (FIND-04, FIND-14).
     pub(crate) under_unknown: Vec<usize>,
     /// The bindings of the names that an expression in a hole can use, whose type that one may fix (TYPE-35).
@@ -901,6 +907,8 @@ pub(crate) struct Scoped {
     pub(crate) defops: Vec<Defop>,
     /// The defaults of their parameters, which stand in the definitions (DEFOP-30).
     defaults: HashSet<usize>,
+    /// The same for each parameter that has one, by the leaf of its name.
+    stand_ins: HashMap<usize, usize>,
     /// The types of the texels that the definitions write, each with the node of the raster (RASTER-90).
     pub(crate) texels: Vec<(Declared, usize)>,
     /// The same for the vertices of curves and meshes (DRAW-06, DRAW-17) and the keys of animations (ANIM-03).
@@ -1041,16 +1049,26 @@ impl Scoped {
         self.findings.push(finding(code, line));
     }
 
-    /// The model is not determined here (FIND-01).
+    /// The model is not determined (FIND-01).
     pub(crate) fn open(&mut self, reason: &'static str) {
+        self.placeless.get_or_insert(reason);
         self.open.get_or_insert(reason);
     }
 
-    /// This node is why the engine stops for a reason, unless one before it is.
+    /// The same, because of this node.
+    pub(crate) fn open_at(&mut self, node: usize, reason: &'static str) {
+        self.stops_at(node, reason);
+        self.open.get_or_insert(reason);
+    }
+
+    /// This node is why the engine stops for a reason.
     pub(crate) fn stops_at(&mut self, node: usize, reason: &'static str) {
-        if self.place(reason).is_none() {
-            self.places.push((reason, node));
-        }
+        self.places.push((reason, node));
+    }
+
+    /// The nodes that are why the engine stops.
+    pub(crate) fn stops(&self) -> impl Iterator<Item = usize> {
+        self.places.iter().map(|of| of.1)
     }
 
     /// The first node that is why the engine stops for a reason, where one is.
@@ -1208,6 +1226,11 @@ impl Scoped {
     /// the call that leaves it out (DEFOP-30).
     pub(crate) fn is_default(&self, node: usize) -> bool {
         self.defaults.contains(&node)
+    }
+
+    /// What stands for the argument that a call leaves out for this parameter (DEFOP-33).
+    pub(crate) fn default_of(&self, param: usize) -> Option<usize> {
+        self.stand_ins.get(&param).copied()
     }
 
     /// For a binder of a `for-each`, the collection that its elements come from; the index comes
@@ -1397,8 +1420,8 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     /// The same as `open`, because of this node.
     fn open_at(&mut self, node: usize, reason: &'static str) {
-        self.out.stops_at(node, reason);
-        self.open(reason);
+        self.opened += 1;
+        self.out.open_at(node, reason);
     }
 
     fn walk(&mut self) {
@@ -1818,6 +1841,8 @@ impl<'t, 'a> Walk<'t, 'a> {
                 unmeasured: Vec::new(),
                 lacks_an_output: false,
                 may_act: Vec::new(),
+                misreads_an_interface: false,
+                given_in_two_modules: Vec::new(),
                 of_types: Vec::new(),
                 texels: Vec::new(),
                 vertices: Vec::new(),
@@ -1826,6 +1851,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 unstated: None,
                 open: None,
                 places: Vec::new(),
+                placeless: None,
                 under_unknown: Vec::new(),
                 beside_holes: Vec::new(),
                 functions: Vec::new(),
@@ -1861,6 +1887,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 zone_reads: ZoneReads::new(),
                 fonts: HashMap::new(),
                 defaults: HashSet::new(),
+                stand_ins: HashMap::new(),
                 size,
                 delegates: HashSet::new(),
                 may_be_on_the_gpu: Vec::new(),
