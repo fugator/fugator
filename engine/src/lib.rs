@@ -210,9 +210,9 @@ pub enum Input {
     Script {
         /// The line as it is written.
         line: String,
-        /// The module in whose text it stands, by its number in the block, counted from 0: that one reads
-        /// the names in its value (`72-sources`). A line that comes in while a program plays stands behind the
-        /// text, where the recording of the run holds it, and so in the last module.
+        /// The module in whose text it stands, by its number in the block, counted from 0: that one reads the names in its
+        /// value, and those that it does not see the module of what the line names (ADR-0186). A line that comes in while a
+        /// program plays stands behind the text, where the recording of the run holds it, and so in the last module.
         module: usize,
     },
 }
@@ -760,7 +760,7 @@ fn of_versions(
         let version = version(given.with(texts[*k]), read, program, names);
         let version = version.map_err(|of| stop(of, Vec::new()))?;
         if texts.len() == 1 {
-            match Script::of(&version.tree, &version.scoped, recording) {
+            match Script::of((&version.tree, version.modules), &version.scoped, recording) {
                 Ok(lines) => script = lines,
                 Err(of) => unread = Some(in_a_script(texts[*k], recording, of)),
             }
@@ -1187,7 +1187,7 @@ fn resolved<'a>(
 
 /// The value of an expression that a script writes, or one of this type that stands in a definition, while the wall clock
 /// stands like this. It is checked and computed with the definitions of the program, which has this text and no error, as
-/// one more expression behind it, whose names its module reads (MOD-01).
+/// one more expression behind it, whose names these modules read (MOD-01, ADR-0186).
 fn value_beside(
     version: &Version<'_>,
     size: Size,
@@ -1195,23 +1195,20 @@ fn value_beside(
     of: Option<&Declared>,
     clock: Option<&Setting>,
 ) -> Result<Value, &'static str> {
-    let source::Written {
-        text: value,
-        module,
-    } = *value;
+    let source::Written { text: value, by } = *value;
     // To read a large program again can take longer than a tick.
-    let hides = (module == block::last_module(version.text)).then_some(&version.modules.hides);
+    let hides = (by.line == block::last_module(version.text)).then_some(&version.modules.hides);
     let needs_a_definition = of.is_some_and(Declared::names_a_definition);
-    let (text, forms, module) = match !needs_a_definition && is_the_same_anywhere(value, hides) {
-        true => ("", 0, 0),
-        false => (version.text, version.tree.tops().len(), module),
+    let (text, forms, by) = match !needs_a_definition && is_the_same_anywhere(value, hides) {
+        true => ("", 0, module::Readers::alone(0)),
+        false => (version.text, version.tree.tops().len(), by),
     };
     let behind = format!("{text}\n{value}\n");
     let read = read::read(&behind).map_err(|_| source::NO_LINE)?;
-    let read = module::written_out(&behind, read, Some(module))?;
+    let read = module::written_out(&behind, read, Some(by))?;
     let pairs = apart::Names::of(&read);
     let read = read.with_pairs_apart(&pairs);
-    let mut program = module::read(&behind, &read, Some(module))?;
+    let mut program = module::read(&behind, &read, Some(by))?;
     program.call(&read, version.modules.called.clone());
     let tree = program.tree(&read);
     let tree = tree.with_values_behind(forms);

@@ -21,7 +21,7 @@ use crate::island::Clock;
 use crate::late::Late;
 use crate::leaf::{self, Kind};
 use crate::medium::{Look, Medium};
-use crate::module::without_a_mark;
+use crate::module::{Modules, Readers, without_a_mark};
 use crate::part::FAULT;
 use crate::port::{Load, Post, TYPE_AT_A_PORT, to_input};
 use crate::read::{self, Tree, is_space};
@@ -179,14 +179,14 @@ struct Line<'r> {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Written<'r> {
     pub(crate) text: &'r str,
-    /// The number of the module that reads it ([`Input::Script`]).
-    pub(crate) module: usize,
+    /// The modules that read it.
+    pub(crate) by: Readers,
 }
 
 impl<'r> Script<'r> {
     /// The script in a recording, as ADR-0091 says it is written; or the first line that is none.
     pub(crate) fn of(
-        tree: &Tree<'_>,
+        (tree, modules): (&Tree<'_>, &Modules),
         scoped: &Scoped,
         recording: &'r Recording,
     ) -> Result<Self, Halt> {
@@ -199,7 +199,8 @@ impl<'r> Script<'r> {
                 reason,
                 line: Some(lines.len()),
             };
-            let line = line_of(tree, scoped, line, *module).ok_or_else(|| halt(NO_LINE))?;
+            let line = line_of((tree, modules), scoped, line, *module);
+            let line = line.ok_or_else(|| halt(NO_LINE))?;
             if lines.last().is_some_and(|before| before.k > line.k) {
                 return Err(halt(NO_LINE));
             }
@@ -301,8 +302,13 @@ impl From<&'static str> for Halt {
     }
 }
 
-/// One line `;; @ k word…`: what it says about the program. The module of this number reads its value.
-fn line_of<'r>(tree: &Tree<'_>, scoped: &Scoped, line: &'r str, module: usize) -> Option<Line<'r>> {
+/// One line `;; @ k word…` in the text of the module of this number: what it says about the program.
+fn line_of<'r>(
+    (tree, modules): (&Tree<'_>, &Modules),
+    scoped: &Scoped,
+    line: &'r str,
+    module: usize,
+) -> Option<Line<'r>> {
     // `;;`, `@`, the tick, and the rest of the line.
     let (_, rest) = word_of(line);
     let (_, rest) = word_of(rest);
@@ -442,7 +448,11 @@ fn line_of<'r>(tree: &Tree<'_>, scoped: &Scoped, line: &'r str, module: usize) -
         None if rest.is_empty() => {}
         _ => return None,
     }
-    let value = value.map(|text| Written { text, module });
+    let by = Readers {
+        line: module,
+        named: modules.in_the_block(tree, top),
+    };
+    let value = value.map(|text| Written { text, by });
     Some(Line {
         k,
         moves,

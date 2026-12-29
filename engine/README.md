@@ -1086,17 +1086,19 @@ cmd 7` for an input without `:from`.
   tick of `show` before them. A line goes to the next tick of `show`, behind what the devices say in it, so a line
   `tasten :back` that waits as the program begins counts; the end of the input ends nothing.
 - A value is an expression over the definitions of the program, as in a script. A line of a script lies in the text of
-  the last module, which reads its names (`72-sources`). So `play` puts one more module behind the others of a
+  the last module, which reads its names; what that one does not see, the module reads in which the device, the island or
+  the Control stands that the line names (ADR-0186). So `play` puts one more module behind the others of a
   program of several, `(module outside)`, with a `use` of each module that the program reaches and a prefix for it:
-  a line calls `viertel` of the module `technik` by `technik/viertel`, whichever module is the last one. The prefix
-  is the name of the module, with a `-` for each point in it, as a prefix is one word: `geraete-osc/x` for `x` of
-  `geraete.osc`. Where that is another name or a program names an `outside` of its own, a number stands behind it, as
-  the recording shows. A value can name nothing that a module keeps `:private` (MOD-26), and nothing of a root that has
-  no `(module …)`. The Control or trigger at the head of a line stands there without a prefix, whichever module has
-  it. No module of the program reaches `outside`, so it changes nothing about the run (MOD-33). A file of
-  several versions gets none, and `run` adds none. A line that the engine
-  cannot take, such as `1` for a Control of `Float` or one that is no text in UTF-8, is refused with the
-  reason, and the run goes on as if it had not come. The reasons are those of the engine where it stops.
+  a line calls `viertel` of the module `technik` by `technik/viertel`, whichever module is the last one, and by
+  `viertel` alone where the module of the Control does so. The prefix is the name of the module, with a `-` for each
+  point in it, as a prefix is one word: `geraete-osc/x` for `x` of `geraete.osc`. Where that is another name or a
+  program names an `outside` of its own, a number stands behind it, as the recording shows. What a module keeps
+  `:private` (MOD-26), and what stands in a root that has no `(module …)`, a value can name only where the line names
+  something of that module. The Control or trigger at the head of a line stands there without a prefix, whichever module
+  has it. No module of the program reaches `outside`, so it changes nothing about the run (MOD-33). A file of several
+  versions gets none, and `run` adds none. A line that the engine cannot take, such as `1` for a Control of `Float` or
+  one that is no text in UTF-8, is refused with the reason, and the run goes on as if it had not come. The reasons are
+  those of the engine where it stops.
 - A number, `true`, a string, a keyword, a day, a time of day, and `list`, `vec2`, `vec3`, `ivec2`, `ivec3`,
   `rgb`, `rgba`, `wall-time`, `seconds`, `+` and `-` over such are judged at once, but for a name that the program
   gives a meaning of its own. Any other expression, such as a record, has the engine read the whole program
@@ -1158,8 +1160,8 @@ The engine opens each `OscIn`, each `OscOut`, each `DmxOut` and each `Serial` th
   says so once for each address, up to 100 of them in each version. It says so, too, where no line can write
   the value: it needs `vec2` or another name of the library that the program gives a meaning of its own where
   the line is read, or a type that no line can name, or lies more than 64 values deep. In a program of several
-  modules `outside` reads the line, so the type of an entry and those in it are not to be `:private`, and a
-  root that defines one of them needs a `(module …)` (#804).
+  modules `outside` reads the line, and the module of the device what `outside` does not see (ADR-0186). So it can name
+  each type of an entry but one that a third module keeps `:private`.
 - An entry takes a `Date` and a `TimeOfDay` from a text, and a `WallTime` also from a number, but not from one of
   32 bits (TIME-40, TIME-41, DEVICE-96). A program names such a point only by what the clock of the computer shows
   at it (TIME-33), and so does the line that delivers it, `sensor seit (wall-time 2026-12-24 18:29:50)`, with

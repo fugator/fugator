@@ -512,6 +512,25 @@ impl Called {
 /// version one that stands for all of these.
 pub(crate) type Twins = [BTreeMap<String, String>; 2];
 
+/// Who reads the names in the value of a script, each by its number in the block (ADR-0186).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Readers {
+    /// The module in whose text the line stands.
+    pub(crate) line: usize,
+    /// The one in which stands what the line names: it reads the names that the first one does not see.
+    pub(crate) named: usize,
+}
+
+impl Readers {
+    /// What stands in the text of a module this one reads alone.
+    pub(crate) fn alone(module: usize) -> Readers {
+        Readers {
+            line: module,
+            named: module,
+        }
+    }
+}
+
 /// What the rest of the engine asks about the modules of a program.
 #[derive(Debug, Default)]
 pub(crate) struct Modules {
@@ -528,7 +547,10 @@ pub(crate) struct Modules {
     pub(crate) hides: HashSet<String>,
     /// The words that mean a type of the program or one of its cases there, by its name in the program; none for
     /// one that this module does not see.
-    pub(crate) types: HashMap<String, String>,
+    types: HashMap<String, String>,
+    /// For each module of the program the words that mean the others in it, and nothing where those of `types` are read:
+    /// there a line that names something of this module means by them what this one does (ADR-0186).
+    types_beside: Vec<HashMap<String, String>>,
     /// What the checker finds on the modules, `module` and `use`.
     pub(crate) findings: Vec<Finding>,
     /// Why these are not known.
@@ -579,6 +601,14 @@ impl Modules {
             twins: self.twins.clone(),
             ..Modules::default()
         }
+    }
+
+    /// The word that means this type of the program, or one of its cases, in a line that `play` writes on what stands in the
+    /// form at this node; none where no line can name it.
+    pub(crate) fn word_for(&self, tree: &Tree<'_>, node: usize, name: &str) -> Option<&str> {
+        let beside = || self.types_beside.get(self.of(tree, node))?.get(name);
+        let word = self.types.get(name).or_else(beside);
+        word.map(String::as_str)
     }
 
     pub(crate) fn name(&self, module: usize) -> &str {
@@ -648,6 +678,33 @@ struct Words {
     has_a_fault: bool,
 }
 
+impl Words {
+    fn extend(&mut self, more: Words) {
+        self.written.extend(more.written);
+        self.unseen.extend(more.unseen);
+        self.prefixes.extend(more.prefixes);
+        self.has_a_fault |= more.has_a_fault;
+    }
+
+    /// Lets each name that the module does not see mean what another one means by it, if that one sees it (ADR-0186).
+    fn take_from(&mut self, mut other: Words) {
+        let hidden = |words: &Words| -> HashSet<usize> {
+            let unseen = words.unseen.iter();
+            let hidden = unseen.filter(|(_, of)| of.why == Why::Hidden);
+            hidden.map(|(&node, _)| node).collect()
+        };
+        for node in &hidden(self) - &hidden(&other) {
+            self.written.remove(&node);
+            self.unseen.remove(&node);
+            self.prefixes.remove(&node);
+            self.written.extend(other.written.remove_entry(&node));
+            self.unseen.extend(other.unseen.remove_entry(&node));
+            self.prefixes.extend(other.prefixes.remove_entry(&node));
+            self.has_a_fault |= other.has_a_fault;
+        }
+    }
+}
+
 impl Written {
     /// The tree of the program.
     pub(crate) fn tree<'b, 'a: 'b>(&'b self, tree: &Tree<'a>) -> Tree<'b> {
@@ -675,12 +732,18 @@ impl Written {
                     self.words.written.insert(node, word);
                 }
             }
-            let types = std::mem::take(&mut self.modules.types).into_iter();
-            let types = types.map(|(name, word)| match called.types.get(&name) {
-                Some(name) => (name.clone(), word),
-                None => (name, word),
-            });
-            self.modules.types = types.collect();
+            let Modules {
+                types,
+                types_beside,
+                ..
+            } = &mut self.modules;
+            for types in types_beside.iter_mut().chain([types]) {
+                let before = std::mem::take(types).into_iter();
+                types.extend(before.map(|(name, word)| match called.types.get(&name) {
+                    Some(name) => (name.clone(), word),
+                    None => (name, word),
+                }));
+            }
         }
         self.modules.called = called;
     }
@@ -772,11 +835,11 @@ pub(crate) fn is_a_library(name: &str) -> bool {
 }
 
 /// Reads the modules of a text (MOD-33). With `value` the last form is the value of a script and no part of the
-/// program: the module of this number in the block reads it.
+/// program: these modules read it.
 pub(crate) fn read(
     text: &str,
     tree: &Tree<'_>,
-    value: Option<usize>,
+    value: Option<Readers>,
 ) -> Result<Written, &'static str> {
     read_with(text, tree, value, false)
 }
@@ -788,7 +851,7 @@ pub(crate) fn read(
 pub(crate) fn written_out<'a>(
     text: &str,
     mut tree: Tree<'a>,
-    value: Option<usize>,
+    value: Option<Readers>,
 ) -> Result<Tree<'a>, &'static str> {
     let is_a_head = |tree: &Tree<'_>, node: usize| {
         let word = tree.leaf(node);
@@ -835,7 +898,7 @@ pub(crate) fn written_out<'a>(
 fn read_with(
     text: &str,
     tree: &Tree<'_>,
-    value: Option<usize>,
+    value: Option<Readers>,
     every: bool,
 ) -> Result<Written, &'static str> {
     let view = View { tree };
@@ -896,15 +959,8 @@ fn read_with(
     let last = Reader::new(&view, &block[block.len() - 1], &block, &program);
     out.modules.hides = last.hides();
     out.modules.types = last.types();
-    // The module that reads the value, and what it sees.
-    let reader = value.map(|number| {
-        let module = &block[number];
-        (module, view.sight(module, &program, many))
-    });
-    if let Some((module, sight)) = &reader {
-        if Reader::new(&view, module, &block, &program).is_misread(behind) {
-            return Err(part::FAULT);
-        }
+    // What a module of the program calls the types that the last one has no word for.
+    let beside = (program.iter().zip(&sights)).map(|(&module, sight)| {
         let within = Within {
             view: &view,
             module,
@@ -912,7 +968,37 @@ fn read_with(
             program: &program,
             many,
         };
-        (behind.iter()).for_each(|&form| within.write(form, None, &mut out.words));
+        let mut types = within.types(&program);
+        types.retain(|name, word| {
+            !out.modules.types.contains_key(name)
+                && last.within().meaning(word).1 == Some(Why::Hidden)
+        });
+        types
+    });
+    out.modules.types_beside = beside.collect();
+    // The modules that read the value, and what they see.
+    let reader = value.map(|readers| {
+        let readers = [readers.line, readers.named].map(|number| &block[number]);
+        readers.map(|module| (module, view.sight(module, &program, many)))
+    });
+    if let Some([(module, sight), (other, its)]) = &reader {
+        if Reader::new(&view, module, &block, &program).is_misread(behind) {
+            return Err(part::FAULT);
+        }
+        let [mut words, theirs] = [(*module, sight), (*other, its)].map(|(module, sight)| {
+            let within = Within {
+                view: &view,
+                module,
+                sight,
+                program: &program,
+                many,
+            };
+            let mut words = Words::default();
+            (behind.iter()).for_each(|&form| within.write(form, None, &mut words));
+            words
+        });
+        words.take_from(theirs);
+        out.words.extend(words);
         let place = program.iter().position(|m| m.index == module.index);
         out.modules.of_a_value = place.unwrap_or(program.len());
         if place.is_none() {
@@ -1025,29 +1111,7 @@ impl<'v, 't, 'a> Reader<'v, 't, 'a> {
             // The engine reads no such word there ([`Reader::is_misread`]).
             return HashMap::new();
         }
-        let within = self.within();
-        let prefixes: BTreeMap<_, _> = within.sight.prefixed.iter().collect();
-        let mut words = HashMap::new();
-        for u in self.program {
-            let types = u.carried.iter();
-            for of in types.filter(|of| matches!(of.sort, Sort::Type | Sort::Case)) {
-                let meant = in_program(u, of.name, of.sort, within.many);
-                let prefix = || {
-                    let mut prefixes = prefixes.iter().filter(|of| **of.1 == Some(u.index));
-                    let brings = |prefix: &str| within.sight.chooses(prefix, of.name);
-                    let is_public = u.public(of.name).is_some();
-                    prefixes
-                        .find_map(|(&&prefix, _)| (is_public && brings(prefix)).then_some(prefix))
-                };
-                let word = match within.meaning(of.name) == (meant.into(), None) {
-                    true => Some(of.name.to_string()),
-                    false => prefix().map(|prefix| format!("{prefix}/{}", of.name)),
-                };
-                let name = in_program(u, of.name, of.sort, self.many);
-                words.extend(word.map(|word| (name, word)));
-            }
-        }
-        words
+        self.within().types(self.program)
     }
 }
 
@@ -1926,8 +1990,34 @@ impl<'a> Within<'_, '_, 'a> {
         })
     }
 
+    /// The words that mean the types of these modules and their cases in the module, by their names in the program: the name
+    /// alone, or behind the prefix of its module.
+    fn types(&self, of: &[&Module<'a>]) -> HashMap<String, String> {
+        let prefixes: BTreeMap<_, _> = self.sight.prefixed.iter().collect();
+        let mut words = HashMap::new();
+        for u in of {
+            let types = u.carried.iter();
+            for of in types.filter(|of| matches!(of.sort, Sort::Type | Sort::Case)) {
+                let name = in_program(u, of.name, of.sort, self.many);
+                let prefix = || {
+                    let mut prefixes = prefixes.iter().filter(|of| **of.1 == Some(u.index));
+                    let brings = |prefix: &str| self.sight.chooses(prefix, of.name);
+                    let is_public = u.public(of.name).is_some();
+                    prefixes
+                        .find_map(|(&&prefix, _)| (is_public && brings(prefix)).then_some(prefix))
+                };
+                let word = match self.meaning(of.name) == (name.as_str().into(), None) {
+                    true => Some(of.name.to_string()),
+                    false => prefix().map(|prefix| format!("{prefix}/{}", of.name)),
+                };
+                words.extend(word.map(|word| (name, word)));
+            }
+        }
+        words
+    }
+
     /// The word in the program, and why the module does not see what it means.
-    fn meaning(&self, word: &'a str) -> (Cow<'a, str>, Option<Why>) {
+    fn meaning<'w>(&self, word: &'w str) -> (Cow<'w, str>, Option<Why>) {
         let sight = self.sight;
         // MOD-46 reports the `use` of a module that is not there.
         let hidden = (!sight.unsure).then_some(Why::Hidden);
