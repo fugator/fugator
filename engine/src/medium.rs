@@ -423,6 +423,13 @@ pub trait Inside: Any + Debug + Send + Sync {
         None
     }
 
+    /// The sample of a sound or of a film with this number from its beginning on, as if so many lay in a second, on the
+    /// left and on the right; none where it is not unpacked yet. In a loop the first follows the last. Whoever asks for
+    /// one is about to ask for those beside it.
+    fn sample(&self, _number: u64, _rate: u32, _loops: bool) -> Option<[f32; 2]> {
+        None
+    }
+
     /// The first number of the picture of this number: a film whose pictures stand for different times has more numbers
     /// than pictures.
     fn first_number(&self, number: usize) -> usize {
@@ -972,6 +979,21 @@ impl Medium {
         };
         let picture = begun(time)?.div_euclid(second).min(count - 1);
         usize::try_from(picture).map_err(|_| LARGE)
+    }
+
+    /// The sample at this time since its beginning, for an island with so many ticks in a second: of two samples the
+    /// earlier one (FILE-07). None before the beginning and after the end (FILE-13), and where nobody has unpacked it.
+    pub(crate) fn sample_at(&self, time: i128, loops: bool, rate: u32) -> Option<[f32; 2]> {
+        let whole = i128::from(self.duration);
+        let place = match loops {
+            true => time.checked_rem_euclid(whole)?,
+            false => Some(time).filter(|time| (0..whole).contains(time))?,
+        };
+        let number = place * i128::from(rate) / SECOND;
+        let inside = self.inside.as_ref()?;
+        let sample = inside.sample(number as u64, rate, loops)?;
+        // A file can also hold what is no number.
+        Some(sample.map(|side| if side.is_finite() { side } else { 0.0 }))
     }
 
     /// Whether it is over at this time since its beginning (FILE-14).
