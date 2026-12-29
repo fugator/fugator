@@ -612,8 +612,11 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
     content where the rules do not; where a name in the body of an operator is that of the operator, which the model takes
     for bound there, too (SWAP-08, SWAP-10, #1097); where the model loses the function on which it hangs whether the body of
     an `every-when` runs again, as behind a `Some`, or counts one that the body only holds (EVERY-20, EVERY-25; all #837;
-    `src/compute/swap/called.rs` follows them as the rules say); and where, without `confirm`, fewer calls stand in a `fn`
-    of an operator with a branch and an `(entered?)` (FN-02, SWAP-34, #940);
+    `src/compute/swap/called.rs` follows them as the rules say); where, without `confirm`, fewer calls stand in a `fn`
+    of an operator with a branch and an `(entered?)` (FN-02, SWAP-34, #940); and where, of two definitions alike that
+    wander to other modules, one calls something else from then on, since the model lets the alphabet decide which of the
+    two keeps its state, or where an operator now has the name that a method had before its interface wandered (SWAP-70,
+    SWAP-71; both #1097);
   - where two branches of an `xfade` run together that have no mean and that only a hole beside them keeps from being an
     error (FADE-20, #940), where an entry of one keeps the weight 0 (FADE-33), and where a value that is not finite goes
     into the cell of a name in a pattern of a `states` (FINITE-05; both #937);
