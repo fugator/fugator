@@ -551,10 +551,14 @@ def names_definition(b, facts):
     return b.index is None or text_of(node_at(facts, b.place).items[0]) in ('defenum', 'definterface')
 
 
+def says_nothing(b, facts):
+    """Is this the name of a definition that is like a hole (FIND-12, TYPE-33), and none that a let or a parameter gives?"""
+    return b.name in facts.notes.get('like-holes', ()) and names_definition(b, facts)
+
+
 def loose_uses(facts):
-    """The uses of the names that are like a hole (FIND-12, TYPE-33), but of none that a let or a parameter gives."""
-    names = facts.notes.get('like-holes', ())
-    return [use for use in (facts.uses if names else ()) if use.name in names and (use.binding is None or names_definition(use.binding, facts))]
+    """The uses of the names that are like a hole."""
+    return [use for use in facts.uses if use.name in facts.notes.get('like-holes', ()) and (use.binding is None or says_nothing(use.binding, facts))]
 
 
 def not_chosen(path, facts):

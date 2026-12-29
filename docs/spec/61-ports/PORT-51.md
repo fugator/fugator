@@ -43,6 +43,6 @@ Eine `Venue` liefert nichts, gleich wie viele `Output` sie nennt:
 def source_without_outputs(facts):
     heads = heads_in(facts)
     for node, line, name, output in sources_named(facts):
-        if name not in heads and name not in heads.devices and name not in heads.triggers and of_known_kind(name, facts):
+        if name not in written_islands(facts.top) and name not in heads.devices and name not in heads.triggers and of_known_kind(name, facts):
             yield Finding('E-PORT-03', line, f'{name} hat keinen Ausgang {output}')
 ```
