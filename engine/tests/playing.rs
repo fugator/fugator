@@ -406,6 +406,7 @@ fn performed(
         ticks: Some(ticks),
         lines: &receive,
         writes: false,
+        confirm: false,
         changes: None,
     };
     let mut told = Vec::new();
@@ -550,6 +551,7 @@ fn a_performance_ends_with_a_problem() {
         ticks: Some(3),
         lines: &lines,
         writes: false,
+        confirm: false,
         changes: None,
     };
     let picture = project("(generate (rel 1.0) (fn [p] p.uv.x))");
@@ -727,6 +729,35 @@ fn only_a_program_that_reads_the_wall_clock_has_it() {
         assert_eq!(told.iter().filter(heard).count(), lines, "{text}: {told:?}");
         let is_refused = |(of, _): &(Told, Duration)| matches!(of, Told::Refused { .. });
         assert!(!told.iter().any(is_refused), "{text}: {told:?}");
+    }
+}
+
+/// Someone says that a device is there that the engine does not open itself (DEVICE-52): that counts, too, where the
+/// line has come before the first tick, and the lines behind it are for that device.
+#[test]
+fn a_line_that_waits_as_the_program_begins_says_that_a_device_is_there() {
+    for (device, line) in [
+        ("(Keyboard d)", "d pressed \"1\""),
+        (
+            "(Touch d)",
+            "d held [(TouchPoint :id 1 :pos (vec2 0.0 0.0))]",
+        ),
+        ("(AudioIn d)", "d level 0.5"),
+        ("(Gpio d :pin 17)", "d held true"),
+    ] {
+        let text = format!("{device}\n(if (ok? d) 1 0)");
+        let (told, result) = performed(&text, 3, &["d :back", line], |_| Ok(()));
+        assert_eq!(result, Ok(()));
+        let told: Vec<Told> = told.into_iter().map(|(of, _)| of).collect();
+        let took = |of: &str| {
+            told.iter()
+                .position(|told| matches!(told, Told::Took { at: 0, line, .. } if line == of))
+        };
+        let gone = told
+            .iter()
+            .position(|told| matches!(told, Told::Heard { at: 0, line, .. } if line == "d :gone"));
+        assert!(gone.is_some() && gone < took("d :back"), "{told:?}");
+        assert!(took("d :back") < took(line), "{told:?}");
     }
 }
 

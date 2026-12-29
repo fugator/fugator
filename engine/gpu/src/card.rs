@@ -65,6 +65,13 @@ impl Drop for Lent {
     }
 }
 
+impl Lent {
+    /// Whether it lies on this device.
+    pub(crate) fn is_on(&self, card: &Arc<Card>) -> bool {
+        Arc::ptr_eq(&self.card, card)
+    }
+}
+
 impl std::ops::Deref for Lent {
     type Target = wgpu::Buffer;
 
@@ -169,6 +176,27 @@ impl Card {
         let bytes: Vec<u8> = words.iter().copied().flat_map(u32::to_le_bytes).collect();
         self.queue.write_buffer(to, 0, &bytes);
         self.has_travelled(bytes.len() as u64, 0);
+    }
+
+    /// Writes these numbers of binary16 there, two to a word, from its beginning on, before the next work begins.
+    pub(crate) fn write_halves(&self, to: &wgpu::Buffer, numbers: &[u16]) {
+        let (pairs, last) = numbers.as_chunks();
+        let last = last.first().map(|&last| [last, 0]);
+        let of = |[one, other]: [u16; 2]| u32::from(one) | u32::from(other) << 16;
+        let bytes = 4 * pairs.len();
+        let all = bytes + 4 * last.iter().len();
+        let Some(size) = wgpu::BufferSize::new(all as u64) else {
+            return;
+        };
+        let there = self.queue.write_buffer_with(to, 0, size);
+        let mut there = there.expect("the buffer takes them");
+        copy(pairs, |pair| of(pair).to_le_bytes(), there.slice(..bytes));
+        copy(
+            last.as_slice(),
+            |pair| of(pair).to_le_bytes(),
+            there.slice(bytes..),
+        );
+        self.has_travelled(all as u64, 0);
     }
 
     /// Writes these texels there, from this word on, before the next work begins.
@@ -351,7 +379,7 @@ pub(crate) struct OnTheCard {
 impl OnTheCard {
     /// Whether they lie on this device.
     pub(crate) fn is_on(&self, card: &Arc<Card>) -> bool {
-        Arc::ptr_eq(&self.result.card, card)
+        self.result.is_on(card)
     }
 }
 

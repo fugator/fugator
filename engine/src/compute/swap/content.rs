@@ -9,7 +9,7 @@ use super::alike::STRUCTURE;
 use super::code::View;
 use super::fleeting::{Firm, Light, Lying, Of};
 use super::structure::Sure;
-use super::{GPU_STATE, Key, NEW, OLD, Pair, Swap, has_a_cell};
+use super::{GPU_STATE, Key, NEW, NO_CALL, OLD, Pair, Side, Swap, has_a_cell};
 use crate::compute::cells::Cells;
 use crate::compute::instances::TOP;
 use crate::compute::kernel::NO_KERNEL;
@@ -29,7 +29,7 @@ pub(super) enum Into {
 }
 
 /// A cell that the text of a version has.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct Written {
     /// The calls of operators around it, by their numbers in [`super::Ways`].
     calls: usize,
@@ -51,6 +51,29 @@ impl Written {
 /// The expression of a cell as its content counts: its code with a gap for each literal and one word for its own name,
 /// by the rules and to the model, and the literals.
 type Seen = ([u32; 2], Rc<[usize]>);
+
+/// The `for-each` in whose elements this node stands and the steps of sequences in which it does, from outside in.
+pub(super) fn stands_in(side: Side<'_>, node: usize) -> Vec<(usize, Into)> {
+    let Side { tree, scoped, .. } = side;
+    let (mut around, mut inner, mut is_in_a_step) = (Vec::new(), node, false);
+    while let Some(form) = tree.parent(inner) {
+        // All steps of a sequence begin in the instance in which it stands itself, also one in another. What stands
+        // between them lies there itself.
+        if !is_in_a_step && scoped.sequences.what(inner).is_some() {
+            around.extend((scoped.sequences.is_computed(inner)).then_some((inner, Into::Step)));
+            is_in_a_step = true;
+        }
+        is_in_a_step &= !matches!(scoped.roles[form], Role::Sequence(_));
+        let parts = tree.children(form);
+        let is_a_loop = matches!(scoped.roles[form], Role::ForEach { .. });
+        if is_a_loop && inner != parts[0] && inner != parts[1] {
+            around.push((form, Into::Element));
+        }
+        inner = form;
+    }
+    around.reverse();
+    around
+}
 
 impl Swap<'_, '_> {
     /// The cells that the text of the island holds.
@@ -84,11 +107,13 @@ impl Swap<'_, '_> {
         Ok(out)
     }
 
-    fn seen(&mut self, side: usize, of: Written) -> Seen {
+    /// Its expression, with these names in it.
+    fn seen(&mut self, side: usize, of: Written, told: &HashMap<usize, String>) -> Seen {
         let version = &self.versions[side];
         let uses = of.binding.map(|k| version.origins.uses(k));
         let own: HashSet<usize> = uses.into_iter().flatten().copied().collect();
-        let code = (self.codes).of_content(version.side, &version.code, of.expression, &own);
+        let code =
+            (self.codes).of_content(version.side, &version.code, of.expression, (&own, told));
         let nodes = of.expression..version.side.scoped.ends[of.expression];
         let literals = nodes.filter(|&node| version.side.is_a_literal(node));
         (code, literals.collect())
@@ -152,12 +177,29 @@ impl Swap<'_, '_> {
         // What a `readback` holds goes with the value it reads itself, and so asks for its place before that has gone.
         left.sort_by_key(|light| !matches!(light.of, Of::Readback(_)));
         let cells = [self.written_cells(OLD)?, self.written_cells(NEW)?];
-        let mut seen: [HashMap<(Option<usize>, usize), Seen>; 2] = Default::default();
+        // The cells of an operator look alike in all of its calls, but where a hint gives a name for some of these only.
+        let mut seen: [HashMap<Written, Seen>; 2] = Default::default();
+        let mut told: [HashMap<usize, HashMap<usize, String>>; 2] = Default::default();
         for side in [OLD, NEW] {
             for &of in &cells[side] {
-                let key = (of.binding, of.expression);
+                if !told[side].contains_key(&of.calls) {
+                    let names = self.told_behind(side, of.calls);
+                    told[side].insert(of.calls, names);
+                }
+            }
+        }
+        let key = |side: usize, of: Written| Written {
+            calls: match told[side][&of.calls].is_empty() {
+                true => NO_CALL,
+                false => of.calls,
+            },
+            ..of
+        };
+        for side in [OLD, NEW] {
+            for &of in &cells[side] {
+                let key = key(side, of);
                 if !seen[side].contains_key(&key) {
-                    let of = self.seen(side, of);
+                    let of = self.seen(side, of, &told[side][&of.calls]);
                     seen[side].insert(key, of);
                 }
             }
@@ -176,14 +218,14 @@ impl Swap<'_, '_> {
             let Some(&here) = cells[OLD].iter().find(is_it) else {
                 continue;
             };
-            let its = seen[OLD][&(here.binding, here.expression)].clone();
+            let its = seen[OLD][&key(OLD, here)].clone();
             let mut same = [Vec::new(), Vec::new()];
             for side in [OLD, NEW] {
                 for &of in &cells[side] {
                     if of.binding.is_some() != here.binding.is_some() {
                         continue;
                     }
-                    let other = &seen[side][&(of.binding, of.expression)];
+                    let other = &seen[side][&key(side, of)];
                     if self.are_alike([OLD, side], [&its, other])? {
                         same[side].push(of);
                     }
@@ -208,19 +250,14 @@ impl Swap<'_, '_> {
             there: lies_there,
             ..
         } = light.lying;
-        let Some((instance, is_in_a_loop)) = self.instance_of(from, lies_there, there)? else {
+        let at = (there.calls, there.node(self, NEW));
+        let loops = self.loops_from_outside(from);
+        let Some((instance, is_in_a_loop)) = self.instance_of(&loops, lies_there, at)? else {
             return Ok(());
-        };
-        let is_varied = |side: usize, calls: usize| {
-            let checked = self.versions[side].side.checked;
-            let around = self.ways[side].calls.seen_from_outside(calls);
-            around
-                .iter()
-                .any(|call| checked.variables.contains_key(call))
         };
         let calls = [calls, there.calls];
         let mut pair = Pair::of_a_cell([from, instance], calls, [lies_there, is_in_a_loop]);
-        pair.varied = is_varied(OLD, calls[OLD]) || is_varied(NEW, calls[NEW]);
+        pair.varied = self.are_varied(calls);
         let to = (instance, there.node(self, NEW));
         let before = self.to.only_at(to);
         let taken = before.lanes_at(to);
@@ -250,6 +287,16 @@ impl Swap<'_, '_> {
         Ok(())
     }
 
+    /// Whether type variables of an operator that these calls of the two versions lead through stand for something.
+    pub(super) fn are_varied(&self, calls: [usize; 2]) -> bool {
+        [OLD, NEW].into_iter().any(|side| {
+            let checked = self.versions[side].side.checked;
+            let around = self.ways[side].calls.seen_from_outside(calls[side]);
+            let mut around = around.iter();
+            around.any(|call| checked.variables.contains_key(call))
+        })
+    }
+
     /// What this place of the old version holds that found no place by itself, but for these lanes.
     fn held_by(&self, lying: Lying, at: Key, taken: &[bool]) -> Cells {
         let mut out = match lying.rest {
@@ -264,48 +311,37 @@ impl Swap<'_, '_> {
         out
     }
 
-    /// The instance in the new version in which this cell lies that takes over one of this old instance, and whether
-    /// that is in an element of a pool on the GPU; none where the old one is and this is not (SWAP-65). An element goes
-    /// with the one that the swap has found for it.
-    fn instance_of(
-        &mut self,
-        from: usize,
-        lies_there: bool,
-        there: Written,
-    ) -> Result<Option<(usize, bool)>, &'static str> {
-        let version = &self.versions[NEW];
-        let (tree, scoped) = (version.side.tree, version.side.scoped);
-        let loops_there = &version.side.checked.lies_there.loops;
-        let calls = self.ways[NEW].calls.seen_from_outside(there.calls);
+    /// What leads from outside in to this node in these calls of the new version.
+    fn way_there(&self, (calls, node): (usize, usize)) -> Vec<(usize, Into)> {
+        let side = self.versions[NEW].side;
+        let calls = self.ways[NEW].calls.seen_from_outside(calls);
         let mut way = Vec::new();
-        for (node, is_a_call) in
-            (calls.into_iter().map(|call| (call, true))).chain([(there.node(self, NEW), false)])
+        for (node, is_a_call) in (calls.into_iter().map(|call| (call, true))).chain([(node, false)])
         {
-            let (mut around, mut inner, mut is_in_a_step) = (Vec::new(), node, false);
-            while let Some(form) = tree.parent(inner) {
-                // All steps of a sequence begin in the instance in which it stands itself, also one in another. What
-                // stands between them lies there itself.
-                if !is_in_a_step && scoped.sequences.what(inner).is_some() {
-                    around.extend(
-                        (scoped.sequences.is_computed(inner)).then_some((inner, Into::Step)),
-                    );
-                    is_in_a_step = true;
-                }
-                is_in_a_step &= !matches!(scoped.roles[form], Role::Sequence(_));
-                let parts = tree.children(form);
-                let is_a_loop = matches!(scoped.roles[form], Role::ForEach { .. });
-                if is_a_loop && inner != parts[0] && inner != parts[1] {
-                    around.push((form, Into::Element));
-                }
-                inner = form;
-            }
-            way.extend(around.into_iter().rev());
+            way.extend(stands_in(side, node));
             way.extend(is_a_call.then_some((node, Into::Operator)));
         }
-        let mut elements = self.way_from_outside(from);
-        elements.retain(|&(_, _, into)| into == Into::Element);
-        let loops = way.iter().filter(|&&(_, into)| into == Into::Element);
-        if loops.count() != elements.len() {
+        way
+    }
+
+    /// How many `for-each` are around this node in these calls of the new version.
+    pub(super) fn loops_there(&self, at: (usize, usize)) -> usize {
+        let way = self.way_there(at).into_iter();
+        way.filter(|&(_, into)| into == Into::Element).count()
+    }
+
+    /// The instance in the new version, at this node in these calls, in which something lies that takes over a cell of the
+    /// old one, in the elements of these loops there, and whether that is in an element of a pool on the GPU; none where
+    /// the old one is and this is not (SWAP-65). An element goes with the one that the swap has found for it.
+    pub(super) fn instance_of(
+        &mut self,
+        loops: &[usize],
+        lies_there: bool,
+        at: (usize, usize),
+    ) -> Result<Option<(usize, bool)>, &'static str> {
+        let loops_there = &self.versions[NEW].side.checked.lies_there.loops;
+        let way = self.way_there(at);
+        if self.loops_there(at) != loops.len() {
             return Err(GPU_STATE);
         }
         let is_there = way.iter().any(|(form, _)| loops_there.contains(form));
@@ -313,15 +349,15 @@ impl Swap<'_, '_> {
             return Ok(None);
         }
         let mut instance = TOP;
-        let mut elements = elements.into_iter();
+        let mut loops = loops.iter();
         for (node, into) in way {
             instance = match into {
                 // In a step in which the sequence does not stand it waits for another swap: what the sequence comes to
                 // begins anew (STEP-37).
                 Into::Operator | Into::Step => self.to.instance((instance, node)),
                 Into::Element => {
-                    let (old, _, _) = elements.next().expect("as many as there");
-                    self.elements_go_along(old, (instance, node))?
+                    let old = loops.next().expect("as many as there");
+                    self.elements_go_along(*old, (instance, node))?
                 }
             };
         }
@@ -349,6 +385,13 @@ impl Swap<'_, '_> {
             true => Ok(instance),
             false => Err(OTHER_LANES),
         }
+    }
+
+    /// The instances of the old version whose lanes are the elements around this one, from outside in, itself included.
+    pub(super) fn loops_from_outside(&mut self, instance: usize) -> Vec<usize> {
+        let way = self.way_from_outside(instance).into_iter();
+        let loops = way.filter(|&(_, _, into)| into == Into::Element);
+        loops.map(|(instance, ..)| instance).collect()
     }
 
     /// The instances of the old version on the way to this one and it itself, from outside in, each with the node that

@@ -358,6 +358,7 @@ fn played(call: &Call, count: usize) -> Vec<Picture> {
         ticks: None,
         lines: &lines,
         writes: false,
+        confirm: false,
         changes: None,
     };
     let pictures = RefCell::new(Vec::new());

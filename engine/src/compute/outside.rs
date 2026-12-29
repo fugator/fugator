@@ -12,6 +12,7 @@
 //! from then on (PREV-06). These are two expressions, so such a delegate has two kernels.
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use super::held::{Held, What, number_of};
 use super::kernel::{Builder, NO_KERNEL, STEPS};
@@ -78,9 +79,9 @@ impl<'t> Type<'t> {
 pub(super) enum Shape {
     Value(usize),
     Keyword(usize),
-    Record(Rc<Names>, Vec<Shape>),
+    Record(Arc<Names>, Vec<Shape>),
     /// The number of the case, and for each case its payload.
-    Case(Rc<Names>, usize, Vec<(usize, Vec<Shape>)>),
+    Case(Arc<Names>, usize, Vec<(usize, Vec<Shape>)>),
     /// Lists: where the first element of each stands among the elements of all of them, how many it
     /// has, the step of the most that one has, and the elements.
     List {
@@ -115,9 +116,9 @@ impl Shape {
 
 /// The shape of a texel that is one of the cases of this enum, whose numbers are the texels of this raster. No
 /// case has a payload there (RASTER-90).
-fn every_case(names: &Rc<Names>, numbers: usize) -> Shape {
+fn every_case(names: &Arc<Names>, numbers: usize) -> Shape {
     let every = (0..names.parts.len()).map(|case| (case, Vec::new()));
-    Shape::Case(Rc::clone(names), numbers, every.collect())
+    Shape::Case(Arc::clone(names), numbers, every.collect())
 }
 
 /// A raster from outside, and of which others it is made for a kernel, that has only numbers and `Bool`: of
@@ -180,7 +181,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 for (k, field) in data.fields().iter().enumerate() {
                     fields.push(self.held_outside(field, lane, Type::one_of(types, k))?);
                 }
-                self.record(Rc::clone(record.names()), fields)?
+                self.record(Arc::clone(record.names()), fields)?
             }
             Data::Case(_) => {
                 let data = &data.pick(&[lane]);
@@ -310,7 +311,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             }
             Data::Record(record) => {
                 let fields = self.shapes_of(data.fields(), self.types_of_fields(of))?;
-                Shape::Record(Rc::clone(record.names()), fields)
+                Shape::Record(Arc::clone(record.names()), fields)
             }
             Data::Case(_) => {
                 let cases = data.cases().expect("it is an enum");
@@ -320,7 +321,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     payloads.push((number, self.shapes_of(&payload, types)?));
                 }
                 let names = data.names_of_cases().expect("it is an enum");
-                Shape::Case(Rc::clone(names), numbers, payloads)
+                Shape::Case(Arc::clone(names), numbers, payloads)
             }
             Data::List(lists) => {
                 let (mut begins, mut lengths) = (Vec::new(), Vec::new());
@@ -394,7 +395,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             Data::Record(of) => {
                 let fields = 0..raster.texels().fields().len();
                 let fields = fields.map(|k| self.shape_of_a_raster(&raster.part(k)));
-                Shape::Record(Rc::clone(of.names()), fields.collect::<Result<_, _>>()?)
+                Shape::Record(Arc::clone(of.names()), fields.collect::<Result<_, _>>()?)
             }
             texels => {
                 let (names, cases) = texels
@@ -449,7 +450,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             Shape::Record(names, fields) => {
                 let fields = fields.iter().map(|field| self.read_by(field, read));
                 let fields = fields.collect::<Result<_, _>>()?;
-                self.record(Rc::clone(names), fields)
+                self.record(Arc::clone(names), fields)
             }
             Shape::Case(names, number, payloads) => {
                 let number = read(self, *number)?;
@@ -554,7 +555,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             // Its own names say it, too.
             _ => data.names_of_cases().and_then(|names| {
                 let mut types = types.iter();
-                types.position(|of| Rc::ptr_eq(&of.names, names))
+                types.position(|of| Arc::ptr_eq(&of.names, names))
             }),
         };
         let cases: Vec<&[Declared]> = match (of, known.map(|of| &types[of].parts)) {

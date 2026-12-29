@@ -10,7 +10,7 @@ use super::held::{Held, What};
 use super::instances::TOP;
 use super::kernel::{At, Builder, NO_KERNEL};
 use super::lifted::LERP;
-use super::medium::{Which, of_the_film, silence, time_of};
+use super::medium::{Which, of_the_film, silence, stereo, time_of};
 use super::operators::apply;
 use super::vertex::numbers;
 use super::{Task, Walk};
@@ -294,26 +294,39 @@ impl<'t> Walk<'t, '_, '_> {
             [(picture, shares)] if shares.is_empty() => Ok(picture.clone()),
             _ => {
                 self.count(Extent::of(&size))?;
+                for (picture, _) in &pictures {
+                    picture.texels().bring()?;
+                }
                 let threads = self.turn.by.on_the_cpu().threads;
                 Ok(over_each_other(size, &pictures, threads))
             }
         }
     }
 
-    /// The sounds of the clips, each a voice of its own (LINE-18, LINE-36).
+    /// The sounds of the clips, each a voice of its own (LINE-18, LINE-36), and on the sample clock their sum.
     fn compute_voices(
         &mut self,
         at: Key,
         reading: &TimelineRead,
         active: Mask,
     ) -> Result<Column, &'static str> {
-        if let Some(silent) = self.silent_sample(&active) {
-            return Ok(silent);
+        let track = self.track(reading);
+        let places = self.read_places(at.0, reading);
+        if self.turn.samples {
+            let sample = |lane: usize| {
+                let mut sum = [0.0; 2];
+                for (source, clip) in self.showing(track, places[lane]) {
+                    let content = self.content_of(source);
+                    let sample = self.sample(source, content.as_ref(), clip.time);
+                    let factor: f32 = clip.shares().product();
+                    sum = [0, 1].map(|side| sum[side] + sample[side] * factor);
+                }
+                sum
+            };
+            return Ok(stereo(&active, sample));
         }
         let mut voices = silence(active.len());
         let calls = self.ways(at, active.len());
-        let track = self.track(reading);
-        let places = self.read_places(at.0, reading);
         for (lane, (voices, call)) in voices.iter_mut().zip(calls).enumerate() {
             if !active[lane] {
                 continue;

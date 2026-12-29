@@ -32,7 +32,7 @@ impl Checker<'_, '_> {
     pub(super) fn over_rasters(&mut self) {
         self.resizes();
         self.without_a_size();
-        if !super::raster::computes_on_the_gpu(self.scoped) {
+        if !self.has_a_gpu {
             return;
         }
         self.sizes_that_differ();
@@ -67,7 +67,20 @@ impl Checker<'_, '_> {
     /// For each node whether an island other than `main` reaches it, or the declaration of a Control.
     fn in_other_islands(&self) -> Vec<bool> {
         let is_one = |role: &Role| matches!(role, Role::Island | Role::Source(Some(_)));
-        self.reached(self.scoped.all(is_one))
+        let islands = self.scoped.all(is_one);
+        if self.ways.places().next().is_none() {
+            return self.reached(islands);
+        }
+        // Each by itself, since what the calls in one say of a type says nothing in another.
+        let mut found = vec![false; self.tree.nodes().len()];
+        for island in islands {
+            let inside = self.reached(vec![island]);
+            found
+                .iter_mut()
+                .zip(inside)
+                .for_each(|(found, is_inside)| *found |= is_inside);
+        }
+        found
     }
 
     /// RASTER-22, RASTER-26, RASTER-79: rasters that are lifted together and whose sizes the text shows to

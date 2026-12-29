@@ -7,7 +7,7 @@
 
 use std::convert::Infallible;
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::held::{Held, What, number_of};
 use super::kernel::{Builder, NO_KERNEL};
@@ -52,7 +52,7 @@ pub(super) trait Steps {
     /// The record or the vector with these names of these fields.
     fn record(
         &mut self,
-        names: Rc<Names>,
+        names: Arc<Names>,
         fields: Vec<Self::Value>,
     ) -> Result<Self::Value, Self::Stop>;
 
@@ -390,7 +390,7 @@ impl Steps for Lanes<'_> {
         Ok(Column::new(Data::Float(noises(&at, seed)), self.0))
     }
 
-    fn record(&mut self, names: Rc<Names>, fields: Vec<Column>) -> Result<Column, Infallible> {
+    fn record(&mut self, names: Arc<Names>, fields: Vec<Column>) -> Result<Column, Infallible> {
         let data = fields.iter().map(|field| field.data.clone()).collect();
         Ok(Column::new(
             Data::record(&names, data, self.0.len()),
@@ -404,7 +404,7 @@ impl Steps for Lanes<'_> {
         };
         let case = holds.iter().map(|&holds| if holds { SOME } else { NONE });
         let payloads = vec![(SOME, vec![of.data.clone()]), (NONE, Vec::new())];
-        let names = Rc::new(names_of_an_option());
+        let names = Arc::new(names_of_an_option());
         let data = Data::of_cases(&names, case.collect(), payloads);
         Ok(Column::new(data, self.0))
     }
@@ -473,7 +473,7 @@ impl Steps for Builder<'_, '_, '_, '_> {
         self.value(Step::Noise(at, seed))
     }
 
-    fn record(&mut self, names: Rc<Names>, fields: Vec<Held>) -> Result<Held, &'static str> {
+    fn record(&mut self, names: Arc<Names>, fields: Vec<Held>) -> Result<Held, &'static str> {
         Builder::record(self, names, fields)
     }
 

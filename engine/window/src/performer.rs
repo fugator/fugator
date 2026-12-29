@@ -12,7 +12,8 @@ use std::time::{Duration, Instant};
 
 use fugator::Size;
 use fugator::command::{
-    Changed, Opened, Opens, Performance, Shown, Taken, Told, computes, in_short, perform_and_look,
+    Changed, ENDED, Opened, Opens, Performance, Shown, Taken, Told, computes, in_short,
+    perform_and_look,
 };
 use fugator::files::{Record, Watched};
 use fugator::keys::{Keyboard, Stroke};
@@ -296,6 +297,7 @@ impl Stage {
             lines: &self.lines,
             writes: true,
             changes: Some(&self.changes),
+            confirm: self.call.confirm,
         };
         let taken = RefCell::new(None);
         let mut keep = |_, picture: Taken| {
@@ -340,6 +342,10 @@ impl Stage {
                     (self.wake)();
                 }
                 told => {
+                    if matches!(&told, Told::Kept { reason, .. } if reason.says == ENDED) {
+                        // It is what the files say now, and nobody else knows of it any more.
+                        self.begins_anew.store(true, Ordering::Relaxed);
+                    }
                     let version = match &told {
                         Told::Begins => {
                             held(&self.wall).begins(Instant::now());

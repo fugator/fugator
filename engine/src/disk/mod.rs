@@ -2,17 +2,19 @@
 //! when it changes, and what a `CsvLog` and a `Folder` write.
 //!
 //! What was read last of each file is kept in a hidden folder beside them, so that it holds where the file cannot be
-//! read when the program begins again (FILE-47). In another one lies what the `Stored` hold (STORE-20).
+//! read when the program begins again (FILE-47). In another one lies what the `Stored` hold (STORE-20), and in a third
+//! one what the islands leave that go on over a restart (STORE-24).
 
 mod media;
+mod snapshots;
 mod stored;
 mod watch;
 mod writer;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::command::{State, Told, in_part};
@@ -24,23 +26,30 @@ use crate::leaf::text_of;
 use crate::media::{Media, Opened, Show};
 use crate::mode::Mode;
 use crate::picture::Picture;
-use crate::play::{self, Contents, Incoming, Peripheral, Sent, Unreadable};
+use crate::play::{self, Contents, Incoming, Peripheral, Sent, Snapshot, Unreadable};
 use crate::project::Project;
 use crate::shown::shown_value;
 use crate::typeface::Face;
 use crate::{Size, Value};
 use media::{Reader, Shown};
 use watch::{Bytes, Look, Place, Reads, Seen, Watch};
-use writer::{Content, Files, Lines};
+use writer::{Content, Files, Lines, When};
 
 /// Where the last content is kept that could be read, from the folder of the project on.
 const KEPT: &str = ".fugator/last-read";
 /// Where the data folders of the programs lie that a folder holds, each of which has the name of its program (STORE-10).
 const STORED: &str = ".fugator/stored";
+/// The same for what their islands leave to the next start.
+const LEFT: &str = ".fugator/snapshots";
+/// Why something is not kept.
+const NO_PLACE: &str = "the program lies in no folder where it could be kept";
 /// How often at most that is written down of a file that never rests.
 const KEEPS: Duration = Duration::from_secs(2);
 /// How long the end of a run waits at most until all is written.
 const ENDS: Duration = Duration::from_secs(3);
+
+/// Of each source how its file looked, the types as which it was read, and whether it can be.
+type Known = HashMap<String, ((Look, String), bool)>;
 
 /// The files of a program that plays.
 pub(crate) struct Disk {
@@ -59,8 +68,8 @@ pub(crate) struct Disk {
     size: Size,
     /// The clock of the show.
     pub(crate) show: Show,
-    /// Of each source whose file was looked at how it looked, the types as which it was read, and whether it can be.
-    known: HashMap<String, ((Look, String), bool)>,
+    /// Of each source whose file was looked at what was found.
+    known: Arc<Mutex<Known>>,
     /// Whether the program plays already, whose ticks nothing may hold up.
     is_playing: bool,
     /// What was read for that and can be of use for the version that is to come.
@@ -87,6 +96,13 @@ pub(crate) struct Disk {
     saves: Option<stored::Keeper>,
     /// Whether it was told that this has no place.
     has_no_place: bool,
+    /// What lay there of what the islands left, and what writes it down.
+    before: snapshots::Before,
+    /// How often it was read: the last was of no use if that is more than once.
+    left_read: usize,
+    leaves: Option<snapshots::Keeper>,
+    /// Whether that has no place, which was told.
+    leaves_nothing: bool,
 }
 
 /// Where the files of a `Folder` lie, and what writes them.
@@ -232,6 +248,7 @@ impl Still {
             .into(),
             is_set_up: true,
             fields: Vec::new(),
+            has_a_wall_time: false,
             goes_by_the_clock: false,
         };
         let Ok(reader) = Disk::of(project, size, false).reader(&of) else {
@@ -288,7 +305,7 @@ impl Disk {
             media: project.media().cloned(),
             size,
             show: Show::default(),
-            known: HashMap::new(),
+            known: Arc::default(),
             is_playing: false,
             opened: Vec::new(),
             faces: HashMap::new(),
@@ -305,6 +322,20 @@ impl Disk {
             keeper: None,
             saves: None,
             has_no_place: false,
+            before: snapshots::Before::default(),
+            left_read: 0,
+            leaves: None,
+            leaves_nothing: false,
+        }
+    }
+
+    /// The same files as they are looked at beside the ticks: whether the sources of the version that comes next can be read.
+    /// What it finds out this one knows too.
+    pub(crate) fn beside(&self, project: &Project) -> Disk {
+        Disk {
+            known: Arc::clone(&self.known),
+            is_playing: self.is_playing,
+            ..Disk::of(project, self.size, false)
         }
     }
 
@@ -333,52 +364,71 @@ impl Disk {
     /// program names no file.
     pub(crate) fn can_read(&mut self, source: &play::Source<'_>) -> bool {
         let of = &source.of;
+        if media::is_one(of.kind) {
+            return self.can_read_medium(of);
+        }
         if !self.has(of) {
             return false;
         }
-        let reader = self.reader(of).ok().filter(|_| media::is_one(of.kind));
-        let look = match (&reader, self.place(of)) {
-            (Some(reader), _) => reader.look(),
-            (None, Ok(place)) if of.kind == "File" => place.look(),
+        let place = match self.place(of) {
+            Ok(place) if of.kind == "File" => place,
             _ => return true,
         };
         // A large file is not read again for each version of the program that comes.
-        let known = match &reader {
-            Some(_) => (look, format!("{of:?}")),
-            None => (look, source.types()),
-        };
-        if let Some((last, can_read)) = self.known.get(&of.name)
-            && *last == known
-        {
-            return *can_read;
+        let known = (place.look(), source.types());
+        if let Some(can_read) = self.is_known(of, &known) {
+            return can_read;
         }
-        let can_read = match reader {
-            // It takes too long beside the ticks, and will be known when the version is loaded.
-            Some(_) if self.is_playing => return true,
-            Some(reader) => {
-                let opened = reader.reads().and_then(Result::ok);
-                let can_read = opened.is_some();
-                self.opened.retain(|opened| opened.0.name != of.name);
-                let face = opened.as_ref().and_then(|of| of.medium.face());
-                self.faces
-                    .extend(face.map(|face| (of.name.clone(), face.clone())));
-                let opened = opened.filter(|_| !media::is_for_later(of));
-                self.opened
-                    .extend(opened.map(|opened| (of.clone(), look, opened)));
-                Some(can_read)
-            }
-            None => {
-                let read = self.place(of).ok().and_then(|place| place.read());
-                let Some(Ok(bytes)) = read else {
-                    return false;
-                };
-                source.takes(&bytes)
-            }
+        let Some(Ok(bytes)) = place.read() else {
+            return false;
         };
+        let can_read = source.takes(&bytes);
         if let Some(can_read) = can_read {
-            self.known.insert(of.name.clone(), (known, can_read));
+            self.knows(of, known, can_read);
         }
         can_read.unwrap_or(true)
+    }
+
+    /// The same of a picture, a film, a sound or a font.
+    fn can_read_medium(&mut self, of: &Peripheral) -> bool {
+        if !self.has(of) {
+            return false;
+        }
+        let Ok(reader) = self.reader(of) else {
+            return true;
+        };
+        let look = reader.look();
+        let known = (look, format!("{of:?}"));
+        if let Some(can_read) = self.is_known(of, &known) {
+            return can_read;
+        }
+        if self.is_playing {
+            // It takes too long beside the ticks, and will be known when the version is loaded.
+            return true;
+        }
+        let opened = reader.reads().and_then(Result::ok);
+        let can_read = opened.is_some();
+        self.opened.retain(|opened| opened.0.name != of.name);
+        let face = opened.as_ref().and_then(|of| of.medium.face());
+        self.faces
+            .extend(face.map(|face| (of.name.clone(), face.clone())));
+        let opened = opened.filter(|_| !media::is_for_later(of));
+        self.opened
+            .extend(opened.map(|opened| (of.clone(), look, opened)));
+        self.knows(of, known, can_read);
+        can_read
+    }
+
+    /// Whether the file of a source that looks so and is read as this can be, if that was found out before.
+    fn is_known(&self, of: &Peripheral, known: &(Look, String)) -> Option<bool> {
+        let all = self.known.lock().unwrap_or_else(PoisonError::into_inner);
+        let (last, can_read) = all.get(&of.name)?;
+        (last == known).then_some(*can_read)
+    }
+
+    fn knows(&self, of: &Peripheral, known: (Look, String), can_read: bool) {
+        let mut all = self.known.lock().unwrap_or_else(PoisonError::into_inner);
+        all.insert(of.name.clone(), (known, can_read));
     }
 
     /// Whether what a source reads is there and can be opened, also where the program names no file.
@@ -423,15 +473,20 @@ impl Disk {
         place.is_in_reach().then_some(place)
     }
 
-    /// The data folder of the program.
-    fn stored(&self) -> Option<Place> {
+    /// The folder that belongs to the program in this one.
+    fn own(&self, folder: &str) -> Option<Place> {
         // It is called by the way to it from wherever the command was given.
         let program = self.program.rsplit(['/', '\\']).next()?;
         Some(Place {
             folder: self.folder.clone()?,
-            path: format!("{STORED}/{program}"),
+            path: format!("{folder}/{program}"),
             is_confined: self.is_confined,
         })
+    }
+
+    /// The data folder of the program.
+    fn stored(&self) -> Option<Place> {
+        self.own(STORED)
     }
 
     /// What lies in it.
@@ -456,9 +511,8 @@ impl Disk {
         }
         let place = self.stored().filter(Place::is_in_reach);
         let Some(place) = place else {
-            let reason = "the program lies in no folder where it could be kept".to_string();
             let is_first = !std::mem::replace(&mut self.has_no_place, true);
-            return is_first.then(|| is_now(STORED, State::Gone(reason)));
+            return is_first.then(|| is_now(STORED, State::Gone(NO_PLACE.to_string())));
         };
         let saves = self
             .saves
@@ -478,6 +532,55 @@ impl Disk {
             is_now(&self.path_of_stored(&file), state)
         });
         told.collect()
+    }
+
+    /// What the islands of the program left to its next start, or why that is of no use; then what was set aside once.
+    pub(crate) fn snapshot(&mut self) -> Option<Result<Snapshot, String>> {
+        let folder = self.own(LEFT).filter(Place::is_in_reach)?;
+        self.left_read += 1;
+        match self.left_read {
+            1 => {
+                let (left, before) = snapshots::reads(&folder);
+                self.before = before;
+                left
+            }
+            2 => snapshots::reads_aside(&folder).map(Ok),
+            _ => None,
+        }
+    }
+
+    /// Whether what they leave is written down.
+    pub(crate) fn keeps_snapshots(&self) -> bool {
+        self.writes && !self.leaves_nothing
+    }
+
+    /// This is what they leave from now on, or nothing is any more.
+    pub(crate) fn snaps(&mut self, snapshot: Option<Snapshot>) -> Option<Told> {
+        let is_there = self.leaves.is_some() || self.before.is_any();
+        if snapshot.is_none() && !is_there {
+            return None;
+        }
+        if self.leaves.is_none() {
+            let place = self.own(LEFT).filter(Place::is_in_reach);
+            let is_of_use = self.left_read < 2;
+            let keeper = |place| snapshots::Keeper::into(place, self.before, is_of_use);
+            self.leaves = place.map(keeper);
+        }
+        let Some(leaves) = &self.leaves else {
+            self.leaves_nothing = true;
+            return Some(is_now(LEFT, State::Gone(NO_PLACE.to_string())));
+        };
+        leaves.takes(snapshot);
+        None
+    }
+
+    /// That it cannot be written, or can be again, if that has changed.
+    fn told_of_snapshots(&mut self) -> Option<Told> {
+        let state = match self.leaves.as_mut()?.changes()? {
+            Ok(()) => State::Open("it is written again".to_string()),
+            Err(reason) => State::Gone(reason),
+        };
+        Some(is_now(&self.own(LEFT)?.path, state))
     }
 
     /// The last content of a file that this run could read: it may still be on its way to where it is kept.
@@ -566,22 +669,22 @@ impl Disk {
             self.loading = None;
             for Loaded { of, what } in &self.coming {
                 if let Read::Medium(Ok((_, look, Some(read)))) = what {
-                    let known = (*look, format!("{of:?}"));
-                    self.known.insert(of.name.clone(), (known, read.is_ok()));
+                    self.knows(of, (*look, format!("{of:?}")), read.is_ok());
                 }
             }
         }
         Some(self.coming.iter().filter_map(Loaded::comes_in).collect())
     }
 
-    /// Whether one of the pictures, films, sounds and fonts that were read for the version to come cannot be read: that
-    /// was not known before.
-    pub(crate) fn has_unreadable(&self) -> bool {
+    /// Whether this picture, film, sound or font was read for the version to come and cannot be: that was not known
+    /// before.
+    pub(crate) fn is_unreadable(&self, of: &Peripheral) -> bool {
         let is_unreadable = |loaded: &Loaded| match &loaded.what {
             Read::Medium(Ok((_, _, read))) => matches!(read, Some(Err(_))),
             _ => false,
         };
-        self.coming.iter().any(is_unreadable)
+        let mut coming = self.coming.iter().filter(|loaded| loaded.of == *of);
+        coming.any(is_unreadable)
     }
 
     /// The version that was to come does not.
@@ -766,6 +869,7 @@ impl Disk {
     /// What has happened to the files since the last tick, and what there is to tell of it.
     pub(crate) fn comes_in(&mut self) -> (Vec<Incoming>, Vec<Told>) {
         let (mut incoming, mut told) = (Vec::new(), self.told_of_stored());
+        told.extend(self.told_of_snapshots());
         let mut to_keep = Vec::new();
         for source in &mut self.sources {
             let name = &source.of.name;
@@ -907,6 +1011,7 @@ impl Disk {
         for Sent {
             device,
             at,
+            wall_clock,
             message,
             ..
         } in sent
@@ -922,10 +1027,11 @@ impl Disk {
                 }
                 // The clock on the wall can be set while the show time goes on.
                 let ago = begun.elapsed().saturating_sub(at);
-                let moment = SystemTime::now() - ago;
-                log.by
-                    .iter()
-                    .for_each(|lines| lines.takes(moment, message.clone()));
+                let when = || When::At(SystemTime::now() - ago);
+                let when = wall_clock.map_or_else(when, When::Shown);
+                if let Ok(lines) = &log.by {
+                    lines.takes(when, message);
+                }
             } else if let Some(folder) = self.folders.iter().find(|of| of.of.name == device)
                 && let Value::ToWrite { name, content } = message
             {
@@ -956,6 +1062,8 @@ impl Disk {
         folders.append(&mut self.past_folders);
         let keeper = self.keeper.take();
         self.saves.iter().for_each(stored::Keeper::ends);
+        let leaves = self.leaves.take();
+        leaves.iter().for_each(snapshots::Keeper::ends);
         let lines = logs.iter().flat_map(|log| &log.by);
         lines.for_each(|lines| lines.ends(true));
         let files = folders.iter().flat_map(|folder| &folder.by);
@@ -990,6 +1098,12 @@ impl Disk {
                 reason: "the file could not be written".to_string(),
             }));
         }
+        let left = leaves.map_or(Ok(()), |leaves| leaves.left(left()));
+        told.extend(left.err().map(|reason| Told::Missed {
+            device: self.own(LEFT).map_or_else(String::new, |of| of.path),
+            message: "what its islands left last".to_string(),
+            reason,
+        }));
         told
     }
 }
@@ -1098,7 +1212,7 @@ impl Log {
                 Some("\";\"") => ';',
                 _ => ',',
             },
-            has_time: time.is_none_or(|word| word != "false"),
+            has_time: !of.has_a_wall_time && time.is_none_or(|word| word != "false"),
         }
     }
 }

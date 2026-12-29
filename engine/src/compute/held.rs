@@ -4,6 +4,7 @@
 //! same for all texels. So an `if` over two records is one over each of their fields.
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use super::composed::Steps;
 use super::kernel::{Builder, Callee, NO_KERNEL};
@@ -76,7 +77,7 @@ pub(super) enum Among<'h> {
 
 /// A record or a vector with its fields.
 pub(super) struct Record {
-    pub(super) names: Rc<Names>,
+    pub(super) names: Arc<Names>,
     pub(super) fields: Vec<Held>,
     extent: Extent,
 }
@@ -84,7 +85,7 @@ pub(super) struct Record {
 /// A value of an enum: the step of the number of its case, and for each case that it can have, by
 /// its number, the payload. In a texel of another case that has no meaning.
 pub(super) struct Case {
-    pub(super) names: Rc<Names>,
+    pub(super) names: Arc<Names>,
     pub(super) case: usize,
     pub(super) payloads: Vec<(usize, Vec<Held>)>,
     extent: Extent,
@@ -95,14 +96,14 @@ impl Case {
     /// with the same cases have their leaves in one order, such as the value so far of a loop and the
     /// next one.
     fn of(
-        names: &Rc<Names>,
+        names: &Arc<Names>,
         case: usize,
         mut payloads: Vec<(usize, Vec<Held>)>,
     ) -> Result<What, &'static str> {
         payloads.sort_by_key(|&(case, _)| case);
         let extent = Extent::around(payloads.iter().flat_map(|(_, payload)| payload))?;
         Ok(What::Case(Rc::new(Self {
-            names: Rc::clone(names),
+            names: Arc::clone(names),
             case,
             payloads,
             extent,
@@ -264,7 +265,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             false => self.in_format(field),
         });
         let fields = fields.collect::<Result<_, _>>()?;
-        let rounded = self.record(Rc::clone(&of.names), fields)?;
+        let rounded = self.record(Arc::clone(&of.names), fields)?;
         self.with(rounded, held.step)
     }
 
@@ -380,7 +381,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             What::Record(of) => {
                 let fields = of.fields.iter().map(|field| self.of_leaves(field, leaves));
                 What::Record(Rc::new(Record {
-                    names: Rc::clone(&of.names),
+                    names: Arc::clone(&of.names),
                     fields: fields.collect::<Result<_, _>>()?,
                     extent: of.extent,
                 }))
@@ -393,7 +394,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     payloads.push((*number, parts.collect::<Result<_, _>>()?));
                 }
                 What::Case(Rc::new(Case {
-                    names: Rc::clone(&of.names),
+                    names: Arc::clone(&of.names),
                     case,
                     payloads,
                     extent: of.extent,
@@ -442,7 +443,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     _ => None,
                 };
                 What::Record(Rc::new(Record {
-                    names: Rc::clone(&of.names),
+                    names: Arc::clone(&of.names),
                     fields: all(self, &of.fields, like)?,
                     extent: of.extent,
                 }))
@@ -460,7 +461,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     payloads.push((*case, all(self, payload, like)?));
                 }
                 What::Case(Rc::new(Case {
-                    names: Rc::clone(&of.names),
+                    names: Arc::clone(&of.names),
                     case: of.case,
                     payloads,
                     extent: of.extent,
@@ -563,7 +564,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 let (fields, changed) = wider(self, &a.fields, &b.fields)?;
                 let extent = Extent::around(fields.iter())?;
                 let record = Record {
-                    names: Rc::clone(&a.names),
+                    names: Arc::clone(&a.names),
                     fields,
                     extent,
                 };
@@ -657,7 +658,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
     /// A record or a vector of these fields.
     pub(super) fn record(
         &mut self,
-        names: Rc<Names>,
+        names: Arc<Names>,
         fields: Vec<Held>,
     ) -> Result<Held, &'static str> {
         self.more_parts(fields.len())?;
@@ -674,7 +675,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
     /// A value of the enum with these names whose case this step says, with these payloads.
     pub(super) fn case(
         &mut self,
-        names: &Rc<Names>,
+        names: &Arc<Names>,
         case: usize,
         payloads: Vec<(usize, Vec<Held>)>,
     ) -> Result<Held, &'static str> {
@@ -808,7 +809,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 let fields = fields.map(|(x, y)| self.either(condition, x, y));
                 let fields = fields.collect::<Result<_, _>>()?;
                 What::Record(Rc::new(Record {
-                    names: Rc::clone(&x.names),
+                    names: Arc::clone(&x.names),
                     fields,
                     extent: x.extent,
                 }))
@@ -967,7 +968,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         let what = match &start.what {
             What::Value => return Ok(self.whole_or_none(&[start])?.remove(0)),
             What::Record(of) => What::Record(Rc::new(Record {
-                names: Rc::clone(&of.names),
+                names: Arc::clone(&of.names),
                 fields: match of.names.of {
                     Of::Vector => self.whole_or_none(&of.fields.iter().collect::<Vec<_>>())?,
                     _ => all(self, &of.fields)?,
@@ -980,7 +981,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     payloads.push((*case, all(self, payload)?));
                 }
                 What::Case(Rc::new(Case {
-                    names: Rc::clone(&of.names),
+                    names: Arc::clone(&of.names),
                     case: of.case,
                     payloads,
                     extent: of.extent,
@@ -1034,7 +1035,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         };
         let what = match &held.what {
             What::Record(of) => What::Record(Rc::new(Record {
-                names: Rc::clone(&of.names),
+                names: Arc::clone(&of.names),
                 fields: all(self, &of.fields)?,
                 extent: of.extent,
             })),
@@ -1044,7 +1045,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     payloads.push((*case, all(self, payload)?));
                 }
                 What::Case(Rc::new(Case {
-                    names: Rc::clone(&of.names),
+                    names: Arc::clone(&of.names),
                     case: self.push(Step::With(of.case, vec![mark]))?,
                     payloads,
                     extent: of.extent,

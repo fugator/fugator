@@ -10,7 +10,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::defop::Reading;
 use super::{Declared, Defop, Dimensions, Role, Scoped, Walk};
@@ -1062,6 +1062,12 @@ impl Declared {
         innermost
     }
 
+    /// Whether a definition stands in it, whose number says nothing without the others.
+    pub(crate) fn names_a_definition(&self) -> bool {
+        let innermost = self.innermost();
+        innermost.iter().any(|of| matches!(of, Declared::Named(_)))
+    }
+
     /// The records and enums of the program that it names.
     pub(crate) fn named(&self) -> Vec<usize> {
         match self {
@@ -1077,7 +1083,7 @@ impl Declared {
             Declared::Function(parts) => {
                 let params = parts.0.iter().map(|part| part.with(variable, of));
                 let result = parts.1.with(variable, of);
-                Declared::Function(Rc::new((params.collect(), result)))
+                Declared::Function(Arc::new((params.collect(), result)))
             }
             other => other.with_args(|part| part.with(variable, of)),
         }

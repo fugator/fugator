@@ -7,6 +7,7 @@
 //! loops, the lists and the rasters in them: [`fugator::run_on`] with a [`Gpu`] runs a program and
 //! leaves them to the GPU.
 
+mod came;
 mod card;
 mod compared;
 mod gpu;

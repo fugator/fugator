@@ -807,3 +807,114 @@ fn an_island_goes_on_at_another_rate() {
         }
     }
 }
+
+/// After how many ticks the swap of [`read_over_a_swap`] comes.
+const SWAP: usize = 4;
+
+/// What a reading island says of each tick where `main` sends it this value, and from a swap on what stands beside it.
+fn read_over_a_swap(declared: &str, [value, then]: [&str; 2]) -> Vec<Option<Value>> {
+    let version = |sent: &str| {
+        format!(
+            "{declared}(defisland a :tick 60 :out [(n Int :init 0)]\n\
+             \x20 (let [c (+ (prev c 0) (count (port main p :read :all)))] (send c -> n)))\n\
+             (send {sent} -> p)\n(port a n)"
+        )
+    };
+    let versions = [value, then].map(version);
+    let ticks = ticks(&versions.join(&format!("\n;; === swap {SWAP}\n")));
+    ticks.into_iter().map(|tick| tick.value).collect()
+}
+
+/// SWAP-11, HOLE-01: what `main` has sent before a hole takes the place of its value still arrives, a value of any type as a
+/// number does.
+#[test]
+fn what_is_on_its_way_to_a_hole_arrives() {
+    let number = read_over_a_swap("", ["1.0", "_"]);
+    // Some of it comes only after the swap.
+    assert_ne!(Some(&number[SWAP - 1]), number.last());
+    let sound = "(Sound s :file \"a.wav\")\n";
+    let record = "(defrecord Titel (text Layout) (zeile Int))\n";
+    for (declared, value) in [
+        (sound, "(audio s)"),
+        (sound, "[(audio s)]"),
+        ("", "(layout \"a\" :size 0.1)"),
+        ("", "{1 (Some (layout \"a\" :size 0.1))}"),
+        ("", "(fill (pixels 2 2) (rgb 1.0 0.0 0.0))"),
+        ("", "(osc \"/a\" 1)"),
+        ("", "(WriteText \"a.txt\" \"b\")"),
+        (
+            "",
+            "(WriteImage \"a.png\" (fill (pixels 2 2) (rgb 1.0 0.0 0.0)))",
+        ),
+        (record, "(Titel :text (layout \"a\" :size 0.1) :zeile 1)"),
+    ] {
+        assert_eq!(read_over_a_swap(declared, [value, "_"]), number, "{value}");
+    }
+}
+
+/// SWAP-11, HOLE-01: the same where the hole stands beside the value, and the output keeps its type: also with a type of
+/// which the model says at a port of no value that it has it.
+#[test]
+fn what_is_on_its_way_passes_a_hole_beside_it() {
+    let number = read_over_a_swap("", ["1.0", "(if _ 1.0 1.0)"]);
+    let key = "(defrecord Weg (t Duration) (x Float))\n";
+    for (declared, value) in [
+        ("", "(fill (pixels 2 2) 0.5)"),
+        ("", "[(fill (pixels 2 2) (vec2 0.5 1.0))]"),
+        ("", "(curve [(vec2 0.0 0.0) (vec2 1.0 0.0)])"),
+        ("", "(mesh [(vec2 0.0 0.0) (vec2 1.0 0.0) (vec2 1.0 1.0)])"),
+        (
+            key,
+            "(anim [(Weg :t (seconds 0) :x 0.0) (Weg :t (seconds 1) :x 1.0)])",
+        ),
+        ("", "(id-of 1)"),
+    ] {
+        let beside = format!("(if _ {value} {value})");
+        assert_eq!(
+            read_over_a_swap(declared, [value, &beside]),
+            number,
+            "{value}"
+        );
+    }
+}
+
+/// SWAP-11: the same where the text stays as it is, so that the output has the type that it had: also with a type that no
+/// output of an island has.
+#[test]
+fn what_is_on_its_way_arrives_at_an_output_that_stays() {
+    let number = read_over_a_swap("", ["1.0", "1.0"]);
+    let island = "(defisland b :tick 60 :out [(e (Events Int))] (send 1 -> e))\n";
+    let camera = "(camera :eye (vec3 0.0 0.0 8.0) :target (vec3 0.0 0.0 0.0) :up (vec3 0.0 1.0 0.0) :fov 40.0)";
+    let record = "(defrecord Blick (auf Camera) (nr Int))\n";
+    let held = format!("(Blick :auf {camera} :nr 1)");
+    let in_a_list = format!("[{camera}]");
+    for (declared, value) in [
+        (island, "(port b e)"),
+        (island, "(Some (port b e))"),
+        ("", camera),
+        ("", &in_a_list),
+        (record, &held),
+        ("", "(pixels 2 2)"),
+        ("", "(pair (vox 2 2 2) 1)"),
+    ] {
+        assert_eq!(
+            read_over_a_swap(declared, [value, value]),
+            number,
+            "{value}"
+        );
+    }
+}
+
+/// SWAP-02, SWAP-11: a size in a cell stays there over a swap, and one of three directions is another type than one of two.
+#[test]
+fn a_size_stays_in_its_cell() {
+    let started = |size: &str| format!("(let [s (prev s {size})] s)");
+    let versions = |then: &str| {
+        let versions = [started("(pixels 2 2)"), started(then)];
+        versions.join(&format!("\n;; === swap {SWAP}\n"))
+    };
+    let alone = ticks(&started("(pixels 2 2)"));
+    assert_eq!(ticks(&versions("(pixels 3 3)")), alone);
+    let given = answer(&versions("(vox 2 2 2)"));
+    assert!(matches!(given, Outcome::Stop { .. }), "{given:?}");
+}

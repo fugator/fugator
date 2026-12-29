@@ -7,7 +7,6 @@ use super::device::is_an_output;
 use super::{Given, Role, Says, Walk};
 use crate::Size;
 use crate::leaf::{self, Kind};
-use crate::part::ISLAND_RASTERS;
 use crate::read::{Bracket, Item};
 use crate::reading::{Edge, Filter};
 
@@ -102,17 +101,14 @@ impl<'t, 'a> Walk<'t, 'a> {
     }
 
     /// What stands behind `:size` at the head of an island: no size with two axes (RASTER-67), or one that
-    /// is measured at the size it is to say (RASTER-68). Any other one is of the box `island-rasters`. The
-    /// checker does not look at it, so what it is, its text alone says.
+    /// is measured at the size it is to say (RASTER-68). Any other one is of the box `island-rasters`. The walk has
+    /// seen it like each expression, but the checker does not look at its types, so what it is, its text alone says.
     fn sizes_of_islands(&mut self) {
         let islands = self.out.outside.islands.iter();
         let sizes: Vec<usize> = islands.filter_map(|island| island.size).collect();
         for size in sizes {
-            let holes = (size..self.tree.end(size)).filter(|&node| self.is_a_hole(node));
-            let holes: Vec<usize> = holes.collect();
-            self.out.blank_fields.extend(holes);
             let mut of = size;
-            while let Some("size-of" | "generate" | "fill") = self.tree.head(of)
+            while let Some("size-of" | "generate" | "fill") = self.out.form_at(self.tree, of)
                 && let Some(&first) = self.tree.children(of).get(1)
             {
                 of = first;
@@ -133,40 +129,13 @@ impl<'t, 'a> Walk<'t, 'a> {
                     )
                 }
             };
-            // The model reads all of it as an expression.
-            if self.holds_a_finding_of_its_own(size) {
-                self.unstated_at(size, ISLAND_RASTERS);
-            }
-            match self.tree.head(of) {
+            match self.out.form_at(self.tree, of) {
                 _ if is_literal => self.found("E-TYP-09", self.line(size)),
                 Some("vox") => self.found("E-TYP-09", self.line(size)),
                 Some("rel") => self.found("E-GROESSE-02", self.line(of)),
                 _ => {}
             }
         }
-    }
-
-    /// Whether anything in this size of an island may have a finding of its own, beside what kind of size it is: a leaf
-    /// that is no number, or a form other than one of a size.
-    fn holds_a_finding_of_its_own(&self, size: usize) -> bool {
-        (size..self.tree.end(size)).any(|node| match self.leaf(node) {
-            Some(text) => leaf::kind(text) == Kind::NoNumber,
-            None => {
-                let is_a_list = matches!(
-                    &self.tree.nodes()[node].item,
-                    Item::Seq {
-                        bracket: Bracket::Square,
-                        ..
-                    }
-                );
-                let is_of_a_size = |head| match head {
-                    "rel" | "size-of" | "fill" | "vox" => true,
-                    "pixels" => self.tree.children(node).len() == 3,
-                    _ => false,
-                };
-                !is_a_list && !self.tree.head(node).is_some_and(is_of_a_size)
-            }
-        })
     }
 
     /// Each `(rel k)`, and each target that takes the size of reference: where there is none, those that `main` measures
