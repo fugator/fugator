@@ -257,7 +257,7 @@ def may_lack(e, facts):
     lacking += [n.path for n in facts.notes.get('holes', []) + loose_sizes(facts) + loose_uses(facts) + loose_ports(facts)] + [*facts.notes.get('missing-cases', {}), *facts.notes.get('apart', {})]
     lacking += [n.path for n in facts.notes.get('native-codes', []) if ':total' not in map(text_of, n.items)]    # NATIVE-29
     uses = facts.uses + mixes(facts)
-    leads, first = [(u, p) for u in uses for p in computed_at(u, facts)], first_values(facts)
+    leads, first = [(u, p) for u in uses for group in computed_at(u, facts) for parts in group for p in parts], first_values(facts)
     parts = [e.path]
     for p in parts:                                       # it grows
         here = lambda q: lies_in(q, p) and (p == e.path or not caught(q, p, facts))

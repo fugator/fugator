@@ -5,7 +5,7 @@ title: "Was ein Loch noch heilen kann"
 status: proposed
 decisions:
   - "[[ADR-0150]]"
-implementation: "Für die Typen `hole` und `settle` ([[TYPE-35]]), wo eine Angabe im Text stehen muss `unwritten` ([[HOLE-05]]). Sonst jede Regel für sich: `output_there`, `type_read` und `venue_unfinished` in [[61-ports]], `still_named` in [[LINE-28]], `still_states` in [[STATES-22]], `starts_empty` in [[PORT-07]], `pool_kinds` und `from_a_hole` in [[64-collections]], `bounded_lists` und `one_way` in [[66-gpu]], `taken_as_written` in [[54-types]], `audio_type` in [[86-devices]], `not_chosen` und `naming_holes` in [[52-defop]], `size_lacks` in [[67-rasters]], `size_shown` in [[88-failure]], `stands_in` in [[INCR-18]]"
+implementation: "Für die Typen `hole` und `settle` ([[TYPE-35]]), wo eine Angabe im Text stehen muss `unwritten` ([[HOLE-05]]). Sonst jede Regel für sich: `output_there`, `type_read`, `takes_any` und `venue_unfinished` in [[61-ports]], `still_named` in [[LINE-28]], `still_states` in [[STATES-22]], `starts_empty` in [[PORT-07]], `pool_kinds` und `from_a_hole` in [[64-collections]], `bounded_lists`, `one_way`, `not_known`, `alternatives`, `may_put_there`, `only_holes` und `typed_from_beside` in [[66-gpu]], `taken_as_written` in [[54-types]], `audio_type` in [[86-devices]], `not_chosen`, `only_written` und `naming_holes` in [[52-defop]], `size_lacks` in [[67-rasters]], `size_shown`, `givens` und `failing` in [[88-failure]], `stands_in` in [[INCR-18]]"
 ---
 # FIND-17 Was ein Loch noch heilen kann
 
@@ -36,6 +36,42 @@ Steht dort `(send 0.5 -> p)`, ist `p` ein `Float`, und mit ihm die `1` am Leser.
 ```fuga clean open=signatures unfinished=1
 _
 (* 0.5 (port main p :init 1))
+```
+
+Umgekehrt kann dort noch einer lesen, was ein `send` schickt, und damit sagen, wovon die Liste eine ist ([[PORT-34]]):
+
+```fuga clean value=_ effects=[]->p unfinished=2
+(send [] -> p)
+(+ 1 _)
+```
+
+```fuga finding=E-TYP-01@1 unfinished=1
+(+ (count []) _)
+```
+
+Was eine Zahl im Text ist, sagt aber kein Leser. Auch ein Halt bleibt stehen:
+
+```fuga finding=E-TYP-12@1 unfinished=2
+(send (mix 1 2 0.5) -> p)
+(send _ -> q)
+```
+
+```fuga clean open=signatures unfinished=3
+(send 1 -> p)
+(send (+ 1.0 (port main p :init 1.0)) -> q)
+(send _ -> r)
+```
+
+Wo nur eine Zahl im Text stehen darf und am Kopf eines Aufrufs liest niemand etwas ([[HOLE-03]]):
+
+```fuga finding=E-TYP-01@1 unfinished=2
+(send [] -> p)
+(let [xs (history 1 :depth _)] 1)
+```
+
+```fuga finding=E-TYP-01@1 unfinished=2
+(send [] -> p)
+(_ 2)
 ```
 
 Ein Eingang ohne `:from` liest, was die Show schickt ([[SRC-08]]); mit dem Loch in `main` hat er nichts zu tun:
@@ -249,6 +285,66 @@ Wer `summe` einmal ruft, kann ihr eine `Seq` geben, etwa `(summe (bounded [1.0 2
 _
 ```
 
+Ebenso eine Funktion, die ein Operator als Parameter bekommt; im Loch kann `(f xs)` stehen, auch wo er sie weitergibt:
+
+```fuga clean value=_ unfinished=1
+(defop aussen [(f (Fn [(List Int)] Int)) (xs (List Int))] -> Int _)
+(let [w (range 2)]
+  (generate (vox 2 1 1) (fn [p] (aussen (fn [q] (sum q)) w))))
+```
+
+```fuga clean value=_ unfinished=1
+(defop innen [(f (Fn [(List Int)] Int)) (xs (List Int))] -> Int _)
+(defop aussen [(f (Fn [(List Int)] Int)) (xs (List Int))] -> Int (innen f xs))
+(let [w (range 2)]
+  (generate (vox 2 1 1) (fn [p] (aussen (fn [q] (sum q)) w))))
+```
+
+```fuga finding=E-GPU-04@3 unfinished=4
+(defop aussen [(f (Fn [(List Int)] Int)) (xs (List Int))] -> Int 1)
+(let [w (range 2)]
+  (generate (vox 2 1 1) (fn [p] (+ (aussen (fn [q] (sum q)) w)
+                                   _))))
+```
+
+Hat die Funktion dort einen Namen, kann das Loch sie selbst rufen, etwa mit `(h (range 2))`:
+
+```fuga clean value=_ unfinished=3
+(defop aussen [(f (Fn [(List Int)] Int)) (n Int)] -> Int n)
+(generate (vox 2 1 1) (fn [p] (let [h (fn [q] (sum q))] (+ (aussen h 1)
+                                                           _))))
+```
+
+```fuga clean value=2x1x1[2;2]
+(defop aussen [(f (Fn [(List Int)] Int)) (n Int)] -> Int n)
+(generate (vox 2 1 1) (fn [p] (let [h (fn [q] (sum q))] (+ (aussen h 1)
+                                                           (h (range 2))))))
+```
+
+Um das `fn` für `generate` kann ein `let` stehen, auch in einer Funktion, die es gibt. Was der `let` bindet, rechnet die CPU, wenn im Loch ein `fn` steht:
+
+```fuga clean value=_ unfinished=2
+(generate (pixels 2 1) (let [xs (append [1.0] [2.0]) k (sum xs)]
+  _))
+```
+
+```fuga clean value=2x1[3.0;3.0]
+(generate (pixels 2 1) (let [xs (append [1.0] [2.0]) k (sum xs)]
+  (fn [p] k)))
+```
+
+```fuga clean value=_ unfinished=2
+(generate (pixels 2 1) (let [xs (append [1.0] [2.0]) k (sum xs)
+                             f _]
+  (f k)))
+```
+
+```fuga clean value=_ unfinished=2
+(let [mk (fn [n] (let [xs (append [1.0] [2.0]) k (sum xs)]
+    _))]
+  (generate (pixels 2 1) (mk 1)))
+```
+
 Am Kopf eines Aufrufs kann `bounded` stehen, und dann ist die Liste im GPU-Körper richtig ([[GPU-42]]):
 
 ```fuga clean value=_ unfinished=2 size=2x1
@@ -335,6 +431,12 @@ Zustand kann auch in einem Körper liegen, den der `for-each` ruft, und wo ein L
 (for-each [x [1 2] :key x] (g x))
 ```
 
+```fuga clean value=_ unfinished=1
+(defop g [(x Int)] -> Int _)
+(let [h g]
+  (for-each [x [1 2] :key x] (h x)))
+```
+
 ```fuga clean value=4 unfinished=2
 (defop paare [(k Int)] -> Int (count (for-each [x [1 2] :key x] [x k])))
 (defop auch [] -> Int _)
@@ -344,6 +446,12 @@ Zustand kann auch in einem Körper liegen, den der `for-each` ruft, und wo ein L
 ```fuga clean value=_ unfinished=1
 (let [f (fn [k] _)]
   (for-each [x [1 2] :key x] (f x)))
+```
+
+```fuga clean value=_ unfinished=1
+(let [f (fn [k] _)
+      g f]
+  (for-each [x [1 2] :key x] (g x)))
 ```
 
 ```fuga clean value=_ unfinished=2
@@ -514,4 +622,42 @@ Was ein Operator bekommt, der noch nicht dasteht, muss nicht in den GPU-Körper 
 
 ```fuga clean value=_ unfinished=1 size=2x1
 (generate (rel 1.0) (_ [1 2]))
+```
+
+Umgekehrt kann hier mit einer `Int` im Loch die Instanz gemeint sein, die `g` in ihrem GPU-Körper ruft. Dann ist `(count ps)` dort eine `Int` wie die 0 ([[GPU-79]]):
+
+```fuga clean value=_ unfinished=3
+(definterface Malt [t] (mal [(x t) (g (Fn [Bool] Int))] -> (Volume Int)))
+(instance Malt Int (mal [x g] (generate (vox 2 1 1) (fn [p] (g true)))))
+(let [ps (pool Int :capacity 2)] (mal _ (fn [x] (if x (count ps) 0))))
+```
+
+```fuga clean value=_ unfinished=4
+(definterface Malt [t] (mal [(x t) (g (Fn [Bool] Int))] -> (Volume Int)))
+(instance Malt Int (mal [x g] (generate (vox 2 1 1) (fn [p] (g true)))))
+(let [ps (pool Int :capacity 2) z mal]
+  (z _ (fn [x] (if x (count ps) 0))))
+```
+
+Ruft sie keine Instanz dort, bleibt `(count ps)` ein Wert der GPU:
+
+```fuga finding=E-TYP-09@4 unfinished=4
+(definterface Malt [t] (mal [(x t) (g (Fn [Bool] Int))] -> Int))
+(instance Malt Int (mal [x g] (g true)))
+(instance Malt Float (mal [x g] (g false)))
+(let [ps (pool Int :capacity 2)] (mal _ (fn [x] (if x (count ps) 0))))
+```
+
+```fuga finding=E-TYP-09@4 unfinished=4
+(definterface Malt [t] (mal [(x t) (f (Fn [Bool] Int)) (g (Fn [Bool] Int))] -> (Volume Int)))
+(instance Malt Int (mal [x f g] (let [n (g true)] (generate (vox 2 1 1) (fn [p] (f true))))))
+(let [ps (pool Int :capacity 2)]
+  (mal _ (fn [x] 1) (fn [x] (if x (count ps) 0))))
+```
+
+```fuga clean value=_ unfinished=4
+(definterface Malt [t] (mal [(x t) (g (Fn [Bool] Int))] -> (Volume Int)))
+(instance Malt Int (mal [x g] (malt g)))
+(defop malt [(g (Fn [Bool] Int))] -> (Volume Int) (generate (vox 2 1 1) (fn [p] (g true))))
+(let [ps (pool Int :capacity 2)] (mal _ (fn [x] (if x (count ps) 0))))
 ```
