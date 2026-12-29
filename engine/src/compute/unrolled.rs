@@ -10,7 +10,6 @@
 use std::rc::Rc;
 
 use super::cells::{Cells, Element, ElementKey};
-use super::collections::empty_lists;
 use super::each::keys_of;
 use super::held::{Agree, Held, What};
 use super::kernel::{At, Builder, NO_KERNEL};
@@ -18,7 +17,7 @@ use super::loops::function_of;
 use super::pooled::State;
 use super::samples::{Lies, NOT_NOW};
 use crate::collection::Operation;
-use crate::column::{Column, Data};
+use crate::column::Data;
 use crate::kernel::{Scalar, Step};
 use crate::library::Head;
 use crate::op::Op;
@@ -26,6 +25,8 @@ use crate::reading::Edge;
 
 /// How many elements a list has at most that is written out.
 pub(super) const MOST_ITEMS: usize = 64;
+/// The same in a tick of `main` for one whose elements the program writes down itself: no block computes them.
+const MOST_WRITTEN: usize = 1 << 12;
 
 /// A list of which each element is there by itself.
 pub(super) struct Items {
@@ -116,13 +117,33 @@ fn items_of(held: &Held) -> Result<Option<Rc<Items>>, &'static str> {
     }
 }
 
+/// The same of a list over whose elements something goes that is written out for each of them.
+fn short_items_of(held: &Held) -> Result<Option<Rc<Items>>, &'static str> {
+    match items_of(held)? {
+        Some(items) if items.elements.len() > MOST_ITEMS => Err(NO_KERNEL),
+        items => Ok(items),
+    }
+}
+
 impl<'t> Builder<'_, 't, '_, '_> {
     /// A list of these elements. Whoever goes over it needs all that they compute, as on the CPU.
     pub(super) fn items(&mut self, elements: Vec<Held>) -> Result<Held, &'static str> {
-        self.more_parts(1 + elements.len())?;
         if elements.len() > MOST_ITEMS {
             return Err(NO_KERNEL);
         }
+        self.list_of(elements)
+    }
+
+    /// The same where the program writes each of them down.
+    pub(super) fn written_items(&mut self, elements: Vec<Held>) -> Result<Held, &'static str> {
+        if elements.len() > MOST_WRITTEN || !self.is_of_a_tick() {
+            return self.items(elements);
+        }
+        self.list_of(elements)
+    }
+
+    fn list_of(&mut self, elements: Vec<Held>) -> Result<Held, &'static str> {
+        self.more_parts(1 + elements.len())?;
         let steps: Vec<usize> = elements.iter().filter_map(|of| of.step).collect();
         self.with(What::Items(Rc::new(Items { elements })).into(), steps)
     }
@@ -197,7 +218,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
     ) -> Result<Option<Held>, &'static str> {
         let mut all = Vec::new();
         for list in lists {
-            match items_of(list)? {
+            match short_items_of(list)? {
                 Some(list) => all.push(list),
                 None => return Ok(Some(What::Unknown.into())),
             }
@@ -462,7 +483,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 self.items(all).map(Some)
             }
             (Operation::Filter, [list, keep]) => {
-                let list = items_of(list)?.ok_or(NO_KERNEL)?;
+                let list = short_items_of(list)?.ok_or(NO_KERNEL)?;
                 let keep = function_of(keep)?.ok_or(NO_KERNEL)?;
                 let mut waits = Vec::new();
                 for element in &list.elements {
@@ -474,7 +495,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 Ok(None)
             }
             (Operation::Fold, [first, list, step]) => {
-                let list = items_of(list)?.ok_or(NO_KERNEL)?;
+                let list = short_items_of(list)?.ok_or(NO_KERNEL)?;
                 let rest = list.elements.iter().rev().cloned().collect();
                 self.fold_over(at, first.clone(), rest, step)
             }
@@ -623,7 +644,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         at: &Held,
         edge: Option<Edge>,
     ) -> Result<Option<(Held, usize)>, &'static str> {
-        let list = items_of(list)?.ok_or(NO_KERNEL)?;
+        let list = short_items_of(list)?.ok_or(NO_KERNEL)?;
         let Some((last, others)) = list.elements.split_last() else {
             return Ok(None);
         };
@@ -674,7 +695,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
 
     /// Whether an element of the list equals this value (DATA-34).
     pub(super) fn is_an_item(&mut self, list: &Held, wanted: &Held) -> Result<Held, &'static str> {
-        let list = items_of(list)?.ok_or(NO_KERNEL)?;
+        let list = short_items_of(list)?.ok_or(NO_KERNEL)?;
         let mut any = self.push(Step::Literal(Scalar::Bool(false)))?;
         for element in &list.elements {
             let is_it = self.agree(element, wanted, Agree::Equal)?;
@@ -683,18 +704,4 @@ impl<'t> Builder<'_, 't, '_, '_> {
         }
         Ok(Held::of_step(any))
     }
-}
-
-/// The list of these values, each a column of one lane.
-pub(super) fn list_of_these(elements: &[Data]) -> Data {
-    if elements.is_empty() {
-        let Column { data, .. } = empty_lists([true].into());
-        return data;
-    }
-    let pieces: Vec<_> = elements.iter().map(|of| (of, 0, 1)).collect();
-    let many = elements.len();
-    Data::List(crate::column::Lists::of_lengths(
-        [many],
-        Data::joined(&pieces),
-    ))
 }

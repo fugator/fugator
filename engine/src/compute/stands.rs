@@ -298,7 +298,8 @@ impl Walk<'_, '_, '_> {
         }
     }
 
-    /// Notes that something has no value on which what the walk computes now hangs: that does not stand.
+    /// Notes that what the walk computes now hangs on something that has no value, or that moves and was computed ahead:
+    /// that does not stand.
     pub(super) fn hangs_on_what_lacks(&self) {
         self.hangs_on(self.opens.now(), None);
     }

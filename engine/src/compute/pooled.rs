@@ -1024,7 +1024,9 @@ impl<'t> Builder<'_, 't, '_, '_> {
         for ((body, around), node) in around {
             match self.walk.scoped.roles[around] {
                 Role::ResetWhen { condition, .. } if node != condition => {
-                    resets.push(self.number(&self.given((body, condition)))?);
+                    // A tick may look at something in it, and not at the form itself.
+                    let condition = self.held((body, condition)).ok_or(NO_KERNEL)?;
+                    resets.push(self.number(&condition)?);
                 }
                 Role::Branch { pattern, .. } if node != pattern => {
                     let form = self.walk.tree.around(around).expect("it is in a match");

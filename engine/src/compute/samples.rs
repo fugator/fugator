@@ -17,6 +17,7 @@ use std::sync::Arc;
 
 use super::ahead::{Ahead, Beside};
 use super::cells::{Branch, Cells, ElementKey, Key, off};
+use super::collections::empty_lists;
 use super::effect::Place;
 use super::held::{Held, What};
 use super::identity::before_the_salts;
@@ -27,10 +28,10 @@ use super::outside::Type;
 use super::pooled::{After, Elements, Notes, OUTSIDE_ALL, State, Wrote};
 use super::renew::OUTERMOST;
 use super::small::{Code, Small, bits_of, go, kind_of, scalar, small_of};
-use super::unrolled::{Keyed, MOST_ITEMS, list_of_these};
+use super::unrolled::{Keyed, MOST_ITEMS};
 use super::{Task, Walk};
 use crate::check::{Typed, Unfinished};
-use crate::column::{Column, Data, Names, named_as};
+use crate::column::{Column, Data, Lists, Names, named_as};
 use crate::effect::Goal;
 use crate::island::SECOND;
 use crate::kernel::{Kind, Need, Scalar, Step};
@@ -60,7 +61,7 @@ pub(super) const NOT_NOW: &str = "no kernel for this sample";
 const MOST_SHORT: u32 = 6;
 
 /// What a sample reads anew.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Feed {
     /// Whether the cell at this place holds a value.
     Holds(At),
@@ -90,7 +91,7 @@ pub(super) enum Feed {
 
 /// The source of an `audio`, by its number, and the `audio` itself where the time counts from an event on (FILE-17), else
 /// from the start of the show.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Plays {
     of: usize,
     on: Option<At>,
@@ -101,6 +102,8 @@ pub(super) struct Plays {
 pub(super) struct Fed {
     /// Of the rasters from outside, each of one texel, those that stand for something of the sample.
     feeds: BTreeMap<usize, Feed>,
+    /// The raster that stands for each of them.
+    rasters: BTreeMap<Feed, usize>,
     /// The `send`s: the place, where it goes, its value, its mark and its parts.
     sends: Vec<(At, Goal, Held, usize, Vec<usize>)>,
     /// The readers of ports, by their numbers, and those of them that get nothing but numbers.
@@ -277,13 +280,13 @@ impl<'t> Builder<'_, 't, '_, '_> {
     /// What the sample reads of this, which it gives a value of now.
     pub(super) fn fed_by(&mut self, feed: Feed, now: Data) -> Result<usize, &'static str> {
         let fed = self.fed.as_ref().expect("it is one of a sample");
-        let there = fed.feeds.iter().find(|(_, of)| **of == feed);
-        let raster = match there {
-            Some((&raster, _)) => raster,
+        let raster = match fed.rasters.get(&feed) {
+            Some(&raster) => raster,
             None => self.row(now)?,
         };
         let fed = self.fed.as_mut().expect("it is one of a sample");
         fed.feeds.insert(raster, feed);
+        fed.rasters.insert(feed, raster);
         let round = std::mem::take(&mut self.round);
         let step = self.push(Step::Texel(raster));
         self.round = round;
@@ -701,6 +704,9 @@ struct OfAPulse {
     at: At,
     every: u64,
     phase: u32,
+    /// Whether it beats, which it does at this phase.
+    beats: u32,
+    first: u64,
     /// How many samples have counted.
     counted: u32,
 }
@@ -772,18 +778,50 @@ impl Made {
     }
 
     pub(super) fn data(&self, row: &[u32]) -> Data {
-        match self {
-            Made::Number(place, kind) => match scalar(row[*place as usize], *kind) {
-                Scalar::Int(x) => Data::Int(vec![x].into()),
-                Scalar::Float(x) => Data::Float(vec![x].into()),
-                Scalar::Bool(x) => Data::Bool(vec![x].into()),
-            },
-            Made::Record(names, fields) => {
-                Data::record(names, fields.iter().map(|of| of.data(row)).collect(), 1)
+        Made::column(&[self], row)
+    }
+
+    /// These values in a column, in a lane each. All of them are like the first one.
+    fn column(all: &[&Made], row: &[u32]) -> Data {
+        let of = |made: &Made| match made {
+            Made::Number(place, _) => row[*place as usize],
+            _ => unreachable!("one is a number and another one is none"),
+        };
+        match all[0] {
+            Made::Number(_, Kind::Int) => {
+                let numbers = all.iter().map(|made| of(made).cast_signed());
+                Data::Int(numbers.collect::<Vec<_>>().into())
             }
-            Made::List(elements) => {
-                let elements = elements.iter().map(|of| of.data(row));
-                list_of_these(&elements.collect::<Vec<_>>())
+            Made::Number(_, Kind::Float) => {
+                let numbers = all.iter().map(|made| f32::from_bits(of(made)));
+                Data::Float(numbers.collect::<Vec<_>>().into())
+            }
+            Made::Number(_, Kind::Bool) => {
+                let numbers = all.iter().map(|made| of(made) != 0);
+                Data::Bool(numbers.collect::<Vec<_>>().into())
+            }
+            Made::Record(names, fields) => {
+                let fields = (0..fields.len()).map(|k| {
+                    let of_each = all.iter().map(|made| match made {
+                        Made::Record(_, fields) => &fields[k],
+                        _ => unreachable!("one is a record and another one is none"),
+                    });
+                    Made::column(&of_each.collect::<Vec<_>>(), row)
+                });
+                Data::record(names, fields.collect(), all.len())
+            }
+            Made::List(_) => {
+                let lists = all.iter().map(|made| match made {
+                    Made::List(elements) => elements,
+                    _ => unreachable!("one is a list and another one is none"),
+                });
+                let elements: Vec<&Made> = lists.clone().flatten().collect();
+                if elements.is_empty() {
+                    let Column { data, .. } = empty_lists(vec![true; all.len()].into());
+                    return data;
+                }
+                let lengths: Vec<usize> = lists.map(Vec::len).collect();
+                Data::List(Lists::of_lengths(lengths, Made::column(&elements, row)))
             }
         }
     }
@@ -905,8 +943,16 @@ pub(crate) struct Way {
     sources: Vec<(usize, Option<Arc<Medium>>)>,
     /// In a tick of `main` the expressions, each with what it gives, and how many of the steps compute no more than that:
     /// the others say when something is needed.
-    given: Vec<(usize, Made)>,
+    given: Vec<Given>,
     values: usize,
+}
+
+/// An expression of `main` that a tick computes ahead.
+pub(super) struct Given {
+    pub(super) node: usize,
+    pub(super) made: Made,
+    /// Where the row says whether something needs it, if that is not so in every tick.
+    asked: Option<u32>,
 }
 
 /// What a node leaves for the next sample: where it lies, when, what it is, and where its parts stand.
@@ -923,6 +969,8 @@ struct Writer {
     behind: Vec<Small>,
     /// Which places of the row a sample leaves something in for the next one, and where it is copied to before.
     kept: BTreeMap<u32, Option<u32>>,
+    /// Where what it reads anew lies.
+    feeds: BTreeMap<Feed, u32>,
 }
 
 impl Writer {
@@ -1049,6 +1097,7 @@ impl Way {
             each: Vec::new(),
             behind: Vec::new(),
             kept: BTreeMap::new(),
+            feeds: BTreeMap::new(),
         };
         let mut feeds: Vec<(Feed, u32, Kind)> = Vec::new();
         // Of each step where its number lies, of which kind it is, and whether it is the same in all samples.
@@ -1072,11 +1121,11 @@ impl Way {
                     match fed.feeds.get(raster) {
                         None => (writer.place(bits_of(value)), kind_of(value), true),
                         Some(feed) => {
-                            let there = feeds.iter().find(|(of, ..)| of == feed);
-                            let place = match there {
-                                Some(&(_, place, _)) => place,
+                            let place = match writer.feeds.get(feed) {
+                                Some(&place) => place,
                                 None => {
                                     let place = writer.lasting(0);
+                                    writer.feeds.insert(*feed, place);
                                     feeds.push((*feed, place, kind_of(value)));
                                     place
                                 }
@@ -1173,7 +1222,9 @@ impl Way {
             };
             if let Wrote::Given(held, _) = &of.what {
                 let made = Made::of(held, &mut parts.into_iter()).ok_or(NO_KERNEL)?;
-                way.given.push((of.at.1, made));
+                let node = of.at.1;
+                let asked = writer.feeds.get(&Feed::IsAsked(node)).copied();
+                way.given.push(Given { node, made, asked });
                 continue;
             }
             // A `send` reads the row before the sample leaves anything.
@@ -1232,10 +1283,11 @@ impl Way {
 
     /// Finds the place of a feed, or makes one where no step reads it.
     fn fed(&mut self, feed: Feed, kind: Kind, writer: &mut Writer) -> u32 {
-        match self.feeds.iter().find(|(of, ..)| *of == feed) {
-            Some(&(_, place, _)) => place,
+        match writer.feeds.get(&feed) {
+            Some(&place) => place,
             None => {
                 let place = writer.lasting(0);
+                writer.feeds.insert(feed, place);
                 self.feeds.push((feed, place, kind));
                 place
             }
@@ -1251,6 +1303,7 @@ impl Way {
     ) -> Result<(), &'static str> {
         let mut resets = Vec::new();
         let mut updates: Vec<Update> = Vec::new();
+        let mut cells = BTreeSet::new();
         for (at, when, wrote, parts) in what {
             let is_no_state = matches!(
                 wrote,
@@ -1271,13 +1324,12 @@ impl Way {
                     resets.push((at.0, nodes, when, fired));
                 }
                 Wrote::Cell(held, _) => {
-                    if self.cells.iter().any(|of| of.at == at) {
+                    if !cells.insert(at) {
                         return Err(NO_KERNEL);
                     }
                     let holds = self.fed(Feed::Holds(at), Kind::Bool, writer);
-                    let read = self.feeds.iter();
-                    let read = read.filter(|(of, ..)| matches!(of, Feed::Part(of, _) if *of == at));
-                    let read = read.count();
+                    let more = Feed::Part(at, parts.len())..=Feed::Part(at, usize::MAX);
+                    let reads_more = writer.feeds.range(more).next().is_some();
                     let mut lies = parts.iter().copied();
                     let made = Made::of(&held, &mut lies).ok_or(NO_KERNEL)?;
                     let mut lengths = Vec::new();
@@ -1287,7 +1339,7 @@ impl Way {
                         // The next sample has other elements.
                         return Err(NOT_NOW);
                     }
-                    if read > parts.len() {
+                    if reads_more {
                         return Err(NO_KERNEL);
                     }
                     let mut lies = Vec::new();
@@ -1332,15 +1384,15 @@ impl Way {
                     });
                 }
                 Wrote::Pulse => {
-                    let read = self.feeds.iter().find_map(|&(feed, place, _)| match feed {
-                        Feed::Beats(of, every, first) if of == at => Some((every, first, place)),
-                        _ => None,
-                    });
-                    let (every, first, beats) = read.ok_or(NO_KERNEL)?;
+                    let all = Feed::Beats(at, 0, 0)..=Feed::Beats(at, u64::MAX, u64::MAX);
+                    let read = writer.feeds.range(all).next();
+                    let Some((&Feed::Beats(_, every, begins), &beats)) = read else {
+                        return Err(NO_KERNEL);
+                    };
                     let [phase, counted] = [0; 2].map(|of| writer.lasting(of));
                     let one = writer.place(1);
                     let all = u32::try_from(every).map_err(|_| NO_KERNEL)?;
-                    let [all, first] = [all, first as u32].map(|of| writer.place(of));
+                    let [all, first] = [all, begins as u32].map(|of| writer.place(of));
                     updates.push(Box::new(move |writer| {
                         let next = writer.place(0);
                         writer.behind(Code::AddInt, [phase, one, 0], next);
@@ -1354,6 +1406,8 @@ impl Way {
                         at,
                         every,
                         phase,
+                        beats,
+                        first: begins,
                         counted,
                     });
                 }
@@ -1866,7 +1920,8 @@ impl Walk<'_, '_, '_> {
                 Feed::Salts(site) => before_the_salts(site, self.turn.since)
                     .int()
                     .cast_unsigned(),
-                Feed::IsAsked(_) => 0,
+                // So the row says whether each number that may come to a cell is finite.
+                Feed::IsAsked(_) => 1,
                 // These the pulses say, the sources and the number of the sample.
                 Feed::Beats(..) | Feed::Plays(..) => 0,
                 // One that is not there is over (FILE-16).
@@ -1880,12 +1935,7 @@ impl Walk<'_, '_, '_> {
             });
             let phase = count.unwrap_or(&0) % of.every;
             row[of.phase as usize] = phase as u32;
-            let beats = way.feeds.iter().find_map(|&(feed, to, _)| match feed {
-                Feed::Beats(at, _, first) if at == of.at => Some((to, first)),
-                _ => None,
-            });
-            let (to, first) = beats?;
-            row[to as usize] = (phase == first).into();
+            row[of.beats as usize] = (phase == of.first).into();
         }
         Some(row)
     }
@@ -2034,22 +2084,19 @@ impl Way {
         self.finite.iter().all(is_finite)
     }
 
-    /// What it leaves for the next tick, once the walk has asked for all that it needs.
-    pub(super) fn ends(&self, row: &mut Row) {
-        if self.asks().any(|(_, place)| row[place as usize] != 0) {
+    /// What it leaves for the next tick, once the walk has asked for all that it needs: these of what it gives.
+    pub(super) fn ends(&self, row: &mut Row, asked: &[bool]) {
+        let mut is_less = false;
+        for (of, &is_asked) in self.given.iter().zip(asked) {
+            if let Some(place) = of.asked.filter(|_| !is_asked) {
+                row[place as usize] = 0;
+                is_less = true;
+            }
+        }
+        if is_less {
             go::<1>(&self.steps[self.values..], row.as_chunks_mut().0);
         }
         go::<1>(&self.behind, row.as_chunks_mut().0);
-    }
-
-    /// The expressions that it computes though nothing may need them, each with where the walk says that something does.
-    pub(super) fn asks(&self) -> impl Iterator<Item = (usize, u32)> {
-        self.feeds
-            .iter()
-            .filter_map(|&(feed, place, _)| match feed {
-                Feed::IsAsked(node) => Some((node, place)),
-                _ => None,
-            })
     }
 
     /// What it reads that the walk computes for it.
@@ -2061,7 +2108,7 @@ impl Way {
     }
 
     /// The expressions whose values it gives.
-    pub(super) fn given(&self) -> &[(usize, Made)] {
+    pub(super) fn given(&self) -> &[Given] {
         &self.given
     }
 

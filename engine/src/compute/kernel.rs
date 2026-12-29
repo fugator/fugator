@@ -1002,6 +1002,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 continue;
             }
             self.round = self.bodies[at.0].round;
+            self.begins_in_a_tick(at);
             let mut before = self.before(at);
             self.more_parts(1 + before.len())?;
             before.retain(|&at| self.held(at).is_none());
@@ -1011,13 +1012,14 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 let held = self.marked(at, held)?;
                 let held = self.in_its_format(at, held)?;
                 self.bodies[at.0].held.insert(at.1, held);
+                self.ends_in_a_tick(at)?;
                 todo.pop();
             }
         }
         Ok(())
     }
 
-    fn held(&self, (body, node): At) -> Option<Held> {
+    pub(super) fn held(&self, (body, node): At) -> Option<Held> {
         self.bodies[body].held.get(&node).cloned()
     }
 
@@ -1480,7 +1482,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             }
             Role::List(items) if self.fed.is_some() => {
                 let items = items.iter().map(|&item| self.given((body, item)));
-                self.items(items.collect())?
+                self.written_items(items.collect())?
             }
             Role::Empty(_) if self.fed.is_some() => self.items(Vec::new())?,
             Role::Is { value, case } => {

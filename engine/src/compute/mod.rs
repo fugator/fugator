@@ -155,7 +155,9 @@ use crate::port::{Owner, Post, Turn};
 use crate::read::{Item, Tree};
 use crate::reading::Reading;
 use crate::row::Row;
-use crate::scope::{Declared, Dimensions, OUTPUT_SIZE, RASTER_SIGNATURES, Role, Scoped, Target};
+use crate::scope::{
+    Declared, Dimensions, OUTPUT_SIZE, RASTER_SIGNATURES, Role, Scoped, Stay, Target,
+};
 use crate::stateful::Stateful;
 use crate::{Effect, Lack, Value};
 use cells::{ElementKey, Key};
@@ -599,6 +601,11 @@ impl<'t> Walk<'t, '_, '_> {
                 && at.0 == TOP
                 && let Some(column) = self.from_ahead(at)
             {
+                if self.typed.stays.of[at.1] == Stay::Moves {
+                    // Of which it is a part, that does not stand.
+                    self.opens.goes_on_in(part_of);
+                    self.hangs_on_what_lacks();
+                }
                 let frame = self.frames.get_mut(&TOP).expect("it computes");
                 frame.share(at.1, column);
                 todo.pop();
