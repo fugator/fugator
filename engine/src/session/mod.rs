@@ -556,8 +556,8 @@ mod tests {
             }
             Ok(())
         };
-        let outcome = of_versions(&[text], &[], given, &Recording::ticks(1), |of_all, _, _| {
-            of(of_all)
+        let outcome = of_versions(&[text], &[], given, &Recording::ticks(1), |block, _, _| {
+            of(block.versions)
         });
         assert!(outcome.is_ok(), "{text}\n{outcome:?}");
         computed
