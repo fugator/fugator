@@ -10,7 +10,7 @@ use super::Walk;
 use super::cells::Key;
 use super::lifted::one_of;
 use super::vertex::numbers;
-use crate::column::{Data, Extent, Names, Of, Raster};
+use crate::column::{Data, Extent, Identity, Names, Of, Raster};
 use crate::draw::{
     self, Band, Blend, Depths, FAR, FieldDrawn, Hit, Kind, MANY, MIDDLE, ONE, PROBES, Rays, Touched,
 };
@@ -150,6 +150,11 @@ impl Before {
         })
     }
 
+    /// The bits that all texels hold, where they hold the same.
+    fn of_all(&self) -> impl Iterator<Item = u32> {
+        self.holds().filter_map(|part| part.one())
+    }
+
     /// The names of the enum of its values.
     fn names(&self) -> &Arc<Names> {
         let names = match self.data() {
@@ -201,6 +206,46 @@ impl Holds<'_> {
             Holds::One(_) => None,
             Holds::Each(texels) => Some(*texels),
             Holds::Cases(cases) => Some(Slice::Int(cases)),
+        }
+    }
+}
+
+/// What a target held before anything was drawn, to tell whether another one holds the same.
+pub(super) struct Began {
+    size: Extent,
+    blend: Blend,
+    /// Of each field into which a value mixes, and of the depths.
+    before: Vec<Was>,
+}
+
+enum Was {
+    /// All texels these bits.
+    All(Vec<u32>),
+    Each(Identity),
+}
+
+impl Began {
+    pub(super) fn is_that_of(&self, target: &Target) -> bool {
+        let mut now = all_before(&target.fields, target.depths.as_ref());
+        (self.size, self.blend) == (target.size, target.blend)
+            && (self.before.iter()).all(|was| now.next().is_some_and(|now| was.is(now)))
+            && now.next().is_none()
+    }
+}
+
+impl Was {
+    fn new(before: &Before) -> Was {
+        match before {
+            Before::All(_) => Was::All(before.of_all().collect()),
+            Before::Each(raster) => Was::Each(raster.identity()),
+        }
+    }
+
+    fn is(&self, before: &Before) -> bool {
+        match (self, before) {
+            (Was::All(was), Before::All(_)) => before.of_all().eq(was.iter().copied()),
+            (Was::Each(was), Before::Each(raster)) => was.has_the_texels_of(raster),
+            _ => false,
         }
     }
 }
@@ -378,6 +423,26 @@ impl Target {
             before: before.flat_map(Before::holds).collect(),
             has_depths: self.depths.is_some(),
         }
+    }
+
+    /// The same, to tell later whether another target begins so; none where it has fields that nothing is drawn into.
+    pub(super) fn began(&self) -> Option<Began> {
+        let before = all_before(&self.fields, self.depths.as_ref());
+        self.kept.is_empty().then(|| Began {
+            size: self.size,
+            blend: self.blend,
+            before: before.map(Was::new).collect(),
+        })
+    }
+
+    /// How many plain values all its texels hold.
+    pub(super) fn values(&self) -> usize {
+        let fields = self.fields.iter().map(|field| match field.kind {
+            Kind::Vector(of) => of.count,
+            _ => 1,
+        });
+        let of_a_texel = fields.sum::<usize>() + usize::from(self.depths.is_some());
+        of_a_texel.saturating_mul(self.width * self.height)
     }
 
     /// The names of the fields into which a value mixes.
