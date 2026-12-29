@@ -541,6 +541,30 @@ mod tests {
         );
     }
 
+    /// Where a device is gone, each picture that lay there shows the one behind it. It keeps no more than that one, as a wall
+    /// puts one behind the other as long as the show goes on.
+    #[test]
+    fn a_picture_keeps_one_behind_it() {
+        #[derive(Debug)]
+        struct Gone;
+        impl Lies for Gone {
+            fn read(&self) -> Option<Vec<Vec<f32>>> {
+                None
+            }
+            fn as_any(&self) -> &dyn Any {
+                self
+            }
+        }
+        let first = Picture::of_light(vec![vec![0.5; 2]], (2, 1));
+        let second = Picture::lying(Arc::new(Gone), (2, 1)).behind(Some(&first));
+        let third = Picture::lying(Arc::new(Gone), (2, 1)).behind(Some(&second));
+        assert_eq!(
+            (second.light(), third.light()),
+            (first.light(), &[vec![0.0; 2]][..])
+        );
+        assert!(third.before.is_some_and(|of| of.before.is_none()));
+    }
+
     /// LIB-42: what is seen through is as bright in the file as the same colour that covers all.
     #[test]
     fn a_colour_lies_in_the_file_without_its_opacity() {

@@ -1,5 +1,6 @@
 //! A GPU that a program and windows have together.
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -20,7 +21,7 @@ const LONG: &str = "
     }";
 
 /// As long as someone waits for the work of a tick, others use the device: wgpu lets nobody bring a frame to a screen, nor
-/// destroy a buffer, while one waits.
+/// destroy a buffer, while one waits. Whoever has no time to wait gets to know that the work is not done.
 #[test]
 fn others_use_a_device_that_someone_waits_for() {
     let host = Host::now();
@@ -80,10 +81,11 @@ fn others_use_a_device_that_someone_waits_for() {
             drop(pass);
             let work = queue.submit([work.finish()]);
             let (begun, before) = (Instant::now(), used.load(Ordering::Relaxed));
+            let is_done = wait_for(&device, work.as_ref(), Duration::ZERO).is_ok();
             wait_for(&device, work.as_ref(), Duration::MAX).expect("it comes to its end");
-            let came = used.load(Ordering::Relaxed) - before;
-            if came > 3 || begun.elapsed() > Duration::from_secs(1) {
-                break came > 3;
+            let came_between = used.load(Ordering::Relaxed) - before > 3 && !is_done;
+            if came_between || begun.elapsed() > Duration::from_secs(1) {
+                break came_between;
             }
             passes *= 2;
         };
@@ -92,7 +94,8 @@ fn others_use_a_device_that_someone_waits_for() {
     });
 }
 
-/// A device can go while nobody asks it for anything. The next program finds that out and gets a new one.
+/// A device can go while nobody asks it for anything. The next program finds that out and gets a new one, from a new
+/// instance of wgpu.
 #[test]
 fn a_program_gets_no_device_that_is_gone() {
     let opened = || {
@@ -100,10 +103,12 @@ fn a_program_gets_no_device_that_is_gone() {
         first(host.adapters(), |gpu| host.opens(gpu), |_| {}).expect("this computer has a GPU")
     };
     let window = opened();
+    let host = Host::now();
     assert!(window.device == opened().device);
     window.device.destroy();
     let mut passed_over = Vec::new();
     let gpu = Gpu::best_to_show(|of| passed_over.push(of.to_string()));
     assert_eq!((gpu.err(), passed_over), (None, vec![]));
     assert!(window.is_lost() && window.device != opened().device);
+    assert!(!Arc::ptr_eq(&host, &Host::now()));
 }
