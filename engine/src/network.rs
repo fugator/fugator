@@ -824,7 +824,9 @@ impl Plan {
     /// Whether a device is there that belongs to the window, which has one of the kind or none.
     fn is_of_the_window(device: &Peripheral, what: &str, is_there: bool) -> Result<(), String> {
         let named = device.options.get(":device").map(String::as_str);
-        match named.filter(|named| *named != ":default") {
+        // It is the first of its kind (PLUG-04).
+        let is_the_first = |named: &str| Named::read(named) == Some(Named::Number(Some(0)));
+        match named.filter(|named| *named != ":default" && !is_the_first(named)) {
             _ if !is_there => Err(format!(
                 "a {} is there where the program performs in a window; here the line `{} :back` says that it is there, \
                  and then lines say what it delivers",

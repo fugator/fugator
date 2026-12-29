@@ -44,14 +44,19 @@ impl Named {
         }
     }
 
-    /// Why there is none, for a person: these are there instead.
+    /// Why there is none, for a person: these are there instead, all of them and in the order in which a number counts them.
     pub fn is_none_of<N: AsRef<str>>(&self, names: impl IntoIterator<Item = N>) -> String {
         let names = names.into_iter().map(|name| format!("{:?}", name.as_ref()));
-        let mut names: Vec<String> = names.collect();
-        names.dedup();
-        let what = match self {
-            Named::By(_) => "name",
-            Named::Number(_) => "number",
+        let (what, names) = match self {
+            Named::By(_) => {
+                let mut names: Vec<String> = names.collect();
+                names.dedup();
+                ("name", names)
+            }
+            Named::Number(_) => {
+                let names = names.enumerate().map(|(k, name)| format!("{k} {name}"));
+                ("number", names.collect())
+            }
         };
         format!("there is none of this {what}, but {}", names.join(", "))
     }
@@ -86,5 +91,10 @@ mod tests {
         for word in ["K3", ":default", "_"] {
             assert_eq!(Named::read(word), None);
         }
+        // Whoever counts in what it says finds the number of each.
+        let says = Named::Number(Some(4)).is_none_of(["C920", "C920", "OBS"]);
+        assert!(says.ends_with(r#"0 "C920", 1 "C920", 2 "OBS""#), "{says}");
+        let says = Named::By("K3".to_string()).is_none_of(["C920", "C920", "OBS"]);
+        assert!(says.ends_with(r#"but "C920", "OBS""#), "{says}");
     }
 }

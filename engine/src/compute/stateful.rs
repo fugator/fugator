@@ -114,13 +114,14 @@ impl Walk<'_, '_, '_> {
             }
             Stateful::TimeScaled => {
                 let (by, length) = (floats(&given[0].data), self.length(instance, at.1));
-                let step = |lane: usize| time::stretched(length[lane], by[lane]);
-                let times = Data::ShowTime(on_from(before.as_ref(), (&ran, &active), step));
+                let later = |lane: usize, before| time::later(before, length[lane], by[lane]);
+                let times = Data::ShowTime(on_from(before.as_ref(), (&ran, &active), later));
                 (times.clone(), times)
             }
             Stateful::PulseRate => {
                 let (rate, length) = (floats(&given[0].data), self.length(instance, at.1));
-                let spans = on_from(before.as_ref(), (&ran, &active), |lane| length[lane]);
+                let later = |lane: usize, before| before + length[lane];
+                let spans = on_from(before.as_ref(), (&ran, &active), later);
                 let beats = lanes().map(|lane| {
                     let from = || spans[lane] - length[lane];
                     !ran[lane] || time::reaches_another(from(), spans[lane], rate[lane])
@@ -785,14 +786,15 @@ fn count(depth: i32) -> usize {
     usize::try_from(depth).expect("the checker passes no other depth")
 }
 
-/// What a cell counts in 128 bits, with the step of this tick where it has run before, and else none (STATE-34, STATE-48).
+/// What a cell counts in 128 bits: where it has run before, what is later than that by this tick, and else none (STATE-34,
+/// STATE-48).
 fn on_from(
     before: Option<&Data>,
     (ran, active): (&[bool], &[bool]),
-    step: impl Fn(usize) -> i128,
+    later: impl Fn(usize, i128) -> i128,
 ) -> Vec<i128> {
     let counted = |lane: usize| match before {
-        Some(before) if ran[lane] && active[lane] => times(before)[lane].saturating_add(step(lane)),
+        Some(before) if ran[lane] && active[lane] => later(lane, times(before)[lane]),
         _ => 0,
     };
     (0..active.len()).map(counted).collect()

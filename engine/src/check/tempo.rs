@@ -22,8 +22,10 @@ const CHANGING: [&str; 4] = ["control", "port", "fired?", "track"];
 /// The operators through which the number goes, beside `/` over a divisor (STATE-52).
 const PASSED_ON: [&str; 7] = ["+", "-", "*", "floor-int", "ceil-int", "round-int", "int"];
 
-/// To how many places, each with its calls, the engine follows these numbers and what stands beside them.
+/// To how many places, each with its calls, the engine follows these numbers and what stands beside them, and how many names
+/// and calls it looks at there.
 const MOST_PLACES: usize = 1 << 16;
+const MOST_LOOKS: usize = 1 << 20;
 
 /// The calls by which a value has gone into the bodies around it, from the outside in.
 type Calls = Vec<usize>;
@@ -37,8 +39,9 @@ struct Following<'s, 'a> {
     /// and a call or the bare name of a `defop`; all in reading order.
     changing: Vec<usize>,
     reaching: Vec<(usize, From)>,
-    /// How many more places it goes to.
-    left: usize,
+    /// How many more places it goes to, and how many more times it looks where a name or a call there has its value from.
+    places: usize,
+    looks: usize,
 }
 
 /// Where a node reads something from.
@@ -93,14 +96,25 @@ impl<'s, 'a> Following<'s, 'a> {
             program: Program::new(tree, scoped, meant),
             changing: nodes.filter(is_changing).collect(),
             reaching,
-            left: MOST_PLACES,
+            places: MOST_PLACES,
+            looks: MOST_LOOKS,
         }
     }
 
     /// Counts one more place.
     fn goes_on(&mut self) -> Result<(), &'static str> {
-        self.left = self.left.checked_sub(1).ok_or(LARGE)?;
+        self.places = self.places.checked_sub(1).ok_or(LARGE)?;
         Ok(())
+    }
+
+    /// Whether the body of this form is one of a `defop` or a `fn`, into which its calls take their values and out of which
+    /// they bring them (STATE-52). That of a method in an instance is none.
+    fn is_a_function(&self, form: usize) -> bool {
+        match self.scoped.roles[form] {
+            Role::Fn { .. } => true,
+            Role::Defop(defop) => !self.scoped.defops[defop].free,
+            _ => false,
+        }
     }
 
     /// The last of these calls that runs the body of this function, by its number.
@@ -137,8 +151,7 @@ impl<'s, 'a> Following<'s, 'a> {
                 if goes_through {
                     more.push((over, calls.clone()));
                 }
-                let is_a_body = matches!(self.scoped.roles[over], Role::Fn { .. } | Role::Defop(_));
-                if is_a_body && parts.last() == Some(&place) {
+                if self.is_a_function(over) && parts.last() == Some(&place) {
                     // What a call puts in comes out there alone.
                     match self.last_into(over, &calls) {
                         Some(last) => more.push((calls[last], calls[..last].to_vec())),
@@ -181,6 +194,7 @@ impl<'s, 'a> Following<'s, 'a> {
                     }
                     From::Operator(form) => vec![(form, self.inside(used, &calls))],
                 };
+                self.looks = self.looks.checked_sub(1 + values.len()).ok_or(LARGE)?;
                 for of in values {
                     if seen.insert(of.clone()) {
                         self.goes_on()?;
@@ -209,7 +223,7 @@ impl<'s, 'a> Following<'s, 'a> {
         let of = &self.scoped.bindings[binding];
         let form = of.form();
         let value = match &self.scoped.roles[form] {
-            Role::Fn { .. } | Role::Defop(_) => {
+            _ if self.is_a_function(form) => {
                 let params = self.scoped.params_of(form).iter();
                 let Some(number) = params.clone().position(|&param| param == of.name) else {
                     return Vec::new();

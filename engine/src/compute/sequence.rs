@@ -463,14 +463,11 @@ impl<'t> Walk<'t, '_, '_> {
         let value = match (what, self.waiting(visit.node), &visit.stays) {
             (Some(What::Waits), Some(waiting), None) => {
                 let stands = self.waits(place, running, &visit, waiting);
-                let is_unsaid = |of: usize| {
+                // Nobody can say when what comes behind it has its turn (FALLBACK-18). Where its time is known, one can.
+                let decides = waiting.limit.or(waiting.until);
+                if decides.is_some_and(|of| {
                     on(&stands).any(|lane| self.lack((visit.callee, of), lane).is_some())
-                };
-                if [waiting.until, waiting.limit]
-                    .into_iter()
-                    .flatten()
-                    .any(is_unsaid)
-                {
+                }) {
                     self.sends_nothing_of(at.1);
                 }
                 let unit = || Data::Unit(vec![(); lanes]);

@@ -1,6 +1,7 @@
 //! The cameras of this computer. One thread takes what a camera delivers, and another one lays the newest of it on the
 //! raster of the program, so that no picture waits for one before it.
 
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
@@ -179,12 +180,37 @@ fn says(problem: NokhwaError) -> String {
     problem.to_string()
 }
 
-/// Opens the first camera that the program means and that can be opened. On Linux one has a second entry, which gives no
-/// pictures.
+/// Opens the first camera that the program means and that can be opened.
 fn opened(named: Option<&Named>, wish: Wish) -> Result<(Device, String), String> {
     is_allowed()?;
-    let there = nokhwa::query(ApiBackend::Auto).map_err(says)?;
+    let mut there = nokhwa::query(ApiBackend::Auto).map_err(says)?;
+    if cfg!(target_os = "linux") {
+        there.retain(|camera| match camera.index() {
+            CameraIndex::Index(k) => gives_pictures(&format!("video{k}"), CLASS, KNOWN),
+            CameraIndex::String(_) => true,
+        });
+    }
     first(&meant(there, named)?, |camera| opens(camera, wish))
+}
+
+/// Where Linux lists its devices for video, and where `udev` writes down what it knows of each.
+const CLASS: &str = "/sys/class/video4linux";
+const KNOWN: &str = "/run/udev/data";
+
+/// Whether this device for video may give pictures: on Linux a camera has a second one that only says when it took them, and
+/// what packs or turns pictures is one, too. `udev` says of these that they can do nothing, `:`, and of one that gives or
+/// takes pictures `:capture:` or `:video_output:`; a camera that a program makes can be of both kinds. Where nobody says it,
+/// it counts.
+fn gives_pictures(name: &str, class: &str, known: &str) -> bool {
+    let number = std::fs::read_to_string(Path::new(class).join(name).join("dev"));
+    let says = number.and_then(|number| {
+        std::fs::read_to_string(Path::new(known).join(format!("c{}", number.trim())))
+    });
+    let says = says.unwrap_or_default();
+    let does = says
+        .lines()
+        .find_map(|line| line.strip_prefix("E:ID_V4L_CAPABILITIES="));
+    does.is_none_or(|does| does.split(':').any(|of| !of.is_empty()))
 }
 
 /// Whether the program may see: on macOS the system asks a person that.
@@ -392,6 +418,34 @@ mod tests {
     /// Red in the numbers of BT.601, with the room that a film leaves at both ends: its brightness and two differences.
     const RED: [u8; 3] = [81, 90, 240];
     const BLACK: [u8; 3] = [16, 128, 128];
+
+    /// PLUG-04: on Linux the second device that a camera has there is no camera.
+    #[test]
+    fn a_number_counts_what_gives_pictures() {
+        let folder = std::env::temp_dir().join(format!("fugator-{}-cameras", std::process::id()));
+        let [class, known] = ["class", "known"].map(|of| folder.join(of));
+        std::fs::create_dir_all(&known).unwrap();
+        let there = [
+            ("video0", Some(":capture:")),
+            ("video1", Some(":")),
+            ("video2", Some(":video_output:")),
+            ("video3", None),
+        ];
+        for (k, (name, does)) in there.into_iter().enumerate() {
+            std::fs::create_dir_all(class.join(name)).unwrap();
+            std::fs::write(class.join(name).join("dev"), format!("81:{k}\n")).unwrap();
+            if let Some(does) = does {
+                let says =
+                    format!("I:12\nE:ID_V4L_VERSION=2\nE:ID_V4L_CAPABILITIES={does}\nG:uaccess\n");
+                std::fs::write(known.join(format!("c81:{k}")), says).unwrap();
+            }
+        }
+        let [class, known] = [&class, &known].map(|of| of.to_str().unwrap());
+        let gives = ["video0", "video1", "video2", "video3", "video4"];
+        let gives = gives.map(|name| gives_pictures(name, class, known));
+        assert_eq!(gives, [true, false, true, true, true]);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
 
     fn is_near(texel: [f32; 4], to: [f32; 3]) -> bool {
         texel[3] == 1.0 && texel.iter().zip(to).all(|(a, b)| (a - b).abs() < 0.02)
