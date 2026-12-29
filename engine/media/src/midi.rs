@@ -526,7 +526,7 @@ impl Drop for Voices {
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
-    use std::rc::Rc;
+    use std::sync::Arc as Rc;
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
     use super::*;

@@ -6,8 +6,8 @@
 mod gpus;
 
 use std::any::Any;
-use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use fugator::kernel::{Computed, Device, Given, Kept, Kernel, Kind, Outside, Refusal, There};
 use fugator::{Outcome, Program, Recording, Size, Texels, run, run_on};
@@ -300,15 +300,15 @@ fn a_number_that_nobody_reads_still_stops_a_gpu() {
 
 /// Lets go of the GPU before it is asked once more than this, for a raster or for the texels of one.
 struct Goes {
-    gpu: Rc<RefCell<Gpu>>,
+    gpu: Arc<Mutex<Gpu>>,
     after: usize,
-    asked: Rc<Cell<usize>>,
+    asked: Arc<AtomicUsize>,
 }
 
 /// A raster of [`Goes`].
 #[derive(Debug)]
 struct Read {
-    there: Rc<dyn There>,
+    there: Arc<dyn There>,
     goes: Goes,
 }
 
@@ -320,17 +320,16 @@ impl std::fmt::Debug for Goes {
 
 impl Goes {
     fn is_asked(&self) {
-        if self.asked.get() == self.after {
-            self.gpu.borrow().destroy();
+        if self.asked.fetch_add(1, Ordering::Relaxed) == self.after {
+            self.gpu.lock().unwrap().destroy();
         }
-        self.asked.update(|asked| asked + 1);
     }
 
     fn too(&self) -> Goes {
         Goes {
-            gpu: Rc::clone(&self.gpu),
+            gpu: Arc::clone(&self.gpu),
             after: self.after,
-            asked: Rc::clone(&self.asked),
+            asked: Arc::clone(&self.asked),
         }
     }
 }
@@ -362,7 +361,7 @@ impl Device for Goes {
         outside: Outside<'_>,
     ) -> Result<Given, Refusal> {
         self.is_asked();
-        self.gpu.borrow_mut().texels(kernel, sides, outside)
+        self.gpu.lock().unwrap().texels(kernel, sides, outside)
     }
 
     fn keep(
@@ -372,11 +371,11 @@ impl Device for Goes {
         outside: Outside<'_>,
     ) -> Result<Kept, Refusal> {
         self.is_asked();
-        let mut kept = self.gpu.borrow_mut().keep(kernel, sides, outside)?;
+        let mut kept = self.gpu.lock().unwrap().keep(kernel, sides, outside)?;
         for of in &mut kept.texels {
             if let Computed::There(there) = of {
-                let (there, goes) = (Rc::clone(there), self.too());
-                *of = Computed::There(Rc::new(Read { there, goes }));
+                let (there, goes) = (Arc::clone(there), self.too());
+                *of = Computed::There(Arc::new(Read { there, goes }));
             }
         }
         Ok(kept)
@@ -396,12 +395,12 @@ fn a_gpu_that_goes_with_its_rasters_stops_the_program() {
     let asked_until = |after| {
         let gpu = Gpu::best(|_| {}).expect("this computer has a GPU, if only one made of software");
         let mut goes = Goes {
-            gpu: Rc::new(RefCell::new(gpu)),
+            gpu: Arc::new(Mutex::new(gpu)),
             after,
-            asked: Rc::default(),
+            asked: Arc::default(),
         };
         let outcome = run_on(&program, &recording, &mut goes);
-        (outcome, goes.asked.get())
+        (outcome, goes.asked.load(Ordering::Relaxed))
     };
     let (all, asked) = asked_until(usize::MAX);
     assert_eq!(all, whole);

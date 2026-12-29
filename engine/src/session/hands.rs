@@ -7,6 +7,9 @@ use std::thread::{Builder, Scope};
 /// What one of them is to do.
 type Work<'s> = Box<dyn FnOnce() + Send + 's>;
 
+/// How much memory it has at most for the calls within calls of a program: as much as the first thread of a program on Linux.
+const FOR_CALLS: usize = 8 << 20;
+
 /// Those of a run. Each comes once it is needed, and all go with this.
 pub(super) struct Hands<'s, 'e> {
     scope: &'s Scope<'s, 'e>,
@@ -35,7 +38,7 @@ impl<'s, 'e> Hands<'s, 'e> {
     fn has_another(&mut self) -> bool {
         let (hand, todo) = channel::<Work<'s>>();
         let does_all = move || todo.into_iter().for_each(|work| work());
-        let thread = Builder::new().spawn_scoped(self.scope, does_all);
+        let thread = (Builder::new().stack_size(FOR_CALLS)).spawn_scoped(self.scope, does_all);
         let is_there = thread.is_ok();
         if is_there {
             self.all.push(hand);

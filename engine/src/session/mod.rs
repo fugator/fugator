@@ -872,8 +872,8 @@ mod tests {
             let island = islands.find(|island| island.name != "main");
             let island = island.expect("it has one");
             for _ in 0..ticks {
-                let around = (&mut *post, &mut *lights, None);
-                let tick = turn(&versions[0], 0, island, around, By::of(None), false)?;
+                let around = (&mut *post, &mut *lights);
+                let tick = turn(&versions[0], 0, island, around, By::of(None))?;
                 computed.push(tick);
             }
             Ok(())
