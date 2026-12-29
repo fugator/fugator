@@ -456,19 +456,24 @@ there are now. To make a kernel takes about as long as the walk needs for 16 sam
 a kernel ends before that many samples, the walk computes as many before the next one, then twice as many and so on, up
 to eight times as many; so a cloud of grains in which one comes every few samples takes little longer than by the walk.
 
-**A tick at once.** What a tick of `main` or of any other island computes of numbers, `Bool`, records of them and lists of
-at most 64 of these becomes such a list of small steps, too, with the calls, the short loops and the cells in it
-(`src/compute/ahead.rs`). It is made in the second tick, and before the walk begins, each later tick goes over it once; the
-walk then finds the values and goes on with all that is no part of it, such as pictures, long lists, texts and effects.
-What the cells hold stays in the row from tick to tick and goes back to them only when something asks for it: a tick by the
-walk, a swap, what is kept for a restart. What stands ("What stands", below) is part of it only where computing it anew
-takes at most two thousand steps, for all of them together sixteen thousand; the others the walk looks at. The row holds
-for as long as the lists have the same lengths and the ports give values of the same kind. Where something is different, the
-walk computes the tick, and after a few such ticks a new list is made. Where a body has none, or a number that is not finite
-would go to a cell, the engine tries again later, after more and more ticks. For the limits of a tick these steps count
-where the walk takes a value over. Both ways give the same bits, and `Blocks::ahead` in `src/kernel.rs` turns it off, so
-that the two can be compared. The ticks that a start computes once more ("What goes on after a restart") go by the walk
-alone: to make such a list asks for more than they asked for then.
+**A tick at once.** What a tick of `main` or of any other island computes of numbers, `Bool`, records of them and
+lists of at most 64 of these becomes such a list of small steps, too, with the calls, the short loops and the cells in
+it (`src/compute/ahead.rs`). It is made in the second tick, and before the walk begins, each later tick goes over it
+once; the walk then finds the values and goes on with all that is no part of it, such as pictures, long lists, texts
+and effects. What the cells hold stays in the row from tick to tick and goes back to them only when something asks for
+it: a tick by the walk, a swap, what is kept for a restart. What stands ("What stands", below) is part of it only
+where computing it anew takes at most two thousand steps, for all of them together sixteen thousand; the others the
+walk looks at. The row holds for as long as the lists have the same lengths and the ports give values of the same
+kind. Where something is different, the walk computes the tick, and after a few such ticks a new list is made, a long
+one later than a short one. A longer list takes longer to make, all of it in one tick: about ten times as long as a
+tick of the walk. So bodies of elements, which the walk goes through once for all of them, are part of it only as far
+as all that is written out for them stays in bounds of the size of the program; the elements of a list in the elements
+of another are mostly the walk's. Where a body has none, or a number that is not finite would go to a cell, the engine
+tries again later, after more and more ticks. These steps do not count for the limits of a tick; the list has limits
+of its own, also for the rounds of its loops, and what goes beyond them the walk computes. Both ways give the same
+bits, and `Blocks::ahead` in `src/kernel.rs` turns it off, so that the two can be compared. The ticks that a start
+computes once more ("What goes on after a restart") go by the walk alone: to make such a list asks for more than they
+asked for then.
 
 **Little beside the arithmetic.** Under few lanes most of the time of the walk goes into what lies around a value, not into
 the value. A literal it reads from the text once. A name, a cell and an argument give their column on without a copy, and

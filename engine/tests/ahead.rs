@@ -127,6 +127,16 @@ const BODIES: &[&str] = &[
     "(sum (range (+ 90 (mod n 7)) :max 200))",
     "(sum (for-each [k (range 100)] (* (float k) (sin (float (+ k n))))))",
     "(max-of (filter (range 100) (fn [k] (= 0 (mod (+ k n) 7)))) :else 3)",
+    // Of a list whose length changes and that is too long to be written out a part is read.
+    "(first (for-each [k (range (+ n 64))] n))",
+    "(or-else (last (for-each [k (range (+ n 60))] (+ n k))) 0)",
+    "(let [xs (for-each [k (range (+ n 80))] (* k n))] (+ (sum xs) (or-else (first xs) 0) (count-up)))",
+    "(at (for-each [k (range (+ n 62))] (count-by k)) n)",
+    "(sum (take (for-each [k (range (+ n 62))] (+ n k)) 3))",
+    // Elements in elements: too many to be written out, and few.
+    "(sum (for-each [k (range 60)] (sum (for-each [j (range 60)] (count-by (+ j k))))))",
+    "(sum (for-each [k (range 5)] (sum (for-each [j (range 5)] (count-by (+ j k))))))",
+    "(fold (sum (for-each [k (range 60)] (count-by k))) (range 60) (fn [a i] (+ a (sum (for-each [j (range 60)] (mod (+ i j n) 7))))))",
     // COLL-77: a number that is not one among the others, first, last and between them.
     "(max-of (for-each [k (range 100)] (/ (float (mod (+ k n) 50)) 0.0)) :else 3.0)",
     "(min-of (for-each [k (range 100)] (if (= (mod k 9) (mod n 9)) (/ 0.0 0.0) (sin (float k)))) :else 3.0)",

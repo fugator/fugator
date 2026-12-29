@@ -32,11 +32,22 @@ use crate::time::Moment;
 /// How many ticks go by without another try at most after there was no way, as a power of two; and the same after one that
 /// did not fit any more.
 const LONGEST: u32 = 10;
+/// One has fitted for long if it did for so many times the ticks that go by before there is another.
+const FOR_LONG: u64 = 8;
 
 /// How many steps a tick computes anew at most for an expression that stands as long as nothing in it changes: to look
 /// whether something has takes the walk about as long. And how many for all of them together.
 const MOST_ANEW: u64 = 1 << 11;
 const MOST_ANEW_IN_ALL: u64 = 1 << 14;
+
+/// How many nodes a tick writes out at most in the bodies of elements, and how many more for each node of the program. The
+/// walk goes through such a body once for all elements, but to write it out takes about a microsecond for each node of
+/// each element, all in one tick.
+const MOST_WRITTEN_OUT: usize = 1 << 13;
+const WRITTEN_FOR_A_NODE: usize = 8;
+
+/// How many steps are made in the time that a tick can give for that on average.
+const STEPS_FOR_A_TICK: u64 = 64;
 
 /// After how many ticks what they have left comes to the cells at the latest, so that no count is too large for 32 bits.
 const MOST_OPEN: u32 = 1 << 20;
@@ -55,6 +66,9 @@ pub(super) struct Beside {
     /// How many of the steps so far lie in what moves, and how many in what may stand.
     moves: u64,
     anew: u64,
+    /// How many nodes are written out by now in the bodies of elements, and how many can be.
+    written: usize,
+    most_written: usize,
     /// The node at which it has found out last that there is no kernel.
     fails_at: Option<At>,
 }
@@ -67,8 +81,10 @@ pub(super) struct Ahead {
     from: u64,
     /// How often in a row there was none, or it had to be left alone.
     failed: u32,
-    /// How often there was another one before it, and for how many ticks it has not fitted by now.
+    /// How often there was another one shortly before it, for how many ticks it has fitted, and for how many in a row it
+    /// has not by now.
     before: u32,
+    hits: u64,
     misses: u64,
 }
 
@@ -231,8 +247,44 @@ impl Builder<'_, '_, '_, '_> {
         }
     }
 
+    /// So many bodies with this code come next, one for each element of a list that this node goes over.
+    pub(super) fn writes_out(
+        &mut self,
+        (body, _): At,
+        base: usize,
+        many: usize,
+    ) -> Result<(), &'static str> {
+        self.times = self.bodies[body].times.saturating_mul(many);
+        self.can_be_written_out(base, self.times)
+    }
+
+    /// Notes one with this code, if it is one of those or is called in them.
+    pub(super) fn is_written_out(&mut self, base: usize) -> Result<(), &'static str> {
+        if self.times == 1 {
+            return Ok(());
+        }
+        self.can_be_written_out(base, 1)?;
+        let nodes = self.walk.scoped.ends[base] - base;
+        if let Some(beside) = self.fed.as_mut().and_then(|fed| fed.beside.as_mut()) {
+            beside.written += nodes;
+        }
+        Ok(())
+    }
+
+    /// Whether a tick has room for so many of them.
+    fn can_be_written_out(&self, base: usize, many: usize) -> Result<(), &'static str> {
+        let nodes = self.walk.scoped.ends[base] - base;
+        match self.beside() {
+            Some(of) if of.written + nodes.saturating_mul(many) > of.most_written => Err(NO_KERNEL),
+            _ => Ok(()),
+        }
+    }
+
     /// Notes that there is no kernel because of this node.
-    pub(super) fn fails_in_a_tick(&mut self, at: At) {
+    pub(super) fn fails_in_a_tick(&mut self, (body, node): At) {
+        // One that stands for all elements of a list says the node that gives the list.
+        let nodes = self.walk.tree.nodes().len();
+        let at = (body, node.checked_sub(nodes).unwrap_or(node));
         if let Some(beside) = self.fed.as_mut().and_then(|fed| fed.beside.as_mut()) {
             beside.fails_at = Some(at);
         }
@@ -333,13 +385,19 @@ impl Walk<'_, '_, '_> {
         let Some((mut row, before)) = row else {
             self.cells.settle();
             ahead.misses += 1;
-            if ahead.misses >= 1 << ahead.before {
-                ahead.before = (ahead.before + 1).min(LONGEST);
-                (ahead.way, ahead.misses) = (None, 0);
+            let to_make_one = way.way.many_steps() / STEPS_FOR_A_TICK;
+            if ahead.misses >= to_make_one.max(1 << ahead.before) {
+                // One that was there for long says nothing about the next one.
+                ahead.before = match ahead.hits > FOR_LONG * ahead.misses {
+                    true => 0,
+                    false => (ahead.before + 1).min(LONGEST),
+                };
+                (ahead.way, ahead.hits, ahead.misses) = (None, 0, 0);
             }
             return Ok(());
         };
         ahead.misses = 0;
+        ahead.hits += 1;
         if !way.way.begins(&mut row) {
             // The steps have left nothing yet.
             let of = way;
@@ -555,6 +613,7 @@ impl Walk<'_, '_, '_> {
                 left: left.clone(),
                 of_the_time: Rc::clone(of_the_time),
                 without_loops,
+                most_written: MOST_WRITTEN_OUT + WRITTEN_FOR_A_NODE * self.tree.nodes().len(),
                 ..Beside::default()
             };
             let built = self.built(|builder| builder.kernel_of_a_tick(code, &all, beside()))?;
@@ -695,6 +754,7 @@ impl Builder<'_, '_, '_, '_> {
         let mut more = Vec::new();
         for &(node, is_needed) in all {
             let (from, made) = (self.steps.len(), self.made);
+            let written = self.beside().map_or(0, |of| of.written);
             let walked = self.walk_through((0, node));
             let is_there = walked.is_ok()
                 && self.needs.is_empty()
@@ -707,6 +767,8 @@ impl Builder<'_, '_, '_, '_> {
                 self.needs.clear();
                 self.readers.clear();
                 self.made = made;
+                let beside = self.fed.as_mut().and_then(|fed| fed.beside.as_mut());
+                beside.expect("it is one of a tick").written = written;
                 for node in self.what_fails(node, walked.err()) {
                     self.leave_to_the_walk(node);
                     more.push(node);
