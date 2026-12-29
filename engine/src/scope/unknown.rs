@@ -62,6 +62,10 @@ impl Walk<'_, '_> {
     }
 
     fn apart_beside(&mut self, node: usize, parts: &[(usize, Context)], own: &HashSet<&str>) {
+        // A word is no form.
+        if self.leaf(node).is_none() {
+            self.is_not_read(node);
+        }
         self.out.roles[node] = Role::Apart(parts.iter().map(|of| of.0).collect());
         let mut at = node;
         let mut has_a_hole = false;
@@ -105,6 +109,12 @@ impl Walk<'_, '_> {
         self.open_at(node, reason);
         self.out.roles[node] = Role::Apart(Vec::new());
         self.out.of_any_type.insert(node);
+    }
+
+    /// What the program computes there, its text does not say yet (FIND-12).
+    pub(super) fn is_not_read(&mut self, node: usize) {
+        let place = self.place(node);
+        self.out.effects.unread.push(place);
     }
 
     /// A form of the language that the engine lacks.

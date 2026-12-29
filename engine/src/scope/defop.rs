@@ -959,6 +959,8 @@ impl<'t, 'a> Walk<'t, 'a> {
                 | Meaning::Unread,
                 _,
             ) => {
+                let place = self.place(node);
+                self.out.effects.of_holes.push((place, word));
                 let args = children.get(1..).unwrap_or(&[]).to_vec();
                 self.children(node, &args, context);
                 let of = match meaning {

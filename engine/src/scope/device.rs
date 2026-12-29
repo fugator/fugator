@@ -1060,6 +1060,6 @@ fn option(pairs: &[(&str, usize)], word: &str) -> Option<usize> {
 }
 
 /// Whether the node is an `output`, whether or not it gives something to an output.
-pub(super) fn is_an_output(tree: &crate::read::Tree<'_>, node: usize, role: &Role) -> bool {
+pub(crate) fn is_an_output(tree: &crate::read::Tree<'_>, node: usize, role: &Role) -> bool {
     matches!(role, Role::Send { .. }) && head_of(tree, node) == Some("output")
 }

@@ -127,7 +127,7 @@ use record::Builder;
 pub(crate) use collections::{Kinds, kinds, sides_besides, sides_of_pools};
 pub(crate) use cond::Cases;
 pub(crate) use defop::{Declared, Defop};
-pub(crate) use device::{SOUND_TYPES, Status};
+pub(crate) use device::{SOUND_TYPES, Status, is_an_output};
 pub(crate) use draw::{Drawing, Draws, FIELDS_OF_A_CAMERA, Geometry, Says};
 pub(crate) use effect::top_of;
 pub(crate) use events::{Elsewhere, Shown};
@@ -833,6 +833,9 @@ pub(crate) struct Scoped {
     pub(crate) lacks_an_output: bool,
     /// The holes that may become an effect (FIND-17).
     pub(crate) may_act: Vec<usize>,
+    /// The same with each form that is not written as it must be, or that uses the name of a definition that is not: there it
+    /// is not settled either what the program computes (FIND-12).
+    pub(crate) unsettled: Vec<usize>,
     /// Whether the model reads an interface in another way than the rules say, so that it knows less of the types.
     pub(crate) misreads_an_interface: bool,
     /// The lines of the instances and of the `derive`s after which another module gives the same (MOD-50).
@@ -1841,6 +1844,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 unmeasured: Vec::new(),
                 lacks_an_output: false,
                 may_act: Vec::new(),
+                unsettled: Vec::new(),
                 misreads_an_interface: false,
                 given_in_two_modules: Vec::new(),
                 of_types: Vec::new(),

@@ -463,6 +463,22 @@ impl<'t, 'a> Walk<'t, 'a> {
         first.is_some_and(|of| of.node != of.top)
     }
 
+    /// The names of which the first operator that is defined under them is not written as it must be; where there is none, the
+    /// first record.
+    pub(super) fn unread_names(&self) -> HashSet<&'a str> {
+        let mut unread = HashMap::new();
+        for sort in [Sort::Operator, Sort::Record] {
+            for of in self.definitions.all.iter().filter(|of| of.sort == sort) {
+                let is_apart = matches!(self.out.roles[of.node], Role::Apart(_));
+                if let Some(name) = self.leaf(of.name) {
+                    unread.entry(name).or_insert(is_apart);
+                }
+            }
+        }
+        let unread = unread.into_iter().filter(|of| of.1);
+        unread.map(|(name, _)| name).collect()
+    }
+
     /// Whether the same names are like holes where these definitions are not met.
     pub(super) fn has_the_holes_without(&self, unmet: &HashSet<usize>) -> bool {
         self.names_like_holes(unmet) == self.definitions.holes

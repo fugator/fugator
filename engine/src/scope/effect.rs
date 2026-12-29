@@ -9,10 +9,13 @@
 //! `show` and `system` take ([`TARGETS`]), at `emit`, and at an effect where none may stand ([`PURITY`]).
 //! The findings of such a program hold: an error in it is still an error.
 
+use std::collections::HashSet;
+
 use super::device::is_an_output;
 use super::{Context, Given, Role, Step, Walk};
 use crate::collection::Operation;
 use crate::effect::{BUILT_IN, Goal, SIGNATURES, TARGETS, head_of};
+use crate::module;
 use crate::part::FAULT;
 use crate::read::Tree;
 
@@ -41,6 +44,10 @@ pub(super) struct Effects {
     pub(super) names: Vec<Place>,
     /// Each hole where an expression may stand.
     pub(super) holes: Vec<Place>,
+    /// Each form that is not written as it must be, or that nobody knows (FIND-12).
+    pub(super) unread: Vec<Place>,
+    /// Each call and each reading of the name of a definition that is like a hole, and that name.
+    pub(super) of_holes: Vec<(Place, usize)>,
     /// Each reader of an output of `main` that only a hole may bring: its line, and whether it has nothing before the
     /// first message.
     pub(super) to_come: Vec<(u32, bool)>,
@@ -121,6 +128,7 @@ impl Walk<'_, '_> {
         let Some((at, target, value)) = parts else {
             self.open_at(node, SIGNATURES);
             self.out.roles[node] = Role::Act;
+            self.out.effects.unread.push(place);
             return self.out.order.push(node);
         };
         self.out.effects.acts.push(place);
@@ -322,6 +330,16 @@ impl Walk<'_, '_> {
             }
         }
         // What may come into a hole of `main` (FIND-17).
+        let names = match effects.of_holes.is_empty() {
+            true => HashSet::new(),
+            false => self.unread_names(),
+        };
+        let name_of = |used: usize| module::without_fields(self.leaf(used).expect("a name"));
+        let of_unread = effects.of_holes.iter();
+        let of_unread = of_unread.filter(|&&(_, used)| names.contains(name_of(used)));
+        let unread = effects.unread.iter().chain(of_unread.map(|of| &of.0));
+        let unread = unread.filter(|of| codes(of).is_empty() && !self.is_a_head(of.node));
+        let unread: Vec<usize> = unread.map(|place| place.node).collect();
         let may_act = effects.holes.iter();
         let may_act = may_act.filter(|of| codes(of).is_empty() && !self.is_unwritten(of.node));
         let may_act: Vec<usize> = may_act.map(|place| place.node).collect();
@@ -348,8 +366,16 @@ impl Walk<'_, '_> {
                 output.may_come = false;
             }
         }
+        self.out.unsettled = may_act.iter().copied().chain(unread).collect();
         self.out.may_act = may_act;
         self.out.effects = effects;
+    }
+
+    /// Whether this stands at the head of a call: something there is no effect, but the operator (HOLE-03).
+    fn is_a_head(&self, node: usize) -> bool {
+        let call = self.tree.parent(node);
+        let call = call.filter(|&call| self.tree.head(call).is_some());
+        call.is_some_and(|call| self.tree.children(call)[0] == node)
     }
 
     /// For each node whether it lies in a delegate, also in one that is no `fn` (COLL-30, RASTER-14), or in

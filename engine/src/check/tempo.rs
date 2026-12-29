@@ -133,8 +133,10 @@ impl<'s, 'a> Following<'s, 'a> {
         let is_timed = |&node: &usize| match scoped.roles[node] {
             Role::Moment(Moment::TickDt | Moment::TickRate) => true,
             Role::Name(_) => false,
-            // No leaf but a hole can still become one.
-            _ if tree.is_blank(node) => true,
+            // No leaf but a hole can still become one, and a `_` that binds nothing is none (LET-09).
+            _ if tree.is_blank(node) => {
+                scoped.blanks.contains(&node) || scoped.blank_fields.contains(&node)
+            }
             _ => match tree.leaf(node) {
                 None => is_apart(node),
                 Some(name) => unread.contains_key(name) && !bound.contains(&node),
