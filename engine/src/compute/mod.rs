@@ -79,7 +79,6 @@ mod elements;
 mod fade;
 mod fading;
 mod failing;
-mod formula;
 mod fragment;
 mod function;
 mod generic;
@@ -166,7 +165,6 @@ use collections::{EXPRESSION, Loop, empty_lists};
 use draw::Drawings;
 use effect::{Act, Place};
 use fade::Share;
-use formula::Known;
 use function::Applied;
 use instances::{Frames, Lanes, TOP};
 use lacking::Lacks;
@@ -378,8 +376,6 @@ struct Walk<'t, 'a, 'r> {
     opens: Opens,
     /// How many steps it took beside the others to compare what these have read.
     looks: u64,
-    /// Room for the numbers of a formula.
-    numbers: Vec<u32>,
     /// What it has computed ahead, all at once.
     ahead: Option<ahead::Computed>,
 }
@@ -515,7 +511,7 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
             Owner::Island(island) => !scoped.outside.islands[island].takes_everything(tree),
             _ => true,
         };
-        cells.known.resize(tree.nodes().len(), Known::Nothing);
+        cells.literals.resize(tree.nodes().len(), None);
         let mut frames = std::mem::take(&mut cells.frames);
         frames.begin(tree.nodes().len());
         Walk {
@@ -572,7 +568,6 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
             lets_stand,
             opens: Opens::default(),
             looks: 0,
-            numbers: Vec::new(),
             ahead: None,
         }
     }
@@ -652,7 +647,6 @@ impl<'t> Walk<'t, '_, '_> {
                 }
             }
             self.opens.goes_on_in(part_of);
-            let formula = self.formula(at.1, active.len());
             if is_new && part_of != 0 {
                 self.note_what_it_begins_with(at, &active);
             }
@@ -701,21 +695,6 @@ impl<'t> Walk<'t, '_, '_> {
                 }
             }
             if self.lacks_any && self.passes_on(at, &active)? {
-                continue;
-            }
-            if let Some(formula) = formula {
-                match self.compute_formula(at, &formula, &active)? {
-                    Some(column) => {
-                        self.weigh(at, &column)?;
-                        let column = self.shows(at, column.into())?;
-                        let frame = self.frames.get_mut(&at.0).expect("it computes");
-                        frame.set(at.1, column);
-                        if !self.reaches_the_limit {
-                            todo.pop();
-                        }
-                    }
-                    None => todo.last_mut().expect("it is this one").waits_in = None,
-                }
                 continue;
             }
             self.more_steps(EXPRESSION + active.len() + self.outward(at, active.len()))?;
@@ -1016,9 +995,6 @@ impl<'t> Walk<'t, '_, '_> {
         match role {
             Role::Literal => return,
             Role::Operator(_) if !mixes(role) => {
-                if let Some(formula) = self.known_formula(id, active.len()) {
-                    return self.needs_of_a_formula(instance, &formula, active, needs);
-                }
                 let args = self.arguments(id).iter().copied();
                 return needs.extend(Task::of_each(instance, args, active));
             }

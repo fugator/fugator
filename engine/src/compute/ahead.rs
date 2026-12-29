@@ -265,6 +265,8 @@ impl Walk<'_, '_, '_> {
             && self.cells.ran()
             && now >= ahead.from
             && !self.turn.samples
+            // To make a way asks for all that the program reads, also in a branch that no tick has taken since.
+            && !self.turn.post.book.is_read()
             // Else the ticks have not one length.
             && SECOND % self.turn.clock.rate == 0
             && self.cells.forced.is_empty()
@@ -418,7 +420,6 @@ impl Walk<'_, '_, '_> {
         if begins {
             return Vec::new();
         }
-        self.formula(node, 1);
         let mut needs = Vec::new();
         self.needs((TOP, node), &[true].into(), &mut needs);
         let inside = node + 1..self.scoped.ends[node];

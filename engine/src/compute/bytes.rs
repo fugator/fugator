@@ -82,7 +82,7 @@ impl InBytes for Cells {
             restless: _,
             pictures: _,
             habits: _,
-            known: _,
+            literals: _,
             frames: _,
             // That is for whoever reads them to say.
             keeps: _,

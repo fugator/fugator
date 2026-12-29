@@ -664,9 +664,6 @@ impl Walk<'_, '_, '_> {
             self.note_what_moves(id, self.slower(instance, id).is_some());
             return;
         }
-        for node in self.looks_back(id, active.len()) {
-            self.note_what_moves(node, false);
-        }
         let mut needs = Vec::new();
         self.needs(at, active, &mut needs);
         if let Role::If { condition, .. } = self.scoped.roles[id] {

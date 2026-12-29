@@ -256,6 +256,11 @@ impl Book {
         }
     }
 
+    /// Whether ticks are computed once more: they can ask only for what they asked for then.
+    pub(crate) fn is_read(&self) -> bool {
+        matches!(&*self.0.borrow(), Journal::Read(_))
+    }
+
     /// Whether a tick that was computed once more has asked for something that does not stand there.
     pub(crate) fn lacks(&mut self) -> bool {
         matches!(self.0.get_mut(), Journal::Read(reads) if reads.lacks)
