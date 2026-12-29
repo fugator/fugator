@@ -70,6 +70,7 @@ impl InBytes for Cells {
             forced,
             dropped,
             partly,
+            computed,
             unread,
             resized,
             // What follows is no state: without it the next tick computes the same.
@@ -103,6 +104,7 @@ impl InBytes for Cells {
         forced.puts(out)?;
         dropped.puts(out)?;
         partly.puts(out)?;
+        computed.puts(out)?;
         resized.puts(out)
     }
 
@@ -126,6 +128,7 @@ impl InBytes for Cells {
             forced: InBytes::takes(from)?,
             dropped: InBytes::takes(from)?,
             partly: InBytes::takes(from)?,
+            computed: InBytes::takes(from)?,
             resized: InBytes::takes(from)?,
             ..Cells::new(true)
         })

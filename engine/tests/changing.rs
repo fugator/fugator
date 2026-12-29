@@ -411,19 +411,27 @@ fn a_start_value_is_that_of_the_version_that_plays() {
     }
 }
 
-/// STORE-19: what is found only between two versions stands beside the new one.
+/// STORE-19, SWAP-44, SWAP-45: what is found only between two versions stands beside the new one.
 #[test]
 fn a_version_has_the_findings_of_its_change() {
     let stored = |name: &str| {
         format!("(Stored {name} :type Int :else 0)\n(let [n (stored {name})] (Save {name} n) n)")
     };
-    let (one, other) = (stored("s"), stored("t"));
-    let (stage, _) = played(&one, &[(2, &other, true)], &[], 5);
+    found_between(&stored("s"), &stored("t"));
+    let hints = "(Moved [main n] [main m])\n(Moved [main o] [main m])\n";
+    let renamed = COUNTS.replace("[n (+ (prev n 0) 1)] n", "[m (+ (prev m 0) 1)] m");
+    found_between(COUNTS, &format!("{hints}{renamed}"));
+    found_between(COUNTS, &format!("{hints}{COUNTS}"));
+}
+
+/// Plays `one` and then `other`, and holds what is told of that against what is found in the block of both.
+fn found_between(one: &str, other: &str) {
+    let (stage, _) = played(one, &[(2, other, true)], &[], 5);
     let found = |text: &str| match run(&Program::new(text), &Recording::ticks(1)) {
         Outcome::Values { findings, .. } => findings,
         other => panic!("{other:?}"),
     };
-    let whole = found(&block(&one, &[(2, &other, true)]));
+    let whole = found(&block(one, &[(2, other, true)]));
     let lines = one.lines().count() as u32 + 1;
     let own: Vec<Finding> = whole
         .into_iter()
@@ -433,8 +441,9 @@ fn a_version_has_the_findings_of_its_change() {
             ..of
         })
         .collect();
+    assert!(!own.is_empty(), "{other}");
     assert_eq!(stage.came[0].1, own);
-    assert!(own.len() > found(&other).len());
+    assert!(own.len() > found(other).len());
 }
 
 fn project(text: &str) -> Project {
@@ -529,6 +538,24 @@ fn a_performance_tells_of_a_version() {
         format!("{{\"swapped\": {}, \"findings\": []}}", before + 1)
     );
     assert!(kept.starts_with("{\"kept\": \"it has an error\", \"findings\": [{"));
+}
+
+/// SWAP-42: where the engine does not follow a hint yet, the version before plays on, and the line of that hint is told.
+#[test]
+fn a_version_stays_out_at_the_line_of_its_hint() {
+    let elements = |name: &str| {
+        format!("(for-each [x [1 2] :key x]\n  (let [{name} (+ (prev {name} 0) x)] {name}))")
+    };
+    let hints = "(Moved [main zz] [main yy])\n(Moved [main for-each (key 1) n] [main for-each (key 1) m])\n";
+    let next = format!("{hints}{}", elements("m"));
+    let told = performed(&elements("n"), vec![version(&next, true)], Vec::new());
+    let [(_, Told::Kept { reason, .. })] = &told[..] else {
+        panic!("{told:?}");
+    };
+    assert!(
+        reason.at.as_ref().is_some_and(|at| at.line == 2),
+        "{reason:?}"
+    );
 }
 
 /// The first version that reads the wall clock finds it set, whatever the ones before mean by its name.

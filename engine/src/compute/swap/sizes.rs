@@ -12,6 +12,7 @@ use crate::check::shown_behind;
 use crate::column::{Column, Data, Extent, Raster};
 use crate::compute::kernel::fields_of;
 use crate::compute::resized::{Sizes, Unread};
+use crate::part::FAULT;
 use crate::scope::{Role, Target};
 
 /// What a cell begins with in a version.
@@ -88,7 +89,7 @@ impl<'v> Swap<'v, '_> {
         if self.looks || !column.data.any_within(&lanes, None, &[], &is_one) {
             return Ok(());
         }
-        let versions = Rc::clone(&self.versions);
+        let versions = Rc::clone(&self.plain.versions);
         let begins = [OLD, NEW].map(|side| beginnings(versions[side].side, of[side]));
         let mut sizes: [BTreeMap<&str, Begun>; 2] = Default::default();
         let mut now = Vec::new();
@@ -136,6 +137,14 @@ impl<'v> Swap<'v, '_> {
                         false => Rc::new(waited),
                     };
                     if !sizes.keys().eq(now.keys()) {
+                        let sizes_told = sizes.values().chain(now.values()).all(Option::is_some);
+                        if !self.guides.are_none()
+                            && !sizes_told
+                            && self.are_called_alike(&begins, fields, pair.calls)
+                        {
+                            // The model compares the names as they are written, against SWAP-46.
+                            return Err(FAULT);
+                        }
                         changed.push(Changed {
                             fields,
                             lane,
@@ -174,6 +183,26 @@ impl<'v> Swap<'v, '_> {
         let changed = changed.into_iter().map(|of| (at[NEW], of));
         self.resized.changed.extend(changed);
         Ok(())
+    }
+
+    /// Whether the sizes that these start values have behind this field path are the same with the names that hints give.
+    fn are_called_alike(
+        &mut self,
+        begins: &[Vec<Beginning<'_>>; 2],
+        fields: &str,
+        calls: [usize; 2],
+    ) -> bool {
+        let versions = Rc::clone(&self.versions);
+        let [old, new] = [OLD, NEW].map(|side| {
+            let of = begins[side].iter().filter(|begin| begin.fields == fields);
+            let codes = of.map(|begin| {
+                let from = (begin.start, calls[side]);
+                let size = self.ways[side].size(&mut self.codes, &versions[side], from);
+                size.code
+            });
+            codes.collect::<BTreeSet<u32>>()
+        });
+        old == new
     }
 
     /// Lets the cells of the new version know which rasters get another size, and says whether it is untold that
