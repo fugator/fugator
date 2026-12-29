@@ -221,7 +221,7 @@ def size_shown(node, facts, given=None, seen=(), fields=(), whole=False):
         if b is not None and not any(b is x for form, x in facts.notes.get('defops', [])):
             what, taken = what_it_names(b, facts)
             return shown(what, value(taken))
-        return shown((node.text,) if node.path in reading else node.text)
+        return shown((as_code(node),) if node.path in reading else as_code(node))
     if head in ('let', 'do'):
         return more(args[-1])
     if head in ('if', 'match'):
