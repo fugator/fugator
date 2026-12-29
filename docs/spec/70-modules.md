@@ -26,7 +26,7 @@ Wo ein Wort ohne Vorsatz einen Namen meint, den das Modul nicht sieht, schreibt 
 
 Welchen Namen ein Wort meint, hängt an seiner Stelle im Aufruf, und in einer Kette `|>` steht das erste Wort nicht dort: In `(|> p/hell (control))` nennt `p/hell` eine Deklaration, denn die Kette schreibt `(control p/hell)` aus ([[DEFOP-31]]). Was eine Kette ist, hängt wieder an den Namen, denn eine Bindung kann `|>` verdecken ([[LET-11]]). Deshalb liest der Leser ein Programm mit Ketten mehrmals: Er setzt an die Stelle jeder Kette, die er findet, ihren Aufruf und liest die Module neu, bis er keine mehr findet; in einer Deklaration, die eine Kette ausschreibt, sieht er die nächste erst dann.
 
-Nicht umgeschrieben werden die Wörter, die keinen Namen eines Moduls nennen: das Feld eines Records oder eines Payloads, der Name einer Island, eines Ports, eines Controls und einer Deklaration, ein Ziel hinter `->` und alles in `module` und `use`. Ein Wort, das ein `let`, ein Parameter, ein Muster oder ein Eingang im Kopf einer Island bindet, schreibt der Leser im ganzen Modul gleich um; so bleibt die Bindung, was sie war ([[LET-08]], [[PORT-20]]). Der Port zu einem Eingang heißt weiter, wie er geschrieben steht (`entry_of` in [[60-islands]]).
+Nicht umgeschrieben werden die Wörter, die keinen Namen eines Moduls nennen: das Feld eines Records oder eines Payloads, der Name einer Island, eines Ports, eines Controls und einer Deklaration, ein Ziel hinter `->` und alles in `module` und `use`. Ein Wort, das ein `let`, ein Parameter, ein Muster oder ein Eingang im Kopf einer Island bindet, schreibt der Leser im ganzen Modul gleich um; so bleibt die Bindung, was sie war ([[LET-08]], [[PORT-20]]). Danach nimmt er ihm die Nummer wieder (`own_names`), denn außerhalb seiner Form sieht es niemand, und die Stelle einer Zelle nennt ihren Namen ([[SWAP-08]]); ebenso jedem anderen kleingeschriebenen Wort, das keine Definition meint, wie einer Typvariable ([[TYPE-08]]) und dem Namen hinter `:step` ([[STEP-34]]). Der Port zu einem Eingang heißt weiter, wie er geschrieben steht (`entry_of` in [[60-islands]]).
 
 Ein Wort mit Vorsatz, das einen Namen meint, schreibt der Leser auf ihn um und merkt es ihm an (`Prefixed` in [[10-reading]]): `x/pi` wird zu einem `pi`, das kein `let`, kein Parameter und kein Muster verdeckt ([[MOD-21]]). Nennt der Vorsatz ein Modul der Bibliothek (`OfLibrary`), verdeckt es auch kein eigener `defop` und keine eigene Methode ([[DEFOP-08]]); ein eigener Record oder Fall, der wie einer der Bibliothek heißt, hat im Programm ohnehin eine Nummer ([[MOD-30]]). Welcher Vorsatz es war, sieht danach niemand mehr. Wo die Fassungen eines Swaps, zwei Startwerte ([[PREV-04]]) oder eine Kante von Hand ([[STATE-17]]) nach ihrem Text verglichen werden, sind `pi` und `x/pi` zwei Texte (`as_code`), denn dort kann `pi` etwas anderes meinen.
 
@@ -473,7 +473,7 @@ def modules_read(text, trees):
     its place in its call (DEFOP-31), and what is a chain hangs on the names; so chains are looked for until there is none."""
     while '|>' in text and (chains := chains_in(in_one(text, trees, True))):
         trees = tuple(placed(without_chains(tree, tree.path, chains), tree.path) for tree in trees)
-    return in_one(text, trees)
+    return own_names(in_one(text, trees))
 
 
 def chains_in(program):
@@ -520,6 +520,30 @@ def in_one(text, trees, every=False):
                        if w in unique and w not in s.unique and not s.outside]
     out = Program(flat)
     out.modules = Modules(block, program, forced, outside)
+    return out
+
+
+def own_names(program):
+    """The program with every word that means no definition as it is written: a name that a form binds, which nothing outside
+    the form sees, a type variable (TYPE-08), the name behind :step. So it stays the same word where a definition of that
+    name comes to the module, and a swap finds what has the same name (SWAP-08, STEP-34)."""
+    if len(program.modules.program) == 1:
+        return program
+    facts = scanned(program)
+    inner = [b for b in facts.bindings if b.at is not None]
+    local = {b.at for b in inner} | {u.path for u in facts.uses if any(u.binding is b for b in inner)}
+    means = {u.path for u in facts.uses} - local
+    means |= {d.path + (1,) for d in definitions(program, *CARRIED)}
+    means |= {(k, i, 0) for k, tree in enumerate(program) if is_form(tree, 'definterface') or is_form(tree, 'instance') for i in range(len(tree.items))}
+
+    def over(node):
+        if isinstance(node, Atom):
+            plain = node.path in local or small(node.text) and node.path not in means and node.text not in types
+            return type(node)(written_name(node.text), node.line, node.path) if plain else node
+        return Seq(node.open, tuple(map(over, node.items)), node.line, node.path)
+    types = {in_program(u, n, kind, True) for u in program.modules.program for n, kind, owner in carried(u) if kind == 'type'}
+    out = Program(map(over, program))
+    out.modules = program.modules
     return out
 
 

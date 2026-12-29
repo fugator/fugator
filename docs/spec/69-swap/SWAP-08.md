@@ -85,6 +85,69 @@ Eine Instanz unter `_` hat keine Bindung, die ihre Stelle nennen könnte; ihre S
   2)
 ```
 
+Kommt in ein Modul eine Definition dazu, ändert das keine Stelle. Das `let` in der Island bindet `k` wie vorher, auch wenn `buehne` jetzt einen `defop` dieses Namens hat, und ebenso heißt ein Eingang, wie er hieß:
+
+```fuga clean value=0,1,2,3,40,50
+(module haupt)
+(use buehne)
+(port welt n)
+;; ---
+(module buehne)
+(defisland welt :tick 60 :out [(n Int :init 0)]
+  (let [k (+ (prev k 0) 1)] (send k -> n)))
+;; === swap 3
+(module haupt)
+(use buehne)
+(port welt n)
+;; ---
+(module buehne)
+(defop k [] -> Int 1)
+(defisland welt :tick 60 :out [(n Int :init 0)]
+  (let [k (+ (prev k 0) 1)] (send (* 10 k) -> n)))
+```
+
+```fuga clean value=0,99,0,1,20,30
+(module haupt)
+(use buehne)
+(port welt n)
+;; ---
+(module buehne)
+(defisland a :tick 60 :out [(cmd Int :init 0)]
+  (let [k (+ (prev k 0) 1)] (send k -> cmd)))
+(defisland welt :tick 60 :in [(cmd Int :from a)] :out [(n Int :init 0)]
+  (send (prev cmd 99) -> n))
+;; === swap 3
+(module haupt)
+(use buehne)
+(port welt n)
+;; ---
+(module buehne)
+(defop cmd [] -> Int 1)
+(defisland a :tick 60 :out [(cmd Int :init 0)]
+  (let [k (+ (prev k 0) 1)] (send k -> cmd)))
+(defisland welt :tick 60 :in [(cmd Int :from a)] :out [(n Int :init 0)]
+  (send (* 10 (prev cmd 99)) -> n))
+```
+
+Ebenso bleibt eine Typvariable, was sie ist ([[TYPE-08]]):
+
+```fuga clean value=1,1,10,10
+(module haupt)
+(use buehne)
+(let [t (+ (prev t 0) 1)] (erster t))
+;; ---
+(module buehne)
+(defop erster [(x s)] -> s (let [y (prev y x)] y))
+;; === swap 2
+(module haupt)
+(use buehne)
+(let [t (+ (prev t 0) 1)] (* 10 (erster t)))
+;; ---
+(module buehne)
+(defop s [] -> Int 1)
+(defop erster [(x s)] -> s (let [y (prev y x)] y))
+```
+
 ## Modell
 
 `found` gibt zu einer Stelle in A die in B: dieselbe ([[SWAP-08]]), sonst die mit demselben Namen, wo der Name im Körper auf beiden Seiten eindeutig ist ([[SWAP-10]]).
