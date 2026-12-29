@@ -154,10 +154,10 @@ Delete or Backspace over the graph, or the button "delete" below it, takes what 
 `_` stays where it was read. What stood in a node without a name of its own, and is not chosen, stays as a node that
 nobody reads; what lies in a region goes with it, and so do an effect, a `fn` and the steps of a `sequence` that stand
 in it. With Ctrl, or the button "take out", what comes in at the first wire of a node goes on to where the node was
-read; an effect gives nothing, and only goes, as a step of a `sequence` does. A definition or a declaration goes only where nothing in the program needs
-it any more, else the line below says what is read, or which error the program would have. A branch of a `match` and a
-method are parts of their form and go only with it. In an open `states` or `Timeline` the keys take away only the part
-that is chosen there, and the node itself once one has chosen it by its head.
+read; an effect gives nothing, and only goes, as a step of a `sequence` does. A definition or a declaration goes only
+where nothing in the program needs it any more, else the line below says what is read, or which error the program would
+have. A branch of a `match` and a method are parts of their form and go only with it. In an open `states` or `Timeline`
+the keys take away only the part that is chosen there, and the node itself once one has chosen it by its head.
 
 One draws a wire from a pin to another one, in either direction, or lets go of it on a value that stands in a node, or
 on the node itself, where it goes to the first input that is open or is one more, as with `+`. Where a wire goes in
