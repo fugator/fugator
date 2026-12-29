@@ -497,6 +497,18 @@ Eine Definition bindet keinen Namen in einem `let`. Ein `defop`, der wie eine Qu
 (Images bilder :folder "fotos/" :watch true)
 ```
 
+Eine Island ist keine Quelle. Heißt eine wie der `defop`, meint der Name an `count` den `defop`, und der gibt keine Sammlung:
+
+```fuga finding=E-TYP-07@4
+(module haupt)
+(use lib)
+(defisland liste :tick 60 :out [(n Int :init 0)] (send 1 -> n))
+(count liste)
+;; ---
+(module lib)
+(defop liste [] -> Int 1)
+```
+
 Eine Angabe, deren Wert das Kapitel nicht kennt, hält das Modell an: hinter `:loop`, `:watch` und `:time` steht `true` oder `false`, hinter `:fit` `:contain`, `:cover` oder `:stretch`, hinter `:size` `:original`, hinter `:preload` `:at-start`, `:on-cue` oder `:on-use`, hinter `:separator` `","` oder `";"`.
 
 ```python

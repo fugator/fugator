@@ -535,13 +535,13 @@ def in_one(text, trees, every=False):
 
 
 def signature_types(tree):
-    """The places of a type in the signature of a defop or of the methods of a definterface, where a name with a small letter
+    """The places of a type in the signature of a defop, or of a definterface with its methods, where a name with a small letter
     is a type variable (TYPE-08)."""
     if is_form(tree, 'defop') and defop_parts(tree) is not None:
         name, params, result, body = defop_parts(tree)
         return [p.items[1] for p in params if not is_keyword(p)] + [result] + [var for iface, var in where_parts(option_value(tree, ':where')) or ()]
     if is_form(tree, 'definterface') and interface_parts(tree) is not None:
-        return [typ for m, params, result in interface_parts(tree)[2] for typ in [*(p.items[1] for p in params), result]]
+        return [tree.items[2]] + [typ for m, params, result in interface_parts(tree)[2] for typ in [*(p.items[1] for p in params), result]]
     return []
 
 

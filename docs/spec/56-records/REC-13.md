@@ -76,6 +76,15 @@ In der Signatur meint das Wort auch dort nicht den Typ, wo das Programm einen so
 (defop f [(a t)] -> Bool :where [(Eq t)] (= a a))
 ```
 
+Ebenso im Kopf und in den Methoden eines Interfaces:
+
+```fuga finding=E-NAME-04@1
+(defrecord t (a Int))
+(definterface Hell [t] (hell [(x t)] -> Int))
+(instance Hell Int (hell [x] (+ x 1)))
+(hell 1)
+```
+
 Groß geschrieben ist beides gültig; der Wert ist 1.0:
 
 ```fuga clean value=1.0

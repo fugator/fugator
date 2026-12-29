@@ -338,6 +338,15 @@ Daran ändert ein Fehler an einer anderen Stelle nichts:
   (zwei (fn [q] (generate (rel 1.0) q))))
 ```
 
+Und ein Loch auch nicht, neben dem der Prüfer nicht jeden Typ kennt:
+
+```fuga clean value=_ size=2x1 unfinished=1
+(let [um   (fn [f] (fn [q] (f (fn [p] (+ _ 1.0)))))
+      ruf  (fn [h] (h (fn [p] (if (= "a" "b") 1.0 2.0))))
+      zwei (fn [d] (ruf (um (um d))))]
+  (zwei (fn [q] (generate (rel 1.0) q))))
+```
+
 Das kommt immer zu einem Ende, wo die Typen passen und kein Name im Kreis steht. Sonst kann ein `fn` sich selbst ohne Ende bekommen, und der Prüfer hört auf, sobald ein Aufruf, der nicht zu seiner Funktion passt, eine übergibt, die sich selbst hält:
 
 ```fuga finding=E-TYP-09@1

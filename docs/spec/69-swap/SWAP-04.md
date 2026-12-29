@@ -403,6 +403,58 @@ Passen zu einem gewanderten Operator zwei der neuen Fassung und zu einem anderen
 (defop mal [(x Int)] -> Int (* 1 x))
 ```
 
+Jeder nimmt nur einen, damit auch für die anderen einer bleibt. `(z/zaehler 100)` kann hier der aus `g` oder der aus `h` sein, denn sein `mal` gibt es nur noch in `i`; die beiden anderen können jeder der drei sein, und alle drei zählen weiter:
+
+```fuga clean value=[1|10|100],[2|20|200],[3|30|300],[6|31|301],[9|32|302]
+(module haupt)
+(use b :as x)
+(use c :as y)
+(use d :as z)
+[(x/zaehler 1) (y/zaehler 10) (z/zaehler 100)]
+;; ---
+(module a)
+(defop mal [(x Int)] -> Int (* 1 x))
+;; ---
+(module b)
+(use a)
+(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) (mal s))] n))
+;; ---
+(module c)
+(use a)
+(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) (mal s))] n))
+;; ---
+(module d)
+(use e)
+(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) (mal s))] n))
+;; ---
+(module e)
+(defop mal [(x Int)] -> Int (* 1 x))
+;; === swap 3
+(module haupt)
+(use f :as x)
+(use h :as y)
+(use g :as z)
+[(x/zaehler 1) (y/zaehler 1) (z/zaehler 1)]
+;; ---
+(module a)
+(defop mal [(x Int)] -> Int (* 3 x))
+;; ---
+(module f)
+(use a)
+(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) (mal s))] n))
+;; ---
+(module g)
+(use i)
+(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) (mal s))] n))
+;; ---
+(module h)
+(use i)
+(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) (mal s))] n))
+;; ---
+(module i)
+(defop mal [(x Int)] -> Int (* 1 x))
+```
+
 „Sein Code ist unverändert, solange seine Namen dasselbe meinen“ (ebenda). In `b` steht `zaehler` mit demselben Text wie in `a`, aber `mal` meint dort ein anderes. Es ist ein anderer Operator, die Zelle ist verloren ([[SWAP-12]]), und ohne `confirm` lehnt der Swap ab:
 
 ```fuga clean value=1,2,3,4,5
