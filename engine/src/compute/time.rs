@@ -49,7 +49,8 @@ impl Walk<'_, '_, '_> {
         loop {
             let frame = &self.frames[&here];
             for of in std::iter::successors(Some(node), |&of| self.tree.around(of))
-                .take_while(|&of| frame.holds(of)) {
+                .take_while(|&of| frame.holds(of))
+            {
                 if every(here, of) != body {
                     return begins;
                 }

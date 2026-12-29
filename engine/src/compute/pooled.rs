@@ -636,7 +636,9 @@ impl Walk<'_, '_, '_> {
                         let (Data::Bool(has), Data::Bool(is_it), Data::Float(weight)) =
                             (&**has, &**is_it, &**weight)
                         else {
-                            unreachable!("whether it has a weight, whether it is the case of now, and that weight")
+                            unreachable!(
+                                "whether it has a weight, whether it is the case of now, and that weight"
+                            )
                         };
                         if some.is_some() {
                             cases.push(KeptByLane {
@@ -896,8 +898,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             }
             _ => false,
         };
-        elements.entering.contains_key(&(body, branch))
-            || (branch..scoped.ends[branch]).any(counts)
+        elements.entering.contains_key(&(body, branch)) || (branch..scoped.ends[branch]).any(counts)
     }
 
     /// The mark that each element of this `for-each` in a body needs, where a swap may ask whether it

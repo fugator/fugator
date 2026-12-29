@@ -446,7 +446,12 @@ impl Timeline {
     /// gap: each `Loop` held it as often as the time brought it round (LAG-18), but where `:leave` was true on both sides,
     /// it was so all the time, and one that is shorter than a period holds nothing here, as in any tick (LINE-23).
     pub(crate) fn through(&self, head: Head, lapse: Lapse, leave: bool) -> Head {
-        let (Head { mut at, mut leaves, .. }, end) = (head, head.at + lapse.gap());
+        let (
+            Head {
+                mut at, mut leaves, ..
+            },
+            end,
+        ) = (head, head.at + lapse.gap());
         let loops = self.loops.iter().map(|&times| times.map(sound));
         let holds = |[begins, ends]: &[i128; 2]| ends - begins >= lapse.beat;
         let mut loops: Vec<_> = loops.filter(holds).collect();
@@ -467,7 +472,11 @@ impl Timeline {
                 (at, leaves) = (ends, false);
             }
         }
-        let around = |place| loops.iter().find(|[begins, ends]| (*begins..*ends).contains(&place));
+        let around = |place| {
+            loops
+                .iter()
+                .find(|[begins, ends]| (*begins..*ends).contains(&place))
+        };
         Head {
             at: end,
             leaves: leaves && around(end).is_some() && around(end) == around(at),

@@ -164,6 +164,49 @@ fn a_short_tick_dt_shortens_no_waiting() {
     }
 }
 
+/// LAG-13 to LAG-18: at a swap from a slow clock to a quick one some time lies between the last tick on the one and the first
+/// on the other. What the language counts itself counts it, and stands from then on where it stood on the quick one alone.
+#[test]
+fn a_swap_to_another_rate_takes_no_time_away() {
+    const COUNTS: [&str; 7] = [
+        "(round-int (* 100.0 (seconds (time-true true))))",
+        "(round-int (* 100.0 (seconds (since-enter))))",
+        "(sequence (stay 0 :for 0.05) (stay 1 :for 0.04) (stay 2))",
+        "(match (states (A) ((A) (to (B) :after 0.04)) ((B) (to (A) :after 0.03))) ((A) 1) ((B) 2))",
+        "(round-int (* 100.0 (seconds (playhead m))))",
+        "(round-int (* 100.0 (seconds (time-scaled 2.0))))",
+        "(round-int (* 100.0 (seconds (state-time z))))",
+    ];
+    let island = |count: &str, tick: &str| {
+        format!(
+            "(defenum Z (A) (B)) (Timeline m (Loop 0:00.02 0:00.1)) \
+             (defisland a :tick {tick} :out [(n Int :init 0)] \
+               (let [z (states (A) ((A) (to (B) :after 0.03)) ((B) (to (A) :after 0.04)))] \
+                 (send {count} -> n))) (port a n)"
+        )
+    };
+    let given = |text: &str| match run(&Program::new(text), &Recording::of_block(text, 14)) {
+        Outcome::Values { ticks, .. } => ticks,
+        other => panic!("{text}: {other:?}"),
+    };
+    for count in COUNTS {
+        let quick = given(&island(count, "60"));
+        for slow in ["5", "20", "30", "50"] {
+            for at in 1..5 {
+                let versions = [slow, "60"].map(|tick| island(count, tick));
+                let ticks = given(&versions.join(&format!("\n;; === swap {at}\n")));
+                // `main` reads one tick later, and a state goes only one step in a tick, however long it was over (LAG-16).
+                let later = at + 2;
+                assert_eq!(
+                    ticks[later..],
+                    quick[later..],
+                    "{count} from {slow} at {at}"
+                );
+            }
+        }
+    }
+}
+
 /// The lines with this finding, whether the program computes or not.
 fn found(code: &str, text: &str) -> Vec<u32> {
     let findings = match run(&Program::new(text), &Recording::ticks(1)) {

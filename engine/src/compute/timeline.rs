@@ -409,7 +409,11 @@ impl<'t> Walk<'t, '_, '_> {
                 }
                 (None, Some(head)) => timeline.moved(head, 0, leave),
             };
-            heads.push(Head { runs, leave, ..head });
+            heads.push(Head {
+                runs,
+                leave,
+                ..head
+            });
         }
         // TIME-49.
         let places = heads.iter().map(|head| time::bounded(head.at)).collect();

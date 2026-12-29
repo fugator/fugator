@@ -182,7 +182,9 @@ impl Walk<'_, '_, '_> {
         for lane in on() {
             let ran = held.iter().any(|fading| fading.value.active[lane]);
             let fades = ran && time[lane] > 0.0;
-            let goes_on = held.iter().any(|of| of.case == of_now[lane] && of.last[lane]);
+            let goes_on = held
+                .iter()
+                .any(|of| of.case == of_now[lane] && of.last[lane]);
             let Lapse { whole, beat, .. } = lapses[lane];
             // In a gap the case before went on, and the new one has only the last period (LAG-15).
             if fades && !goes_on && whole > beat {
