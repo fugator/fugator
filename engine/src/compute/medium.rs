@@ -11,6 +11,7 @@ use super::kernel::{At, Builder, NO_KERNEL};
 use super::raster::LARGE;
 use super::{Task, Walk};
 use crate::column::{Column, Data, Extent, Mask, Raster};
+use crate::library::Vector;
 use crate::medium::{Fit, Look, Medium, OnARaster, Onto, Shown};
 use crate::part::FAULT;
 use crate::row::Row;
@@ -105,6 +106,28 @@ pub(super) fn silence(lanes: usize) -> Vec<Rc<[Voice]>> {
 }
 
 impl<'t> Walk<'t, '_, '_> {
+    /// `(silence)` (FILE-21). In the start value of an output it is of the type of that output. To the model it is a sound
+    /// there for whoever has no samples, also where the output has some.
+    pub(super) fn compute_silence(&self, id: usize, active: Mask) -> Result<Column, &'static str> {
+        if let Some(silent) = self.silent_sample(&active) {
+            return Ok(silent);
+        }
+        let clocks = self.scoped.outside.clocks.get(&id);
+        match clocks.is_some_and(|clocks| clocks.whole) {
+            true => Ok(Column::new(Data::Audio(silence(active.len())), active)),
+            false => Err(FAULT),
+        }
+    }
+
+    /// What an island on the sample clock reads of a sound: no content comes to it, so that is silent (FILE-19).
+    pub(super) fn silent_sample(&self, active: &Mask) -> Option<Column> {
+        self.turn.samples.then(|| {
+            let silent = vec![Data::Float(Row::all(0.0, active.len())); 2];
+            let names = Vector::STEREO.names();
+            Column::new(Data::record(&names, silent, active.len()), active.clone())
+        })
+    }
+
     /// The read of a source at this node.
     pub(super) fn look(&self, id: usize) -> Reads<'t> {
         let scoped = self.scoped;
@@ -159,6 +182,9 @@ impl<'t> Walk<'t, '_, '_> {
             }
             Look::Audio => {
                 let times = self.times_since(at, reads, &active)?;
+                if let Some(silent) = self.silent_sample(&active) {
+                    return Ok(silent);
+                }
                 let mut voices = silence(lanes);
                 if content.is_some() {
                     let calls = self.ways(at, lanes);
@@ -172,6 +198,7 @@ impl<'t> Walk<'t, '_, '_> {
                                 name,
                                 time,
                                 factor,
+                                places: Vec::new(),
                                 call,
                             }]
                             .into()
