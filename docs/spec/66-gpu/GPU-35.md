@@ -116,6 +116,32 @@ Ebenso als `:default` eines Parameters, wo ein Aufruf nichts anderes gibt oder k
 1
 ```
 
+Ruft vielleicht erst ein Loch den Operator, kann dort ein anderer Delegate stehen ([[FIND-17]]); ein Loch, in dem eine Zahl im Text stehen muss, und eines im Operator selbst rufen ihn nicht:
+
+```fuga clean open=native-code unfinished=5
+(defnative hell [(x Float)] -> Bool
+  :crate "fugator-test" :symbol "hell")
+(defop sieb [(n Int) :f (f (Fn [Float] Bool) :default hell)] -> Int
+  (let [ps (filter (pool Float :capacity 2) f)] n))
+(+ 1 _)
+```
+
+```fuga finding=E-GPU-07@3 open=native-code unfinished=5
+(defnative hell [(x Float)] -> Bool
+  :crate "fugator-test" :symbol "hell")
+(defop sieb [(n Int) :f (f (Fn [Float] Bool) :default hell)] -> Int
+  (let [ps (filter (pool Float :capacity 2) f)] n))
+(history 1 :depth _)
+```
+
+```fuga finding=E-GPU-07@3 open=native-code unfinished=4
+(defnative hell [(x Float)] -> Bool
+  :crate "fugator-test" :symbol "hell")
+(defop sieb [(n Int) :f (f (Fn [Float] Bool) :default hell)] -> Int
+  (let [ps (filter (pool Float :capacity 2) f)] (+ n _)))
+1
+```
+
 ```fuga finding=E-GPU-07@5 open=native-code
 (defnative hell [(x Float)] -> Bool
   :crate "fugator-test" :symbol "hell")
@@ -124,6 +150,17 @@ Ebenso als `:default` eines Parameters, wo ein Aufruf nichts anderes gibt oder k
 (defop hellste [:f (f (Fn [Float] Bool) :default hell)] -> Float
   (sieb f))
 1
+```
+
+Ruft ihn auch das Programm selbst, ändert das Loch daran nichts, auch wo der Name zwei Definitionen hat ([[TYPE-36]]):
+
+```fuga finding=E-GPU-07@3,E-NAME-02@5 open=native-code unfinished=6
+(defnative hell [(x Float)] -> Bool
+  :crate "fugator-test" :symbol "hell")
+(defop sieb [(n Int) :f (f (Fn [Float] Bool) :default hell)] -> Int
+  (let [ps (filter (pool Float :capacity 2) f)] n))
+(defop sieb [(n Int) (k Int)] -> Int k)
+(+ (sieb 2) _)
 ```
 
 Dasselbe gilt in einem Körper auf der GPU. Hier läuft `hell` nie, denn der Aufruf gibt etwas anderes:
