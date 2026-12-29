@@ -267,7 +267,8 @@ def resolve(atom, scope, owner, in_prev=False):
 def under_a_hole(hole, scope, facts):
     """An expression in a hole here may fix the type of every name it can use, but not of one in whose value the hole
     stands (TYPE-35)."""
-    facts.notes.setdefault('beside-holes', []).extend(b for b in in_sight(scope) if not lies_in(hole.path, b.place + (1, 2 * b.index + 1)))
+    around = [b for frame in facts.notes.get('lets', []) for b in frame.bindings if lies_in(hole.path, b.place + (1, 2 * b.index + 1))]
+    facts.notes.setdefault('beside-holes', []).extend(b for b in in_sight(scope) if b not in around)
 
 
 def in_sight(scope):
@@ -1006,7 +1007,7 @@ def value_at(node, env, run):
     if is_number(node):
         if '.' in node.text:
             return number_of(node)
-        whole = run.types.get(written(node.path)) != 'Float' and INT_MIN <= integer(node.text) <= INT_MAX    # beside a hole one that is too big for an Int is a Float (TYPE-39)
+        whole = run.types.get(written(node.path)) != 'Float'
         return number_of(node) if whole else as_float(node)
     if is_bool(node):
         return node.text == 'true'

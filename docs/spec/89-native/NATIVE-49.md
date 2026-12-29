@@ -69,6 +69,20 @@ Was eine Typvariable an fremdem Code bedeutet, ist noch offen (Kasten `native-va
 1
 ```
 
+Auch eine Liste aus Listen besteht nur dann aus Rastern, wenn die inneren es tun:
+
+```fuga finding=E-NATIV-02@1 open=native-code
+(defnative stufen [(x Float)] -> (List (List Float))
+  :crate "fugator-test" :symbol "stufen" :domain :gpu)
+1
+```
+
+```fuga clean open=native-code
+(defnative stufen [(x Float)] -> (List (List (Texture Float)))
+  :crate "fugator-test" :symbol "stufen" :domain :gpu)
+1
+```
+
 ## Modell
 
 ```python

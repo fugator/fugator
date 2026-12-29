@@ -113,6 +113,18 @@ Ebenso ohne einen solchen Aufruf, wenn der Delegate der Name des Operators ist:
 (generate (vox 2 1 1) f)
 ```
 
+Ruft den Operator auch eine Methode, sieht der Prüfer nicht, was dort ankommt; ob [[GPU-41]] die Liste meldet, weiß er dann nicht:
+
+```fuga clean open=fn-flow size=2x1
+(definterface Hell [t] (hell [(x t)] -> Float))
+(defop h [(xs (List Int))] -> (List Int) xs)
+(defop g [(p a)] -> (List Int) (h (range 2)))
+(instance Hell Float (hell [x] (float (sum (g x)))))
+(let [b (generate (rel 1.0) (fn [p] (hell p.uv.x)))
+      a (generate (rel 1.0) g)]
+  1)
+```
+
 Bekommt eine Methode anderswo im Programm eine `Seq`, ändert das nichts an einer Liste, die sicher nicht von ihr kommt:
 
 ```fuga finding=E-TYP-09@4 size=2x1

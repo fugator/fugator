@@ -86,11 +86,78 @@ Gilt an der Stelle ein eigenes `:init`, braucht sie den Wert des Ports nicht:
 (try (control c :init 0.25) :else 0.0)
 ```
 
+Ebenso ein `File`, solange der Host die Datei nicht gelesen hat ([[FILE-43]]):
+
+```fuga finding=W-HINWEIS-25@1,W-HINWEIS-30@1 value="a"
+(File f :file "a.txt" :type String :else (first! ["a"]))
+(try (file f) :else "")
+```
+
+```fuga finding=W-HINWEIS-25@1,W-HINWEIS-31@2 value="a"
+(File f :file "a.txt" :type String :else "a")
+(try (file f) :else "")
+```
+
 Er sagt, was von beiden es ist:
 
 ```pycon
 >>> [f.text for p in ('(try 3 :else 0)', '(catch 3)') for f in nothing_to_catch(gather(read(p)))]
 ['in diesem try kann nichts scheitern', 'in diesem catch kann nichts scheitern']
+```
+
+Eine Rekursion scheitert an ihrer Grenze ([[PURE-59]]), auch eine über mehrere Operatoren. Fängt sie es selbst, bleibt außen nichts zu fangen:
+
+```fuga clean value=0
+(defop a [(n Int)] -> Int (if (< n 1) 0 (b (- n 1))))
+(defop b [(n Int)] -> Int (a n))
+(try (a 3) :else 0)
+```
+
+```fuga finding=W-HINWEIS-31@3 value=0
+(defop a [(n Int)] -> Int (if (< n 1) 0 (try (b (- n 1)) :else 7)))
+(defop b [(n Int)] -> Int (a n))
+(try (a 3) :else 0)
+```
+
+Was die Methode einer Instanz tut, zählt wie der Körper eines `defop`, auch wo die Bibliothek mit ihr mischt ([[IFACE-28]]):
+
+```fuga clean value=1
+(instance Lerp Int (lerp [a b t] (first! [a])))
+(try (lerp 1 2 0.5) :else 7)
+```
+
+```fuga finding=W-HINWEIS-31@2 value=1
+(instance Lerp Int (lerp [a b t] a))
+(try (lerp 1 2 0.5) :else 7)
+```
+
+Ein nativer Operator ohne `:total` kann scheitern ([[NATIVE-29]]):
+
+```fuga clean open=native-code
+(defnative f [(x Float)] -> Float :crate "a" :symbol "f")
+(try (f 1.0) :else 1.0)
+```
+
+```fuga finding=W-HINWEIS-31@2 open=native-code
+(defnative f [(x Float)] -> Float :crate "a" :symbol "f" :total)
+(try (f 1.0) :else 1.0)
+```
+
+Der Fall eines `defenum` ruft nichts auf; nur in dem, was er bekommt, kann etwas scheitern:
+
+```fuga finding=W-HINWEIS-31@2 value=(A)
+(defenum E (A) (B Int))
+(try (A) :else (A))
+```
+
+```fuga finding=W-HINWEIS-31@2
+(defenum E (A) (B Int))
+(catch (B 3))
+```
+
+```fuga clean
+(defenum E (A) (B Int))
+(try (B (first! [1])) :else (A))
 ```
 
 Ein Vorgabewert zählt nur, wo der Aufruf ihn braucht ([[FAIL-34]]):
@@ -123,7 +190,7 @@ def tries(facts):
 
 def first_values(facts):
     """(the place that reads, the expression whose value it gives before the first message) for each name under an :in, each
-    port, control and stored: its own :init, else that of the port or the :default of the Control, or the :else of the Stored."""
+    port, control, stored and file: its own :init, else that of the port or the :default of the Control, or the :else of the Stored or the File."""
     notes, heads = facts.notes, island_heads(facts.top)
 
     def said(node, count, word):
@@ -133,7 +200,16 @@ def first_values(facts):
     reads += [(n.path, 'show', n.items[1].text, said(n, 1, ':init')) for n in notes.get('control-reads', [])]
     reads += [(u.path, *input_source(heads, None, e)[:2], e.get(':init')) for b, e in notes.get('inputs', []) for u in facts.uses if u.binding is b]
     out = [(place, init or (entry := output_of(heads, island, port)) and entry.get(':init')) for place, island, port, init in reads]
-    return out + [(n.path, said(d, 1, ':else')) for n in notes.get('stored-reads', []) for d in notes.get('stored', []) if d.items[1].text == n.items[1].text]
+    return out + [(n.path, said(d, 1, ':else')) for n in notes.get('stored-reads', []) + notes.get('file-reads', [])
+                  for d in notes.get('stored', []) + notes.get('devices', []) if text_of(d.items[1]) == n.items[1].text]
+
+
+def leads_back(place, leads):
+    """Does what the name at this place leads to lead back to it: a recursion, also over several operators?"""
+    found = [part for u, part in leads if u.path == place]
+    for p in found:                                       # it grows
+        found += [part for u, part in leads if lies_in(u.path, p) and part not in found]
+    return any(lies_in(place, p) for p in found)
 
 
 def may_lack(e, facts):
@@ -141,19 +217,21 @@ def may_lack(e, facts):
     lacking = [n.path for n in facts.notes.get('forms', []) if n.items[0].text == 'raise' or n.items[0].text.endswith('!')
                or any(text_of(a) in SEEN_LATE and not is_keyword(b) for a, b in zip(n.items, n.items[1:]))]
     lacking += [n.path for n in facts.notes.get('holes', []) + loose_sizes(facts)] + [*facts.notes.get('missing-cases', {}), *facts.notes.get('apart', {})]
-    leads, first = [(u, p) for u in facts.uses for p in computed_at(u, facts)], first_values(facts)
+    lacking += [n.path for n in facts.notes.get('native-codes', []) if ':total' not in map(text_of, n.items)]    # NATIVE-29
+    uses = facts.uses + mixes(facts)
+    leads, first = [(u, p) for u in uses for p in computed_at(u, facts)], first_values(facts)
     parts = [e.path]
     for p in parts:                                       # it grows
         here = lambda q: lies_in(q, p) and (p == e.path or not caught(q, p, facts))
-        if any(map(here, lacking)) or any(here(u.path) and lies_in(u.path, part) for u, part in leads):
+        if any(map(here, lacking)) or any(here(u.path) and leads_back(u.path, leads) for u in uses):
             return True
         parts += [start.path for place, start in first if start is not None and here(place) and start.path not in parts]
-        for u in facts.uses:
-            if here(u.path) and u.binding is not None and not u.in_prev:
+        for u in uses:
+            if here(u.path) and not u.in_prev:
                 forms = [part for v, part in leads if v is u]
                 if bound_by_let(u.binding, facts):
                     forms = [u.binding.place + (1, 2 * u.binding.index + 1)]
-                elif not forms and any(u is c for c in facts.notes.get('called', [])) and u.binding.index is not None:
+                elif not forms and u.binding is not None and not defines(u.binding, facts) and any(u is c for c in facts.notes.get('called', [])):
                     return True                           # what a parameter calls, only its call says
                 parts += [f for f in forms if f not in parts]
     return False

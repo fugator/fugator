@@ -67,6 +67,7 @@ def over_either(head, of_option, of_a_result):
             return call_with(of_option, node, t)
         args, out = [(a, type_of(a, t)) for a in node.items[1:]], t.var(node.line, left=WAITS)
         t.facts.notes.setdefault('follows', []).append(([got for a, got in args], out))    # what a hole here leaves open (TYPE-35)
+        t.facts.notes.setdefault('taken-apart', []).append(args[0][1])
 
         def check():
             if seen(args[0][1], t) == ANY and any_of([got for a, got in args], t):

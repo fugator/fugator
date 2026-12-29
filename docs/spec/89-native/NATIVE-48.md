@@ -59,17 +59,38 @@ Auch ein Parameter mit Namen zählt, das Ergebnis und ein Raster in einem Record
 1
 ```
 
+Ebenso eines, das nur eine Funktion in der Signatur nimmt oder gibt, auch wenn sie in einem Record steht; ohne eines ist sie erlaubt:
+
+```fuga finding=E-NATIV-02@1 open=native-code
+(defnative f [(x (Fn [Float] (Texture Float)))] -> Float
+  :crate "fugator-test" :symbol "f")
+1
+```
+
+```fuga finding=E-NATIV-02@2 open=native-code
+(defrecord Filter (f (Fn [(Texture Float)] Float)))
+(defnative f [(x Filter)] -> Float
+  :crate "fugator-test" :symbol "f")
+1
+```
+
+```fuga clean open=native-code
+(defnative f [(x (Fn [Float] Float))] -> Float
+  :crate "fugator-test" :symbol "f")
+1
+```
+
 ## Modell
 
 ```python
 def on_the_cpu(typ, t, met):
     """Does something that a value of this type holds lie on the CPU: the value itself where it has no parts, or one of
-    them? met: the names of types that it does not ask any more."""
+    them? met: the types that it does not ask any more."""
     typ = resolved(typ)
-    if not isinstance(typ, Con) or typ.name in met or shape(typ):
+    if not isinstance(typ, Con) or typ in met or shape(typ):
         return False
     parts = [part for of in PARTS for part in of(typ, t) or ()] or typ.args
-    return not parts or any(on_the_cpu(part, t, (*met, typ.name)) for part in parts)
+    return not parts or any(on_the_cpu(part, t, (*met, typ)) for part in parts)
 
 
 def sides(facts):
@@ -78,7 +99,7 @@ def sides(facts):
     for node in facts.notes.get('native-codes', []):
         for sig in [sig for path, sig in t.signatures.items() if lies_in(node.path, path)]:
             types = [*sig.positional, *(typ for typ, value in sig.named.values()), sig.result]
-            yield node, sig, any(holds_raster(typ, t) for typ in types), on_the_cpu(sig.result, t, (ANY.name, *sig.rigid))    # what only the library
+            yield node, sig, any(shape(held) for typ in types for held in types_held(typ, t, functions=True)), on_the_cpu(sig.result, t, (ANY, *map(Con, sig.rigid)))    # what only the library
                                                                                 # knows and what a type variable leaves open (box native-variables)
 
 

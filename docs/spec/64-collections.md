@@ -562,9 +562,8 @@ def kinds_of(node, facts, seen=()):
         return kinds_of(each_parts(node)[0][0][1], facts, seen)
     if head in ('filter', 'append') and args:
         return kinds_of(args[0], facts, seen) or ({'list'} if head == 'append' else set())      # to a Seq nothing is appended (COLL-65)
-    if head == 'prev' and len(args) == 2:
-        begins = {'list' if k == 'seq' else k for k in kinds_of(args[1], facts, seen)}
-        return begins | (kinds_of(args[0], facts, seen) & SIDES if begins & SIDES else set())      # what it writes may lie on the other (NR-247)
+    if head == 'prev' and len(args) == 2:                # its cell lies where its start value does (COLL-78)
+        return {'list' if k == 'seq' else k for k in kinds_of(args[1], facts, seen)}
     if head == 'if':
         return set().union(*(kinds_of(b, facts, seen) for b in args[1:]))
     if head == 'let':

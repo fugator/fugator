@@ -145,19 +145,12 @@ def as_defop(tree):
     return Seq('(', (Atom('defop', line), *written, *([*pure, code] if len(written) == 4 else [])), line)
 
 
-def natives_apart(node, taken=frozenset(), called=True):
-    """The tree with each defnative as a defop, but not where a binding hides that word, nor in brackets that are no call."""
-    if isinstance(node, Atom):
-        return node
-    items = tuple(natives_apart(item, hiding(node, i, taken), (i,) not in no_calls(node, taken)) for i, item in enumerate(node.items))
-    tree = replace(node, items=items)
-    return as_defop(tree) if called and is_form(tree, 'defnative') and 'defnative' not in taken else tree
-
-
 def natives_read(text, trees):
-    return tuple(placed(natives_apart(tree), tree.path) for tree in trees) if 'defnative' in text else trees
+    return tuple(placed(as_defop(tree), tree.path) if is_form(tree, 'defnative') else tree for tree in trees)
 
 
+SCANNERS['defnative'] = SCANNERS['defop']           # where it stands elsewhere, and no binding hides the word (LET-08), it is E-FORM-04
+KERN_FORMS.append('defnative')                      # it stands in no chain of |> (DEFOP-32)
 PROGRAMS.insert(PROGRAMS.index(modules_read), natives_read)         # before chapter 70 gives the names of the modules and the places
 ```
 
