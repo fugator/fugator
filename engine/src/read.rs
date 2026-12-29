@@ -5,6 +5,7 @@
 //! that no text, however deeply its brackets nest, makes it recurse.
 
 pub(crate) mod apart;
+mod bare;
 mod cond;
 mod native;
 mod rewrite;
@@ -18,6 +19,7 @@ use crate::leaf::{self, Kind};
 use crate::module::{Marks, Prefix, Unseen};
 use crate::sign::Calls;
 
+pub(crate) use bare::MOST_PARAMETERS;
 pub(crate) use rewrite::{Cells, is_of_a_hold, is_of_a_try};
 
 /// The three kinds of brackets (READ-01).

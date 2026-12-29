@@ -299,8 +299,10 @@ impl Desk {
         let mut nodes = Vec::new();
         for cue in here {
             for (control, value) in board.set_by(tree, cue) {
-                set.push((control, cue));
-                nodes.push(value);
+                if !version.checked.typed.functions_of_cues.contains(&value) {
+                    set.push((control, cue));
+                    nodes.push(value);
+                }
             }
         }
         let values = self.values(version, &nodes)?.into_iter().zip(nodes);
