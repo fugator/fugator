@@ -1451,6 +1451,12 @@ impl Turn<'_> {
         }
     }
 
+    /// The first tick from this one on that sees another content of this source than the one before it.
+    pub(crate) fn has_the_same_content_until(&self, scoped: &Scoped, device: usize) -> u64 {
+        let of = scoped.outside.sources.devices[device].content;
+        self.nothing_comes_until(of.expect("a source has a content"), &Mail::VALUES, false)
+    }
+
     /// The first tick from this one on at which another message of this output arrives than before, or an event.
     fn nothing_comes_until(&self, output: usize, mail: &Mail<'_>, events: bool) -> u64 {
         let (letters, reader) = (&self.post.letters[output], self.reader());
