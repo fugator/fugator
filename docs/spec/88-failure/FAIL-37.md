@@ -711,6 +711,29 @@ Ebenso, wo erst das Loch sagt, worauf ein `prev` zurückblickt, welche Instanz e
   (send (+ a b) -> p))
 ```
 
+```fuga clean value=_ unfinished=2
+(let [c true
+      r (if c _ (fill (pixels 1 1) 1.0))
+      z (+ (prev z r) (fill (pixels 1 1) 1.0))]
+  z)
+```
+
+```fuga clean value=() effects=1x1[2.0]->p unfinished=3
+(let [c true d false
+      x (fill (pixels 1 1) 1.0)
+      a (if c (if d _ x) x)
+      b (if c (if d (fill (pixels 2 1) 1.0) x) x)]
+  (send (+ a b) -> p))
+```
+
+```fuga finding=W-HINWEIS-30@5 value=() effects=1x1[2.0]->p unfinished=3
+(let [c true d false
+      x (fill (pixels 1 1) 1.0)
+      a (if c (if d _ x) x)
+      b (if d (fill (pixels 2 1) 1.0) x)]
+  (send (+ a b) -> p))
+```
+
 Auch in einem `fn` kann es an der Größe scheitern, und dann fehlt der Wert dem, der ihn aufruft:
 
 ```fuga finding=W-HINWEIS-30@3
