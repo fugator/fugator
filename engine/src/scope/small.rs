@@ -505,6 +505,7 @@ impl<'x, 'a> Small<'x, 'a> {
                 }
             };
             let is_a_form = self.is_a_loop(id);
+            within.misses |= self.comes_back_by_a_value(id)?;
             let (of, computed) = match self.size_of(id)? {
                 Size::Small => continue,
                 Size::NotSmall => return Ok(true),
@@ -621,7 +622,10 @@ impl<'x, 'a> Small<'x, 'a> {
         };
         Ok(match &self.out.roles[function] {
             Role::Fn { body, .. } => Size::OfTheBody(function, body),
-            Role::Defop(defop) if !self.is_recursive(function)? => {
+            Role::Defop(defop)
+                if matches!(self.out.roles[id], Role::Apply(_))
+                    || !self.is_recursive(function)? =>
+            {
                 Size::OfTheBody(function, &self.out.defops[*defop].body)
             }
             Role::Hole { .. } => self.size_of_an_unread(function)?,
@@ -992,14 +996,30 @@ impl<'x, 'a> Small<'x, 'a> {
             _ if is_in_a_body() => return Err(GPU_WORK),
             _ => return Ok(None),
         };
-        if let Role::Bare { .. } | Role::Name(_) = &self.out.roles[delegate] {
-            // Nor is an operator that comes back to itself (INCR-18).
-            let function = self.function_named(delegate)?;
-            if self.is_recursive(function)? {
-                return Ok(None);
-            }
-        }
         self.computed_by(delegate).map(Some)
+    }
+
+    /// Whether an operator that comes back to itself is called here as the value of a name, or by a form that gets it. That is
+    /// not small (INCR-18), but the model finds it only where the body of the operator shows it, not by a default ([`Within::misses`]).
+    fn comes_back_by_a_value(&self, id: usize) -> Result<bool, &'static str> {
+        let named = match &self.out.roles[id] {
+            Role::Apply(_) => id,
+            Role::Generate { delegate, .. } => *delegate,
+            Role::Operation { args, .. } => match args.last() {
+                Some(&delegate) => delegate,
+                None => return Ok(false),
+            },
+            _ => return Ok(false),
+        };
+        let is_a_value = matches!(
+            self.out.roles[named],
+            Role::Apply(_) | Role::Bare { .. } | Role::Name(_)
+        );
+        let function = is_a_value.then(|| self.function_named(named));
+        match function {
+            Some(Ok(function)) => self.is_recursive(function),
+            _ => Ok(false),
+        }
     }
 
     /// Whether something that is not small stands in this function, which native code calls for each element (INCR-31).

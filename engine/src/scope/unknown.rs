@@ -206,7 +206,9 @@ impl Walk<'_, '_> {
                     .flat_map(|of| &tree.children(of.node)[1..]),
             );
             while let Some(node) = todo.pop() {
-                let is_read_there = !matches!(self.out.roles[node], Role::Other);
+                // A list is no form that the checker reads as one, unlike what stands in it.
+                let is_a_list = self.square(node).is_some();
+                let is_read_there = !is_a_list && !matches!(self.out.roles[node], Role::Other);
                 if is_read_there && !self.of_nobody.contains(&node) {
                     continue;
                 }

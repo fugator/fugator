@@ -127,9 +127,11 @@ impl Walk<'_, '_, '_> {
                 }
             };
             let mask: Mask = lanes.as_slice().into();
-            let defaults = self.defaults_of(functions[first].origin.node, &lanes);
+            let defaults = self.defaults_of(functions[first].origin.node);
+            let defaults = defaults.into_iter();
+            let defaults = defaults.filter_map(|default| self.default(default, &lanes));
             let given = given.iter().map(|column| Column::in_lanes(column, &mask));
-            let given = given.chain(defaults.into_iter().map(Rc::new));
+            let given = given.chain(defaults.map(Rc::new));
             self.give(callee, given.collect::<Vec<_>>())?;
         }
         self.applied.insert(at, parts);
@@ -162,15 +164,14 @@ impl Walk<'_, '_, '_> {
 
     /// The defaults of the operator whose bare name stands here: a call of the function names none of
     /// its keywords (FN-31).
-    fn defaults_of(&self, node: usize, active: &[bool]) -> Vec<Column> {
-        let Role::Bare { defop, .. } = self.scoped.roles[node] else {
-            return Vec::new();
-        };
-        let defaults = self.scoped.defops[defop].defaults.iter().flatten();
-        let values = defaults.map(|&default| self.default(default, active));
-        values
-            .map(|value| value.expect("it is a literal"))
-            .collect()
+    fn defaults_of(&self, node: usize) -> Vec<usize> {
+        match self.scoped.roles[node] {
+            Role::Bare { defop, .. } => {
+                let defaults = &self.scoped.defops[defop].defaults;
+                defaults.iter().copied().flatten().collect()
+            }
+            _ => Vec::new(),
+        }
     }
 
     /// What the functions that this place calls have to compute for these lanes.
@@ -247,6 +248,7 @@ impl Walk<'_, '_, '_> {
             reader: context(of.reader, frame.reader()),
             slower: context(of.slower, frame.slower()),
             name: matches!(self.scoped.roles[of.node], Role::Bare { .. }).then_some(of.node),
+            owed: self.owed_by(base, &self.defaults_of(of.node)),
         })
     }
 

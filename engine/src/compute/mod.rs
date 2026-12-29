@@ -994,10 +994,7 @@ impl<'t> Walk<'t, '_, '_> {
             }
             Role::Call { args, .. } if !self.generated.contains_key(&at) => {
                 match self.callee_of(at, active) {
-                    Some(callee) => {
-                        let body = self.body_of(callee).iter().copied();
-                        needs.extend(Task::of_each(callee, body, active));
-                    }
+                    Some(callee) => needs.extend(self.tasks_of(callee, active)),
                     None => {
                         let args = args.iter().copied();
                         let written = args.filter(|&k| !self.scoped.is_default(k));
@@ -1026,6 +1023,7 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Named { args, .. } => Task::each(instance, args.iter().copied(), active),
             Role::FormatTime { args, .. } => Task::each(instance, [args[0]], active),
             Role::Name(used) => Task::each(instance, [self.expression(*used)], active),
+            Role::Param => Task::each(instance, self.scoped.default_of(id), active),
             Role::If {
                 condition,
                 then,
@@ -1133,7 +1131,9 @@ impl<'t> Walk<'t, '_, '_> {
     fn asks_no_more(&self, at: Key, active: &[bool]) -> bool {
         match self.scoped.roles[at.1] {
             Role::Call { .. } => {
-                !self.generated.contains_key(&at) && self.callee_of(at, active).is_some()
+                let callee = self.callee_of(at, active);
+                !self.generated.contains_key(&at)
+                    && callee.is_some_and(|callee| !self.owes(callee, active))
             }
             Role::If { condition, .. } | Role::ResetWhen { condition, .. } => {
                 self.has((at.0, condition), active)
@@ -1182,6 +1182,7 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Named { op, args, .. } => self.compute_operator(at, args, *op, active)?,
             Role::Constant(x) => Column::new(Data::Float(Row::all(*x, active.len())), active),
             Role::Name(used) => self.compute_name(at, *used, active)?,
+            Role::Param => self.compute_param(at, active)?,
             Role::Body { bound, body } => self.compute_body(instance, bound, body),
             Role::If {
                 condition,

@@ -459,10 +459,13 @@ pub(super) struct Trial {
     heard: usize,
     computed: usize,
     interfaces_met: usize,
+    asked: usize,
     found: BTreeSet<(u32, &'static str)>,
     found_in: HashMap<(u32, &'static str), Option<usize>>,
     open: Option<&'static str>,
     place: Option<(&'static str, usize)>,
+    placeless: Option<&'static str>,
+    stops: usize,
 }
 
 /// What a trial found, each with the form in which it did.
@@ -688,6 +691,14 @@ impl<'a> Checker<'_, 'a> {
 
     /// A check runs now where the types that it needs are known, else once they are.
     pub(super) fn soon(&mut self, check: Later<'a>) {
+        if let Later::Needs {
+            interface,
+            of,
+            node,
+        } = check
+        {
+            self.asked.push((node, interface, of));
+        }
         let waits = self.waits_for(&check);
         if waits.is_empty() {
             self.run(check);
@@ -781,10 +792,13 @@ impl<'a> Checker<'_, 'a> {
             heard: self.heard.len(),
             computed: self.computed.len(),
             interfaces_met: self.interfaces_met.len(),
+            asked: self.asked.len(),
             found: std::mem::take(&mut self.found),
             found_in: std::mem::take(&mut self.found_in),
             open: self.open,
             place: self.place,
+            placeless: self.placeless,
+            stops: self.stops.len(),
         }
     }
 
@@ -877,6 +891,7 @@ impl<'a> Checker<'_, 'a> {
         self.heard.truncate(trial.heard);
         self.computed.truncate(trial.computed);
         self.interfaces_met.truncate(trial.interfaces_met);
+        self.asked.truncate(trial.asked);
         for node in tried.mixed {
             self.mixed.remove(&node);
         }
@@ -890,6 +905,8 @@ impl<'a> Checker<'_, 'a> {
             self.lacking.remove(&form);
         }
         (self.open, self.place) = (trial.open, trial.place);
+        self.placeless = trial.placeless;
+        self.stops.truncate(trial.stops);
         let found = std::mem::replace(&mut self.found, trial.found);
         let found_in = std::mem::replace(&mut self.found_in, trial.found_in);
         let found = found.into_iter();

@@ -334,7 +334,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             match first {
                 None if !values.is_empty() => {}
                 // Only this `generate` is left open; the next one is looked at.
-                Some(None) => self.leave_open(FLOW),
+                Some(None) => self.leave_open_at(id, FLOW),
                 _ => self.report(MISFIT, self.line(id)),
             }
         }
@@ -661,7 +661,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 let (Some(passed), Some(entries)) =
                     (of.passed(collection), of.entries(collection, is_there))
                 else {
-                    self.leave_open(FLOW);
+                    self.leave_open_at(id, FLOW);
                     continue;
                 };
                 if self.places.is_there(id) {

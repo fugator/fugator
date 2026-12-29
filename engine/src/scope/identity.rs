@@ -265,7 +265,7 @@ fn without_a_place(
     found.dedup();
     for (node, is_unknown) in found {
         match is_unknown {
-            true => scoped.open(SALT),
+            true => scoped.open_at(node, SALT),
             false => scoped.found("E-ZUFALL-01", tree.nodes()[node].line),
         }
     }

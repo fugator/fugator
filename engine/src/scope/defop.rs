@@ -1,9 +1,6 @@
 //! `defop` (`52-defop`): definitions, signatures and calls (DEFOP-01, DEFOP-02, DEFOP-06, DEFOP-10,
 //! DEFOP-21, DEFOP-34, DEFOP-36, DEFOP-37, DEFOP-39), and the chain `|>` that is not written as one
 //! (DEFOP-31, DEFOP-32).
-//!
-//! The reasons to stop here: a default that is no literal, which the engine does not compute, and a chain
-//! beside a bound head of a rewrite have reasons of their own (#435).
 
 use std::ops::Range;
 use std::slice;
@@ -163,9 +160,6 @@ impl Declared {
         matches!(self, Declared::Function(_)) || self.args().iter().any(Declared::holds_a_function)
     }
 }
-
-/// The reason to stop at a default that is no literal.
-const DEFAULTS: &str = "default that is no literal";
 
 /// What the types of one definition are read with, and what is found in them.
 #[derive(Default)]
@@ -520,6 +514,8 @@ impl<'t, 'a> Walk<'t, 'a> {
         let mut params: Vec<usize> = defop.params.clone();
         let body = defop.body.clone();
         let defaults: Vec<usize> = defop.defaults.iter().copied().flatten().collect();
+        // Of one with an option that nobody knows the model reads neither (box `options`).
+        let is_read = defop.is_typed;
         for &param in &params {
             self.out.roles[param] = Role::Param;
             self.out.order.push(param);
@@ -535,11 +531,8 @@ impl<'t, 'a> Walk<'t, 'a> {
             self.steps.push(Step::Enter(expression, Context::default()));
         }
         self.steps.push(Step::Ready(frame, usize::MAX));
-        for &default in defaults.iter().rev() {
+        for &default in defaults.iter().rev().filter(|_| is_read) {
             self.steps.push(Step::Enter(default, Context::default()));
-        }
-        if let Some(&default) = defaults.iter().find(|&&k| !self.is_a_literal(k)) {
-            self.open_at(default, DEFAULTS);
         }
     }
 
@@ -550,15 +543,6 @@ impl<'t, 'a> Walk<'t, 'a> {
             matches!(self.out.roles[form], Role::Defop(k) if !self.out.defops[k].is_typed);
         // Not a method of an instance.
         is_untyped && self.tree.parent(form).is_none()
-    }
-
-    fn is_a_literal(&self, node: usize) -> bool {
-        self.leaf(node).is_some_and(|text| {
-            matches!(
-                leaf::kind(text),
-                Kind::Number | Kind::Bool | Kind::String | Kind::Keyword
-            )
-        })
     }
 
     /// Reads a `defop` on the top level: its name holds everywhere, before the walk begins.
@@ -593,9 +577,12 @@ impl<'t, 'a> Walk<'t, 'a> {
         };
         self.read_types(&reading);
         let variables = self.bounds(top, options.bounds, reading.variables());
-        self.out
-            .defaults
-            .extend(parameters.iter().filter_map(|of| of.default));
+        for of in &parameters {
+            if let Some(default) = of.default {
+                self.out.defaults.insert(default);
+                self.out.stand_ins.insert(of.name, default);
+            }
+        }
         self.out.roles[top] = Role::Defop(self.out.defops.len());
         self.out.defops.push(Defop {
             variables,
