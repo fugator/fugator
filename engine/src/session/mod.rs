@@ -11,6 +11,7 @@
 //! A line `;; === restart k` or `;; === swap k` of a block takes effect before the next tick of `main`
 //! begins; what other islands begin before that belongs to the run before it.
 
+mod beside;
 mod left;
 mod live;
 mod swap;
@@ -38,7 +39,7 @@ use crate::source::{Halt, Happens, Show};
 use crate::{Input, Size, Tick, Value};
 
 use left::Rest;
-pub(crate) use live::{Judged, play};
+pub(crate) use live::{Judged, Loaded, play};
 
 /// The box of the model where an island would begin after a restart at another time than the restart.
 const TIME_VALUES: &str = "time-values";
@@ -201,8 +202,12 @@ pub(crate) fn run(
                     !version.is_the_same(to)
                 }
             };
-            if changes && let Some(after) = session.swapped([version, to], stage.confirm)? {
-                (session, version, number) = (after, to, stage.version);
+            if changes {
+                // As where a program plays, so that this shows what comes of it there.
+                let mut ahead = swap::ahead([version, to]);
+                if let Some(after) = session.swapped([version, to], stage.confirm, &mut ahead)? {
+                    (session, version, number) = (after, to, stage.version);
+                }
             }
         }
         // Every tick that begins before the next one of `main` does.

@@ -6,7 +6,7 @@
 //! other arguments ([`SIGNATURES`]), and where an exact island saves ([`JOURNAL`]).
 
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::defop::Reading;
 use super::events::Paths;
@@ -99,7 +99,7 @@ impl Walk<'_, '_> {
             name: name.to_string(),
             of,
             written,
-            spelled: Rc::default(),
+            spelled: Arc::default(),
             start,
             file: file.and_then(|file| leaf::text_of(tree.leaf(file)?)),
             was,
@@ -168,9 +168,9 @@ impl Walk<'_, '_> {
         let all = &self.out.outside.stored.all;
         let spelled = all.iter().map(|stored| {
             let (text, named) = (tree.text(stored.written), stored.of.named());
-            Rc::new(self.out.spelled(tree, self.modules, text, &named))
+            Arc::new(self.out.spelled(tree, self.modules, text, &named))
         });
-        let spelled: Vec<Rc<Spelled>> = spelled.collect();
+        let spelled: Vec<Arc<Spelled>> = spelled.collect();
         for (stored, spelled) in self.out.outside.stored.all.iter_mut().zip(spelled) {
             stored.spelled = spelled;
         }

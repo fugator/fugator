@@ -97,14 +97,14 @@ impl Out {
 pub(crate) struct In<'b> {
     left: &'b [u8],
     /// The names of the types of the program: a value of one of them has the same ones.
-    names: Vec<Rc<Names>>,
+    names: Vec<Arc<Names>>,
     /// What several may have, in the order in which it came.
     shared: Vec<Box<dyn Any>>,
     depth: usize,
 }
 
 impl<'b> In<'b> {
-    pub(crate) fn of(bytes: &'b [u8], names: Vec<Rc<Names>>) -> In<'b> {
+    pub(crate) fn of(bytes: &'b [u8], names: Vec<Arc<Names>>) -> In<'b> {
         In {
             left: bytes,
             names,
@@ -159,13 +159,13 @@ impl<'b> In<'b> {
     }
 
     /// The names of a type, the same ones for each of its values.
-    pub(crate) fn names(&mut self) -> Option<Rc<Names>> {
-        let names = Rc::<Names>::takes(self)?;
+    pub(crate) fn names(&mut self) -> Option<Arc<Names>> {
+        let names = Arc::<Names>::takes(self)?;
         let known = self.names.iter().find(|known| **known == names);
         if let Some(known) = known {
-            return Some(Rc::clone(known));
+            return Some(Arc::clone(known));
         }
-        self.names.push(Rc::clone(&names));
+        self.names.push(Arc::clone(&names));
         Some(names)
     }
 }
@@ -292,6 +292,17 @@ impl<T: InBytes + 'static> InBytes for Rc<T> {
 
     fn takes(from: &mut In<'_>) -> Option<Rc<T>> {
         from.once(|from| T::takes(from).map(Rc::new))
+    }
+}
+
+/// The same: these are of the version, which another thread has read.
+impl InBytes for Arc<Names> {
+    fn puts(&self, out: &mut Out) -> Puts {
+        out.once(Arc::as_ptr(self), |out| Names::puts(self, out))
+    }
+
+    fn takes(from: &mut In<'_>) -> Option<Arc<Names>> {
+        from.once(|from| Names::takes(from).map(Arc::new))
     }
 }
 

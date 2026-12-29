@@ -7,6 +7,7 @@
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use super::Walk;
 use super::cells::{ElementKey, Entry, Key, Retained};
@@ -139,7 +140,7 @@ impl Walk<'_, '_, '_> {
             Data::Bool(of_each().map(|entry| entry.missing == 0).collect()),
             Data::Float(of_each().map(|entry| entry.weight).collect()),
         ];
-        let record = Data::record(&Rc::new(names), fields, of_each().count());
+        let record = Data::record(&Arc::new(names), fields, of_each().count());
         let mut given = Lists::of_lengths(entries.iter().map(Vec::len), record);
         let kept = Lists {
             spans: given.spans.clone(),

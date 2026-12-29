@@ -43,7 +43,7 @@ use crate::osc::Message;
 use crate::port::Load;
 use crate::read::apart;
 use crate::scope::Declared;
-use crate::session::{Judged, Version};
+use crate::session::{Judged, Loaded, Version};
 use crate::shelf::Shelf;
 use crate::source::{self, Happens, NO_LINE, Script, Show, Written};
 use crate::typeface::{Face, Faces};
@@ -72,6 +72,9 @@ pub struct New {
     /// Whether every loss is confirmed (SWAP-12), as by `confirm` in a line `;; === swap k confirm`.
     pub confirm: bool,
 }
+
+/// What a host still does with another version of the program once that is read and checked.
+pub type Looks = Box<dyn FnOnce(&Comes<'_>) + Send>;
 
 /// What became of another version. Its findings stand beside each.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -395,10 +398,22 @@ pub trait Host {
     fn computes(&mut self, _ticks: Vec<Computed>) {}
 
     /// Another version of the program, if there is one. It is asked for behind the ticks that begin with
-    /// one of `show`, so that the version is read and checked in what is left until the next; and not
-    /// while one waits for its tick.
+    /// one of `show`, and not while one is read and checked or waits for its tick.
     fn changes(&mut self) -> Option<New> {
         None
+    }
+
+    /// What is still to be done with that version once it is read and checked, beside the ticks where they go on: before
+    /// [`Host::loads`] or [`Host::changed`] says more of it.
+    fn looks_at_it(&mut self) -> Option<Looks> {
+        None
+    }
+
+    /// Whether the ticks go on while another version is read and checked, so that it takes the place of the one that plays a
+    /// little later and none of them is late for that. If not, they wait for it, and the tick from which on it plays depends
+    /// on no computer.
+    fn goes_on_beside(&self) -> bool {
+        false
     }
 
     /// What became of the version it gave last. This is said before the lines of its tick are judged.
@@ -427,17 +442,17 @@ pub fn play(
     let (texts, pairs, modules) = (Shelf::new(), Shelf::new(), Shelf::new());
     let mut names = Vec::new();
     // The program, or the version that comes after another one, with its findings.
-    let mut load = |text: String, before: Option<&Version<'_>>| {
+    let mut load = |text: String, before: Option<&Version<'_>>| -> Loaded<'_> {
         let nothing = |reason: &'static str| crate::stop(reason, Vec::new());
         let text: &str = texts.keep(text);
         if !matches!(block::versions(text), Ok(None)) {
-            return Err(nothing(VERSIONS));
+            return Err(nothing(VERSIONS).into());
         }
         let read = match crate::read_as_far(text).map_err(nothing)? {
             Ok(read) => read,
             Err(finding) => {
                 let findings = vec![finding];
-                return Err(Outcome::Error { findings });
+                return Err(Outcome::Error { findings }.into());
             }
         };
         let pairs = pairs.keep(apart::Names::of(&read));
@@ -461,13 +476,13 @@ pub fn play(
         }
         if let Some(node) = version.checked.hanging.filter(|_| mode != Mode::Develop) {
             version.scoped.stops_at(node, UNFINISHED);
-            return Err(crate::stop(version.stopped(UNFINISHED), findings));
+            return Err(crate::stop(version.stopped(UNFINISHED), findings).into());
         }
         Ok((version, findings))
     };
     let (version, mut findings) = match load(program.text.to_string(), None) {
         Ok(loaded) => loaded,
-        Err(outcome) => return outcome,
+        Err(of) => return of.into(),
     };
     let judged = |version: &Version<'_>, show: &mut Show, k: u64, line: &str| {
         let line = Input::Script {
@@ -608,25 +623,46 @@ impl Source<'_> {
     }
 }
 
-/// Says each source of a program that reads from a file; none where it is no program.
-pub(crate) fn sources(text: &str, size: Size, hears: &mut dyn FnMut(&Source<'_>)) {
-    let Ok(Ok(read)) = crate::read_as_far(text) else {
-        return;
-    };
-    let program = module::read(text, &read, None);
-    let given = Given::new(Program { text, size });
-    let version = program
-        .as_ref()
-        .ok()
-        .and_then(|program| crate::version(given, &read, program, None).ok());
-    let Some(version) = &version else { return };
-    for (line, of) in version.sources_and_lines() {
-        hears(&Source {
-            line,
-            of,
-            version,
-            size,
+/// A program that is to play, or another version of one.
+pub struct Comes<'v> {
+    pub(crate) text: &'v str,
+    pub(crate) size: Size,
+    /// The same where it is read and checked already and nothing stands against it.
+    pub(crate) version: Option<&'v Version<'v>>,
+}
+
+impl Comes<'_> {
+    /// Says each of its sources that reads from a file; none where it is no program.
+    pub(crate) fn sources(&self, hears: &mut dyn FnMut(&Source<'_>)) {
+        if let Some(version) = self.version {
+            return self.sources_of(version, hears);
+        }
+        let Ok(Ok(read)) = crate::read_as_far(self.text) else {
+            return;
+        };
+        let program = module::read(self.text, &read, None);
+        let given = Given::new(Program {
+            text: self.text,
+            size: self.size,
         });
+        let version = program
+            .as_ref()
+            .ok()
+            .and_then(|program| crate::version(given, &read, program, None).ok());
+        if let Some(version) = &version {
+            self.sources_of(version, hears);
+        }
+    }
+
+    fn sources_of(&self, version: &Version<'_>, hears: &mut dyn FnMut(&Source<'_>)) {
+        for (line, of) in version.sources_and_lines() {
+            hears(&Source {
+                line,
+                of,
+                version,
+                size: self.size,
+            });
+        }
     }
 }
 

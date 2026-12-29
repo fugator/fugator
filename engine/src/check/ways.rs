@@ -5,6 +5,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use super::Checker;
 use super::types::{Name, Type};
@@ -545,7 +546,7 @@ impl Checker<'_, '_> {
 
     /// Finds which functions each call runs.
     pub(super) fn find_meant(&mut self) {
-        self.meant = Rc::new(Meant::new(self.tree, self.scoped, &self.method_calls()));
+        self.meant = Arc::new(Meant::new(self.tree, self.scoped, &self.method_calls()));
     }
 
     /// The hints on a function that reads something where it stands and is called elsewhere (`W-HINWEIS-03`), and those on

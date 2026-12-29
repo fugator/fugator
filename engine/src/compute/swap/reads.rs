@@ -79,7 +79,7 @@ impl<'v> Swap<'v, '_> {
         let version = &self.plain.versions[side];
         match told.is_empty() {
             true => version.clone(),
-            false => version.told_as(&mut self.codes, self.reading, told, number),
+            false => version.told_as(self.codes, self.reading, told, number),
         }
     }
 

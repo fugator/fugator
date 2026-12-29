@@ -6,6 +6,7 @@
 
 use std::collections::HashSet;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use super::cells::{Entry, Key, Retained};
 use super::collections::Loop;
@@ -812,7 +813,7 @@ fn of_parts(name: &str, parts: &[&str], fields: Vec<Data>, lanes: usize) -> Data
         parts: parts.iter().copied().map(String::from).collect(),
         of: Of::Named,
     };
-    Data::record(&Rc::new(names), fields, lanes)
+    Data::record(&Arc::new(names), fields, lanes)
 }
 
 fn bools(data: &Data) -> &[bool] {

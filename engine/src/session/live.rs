@@ -3,10 +3,14 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::ops::ControlFlow;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::thread;
 
+use super::beside::Beside;
 use super::left::{GoesOn, Left, NOT_TOGETHER, UNKEPT};
+use super::swap;
 use super::{Given, Out, Running, Session, Ticked, Told, Version};
+use crate::compute::Ahead;
 use crate::desk::Source;
 use crate::device::{self, Declaration, Ports, Shows};
 use crate::dmx::Levels;
@@ -17,17 +21,55 @@ use crate::media::Played;
 use crate::medium::Look;
 use crate::module::as_written;
 use crate::play::{
-    self, Change, Computed, Head, Held, Host, Incoming, Peripheral, Seen, Sent, Snapshot,
+    self, Change, Comes, Computed, Head, Held, Host, Incoming, Peripheral, Seen, Sent, Snapshot,
     Unreadable, lasts,
 };
 use crate::scope::{Declared, Parts, Role, declared_name};
 use crate::source::Show;
-use crate::{Civil, Finding, Outcome, Stopped};
+use crate::{Civil, Finding, Outcome, Place, Stopped};
 
 /// Reads and checks a program, with the version it is to come after, and gives it with its findings; or
-/// says what the engine says to it.
+/// says what the engine says to it. Another thread can do so.
 pub(crate) type Loads<'l, 'v> =
-    &'l mut dyn FnMut(String, Option<&Version<'v>>) -> Result<(Version<'v>, Vec<Finding>), Outcome>;
+    &'l mut (dyn FnMut(String, Option<&Version<'v>>) -> Loaded<'v> + Send);
+
+/// What came of it.
+pub(crate) type Loaded<'v> = Result<(Version<'v>, Vec<Finding>), NotLoaded>;
+
+/// Why a program is not to play, as an [`Outcome`] without ticks says it, whose values stay in one thread.
+pub(crate) struct NotLoaded {
+    findings: Vec<Finding>,
+    /// The reason to stop at it, and where it gives that; none where it has an error.
+    stops: Option<(String, Option<Place>)>,
+}
+
+impl From<Outcome> for NotLoaded {
+    fn from(of: Outcome) -> NotLoaded {
+        let (findings, stops) = match of {
+            Outcome::Stop {
+                reason,
+                findings,
+                at,
+            } => (findings, Some((reason, at))),
+            Outcome::Error { findings } | Outcome::Values { findings, .. } => (findings, None),
+        };
+        NotLoaded { findings, stops }
+    }
+}
+
+impl From<NotLoaded> for Outcome {
+    fn from(of: NotLoaded) -> Outcome {
+        let NotLoaded { findings, stops } = of;
+        match stops {
+            Some((reason, at)) => Outcome::Stop {
+                reason,
+                findings,
+                at,
+            },
+            None => Outcome::Error { findings },
+        }
+    }
+}
 
 /// Judges what has come in for this tick of `show` and lets the island take it.
 pub(crate) type Takes<'t> = &'t mut dyn FnMut(&Version<'_>, &mut Show, u64, &Incoming) -> Judged;
@@ -52,9 +94,11 @@ const SLOWEST: Clock = Clock::raster(1);
 
 /// A version that has passed the checker and waits for the next tick of `main` after its files have been read.
 struct Waiting<'v> {
-    version: Version<'v>,
+    version: Box<Version<'v>>,
     findings: Vec<Finding>,
     confirm: bool,
+    /// What the swap to it finds in the texts.
+    ahead: Ahead<'v>,
     /// The sources that it reads anew, and what stands in their files, once that has been read.
     sources: Vec<Peripheral>,
     loaded: Option<Vec<Incoming>>,
@@ -195,11 +239,11 @@ fn begins_again<'v>(
     left: &Snapshot,
     kept: &mut Kept,
     (mut by, confirm): (By<'_>, bool),
-    loads: Loads<'_, 'v>,
+    loads: &dyn Fn(String) -> Loaded<'v>,
 ) -> Result<Again<'v>, String> {
     let before = match *left.text == *version.text {
         true => None,
-        false => Some(loads(left.text.to_string(), None)),
+        false => Some(loads(left.text.to_string())),
     };
     let before = before.transpose().map_err(|_| BEFORE)?;
     let before = before.map(|(before, _)| before);
@@ -220,7 +264,7 @@ fn begins_again<'v>(
     findings.extend(crate::hinted_between([of, version]).unwrap_or_default());
     let mut stays = None;
     if let Some(before) = before {
-        match session.swapped([&before, version], confirm) {
+        match session.swapped([&before, version], confirm, &mut Ahead::default()) {
             Ok(Some(after)) => session = after,
             Ok(None) => stays = Some((before, Refused::Loses)),
             Err(reason) => stays = Some((before, Refused::For(reason))),
@@ -243,16 +287,31 @@ const BEFORE: &str = "the version of the program that left it cannot be performe
 
 /// Computes a program without an error until the host ends the run: with each tick of `show` every
 /// tick that begins before the next one. A version that the host brings then takes the place of the one
-/// that plays before the next tick of `main`; what comes in with that tick is for the new one.
+/// that plays before the next tick of `main` after it has been read; what comes in with that tick is for the new one.
 /// What is found between the version that begins and the one that is left goes to these findings of it.
 pub(crate) fn play<'v>(
-    mut version: Version<'v>,
+    version: Version<'v>,
     findings: &mut Vec<Finding>,
-    mut by: By<'_>,
+    by: By<'_>,
     host: &mut dyn Host,
     loads: Loads<'_, 'v>,
     takes: Takes<'_>,
 ) -> Result<(), Stopped> {
+    let loads = Mutex::new(loads);
+    thread::scope(|scope| {
+        let loads = Beside::new(scope, &loads);
+        plays((Box::new(version), findings), by, host, loads, takes)
+    })
+}
+
+fn plays<'s, 'v: 's, 'l: 's>(
+    (mut version, findings): (Box<Version<'v>>, &mut Vec<Finding>),
+    mut by: By<'_>,
+    host: &mut dyn Host,
+    mut loads: Beside<'s, '_, Loads<'l, 'v>, Result<Box<Waiting<'v>>, NotLoaded>>,
+    takes: Takes<'_>,
+) -> Result<(), Stopped> {
+    let at_once = |text: String| loads.here(|loads| loads(text, None));
     let mut kept = Kept::of(host.kept());
     let mut why = None;
     let mut again = loop {
@@ -260,7 +319,7 @@ pub(crate) fn play<'v>(
             break None;
         };
         let by = (by.again(), host.confirms());
-        match left.and_then(|left| begins_again(&version, &left, &mut kept, by, loads)) {
+        match left.and_then(|left| begins_again(&version, &left, &mut kept, by, &at_once)) {
             Ok(goes_on) => break Some(goes_on),
             Err(problem) => {
                 // That is no fault of this start, and no reason to go on with what is older.
@@ -288,7 +347,7 @@ pub(crate) fn play<'v>(
                 host.keeps(again.files);
             }
             if let Some((before, refused)) = again.stays {
-                stays = Some((std::mem::replace(&mut version, before), refused));
+                stays = Some((std::mem::replace(&mut version, Box::new(before)), refused));
             }
             (found, ahead) = (again.found, Some(again.ahead));
             again.session
@@ -333,7 +392,10 @@ pub(crate) fn play<'v>(
     if let Some(ahead) = ahead {
         ahead.tell(host);
     }
-    let mut waiting: Option<Waiting<'v>> = None;
+    let mut version: Arc<Version<'v>> = Arc::from(version);
+    let mut waiting: Option<Box<Waiting<'v>>> = None;
+    // The version before, once another one has taken its place: to give back what it takes up is no work for a tick.
+    let mut gone = None;
     // The show time goes on where it stood, and the host counts from the begin of the run.
     let begins = session.now();
     let (from, first) = (Clock::SHOW.first_from(begins), session.ticks_of_main());
@@ -391,7 +453,7 @@ pub(crate) fn play<'v>(
             // (DEVICE-54).
             let is_read_anew = |name: &str| new.sources.iter().any(|source| source.name == name);
             let is_opened_anew = |name: &str| {
-                let [old, now] = [&version, &new.version].map(|version| {
+                let [old, now] = [&*version, &*new.version].map(|version| {
                     let mut all = version.peripherals().into_iter();
                     all.find(|of| of.name == name)
                 });
@@ -418,7 +480,7 @@ pub(crate) fn play<'v>(
                 .filter(|of| !is_of_the_one_before(of))
                 .cloned();
             let come = with_loaded(new.loaded.unwrap_or_default(), come.collect());
-            let swapped = session.swapped([&version, &new.version], new.confirm);
+            let swapped = session.swapped([&version, &new.version], new.confirm, &mut new.ahead);
             // Whether the engine can compute it, only its ticks say, and until then the old one could
             // go on.
             let swapped = swapped.and_then(|swapped| {
@@ -440,7 +502,9 @@ pub(crate) fn play<'v>(
                     host.opens(&new.version.peripherals());
                     tells_of_stored(found, host);
                     tell(host, &come, judged);
-                    (session, version, given) = (after, new.version, Some(computed));
+                    (session, given) = (after, Some(computed));
+                    let before = std::mem::replace(&mut version, Arc::from(new.version));
+                    gone = Some((before, new.ahead));
                     leaves.is_of(version.text);
                 }
                 Ok(None) => host.changed(Change::Loses, &new.findings),
@@ -499,32 +563,48 @@ pub(crate) fn play<'v>(
         let out = out.unwrap_or_default();
         version.goes_out(out, begins).tell(host);
         if waiting.is_none()
+            && !loads.is_busy()
             && let Some(new) = host.changes()
         {
-            match loads(new.text, Some(&version)) {
-                Ok((next, findings)) => {
-                    let sources = next.sources(Some(&version));
-                    host.loads(&sources);
-                    waiting = Some(Waiting {
-                        version: next,
-                        findings,
-                        confirm: new.confirm,
-                        loaded: None,
-                        sources,
+            let (before, gone, looks) = (Arc::clone(&version), gone.take(), host.looks_at_it());
+            loads.begins(move |loads| {
+                drop(gone);
+                let next = loads(new.text.clone(), Some(&before));
+                if let Some(looks) = looks {
+                    looks(&Comes {
+                        text: &new.text,
+                        size: before.size,
+                        version: next.as_ref().ok().map(|(next, _)| next),
                     });
                 }
-                Err(Outcome::Stop {
-                    reason,
+                let (next, findings) = next?;
+                Ok(Box::new(Waiting {
+                    sources: next.sources(Some(&before)),
+                    ahead: swap::ahead([&before, &next]),
+                    version: Box::new(next),
                     findings,
-                    at,
-                }) => {
-                    let (reason, at) = (&reason, at.as_ref());
-                    host.changed(Change::Kept { reason, at }, &findings);
-                }
-                Err(Outcome::Error { findings } | Outcome::Values { findings, .. }) => {
-                    host.changed(Change::Wrong, &findings);
-                }
+                    confirm: new.confirm,
+                    loaded: None,
+                }))
+            });
+        }
+        match loads.done(!host.goes_on_beside()) {
+            None => {}
+            Some(Ok(Ok(next))) => {
+                host.loads(&next.sources);
+                waiting = Some(next);
             }
+            Some(Ok(Err(NotLoaded { findings, stops }))) => {
+                let change = match &stops {
+                    Some((reason, at)) => Change::Kept {
+                        reason,
+                        at: at.as_ref(),
+                    },
+                    None => Change::Wrong,
+                };
+                host.changed(change, &findings);
+            }
+            Some(Err(reason)) => host.changed(Change::Kept { reason, at: None }, &[]),
         }
         k += 1;
     }
