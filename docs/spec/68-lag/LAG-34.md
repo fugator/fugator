@@ -182,7 +182,7 @@ Holt eine Island nach einem gemeinsamen Stillstand mehrere Ticks nach, und einer
 
 Ebenso, wenn beide nicht im selben Augenblick weiterrechnen oder der lange Tick schon vor dem Stillstand begann. Hier steht `main` 5 Millisekunden länger als `welt`, und im zweiten Programm rechnet Tick 1 von `welt` von 8 bis 78 Millisekunden, über den Stillstand hinweg:
 
-```fuga open=lag-order ticks=3
+```fuga open=lag-order ticks=2
 (defisland welt :tick 120 :out [(n Int :init 0)]
   (let [n (+ (prev n 0) 1)] (send n -> n)))
 (port welt n)
@@ -199,7 +199,7 @@ Ebenso, wenn beide nicht im selben Augenblick weiterrechnen oder der lange Tick 
 ;; @ 2 :stands 0.05
 ```
 
-Holt sie nichts mehr nach, was früher fällig war, wartet niemand. Mit `:max-catchup 0.0` ist es hier Tick 8, der bei 67 Millisekunden beginnt und bei 87 fertig ist; dort beginnt Tick 10, bei 92 Tick 11, und `main` liest sie bei 100. Mit `0.01` holt sie auch Tick 7 nach, und er ist der lange, 9 Millisekunden bis 76. Tick 8 liegt genau da, wo der Stillstand endet, wie Tick 4 von `main`, und keiner der beiden käme zuerst; bei 76 folgen Tick 8 und 9:
+Holt sie nichts mehr nach, was früher fällig war, wartet niemand. Mit `:max-catchup 0.0` ist es hier Tick 8, der bei 67 Millisekunden beginnt und bei 87 fertig ist; dort beginnt Tick 10, bei 92 Tick 11, und `main` liest sie bei 100. Mit `0.01` holt sie auch Tick 7 nach, und er ist der lange, 9 Millisekunden bis 76. Tick 8 liegt genau da, wo der Stillstand endet, wie Tick 4 von `main`, und keiner der beiden käme zuerst; bei 76 folgen Tick 8 und 9. Rechnet er 20, sind sie bei 87 zu lange her, und es folgt nur Tick 10:
 
 ```fuga clean value=0,2,2,5
 (defisland welt :tick 120 :max-catchup 0.0 :out [(n Int :init 0)]
@@ -215,6 +215,14 @@ Holt sie nichts mehr nach, was früher fällig war, wartet niemand. Mit `:max-ca
 (port welt n)
 ;; @ 2 :stands 0.05
 ;; @ 2 welt :takes 0.009
+```
+
+```fuga clean value=0,2,2,5,7
+(defisland welt :tick 120 :max-catchup 0.01 :out [(n Int :init 0)]
+  (let [n (+ (prev n 0) 1)] (send n -> n)))
+(port welt n)
+;; @ 2 :stands 0.05
+;; @ 2 welt :takes 0.02
 ```
 
 Auch auf `main` allein wartet niemand. Ihr Tick 1 rechnet hier bis 87 Millisekunden, über einen Stillstand bis 85 hinweg, und dann kommt der letzte fällige bei 83:
@@ -234,6 +242,17 @@ Standen die beiden nicht zugleich, geht es nach [[LAG-10]]. `welt` rechnet hier 
 ;; @ 5 :stands 0.01
 ;; @ 12 welt :takes 0.05
 ;; @ 14 main :stands 0.02
+```
+
+Und solange `welt` noch steht, rechnet ihr langer Tick noch nicht. `main` steht hier mit ihr, aber nur bis 50 Millisekunden, und wartet da auch ohne langen Tick nicht auf sie; `welt` steht bis 67 und rechnet dann bis 87:
+
+```fuga clean value=0,2,2,2,2,12
+(defisland welt :tick 120 :out [(n Int :init 0)]
+  (let [n (+ (prev n 0) 1)] (send n -> n)))
+(port welt n)
+;; @ 2 welt :stands 0.05
+;; @ 2 main :stands 0.033
+;; @ 2 welt :takes 0.02
 ```
 
 Nimmt ein Swap die Island vorher heraus, steht auch alles fest:
@@ -325,7 +344,7 @@ def others_go_on(islands, name, moment, ends):
     """When, while this tick computes, an island goes on that stood still together with this one, and this one has more to catch up:
     then the other may have to wait for that (LAG-11)."""
     clock, stands = islands.clock(name), islands.host.stands
-    after = clock.next_run(first_from(clock, max(moment[1] + 1, islands.now)))
+    after = clock.next_run(next(k for k in itertools.count(first_from(clock, islands.now)) if clock.due(k) > moment[1]))
     return [end for who, start, end in stands if who != name and moment[0] <= end < ends and clock.known(after) < end
             and any(one in (None, name) and begins < end and start < stops for one, begins, stops in stands)]
 
