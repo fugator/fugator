@@ -449,8 +449,8 @@ def ways_of(use, facts, texels=None, worth=None):
 
 
 def left_open(use, facts):
-    """Does a hole leave open which instance the name at this use takes (HOLE-03)? Then it leads to none."""
-    return any(ANY in parts_of(typ) for typ, calls in types_at_use(use, facts))
+    """Does a hole leave open which instance the name at this use takes (HOLE-03), or is the name like one (FIND-12)? Then it leads to none."""
+    return use.name in facts.notes.get('like-holes', ()) or any(ANY in parts_of(typ) for typ, calls in types_at_use(use, facts))
 
 
 def all_ways(use, facts):

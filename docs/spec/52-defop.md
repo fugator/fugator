@@ -546,13 +546,23 @@ def gives_back(path, facts):
 GIVES_BACK.append(gives_back)
 
 
+def names_definition(b, facts):
+    """Is this the name of a defop, a record, a case or a method? Such a name reads nothing."""
+    return b.index is None or text_of(node_at(facts, b.place).items[0]) in ('defenum', 'definterface')
+
+
+def loose_uses(facts):
+    """The uses of the names that are like a hole (FIND-12, TYPE-33), but of none that a let or a parameter gives."""
+    names = facts.notes.get('like-holes', ())
+    return [use for use in (facts.uses if names else ()) if use.name in names and (use.binding is None or names_definition(use.binding, facts))]
+
+
 def not_chosen(path, facts):
     """May this form call what it gets, or leave it be (FIND-17)? One that is written wrong itself (FIND-12), and a call whose
     operator is not chosen yet: with a hole at its head, with what is like one, with what such a call gives, or with a name
     there that a let binds to one of them."""
     apart = facts.notes.get('apart', {})
-    wrong = [use.path for use in facts.uses if use.name in facts.notes.get('like-holes', ()) and getattr(use.binding, 'index', None) is None]
-    places = [*(hole.path for hole in facts.notes.get('holes', [])), *apart, *wrong]
+    places = [*(hole.path for hole in facts.notes.get('holes', [])), *apart, *(use.path for use in loose_uses(facts))]
     for place in places:
         named = let_binding(value_place(place, facts), facts)
         places += [use.path for use in facts.uses if use.binding is named is not None and use.path not in places]
@@ -567,11 +577,11 @@ def functions_around(path, facts):
 
 
 def naming_holes(function, facts):
-    """The holes whose content may name this function: a defop or a method from anywhere, a fn by the name that a let binds to it,
-    in that let."""
-    place = function.path
+    """The holes whose content may name this function: a defop or a method from anywhere, also a use of its name where another
+    definition has it, too; a fn by the name that a let binds to it, in that let."""
+    place, own = function.path, text_of(function.items[1 if function.items[0].text == 'defop' else 0])
     scope = () if function.items[0].text != 'fn' else place[:-2] if let_binding(place, facts) is not None else None
-    return [hole for hole in facts.notes.get('holes', []) if scope is not None and lies_in(hole.path, scope)]
+    return [hole for hole in facts.notes.get('holes', []) if scope is not None and lies_in(hole.path, scope)] + [use for use in loose_uses(facts) if use.name == own]
 
 
 def calling_holes(function, facts, through=()):

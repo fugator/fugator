@@ -340,7 +340,7 @@ def type_pool(node, t):
     if len(node.items) > 1 and written_type_arg(node.items[1], t):
         e = type_from(node.items[1], t)
         fixed_size(e, node.items[1], pool_on_gpu(node, t), t)
-    elif got is not None and not is_blank(node.items[1]):
+    elif got is not None and not is_blank(node.items[1]) and not (is_name(node.items[1]) and like_a_hole(t.use_at[node.items[1].path], t)):
         t.report('E-TYP-03', node.items[1].line, 'am Kopf des Pools steht kein Typ')
     if got is None:
         return Con('Pool', (e,))                          # E-AUFRUF-01 (take), which says nothing against its type (TYPE-30)
@@ -1308,6 +1308,7 @@ class Following:
         self.facts, self.gives, self.endless, self.around, self.numbers, self.depths = facts, {}, set(), [{}], {}, {}
         self.calls = 0
         self.meant = {use.path: use.binding for use in facts.uses if use.binding is not None}
+        self.loose = {use.path for use in loose_uses(facts)}
         self.defops = {node.path for node in facts.notes.get('defop-bodies', [])}
         self.heard = computing(facts)
         before = None
@@ -1348,7 +1349,7 @@ class Following:
 
     def shape(self, node, names, way):
         if not isinstance(node, Seq):
-            return self.name(node, names) if node.path in self.meant else UNHEARD if is_blank(node) else PLAIN
+            return UNHEARD if is_blank(node) or node.path in self.loose else self.name(node, names) if node.path in self.meant else PLAIN
         if not is_call(node):
             inside = one_of(self.each(node.items, names, way))
             return UNHEARD if node.open == '(' else Shape(inside=inside)     # a call without a name is like a hole (box values)
@@ -1374,6 +1375,8 @@ class Following:
             return one_of([self.follow(e.items[1], {**names, (e.path, 0): whole} if is_name(e.items[0]) else names, way)
                            for e in args[1:] if isinstance(e, Seq) and len(e.items) == 2])
         given = self.each(args, names, way)
+        if head.path in self.loose:
+            return UNHEARD
         if known is None:
             parts, shapes = call_parts(node), {a.path: s for a, s in zip(args, given)}
             if parts is None:

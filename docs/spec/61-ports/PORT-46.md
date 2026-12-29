@@ -38,17 +38,20 @@ Zwei Lampen eines Geräts sind zwei Ausgänge, und eine Island darf mehrmals an 
 ## Modell
 
 ```python
+def gives_there(head, places, node, how):
+    """Does the island with this head, whose ticks reach these places, give to a target named there: itself, in an operator it calls or with :to?"""
+    return head is not None and node.path[:1] == head.name.path[:1] if how == ':to' else any(lies_in(node.path, p) for p in places)
+
+
 def writers(facts):
-    """target -> [(island, line)] for each output for a picture, sound or light: where a tick of the island gives to it,
-    itself, in an operator it calls or with :to; the islands in the order of the text, main where its first one stands."""
+    """target -> [(island, line)] for each output for a picture, sound or light: where a tick of the island gives to it; the
+    islands in the order of the text, main where its first one stands."""
     out = {}
-    for name, bodies in island_bodies(facts.top, facts).items():
-        head = heads_in(facts).get(name)
+    for head, bodies in island_bodies(facts.top, facts):
         places = reached(bodies, facts)
         for node, target, how in named_targets(facts):
-            here = head is not None and node.path[:1] == head.name.path[:1] if how == ':to' else any(lies_in(node.path, p) for p in places)
-            if how != 'send' and here and shows(target, facts):
-                out.setdefault(target, []).append((name, node.line))
+            if how != 'send' and gives_there(head, places, node, how) and shows(target, facts):
+                out.setdefault(target, []).append((name_of(head), node.line))
     return out
 
 

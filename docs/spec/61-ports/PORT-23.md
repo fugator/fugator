@@ -94,7 +94,7 @@ def offset_elsewhere(facts):
     heads, bodies = island_heads(facts.top), island_bodies(facts.top, facts)
     for node in facts.notes.get('port-reads', []):
         (q, n), pairs = read_parts(node, 2)
-        receivers = [heads.get(name) for name, paths in bodies.items() if any(lies_in(node.path, p) for p in reached(paths, facts))]
+        receivers = [head for head, paths in bodies if any(lies_in(node.path, p) for p in reached(paths, facts))]
         fault = option(pairs, ':offset') and offset_fault(option(pairs, ':offset'), output_of(heads, q.text, n.text), receivers)
         if fault:
             yield Finding('E-FORM-03', node.line, fault)

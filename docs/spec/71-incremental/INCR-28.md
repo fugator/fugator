@@ -444,7 +444,7 @@ def sent(island, port, facts, joined):
     """What gives a port of an island of the program its value: what each send to it in the island sends, and what
     decides whether it runs. A defop sends to no port of an island (EFFECT-20)."""
     trees = expressions(facts.top) if island == 'main' else [
-        t for t in facts.notes.get('islands', []) if island_head(t).name.text == island]
+        t for t in facts.notes.get('islands', []) if island_head(t).name.text == island and written_islands(facts.top).count(island) == 1]      # two of one name are like a hole (TYPE-33)
     return [part for n, target in facts.notes.get('sends', []) if target == port and any(lies_in(n.path, t.path) for t in trees)
             for part in [n.items[1]] + deciding(n.path, facts, joined)]
 
@@ -477,7 +477,7 @@ def name_parts(b, facts, joined):
     if is_call(around) and around.items[0].text in ('match', 'xfade'):
         return [([around.items[1]], None)]
     if head == 'defop' and b.index is None:
-        return [([form], None)]
+        return [([form], None)] if b.name not in facts.notes.get('like-holes', ()) else []      # one of two definitions (TYPE-33)
     if head in ('defrecord', 'defenum', 'definterface'):
         return []
     if head == 'defisland':

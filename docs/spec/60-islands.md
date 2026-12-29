@@ -112,8 +112,8 @@ HEAD_FAULTS = []          # functions(head, heads) -> True where a later chapter
 
 
 def island_heads(trees):
-    """The heads of the islands written on the top level, by name; of two with the same name the first (ISLAND-16). An
-    island whose head has a fault is not among them: what one reads from it is like a hole (FIND-12)."""
+    """The heads of the islands written on the top level, by name. Two of one name (ISLAND-16) and an island whose head has a
+    fault are not among them: what one reads from them is like a hole (TYPE-33, FIND-12)."""
     heads = read_heads(trees)
     for name in [name for name, head in heads.items() if any(wrong(head, heads) for wrong in HEAD_FAULTS)]:
         del heads[name]
@@ -121,12 +121,12 @@ def island_heads(trees):
 
 
 def read_heads(trees):
-    heads = Heads()
+    heads, names = Heads(), written_islands(trees)
     for tree in trees:
         if is_call(tree) and tree.items[0].text == 'defisland':
             head = island_head(tree)
-            if head is not None and head_fault(head) is None and None not in (entries(head, ':in'), entries(head, ':out')):
-                heads.setdefault(head.name.text, head)
+            if head is not None and head_fault(head) is None and None not in (entries(head, ':in'), entries(head, ':out')) and names.count(head.name.text) == 1:
+                heads[head.name.text] = head
     for add in HEAD_PARTS:
         add(trees, heads)
     return heads
@@ -135,8 +135,6 @@ def read_heads(trees):
 def written_islands(trees):
     """The names of the islands of the program, also of those not written as one (FIND-11)."""
     return [node.items[1].text for node in definitions(trees, 'defisland')]
-
-
 
 
 @scanner('defisland')

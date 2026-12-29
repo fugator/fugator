@@ -99,10 +99,11 @@ def states_built(node):
 def states_without_a_way(facts):
     for node in facts.notes.get('states', []):
         t = typing(facts)
-        cases = cases_of(seen(t.types.get(node.path, ANY), t), t) or {}
+        whole = seen(t.types.get(node.path, ANY), t)
+        cases, tree = cases_of(whole, t) or {}, defined_in(facts).enums[whole.name][0] if is_enum(whole, t) else None
         led_to = [written_case(aim, cases, facts) for aim in states_built(node)]
         if None not in led_to:
             for case in [case for case in cases if case not in led_to]:
-                at = next((c for d in facts.top if head_of(d) == 'defenum' for c in d.items[2:] if is_call(c) and c.items[0].text == case), node)
+                at = next((c for d in facts.top if d is tree for c in d.items[2:] if c.items[0].text == case), node)
                 yield Finding('W-HINWEIS-29', at.line, f'zu ({case}) führt im states in Zeile {node.line} kein Weg')
 ```
