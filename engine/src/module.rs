@@ -693,6 +693,15 @@ impl Words {
         hidden.map(|(&node, _)| node).collect()
     }
 
+    /// The names by which another one means something else, or that one of the two does not see.
+    fn otherwise_in(&self, other: &Words) -> HashSet<usize> {
+        let written = self.written.keys().chain(other.written.keys());
+        let differ = written.filter(|&node| self.written.get(node) != other.written.get(node));
+        let unseen = self.unseen.keys().chain(other.unseen.keys());
+        let misread = self.misread.union(&other.misread);
+        differ.chain(unseen).chain(misread).copied().collect()
+    }
+
     /// Lets each name that the module does not see mean what another one means by it, if that one sees it (ADR-0186). Says
     /// which these are.
     fn take_from(&mut self, mut other: Words) -> HashSet<usize> {
@@ -1000,8 +1009,11 @@ fn read_with(
             (behind.iter()).for_each(|&form| within.write(form, None, &mut words));
             words
         });
-        let taken = words.take_from(theirs);
-        if Reader::new(&view, module, &block, &program).is_misread(behind, &taken) {
+        let mut open = words.otherwise_in(&theirs);
+        for node in words.take_from(theirs) {
+            open.remove(&node);
+        }
+        if Reader::new(&view, module, &block, &program).is_misread(behind, &open) {
             return Err(part::FAULT);
         }
         out.words.extend(words);
@@ -1082,8 +1094,8 @@ impl<'v, 't, 'a> Reader<'v, 't, 'a> {
     /// Whether the model takes a word of these forms for something that it does not mean in the module, as that is
     /// one that the program does not reach: for a definition of its own, one of a module that only it uses, or one that
     /// it does not see. A name that a form gives to something itself, as in a `let`, counts like any other. Those that the
-    /// module does not see and another one has said what they mean are none of them.
-    fn is_misread(&self, forms: &[usize], taken: &HashSet<usize>) -> bool {
+    /// module does not see count only where it is open what another one means by them.
+    fn is_misread(&self, forms: &[usize], open: &HashSet<usize>) -> bool {
         if self.is_reached(self.module.index) {
             return false;
         }
@@ -1095,12 +1107,13 @@ impl<'v, 't, 'a> Reader<'v, 't, 'a> {
         let is_reached = |mark: &str| self.program.iter().any(|m| m.mark == mark);
         let hidden = said.hidden();
         let written = said.written.iter();
-        let written = written.filter(|(node, _)| !(taken.contains(node) && hidden.contains(node)));
+        let is_said = |node: &usize| hidden.contains(node) && !open.contains(node);
+        let written = written.filter(|(node, _)| !is_said(node));
         let mut marks = written.filter_map(|(_, word)| marked(word));
         let mut nodes = forms.iter().flat_map(|&form| form..tree.end(form));
         let [to_the_model, by_the_rules] = &self.sights;
         marks.any(|(_, mark, _)| !is_reached(mark))
-            || to_the_model.unsure && !said.unseen.is_empty()
+            || to_the_model.unsure && said.unseen.keys().any(|node| !is_said(node))
             || by_the_rules.unsure
                 && (!said.written.is_empty()
                     || nodes.any(|node| tree.leaf(node).is_some_and(is_prefixed)))
