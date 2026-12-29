@@ -70,6 +70,13 @@ impl Checker<'_, '_> {
         control.and_then(|k| self.controls[k]).unwrap_or(ANY)
     }
 
+    /// The functions that a cue sets for a Control.
+    pub(super) fn functions_of_cues(&self) -> HashSet<usize> {
+        let set = self.scoped.outside.sources.board.pairs().map(|of| of.1);
+        set.filter(|&value| self.types.name(self.typ(value)) == Some(Name::Function))
+            .collect()
+    }
+
     /// What is found of the desk once the types are known.
     pub(super) fn of_the_desk(&mut self) {
         let sources = &self.scoped.outside.sources;

@@ -271,6 +271,12 @@ fn it_says_that_random_gives_other_numbers() {
                  (let [a (spark 1.0) b (calm)] (+ a b))";
     random(&spark.replace("spark", "»spark"), "spark");
     random(&spark.replace("[a", "[»a").replace("(+ a", "(+ »a"), "a");
+    // RAND-11: also where only the name of one stands.
+    random("(let [»g random] (»g 3))", "g");
+    random(
+        "(defop roll [(y Int)] -> Float (random y))\n(let [»g roll] (»g 3))",
+        "g",
+    );
     // Nothing random stands here.
     becomes(&spark.replace("calm", "»calm"), "calm", "other");
     becomes(

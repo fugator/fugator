@@ -50,14 +50,14 @@ pub(super) fn add(tree: &Tree<'_>, modules: &Modules, scoped: &mut Scoped) {
 }
 
 /// Where the numbers of `random` in a program come from but for the tick and the salts (RAND-04): the call sites of its
-/// calls, and those of the operators in which one stands, in the order of the text.
+/// calls, and those of the operators in which one stands, also by their bare names (RAND-11), in the order of the text.
 pub(crate) fn of_random<'s>(tree: &Tree<'_>, scoped: &'s Scoped) -> Vec<&'s str> {
     let mut sites: Vec<(&usize, &String)> = scoped.sites.iter().collect();
     sites.sort_unstable();
     let mut draws: HashSet<usize> = HashSet::new();
     let is_one = |node: usize, draws: &HashSet<usize>| match scoped.roles[node] {
         Role::Make(maker) => maker.is_random(),
-        Role::Call { defop, .. } => draws.contains(&defop),
+        Role::Call { defop, .. } | Role::Bare { defop, .. } => draws.contains(&defop),
         _ => false,
     };
     loop {
@@ -81,12 +81,11 @@ pub(crate) fn of_random<'s>(tree: &Tree<'_>, scoped: &'s Scoped) -> Vec<&'s str>
     random.map(|of| of.1.as_str()).collect()
 }
 
-/// The call site of each call of `random`, `new-id` and an operator of the program, as a text
-/// (RAND-02): the island or definition it stands in, the names of the `let` and the branches around
+/// The call site of each call of `random`, `new-id` and an operator of the program, and of each bare name of such an
+/// operator, as a text (RAND-02, RAND-11): the island or definition it stands in, the names of the `let` and the branches around
 /// it from outside in, and the number of the call among those of its kind under the innermost of
 /// them. A binding that takes a pair apart has the name of both (DATA-45), and that of a `hold-when`, which no text
-/// writes, has none. A call in a method of an instance has no site, and neither has one of a method (box
-/// `call-sites`).
+/// writes, has none. A method makes nothing of its place, and neither its body nor a call of it has a site.
 fn sites(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> HashMap<usize, String> {
     /// What counts together under one name.
     #[derive(PartialEq, Eq, Hash)]
@@ -163,7 +162,12 @@ fn sites(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> HashMap<usize, 
         }
         let kind = match scoped.roles[id] {
             Role::Make(maker) if maker.reads_its_place() => Kind::Maker(maker.numbered_with()),
-            Role::Call { defop, .. } if scoped.defops[defop].method.is_none() => Kind::Defop(defop),
+            // A bare name stands for the `fn` that calls the operator at its place (RAND-11).
+            Role::Call { defop, .. } | Role::Bare { defop, .. }
+                if scoped.defops[defop].method.is_none() =>
+            {
+                Kind::Defop(defop)
+            }
             _ => continue,
         };
         let count = counts.entry((here, kind)).or_insert(0);
@@ -194,6 +198,7 @@ fn without_a_salt(tree: &Tree<'_>, scoped: &mut Scoped) {
         | Role::Case { .. }
         | Role::Apart(_)
         | Role::Hole { .. }
+        | Role::Branch { .. }
         | Role::Group { .. }
         | Role::Line(_)
         | Role::Other => false,
@@ -292,7 +297,7 @@ fn without_a_place(
     found.dedup();
     for (node, is_unknown) in found {
         match is_unknown {
-            true => scoped.open(SALT),
+            true => scoped.open_at(node, SALT),
             false => scoped.found("E-ZUFALL-01", tree.nodes()[node].line),
         }
     }

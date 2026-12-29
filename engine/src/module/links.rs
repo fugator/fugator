@@ -8,9 +8,9 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 
+use super::{CORE_FORMS, OF_THE_ROOT, Prefix, marked, without_a_prefix, without_fields};
 use super::{Carried, Module, Sort, View, Within, Words};
 use super::{Sight, is_a_declaration, is_asking, is_prefixed};
-use super::{without_a_prefix, without_fields, written};
 use crate::desk::{Board, What};
 use crate::leaf::{self, Kind};
 use crate::meaning::{Meaning, Meanings, Slot, before_the_point, defines_an_operator};
@@ -51,7 +51,7 @@ pub fn links(text: &str) -> Option<Vec<Link>> {
         });
         m.carried.extend(natives);
     }
-    let signs = view.signs(&block.iter().collect::<Vec<_>>());
+    let signs = view.signs(&block.iter().collect::<Vec<_>>(), true);
     for m in &mut block {
         m.carried.retain(|of| !signs.contains(&of.node));
         m.nested.retain(|of| !signs.contains(&of.node));
@@ -144,13 +144,21 @@ impl<'t, 'a> Links<'_, 't, 'a> {
         }
         let alone = tree.only(&m.forms.iter().copied().collect());
         let meanings = Meanings::of(&alone);
-        // What a declaration names itself, also where a definition has the same name.
-        let own = m.forms.iter();
-        let own: HashSet<usize> = own
-            .flat_map(|&form| self.view.named_by_itself(form))
-            .collect();
-        for (&node, name) in &words.written {
+        // What a declaration and an input name themselves, also where a definition has the same name.
+        let forms = m.forms.iter().copied();
+        let own = forms
+            .clone()
+            .flat_map(|form| self.view.named_by_itself(form));
+        let inputs = forms.flat_map(|form| self.entries(form, ":in"));
+        let own: HashSet<usize> = own.chain(inputs).collect();
+        let same = words.same.iter();
+        let same = same.map(|&node| (node, tree.leaf(node).unwrap_or_default()));
+        let written = words.written.iter().map(|(&node, name)| (node, &name[..]));
+        for (node, name) in written.chain(same) {
+            // What a prefix of the library stood before is no name of the program.
+            let is_of_the_library = words.prefixes.get(&node) == Some(&Prefix::OfTheLibrary);
             let is_it = !words.unseen.contains_key(&node) && !own.contains(&node);
+            let is_it = is_it && !is_of_the_library;
             if let Some((module, to)) = self.definition(name).filter(|_| is_it)
                 && (module == number || sees(&sight, tree.leaf(node).unwrap_or_default()))
                 && !self.is_a_word_alone(&meanings, node)
@@ -193,12 +201,16 @@ impl<'t, 'a> Links<'_, 't, 'a> {
         self.modules(m);
     }
 
-    /// The definition that has this name in the program, `glow{1}`, and the module of it.
+    /// The definition that has this name in the program, `glow{light}`, and the module of it. A type of the root has none
+    /// beside its name.
     fn definition(&self, name: &str) -> Option<(usize, usize)> {
-        let (_, behind) = name.split_once('{')?;
-        let number: usize = behind.split_once('}')?.0.parse().ok()?;
-        let definitions = &self.given.get(number)?.definitions;
-        Some((number, *definitions.get(written(name))?))
+        let (name, mark) = match marked(name) {
+            Some((name, mark, _)) => (name, mark),
+            None if CORE_FORMS.contains(&without_fields(name)) => return None,
+            None => (without_fields(name), OF_THE_ROOT),
+        };
+        let module = self.all.iter().position(|m| m.mark == mark)?;
+        Some((module, *self.given[module].definitions.get(name)?))
     }
 
     /// Whether a word is a name of its own where it stands, also if a definition has the same one: a type variable

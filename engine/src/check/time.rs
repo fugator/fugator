@@ -91,7 +91,7 @@ impl<'a> Checker<'_, 'a> {
     /// Nor is there an `Id` of one (IFACE-27), and that of a value on the GPU only the library knows.
     pub(super) fn part_of_an_id(&mut self, of: Type, call: usize) {
         if let Some(Name::Raster(Dimensions::Zero)) = self.types.name(of) {
-            self.leave_open(LIBRARY);
+            self.leave_open_at(call, LIBRARY);
         } else if !self.has(Common::Hash, of, call) {
             self.mismatched((of, call));
         } else {
