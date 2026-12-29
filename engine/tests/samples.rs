@@ -6,8 +6,9 @@ use std::collections::BTreeMap;
 use std::ops::ControlFlow;
 use std::time::Duration;
 
+use fugator::kernel::Blocks;
 use fugator::media::{SECOND, Samples, Stretch};
-use fugator::play::{Change, Host, Incoming, New, begins_at, play};
+use fugator::play::{Change, Host, Incoming, New, begins_at, play, play_in_blocks};
 use fugator::{Finding, Outcome, Program, Tick, Value};
 
 /// A host without a clock.
@@ -16,6 +17,8 @@ struct Stage<'l> {
     lines: Vec<(u64, &'l str)>,
     /// Another version, and the tick of `show` from which on it is there.
     version: Option<(u64, String)>,
+    /// Whether it comes also where cells are lost.
+    confirms: bool,
     /// How many ticks of `show` there are, and the one that is computed.
     ends: u64,
     now: u64,
@@ -24,6 +27,8 @@ struct Stage<'l> {
     samples: Vec<(u64, String, Samples)>,
     /// Whether the microphones hear something, and what they were asked for.
     hears: bool,
+    /// Whether they say too few samples at a time.
+    lacks: bool,
     asked: Vec<(u64, String, Stretch)>,
 }
 
@@ -53,7 +58,12 @@ impl Host for Stage<'_> {
     fn hears(&mut self, microphone: &str, ticks: Stretch) -> Option<Vec<[f32; 2]>> {
         self.asked.push((self.now, microphone.to_string(), ticks));
         let first = ticks.at * i128::from(ticks.rate) / SECOND;
-        let all = (first..first + ticks.count as i128).map(hummed);
+        let many = if self.lacks {
+            ticks.count * 2 / 3
+        } else {
+            ticks.count
+        };
+        let all = (first..first + many as i128).map(hummed);
         self.hears.then(|| all.collect())
     }
 
@@ -64,7 +74,7 @@ impl Host for Stage<'_> {
     fn changes(&mut self) -> Option<New> {
         let now = self.now;
         let (_, text) = self.version.take_if(|of| of.0 <= now)?;
-        let confirm = false;
+        let confirm = self.confirms;
         Some(New { text, confirm })
     }
 
@@ -383,4 +393,70 @@ fn a_swap_goes_on_hearing() {
     let asked = asked(&stage);
     let missing: Vec<u64> = (0..24).filter(|k| !asked.contains(k)).collect();
     assert_eq!(missing.len(), 1, "{asked:?}");
+}
+
+/// Its samples may be computed one after the other as a kernel (`Blocks::samples`), and that changes no bit: neither
+/// where a microphone goes and comes back or says too few samples, nor over a swap, nor where it is read only now and
+/// then.
+#[test]
+fn an_island_hears_the_same_with_a_kernel() {
+    let lines = [
+        (5, "mic level 0.3"),
+        (9, "mic :gone"),
+        (17, "mic :back"),
+        (19, "mic level 0.6"),
+    ];
+    let plays = |text: &str, version: &str, (hears, lacks): (bool, bool), samples: bool| {
+        let mut stage = Stage {
+            lines: lines.to_vec(),
+            version: Some((20, version.to_string())),
+            confirms: true,
+            ends: 32,
+            hears,
+            lacks,
+            ..Stage::default()
+        };
+        let blocks = Blocks {
+            samples,
+            ..Blocks::default()
+        };
+        let outcome = play_in_blocks(&Program::new(text), blocks, &mut stage);
+        assert!(
+            matches!(outcome, Outcome::Values { .. }),
+            "{text} {outcome:?}"
+        );
+        // Also what is not a number, or a zero with a sign, stands in it as it is.
+        (format!("{:?}", stage.samples), format!("{:?}", stage.ticks))
+    };
+    let mono = [
+        "audio",
+        "(let [y (+ (* 0.9 (prev y 0.0)) (* 0.1 audio))] y)",
+        "(* audio (port mic level))",
+        "(if (> audio 0.5) (let [n (+ (prev n 0.0) 0.001)] n) audio)",
+        "(if (pulse-every 7) audio 0.0)",
+        "(every-when (> audio 0.4) audio)",
+        "(reset-when (< audio 0.01) (let [y (+ (* 0.5 (prev y 0.0)) audio)] y))",
+        "(+ audio (port mic audio))",
+        "(if (ok? mic) audio 0.25)",
+        "(- audio (prev audio 0.0))",
+    ];
+    let stereo = [
+        "audio",
+        "(stereo audio.right audio.left)",
+        "(let [y (+ (* 0.9 (prev y 0.0)) (* 0.1 audio.left))] (stereo y audio.right))",
+    ];
+    let channels = [("", &mono[..]), (" :channels 2", &stereo[..])];
+    for clock in [CLOCK, ":tick 12000 :block 200"] {
+        for (options, all) in channels {
+            for (k, reads) in all.iter().enumerate() {
+                let text = hears(clock, options, reads);
+                let version = hears(clock, options, all[(k + 1) % all.len()]);
+                for is_heard in [(true, false), (true, true), (false, false)] {
+                    let [walked, at_once] =
+                        [false, true].map(|samples| plays(&text, &version, is_heard, samples));
+                    assert!(walked == at_once, "{clock} {is_heard:?} {text}");
+                }
+            }
+        }
+    }
 }

@@ -1384,28 +1384,43 @@ impl Turn<'_> {
         })
     }
 
-    /// The sample that this tick reads of a microphone, if this output brings those of one that hears (DEVICE-20). One
-    /// that is gone for the program is silent (DEVICE-43), and as events there is none, as nobody sends one (PORT-03).
-    fn hears_now(&self, scoped: &Scoped, read: &Read, output: usize) -> Option<Value> {
+    /// The samples that this tick and those behind it read of a microphone, if this reader has those of one that hears
+    /// (DEVICE-20). One that is gone for the program is silent (DEVICE-43), and as events there is none, as nobody sends
+    /// one (PORT-03).
+    pub(crate) fn hears_from_now_on(&self, scoped: &Scoped, read: &Read) -> &[[f32; 2]] {
+        let output = read.output.expect("the checker saw the output");
         let Owner::Device(device) = scoped.outside.outputs[output].owner else {
-            return None;
+            return &[];
         };
         if read.events {
-            return None;
+            return &[];
         }
-        let is_stereo = matches!(self.elements[output], Some(Declared::Vector(_)));
-        let heard = &self.post.microphones;
-        let sample = heard.at(self.owner, output, self.k, is_stereo);
-        sample.filter(|_| self.is_there(scoped, device))
+        let heard = self.post.microphones.from(self.owner, output, self.k);
+        match heard.is_empty() || self.is_there(scoped, device) {
+            true => heard,
+            false => &[],
+        }
+    }
+
+    /// That of this tick, as one number or as one for each side.
+    fn hears_now(&self, scoped: &Scoped, read: &Read, output: usize) -> Option<Value> {
+        let &sides = self.hears_from_now_on(scoped, read).first()?;
+        let [left, right] = sides.map(Value::Float);
+        Some(match self.elements[output] {
+            Some(Declared::Vector(_)) => Value::Stereo(vec![left, right]),
+            _ => left,
+        })
     }
 
     /// Whether a microphone brings the samples of this reader, another one to each tick.
-    pub(crate) fn is_heard(&self, scoped: &Scoped, read: &Read, output: usize) -> bool {
-        !read.events && scoped.outside.sources.is_a_microphone(output)
+    pub(crate) fn is_heard(&self, scoped: &Scoped, read: &Read) -> bool {
+        let is_of = |output| scoped.outside.sources.is_a_microphone(output);
+        !read.events && read.output.is_some_and(is_of)
     }
 
     /// The first tick from this one on that reads something else from a port than the one before it, or that reads an
-    /// event; this one where it is not worth a look.
+    /// event; this one where it is not worth a look. Of a microphone that hears each tick reads another sample: there
+    /// it is the first one for which nobody has said yet what it hears.
     pub(crate) fn reads_the_same_until(
         &self,
         tree: &Tree<'_>,
@@ -1420,6 +1435,24 @@ impl Turn<'_> {
             is_own: of.owner == self.owner,
             offset: of.events.then(|| read.offset_written(tree)),
         };
+        let until = self.nothing_comes_until(output, &mail, read.events);
+        let Owner::Device(device) = of.owner else {
+            return until;
+        };
+        if !self.is_heard(scoped, read) {
+            return until;
+        }
+        // It may go or come back.
+        let there = scoped.outside.sources.devices[device].there;
+        let until = until.min(self.nothing_comes_until(there, &Mail::VALUES, false));
+        match self.hears_from_now_on(scoped, read).len() {
+            0 => until,
+            many => until.min(self.k + many as u64),
+        }
+    }
+
+    /// The first tick from this one on at which another message of this output arrives than before, or an event.
+    fn nothing_comes_until(&self, output: usize, mail: &Mail<'_>, events: bool) -> u64 {
         let (letters, reader) = (&self.post.letters[output], self.reader());
         let is_of_one_version = letters
             .front()
@@ -1427,13 +1460,13 @@ impl Turn<'_> {
         if !is_of_one_version || self.post.mixed.contains(&output) {
             return self.k;
         }
-        let Ok((clock, offset)) = reader.counts(&mail) else {
+        let Ok((clock, offset)) = reader.counts(mail) else {
             return self.k;
         };
         let tick = |letter: &Letter| clock.arrival(letter.sent, letter.leaves, offset);
         let next = letters.partition_point(|letter| tick(letter) <= self.k);
         let is_here = |letter: &Letter| tick(letter) == self.k;
-        if read.events
+        if events
             && next
                 .checked_sub(1)
                 .is_some_and(|last| is_here(&letters[last]))
