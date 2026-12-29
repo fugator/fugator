@@ -479,7 +479,9 @@ impl Mapper {
         });
         ui.horizontal_wrapped(|ui| {
             // With buttons or without, what lies below stays where it is under the mouse.
-            ui.set_min_height(ui.spacing().interact_size.y);
+            let text = ui.text_style_height(&egui::TextStyle::Button);
+            let button = text + 2.0 * ui.spacing().button_padding.y;
+            ui.set_min_height(button.max(ui.spacing().interact_size.y));
             self.says_of_the_chosen(ui);
         });
     }
