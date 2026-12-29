@@ -19,7 +19,7 @@ const PROGRAM: &str = "\
 
 /// A program in its file, and the graph of it.
 pub struct Desk {
-    file: PathBuf,
+    pub file: PathBuf,
     pub table: Table,
 }
 
@@ -44,8 +44,14 @@ impl Desk {
         std::fs::read_to_string(&self.file).unwrap()
     }
 
+    /// The program performs as it stands in its file, but its graph is not there yet.
+    pub fn is_told(&mut self) {
+        let (project, _) = Watched::gathered(&self.file, &[], None).unwrap();
+        self.table.sheet.has(project);
+    }
+
     /// The program performs as it stands in its file.
-    fn performs(&mut self) {
+    pub fn performs(&mut self) {
         let (project, _) = Watched::gathered(&self.file, &[], None).unwrap();
         self.table.performs(project);
     }

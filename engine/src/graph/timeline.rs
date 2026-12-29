@@ -102,6 +102,8 @@ pub struct Clip {
     pub starts_as: Option<String>,
     /// Where it ends; none for one without an end (LINE-15).
     pub until: Option<f64>,
+    /// Whether the text says that itself.
+    pub has_an_end: bool,
     /// How long it takes to come and to go (LINE-19).
     pub fade_in: f64,
     pub fade_out: f64,
@@ -125,7 +127,7 @@ pub struct Marker {
 }
 
 /// The seconds of a time on a `Timeline` (LINE-03).
-fn time_of(text: &str) -> Option<f64> {
+pub(super) fn time_of(text: &str) -> Option<f64> {
     let seconds = time_on(text)? as f64 / SECOND as f64;
     (seconds.abs() < LATEST).then_some(seconds)
 }
@@ -272,6 +274,7 @@ impl Track {
                     starts: time(":from")?.unwrap_or_default(),
                     starts_as: starts_as.map(|of| short(of, LONGEST)),
                     until,
+                    has_an_end: until.is_some(),
                     fade_in: fade(":fade-in")?,
                     fade_out: fade(":fade-out")?,
                     range,
