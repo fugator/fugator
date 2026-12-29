@@ -365,6 +365,7 @@ impl Folder {
             ticks: Some(ticks),
             lines: &lines,
             writes: false,
+            confirm: false,
             changes: Some(&changes),
         };
         let mut told = Vec::new();
@@ -586,6 +587,7 @@ fn a_file_that_no_one_can_read_is_told() {
                     ticks: Some(2),
                     lines: &lines,
                     writes: false,
+                    confirm: false,
                     changes: None,
                 };
                 let mut hear = |of: Told| {

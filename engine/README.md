@@ -808,6 +808,8 @@ src/effect.rs, src/time.rs, src/identity.rs
                       what the three folders share of effects, of times and of ids and `random`
 src/shown.rs          a value and an effect as text, as the model shows them
 src/lexed.rs          the text in pieces of a colour, also where nobody can read it, and which brackets belong together
+src/bytes.rs          values as bytes, for what an island leaves to the next start; `column/bytes.rs` and
+                      `compute/bytes.rs` have the columns and the cells, `session/left.rs` puts it together
 src/project.rs        a program out of several files, and in which of them a line of it stands
 src/picture.rs        a value as a picture, and that as a PNG
 src/movable.rs        the Controls, triggers, lists of cues and keys of a program, for whoever shows them
@@ -1308,12 +1310,55 @@ What a program saves in a `Stored` is there again when `play` begins the next ti
   holds for a path that leads out of the folder or through more than eight others. When the run ends, it waits up to
   three seconds, and says what could not be written (`missed`). A program without a folder and `run` keep nothing; one
   that a language model plays begins with what lies there and writes nothing.
-- The state of an island with `:resume true` or `:replicate :exact` begins anew with each run (STORE-22, STORE-24):
-  the engine does not keep it yet, and says so for each. Neither does it keep a picture, a sound, a text that is set,
-  a pool, a message of OSC or what a `Folder` takes: a file with one in it cannot be written, and what else lies there
-  with the same `:file` neither.
+- The engine keeps no picture, no sound, no text that is set, no pool, no message of OSC and nothing that a `Folder`
+  takes: a file with one in it cannot be written, and what else lies there with the same `:file` neither.
 - A recording does not say what lay there when it began, as no rule says how a script does: `run` gives the evening
   again with each `Stored` at its `:else`. The command says so at what it has found.
+
+#### What goes on after a restart
+
+An island with `:resume true` or `:replicate :exact` goes on where it was when the program stopped (STORE-22 to
+STORE-24), also when the engine or the computer broke off: with every cell and what its operators remember. `main` and the
+other islands begin anew. Whoever reads a port of it gets the `:init` until it sends again, and a lamp is dark until
+something sets it.
+
+```
+(defisland zaehler :tick 60 :resume true :out [(n Int :init 0)]
+  (let [k (+ (prev k 0) 1)] (send k -> n)))
+(port zaehler n)
+```
+
+- The command says of each such island that it has `resumed`. The show time goes on where it stood, not where it would
+  be by now: `now` has not run while the program did not. Where nothing goes on, it begins at 0.
+- No sentence says where the ticks of an island lie that begins anew while others go on (#1048). So the show goes on with
+  the first tick of `main` with which all of these have one, as if the program had stopped that much later: what the
+  others have to compute until then they compute at once, and what they send goes out once the devices are open. With
+  `main` alone that is one tick of `show` at most, with a block of 512 at 48 000 Hz a quarter of a second. Where it is
+  more than two seconds, as it mostly is with such a block at 44 100 Hz, all islands begin anew, and the command says so
+  (`missed`).
+- It lies beside the program in the hidden folder `.fugator/snapshots`, for each program under the name of its file, in
+  three files by turns, so that one is always whole. It is written behind each tick of `show` as long as it is small.
+  One that is larger than 32 kB takes a tick for each 32 kB, so that no more than 4 MB go to the disk in a second: 1 MB
+  goes there four times in a second, and with the end of a run in any case. Every ten seconds the last one is brought
+  onto the disk itself. So a crash of the engine loses the last tick or two of a small state, and one of the computer
+  up to ten seconds. The island computes them once more, with what comes in then, and what they had sent it sends again.
+  And a `Stored` that is saved again and again is written once a second, so that after a crash it can be that much
+  behind the island. A journal of what came in is still to come, with which neither happens (STORE-27, #1049). With the
+  end of a run all of it is written.
+- What lies there is the state as the engine has it, to the bit. Only the same engine reads it: another version begins
+  these islands anew and says so for each (`missed`). What is to outlive that belongs into a `Stored`. The islands begin
+  anew, too, with another `--size`, where nothing whole lies there, and one that holds a text set in a font or what
+  stands in a file, as the engine does not keep these.
+- A start that can do nothing with what lies there sets the last of it aside, in the file `aside`, and a later one that
+  can goes on with that. So one start with another `--size` or another engine destroys nothing.
+- A program that has changed goes on as well: the version before computes what it had still to compute, and the new one
+  takes its place as in a swap, at the begin (STORE-29). Where it has no place for something, or the engine cannot go
+  over to it, the version before performs (STORE-30): the command says that it is `swapped` from tick 1 on and why it
+  has `kept` it, and `;; confirm` or `--confirm` lets go what is lost.
+- Who takes the folder of the program there away begins anew. That is also the way out for a program that breaks off at
+  the same tick again and again.
+- A recording does not have that state, for the reason above. Where the version before performs, it begins with that one.
+- A program that a language model plays goes on from what lies there and writes nothing; `resumed` says so at `play`.
 
 #### Pictures, films and sound
 
@@ -1401,7 +1446,7 @@ the reason, and the next time a file is saved is the next try:
   become empty, is no version either.
 - It has no place for something that the old one holds, such as a counter whose name is gone (SWAP-12,
   SWAP-14). It waits: the line `;; confirm` on standard input takes it and lets go what is lost, and
-  `--confirm` says so beforehand for every version of this run. A line that came before the loss was told is
+  `--confirm` says so beforehand for every version of this run, also for the one with which it begins. A line that came before the loss was told is
   refused. The agent that changes a program does not decide this for the one who plays it.
 - The engine stops at it, in the swap or in its first tick. It does so where the model that judges it
   (`spec-commit`) does, and at what its list of reasons names, such as a program that brings back an island that a swap
@@ -1441,6 +1486,7 @@ With `--json` each thing that is told is one line of data, in the order it happe
 {"device", "open" | "gone" | "closed"}
 {"heard", "at", "after"}
 {"found", "file"}
+{"resumed"}
 {"left", "file"}
 {"missed", "device", "reason"}
 {"lost", "after", "reason"}
@@ -1457,7 +1503,7 @@ a second, and `after` the number of the last tick of `main` before it, 0 before 
 name of one, with what it is `open` as, why it is `gone`, or that the program no longer has it, `closed`.
 `heard` is a line that came from a device or from the clock of the computer, or one that says that a picture was not there
 in time, as `took` is one that was typed. `found` is the name of a `Stored` with the `file` in which a run before has
-left something for it, `left` one that the program does not have, and `missed` a message that nothing was taken of.
+left something for it, `left` one that the program does not have, `resumed` an island that goes on, and `missed` a message that nothing was taken of.
 `lost` is the file of the recording once nothing can be written into it any more, and `after` the last tick in it; that
 standard output is lost can only stand on standard error.
 `dropped` is an expression that had no value, or one that is not finite, when a cue, a control of the desk or a `Send`
@@ -1495,8 +1541,9 @@ output, and call the same things by the same names.
   on. `no_picture` stands at the ticks whose picture was asked for, and else at a raster that is none, such
   as one of `Int`.
 - A program that plays opens its devices, as `fugator play` does. `devices` says at `play` and at `look` how it
-  is with each, `missed` which messages came that nothing was taken of and which expressions gave a cue nothing, and
-  `lost` that the recording has ended, as its file takes no more; the program goes on.
+  is with each, `missed` which messages came that nothing was taken of and which expressions gave a cue nothing,
+  `resumed` at `play` which islands go on, and `lost` that the recording has ended, as its file takes no more; the
+  program goes on.
 - `plays` says whether the program goes on. Where it does not, `stops` says what the engine lacks for it,
   and `problem` what else ended it, such as a recording that cannot begin.
 - A `program` is the text itself. A `file` and the `others` are named in the folder that the command was
@@ -1622,7 +1669,7 @@ stand in the arm itself. In this order:
    needs (`needs_of_…`) and is computed (`compute_…`). `begin`, `needs` and `compute` in
    `compute/mod.rs` get an arm each, as far as the part has something to say there; the compiler
    does not ask for these. A new kind of value is a variant of `Data` (`src/column.rs`); the
-   compiler asks for it wherever lanes are taken apart, and at `=`, all in that file. What lives
+   compiler asks for it wherever lanes are taken apart, and at `=`, all in that file, and in `src/column/bytes.rs`. What lives
    from one tick to the next is a map of `Cells` (`compute/cells.rs`), found by instance and place
    and taken away in `Cells::take_away`; `compute/swap/` says where it goes in another version.
 4. `src/part.rs`: the heads that the engine now has leave their reason to stop. What the part still

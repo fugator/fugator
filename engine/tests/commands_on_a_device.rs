@@ -68,6 +68,7 @@ fn performed(text: &str, device: Option<&mut (dyn Device + 'static)>) -> Vec<Tol
         ticks: Some(3),
         lines: &lines,
         writes: false,
+        confirm: false,
         changes: None,
     };
     let mut told = Vec::new();

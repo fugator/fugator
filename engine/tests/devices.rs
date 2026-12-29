@@ -1323,6 +1323,7 @@ fn performed_as(
         ticks: Some(ticks),
         lines: &lines,
         writes: false,
+        confirm: false,
         changes: Some(&changing),
     };
     let mut told = Vec::new();
@@ -1344,6 +1345,7 @@ fn performed_once_told(text: &str, ticks: usize) -> Vec<Told> {
         ticks: Some(ticks + 60 * 60),
         lines: &lines,
         writes: false,
+        confirm: false,
         changes: None,
     };
     let (mut told, mut left) = (Vec::new(), None);
@@ -1375,6 +1377,7 @@ fn a_line_ends_the_performance() {
         ticks: None,
         lines: &lines,
         writes: false,
+        confirm: false,
         changes: None,
     };
     let mut ticks = 0;

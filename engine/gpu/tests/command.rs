@@ -127,6 +127,7 @@ fn a_version_takes_its_place_on_the_gpu() {
             ticks: Some(6),
             lines: &lines,
             writes: false,
+            confirm: false,
             changes: Some(&versions),
         };
         let (mut values, mut block) = (Vec::new(), None);
