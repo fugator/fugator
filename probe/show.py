@@ -118,7 +118,22 @@ class Show(trial.Window):
         self.program, self.lamps = folder / 'nachtmeer' / '1-nachtmeer.fuga', lamps
         self.record = folder / 'abend.fuga'
 
+    def waits(self, until, says, seconds=20):
+        # The computers at GitHub differ by a factor of two, and the show needs seconds for a tick there.
+        return super().waits(until, says, seconds * 3)
+
     def steps(self):
+        only = pathlib.Path(__file__).with_name('show') / 'only.txt'
+        only = only.read_text(encoding='utf-8').split('\n') if only.exists() else None
+        steps, last = [], False
+        for name, step in self.all_steps():
+            # `close` belongs to what it closes.
+            last = last if name == 'close' else only is None or name in only
+            if last or name == 'close' and steps and steps[-1][0] != 'close':
+                steps.append((name, step))
+        return steps
+
+    def all_steps(self):
         return [('first page', self.opens), ('HIER STARTEN', self.finds), ('close', self.closes),
                 ('with a recording', self.begins), ('space', self.space), ('keys', self.keys), ('lightning', self.flash),
                 ('the lamps', self.lights), ('the phone', self.phone), ('Art-Net', self.art_net), ('free play', self.free),
@@ -253,8 +268,7 @@ class Show(trial.Window):
             for more in (f' :address "{box.HERE}"', '')[:1 if 'SHOW_WINE' in os.environ else 2]:
                 before, begin = self.swaps(), time.time()
                 file.write_text(text.replace(old, f'(DmxOut {name} :protocol :art-net :universe 0{more}'), encoding='utf-8')
-                if more or not own:
-                    self.waits(lambda: self.swaps() > before, 'it does not take the new address', 60)
+                self.waits(lambda: self.swaps() > before, 'it does not take the new address', 60)
                 if not more:
                     time.sleep(5)
                     said.append(f'{len(box.questions)} questions before')
@@ -263,12 +277,15 @@ class Show(trial.Window):
                     except OSError as why:
                         said.append(f'cannot hear the questions: {why}')
                     self.shot('n5b-nobody-answers')
-                    for _ in range(4):
+                    begin, asked = time.time(), [0]
+
+                def light():
+                    # A box answers each question; here it answers every second, as it may not hear them.
+                    if not more and time.time() > asked[0] + 1:
+                        asked[0] = time.time()
                         box.answers()
-                        time.sleep(1.5)
-                    begin = time.time()
-                    box.answers()
-                self.waits(lambda: len({of for _, of in box.since(begin)}) > 3, f'no light comes{more}', 60)
+                    return len({of for _, of in box.since(begin)}) > 3
+                self.waits(light, f'no light comes{more}', 60)
                 universes = {of for of, _ in box.since(begin)}
                 holds(universes == {0}, universes)
                 said.append(f'{len(box.since(begin))} packets{more}, last {box.heard[-1][2]}')
@@ -282,8 +299,7 @@ class Show(trial.Window):
         finally:
             before = self.swaps()
             file.write_text(text, encoding='utf-8')
-        if not own:
-            self.waits(lambda: self.swaps() > before, 'it does not go back', 60)
+        self.waits(lambda: self.swaps() > before or own and file.read_text(encoding='utf-8') == text, 'it does not go back', 60)
         self.fine()
         return '; '.join(said)
 
