@@ -41,7 +41,8 @@ const UNKNOWN_TYPE: &str = "the engine lacks the type of the entry";
 
 /// Why the engine does nothing with a point of the wall clock before a line says in which time zone the computer
 /// stands: only with it can a program name the point (TIME-33).
-const NO_ZONE: &str = "no line has set the clock, and with it the time zone of the computer";
+pub(crate) const NO_ZONE: &str =
+    "no line has set the clock, and with it the time zone of the computer";
 /// Why there is no line for a point of the wall clock beyond the years that a leaf can write (TIME-28).
 const FAR_AWAY: &str = "a point of the wall clock on a day that no program can write";
 
@@ -250,9 +251,19 @@ pub(crate) fn written_as(
         zone,
         modules: version.modules,
         out: &mut line,
+        records: 0,
+        is_open: false,
     };
     text.write(value, of)?;
-    Ok(line)
+    if !text.is_open {
+        return Ok(line);
+    }
+    // Beside something of that type the value has it, too.
+    ["first", "or-else", "list"]
+        .iter()
+        .try_for_each(|name| text.of_the_library(name))?;
+    let of = text.name(of)?;
+    Ok(format!("(or-else (first (list {of})) {line})"))
 }
 
 /// The names and the payloads of the cases, where the events of an entry are those of an enum (DEVICE-04).
@@ -427,6 +438,10 @@ struct Text<'t> {
     /// They say what a name means where the line is read.
     modules: &'t Modules,
     out: &'t mut String,
+    /// In how many records and cases of the program it writes: they fix the types of what is in them.
+    records: usize,
+    /// Whether it has written something whose type nothing around it fixes, such as `(None)`.
+    is_open: bool,
 }
 
 impl Text<'_> {
@@ -453,10 +468,12 @@ impl Text<'_> {
                     unreachable!("a record has the type of one")
                 };
                 *self.out += &format!("({}", self.defined(of, &of.names.name)?);
+                self.records += 1;
                 for ((field, value), of) in fields.iter().zip(types) {
                     *self.out += &format!(" :{field} ");
                     self.write(value, of)?;
                 }
+                self.records -= 1;
                 self.out.push(')');
                 Ok(())
             }
@@ -467,11 +484,38 @@ impl Text<'_> {
                     unreachable!("a case has the type of its enum")
                 };
                 *self.out += &format!("({}", self.defined(of, name)?);
+                self.records += 1;
                 for (value, of) in payload.iter().zip(&payloads[number]) {
                     self.out.push(' ');
                     self.write(value, of)?;
                 }
+                self.records -= 1;
                 self.out.push(')');
+                Ok(())
+            }
+            (Value::Case { name, payload }, Declared::Option(_) | Declared::Result(_)) => {
+                // What is in a `Some` or an `Ok` fixes the type (FAIL-29).
+                self.is_open |= matches!(name.as_str(), "None" | "Err") && self.records == 0;
+                let held = of.args();
+                let of = if name == "Err" { &held[1] } else { &held[0] };
+                *self.out += &format!("({name}");
+                for value in payload {
+                    self.out.push(' ');
+                    self.write(value, of)?;
+                }
+                self.out.push(')');
+                Ok(())
+            }
+            (Value::Map(entries), Declared::Map(of)) => {
+                self.is_open |= entries.is_empty() && self.records == 0;
+                self.out.push('{');
+                for (k, (key, value)) in entries.iter().enumerate() {
+                    self.out.push_str(if k > 0 { " " } else { "" });
+                    self.write(key, &of[0])?;
+                    self.out.push(' ');
+                    self.write(value, &of[1])?;
+                }
+                self.out.push('}');
                 Ok(())
             }
             (Value::List(values), Declared::List(of)) if values.is_empty() => {
@@ -563,7 +607,12 @@ impl Text<'_> {
                 self.defined(of, &of.names.name)?.to_string()
             }
             Declared::List(of) => format!("(List {})", self.name(of)?),
-            _ => unreachable!("the checker lets no other type into a list of an entry (DEVICE-08)"),
+            Declared::Option(of) => format!("(Option {})", self.name(of)?),
+            Declared::Result(of) => {
+                format!("(Result {} {})", self.name(&of[0])?, self.name(&of[1])?)
+            }
+            Declared::Map(of) => format!("(Map {} {})", self.name(&of[0])?, self.name(&of[1])?),
+            _ => unreachable!("no other type stands in a file or at an entry (FILE-48, DEVICE-08)"),
         })
     }
 }

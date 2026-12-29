@@ -29,6 +29,7 @@ use crate::content::reading::{Fails, value_in_file};
 use crate::desk;
 use crate::device::PICTURE;
 use crate::dmx::Levels;
+use crate::finite;
 use crate::island::{Clock, SECOND};
 use crate::kept;
 use crate::kernel::{By, Device};
@@ -45,6 +46,7 @@ use crate::session::{Judged, Version};
 use crate::shelf::Shelf;
 use crate::source::{self, Happens, NO_LINE, Script, Show, Written};
 use crate::typeface::{Face, Faces};
+use crate::zone::{UTC, Zone};
 use crate::{
     Finding, Given, Input, Outcome, Place, Program, Recording, Size, Tick, Value, block, carried,
     content, message, module, read, session,
@@ -58,6 +60,9 @@ pub const VERSIONS: &str = "a program of several versions is only rehearsed";
 /// a hole, or on a form that lacks a case, and only in `develop` that may be (MATCH-08). It is no reason of that list
 /// either: a rehearsal of a script has no mode.
 pub const UNFINISHED: &str = "what goes out hangs on something unfinished";
+
+/// Why a file cannot be read in which a field is missing: no record holds what stands for that.
+const NO_ELSE: &str = "what stands behind the :else of a field is no value of its type that a line of a script can hold";
 
 /// Another version of the program that plays.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -423,7 +428,7 @@ pub fn play(
         let script =
             Script::of(&version.tree, &version.scoped, &line).map_err(|halt| halt.reason)?;
         let happens = script.happens(version, show.clock(), |value, clock| {
-            crate::value_beside(version, size, value, clock)
+            crate::value_beside(version, size, value, None, clock)
         });
         let happens = happens.map_err(|halt| halt.reason)?;
         let mut happens = happens.into_iter();
@@ -527,10 +532,18 @@ impl Source<'_> {
         }
         let device = scoped.outside.sources.device(&self.of.name)?;
         let (path, of) = device.path(tree).zip(device.file.as_ref())?;
-        let value = value_of(self.version, self.size, (&path, &of.declared), None, bytes);
+        // How the wall clock stands, and in which zone, makes no difference here.
+        let clock = Setting {
+            from: 0,
+            micros: 0,
+            zone: Arc::new(Zone::fixed(0)),
+        };
+        let clock = (Some(&clock), Some(&*clock.zone));
+        let value = value_of(self.version, self.size, (&path, &of.declared), clock, bytes);
         Some(value.is_ok_and(|value| {
             let can_come = Load::can_come(carried::load(&value), source::BESIDE_CONTENT);
-            can_come && message::written_as(&value, &of.declared, self.version, None).is_ok()
+            let line = message::written_as(&value, &of.declared, self.version, Some(&UTC));
+            can_come && line.is_ok()
         }))
     }
 
@@ -567,24 +580,30 @@ pub(crate) fn sources(text: &str, size: Size, hears: &mut dyn FnMut(&Source<'_>)
     }
 }
 
-/// The value of this type that stands in the file at this path (FILE-49, FILE-50).
+/// The value of this type that stands in the file at this path (FILE-49, FILE-50), beside a clock that is set so, or in
+/// this time zone.
 fn value_of(
     version: &Version<'_>,
     size: Size,
     (path, of): (&str, &Declared),
-    clock: Option<&Setting>,
+    (clock, zone): (Option<&Setting>, Option<&Zone>),
     bytes: &[u8],
 ) -> Result<Value, Fails> {
     let (tree, scoped) = (&version.tree, &version.scoped);
-    let mut computes = |node: usize| {
+    let mut computes = |node: usize, of: &Declared| {
         let value = Written {
-            text: &tree.text(node),
+            // Its module reads the names once more.
+            text: tree.nodes()[node].written(),
             module: version.modules.in_the_block(tree, node),
         };
-        crate::value_beside(version, size, &value, clock)
+        match crate::value_beside(version, size, &value, Some(of), clock) {
+            Ok(value) if !finite::is_finite(&value) => Err(NO_ELSE),
+            Err(NO_LINE) => Err(NO_ELSE),
+            of => of,
+        }
     };
     let text = content::text_of(bytes);
-    value_in_file(path, &text, of, (tree, scoped), &mut computes)
+    value_in_file((path, &text), of, (tree, scoped), zone, &mut computes)
 }
 
 /// What a source takes of what stands in its file, with the lines that say the same (FILE-43, FILE-44, FILE-47);
@@ -603,15 +622,14 @@ fn stands(
     let (content, of) = device.content.zip(device.file.as_ref())?;
     let path = device.path(tree)?;
     let clock = show.clock().cloned();
-    let clock = clock.as_ref();
+    let zone = clock.as_ref().map(|clock| &*clock.zone);
+    let clock = (clock.as_ref(), zone);
     let value = |bytes: &[u8]| value_of(version, size, (&path, &of.declared), clock, bytes);
     let mut lines = Vec::new();
     let mut take = |value: Result<Option<Value>, &'static str>| {
         let line = value.and_then(|value| {
             let says = match &value {
-                Some(value) => {
-                    message::written_as(value, &of.declared, version, clock.map(|of| &*of.zone))?
-                }
+                Some(value) => message::written_as(value, &of.declared, version, zone)?,
                 None => ":unreadable".to_string(),
             };
             Ok((says, value))
