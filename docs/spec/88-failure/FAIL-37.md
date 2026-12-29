@@ -675,11 +675,18 @@ Ebenso, wo erst das Loch sagt, worauf ein `prev` zurückblickt, welche Instanz e
   (send (+ r s) -> p))
 ```
 
-Was auf eine Zahl zurückblickt, bleibt gleich. Hier kann das Loch `n` heißen, darunter nichts, was eine Zahl ist:
+Was auf eine Zahl im Text zurückblickt oder auf anderes, was dort fest steht, bleibt gleich. Hier kann im Loch `n` stehen, im dritten Programm kein solcher Name:
 
 ```fuga clean value=2x1[2.0;2.0],2x1[3.0;3.0] unfinished=2
 (let [n 3
       k (prev _ 2)
+      z (+ (prev z (fill (pixels k 1) 1.0)) (fill (pixels k 1) 1.0))]
+  z)
+```
+
+```fuga clean value=1x1[2.0],1x1[3.0] unfinished=2
+(let [n true
+      k (if (prev _ true) 1 2)
       z (+ (prev z (fill (pixels k 1) 1.0)) (fill (pixels k 1) 1.0))]
   z)
 ```
@@ -696,6 +703,43 @@ Was auf eine Zahl zurückblickt, bleibt gleich. Hier kann das Loch `n` heißen, 
 (instance Reicht Int (reicht [x r] r))
 (let [r (fill (pixels 2 1) 1.0)
       z (+ (prev z r) (reicht _ r))]
+  z)
+```
+
+Auch ein Feld kann im Loch stehen, aber kein `t` aus einem anderen `let`:
+
+```fuga clean value=(),_ effects=1x1[2.0]->q,- unfinished=3
+(defrecord P (n Int) (m Int))
+(let [p (P :n (+ (prev p.n 1) 1) :m 2)]
+  (send (+ (fill (pixels (prev p.n 1) 1) 1.0) (fill (pixels (prev _ 1) 1) 1.0)) -> q))
+```
+
+```fuga finding=W-HINWEIS-30@1 value=(),_ effects=1x1[2.0]->p,- unfinished=2
+(send (+ (let [t (+ (prev t 0) 1)] (fill (pixels t 1) 1.0))
+         (let [t (+ (prev _ 0) 1)] (fill (pixels t 1) 1.0))) -> p)
+```
+
+Hier sagt jede Instanz eine Größe, und keine ist die von `r`; im zweiten Programm ist es die für `Float`:
+
+```fuga finding=W-HINWEIS-30@7 value=_ unfinished=7
+(definterface Malt [t]
+  (mal [(x t) (r (Texture Float))] -> (Texture Float)))
+(instance Malt Int (mal [x r] r))
+(instance Malt Float (mal [x r] (* x r)))
+(let [r (fill (pixels 2 1) 1.0)
+      s (fill (pixels 3 1) 1.0)
+      z (+ (prev z r) (mal _ s))]
+  z)
+```
+
+```fuga clean value=_ unfinished=7
+(definterface Malt [t]
+  (mal [(x t) (r (Texture Float))] -> (Texture Float)))
+(instance Malt Int (mal [x r] r))
+(instance Malt Float (mal [x r] (fill (pixels 2 1) x)))
+(let [r (fill (pixels 2 1) 1.0)
+      s (fill (pixels 3 1) 1.0)
+      z (+ (prev z r) (mal _ s))]
   z)
 ```
 
@@ -1137,6 +1181,23 @@ _
 _
 ```
 
+Kein Aufruf gibt `src` die Größe, die der Operator selbst zählt, und wo eine Zahl im Text stehen muss, steht kein Aufruf ([[HOLE-05]]):
+
+```fuga finding=W-HINWEIS-30@3 value=_ unfinished=5
+(defop wachsen [(src (Texture Float))] -> (Texture Float)
+  (let [n (+ (prev n 1) 1)
+        x (max (fill (pixels n 1) 1.0) (prev x src))]
+    x))
+_
+```
+
+```fuga finding=W-HINWEIS-30@2 value=1 unfinished=4
+(defop nachleuchten [(src (Texture Float))] -> (Texture Float)
+  (let [x (max src (* 0.5 (prev x (fill (size-of src) 0.0))))]
+    x))
+(let [xs (history 1 :depth _)] 1)
+```
+
 Geht eine Funktion dorthin, wo der Prüfer ihr nicht folgt, ändert ein Loch daneben nichts:
 
 ```fuga finding=W-HINWEIS-30@4 value=_ unfinished=6
@@ -1169,6 +1230,35 @@ Legt erst das Loch fest, welche Methode läuft, steht der Hinweis nur, wo jede s
 (instance Teilt Int (teile [x] x))
 (instance Teilt String (teile [x] (raise "kein Teil")))
 (let [z teile] (send (z _) -> p))
+```
+
+Zahlen mischt die Bibliothek selbst:
+
+```fuga clean value=_ unfinished=3,3
+(defrecord V (x Float))
+(instance Lerp V (lerp [a b t] (raise "nie")))
+(send (mix _ _ 0.5) -> p)
+```
+
+```fuga finding=W-HINWEIS-30@3 value=_ unfinished=3
+(defrecord V (x Float))
+(instance Lerp V (lerp [a b t] (raise "immer")))
+(send (mix (V :x 1.0) _ 0.5) -> p)
+```
+
+Hängt eine Kette von Bildern an einem Schalter und beginnt mit einem Loch, sagt der Prüfer so schnell etwas dazu wie sonst:
+
+```fuga clean value=_ unfinished=2
+(let [an true
+      a (if an _ (fill (pixels 1 1) 1.0))
+      b (if an (* a 0.5) a)
+      c (if an (* b 0.5) b)
+      d (if an (* c 0.5) c)
+      e (if an (* d 0.5) d)
+      f (if an (* e 0.5) e)
+      g (if an (* f 0.5) f)
+      h (if an (* g 0.5) g)]
+  (send (+ h (fill (pixels 1 1) 1.0)) -> p))
 ```
 
 Welches `nachleuchten` ein Aufruf meint, zeigt erst die Reparatur ([[TYPE-33]]):

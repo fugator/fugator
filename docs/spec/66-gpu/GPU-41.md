@@ -971,6 +971,14 @@ Ebenso, wenn der String aus einem anderen `fn` kommt:
   1)
 ```
 
+Auch über einen Namen:
+
+```fuga finding=E-GPU-04@2 unfinished=1 size=2x1
+(let [s _]
+  (generate (rel 1.0) (fn [p] (if (< p.uv.x 0.5) "a"
+    s))))
+```
+
 Verlangt der Aufruf selbst einen String, ist jeder Inhalt des Lochs falsch, auch neben einem, der dasteht, und am Ende eines `fn`:
 
 ```fuga finding=E-GPU-04@3 unfinished=3 size=2x1
@@ -1044,9 +1052,8 @@ def lines_unbounded(node, facts, unknown):
     found, inside = following(facts), [place for place in bodies_only(facts) if lies_in(node.path, place)]
     ways, by_line = found.arriving(node), {}
 
-    def may_call(hole, form):                            # what stands in the GPU body makes no Seq, but a name around it may be one
-        return not any(lies_in(hole.path, place) for place in inside) or not lies_in(hole.path, form.path) and any(
-            lies_in(hole.path, b.place) and getattr(resolved(typ), 'name', '?') in ('List', '?') for b, typ in typing(facts).own.items())
+    def may_call(hole, form):                            # what stands in the GPU body does not call the function around it
+        return not (lies_in(hole.path, form.path) and any(lies_in(hole.path, place) for place in inside))
 
     def arrives(way):                                    # a Seq
         kinds = ways[way].kinds

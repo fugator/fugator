@@ -94,6 +94,26 @@ Ebenso, wo erst ein Loch sagt, welche sie ruft ([[FIND-17]]):
   :fallback [(value (teile 2))])])
 ```
 
+Führt jede im Kreis, sagt kein Loch etwas anderes. Und was in einem anderen Aufruf offen ist, ändert an `(halb 2)` nichts:
+
+```fuga finding=E-GERAET-02@5 open=holes unfinished=5
+(definterface Teil [t] (teile [(x t)] -> Float))
+(instance Teil Float (teile [x] (teile 1.0)))
+(instance Teil Int (teile [x] (teile 1)))
+(DmxOut buehne :universe 1 :in [(nebel Float :at 40
+  :fallback [(value (teile _))])])
+```
+
+```fuga finding=E-GERAET-02@6 unfinished=7
+(definterface Teil [t] (teile [(x t)] -> Float))
+(instance Teil Float (teile [x] x))
+(instance Teil Int (teile [x] (raise "nur mit Punkt")))
+(defop halb [(x a)] -> Float :where [(Teil a)] (teile x))
+(DmxOut buehne :universe 1 :in [(nebel Float :at 40
+  :fallback [(value (halb 2))])])
+(halb _)
+```
+
 Ein Ersatz, der einfach rechnet, bleibt richtig, und was anderswo im Programm scheitern kann, zählt nicht:
 
 ```fuga clean
@@ -106,23 +126,26 @@ Ein Ersatz, der einfach rechnet, bleibt richtig, und was anderswo im Programm sc
 ## Modell
 
 ```python
-def reached(path, facts):
-    """The bodies of the defops and methods that what stands in this part of the program leads to, where no catch lies between."""
-    found, todo = [], [path]
-    for part in todo:                                     # it grows
-        new = [f.path for u in facts.uses if lies_in(u.path, part) and not caught(u.path, part, facts) for f in leads(u, facts) if f.path not in found]
-        found += new
-        todo += new
-    return found
+def endless(facts):
+    """Does what stands in this part of the program lead into a circle of defops and methods, where no catch lies between: a
+    function(path). Where a hole leaves open which one a name leads to, each of them must (FIND-17)."""
+    ways = [(u.path, [f and f.path for f in group]) for u in facts.uses for group in alternatives(u, facts)]
+    left = {path for at, group in ways for path in group}
+
+    def round_from(part):
+        return any(lies_in(at, part) and all(path in left for path in group) and not caught(at, part, facts) for at, group in ways)
+    while out := {path for path in left if path is None or not round_from(path)}:
+        left -= out
+    return round_from
 
 
 @rule('FAIL-43')
 def fallback_fails(facts):
     """What a lamp falls back to (NEEDED in 20-expressions; 86-devices puts it there)."""
-    found = failing(facts)
+    found, leads_round = failing(facts), endless(facts)
     for x, what in (needed for needs in NEEDED for needed in needs(facts)):
         why = [reason for q, (call, reason) in found.items() if lies_in(q, x.path) and not caught(q, x.path, facts)]
-        why += ['ein Kreis von Aufrufen' for part in reached(x.path, facts) if part in reached(part, facts)]
+        why += ['ein Kreis von Aufrufen'] * leads_round(x.path)
         if why:
             yield Finding('E-GERAET-02', x.line, f'{what}, kann selbst scheitern: {why[0]}')
 ```

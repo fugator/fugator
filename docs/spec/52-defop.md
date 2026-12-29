@@ -580,6 +580,12 @@ def functions_around(path, facts):
     return [form for form in (node_at(facts, path[:i]) for i in range(1, len(path))) if is_call(form) and form.items[0].text in ('fn', 'defop')]
 
 
+def only_written(hole, facts):
+    """Does the call around this hole want something written in the text there (HOLE-05), and so no name and no call?"""
+    call = node_at(facts, hole.path[:-1]) if len(hole.path) > 1 else None
+    return is_call(call) and hole.path in unwritten(call)
+
+
 def naming_holes(function, facts):
     """The holes whose content may name this function: a defop or a method from anywhere, a fn by the name that a let binds to it,
     in that let, and by the parameter it is given to, in the body that has it, also where that gives it on."""
@@ -588,13 +594,18 @@ def naming_holes(function, facts):
         there = [b for b in (let_binding(place, facts), *parameters_given(place, facts)[1]) if b is not None]
         scopes += [b.place for b in there]
         places += [use.path for use in uses_of(there, facts) if use.path not in places]
-    return [hole for hole in facts.notes.get('holes', []) if any(lies_in(hole.path, scope) for scope in scopes)]
+    return [hole for hole in facts.notes.get('holes', []) if any(lies_in(hole.path, scope) for scope in scopes) and not only_written(hole, facts)]
 
 
 def calling_holes(function, facts, through=()):
     """The holes whose content may call this function (FIND-17) from outside. A hole in one of the functions through which that
     call would go on calls none of them first."""
     return [hole for hole in naming_holes(function, facts) if not any(lies_in(hole.path, p) for p in (function.path, *through))]
+
+
+def called_by_holes(function, facts, through=()):
+    """May a hole call this defop or this method that no other name calls, not even one with two definitions (loose_uses)?"""
+    return bool(calling_holes(function, facts, through)) and all(use.name != text_of(function.items[1]) for use in loose_uses(facts))
 
 
 def called_elsewhere(param, facts, between, away, seen=()):
