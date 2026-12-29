@@ -294,7 +294,9 @@ def asked_at(places, t):
 def givers(interface, typ, t):
     """The places of the instances and derives that give a type an interface, also one written for its value on the GPU
     (where_holds), and what a type in it has, where the library asks for that; None among them where the type is not known, or
-    only one that is not written as it must be may say so (may_give)."""
+    only one that is not written as it must be may say so (may_give), or two definitions have the name of the interface."""
+    if interface in t.facts.notes.get('like-holes', ()):
+        return [None]
     table, derived = t.facts.notes['instance-of'], t.facts.notes['derived'].get(interface, {})
     places, todo, seen = [], [typ], []
     while todo:
@@ -952,6 +954,9 @@ def script_value(islands, line, own):
         if open_ not in own:
             box, _, what = open_.partition(': ')
             not_modelled(box, what)
+    for a in atoms(value):
+        if is_name(a) and is_prefixed(a.text):            # so the reader leaves a word of a module that does not belong to the program
+            raise ValueError(f'{said} nennt mit {a.text} ein Modul, das nicht zum Programm gehört, und ist kein Wert des Drehbuchs')
     said_now = tried(evaluate, trees[-1].items[1], defined_env(islands.trees), Run({}, {}, types=types_of(trees), island=turn_of(islands, 'show', line.k, ())))
     if isinstance(said_now, NoValue):
         raise ValueError(f'{said} hat keinen Wert und ist kein Wert des Drehbuchs')
@@ -1074,6 +1079,20 @@ ValueError: Zeile 4: (doppelt 1.0) hat den Befund E-NAME-07 und ist kein Wert de
 [0.0, 0.5]
 >>> island_values(Block('(use rot)\n(Control hell :default 0.0)\n(control hell)\n;; @ 1 hell (doppelt 1.0)\n;; ---\n(module rot)\n(defop doppelt [(x Float)] -> Float (* 3.0 x))'), 'main', 2)
 [0.0, 3.0]
+```
+
+Steht die Zeile in einem Modul, das niemand erreicht, gehört ein Modul, das nur dieses benutzt, nicht zum Programm ([[MOD-33]]), und das Werkzeug lehnt ein Wort daraus ab:
+
+```pycon
+>>> island_values(Block('(Control hell :default 0.0)\n(control hell)\n;; ---\n(module nie)\n(use rot :as r)\n;; @ 1 hell (r/doppelt 1.0)\n;; ---\n(module rot)\n(defop doppelt [(x Float)] -> Float (* 3.0 x))'), 'main', 2)
+Traceback (most recent call last):
+    ...
+ValueError: Zeile 6: (r/doppelt 1.0) nennt mit r/doppelt ein Modul, das nicht zum Programm gehört, und ist kein Wert des Drehbuchs
+>>> island_values(Block('(Control hell :default 0.0)\n(control hell)\n;; ---\n(module nie)\n;; @ 1 hell 0.5'), 'main', 2)
+[0.0, 0.5]
+```
+
+```pycon
 >>> island_values('(use core :as c)\n(Control hell :default 0.0)\n(control hell)\n;; @ 1 hell (c/glow 1.0)', 'main', 2)
 Traceback (most recent call last):
     ...
