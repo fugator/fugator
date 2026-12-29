@@ -28,7 +28,7 @@ def paced(islands, name, clock):
     which the island computes nothing."""
     clock = islands.display if clock is DISPLAY else clock
     stands = tuple((begins, ends) for who, begins, ends in islands.host.stands if who in (None, name))
-    return replace(clock, stands=stands, catchup=caught_up(islands.heads.get(name), clock), last=islands.finals.get(name, math.inf)) if stands else clock
+    return replace(clock, stands=stands, catchup=caught_up(islands.heads.get(name), clock), swap=islands.coming.get(name, (math.inf, math.inf))) if stands else clock
 
 
 PACED.append(paced)

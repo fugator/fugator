@@ -1503,7 +1503,7 @@ class Islands:
     given: dict = field(default_factory=dict)       # target of a Sink -> [(time, value)] for what the ticks gave it (86-devices)
     desk: object = None                             # what show holds of the cue lists (99-cues)
     host: object = field(default_factory=Host)      # what the script says of the computer (68-lag)
-    finals: dict = field(default_factory=dict)      # island -> Clock.last (65-stored)
+    coming: dict = field(default_factory=dict)      # island -> Clock.swap, once the next version is known (65-stored)
     display: object = DISPLAY                       # the clock of main and of each island on the display clock (68-lag)
     now: int = 0                                    # the show time at which this version begins to run
     last: dict = field(default_factory=dict)        # island -> the time of the tick it computed last (ISLAND-27)
