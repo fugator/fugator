@@ -162,6 +162,8 @@ pub(super) struct Elements<'w> {
     filled: BTreeMap<At, usize>,
     /// Of each `xfade` with a `:time` what the elements keep.
     pub(super) weights: BTreeMap<At, Weights>,
+    /// What a name shows, by the place of its expression ([`Builder::shown`]).
+    pub(super) shown: BTreeMap<At, Held>,
 }
 
 /// The notes of a kernel, and what comes of them.
@@ -490,6 +492,7 @@ impl Walk<'_, '_, '_> {
             marks: BTreeMap::new(),
             filled: BTreeMap::new(),
             weights: BTreeMap::new(),
+            shown: BTreeMap::new(),
         });
         let given = given.iter().map(|data| builder.of_each_element(data));
         let given = given.collect::<Result<_, _>>()?;
@@ -659,8 +662,14 @@ impl Walk<'_, '_, '_> {
             let here = (instance, node);
             match what {
                 Wrote::Cell(..) => {
-                    let held = held.expect("some element ran it");
-                    self.write(here, Column::new(held, ran));
+                    let held = Column::new(held.expect("some element ran it"), ran);
+                    match self.scoped.roles[node] {
+                        // What is only compared stays as it is (STATE-43).
+                        Role::Stateful { of, .. } if of != Stateful::Smooth => {
+                            self.write_as_it_is(here, held);
+                        }
+                        _ => self.write(here, held),
+                    }
                 }
                 Wrote::Reset => {
                     let ends = &self.scoped.ends;
@@ -975,9 +984,21 @@ impl<'t> Builder<'_, 't, '_, '_> {
         }
     }
 
+    /// Whether a part lies behind this path in the cell at this place that was never finite ([`Builder::waits`]).
+    fn waits_at(&self, (body, node): At, path: &str) -> Result<bool, &'static str> {
+        let Some(instance) = self.bodies[body].state.and_then(|state| state.instance) else {
+            return Ok(false);
+        };
+        let at = (instance, node);
+        let cell = self.walk.cells.values.get(&at);
+        cell.map_or(Ok(false), |cell| {
+            self.waits(at, &cell.data.behind(fields_of(path)))
+        })
+    }
+
     /// What the cell at this place holds of each element, which is like this value: the step that says
     /// whether it holds one, and that.
-    fn cell_of_each(
+    pub(super) fn cell_of_each(
         &mut self,
         at: At,
         path: &'t str,
@@ -994,11 +1015,6 @@ impl<'t> Builder<'_, 't, '_, '_> {
         let cell = state
             .instance
             .and_then(|of| walk.cells.values.get(&(of, node)));
-        // What of it was never finite the walk takes from the start value.
-        let instance = state.instance.unwrap_or_default();
-        if cell.is_some_and(|cell| walk.waits_for_parts((instance, node), &cell.data)) {
-            return Err(self.stops_at_other_numbers());
-        }
         let lanes = elements.lanes;
         // It is there for every round that reads it later.
         let round = std::mem::take(&mut self.round);
@@ -1041,7 +1057,13 @@ impl<'t> Builder<'_, 't, '_, '_> {
         if matches!(start.what, What::Unknown) {
             return Ok(What::Unknown.into());
         }
-        let (held, value) = self.cell_of_each(at, path, start)?;
+        let (held, mut value) = self.cell_of_each(at, path, start)?;
+        if self.waits_at(at, path)? {
+            // An element without such a part has no need of its start value.
+            let filled = self.filled(&value, start)?;
+            let is_whole = self.is_whole(&value)?;
+            value = self.either(is_whole, &value, &filled)?;
+        }
         let start = self.as_the_guard_has_it(start)?;
         self.either(held, &value, &start)
     }
@@ -1060,7 +1082,12 @@ impl<'t> Builder<'_, 't, '_, '_> {
         {
             return Ok(What::Unknown.into());
         }
-        let (held, last) = self.cell_of_each(at, "", value)?;
+        let (mut held, mut last) = self.cell_of_each(at, "", value)?;
+        if self.waits_at(at, "")? {
+            held = self.holds_a_value(held, &last)?;
+            // There is no start value.
+            last = self.as_a_start(&last)?;
+        }
         let holds = self.number(condition)?;
         let empty = self.push(Step::Call(Op::Not, vec![held]))?;
         let or = Op::Library(Head::Or);
@@ -1125,6 +1152,11 @@ impl<'t> Builder<'_, 't, '_, '_> {
             _ => return Err(NO_KERNEL),
         };
         if of == Stateful::Smooth {
+            // Of a value that was never finite it starts anew with the one that goes in now (STATE-44).
+            let ran = match self.waits_at(at, "")? {
+                true => self.holds_a_value(ran, &before)?,
+                false => ran,
+            };
             return self.smooth(at, (ran, &before), &like, &args[1]);
         }
         let holds = match of {

@@ -76,6 +76,7 @@ mod elements;
 mod fade;
 mod fading;
 mod failing;
+mod filled;
 mod formula;
 mod fragment;
 mod function;
@@ -133,6 +134,7 @@ mod trace;
 mod triangles;
 mod vertex;
 
+use crate::column::LOST;
 use std::cell::{Cell, RefCell};
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -425,6 +427,9 @@ pub(crate) fn tick(
     walk.pools_stay_on_their_side()?;
     let unsent = std::mem::take(&mut walk.unsent);
     walk.end()?;
+    if let By::Device(device) = &mut turn.by {
+        device.end_a_tick().map_err(|_| LOST)?;
+    }
     Ok((value, effects, unsent))
 }
 
@@ -671,7 +676,7 @@ impl<'t> Walk<'t, '_, '_> {
                 match self.compute_formula(at, &formula, &active)? {
                     Some(column) => {
                         self.weigh(at, &column)?;
-                        let column = self.shows(at, column.into())?;
+                        let column = self.shows(at, column.into());
                         let frame = self.frames.get_mut(&at.0).expect("it computes");
                         frame.set(at.1, column);
                         if !self.reaches_the_limit {
@@ -693,7 +698,7 @@ impl<'t> Walk<'t, '_, '_> {
                     Role::Prev { .. } => self.more_elements(column.data.entries(true))?,
                     _ => {}
                 }
-                let column = self.shows(at, column)?;
+                let column = self.shows(at, column);
                 let frame = self.frames.get_mut(&instance).expect("it computes");
                 frame.share(id, column);
                 if may_stand {
@@ -730,7 +735,7 @@ impl<'t> Walk<'t, '_, '_> {
             self.more_steps(column.data.entries(false))?;
             self.weigh(at, &column)?;
             let (instance, id) = at;
-            let column = self.shows(at, column.into())?;
+            let column = self.shows(at, column.into());
             let frame = self.frames.get_mut(&instance).expect("it computes");
             frame.set(id, column);
             if may_stand {
@@ -751,7 +756,7 @@ impl<'t> Walk<'t, '_, '_> {
         literal: Rc<Column>,
     ) -> Result<(), &'static str> {
         self.more_steps(EXPRESSION + 1)?;
-        let literal = self.shows((instance, node), literal)?;
+        let literal = self.shows((instance, node), literal);
         let frame = self.frames.get_mut(&instance).expect("it computes");
         frame.share(node, literal);
         Ok(())
@@ -1397,9 +1402,10 @@ impl<'t> Walk<'t, '_, '_> {
             let mut is_partly = is_taken && has_never(&column.data, &column.active);
             if self.is_guarded && !is_taken {
                 let held = || self.cells.values.get(&place).map(|cell| &**cell);
-                if let Some(data) = taken(&column, held)? {
+                if let Some(data) = taken(&column, held) {
                     let active = Rc::clone(&column.active);
-                    is_partly = has_never(&data, &active);
+                    // What the device has just taken it says only once it has done it. Whoever reads the cell looks again.
+                    is_partly = data.has_away(&active) || has_never(&data, &active);
                     column = Rc::new(Column { data, active });
                 }
             }

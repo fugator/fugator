@@ -3,11 +3,8 @@
 //! engine as a program for each lane. What it gives is not stated here (AGENTS.md rule 30), only
 //! that both give the same bits.
 //!
-//! Set aside, and counted, are the lanes that no rule judges:
-//!
-//! - those in which a number leaves the finite ones: there a GPU does not compute yet (#657);
-//! - those in which a subnormal number occurs, also between two steps. WGSL lets a GPU take it as
-//!   zero, and what that means at a comparison is open (NR-100; ADR-0119, "Folgen").
+//! Set aside, and counted, are the lanes in which a subnormal number occurs, also between two steps. WGSL lets a GPU
+//! take it as zero (AN-03), also at a comparison (GPU-77).
 //!
 //! Every GPU of this computer has to agree to the bit where no step rounds a `Float` (AN-03): over
 //! `Int` and `Bool`, and at `<`, `=`, a change of the sign and most names of the library on the inputs
@@ -101,13 +98,14 @@ fn operator(head: &str) -> Op {
     Op::of(head).expect("an operator or a name of the library")
 }
 
-/// What the engine gives on the CPU; none where it is a number that is not finite.
-fn on_the_cpu(text: &str) -> Option<Value> {
-    match run(&Program::new(text), &Recording::ticks(1)) {
-        Outcome::Values { mut ticks, .. } => (ticks.remove(0).value)
-            .filter(|value| !matches!(value, Value::Float(x) if !x.is_finite())),
-        other => panic!("{text} has a value: {other:?}"),
-    }
+/// What the engine gives on the CPU.
+fn on_the_cpu(text: &str) -> Value {
+    let outcome = run(&Program::new(text), &Recording::ticks(1));
+    let value = match &outcome {
+        Outcome::Values { ticks, .. } => ticks[0].value.clone(),
+        _ => None,
+    };
+    value.unwrap_or_else(|| panic!("{text} has a value: {outcome:?}"))
 }
 
 fn is_subnormal(value: &Value) -> bool {
@@ -123,10 +121,18 @@ fn bits(value: &Value) -> u32 {
     }
 }
 
+/// Whether they say the same of a value of this type: no rule says which bits a NaN has.
+fn are_the_same(kind: Kind, a: u32, b: u32) -> bool {
+    let is_nan = |bits| kind == Kind::Float && f32::from_bits(bits).is_nan();
+    a == b || is_nan(a) && is_nan(b)
+}
+
 /// A value as a program writes it. The digits Rust gives a `Float` read back as the same number.
 fn literal(value: &Value) -> String {
     match value {
         Value::Int(x) => x.to_string(),
+        Value::Float(x) if x.is_nan() => "(/ 0.0 0.0)".to_string(),
+        Value::Float(x) if x.is_infinite() => format!("(/ {:?} 0.0)", x.signum()),
         Value::Float(x) => {
             let digits = x.to_string();
             let point = if digits.contains('.') { "" } else { ".0" };
@@ -187,6 +193,9 @@ fn values(kind: Kind) -> Vec<[Value; 3]> {
             f32::MIN_POSITIVE,
             f32::MAX,
             f32::MIN,
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
         ]
         .map(Value::Float)
         .to_vec(),
@@ -205,13 +214,8 @@ fn values(kind: Kind) -> Vec<[Value; 3]> {
             // Any number, and in every second lane a small one, so that a division leaves something.
             Kind::Int if n % 2 == 0 => Value::Int(chance.word().cast_signed()),
             Kind::Int => Value::Int(chance.word().cast_signed() >> 20),
-            // Any finite bits, and in two lanes of three a number between -10 and 10.
-            Kind::Float if n % 3 == 0 => loop {
-                let x = f32::from_bits(chance.word());
-                if x.is_finite() {
-                    break Value::Float(x);
-                }
-            },
+            // Any bits, and in two lanes of three a number between -10 and 10.
+            Kind::Float if n % 3 == 0 => Value::Float(f32::from_bits(chance.word())),
             Kind::Float => {
                 let part = (chance.word() >> 8) as f32 / (1 << 24) as f32;
                 Value::Float(part * 20.0 - 10.0)
@@ -320,20 +324,14 @@ fn compare(kind: Kind) {
         let used = tree.inputs();
         let exact = !tree.rounds(kind);
 
-        let (mut not_finite, mut subnormal, mut judged) = (0, 0, Vec::new());
+        let (mut subnormal, mut judged) = (0, Vec::new());
         for (lane, (values, literals)) in given.iter().zip(&literals).enumerate() {
-            let computed: Option<Vec<Value>> = tree
-                .texts(literals)
-                .iter()
-                .map(|text| on_the_cpu(text))
-                .collect();
+            let texts = tree.texts(literals);
+            let computed: Vec<Value> = texts.iter().map(|text| on_the_cpu(text)).collect();
             let mut given = used.iter().map(|&n| &values[n]);
-            match computed {
-                None => not_finite += 1,
-                Some(all) if given.any(is_subnormal) || all.iter().any(is_subnormal) => {
-                    subnormal += 1;
-                }
-                Some(all) => judged.push((lane, bits(&all[0]))),
+            match given.any(is_subnormal) || computed.iter().any(is_subnormal) {
+                true => subnormal += 1,
+                false => judged.push((lane, bits(&computed[0]))),
             }
         }
         assert!(
@@ -343,15 +341,15 @@ fn compare(kind: Kind) {
 
         for gpu in &mut gpus {
             let result = gpu.compute(&kernel, &inputs).expect("the GPU computes");
-            let result = result.bits();
+            let (kind, result) = (result.kind(), result.bits());
             assert_eq!(result.len(), given.len());
             let other: Vec<usize> = judged
                 .iter()
-                .filter(|&&(lane, bits)| result[lane] != bits)
+                .filter(|&&(lane, bits)| !are_the_same(kind, result[lane], bits))
                 .map(|&(lane, _)| lane)
                 .collect();
             println!(
-                "{kind:?} {shown}: {} lanes compared, {} with other bits; set aside {subnormal} subnormal, {not_finite} not finite; {}",
+                "{kind:?} {shown}: {} lanes compared, {} with other bits; set aside {subnormal} subnormal; {}",
                 judged.len(),
                 other.len(),
                 gpu.name()

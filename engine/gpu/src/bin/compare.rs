@@ -20,14 +20,7 @@ const SHOWN: usize = 10;
 
 /// The reasons that may stop a program only with the GPU, each with the issue that brings what is
 /// lacking.
-const LACKING: [(&str, &str); 2] = [
-    ("GPU body without a kernel", "#564"),
-    ("non-finite", "#657"),
-];
-
-/// Two reasons at one place, on the CPU and with the GPU: at a `sum` over nothing, where no one knows
-/// whether it is `0` or `0.0` (#361), a kernel says what it says of a number that is not finite.
-const ALIKE: (&str, &str) = ("signatures", "non-finite");
+const LACKING: [(&str, &str); 1] = [("GPU body without a kernel", "#564")];
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -115,23 +108,16 @@ fn compare(programs: &[Case]) -> Result<bool, String> {
         let gpu = gpu.map_err(|error| format!("a GPU gives no device: {error:?}"))?;
         println!("{}", gpu.name());
         let mut compared = Compared::on(gpu);
-        let (mut reached, mut differ, mut lacking, mut alike) = (0, 0, 0, 0);
+        let (mut reached, mut differ, mut lacking) = (0, 0, 0);
         // The reasons that keep a program from the GPU, the engine's own and those of the GPU.
         let mut stops: [BTreeMap<String, usize>; 2] = Default::default();
         for (case, on_the_cpu) in &computed {
-            let before = (compared.rasters, compared.other + compared.only_one);
+            let before = (compared.rasters, compared.other);
             let outcome = run_on(&case.program(), &case.recording(), &mut compared);
             let has_raster = compared.rasters > before.0;
             reached += usize::from(has_raster);
             // By what is shown, so that 0.0 and -0.0 are two.
             let mut same = format!("{outcome:?}") == format!("{on_the_cpu:?}");
-            if let (Outcome::Stop { reason: cpu, .. }, Outcome::Stop { reason: gpu, .. }) =
-                (on_the_cpu, &outcome)
-                && (&**cpu, &**gpu) == ALIKE
-            {
-                alike += 1;
-                same = true;
-            }
             if let Outcome::Stop { reason, .. } = outcome
                 && (!same || !has_raster)
             {
@@ -145,7 +131,7 @@ fn compare(programs: &[Case]) -> Result<bool, String> {
                 lacking += usize::from(issue.is_some());
                 same |= issue.is_some();
             }
-            if !same || compared.other + compared.only_one > before.1 {
+            if !same || compared.other > before.1 {
                 differ += 1;
                 if differ <= SHOWN {
                     println!("  differs: {:?}", case.text);
@@ -162,10 +148,6 @@ fn compare(programs: &[Case]) -> Result<bool, String> {
                 println!("  {count} stop {whose}: {reason}");
             }
         }
-        println!(
-            "  {alike} programs stop for `{}` on the CPU and for `{}` with the GPU",
-            ALIKE.0, ALIKE.1
-        );
         println!("  {differ} programs differ, {lacking} lack a part of the GPU");
         println!("  {}", compared.counted());
         ok &= reached > 0 && (differ == 0 || !compared.gpu().is_software());

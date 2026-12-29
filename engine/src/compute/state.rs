@@ -245,7 +245,7 @@ impl Walk<'_, '_, '_> {
         let mut read = Column::select(&cell.active, Some(&cell), begun.as_ref().or(start), active);
         let is_partly = !self.cells.partly.is_empty() && has_never(&read.data, active);
         if let Some(start) = start.filter(|_| is_partly) {
-            read.data = settled(self.filled_in(&read.data, start)?);
+            read.data = settled(self.filled_in(&read.data, start));
         }
         self.begins(at, target, begin, begins.into_iter());
         Ok(read)

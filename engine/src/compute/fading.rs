@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use super::cells::{Fading, Key};
 use super::held::{Case, Held, What, number_of};
 use super::kernel::{At, Branch, Builder, NO_KERNEL, Slower};
+use super::taken::{lies_never, taken};
 use super::{Walk, both};
 use crate::Value;
 use crate::column::{Column, Data};
@@ -301,10 +302,10 @@ impl Builder<'_, '_, '_, '_> {
             .instance
             .and_then(|of| walk.cells.fades.get(&(of, node)));
         let kept = kept.into_iter().flatten();
-        // What was never finite the walk brings back as the neutral value (FINITE-14).
         let place = (state.instance.unwrap_or_default(), node);
-        if (kept.clone()).any(|of| walk.waits_for_parts(place, &of.value.data)) {
-            return Err(self.stops_at_other_numbers());
+        let mut waits = false;
+        for of in kept.clone() {
+            waits |= self.waits(place, &of.value.data)?;
         }
         let some = |of: &Fading| lanes.iter().copied().find(|&lane| of.has(lane));
         let kept = kept.filter_map(|of| Some((of.case, Some((of, some(of)?)))));
@@ -336,7 +337,12 @@ impl Builder<'_, '_, '_, '_> {
             let What::Case(value) = &value.what else {
                 unreachable!("the checker gives the weights to an enum")
             };
-            let payload = value.payload(case).expect("each has this case").clone();
+            let mut payload = value.payload(case).expect("each has this case").clone();
+            if waits {
+                // What was never finite is the neutral value (FINITE-14).
+                let first = payload.iter().map(|part| self.as_a_start(part));
+                payload = first.collect::<Result<_, _>>()?;
+            }
             let [has, weight] = [Data::Bool(has.into()), Data::Float(weight.into())].map(|of| {
                 let row = self.row(of)?;
                 self.push(Step::Texel(row))
@@ -429,7 +435,19 @@ impl Walk<'_, '_, '_> {
                 held.insert(k, fading);
             }
             let fading = &mut held[k];
-            fading.value.data = Data::select(&has, &of.value, &fading.value.data);
+            let mut value = Column::new(of.value, has.clone());
+            // As a cell takes it (STATE-43). In the blocks of the CPU no such number is left.
+            let taken = match self.is_guarded {
+                true => taken(&value, || Some(&fading.value)),
+                false => None,
+            };
+            if let Some(taken) = taken {
+                if lies_never(&taken) {
+                    self.cells.partly.insert(at);
+                }
+                value.data = taken;
+            }
+            fading.value.data = Data::select(&has, &value.data, &fading.value.data);
             for lane in (0..ran.len()).filter(|&lane| ran[lane]) {
                 fading.value.lanes_mut()[lane] = has[lane];
                 fading.weight[lane] = of.weight[lane];
