@@ -33,8 +33,8 @@ pub(super) struct Of {
     strokes: Stroked,
     view: [u32; 15],
     target: Began,
-    /// Whether a device draws it. That may see a probe on the other side of an edge than the CPU (GPU-90), so of one picture
-    /// no tile comes from it and another one from the CPU.
+    /// Whether a device draws it. Two that draw may give the same shapes in single texels otherwise (GPU-90, GPU-92), so of one
+    /// picture no tile comes from the device and another one from the CPU.
     by_a_device: bool,
     /// How many plain values it takes, and its picture.
     holds: usize,

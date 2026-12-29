@@ -322,7 +322,7 @@ fn drawn_but_for(
         drawn: Vec::new(),
     };
     let with = run_on(&program, recording, &mut device);
-    let without = run(&program, recording);
+    let without = run_in_blocks(&program, recording, Blocks::NONE);
     assert!(matches!(without, Outcome::Values { .. }), "{without:?}");
     assert_eq!(format!("{with:?}"), format!("{without:?}"), "{text}");
     device.drawn
@@ -334,7 +334,7 @@ fn drawn_but_for(
 fn a_device_that_refuses_a_part_draws_the_whole() {
     let size = Size::Of(160, 90);
     let ticks = Recording::ticks(5);
-    let of = |points: &str, more: &str| {
+    let of = |points: &str, many: &str, more: &str| {
         format!(
             "(defrecord P (pos Vec2) (width Float) (color Color))
              (defrecord S (id Int) (curve (Curve P)) (color Color))
@@ -343,25 +343,33 @@ fn a_device_that_refuses_a_part_draws_the_whole() {
                  (S :id k :color c :curve (curve [(P :pos (vec2 x y) :width 0.05 :color c) (P :pos (vec2 (+ x 0.1) y) :width 0.05 :color c)
                    (P :pos (vec2 x (+ y 0.1)) :width 0.05 :color c) (P :pos (vec2 (+ x 0.1) (+ y 0.1)) :width 0.05 :color d)]))))
              (let [n (+ (prev n 0) 1) image (generate (rel 1.0) (fn [p] (rgb p.uv.x p.uv.y 0.5)))]
-               (draw-strokes (for-each [k (range 16)] (at k (if (< k 2) (float n) 0.0))) {more}))"
+               (draw-strokes (take (for-each [k (range 16)] (at k (if (< k 2) (float n) 0.0))) {many}) {more}))"
         )
     };
     for more in ["", ":into image"] {
         // Only one that stands has more than one colour: the device takes one shader for the whole and for each part.
-        let text = of("(if (= k 9) (rgb 0.0 0.0 1.0) c)", more);
+        let text = of("(if (= k 9) (rgb 0.0 0.0 1.0) c)", "16", more);
         let whole_and_parts = [false, true, true, true, true].map(|is_a_part| (is_a_part, true));
         let drawn = drawn_but_for(|_, _| None, (&text, size), &ticks);
         assert_eq!(drawn, whole_and_parts, "{more}");
-        let text = of("c", more);
+        let text = of("c", "16", more);
         // It has no room for the last picture beside this one.
         let no_room = |_, is_a_part: bool| is_a_part.then_some(Refusal::TooLarge);
         let drawn = drawn_but_for(no_room, (&text, size), &ticks);
         assert_eq!(drawn, [(false, false); 5], "{more}");
-        // What the CPU has drawn in its place, the part and then the whole, it draws as a whole the next time.
-        let now_and_then = |drawing, _| [2, 3].contains(&drawing).then_some(Refusal::TooLarge);
-        let drawn = drawn_but_for(now_and_then, (&text, size), &ticks);
-        let drawn: Vec<bool> = drawn.into_iter().map(|(is_a_part, _)| is_a_part).collect();
-        assert_eq!(drawn, [false, false, true, true], "{more}");
+        // What the CPU has drawn in its place, after both the part and the whole, it draws as a whole the next time.
+        for now_and_then in [
+            |drawing, _| [2, 3].contains(&drawing).then_some(Refusal::TooLarge),
+            |drawing, _| [2, 3].contains(&drawing).then_some(Refusal::NotYet),
+        ] {
+            let drawn = drawn_but_for(now_and_then, (&text, size), &ticks);
+            let drawn: Vec<bool> = drawn.into_iter().map(|(is_a_part, _)| is_a_part).collect();
+            assert_eq!(drawn, [false, false, true, true], "{more}");
+        }
+        // Where all come and go it is never only a part.
+        let text = of("c", "(if (= (mod n 2) 0) 0 16)", more);
+        let drawn = drawn_but_for(|_, _| None, (&text, size), &ticks);
+        assert!(drawn.iter().all(|&(is_a_part, _)| !is_a_part), "{more}");
     }
     let not_yet = |drawing, _| (drawing % 5 > 2).then_some(Refusal::NotYet);
     let too_large = |drawing, _| (drawing % 5 > 2).then_some(Refusal::TooLarge);
@@ -372,6 +380,48 @@ fn a_device_that_refuses_a_part_draws_the_whole() {
             drawn_but_for(refuses, program, &ticks);
         }
     }
+}
+
+/// A device that gives an empty picture in the first tick, then is not ready, and is gone once it is asked for a whole. It says
+/// of all but the first drawing whether it is a part and whether the CPU would draw it fast.
+#[derive(Default)]
+struct Waits(Vec<(bool, bool)>);
+
+impl Device for Waits {
+    fn texels(&mut self, _: &Kernel, _: &[u32], _: Outside<'_>) -> Result<Given, Refusal> {
+        Err(Refusal::Lost(String::new()))
+    }
+
+    fn draw(&mut self, drawing: &Drawing<'_>) -> Result<Vec<Computed>, Refusal> {
+        let is_a_part = drawing.sheet().is_some_and(|sheet| sheet.stay > 0);
+        self.0.push((is_a_part, drawing.is_light()));
+        if self.0.len() == 1 {
+            let texels = drawing.sides.iter().product::<u32>() as usize;
+            let empty = || Computed::There(Rc::new(Kept(Texels::Float(vec![0.0; texels]))));
+            return Ok((0..4).map(|_| empty()).collect());
+        }
+        Err(if is_a_part {
+            Refusal::NotYet
+        } else {
+            Refusal::Lost(String::new())
+        })
+    }
+}
+
+/// GPU-09: a part for which the device is not ready does not count as one that the CPU draws in its place, as it draws the whole.
+#[test]
+fn what_a_part_would_take_the_cpu_does_not_count_for_the_whole() {
+    // As a whole it is more than half of what the CPU may draw in a tick, and so is the part.
+    let text = "(defrecord S (id Int) (curve (Curve Vec3)) (width Float) (color Color))
+        (let [n (+ (prev n 0) 1)]
+          (draw-strokes (for-each [k (range 3)]
+            (S :id k :width 0.3 :color (rgb 1.0 0.5 0.25)
+               :curve (curve (for-each [i (range 31)]
+                 (vec3 (+ (* 0.1 (float i)) -1.5) (if (= k 0) (* 0.01 (float n)) 0.1) 0.0)))))))";
+    let size = Size::Of(1920, 1080);
+    let (program, mut device) = (Program { text, size }, Waits::default());
+    run_on(&program, &Recording::ticks(2), &mut device);
+    assert_eq!(device.0, [(false, true), (true, true), (false, true)]);
 }
 
 /// INCR-06: also where only a part of a picture is drawn, by the CPU or by a device, it is the one that is drawn as a whole.

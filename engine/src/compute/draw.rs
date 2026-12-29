@@ -87,8 +87,8 @@ enum OnADevice {
     Needs(Vec<Task>),
     /// The CPU draws it.
     Not,
-    /// The CPU draws it until the device is ready.
-    NotYet,
+    /// The CPU draws it until the device is ready, and that takes it so many seconds.
+    NotYet(f64),
 }
 
 enum Scene {
@@ -694,7 +694,7 @@ impl<'t> Walk<'t, '_, '_> {
             }
             let mut drawn = self.drawn_by_a_device(current, slot)?;
             // It may have no room for the last picture beside this one. And the CPU never draws a part of what is the device's.
-            let is_refused = matches!(drawn, OnADevice::Not | OnADevice::NotYet);
+            let is_refused = matches!(drawn, OnADevice::Not | OnADevice::NotYet(_));
             if is_refused && self.turn.by.is_a_device() && current.draws_all(self.threads()) {
                 drawn = self.drawn_by_a_device(current, slot)?;
             }
@@ -707,7 +707,8 @@ impl<'t> Walk<'t, '_, '_> {
                     current.outside = tasks;
                     return Ok(false);
                 }
-                OnADevice::NotYet => {
+                OnADevice::NotYet(takes) => {
+                    self.in_its_place -= takes;
                     current.aside = Some(self.counts_not());
                     current.of = None;
                 }
@@ -832,10 +833,7 @@ impl<'t> Walk<'t, '_, '_> {
         let parts = match drawn {
             Ok(parts) => parts,
             Err(Refusal::TooLarge | Refusal::NotFinite(_)) => return Ok(OnADevice::Not),
-            Err(Refusal::NotYet) => {
-                self.in_its_place -= steps.takes.get();
-                return Ok(OnADevice::NotYet);
-            }
+            Err(Refusal::NotYet) => return Ok(OnADevice::NotYet(steps.takes.get())),
             Err(Refusal::Lost(_)) => return Err(LOST),
         };
         self.on_the_device = self.on_the_device.saturating_add(steps.made.get());
