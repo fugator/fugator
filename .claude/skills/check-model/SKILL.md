@@ -34,7 +34,7 @@ To every program the checker and the model say one of three things: a finding, n
 | --- | --- | --- |
 | `ERROR file:line` | the vault is inconsistent: a property, a link, an embed, a seal, code that does not load | fix the note; the text says what is wrong |
 | `FAIL` | an example does not hold | find out which side misreads the sentence, the example or the code. Never edit the example only to make it pass |
-| `CRASH` | checker or model raised an error on an example | the model has a hole: fix the code and keep the example |
+| `CRASH` | checker or model raised an error on an example, or came to no end at a program of a driver, which the line names (ADR-0188) | the model has a hole: fix the code and keep the example |
 | `LACKS` | a rule has no wording, origin, code or examples; a diagnostic has no example that triggers it or none that stays clean | supply it (skill `write-rule`) |
 | `WORDING` | a decided sentence does not stand word for word in its source | restore the wording, or the note is an interpretation and gets `status: interpretation` |
 | `UNREACHED` | no example reaches these lines of the model | add the example that reaches them, or delete the lines |
