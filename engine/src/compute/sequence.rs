@@ -634,7 +634,7 @@ impl<'t> Walk<'t, '_, '_> {
         data: Data,
     ) -> Result<(), &'static str> {
         if ended.contains(&true) {
-            let column = self.shows((instance, node), Rc::new(Column::new(data, ended)))?;
+            let column = self.shows((instance, node), Rc::new(Column::new(data, ended)));
             let frame = self.frames.get_mut(&instance).expect("it computes");
             frame.set(node, column);
         }

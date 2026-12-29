@@ -9,6 +9,8 @@ mod cues;
 mod drawings;
 #[path = "shared/gpus.rs"]
 mod gpus;
+#[path = "../../tests/shared/not_finite.rs"]
+mod not_finite;
 #[path = "../../tests/shared/rasters.rs"]
 mod rasters;
 
@@ -20,22 +22,18 @@ fn is_exact(gpu: &Gpu) -> bool {
     gpu.is_software()
 }
 
-/// What the engine says with this device and without it is the same. Only at a number that is not finite it stops with
-/// the device and goes on without it (#657).
-fn assert_the_same(text: &str, recording: &Recording, compared: &mut Compared) {
-    let program = rasters::program(text);
-    let with = run_on(&program, recording, compared);
-    let without = run(&program, recording);
-    let stops = matches!(&with, Outcome::Stop { reason, .. } if reason == "non-finite");
-    if stops {
-        assert!(
-            matches!(without, Outcome::Values { .. }),
-            "{text}: {without:?}"
-        );
-    } else {
-        // By what is shown, so that 0.0 and -0.0 are two.
-        assert_eq!(format!("{with:?}"), format!("{without:?}"), "{text}");
-    }
+/// What the engine says with this device and without it is the same.
+fn assert_the_same(program: &Program, recording: &Recording, compared: &mut Compared) {
+    let with = run_on(program, recording, compared);
+    let without = run(program, recording);
+    // By what is shown, so that 0.0 and -0.0 are two.
+    let text = program.text;
+    assert_eq!(format!("{with:?}"), format!("{without:?}"), "{text}");
+    assert!(
+        !compared.differs() || !is_exact(compared.gpu()),
+        "{text}: {}",
+        compared.counted()
+    );
 }
 
 /// RASTER-09 to RASTER-11, GPU-11, GPU-16, AN-03: every texel has the same bits.
@@ -49,13 +47,8 @@ fn every_texel_is_the_same_on_the_gpu() {
         for (text, ticks) in rasters::all_programs().map(|text| (text, 4)).chain(of_cues) {
             let recording = Recording::of_block(&text, ticks);
             let before = compared.rasters;
-            assert_the_same(&text, &recording, &mut compared);
+            assert_the_same(&rasters::program(&text), &recording, &mut compared);
             assert!(compared.rasters > before, "{text} has a raster");
-            assert!(
-                !compared.differs() || !is_exact(compared.gpu()),
-                "{text}: {}",
-                compared.counted()
-            );
         }
         assert!(compared.not_finite > 0, "some leave the finite numbers");
         println!("{}", compared.counted());
@@ -63,7 +56,7 @@ fn every_texel_is_the_same_on_the_gpu() {
 }
 
 /// RASTER-50: a channel of a colour is rounded to binary16 on the GPU as on the CPU, whatever number it is of,
-/// and one beyond that is infinite, where the GPU still stops (#657).
+/// and one beyond that is infinite.
 #[test]
 fn a_channel_is_rounded_the_same_on_the_gpu() {
     let recording = Recording::ticks(rasters::TICKS_OF_ROUNDED);
@@ -78,21 +71,17 @@ fn a_channel_is_rounded_the_same_on_the_gpu() {
     for gpu in gpus() {
         let mut compared = Compared::on(gpu);
         for text in ends.iter().map(String::as_str).chain([rasters::ROUNDED]) {
-            assert_the_same(text, &recording, &mut compared);
-            assert!(
-                !compared.differs() || !is_exact(compared.gpu()),
-                "{text}: {}",
-                compared.counted()
-            );
+            assert_the_same(&rasters::program(text), &recording, &mut compared);
         }
-        assert_eq!(compared.not_finite, 3);
+        assert!(compared.not_finite > 0, "some are infinite");
     }
 }
 
-/// NUM-22, NUM-10: a number that is not finite may come to the texels from outside or stand in the text. No GPU gets one
-/// yet (#657), also where the texels only compare it or hand it on.
+/// NUM-22, NUM-10, STATE-43, FINITE-05 to FINITE-17: a number that is not finite may come to the texels from outside, stand
+/// in the text, come out of a cell or be the first one of a cell, and it stays such a number, whatever becomes of it. Also
+/// a GPU whose texels the CPU does not see gives the same.
 #[test]
-fn a_number_that_is_not_finite_stops_before_the_gpu() {
+fn a_number_that_is_not_finite_is_the_same_on_the_gpu() {
     let bodies = |x: &str| {
         [
             String::from(x),
@@ -100,6 +89,9 @@ fn a_number_that_is_not_finite_stops_before_the_gpu() {
             format!("(if (finite? {x}) 0.0 1.0)"),
             format!("(min {x} p.uv.x)"),
             format!("(+ {x} p.uv.x)"),
+            format!("(* {x} (- p.uv.x p.uv.x))"),
+            format!("(- {x} {x})"),
+            format!("(if (= {x} {x}) 0.0 1.0)"),
         ]
     };
     let raster = |body: &String| format!("(generate (rel 1.0) (fn [p] {body}))");
@@ -109,16 +101,25 @@ fn a_number_that_is_not_finite_stops_before_the_gpu() {
         let from_outside = bodies("x");
         texts.extend((from_outside.iter()).map(|body| format!("(let [x {x}] {})", raster(body))));
     }
+    texts.extend(not_finite::programs());
+    let recording = Recording::ticks(not_finite::TICKS);
     for gpu in gpus() {
         let mut compared = Compared::on(gpu);
         for text in &texts {
-            let with = run_on(&rasters::program(text), &Recording::ticks(1), &mut compared);
-            assert!(
-                matches!(&with, Outcome::Stop { reason, .. } if reason == "non-finite"),
-                "{text}: {with:?}"
-            );
+            let before = compared.rasters;
+            assert_the_same(&not_finite::program(text), &recording, &mut compared);
+            assert!(compared.rasters > before, "{text} has a raster");
         }
-        assert_eq!(compared.rasters, 0);
+        assert!(compared.not_finite > 1000, "{}", compared.counted());
+        println!("{}", compared.counted());
+    }
+    for mut gpu in gpus().into_iter().filter(is_exact) {
+        for text in &texts {
+            let program = not_finite::program(text);
+            let with = run_on(&program, &recording, &mut gpu);
+            let without = run(&program, &recording);
+            assert_eq!(format!("{with:?}"), format!("{without:?}"), "{text}");
+        }
     }
 }
 

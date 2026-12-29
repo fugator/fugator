@@ -115,6 +115,10 @@ impl Away {
         }
     }
 
+    pub(crate) fn there(&self) -> &Rc<dyn There> {
+        &self.there
+    }
+
     /// The same as the numbers of the cases of this enum.
     pub(crate) fn of_an_enum(&self, names: &Arc<Names>) -> Away {
         Away {

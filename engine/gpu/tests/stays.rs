@@ -9,7 +9,9 @@ use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use fugator::kernel::{Computed, Device, Given, Kept, Kernel, Kind, Outside, Refusal, There};
+use fugator::kernel::{
+    Beyond, Computed, Device, Given, Kept, Kernel, Kind, Outside, Refusal, There,
+};
 use fugator::{Outcome, Program, Recording, Size, Texels, run, run_on};
 use fugator_gpu::{Gpu, Travelled};
 use gpus::gpus;
@@ -169,19 +171,14 @@ fn no_raster_is_one_of_an_earlier_tick() {
             let with = run_on(&program, &recording, &mut brings.0);
             let brought = run_on(&program, &recording, &mut brings);
             assert_eq!(shown(&with), shown(&brought), "{text}");
-            if brings.0.is_software() && !stops_a_gpu(text) {
+            if brings.0.is_software() {
                 assert_eq!(shown(&with), shown(&without), "{text}");
             }
         }
     }
 }
 
-/// Whether it is the program that is there to stop: in its third tick no number is finite (#657).
-fn stops_a_gpu(text: &str) -> bool {
-    text.contains("(- h 3.0)")
-}
-
-/// They are programs that go on for all their ticks, on a GPU all but one.
+/// They are programs that go on for all their ticks, also on a GPU.
 #[test]
 fn the_programs_give_values() {
     let gives = |outcome: &Outcome| matches!(outcome, Outcome::Values { .. });
@@ -191,7 +188,7 @@ fn the_programs_give_values() {
         assert!(gives(&without), "{text}: {without:?}");
         for mut gpu in gpus() {
             let with = run_on(&program, &recording, &mut gpu);
-            assert_eq!(gives(&with), !stops_a_gpu(&text), "{text}: {with:?}");
+            assert!(gives(&with), "{text}: {with:?}");
         }
     }
 }
@@ -263,37 +260,52 @@ fn only_what_the_cpu_needs_travels() {
     }
 }
 
-/// GPU-09: a number that is not finite stops a program with a GPU in the tick of its kernel (#657), also where the CPU
-/// never reads the raster. Without a GPU it stops nothing (FINITE-01).
+/// GPU-09, NUM-22: a number that is not finite in a raster stops nothing, whether the CPU reads that raster or not, and what
+/// a cell takes of it (FINITE-08) it takes on the GPU: nothing comes back for it.
 #[test]
-fn a_number_that_nobody_reads_still_stops_a_gpu() {
+fn a_number_that_is_not_finite_stops_nothing_and_stays_there() {
     let raster = "(generate (rel 1.0) (fn [p] (/ 1.0 (- h (float p.px.x)))))";
-    for body in [
-        format!("(size-of {raster})"),
-        format!("(let [s {raster}] (count [s s]))"),
-        format!("(let [s {raster}] (generate (rel 1.0) (fn [p] (* 0.0 (texel s (ivec2 5 0))))))"),
-    ] {
+    // How many rasters of one number for each texel come back.
+    let bodies = [
+        (format!("(size-of {raster})"), 0),
+        (format!("(let [s {raster}] (count [s s]))"), 0),
+        (
+            format!(
+                "(let [s {raster}] (generate (rel 1.0) (fn [p] (* 0.0 (texel s (ivec2 5 0))))))"
+            ),
+            1,
+        ),
+        (
+            format!("(let [r {raster} s (+ (* 0.5 (prev s r)) r)] (size-of s))"),
+            0,
+        ),
+        (
+            format!("(let [r {raster} s (+ (* 0.5 (prev s r)) r)] s)"),
+            1,
+        ),
+    ];
+    let ticks = 7;
+    for (body, back) in bodies {
         // From its third tick on, a texel is divided by zero.
         let text = format!("(let [t (+ (prev t -3) 1) h (float t)] {body})");
-        let program = of_size(&text, [6, 4]);
-        for (ticks, stops) in [(2, false), (3, true), (5, true)] {
-            let recording = Recording::ticks(ticks);
-            let without = run(&program, &recording);
+        let program = of_size(&text, [96, 64]);
+        let recording = Recording::ticks(ticks);
+        let without = run(&program, &recording);
+        assert!(
+            matches!(without, Outcome::Values { .. }),
+            "{text}: {without:?}"
+        );
+        for mut gpu in gpus() {
+            let before = gpu.travelled();
+            let with = run_on(&program, &recording, &mut gpu);
+            assert_eq!(format!("{with:?}"), format!("{without:?}"), "{text}");
+            let down = gpu.travelled().down - before.down;
+            let texels = back * ticks as u64 * 96 * 64 * 4;
+            let words = 1024 * ticks as u64;
             assert!(
-                matches!(without, Outcome::Values { .. }),
-                "{text}: {without:?}"
+                (texels..texels + words).contains(&down),
+                "{text}: {down} bytes come back"
             );
-            for mut gpu in gpus() {
-                let with = run_on(&program, &recording, &mut gpu);
-                if stops {
-                    assert!(
-                        matches!(&with, Outcome::Stop { reason, .. } if reason == "non-finite"),
-                        "{text}: {with:?}"
-                    );
-                } else {
-                    assert_eq!(with, without, "{text}");
-                }
-            }
         }
     }
 }
@@ -347,6 +359,10 @@ impl There for Read {
     fn read(&self) -> Result<Texels, String> {
         self.goes.is_asked();
         self.there.read()
+    }
+
+    fn beyond(&self) -> Beyond {
+        self.there.beyond()
     }
 
     fn as_any(&self) -> &dyn Any {

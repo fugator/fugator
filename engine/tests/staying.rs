@@ -2,6 +2,10 @@
 //! them there, and the CPU has them once it needs one of them. What a program gives is not stated here
 //! (AGENTS.md rule 30), only that it is the same with a device and without one.
 
+#[path = "shared/device.rs"]
+mod device;
+#[path = "shared/not_finite.rs"]
+mod not_finite;
 #[path = "shared/pools.rs"]
 mod pools;
 #[path = "shared/rasters.rs"]
@@ -12,7 +16,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use fugator::kernel::{
-    Computed, Device, Given, Kept, Kernel, Kind, Outside, Raster, Refusal, Slice, There,
+    Beyond, Computed, Device, Given, Kept, Kernel, Kind, Outside, Raster, Refusal, Slice, There,
 };
 use fugator::{Outcome, Program, Recording, Texels, run, run_on};
 
@@ -70,6 +74,10 @@ impl There for Mine {
         Ok(self.texels.clone())
     }
 
+    fn beyond(&self) -> Beyond {
+        Beyond::of(&self.texels)
+    }
+
     fn as_any(&self) -> &dyn Any {
         self
     }
@@ -99,11 +107,7 @@ impl Device for Keeps {
             ..outside
         };
         let all = sides.iter().map(|&side| side as usize).product();
-        let traced = kernel.trace(sides, outside, 0..all);
-        match traced.not_finite.contains(&true) {
-            true => Err(Refusal::NotFinite(traced.given.needed)),
-            false => Ok(traced.given),
-        }
+        Ok(kernel.trace(sides, outside, 0..all).given)
     }
 
     fn keep(
@@ -130,8 +134,7 @@ fn shown(outcome: &Outcome) -> String {
     format!("{outcome:?}")
 }
 
-/// RASTER-09, GPU-11: wherever the texels lie, a program gives the same, unless a number is not finite: a device computes
-/// with none (#657).
+/// RASTER-09, GPU-11: wherever the texels lie, a program gives the same, also where a number is not finite (NUM-22).
 #[test]
 fn a_program_gives_the_same_where_its_rasters_stay() {
     let sides = ["", ":domain :gpu"];
@@ -140,18 +143,36 @@ fn a_program_gives_the_same_where_its_rasters_stay() {
         read.chain(pools::swapped(side))
     });
     let of_pools = of_pools.chain(pools::in_a_raster());
-    let mut stops = 0;
     for text in rasters::all_programs().chain(of_pools) {
         let program = rasters::program(&text);
         let recording = Recording::of_block(&text, 4);
         let without = run(&program, &recording);
         let with = run_on(&program, &recording, &mut Keeps::default());
-        match matches!(&with, Outcome::Stop { reason, .. } if reason == "non-finite") {
-            true => stops += 1,
-            false => assert_eq!(shown(&with), shown(&without), "{text}"),
-        }
+        assert_eq!(shown(&with), shown(&without), "{text}");
     }
-    assert!(stops > 0, "some of the programs leave the finite numbers");
+}
+
+/// NUM-22, FINITE-05 to FINITE-17, STATE-43, STATE-44, EVERY-02: a number that is not finite is the same to a kernel as to
+/// the walk, and so is what a cell takes of it, what stands for a part that was never finite and what a name shows then,
+/// also where the texels stay on the device.
+#[test]
+fn a_number_that_is_not_finite_is_the_same_on_a_device() {
+    let mut others = 0;
+    for text in not_finite::programs() {
+        let program = not_finite::program(&text);
+        let recording = Recording::ticks(not_finite::TICKS);
+        let without = run(&program, &recording);
+        assert!(
+            matches!(without, Outcome::Values { .. }),
+            "{text}: {without:?}"
+        );
+        others += usize::from(["NaN", "inf"].iter().any(|x| shown(&without).contains(x)));
+        let with = run_on(&program, &recording, &mut device::StepByStep::default());
+        assert_eq!(shown(&with), shown(&without), "{text}");
+        let with = run_on(&program, &recording, &mut Keeps::default());
+        assert_eq!(shown(&with), shown(&without), "it stays, {text}");
+    }
+    assert!(others > 50, "{others} programs show such a number");
 }
 
 /// STATE-24, STATE-27: a `smooth` that has arrived gives its value as it is, so it compares the texels, also where

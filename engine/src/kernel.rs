@@ -266,27 +266,6 @@ impl Kernel {
         &self.steps
     }
 
-    /// Whether every number is finite that stands in its text or comes from outside. Those that a device keeps are, and
-    /// those of a picture that came; of those that it computes only the texels can say it.
-    pub(crate) fn starts_from_finite_numbers(&self, outside: Outside<'_>) -> bool {
-        /// So many numbers are looked at in one go.
-        const AT_ONCE: usize = 1 << 12;
-        let is_finite = |value: &Scalar| !matches!(value, Scalar::Float(x) if !x.is_finite());
-        let written = self.steps.iter().all(|step| match step {
-            Step::Literal(value) => is_finite(value),
-            _ => true,
-        });
-        let mut rasters = outside.rasters.iter();
-        written
-            && outside.values.iter().all(is_finite)
-            && rasters.all(|raster| match raster.texels {
-                Slice::Float(texels) => texels
-                    .chunks(AT_ONCE)
-                    .all(|some| some.iter().fold(true, |all, x| all & x.is_finite())),
-                Slice::Int(_) | Slice::Bool(_) | Slice::There(_) => true,
-            })
-    }
-
     /// The steps whose values it gives for a texel, and its notes.
     pub fn gives(&self) -> (&[usize], &[Note]) {
         match self.steps.last() {
@@ -537,8 +516,98 @@ pub trait There: fmt::Debug {
     /// Brings them to the CPU, or says why the device is gone.
     fn read(&self) -> Result<Texels, String>;
 
+    /// Which numbers among them are not finite.
+    fn beyond(&self) -> Beyond;
+
+    /// These parts, of which these texels are the numbers of one, with others in the place of those that go; or why the
+    /// device is gone. None where the CPU has to do it, for which it reads them.
+    fn settled(&self, _: Parts<'_>) -> Option<Result<Vec<Rc<dyn There>>, String>> {
+        None
+    }
+
     /// What the device made, by which it knows them, or the [`Channel`].
     fn as_any(&self) -> &dyn Any;
+}
+
+/// Which of the numbers of texels on a device are not finite, at least as many as this says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Beyond {
+    Nothing,
+    /// One of them.
+    Some,
+    /// And one was never finite in a cell: it is [`NEVER`].
+    Never,
+}
+
+impl Beyond {
+    pub fn of(texels: &Texels) -> Beyond {
+        match texels {
+            Texels::Float(all) if all.iter().any(|x| x.to_bits() == NEVER) => Beyond::Never,
+            Texels::Float(all) if all.iter().any(|x| !x.is_finite()) => Beyond::Some,
+            Texels::Vector(components) => {
+                let components = components.iter().map(Beyond::of);
+                components.max().unwrap_or(Beyond::Nothing)
+            }
+            _ => Beyond::Nothing,
+        }
+    }
+}
+
+/// The bits of a number in a cell that was never finite there: a NaN that no computation gives.
+pub const NEVER: u32 = 0x7FED_5EAF;
+
+/// So many texels that were on a device and went with it before they were computed.
+#[derive(Debug)]
+pub(crate) struct Gone(usize);
+
+impl Gone {
+    pub(crate) fn of(len: usize) -> Gone {
+        Gone(len)
+    }
+}
+
+impl There for Gone {
+    fn kind(&self) -> Kind {
+        Kind::Float
+    }
+
+    fn len(&self) -> usize {
+        self.0
+    }
+
+    fn read(&self) -> Result<Texels, String> {
+        Err("they went with their device".to_string())
+    }
+
+    fn beyond(&self) -> Beyond {
+        Beyond::Nothing
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+/// Parts of texels, for each texel one: a number, or the numbers of a vector or a colour, which a cell takes or not as a
+/// whole (FINITE-06).
+#[derive(Clone, Copy, Debug)]
+pub struct Parts<'a> {
+    /// For each number of a part the texels of all of them, of `Float`.
+    pub of: &'a [Slice<'a>],
+    pub goes: Goes,
+    /// What takes the place of a part that goes: what these have there, where they are.
+    pub others: Option<&'a [Slice<'a>]>,
+    /// Else each of its numbers is this one.
+    pub instead: f32,
+}
+
+/// Which parts go.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Goes {
+    /// Those with a number that is not finite.
+    NotFinite,
+    /// Those with one that was never finite in a cell, [`NEVER`].
+    Never,
 }
 
 /// What a device computes for a raster.
@@ -583,9 +652,8 @@ pub enum Computed {
 /// Why there are no texels.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Refusal {
-    /// A number that some texel needs left the finite ones (`98-finite`), with which this device does not compute (#657).
-    /// For each mark that the kernel asks for whether any texel needs it, as [`Given::needed`].
-    NotFinite(Vec<bool>),
+    /// A number of a drawing is not finite, or so small that a device may take it for 0: then the CPU draws.
+    NotFinite,
     /// The raster is larger than what computes it takes.
     TooLarge,
     /// The device still gets ready for this drawing, which can take seconds, and until then the CPU draws it. Only where
@@ -596,8 +664,10 @@ pub enum Refusal {
 }
 
 /// What computes rasters in the place of the CPU (ADR-0119). The part for the GPU is one; it has a
-/// crate of its own, because it needs crates from outside (ADR-0117). Every number in the text of a kernel and
-/// from outside is finite: it does not compute with others yet (#657).
+/// crate of its own, because it needs crates from outside (ADR-0117).
+///
+/// NaN and infinity are numbers for it like others (NUM-22), and where it gives the bits of a NaN, they are those of
+/// `f32::NAN` (NUM-24).
 pub trait Device {
     /// The texels of a raster with these two or three sides, each by the kernel with this from outside.
     fn texels(

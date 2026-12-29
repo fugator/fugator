@@ -77,12 +77,37 @@ pub(super) enum Move {
     Filter(Callee),
     /// A `bounded` with this step.
     Bounded(usize),
+    /// As a cell with a guard takes a start value ([`Builder::as_a_start`]).
+    Start,
 }
 
 #[derive(Clone)]
 pub(super) struct Source {
     of: Of,
     length: usize,
+}
+
+impl Source {
+    /// The same, whose elements are of the shape that this makes of theirs.
+    fn made_of(&self, shape: impl FnOnce(Rc<Shape>) -> Shape) -> Move {
+        let of = match &self.of {
+            Of::Place => Of::Place,
+            Of::Outside { of, begin, places } => Of::Outside {
+                of: Rc::new(shape(Rc::clone(of))),
+                begin: *begin,
+                places: *places,
+            },
+        };
+        Move::Source(Source {
+            of,
+            length: self.length,
+        })
+    }
+
+    fn is_a_list_from_its_begin(&self) -> bool {
+        let of = &self.of;
+        matches!(of, Of::Outside { begin, places, .. } if begin.is_none() && places.is_none())
+    }
 }
 
 #[derive(Clone)]
@@ -281,6 +306,56 @@ impl<'t> Builder<'_, 't, '_, '_> {
         })
     }
 
+    /// This list as a cell with a guard takes a start value: the neutral value for each part of an element that is not
+    /// finite.
+    pub(super) fn list_as_a_start(&mut self, list: &List) -> Result<List, &'static str> {
+        self.more_parts(list.moves.len())?;
+        let as_it_is = |moves| List {
+            moves,
+            lengths: list.lengths.clone(),
+            has_gaps: list.has_gaps,
+            is_on_the_gpu: list.is_on_the_gpu,
+        };
+        Ok(match &list.moves[..] {
+            [Move::Source(Source { of: Of::Place, .. })] => as_it_is(list.moves.clone()),
+            [Move::Source(source)] => as_it_is(vec![source.made_of(Shape::Start)]),
+            moves => as_it_is([moves, &[Move::Start]].concat()),
+        })
+    }
+
+    /// This list out of a cell, with what the start value has at the same place of the same element for each part that was
+    /// never finite ([`Builder::filled`]). There is a kernel only where that is a list from outside too, and no pool, or
+    /// has no element.
+    pub(super) fn filled_list(&mut self, list: &List, start: &List) -> Result<List, &'static str> {
+        let [Move::Source(start)] = &start.moves[..] else {
+            return Err(NO_KERNEL);
+        };
+        let has_none = match self.steps[start.length] {
+            Step::Literal(length) => length == Scalar::Int(0),
+            Step::Outside(length) => self.outside_of(length) == Scalar::Int(0),
+            _ => false,
+        };
+        if has_none {
+            return self.list_as_a_start(list);
+        }
+        match (&list.moves[..], &start.of) {
+            (
+                [Move::Source(source)],
+                Of::Outside {
+                    of,
+                    begin: None,
+                    places: None,
+                },
+            ) if source.is_a_list_from_its_begin() => Ok(List {
+                moves: vec![source.made_of(|cell| Shape::Filled(cell, Rc::clone(of)))],
+                lengths: list.lengths.clone(),
+                has_gaps: list.has_gaps,
+                is_on_the_gpu: list.is_on_the_gpu,
+            }),
+            _ => Err(NO_KERNEL),
+        }
+    }
+
     /// `(filter xs f)`.
     pub(super) fn filtered(&mut self, list: &Held, keep: &Held) -> Result<Held, &'static str> {
         let (Some(list), Some(keep)) = (list_of(list)?, function_of(keep)?) else {
@@ -397,7 +472,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             match of {
                 Move::Source(of) => lengths.push(Some(of.length)),
                 Move::Straight => *lengths.last_mut().expect("it has a length") = None,
-                Move::Around(_) => {}
+                Move::Around(_) | Move::Start => {}
                 Move::Beside(_) => unreachable!("the list has no gaps"),
                 Move::Choose(condition) => {
                     let [b, a] = [lengths.pop(), lengths.pop()].map(|of| of.flatten());
@@ -816,6 +891,10 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     element.is_there = Some(self.both(element.is_there, inside)?);
                     element.in_a_pool = None;
                     making.elements.push(element);
+                }
+                Move::Start => {
+                    let element = making.elements.last_mut().expect("it has an element");
+                    element.held = self.as_a_start(&element.held)?;
                 }
                 Move::Filter(keep) => {
                     let element = making.elements.last().expect("it has an element");

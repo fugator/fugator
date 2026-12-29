@@ -10,11 +10,11 @@ use super::composed::Steps;
 use super::kernel::{Builder, Callee, NO_KERNEL};
 use super::loops::List;
 use super::outside::Type;
-use super::taken::is_finite;
+use super::taken::{as_a_start, is_finite};
 use super::{DEEPEST_VALUE, LARGE_VALUES, MOST_IN_A_VALUE, Walk};
 use crate::column::{Data, Names, Of};
 use crate::kernel::{Field, Scalar, Step};
-use crate::library::{Head, Vector};
+use crate::library::Vector;
 use crate::op::Op;
 
 /// Between how many rasters, or values that no kernel computes with, a loop chooses at most: each is read
@@ -91,7 +91,28 @@ pub(super) struct Case {
     extent: Extent,
 }
 
+impl Record {
+    /// The same with these fields, which are as large.
+    pub(super) fn with(&self, fields: Vec<Held>) -> What {
+        What::Record(Rc::new(Record {
+            names: Arc::clone(&self.names),
+            fields,
+            extent: self.extent,
+        }))
+    }
+}
+
 impl Case {
+    /// The same with these payloads, which are as large.
+    pub(super) fn with(&self, payloads: Vec<(usize, Vec<Held>)>) -> What {
+        What::Case(Rc::new(Case {
+            names: Arc::clone(&self.names),
+            case: self.case,
+            payloads,
+            extent: self.extent,
+        }))
+    }
+
     /// The payloads lie by the numbers of their cases, however the value comes about: so two of one type
     /// with the same cases have their leaves in one order, such as the value so far of a loop and the
     /// next one.
@@ -946,8 +967,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         }
     }
 
-    /// This start value as the guard has it: the neutral value for each part that is not finite (FINITE-15). On a device the
-    /// engine still stops at such a number (#657).
+    /// This start value as the guard has it: the neutral value for each part that is not finite (FINITE-15).
     pub(super) fn as_the_guard_has_it(&mut self, start: &Held) -> Result<Held, &'static str> {
         match self.walk.is_guarded {
             true => self.as_a_start(start),
@@ -955,11 +975,9 @@ impl<'t> Builder<'_, 't, '_, '_> {
         }
     }
 
-    /// The same where the island has no guard, as at a port (FINITE-18).
+    /// The same where the island has no guard, as at a port (FINITE-18). For the CPU there is no kernel over a list or a
+    /// raster here: the walk computes it.
     pub(super) fn as_a_start(&mut self, start: &Held) -> Result<Held, &'static str> {
-        if self.for_a_device {
-            return Ok(start.clone());
-        }
         self.more_parts(1)?;
         let all = |builder: &mut Self, parts: &[Held]| {
             let parts = parts.iter().map(|part| builder.as_a_start(part));
@@ -967,29 +985,38 @@ impl<'t> Builder<'_, 't, '_, '_> {
         };
         let what = match &start.what {
             What::Value => return Ok(self.whole_or_none(&[start])?.remove(0)),
-            What::Record(of) => What::Record(Rc::new(Record {
-                names: Arc::clone(&of.names),
-                fields: match of.names.of {
-                    Of::Vector => self.whole_or_none(&of.fields.iter().collect::<Vec<_>>())?,
-                    _ => all(self, &of.fields)?,
-                },
-                extent: of.extent,
-            })),
+            What::Record(of) => of.with(match of.names.of {
+                Of::Vector => self.whole_or_none(&of.fields.iter().collect::<Vec<_>>())?,
+                _ => all(self, &of.fields)?,
+            }),
             What::Case(of) => {
                 let mut payloads = Vec::new();
                 for (case, payload) in &of.payloads {
                     payloads.push((*case, all(self, payload)?));
                 }
-                What::Case(Rc::new(Case {
-                    names: Arc::clone(&of.names),
-                    case: of.case,
-                    payloads,
-                    extent: of.extent,
-                }))
+                of.with(payloads)
             }
             What::Keyword | What::Place(_) | What::Unknown => return Ok(start.clone()),
             What::Same(of) if is_finite(of, &[true]) => return Ok(start.clone()),
-            _ => return Err(NO_KERNEL),
+            _ if !self.for_a_device => return Err(NO_KERNEL),
+            What::Same(of) => What::Same(Rc::new(as_a_start(of))),
+            What::Raster(image) => {
+                let raster = Data::Raster(vec![self.image_of(*image).raster.clone()]);
+                if is_finite(&raster, &[true]) {
+                    return Ok(start.clone());
+                }
+                match as_a_start(&raster) {
+                    Data::Raster(mut rasters) => What::Raster(self.image(rasters.remove(0))?),
+                    _ => unreachable!("it is of one type"),
+                }
+            }
+            What::List(list) => What::List(Rc::new(self.list_as_a_start(list)?)),
+            What::Either(condition, two) => {
+                let two = [self.as_a_start(&two[0])?, self.as_a_start(&two[1])?];
+                What::Either(*condition, Rc::new(two))
+            }
+            What::OneOf(number, of, left) => What::OneOf(*number, all(self, of)?.into(), *left),
+            What::Function(_) | What::Other => return Ok(start.clone()),
         };
         Ok(Held {
             what,
@@ -999,25 +1026,12 @@ impl<'t> Builder<'_, 't, '_, '_> {
 
     /// These numbers, which count as a whole, and zeros where one of them is not finite.
     fn whole_or_none(&mut self, parts: &[&Held]) -> Result<Vec<Held>, &'static str> {
-        let parts: Vec<Held> = parts.iter().map(|&part| part.clone()).collect();
-        let mut finite = Vec::new();
-        for part in &parts {
-            let step = part.step.expect("a value has a step");
-            let is_known = match self.steps[step] {
-                Step::Literal(Scalar::Float(x)) => x.is_finite(),
-                _ => !matches!(self.zero(step), Scalar::Float(_)),
-            };
-            if !is_known {
-                let is_finite = self.name(Head::IsFinite, &[part])?;
-                finite.push(self.number(&is_finite)?);
-            }
-        }
-        if finite.is_empty() {
-            return Ok(parts);
-        }
-        let is_finite = self.all(finite)?;
+        let Some(is_finite) = self.are_finite(parts)? else {
+            return Ok(parts.iter().map(|&part| part.clone()).collect());
+        };
         let none = self.float(0.0)?;
-        let parts = parts.iter().map(|part| self.either(is_finite, part, &none));
+        let parts = parts.iter();
+        let parts = parts.map(|part| self.either(is_finite, part, &none));
         parts.collect()
     }
 

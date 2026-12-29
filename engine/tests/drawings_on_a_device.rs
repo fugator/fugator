@@ -13,7 +13,9 @@ use std::rc::Rc;
 
 use device::StepByStep;
 use fugator::drawing::Drawing;
-use fugator::kernel::{Blocks, Computed, Device, Given, Kernel, Kind, Outside, Refusal, There};
+use fugator::kernel::{
+    Beyond, Blocks, Computed, Device, Given, Kernel, Kind, Outside, Refusal, There,
+};
 use fugator::{Outcome, Program, Recording, Size, Texels, Value, run, run_in_blocks, run_on};
 use scenes::Dice;
 
@@ -269,6 +271,10 @@ impl There for Kept {
 
     fn read(&self) -> Result<Texels, String> {
         Ok(self.0.clone())
+    }
+
+    fn beyond(&self) -> Beyond {
+        Beyond::of(&self.0)
     }
 
     fn as_any(&self) -> &dyn Any {

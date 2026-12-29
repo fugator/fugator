@@ -54,6 +54,7 @@ fn a_quotient_that_is_off_turns_no_probe() {
     let scenes = some
         .iter()
         .flat_map(|of| (1..=12).map(|seed| of(&mut Dice::new(seed))));
+    let scenes = scenes.chain((1..=12).map(|seed| Dice::new(seed).moving(false)));
     // Of a hundred of these about one has a probe that a last digit would turn.
     let scenes = scenes.chain((1..=400).map(|seed| Dice::new(seed).rims()));
     // A sine may have another last digit without that.

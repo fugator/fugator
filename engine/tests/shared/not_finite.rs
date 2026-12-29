@@ -1,0 +1,171 @@
+//! Programs in which NaN and the infinities come to bodies on the GPU, and to cells that such a body reads, writes or gives
+//! texels to (`98-finite`), for the tests that compute them in more than one way. What they give is not stated here
+//! (AGENTS.md rule 30).
+
+use fugator::{Program, Size};
+
+pub const TICKS: usize = 7;
+
+/// One of each kind.
+const NOT_FINITE: [&str; 3] = ["(/ 0.0 0.0)", "(/ 1.0 0.0)", "(/ -1.0 0.0)"];
+
+const DEFINED: &str = "(defrecord P (a Float) (v Vec2) (n Int))
+(defenum Light (Lamp Float) (Pair Float Vec2) (Dark))
+";
+
+/// Numbers that are not finite now and then, or in the first ticks.
+const NUMBERS: [&str; 2] = ["(if (= (mod t 3) 0) BAD h)", "(if (< t 4) BAD h)"];
+
+/// The same for each texel `p`, and one that divides by zero.
+const TEXELS: [&str; 3] = [
+    "(if (= (mod (+ t p.px.x) 3) 0) BAD (float (+ t p.px.x)))",
+    "(if (< t (+ 2 p.px.x)) BAD h)",
+    "(/ (float (- p.px.y 1)) (float (- p.px.x (- t 2))))",
+];
+
+/// Start values of a raster `r` of numbers.
+const STARTS: [&str; 7] = [
+    "(generate (rel 1.0) (fn [q] 7.0))",
+    "(generate (rel 1.0) (fn [q] (if (= q.px.x 1) BAD q.uv.x)))",
+    "(generate (rel 0.5) (fn [q] q.uv.x))",
+    "r",
+    "(if (< t 3) r (generate (rel 1.0) (fn [q] (/ 1.0 (float q.px.x)))))",
+    "(fill (size-of r) 2.0)",
+    "(fill (size-of r) BAD)",
+];
+
+/// What reads such a raster, and `s`, its start value.
+const READ: [&str; 8] = [
+    "(+ r (prev r s))",
+    "(generate (rel 1.0) (fn [p] (+ (texel r p.px) (* 0.5 (texel (prev r s) p.px)))))",
+    "(sample (prev r s) (vec2 0.3 0.6))",
+    "(smooth r 0.05)",
+    "(every-when (= (mod t 2) 0) r)",
+    "(hold-when (< (mod t 3) 1) r :init s)",
+    "(readback (mean r :else 0.0) (float t) :delay 2)",
+    "(+ r (delay r 0.02))",
+];
+
+/// Rasters whose texels are more than a number, `x`.
+const OF_PARTS: [&str; 4] = [
+    "(let [r (generate (rel 1.0) (fn [p] (vec2 x p.uv.x)))]
+       (+ r (prev r (generate (rel 1.0) (fn [q] (vec2 3.0 4.0))))))",
+    "(let [r (generate (rel 1.0) (fn [p] (rgb x 0.5 p.uv.x)))
+           s (generate (rel 1.0) (fn [q] (rgb 0.1 0.2 0.3)))]
+       (generate (rel 1.0) (fn [p] (+ (texel r p.px) (texel (prev r s) p.px)))))",
+    "(let [r (generate (rel 1.0) (fn [p] (P :a x :v (vec2 p.uv.x (* 2.0 x)) :n p.px.x)))
+           s (prev r (generate (rel 1.0) (fn [q] (P :a q.uv.x :v (vec2 BAD 4.0) :n 1))))]
+       (generate (rel 1.0) (fn [p] (let [o (texel s p.px)] (+ (+ o.a o.v.x) (+ o.v.y (float o.n)))))))",
+    "(let [s (generate (rel 1.0) (fn [q] 1.0))
+           r (generate (rel 1.0) (fn [p] (+ (* 0.5 (texel (prev r s) p.px)) x)))] r)",
+];
+
+/// What the texel `p` reads of cells outside, where `x` is a number.
+const FROM_OUTSIDE: [&str; 14] = [
+    "(+ p.uv.x (prev x 5.0))",
+    "(prev x p.uv.x)",
+    "(prev x (/ 1.0 (float p.px.x)))",
+    "(+ x p.uv.x)",
+    "(let [o (prev q (P :a p.uv.x :v (vec2 BAD p.uv.y) :n 3))] (+ (+ o.a o.v.x) (+ o.v.y (float o.n))))",
+    "(+ (prev q.a 3.0) (length (prev q.v (vec2 p.uv.x 2.0))))",
+    "(match (prev c (Pair p.uv.x (vec2 3.0 4.0))) ((Lamp a) a) ((Pair a v) (+ a v.x)) ((Dark) 9.0))",
+    "(match (prev c (if (< p.px.x 1) (Lamp 2.0) (Pair 1.0 (vec2 BAD 4.0)))) ((Lamp a) a) ((Pair a v) (+ a v.x)) ((Dark) 9.0))",
+    "(+ p.uv.x (sum (bounded (prev l m) 3)))",
+    "(+ p.uv.x (sum (bounded (prev l e) 4)))",
+    "(or-else (at (bounded (prev l m) 4) p.px.x) 0.25)",
+    "(match (prev o (Some p.uv.x)) ((Some a) a) ((None) 4.0))",
+    "(let [y (prev w (Some (P :a 1.0 :v (vec2 BAD 2.0) :n 1)))] (match y ((Some b) (+ b.a b.v.x)) ((None) 4.0)))",
+    "(max x (min p.uv.x (prev x 5.0)))",
+];
+
+/// Bodies of a `for-each` over a pool on the GPU, whose element is `x` and whose index is `i`; `y` is a number of the element
+/// that is not finite now and then.
+const OF_ELEMENTS: [&str; 26] = [
+    "y",
+    "(let [a (+ (* 0.5 (prev a 1.0)) y)] a)",
+    "(let [a (+ (prev a BAD) y)] a)",
+    "(let [a (+ (* 0.5 (prev a x)) y) b (- a (prev a 2.0))] (* a b))",
+    "(prev y x)",
+    "(let [v (vec2 x y)] (+ v (prev v (vec2 1.0 2.0))))",
+    "(let [v (vec2 x y)] (+ v (prev v (vec2 1.0 BAD))))",
+    "(let [a (P :a y :v (vec2 x h) :n t)] (let [b (prev a a) v (prev a.v (vec2 y 1.0))] (+ (+ a.a b.a) (+ (prev a.a 3.0) v.x))))",
+    "(let [a (P :a x :v (vec2 y h) :n t) b (prev a (P :a y :v (vec2 x x) :n 1))] (P :a (+ b.a a.v.x) :v (+ a.v b.v) :n b.n))",
+    "(let [c (if (< (mod t 3) 1) (Lamp y) (Pair y (vec2 y x)))]
+       (match (prev c (Pair x (vec2 3.0 4.0))) ((Lamp a) a) ((Pair a v) (+ a v.x)) ((Dark) 9.0)))",
+    "(let [c (if (< (mod t 4) 2) (Lamp y) (Dark))]
+       (match c ((Lamp a) (+ a (prev a 6.0))) (_ 9.0)))",
+    "(let [o (if (= i 1) (None) (Some y))] (or-else (prev o (Some x)) 9.0))",
+    "(smooth y 0.05)",
+    "(smooth (vec2 y x) 0.05)",
+    "(smooth (rgb y x 0.5) 0.05)",
+    "(smooth h (if (= (mod t 3) i) (/ 0.0 0.0) 0.05))",
+    "(every-when (= (mod t 2) 0) y)",
+    "(every-when (= (mod t 2) 0) (P :a y :v (vec2 x y) :n t))",
+    "(reset-when (= (mod t 4) i) (let [a (+ (prev a 1.0) y)] a))",
+    "(if (< (mod t 4) 2) (prev y 3.0) (let [a (+ (prev a y) x)] a))",
+    "(changed? y)",
+    "(changed? (vec2 y 1.0))",
+    "(let [a (+ (prev a 0.0) (if (< y 2.0) 1.0 0.5))] a)",
+    "(xfade (if (< (mod t 4) 2) (Lamp y) (Pair x (vec2 y 1.0))) :time 0.05
+       ((Lamp a) a) ((Pair a v) (+ a v.x)) ((Dark) 0.0))",
+    "(xfade (if (< t 3) (Lamp y) (if (< t 5) (Dark) (Lamp x))) :time 0.05 ((Lamp a) (+ a (prev a 2.0))) (_ 0.5))",
+    "(let [n (+ (prev n 0) (if (finite? y) 1 0))] n)",
+];
+
+pub fn program(text: &str) -> Program<'_> {
+    Program {
+        text,
+        size: Size::Of(4, 2),
+    }
+}
+
+/// All of them, each with one of the numbers in turn or with each of them.
+pub fn programs() -> impl Iterator<Item = String> {
+    let mut bodies = Vec::new();
+    for (k, read) in READ.iter().enumerate() {
+        for (j, start) in STARTS.iter().enumerate() {
+            let texel = TEXELS[(k + j) % TEXELS.len()];
+            let r = format!("r (generate (rel 1.0) (fn [p] {texel}))");
+            bodies.push(format!("(let [{r} s {start}] {read})"));
+        }
+    }
+    for texel in TEXELS {
+        bodies.extend(OF_PARTS.map(|of| of.replace(" x", &format!(" {texel}"))));
+    }
+    for x in NUMBERS {
+        bodies.extend(FROM_OUTSIDE.map(|read| {
+            format!(
+                "(let [x {x} q (P :a h :v (vec2 x 1.0) :n t) l [h x 3.0] m [7.0 BAD] e (list Float) o (if (= (mod t 4) 2) (None) (Some x))
+                       w (Some (P :a x :v (vec2 h x) :n t))
+                       c (if (< (mod t 5) 2) (Lamp x) (Pair h (vec2 x 1.0)))]
+                   (generate (rel 1.0) (fn [p] {read})))"
+            )
+        }));
+    }
+    let of_an_element = [
+        "(if (= (mod t 3) i) BAD (+ x h))",
+        "(if (< t (+ 2 i)) BAD (+ x h))",
+    ];
+    for y in of_an_element {
+        bodies.extend(OF_ELEMENTS.map(|body| {
+            format!(
+                "(let [xs (pool Float :capacity 3 :init (fn [i] (+ 0.5 (float i))))]
+                   (for-each [x xs :index i] (let [y {y}] {body})))"
+            )
+        }));
+    }
+    let bodies = bodies.into_iter().enumerate();
+    bodies.flat_map(|(k, body)| {
+        let all = match body.contains("BAD") {
+            true => &NOT_FINITE[..],
+            false => &NOT_FINITE[..1],
+        };
+        // Which of them it is hangs on nothing that a kernel is made of.
+        let bads = all.iter().skip(k % all.len()).take(1);
+        let texts = bads.map(|bad| {
+            let body = body.replace("BAD", bad);
+            format!("{DEFINED}(let [t (+ (prev t 0) 1) h (float t)] {body})")
+        });
+        texts.collect::<Vec<_>>()
+    })
+}

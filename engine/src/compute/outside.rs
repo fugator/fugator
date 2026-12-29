@@ -94,6 +94,11 @@ pub(super) enum Shape {
     Raster(usize, Rc<[Held]>),
     /// One that stands for what is not there yet: whatever is read of it takes this mark.
     Late(usize, Rc<Shape>),
+    /// One of a start value: whatever is read of it counts as a cell with a guard takes it ([`Builder::as_a_start`]).
+    Start(Rc<Shape>),
+    /// One out of a cell, and beside it that of its start value, which has it at the same place: that fills what was never
+    /// finite ([`Builder::filled`]).
+    Filled(Rc<Shape>, Rc<Shape>),
     /// What no kernel reads, such as a text.
     Unread,
 }
@@ -106,7 +111,7 @@ impl Shape {
                 Some(*raster)
             }
             Shape::Record(_, fields) => fields.iter().find_map(Shape::first),
-            Shape::Late(_, of) => of.first(),
+            Shape::Late(_, of) | Shape::Start(of) | Shape::Filled(of, _) => of.first(),
             Shape::List { .. } | Shape::Raster(..) | Shape::Unread => {
                 unreachable!("no texel has such a part")
             }
@@ -484,6 +489,15 @@ impl<'t> Builder<'_, 't, '_, '_> {
             Shape::Late(mark, of) => {
                 let held = self.read_by(of, read)?;
                 self.with_its_mark(&held, *mark)
+            }
+            Shape::Start(of) => {
+                let held = self.read_by(of, read)?;
+                self.as_a_start(&held)
+            }
+            Shape::Filled(of, start) => {
+                // Behind the last element of the start value all is 0, the neutral value.
+                let [held, start] = [self.read_by(of, read)?, self.read_by(start, read)?];
+                self.filled(&held, &start)
             }
             Shape::Unread => Ok(What::Other.into()),
         }
