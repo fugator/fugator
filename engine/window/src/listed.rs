@@ -1,11 +1,12 @@
 //! How a node stands in a list from which one takes it.
 
 use egui::text::{LayoutJob, TextFormat};
-use egui::{FontId, Pos2, Rect, Ui};
+use egui::{FontId, Label, Pos2, Rect, Ui};
 use fugator::graph::look::CHOSEN;
 use fugator::graph::offers::Offer;
 
 use crate::sheet::colour;
+use crate::texts::{of_a_node, plain, written};
 
 /// How large its letters are.
 pub const LETTERS: f32 = 13.0;
@@ -51,6 +52,28 @@ impl Line<'_> {
             .galley(begin, left, strong);
         ui.painter()
             .galley(Pos2::new(end, middle(right.size().y)), right, weak);
+    }
+}
+
+/// Says in the list what the node does: the comment above its definition, or of one of the library what the vault explains.
+pub fn explains(of: &Offer, ui: &mut Ui) {
+    let colour = ui.visuals().text_color();
+    if !of.is_of_the_library() {
+        if !of.says.is_empty() {
+            ui.add(Label::new(&of.says).wrap());
+        }
+    } else if let Some(words) = of_a_node(&of.name) {
+        ui.add(Label::new(written(&words.says, LETTERS, colour)).wrap());
+        ui.add_space(3.0);
+        ui.add(Label::new(written(&words.more, LETTERS - 1.0, colour)).wrap());
+    }
+}
+
+/// What it does, without an example.
+pub fn does(of: &Offer) -> String {
+    match of_a_node(&of.name) {
+        Some(words) if of.is_of_the_library() => plain(&words.says),
+        _ => of.says.clone(),
     }
 }
 

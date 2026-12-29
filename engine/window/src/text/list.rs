@@ -8,7 +8,7 @@ use egui::{
 };
 use fugator::graph::offers::words::Word;
 
-use crate::listed::{Line, all_of};
+use crate::listed::{Line, all_of, explains};
 
 /// Show the words that can stand here, also where nothing is typed yet.
 pub const ASKS: KeyboardShortcut = KeyboardShortcut::new(Modifiers::CTRL, Key::Space);
@@ -165,8 +165,8 @@ impl List {
         let area = Area::new(Id::unique("the list of words"))
             .order(Order::Foreground)
             .constrain_to(around);
-        // What stands below the lines takes about three more.
-        let is_below = place.bottom() + LINE * (lines + 3.0) < around.bottom();
+        // What stands below the lines takes about five more.
+        let is_below = place.bottom() + LINE * (lines + 5.0) < around.bottom();
         let area = match is_below {
             true => area.fixed_pos(place.left_bottom()),
             false => area
@@ -203,9 +203,7 @@ impl List {
                 if let Some(node) = node {
                     ui.separator();
                     ui.add(Label::new(all_of(node, ui)).truncate());
-                    if !node.says.is_empty() {
-                        ui.add(Label::new(&node.says).wrap());
-                    }
+                    explains(node, ui);
                 }
             });
         });

@@ -24,6 +24,7 @@ use fugator::graph::offers::words::Words;
 use fugator::lexed::{Sort, partner, pieces};
 use fugator::project::Project;
 
+use crate::texts::finding_in_a_line;
 pub use find::{ALL, BEFORE, BY, FINDS, NEXT, ONE, SOUGHT, WHOLE};
 pub use list::ASKS;
 pub use page::{BOTH, TORN, is_the_same};
@@ -231,7 +232,7 @@ impl Text {
 
     /// Shows the file that is open. The findings are those of the program that was judged last, and `kept` is where the
     /// engine says why that does not perform.
-    pub fn show(&mut self, ui: &mut Ui, findings: &[Placed], kept: Option<(&At, &str)>) {
+    pub fn show(&mut self, ui: &mut Ui, findings: &[Placed], kept: Option<(&At, String)>) {
         self.place = Some(ui.available_rect_before_wrap());
         let now = ui.input(|input| input.time);
         ui.ctx().request_repaint_after_secs(page::PATIENCE as f32);
@@ -263,7 +264,7 @@ impl Text {
                 let sign = if page.is_typed() { " *" } else { "" };
                 let mut title = RichText::new(format!("{}{sign}", title(&page.name)));
                 let is_wrong = |of: &Placed| of.error && of.file == page.name;
-                let is_kept = kept.is_some_and(|(at, _)| at.file == page.name);
+                let is_kept = kept.as_ref().is_some_and(|(at, _)| at.file == page.name);
                 // In the one that is open one sees it at the line.
                 if k != self.open && (is_kept || findings.iter().any(is_wrong)) {
                     title = title.color(ui.visuals().error_fg_color);
@@ -299,7 +300,7 @@ impl Text {
         }
         self.field.finds(page, has_the_hand, ui);
         let findings = findings.iter().filter(|of| of.file == page.name);
-        let findings = findings.map(|of| (of.line, of.code.as_str(), of.error));
+        let findings = findings.map(|of| (of.line, finding_in_a_line(&of.code), of.error));
         let kept = kept.filter(|(at, _)| at.file == page.name);
         let kept = kept.map(|(at, says)| (at.line, says, true));
         let mut notes: BTreeMap<usize, Note> = BTreeMap::new();
@@ -307,7 +308,7 @@ impl Text {
         for (line, says, is_error) in findings.chain(kept) {
             if let Some(line) = places.line(line) {
                 let note = notes.entry(line).or_default();
-                note.says.push(says.to_string());
+                note.says.push(says);
                 note.is_error |= is_error;
             }
         }

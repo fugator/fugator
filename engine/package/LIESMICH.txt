@@ -21,8 +21,10 @@ SPIELEN
 ÄNDERN
   Eine Datei aus beispiele mit dem Editor öffnen, eine Zahl ändern, speichern: Das Bild läuft als das neue Programm
   weiter. Steht ein Fehler darin, läuft das alte weiter, und unten steht, was nicht stimmt, bei den meisten Fehlern mit
-  Datei und Zeile. Hinter „unknown name“ steht ein Name, den das Programm nicht kennt: Er ist dort falsch geschrieben
-  oder da, wo er eingeführt wird.
+  Datei und Zeile, und darunter, was man tun kann. Hinter „unknown name“ steht ein Name, den das Programm nicht kennt:
+  Er ist dort falsch geschrieben oder da, wo er eingeführt wird.
+  Diese Sätze und die Hilfe zu den Knoten stehen im Ordner texte. Wer dort einen ändert und Fugator neu startet, sieht
+  seinen eigenen.
   Würde das neue Programm etwas vergessen, das sich das alte gemerkt hat, zum Beispiel wie weit es gezählt hat, läuft
   auch das alte weiter, bis man auf „take the new one all the same“ klickt. Nur Bilder, aus denen ein Programm
   weiterrechnet, wie in 3-spuren und 5-leben, können ohne Nachfrage neu beginnen. Nimmt das Fenster dort eine neue Größe
