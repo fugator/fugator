@@ -697,9 +697,8 @@ impl Shell {
             WindowEvent::Touch(touch) => {
                 if let Some(Stage { performer, .. }) = &self.stage
                     && let Some((output, picture)) = performer.output().zip(performer.view().size())
-                    && let Some(touched) = touch::on(touch, &output, |at| {
-                        projector.on_the_picture(at, picture)
-                    })
+                    && let Some(touched) =
+                        touch::on(touch, &output, |at| projector.on_the_picture(at, picture))
                 {
                     performer.is_touched(touched);
                 }
