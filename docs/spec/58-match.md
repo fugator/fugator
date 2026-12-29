@@ -160,7 +160,7 @@ def pattern_type(pattern, got, place, names, t):
 
         def check():
             whole = off_gpu(got, t)
-            if pattern.text in (cases_of(whole, t) or ()):
+            if pattern.text in map(written_name, cases_of(whole, t) or ()):     # it binds the word as it is written (chapter 70)
                 t.report('E-MUSTER-03', pattern.line, f'{pattern.text} ist ein Fall von {show_type(whole)}: ({pattern.text})')
         t.known(got, check)
     elif is_call(pattern):

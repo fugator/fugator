@@ -48,6 +48,17 @@ In einer Signatur steht ein solches Wort für jeden Typ ([[TYPE-08]]). Ob ein Ty
 (inhalt (punkt :x 1.0))
 ```
 
+Steht das Enum in einem Modul, bleibt es ebenso bei der einen Meldung ([[MOD-14]]):
+
+```fuga finding=E-NAME-04@6
+(use a)
+(Control c :default (if (< (Klein) (Gross)) 1 2) :range [0 5])
+;; ---
+(module a)
+(derive Ord groesse)
+(defenum groesse (Klein) (Gross))
+```
+
 Groß geschrieben ist beides gültig; der Wert ist 1.0:
 
 ```fuga clean value=1.0
