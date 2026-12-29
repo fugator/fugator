@@ -6,7 +6,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use egui::epaint::{Mesh, Vertex};
 use egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Shape, Stroke, Vec2, pos2};
 use fugator::mapping::{Point, Surface, Tiles};
+use fugator::touch::Place;
 
+use crate::desk::place_on;
 use crate::paint::PICTURE;
 
 /// How many fields the test grid of a surface has across and down.
@@ -186,6 +188,27 @@ impl Thrown {
     pub fn lies_at(&self, surface: usize, at: Point) -> bool {
         let tiles = self.faces.get(surface);
         tiles.is_some_and(|of| of.back(at).is_some())
+    }
+
+    /// Whether this shows the same as the other one, which was this before nothing changed.
+    pub fn is(&self, other: &Thrown) -> bool {
+        let grids = match (&self.grids, &other.grids) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (a, b) => a.is_none() && b.is_none(),
+        };
+        grids && Arc::ptr_eq(&self.faces, &other.faces) && self.held == other.held
+    }
+
+    /// Where a place of a window lies on the picture of this size that stands there by itself; none where the wall shows
+    /// nothing of it.
+    pub fn place_on(&self, stands: Rect, size: [u32; 2], at: Pos2) -> Option<Place> {
+        if self.is_plain() {
+            return Some(place_on(stands, size, at));
+        }
+        let at = (at - stands.min) / stands.size();
+        let [x, y] = self.back([at.x, at.y].map(f64::from))?;
+        let at = [x * f64::from(size[0]), y * f64::from(size[1])];
+        Some(Place { at, size })
     }
 
     /// The place of the picture that is seen at this place of the wall, both counted from 0 to 1; none where there is

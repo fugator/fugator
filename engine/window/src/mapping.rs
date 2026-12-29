@@ -97,9 +97,11 @@ pub struct Mapper {
 }
 
 impl Mapper {
-    /// The mapping of the program that performs from now on is kept in this file.
+    /// The mapping of the program that performs from now on is kept in this file. It is read at once: a projector can
+    /// show the first picture before the desk hears that the program has begun.
     pub fn keeps_in(&mut self, file: PathBuf) {
         self.file = Some(file);
+        self.begins();
     }
 
     /// This program begins, with the mapping that its file says. What could not be written yet stays.
@@ -135,6 +137,10 @@ impl Mapper {
             (self.chosen, self.nudged, self.divides) = (None, None, None);
             self.is_changed();
         }
+    }
+
+    pub fn knows_its_output(&self) -> bool {
+        self.output.is_some()
     }
 
     /// Why what one has done is not in the file.

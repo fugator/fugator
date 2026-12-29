@@ -16,7 +16,7 @@ use fugator::shown::shown_value;
 use fugator::touch::Touched;
 use fugator::{Finding, Program, Size, Texels, Tick, Value};
 use fugator_window::areas::Areas;
-use fugator_window::desk::{ALONE, Asked, DARK, Desk};
+use fugator_window::desk::{ALONE, Asked, DARK, Desk, Elsewhere, Onto};
 use fugator_window::kept::Kept;
 use fugator_window::paint::PICTURE;
 use fugator_window::performer::{Latest, News};
@@ -260,7 +260,9 @@ fn pictures(shape: &egui::Shape, into: &mut Vec<Rect>) {
 fn lines(asked: &[Asked]) -> Vec<String> {
     let line = |of: &Asked| match of {
         Asked::Line(line) => line.clone(),
-        Asked::Confirm | Asked::Again | Asked::Programs => panic!("no line in {asked:?}"),
+        Asked::Confirm | Asked::Again | Asked::Programs | Asked::On(_) => {
+            panic!("no line in {asked:?}")
+        }
     };
     asked.iter().map(line).collect()
 }
@@ -1338,4 +1340,45 @@ fn a_finger_on_the_picture_is_for_the_program() {
         });
     }
     assert_eq!(table.touched(TouchPhase::Started, at), None);
+}
+
+/// The picture goes to another screen, to a window of its own, and comes back; the desk says where it is, how many
+/// pictures come there, and when that screen is gone.
+#[test]
+fn the_picture_goes_to_another_screen() {
+    let mut table = Table::new(PROGRAM);
+    let screen = "DISPLAY2  1920x1080  60 Hz".to_string();
+    let screens = vec![screen.clone()];
+    let onto = |on, rate, is_gone| Elsewhere {
+        screens: screens.clone(),
+        on,
+        rate,
+        is_gone,
+    };
+    let chooses = |table: &mut Table, button: &str, entry: &str| {
+        table.clicks(table.place(button).center());
+        table.settles();
+        let asked = table.clicks(table.place(entry).center());
+        table.settles();
+        assert!(!table.shows("a window of its own"), "the list closes");
+        asked
+    };
+    table.desk.is_elsewhere(onto(None, 0, false));
+    table.settles();
+    let on = Some(Onto::Screen(screen.clone()));
+    let asked = chooses(&mut table, "projector", &screen);
+    assert_eq!(asked, [Asked::On(on.clone())]);
+    table.desk.is_elsewhere(onto(on.clone(), 60, false));
+    table.settles();
+    let button = "projector: 60 pictures a second";
+    let asked = chooses(&mut table, button, "a window of its own");
+    assert_eq!(asked, [Asked::On(Some(Onto::Window))]);
+    let asked = chooses(&mut table, button, "only in this window");
+    assert_eq!(asked, [Asked::On(None)]);
+    assert!(!table.shows("is gone"));
+    table.desk.is_elsewhere(onto(on, 0, true));
+    table.settles();
+    assert!(table.shows(&format!("{screen} is gone")));
+    // The picture stays at the desk, too.
+    table.picture();
 }

@@ -21,7 +21,7 @@ use fugator::touch::{Place, Touched};
 use fugator::{Outcome, Program, Recording, run};
 use fugator::{Size, Value};
 use fugator_media::Files;
-use fugator_window::performer::{Call, Latest, News, Parts, Performer};
+use fugator_window::performer::{Call, Latest, News, Parts, Performer, View};
 
 const SIZE: Size = Size::Of(4, 2);
 const PROGRAM: &str = "\
@@ -624,6 +624,41 @@ fn a_wall_without_new_pictures_falls_back() {
     assert!(
         performance.performer.shows().is_none() && performance.performer.shows_again().is_none()
     );
+    performance.closed();
+}
+
+/// Two windows show the same performance, each at the pace of its own screen: a slow one leaves pictures out and sees the
+/// newest that is there, and neither the other nor the program waits for it.
+#[test]
+fn a_slow_screen_holds_up_neither_the_other_nor_the_program() {
+    let performance = Performance::of("screens", PROGRAM);
+    let performer = &performance.performer;
+    // In each tick of this program every texel is brighter.
+    let light = |of: Picture| of.light()[0][0];
+    let next = |view: &View, seen: &mut u64| {
+        let ends = Instant::now() + PATIENCE;
+        loop {
+            if let Some(picture) = view.shows(seen) {
+                return light(picture);
+            }
+            assert!(Instant::now() < ends, "no picture came");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
+    let (fast, mut seen_fast) = (performer.view(), 0);
+    let (slow, mut seen_slow) = (performer.view(), 0);
+    let mut before = 0.0;
+    for _ in 0..3 {
+        // The slow one looks at nothing meanwhile.
+        let shown: Vec<f32> = (0..10).map(|_| next(&fast, &mut seen_fast)).collect();
+        // The slow one may have been the first to see it.
+        assert!(shown[0] >= before && shown.is_sorted_by(|a, b| a < b));
+        let newest = next(&slow, &mut seen_slow);
+        assert!(newest >= shown[9], "{newest} after {shown:?}");
+        before = newest;
+    }
+    // One that opens later sees at once what is there, though it is nothing new to the others.
+    assert!(performer.view().shows(&mut 0).is_some());
     performance.closed();
 }
 

@@ -99,10 +99,70 @@ pub struct Performer {
     touch_screen: TouchScreen,
     news: Receiver<News>,
     latest: Arc<Mutex<Option<Latest>>>,
-    wall: Arc<Mutex<Wall>>,
+    view: View,
+    /// How far the window that has this looked there.
+    seen: Cell<u64>,
     begins_anew: Arc<AtomicBool>,
     is_over: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
+}
+
+/// What the output for the picture shows, for each window that looks at it. None of them waits for the screen of
+/// another one: each looks when its own takes a picture, and sees the newest.
+#[derive(Clone)]
+pub struct View {
+    wall: Arc<Mutex<Wall>>,
+    front: Arc<Mutex<Front>>,
+}
+
+/// What was seen last on the wall, and as the how manieth.
+#[derive(Default)]
+struct Front {
+    number: u64,
+    picture: Option<Picture>,
+}
+
+impl View {
+    /// What this wall shows.
+    pub fn of(wall: Arc<Mutex<Wall>>) -> View {
+        let front = Arc::default();
+        View { wall, front }
+    }
+
+    /// What the output shows now, if that is something else than what this window has seen: a picture of the program, or
+    /// what stands behind its `:fallback`, also where the program hangs or has ended. A window keeps in `seen` how far
+    /// it has looked, from 0 on.
+    pub fn shows(&self, seen: &mut u64) -> Option<Picture> {
+        // Another window that looks just now waits for this picture and does not make it a second time. The program has
+        // nothing to do with this lock.
+        let mut front = held(&self.front);
+        let look = held(&self.wall).looks(Instant::now());
+        if let Some(look) = look {
+            // The program goes on meanwhile.
+            let picture = look.picture();
+            held(&self.wall).is_seen(picture.clone());
+            front.number += 1;
+            front.picture = Some(picture);
+        }
+        if *seen == front.number {
+            return None;
+        }
+        *seen = front.number;
+        front.picture.clone()
+    }
+
+    /// How large the picture is that was seen last in any window, in texels.
+    pub fn size(&self) -> Option<[u32; 2]> {
+        held(&self.front)
+            .picture
+            .as_ref()
+            .map(|of| of.size().into())
+    }
+
+    /// After how long that is something else, though the program gives nothing new.
+    pub fn shows_again(&self) -> Option<Duration> {
+        held(&self.wall).next(Instant::now())
+    }
 }
 
 impl Performer {
@@ -156,7 +216,8 @@ impl Performer {
             touch_screen,
             news,
             latest,
-            wall,
+            view: View::of(wall),
+            seen: Cell::new(0),
             begins_anew,
             is_over,
             thread: Some(thread),
@@ -181,7 +242,12 @@ impl Performer {
 
     /// The name of the output whose picture is to be seen; none before the first picture.
     pub fn output(&self) -> Option<String> {
-        held(&self.wall).output().map(str::to_string)
+        held(&self.view.wall).output().map(str::to_string)
+    }
+
+    /// The name of the output whose `:fallback` is to be seen before the first picture, where there is one.
+    pub fn first(&self) -> Option<String> {
+        held(&self.view.wall).first().map(str::to_string)
     }
 
     /// Lets the version come that waits because something would get lost.
@@ -204,19 +270,22 @@ impl Performer {
         held(&self.latest).take()
     }
 
-    /// What the output for the picture shows now, if that is something else than the last time: a picture of the program,
-    /// or what stands behind its `:fallback`, also where the program hangs or has ended.
+    /// What the output for the picture shows now, if that is something else than the last time.
     pub fn shows(&self) -> Option<Picture> {
-        let look = held(&self.wall).looks(Instant::now())?;
-        // The program goes on meanwhile.
-        let picture = look.picture();
-        held(&self.wall).is_seen(picture.clone());
-        Some(picture)
+        let mut seen = self.seen.get();
+        let picture = self.view.shows(&mut seen);
+        self.seen.set(seen);
+        picture
     }
 
     /// After how long that is something else, though the program gives nothing new.
     pub fn shows_again(&self) -> Option<Duration> {
-        held(&self.wall).next(Instant::now())
+        self.view.shows_again()
+    }
+
+    /// The same for another window.
+    pub fn view(&self) -> View {
+        self.view.clone()
     }
 }
 
