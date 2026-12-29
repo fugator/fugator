@@ -220,7 +220,7 @@ def not_settled(facts):
     is not written as it must be, an output that is not, and a form that uses the name of a definition that is not."""
     apart = facts.notes.get('apart', {})
     used = [u.path[:-1] for u in facts.uses if u.binding is not None and u.binding.at is None and u.binding.place in apart]
-    return facts.notes.get('holes', []) + facts.notes.get('open-outputs', []) + [node_at(facts, path) for path in [*apart, *used]]
+    return facts.notes.get('holes', []) + facts.notes.get('unread-outputs', []) + [node_at(facts, path) for path in [*apart, *used]]
 
 
 def may_write_first(facts):
