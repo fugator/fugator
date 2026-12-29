@@ -833,6 +833,7 @@ src/medium.rs         what stands in a picture, a film or a sound, and how a pic
 src/came.rs           a picture of a file or a camera as it came, for a GPU
 src/late.rs           which pictures were not there yet when a tick read them, and what stood instead
 src/sound.rs          the voices that a program gives to its outputs, from tick to tick
+src/sampled.rs        the samples that islands in the clock of samples give to them, from tick to tick
 src/pan.rs            how loud a sound or a sample is on the left and on the right where `pan` puts it
 src/media.rs          what the engine asks for a file and for an output for sound: `media/` answers
 src/audio.rs          the outputs for sound and the microphones of a program that plays
@@ -1405,6 +1406,12 @@ cameras. What the engine does with them is the same for whoever reads them:
 - A picture of a file, a film or a camera is held in binary16, as it was unpacked, and becomes rows of `Float` only where
   the CPU computes with it: 3 to 4 ms for one of 1920 x 1080 texels with four threads, measured beside other work. A GPU
   takes it as it came ([gpu/](gpu/README.md), "What goes up and what comes back").
+- What an island in the clock of samples gives to an `AudioOut` is heard sample by sample (DEVICE-76): `play` hands on
+  what it has computed for the time from one tick of `show` to the next as soon as the tick has it, and says when each
+  sample lies. Where a tick of the island gives nothing to the output, it is silent there (DEVICE-64). Under `Panic`
+  the samples go on in silence, from the middle of a block on if it begins there (CUE-49). An output with
+  `:tick (block n :of f)` is not modelled (box `sound-types` in `86-devices`), and what comes in at an `AudioIn` or
+  stands in a `Sound` is silence in such an island as yet (DEVICE-20, FILE-19).
 - A film of 1920 x 1080 texels that a program shows as it is keeps its time on four processors, with
   `fugator-media play` as long as nobody asks for the pictures, and in the window but for a tick here and there, not
   counting what it takes to draw there, which was not measured. What computes over all its texels does not keep its

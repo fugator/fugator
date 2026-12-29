@@ -33,6 +33,7 @@ use crate::module::Modules;
 use crate::port::{Owner, Post, Turn};
 use crate::read::Tree;
 use crate::row;
+use crate::sampled::Sampled;
 use crate::scope::Scoped;
 use crate::sound::Sounds;
 use crate::source::{Halt, Happens, Show};
@@ -150,6 +151,8 @@ struct Out {
     ticked: Vec<Ticked>,
     /// What the outputs for sound get from each tick that can give something there, in its order.
     heard: Vec<(String, Played)>,
+    /// And from the ticks of islands in the clock of samples.
+    sampled: Vec<Sampled>,
 }
 
 /// What of a run changes from tick to tick. The version of the program that it computes stands beside it,
@@ -327,7 +330,7 @@ impl Session {
         } = self;
         if show.begins() == now {
             let told = show.turn(post, version)?;
-            let heard = sounds.go_on_in_silence(show.is_dark(), now);
+            let (heard, sampled) = sounds.go_on_in_silence(show.is_dark(), now);
             if let Some(out) = &mut given.out {
                 let told = told.into_iter().map(|(sink, message)| Told {
                     sink,
@@ -338,6 +341,7 @@ impl Session {
                 });
                 out.told.extend(told);
                 out.heard.extend(heard);
+                out.sampled.extend(sampled);
                 // The notes that a cue has begun go on as long as `show` computes (FALLBACK-13).
                 if version.scoped.outside.has_instruments() {
                     out.ticked.push(Ticked {
@@ -434,7 +438,10 @@ fn turn(
     let (value, sent, unsent) =
         compute::tick(tree, scoped, typed, &island.roots, cells, &mut turn)?;
     if let Some((sounds, out)) = &mut out {
-        out.heard.extend(sounds.hear((tree, scoped), &turn, &sent));
+        match turn.samples {
+            true => sounds.takes_samples(&scoped.outside, &turn, &sent, &mut out.sampled),
+            false => out.heard.extend(sounds.hear((tree, scoped), &turn, &sent)),
+        }
     }
     let outside = &scoped.outside;
     if let Some((_, out)) = &mut out

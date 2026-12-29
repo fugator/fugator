@@ -17,7 +17,7 @@ use crate::dmx::Levels;
 use crate::island::{Clock, SECOND};
 use crate::kept::{File, Kept, Unfit};
 use crate::kernel::By;
-use crate::media::Played;
+use crate::media::{Played, Samples};
 use crate::medium::Look;
 use crate::module::as_written;
 use crate::play::{
@@ -186,6 +186,7 @@ impl Leaves {
 /// What goes out to the devices of the host.
 struct GoesOut {
     heard: Vec<(String, Played)>,
+    sampled: Vec<(String, Samples)>,
     sent: Vec<Sent>,
     computed: Vec<Computed>,
 }
@@ -194,6 +195,9 @@ impl GoesOut {
     fn tell(self, host: &mut dyn Host) {
         for (output, tick) in self.heard {
             host.sounds(&output, tick);
+        }
+        for (output, samples) in self.sampled {
+            host.samples(&output, samples);
         }
         host.sends(self.sent);
         host.computes(self.computed);
@@ -258,7 +262,7 @@ fn begins_again<'v>(
     let found = found.map_err(|unfit| format!("{}: {}", unfit.reason, unfit.why))?;
     let now = session.now();
     let ahead = session.computed(of, now, by.again())?;
-    let ahead = of.goes_out(ahead.out.unwrap_or_default(), now);
+    let ahead = of.goes_out(ahead.out.unwrap_or_default(), now, now);
     let files = kept.takes(&of.scoped.outside.stored, &mut session.post.store);
     let mut findings = crate::renamed([of, version])?;
     findings.extend(crate::hinted_between([of, version]).unwrap_or_default());
@@ -561,7 +565,8 @@ fn plays<'s, 'v: 's, 'l: 's>(
         let lights = session.lights(&version, end - 1);
         host.shines(session.lights.falls(), &lights);
         let out = out.unwrap_or_default();
-        version.goes_out(out, begins).tell(host);
+        let at = Clock::SHOW.time(from + k);
+        version.goes_out(out, begins, at).tell(host);
         if waiting.is_none()
             && !loads.is_busy()
             && let Some(new) = host.changes()
@@ -772,16 +777,19 @@ impl Version<'_> {
             .collect()
     }
 
-    /// What goes out to devices in a run that has begun at this time.
-    fn goes_out(&self, out: Out, begins: i128) -> GoesOut {
+    /// What goes out to devices with a tick of `show` at a time, in a run that has begun at another one.
+    fn goes_out(&self, out: Out, begins: i128, at: i128) -> GoesOut {
         let Out {
             told,
             ticked,
             mut heard,
+            sampled,
         } = out;
+        let sampled = sampled.into_iter().filter_map(|of| of.told(begins, at));
         heard.iter_mut().for_each(|(_, tick)| tick.at -= begins);
         GoesOut {
             heard,
+            sampled: sampled.collect(),
             sent: self.sent(told, begins),
             computed: self.computed(ticked),
         }
