@@ -49,6 +49,7 @@ pub mod files;
 mod finite;
 pub mod graph;
 mod half;
+mod heard;
 mod hints;
 mod identity;
 mod inlet;

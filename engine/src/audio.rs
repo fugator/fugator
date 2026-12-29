@@ -7,7 +7,7 @@ use crate::Value;
 use crate::beside::{Beside, Devices, named, number};
 use crate::command::Told;
 use crate::level::Level;
-use crate::media::{Input, Media, Microphone, Output, Played, Samples, Speaker};
+use crate::media::{Input, Media, Microphone, Output, Played, Samples, Speaker, Stretch};
 use crate::message::written;
 use crate::play::{Incoming, Peripheral};
 
@@ -127,5 +127,11 @@ impl Microphones {
             }
         }
         (incoming, told)
+    }
+
+    /// What the one of this name has heard for these ticks of an island.
+    pub(crate) fn samples(&mut self, name: &str, ticks: Stretch) -> Option<Vec<[f32; 2]>> {
+        let (_, ear) = self.open().find(|(of, _)| *of == name)?;
+        Some(ear.microphone.samples(ticks))
     }
 }

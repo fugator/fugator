@@ -17,7 +17,7 @@ use fugator::command::{
 };
 use fugator::media::{
     Camera, Does, Input, Instruments, Lies, Media, Microphone, Opened, Opening, Output, Played,
-    SECOND, Samples, Sight, Sounding, Speaker, Synth,
+    SECOND, Samples, Sight, Sounding, Speaker, Stretch, Synth,
 };
 use fugator::medium::{Inside, Medium, Onto, Picture, Placed};
 use fugator::play::script_line;
@@ -277,6 +277,11 @@ impl Microphone for Hums {
         let new = vec![[loud, -loud]; count - self.given];
         self.given = count;
         new
+    }
+
+    fn samples(&mut self, of: Stretch) -> Vec<[f32; 2]> {
+        let loud = self.loud.load(Ordering::Relaxed) as f32 / 1e9;
+        vec![[loud, -loud]; of.count]
     }
 
     fn problem(&mut self) -> Option<String> {
@@ -1311,6 +1316,24 @@ fn a_microphone_says_how_loud_it_is_in_each_tick() {
     let between = levels.iter().filter(|of| ![0.5, 0.25].contains(&of.1));
     assert!(between.count() <= 2, "{levels:?}");
     is_as_recorded(text, &told);
+}
+
+/// DEVICE-20: what a microphone hears goes through an island and comes out at an output, while `level` says how loud it is.
+#[test]
+fn an_island_hears_a_microphone() {
+    let folder = Folder::new("through");
+    folder.media.hums.store(HALF, Ordering::Relaxed);
+    let text = "\
+(AudioIn mic :channels 2)
+(AudioOut boxen)
+(defisland klang :tick 6000 :block 32 :in [(audio Stereo :from mic)] (output boxen audio))
+(port mic level)";
+    let told = folder.performed(text, 30);
+    assert_eq!(values(&told).last(), Some(&"0.5"));
+    let samples = folder.media.samples.lock().unwrap();
+    let all: Vec<_> = samples.iter().flat_map(|of| &of.samples).collect();
+    assert!(all.len() >= 6_000 / 2);
+    assert!(all.iter().all(|of| **of == Some([0.5, -0.5])));
 }
 
 /// DEVICE-18: also what is hardly to be heard has a level, and the recording has it.

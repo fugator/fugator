@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::ops::ControlFlow;
 use std::time::Duration;
 
-use fugator::media::{SECOND, Samples};
+use fugator::media::{SECOND, Samples, Stretch};
 use fugator::play::{Change, Host, Incoming, New, begins_at, play};
 use fugator::{Finding, Outcome, Program, Tick, Value};
 
@@ -22,6 +22,14 @@ struct Stage<'l> {
     ticks: Vec<Tick>,
     /// What the outputs for sound get, each by its name, and in which tick of `show`.
     samples: Vec<(u64, String, Samples)>,
+    /// Whether the microphones hear something, and what they were asked for.
+    hears: bool,
+    asked: Vec<(u64, String, Stretch)>,
+}
+
+/// What a microphone hears for the tick of this number of an island.
+fn hummed(k: i128) -> [f32; 2] {
+    [(k % 1_009) as f32 / 1_009.0, -((k % 991) as f32) / 991.0]
 }
 
 impl Host for Stage<'_> {
@@ -40,6 +48,13 @@ impl Host for Stage<'_> {
     fn gives(&mut self, tick: Tick) -> ControlFlow<()> {
         self.ticks.push(tick);
         ControlFlow::Continue(())
+    }
+
+    fn hears(&mut self, microphone: &str, ticks: Stretch) -> Option<Vec<[f32; 2]>> {
+        self.asked.push((self.now, microphone.to_string(), ticks));
+        let first = ticks.at * i128::from(ticks.rate) / SECOND;
+        let all = (first..first + ticks.count as i128).map(hummed);
+        self.hears.then(|| all.collect())
     }
 
     fn samples(&mut self, output: &str, samples: Samples) {
@@ -66,11 +81,35 @@ fn played<'l>(
     version: Option<(u64, &str)>,
     ends: u64,
 ) -> Stage<'l> {
+    played_on(Stage::default(), text, lines, version, ends)
+}
+
+/// The same with microphones that hear something.
+fn hummed_at<'l>(
+    text: &str,
+    lines: &[(u64, &'l str)],
+    version: Option<(u64, &str)>,
+    ends: u64,
+) -> Stage<'l> {
+    let stage = Stage {
+        hears: true,
+        ..Stage::default()
+    };
+    played_on(stage, text, lines, version, ends)
+}
+
+fn played_on<'l>(
+    stage: Stage<'l>,
+    text: &str,
+    lines: &[(u64, &'l str)],
+    version: Option<(u64, &str)>,
+    ends: u64,
+) -> Stage<'l> {
     let mut stage = Stage {
         lines: lines.to_vec(),
         version: version.map(|(k, text)| (k, text.to_string())),
         ends,
-        ..Stage::default()
+        ..stage
     };
     let outcome = play(&Program::new(text), None, &mut stage);
     assert!(matches!(outcome, Outcome::Values { .. }), "{outcome:?}");
@@ -235,4 +274,113 @@ fn samples_have_the_rate_of_their_island() {
     assert!(stage.samples.iter().all(|of| of.2.rate == 44_100));
     let lasts = Duration::from_secs_f64(heard(&stage, "boxen").len() as f64 / 44_100.0);
     assert!(lasts >= begins_at(12) && lasts < begins_at(13));
+}
+
+/// An island that gives what it reads of a microphone to an output.
+fn hears(clock: &str, options: &str, reads: &str) -> String {
+    format!(
+        "\
+(AudioIn mic{options})
+(AudioOut boxen)
+(defop ton [] -> {of} (port mic audio))
+(defisland klang {clock} :in [(audio {of} :from mic)] (output boxen {reads}))",
+        of = if options.contains("2") {
+            "Stereo"
+        } else {
+            "Float"
+        }
+    )
+}
+
+/// DEVICE-20: each tick of an island in the clock of samples reads a sample of its own, with one channel the left one as
+/// a number, however it comes to it.
+#[test]
+fn an_island_hears_each_sample_of_a_microphone() {
+    for (options, is_mono) in [("", true), (" :channels 2", false)] {
+        for reads in ["audio", "(port mic audio)", "(ton)"] {
+            let stage = hummed_at(&hears(CLOCK, options, reads), &[], None, 24);
+            let heard = heard(&stage, "boxen");
+            assert!(heard.len() >= 24 * 6_000 / 120);
+            for (&k, &(sample, _)) in &heard {
+                let [left, right] = hummed(k);
+                let right = if is_mono { left } else { right };
+                assert_eq!(sample, [left, right], "{options} {reads} {k}");
+            }
+        }
+    }
+}
+
+/// The host is asked for the ticks that come next, once for each, before they compute.
+#[test]
+fn a_microphone_is_asked_for_each_tick_once() {
+    let text = "\
+(AudioIn mic)
+(AudioIn other :device \"other\")
+(defisland a :tick 6000 :block 32 :out [(l Float :init 0.0)] (send (port mic audio) -> l))
+(defisland b :tick 44100 :block 441 :out [(l Float :init 0.0)] (send (port mic audio) -> l))
+(defisland c :tick 60 :out [(l Float :init 0.0)] (send (port mic level) -> l))
+(port other level)";
+    let stage = played(text, &[], None, 48);
+    assert!(stage.asked.iter().all(|(_, name, _)| name == "mic"));
+    for (rate, block) in [(6_000, 32), (44_100, 441)] {
+        let asked = stage.asked.iter().filter(|(.., of)| of.rate == rate);
+        let mut next = 0;
+        for (k, _, of) in asked {
+            let at = |tick: usize| tick as i128 * SECOND / i128::from(rate);
+            assert_eq!((of.at, of.count % block), (at(next), 0));
+            next += of.count;
+            // The last block begins in this tick of `show`.
+            assert!((at(next - block), at(next)) < (begins(k + 1), i128::MAX));
+            assert!(at(next) >= begins(k + 1));
+        }
+        assert!(next as u64 >= 48 * u64::from(rate) / 120);
+    }
+}
+
+/// DEVICE-37, DEVICE-43: where a microphone hears nothing, or is gone for the program, an island reads what it does before
+/// the first sample.
+#[test]
+fn a_microphone_that_is_gone_is_silent_for_an_island() {
+    let text = hears(CLOCK, " :channels 2", "audio");
+    let mute = heard(&played(&text, &[], None, 24), "boxen");
+    let lines = [(9, "mic :gone"), (17, "mic :back")];
+    let heard = heard(&hummed_at(&text, &lines, None, 24), "boxen");
+    assert!(heard.keys().eq(mute.keys()));
+    let is_mute = |k: i128| heard[&k] == mute[&k];
+    // A block computes from the tick of `show` on in which it begins.
+    for k in heard.keys().copied().filter(|k| *k > 0) {
+        let begins = k / 32 * 32 * 120 / 6_000;
+        assert_eq!(is_mute(k), (9..17).contains(&begins), "{k}");
+    }
+}
+
+/// PORT-03: as events a port brings one for each `send`, and a microphone sends nothing; so it makes no difference to that
+/// whether it hears.
+#[test]
+fn a_microphone_brings_no_events() {
+    let counted = "(* 0.5 (float (count audio)))";
+    let text = hears(CLOCK, "", counted).replace(":from mic", ":from mic :read :all");
+    assert!(text.contains(":read :all"));
+    let hears = heard(&hummed_at(&text, &[], None, 24), "boxen");
+    assert!(!hears.is_empty());
+    assert_eq!(hears, heard(&played(&text, &[], None, 24), "boxen"));
+}
+
+/// Over a swap an island hears on without a gap; a microphone that is another one now says nothing before the host has
+/// opened it (DEVICE-54).
+#[test]
+fn a_swap_goes_on_hearing() {
+    let text = hears(CLOCK, "", "audio");
+    let version = hears(CLOCK, "", "(* 1.0 audio)");
+    let stage = hummed_at(&text, &[], Some((10, &version)), 24);
+    let all = heard(&stage, "boxen");
+    assert!(all.iter().all(|(&k, of)| of.0 == [hummed(k)[0]; 2]));
+    let asked = |stage: &Stage<'_>| stage.asked.iter().map(|of| of.0).collect::<Vec<_>>();
+    assert!(asked(&stage).iter().copied().eq(0..24));
+
+    let version = hears(CLOCK, " :device \"other\"", "audio");
+    let stage = hummed_at(&text, &[], Some((10, &version)), 24);
+    let asked = asked(&stage);
+    let missing: Vec<u64> = (0..24).filter(|k| !asked.contains(k)).collect();
+    assert_eq!(missing.len(), 1, "{asked:?}");
 }
