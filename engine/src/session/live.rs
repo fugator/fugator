@@ -435,7 +435,7 @@ fn plays<'s, 'v: 's, 'l: 's>(
         let is_with_main = k > 0 && session.now() == Clock::SHOW.begins(from + k);
         let mut is_loaded = |new: &mut Waiting<'_>| {
             new.loaded = new.loaded.take().or_else(|| host.loaded(false));
-            new.loaded.is_some()
+            new.loaded.is_some() && host.takes_its_place(k)
         };
         if let Some(mut new) = waiting.take_if(|new| is_with_main && is_loaded(new)) {
             // What still came of the file that a source of this name read before is none of its content, and what still

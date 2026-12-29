@@ -89,6 +89,20 @@ does not know (box `display-clock` of `60-islands`), nor does any rule say that 
 its size comes from the call, as with `play`, or else is 1280 by 720, and the window shows it as large as it fits,
 over black. A window that is slower than the program leaves pictures out, never a tick.
 
+**On several computers** windows show the same at the same time: one is called with `--lead`, the others with
+`--follow` and the address of its computer (`../README.md`, "On several computers").
+
+```
+fugator-window show.fuga --mode show --lead
+fugator-window --follow 192.168.0.10 pictures/
+```
+
+A window that leads does so for whatever program performs in it, also for the next one, and says how many follow. One
+that follows waits for the leader, also before it is there, and shows its graph, its text and its Controls, too. A
+Control that one moves there moves everywhere; the program changes only at the leader. Where its projectors throw the
+picture is its own: that is kept in `follower.mapping.json` in its folder. Keys, fingers and `take the new one all the
+same` count only at the leader.
+
 **When no picture comes any more**, because the program gives none, hangs or has ended, the last one stays, as long as
 someone works on the program. With `--mode rehearsal`, `show` or `installation` the wall goes to what stands behind the
 `:fallback` of its output (FALLBACK-01 to FALLBACK-09), such as

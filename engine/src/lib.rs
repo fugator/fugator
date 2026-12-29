@@ -113,6 +113,7 @@ mod stored;
 mod text;
 mod time;
 mod timeline;
+pub mod together;
 pub mod touch;
 pub mod typeface;
 pub mod unfinished;

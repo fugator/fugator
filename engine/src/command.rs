@@ -1,6 +1,8 @@
 //! What one can ask the engine for, whoever asks: the command line, a language model over MCP, and later
 //! an editor (ADR-0120 sentence 4). A command takes data and answers with data.
 
+mod together;
+
 use std::ops::ControlFlow;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
@@ -21,11 +23,12 @@ use crate::mode::Mode;
 use crate::osc::Message;
 use crate::picture::{NO_RASTER, NO_VALUE, Picture};
 use crate::play::{
-    self, Change, Comes, Computed, Contents, Host, Incoming, Looks, New, Peripheral, Seen, Sent,
+    Change, Comes, Computed, Contents, Host, Incoming, Looks, New, Peripheral, Seen, Sent,
     Snapshot, Unreadable, begins_at,
 };
 use crate::project::Project;
 use crate::shown::{readable_value, shortened_value, shown_value, tame};
+use crate::together::Together;
 use crate::typeface::{Face, Faces};
 use crate::unfinished::{Lacking, Unfinished, unfinished};
 use crate::zone::follows::{self, Follows};
@@ -622,6 +625,22 @@ pub fn perform_and_look(
         text: project.text(),
         size: performance.size,
     };
+    // The versions of a program that another computer leads come from there, and nothing is written here.
+    let (versions, come) = channel();
+    let own = performance.changes;
+    let follows;
+    let performance = match project.together() {
+        Some(Together::Follows(joined)) => {
+            follows = Performance {
+                writes: false,
+                confirm: joined.confirms(),
+                changes: Some(&come),
+                ..*performance
+            };
+            &follows
+        }
+        _ => performance,
+    };
     let Watches { keep, gives, look } = watches;
     let mut stage = Stage {
         project,
@@ -632,6 +651,8 @@ pub fn perform_and_look(
         look,
         hear,
         begun: None,
+        before: Duration::ZERO,
+        ahead: 0,
         ticks: 0,
         performs: project.clone(),
         coming: None,
@@ -649,7 +670,7 @@ pub fn perform_and_look(
         screen: Screen::default(),
         failed: None,
     };
-    let outcome = play::play(&program, device, &mut stage);
+    let outcome = together::play(&program, device, &mut stage, (versions, own));
     if stage.coming.take().is_some() {
         let _ = stage.tell(Told::Kept {
             reason: ENDED.into(),
@@ -780,6 +801,11 @@ impl WallClock {
     /// To the version that performs its name means something else. The one on its way can mean the clock by it.
     fn is_refused(&mut self) {
         self.now.reads = false;
+        self.says_it_again();
+    }
+
+    /// The next tick has a line that sets it, whether the program has taken the last one or not.
+    fn says_it_again(&mut self) {
         if let Goes::With(clock) = &mut self.goes {
             clock.is_refused();
         }
@@ -804,6 +830,10 @@ struct Stage<'s, 'k, 'l, 'h> {
     look: Option<Look<'l>>,
     hear: Hear<'h>,
     begun: Option<Instant>,
+    /// What time the show had then: another one than 0 where it is that of another computer.
+    before: Duration,
+    /// So many ticks of `show` later the program takes what comes in: those that follow need the time.
+    ahead: u64,
     ticks: usize,
     performs: Project,
     /// The version that is on its way, whether a loss is confirmed, and its sources, once they are known.
@@ -838,7 +868,7 @@ impl Stage<'_, '_, '_, '_> {
     /// How long after its begin tick `k` of `show` is now.
     fn since(&self, k: u64) -> Duration {
         let begun = self.begun.map_or(Duration::ZERO, |begun| begun.elapsed());
-        begun.saturating_sub(begins_at(k))
+        (self.before + begun).saturating_sub(begins_at(k))
     }
 
     /// Tells it; after a problem nothing more.
@@ -1086,9 +1116,9 @@ impl Host for Stage<'_, '_, '_, '_> {
             return None;
         }
         let begun = self.begun?;
-        let lines = self.lines_until(begun + begins_at(k))?;
+        let lines = self.lines_until(begun + begins_at(k).saturating_sub(self.before))?;
         let mut incoming = Vec::new();
-        match self.clock.line(k, begun) {
+        match self.clock.line(k + self.ahead, begun) {
             Some(Ok(line)) => incoming.push(Incoming::Clock(line)),
             Some(Err(reason)) => {
                 let line = follows::WORD.to_string();

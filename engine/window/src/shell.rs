@@ -22,6 +22,7 @@ use fugator::lighting::Lighting;
 use fugator::line::aside;
 use fugator::mapping;
 use fugator::mode::Mode;
+use fugator::together::{Follower, Leader};
 
 use crate::areas::Areas;
 use crate::beamers::{Beamer, Beamers};
@@ -52,9 +53,27 @@ pub struct Wish {
     pub record: Option<PathBuf>,
     pub confirm: bool,
     pub mode: Mode,
+    /// The port at which other computers can follow what performs here, if they can.
+    pub lead: Option<u16>,
+    /// Whom this one follows. The window begins with that, and the program is then the folder with the pictures, films and
+    /// sounds.
+    pub follow: Option<Follower>,
 }
 
+/// What a follower keeps beside its pictures and films is called so: where which projector throws the picture.
+const FOLLOWS: &str = "follower.fuga";
+
 impl Wish {
+    /// The show that this one follows, if it does.
+    fn follows(&self) -> Option<Call> {
+        let folder = self.program.clone().unwrap_or(PathBuf::from("."));
+        let follow = Some(self.follow.clone()?);
+        Some(Call {
+            follow,
+            ..self.call(folder.join(FOLLOWS), Vec::new(), None)
+        })
+    }
+
     fn call(&self, program: PathBuf, others: Vec<PathBuf>, record: Option<PathBuf>) -> Call {
         let own = || match program.parent() {
             Some(folder) if folder != Path::new("") => folder.to_path_buf(),
@@ -70,6 +89,8 @@ impl Wish {
             record,
             confirm: self.confirm,
             mode: self.mode,
+            lead: None,
+            follow: None,
         }
     }
 }
@@ -85,11 +106,17 @@ pub fn show(wish: Wish, parts: Parts) -> Result<(), String> {
     let beside = itself.and_then(|file| Some(file.parent()?.to_path_buf()));
     let mut start = Start::of(beside);
     start.about(version());
+    let leader = wish.lead.map(Leader::at).transpose()?;
+    if let Some(leader) = &leader {
+        start.about(format!("others can follow at port {}", leader.port()));
+    }
     let first = wish.program.clone();
     let first = first.map(|program| wish.call(program, wish.others.clone(), wish.record.clone()));
+    let first = wish.follows().or(first);
     let kept = Kept::of(on_this_computer());
     let mut shell = Shell {
         wish,
+        leader,
         parts,
         wakes: events.create_proxy(),
         start,
@@ -136,6 +163,8 @@ fn version() -> String {
 
 struct Shell {
     wish: Wish,
+    /// Whom others follow, whatever performs here.
+    leader: Option<Leader>,
     parts: Parts,
     wakes: EventLoopProxy<()>,
     start: Start,
@@ -210,6 +239,10 @@ impl Shell {
         // That one ends first, so that its recording is whole and its device is free.
         self.ends();
         let (wakes, bells) = (self.wakes.clone(), self.beamers.bells());
+        let call = &Call {
+            lead: self.leader.clone(),
+            ..call.clone()
+        };
         let performer = Performer::of(call, self.parts, &self.lighting, move || {
             bells.ring();
             // It fails only where the window is gone.
@@ -218,8 +251,18 @@ impl Shell {
         // What its device has told is to stand on the page, above all where nothing performs.
         self.hears();
         let performer = performer?;
-        let name = call.program.file_name().unwrap_or_default();
-        let mut desk = Desk::new(name.to_string_lossy().into_owned(), call.size);
+        let name = match &call.follow {
+            Some(leader) => leader.address().into(),
+            None => call
+                .program
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy(),
+        };
+        let mut desk = Desk::new(name.into_owned(), call.size);
+        if call.follow.is_some() {
+            desk.follows();
+        }
         desk.keeps_places_in(beside(&call.program));
         desk.keeps_mapping_in(mapping::beside(&call.program));
         desk.takes_over(std::mem::take(&mut self.unsent));

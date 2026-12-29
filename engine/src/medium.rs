@@ -12,6 +12,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::Value;
+use crate::bytes::in_bytes;
 use crate::column::{Away, Data, Extent, Raster};
 use crate::half::{floats, from_bits, nearest};
 use crate::island::SECOND;
@@ -455,6 +456,11 @@ pub trait Inside: Any + Debug + Send + Sync {
     fn unreadable(&self) -> Vec<(usize, String)> {
         Vec::new()
     }
+
+    /// What stands there now, where this only says where to look: another one after another file has come there.
+    fn now(&self) -> Option<Arc<dyn Inside>> {
+        None
+    }
 }
 
 /// What has come from a camera: one picture, which lies on its raster already.
@@ -582,6 +588,62 @@ pub struct Medium {
     inside: Option<Arc<dyn Inside>>,
     /// What a font was read as.
     face: Option<Face>,
+    /// What tells its file from another one, where several computers have to have the same.
+    sum: Option<u64>,
+}
+
+/// What a program knows of a medium that lies on another computer, without its pictures and its sound.
+#[derive(Clone, Debug)]
+pub(crate) struct Outline {
+    kind: String,
+    size: [u32; 2],
+    rate: [i64; 2],
+    duration: i64,
+    names: [Vec<String>; 2],
+    sum: Option<u64>,
+}
+in_bytes!(Outline {
+    kind,
+    size,
+    rate,
+    duration,
+    names,
+    sum
+});
+
+impl Outline {
+    pub(crate) fn of(medium: &Medium) -> Outline {
+        Outline {
+            kind: medium.kind.to_string(),
+            size: medium.size,
+            rate: medium.rate,
+            duration: medium.duration,
+            names: medium.names.clone(),
+            sum: medium.sum,
+        }
+    }
+
+    /// The medium, with nothing in it yet; none where it can be none.
+    pub(crate) fn medium(self) -> Option<Medium> {
+        let kinds = ["Image", "Images", "Video", "Sound", "Font"];
+        let kind = kinds.into_iter().find(|kind| *kind == self.kind)?;
+        if self.rate[1] <= 0 || self.rate[0] < 0 || self.duration < 0 {
+            return None;
+        }
+        let [names, unreadable] = &self.names;
+        Some(Medium {
+            size: self.size,
+            rate: self.rate,
+            duration: self.duration,
+            pictures: match kind {
+                "Images" => in_their_order(names.clone(), unreadable),
+                _ => Vec::new(),
+            },
+            names: self.names,
+            sum: self.sum,
+            ..Medium::new(kind)
+        })
+    }
 }
 
 impl PartialEq for Medium {
@@ -608,6 +670,7 @@ impl Medium {
             names: Default::default(),
             inside: None,
             face: None,
+            sum: None,
         }
     }
 
@@ -730,6 +793,26 @@ impl Medium {
             }
             false => 0,
         }
+    }
+
+    /// The same medium, whose pictures and whose sound come from here.
+    pub(crate) fn with_inside(self, inside: Arc<dyn Inside>, face: Option<Face>) -> Medium {
+        Medium {
+            inside: Some(inside),
+            face,
+            ..self
+        }
+    }
+
+    /// The same medium, with a number for the bytes of its file: another file has another one.
+    pub(crate) fn with_sum(self, sum: Option<u64>) -> Medium {
+        Medium { sum, ..self }
+    }
+
+    /// Whether both come from the same file, as far as that is known.
+    pub(crate) fn is_like(&self, other: &Medium) -> bool {
+        let whole = |of: &Medium| (of.kind, of.size, of.rate, of.duration, of.sum);
+        whole(self) == whole(other) && self.names == other.names
     }
 
     /// What stands in it, for whoever has put it there.
@@ -936,7 +1019,10 @@ impl Medium {
     /// The picture of this number, or a grey of this number where nobody has read the file.
     pub(crate) fn picture(&self, number: usize) -> Shown {
         match &self.inside {
-            Some(inside) => Shown::Picture(inside.first_number(number), Arc::clone(inside)),
+            Some(inside) => {
+                let now = inside.now().unwrap_or_else(|| Arc::clone(inside));
+                Shown::Picture(now.first_number(number), now)
+            }
             None => Shown::Grey(number, self.size),
         }
     }

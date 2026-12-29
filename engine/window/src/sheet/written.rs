@@ -105,6 +105,7 @@ impl Written {
     /// cannot be, all stays as it is, and the error says why.
     pub fn changes(&mut self, change: &Change) -> Result<Before, String> {
         let project = self.shown.as_ref().ok_or("there is no program")?;
+        project.can_change()?;
         let after = project.after(&change.splices);
         let after = after.ok_or("this would change several files at once")?;
         let file = project.files().nth(after.file).expect("it is one of them");

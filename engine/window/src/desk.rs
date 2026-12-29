@@ -161,6 +161,8 @@ pub struct Desk {
     /// The devices of the program that performs, and how it is with each.
     devices: Vec<(String, State)>,
     has_ended: bool,
+    /// Whether the program comes from another computer.
+    follows: bool,
     latest: Option<Seen>,
     /// The outputs for a picture that the program has.
     outputs: Vec<String>,
@@ -368,6 +370,7 @@ impl Desk {
             resumed: Vec::new(),
             devices: Vec::new(),
             has_ended: false,
+            follows: false,
             latest: None,
             outputs: Vec::new(),
             output: None,
@@ -378,6 +381,11 @@ impl Desk {
             elsewhere: Elsewhere::default(),
             rate: Rate::default(),
         }
+    }
+
+    /// The program comes from another computer, whatever performs there.
+    pub fn follows(&mut self) {
+        self.follows = true;
     }
 
     /// What the program is called.
@@ -590,6 +598,10 @@ impl Desk {
                 self.sheet.begins(project.clone());
                 self.mapper.begins();
                 self.has(&project);
+            }
+            News::Follows(size) => {
+                self.size = size;
+                self.sheet.judges(size);
             }
             News::Ended(problem) => {
                 // Nobody judges what was still on its way, and no other version plays on.
@@ -914,7 +926,7 @@ impl Desk {
                 ui.colored_label(yellow, format!("{screen} {says}"));
             }
         }
-        if self.has_ended {
+        if self.has_ended && !self.follows {
             ui.horizontal_wrapped(|ui| {
                 ui.label("It has ended. When its file changes, it begins anew.");
                 if ui.button("begin anew now").clicked() {

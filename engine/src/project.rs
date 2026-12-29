@@ -23,6 +23,7 @@ use crate::media::Media;
 use crate::mode::Mode;
 use crate::module::{self, InAFile, Named};
 use crate::read::is_space;
+use crate::together::Together;
 use crate::touch::TouchScreen;
 use crate::typeface::Face;
 
@@ -77,6 +78,7 @@ pub struct Project {
     keyboard: Option<Keyboard>,
     touch_screen: Option<TouchScreen>,
     lighting: Option<Lighting>,
+    together: Option<Together>,
     mode: Mode,
     /// Each file, the program first, with the line of the block in which it begins.
     files: Vec<(u32, File)>,
@@ -152,6 +154,7 @@ impl Project {
             keyboard: None,
             touch_screen: None,
             lighting: None,
+            together: None,
             mode: Mode::default(),
             files: Vec::new(),
         };
@@ -327,6 +330,54 @@ impl Project {
         written.unwrap_or_else(|| of(text))
     }
 
+    /// The project with these files instead of its own, the program first, as it performs; none where they are no program.
+    pub(crate) fn with_files(&self, files: Vec<File>) -> Option<Project> {
+        let is_none = files.is_empty();
+        let mut project = Project {
+            text: String::new(),
+            files: Vec::new(),
+            ..self.clone()
+        };
+        for file in files {
+            project.has_one_more(file).ok()?;
+        }
+        (!is_none).then(|| project.performing())
+    }
+
+    /// A project without a program, which one of another computer takes the place of ([`crate::together`]).
+    pub fn empty() -> Project {
+        let nothing = File {
+            name: String::new(),
+            text: String::new(),
+        };
+        Project::new(nothing, Vec::new()).expect("a text alone is a program")
+    }
+
+    /// The same project, whose show performs on several computers.
+    pub fn with_together(self, together: Option<Together>) -> Project {
+        Project { together, ..self }
+    }
+
+    /// Whether it is that of a leader whose show has gone on without this computer, so that it is to be joined anew.
+    pub fn has_lost_the_leader(&self) -> bool {
+        matches!(&self.together, Some(Together::Follows(joined)) if joined.has_lost_it())
+    }
+
+    /// Whether one can write into its files here, or why not: those of another computer lie there.
+    pub fn can_change(&self) -> Result<(), String> {
+        match &self.together {
+            Some(Together::Follows(joined)) => Err(format!(
+                "this program comes from {}, and changes only there",
+                joined.address()
+            )),
+            _ => Ok(()),
+        }
+    }
+
+    pub(crate) fn together(&self) -> Option<&Together> {
+        self.together.as_ref()
+    }
+
     /// The project of this folder: from it on count the paths in the program (FILE-74).
     pub fn in_folder(self, folder: &Path) -> Project {
         let here = folder.as_os_str().is_empty();
@@ -395,7 +446,8 @@ impl Project {
         Project { mode, ..self }
     }
 
-    pub(crate) fn mode(&self) -> Mode {
+    /// In which mode it performs.
+    pub fn mode(&self) -> Mode {
         self.mode
     }
 

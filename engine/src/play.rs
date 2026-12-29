@@ -443,6 +443,13 @@ pub trait Host {
         false
     }
 
+    /// Whether that version, of which everything is read, takes its place before tick `k` of `show`, which begins with one
+    /// of `main`. If not, this is asked again with the next such tick. A show on several computers waits here until all
+    /// of them have it.
+    fn takes_its_place(&mut self, _k: u64) -> bool {
+        true
+    }
+
     /// What became of the version it gave last. This is said before the lines of its tick are judged.
     fn changed(&mut self, _change: Change<'_>, _findings: &[Finding]) {}
 }
