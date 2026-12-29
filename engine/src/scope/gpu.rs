@@ -4,6 +4,7 @@
 
 use std::collections::HashSet;
 
+use super::collections::without_a_type;
 use super::{Given, Kinds, Role, Scoped, Walk};
 use crate::collection::Operation;
 use crate::leaf::{self, Kind};
@@ -41,8 +42,26 @@ impl Walk<'_, '_> {
         };
         if self.out.roles.iter().any(is_there) {
             // Before the types are known, each `for-each` counts as if its body gave a value.
+            let kinds = super::kinds(self.tree, &self.out, |_| true);
             let sides = super::sides_of_pools(self.tree, &self.out, None);
-            let is_there = |pool: usize| sides[pool].only() == Some(Kinds::GPU_POOL);
+            let without_a_type = without_a_type(self.tree, &self.out);
+            let is_one = |of: Kinds| of.only() == Some(Kinds::GPU_POOL);
+            // The model asks for the side only what has the type of a pool.
+            let is_there = |pool: usize| match without_a_type[pool] {
+                true => is_one(kinds[pool]),
+                false => is_one(sides[pool]),
+            };
+            let mut missed = Vec::new();
+            for role in &self.out.roles {
+                if let Role::ForEach { pairs, body, .. } = role
+                    && is_one(sides[pairs[0].1])
+                    && !is_there(pairs[0].1)
+                {
+                    self.out.missed_pools.insert(pairs[0].1);
+                    missed.extend(body);
+                }
+            }
+            self.out.is_missed_there = self.out.inside(&missed);
             self.out.may_be_on_the_gpu = self.out.inside(&self.out.written_bodies(is_there));
         }
         // An operator that is not chosen yet may make a GPU body of what it gets (FIND-17).
@@ -149,6 +168,11 @@ impl Scoped {
     /// not chosen yet may make one (FIND-17).
     pub(crate) fn may_be_in_a_gpu_body(&self, node: usize) -> bool {
         self.may_be_on_the_gpu.get(node) == Some(&true)
+    }
+
+    /// The same in a body over one of [`Scoped::missed_pools`].
+    pub(crate) fn is_missed_in_a_gpu_body(&self, node: usize) -> bool {
+        self.is_missed_there.get(node) == Some(&true)
     }
 
     /// The bodies that what stands here calls, each with the line of the call: a `defop`, and a function that a

@@ -986,6 +986,11 @@ impl Types {
         open
     }
 
+    /// Whether this open one may be a value of the CPU or one on the GPU, but no texture and no volume (GPU-79).
+    pub(super) fn is_near(&self, v: u32) -> bool {
+        self.vars[v as usize].near
+    }
+
     /// Whether anything ever took a value that may be a raster.
     pub(super) fn has_texels(&self) -> bool {
         self.vars.iter().any(|of| of.texel.is_some())

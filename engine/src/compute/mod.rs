@@ -215,7 +215,7 @@ impl Task {
 /// A node that the walk has still to compute, and what it knows of it.
 struct Todo {
     task: Task,
-    /// The place of the one that needs it.
+    /// The place of the one that needs it, or its own where none does.
     by: usize,
     /// The number of the expression that may stand and of which it is a part.
     part_of: usize,
@@ -541,7 +541,8 @@ impl<'t> Walk<'t, '_, '_> {
     /// Computes what is still to compute, the next on top; each needs what is put above it.
     fn compute_these(&mut self, first: Vec<Task>) -> Result<(), &'static str> {
         let mut todo: Vec<Todo> = Vec::new();
-        todo.extend(first.into_iter().map(|task| Todo::new(task, 0, 0)));
+        let first = first.into_iter().enumerate();
+        todo.extend(first.map(|(own, task)| Todo::new(task, 0, own)));
         let mut needs = Vec::new();
         while let Some(next) = todo.last_mut() {
             let (at, by, mut part_of) = (next.task.at, next.by, next.part_of);
@@ -554,7 +555,8 @@ impl<'t> Walk<'t, '_, '_> {
             if !active.contains(&true) {
                 let task = Rc::clone(&next.task.active);
                 self.ends_without_a_value(at);
-                match self.reaches_the_limit && self.is_given_up(at, &task) {
+                let is_needed = by + 1 < todo.len();
+                match is_needed && self.reaches_the_limit && self.is_given_up(at, &task) {
                     // What needs it may need nothing else.
                     true => {
                         todo.truncate(by + 1);
