@@ -11,6 +11,7 @@ use super::kernel::{Builder, Callee, NO_KERNEL};
 use super::loops::List;
 use super::outside::Type;
 use super::taken::is_finite;
+use super::unrolled::Items;
 use super::{DEEPEST_VALUE, LARGE_VALUES, MOST_IN_A_VALUE, Walk};
 use crate::column::{Data, Names, Of};
 use crate::kernel::{Field, Scalar, Step};
@@ -51,6 +52,8 @@ pub(super) enum What {
     Function(Callee),
     /// A list, or a `Seq`: how each of its elements is computed.
     List(Rc<List>),
+    /// A list in the kernel of a sample: each of its elements.
+    Items(Rc<Items>),
     /// What no kernel computes with and all texels have alike, such as a time or a size: a column of
     /// one lane. The CPU computes what comes of it.
     Same(Rc<Data>),
@@ -196,6 +199,7 @@ impl Held {
                 What::Value | What::Keyword | What::Same(_) => {}
                 What::Record(of) => todo.extend(&of.fields),
                 What::Case(of) => todo.extend(of.payloads.iter().flat_map(|(_, payload)| payload)),
+                What::Items(of) => todo.extend(&of.elements),
                 _ => return false,
             }
         }
@@ -319,6 +323,10 @@ impl<'t> Builder<'_, 't, '_, '_> {
                         parts.extend(payload.iter().map(|part| (part, here)));
                     }
                     todo.extend(parts.into_iter().rev());
+                }
+                What::Items(of) => {
+                    let elements = of.elements.iter().rev();
+                    todo.extend(elements.map(|element| (element, condition)));
                 }
                 What::OneOf(number, of, _) if of.len() > 1 => {
                     leaves.push(self.only_where(condition, *number, Scalar::Int(0))?);
@@ -819,6 +827,15 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 What::Either(condition, Rc::new([a.clone(), b.clone()]))
             }
             (What::List(x), What::List(y)) => self.either_list(condition, x, y)?,
+            (What::Items(x), What::Items(y)) if x.elements.len() != y.elements.len() => {
+                return self.the_one_taken(condition, a, b);
+            }
+            (What::Items(x), What::Items(y)) => {
+                let elements = x.elements.iter().zip(&y.elements);
+                let elements = elements.map(|(x, y)| self.either(condition, x, y));
+                let elements = elements.collect::<Result<_, _>>()?;
+                What::Items(Rc::new(Items { elements }))
+            }
             // Whether they are equal in this tick is no question here: the kernel would hang on it.
             (What::Same(x), What::Same(y)) if Rc::ptr_eq(x, y) => a.what.clone(),
             _ if a.is_the_same() && b.is_the_same() => {
@@ -902,6 +919,10 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 self.number(&agree)
             }
             (What::Record(a), What::Record(b)) => self.all_agree(&a.fields, &b.fields, how),
+            (What::Items(a), What::Items(b)) => match a.elements.len() == b.elements.len() {
+                true => self.all_agree(&a.elements, &b.elements, how),
+                false => self.push(Step::Literal(Scalar::Bool(false))),
+            },
             (What::Case(a), What::Case(b)) => {
                 // Only where both have one case is there anything in both payloads.
                 let mut all = vec![self.push(Step::Call(Op::Equal, vec![a.case, b.case]))?];
@@ -987,6 +1008,9 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     extent: of.extent,
                 }))
             }
+            What::Items(of) => What::Items(Rc::new(Items {
+                elements: all(self, &of.elements)?,
+            })),
             What::Keyword | What::Place(_) | What::Unknown => return Ok(start.clone()),
             What::Same(of) if is_finite(of, &[true]) => return Ok(start.clone()),
             _ => return Err(NO_KERNEL),

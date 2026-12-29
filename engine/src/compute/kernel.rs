@@ -33,6 +33,7 @@ use super::outside::{Image, Shape, Type};
 use super::pooled::{Elements, State};
 use super::port::{Reader, shows_events};
 use super::samples::Fed;
+use super::unrolled::Unrolled;
 use super::{Task, Walk, collections, operators, time};
 use crate::check::NON_FINITE;
 use crate::collection::Operation;
@@ -64,6 +65,8 @@ fn no_raster(args: &[Held]) -> Result<(), &'static str> {
 /// The compiler of a shader takes far longer for twice the steps than twice as long: that of Mesa
 /// needs some ten seconds for this many additions, and minutes for as many divisions of an `Int`.
 const MOST: usize = 1 << 12;
+/// The same for a sample, which no shader computes: enough for some fifty voices of a small synthesizer.
+pub(super) const MOST_IN_A_SAMPLE: usize = 1 << 14;
 /// How many parts the builder of a kernel looks at in all: expressions, and what a value is made of.
 /// Not every one of them has a step, such as a `String` in a record that no texel reads; so the steps
 /// alone hold neither its time nor its memory.
@@ -254,6 +257,8 @@ pub(super) struct Builder<'w, 't, 'a, 'r> {
     pub(super) round: usize,
     /// The loops that are being written, by their node.
     pub(super) making: BTreeMap<At, Making>,
+    /// In the kernel of a sample what waits for the bodies of elements, by its node.
+    pub(super) unrolled: BTreeMap<At, Unrolled>,
     /// The first values of loops, where an enum in them needs the payloads of cases that only a later
     /// round gives.
     pub(super) first: BTreeMap<At, Held>,
@@ -277,6 +282,8 @@ pub(super) struct Builder<'w, 't, 'a, 'r> {
     /// The expressions outside the delegate that are computed and that it reads, where it is a part of what may
     /// stand: with the steps and the rasters that each has made.
     seen: Vec<(Task, Range<usize>, Range<usize>)>,
+    /// How many steps and how many bodies it has at most.
+    pub(super) most: usize,
     /// How many parts it has looked at ([`MOST_PARTS`]).
     parts: usize,
     /// In how many lists without an element it stands with what it looks at ([`super::outside`]).
@@ -460,6 +467,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             }],
             round: 0,
             making: BTreeMap::new(),
+            unrolled: BTreeMap::new(),
             first: BTreeMap::new(),
             made: 0,
             outside: Vec::new(),
@@ -472,6 +480,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             readers: Vec::new(),
             missing: Vec::new(),
             seen: Vec::new(),
+            most: MOST,
             parts: 0,
             empty: 0,
             elements: None,
@@ -995,6 +1004,9 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         if let Some(making) = self.making.get(&at) {
             return making.waits.clone();
         }
+        if let Some(unrolled) = self.unrolled.get(&at) {
+            return unrolled.waits.clone();
+        }
         // What is handed on, and for a list whose elements are computed a loop that does.
         let handed_on = |nodes: &[usize]| -> Vec<At> {
             let lists = nodes.iter().filter(|&&k| {
@@ -1075,6 +1087,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             }
             Role::Select(args) => here(args),
             Role::Texel { raster, place, .. } => here(&[*raster, *place]),
+            Role::List(items) if self.fed.is_some() => here(items),
             Role::Operation { args, options, .. } => {
                 let options = options.iter().map(|&(_, value)| value);
                 here(&args.iter().copied().chain(options).collect::<Vec<_>>())
@@ -1230,6 +1243,12 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             };
             return self.looped(at, held).map(Some);
         }
+        if let Some(unrolled) = self.unrolled.remove(&at) {
+            let Some(held) = self.go_on_unrolled(at, unrolled)? else {
+                return Ok(None);
+            };
+            return self.looped(at, held).map(Some);
+        }
         if let Some(list) = node.checked_sub(walk.tree.nodes().len()) {
             let list = self.given((body, list));
             return self.all_elements(at, &list);
@@ -1372,12 +1391,25 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 self.with(made, self.steps_of_elements(body, parts))?
             }
             Role::Generic { of, args } => {
-                let elements = self.steps_of_elements(body, args);
+                let steps = match self.fed.is_some() {
+                    true => self.steps_of(body, args),
+                    false => self.steps_of_elements(body, args),
+                };
                 let args: Vec<Held> = args.iter().map(|&arg| self.given((body, arg))).collect();
                 let given = match (of, &args[..]) {
                     (Generic::OrElse, [option, otherwise]) => self.or_else(option, otherwise)?,
                     (Generic::Pair, _) => self.record(Names::of_a_pair(), args)?,
                     (Generic::IsNone, [option]) => self.is_of(option, NONE)?,
+                    (Generic::At(edge), [list, place]) if self.fed.is_some() => {
+                        let item = self.item_at(list, place, *edge)?;
+                        self.item_or_none(item)?
+                    }
+                    (Generic::First | Generic::Last, [list]) if self.fed.is_some() => {
+                        self.item_at_an_end(list, *of == Generic::Last)?
+                    }
+                    (Generic::Contains, [list, wanted]) if self.fed.is_some() => {
+                        self.is_an_item(list, wanted)?
+                    }
                     (Generic::At(edge), [list, place]) => {
                         match self.element_of(list, place, *edge)? {
                             Some((held, is_there)) => self.option_of(held, is_there)?,
@@ -1396,8 +1428,13 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                         None => return Err(NO_KERNEL),
                     },
                 };
-                self.with(given, elements)?
+                self.with(given, steps)?
             }
+            Role::List(items) if self.fed.is_some() => {
+                let items = items.iter().map(|&item| self.given((body, item)));
+                self.items(items.collect())?
+            }
+            Role::Empty(_) if self.fed.is_some() => self.items(Vec::new())?,
             Role::Is { value, case } => {
                 let value = self.given((body, *value));
                 let (_, case) = case.expect("the engine stops at a case that nobody knows");
@@ -1444,7 +1481,13 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             Role::Operation { of, args, options } => {
                 let args: Vec<Held> = args.iter().map(|&arg| self.given((body, arg))).collect();
                 let option = options.first().map(|&(_, value)| self.given((body, value)));
-                let Some(held) = self.operation(at, *of, &args, option)? else {
+                // No sample has an event, and those are counted in the ticks (PORT-05).
+                let is_a_list = !args.first().is_some_and(shows_events) || *of != Operation::Count;
+                let held = match self.fed.is_some() && is_a_list {
+                    true => self.operation_in_a_sample(at, *of, &args, option)?,
+                    false => self.operation(at, *of, &args, option)?,
+                };
+                let Some(held) = held else {
                     return Ok(None);
                 };
                 self.looped(at, held)?
@@ -1452,6 +1495,9 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             Role::ForEach { pairs, wrap, .. } => {
                 let nodes: Vec<usize> = pairs.iter().map(|&(_, list)| list).collect();
                 let lists: Vec<Held> = nodes.iter().map(|&k| self.given((body, k))).collect();
+                if self.fed.is_some() {
+                    return self.each_in_a_sample(at, &lists, *wrap);
+                }
                 let held = self.each_of(at, &lists, *wrap)?;
                 let also = self.steps_of(body, &nodes);
                 self.with(held, also)?
@@ -1679,6 +1725,19 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         self.case(names, case, vec![(SOME, vec![held]), (NONE, Vec::new())])
     }
 
+    /// The same in a sample; none where the list has no element.
+    pub(super) fn item_or_none(
+        &mut self,
+        item: Option<(Held, usize)>,
+    ) -> Result<Held, &'static str> {
+        if let Some((held, is_there)) = item {
+            return self.option_of(held, is_there);
+        }
+        let none = self.push(Step::Literal(number_of(NONE)))?;
+        let names = &self.walk.scoped.types[self.walk.scoped.option].names;
+        self.case(names, none, vec![(NONE, Vec::new())])
+    }
+
     /// What is in a `Some`, else the other value (LIB-45). Both are computed.
     fn or_else(&mut self, option: &Held, otherwise: &Held) -> Result<Held, &'static str> {
         let held = match &option.what {
@@ -1893,7 +1952,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
 
     /// The body of a function with these values of its parameters, and its number.
     pub(super) fn body(&mut self, of: Callee, given: Vec<Held>) -> Result<usize, &'static str> {
-        if self.bodies.len() >= MOST {
+        if self.bodies.len() >= self.most {
             return Err(self.too_large());
         }
         let params = self.walk.params(of.base).into_owned().into_iter();
@@ -2028,7 +2087,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
     pub(super) fn push(&mut self, step: Step) -> Result<usize, &'static str> {
         let round = &mut self.rounds[self.round];
         self.made = self.made.saturating_add(round.times);
-        if self.steps.len() >= MOST || self.made > MOST_MADE {
+        if self.steps.len() >= self.most || self.made > MOST_MADE {
             return Err(self.too_large());
         }
         round.order.push(self.steps.len());
