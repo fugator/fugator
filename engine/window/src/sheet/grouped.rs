@@ -36,7 +36,8 @@ impl Sheet {
         drawn.graph.calls_a_definition(node).then_some(node)
     }
 
-    /// Puts the nodes that are chosen into a definition. The call lies where they lay, and one types a name for it at once.
+    /// Puts the nodes that are chosen into a definition. The call lies where the last of them lay, and one types a
+    /// name for it at once.
     pub(super) fn groups(&mut self) {
         let (Some(nodes), Some(Ok(drawn))) = (self.goes(), &self.drawn) else {
             return;

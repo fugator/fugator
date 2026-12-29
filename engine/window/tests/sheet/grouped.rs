@@ -12,12 +12,12 @@ const PROGRAM: &str = "\
       c (tan b)]
   (+ a (halb c)))";
 
-/// With a key several nodes become a definition. A call of it lies where they lay, with a field in which one types the name,
-/// which the definition gets with it. One step back each takes that and the definition back.
+/// With a key several nodes become a definition. A call of it lies where the last of them lay, with a field in which one
+/// types the name, which the definition gets with it. One step back each takes that and the definition back.
 #[test]
 fn nodes_become_a_definition() {
     let mut desk = Desk::new("group", PROGRAM);
-    let (cos, plus) = (desk.table.node("cos"), desk.table.node("+"));
+    let (tan, sin) = (desk.table.node("tan"), desk.table.node("sin"));
     let at = desk.beside();
     desk.takes_all(&["cos", "tan"]);
     desk.table.frame(vec![Event::PointerMoved(at)]);
@@ -36,10 +36,11 @@ fn nodes_become_a_definition() {
     assert_eq!(desk.text(), grouped);
     let call = desk.table.node("group1");
     assert!(
-        (call.center_top() - cos.center_top()).length() < 60.0,
-        "{call:?} {cos:?}"
+        (call.center_top() - tan.center_top()).length() < 60.0,
+        "{call:?} {tan:?}"
     );
-    assert!((desk.table.node("+").min - plus.min).length() < 40.0);
+    // What has a name already stays where one sees it.
+    assert!((desk.table.node("sin").min - sin.min).length() < 5.0);
     desk.types("weich");
     desk.table.presses(Modifiers::NONE, Key::Enter);
     desk.table.settles();

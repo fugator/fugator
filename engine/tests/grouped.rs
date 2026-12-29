@@ -170,12 +170,7 @@ fn what_no_definition_can_do_is_refused() {
 /// What a program gives in some ticks, if it can be computed; none where a recursion does not end: that computes what it
 /// passes on before it asks whether it goes on.
 fn computed(text: &str) -> Option<Vec<Tick>> {
-    let all = std::panic::catch_unwind(|| run(&Program::new(text), &Recording::ticks(5)));
-    let Ok(all) = all else {
-        println!("PANIC\n{text}\n=====");
-        return None;
-    };
-    match all {
+    match run(&Program::new(text), &Recording::ticks(5)) {
         Outcome::Values { ticks, .. } => {
             let is_deep = |of: &Tick| of.lack.as_ref().is_some_and(|of| &*of.text == "depth");
             (!ticks.iter().any(is_deep)).then_some(ticks)
@@ -258,7 +253,7 @@ fn a_program_gives_the_same_afterwards() {
     let count = |of: fn(&Tried) -> usize| tried.iter().map(of).sum::<usize>();
     let (grouped, dissolved) = (count(|of| of.grouped), count(|of| of.dissolved));
     let wrong: Vec<&String> = tried.iter().flat_map(|of| &of.wrong).collect();
-    let some: Vec<&str> = wrong.iter().take(80).map(|of| &***of).collect();
+    let some: Vec<&str> = wrong.iter().take(8).map(|of| &***of).collect();
     assert!(
         wrong.is_empty(),
         "{} wrong, {grouped}, {dissolved}:\n{}",
