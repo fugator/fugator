@@ -91,6 +91,7 @@ impl Room {
         let (change, changes) = channel();
         let performance = Performance {
             size: SIZE,
+            keeps_up: false,
             ticks: Some(LONG),
             lines: &lines,
             writes: false,

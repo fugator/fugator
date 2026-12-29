@@ -37,6 +37,8 @@ pub(super) struct Leaves {
     since: usize,
     /// The version reads what cannot be said, so that nothing is said between two snapshots.
     says_nothing: bool,
+    /// From when to when the computer stood still before the ticks of which is said next what they read.
+    pub(super) stood: Option<[i128; 2]>,
     /// How the wall clock was set last, as that was said.
     clock: Option<Setting>,
     /// The names of the `Stored` into which something was saved not long ago, and before which tick of `show` it was there.
@@ -91,7 +93,8 @@ impl Leaves {
             return;
         }
         self.is_there(kept, k);
-        self.notes(host, session, kept, k);
+        let stood = self.stood.take();
+        self.notes(host, session, kept, (stood, k));
         if self.is_time(session, version, k) {
             self.snaps(host, (session, version), kept, k);
         }
@@ -136,7 +139,13 @@ impl Leaves {
     }
 
     /// Says what the islands have read since the last time, as long as all of that was said since the snapshot.
-    fn notes(&mut self, host: &mut dyn Host, session: &mut Session, kept: &Kept, k: u64) {
+    fn notes(
+        &mut self,
+        host: &mut dyn Host,
+        session: &mut Session,
+        kept: &Kept,
+        (stood, k): (Option<[i128; 2]>, u64),
+    ) {
         let post = &mut session.post;
         let Journal::Written(writes) = post.book.journal() else {
             return;
@@ -144,6 +153,7 @@ impl Leaves {
         let clock = post.clock.as_ref();
         let clock = clock.filter(|&now| self.clock.as_ref() != Some(now));
         let heading = Heading {
+            stood,
             k,
             clock: clock.cloned(),
             saved: kept.saved(kept.news.iter()),

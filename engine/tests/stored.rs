@@ -107,6 +107,7 @@ fn performed(
     let (change, changes) = channel();
     let performance = Performance {
         size: Size::Of(4, 2),
+        keeps_up: false,
         ticks: Some(ticks),
         lines: &lines,
         writes,

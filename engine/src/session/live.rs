@@ -4,12 +4,14 @@
 use std::collections::{BTreeMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::Duration;
 
 use super::beside::Beside;
 use super::leaves::Leaves;
 use super::left::{GoesOn, NOT_TOGETHER, UNKEPT};
 use super::{Given, Out, Running, Session, Ticked, Told, Version};
 use super::{again, swap};
+use crate::behind::{Says, Watch};
 use crate::compute::Ahead;
 use crate::desk::Source;
 use crate::device::{self, CAMERA_FILL, Declaration, Ports, Shows};
@@ -28,6 +30,9 @@ use crate::play::{
 use crate::scope::{Declared, Parts, Role, declared_name};
 use crate::source::Show;
 use crate::{Civil, Finding, Outcome, Place, Stopped};
+
+/// The units of show time in a microsecond.
+const MICRO: i128 = SECOND / 1_000_000;
 
 /// For how many seconds at most the host says at once what a microphone has heard.
 const LONGEST: u64 = 10;
@@ -426,7 +431,23 @@ fn plays<'s, 'v: 's, 'l: 's>(
     let (from, first) = (Clock::SHOW.first_from(begins), session.ticks_of_main());
     let mut done = from;
     let mut k = 0;
-    while let Some(come) = host.comes_in(k) {
+    let mut watch = Watch::default();
+    loop {
+        if let Some(times) = session.falls_behind(&version, from + k, host.is_late(k)) {
+            host.stood_still(k, &standstill(times));
+            leaves.stood = Some(times);
+            k = Clock::SHOW.first_from(times[1] + 1) - 1 - from;
+        }
+        for says in watch.goes_to(second_of(Clock::SHOW.due(from + k) - begins)) {
+            match says {
+                Says::Behind(of) => host.is_behind(of),
+                Says::KeepsUp(island) => host.is_behind_no_more(&island),
+            }
+        }
+        session.is_watched(&watch);
+        let Some(come) = host.comes_in(k) else {
+            break;
+        };
         let mut incoming = with_loaded(std::mem::take(&mut loaded), come);
         let [start, end] = [from + k, from + k + 1].map(|k| Clock::SHOW.due(k));
         let mut given = None;
@@ -438,9 +459,12 @@ fn plays<'s, 'v: 's, 'l: 's>(
             new.loaded.is_some()
         };
         if let Some(mut new) = waiting.take_if(|new| is_with_main && is_loaded(new)) {
-            if now > start {
-                // What was due before that belongs to the version before, and with it what has come in (LAG-12).
-                let come = std::mem::take(&mut incoming);
+            // What was due before that belongs to the version before, and with it what has come in (LAG-12).
+            if now > start || session.next_before(Some(now)).is_some() {
+                let come = match now > start {
+                    true => std::mem::take(&mut incoming),
+                    false => Vec::new(),
+                };
                 let judged = session.takes_in(&version, from + k, &come, takes);
                 tells_of_what_came(k, &come, judged, host);
                 session.listens(&version, [begins, now], &HashSet::new(), host);
@@ -456,13 +480,15 @@ fn plays<'s, 'v: 's, 'l: 's>(
                     host.drops(dropped);
                 }
                 session.tells_of_media(&version, k, host);
-                let out =
-                    version.goes_out(out.unwrap_or_default(), begins, Clock::SHOW.time(from + k));
+                let mut out = out.unwrap_or_default();
+                session.took(&version, &mut out, &mut watch);
+                let out = version.goes_out(out, begins, Clock::SHOW.time(from + k));
                 if !out.sent.is_empty() {
                     host.stands(false);
                 }
                 out.tell(host);
             }
+            session.leaves_out(now);
             // What still came of the file that a source of this name read before is none of its content, and what still
             // came from a device or that it is gone says nothing of the one that is opened anew in its place
             // (DEVICE-54).
@@ -494,7 +520,22 @@ fn plays<'s, 'v: 's, 'l: 's>(
                 .iter()
                 .filter(|of| !is_of_the_one_before(of))
                 .cloned();
-            let come = with_loaded(new.loaded.unwrap_or_default(), come.collect());
+            let come: Vec<Incoming> = come.collect();
+            let loaded = new.loaded.unwrap_or_default();
+            // It begins with the first tick of `show` that is its own, and what stands in its files is there from then on, also
+            // where the computer has stood still since. What else has come in comes later then.
+            let first_of_show = Clock::SHOW.first_from(now);
+            let come = match first_of_show < from + k && !loaded.is_empty() {
+                true => {
+                    let clock = |of: &&Incoming| matches!(of, Incoming::Clock(_));
+                    let clock = come.iter().filter(clock).cloned().collect();
+                    vec![
+                        (first_of_show, with_loaded(loaded, clock)),
+                        (from + k, come),
+                    ]
+                }
+                false => vec![(first_of_show.max(from + k), with_loaded(loaded, come))],
+            };
             let microphones = new.version.microphones().map(|(_, of)| of.name.as_str());
             let anew = microphones.filter(|name| is_opened_anew(name));
             let anew: HashSet<String> = anew.map(str::to_string).collect();
@@ -511,8 +552,14 @@ fn plays<'s, 'v: 's, 'l: 's>(
                     return Err(CAMERA_FILL);
                 }
                 let found = begins_with(&kept, &mut after, &mut new.version, host)?;
-                let first = Clock::SHOW.first_from(now);
-                let judged = after.takes_in(&new.version, first, &come, takes);
+                let judged = come
+                    .into_iter()
+                    .map(|(tick, come)| {
+                        let judged = after.takes_in(&new.version, tick, &come, takes);
+                        // A tick of `show` behind this one has not begun yet.
+                        ((tick - from).min(k), come, judged)
+                    })
+                    .collect::<Vec<_>>();
                 if now > start {
                     after.show.has_loaded();
                 }
@@ -528,10 +575,13 @@ fn plays<'s, 'v: 's, 'l: 's>(
                     host.changed(change, &new.findings);
                     host.opens(&new.version.peripherals());
                     tells_of_stored(found, host);
-                    tells_of_what_came(k, &come, judged, host);
+                    for (k, come, judged) in judged {
+                        tells_of_what_came(k, &come, judged, host);
+                    }
                     (session, given) = (after, Some(computed));
                     let before = std::mem::replace(&mut version, Arc::from(new.version));
                     gone = Some((before, new.ahead));
+                    watch.is_swapped(|island| session.running.iter().any(|of| of.name == island));
                     leaves.is_of(version.text);
                 }
                 Ok(None) => host.changed(Change::Loses, &new.findings),
@@ -586,7 +636,8 @@ fn plays<'s, 'v: 's, 'l: 's>(
         session.tells_of_media(&version, k, host);
         let lights = session.lights(&version, end - 1);
         host.shines(session.lights.falls(), &lights);
-        let out = out.unwrap_or_default();
+        let mut out = out.unwrap_or_default();
+        session.took(&version, &mut out, &mut watch);
         let at = Clock::SHOW.time(from + k);
         let out = version.goes_out(out, begins, at);
         // What a run says at first the next one says, too, until something of it stands there.
@@ -645,6 +696,11 @@ fn plays<'s, 'v: 's, 'l: 's>(
         leaves.ends(host, (&mut session, &version), &kept, done);
     }
     Ok(())
+}
+
+/// The number of the second of a performance in which this lies.
+fn second_of(time: i128) -> u64 {
+    u64::try_from(time / SECOND).unwrap_or_default()
 }
 
 /// What comes in with a tick in the order in which it is judged: a file can show times that the zone of the wall clock
@@ -706,7 +762,24 @@ fn begins_with(
     })
 }
 
+/// The line of a script that says so long a standstill of the computer (LAG-27).
+fn standstill([from, to]: [i128; 2]) -> String {
+    let micros = (to - from) / MICRO;
+    format!(":stands {}.{:06}", micros / 1_000_000, micros % 1_000_000)
+}
+
 impl Session {
+    /// The computer begins this tick of `show` so much later than it was due. Where an island leaves out ticks for that, the
+    /// computer has stood still from the one of these times to the other one.
+    fn falls_behind(&mut self, version: &Version<'_>, k: u64, late: Duration) -> Option<[i128; 2]> {
+        let from = Clock::SHOW.due(k);
+        if self.computer.forgets(from) {
+            self.keeps_up(version);
+        }
+        let times = [from, from + i128::try_from(late.as_micros()).ok()? * MICRO];
+        self.stands_still(version, times).then_some(times)
+    }
+
     /// Judges what has come in for this tick of `show` and lets the island take it.
     fn takes_in(
         &mut self,
@@ -857,6 +930,7 @@ impl Version<'_> {
             ticked,
             mut heard,
             sampled,
+            took: _,
         } = out;
         let sampled = sampled.into_iter().filter_map(|of| of.told(begins, at));
         heard.iter_mut().for_each(|(_, tick)| tick.at -= begins);

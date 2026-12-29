@@ -10,6 +10,7 @@ use egui::{
     Align, Color32, Context, CursorIcon, Event, Frame, Key, LayerId, Layout, Pos2, Rect, RichText,
     Sense, Ui, Vec2,
 };
+use fugator::behind::Behind;
 use fugator::command::{At, LOSS, Placed, Reason, Shown, State, Told};
 use fugator::movable::{Control, Movable};
 use fugator::picture::Picture;
@@ -74,6 +75,8 @@ pub struct Desk {
     refused: Option<String>,
     /// The islands that go on where they were when the program stopped.
     resumed: Vec<String>,
+    /// The islands that leave out ticks, and what there is to say of each.
+    behind: BTreeMap<String, Behind<At>>,
     /// The devices of the program that performs, and how it is with each.
     devices: Vec<(String, State)>,
     has_ended: bool,
@@ -273,6 +276,7 @@ impl Desk {
             kept: None,
             refused: None,
             resumed: Vec::new(),
+            behind: BTreeMap::new(),
             devices: Vec::new(),
             has_ended: false,
             latest: None,
@@ -378,6 +382,7 @@ impl Desk {
                 self.findings.clear();
                 self.devices.clear();
                 self.resumed.clear();
+                self.behind.clear();
                 (self.problem, self.kept, self.refused) = (None, None, None);
                 self.has_ended = false;
                 self.sheet.begins(project.clone());
@@ -429,6 +434,8 @@ impl Desk {
                 self.trouble(format!("the engine stops: {}", in_words(&reason)));
             }
             Told::Resumed { island } => self.resumed.push(island),
+            Told::Behind(of) => drop(self.behind.insert(of.island.clone(), of)),
+            Told::KeepsUp { island } => drop(self.behind.remove(&island)),
             Told::Device { name, state } => {
                 self.devices.retain(|(of, _)| *of != name);
                 if state != State::Closed {
@@ -646,6 +653,17 @@ impl Desk {
                 let says = format!("{}  {} line {}", of.code, called(&of.file), of.line);
                 if leads(says, colour, &of.file, ui) {
                     goes = Some((&of.file, of.line));
+                }
+            }
+            for of in self.behind.values() {
+                ui.colored_label(yellow, format!("behind  {}", of.says()));
+                if let Some((at, time)) = &of.dearest {
+                    let word = at.word.as_deref().unwrap_or("what stands");
+                    let time = time.as_secs_f64() * 1000.0;
+                    let says = format!("{word} in line {} takes longest: {time:.1} ms", at.line);
+                    if leads(says, yellow, &at.file, ui) {
+                        goes = Some((&at.file, at.line));
+                    }
                 }
             }
             if !self.resumed.is_empty() {

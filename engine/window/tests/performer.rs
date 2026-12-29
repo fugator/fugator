@@ -355,6 +355,7 @@ fn played(call: &Call, count: usize) -> Vec<Picture> {
     let (_lines, lines) = channel();
     let performance = command::Performance {
         size: call.size,
+        keeps_up: false,
         ticks: None,
         lines: &lines,
         writes: false,

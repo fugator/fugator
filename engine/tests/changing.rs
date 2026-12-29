@@ -678,6 +678,7 @@ fn performed_with(
     first.into_iter().for_each(|of| send.send(of).unwrap());
     let performance = Performance {
         size: fugator::Size::Unknown,
+        keeps_up: false,
         ticks: Some(LONG),
         lines: &lines,
         writes: false,
@@ -762,6 +763,7 @@ fn a_version_that_comes_too_late_is_told_of() {
     let (send, changes) = channel();
     let performance = Performance {
         size: fugator::Size::Unknown,
+        keeps_up: false,
         ticks: Some(3),
         lines: &lines,
         writes: false,

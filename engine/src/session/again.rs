@@ -16,6 +16,8 @@ use crate::port::Owner;
 
 /// What stands above the rows of a tick of `show`.
 pub(super) struct Heading {
+    /// From when to when the computer stood still before it.
+    pub(super) stood: Option<[i128; 2]>,
     /// The tick of `show` that comes next.
     pub(super) k: u64,
     /// How the wall clock is set, where that has changed.
@@ -23,7 +25,12 @@ pub(super) struct Heading {
     /// What was saved in the tick.
     pub(super) saved: Vec<Saved>,
 }
-in_bytes!(Heading { k, clock, saved });
+in_bytes!(Heading {
+    stood,
+    k,
+    clock,
+    saved
+});
 
 impl Heading {
     /// It and what has been written since the last time; or why nothing of that can be said.
@@ -63,7 +70,12 @@ impl Version<'_> {
         let computer = Computer::with_display(display.clone());
         let mut session = Session::begin(self, run, at, true, &computer).ok()?;
         session.takes_up(rests)?;
-        let Session { running, post, .. } = &mut session;
+        let Session {
+            running,
+            post,
+            computer,
+            ..
+        } = &mut session;
         *post.book.journal() = Journal::Read(Reads::default());
         post.clock = clock;
         let mut lights = Lights::default();
@@ -71,6 +83,12 @@ impl Version<'_> {
         for tick in journal {
             let mut from = self.reads(tick);
             let heading = Heading::takes(&mut from)?;
+            if let Some(times) = heading.stood {
+                computer.stood(times);
+                let islands = running.iter_mut().filter(|island| island.resumed);
+                islands.for_each(|island| island.keeps_up(self, computer));
+                next = Clock::SHOW.first_from(times[1] + 1) - 1;
+            }
             // What stands behind a tick that is missing does not follow.
             if heading.k != next + 1 {
                 break;

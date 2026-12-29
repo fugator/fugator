@@ -6,6 +6,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
 use crate::audio::{Microphones, Speakers};
+use crate::behind::{Behind, in_ms};
 use crate::camera::Cameras;
 use crate::disk::Disk;
 use crate::dmx::Levels;
@@ -101,15 +102,19 @@ impl From<&str> for Reason {
 impl Reason {
     /// A reason that the engine gives, with its place in a file of the project.
     fn of(project: &Project, says: &str, at: Option<&Place>) -> Reason {
-        let at = at.map(|Place { word, line }| {
-            let (file, line) = project.place(*line);
-            At {
-                word: word.clone(),
-                file: file.name.clone(),
-                line,
-            }
-        });
+        let at = at.map(|at| At::of(project, at));
         Reason { at, ..says.into() }
+    }
+}
+
+impl At {
+    fn of(project: &Project, at: &Place) -> At {
+        let (file, line) = project.place(at.line);
+        At {
+            word: at.word.clone(),
+            file: file.name.clone(),
+            line,
+        }
     }
 }
 
@@ -409,6 +414,10 @@ fn placed(project: &Project, findings: &[Finding]) -> Vec<Placed> {
 pub struct Performance<'r> {
     /// How large the picture of the program is.
     pub size: Size,
+    /// Whether it keeps up with the time where the computer does not: then its islands leave out ticks that have been due for
+    /// too long (LAG-02, LAG-08), as a show must. Else it computes each of them, however late: what it gives then depends on
+    /// no computer.
+    pub keeps_up: bool,
     /// After how many ticks it ends; without them it goes on until someone ends it.
     pub ticks: Option<usize>,
     /// The lines that come in, and what comes in and is no text, as far as it can be shown. When no
@@ -464,6 +473,11 @@ pub enum Told {
     /// What a device delivered in this tick of `show`, that it went or came back, how the clock of the computer stood, or
     /// that a picture was not there yet when a tick read it, as [`Told::Took`] says it of a line.
     Heard { at: u64, after: usize, line: String },
+    /// In each of the last three seconds this island has left out ticks, as the computer does not keep up with it; once
+    /// more after a minute in which that goes on (LAG-32).
+    Behind(Behind<At>),
+    /// For a minute the island of this name, which was behind, has left out none.
+    KeepsUp { island: String },
     /// The program takes nothing of a message for a device, for this reason. Of each address this is told once.
     Missed {
         device: String,
@@ -1008,6 +1022,28 @@ impl Host for Stage<'_, '_, '_, '_> {
         self.disk.uses(&sources);
     }
 
+    fn is_late(&mut self, k: u64) -> Duration {
+        match self.performance.keeps_up {
+            true => self.since(begins_at(k)),
+            false => Duration::ZERO,
+        }
+    }
+
+    fn stood_still(&mut self, k: u64, line: &str) {
+        let (at, after, line) = (k, self.ticks, line.to_string());
+        let _ = self.tell(Told::Heard { at, after, line });
+    }
+
+    fn is_behind(&mut self, of: Behind) {
+        let of = of.placed(|at| At::of(self.project, &at));
+        let _ = self.tell(Told::Behind(of));
+    }
+
+    fn is_behind_no_more(&mut self, island: &str) {
+        let island = island.to_string();
+        let _ = self.tell(Told::KeepsUp { island });
+    }
+
     fn comes_in(&mut self, k: u64) -> Option<Vec<Incoming>> {
         // The last tick of `main` ends as in a rehearsal: when the next one would begin.
         let is_over = |ticks| self.ticks >= ticks && begins_at(k) >= self.lies[1];
@@ -1423,7 +1459,10 @@ impl Told {
     /// which it was, `found` with the name of a `Stored` and the `file` in which a run before has left it something,
     /// `resumed` with the name of an island that goes on where it was, `left` with the same where no `Stored` of the program has the name,
     /// `refused` with its `reason`, the name of a `device` with how it is `open`, with the reason why it
-    /// is `gone`, or `closed`, what was `heard` of one, as `took`, and `missed` with the message that nothing was taken of and the
+    /// is `gone`, or `closed`, what was `heard` of one, as `took`, `behind` with the name of an island that leaves out ticks, how
+    /// many it `computes` `of` how many `a_second`, how many milliseconds one `takes` and `has`, `where` the program takes the
+    /// `longest` and for how many of them, `waits_for` with the island that computes longest and how much of each second it
+    /// takes, and `since_swap`, `keeps_up` with the name of one that leaves out none any more, `missed` with the message that nothing was taken of and the
     /// `reason`, `lost` with the name of what can no longer be written, the number of the last tick in it and the
     /// `reason`, the number of a `tick` with what it gives, `swapped` with the number of the first tick of another
     /// version, or `kept` with the reason why the old one goes on, each beside the `findings` of the new one, and `stops`. How `late` a tick was stands
@@ -1472,6 +1511,30 @@ impl Told {
                 ("at", number((*at).into())),
                 ("after", number(*after as u128)),
             ],
+            Told::Behind(of) => {
+                let ms = |time| Json::Number(in_ms(time));
+                let mut entries = vec![
+                    ("behind", of.island.as_str().into()),
+                    ("computes", Json::Int(of.computes.into())),
+                    ("of", Json::Int(of.of.into())),
+                    ("a_second", of.beat.called().into()),
+                    ("takes", ms(of.takes)),
+                    ("has", ms(of.has)),
+                ];
+                if let Some((at, time)) = &of.dearest {
+                    entries.extend([("where", at.json()), ("longest", ms(*time))]);
+                }
+                if let Some((island, time)) = &of.waits_for {
+                    entries.push(("waits_for", island.as_str().into()));
+                    entries.push(("which_takes", ms(*time)));
+                }
+                let swap = of
+                    .since_swap
+                    .map(|swap| ("since_swap", number(swap.into())));
+                entries.extend(swap);
+                entries
+            }
+            Told::KeepsUp { island } => vec![("keeps_up", island.as_str().into())],
             Told::Missed {
                 device,
                 message,

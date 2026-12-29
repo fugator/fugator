@@ -1363,6 +1363,7 @@ fn performed_as(
     changes.into_iter().for_each(|of| change.send(of).unwrap());
     let performance = Performance {
         size: Size::Unknown,
+        keeps_up: false,
         ticks: Some(if is_read { ticks + LONG } else { ticks }),
         lines: &lines,
         writes: false,
@@ -1399,6 +1400,7 @@ fn performed_once_told(text: &str, ticks: usize) -> Vec<Told> {
     let (send, lines) = channel();
     let performance = Performance {
         size: Size::Unknown,
+        keeps_up: false,
         ticks: Some(ticks + LONG),
         lines: &lines,
         writes: false,
@@ -1431,6 +1433,7 @@ fn a_line_ends_the_performance() {
     let (send, lines) = channel();
     let performance = Performance {
         size: Size::Unknown,
+        keeps_up: false,
         ticks: None,
         lines: &lines,
         writes: false,

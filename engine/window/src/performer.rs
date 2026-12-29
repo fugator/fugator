@@ -293,6 +293,7 @@ impl Stage {
         let mut record = record.map(|to| Record::of(project, &to)).transpose()?;
         let performance = Performance {
             size: self.call.size,
+            keeps_up: true,
             ticks: None,
             lines: &self.lines,
             writes: true,

@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 use std::sync::Arc;
 
+use crate::behind::Costs;
 use crate::bytes::in_bytes;
 use crate::carried;
 use crate::check;
@@ -1298,6 +1299,8 @@ pub(crate) struct Turn<'r> {
     pub(crate) elements: &'r [Option<Declared>],
     pub(crate) post: &'r mut Post,
     pub(crate) by: By<'r>,
+    /// What each expression takes, where someone wants to know that.
+    pub(crate) costs: Option<Costs>,
 }
 
 /// What a reader finds.
@@ -1336,6 +1339,7 @@ impl<'r> Turn<'r> {
             elements: &[],
             post,
             by: By::Cpu(Blocks::NONE),
+            costs: None,
         }
     }
 }

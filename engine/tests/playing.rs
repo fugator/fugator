@@ -403,6 +403,7 @@ fn performed(
     }
     let performance = Performance {
         size: SIZE,
+        keeps_up: false,
         ticks: Some(ticks),
         lines: &receive,
         writes: false,
@@ -581,6 +582,7 @@ fn a_performance_ends_with_a_problem() {
     send.send(Ok("nothing".to_string())).unwrap();
     let performance = Performance {
         size: SIZE,
+        keeps_up: false,
         ticks: Some(3),
         lines: &lines,
         writes: false,

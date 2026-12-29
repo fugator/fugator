@@ -392,6 +392,7 @@ impl Folder {
         let (change, changes) = channel();
         let performance = Performance {
             size: SIZE,
+            keeps_up: false,
             ticks: Some(ticks),
             lines: &lines,
             writes: false,
@@ -614,6 +615,7 @@ fn a_file_that_no_one_can_read_is_told() {
                 let (_send, lines) = channel();
                 let performance = Performance {
                     size: SIZE,
+                    keeps_up: false,
                     ticks: Some(2),
                     lines: &lines,
                     writes: false,

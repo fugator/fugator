@@ -199,19 +199,23 @@ impl Clock {
 
     fn next_behind(&self, pace: &Pace, mut k: u64) -> u64 {
         loop {
-            let Moment { begins, due } = self.moment(k);
-            if begins - due <= pace.catchup {
-                return k;
-            }
-            // Nobody knows yet of a change that comes later.
-            let last = self.last_change(|of| of.known <= begins).after(begins) - 1;
-            let last = last - last % self.block;
-            let to = last.min(self.first_from(begins - pace.catchup));
-            if to <= k {
+            let to = self.catches_up(k, self.moment(k).begins, pace.catchup);
+            if to == k {
                 return k;
             }
             k = to;
         }
+    }
+
+    /// The first tick from `k` on that is not left out where the island computes again at this time.
+    pub(crate) fn catches_up(&self, k: u64, now: i128, catchup: i128) -> u64 {
+        if now - self.due(k) <= catchup {
+            return k;
+        }
+        // Nobody knows yet of a change that comes later.
+        let last = self.last_change(|of| of.known <= now).after(now) - 1;
+        let last = last - last % self.block;
+        last.min(self.first_from(now - catchup)).max(k)
     }
 
     /// The first of the ticks right before tick `k` that the island leaves out; `k` itself where there is none. Only for a
@@ -429,6 +433,11 @@ impl Pulse {
         &self.clock
     }
 
+    /// The same island as the computer keeps up with it now.
+    pub(crate) fn goes_on(&mut self, clock: Clock) {
+        *self = Pulse::new(clock, self.begun);
+    }
+
     pub(crate) fn begun(&self) -> u64 {
         self.begun
     }
@@ -446,6 +455,11 @@ impl Pulse {
     /// When the next tick is due that the island has neither computed nor left out.
     pub(crate) fn is_due(&self) -> i128 {
         self.clock.due(self.begun)
+    }
+
+    /// Whether the island leaves out a tick where it computes again at this time.
+    pub(crate) fn would_leave_out(&self, now: i128, catchup: i128) -> bool {
+        self.clock.catches_up(self.next, now, catchup) != self.next
     }
 
     /// From now on so many ticks have begun or are left out.

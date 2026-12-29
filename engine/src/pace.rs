@@ -34,6 +34,10 @@ pub(crate) enum Host {
 /// every clock.
 const LONGEST: i128 = i64::MAX as i128;
 
+/// For so long a standstill makes a difference to which tick reads what has been sent: longer than the slowest clock takes
+/// from one tick to the next for which a run keeps what a version to come could read.
+const RECENT: i128 = 2 * SECOND;
+
 /// The words by which a line of a script says something of the computer.
 const STANDS: &str = ":stands";
 const SHOWS: &str = ":shows";
@@ -207,6 +211,22 @@ impl Computer {
     /// The clock of `show` as the computer keeps up with it.
     pub(crate) fn clock_of_show(&self) -> Clock {
         self.clock("show", &Clock::SHOW, CATCHUP)
+    }
+
+    /// From the first of these times to the second one it has computed nothing, as someone has measured who plays.
+    pub(crate) fn stood(&mut self, [from, to]: [i128; 2]) {
+        Rc::make_mut(&mut self.says).push(Host::Stands(None, from, to));
+    }
+
+    /// Lets go of the times in which it stood still so long ago that no tick to come is compared with them, and says whether
+    /// there were any.
+    pub(crate) fn forgets(&mut self, now: i128) -> bool {
+        let is_old = |of: &Host| matches!(of, Host::Stands(.., to) if *to < now - RECENT);
+        let is_any = self.says.iter().any(is_old);
+        if is_any {
+            Rc::make_mut(&mut self.says).retain(|of| !is_old(of));
+        }
+        is_any
     }
 
     /// Whether this time lies within a standstill, neither at its begin nor at its end.
