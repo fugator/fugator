@@ -423,8 +423,8 @@ impl<'t, 'a> Meanings<'t, 'a> {
             }
             "reset-when" | "every-when" | "when" | "hold-when" | "every" => self.body(children, 2),
             "frame" => self.body(children, 1),
-            "control" | "fired?" | "stored" | "Save" | "file" | "audio" | "ended?" | "duration"
-            | "ok?" | "ready?" | "age" | "track" | "playhead" | "passed?" => {
+            "control" | "fired?" | "stored" | "Save" | "file" | "model" | "audio" | "ended?"
+            | "duration" | "ok?" | "ready?" | "age" | "track" | "playhead" | "passed?" => {
                 self.words(&children[1..], 1);
             }
             "port" => self.words(&children[1..], 2),

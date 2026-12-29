@@ -238,7 +238,7 @@ impl<'t> Walk<'t, '_, '_> {
                     self.turn.post.asked.borrow_mut().insert(of);
                 }
                 figure::data(stands, &self.scoped.types).pick(&vec![0; lanes])
-            },
+            }
             Look::File => unreachable!("it is read like a port"),
         };
         Ok(Column::new(data, active))

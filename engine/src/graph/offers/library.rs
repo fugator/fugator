@@ -255,7 +255,7 @@ pub(super) const LEFT_OUT: [(&str, &str); 7] = [
     (
         "a type, which a node cannot be",
         "Vec2 Vec3 IVec2 IVec3 Color Hit Pose Quat Pair Map StrokeId ShowTime Duration Anim WallTime Date \
-         TimeOfDay Weekday Layout Audio Stereo Option Result",
+         TimeOfDay Weekday Layout Audio Stereo Option Result Joint Motion Part Corner",
     ),
     (
         "a value that one writes",
@@ -274,12 +274,12 @@ pub(super) const LEFT_OUT: [(&str, &str); 7] = [
     (
         "a definition or a declaration",
         "module use defop defrecord defenum definterface instance defisland derive Tracker Control Trigger Pen \
-         Stored Font Image Images Video Sound Timeline File Folder CsvLog OscIn Serial AudioIn MidiIn Gpio \
+         Stored Font Image Images Video Sound Model Timeline File Folder CsvLog OscIn Serial AudioIn MidiIn Gpio \
          Keyboard Touch AudioOut DmxOut OscOut MidiOut Venue Cues Presets Bindings",
     ),
     (
         "it reads a declaration of the program, which its name says",
-        "port control fired? stored texture audio duration ended? track playhead passed? file ok? ready? age",
+        "port control fired? stored texture audio duration ended? track playhead passed? file model ok? ready? age",
     ),
     (
         "it stands for something else, or the engine does not know it yet",

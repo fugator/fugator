@@ -11,9 +11,9 @@ use std::fmt::{self, Debug, Formatter};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use crate::figure::Figure;
 use crate::Value;
 use crate::column::{Away, Data, Extent, Raster};
+use crate::figure::Figure;
 use crate::half::{floats, from_bits, nearest};
 use crate::island::SECOND;
 use crate::kernel::Channel;
@@ -588,6 +588,8 @@ pub struct Medium {
     /// What a font was read as.
     face: Option<Face>,
     figure: Option<Arc<Figure>>,
+    /// What a line says of the figure, written when it is read, as that can take longer than a tick.
+    of_the_figure: Option<Arc<str>>,
 }
 
 impl PartialEq for Medium {
@@ -620,6 +622,7 @@ impl Medium {
             inside: None,
             face: None,
             figure: None,
+            of_the_figure: None,
         }
     }
 
@@ -701,6 +704,7 @@ impl Medium {
     /// A figure out of a model file.
     pub fn figure(figure: Arc<Figure>) -> Medium {
         Medium {
+            of_the_figure: Some(figure.line().into()),
             figure: Some(figure),
             ..Medium::new("Model")
         }
@@ -773,6 +777,9 @@ impl Medium {
 
     /// What a line of a script says of it, such as `(Image :size 4 2)`.
     pub(crate) fn line(&self) -> String {
+        if let Some(line) = &self.of_the_figure {
+            return line.to_string();
+        }
         let mut line = format!("({}", self.kind);
         if self.kind == "Video" {
             line += &format!(" :fps {}", in_decimals(self.rate));

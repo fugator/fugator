@@ -9,7 +9,9 @@ use fugator::media::Lies;
 
 use super::json::{count, items, number, numbers};
 use super::solid::{self, Matrix, Stands};
-use super::{FORWARD, Knot, MOST, Material, Moves, Named, Net, Scene, beside, faceted, pulled};
+use super::{
+    FORWARD, Knot, MOST, Material, Moves, Named, Net, Path, Scene, beside, faceted, pulled,
+};
 
 /// What a file may need so that it is read. What it only uses may be left out by whoever does not know it.
 const KNOWN: [&str; 4] = [
@@ -46,12 +48,19 @@ pub(super) fn read(bytes: &[u8], lies: &dyn Lies) -> Result<Scene<'static>, Stri
     let json = std::str::from_utf8(json).ok().and_then(Json::read);
     let json = json.ok_or("its JSON cannot be read")?;
     let version = json.get("asset").and_then(|asset| asset.get("version"));
-    if !version.and_then(Json::text).is_some_and(|of| of.starts_with("2.")) {
+    if !version
+        .and_then(Json::text)
+        .is_some_and(|of| of.starts_with("2."))
+    {
         return Err("it is no glTF of version 2".to_string());
     }
-    let needed = items(&json, "extensionsRequired").iter().filter_map(Json::text);
+    let needed = items(&json, "extensionsRequired")
+        .iter()
+        .filter_map(Json::text);
     if let Some(unknown) = needed.into_iter().find(|name| !KNOWN.contains(name)) {
-        return Err(format!("it needs the extension {unknown}, which is not read"));
+        return Err(format!(
+            "it needs the extension {unknown}, which is not read"
+        ));
     }
     let mut whole = Whole {
         json,
@@ -258,7 +267,14 @@ impl Whole<'_> {
     }
 
     /// So many elements of so many numbers each out of a view.
-    fn elements(&self, of: &Json, view: &Json, many: usize, each: usize, kind: usize) -> Option<Vec<f64>> {
+    fn elements(
+        &self,
+        of: &Json,
+        view: &Json,
+        many: usize,
+        each: usize,
+        kind: usize,
+    ) -> Option<Vec<f64>> {
         let (bytes, stride) = self.view(view)?;
         let begin = of.get("byteOffset").map_or(Some(0), count)?;
         let wide = match kind {
@@ -273,7 +289,10 @@ impl Whole<'_> {
         let mut numbers = Vec::with_capacity(many * each);
         for k in 0..many {
             let begin = begin.checked_add(k.checked_mul(stride)?)?;
-            for number in bytes.get(begin..begin.checked_add(long)?)?.chunks_exact(wide) {
+            for number in bytes
+                .get(begin..begin.checked_add(long)?)?
+                .chunks_exact(wide)
+            {
                 let (number, most) = match (kind, number) {
                     (BYTE, &[a]) => (f64::from(a as i8), 127.0),
                     (UNSIGNED_BYTE, &[a]) => (f64::from(a), 255.0),
@@ -286,7 +305,11 @@ impl Whole<'_> {
                     _ => return None,
                 };
                 let is_shared = is_shared && kind != FLOAT;
-                numbers.push(if is_shared { (number / most).max(-1.0) } else { number });
+                numbers.push(if is_shared {
+                    (number / most).max(-1.0)
+                } else {
+                    number
+                });
             }
         }
         Some(numbers)
@@ -343,7 +366,11 @@ impl Whole<'_> {
         };
         let missing = || "a node that it names is missing".to_string();
         let top = scene.map_or(Some(Vec::new()), |scene| named(scene, "nodes"));
-        let mut waits: Vec<_> = top.ok_or_else(missing)?.into_iter().map(|node| (node, None)).collect();
+        let mut waits: Vec<_> = top
+            .ok_or_else(missing)?
+            .into_iter()
+            .map(|node| (node, None))
+            .collect();
         while let Some((node, parent)) = waits.pop() {
             let place = places.get_mut(node).ok_or_else(missing)?;
             if place.is_some() {
@@ -356,7 +383,10 @@ impl Whole<'_> {
         }
         let (motions, grows) = self.motions(&places)?;
         let knots = order.iter().map(|&(node, parent)| {
-            let name = nodes[node].get("name").and_then(Json::text).unwrap_or_default();
+            let name = nodes[node]
+                .get("name")
+                .and_then(Json::text)
+                .unwrap_or_default();
             Some(Knot {
                 name: name.to_string(),
                 parent,
@@ -379,14 +409,21 @@ impl Whole<'_> {
             knots: knots.ok_or("a node in it stands nowhere")?,
             motions,
             nets,
-            materials: self.of("materials").iter().map(|of| self.material(of)).collect(),
+            materials: self
+                .of("materials")
+                .iter()
+                .map(|of| self.material(of))
+                .collect(),
             pictures: self.pictures(),
             missed: Vec::new(),
         })
     }
 
     /// The motions, and for each node whether one of them changes how large it is.
-    fn motions(&self, places: &[Option<usize>]) -> Result<(Vec<Moves<'static>>, Vec<bool>), String> {
+    fn motions(
+        &self,
+        places: &[Option<usize>],
+    ) -> Result<(Vec<Moves<'static>>, Vec<bool>), String> {
         let mut grows = vec![false; places.len()];
         let mut motions = Vec::new();
         for animation in self.of("animations") {
@@ -451,9 +488,12 @@ impl Whole<'_> {
                     }),
                     scales: scales.as_ref().map_or(rest.scales, |of| of.at(time)),
                 };
-                (knot, Box::new(at) as Box<dyn Fn(f64) -> Stands>)
+                (knot, Box::new(at) as Path<'static>)
             });
-            let name = animation.get("name").and_then(Json::text).unwrap_or_default();
+            let name = animation
+                .get("name")
+                .and_then(Json::text)
+                .unwrap_or_default();
             motions.push(Moves {
                 name: name.to_string(),
                 span,
@@ -474,10 +514,19 @@ impl Whole<'_> {
         rests.into()
     }
 
-    fn net(&self, node: &Json, mesh: &Json, knot: usize, places: &[Option<usize>]) -> Result<Net, String> {
+    fn net(
+        &self,
+        node: &Json,
+        mesh: &Json,
+        knot: usize,
+        places: &[Option<usize>],
+    ) -> Result<Net, String> {
         let mesh = count(mesh).and_then(|mesh| self.of("meshes").get(mesh));
         let mesh = mesh.ok_or("a mesh that it names is missing")?;
-        let skin = node.get("skin").map(|skin| self.skin(skin, places)).transpose()?;
+        let skin = node
+            .get("skin")
+            .map(|skin| self.skin(skin, places))
+            .transpose()?;
         let mut triangles = Vec::new();
         for primitive in items(mesh, "primitives") {
             self.adds(primitive, skin.as_deref(), knot, &mut triangles)?;
@@ -493,7 +542,10 @@ impl Whole<'_> {
     fn skin(&self, skin: &Json, places: &[Option<usize>]) -> Result<Vec<(usize, Matrix)>, String> {
         let skin = count(skin).and_then(|skin| self.of("skins").get(skin));
         let skin = skin.ok_or("a skin that it names is missing")?;
-        let binds = skin.get("inverseBindMatrices").map(|binds| self.column(binds)).transpose()?;
+        let binds = skin
+            .get("inverseBindMatrices")
+            .map(|binds| self.column(binds))
+            .transpose()?;
         let joints = items(skin, "joints").iter().enumerate().map(|(k, joint)| {
             let place = count(joint).and_then(|joint| places.get(joint).copied().flatten());
             let place = place.ok_or("a joint that its skin names is missing")?;
@@ -516,7 +568,7 @@ impl Whole<'_> {
     ) -> Result<(), String> {
         let mode = primitive.get("mode").map_or(Some(TRIANGLES), count);
         let Some(mode @ TRIANGLES..=FAN) = mode else {
-            return Ok(());                                              // points and lines have no area
+            return Ok(()); // points and lines have no area
         };
         let attributes = primitive.get("attributes").ok_or(BROKEN)?;
         let column = |name: &str| attributes.get(name).map(|of| self.column(of)).transpose();
@@ -530,7 +582,10 @@ impl Whole<'_> {
         let uvs = column(&format!("TEXCOORD_{}", shows.set))?;
         let mut pulls = Vec::new();
         for k in 0.. {
-            let (joints, weights) = (column(&format!("JOINTS_{k}"))?, column(&format!("WEIGHTS_{k}"))?);
+            let (joints, weights) = (
+                column(&format!("JOINTS_{k}"))?,
+                column(&format!("WEIGHTS_{k}"))?,
+            );
             let (Some(joints), Some(weights), Some(_)) = (joints, weights, skin) else {
                 break;
             };
@@ -565,7 +620,12 @@ impl Whole<'_> {
             })
         };
         let places: Vec<usize> = match primitive.get("indices") {
-            Some(indices) => self.column(indices)?.numbers.iter().map(|&k| k as usize).collect(),
+            Some(indices) => self
+                .column(indices)?
+                .numbers
+                .iter()
+                .map(|&k| k as usize)
+                .collect(),
             None => (0..positions.len()).collect(),
         };
         let corners: Option<Vec<Corner>> = (0..positions.len()).map(corner).collect();
@@ -597,7 +657,9 @@ impl Whole<'_> {
 
     /// The colours of a material, and what else its picture says.
     fn colours(&self, material: usize) -> Option<&Json> {
-        self.of("materials").get(material)?.get("pbrMetallicRoughness")
+        self.of("materials")
+            .get(material)?
+            .get("pbrMetallicRoughness")
     }
 
     fn shows(&self, material: Option<usize>) -> Shows {
@@ -623,7 +685,9 @@ impl Whole<'_> {
         let texture = colours.and_then(|of| count(of.get("baseColorTexture")?.get("index")?));
         let texture = texture.and_then(|of| self.of("textures").get(of));
         let picture = texture.and_then(|of| {
-            let as_webp = of.get("extensions").and_then(|of| of.get(WEBP)?.get("source"));
+            let as_webp = of
+                .get("extensions")
+                .and_then(|of| of.get(WEBP)?.get("source"));
             count(as_webp.or(of.get("source"))?)
         });
         Material {
@@ -687,7 +751,10 @@ mod tests {
     fn reads_what_stands_in_a_name() {
         assert_eq!(unescaped("fell%20neu%C3%A4.png"), "fell neuä.png");
         assert_eq!(unescaped("100%.png%2"), "100%.png%2");
-        assert_eq!(data("data:image/png;base64,AAEC/w=="), Some(vec![0, 1, 2, 255]));
+        assert_eq!(
+            data("data:image/png;base64,AAEC/w=="),
+            Some(vec![0, 1, 2, 255])
+        );
         assert_eq!(data("data:;base64,"), Some(Vec::new()));
         assert_eq!(data("data:image/png,AAEC"), None);
         assert_eq!(data("data:;base64,A*"), None);

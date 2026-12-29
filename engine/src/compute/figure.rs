@@ -61,30 +61,58 @@ fn of_a_figure(figure: &Figure) -> Data {
         many => motion.poses.len() / many,
     });
     let postures: Vec<usize> = postures.collect();
-    let all: Vec<Lie> = motions.iter().flat_map(|motion| motion.poses.iter().copied()).collect();
+    let all: Vec<Lie> = motions
+        .iter()
+        .flat_map(|motion| motion.poses.iter().copied())
+        .collect();
     let each = std::iter::repeat_n(joints.len(), postures.iter().sum());
     let of_motions = vec![
-        Data::String(motions.iter().map(|motion| motion.name.as_str().into()).collect()),
+        Data::String(
+            motions
+                .iter()
+                .map(|motion| motion.name.as_str().into())
+                .collect(),
+        ),
         Data::Duration(vec![(SECOND / 60) as i64; motions.len()]),
-        Data::List(Lists::of_lengths(postures, Data::List(Lists::of_lengths(each, poses(&all))))),
+        Data::List(Lists::of_lengths(
+            postures,
+            Data::List(Lists::of_lengths(each, poses(&all))),
+        )),
     ];
-    let corners: Vec<Corner> = parts.iter().flat_map(|part| part.corners.iter().copied()).collect();
-    let binds: Vec<Lie> = parts.iter().flat_map(|part| part.bind.iter().copied()).collect();
+    let corners: Vec<Corner> = parts
+        .iter()
+        .flat_map(|part| part.corners.iter().copied())
+        .collect();
+    let binds: Vec<Lie> = parts
+        .iter()
+        .flat_map(|part| part.bind.iter().copied())
+        .collect();
     let lengths = parts.iter().map(|part| part.corners.len());
     let meshes = Data::List(Lists::of_lengths(lengths, of_corners(&corners)));
     let of_parts = vec![
         Data::geometry(Geometry::Mesh, meshes, parts.len()),
-        Data::List(Lists::of_lengths(parts.iter().map(|part| part.bind.len()), poses(&binds))),
+        Data::List(Lists::of_lengths(
+            parts.iter().map(|part| part.bind.len()),
+            poses(&binds),
+        )),
         vectors(Vector::COLOR, parts, |part| part.color),
         Data::Int(row(parts, |part| part.image)),
     ];
-    let images = images.iter().map(|image| Raster::new(Extent::of(&image.size()), Rc::new(image.data(false))));
+    let images = images
+        .iter()
+        .map(|image| Raster::new(Extent::of(&image.size()), Rc::new(image.data(false))));
     let list = |of: Data, many| Data::List(Lists::of_lengths([many], of));
     record(
         Figured::Model,
         vec![
-            list(record(Figured::Joint, of_joints, joints.len()), joints.len()),
-            list(record(Figured::Motion, of_motions, motions.len()), motions.len()),
+            list(
+                record(Figured::Joint, of_joints, joints.len()),
+                joints.len(),
+            ),
+            list(
+                record(Figured::Motion, of_motions, motions.len()),
+                motions.len(),
+            ),
             list(record(Figured::Part, of_parts, parts.len()), parts.len()),
             list(Data::Raster(images.collect()), figure.images.len()),
         ],

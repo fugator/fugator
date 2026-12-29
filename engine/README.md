@@ -9,7 +9,7 @@ value, no effect and no finding the model does not give. Beside it, [gpu/](gpu/R
 on the GPU what this part already computes on the CPU
 ([ADR-0119](../docs/decisions/ADR-0119.md)): so far the texels of a raster and the elements of a pool.
 [window/](window/README.md) shows a program that performs in a window, with its Controls and triggers
-([ADR-0153](../docs/decisions/ADR-0153.md)). [media/](media/README.md) reads the pictures, films, sounds and fonts of a
+([ADR-0153](../docs/decisions/ADR-0153.md)). [media/](media/README.md) reads the pictures, films, sounds, fonts and models of a
 program that plays, and plays its sound ([ADR-0160](../docs/decisions/ADR-0160.md)).
 [package/](package/README.md) makes a folder of it that starts on Windows with a double click.
 
@@ -242,7 +242,9 @@ the number k; whoever plays gives the pictures themselves (`Inside` in `src/medi
 on a raster of the size that its declaration says (FILE-26 to FILE-29), and the time since an event (FILE-17) is
 state of the place where the call stands. A sound is no samples but voices, each with its source, its time, its factor
 and the places where `pan` has put it (FILE-07, FILE-20, STEREO-52); each keeps the way that leads to its `audio`,
-over calls and over the elements of a `for-each` by their keys, by which it goes on in the next tick (FILE-12). In an
+over calls and over the elements of a `for-each` by their keys, by which it goes on in the next tick (FILE-12). A `Model`
+is a device like a `File`: what whoever plays has read (`Figure` in `src/figure.rs`) stands as lists and records without a
+value for each corner (`src/compute/figure.rs`), and a script writes it as a value (MODEL-12). In an
 island on the sample clock a sound is a `Stereo`, the sample at the time of the tick (FILE-07, FILE-19), and silent as
 long as nobody has read the file; `pan` puts it at its place (STEREO-60). With which factors, `src/pan.rs` says for
 both, each rounded once (STEREO-50).
@@ -875,7 +877,7 @@ conformance/          the comparison with the model, on whole and on broken prog
                       reasons to stop
 gpu/                  the part that computes on the GPU, a workspace of its own (ADR-0117)
 window/               the part that opens a window, a workspace of its own too (ADR-0154)
-media/                the part that reads pictures, films, sounds and fonts and plays sound, a workspace of its own as
+media/                the part that reads pictures, films, sounds, fonts and models and plays sound, a workspace of its own as
                       well (ADR-0160); only these three have crates from outside
 deny.toml             the licences those crates may carry (ADR-0083)
 ```

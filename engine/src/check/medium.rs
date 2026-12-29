@@ -58,7 +58,9 @@ impl Checker<'_, '_> {
             Look::Ended => BOOL,
             Look::Duration => DURATION,
             Look::Count => INT,
-            Look::Model => self.types.atom(Name::Defined(self.scoped.figured(Figured::Model))),
+            Look::Model => self
+                .types
+                .atom(Name::Defined(self.scoped.figured(Figured::Model))),
             Look::File => ANY,
         }
     }

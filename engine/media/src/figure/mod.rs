@@ -56,8 +56,11 @@ struct Moves<'f> {
     span: (f64, f64),
     /// The nodes that it moves, by their places, each with where it stands at a time. Before the first key of a node and
     /// behind its last it stands as there (MODEL-23).
-    moved: Vec<(usize, Box<dyn Fn(f64) -> Stands + 'f>)>,
+    moved: Vec<(usize, Path<'f>)>,
 }
+
+/// Where a node stands at a time.
+type Path<'f> = Box<dyn Fn(f64) -> Stands + 'f>;
 
 /// The triangles of a mesh at a node.
 struct Net {
@@ -83,7 +86,10 @@ struct Named {
 
 /// Reads a `Model`.
 pub(crate) fn figure(of: &Opening<'_>) -> Result<Opened, String> {
-    let ending = of.path.extension().map(|ending| ending.to_ascii_lowercase());
+    let ending = of
+        .path
+        .extension()
+        .map(|ending| ending.to_ascii_lowercase());
     let bytes = whole(of.lies.opens(None))?;
     let (figure, missed) = guarded(|| {
         let scene = match ending.as_deref().and_then(|ending| ending.to_str()) {
@@ -128,7 +134,11 @@ fn built(scene: Scene<'_>) -> Built {
         mut missed,
     } = scene;
     let baked = baked(&knots, &mut missed);
-    let rests: Vec<Lie> = knots.iter().zip(&baked).map(|(knot, of)| lies(&knot.rest, of)).collect();
+    let rests: Vec<Lie> = knots
+        .iter()
+        .zip(&baked)
+        .map(|(knot, of)| lies(&knot.rest, of))
+        .collect();
     let rests: Vec<Lie> = rests.into_iter().map(upright).collect();
     let joints = knots.iter().zip(&rests).map(|(knot, &rest)| Joint {
         name: knot.name.clone(),
@@ -212,13 +222,22 @@ fn turned_over(of: Lie) -> Lie {
 }
 
 /// The motions as postures (MODEL-20 to MODEL-26).
-fn sampled(motions: Vec<Moves<'_>>, rests: &[Lie], baked: &[Option<Point>]) -> Result<Vec<Motion>, String> {
+fn sampled(
+    motions: Vec<Moves<'_>>,
+    rests: &[Lie],
+    baked: &[Option<Point>],
+) -> Result<Vec<Motion>, String> {
     let mut left = MOST_LIES;
     let mut sampled = Vec::new();
     for motion in motions {
         let (begin, end) = motion.span;
         let steps = ((end - begin) * RATE + 0.5).floor();
-        let is_too_long = || format!("the motion {:?} is longer than the engine reads", motion.name);
+        let is_too_long = || {
+            format!(
+                "the motion {:?} is longer than the engine reads",
+                motion.name
+            )
+        };
         if !(steps >= 0.0 && steps < MOST_LIES as f64) {
             return Err(is_too_long());
         }
@@ -254,7 +273,10 @@ fn unpacked_all(
     missed: &mut Vec<(String, String)>,
 ) -> (Vec<Arc<Placed>>, Vec<i32>) {
     let mut is_shown = vec![false; pictures.len()];
-    let used = nets.iter().flat_map(|net| &net.triangles).filter_map(|of| of.1);
+    let used = nets
+        .iter()
+        .flat_map(|net| &net.triangles)
+        .filter_map(|of| of.1);
     for picture in used.filter_map(|material| materials[material].picture) {
         is_shown[picture] = true;
     }
@@ -334,7 +356,8 @@ fn stretched(corners: &mut [Corner; 3], matrix: &Matrix) {
     let back = solid::undone(matrix);
     for corner in corners.iter_mut() {
         corner.pos = solid::placed(matrix, corner.pos.map(f64::from)).map(|k| k as f32);
-        let normal = back.and_then(|back| solid::unit(solid::turned(&back, corner.normal.map(f64::from))));
+        let normal =
+            back.and_then(|back| solid::unit(solid::turned(&back, corner.normal.map(f64::from))));
         corner.normal = normal.unwrap_or(FORWARD).map(|k| k as f32);
     }
     if solid::volume(matrix) < 0.0 {
@@ -352,7 +375,10 @@ fn pulled(pulls: impl IntoIterator<Item = (usize, f64)>, own: usize) -> ([i32; 4
         *by_joint.entry(joint).or_insert(0.0) += weight;
     }
     // A number that is not finite stays, so that it is seen (MODEL-06).
-    let mut most: Vec<(usize, f64)> = by_joint.into_iter().filter(|of| !(of.1 <= 0.0)).collect();
+    let mut most: Vec<(usize, f64)> = by_joint
+        .into_iter()
+        .filter(|of| of.1 > 0.0 || of.1.is_nan())
+        .collect();
     most.sort_by(|a, b| b.1.total_cmp(&a.1));
     most.truncate(4);
     if most.is_empty() {

@@ -219,7 +219,9 @@ impl<'a> Walk<'_, 'a> {
             // MODEL-02.
             let is_of_a_model = |path: &str| {
                 let path = path.to_lowercase();
-                [".fbx", ".glb", ".gltf"].iter().any(|of| path.ends_with(of))
+                [".fbx", ".glb", ".gltf"]
+                    .iter()
+                    .any(|of| path.ends_with(of))
             };
             if is_a("Model") && path.as_deref().is_some_and(|path| !is_of_a_model(path)) {
                 found.push(("E-DATEI-01", of.node));

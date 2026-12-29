@@ -32,7 +32,10 @@ pub(super) fn is_for_later(of: &Peripheral) -> bool {
 
 /// Whether a source of this kind is read by [`Media`].
 pub(super) fn is_one(kind: &str) -> bool {
-    matches!(kind, "Image" | "Images" | "Video" | "Sound" | "Font" | "Model")
+    matches!(
+        kind,
+        "Image" | "Images" | "Video" | "Sound" | "Font" | "Model"
+    )
 }
 
 impl Lies for Place {
@@ -48,7 +51,10 @@ impl Lies for Place {
     }
 
     fn beside(&self, name: &str) -> io::Result<File> {
-        let folder = self.path.rfind(['/', '\\']).map_or("", |at| &self.path[..=at]);
+        let folder = self
+            .path
+            .rfind(['/', '\\'])
+            .map_or("", |at| &self.path[..=at]);
         Place::beside(self, format!("{folder}{name}")).opens(None)
     }
 }

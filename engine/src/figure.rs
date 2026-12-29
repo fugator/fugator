@@ -4,7 +4,9 @@
 use std::fmt::{self, Debug, Formatter};
 use std::sync::Arc;
 
-use crate::medium::{Medium, Placed};
+use crate::Value;
+use crate::medium::{Fit, Medium, Onto, Picture, Placed};
+use crate::message::written;
 use crate::read::Tree;
 
 /// How a joint lies in the one it hangs at, or in the space of the figure (MODEL-17).
@@ -99,6 +101,54 @@ impl Figure {
         format!("{joints}, {motions}, {}", count(corners / 3, "triangle"))
     }
 
+    /// What a line of a script says of it, so that a rehearsal computes the same: all but the triangles, with which a program
+    /// can only draw, and of a picture its size, as of every other.
+    pub(crate) fn line(&self) -> String {
+        let number = |of: f32| written(&Value::Float(of));
+        let numbers = |of: &[f32]| {
+            of.iter()
+                .map(|&of| number(of))
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let text = |of: &str| written(&Value::String(of.to_string()));
+        let pose = |of: &Lie| match *of == Lie::NONE {
+            true => NO_POSE.to_string(),
+            false => {
+                let [w, x, y, z] = of.rot.map(number);
+                let (pos, scale) = (numbers(&of.pos), number(of.scale));
+                format!(
+                    "(pose :pos (vec3 {pos}) :rot (Quat :w {w} :x {x} :y {y} :z {z}) :scale {scale})"
+                )
+            }
+        };
+        let poses = |of: &[Lie]| listed("Pose", of.iter().map(pose));
+        let joints = self.joints.iter().map(|joint| {
+            let (name, parent) = (text(&joint.name), joint.parent);
+            format!(
+                "(Joint :name {name} :parent {parent} :rest {})",
+                pose(&joint.rest)
+            )
+        });
+        let motions = self.motions.iter().map(|motion| {
+            let postures = motion.poses.chunks(self.joints.len().max(1)).map(poses);
+            let (name, postures) = (text(&motion.name), listed("(List Pose)", postures));
+            format!("(Motion :name {name} :step {STEP} :poses {postures})")
+        });
+        let parts = self.parts.iter().map(|part| {
+            let (bind, image) = (poses(&part.bind), part.image);
+            let color = numbers(&part.color);
+            format!("(Part :mesh {NO_TRIANGLES} :bind {bind} :color (rgba {color}) :image {image})")
+        });
+        let images = self.images.iter().map(|image| {
+            let [width, height] = image.size();
+            format!("(Image :size {width} {height})")
+        });
+        let (joints, motions) = (listed("Joint", joints), listed("Motion", motions));
+        let (parts, images) = (listed("Part", parts), images.collect::<Vec<_>>().join(" "));
+        format!("(Model :joints {joints} :motions {motions} :parts {parts} :images [{images}])")
+    }
+
     /// Whether every number is finite; else no one can read the file (MODEL-06).
     pub fn is_finite(&self) -> bool {
         let joints = self.joints.iter().map(|joint| &joint.rest);
@@ -115,6 +165,161 @@ impl Figure {
     }
 }
 
+/// The names of the library in a line that [`Figure::line`] has written.
+pub(crate) const IN_A_LINE: [&str; 13] = [
+    "Model", "Joint", "Motion", "Part", "Corner", "Pose", "Quat", "List", "list", "pose", "vec3",
+    "rgba", "mesh",
+];
+
+/// Reads such a line again, without a value for each of its numbers, of which a long motion has a million; nothing for a
+/// line that is written in another way.
+pub(crate) fn read_again(tree: &Tree<'_>, node: usize) -> Option<Figure> {
+    let line = Line(tree);
+    let [joints, motions, parts, images] =
+        line.record(node, "Model", [":joints", ":motions", ":parts", ":images"])?;
+    let joint = |node| {
+        let [name, parent, rest] = line.record(node, "Joint", [":name", ":parent", ":rest"])?;
+        Some(Joint {
+            name: line.text(name)?,
+            parent: line.whole(parent)?,
+            rest: line.pose(rest)?,
+        })
+    };
+    let joints = line.each(joints, joint)?;
+    let motion = |node| {
+        let [name, step, poses] = line.record(node, "Motion", [":name", ":step", ":poses"])?;
+        let is_the_step = tree.nodes()[step].written() == STEP;
+        let postures = line.each(poses, |posture| line.each(posture, |pose| line.pose(pose)))?;
+        let is_of_the_joints = postures.iter().all(|of| of.len() == joints.len());
+        (is_the_step && is_of_the_joints).then_some(())?;
+        Some(Motion {
+            name: line.text(name)?,
+            poses: postures.concat(),
+        })
+    };
+    let part = |node| {
+        let [mesh, bind, color, image] =
+            line.record(node, "Part", [":mesh", ":bind", ":color", ":image"])?;
+        (tree.nodes()[mesh].written() == NO_TRIANGLES).then_some(())?;
+        Some(Part {
+            corners: Vec::new(),
+            bind: line.each(bind, |pose| line.pose(pose))?,
+            color: line.numbers(color, "rgba")?,
+            image: line.whole(image)?,
+        })
+    };
+    let (motions, parts) = (line.each(motions, motion)?, line.each(parts, part)?);
+    let images = tree.square(images)?.iter().enumerate().map(|(k, &image)| {
+        let size = Medium::written("Image", tree, image).ok()??.size();
+        let onto = Onto {
+            size,
+            fit: Fit::Cover,
+        };
+        Some(Arc::new(Placed::of(&Grey(k as f32, size), onto, 1)))
+    });
+    Some(Figure {
+        images: images.collect::<Option<_>>()?,
+        joints,
+        motions,
+        parts,
+    })
+}
+
+/// A mesh without a triangle.
+const NO_TRIANGLES: &str = "(mesh (list Corner))";
+
+/// The k-th picture of a figure in a line.
+struct Grey(f32, [u32; 2]);
+
+impl Picture for Grey {
+    fn size(&self) -> [u32; 2] {
+        self.1
+    }
+
+    fn row(&self, _: u32, texels: &mut [[f32; 4]]) {
+        texels.fill([self.0, self.0, self.0, 1.0]);
+    }
+}
+
+/// Reads what [`Figure::line`] writes.
+struct Line<'t, 'a>(&'t Tree<'a>);
+
+impl Line<'_, '_> {
+    /// The values of a call with these words, in this order and no other.
+    fn record<const N: usize>(
+        &self,
+        node: usize,
+        head: &str,
+        words: [&str; N],
+    ) -> Option<[usize; N]> {
+        let (&first, given) = self.0.call_of(node)?.split_first()?;
+        let (pairs, rest) = given.as_chunks::<2>();
+        let are_these = pairs
+            .iter()
+            .map(|of| self.0.keyword(of[0]))
+            .eq(words.map(Some));
+        let is_one = self.0.leaf(first) == Some(head) && rest.is_empty() && are_these;
+        is_one.then(|| std::array::from_fn(|k| pairs[k][1]))
+    }
+
+    /// The things of a list; one of the form `(list T)` has none.
+    fn each<T>(&self, node: usize, of: impl Fn(usize) -> Option<T>) -> Option<Vec<T>> {
+        match self.0.square(node) {
+            Some(things) => things.iter().map(|&thing| of(thing)).collect(),
+            None => {
+                let call = self.0.call_of(node)?;
+                (call.len() == 2 && self.0.leaf(call[0]) == Some("list")).then(Vec::new)
+            }
+        }
+    }
+
+    fn text(&self, node: usize) -> Option<String> {
+        crate::leaf::text_of(self.0.leaf(node)?)
+    }
+
+    fn whole(&self, node: usize) -> Option<i32> {
+        let text = self.0.leaf(node).filter(|text| !text.starts_with('+'))?;
+        text.parse().ok()
+    }
+
+    /// A `Float` as it is written, with a point.
+    fn number(&self, node: usize) -> Option<f32> {
+        let is_plain = |text: &&str| {
+            text.contains('.') && !text.contains(|of: char| !matches!(of, '0'..='9' | '-' | '.'))
+        };
+        let text = self.0.leaf(node).filter(is_plain)?;
+        text.parse().ok().filter(|of: &f32| of.is_finite())
+    }
+
+    fn numbers<const N: usize>(&self, node: usize, head: &str) -> Option<[f32; N]> {
+        let (&first, given) = self.0.call_of(node)?.split_first()?;
+        (self.0.leaf(first) == Some(head)).then_some(())?;
+        let numbers: Option<Vec<f32>> = given.iter().map(|&of| self.number(of)).collect();
+        numbers?.try_into().ok()
+    }
+
+    fn pose(&self, node: usize) -> Option<Lie> {
+        if self.0.nodes()[node].written() == NO_POSE {
+            return Some(Lie::NONE);
+        }
+        let [pos, rot, scale] = self.record(node, "pose", [":pos", ":rot", ":scale"])?;
+        let [w, x, y, z] = self.record(rot, "Quat", [":w", ":x", ":y", ":z"])?;
+        Some(Lie {
+            pos: self.numbers(pos, "vec3")?,
+            rot: [
+                self.number(w)?,
+                self.number(x)?,
+                self.number(y)?,
+                self.number(z)?,
+            ],
+            scale: self.number(scale)?,
+        })
+    }
+}
+
+/// A pose that changes nothing.
+const NO_POSE: &str = "(pose)";
+
 /// The model that a line of a script writes, with an empty list for each field that it leaves out and with a grey of the
 /// value k for its k-th picture, as `870-models` writes it out; nothing for another line.
 pub(crate) fn written_out(tree: &Tree<'_>, node: usize) -> Option<String> {
@@ -128,7 +333,9 @@ pub(crate) fn written_out(tree: &Tree<'_>, node: usize) -> Option<String> {
     }
     let mut out = "(Model".to_string();
     for field in FIELDS {
-        let mut given = pairs.iter().filter(|&&[word, _]| tree.keyword(word) == Some(field));
+        let mut given = pairs
+            .iter()
+            .filter(|&&[word, _]| tree.keyword(word) == Some(field));
         let value = match given.next() {
             _ if given.next().is_some() => return None,
             None => "[]".to_string(),
@@ -138,6 +345,18 @@ pub(crate) fn written_out(tree: &Tree<'_>, node: usize) -> Option<String> {
         out += &format!(" {field} {value}");
     }
     Some(out + ")")
+}
+
+/// 1/60 s (MODEL-21). The `Float` next to it is 221 units longer, and no number behind `seconds` is nearer.
+const STEP: &str = "(- (seconds 0.016666668) (seconds 0.00000000087))";
+
+/// A list of these as a program writes it; an empty one names the type of what it holds.
+fn listed(of: &str, each: impl Iterator<Item = String>) -> String {
+    let each: Vec<String> = each.collect();
+    match each.is_empty() {
+        true => format!("(list {of})"),
+        false => format!("[{}]", each.join(" ")),
+    }
 }
 
 /// The pictures of a model that a script writes.

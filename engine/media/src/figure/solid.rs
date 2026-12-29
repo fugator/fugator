@@ -52,7 +52,11 @@ impl Stands {
         let up = up.unwrap_or_else(|| beside(across));
         let front = cross(across, up);
         // A mirror image: one axis goes the other way.
-        let depth = if dot(front, z) < 0.0 { -scales[2] } else { scales[2] };
+        let depth = if dot(front, z) < 0.0 {
+            -scales[2]
+        } else {
+            scales[2]
+        };
         Stands {
             pos: column(3),
             rot: rotation([across, up, front]),
@@ -145,7 +149,11 @@ pub(super) fn normal([a, b, c]: [Point; 3]) -> Option<Point> {
 
 /// Some direction at a right angle to this one of length 1.
 fn beside(of: Point) -> Point {
-    let least = if of[0].abs() < 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] };
+    let least = if of[0].abs() < 0.9 {
+        [1.0, 0.0, 0.0]
+    } else {
+        [0.0, 1.0, 0.0]
+    };
     unit(cross(of, least)).unwrap_or([0.0, 1.0, 0.0])
 }
 
@@ -181,9 +189,21 @@ mod tests {
     fn matrix(of: &Stands) -> Matrix {
         let [w, x, y, z] = of.rot;
         let turns = [
-            [1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y - w * z), 2.0 * (x * z + w * y)],
-            [2.0 * (x * y + w * z), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z - w * x)],
-            [2.0 * (x * z - w * y), 2.0 * (y * z + w * x), 1.0 - 2.0 * (x * x + y * y)],
+            [
+                1.0 - 2.0 * (y * y + z * z),
+                2.0 * (x * y - w * z),
+                2.0 * (x * z + w * y),
+            ],
+            [
+                2.0 * (x * y + w * z),
+                1.0 - 2.0 * (x * x + z * z),
+                2.0 * (y * z - w * x),
+            ],
+            [
+                2.0 * (x * z - w * y),
+                2.0 * (y * z + w * x),
+                1.0 - 2.0 * (x * x + y * y),
+            ],
         ];
         [0, 1, 2].map(|row| {
             let [a, b, c] = [0, 1, 2].map(|k| turns[row][k] * of.scales[k]);
@@ -223,7 +243,10 @@ mod tests {
             let back = undone(&there).unwrap();
             assert!(is_near(&after(&back, &there), &UNMOVED), "{of:?}");
             let p = placed(&back, placed(&there, [3.0, 4.0, 5.0]));
-            let is_there = p.iter().zip([3.0, 4.0, 5.0]).all(|(a, b)| (a - b).abs() < 1e-9);
+            let is_there = p
+                .iter()
+                .zip([3.0, 4.0, 5.0])
+                .all(|(a, b)| (a - b).abs() < 1e-9);
             assert!(is_there, "{of:?}");
         }
     }
