@@ -6,7 +6,9 @@
 mod find;
 mod lines;
 mod list;
+mod naming;
 mod page;
+mod together;
 mod ways;
 
 use std::collections::BTreeMap;
@@ -29,6 +31,7 @@ use fugator::project::Project;
 use crate::texts::in_a_line;
 pub use find::{ALL, BEFORE, BY, EVERYWHERE, FINDS, FINDS_ALL, NEXT, ONE, SOUGHT, WHOLE};
 pub use list::ASKS;
+pub use naming::{GIVES, NEW_NAME, RENAME, RENAMES};
 pub use page::{BOTH, TORN, is_the_same};
 pub use ways::{BACK, DEFINES, RETURNS, TO_IT};
 /// What the window says when it is to close with something in it that is not sent, behind the names of the files.
@@ -36,7 +39,9 @@ pub const UNSENT: &str = "What is typed here is not sent. Close the window once 
 use find::{Does, Find, Seen as Sought};
 use lines::{Counts, hunks, moved};
 use list::{Heard, List, Picked};
+use naming::{Named, Naming};
 use page::Page;
+use together::{Changed, Goes, Together};
 use ways::{Step, Way, Ways};
 
 /// What the area says of a word that it knows nothing about, behind that one.
@@ -55,7 +60,13 @@ pub const SENDS_ALL: KeyboardShortcut =
     KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::Enter);
 const SAVES_ALL: KeyboardShortcut =
     KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::S);
-/// The button that does the same.
+/// One step back or on again, as the field itself knows them.
+const GOES_BACK: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Z);
+const GOES_ON: [KeyboardShortcut; 2] = [
+    KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::Z),
+    KeyboardShortcut::new(Modifiers::COMMAND, Key::Y),
+];
+/// The button that sends all.
 pub const TOGETHER: &str = "send all";
 
 /// How far a form stands behind the bracket in which it lies, when a line begins with it.
@@ -96,6 +107,11 @@ pub struct Text {
     /// Where one wants to go from the text, until it is shown again, and the ways that one has gone.
     way: Option<Way>,
     ways: Ways,
+    /// The name that gets another one, and where one has asked for that, until the text is shown again.
+    naming: Option<Naming>,
+    names: Option<Step>,
+    /// What one has changed in several files at once.
+    together: Together,
     field: Field,
     /// The program as it was heard of last.
     project: Option<Project>,
@@ -339,11 +355,18 @@ impl Text {
                 self.way = at.map(|of| Way::From(Step::at(page, of.end)));
             } else if key(&RETURNS) {
                 self.way = Some(Way::Back);
+            } else if key(&RENAMES) {
+                let at = chosen(ui.ctx(), id(page), &page.text);
+                self.names = at.map(|of| Step::at(page, of.end));
             }
         }
         self.goes_the_way(ui.ctx());
+        self.asks_for_a_name(ui);
         let page = &self.pages[self.open];
         let has_the_hand = ui.memory(|of| of.has_focus(id(page)));
+        if has_the_hand {
+            self.goes_together(ui);
+        }
         // With Shift each of them means all files, so that is asked first.
         let is_pressed = |[one, other]: [&KeyboardShortcut; 2]| {
             let is_it = |input: &mut egui::InputState| {
@@ -385,6 +408,12 @@ impl Text {
                 let at = chosen(ui.ctx(), id(page), &page.text);
                 self.way = at.map(|of| Way::From(Step::at(page, of.end)));
             }
+            let another = ui.button(RENAME);
+            let keys = ui.ctx().format_shortcut(&RENAMES);
+            if another.on_hover_text(keys).clicked() {
+                let at = chosen(ui.ctx(), id(page), &page.text);
+                self.names = at.map(|of| Step::at(page, of.end));
+            }
             let back = ui.add_enabled(!self.ways.is_empty(), egui::Button::new(BACK));
             let keys = ui.ctx().format_shortcut(&RETURNS);
             if back.on_hover_text(keys).clicked() {
@@ -417,6 +446,7 @@ impl Text {
         if let Some(says) = &self.field.says {
             ui.weak(says);
         }
+        self.names(ui);
         self.finds(has_the_hand, ui);
         let page = &mut self.pages[self.open];
         let mut notes: BTreeMap<usize, Note> = BTreeMap::new();
@@ -454,7 +484,7 @@ impl Text {
                 self.way = Some(Way::From(Step::at(page, at)));
             }
         }
-        if self.way.is_some() {
+        if self.way.is_some() || self.names.is_some() {
             ui.ctx().request_repaint();
         }
         match picked {
@@ -507,6 +537,98 @@ impl Text {
         }
     }
 
+    /// These files get other texts at once, and this is chosen in one of them then. In every other one the cursor stays where it
+    /// is in what stands there.
+    fn change_to(
+        &mut self,
+        texts: Vec<(usize, String)>,
+        chosen: Option<(usize, &Range<usize>)>,
+        context: &Context,
+    ) {
+        let mut change = Vec::new();
+        for (k, text) in texts {
+            let page = &mut self.pages[k];
+            let place = match chosen {
+                Some((own, place)) if own == k => place.clone(),
+                _ => still(page, &text, context),
+            };
+            change.push(Changed {
+                file: page.name.clone(),
+                before: page.text.clone(),
+                after: text.clone(),
+            });
+            becomes(page, text, &place, context);
+        }
+        self.together.has(change);
+    }
+
+    /// Takes a change of several files back in all of them, or brings it again.
+    fn goes_together(&mut self, ui: &Ui) {
+        let next = |goes| self.together.next(goes, &self.pages, self.open);
+        let [back, on] = [Goes::Back, Goes::On].map(next);
+        let is_pressed = |of: &[KeyboardShortcut]| {
+            ui.input_mut(|input| of.iter().any(|of| input.consume_shortcut(of)))
+        };
+        // The key with Shift is the other one, too, so that is asked first.
+        let is_shifted = ui.input(|input| input.modifiers.shift);
+        let (goes, number) = if let Some(on) = on.filter(|_| is_pressed(&GOES_ON)) {
+            (Goes::On, on)
+        } else if let Some(back) = back.filter(|_| !is_shifted && is_pressed(&[GOES_BACK])) {
+            (Goes::Back, back)
+        } else {
+            return;
+        };
+        for (k, text) in self.together.steps(goes, number, &self.pages) {
+            let page = &mut self.pages[k];
+            if goes == Goes::On || !goes_back(page, &text, ui.ctx()) {
+                let place = still(page, &text, ui.ctx());
+                becomes(page, text, &place, ui.ctx());
+            }
+        }
+        (self.field.goes, self.field.says) = (None, None);
+        self.field.find.forgets();
+    }
+
+    /// Opens the line in which the name gets another one for that one has asked, or says why there is none.
+    fn asks_for_a_name(&mut self, ui: &Ui) {
+        let (step, project) = (self.names.take(), self.project.as_ref());
+        let Some((step, project)) = step.zip(project) else {
+            return;
+        };
+        match Naming::of(project, &self.pages, step, ui) {
+            Ok(naming) => (self.naming, self.field.says) = (Some(naming), None),
+            Err(says) => (self.naming, self.field.says) = (None, Some(says)),
+        }
+    }
+
+    /// The line in which a name gets another one everywhere, and what comes of it.
+    fn names(&mut self, ui: &mut Ui) {
+        let Some(project) = &self.project else {
+            return;
+        };
+        let Some(naming) = &mut self.naming else {
+            return;
+        };
+        let named = naming.shows(project, &self.pages, ui);
+        let Some(naming) = named.is_some().then(|| self.naming.take()).flatten() else {
+            return;
+        };
+        let from = naming.from().by_now(&self.pages);
+        if let Some(Named::Everywhere(texts)) = named {
+            let is_one = !texts.is_empty();
+            self.change_to(texts, None, ui.ctx());
+            self.field.says = is_one.then(|| naming.is_given());
+            self.field.find.forgets();
+        }
+        if let Some((k, at)) = from {
+            // One goes on where one has asked for it, also where that stands somewhere else by the new name.
+            let at = naming.from().by_now(&self.pages).map_or(at, |of| of.1);
+            (self.open, self.goes_there) = (k, false);
+            self.field.goes = Some(at..at);
+            self.field.hand = Some(at..at);
+        }
+    }
+
     /// The line in which one says what to find, and what comes of it.
     fn finds(&mut self, has_the_hand: bool, ui: &mut Ui) {
         let find = &mut self.field.find;
@@ -542,17 +664,7 @@ impl Text {
             Some(Does::Chooses(k, place, is_done)) => (k, place, is_done),
             Some(Does::Leaves) => (self.open, place, true),
             Some(Does::Writes(texts, k, place, is_done)) => {
-                for (file, text) in texts {
-                    let page = &mut self.pages[file];
-                    // Where one does not go the cursor stays where it is in what stands there.
-                    let own = || {
-                        let at = chosen(ui.ctx(), id(page), &page.text).unwrap_or_default();
-                        let at = moved(&hunks(&page.text, &text), at.end);
-                        at..at
-                    };
-                    let cursor = if file == k { place.clone() } else { own() };
-                    becomes(page, text, &cursor, ui.ctx());
-                }
+                self.change_to(texts, Some((k, &place)), ui.ctx());
                 (k, place, is_done)
             }
             None => return,
@@ -990,6 +1102,39 @@ fn chooses(context: &Context, id: Id, text: &str, place: &Range<usize>) {
     TextEdit::store_state(context, id, state);
 }
 
+/// The cursor of a page where it stands in this text of it.
+fn still(page: &Page, text: &str, context: &Context) -> Range<usize> {
+    let at = chosen(context, id(page), &page.text).unwrap_or_default();
+    let at = moved(&hunks(&page.text, text), at.end);
+    at..at
+}
+
+/// Goes back in the steps of a page to this text, if that is the one before.
+fn goes_back(page: &mut Page, text: &str, context: &Context) -> bool {
+    let id = id(page);
+    let mut state = TextEdit::load_state(context, id).unwrap_or_default();
+    let mut steps = state.undoer();
+    let mut now = (
+        state.cursor.char_range().unwrap_or_default(),
+        page.text.clone(),
+    );
+    // Where the cursor was meanwhile is a step of its own.
+    while now.1 == page.text {
+        match steps.undo(&now) {
+            Some(before) => now = before.clone(),
+            None => return false,
+        }
+    }
+    if now.1 != text {
+        return false;
+    }
+    state.cursor.set_char_range(Some(now.0));
+    state.set_undoer(steps);
+    TextEdit::store_state(context, id, state);
+    (page.text, page.is_told) = (now.1, false);
+    true
+}
+
 /// The page has this text from now on, as if one had typed it, with this chosen in it. One step back brings the one before.
 fn becomes(page: &mut Page, text: String, place: &Range<usize>, context: &Context) {
     let id = id(page);
@@ -1005,6 +1150,8 @@ fn becomes(page: &mut Page, text: String, place: &Range<usize>, context: &Contex
     if !is_there {
         steps.add_undo(&before);
     }
+    // What one types right behind that is a step of its own.
+    steps.add_undo(&(cursor(&page.text, place), page.text.clone()));
     state.set_undoer(steps);
     TextEdit::store_state(context, id, state);
     chooses(context, id, &page.text, place);

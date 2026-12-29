@@ -864,7 +864,8 @@ src/mcp.rs, src/mcp/  the commands for a client of MCP
 src/meaning.rs        what each node of a text is and what each name in it means, also of a program
                       with errors, for the tools that show or change a text
 src/module/links.rs   which word of a program means which name in it, for the tools that lead from the one to the other
-src/edit/             writes a gesture of the graph into the text, below
+src/edit/             writes a gesture of the graph into the text, below; `everywhere.rs` gives a name another one in all
+                      modules of a program
 src/graph/            the graph of a text: its nodes and wires, where they lie by themselves or where one
                       has put them, and the page, the picture and the data of it, below
 src/line.rs           the command line, for every program that is the engine
@@ -988,6 +989,9 @@ stand that it chose itself. `src/edit/mod.rs` lists the gestures and why one is 
   vector has no name that a wire could take: such a wire is refused.
 - It takes one module at a time, `edit::change_at` that of a text of several in which a place stands. It
   deletes no definition and no declaration, and renames no declaration and no port.
+- `edit::everywhere` gives any name another one in all modules at once: a definition, a declaration, a port, a cue, a
+  module. It takes the places from `src/module/links.rs`, and afterwards every word has to lead to where it led and the
+  checker to find what it found; else it writes nothing. So it refuses what only types know, as a field that `b.x` reads.
 - It does not know types: who puts nodes into a `defop` says those of its parameters and its
   result, and who dissolves one has to look at where its signature made a `Float` of an `Int`,
   because the copy does not.

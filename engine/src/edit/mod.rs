@@ -17,11 +17,12 @@
 //!
 //! It knows one module: [`change`] refuses a text of several modules or versions, with lines `;; ---`
 //! or `;; ===`, and [`change_at`] changes the module that a place of such a text stands in. Where a
-//! definition is used in another module, that one is not changed with it.
-//! Neither a definition nor a declaration can be deleted here, and a declaration, such as a
-//! `Control`, and a port of an island not renamed.
+//! definition is used in another module, that one is not changed with it, and a declaration, such as
+//! a `Control`, and a port of an island are not renamed: [`everywhere`] does both.
+//! Neither a definition nor a declaration can be deleted here.
 
 mod draft;
+mod everywhere;
 mod gestures;
 mod ways;
 
@@ -29,6 +30,8 @@ use std::fmt;
 use std::ops::Range;
 
 use crate::block;
+
+pub use everywhere::{everywhere, places};
 
 /// The place of a node in the tree of the text.
 pub type Place = Vec<usize>;

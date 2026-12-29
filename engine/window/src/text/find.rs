@@ -25,7 +25,7 @@ pub const WHOLE: &str = "whole words";
 pub const EVERYWHERE: &str = "all files";
 
 /// How wide each of the two fields is, in points.
-const WIDTH: f32 = 160.0;
+pub(super) const WIDTH: f32 = 160.0;
 
 /// What one looks for, and what is to stand there instead.
 #[derive(Default)]
