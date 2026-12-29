@@ -1,4 +1,4 @@
-# Scratch, never to be merged: drawing on the GPU on Windows, for #1112.
+# Scratch, never to be merged: drawing on the GPU on Windows, for #1144.
 name: gpu-probe
 on:
   push:
@@ -17,18 +17,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/checkout@v7
         with:
-          ref: 5122b80e00fc66f552427146d441fe54ef76b000
+          ref: 4ac84d3e222eeab4b77e1da900a264a85056648c
           path: branch
       - run: cd branch/engine && rustup toolchain install
       - run: cd branch/engine/gpu && cargo test --release --locked --no-fail-fast -- --nocapture
-      - if: always()
-        run: |
-          cp probe/drawings.rs branch/engine/gpu/src/bin/probe.rs
-          cd branch/engine/gpu && cargo build --release --locked --bin probe
-          p=../target/gpu/release/probe.exe
-          for f in dreiecke500 striche20 verlauf20 tiefe20; do TIMES=1 timeout 300 $p ../../../probe/$f.fuga 1280 720 4 | cut -c 1-300; done
-          timeout 600 $p scenes 100 180 | cut -c 1-3000; REFUSED=1 NET=colors timeout 400 $p scenes 300 900 | cut -c 1-3000
-          for net in 1 level floor groups deep rims tiny; do NET=$net timeout 300 $p scenes 1 150 | cut -c 1-3000; done
-          NET=texts timeout 600 $p scenes 1 700 | tail -2 | cut -c 1-3000
-          for mode in mesh scale far; do MODE=$mode timeout 300 $p scenes 1 80 | cut -c 1-3000; done
-          for f in near noise noisemove a5 stands-still-084 stands-still-117; do timeout 300 $p ../../../probe/rev2/$f.fuga 320 180 2 | cut -c 1-300; done
