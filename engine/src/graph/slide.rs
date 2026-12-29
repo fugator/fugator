@@ -214,9 +214,11 @@ impl Timeline {
             Part::FadeIn(..) | Part::FadeOut(..) | Part::Track(_) => return None,
             Part::Loop(k) => {
                 let (least, most) = is_beside(k);
+                let own = &self.loops[k];
+                let most = written(most, f64::floor);
                 (
                     least,
-                    written(most, f64::floor) - (self.loops[k].to - self.loops[k].from),
+                    written_from(most, most - (own.to - own.from), f64::floor),
                 )
             }
             Part::LoopBegin(k) => (is_beside(k).0, time.max(self.loops[k].to - step)),
@@ -234,7 +236,7 @@ impl Timeline {
         if let Part::FadeIn(track, k) | Part::FadeOut(track, k) = part {
             let clip = self.clip(track, k)?;
             let until = clip.until.unwrap_or(f64::INFINITY);
-            let most = written(until - clip.from, f64::floor);
+            let most = written_from(until, until - clip.from, f64::floor);
             return Some(match part {
                 Part::FadeIn(..) => clip.from..=clip.from + most,
                 _ => until - most..=until,
@@ -265,8 +267,9 @@ impl Timeline {
             let is_in = matches!(part, Part::FadeIn(..));
             let sign = if is_in { 1.0 } else { -1.0 };
             let clip = self.clip(track, k)?;
-            let long = clip.until.map_or(f64::INFINITY, |until| until - clip.from);
-            let most = written(long, f64::floor).max(was).max(0.0);
+            let until = clip.until.unwrap_or(f64::INFINITY);
+            let long = written_from(until, until - clip.from, f64::floor);
+            let most = long.max(was).max(0.0);
             let takes = ((was + sign * by) / step).round() * step;
             return Some(time + sign * (takes.clamp(0.0, most) - was));
         }
@@ -623,10 +626,18 @@ pub(super) fn exact(time: f64) -> f64 {
 
 /// The time nearest to this one, on this side of it, that is written as it is.
 pub(super) fn written(time: f64, side: fn(f64) -> f64) -> f64 {
+    written_from(time, time, side)
+}
+
+/// The same for one that lies between two others, of which the later one is this: where both of them are written as they are
+/// it is, too, but it is computed only as exactly as they can be told apart.
+fn written_from(later: f64, time: f64, side: fn(f64) -> f64) -> f64 {
+    if time.is_infinite() {
+        return time;
+    }
     let near = exact(time);
-    let is_it = (near - time).abs() <= 4.0 * f64::EPSILON * time.abs();
-    match is_it || time.is_infinite() {
-        true => time,
+    match (near - time).abs() <= 4.0 * f64::EPSILON * later.abs() {
+        true => near,
         false => side(time * EXACT) / EXACT,
     }
 }

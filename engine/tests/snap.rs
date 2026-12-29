@@ -461,3 +461,54 @@ fn one_sees_with_what_a_loop_begins() {
     assert!(words.contains("sturm") && words.contains("ende"), "{words}");
     assert_eq!(seen(143.0, head.time).0, alone + 1);
 }
+
+/// How a Clip comes or goes can take all of it, however late that stands, also in steps; where its times are written more
+/// exactly than a hand writes one, it takes a little less and no more (LINE-19).
+#[test]
+fn a_fade_takes_all_of_a_clip() {
+    for from in [0.1, 60.1, 600.1, 3600.7] {
+        for long in (1..60).map(|k| f64::from(k) + 0.2) {
+            let text = |more: &str| {
+                let until = format!("{:.1}{more}", from + long);
+                let until: &str = &until;
+                format!(
+                    "(Timeline s (Track v (Clip a {from} :until {until} :fade-in 0.5 :fade-out 0.5))
+  (Marker m {from}) (Marker n {until}))"
+                )
+            };
+            let open = Open::new(&text(""));
+            for (part, other) in [
+                (Part::FadeIn(0, 0), Part::ClipEnd(0, 0)),
+                (Part::FadeOut(0, 0), Part::ClipBegin(0, 0)),
+            ] {
+                let by = open.far(part, open.time(other));
+                let goal = open.goes(part, by, snaps(0.001));
+                assert_eq!(told(goal), told(open.time(other)), "{}", open.text);
+                let then = open.moved(part, goal);
+                assert_eq!(told(then.time(part)), told(open.time(other)));
+                // The same with a hand that goes far beyond the end, in steps.
+                let goal = open.goes(part, 3.0 * by, Sight::from(0.001));
+                assert_eq!(told(goal), told(open.time(other)), "{}", open.text);
+            }
+            let open = Open::new(&text("0000049"));
+            let part = Part::FadeIn(0, 0);
+            let by = open.far(part, open.time(Part::ClipEnd(0, 0)));
+            for sight in [snaps(0.001), Sight::from(0.001)] {
+                let then = open.moved(part, open.goes(part, 3.0 * by, sight));
+                assert!(then.time(part) <= then.time(Part::ClipEnd(0, 0)));
+            }
+        }
+    }
+}
+
+/// Its end comes to stand where the next one begins, although the times between them are none that a computer has exactly.
+#[test]
+fn a_loop_goes_up_to_the_next() {
+    let open = Open::new("(Timeline s (Loop 0.0 83.4) (Loop 93.3 285.0) (Marker m 300))");
+    let by = open.far(Part::LoopEnd(0), 93.3);
+    for sight in [snaps(1.0), Sight::from(1.0)] {
+        let then = open.moved(Part::Loop(0), open.goes(Part::Loop(0), by + 1.0, sight));
+        let next = then.time(Part::LoopBegin(1));
+        assert_eq!(told(then.time(Part::LoopEnd(0))), told(next));
+    }
+}
