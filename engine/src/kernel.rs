@@ -599,7 +599,7 @@ pub enum Refusal {
 /// What computes rasters in the place of the CPU (ADR-0119). The part for the GPU is one; it has a
 /// crate of its own, because it needs crates from outside (ADR-0117). Every number in the text of a kernel and
 /// from outside is finite: it does not compute with others yet (#657).
-pub trait Device: Send {
+pub trait Device {
     /// The texels of a raster with these two or three sides, each by the kernel with this from outside.
     fn texels(
         &mut self,
@@ -689,7 +689,7 @@ pub(crate) enum By<'d> {
     /// The CPU, some of them in blocks.
     Cpu(Blocks),
     /// A device, and what a program has on the GPU beside them.
-    Device(&'d mut (dyn Device + 'd)),
+    Device(&'d mut (dyn Device + 'static)),
 }
 
 impl<'d> By<'d> {
@@ -705,7 +705,7 @@ impl<'d> By<'d> {
     pub(crate) fn again(&mut self) -> By<'_> {
         match self {
             By::Cpu(blocks) => By::Cpu(*blocks),
-            By::Device(device) => By::Device(&mut **device),
+            By::Device(device) => By::Device(*device),
         }
     }
 

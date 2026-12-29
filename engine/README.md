@@ -406,6 +406,14 @@ whether one does, whatever stands for the other ones (`Missing` in `src/compute/
 it and begins the raster again. So that this shows before much is computed, the first blocks of all parts of the raster
 go ahead of the rest, on all threads (`src/compute/blocks/queue.rs`).
 
+**Islands beside each other.** Ticks of islands that begin at the same time do not read each other (ISLAND-25). So where two or
+more of them took a fifth of a millisecond or longer in the tick before, each is computed on a thread of its own
+(`src/session/together.rs`, `beside` of `Blocks`), on as many threads as the computer has processors for. The threads stay from
+tick to tick (`src/session/hands.rs`). What the ticks send goes out once all are done, in the order of the names of the
+islands, as if one had been computed after the other: a program gives the same bits, and it stops for the same reason. `main`
+stays on the thread that has the device: no other island makes a raster yet (box `island-rasters`). An island whose tick begins later waits
+until these are done: no line of a recording could say yet how long a tick takes (#1157).
+
 **Long loops.** A long loop outside a raster the CPU computes from a kernel, too, also where a device computes
 the texels: a `fold`, an `iterate` or an `iterate-until` that can make 16 rounds or more for each lane it is
 computed in is there the kernel of one value for each lane, in 32 lanes at most (`src/compute/long.rs`). A
@@ -446,7 +454,7 @@ tick costs at most what it costs node by node. All that such a formula reads is 
 where a tick has two reasons to stop, the engine can so name the other one.
 
 **Memory that serves the next tick.** The numbers and bits of a column lie in a `Row` (`src/row.rs`), a column for
-each field of a record. The system gives memory page by page, each of them cleared, and with long lists and
+each field of a record. A single one, as most of a program has outside its lists, lies in the column itself. The system gives memory page by page, each of them cleared, and with long lists and
 pictures that took up to 40 % of a tick. So the memory of a row of 1024 values or more stays when the row goes, for
 the next one of about this length. After eight ticks of `main` in which none takes it, it goes back, and what the
 system has to give anew sends as much back at once: all long rows, with what is left of them, hold no more than long
@@ -1174,8 +1182,9 @@ cmd 7` for an input without `:from`.
 - An island that left out ticks for three seconds in a row says so, then at most once a minute, and once when it has
   left out none for a minute (LAG-31, LAG-32): `behind   regen computes 41 of 60 ticks a second, one takes 23.8 ms and has
   16.7, since swap 2`, and below it the expression of the program that takes longest. Only while an island is behind the
-  engine measures its expressions. The islands compute one after the other yet, so a slow one holds up the others
-  (#1149): of one that leaves out ticks although its own are short it says which island takes the time.
+  engine measures its expressions. Where several ticks begin at the same time, they compute beside each other,
+  but no tick begins while another one computes (#1157), so a slow island holds up the others: of one that leaves out ticks
+  although its own are short it says which island takes the time.
 - While the computer sleeps, the show stands still (LAG-20), and nothing is left out for that. The clock that the engine
   follows stands by itself then on Linux and macOS; on Windows a thread looks at it ten times a second and takes a gap of
   two seconds for a sleep (`src/asleep.rs`).

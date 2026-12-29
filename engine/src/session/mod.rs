@@ -52,7 +52,7 @@ use again::Screen;
 use hands::Hands;
 use left::Rest;
 pub(crate) use live::{After, Judged, Loaded, play};
-use together::{Lends, Lent, Processors, Together};
+use together::{Lent, Together};
 
 /// The box of the model where an island would begin after a restart at another time than the restart.
 const TIME_VALUES: &str = "time-values";
@@ -262,7 +262,7 @@ pub(crate) fn run(
     block: Block<'_, '_>,
     inputs: &mut dyn Iterator<Item = &Input>,
     (script, computer): (Vec<Happens>, Vec<Host>),
-    by: By<'_>,
+    mut by: By<'_>,
     found: &mut Vec<usize>,
     each: &mut dyn FnMut(Tick) -> ControlFlow<()>,
 ) -> Result<(), Halt> {
@@ -272,11 +272,8 @@ pub(crate) fn run(
         anew,
     } = block;
     let read_again = Shelf::new();
-    let with = Processors::of(by);
     thread::scope(|scope| {
         let mut hands = Hands::new(scope);
-        let mut loan = with.lends();
-        let mut by = loan.by();
         let (mut version, mut number) = (&versions[0], 0);
         let computer = Computer::of(computer);
         let mut session = Session::begin(version, 0, 0, !stages.is_empty(), &computer)?;
@@ -303,7 +300,6 @@ pub(crate) fn run(
                     let together = Some(Together {
                         hands: &mut hands,
                         version: Lent::For(version),
-                        with: &with,
                     });
                     session.compute(version, now, &mut given, by.again(), together)?;
                     // A version to come may have an island that reads what no one here reads again.

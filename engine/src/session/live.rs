@@ -10,7 +10,7 @@ use super::beside::Beside;
 use super::hands::Hands;
 use super::leaves::Leaves;
 use super::left::{GoesOn, NOT_TOGETHER, UNKEPT};
-use super::together::{Lends, Lent, Processors, Together};
+use super::together::{Lent, Together};
 use super::{Given, Out, Running, Session, Ticked, Told, Version};
 use super::{again, swap};
 use crate::behind::{Says, Watch};
@@ -301,28 +301,26 @@ pub(crate) fn play<'v>(
     takes: Takes<'_>,
 ) -> Result<(), Stopped> {
     let loads = Mutex::new(loads);
-    let with = Processors::of(by);
     thread::scope(|scope| {
         let loads = Beside::new(scope, &loads);
-        let around = (loads, Hands::new(scope), &with);
-        plays((Box::new(version), findings), host, around, takes)
+        let around = (loads, Hands::new(scope));
+        plays((Box::new(version), findings), by, host, around, takes)
     })
 }
 
 /// What computes the islands of this version beside each other.
-type Around<'h, 's, 'e> = (&'h mut Hands<'s, 'e>, &'h Arc<Version<'s>>, &'s dyn Lends);
+type Around<'h, 's, 'e> = (&'h mut Hands<'s, 'e>, &'h Arc<Version<'s>>);
 
 /// Another thread that reads and checks a version.
 type Loader<'s, 'e, 'l, 'v> = Beside<'s, 'e, Loads<'l, 'v>, Result<Box<Waiting<'v>>, NotLoaded>>;
 
 fn plays<'s, 'v: 's, 'l: 's>(
     (mut version, findings): (Box<Version<'v>>, &mut Vec<Finding>),
+    mut by: By<'_>,
     host: &mut dyn Host,
-    (mut loads, mut hands, with): (Loader<'s, '_, 'l, 'v>, Hands<'s, '_>, &'s Processors<'_>),
+    (mut loads, mut hands): (Loader<'s, '_, 'l, 'v>, Hands<'s, '_>),
     takes: Takes<'_>,
 ) -> Result<(), Stopped> {
-    let mut loan = with.lends();
-    let mut by = loan.by();
     let at_once = |text: String, after: After<'_, 'v>| loads.here(|loads| loads(text, after));
     let mut kept = Kept::of(host.kept());
     let mut why = None;
@@ -494,7 +492,7 @@ fn plays<'s, 'v: 's, 'l: 's>(
                 let judged = session.takes_in(&version, from + k, &come, takes);
                 tells_of_what_came(k, &come, judged, host);
                 session.listens(&version, [begins, now], &HashSet::new(), host);
-                let together = Some((&mut hands, &version, with as &dyn Lends));
+                let together = Some((&mut hands, &version));
                 let computed = session.computed(&version, now, by.again(), together);
                 // Without a tick of `main` there is nothing to look at.
                 let Given { out, .. } = computed.map_err(|reason| version.stopped(reason))?;
@@ -641,7 +639,7 @@ fn plays<'s, 'v: 's, 'l: 's>(
                 let judged = session.takes_in(&version, from + k, &incoming, takes);
                 tells_of_what_came(k, &incoming, judged, host);
                 session.listens(&version, [begins, end], &HashSet::new(), host);
-                let together = Some((&mut hands, &version, with as &dyn Lends));
+                let together = Some((&mut hands, &version));
                 let computed = session.computed(&version, end, by.again(), together);
                 computed.map_err(|reason| version.stopped(reason))?
             }
@@ -1176,10 +1174,9 @@ impl Session {
             ..Given::default()
         };
         while let Some(now) = self.next_before(Some(end)) {
-            let together = together.as_mut().map(|(hands, version, with)| Together {
+            let together = together.as_mut().map(|(hands, version)| Together {
                 hands,
                 version: Lent::Shared(Arc::clone(version)),
-                with: *with,
             });
             let computed = self.compute(version, now, &mut given, by.again(), together);
             computed.map_err(|halt| halt.reason)?;

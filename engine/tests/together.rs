@@ -1,10 +1,14 @@
 //! Islands whose ticks begin at the same time and are computed beside each other, on several threads: a program gives what it
 //! gives on one. What that is, is not stated here (AGENTS.md rule 30).
 
+#[path = "shared/device.rs"]
+mod device;
+
 use std::time::Duration;
 
+use device::StepByStep;
 use fugator::kernel::Blocks;
-use fugator::{Outcome, Program, Recording, run_in_blocks};
+use fugator::{Outcome, Program, Recording, run, run_in_blocks, run_on};
 
 /// Every island is worth a thread.
 fn on(threads: usize) -> Blocks {
@@ -127,4 +131,30 @@ fn the_first_one_by_its_name_stops_the_program() {
     ] {
         both_ways(&text, 5);
     }
+}
+
+/// ISLAND-04, GPU-09: while a device computes for `main`, other islands compute beside it, and a program gives what it gives
+/// without one.
+#[test]
+fn islands_compute_beside_a_device() {
+    // Each takes far longer than a tick has to for a thread of its own.
+    let island = |name: &str, other: &str| {
+        format!(
+            "(defisland {name} :tick 60 :out [(n Int :init 0)] \
+               (send (fold (port {other} n) (range 4000) (fn [a k] (mod (+ (* a 7) k) 1009))) -> n))\n"
+        )
+    };
+    let text = island("a", "b")
+        + &island("b", "a")
+        + "(let [r (generate (pixels 64 64) (fn [p] (sin (* p.uv.x (float (port a n))))))] \
+             [(readback (sum r) 0.0) (float (port b n))])";
+    let (program, recording) = (Program::new(&text), Recording::ticks(12));
+    let mut device = StepByStep::default();
+    let with = run_on(&program, &recording, &mut device);
+    assert!(matches!(with, Outcome::Values { .. }), "{with:?}");
+    assert_eq!(
+        format!("{with:?}"),
+        format!("{:?}", run(&program, &recording))
+    );
+    assert_eq!(device.kernels.len(), 12);
 }
