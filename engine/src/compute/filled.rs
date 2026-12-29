@@ -65,7 +65,7 @@ impl Builder<'_, '_, '_, '_> {
                 let [of, start] = [of, start].map(|&of| self.image_of(of).raster.clone());
                 What::Raster(self.image_in_place(Some(of), start)?)
             }
-            (What::List(of), What::List(start)) => What::List(self.filled_list(of, start)?.into()),
+            (What::List(of), What::List(start)) => self.filled_list(of, start)?,
             // Nothing in it is a number that rounds.
             (What::Keyword | What::Place(_) | What::Function(_) | What::Other, _) => {
                 held.what.clone()

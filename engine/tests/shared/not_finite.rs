@@ -61,7 +61,11 @@ const OF_PARTS: [&str; 4] = [
 ];
 
 /// What the texel `p` reads of cells outside, where `x` is a number.
-const FROM_OUTSIDE: [&str; 27] = [
+const FROM_OUTSIDE: [&str; 31] = [
+    "(match (prev ol (if (< p.px.x 2) om (Some l))) ((Some q) (or-else (at (bounded q 3) p.px.x :edge :clamp) 7.0)) ((None) 1.0))",
+    "(match (prev ol om) ((Some q) (or-else (at (bounded q 3) p.px.x) 7.0)) ((None) 1.0))",
+    "(match (prev ol (prev om ol)) ((Some q) (+ (sum (bounded q 2)) (or-else (at (bounded q 3) p.px.x :edge :wrap) 7.0))) ((None) 1.0))",
+    "(sum (for-each [e (bounded (prev ll mm) 2)] (or-else (at (bounded e 3) (- 2 p.px.x)) 0.25)))",
     "(+ (sample r (vec2 x p.uv.y) :filter :nearest) (* 10.0 (sample r (vec2 x p.uv.y) :edge :zero :filter :nearest)))",
     "(+ (sample r (vec2 p.uv.x x) :edge :wrap :filter :nearest) (sample r (vec2 x x) :edge :mirror :filter :nearest))",
     "(+ p.uv.x (prev x 5.0))",
@@ -146,7 +150,7 @@ pub fn program(text: &str) -> Program<'_> {
 
 /// Two of each of these, of which the second one takes the place of the first for two ticks: rasters over `r`, what the texel
 /// `p` reads, and bodies of a `for-each`.
-const SWAPPED: [[[&str; 2]; 3]; 3] = [
+const SWAPPED: [[[&str; 2]; 4]; 3] = [
     [
         [
             "(+ r (prev r (generate (rel 1.0) (fn [q] 7.0))))",
@@ -157,6 +161,10 @@ const SWAPPED: [[[&str; 2]; 3]; 3] = [
             "(let [o (+ r (* 0.5 (prev o r)))] (* 2.0 o))",
         ],
         ["(smooth r 0.05)", "(+ 1.0 (smooth r 0.05))"],
+        [
+            "(+ r (prev r (generate (rel 0.5) (fn [q] q.uv.x))))",
+            "(+ (delay r 0.02) (prev r (generate (rel 1.0) (fn [q] (if (= q.px.x 1) BAD 3.0)))))",
+        ],
     ],
     [
         ["(+ p.uv.x (prev x 5.0))", "(* 2.0 (prev x p.uv.x))"],
@@ -169,6 +177,10 @@ const SWAPPED: [[[&str; 2]; 3]; 3] = [
             "(+ (+ (sum (bounded (prev l e) 3)) (sum (for-each [e (bounded (prev qs ss) 4)] (texel e p.px))))
                 (sum (for-each [e (bounded (prev rs ss) 4)] (texel e p.px))))",
         ],
+        [
+            "(match (prev om om) ((Some q) (sum (bounded q 3))) ((None) 1.0))",
+            "(match (prev om (prev ol (if (< p.px.x 2) om (Some l)))) ((Some q) (sum (bounded q 3))) ((None) 1.0))",
+        ],
     ],
     [
         [
@@ -179,6 +191,10 @@ const SWAPPED: [[[&str; 2]; 3]; 3] = [
         [
             "(every-when (= (mod t 3) 0) y)",
             "(+ x (every-when (= (mod t 3) 0) y))",
+        ],
+        [
+            "(let [v (vec2 x y)] (+ v (prev v (vec2 1.0 BAD))))",
+            "(let [v (vec2 x y)] (+ (prev v v) (smooth v 0.05)))",
         ],
     ],
 ];
@@ -193,6 +209,7 @@ fn from_outside(x: &str, read: &str) -> String {
                o (if (= (mod t 4) 2) (None) (Some x)) w (Some (P :a x :v (vec2 h x) :n t))
                c (if (< (mod t 5) 2) (Lamp x) (Pair h (vec2 x 1.0))) ll [[h x] [x 2.0 x]] mm [[5.0 6.0] [7.0 BAD]]
                r (generate (rel 1.0) (fn [q] (if (= q.px.x 1) x h))) rs [(generate (rel 1.0) (fn [q] x)) r] qs [r r]
+               ol (if (= (mod t 4) 2) (None) (Some l)) om (Some m)
                f [h 2.0] us (pool Float :capacity 3) g (for-each [u (pool Float :capacity 3 :init (fn [i] (+ 0.5 (float i))))] (* u x))
                ss [(generate (rel 0.5) (fn [q] (if (= q.px.x 1) BAD q.uv.x))) (generate (rel 1.0) (fn [q] q.uv.x))]]
            (generate (rel 1.0) (fn [p] {read})))"

@@ -18,6 +18,23 @@ fn shown(outcome: &Outcome) -> String {
 
 /// RASTER-09, GPU-11 to GPU-13, NUM-22: the texels are the same, whether the delegate is computed or its
 /// kernel, also where a number is not finite.
+#[test]
+fn a_kernel_gives_what_the_delegate_gives() {
+    for text in rasters::all_programs() {
+        let recording = Recording::of_block(&text, 4);
+        let program = rasters::program(&text);
+        let outcome = run(&program, &recording);
+        assert!(
+            matches!(outcome, Outcome::Values { .. }),
+            "{text}: {outcome:?}"
+        );
+        let mut device = StepByStep::default();
+        let other = run_on(&program, &recording, &mut device);
+        assert_eq!(shown(&other), shown(&outcome), "{text}");
+        assert!(!device.kernels.is_empty(), "{text}");
+    }
+}
+
 /// What a device says of texels that it keeps (FINITE-10, FINITE-12): whether a number among them is not finite, and whether
 /// one was never finite in a cell.
 #[test]
@@ -36,23 +53,6 @@ fn texels_say_which_numbers_are_not_finite() {
     }
     let bits = i32::from_ne_bytes(NEVER.to_ne_bytes());
     assert_eq!(Beyond::of(&Texels::Int(vec![bits])), Beyond::Nothing);
-}
-
-#[test]
-fn a_kernel_gives_what_the_delegate_gives() {
-    for text in rasters::all_programs() {
-        let recording = Recording::of_block(&text, 4);
-        let program = rasters::program(&text);
-        let outcome = run(&program, &recording);
-        assert!(
-            matches!(outcome, Outcome::Values { .. }),
-            "{text}: {outcome:?}"
-        );
-        let mut device = StepByStep::default();
-        let other = run_on(&program, &recording, &mut device);
-        assert_eq!(shown(&other), shown(&outcome), "{text}");
-        assert!(!device.kernels.is_empty(), "{text}");
-    }
 }
 
 /// RASTER-50: a kernel gives the channels of a colour in binary16, whatever number they are of.

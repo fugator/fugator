@@ -538,7 +538,7 @@ needs it:
   at two lists with gaps, which a `filter` in the body leaves, beside each other, and at `:wrap` where a later
   list has gaps;
   at a list in a cell with a part that was never finite, where the start value beside it is computed in the body or one
-  of the two comes of a pool;
+  of the two comes of a pool; at a raster in a cell to which a swap gives another size;
   in the body of a `for-each` over a pool at a `changed?` over a time or a list from outside, and at a swap
   that asks more of a second `for-each` than whether it had elements: where its body has an `if`, to which
   branches they came, and where the pool goes over to the CPU, which ones they were; and at a reading with an
