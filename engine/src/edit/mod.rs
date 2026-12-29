@@ -289,6 +289,10 @@ pub enum Refusal {
     /// A comment behind an expression would come to stand alone in its line, and divide the text there into versions or
     /// modules.
     Divides,
+    /// Nothing else stands in the form, which would be none without it.
+    Last,
+    /// Something that stands beside it would no longer be what it is.
+    Beside,
 }
 
 impl fmt::Display for Refusal {
@@ -313,6 +317,8 @@ impl fmt::Display for Refusal {
             Refusal::Chain => write!(f, "this cannot be written into a chain"),
             Refusal::Arguments => write!(f, "the arguments do not fit the definition"),
             Refusal::Divides => write!(f, "a comment there would divide the text"),
+            Refusal::Last => write!(f, "it is the only one there, and one has to stay"),
+            Refusal::Beside => write!(f, "what stands beside it would not fit any more"),
         }
     }
 }
@@ -361,6 +367,32 @@ pub fn change_at(text: &str, at: usize, gesture: &Gesture) -> Result<Change, Ref
 }
 
 impl Change {
+    /// What replaces only these pieces of a text, which stand there one behind the other.
+    pub(crate) fn replacing(text: &str, splices: Vec<Splice>) -> Change {
+        let mut change = Change {
+            text: String::new(),
+            splices: Vec::new(),
+            kept: Vec::new(),
+            moved: Vec::new(),
+            named: Vec::new(),
+        };
+        let mut at = 0;
+        let keeps = |change: &mut Change, from: Range<usize>| {
+            let to = change.text.len();
+            change.text += &text[from.clone()];
+            if !from.is_empty() {
+                change.kept.push(Kept { from, to });
+            }
+        };
+        for of in &splices {
+            keeps(&mut change, at..of.range.start);
+            change.text += &of.text;
+            at = of.range.end;
+        }
+        keeps(&mut change, at..text.len());
+        Change { splices, ..change }
+    }
+
     /// Where an expression of the old text stands in the new one, if that holds its first letter and its last.
     pub fn place_of(&self, of: &Range<usize>) -> Option<Range<usize>> {
         let now = |at: usize| {
