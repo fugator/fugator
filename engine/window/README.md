@@ -323,12 +323,14 @@ is saved with another text begins anew, and so does the program as its files are
 **The text** of the program stands below the graph at first, each file under its name. One types in it as in any editor,
 and nothing half typed performs: only with Ctrl and Enter, with Ctrl and S or with the button "send" it goes into its file,
 and from there on it is like any other version that is saved, also with an error in it, where the program before plays on.
-A star beside its name says that a file holds something that is not sent. Enter begins the next line where the form goes
-on in which one writes, Tab moves on by two, and Ctrl and Z takes back what one has typed since something else came into
-the file. What the engine says about a line stands behind it, and its number has the same colour. The bracket at the
-cursor and the other one that belongs to it have a frame. A node on which one clicks in the graph is marked in the text
-and comes into sight there, in whichever file; the other way round, a click in the text lights the node that stands there,
-and brings it into sight if it is not.
+A star beside its name says that a file holds something that is not sent. Where that are several, the button "send all",
+or the same keys with Shift, sends them at once: no version performs that has one without the other, and where one cannot
+be written, none is, and the area says why. These keys count in the line for finding, too, and behind the buttons one
+goes on in the text. Enter begins the next line where the form goes on in which one writes, Tab moves on by two, and Ctrl
+and Z takes back what one has typed since something else came into the file. What the engine says about a line stands
+behind it, and its number has the same colour. The bracket at the cursor and the other one that belongs to it have a
+frame. A node on which one clicks in the graph is marked in the text and comes into sight there, in whichever file; the
+other way round, a click in the text lights the node that stands there, and brings it into sight if it is not.
 
 Below a word that one types stand those that begin like it, from its second letter on: first the names in the same form,
 then what the program defines, also in its other files, then the library with what each node takes and gives. Behind a
@@ -342,7 +344,10 @@ colour, the line counts them, and Enter or F3 goes to the next one, with Shift t
 out what stands within a longer one, but not a name of which a field stands there: `p` is one in `p.uv`, and none in
 `a.p`. "replace" puts what stands in the second field in the chosen place and goes on to the next, "all" does so
 everywhere in this file, and one step back takes back all of that. Large and small letters are not the same, as in a
-program.
+program. With "all files", or opened with Shift held, the line looks in every file of the program: behind the last place of
+one comes the first of the next, a row below names the files that have some, each with their number, and leads there, and
+"all" replaces in every one of them, which it says. Nothing of that performs before it is sent, and one step back takes it
+back in the file in which one stands.
 
 F12, a click with Ctrl held or the button "definition" leads from a name to the place that gives it: a binding or a
 parameter, a definition, a declaration, an output of an island or a module, also in another file, and the graph follows as
@@ -357,7 +362,8 @@ sent until one says which of them counts there; in all other lines both stay, wh
 has touched stays as it is in the file, to the byte.
 
 What is typed and not sent stays when another program takes the place of this one: its file stands beside those of that
-program until it is sent. When one closes the window, that says first what would be lost, and closes with the next time.
+program until it is sent. It is none of its files, so "all files" and "send all" leave it out. When one closes the
+window, that says first what would be lost, and closes with the next time.
 
 **When a graphics card is lost**, as when its driver starts anew, the engine stops with that reason, and whatever begins
 after it opens the card again. The window looks by itself, twice a second, whether the card it had is there again. After
@@ -431,8 +437,7 @@ first time, on a thread of its own. Which place gives a name it says as well (`.
 
 ## Not there yet
 
-In the text: finding in all files at once, giving a name another one everywhere, changing several places at once, and
-pasting what comes from another program (see above). A field behind a point (`ball.pos`) leads to what the name before it
+In the text: giving a name another one everywhere, changing several places at once, and pasting what comes from another program (see above). A field behind a point (`ball.pos`) leads to what the name before it
 means, as only types say of which record it is. One step back goes only up to
 the last change that came from outside.
 

@@ -10,7 +10,9 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
 use fugator::command::{CONFIRM, Changed, END, ENDED, LOSS, Performance, Told, in_short, perform};
-use fugator::files::{NOTHING_IN_IT, Record, Watched, as_recorded, files_of};
+use fugator::files::{
+    ANOTHER_TEXT, NOTHING_IN_IT, Record, Rewritten, Watched, as_recorded, files_of, put_all_back,
+};
 use fugator::play::{Change, Host, Incoming, New, VERSIONS, play, swap_line};
 use fugator::project::{File, Project};
 use fugator::{Finding, Outcome, Program, Recording, Tick, run};
@@ -841,6 +843,74 @@ fn a_file_is_not_read_while_it_is_written() {
     }
     let changed = files.look().expect("it stands still").unwrap();
     assert_eq!(changed.text().trim(), format!("(+ 1 {})", "1".repeat(19)));
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// Several files that are written together come together, however often one looks meanwhile.
+#[test]
+fn files_written_together_are_read_together() {
+    const FILES: usize = 9;
+    const STEPS: usize = 300;
+    let folder = folder("together");
+    let path = |n: usize| match n {
+        0 => folder.join("show.fuga"),
+        _ => folder.join(format!("m{n}.fuga")),
+    };
+    // The first one uses all others, and each says of which step it is.
+    let text = |n: usize, k: usize| match n {
+        0 => {
+            (1..FILES)
+                .map(|n| format!("(use m{n})\n"))
+                .collect::<String>()
+                + &k.to_string()
+        }
+        _ => format!("(module m{n})\n(defop f{n} [] -> Int {k})"),
+    };
+    let step = |from: usize, to: usize| {
+        let files = (0..FILES).map(|n| Rewritten {
+            path: path(n),
+            from: text(n, from),
+            to: text(n, to),
+        });
+        files.collect::<Vec<_>>()
+    };
+    for of in step(0, 0) {
+        std::fs::write(of.path, of.to).unwrap();
+    }
+    let others = [folder.clone()];
+    let (_, mut files) = Watched::gathered(&path(0), &others, None).unwrap();
+    std::thread::scope(|scope| {
+        let writer = scope.spawn(|| {
+            for k in 0..STEPS {
+                put_all_back(&step(k, k + 1)).unwrap();
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        });
+        let mut versions = 0;
+        while !writer.is_finished() {
+            let Some(version) = files.look() else {
+                continue;
+            };
+            let version = version.unwrap();
+            let read: Vec<&str> = version.files().map(|of| of.text.as_str()).collect();
+            let is_it = |k: usize| (0..FILES).map(|n| text(n, k)).eq(read.iter().copied());
+            assert!((0..=STEPS).any(is_it), "{read:?}");
+            versions += 1;
+        }
+        assert!(versions > 0);
+    });
+
+    // Where one of them holds another text by now, or is gone, all stay as they are.
+    let stand =
+        || (0..FILES - 1).all(|n| std::fs::read_to_string(path(n)).unwrap() == text(n, STEPS));
+    let last = path(FILES - 1);
+    std::fs::write(&last, "(module b)").unwrap();
+    let problem = put_all_back(&step(STEPS, 0)).unwrap_err();
+    assert_eq!(problem, format!("{}: {ANOTHER_TEXT}", last.display()));
+    assert!(stand());
+    std::fs::remove_file(&last).unwrap();
+    assert!(put_all_back(&step(STEPS, 0)).is_err());
+    assert!(stand());
     std::fs::remove_dir_all(folder).unwrap();
 }
 
