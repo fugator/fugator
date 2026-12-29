@@ -42,7 +42,7 @@
     (let [a (texel below p.px) b (sample above p.uv) x (bare a) y (bare b)
           one (fn [m n]
                 (if (< m 0.18)
-                  (/ (* m n) 0.18)
+                  (/ (* m (min n 1.0)) 0.18)
                   ; Was heller als Weiß ist, bleibt es.
                   (- (max 1.0 m) (/ (* (- 1.0 (min m 1.0)) (- 1.0 (min n 1.0))) 0.82))))]
       (mixed a (rgb (one x.r y.r) (one x.g y.g) (one x.b y.b)) b amount)))))

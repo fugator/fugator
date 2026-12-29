@@ -167,6 +167,8 @@ fn a_colour_does_not_hang_on_how_much_it_covers() {
         "posterize # 4",
         "negative # 0.8",
         "key-color # (rgb 0.0 0.8 0.1) 0.6",
+        "key-dark # 0.5 :soft 0.3",
+        "key-bright # 0.2 :soft 0.3",
         "multiply # full 1.0",
         "difference # full 1.0",
         "overlay # full 1.0",
@@ -180,11 +182,37 @@ fn a_colour_does_not_hang_on_how_much_it_covers() {
     }
 }
 
+/// What is black goes away, however little is taken away and however soft.
+#[test]
+fn black_goes_away() {
+    for amount in ["0.02", "0.05", "0.1", "0.5"] {
+        for call in [
+            format!("(key-dark black {amount})"),
+            format!("(key-dark black {amount} :soft 1.0)"),
+        ] {
+            assert!(
+                picture(&call, 1).concat().iter().all(|of| *of == 0.0),
+                "{call}"
+            );
+        }
+    }
+}
+
+/// Over a brighter place a lit picture never gives less than over a darker one, also where its light is brighter than white.
+#[test]
+fn light_keeps_the_order() {
+    let step = "(generate (pixels 8 1) (fn [p] (let [x (* 0.3 p.uv.x)] (rgb x x x))))";
+    for blend in ["add-light", "screen", "multiply", "overlay"] {
+        let channels = picture(&format!("({blend} {step} light 1.0)"), 1);
+        assert!(channels[0].is_sorted(), "{blend}: {:?}", channels[0]);
+    }
+}
+
 /// A long trail fades, too, although a colour has only sixteen bits and one tick of it is very little.
 #[test]
 fn a_long_trail_fades() {
     let flash = "(let [on (if (prev gone false) 0.0 1.0) gone true]
-      (trails (generate (pixels 2 2) (fn [p] (* on (rgb 1.0 1.0 1.0)))) 40.0))";
+      (trails (generate (pixels 2 2) (fn [p] (* on (rgb 1.0 1.0 1.0)))) 400.0))";
     let light = |ticks: usize| picture(flash, ticks)[0][0];
     let (early, late) = (light(60), light(240));
     assert!(late < early && early < light(1), "{early} {late}");

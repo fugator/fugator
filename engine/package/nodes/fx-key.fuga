@@ -22,15 +22,18 @@
       (rgba c.r g b (* t.a keep))))))
 
 ; Macht das Dunkle durchsichtig: gut für Feuer, Rauch und Licht vor Schwarz. amount: ab dieser Helligkeit
-; bleibt alles stehen, 0 nimmt nichts weg; soft: wie weit darunter es verschwindet
+; bleibt alles stehen, 0 nimmt nichts weg; soft: wie weit darunter es verschwindet, Schwarz immer ganz
 (defop key-dark [(image (Texture Color)) (amount Float) :soft (soft Float :default 0.1)] -> (Texture Color)
   (generate (size-of image) (fn [p]
-    (let [c (texel image p.px)]
-      (* c (smoothstep (- amount (max 0.001 soft)) amount (luma c)))))))
+    (let [c     (texel image p.px)
+          light (luma (/ c (max 0.0001 c.a)))
+          keep  (smoothstep (max 0.0 (- amount (max 0.001 soft))) amount light)]
+      (if (> amount 0.0) (* keep c) c)))))
 
 ; Macht das Helle durchsichtig: gut für Tinte und Schrift auf Papier. amount: bis zu dieser
 ; Helligkeit bleibt alles stehen, 1 nimmt von Weiß nichts weg; soft: wie weit darüber es verschwindet
 (defop key-bright [(image (Texture Color)) (amount Float) :soft (soft Float :default 0.1)] -> (Texture Color)
   (generate (size-of image) (fn [p]
-    (let [c (texel image p.px)]
-      (* c (- 1.0 (smoothstep amount (+ amount (max 0.001 soft)) (luma c))))))))
+    (let [c     (texel image p.px)
+          light (luma (/ c (max 0.0001 c.a)))]
+      (* c (- 1.0 (smoothstep amount (+ amount (max 0.001 soft)) light)))))))
