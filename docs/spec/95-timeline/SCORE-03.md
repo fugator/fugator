@@ -48,6 +48,23 @@ Wer ihn nach Feldnamen baut, nennt jedes ([[TYPE-04]]):
   1)
 ```
 
+Was kein Feld ist, meldet der Prüfer so, wo ein Ausdruck steht; auf der obersten Ebene liest er `(Clip film …)` als Deklaration, die er nicht kennt ([[FILE-76]]):
+
+```fuga finding=E-TYP-04@2
+(let [film 1]
+  (Clip film :source "wal.mp4"))
+```
+
+Ein Clip geht durch einen Port wie jeder Wert:
+
+```fuga clean value=0,0,7
+(defisland hand :tick 60 :out [(c (Clip Int) :init (clip 0 (seconds 0)))]
+  (send (clip 7 (seconds 1)) -> c))
+(defisland b :tick 60 :in [(c (Clip Int) :from hand)] :out [(w Int :init 0)]
+  (send c.what -> w))
+(port b w)
+```
+
 In einer `Timeline` heißt `Clip` etwas anderes: Dort nennt es eine Quelle und eine Zeit und ist kein Wert ([[LINE-05]]).
 
 ## Modell
@@ -64,6 +81,7 @@ def type_clip_by_fields(node, t):
     if given is None or len(given) != len(fields):
         each_alone([a for a in args if not is_keyword(a)], t)
         t.report('E-TYP-04', node.line, f'Clip wird nach Feldnamen gebaut, jedes Feld genau einmal: {", ".join(fields)}')
+        return Con(CLIP, (ANY,))
     return Con(CLIP, (what,))
 
 

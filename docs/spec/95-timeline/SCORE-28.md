@@ -40,6 +40,16 @@ Wie jeder Fall mit Payload steht er nie ohne Klammern ([[ENUM-04]]):
 (edit (score Int) [Remove])
 ```
 
+Ein Griff geht durch einen Port wie jeder Wert:
+
+```fuga clean value=0,3,7
+(defisland hand :tick 60 :out [(griff (Edit Int) :init (Insert (clip 3 (seconds 0))))]
+  (send (Insert (clip 7 (seconds 1))) -> griff))
+(defisland b :tick 60 :in [(griff (Edit Int) :from hand)] :out [(w Int :init 0)]
+  (send (match griff ((Insert c) c.what) ((Remove n) n) ((Replace n c) n)) -> w))
+(port b w)
+```
+
 ## Modell
 
 ```python
