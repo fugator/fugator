@@ -9,6 +9,7 @@ use super::Checker;
 use crate::calls;
 use crate::device::{self, Before};
 use crate::leaf::{self, Kind};
+use crate::module;
 use crate::port::Owner;
 use crate::read::Tree;
 use crate::scope::Role;
@@ -170,14 +171,17 @@ pub(super) struct Loose {
 }
 
 /// The names that the definitions of types and of interfaces give. A `defrecord` gives its name wherever it stands, also
-/// where it is not written as it must be (FIND-11); the others give the names in them, on the top level alone and where
-/// they are written as they must be.
+/// where it is not written as it must be (FIND-11), but in no pattern (MATCH-01); the others give the names in them, on the
+/// top level alone and where they are written as they must be.
 fn defined<'a>(tree: &Tree<'a>) -> HashSet<&'a str> {
+    let none = module::no_definitions_in(tree, 0..tree.size());
     let mut names = HashSet::new();
     for node in 0..tree.nodes().len() {
         let children = tree.children(node);
         let named: Vec<usize> = match (tree.head(node), tree.parent(node)) {
-            (Some("defrecord"), _) => children.get(1).copied().into_iter().collect(),
+            (Some("defrecord"), _) if !none.contains(&node) => {
+                children.get(1).copied().into_iter().collect()
+            }
             (Some("defenum"), None) => {
                 let parts = tree.enum_parts(children).map(|of| of.parts);
                 parts.into_iter().flatten().map(|(case, _)| case).collect()

@@ -640,9 +640,10 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
     a whole number beside a hole becomes a `Float` only after the checks that wait for its type (TYPE-39), where a
     `pulse-every` with a wrong number stands where no state may (EVERY-14, FIND-12), where the uses of a bare name
     in the start value of a `prev`, in a Control or in the keys of a `Track` do not fit together (LIB-63), where a
-    `texture` or a `count` reads a source and a definition has its name, too (ADR-0133), and where an island or a
-    `Timeline` has the name of a Control whose computed number does not fit (FIND-02; all #1097); and
-    where a raster has its size from an operator that is written wrong (RASTER-24, FIND-12, #1001);
+    definition has the name that a `texture` or a `count` reads as a source, or a `texture` or an `audio` as a
+    `Timeline` (ADR-0133), and where an island or a `Timeline` has the name of a Control and a number that this
+    computes, or that a cue or a preset sets, does not fit (FIND-02; all #1097); and where a raster has its size from an
+    operator that is written wrong (RASTER-24, FIND-12, #1001);
   - where a hole leaves open on which side a value lies, and the model finds an error that is one on this side alone
     (FIND-17); where a name is used with two types on the top level and a body that nobody calls fixed the first (GPU-82);
     in the body of a `for-each` that computes on the GPU, or may, and that the model takes for one on the CPU: the name of

@@ -1336,8 +1336,8 @@ impl<'t, 'a> View<'t, 'a> {
     /// What defines a name in this form, but not on the top level: the name is taken all the same (FIND-11).
     fn nested(&self, form: usize) -> Vec<Carried<'a>> {
         let tree = self.tree;
-        let no_calls = no_calls_in(tree, form..tree.end(form));
-        let inner = (form + 1..tree.end(form)).filter(|node| !no_calls.contains(node));
+        let defines_none = no_definitions_in(tree, form..tree.end(form));
+        let inner = (form + 1..tree.end(form)).filter(|node| !defines_none.contains(node));
         let named = inner.filter_map(|node| {
             let &[head, name, ..] = tree.call_of(node)? else {
                 return None;
@@ -2207,6 +2207,20 @@ fn no_calls(tree: &Tree<'_>, form: usize) -> Vec<usize> {
 pub(crate) fn no_calls_in(tree: &Tree<'_>, nodes: Range<usize>) -> HashSet<usize> {
     let nodes = nodes.filter(|&node| tree.head(node).is_some());
     nodes.flat_map(|node| no_calls(tree, node)).collect()
+}
+
+/// The brackets among these nodes that define nothing, whatever their first word is: those that are no call, and every
+/// part of the pattern that begins a branch (MATCH-01).
+pub(crate) fn no_definitions_in(tree: &Tree<'_>, nodes: Range<usize>) -> HashSet<usize> {
+    let mut out = no_calls_in(tree, nodes);
+    let branches = out.iter().copied().filter(|&of| {
+        let form = tree.parent(of).and_then(|form| tree.head(form));
+        matches!(form, Some("match" | "xfade"))
+    });
+    let patterns = branches.filter_map(|branch| tree.children(branch).first());
+    let parts: Vec<_> = patterns.flat_map(|&of| of..tree.end(of)).collect();
+    out.extend(parts);
+    out
 }
 
 /// A word up to its first point.

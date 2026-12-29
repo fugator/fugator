@@ -93,10 +93,14 @@ pub(super) struct Definitions<'a> {
     pub(super) hides_derive: bool,
     /// Every form that defines a name, in the order of the text.
     all: Vec<Definition>,
-    /// The patterns that are written like a definition. The checker does not look at one as such.
+    /// The patterns that are written like an instance. The checker does not look at one as such.
     pub(super) in_patterns: HashSet<usize>,
     /// The brackets that are no call, whatever their first word is.
     no_calls: HashSet<usize>,
+    /// The names of the native operators below the top level.
+    nested_natives: Vec<&'a str>,
+    /// Those that define nothing.
+    pub(super) no_definitions: HashSet<usize>,
     /// Each `defop` that is an own sign, which is no name (SIGN-02); none for one that is not written as its
     /// chapter says.
     pub(super) signs: HashMap<usize, Option<Sign>>,
@@ -108,6 +112,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         let tree = self.tree;
         let tops = tree.tops();
         self.definitions.no_calls = module::no_calls_in(tree, 0..tree.size());
+        self.definitions.no_definitions = module::no_definitions_in(tree, 0..tree.size());
         let named = (0..tree.size()).filter_map(|node| {
             let &[head, name, ..] = tree.call_of(node)? else {
                 return None;
@@ -123,19 +128,10 @@ impl<'t, 'a> Walk<'t, 'a> {
             ))
         });
         let named: Vec<_> = named.collect();
-        // What stands in the pattern that begins a branch defines nothing, also where the checker does not look (MATCH-01).
-        let branches = self.definitions.no_calls.iter().copied().filter(|&of| {
-            let form = tree.parent(of).and_then(|form| tree.head(form));
-            matches!(form, Some("match" | "xfade"))
+        let none = &self.definitions.no_definitions;
+        let types = named.iter().filter(|(node, sort, ..)| {
+            matches!(sort, Sort::Record | Sort::Enum) && !none.contains(node)
         });
-        let patterns = branches.filter_map(|branch| tree.children(branch).first());
-        let patterns: Vec<_> = patterns.map(|&of| of..tree.end(of)).collect();
-        let defining = named.iter().map(|of| of.0);
-        let in_patterns = defining.filter(|of| patterns.iter().any(|pattern| pattern.contains(of)));
-        self.definitions.in_patterns.extend(in_patterns);
-        let types = named
-            .iter()
-            .filter(|of| matches!(of.1, Sort::Record | Sort::Enum));
         let types: HashSet<&str> = types.map(|of| of.3).collect();
         // Whether a `defop` with a type that is a path or has a prefix that no module has is an own sign, and for which
         // types, shows only the repair (FIND-12).
@@ -155,12 +151,16 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.definitions.signs.insert(node, written);
                 continue;
             }
+            if self.definitions.no_definitions.contains(&node) {
+                continue;
+            }
             let after = tops.partition_point(|&top| top <= node);
             let Some(top) = after.checked_sub(1) else {
                 continue;
             };
-            // It defines something on the top level alone (NATIVE-23).
+            // It defines something on the top level alone (NATIVE-23). Elsewhere what the name means is like a hole (FIND-12).
             if tops[top] != node && tree.was_a_native(node) {
+                self.definitions.nested_natives.extend(tree.name(name));
                 continue;
             }
             self.definitions.all.push(Definition {
@@ -197,8 +197,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         for of in &self.definitions.all {
             let text = self.leaf(of.name).expect("a name");
             if unmet.contains(&of.node) {
-                let is_a_pattern = self.definitions.in_patterns.contains(&of.node);
-                if matches!(of.sort, Sort::Operator | Sort::Record) && !is_a_pattern {
+                if matches!(of.sort, Sort::Operator | Sort::Record) {
                     holes.insert(text);
                 }
                 continue;
@@ -234,6 +233,8 @@ impl<'t, 'a> Walk<'t, 'a> {
             }
         }
         holes.extend(second.difference(&first));
+        let natives = self.definitions.nested_natives.iter().copied();
+        holes.extend(natives.filter(|name| places.contains_key(name)));
         let unseen = self.tree.nodes().iter().enumerate();
         let unseen = unseen.filter(|(_, of)| of.unseen().is_some_and(|unseen| unseen.prefixed));
         let words = unseen.filter_map(|(node, _)| self.leaf(node));
@@ -251,8 +252,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         let mut first: HashMap<&str, usize> = HashMap::new();
         for of in &self.definitions.all {
-            let is_a_pattern = self.definitions.in_patterns.contains(&of.node);
-            if of.sort == Sort::Operator && !is_a_pattern {
+            if of.sort == Sort::Operator {
                 first
                     .entry(self.leaf(of.name).expect("a name"))
                     .or_insert(of.node);
@@ -323,10 +323,9 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// before a case, and a case before a method; of two of one sort the first in the text counts.
     pub(super) fn give_meanings(&mut self) {
         let holes = std::mem::take(&mut self.definitions.holes);
-        let patterns = &self.definitions.in_patterns;
         let mut meanings: HashMap<&'a str, Meaning> = HashMap::new();
         for of in &self.definitions.all {
-            if of.sort != Sort::Operator || patterns.contains(&of.node) {
+            if of.sort != Sort::Operator {
                 continue;
             }
             let name = self.leaf(of.name).expect("a name");
@@ -356,7 +355,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 let parts = parts.into_iter().flat_map(|parts| parts.parts);
                 of_a_second.extend(parts.filter_map(|(case, _)| self.leaf(case)));
             }
-            if of.sort != Sort::Record || patterns.contains(&of.node) {
+            if of.sort != Sort::Record {
                 continue;
             }
             let name = self.leaf(of.name).expect("a name");
@@ -458,10 +457,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     pub(super) fn is_defined_below_the_top(&self, name: &str) -> bool {
         let first = |sort| {
             let mut all = self.definitions.all.iter();
-            all.find(|of| {
-                let is_a_pattern = self.definitions.in_patterns.contains(&of.node);
-                of.sort == sort && self.leaf(of.name) == Some(name) && !is_a_pattern
-            })
+            all.find(|of| of.sort == sort && self.leaf(of.name) == Some(name))
         };
         let first = first(Sort::Operator).or_else(|| first(Sort::Record));
         first.is_some_and(|of| of.node != of.top)
@@ -486,10 +482,8 @@ impl<'t, 'a> Walk<'t, 'a> {
         for of in &self.definitions.all {
             let text = self.leaf(of.name).expect("a name");
             if !self.is_met(of.node) {
-                // A pattern defines nothing, whatever its first word is (MATCH-01), and elsewhere the name is taken all the
-                // same (FIND-11).
-                let is_a_pattern = self.definitions.in_patterns.contains(&of.node);
-                if !is_a_pattern && self.stands_for_no_expression(of) {
+                // The name is taken all the same (FIND-11).
+                if self.stands_for_no_expression(of) {
                     bound.push((text, self.line(of.name)));
                 }
                 continue;

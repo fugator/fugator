@@ -58,13 +58,6 @@ impl<'a> Walk<'_, 'a> {
         self.defined(node, name).is_some()
     }
 
-    /// A read of a source or of a `Timeline` whose name a definition has as well. Before them goes only a name that a `let`
-    /// binds (ADR-0133); to the model a definition does, too.
-    fn is_hidden_by_a_definition(&mut self, node: usize) {
-        self.unstated_at(node, part::FAULT);
-        self.nobody_knows_its_type(node, part::FAULT);
-    }
-
     /// A form that reads a source from a file (FILE-76). None where `count` counts something else (COLL-18).
     pub(super) fn look_form(
         &mut self,
@@ -83,8 +76,9 @@ impl<'a> Walk<'_, 'a> {
         if let Some(by) = of_a_timeline
             && name.is_some_and(|name| self.is_meant_on_a_timeline(name))
         {
+            // Before it goes only a name that a `let` binds (ADR-0133); to the model a definition does, too.
             if name.is_some_and(|name| self.is_defined(name)) {
-                self.is_hidden_by_a_definition(node);
+                self.nobody_knows_its_type(node, part::FAULT);
                 return Some(());
             }
             self.reads_a_timeline(node, by, children, context);
@@ -104,8 +98,12 @@ impl<'a> Walk<'_, 'a> {
             Look::Count if is_bound || kind.is_none() => return None,
             // What stands behind a prefix is no folder.
             Look::Count if name.is_some_and(|name| self.has_a_prefix(name)) => return None,
+            // The same goes for a source. What a list would be the model counts.
             Look::Texture | Look::Count if name.is_some_and(|name| self.is_defined(name)) => {
-                self.is_hidden_by_a_definition(node);
+                if look == Look::Count {
+                    self.unstated_at(node, part::FAULT);
+                }
+                self.nobody_knows_its_type(node, part::FAULT);
                 return Some(());
             }
             _ => {}
