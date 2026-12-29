@@ -638,8 +638,9 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
     module sees, something that it does not see, or something of the library where the root defines that name as well:
     the model takes what the program has by that name (#734);
   - where a function that can fail or that holds a hole comes into a GPU body in another value (GPU-18, GPU-20, #876); where
-    a whole number beside a hole becomes a `Float` only after the checks that wait for its type (TYPE-39), and where a
-    `pulse-every` with a wrong number stands where no state may (EVERY-14, FIND-12; both #1097); and where a raster has its
+    a whole number beside a hole becomes a `Float` only after the checks that wait for its type (TYPE-39), where a
+    `pulse-every` with a wrong number stands where no state may (EVERY-14, FIND-12), and where two uses of a bare name in the
+    `:default` or `:range` of a Control want different numbers of arguments (LIB-63; all #1097); and where a raster has its
     size from an operator that is written wrong (RASTER-24, FIND-12, #1001);
   - where a hole leaves open on which side a value lies, and the model finds an error that is one on this side alone
     (FIND-17); where a name is used with two types on the top level and a body that nobody calls fixed the first (GPU-82);
