@@ -559,6 +559,11 @@ def output_there(heads, island, port, facts):
     return entry if known else None
 
 
+def loose_ports(facts):
+    """Each port that reads an output nobody has: it has its finding, and what it gives is like a hole (FIND-12, TYPE-33)."""
+    return [node for node in facts.notes.get('port-reads', []) if output_there(island_heads(facts.top), *(a.text for a in node.items[1:3]), facts) is None]
+
+
 def input_source(heads, island, e):
     """What an input of this island reads: (sender, port, the entry of what it reads). With :from q the output of q
     named like it; without :from what the show sends to it (SRC-08); with :from a trigger its events (SRC-22)."""

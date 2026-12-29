@@ -64,3 +64,11 @@ Heißt noch ein Operator so, kann dieser Aufruf auch den anderen meinen ([[TYPE-
 (defop f [(n Int)] -> Float 1.0)
 (every-when true (f 2))
 ```
+
+Kein Aufruf im `every-when` ist es hier; welches `f` er auch meint, das erste rechnet nie nur dort:
+
+```fuga finding=W-KOSTEN-02@1,W-KOSTEN-02@1,E-NAME-02@2
+(defop f [] -> Float (sum [1.0 (seconds now)]))
+(defop f [] -> Float 1.0)
+(f)
+```

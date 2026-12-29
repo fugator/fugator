@@ -201,6 +201,22 @@ Der Hinweis nennt keinen Text der Stelle, denn auch ein bloßes `*` als Funktion
 ['Tempo mal Zeit']
 ```
 
+Welches `takt` gemeint ist und ob es `tempo` liest, zeigt erst die Reparatur ([[TYPE-33]]), welches auch oben steht:
+
+```fuga finding=E-NAME-02@3
+(Control tempo :default 1.0 :range [0 4])
+(defop takt [] -> Float (control tempo))
+(defop takt [] -> Float 1.0)
+(* (takt) (seconds now))
+```
+
+```fuga finding=E-NAME-02@3
+(Control tempo :default 1.0 :range [0 4])
+(defop takt [] -> Float 1.0)
+(defop takt [] -> Float (control tempo))
+(* (takt) (seconds now))
+```
+
 ## Modell
 
 ```python
@@ -218,8 +234,11 @@ def changes_in_the_show(node, calls, facts, seen=()):
 
 def value_given(use, calls, facts):
     """(the expression, the calls whose body it stands in) for what gives a name its value: what a let binds to it, the
-    argument of the call that runs this body, the text of a defop, the collections of a for-each, what a match compares."""
+    argument of the call that runs this body, the text of a defop, the collections of a for-each, what a match compares.
+    Nothing where a name has two definitions (TYPE-33)."""
     b = use.binding
+    if says_nothing(b, facts):
+        return []
     form = node_at(facts, b.place)
     head = form.items[0].text if is_call(form) else None
     if head in ('fn', 'defop') and b.index is not None:

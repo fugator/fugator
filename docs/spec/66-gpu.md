@@ -562,10 +562,11 @@ def ways_led(use, worth, facts, texels=None):
     return [form for way in ways_of(use, facts, texels, worth) for form in way] if sure(use, facts) else []
 
 
-def bodies_of(function, facts, call=None, worth=None):
+def bodies_of(function, facts, call=None, worth=None, words=()):
     """What such a function computes when this call calls it, where the names are worth that, or, without a call, the library:
     the places of its body, that of its value first, with what the names are worth there, and each default that the call leaves in place.
-    worth: None where the functions that the call gives count already where they stand."""
+    worth: None where the functions that the call gives count already where they stand. words: of the named parameters for
+    which another call may give something."""
     place, there, line = function
     form = node_at(facts, place)
     params, given, defaults, begins = [b for b in facts.bindings if b.place == place], {}, {}, 2
@@ -573,7 +574,7 @@ def bodies_of(function, facts, call=None, worth=None):
         begins = 5
         positional, named = param_parts(defop_parts(form)[1]) or ((), ())
         given = dict(passed(call, form)) if call is not None and (positional or named) else {}
-        defaults = {p.items[0].text: p.items[3] for word, p in named if len(p.items) == 4 and p.items[0].text not in given}
+        defaults = {p.items[0].text: p.items[3] for word, p in named if len(p.items) == 4 and p.items[0].text not in given and word.text not in words}
     elif call is not None:
         given = {b.name: e for b in params for k, e in enumerate(call.items[1:]) if k == b.index}
     come = {b: functions_from(defaults[b.name].path, types_in(there), facts) if b.name in defaults else functions_from(given[b.name].path, worth, facts)
@@ -609,12 +610,15 @@ def bodies_reached(found, facts):
 
 def bodies_computed(facts):
     """What the program computes, once for each way it may be called: the forms at the top, and each body with what its
-    parameters and its type variables are worth there; of a defop that nothing calls, with its defaults."""
+    parameters and its type variables are worth there; of a defop that nothing calls, with its defaults, but for those that
+    a call may still replace: one in a hole (FIND-17), or one that means it or another of its name (TYPE-33)."""
     if 'computed' not in facts.notes:
         found = facts.notes['computed'] = bodies_reached([(form.path, frozenset(), 'CPU') for form in facts.top], facts)
         for defop, own in facts.notes.get('defops', []):
             if all(place != defop.items[-1].path for place, worth, line in found):
-                found += [(*body, 'CPU') for body in bodies_of((defop.path, frozenset(), None), facts)]
+                calls = facts.top if naming_holes(defop, facts) else [node_at(facts, use.path[:-1] or use.path) for use in loose_names(defop, facts)]
+                words = [a.text for call in calls for a in atoms(call)]
+                found += [(*body, 'CPU') for body in bodies_of((defop.path, frozenset(), None), facts, words=words)]
                 bodies_reached(found, facts)
     return [(place, worth) for place, worth, line in facts.notes['computed']]
 
@@ -627,12 +631,13 @@ def bodies_lifted(facts):
 def computed_per_element(nodes, facts, also=()):
     """The bodies that compute per element, and those they reach, each as (its place, what the names are worth there, the line
     of the call or of the name that leads there, None for what stands there itself): of the function that comes to each of
-    these nodes, whoever gives it, or the node itself where it is a body; and these also."""
-    found = list(also)
+    these nodes, whoever gives it, or the node itself where it is a body; and these also. What an operator that is not
+    chosen yet gets there, it may leave be (FIND-17)."""
+    found, bodies = list(also), [body.path for body in pool_bodies(facts)]
     for node in nodes:
         there = [worth for place, worth in bodies_computed(facts) if lies_in(node.path, place)]
         begun = [(*body, function[2]) for worth in there for function in functions_from(node.path, worth, facts) for body in bodies_of(function, facts)]
-        found += begun or [(node.path, worth, None) for worth in there]
+        found += begun or [(node.path, worth, None) for worth in there if node.path in bodies or not not_chosen(node.path, facts)]
     return bodies_reached(list(dict.fromkeys(found)), facts)
 
 

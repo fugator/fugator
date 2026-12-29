@@ -1000,6 +1000,43 @@ Zwei Größen, in denen der Name nicht steht, zeigt der Text wie sonst:
   (send (+ (fill (pixels i 1) 1.0) (fill (pixels 2 1) 1.0)) -> r))
 ```
 
+Ruft noch niemand den Operator, zeigt der Text nicht, wie groß `src` ist:
+
+```fuga finding=W-HINWEIS-30@2 value=1
+(defop nachleuchten [(src (Texture Float))] -> (Texture Float)
+  (let [x (max src (* 0.5 (prev x (fill (size-of src) 0.0))))]
+    x))
+1
+```
+
+Im Loch kann noch ein Aufruf stehen, der es zeigt ([[FIND-17]]), und welches `nachleuchten` ein Aufruf meint, zeigt erst die Reparatur ([[TYPE-33]]):
+
+```fuga clean value=_ unfinished=4
+(defop nachleuchten [(src (Texture Float))] -> (Texture Float)
+  (let [x (max src (* 0.5 (prev x (fill (size-of src) 0.0))))]
+    x))
+_
+```
+
+```fuga finding=E-NAME-02@4 size=2x1
+(defop nachleuchten [(src (Texture Float))] -> (Texture Float)
+  (let [x (max src (* 0.5 (prev x (fill (size-of src) 0.0))))]
+    x))
+(defop nachleuchten [] -> Int 1)
+(nachleuchten (fill (rel 1.0) 1.0))
+```
+
+Geht eine Funktion dorthin, wo der Prüfer ihr nicht folgt, ändert ein Loch daneben nichts:
+
+```fuga finding=W-HINWEIS-30@4,W-HINWEIS-30@5 value=_ unfinished=6
+(defop je [(g (Fn [(Texture Float) (Texture Float)] (Texture Float)))]
+  -> (Texture Float)
+  (g (fill (pixels 2 1) 1.0) (fill (pixels 2 1) 2.0)))
+(let [f (fn [a b] (+ a b))
+      x (max (je f) (prev x (je f)))]
+  _)
+```
+
 ## Modell
 
 ```python

@@ -551,7 +551,7 @@ def called_where(path, facts, seen):
         if head in ('fn', 'defop'):
             if form.path in seen:
                 return set()
-            places = named_at(form, facts)
+            places = named_at(form, facts) + [use.path for use in loose_names(form, facts)]
             return set().union(*(called_where(calling(p, facts).path, facts, seen + (form.path,))
                                  if calling(p, facts) is not None else {'value'} for p in places)) if places or calling_holes(form, facts, seen) else {'out'}
     return {'out'}

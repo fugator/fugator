@@ -790,8 +790,9 @@ AFTER.append(rasters_in_islands)
 def size_lacks(facts):
     """Does main lack a reference size: () for an example without size= (ADR-0062); None where no one names a size, but there an
     output gives main that of its device (RASTER-16), also one that may still come into a hole (FIND-17)."""
+    may_be_called = [defop.path for defop, own in facts.notes.get('defops', []) if loose_names(defop, facts)]     # one of two definitions (TYPE-33)
     return facts.size == () or facts.size is None and not facts.notes.get('outputs') and not any(
-        may_act(hole, facts) and any(lies_in(hole.path, place) for place in main_reach(facts)) for hole in facts.notes.get('holes', []))
+        may_act(hole, facts) and any(lies_in(hole.path, place) for place in main_reach(facts) + may_be_called) for hole in facts.notes.get('holes', []))
 ```
 
 In ein Loch, das `main` rechnet, kann noch ein `output` kommen ([[FIND-17]]), nicht aber an den Kopf eines Aufrufs und nicht in ein `defop`, das `main` nicht ruft:
@@ -806,6 +807,17 @@ In ein Loch, das `main` rechnet, kann noch ein `output` kommen ([[FIND-17]]), ni
 ...     size_lacks(facts)
 False
 True
+False
+True
+```
+
+Haben zwei `defop` den Namen, den `main` ruft, kann der Aufruf jedes von ihnen meinen ([[TYPE-33]]):
+
+```pycon
+>>> for body in ('_', '1.0'):
+...     facts = gather(read(f'(defop h [(p Float)] -> Float {body})\n(defop h [(p Float)] -> Float 1.0)\n(let [a (generate (rel 1.0) (fn [p] 1.0))] (h 1.0))'))
+...     facts.size = None
+...     size_lacks(facts)
 False
 True
 ```

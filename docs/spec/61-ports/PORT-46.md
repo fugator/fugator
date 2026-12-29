@@ -35,20 +35,38 @@ Zwei Lampen eines Geräts sind zwei Ausgänge, und eine Island darf mehrmals an 
 (do (output licht.front 0.5) (output licht.front 1.0))
 ```
 
-Zwei Islands desselben Namens ([[ISLAND-16]]) sind zwei:
+Zwei Islands desselben Namens ([[ISLAND-16]]) haben ihren Befund schon, und fällt eine weg, gibt nur noch die andere:
 
-```fuga finding=E-NAME-02@3,E-PORT-01@3
+```fuga finding=E-NAME-02@3
 (DmxOut licht :universe 1 :in [(front Float :at 1)])
 (defisland a :tick 60 (output licht.front 0.5))
 (defisland a :tick 60 (output licht.front 1.0))
 ```
 
-```fuga finding=E-NAME-02@4,E-PORT-01@4
+```fuga finding=E-NAME-02@4
 (AudioOut boxen :channels 1)
 (defisland klang :tick 48000 :block 256 :out [(ton Float :to boxen)]
   (send 0.0 -> ton))
 (defisland klang :tick 48000 :block 256 :out [(ton Float :to boxen)]
   (send 0.5 -> ton))
+```
+
+Eine dritte neben ihnen gibt an denselben Ausgang wie jede der beiden:
+
+```fuga finding=E-NAME-02@3,E-PORT-01@4
+(DmxOut licht :universe 1 :in [(front Float :at 1)])
+(defisland a :tick 60 (output licht.front 0.5))
+(defisland a :tick 60 (output licht.front 1.0))
+(defisland b :tick 60 (output licht.front 0.0))
+```
+
+Gibt nur eine der beiden dorthin, sagt erst die Reparatur, ob es zwei bleiben:
+
+```fuga finding=E-NAME-02@3
+(DmxOut licht :universe 1 :in [(front Float :at 1) (hinten Float :at 2)])
+(defisland a :tick 60 (output licht.front 0.5))
+(defisland a :tick 60 (output licht.hinten 1.0))
+(defisland b :tick 60 (output licht.front 0.0))
 ```
 
 ## Modell
@@ -60,22 +78,24 @@ def gives_there(head, places, node, how):
 
 
 def writers(facts):
-    """target -> [(the head of the island, line)] for each output for a picture, sound or light: where a tick of the island
-    gives to it; main has no head."""
-    out = {}
-    for head, bodies in island_bodies(facts.top, facts):
+    """target -> [(the island, line)] for each output for a picture, sound or light: where a tick of the island
+    gives to it, each of them if two have its name (TYPE-33); main has no head."""
+    out, islands = {}, island_bodies(facts.top, facts)
+    for head, bodies in islands:
         places = reached(bodies, facts)
         for node, target, how in named_targets(facts):
             if how != 'send' and gives_there(head, places, node, how) and shows(target, facts):
                 out.setdefault(target, []).append((head, node.line))
-    return out
+    return {target: [(name_of(head), line) for head, line in given
+                     if all(any(giving is other for giving, _ in given) for other, _ in islands if name_of(other) == name_of(head))]
+            for target, given in out.items()}
 
 
 @rule('PORT-46')
 def two_writers(facts):
     for target, given in writers(facts).items():
-        first, _ = min(given, key=lambda w: w[1])
-        for head, line in given:
-            if head is not first:
-                yield Finding('E-PORT-01', line, f'{name_of(first)} gibt schon an {target} aus')
+        first, _ = min(given, key=lambda w: w[1], default=(None, 0))
+        for name, line in given:
+            if name != first:
+                yield Finding('E-PORT-01', line, f'{first} gibt schon an {target} aus')
 ```

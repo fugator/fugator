@@ -86,3 +86,12 @@ Auch wohin ein Argument geht, hängt daran, welches `f` gemeint ist. In nur eine
 (defop f [(xs (List Int))] -> Int (count xs))
 (let [g f] (g (range 2)))
 ```
+
+Ob `F` schon ein `Eq` hat ([[IFACE-05]]), hängt an `K`:
+
+```fuga finding=E-NAME-02@2
+(defrecord K (n Float))
+(defrecord K (n Int))
+(defenum F (A K) (B))
+(derive Eq F)
+```

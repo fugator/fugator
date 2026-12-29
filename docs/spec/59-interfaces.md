@@ -457,6 +457,8 @@ def declare_derives(t):
         answer = has(interface, typ, node, t)
         if answer is None:
             leave_open(t.facts, 'library', f'derive {interface} für {show_type(typ)} in Zeile {node.line}')
+        elif answer and (is_record(typ, t) or is_enum(typ, t)) and any(ANY in parts_of(part) for part in parts_of_type(typ, t)):
+            continue                                     # what is like a hole there says whether it has one (TYPE-36)
         elif answer:
             t.report('E-TYP-14', node.line, f'({interface} {show_type(typ)}) hat schon eine Instanz')
         else:

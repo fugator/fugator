@@ -207,7 +207,7 @@ def declare_types(t):
     t.facts.notes['payloads'] = {name: {case: [type_from(typ, t) for typ in payload] for case, payload in cases.items()}
                                  for name, (node, cases) in found.enums.items()}
     for node in [n for n in t.facts.notes.get('type-definitions', []) if n.path not in t.facts.notes.get('apart', {})]:    # also two of one name
-        for f, typ, options in record_parts(node)[2] if node.items[0].text == 'defrecord' else ():
+        for f, typ, options in record_parts(node)[2] if node.items[0].text == 'defrecord' and node is not found.records.get(node.items[1].text, (None,))[0] else ():
             type_from(typ, t)
         for case, payload in enum_parts(node)[1] if node.items[0].text == 'defenum' else ():
             for typ in payload:                           # a payload is no field (ENUM-01): E-FUNKTION-02 (FN-27)

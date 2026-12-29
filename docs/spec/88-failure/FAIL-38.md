@@ -195,6 +195,10 @@ Welchen Operator der Name nennt, den zwei definieren, zeigt erst die Reparatur (
 (try (port a n) :else 0)
 ```
 
+```fuga finding=E-PORT-03@1
+(try (port main q) :else 0)
+```
+
 Ist die Island in Ordnung, hat ihr Port immer einen Wert, und in diesem `try` kann nichts scheitern:
 
 ```fuga finding=W-HINWEIS-31@2 value=1
@@ -250,8 +254,7 @@ def may_lack(e, facts):
     """Is there something in this expression, or behind a name in it, whose value can lack?"""
     lacking = [n.path for n in facts.notes.get('forms', []) if n.items[0].text == 'raise' or n.items[0].text.endswith('!')
                or any(text_of(a) in SEEN_LATE and not is_keyword(b) for a, b in zip(n.items, n.items[1:]))]
-    lacking += [n.path for n in facts.notes.get('holes', []) + loose_sizes(facts) + loose_uses(facts)] + [*facts.notes.get('missing-cases', {}), *facts.notes.get('apart', {})]
-    lacking += [n.path for n in facts.notes.get('port-reads', []) if output_of(island_heads(facts.top), *(q.text for q in n.items[1:3])) is None]      # like a hole
+    lacking += [n.path for n in facts.notes.get('holes', []) + loose_sizes(facts) + loose_uses(facts) + loose_ports(facts)] + [*facts.notes.get('missing-cases', {}), *facts.notes.get('apart', {})]
     lacking += [n.path for n in facts.notes.get('native-codes', []) if ':total' not in map(text_of, n.items)]    # NATIVE-29
     uses = facts.uses + mixes(facts)
     leads, first = [(u, p) for u in uses for p in computed_at(u, facts)], first_values(facts)

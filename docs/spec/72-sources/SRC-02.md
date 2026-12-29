@@ -38,7 +38,7 @@ Ein Eingang liest den Ausgang `pen`; ohne Drehbuch kommt nichts an:
   1)
 ```
 
-Heißt auch eine Island so ([[MOD-15]]), liest `port` ihren Ausgang. Ist ihr Kopf falsch oder haben zwei Islands den Namen, gilt er wie ein Loch ([[FIND-12]], [[TYPE-33]]), und das Gerät ist nicht gemeint:
+Heißt eine Island so und ist ihr Kopf falsch, oder heißen zwei Islands so, gilt der Name wie ein Loch ([[FIND-12]], [[TYPE-33]]), und was am Lesen hängt, bekommt keinen zweiten Befund ([[TYPE-36]]):
 
 ```fuga finding=E-FORM-03@1,E-NAME-02@2
 (defisland stift :tick x :out [(n Int :init 0)] (send 1 -> n))

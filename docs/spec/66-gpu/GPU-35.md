@@ -341,6 +341,52 @@ Welches `wuerfle` gemeint ist, zeigt erst die Reparatur ([[TYPE-33]]):
 (pool Float :capacity 2 :init wuerfle)
 ```
 
+Welches `nur` gemeint ist, zeigt erst die Reparatur ([[TYPE-33]]); keines der beiden gibt hier `hell` zurück:
+
+```fuga finding=E-NAME-02@5 open=native-code
+(defnative hell [(x Float)] -> Bool
+  :crate "fugator-test" :symbol "hell")
+(defop klein [(x Float)] -> Bool (< x 1.0))
+(defop nur [(f (Fn [Float] Bool)) (g (Fn [Float] Bool))] -> (Fn [Float] Bool) f)
+(defop nur [(f (Fn [Float] Bool)) (g (Fn [Float] Bool))] -> (Fn [Float] Bool) (fn [x] (f x)))
+(let [ps (filter (pool Float :capacity 2) (nur klein hell))] 1)
+```
+
+Ebenso, ob der Aufruf in Zeile 7 die Vorgabe von `f` ersetzt:
+
+```fuga finding=E-NAME-02@6 open=native-code
+(defnative hell [(x Float)] -> Bool
+  :crate "fugator-test" :symbol "hell")
+(defop sieb [(n Int) :f (f (Fn [Float] Bool) :default hell)] -> Int
+  (let [ps (filter (pool Float :capacity 2) f)]
+    n))
+(defop sieb [(n Int) (k Int)] -> Int k)
+(sieb 2 :f (fn [x] true))
+```
+
+Nennt der Aufruf `:f` nicht, bleibt die Vorgabe bei jeder Reparatur, die diesen Operator behält:
+
+```fuga finding=E-GPU-07@3,E-NAME-02@6 open=native-code
+(defnative hell [(x Float)] -> Bool
+  :crate "fugator-test" :symbol "hell")
+(defop sieb [(n Int) :f (f (Fn [Float] Bool) :default hell)] -> Int
+  (let [ps (filter (pool Float :capacity 2) f)]
+    n))
+(defop sieb [(n Int) (k Int)] -> Int k)
+(sieb 2)
+```
+
+Auch in einem Loch kann noch ein Aufruf stehen, der sie ersetzt ([[FIND-17]]):
+
+```fuga clean open=native-code unfinished=6
+(defnative hell [(x Float)] -> Bool
+  :crate "fugator-test" :symbol "hell")
+(defop sieb [(n Int) :f (f (Fn [Float] Bool) :default hell)] -> Int
+  (let [ps (filter (pool Float :capacity 2) f)]
+    n))
+(+ 1 _)
+```
+
 ## Modell
 
 ```python

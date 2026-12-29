@@ -1308,7 +1308,7 @@ class Following:
         self.facts, self.gives, self.endless, self.around, self.numbers, self.depths = facts, {}, set(), [{}], {}, {}
         self.calls = 0
         self.meant = {use.path: use.binding for use in facts.uses if use.binding is not None}
-        self.loose = {use.path for use in loose_uses(facts)}
+        self.loose = {use.path for use in loose_uses(facts)} | {node.items[0].path for node in loose_ports(facts)}
         self.defops = {node.path for node in facts.notes.get('defop-bodies', [])}
         self.heard = computing(facts)
         before = None
