@@ -694,8 +694,8 @@ impl Post {
         Ok(())
     }
 
-    /// The picture that this message has brought to an output, if it is one.
-    fn picture_of(&self, output: usize, letter: &Letter) -> Option<Raster> {
+    /// The picture that this message has brought to an output, if it is one; as it came for a device that reads it so.
+    fn picture_of(&self, output: usize, letter: &Letter, as_it_came: bool) -> Option<Raster> {
         let size = match &letter.value {
             Value::Raster { size, .. } => Extent::of(size),
             Value::Medium(picture) if picture.is_seen() => Extent::of(&picture.size()),
@@ -710,7 +710,7 @@ impl Post {
         }
         let texels = match &letter.value {
             Value::Raster { texels, .. } => Rc::new(Data::of_texels(texels, &[])),
-            Value::Medium(picture) => picture.texels()?,
+            Value::Medium(picture) => picture.texels(as_it_came)?,
             _ => return None,
         };
         last.insert(output, (of_this, Rc::clone(&texels)));
@@ -1375,7 +1375,9 @@ impl Turn<'_> {
             if !is_seen {
                 return Err(TYPE_AT_A_PORT);
             }
-            let picture = last.and_then(|last| self.post.picture_of(output, &letters[last]));
+            let as_they_came = self.by.takes_channels();
+            let picture =
+                last.and_then(|last| self.post.picture_of(output, &letters[last], as_they_came));
             return Ok(Some(match picture {
                 Some(raster) => {
                     let rasters = Data::Raster(vec![raster; active.len()]);
