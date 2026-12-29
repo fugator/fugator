@@ -298,6 +298,8 @@ pub enum Refusal {
     Results(Vec<String>),
     /// The selection reads this name from outside, and no type is given for it.
     Type(String),
+    /// The checker would find this error then.
+    Finds(String),
     /// The place is in a chain of `|>`, where the gesture cannot be written.
     Chain,
     /// The arguments of the call do not fit the parameters of the definition.
@@ -336,6 +338,7 @@ impl fmt::Display for Refusal {
                 write!(f, "the selection has several results: {}", names.join(", "))
             }
             Refusal::Type(name) => write!(f, "the type of this name is not given: {name}"),
+            Refusal::Finds(code) => write!(f, "the program would have an error by it: {code}"),
             Refusal::Chain => write!(f, "this cannot be written into a chain"),
             Refusal::Arguments => write!(f, "the arguments do not fit the definition"),
             Refusal::Divides => write!(f, "a comment there would divide the text"),

@@ -1,7 +1,8 @@
 //! What one types into a node where it stands, and what stands in the file of the program then.
 
-use egui::{Key, Pos2, Vec2};
+use egui::{Event, Key, Pos2, Vec2};
 
+use super::button;
 use super::wires::{Desk, with};
 
 const PROGRAM: &str = "\
@@ -66,6 +67,41 @@ fn one_types_at_an_open_input() {
     assert_eq!(desk.text(), with(&text, "0.75", "_"));
 }
 
+/// The same with a number, and one step back opens the input again.
+#[test]
+fn a_number_at_an_open_input_goes_back() {
+    let mut desk = Desk::new("a number", PROGRAM);
+    let at = desk.end("cos", Some(0)) + Vec2::new(0.0, 9.0);
+    desk.table.clicks_twice(at);
+    desk.types("0.3");
+    desk.presses(Key::Enter);
+    desk.table.settles();
+    assert_eq!(desk.text(), with(PROGRAM, "cos _", "cos 0.3"));
+    desk.takes_back();
+    assert_eq!(desk.text(), PROGRAM);
+}
+
+/// Where the computer comes late, two clicks can come at once with what ends the typing before them: they do nothing, as
+/// the graph is still that of the text before.
+#[test]
+fn a_field_opens_only_in_the_graph_of_the_text() {
+    let program = "(+ 1.0 2.0 3.0 4.0)";
+    let mut desk = Desk::new("late", program);
+    desk.opens("1.0");
+    desk.types("1.23456");
+    (0..60).for_each(|_| desk.table.frame(Vec::new()));
+    let at = desk.table.word("4.0").center();
+    let clicks = [true, false, true, false].map(|pressed| button(at, pressed));
+    desk.table
+        .frame([vec![Event::PointerMoved(at)], clicks.to_vec()].concat());
+    desk.table.settles();
+    let text = with(program, "1.0", "1.23456");
+    assert_eq!(desk.text(), text);
+    desk.types("9");
+    desk.presses(Key::Enter);
+    assert_eq!(desk.text(), text);
+}
+
 /// What is no expression is red, and nothing is written: with Enter one types on, with Escape all stays as it was.
 #[test]
 fn what_is_no_value_is_not_written() {
@@ -102,7 +138,23 @@ fn one_types_a_name() {
     desk.opens("nah");
     desk.types("b");
     desk.presses(Key::Enter);
-    desk.presses(Key::Escape);
+    assert_eq!(desk.text(), text);
+    let says = "something else has this name";
+    assert!(desk.table.shows(says));
+    // Once another one is taken the line no longer says so.
+    desk.table.frame(Vec::new());
+    desk.types("fern");
+    desk.presses(Key::Enter);
+    desk.table.settles();
+    assert_eq!(
+        desk.text(),
+        text.replace("nah ", "fern ")
+            .replace("nah)", "fern)")
+            .replace("+ nah", "+ fern")
+            .replace("; fern", "; nah")
+    );
+    assert!(!desk.table.shows(says));
+    desk.takes_back();
     assert_eq!(desk.text(), text);
     desk.opens("defop halb");
     desk.types("teil");
@@ -112,6 +164,23 @@ fn one_types_a_name() {
     desk.takes_back();
     desk.takes_back();
     assert_eq!(desk.text(), PROGRAM);
+}
+
+/// The name of a region is typed where it stands, and not at the lower edge, which can be far below.
+#[test]
+fn the_name_of_a_region_is_typed_at_its_place() {
+    let mut desk = Desk::new(
+        "a region",
+        "(let [viele (for-each [x (range 3)] (sin (cos (float x))))] viele)",
+    );
+    let before = desk.table.word("viele");
+    desk.opens("viele");
+    desk.types("alle");
+    let field = desk.table.word("alle");
+    assert!(
+        (field.center().y - before.center().y).abs() < 12.0,
+        "{field} {before}"
+    );
 }
 
 /// What stands in several lines has no room in a field, and the line below says so.

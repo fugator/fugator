@@ -919,6 +919,12 @@ struct Named {
     senders: Vec<usize>,
 }
 
+impl Named {
+    fn errors(&self) -> impl Iterator<Item = &Finding> {
+        self.findings.iter().filter(|of| of.is_error())
+    }
+}
+
 /// Says this of a program of one version, without computing anything; none where the engine cannot say all of it.
 fn named(program: &Program<'_>) -> Option<Named> {
     let tree = match read_as_far(program.text).ok()? {

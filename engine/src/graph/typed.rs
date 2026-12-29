@@ -6,7 +6,10 @@ use super::face::{self, SMALL_LINE};
 use super::hand::{module, written};
 use super::layout::{Layout, Point, Rect};
 use super::{End, Entry, Graph, Kind, Node};
+use crate::block;
 use crate::edit::{Beside, Change, Gesture, Input, Refusal, everywhere};
+use crate::lexed::{Sort, pieces};
+use crate::read::in_a_line;
 
 /// A piece of the text that one types anew in the graph, by its bytes.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -33,6 +36,8 @@ impl Field {
             return Ok((Change::none(text), Vec::new()));
         }
         let change = match self {
+            // What one says beside a value has no room there.
+            Field::Value(_) if holds_a_comment(&typed) => Err(Refusal::Text(typed)),
             Field::Value(range) => written(text, range, |module| {
                 let input = Input::At(module.place(range)?);
                 let text = match &typed[..] {
@@ -55,16 +60,38 @@ impl Field {
     }
 }
 
+fn holds_a_comment(text: &str) -> bool {
+    let pieces = pieces(text);
+    pieces.iter().any(|(_, sort)| *sort == Sort::Comment)
+}
+
 impl Graph {
     /// What of a node one can type at a point of the sheet.
     pub fn field_at(&self, layout: &Layout, text: &str, at: Point) -> Option<Field> {
         let field = self.piece_at(layout, text, at)?;
-        // Some words at an input stand for nothing that has a value, such as the port in `(port s n)`.
-        let another = match &text[field.range().clone()] {
-            "0" => "1",
-            _ => "0",
+        let is_one = match &field {
+            // Some words at an input stand for nothing that has a value, such as the port in `(port s n)`.
+            Field::Value(range) => {
+                let another = if &text[range.clone()] == "0" {
+                    "1"
+                } else {
+                    "0"
+                };
+                field.types(text, another).is_ok()
+            }
+            // A vector that takes a pair apart has no name of its own.
+            Field::Name(range) => {
+                let another = match text[range.clone()].starts_with(char::is_uppercase) {
+                    true => "Another",
+                    false => "another",
+                };
+                let names = (1..).map(|k| format!("{another}{k}"));
+                let mut names = names.filter(|of| !text.contains(of));
+                let another = names.next().expect("numbers do not end");
+                field.types(text, &another).is_ok()
+            }
+            Field::Everywhere(_) => matches!(block::versions(text), Ok(None)),
         };
-        let is_one = !matches!(field, Field::Value(_)) || field.types(text, another).is_ok();
         is_one.then_some(field)
     }
 
@@ -75,8 +102,17 @@ impl Graph {
         let node = (0..self.nodes.len()).rev().find(is_there)?;
         let of = &self.nodes[node];
         let holds = |k: &usize| layout.slot(node, *k).is_some_and(|slot| slot.holds(at));
+        // One types over what one sees there, and not over more, such as a chain of which only the last stage counts.
+        let is_seen =
+            |range: &Range<usize>, seen: &str| in_a_line(&text[range.clone()]) == in_a_line(seen);
         if let Some(k) = (0..of.inputs.len()).find(holds) {
-            return self.value(node, k).map(Field::Value);
+            let input = &of.inputs[k];
+            let seen = match input.of {
+                Entry::Hole => "_",
+                _ => &input.written,
+            };
+            let value = self.value(node, k).filter(|range| is_seen(range, seen));
+            return value.map(Field::Value);
         }
         if let Some(row) = layout.names(node).filter(|row| row.holds(at)) {
             // Several names of one value stand one behind the other.
@@ -94,7 +130,9 @@ impl Graph {
             return None;
         }
         if of.kind == Kind::Value {
-            return Some(Field::Value(of.range.clone()));
+            let value = self.itself(node);
+            let value = value.filter(|range| is_seen(range, &of.title));
+            return value.map(Field::Value);
         }
         let is_on_the_sheet = of.parent.is_none() && !of.range.is_empty();
         let name = || module(text, &of.range).ok()?.declared(&of.range);
@@ -106,6 +144,13 @@ impl Graph {
     fn value(&self, node: usize, k: usize) -> Option<Range<usize>> {
         let is_one = matches!(self.nodes[node].inputs[k].of, Entry::Value | Entry::Hole);
         is_one.then(|| self.goal(End::Input(node, k)))?
+    }
+
+    /// The same for a node that is itself a value; none where it only passes on what comes in.
+    fn itself(&self, node: usize) -> Option<Range<usize>> {
+        let of = &self.nodes[node];
+        let is_one = of.kind == Kind::Value && !of.title.is_empty();
+        is_one.then(|| of.last.clone())
     }
 
     /// The node at which a field stands; none where the graph has no such.
@@ -132,7 +177,7 @@ impl Graph {
             Field::Value(_) => nodes.rev().find_map(|(node, of)| {
                 let is_it = |k: &usize| self.value(node, *k).as_ref() == Some(range);
                 let slot = (0..of.inputs.len()).find(is_it);
-                let is_itself = of.kind == Kind::Value && of.range == *range;
+                let is_itself = self.itself(node).as_ref() == Some(range);
                 (slot.is_some() || is_itself).then_some((node, slot))
             }),
             Field::Name(_) => {
@@ -142,7 +187,9 @@ impl Graph {
             Field::Everywhere(_) => {
                 let holds = |(_, of): &(usize, &Node)| {
                     let own = &of.range;
-                    of.parent.is_none() && own.start <= range.start && range.end <= own.end
+                    // What stands in `main` can have definitions between it.
+                    let is_one = of.parent.is_none() && of.kind != Kind::Main;
+                    is_one && own.start <= range.start && range.end <= own.end
                 };
                 nodes.find(holds).map(|(node, _)| (node, None))
             }
