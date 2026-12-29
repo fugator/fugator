@@ -5,7 +5,7 @@
 use std::cmp::Ordering;
 use std::ops::Range;
 
-use super::tube::texels;
+use super::bound::texels;
 use super::vector::is_finite;
 use super::view::Rays;
 

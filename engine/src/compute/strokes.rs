@@ -302,8 +302,8 @@ impl Strokes {
     }
 
     /// What `:fragment` gets for these texels: the point of the stroke and the element (DRAW-65).
-    pub(super) fn fragments(&self, band: &Band, shapes: &[Shape], rays: &Rays) -> Vec<Data> {
-        let passed = passed(band, shapes, rays);
+    pub(super) fn fragments(&self, band: &Band, shapes: &[Shape]) -> Vec<Data> {
+        let passed = passed(band, shapes);
         let of = |hit: &Hit| self.groups[hit.shape as usize][hit.part as usize];
         let elements: Vec<usize> = band.hits.iter().map(of).collect();
         let shares = passed.iter().map(|(stroke, at)| stroke.share(at));
@@ -318,25 +318,23 @@ impl Strokes {
     }
 
     /// The values of texels without `:fragment` (DRAW-69).
-    pub(super) fn without_a_slot(band: &Band, shapes: &[Shape], rays: &Rays) -> Data {
-        colors(&passed(band, shapes, rays))
+    pub(super) fn without_a_slot(band: &Band, shapes: &[Shape]) -> Data {
+        colors(&passed(band, shapes))
     }
 }
 
 /// For each hit its stroke, and the place on it.
-fn passed<'s>(band: &Band, shapes: &'s [Shape], rays: &Rays) -> Vec<(&'s Stroke, Passed)> {
-    let of = |hit: &Hit| {
+fn passed<'s>(band: &'s Band, shapes: &'s [Shape]) -> Vec<(&'s Stroke, &'s Passed)> {
+    let of = |(hit, passed): (&Hit, &'s Passed)| {
         let Shape::Strokes(strokes) = &shapes[hit.shape as usize] else {
             unreachable!("it draws strokes")
         };
-        let stroke = &strokes[hit.part as usize];
-        let at = stroke.passed(band.texel(hit), rays);
-        (stroke, at.expect("what covers a probe has a piece"))
+        (&strokes[hit.part as usize], passed)
     };
-    band.hits.iter().map(of).collect()
+    band.hits.iter().zip(&band.passed).map(of).collect()
 }
 
-fn colors(passed: &[(&Stroke, Passed)]) -> Data {
+fn colors(passed: &[(&Stroke, &Passed)]) -> Data {
     let colors = passed.iter().map(|(stroke, at)| stroke.color(at));
     vectors(Vector::COLOR, &colors.collect::<Vec<_>>())
 }

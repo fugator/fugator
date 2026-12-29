@@ -3,9 +3,9 @@
 
 use std::ops::Range;
 
+use super::bound::texels;
 use super::edge::Edge;
 use super::paint::{MANY, ONE, shared};
-use super::tube::texels;
 use super::vector::is_finite;
 use super::view::Rays;
 
