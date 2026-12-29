@@ -5,7 +5,7 @@ title: "Ein Swap"
 status: decided
 decisions:
   - "[[ADR-0181]]"
-implementation: "`session_after` und `begin` in [[65-stored]]"
+implementation: "`run_versions` und `begin` in [[65-stored]]"
 ---
 # LAG-12 Ein Swap
 
@@ -126,6 +126,37 @@ Umgekehrt ist der letzte Tick der alten Fassung nicht mehr der letzte fällige, 
 (defisland uhr :tick 120 :max-catchup 0.0 :out [(n Int :init 0)]
   (let [n (+ (prev n 0) 1)] (send n -> n)))
 (port uhr n)
+```
+
+Fallen mehrere Swaps in eine Lücke, gilt das über alle Fassungen. `uhr` steht hier von 8 bis 62 Millisekunden. Die mittlere Fassung, die bei 33 kommt und nur alle 100 rechnet, hat bis dahin keinen Tick, die dritte ab 50 die bei 50 und 58. Der letzte fällige ist der bei 58, und der bei 25 aus der ersten fällt aus: `uhr` zählt von 1 auf 2 und dann bei 67, 75, 83 und 92 weiter.
+
+```fuga clean value=0,1,1,1,2,4,6
+(defisland uhr :tick 120 :max-catchup 0.0 :out [(n Int :init 0)]
+  (let [n (+ (prev n 0) 1)] (send n -> n)))
+(port uhr n)
+;; @ 1 uhr :stands 0.0542
+;; === swap 2
+(defisland uhr :tick 10 :max-catchup 0.0 :out [(n Int :init 0)]
+  (let [n (+ (prev n 0) 1)] (send n -> n)))
+(port uhr n)
+;; === swap 3
+(defisland uhr :tick 120 :max-catchup 0.0 :out [(n Int :init 0)]
+  (let [n (+ (prev n 0) 1)] (send n -> n)))
+(port uhr n)
+```
+
+Beginnt statt des Swaps ein Neustart mit einem neuen Programm, ist es ebenso, und er fragt nicht nach einem Zustand, den er ohnehin fallen lässt ([[STORE-29]]). Der letzte Tick vor dem Neustart bei 67 ist der bei 58; `main` liest danach, was er gespeichert hat:
+
+```fuga clean value=0,8,8,8,58,58
+(Stored zuletzt :type Int :else 0)
+(defisland uhr :tick 120 :max-catchup 0.0 :out [(n Int :init 0)]
+  (let [n (+ (prev n 0) 1)] (Save zuletzt (round-int (* 1000.0 (seconds now)))) (send n -> n)))
+(stored zuletzt)
+;; @ 2 uhr :stands 0.05
+;; === restart 4
+(Stored zuletzt :type Int :else 0)
+(defisland uhr :tick 20 :max-catchup 0.0 :out [(n Int :init 0)] (send 7 -> n))
+(stored zuletzt)
 ```
 
 Was die alte Fassung gelesen hat, liest die neue nicht noch einmal, auch wenn sie in einem anderen Takt rechnet. Das eine Go zählt einmal:

@@ -1505,6 +1505,7 @@ class Islands:
     desk: object = None                             # what show holds of the cue lists (99-cues)
     host: object = field(default_factory=Host)      # what the script says of the computer (68-lag)
     busy: dict = field(default_factory=dict)        # the place of an entry in Host.takes -> (island, moment of the tick it means, when this one ends) (68-lag)
+    unordered: list = field(default_factory=list)   # (time, island): from then on every other island may have to wait for this one (box lag-order)
     coming: dict = field(default_factory=dict)      # island -> Clock.swap, once the next version is known (65-stored)
     display: object = DISPLAY                       # the clock of main and of each island on the display clock (68-lag)
     now: int = 0                                    # the show time at which this version begins to run
@@ -1662,10 +1663,10 @@ def run_islands(trees, name, ticks, faders=None, size=None, text=None):
 
 
 def next_moment(islands, done, end=math.inf):
-    """When the next tick of an island begins that it computes, of those due before `end`: the time and, where several
+    """When the next tick of an island begins that it computes, of those due before `end` that the island knows by then (LAG-26): the time and, where several
     waited for it, when it was due (LAG-11); None if there is none. done says how many ticks each island has begun."""
     ahead = [(clock, clock.next_run(k)) for clock, k in ((islands.clock(n), k) for n, k in done.items())]
-    return min((clock.moment(k) for clock, k in ahead if clock.due(k) < end), default=None)
+    return min((clock.moment(k) for clock, k in ahead if clock.known(k) < end), default=None)
 
 
 def next_instant(islands, cells, done, size=None, end=math.inf):
@@ -1676,6 +1677,8 @@ def next_instant(islands, cells, done, size=None, end=math.inf):
     for n in sorted(done):
         clock = islands.clock(n)
         while clock.moment(clock.next_run(done[n])) == now:
+            if any(at <= now[0] and name != n for at, name in islands.unordered):
+                not_modelled('lag-order', f'ob {n} nach dem Stillstand auf die übrigen Ticks einer Island wartet, die noch rechnet')
             done[n] = clock.next_run(done[n])
             value, cells[n], effects = compute(islands, n, done[n], cells[n], size if n == 'main' else None)
             out.append((n, value, effects))

@@ -72,7 +72,7 @@ Jede Zeile für eine Island meint einen eigenen Tick. Hier rechnen die ersten be
 ;; @ 0 welt :takes 0.010
 ```
 
-Im Sample-Takt beginnen die Ticks eines Blocks zusammen ([[ISLAND-22]]), und die Zeile meint den ganzen Block. Was er sendet, geht an seinem Ende ab; ihren eigenen Ausgang liest die Island weiter Sample für Sample ([[ISLAND-36]]). Ein Block dauert hier 16,7 Millisekunden und der erste rechnet 20. `main` liest ihn also erst bei 33, und dazu die acht Samples des zweiten, der bei 20 beginnt:
+Im Sample-Takt beginnen die Ticks eines Blocks zusammen ([[ISLAND-22]]), und die Zeile meint den ganzen Block. Mit ihr sind sie auch zusammen fertig, und was sie senden, geht an seinem Ende ab; ihren eigenen Ausgang liest die Island weiter Sample für Sample ([[ISLAND-36]]). Ein Block dauert hier 16,7 Millisekunden und der erste rechnet 20. `main` liest ihn also erst bei 33, und dazu die acht Samples des zweiten, der bei 20 beginnt:
 
 ```fuga clean value=0,0,16,24
 (defisland klang :tick 480 :block 8 :out [(n Int :init 0)]
@@ -162,15 +162,44 @@ Steht der Rechner und wartet deshalb ein Tick, den eine Zeile meint, zählt sein
 ;; @ 2 :stands 0.017
 ```
 
-Holt eine Island nach einem Stillstand mehrere Ticks nach, und einer davon rechnet lange, dann warten die anderen Islands nach [[LAG-11]] auf die übrigen, `main` höchstens eine Periode. Das rechnet das Modell nicht (Kasten `lag-order` in [[68-lag]]). Holt sie nur einen nach, wartet niemand. Mit `:max-catchup 0.0` ist es hier Tick 8, der bei 67 Millisekunden beginnt und bei 87 fertig ist; dort beginnt Tick 10, bei 92 Tick 11, und `main` liest sie bei 100:
+Holt eine Island nach einem gemeinsamen Stillstand mehrere Ticks nach, und einer davon rechnet lange, dann warten die anderen Islands nach [[LAG-11]] auf die übrigen, `main` höchstens eine Periode. Das rechnet das Modell nicht: Es hält an, sobald eine andere weiterrechnen könnte (Kasten `lag-order` in [[68-lag]]). Was davor kommt, steht fest:
 
-```fuga open=lag-order
+```fuga open=lag-order ticks=3
 (defisland welt :tick 120 :out [(n Int :init 0)]
   (let [n (+ (prev n 0) 1)] (send n -> n)))
 (port welt n)
-;; @ 2 :stands 0.05
+;; @ 4 :stands 0.05
+;; @ 4 welt :takes 0.02
+```
+
+```fuga clean value=0,2
+(defisland welt :tick 120 :out [(n Int :init 0)]
+  (let [n (+ (prev n 0) 1)] (send n -> n)))
+(port welt n)
+;; @ 4 :stands 0.05
+;; @ 4 welt :takes 0.02
+```
+
+Ebenso, wenn beide nicht im selben Augenblick weiterrechnen oder der lange Tick schon vor dem Stillstand begann. Hier steht `main` 5 Millisekunden länger als `welt`, und im zweiten Programm rechnet Tick 1 von `welt` von 8 bis 78 Millisekunden, über den Stillstand hinweg:
+
+```fuga open=lag-order ticks=3
+(defisland welt :tick 120 :out [(n Int :init 0)]
+  (let [n (+ (prev n 0) 1)] (send n -> n)))
+(port welt n)
+;; @ 2 welt :stands 0.05
+;; @ 2 main :stands 0.055
 ;; @ 2 welt :takes 0.02
 ```
+
+```fuga open=lag-order ticks=3
+(defisland welt :tick 120 :out [(n Int :init 0)]
+  (let [n (+ (prev n 0) 1)] (send n -> n)))
+(port welt n)
+;; @ 1 welt :takes 0.07
+;; @ 2 :stands 0.05
+```
+
+Holt sie nichts mehr nach, was früher fällig war, wartet niemand. Mit `:max-catchup 0.0` ist es hier Tick 8, der bei 67 Millisekunden beginnt und bei 87 fertig ist; dort beginnt Tick 10, bei 92 Tick 11, und `main` liest sie bei 100. Mit `0.01` holt sie auch Tick 7 nach, und er ist der lange, 9 Millisekunden bis 76. Tick 8 liegt genau da, wo der Stillstand endet, wie Tick 4 von `main`, und keiner der beiden käme zuerst; bei 76 folgen Tick 8 und 9:
 
 ```fuga clean value=0,2,2,5
 (defisland welt :tick 120 :max-catchup 0.0 :out [(n Int :init 0)]
@@ -178,6 +207,45 @@ Holt eine Island nach einem Stillstand mehrere Ticks nach, und einer davon rechn
 (port welt n)
 ;; @ 2 :stands 0.05
 ;; @ 2 welt :takes 0.02
+```
+
+```fuga clean value=0,2,5,7
+(defisland welt :tick 120 :max-catchup 0.01 :out [(n Int :init 0)]
+  (let [n (+ (prev n 0) 1)] (send n -> n)))
+(port welt n)
+;; @ 2 :stands 0.05
+;; @ 2 welt :takes 0.009
+```
+
+Auch auf `main` allein wartet niemand. Ihr Tick 1 rechnet hier bis 87 Millisekunden, über einen Stillstand bis 85 hinweg, und dann kommt der letzte fällige bei 83:
+
+```fuga clean value=0,1,5,6
+(round-int (* 60.0 (seconds now)))
+;; @ 2 main :takes 0.07
+;; @ 3 :stands 0.06
+```
+
+Standen die beiden nicht zugleich, geht es nach [[LAG-10]]. `welt` rechnet hier ihren Tick bei 100 Millisekunden bis 150; `main` steht dabei von 117 bis 137 und wartet danach auf niemanden, auch wenn beide viel früher einmal zusammen standen. Bei 137 rechnet sie Tick 8, und in Tick 9 bei 150 liest sie alles, was `welt` in diesem Augenblick nachholt, denn es war früher fällig:
+
+```fuga clean value=0,2,4,6,8,10,12,12,18,20
+(defisland welt :tick 120 :out [(n Int :init 0)]
+  (let [n (+ (prev n 0) 1)] (send n -> n)))
+(port welt n)
+;; @ 5 :stands 0.01
+;; @ 12 welt :takes 0.05
+;; @ 14 main :stands 0.02
+```
+
+Nimmt ein Swap die Island vorher heraus, steht auch alles fest:
+
+```fuga clean value=0,1,1,1
+(defisland welt :tick 120 :out [(n Int :init 0)]
+  (let [n (+ (prev n 0) 1)] (send n -> n)))
+(port welt n)
+;; @ 4 :stands 0.05
+;; @ 4 welt :takes 0.02
+;; === swap 1 confirm
+1
 ```
 
 Hing nur sie, geht es nach [[LAG-10]], und niemand wartet auf sie. `welt` steht hier von 17 bis 67 Millisekunden und holt danach Tick 2 bis 8 nach. Tick 2 rechnet bis 87; die übrigen folgen dort, und bei 100 liest `main` Tick 11:
@@ -200,7 +268,15 @@ Traceback (most recent call last):
 ValueError: ein Neustart liegt nicht in einem Tick, der nach dem Drehbuch noch rechnet
 ```
 
-Eine Aufnahme sagt damit, was [[LAG-29]] verlangt: eine Zeile für jeden Tick, der so lange rechnete, dass es jemand merkt.
+Eine Aufnahme sagt damit, was [[LAG-29]] verlangt: eine Zeile für jeden Tick, der so lange rechnete, dass es jemand merkt. Beginnen mehrere Ticks einer schnellen Island zwischen zwei Ticks von `show`, braucht auch jeder davor eine: Von 240 Ticks in der Sekunde liegt Tick 1 bei 4 Millisekunden, und eine Zeile mit `@ 0` allein meinte Tick 0. Hier rechnet er bis 24, und `main` liest bei 17 erst Tick 0:
+
+```fuga clean value=0,1,8
+(defisland welt :tick 240 :out [(n Int :init 0)]
+  (let [n (+ (prev n 0) 1)] (send n -> n)))
+(port welt n)
+;; @ 0 welt :takes 0.0001
+;; @ 0 welt :takes 0.02
+```
 
 ## Modell
 
@@ -228,10 +304,18 @@ def busy_ticks(islands):
             k = clock.next_run(first_from(clock, now))
             while clock.begins(k) < since or any(who == name and clock.moment(k) <= moment for who, moment, _ in islands.busy.values()):
                 k = clock.next_run(k + 1)
-            begins = clock.begins(k)
-            if clock.known(k + clock.block) <= begins and any(who != name and ends == begins for who, _, ends in islands.host.stands):
-                not_modelled('lag-order', f'wann nach dem Stillstand die anderen fälligen Ticks beginnen, während {name} rechnet')
-            islands.busy[n] = name, clock.moment(k), begins + lasts
+            islands.busy[n] = name, clock.moment(k), clock.begins(k) + lasts
+    islands.unordered = [(at, name) for name, moment, ends in islands.busy.values() if name in names_of(islands)
+                         for at in others_go_on(islands, name, moment, ends)]
+
+
+def others_go_on(islands, name, moment, ends):
+    """When, while this tick computes, an island goes on that stood still together with this one, and this one has more to catch up:
+    then the other may have to wait for that (LAG-11)."""
+    clock, stands = islands.clock(name), islands.host.stands
+    after = clock.next_run(first_from(clock, max(moment[1] + 1, islands.now)))
+    return [end for who, start, end in stands if who != name and moment[0] <= end < ends and clock.known(after) < end
+            and any(one in (None, name) and begins < end and start < stops for one, begins, stops in stands)]
 
 
 HOST_LINES[':takes'] = lasting, takes_long

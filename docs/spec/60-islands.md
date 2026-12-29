@@ -273,7 +273,7 @@ class Clock:
     def follows(self, k):
         """When the tick after it, or after its block, is due and known: behind the last one before a swap that of the next version."""
         after = k - k % self.block + self.block
-        return self.swap[1] if self.due(k) < self.swap[0] <= self.due(after) else self.known(after)
+        return self.swap[1] if self.known(k) < self.swap[0] <= self.known(after) else self.known(after)
 
     def left_out(self, k):
         """The first of the ticks right before tick k that the island leaves out; k where there is none."""

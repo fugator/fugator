@@ -5,7 +5,7 @@ title: "Die Sendezeit im Bildtakt"
 status: decided
 decisions:
   - "[[ADR-0056]]"
-implementation: "`Clock.sends` in [[60-islands]]: im Bildtakt der Beginn des Ticks; er ist die Zeit des Ticks, wo nichts stillsteht ([[LAG-27]]) und kein Schirm wechselt ([[LAG-26]])"
+implementation: "`Clock.sends` in [[60-islands]]: im Bildtakt der Beginn des Ticks; er ist die Zeit des Ticks, wo nichts stillsteht ([[LAG-27]]), kein Tick davor lange rechnet ([[LAG-34]]) und kein Schirm wechselt ([[LAG-26]])"
 ---
 # ISLAND-24 Die Sendezeit im Bildtakt
 

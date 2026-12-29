@@ -9,7 +9,7 @@ implementation: "keiner: Wann eine Note endet, sagt der Host dem Instrument; das
 ---
 # FALLBACK-21 Eine Note hinter einem Schritt, der auf etwas Kaputtes wartet
 
-> Hat in einem Tick nichts einen Wert, was den Schritt beenden kann, an dem ein Ablauf wartet, fehlt jedem `send` hinter diesem Schritt der Wert, und [[FALLBACK-13]] gilt.
+> Wartet ein Ablauf an einem Schritt, den in einem Tick nur etwas beenden könnte, das keinen Wert hat, fehlt jedem `send` hinter diesem Schritt der Wert, und [[FALLBACK-13]] gilt.
 
 Zu #1134, Karte „Soll ein Ton enden, dessen Ablauf an einer kaputten Stelle wartet?“, Johannes am 29.12.2026: „A: Ja, nach einer Sekunde“ ([[ADR-0192]]). Ein Schritt ohne Wert endet nicht ([[STEP-57]]), also kommt das `NoteOff` dahinter nicht, und der Ton hinge. Wie hinter einem `when`, das sich nicht rechnen lässt ([[FALLBACK-18]]), endet er nach einer Sekunde:
 
@@ -44,6 +44,16 @@ Was die beiden senden, je Tick:
 [['(NoteOn 60 0.5)'], [], [], []]
 >>> gesendet('(wait-for (> (raise "kaputt") 2.0) :timeout 0.05)')
 [['(NoteOn 60 0.5)'], [], [], ['(NoteOff 60)']]
+```
+
+Ist nichts kaputt, fehlt auch nichts. Ein `(stay 1)` endet nie, und dieser Ton klingt weiter, wie ihn jemand geschrieben hat; dass das `NoteOff` nie kommt, sagt schon der Hinweis:
+
+```fuga finding=W-HINWEIS-27@5 value=1,1,1
+(MidiOut orgel :device "K3")
+(sequence
+  (send (NoteOn 60 0.5) -> orgel)
+  (stay 1)
+  (send (NoteOff 60) -> orgel))
 ```
 
 Ebenso umgekehrt: Fehlt nur die Zeit, und die Bedingung lässt sich rechnen, wartet der Ablauf auf sie wie sonst, und der Ton klingt. Ein `wait`, dessen Zeit fehlt, hat nichts anderes, was ihn beendet; dort endet der Ton nach einer Sekunde.
