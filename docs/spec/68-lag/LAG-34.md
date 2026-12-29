@@ -268,6 +268,18 @@ Traceback (most recent call last):
 ValueError: ein Neustart liegt nicht in einem Tick, der nach dem Drehbuch noch rechnet
 ```
 
+Ebenso einer, der dabei erst beginnt, weil die Island bis dahin stand. `welt` holt ihren Tick 1 hier bei 67 Millisekunden nach, wo auch der Neustart liegt, und er rechnet bis 117:
+
+```pycon
+>>> run_session("""(defisland welt :tick 20 :out [(n Int :init 0)] (send 1 -> n))
+... (port welt n)
+... ;; @ 2 welt :stands 0.05
+... ;; @ 2 welt :takes 0.05
+... ;; === restart 4""", 6)
+Traceback (most recent call last):
+ValueError: ein Neustart liegt nicht in einem Tick, der nach dem Drehbuch noch rechnet
+```
+
 Eine Aufnahme sagt damit, was [[LAG-29]] verlangt: eine Zeile für jeden Tick, der so lange rechnete, dass es jemand merkt. Beginnen mehrere Ticks einer schnellen Island zwischen zwei Ticks von `show`, braucht auch jeder davor eine: Von 240 Ticks in der Sekunde liegt Tick 1 bei 4 Millisekunden, und eine Zeile mit `@ 0` allein meinte Tick 0. Hier rechnet er bis 24, und `main` liest bei 17 erst Tick 0:
 
 ```fuga clean value=0,1,8
