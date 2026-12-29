@@ -1,4 +1,4 @@
-# Scratch, never to be merged: NaN and infinity on the GPU on Windows, for #657.
+# Scratch, never to be merged: a picture that stays on the GPU on Windows, for #757.
 name: gpu-probe
 on:
   push:
@@ -10,14 +10,18 @@ defaults:
     shell: bash
 jobs:
   tests:
-    name: drawings
+    name: ${{ matrix.crate }}
+    strategy:
+      fail-fast: false
+      matrix:
+        crate: [gpu, window]
     runs-on: windows-latest
-    timeout-minutes: 50
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - uses: actions/checkout@v7
         with:
-          ref: e9232d1ee40e4807e5b5aed27820403e01394b9e
+          ref: 032ed4b0c8ee9162cc4fdf0078f058b3233e3017
           path: branch
       - run: cd branch/engine && rustup toolchain install
-      - run: cd branch/engine/gpu && cargo test --release --locked --no-fail-fast -- --nocapture
+      - run: cd branch/engine/${{ matrix.crate }} && cargo test --release --locked --no-fail-fast
