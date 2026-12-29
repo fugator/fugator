@@ -32,13 +32,20 @@ impl Folder {
 
     /// Its files, each with what stands in it.
     fn files(&self) -> Vec<(String, String)> {
+        self.files_but(|_| false)
+    }
+
+    /// Its files that are all there, also while others are being written beside them.
+    fn whole_files(&self) -> Vec<(String, String)> {
+        self.files_but(|name| name.ends_with(".part"))
+    }
+
+    fn files_but(&self, is_left_out: impl Fn(&str) -> bool) -> Vec<(String, String)> {
         let entries = fs::read_dir(self.data()).into_iter().flatten().flatten();
         let mut files: Vec<(String, String)> = entries
-            .filter(|entry| entry.path().is_file())
-            .map(|entry| {
-                let name = entry.file_name().into_string().unwrap();
-                (name, fs::read_to_string(entry.path()).unwrap())
-            })
+            .map(|entry| (entry.file_name().into_string().unwrap(), entry.path()))
+            .filter(|(name, path)| !is_left_out(name) && path.is_file())
+            .map(|(name, path)| (name, fs::read_to_string(path).unwrap()))
             .collect();
         files.sort();
         files
@@ -787,7 +794,7 @@ fn what_is_saved_all_the_time_is_written_now_and_then() {
     let begun = Instant::now();
     let mut seen: Vec<Vec<(String, String)>> = Vec::new();
     performed(&project, 150, true, |_, _| {
-        let files = folder.files();
+        let files = folder.whole_files();
         if seen.last() != Some(&files) {
             seen.push(files);
         }
