@@ -374,6 +374,11 @@ impl<'a> Tree<'a> {
         }
     }
 
+    /// The name in such a word that stood behind a prefix.
+    pub(crate) fn name_in_code(word: &str) -> Option<&str> {
+        word.strip_prefix(';')
+    }
+
     /// The text of a node as code: two that mean the same everywhere have the same.
     pub(crate) fn code(&self, node: usize) -> String {
         self.text_as(node, |leaf, word| self.word_as_code(leaf, word.into()))
