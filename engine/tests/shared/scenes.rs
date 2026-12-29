@@ -1,4 +1,5 @@
-//! Random programs that draw triangles or strokes, each with its own colours, for the tests that let a device draw them.
+//! Random programs that draw triangles or strokes, each with its own colours or other values, for the tests that let a device
+//! draw them.
 
 use std::fmt::Write;
 
@@ -129,16 +130,24 @@ impl Dice {
 
     fn strokes(&mut self, axes: usize) -> String {
         let ids = self.one_of(&[1, 3, 100]);
+        let has_colors = self.one_in(2);
         let mut strokes = String::from("[");
         for number in 0..1 + self.below(5) {
             let handles = 1 + 3 * (1 + self.below(3));
             let mut points: Vec<_> = (0..handles).map(|_| self.point(axes)).collect();
-            if self.one_in(4) {
-                // A straight one, or one without a length.
+            // A straight one, or one that stands in one place.
+            if let still @ ..2 = self.below(6) {
                 let last = points[handles - 1].clone();
-                points[1..].fill(last);
+                points[1 - still..].fill(last);
             }
-            let points: Vec<_> = points.iter().map(|of| vector(of)).collect();
+            let points = points.iter().map(|of| match has_colors {
+                true => {
+                    let (width, color) = (self.between(0.5, 1.5), self.color());
+                    format!("(P :pos {} :width {width:.6} :color {color})", vector(of))
+                }
+                false => vector(of),
+            });
+            let points: Vec<_> = points.collect();
             let width = match self.below(8) {
                 0 => 0.0,
                 // As wide as without its sign.
@@ -150,9 +159,10 @@ impl Dice {
             let id = if ids == 100 { number } else { self.below(ids) };
             let color = self.color();
             let points = points.join(" ");
+            let of = if has_colors { "T" } else { "S" };
             let _ = write!(
                 strokes,
-                " (S :curve (curve [{points}]) :width {width:.6} :color {color} :id {id})"
+                " ({of} :curve (curve [{points}]) :width {width:.6} :color {color} :id {id})"
             );
         }
         strokes + "]"
@@ -206,6 +216,119 @@ impl Dice {
         let corners = self.triangles(&points, cells);
         let text = program(2, &format!("(draw {} :blend :add)", mesh(&corners)));
         (text, sides.map(|side| side as u32))
+    }
+
+    /// What draws, with its shapes, and where a slot may give the value of a texel, often with that: always, where that is no
+    /// colour.
+    fn shapes(&mut self, axes: usize, slot: Option<Gives>) -> String {
+        let is_a_mesh = self.one_in(2);
+        let mut drawn = match is_a_mesh {
+            true => format!("draw {}", self.mesh(axes)),
+            false => format!("draw-strokes {}", self.strokes(axes)),
+        };
+        // What the slot reads: numbers between others, and those of a corner, an instance or an element.
+        let mut numbers = vec!["outside", "f.color.r", "f.color.a"];
+        if is_a_mesh {
+            numbers.extend(["f.uv.x", "f.uv.y", "f.pos.x", "(float f.k)"]);
+            if self.one_in(3) {
+                drawn += " :instances [0.25 1.0 0.5]";
+                numbers.push("i");
+            }
+        } else {
+            numbers.extend(["f.u", "f.normal.x", "f.normal.y", "i.width", "(float i.id)"]);
+        }
+        if let Some(gives) = slot
+            && (gives != Gives::Color || self.one_in(2))
+        {
+            let value = self.value_of_a_texel(gives, &numbers, is_a_mesh);
+            let _ = write!(drawn, " :fragment (fn [f i] {value})");
+        }
+        drawn
+    }
+
+    fn value_of_a_texel(&mut self, gives: Gives, numbers: &[&str], is_a_mesh: bool) -> String {
+        let (is_that, int) = match is_a_mesh {
+            true => (self.one_of(&["f.on", "(< f.k 2)"]), "f.k"),
+            false => (self.one_of(&["(= i.id 1)", "(< i.width 0.3)"]), "i.id"),
+        };
+        let mut number = || self.number(numbers, 1);
+        match gives {
+            Gives::Color => self.color_of_a_texel(numbers, is_that),
+            Gives::Float => number(),
+            Gives::Vector => format!("(vec3 {} {} {})", number(), number(), number()),
+            Gives::Int => format!("(+ 1 {int})"),
+            Gives::Bool => is_that.to_string(),
+            Gives::Case => format!("(if {is_that} (Blau) (Rot))"),
+            Gives::Numbers => {
+                let (wide, way) = (number(), format!("(vec2 {} {})", number(), number()));
+                let color = self.color_of_a_texel(numbers, is_that);
+                format!("(N :wide {wide} :color {color} :way {way} :two {color})")
+            }
+            Gives::All => {
+                let (wide, cell) = (number(), format!("(ivec2 {int} (- 3 {int}))"));
+                let color = self.color_of_a_texel(numbers, is_that);
+                format!(
+                    "(A :nr {int} :on {is_that} :color {color} :cell {cell} :wide {wide} :tone (if {is_that} (Gelb) (Blau)))"
+                )
+            }
+        }
+    }
+
+    /// What the target holds before in the texel `p`.
+    fn value_before(&mut self, gives: Gives) -> String {
+        let (int, is_on) = ("(int (* 9.0 p.uv.x))", "(< p.uv.y 0.5)");
+        let color = match self.one_in(3) {
+            true => self.color(),
+            false => format!("(rgba p.uv.x p.uv.y 0.5 {:.6})", self.between(0.0, 1.0)),
+        };
+        let case = format!("(if {is_on} (Gelb) (Blau))");
+        match gives {
+            Gives::Color => color,
+            Gives::Float => "(* 3.1 p.uv.x)".to_string(),
+            Gives::Vector => "(vec3 p.uv.x (sin p.uv.y) 0.1)".to_string(),
+            Gives::Int => int.to_string(),
+            Gives::Bool => is_on.to_string(),
+            Gives::Case => case,
+            Gives::Numbers => format!("(N :wide p.uv.y :color {color} :way p.uv :two {color})"),
+            Gives::All => format!(
+                "(A :nr {int} :on {is_on} :color {color} :cell (ivec2 7 {int}) :wide p.uv.x :tone {case})"
+            ),
+        }
+    }
+
+    /// A colour from these numbers. Nothing in it jumps where one of them differs by a last digit.
+    fn color_of_a_texel(&mut self, numbers: &[&str], is_that: &str) -> String {
+        let [a, b, c, d] = [(); 4].map(|()| self.number(numbers, 2));
+        match self.below(8) {
+            0 => "f.color".to_string(),
+            1 => "(rgba 1.0 0.5 0.25 0.5)".to_string(),
+            2 => format!("(sample picture (vec2 {a} {b}))"),
+            3 => format!("(* f.color {a})"),
+            4 => format!("(if {is_that} f.color (rgba {a} {b} {c} 1.0))"),
+            5 => {
+                format!("(rgba (fold {a} (range 4) (fn [sum n] (+ sum (* 0.25 {b})))) {c} {d} 0.5)")
+            }
+            _ => format!("(rgba {a} {b} {c} (clamp {d} 0.0 1.0))"),
+        }
+    }
+
+    fn number(&mut self, of: &[&str], depth: usize) -> String {
+        if depth == 0 || self.one_in(3) {
+            return match self.one_in(4) {
+                true => format!("{:.6}", self.between(-1.0, 1.0)),
+                false => self.one_of(of).to_string(),
+            };
+        }
+        let [a, b] = [(); 2].map(|()| self.number(of, depth - 1));
+        match self.below(7) {
+            0 => format!("(+ {a} {b})"),
+            1 => format!("(- {a} {b})"),
+            2 => format!("(* {a} {b})"),
+            3 => format!("(min {a} {b})"),
+            4 => format!("(sin (* 2.0 {a}))"),
+            5 => format!("(noise3 (vec3 {a} {b} 0.3))"),
+            _ => format!("(mix {a} {b} 0.25)"),
+        }
     }
 
     /// Triangles with an edge that is nearly level, goes through a row of probes and begins and ends far beyond the target. All
@@ -273,41 +396,213 @@ impl Dice {
         (program(3, &drawn), sides.map(|side| side as u32))
     }
 
-    /// A program that draws, and the size that it is for.
+    /// Level strokes with an edge that goes through a row of probes, but for the last digits, and with ends far beyond the
+    /// target. Each probe shows how many cover it. With the size that it is for.
+    pub fn rims(&mut self) -> (String, [u32; 2]) {
+        const PROBES: f64 = 32.0;
+        let mut strokes = String::from("[");
+        for id in 0..100 {
+            let edge = 1.0 - (2 * self.below(32) + 1) as f64 / PROBES;
+            let width = self.between(0.01, 0.4);
+            let middle = edge + width * self.one_of(&[-0.5, 0.5]);
+            let ends = [-9.0, 9.0].map(|x| {
+                let off = self.below(9) as f64 - 4.0;
+                vector(&[x, middle + off / f64::from(1 << 24)])
+            });
+            let [from, to] = &ends;
+            let _ = write!(
+                strokes,
+                " (S :curve (curve [{from} {from} {to} {to}]) :width {width:.9} :color (rgba 0.015625 0.015625 0.015625 1.0) :id {id})"
+            );
+        }
+        let text = program(2, &format!("(draw-strokes {strokes}] :blend :add)"));
+        (text, [8, 8])
+    }
+
+    /// Strokes with depths in a scene that is as small as another power of two each time, down to a millionth and far below:
+    /// there the products of their products have no longer all their digits. With the size that it is for.
+    pub fn tiny(&mut self) -> (String, [u32; 2]) {
+        let unit = 0.5f64.powi(4 + self.below(20) as i32);
+        let number = |x: f64| format!("{:.40}", x * unit);
+        let vector = |of: [f64; 3]| format!("(vec3 {})", of.map(number).join(" "));
+        let mut strokes = String::from("[");
+        for id in 0..1 + self.below(4) {
+            let points = [(); 4].map(|()| {
+                let at = [(-0.5, 0.5), (-0.5, 0.5), (-3.0, -1.0)].map(|(a, b)| self.between(a, b));
+                let (width, color) = (number(self.between(0.05, 1.0)), self.color());
+                format!("(P :pos {} :width {width} :color {color})", vector(at))
+            });
+            let points = points.join(" ");
+            let _ = write!(
+                strokes,
+                " (T :curve (curve [{points}]) :width 1.0 :color (rgb 1.0 1.0 1.0) :id {id})"
+            );
+        }
+        let [origin, ahead] = [0.0, -1.0].map(|z| vector([0.0, 0.0, z]));
+        let [near, far] = [0.05, 100.0].map(number);
+        let more = match self.one_in(2) {
+            true => " :fragment (fn [f i] (rgb f.u f.normal.x f.normal.z))",
+            false => "",
+        };
+        let text = format!(
+            "(draw-strokes {strokes}] :depth true :camera (camera :eye {origin} :target {ahead} \
+             :up (vec3 0.0 1.0 0.0) :fov 40.0 :near {near} :far {far}){more})"
+        );
+        (program(3, &text), [24, 16])
+    }
+
+    /// Triangles or strokes in the space onto all sorts of fields, with depths and always the same `:fragment`; often some of
+    /// them cover the whole target, one behind the other. With the size that it is for.
+    pub fn deep(&mut self) -> (String, [u32; 2]) {
+        let is_a_mesh = self.one_in(2);
+        let number = |x: f64| format!("{x:.6}");
+        let mut shapes = String::from("[");
+        let is_around_the_eye = !is_a_mesh && self.one_in(4);
+        if is_around_the_eye {
+            // It stands in one place, and so near the eye of the view without a camera that this lies in the last of its balls, but
+            // often in none before that.
+            let wide = self.between(0.1, 2.0);
+            let way = [(); 3].map(|()| self.between(-1.0, 1.0));
+            let long = way.iter().map(|x| x * x).sum::<f64>().sqrt().max(0.01);
+            let far = 0.5 * wide * self.between(0.8, 1.02) / long;
+            let at = vector(&[way[0] * far, way[1] * far, 8.0 + way[2] * far]);
+            let widths = [0.1, 0.1, 0.1, wide].map(|x| format!("{x:.6}"));
+            let points =
+                widths.map(|x| format!("(P :pos {at} :width {x} :color {})", self.color()));
+            let points = points.join(" ");
+            let _ = write!(
+                shapes,
+                " (T :curve (curve [{points}]) :width 1.0 :color (rgb 1.0 1.0 1.0) :id 0)"
+            );
+        }
+        for id in 1..2 + self.below(6) {
+            // One that stands across the view, leans to it or goes along it.
+            let deep = self.between(-3.0, 1.0);
+            let lean = self.one_of(&[0.0, 0.3, 3.0]);
+            let wide = self.one_of(&[0.1, 1.0, 9.0]);
+            let at = [0; 2].map(|_| self.between(-1.0, 1.0));
+            let point = |dice: &mut Dice, x: f64, y: f64| {
+                let z = deep + dice.between(-lean, lean);
+                vector(&[at[0] + wide * x, at[1] + wide * y, z])
+            };
+            if is_a_mesh {
+                for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (0.0, 1.0)] {
+                    let pos = point(self, x, y);
+                    let (color, k) = (self.color(), self.below(4));
+                    let (u, on) = (number(self.between(0.0, 1.0)), self.one_in(2));
+                    let _ = write!(
+                        shapes,
+                        " (V :pos {pos} :color {color} :uv (vec2 {u} 0.5) :k {k} :on {on})"
+                    );
+                }
+            } else {
+                let along = self.one_of(&[0.0, 0.01, 1.0]);
+                let [from, to] = [-1.0, 1.0].map(|x| point(self, x * along, 0.1 * x * along));
+                let width = number(wide * self.between(0.0, 1.5));
+                let points = [&from, &from, &to, &to].map(|pos| {
+                    let (thin, color) = (number(self.between(0.2, 1.0)), self.color());
+                    format!("(P :pos {pos} :width {thin} :color {color})")
+                });
+                let points = points.join(" ");
+                let _ = write!(
+                    shapes,
+                    " (T :curve (curve [{points}]) :width {width} :color (rgb 1.0 1.0 1.0) :id {id})"
+                );
+            }
+        }
+        let (drawn, value) = match is_a_mesh {
+            true => (
+                format!("draw (mesh {shapes}])"),
+                "(A :nr f.k :on f.on :color f.color :cell (ivec2 f.k 1) :wide f.uv.x :tone (if f.on (Gelb) (Blau)))",
+            ),
+            false => (
+                format!("draw-strokes {shapes}]"),
+                "(A :nr i.id :on (= i.id 1) :color f.color :cell (ivec2 i.id 1) :wide f.u :tone (Rot))",
+            ),
+        };
+        let more = match !is_around_the_eye && self.one_in(2) {
+            true => format!(" :camera {}", self.camera()),
+            false => String::new(),
+        };
+        let text =
+            format!("({drawn} :fragment (fn [f i] {value}) :blend :replace :depth true{more})");
+        let sides = [0; 2].map(|_| 20 + self.below(60) as u32);
+        (program(3, &text), sides)
+    }
+
+    /// A program that draws shapes with their own colours, and the size that it is for.
+    pub fn colors(&mut self) -> (String, [u32; 2]) {
+        let axes = 2 + self.below(2);
+        self.drawn(axes, None)
+    }
+
+    /// One that draws also with `:fragment`, and onto other fields than colours.
     pub fn scene(&mut self) -> (String, [u32; 2]) {
         let axes = 2 + self.below(2);
-        let is_a_mesh = self.one_in(2);
-        let shapes = if is_a_mesh {
-            self.mesh(axes)
-        } else {
-            self.strokes(axes)
+        let gives = match self.below(2) {
+            0 => Gives::Color,
+            _ => self.one_of(&[
+                Gives::Float,
+                Gives::Vector,
+                Gives::Int,
+                Gives::Bool,
+                Gives::Case,
+                Gives::Numbers,
+                Gives::Numbers,
+                Gives::All,
+                Gives::All,
+                Gives::All,
+            ]),
         };
-        let by = if is_a_mesh { "draw" } else { "draw-strokes" };
+        self.drawn(axes, Some(gives))
+    }
+
+    fn drawn(&mut self, axes: usize, slot: Option<Gives>) -> (String, [u32; 2]) {
+        let drawn = self.shapes(axes, slot);
+        let gives = slot.unwrap_or(Gives::Color);
         let mut more = String::new();
         if self.one_in(2) {
             let _ = write!(more, " :camera {}", self.camera());
         }
-        let _ = match self.below(5) {
+        // What does not mix can only take the place of what was there (DRAW-98).
+        let is_mixing = matches!(
+            gives,
+            Gives::Color | Gives::Float | Gives::Vector | Gives::Numbers
+        );
+        let blend = match is_mixing {
+            true => self.one_of(&[
+                "",
+                " :blend :over",
+                " :blend :add",
+                " :blend :max",
+                " :blend :replace",
+            ]),
+            false => " :blend :replace",
+        };
+        more += blend;
+        // Beside depths a value is a colour or a record (DRAW-48).
+        let has_depths = matches!(gives, Gives::Color | Gives::Numbers | Gives::All);
+        let has_depths = has_depths && self.one_in(3);
+        let onto = if has_depths {
+            5 + self.below(2)
+        } else {
+            self.below(5)
+        };
+        let _ = match onto {
             0 => Ok(()),
-            1 => write!(
-                more,
-                " :into (generate (rel 1.0) (fn [p] {}))",
-                self.color()
-            ),
+            5 => write!(more, " :depth true"),
+            // Two drawings whose depths meet.
+            6 => {
+                let other = format!("({}{more} :depth true)", self.shapes(axes, slot));
+                write!(more, " :depth true :into {other}")
+            }
             _ => write!(
                 more,
-                " :into (generate (rel 1.0) (fn [p] (rgba p.uv.x p.uv.y 0.5 {:.6})))",
-                self.between(0.0, 1.0)
+                " :into (generate (rel 1.0) (fn [p] {}))",
+                self.value_before(gives)
             ),
         };
-        more += self.one_of(&[
-            "",
-            " :blend :over",
-            " :blend :add",
-            " :blend :max",
-            " :blend :replace",
-        ]);
-        let text = program(axes, &format!("({by} {shapes}{more})"));
+        let text = program(axes, &format!("({drawn}{more})"));
         let sides = match self.below(4) {
             0 => [1 + self.below(9), 1 + self.below(9)],
             _ => [1 + self.below(90), 1 + self.below(60)],
@@ -316,20 +611,49 @@ impl Dice {
     }
 }
 
+/// What a drawing gives in a texel.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Gives {
+    Color,
+    Float,
+    Vector,
+    Int,
+    Bool,
+    Case,
+    /// A record of numbers that mix, with two colours.
+    Numbers,
+    /// One in which most of the fields do not mix.
+    All,
+}
+
 /// A place and a colour.
 type Corner = (Vec<f64>, String);
 
 fn mesh(corners: &[Corner]) -> String {
-    let corners = corners.iter();
-    let corners = corners.map(|(at, color)| format!("(V :pos {} :color {color})", vector(at)));
+    let corners = corners.iter().enumerate();
+    let corners = corners.map(|(n, (at, color))| {
+        let (u, v) = ((7 * n % 5) as f64 / 4.0, (3 * n % 7) as f64 / 6.0);
+        let (pos, uv) = (vector(at), vector(&[u, v]));
+        // Each corner of a triangle has its own.
+        let of_the_corner = n / 3 + n % 3;
+        let (k, is_on) = (of_the_corner % 4, of_the_corner % 3 == 0);
+        format!("(V :pos {pos} :color {color} :uv {uv} :k {k} :on {is_on})")
+    });
     format!("(mesh [{}])", corners.collect::<Vec<_>>().join(" "))
 }
 
 fn program(axes: usize, gives: &str) -> String {
     format!(
-        "(defrecord V (pos Vec{axes}) (color Color))\n\
+        "(defrecord V (pos Vec{axes}) (color Color) (uv Vec2) (k Int) (on Bool))\n\
+         (defrecord P (pos Vec{axes}) (width Float) (color Color))\n\
          (defrecord S (curve (Curve Vec{axes})) (width Float) (color Color) (id Int))\n\
-         {gives}"
+         (defrecord T (curve (Curve P)) (width Float) (color Color) (id Int))\n\
+         (defenum Tone (Rot) (Gelb) (Blau))\n\
+         (defrecord N (wide Float) (color Color) (way Vec2) (two Color))\n\
+         (defrecord A (nr Int) (on Bool) (color Color) (cell IVec2) (wide Float) (tone Tone))\n\
+         (let [outside 0.75\n\
+         picture (generate (rel 0.5) (fn [p] (rgba p.uv.x p.uv.y 0.5 1.0)))]\n\
+         {gives})"
     )
 }
 

@@ -13,8 +13,8 @@ So far it computes the texels of a `generate` (RASTER-09), also where its delega
 rasters (RASTER-42, RASTER-49), and of an operator, a `defop` and a `select` over rasters
 (RASTER-30, RASTER-31, RASTER-35), with the loops, the lists and the rasters in such a body:
 `fugator::run_on(program, recording, &mut gpu)` runs a program and leaves its rasters to the GPU, and
-with them the body of a `for-each` over a pool on the GPU (GPU-05), and the triangles and strokes that a
-drawing covers with their own colours. All else stays on the CPU: a `texel`, a
+with them the body of a `for-each` over a pool on the GPU (GPU-05), and the triangles and strokes of a
+drawing with their `:fragment`. All else stays on the CPU: a `texel`, a
 `sample`, an aggregate or a `readback` outside a delegate, and `:init`, `append` and `filter`. What goes up
 and what comes back, the next section says.
 
@@ -23,7 +23,7 @@ Cargo.toml          wgpu with Vulkan, Direct3D 12 and Metal; no other crate from
 src/kernel.rs       a kernel: the steps every lane goes through, each with its type
 src/wgsl.rs         a kernel as WGSL
 src/draw.wgsl       the shader that draws
-src/exact.wgsl      its steps to the edge of a stroke and to the colour of a triangle, each rounded as on the CPU
+src/exact.wgsl      its steps to an edge, a depth, a place on a stroke and a colour, each rounded as on the CPU
 src/watch.rs        where the shader looks whether a number that a texel needs is finite
 src/gpu.rs          the devices wgpu finds, and one kernel or one drawing run on one of them
 src/card.rs         what lies on a device: buffers that are used again, and rasters that stay there
@@ -32,6 +32,7 @@ src/lanes.rs        values of one type, one for each lane
 src/opened.rs       the GPU as the device of a command, which tells what becomes of it
 src/main.rs         the command fugator-gpu
 src/compared.rs     a device that lets the GPU and the CPU compute every raster and compares them
+src/coarse.rs       a test in which the GPU divides as inexactly as a graphics card may
 src/bin/compare.rs  the programs of the comparison with the model, their rasters compared
 tests/operators.rs  the same computations on the GPU and on the CPU, compared bit by bit
 tests/rasters.rs    the same for whole programs with rasters
@@ -57,9 +58,15 @@ cargo run --release --locked --bin fugator-gpu -- play ../show.fuga --size 640x3
 builds and starts it. It takes a graphics card before the graphics of the processor, and a GPU made of
 software only where no other gives a device (`Gpu::best`). On standard error it first says `no use` for
 each GPU that it passes over for that, with the reason, and then `device` with the name of the one it takes.
-The first tick compiles the shaders, so it can be late, and so can the first one of a program that was
-changed while it plays: only a shader that was there before is not compiled again. Over MCP each program
-that is computed has a process of its own, which opens the GPU anew.
+The first tick compiles the shaders of the kernels, so it can be late, and so can the first one of a program that was
+changed while it plays: only a shader that was there before is not compiled again. That of a drawing is larger, and the
+compiler of Direct3D 12 takes up to a second for one with triangles, two for strokes of one colour, and ten where these
+have depths and a colour that changes. So a thread compiles it beside the ticks, one after the other, and until then the
+CPU draws, with what may be other last digits and other probes at an edge (GPU-90). What it makes for that counts toward no
+limit of the engine. Only where all that it draws so in a tick would take it about a second or more, as the engine
+guesses before (`Drawing::is_light`), the tick waits for the shader (`Gpu::has_ready`). A program that ends while the thread
+still compiles waits for it, too: a driver can break down otherwise. Over MCP each program that is computed has a process of
+its own, which opens the GPU anew.
 
 Where the GPU goes while it computes, the program ends at that tick with the reason `lost GPU`; the ticks
 before it are treated as at every other reason to stop. It goes after a crash or a restart of its driver,
@@ -181,10 +188,11 @@ in two ways, since Mesa sees through two that are alike in the branches of an `i
 The shader that draws hides the steps that say on which side of an edge a probe lies, which colour a triangle has in a
 texel, and how colours mix (`src/exact.wgsl`, and `height_over` and `mixed` in `src/draw.wgsl`). It also divides as the CPU
 does, which WGSL lets be off by some last digits. So a colour gets the bits of the CPU, and a probe at the edge of a stroke
-lies on the same side as there. Where one of these steps has no number, or loses digits because it is too small, the CPU
-draws the picture. Two hidings in a row take each other back: Mesa made `b` of `a + (b - a) * 1.0`, so a number that the
-shader itself names is hidden, too. The steps that are not hidden say that a whole texel is far from an edge, and the
-bounds for that have room for them.
+lies on the same side as there; `src/coarse.rs` draws with quotients and roots that are off. Where one of these steps has
+no number, or loses digits because it is too small, the CPU draws the picture: so do the depths of strokes in a scene whose
+sides are some 10^-5 long, or of one that stands still near the origin. Two hidings in a row take each other back: Mesa made
+`b` of `a + (b - a) * 1.0`, so a number that the shader itself names is hidden, too. The steps that are not hidden say that
+a whole texel is far from an edge, and the bounds for that have room for them.
 
 ## The comparison with the CPU
 
@@ -205,9 +213,10 @@ half a million numbers.
 
 `tests/drawings.rs` draws random triangles and strokes (`../tests/shared/scenes.rs`) on the GPU and on the CPU. There a
 texel may be another one where one of its probes lies so near the edge of a triangle that GPU-92 lets it flip, on a graphics
-card a channel may have another last digit, and nothing else. `Compared` counts these by themselves. Of
-10.8 million texels, in 2 500 scenes, 1 000 groups, 500 nets and 500 floors, the driver of Mesa in software gave 3 another
-colour, each near the edge of a triangle, and all others the same bits.
+card a number may have another last digit, as one from a sine in `:fragment` may everywhere (AN-03), and nothing else.
+`Compared` counts these by themselves. In a longer run on 28 December 2026, with the driver of Mesa, of ten million
+texels of 8 442 drawings without `:fragment` one was another one, near an edge. Of three million of 2 696 drawings with it
+five were, and 3 275 had another last digit.
 
 `compare` says how many programs reach the GPU, and at which reasons the engine stops before. A stop that
 only the GPU has counts as a difference, but for the parts it still lacks, which `compare` names with

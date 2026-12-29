@@ -765,8 +765,16 @@ mod tests {
         };
         let mut place = chance.place(1.0);
         place[2] *= deep;
+        // In one that stands still the places are the same but for their last digit.
+        let stands = chance.within(0.0, 1.0) < 0.2;
+        if stands {
+            place = place.map(|x| x * (step * step).min(1.0));
+        }
         let points = (0..points).map(|_| {
-            let way = chance.place(step);
+            let way = match stands {
+                true => place.map(|x| x * chance.within(-1.5, 1.5) / 16777216.0),
+                false => chance.place(step),
+            };
             place = [
                 place[0] + way[0],
                 place[1] + way[1],
@@ -774,7 +782,10 @@ mod tests {
             ];
             Point {
                 place,
-                width: wide * chance.within(0.7, 1.0),
+                width: match stands {
+                    true => wide,
+                    false => wide * chance.within(0.7, 1.0),
+                },
                 color: [1.0; 4],
                 length: 0.0,
             }
@@ -788,7 +799,7 @@ mod tests {
     fn what_is_certain_holds_for_each_probe() {
         let mut chance = Chance(19);
         let mut counts = [0; 3];
-        for _ in 0..ROUNDS {
+        for _ in 0..2 * ROUNDS {
             let (rays, points) = any_stroke(&mut chance, 2);
             let stroke = Stroke::new(points, 0.0, &rays);
             let tube = &stroke.tubes[0];

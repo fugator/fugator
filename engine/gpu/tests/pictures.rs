@@ -260,6 +260,10 @@ const ONTO: &[&str] = &[
     "(draw-strokes strich :into c)",
     // Onto one of the tick before too, and then again.
     "(draw-strokes strich :into (draw dreieck :into (prev c c) :blend :add) :blend :max)",
+    // And its colours in the shapes, too.
+    "(draw dreieck :fragment (fn [f i] (* (sample c (vec2 f.color.a 0.5)) f.color)))",
+    "(draw-strokes strich :into c
+         :fragment (fn [f i] (+ (sample (prev c c) (vec2 f.u 0.25)) (rgba (texel c.g (ivec2 7 40)) 0.0 0.0 0.5))))",
 ];
 
 /// DRAW-22, FILE-28, GPU-09: a GPU draws onto a picture that came for it, and where it does not draw, the CPU does.

@@ -400,6 +400,7 @@ impl<'t> Walk<'t, '_, '_> {
                 port::without_a_value(&ready.readers, &needed).unwrap_or(NON_FINITE)
             }
             Refusal::TooLarge => LARGE,
+            Refusal::NotYet => unreachable!("only a drawing waits for the device"),
             Refusal::Lost(_) => LOST,
         })?;
         if let Some(reason) = port::without_a_value(&ready.readers, &given.needed) {

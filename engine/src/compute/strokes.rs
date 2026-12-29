@@ -6,6 +6,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use super::draw::ascending;
+use super::fragment::Hits;
 use super::spatial::placed;
 use super::vertex::{between, in_the_plane, names_of_a_stroke_point, numbers, places, vectors};
 use crate::column::Data;
@@ -303,18 +304,31 @@ impl Strokes {
 
     /// What `:fragment` gets for these texels: the point of the stroke and the element (DRAW-65).
     pub(super) fn fragments(&self, band: &Band, shapes: &[Shape]) -> Vec<Data> {
-        let passed = passed(band, shapes);
+        let elements = self.elements.pick(&self.elements_of(band));
+        vec![points(&passed(band, shapes)), elements]
+    }
+
+    fn elements_of(&self, band: &Band) -> Vec<usize> {
         let of = |hit: &Hit| self.groups[hit.shape as usize][hit.part as usize];
-        let elements: Vec<usize> = band.hits.iter().map(of).collect();
-        let shares = passed.iter().map(|(stroke, at)| stroke.share(at));
-        let normals = passed.iter().map(|(stroke, at)| stroke.normal(at));
-        let fields = vec![
-            colors(&passed),
-            Data::Float(shares.collect()),
-            vectors(Vector::VEC3, &normals.collect::<Vec<_>>()),
-        ];
-        let points = Data::record(&Arc::new(names_of_a_stroke_point()), fields, passed.len());
-        vec![points, self.elements.pick(&elements)]
+        band.hits.iter().map(of).collect()
+    }
+
+    /// The number of the element for each part of each shape, and the elements.
+    pub(super) fn for_a_device(&self) -> (&[Vec<usize>], &Data) {
+        (&self.groups, &self.elements)
+    }
+
+    pub(super) fn hits(&self, band: &Band, shapes: &[Shape]) -> Hits {
+        let points = points(&passed(band, shapes));
+        let parts = points.fields().iter().flat_map(|field| match field {
+            Data::Record(_) => field.fields(),
+            number => std::slice::from_ref(number),
+        });
+        Hits {
+            corners: Vec::new(),
+            points: parts.cloned().collect(),
+            elements: self.elements_of(band),
+        }
     }
 
     /// The values of texels without `:fragment` (DRAW-69).
@@ -332,6 +346,18 @@ fn passed<'s>(band: &'s Band, shapes: &'s [Shape]) -> Vec<(&'s Stroke, &'s Passe
         (&strokes[hit.part as usize], passed)
     };
     band.hits.iter().zip(&band.passed).map(of).collect()
+}
+
+/// The points of strokes at these places (DRAW-65).
+fn points(passed: &[(&Stroke, &Passed)]) -> Data {
+    let shares = passed.iter().map(|(stroke, at)| stroke.share(at));
+    let normals = passed.iter().map(|(stroke, at)| stroke.normal(at));
+    let fields = vec![
+        colors(passed),
+        Data::Float(shares.collect()),
+        vectors(Vector::VEC3, &normals.collect::<Vec<_>>()),
+    ];
+    Data::record(&Arc::new(names_of_a_stroke_point()), fields, passed.len())
 }
 
 fn colors(passed: &[(&Stroke, &Passed)]) -> Data {

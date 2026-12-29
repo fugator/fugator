@@ -54,7 +54,7 @@ pub(super) type Context = (Key, Lanes);
 /// expressions have together ([`weight`]). Calls of calls multiply, so a short program can ask for
 /// more than any memory holds.
 pub(super) const MOST_INSTANCES: usize = 4096;
-const MOST_PLACES: usize = 1 << 22;
+pub(super) const MOST_PLACES: usize = 1 << 22;
 
 /// The reason to stop at more.
 pub(super) const INSTANCES: &str = "more instances than the engine counts";
@@ -789,7 +789,7 @@ impl<'t> Walk<'t, '_, '_> {
             };
             inside.extend(calls.into_iter().filter(|callee| !of_elements(callee)));
         }
-        match self.places > MOST_PLACES {
+        match self.places > self.most.places {
             true => Err(INSTANCES),
             false => Ok(()),
         }
@@ -797,7 +797,7 @@ impl<'t> Walk<'t, '_, '_> {
 
     /// Whether one more instance of this code may have so many lanes ([`Walk::make`]).
     pub(super) fn has_room_for(&self, base: usize, lanes: usize) -> bool {
-        self.places + weight(self.scoped.ends[base] - base, lanes) <= MOST_PLACES
+        self.places + weight(self.scoped.ends[base] - base, lanes) <= self.most.places
     }
 
     /// A new instance for the call at this place.
@@ -823,7 +823,7 @@ impl<'t> Walk<'t, '_, '_> {
         let nodes = scoped.ends[base] - base;
         self.more_steps(4 * EXPRESSION + 16 * nodes)?;
         self.places += weight(nodes, lanes);
-        if self.frames.len() >= MOST_INSTANCES || self.places > MOST_PLACES {
+        if self.frames.len() >= self.most.instances || self.places > self.most.places {
             return Err(INSTANCES);
         }
         if deep > MOST_DEEP {
