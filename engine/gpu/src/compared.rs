@@ -6,7 +6,8 @@ use std::rc::Rc;
 use fugator::Texels;
 use fugator::drawing::{Drawing, Mixes};
 use fugator::kernel::{
-    Computed, Device, Given, Kept, Kernel, Kind, Near, Outside, Raster, Refusal, Slice, There,
+    Beyond, Computed, Device, Given, Kept, Kernel, Kind, Near, Outside, Raster, Refusal, Slice,
+    There,
 };
 
 use crate::gpu::{Gpu, slice};
@@ -21,7 +22,7 @@ const AT_ONCE: usize = 1 << 12;
 /// whose exact result only the CPU rounds (NUM-20) are compared with the same steps on the CPU ([`near`]).
 ///
 /// Set aside is a texel for which a subnormal number occurs, also between two steps: WGSL lets a GPU
-/// take it as zero, and what that means at a comparison is open (NR-100).
+/// take it as zero (AN-03), also at a comparison (GPU-77).
 pub struct Compared {
     gpu: Gpu,
     /// How many rasters the GPU has computed.
@@ -31,11 +32,8 @@ pub struct Compared {
     pub other: usize,
     /// How many texels were set aside.
     pub subnormal: usize,
-    /// How many rasters neither computes, because a number that a texel needs is not finite.
+    /// How many of the texels that were compared have a number that is not finite.
     pub not_finite: usize,
-    /// How many rasters only one of the two gives up for that reason, though no texel was set
-    /// aside.
-    pub only_one: usize,
     /// How many rasters the GPU does not take, because they are too large for it.
     pub too_large: usize,
     pub drawn: Drawn,
@@ -66,7 +64,6 @@ impl Compared {
             other: 0,
             subnormal: 0,
             not_finite: 0,
-            only_one: 0,
             too_large: 0,
             drawn: Drawn::default(),
         }
@@ -83,20 +80,19 @@ impl Compared {
 
     /// Whether the GPU has said something else than the CPU.
     pub fn differs(&self) -> bool {
-        self.other > 0 || self.only_one > 0 || self.drawn.other > 0
+        self.other > 0 || self.drawn.other > 0
     }
 
     /// What was counted, in one line.
     pub fn counted(&self) -> String {
         let drawn = &self.drawn;
         format!(
-            "{} rasters, {} texels compared, {} with other bits; set aside {} texels with a subnormal number; {} rasters not finite, {} only on one side; {} too large; {} drawings and {} left to the CPU, {} texels drawn, {} other near an edge, {} by a last digit, {} for no reason; {}",
+            "{} rasters, {} texels compared, {} with other bits; set aside {} texels with a subnormal number; {} texels not finite; {} rasters too large; {} drawings and {} left to the CPU, {} texels drawn, {} other near an edge, {} by a last digit, {} for no reason; {}",
             self.rasters,
             self.texels,
             self.other,
             self.subnormal,
             self.not_finite,
-            self.only_one,
             self.too_large,
             drawn.drawings,
             drawn.refused,
@@ -132,70 +128,51 @@ impl Compared {
             rasters: &rasters,
             ..outside
         };
-        match gpu {
-            Err(Refusal::TooLarge) => {
-                self.too_large += 1;
-                return gpu.map(|gpu| (gpu, false));
+        let gpu = match gpu {
+            Ok(gpu) => gpu,
+            Err(refusal) => {
+                self.too_large += usize::from(refusal == Refusal::TooLarge);
+                return Err(refusal);
             }
-            Err(Refusal::Lost(_) | Refusal::NotYet) => return gpu.map(|gpu| (gpu, false)),
-            Ok(_) | Err(Refusal::NotFinite(_)) => {}
-        }
+        };
         self.rasters += 1;
         let cpu = OnTheCpu::of(kernel, sides, here, None);
         // What the GPU has to give: the same, but for the functions to which it only comes near.
         let near = (kernel.calls_near()).then(|| OnTheCpu::of(kernel, sides, here, Some(near)));
         let due = near.as_ref().unwrap_or(&cpu);
-        let given: Option<Vec<Vec<u32>>> =
-            (gpu.as_ref().ok()).map(|gpu| gpu.texels.iter().map(bits).collect());
-        let given = given.as_deref().unwrap_or(&[]);
+        let given: Vec<Vec<u32>> = gpu.texels.iter().map(bits).collect();
         let small = &due.subnormal;
         let subnormal = small.iter().filter(|&&small| small).count();
-        // Whether a texel has other bits in one of the values that the kernel gives for it.
+        // Whether a texel has other bits in one of the values that the kernel gives for it, and one that is not finite.
         let mut differs = vec![false; small.len()];
-        for (due, gpu) in due.given.texels.iter().zip(given) {
-            let pairs = bits(due).into_iter().zip(gpu);
-            for (differs, (due, &gpu)) in differs.iter_mut().zip(pairs) {
-                *differs |= due != gpu;
+        let mut not_finite = vec![false; small.len()];
+        for (due, gpu) in due.given.texels.iter().zip(&given) {
+            let all = differs.iter_mut().zip(&mut not_finite);
+            for ((differs, not_finite), (bits, &gpu)) in all.zip(bits(due).into_iter().zip(gpu)) {
+                *differs |= bits != gpu;
+                *not_finite |= matches!(due, Texels::Float(_)) && !f32::from_bits(bits).is_finite();
             }
         }
-        let judged = differs.iter().zip(small);
-        let judged = judged.filter(|&(&differs, &small)| differs && !small);
-        let needed = match &gpu {
-            Ok(Given { needed, .. }) | Err(Refusal::NotFinite(needed)) => needed,
-            Err(_) => unreachable!("that is said already"),
-        };
-        if *needed != due.given.needed && subnormal == 0 {
+        if gpu.needed != due.given.needed && subnormal == 0 {
             self.other += 1;
         }
-        match (due.finite, gpu.is_ok()) {
-            (true, true) => {
-                self.subnormal += subnormal;
-                self.texels += small.len() - subnormal;
-                self.other += judged.count();
-            }
-            (false, false) => self.not_finite += 1,
-            _ if subnormal == 0 => self.only_one += 1,
-            _ => self.subnormal += subnormal,
-        }
-        let same = || {
-            let mut both = cpu.given.texels.iter().zip(given);
-            both.all(|(cpu, gpu)| bits(cpu) == *gpu)
+        self.subnormal += subnormal;
+        self.texels += small.len() - subnormal;
+        let judged = |of: Vec<bool>| {
+            let judged = of.into_iter().zip(small);
+            judged.filter(|&(is_one, &small)| is_one && !small).count()
         };
-        match cpu.finite {
-            true => {
-                let same = same();
-                Ok((cpu.given, same))
-            }
-            false => Err(Refusal::NotFinite(cpu.given.needed)),
-        }
+        self.other += judged(differs);
+        self.not_finite += judged(not_finite);
+        let mut both = cpu.given.texels.iter().zip(&given);
+        let same = both.all(|(cpu, gpu)| bits(cpu) == *gpu);
+        Ok((cpu.given, same))
     }
 }
 
 /// What the CPU gives for all texels of a raster.
 struct OnTheCpu {
     given: Given,
-    /// Whether every number that a texel needs is finite.
-    finite: bool,
     /// For each texel whether a number that it needs is subnormal.
     subnormal: Vec<bool>,
 }
@@ -211,7 +188,6 @@ impl OnTheCpu {
             };
             OnTheCpu {
                 given: traced.given,
-                finite: !traced.not_finite.contains(&true),
                 subnormal: traced.subnormal,
             }
         });
@@ -221,7 +197,6 @@ impl OnTheCpu {
             all.for_each(|(whole, texels)| append(whole, texels));
             let all = whole.given.needed.iter_mut().zip(part.given.needed);
             all.for_each(|(whole, needed)| *whole |= needed);
-            whole.finite &= part.finite;
             whole.subnormal.extend(part.subnormal);
         }
         whole
@@ -246,6 +221,10 @@ impl There for Both {
 
     fn read(&self) -> Result<Texels, String> {
         Ok(self.cpu.clone())
+    }
+
+    fn beyond(&self) -> Beyond {
+        self.gpu.beyond()
     }
 
     fn as_any(&self) -> &dyn Any {
@@ -370,6 +349,10 @@ impl Device for Compared {
     fn takes_channels(&self) -> bool {
         self.gpu.takes_channels()
     }
+
+    fn end_a_tick(&mut self) -> Result<(), String> {
+        self.gpu.end_a_tick()
+    }
 }
 
 impl Drawn {
@@ -428,7 +411,13 @@ fn is_the_same_but_for_rounding(field: Mixes, parts: &[[u32; 2]]) -> bool {
 fn bits(texels: &Texels) -> Vec<u32> {
     match texels {
         Texels::Int(texels) => texels.iter().map(|x| x.cast_unsigned()).collect(),
-        Texels::Float(texels) => texels.iter().map(|x| x.to_bits()).collect(),
+        // No rule tells one NaN from another (NUM-24).
+        Texels::Float(texels) => {
+            let texels = texels.iter();
+            texels
+                .map(|x| if x.is_nan() { f32::NAN } else { *x }.to_bits())
+                .collect()
+        }
         Texels::Bool(texels) => texels.iter().map(|&x| u32::from(x)).collect(),
         Texels::Vector(_) | Texels::Others(_) => {
             unreachable!("a kernel gives numbers and bits alone")

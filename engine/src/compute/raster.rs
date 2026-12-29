@@ -16,7 +16,6 @@ use super::lifted::{common_size, one_of, texels_of};
 use super::{Task, Walk, alone, blocks, port};
 use crate::Size;
 use crate::arithmetic::whole;
-use crate::check::NON_FINITE;
 use crate::column::{Column, Data, Extent, LOST, Mask, Raster, TexelPlace};
 use crate::kernel::{By, Computed, Field, Kept, Outside, Refusal};
 use crate::library::Vector;
@@ -404,10 +403,6 @@ impl<'t> Walk<'t, '_, '_> {
             values: &ready.values,
             rasters: &rasters,
         };
-        // It says so only of a number that it computes itself.
-        if !ready.kernel.starts_from_finite_numbers(outside) {
-            return Err(NON_FINITE);
-        }
         let given = match stay {
             true => device.keep(&ready.kernel, size.sides(), outside),
             false => {
@@ -416,12 +411,10 @@ impl<'t> Walk<'t, '_, '_> {
             }
         };
         let given = given.map_err(|refusal| match refusal {
-            // That may come of the value that stands for what a reader does not give.
-            Refusal::NotFinite(needed) => {
-                port::without_a_value(&ready.readers, &needed).unwrap_or(NON_FINITE)
-            }
             Refusal::TooLarge => LARGE,
-            Refusal::NotYet => unreachable!("only a drawing waits for the device"),
+            Refusal::NotFinite | Refusal::NotYet => {
+                unreachable!("only a drawing is left to the CPU")
+            }
             Refusal::Lost(_) => LOST,
         })?;
         if let Some(reason) = port::without_a_value(&ready.readers, &given.needed) {

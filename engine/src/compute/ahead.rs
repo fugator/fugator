@@ -158,18 +158,18 @@ impl Fed {
 }
 
 impl Builder<'_, '_, '_, '_> {
-    fn beside(&self) -> Option<&Beside> {
+    fn what_is_beside(&self) -> Option<&Beside> {
         self.fed.as_ref()?.beside.as_ref()
     }
 
     /// Whether it makes the kernel of a tick, and not of a sample.
     pub(super) fn is_of_a_tick(&self) -> bool {
-        self.beside().is_some()
+        self.what_is_beside().is_some()
     }
 
     /// Whether the walk computes this node ahead, since it reads nothing but the time.
     pub(super) fn is_of_the_time_alone(&self, node: usize) -> bool {
-        self.beside()
+        self.what_is_beside()
             .is_some_and(|of| of.of_the_time.contains(&node))
     }
 
@@ -180,7 +180,7 @@ impl Builder<'_, '_, '_, '_> {
 
     /// Whether a tick can compute this node ahead, if it is the kernel of one.
     pub(super) fn can_be_in_a_tick(&self, (body, node): At) -> Result<(), &'static str> {
-        let Some(beside) = self.beside() else {
+        let Some(beside) = self.what_is_beside() else {
             return Ok(());
         };
         let typed = self.walk.typed;
@@ -261,7 +261,7 @@ impl Builder<'_, '_, '_, '_> {
 
     /// Whether each step from this one on is a small one, or none, or one of a loop.
     fn are_small(&self, from: usize) -> bool {
-        let has_loops = self.beside().is_some_and(|of| !of.without_loops);
+        let has_loops = self.what_is_beside().is_some_and(|of| !of.without_loops);
         self.steps[from..].iter().all(|step| match step {
             Step::Literal(_)
             | Step::Outside(_)
