@@ -619,3 +619,105 @@ fn a_program_that_finds_no_memory_stops() {
         }
     }
 }
+
+/// A GPU that does this with what each kernel gives.
+#[cfg(test)]
+struct Then<F>(Gpu, F);
+
+#[cfg(test)]
+impl<F: FnMut(&mut Gpu, Kept) -> Option<Kept>> Device for Then<F> {
+    fn texels(
+        &mut self,
+        kernel: &kernel::Kernel,
+        sides: &[u32],
+        outside: Outside<'_>,
+    ) -> Result<Given, Refusal> {
+        self.0.texels(kernel, sides, outside)
+    }
+
+    /// What it does not give back is computed anew.
+    fn keep(
+        &mut self,
+        kernel: &kernel::Kernel,
+        sides: &[u32],
+        outside: Outside<'_>,
+    ) -> Result<Kept, Refusal> {
+        let kept = self.0.keep(kernel, sides, outside)?;
+        match self.1(&mut self.0, kept) {
+            Some(kept) => Ok(kept),
+            None => self.0.keep(kernel, sides, outside),
+        }
+    }
+
+    fn end_a_tick(&mut self) -> Result<(), String> {
+        self.0.end_a_tick()
+    }
+}
+
+/// Three ticks, each with two kernels whose texels stay there: they divide by 0, then by 1 and 2.
+#[cfg(test)]
+fn three_ticks(device: &mut (dyn Device + 'static)) {
+    use fugator::{Program, Recording, Size, run, run_on};
+    let program = "(let [t (+ (prev t 0) 1)
+                         r (generate (rel 1.0) (fn [p] (/ (float (+ p.px.x 1)) (- (float t) 1.0))))]
+                     (+ (prev r r) r))";
+    let program = Program {
+        size: Size::Of(5, 3),
+        ..Program::new(program)
+    };
+    let three = Recording::ticks(3);
+    assert_eq!(run_on(&program, &three, device), run(&program, &three));
+}
+
+/// Where memory runs out, the work that waits goes. Whoever asks for what it was to give hears that, and what comes after
+/// it is computed.
+#[test]
+fn work_that_finds_no_memory_gives_nothing() {
+    use std::cell::Cell;
+    for gpu in Gpu::all() {
+        let kernels = Rc::new(Cell::new(0));
+        let asked = Rc::clone(&kernels);
+        let forgets = move |gpu: &mut Gpu, kept: Kept| {
+            // The second one reads what the first one gives.
+            if asked.replace(asked.get() + 1) % 2 == 1 {
+                return Some(kept);
+            }
+            let no_memory = || Err::<(), _>(Error::Lost("no memory".to_string()));
+            assert!(gpu.card.ask(no_memory).is_err());
+            for of in &kept.texels {
+                let Computed::There(there) = of else {
+                    panic!("it did not stay there");
+                };
+                assert!(there.read().is_err());
+            }
+            None
+        };
+        three_ticks(&mut Then(gpu.unwrap(), forgets));
+        assert_eq!(kernels.get(), 6);
+    }
+}
+
+/// What a pass says of its texels is nothing that one before it has said in the same buffer.
+#[test]
+fn each_pass_speaks_for_itself() {
+    use std::cell::RefCell;
+
+    use fugator::kernel::Beyond;
+    for gpu in Gpu::all() {
+        let said = Rc::new(RefCell::new(Vec::new()));
+        let hears = Rc::clone(&said);
+        let listens = move |_: &mut Gpu, kept: Kept| {
+            let beyond = kept.texels.iter().map(|of| match of {
+                Computed::There(there) => there.beyond(),
+                Computed::Here(_) => panic!("it did not stay there"),
+            });
+            hears.borrow_mut().extend(beyond);
+            Some(kept)
+        };
+        three_ticks(&mut Then(gpu.unwrap(), listens));
+        let said = said.borrow();
+        let (first, others) = said.split_at(2);
+        assert_eq!(first, [Beyond::Some; 2]);
+        assert_eq!(others, [Beyond::Nothing; 4]);
+    }
+}
