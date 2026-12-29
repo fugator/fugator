@@ -16,8 +16,8 @@ use std::sync::mpsc::{Receiver, channel};
 use egui::text::{CCursor, CCursorRange, LayoutJob, TextFormat};
 use egui::{
     Align, Align2, Color32, Context, Event, EventFilter, FontId, Frame, Galley, Id, ImeEvent, Key,
-    KeyboardShortcut, Margin, Modifiers, Pos2, Rect, Stroke, StrokeKind, TextBuffer, TextEdit,
-    TextStyle, Ui, Vec2,
+    KeyboardShortcut, Margin, Modifiers, Pos2, Rect, RichText, Stroke, StrokeKind, TextBuffer,
+    TextEdit, TextStyle, Ui, Vec2,
 };
 use fugator::command::{At, Placed};
 use fugator::graph::offers::words::Words;
@@ -26,7 +26,7 @@ use fugator::project::Project;
 
 pub use find::{ALL, BEFORE, BY, FINDS, NEXT, ONE, SOUGHT, WHOLE};
 pub use list::ASKS;
-pub use page::{BOTH, TORN};
+pub use page::{BOTH, TORN, is_the_same};
 /// What the window says when it is to close with something in it that is not sent, behind the names of the files.
 pub const UNSENT: &str = "What is typed here is not sent. Close the window once more to let it go.";
 use find::{Does, Find};
@@ -72,6 +72,10 @@ pub struct Text {
     marked: Option<Marked>,
     /// Whether it still has to come into sight.
     goes_there: bool,
+    /// The file and its line to which one wants to go, until the text is seen.
+    asked: Option<(String, u32)>,
+    /// Where one has just clicked, or what one has asked for, until the graph hears of it.
+    points: Option<Marked>,
     field: Field,
     /// What each file knows of words, and where that comes from while somebody still gathers it.
     words: BTreeMap<String, Words>,
@@ -90,6 +94,8 @@ struct Field {
     goes: Option<Range<usize>>,
     /// What is to be chosen in the text when one goes on there now.
     hand: Option<Range<usize>>,
+    /// Where one has just clicked.
+    clicked: Option<usize>,
 }
 
 /// What there is to say about the text of a file.
@@ -172,6 +178,37 @@ impl Text {
         }
     }
 
+    /// Goes to a line of a file, counted from 1, once the text is seen, as far as there is one then.
+    pub fn goes_to(&mut self, file: &str, line: u32) {
+        self.asked = Some((file.to_string(), line));
+    }
+
+    fn goes(&mut self) {
+        let Some((file, line)) = self.asked.take() else {
+            return;
+        };
+        let Some(k) = self.pages.iter().position(|of| of.name == file) else {
+            return;
+        };
+        // One goes there now, and to no node any more.
+        (self.open, self.goes_there) = (k, false);
+        let page = &self.pages[k];
+        let Some(line) = page.places().line(line) else {
+            return;
+        };
+        let begin = page::begins(&page.text)[line];
+        let text = page.text[begin..].lines().next().unwrap_or_default();
+        let at = begin + text.len() - text.trim_start().len();
+        self.field.goes = Some(at..at);
+        self.field.hand = Some(at..at);
+        self.points = Some(page.marked(at));
+    }
+
+    /// The place to which one has pointed in the text since this was asked before, if to one.
+    pub fn points(&mut self) -> Option<Marked> {
+        self.points.take()
+    }
+
     /// Nobody sees it, as long as it is not shown again.
     pub fn hides(&mut self) {
         self.place = None;
@@ -211,6 +248,7 @@ impl Text {
         if let Some(Ok(words)) = self.coming.as_ref().map(Receiver::try_recv) {
             (self.words, self.coming) = (words, None);
         }
+        self.goes();
         let Some(page) = self.pages.get(self.open) else {
             ui.weak("There is no text.");
             return;
@@ -223,7 +261,13 @@ impl Text {
         ui.horizontal_wrapped(|ui| {
             for (k, page) in self.pages.iter().enumerate() {
                 let sign = if page.is_typed() { " *" } else { "" };
-                let title = format!("{}{sign}", title(&page.name));
+                let mut title = RichText::new(format!("{}{sign}", title(&page.name)));
+                let is_wrong = |of: &Placed| of.error && of.file == page.name;
+                let is_kept = kept.is_some_and(|(at, _)| at.file == page.name);
+                // In the one that is open one sees it at the line.
+                if k != self.open && (is_kept || findings.iter().any(is_wrong)) {
+                    title = title.color(ui.visuals().error_fg_color);
+                }
                 let of = ui.selectable_label(k == self.open, title);
                 if of.on_hover_text(&page.name).clicked() {
                     self.open = k;
@@ -278,6 +322,10 @@ impl Text {
         };
         let words = self.words.get(&page.name);
         let picked = self.field.shows(page, &said, words, ui);
+        if let Some(at) = self.field.clicked.take() {
+            self.points = Some(page.marked(at));
+            self.goes_there = false;
+        }
         match picked {
             Some(Picked::Word(word)) => self.field.hand = self.field.takes(page, word, ui),
             Some(Picked::Beside) => self.field.hand = chosen(ui.ctx(), id(page), &page.text),
@@ -432,6 +480,10 @@ impl Field {
             seen.finds(&self.find.places(&page.text), chosen.as_ref(), ui);
             let cursor = cursor.filter(|_| shown.response.has_focus());
             let at = cursor.map(|of| byte(&page.text, of.primary.index.0));
+            // Of a click within one frame the cursor above knows nothing yet.
+            let clicked = shown.state.cursor.char_range();
+            let clicked = clicked.filter(|_| shown.response.clicked());
+            self.clicked = clicked.map(|of| byte(&page.text, of.primary.index.0));
             let pieces = self.painted.as_ref();
             let pair = at.zip(pieces).and_then(|(at, of)| of.pair(&page.text, at));
             for at in pair.into_iter().flatten() {
@@ -772,6 +824,12 @@ fn stays(context: &Context, id: Id, before: &str, after: &str) {
         state.cursor.set_char_range(Some(cursor));
     }
     TextEdit::store_state(context, id, state);
+}
+
+/// What a file is called where one knows its folder.
+pub fn called(name: &str) -> &str {
+    let called = std::path::Path::new(name).file_name();
+    called.and_then(|of| of.to_str()).unwrap_or(name)
 }
 
 /// What a file is called in here.

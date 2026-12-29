@@ -42,15 +42,6 @@ pub(super) enum Picked {
     Beside,
 }
 
-/// The keys of the list.
-const KEYS: [Key; 5] = [
-    Key::Escape,
-    Key::Tab,
-    Key::Enter,
-    Key::ArrowUp,
-    Key::ArrowDown,
-];
-
 /// What a key means for the list.
 pub(super) enum Heard {
     Closes,
@@ -85,48 +76,56 @@ impl List {
         at == Some(self.range.end) && text.get(self.range.clone()) == Some(&self.typed)
     }
 
-    /// What the keys mean for it. The text does not get those then, but all others: also one that would change nothing here.
+    /// What the keys mean for it. The text does not get those then, but all others: also one that would change nothing here,
+    /// and all that comes behind one that is for the text, as that changes the word, or leaves it.
     pub fn hears(&mut self, ui: &Ui) -> Option<Heard> {
-        // What else is pressed in the same moment changes the word, or leaves it.
-        let is_another = |of: &Event| match of {
-            Event::Key { key, pressed, .. } => *pressed && !KEYS.contains(key),
-            of => matches!(
-                of,
-                Event::Text(_) | Event::Paste(_) | Event::Cut | Event::Ime(_)
-            ),
-        };
-        if !self.is_seen || ui.input(|input| input.events.iter().any(is_another)) {
+        if !self.is_seen {
             return None;
         }
-        // Together with another key, as with Shift, they are for the text.
-        let pressed = |wanted| {
-            let is_it = |of: &Event| matches!(of, Event::Key { key, pressed: true, modifiers, .. } if *key == wanted && modifiers.is_none());
-            ui.input_mut(|input| {
-                let before = input.events.len();
-                input.events.retain(|of| !is_it(of));
-                input.events.len() < before
-            })
-        };
-        if pressed(Key::Escape) {
-            return Some(Heard::Closes);
-        }
+        let mut heard = None;
+        let mut is_first = true;
+        ui.input_mut(|input| {
+            input.events.retain(|of| {
+                let is_its = match of {
+                    _ if !is_first => return true,
+                    // Together with another key, as with Shift, they are for the text.
+                    Event::Key {
+                        key,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } => modifiers.is_none() && self.means(*key, &mut heard),
+                    Event::Text(_) | Event::Paste(_) | Event::Cut | Event::Ime(_) => false,
+                    _ => return true,
+                };
+                is_first = is_its && heard.is_none();
+                !is_its
+            });
+        });
+        heard
+    }
+
+    /// Whether this key is for the list, which goes up and down by it, or else says what is heard.
+    fn means(&mut self, key: Key, heard: &mut Option<Heard>) -> bool {
         let is_another = self.words[self.marked].word != self.typed;
-        if is_another && (pressed(Key::Tab) || self.is_entered && pressed(Key::Enter)) {
-            return Some(Heard::Takes(self.marked));
-        }
         let last = self.words.len() - 1;
-        if self.marked > 0 && pressed(Key::ArrowUp) {
-            self.marked -= 1;
-        } else if last > 0 && pressed(Key::ArrowDown) {
-            self.marked = (self.marked + 1).min(last);
-            self.is_entered = true;
-        } else {
-            return None;
+        match key {
+            Key::Escape => *heard = Some(Heard::Closes),
+            Key::Tab if is_another => *heard = Some(Heard::Takes(self.marked)),
+            Key::Enter if is_another && self.is_entered => {
+                *heard = Some(Heard::Takes(self.marked));
+            }
+            Key::ArrowUp if self.marked > 0 => self.marked -= 1,
+            Key::ArrowDown if last > 0 => {
+                self.marked = (self.marked + 1).min(last);
+                self.is_entered = true;
+            }
+            _ => return false,
         }
         let at = LINE * self.marked as f32;
         let least = at + LINE * (1.0 - SEEN as f32);
         self.down = self.down.max(least).min(at);
-        None
+        true
     }
 
     /// Nobody sees it, as the word is out of sight.

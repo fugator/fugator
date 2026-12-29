@@ -978,6 +978,12 @@ fn in_program(module: &Module<'_>, name: &str, sort: Sort, many: bool) -> String
     }
 }
 
+/// The names that a form on the top level defines or declares, a case and a method each with the name of what it belongs to.
+pub(crate) fn carried<'a>(tree: &Tree<'a>, form: usize) -> Vec<(&'a str, Option<&'a str>)> {
+    let carried = View { tree }.carried(form).into_iter();
+    carried.map(|of| (of.name, of.owner)).collect()
+}
+
 /// The tree of a text, looked at form by form.
 struct View<'t, 'a> {
     tree: &'t Tree<'a>,
