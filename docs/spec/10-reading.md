@@ -16,7 +16,7 @@ Ein Blatt ist ein Stück Text ohne Leerraum und Klammern; nur ein String ([[READ
 
 Der Ort ist der Weg von der Wurzel: die Nummern der Kinder, durch die man zum Knoten kommt. Innerhalb einer Fassung des Programms ist das die Identität eines Kontexts. Wie Kontexte über Fassungen hinweg zugeordnet werden, regelt der Swap (E16) und steht nicht hier.
 
-Ein Text kann ein Programm aus mehreren Modulen schreiben; wie der Leser daraus die Bäume eines Programms macht, sagt [[70-modules]] (`PROGRAMS`). Danach schreibt er manches um, bevor der Prüfer es liest: jedes `cond` ([[36-cond]]) und jeden Aufruf eines eigenen Rechenzeichens ([[84-own-signs]]).
+Ein Text kann ein Programm aus mehreren Modulen schreiben; wie der Leser daraus die Bäume eines Programms macht, sagt [[70-modules]] (`PROGRAMS`). Danach schreibt er manches um, bevor der Prüfer es liest: jedes `cond` ([[36-cond]]), den bloßen Namen eines Operators der Bibliothek ([[73-library]]) und jeden Aufruf eines eigenen Rechenzeichens ([[84-own-signs]]).
 
 ```python
 @dataclass(frozen=True)
@@ -44,6 +44,8 @@ class Seq:
 
 CLOSING = {'(': ')', '[': ']', '{': '}'}
 PROGRAMS = []             # functions(text, trees) -> the trees of the program that the text writes (chapters 36, 70 and 84)
+WHOLE = []                # functions(trees) -> the program with what the reader writes out last; it depends on the whole program, so that a line of the script is read so only beside it (chapter 84)
+AS_WRITTEN = []           # functions(node) -> the name that stood where the reader wrote this node, None where they do not know it (chapter 73)
 ANEW = []                 # functions(trees, out, now) told that the reader wrote a program anew: its trees before and after, and for the place of each part before its place now (chapter 70)
 
 
@@ -82,6 +84,9 @@ def written_anew(trees, written):
 def text_of(node, written=lambda atom: atom.text):
     if isinstance(node, Atom):
         return written(node)
+    for name in (named(node) for named in AS_WRITTEN):
+        if name is not None:
+            return written(name)
     return node.open + ' '.join(text_of(item, written) for item in node.items) + CLOSING[node.open]
 
 

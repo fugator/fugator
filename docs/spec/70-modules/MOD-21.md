@@ -194,6 +194,33 @@ Ein eigenes Rechenzeichen ist kein Name ([[SIGN-02]]); welches ein Aufruf meint,
 (let [m (Meter :wert 2.0) n (c/+ m m)] n.wert)
 ```
 
+Das gilt auch, wo der bloße Name für eine Funktion steht ([[LIB-63]]):
+
+```fuga clean value=3
+(use core :as c)
+(let [max (fn [a b] 7)] (fold 0 [1 3 2] c/max))
+```
+
+```fuga clean value=[0.0|3.0]
+(use core :as c)
+(defop sin [(a Float)] -> Float 3.0)
+(let [f c/sin
+      g sin]
+  [(f 0.0) (g 0.0)])
+```
+
+Auch dort ist nach einem Swap `c/max` ein anderer Text als `max`, und der Körper läuft in Tick 3:
+
+```fuga clean value=7,7,3,3
+(use core :as c)
+(let [t (+ (prev t 0) 1) max (fn [a b] 7)]
+  (every-when (= t 1) (fold 0 [1 3 2] max)))
+;; === swap 2
+(use core :as c)
+(let [t (+ (prev t 0) 1) max (fn [a b] 7)]
+  (every-when (= t 1) (fold 0 [1 3 2] c/max)))
+```
+
 Eine eigene Methode verdeckt ihn so wenig wie ein `defop`:
 
 ```fuga clean value=[7.0|2.0]

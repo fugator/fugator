@@ -49,6 +49,16 @@ Gleich geschriebene Startwerte geben keinen Hinweis, verschieden geschriebene im
   n)
 ```
 
+Ebenso, wo der Name für eine Funktion steht ([[LIB-63]]):
+
+```fuga finding=W-HINWEIS-02@4 value=10
+(use core :as x)
+(let [max (fn [a b] 7)
+      n (+ (prev n (fold 0 [1 3] max))
+           (prev n (fold 0 [1 3] x/max)))]
+  n)
+```
+
 Zwei Namen an verschiedenen Orten sind zwei Zellen und geben keinen Hinweis:
 
 ```fuga clean value=11
