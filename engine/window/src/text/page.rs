@@ -6,7 +6,7 @@ use std::ops::Range;
 use std::path::PathBuf;
 use std::time::SystemTime;
 
-use fugator::files::{put_back, told};
+use fugator::files::{Rewritten, told};
 use fugator::project::File;
 
 use super::Marked;
@@ -139,15 +139,15 @@ impl Page {
         self.is_torn = false;
     }
 
-    /// Writes what is typed into the file, unless that has changed in the same place meanwhile. It gives the text that one saw
-    /// before, where one sees another one by that.
-    pub fn sends(&mut self) -> Option<String> {
+    /// Looks at the file before what is typed is written into it, and says whether that can be: not where the file has changed
+    /// in the same place meanwhile. It gives the text that one saw before, too, where one sees another one by that.
+    pub fn is_ready(&mut self) -> (bool, Option<String>) {
         let path = PathBuf::from(&self.name);
         let read = match std::fs::read_to_string(&path) {
             Ok(read) => read,
             Err(problem) => {
                 self.says = Some(told(&path, &problem));
-                return None;
+                return (false, None);
             }
         };
         self.says = None;
@@ -156,23 +156,25 @@ impl Page {
             self.other = Some(read);
             before = self.comes(None);
         }
-        if self.is_torn || !self.is_typed() {
-            return before;
-        }
-        let to = self.written();
-        match put_back(&path, &self.raw, &to) {
-            Ok(()) => {
-                self.from = seen(&to);
-                (self.raw, self.other) = (to, None);
-                // An end of a line can have come together from two signs.
-                if self.from != self.text {
-                    let text = std::mem::replace(&mut self.text, self.from.clone());
-                    before.get_or_insert(text);
-                }
-            }
-            Err(problem) => self.says = Some(problem),
-        }
-        before
+        (!self.is_torn, before)
+    }
+
+    /// What is typed, as it goes into the file; none where nothing is.
+    pub fn typed_over(&self) -> Option<Rewritten> {
+        self.is_typed().then(|| Rewritten {
+            path: PathBuf::from(&self.name),
+            from: self.raw.clone(),
+            to: self.written(),
+        })
+    }
+
+    /// This stands in the file now. It gives the text that one saw before, where one sees another one by that.
+    pub fn is_sent(&mut self, written: String) -> Option<String> {
+        self.from = seen(&written);
+        (self.raw, self.other) = (written, None);
+        // An end of a line can have come together from two signs.
+        let is_another = self.from != self.text;
+        is_another.then(|| std::mem::replace(&mut self.text, self.from.clone()))
     }
 
     /// The text of the file with what is typed. What nobody has typed over stays as it is, to the byte.

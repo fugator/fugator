@@ -12,13 +12,13 @@ use egui::{
 };
 use fugator::Size;
 use fugator::command::{At, Placed, Reason, Told};
-use fugator::files::{Root, gathered};
+use fugator::files::{Root, Watched, gathered};
 use fugator::project::Project;
 use fugator_window::areas::Areas;
 use fugator_window::desk::Desk;
 use fugator_window::performer::News;
 use fugator_window::text::{
-    ALL, BACK, BOTH, KEEPS, Marked, NOWHERE, ONE, TAKES, TO_IT, TORN, Text, UNSENT, WHOLE,
+    ALL, BACK, BOTH, KEEPS, Marked, NOWHERE, ONE, TAKES, TO_IT, TOGETHER, TORN, Text, UNSENT, WHOLE,
 };
 use fugator_window::texts::{in_a_line, of_a_finding, of_a_node, plain};
 
@@ -1689,4 +1689,139 @@ fn the_graph_follows_to_a_definition() {
     field.presses(Modifiers::ALT, Key::ArrowLeft);
     field.rests();
     assert!(field.says("line 3:  (laut 1.0)"));
+}
+
+/// One finds in all files of the program: the places of the next file come behind those of this one, and each file stands
+/// below with their number.
+#[test]
+fn one_finds_in_all_files() {
+    let (_folder, mut field) = with_two_files("everywhere");
+    field.goes_before("(module");
+    field.presses(Modifiers::COMMAND | Modifiers::SHIFT, Key::F);
+    field.writes("x");
+    let counts = [SHOW, TON].map(|of| of.matches('x').count());
+    let all: usize = counts.iter().sum();
+    let stands = |field: &Field, k: usize, text: &str| {
+        assert!(field.beside(&format!("{k} of {all}")).is_some(), "{k}");
+        assert_eq!(field.text(), text);
+    };
+    stands(&field, 1, SHOW);
+    for (title, count) in ["show", "ton"].iter().zip(counts) {
+        assert!(field.beside(&format!("{title}  {count}")).is_some());
+    }
+    for k in 2..=all {
+        field.presses(Modifiers::NONE, Key::Enter);
+        stands(&field, k, if k > counts[0] { TON } else { SHOW });
+    }
+    // Behind the last one comes the first again, and before that the last.
+    field.presses(Modifiers::NONE, Key::Enter);
+    stands(&field, 1, SHOW);
+    field.presses(Modifiers::SHIFT, Key::Enter);
+    stands(&field, all, TON);
+    field.clicks_on(&format!("show  {}", counts[0]));
+    stands(&field, 1, SHOW);
+    // There one has the hand in the text, and going on into the next file it stays in the text.
+    field.presses(Modifiers::SHIFT, Key::F3);
+    stands(&field, all, TON);
+    field.presses(Modifiers::NONE, Key::F3);
+    stands(&field, 1, SHOW);
+    field.presses(Modifiers::COMMAND | Modifiers::SHIFT, Key::F);
+    field.writes("module ton");
+    assert!(field.beside("1 of 1").is_some());
+    assert_eq!(field.text(), TON);
+    field.presses(Modifiers::NONE, Key::Escape);
+    field.types("module hall");
+    assert_eq!(field.text(), TON.replace("module ton", "module hall"));
+}
+
+/// One replaces in all files, which is said, and nothing of it is written until one sends it. All of it is sent at once, so
+/// no version performs with a half of it, and each file takes it back by itself.
+#[test]
+fn one_replaces_in_all_files_and_sends_them_together() {
+    let (folder, mut field) = with_two_files("together");
+    let program = folder.0.join("show.fuga");
+    let (_, mut watched) = Watched::gathered(&program, &[folder.0.clone()], None).unwrap();
+    // In the file that is not open the cursor stays where it is, too.
+    field.clicks_on("ton");
+    field.goes_before("eise x)");
+    field.clicks_on("show");
+    field.goes_before("(module");
+    field.presses(Modifiers::COMMAND | Modifiers::SHIFT, Key::F);
+    field.writes("laut");
+    let by = field.beside("replace with").expect("a field for it");
+    field.clicks(by.center());
+    field.writes("hall");
+    field.clicks_on(ALL);
+    let places = SHOW.matches("laut").count() + TON.matches("laut").count();
+    let said = format!("{places} replaced in 2 files");
+    assert!(field.beside(&said).is_some(), "it says so");
+    let [show, ton] = [SHOW, TON].map(|of| of.replace("laut", "hall"));
+    assert_eq!(field.text(), show);
+    assert_eq!(folder.holds("show.fuga"), SHOW);
+    assert_eq!(folder.holds("ton.fuga"), TON);
+
+    // Someone looks at the files all the time meanwhile.
+    let versions = std::thread::spawn(move || {
+        let begin = Instant::now();
+        let mut versions = Vec::new();
+        while begin.elapsed() < Duration::from_secs(20) && versions.is_empty() {
+            versions.extend(watched.look());
+        }
+        versions
+    });
+    field.clicks_on(TOGETHER);
+    assert_eq!(folder.holds("show.fuga"), show);
+    assert_eq!(folder.holds("ton.fuga"), ton);
+    let versions = versions.join().unwrap();
+    let first = versions[0].as_ref().expect("it can be read");
+    let texts: Vec<&str> = first.files().map(|of| of.text.as_str()).collect();
+    assert_eq!(texts, [&show, &ton]);
+    assert!(field.beside(TOGETHER).is_none(), "nothing is left to send");
+
+    field.goes_before("(module");
+    field.presses(Modifiers::COMMAND, Key::Z);
+    assert_eq!(field.text(), SHOW);
+    field.clicks_on("ton");
+    field.goes_before("(module");
+    field.presses(Modifiers::COMMAND, Key::Z);
+    assert_eq!(field.text(), TON);
+    // The keys send all as well.
+    field.presses(Modifiers::COMMAND | Modifiers::SHIFT, Key::Enter);
+    assert_eq!(folder.holds("show.fuga"), SHOW);
+    assert_eq!(folder.holds("ton.fuga"), TON);
+}
+
+/// Where one of the files cannot be written, as somebody else has changed the same line in it, none is.
+#[test]
+fn half_of_it_is_never_sent() {
+    let (folder, mut field) = with_two_files("half");
+    field.goes_before("1.0");
+    field.types("2");
+    field.clicks_on("ton");
+    field.goes_before("cos x");
+    field.types("a");
+    // It has not looked at the file since, so it finds that only now.
+    let other = TON.replace("cos x", "sin x");
+    folder.writes("ton.fuga", &other);
+    field.presses(Modifiers::COMMAND | Modifiers::SHIFT, Key::S);
+    assert!(field.beside(TORN).is_some());
+    assert_eq!(folder.holds("show.fuga"), SHOW);
+    assert_eq!(folder.holds("ton.fuga"), other);
+    field.clicks_on(KEEPS);
+    field.clicks_on(TOGETHER);
+    assert!(folder.holds("show.fuga").contains("21.0"));
+    assert!(folder.holds("ton.fuga").contains("acos x"));
+
+    // Nor where a file is gone.
+    field.goes_before("cos x");
+    field.types("b");
+    field.clicks_on("show");
+    field.goes_before("1.0");
+    field.types("3");
+    let shown = folder.holds("show.fuga");
+    std::fs::remove_file(folder.0.join("ton.fuga")).unwrap();
+    field.goes_before("(module");
+    field.presses(Modifiers::COMMAND | Modifiers::SHIFT, Key::Enter);
+    assert_eq!(folder.holds("show.fuga"), shown);
+    assert!(field.says("ton.fuga: "));
 }

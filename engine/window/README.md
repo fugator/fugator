@@ -264,7 +264,9 @@ is saved with another text begins anew, and so does the program as its files are
 **The text** of the program stands below the graph at first, each file under its name. One types in it as in any editor,
 and nothing half typed performs: only with Ctrl and Enter, with Ctrl and S or with the button "send" it goes into its file,
 and from there on it is like any other version that is saved, also with an error in it, where the program before plays on.
-A star beside its name says that a file holds something that is not sent. Enter begins the next line where the form goes
+A star beside its name says that a file holds something that is not sent. Where that are several, the button "send all", or
+the same keys with Shift, sends them at once: no version performs that has one without the other, and where one cannot be
+written, none is. Enter begins the next line where the form goes
 on in which one writes, Tab moves on by two, and Ctrl and Z takes back what one has typed since something else came into
 the file. What the engine says about a line stands behind it, and its number has the same colour. The bracket at the
 cursor and the other one that belongs to it have a frame. A node on which one clicks in the graph is marked in the text
@@ -283,7 +285,10 @@ colour, the line counts them, and Enter or F3 goes to the next one, with Shift t
 out what stands within a longer one, but not a name of which a field stands there: `p` is one in `p.uv`, and none in
 `a.p`. "replace" puts what stands in the second field in the chosen place and goes on to the next, "all" does so
 everywhere in this file, and one step back takes back all of that. Large and small letters are not the same, as in a
-program.
+program. With "all files", or opened with Shift held, the line looks in every file of the program: behind the last place of
+one comes the first of the next, a row below names the files that have some, each with their number, and leads there, and
+"all" replaces in every one of them, which it says. Nothing of that performs before it is sent, and one step back takes it
+back in the file in which one stands.
 
 F12, a click with Ctrl held or the button "definition" leads from a name to the place that gives it: a binding or a
 parameter, a definition, a declaration, an output of an island or a module, also in another file, and the graph follows as
@@ -365,8 +370,7 @@ first time, on a thread of its own. Which place gives a name it says as well (`.
 
 ## Not there yet
 
-In the text: finding in all files at once, giving a name another one everywhere, changing several places at once, and
-pasting what comes from another program (see above). A field behind a point (`ball.pos`) leads to what the name before it
+In the text: giving a name another one everywhere, changing several places at once, and pasting what comes from another program (see above). A field behind a point (`ball.pos`) leads to what the name before it
 means, as only types say of which record it is. One step back goes only up to
 the last change that came from outside.
 

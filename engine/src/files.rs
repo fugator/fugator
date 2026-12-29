@@ -3,6 +3,7 @@
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
+use std::sync::{PoisonError, RwLock};
 use std::time::{Duration, SystemTime};
 
 use crate::block;
@@ -175,6 +176,7 @@ impl Watched {
     }
 
     fn read(&self) -> Result<Project, String> {
+        let _together = TOGETHER.read().unwrap_or_else(PoisonError::into_inner);
         let root = Root::Path(self.program.clone());
         let project = gathered(root, &self.others, self.record.as_deref(), None);
         project.map(Project::performing)
@@ -293,6 +295,36 @@ pub fn put_back(path: &Path, from: &str, to: &str) -> Result<(), String> {
         return Err(format!("{}: {ANOTHER_TEXT}", path.display()));
     }
     writes_whole(path, to).map_err(|e| told(path, &e))
+}
+
+/// Whoever writes several files at once has this alone, so that nobody here reads a program with half of them.
+static TOGETHER: RwLock<()> = RwLock::new(());
+
+/// A file with the text that stands in it, and the one that is to stand there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rewritten {
+    pub path: PathBuf,
+    pub from: String,
+    pub to: String,
+}
+
+/// Writes into several files at once, each of which still holds the text that it is said to hold. A program that is
+/// [`Watched`] here has all of them or none. Where one cannot be written, all stay as they are, and the error says why.
+pub fn put_all_back(files: &[Rewritten]) -> Result<(), String> {
+    let _together = TOGETHER.write().unwrap_or_else(PoisonError::into_inner);
+    for (k, of) in files.iter().enumerate() {
+        let Err(mut problems) = put_back(&of.path, &of.from, &of.to) else {
+            continue;
+        };
+        for before in files[..k].iter().rev() {
+            if let Err(problem) = put_back(&before.path, &before.to, &before.from) {
+                problems += "; ";
+                problems += &problem;
+            }
+        }
+        return Err(problems);
+    }
+    Ok(())
 }
 
 /// Why a gesture is not written into a file.
