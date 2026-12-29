@@ -72,6 +72,55 @@ In mehreren Modulen sind es die Namen des Moduls, in dem die `Timeline` steht:
 (Timeline stueck (Track licht (Clip (fn [x] (hell x)) 0:00)))
 ```
 
+Was in ihm steht, ist ein Eingang der Form, die seine Spur liest, wie alles in einer `Timeline` ([[LINE-09]]): Ändert ihn jemand im laufenden Programm, gilt er vom Swap an, und nur dort rechnet die Form neu:
+
+```pycon
+>>> text = '''(Timeline stueck (Track licht (Clip (fn [t] 1.0) 0:00)))
+... (sum [(track stueck.licht (seconds 1.0) :else 0.0)])
+... ;; === swap 2
+... (Timeline stueck (Track licht (Clip (fn [t] 2.0) 0:00)))
+... (sum [(track stueck.licht (seconds 1.0) :else 0.0)])'''
+>>> report(text)
+L S L S  (sum [(track stueck.licht (seconds 1.0) :else 0.0)])
+L S L S  [(track stueck.licht (seconds 1.0) :else 0.0)]
+>>> both_runs(text)
+([(1.0, []), (1.0, []), (2.0, []), (2.0, [])], [(1.0, []), (1.0, []), (2.0, []), (2.0, [])])
+```
+
+Ebenso, wenn die `Timeline` in einem anderen Modul steht:
+
+```fuga clean value=2.0,2.0,3.0,3.0
+(module haupt)
+(use technik :as t)
+(track t/stueck.licht (seconds 1.0) :else 0.0)
+;; ---
+(module technik)
+(defop hell [(x Duration)] -> Float (* 2.0 (seconds x)))
+(Timeline stueck (Track licht (Clip (fn [x] (hell x)) 0:00)))
+;; === swap 2
+(module haupt)
+(use technik :as t)
+(track t/stueck.licht (seconds 1.0) :else 0.0)
+;; ---
+(module technik)
+(defop hell [(x Duration)] -> Float (* 3.0 (seconds x)))
+(Timeline stueck (Track licht (Clip (fn [x] (hell x)) 0:00)))
+```
+
+Der Prüfer rechnet ihn auch vor dem Start, wo ein `Control` seine Vorgabe aus der Spur nimmt ([[SRC-12]]):
+
+```fuga clean value=1.5
+(Timeline stueck (Track licht (Clip (fn [t] (+ 0.5 (seconds t))) 0:00)))
+(Control hell :default (track stueck.licht (seconds 1.0) :else 0.0) :range [0.0 2.0])
+(control hell)
+```
+
+```fuga finding=E-QUELLE-01@2
+(Timeline stueck (Track licht (Clip (fn [t] (+ 2.5 (seconds t))) 0:00)))
+(Control hell :default (track stueck.licht (seconds 1.0) :else 0.0) :range [0.0 2.0])
+(control hell)
+```
+
 Ein `fn`, den nichts liest, wird trotzdem geprüft, und was in einem falsch ist, den zwei Formen lesen, zählt einmal:
 
 ```fuga finding=E-TYP-09@1

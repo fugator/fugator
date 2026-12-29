@@ -307,7 +307,7 @@ def renamed_words(trees, names):
     def over(node):
         if isinstance(node, Atom):
             first, dot, rest = node.text.partition('.')
-            return type(node)(names.get(first, first) + dot + rest, node.line, node.path)
+            return replace(node, text=names.get(first, first) + dot + rest)
         return Seq(node.open, tuple(map(over, node.items)), node.line, node.path)
     return written_anew(trees, tuple(map(over, trees)))
 

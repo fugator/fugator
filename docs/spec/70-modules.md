@@ -546,7 +546,7 @@ def own_names(program):
         if isinstance(node, Atom):
             meant = isinstance(node, Prefixed) or node.path in means or node.text in types
             plain = node.path in local or small(node.text) and not meant
-            return type(node)(written_name(node.text), node.line, node.path) if plain else node
+            return replace(node, text=written_name(node.text)) if plain else node
         return Seq(node.open, tuple(map(over, node.items)), node.line, node.path)
     types = {in_program(u, n, kind, True) for u in program.modules.program for n, kind, owner in carried(u) if kind == 'type'}
     out = Program(map(over, program))

@@ -362,7 +362,7 @@ def by_itself(nodes, facts, computed=True):
 def on_own_lines(node, lines):
     line = next(lines)
     if isinstance(node, Atom):
-        return type(node)(node.text, line)
+        return replace(node, line=line)
     return Seq(node.open, tuple(on_own_lines(item, lines) for item in node.items), line)
 
 
