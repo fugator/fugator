@@ -995,7 +995,8 @@ def script_value(islands, line, own):
     finding is no value of a script; what the checker leaves open in it, beyond what it leaves open in the program with a
     number in its place (own), stops there."""
     place, said = (len(islands.trees),), f'Zeile {line.line}: {text_of(line.written)}'
-    tree, forced = read_beside(islands.trees.modules, behind(islands.trees, line.written), place)
+    named = script_words(islands.trees).get(line.word)
+    tree, forced = read_beside(islands.trees.modules, behind(islands.trees, line.written), place, named[1].line if named else line.line)
     trees = Program(islands.trees + (placed(tree, place),))
     trees.modules = replace(islands.trees.modules, block=[], program=[], forced=forced, outside=[])
     trees = written_out(said, conds_read(said, trees))   # a cond (36-cond) and a chain (DEFOP-31) in a call of an own operator is one only beside the program
@@ -1099,7 +1100,11 @@ Auch die Zone des Rechners liest ein Wert, wo das Drehbuch sie davor nennt ([[74
 ;; @ 0 dauer (seconds (- (wall-time 2026-12-24 18:00) (wall-time 2026-12-24 17:00)))
 ```
 
-Die Namen im Wert liest das Modul, in dessen Text die Zeile steht ([[MOD-01]]), auch mit Vorsatz ([[MOD-21]]); das Gerät, die Island, das Control oder den Trigger nennt die Zeile mit seinem Namen im Programm ([[MOD-15]]):
+Welches Modul die Namen im Wert liest, sagt [[ADR-0186]], auch für einen Namen mit Vorsatz ([[MOD-21]]):
+
+> Die Namen im Wert einer Zeile des Drehbuchs liest das Modul, in dessen Text die Zeile steht. Einen Namen, den es nicht sieht, liest das Modul, in dem steht, was die Zeile nennt: das Gerät, die Quelle, die Island oder das Control.
+
+Das Gerät, die Quelle, die Island, das Control oder den Trigger selbst nennt die Zeile mit seinem Namen im Programm ([[MOD-15]]):
 
 ```fuga clean value=0.0,2.0,3.0
 (module haupt)
@@ -1140,6 +1145,136 @@ ValueError: Zeile 4: (doppelt 1.0) hat den Befund E-NAME-07 und ist kein Wert de
 [0.0, 0.5]
 >>> island_values(Block('(use rot)\n(Control hell :default 0.0)\n(control hell)\n;; @ 1 hell (doppelt 1.0)\n;; ---\n(module rot)\n(defop doppelt [(x Float)] -> Float (* 3.0 x))'), 'main', 2)
 [0.0, 3.0]
+```
+
+Einen Record eines Wurzelmoduls ohne Namen ([[MOD-32]]) sieht kein anderes Modul; hinter dem letzten Modul nennt ihn die Zeile, weil das Gerät in der Wurzel steht:
+
+```fuga clean value=[],[],[2.0],[],[3.0]
+(use formel)
+(defrecord Person (name String) (x Float))
+(OscIn s :port 9000 :out [(ort (Events Person))])
+(for-each [p (port s ort)] (doppelt p.x))
+;; ---
+(module formel)
+(defop doppelt [(x Float)] -> Float (* 2.0 x))
+;; @ 2 s ort (Person :name "a" :x 1.0)
+;; @ 6 s ort (Person :name "b" :x 1.5)
+```
+
+Ebenso einen, den sein Modul für sich behält ([[MOD-26]]):
+
+```fuga clean value=0,0,1,0
+(module haupt)
+(use technik)
+(gesehen)
+;; ---
+(module technik :private [Person])
+(defrecord Person (name String) (x Float))
+(OscIn s :port 9000 :out [(ort (Events Person))])
+(defop gesehen [] -> Int (count (port s ort)))
+;; ---
+(module zuletzt)
+;; @ 2 s ort (Person :name "a" :x 1.0)
+```
+
+In einem Wert kann beides stehen, ein Name, den das Modul der Zeile sieht, und einer, den nur das Modul des Geräts sieht:
+
+```fuga clean value=0,0,1,0
+(use personen)
+(defrecord Gruppe (wer Person))
+(OscIn s :port 9000 :out [(g (Events Gruppe))])
+(count (port s g))
+;; ---
+(module personen)
+(defrecord Person (x Float))
+;; ---
+(module zuletzt)
+(use personen :as p)
+;; @ 2 s g (Gruppe :wer (p/Person :x 1.0))
+```
+
+Für den Inhalt einer Datei und für eine Island gilt das wie für ein Gerät, und ein Kürzel liest das Modul, das es kennt:
+
+```fuga clean value=0.0,0.0,1.0
+(use formel)
+(defrecord Person (x Float))
+(File daten :file "a.json" :type Person :else (Person :x 0.0) :watch true)
+(let [p (file daten)] p.x)
+;; ---
+(module formel)
+;; @ 2 daten (Person :x 1.0)
+```
+
+```fuga clean value=0,0,1,1
+(use formel)
+(defrecord Person (x Float))
+(defisland welt :tick 120
+  :in [(leute (Events Person))] :out [(anzahl Int :init 0)]
+  (let [z (+ (prev z 0) (count leute))] (send z -> anzahl)))
+(port welt anzahl)
+;; ---
+(module formel)
+;; @ 2 welt leute (Person :x 1.0)
+```
+
+```fuga clean value=0.0,3.0
+(use eins :as r)
+(Control hell :default 0.0)
+(control hell)
+;; ---
+(module eins)
+(defop drei [(x Float)] -> Float (* 3.0 x))
+;; ---
+(module zuletzt)
+;; @ 1 hell (r/drei 1.0)
+```
+
+Sieht das Modul der Zeile den Namen, meint er, was er dort meint, auch wenn das Modul des Controls unter ihm etwas anderes hat; und ein Name, den der Wert selbst bindet, bleibt, was er dort ist:
+
+```fuga clean value=0.0,0.5
+(module haupt)
+(use formel)
+(Control hell :default 0.0)
+(defop halb [(x Float)] -> Float (* 0.25 x))
+(control hell)
+;; ---
+(module formel)
+(use halbe)
+;; @ 1 hell (halb 1.0)
+;; ---
+(module halbe)
+(defop halb [(x Float)] -> Float (* 0.5 x))
+```
+
+```fuga clean value=0.0,1.5
+(module haupt)
+(use formel)
+(Control hell :default 0.0)
+(defop halb [(x Float)] -> Float (* 0.25 x))
+(control hell)
+;; ---
+(module formel)
+;; @ 1 hell (let [halb 0.5] (+ halb 1.0))
+```
+
+Was das Modul des Controls unter dem Namen meint, gilt ganz, auch wo das Modell es nicht kennt oder der Checker es nicht zulässt; und was keines der beiden sieht, bleibt ein Fehler:
+
+```pycon
+>>> island_values(Block('(use core :as c)\n(Control hell :default 0.0)\n(control hell)\n;; ---\n(module zuletzt)\n;; @ 1 hell (c/glow 1.0)'), 'main', 2)
+Traceback (most recent call last):
+    ...
+NotModelled: library: c/glow in Zeile 6
+>>> island_values(Block('(use core :as x)\n(Control zahl :default 0)\n(control zahl)\n;; ---\n(module zuletzt)\n;; @ 1 zahl (count x/pi)'), 'main', 2)
+Traceback (most recent call last):
+    ...
+ValueError: Zeile 6: (count x/pi) hat den Befund E-TYP-07 und ist kein Wert des Drehbuchs
+```
+
+```pycon
+>>> island_values(Block('(use formel)\n(Control hell :default 0.0)\n(control hell)\n;; ---\n(module formel)\n(use halbe)\n;; ---\n(module halbe)\n(defop halb [(x Float)] -> Float (* 0.5 x))\n;; ---\n(module zuletzt)\n;; @ 1 hell (halb 1.0)'), 'main', 2)
+Traceback (most recent call last):
+    ...
+ValueError: Zeile 12: (halb 1.0) hat den Befund E-NAME-07 und ist kein Wert des Drehbuchs
 ```
 
 Steht die Zeile in einem Modul, das niemand erreicht, gehört ein Modul, das nur dieses benutzt, nicht zum Programm ([[MOD-33]]), und das Werkzeug lehnt ein Wort daraus ab:
