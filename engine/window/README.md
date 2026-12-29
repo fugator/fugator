@@ -20,6 +20,8 @@ src/beamers.rs      all such windows, and which of them throws what
 src/canvas.rs       the GPU that draws into a window, and how another one takes its place
 src/start.rs        the page on which one chooses a program
 src/desk.rs         what stands in it and what one does there
+src/cues.rs         the lists of cues, and the button for `Panic`
+src/press.rs        a button that acts as soon as it is pressed, and one that only acts when it is held
 src/sheet.rs        the graph of the program, laid on a sheet that one moves and enlarges
 src/sheet/          the wires that one draws in it, the list of new nodes, the parts of a score that one moves, and the
                     text that all of them change
@@ -131,7 +133,7 @@ below. A Control shows where its fader stands, also while a cue moves it, not wh
 the next picture (CUE-41). It is called as browsers call it, in lower case, whatever Shift does to it, and one that is held
 counts once. The window then does nothing else with it: Escape is `Panic` where the program says so and does not leave the
 whole screen, which F11 always does. While one types a text or a number, a key is a letter of that. As long as `Panic` is
-on, the picture is black, and a line below says why (CUE-49). A control of a MIDI device that a `Bind` names moves its
+on, the picture is black, and a line below says why, or in the view for the show a button (CUE-49). A control of a MIDI device that a `Bind` names moves its
 fader, too (CUE-39).
 
 **The graph** is that of the text that performs, as `fugator graph` draws it (`../README.md`, "The graph of a program").
@@ -237,13 +239,13 @@ cannot be written, which the window tries again every two seconds. Whoever gives
 that node placed anew, and the others where they were; only where there is no room for its new name between them, what
 follows goes down or aside.
 
-**The graph, the text, the picture, the mapping, the Controls and the log** are areas that one moves (ADR-0163). One takes an area by
+**The graph, the text, the picture, the mapping, the Controls, the cues and the log** are areas that one moves (ADR-0163). One takes an area by
 its tab, or all that lie over each other by the bar beside their tabs, and lets go at an edge of another area, so that
 it lies beside it, above or below, or in its middle or among its tabs, so that both lie over each other and a click
 brings each to the front. The line between two areas moves, too. No area can be closed. One that has nothing to show, as
 the Controls of a program without any, is not seen meanwhile and comes back where it was, in front if it was there. A
 window begins with the graph above the text in its left half and the picture above the Controls in the right one, and
-the mapping lies behind the picture and the log behind the Controls; when the window becomes larger, each area grows with it.
+the mapping lies behind the picture, and the cues and the log behind the Controls; when the window becomes larger, each area grows with it.
 
 Where the areas are belongs to the window and not to a program, so they stay when another one is opened, and also after
 a restart: as soon as one has let go of an area, that is kept in the file `fugator/areas.txt` where the system has the
@@ -252,7 +254,27 @@ settings of programs (`%APPDATA%` with Windows, `~/Library/Application Support` 
 the beginning and removes the file. A file that this window does not understand counts as none and stays as it is until
 something is moved, as a later version may have written it. In one from before there was a graph, the graph comes to the
 left of what it says, where there was no text yet, that lies behind the graph, where there was no mapping, that lies behind the
-picture, and where there was no log, that lies behind the Controls.
+picture, and where there were no cues or no log, those lie behind the Controls.
+
+**The cues** stand below each other as in the text, each with its name, its title and how long it fades. The active one is
+marked "now", and while its values are on their way a bar says how far they are; "next" marks the one that the next `Go`
+brings (CUE-14, CUE-15), also after a new version has taken a cue away (CUE-54). The big button beside `Panic` says that
+one, too, and sends `(Go l)` as soon as it is pressed, not when it is let go of. Behind the last cue it does nothing
+(CUE-17). To reach another cue (CUE-16), one clicks it and then the button "go to 4 now" that comes with it, so a click on
+the list alone changes nothing. What stands there comes from the tick whose picture one sees.
+
+**PANIC** makes the picture black and the sound silent at the first press (CUE-46, CUE-47), in every program, also in one
+without `Bindings`. As a second `(Panic)` would end it (CUE-48), the button then has other words and has to be held for 0.8
+seconds, so that who presses twice in a hurry stays in the dark. The next tick takes it, as it takes every line, so it
+does nothing to a program that hangs or has ended.
+
+**The view for the show**, behind the button "show" in the lowest line, holds only what one plays with: the picture, the
+Controls below it, and at the right the cues and PANIC. The window is locked then. There is no graph, no text and no
+mapping, and no way to another program, and below stands only what is broken or gone; a file that is dropped on it is not taken, F11, Escape and closing do nothing to
+a projector, and the window itself closes only when one wants it a second time within six seconds. A line below says what
+was not done. Where the picture fills the screen, F11 leaves that and Escape does not. The areas are as before when one leaves that view, for which one holds "hold to unlock" just as long. With
+`--mode show` and `--mode installation` the window begins in it, and the lowest line says the mode in every one. What the
+engine takes from elsewhere, as a new version from an editor or a line, it takes as before: the lock is one of this window.
 
 **F11** makes the picture fill the screen on which the window is, without the pointer, and F11 brings everything back to
 where it was; Escape does the latter too, unless the program takes that key. There the picture lies as the mapping says,
@@ -471,8 +493,8 @@ that the program reads in this way gets no other name. One step back goes only u
 In the graph: deleting a node, and typing its values and any name. In the list of nodes: effects such as `send` and
 `output`, forms with branches or names of their own such as `match`, `cond` and `let`, a node into a wire through the
 edge of a region, and the first node of a file that has none. Of a program that the engine does not know as a whole the
-list holds everything, also for a wire. Beside the graph painting with mouse or pen, a log that is kept in a file, a
-window of its own for an area other than the picture, and a view of a list of cues that says which one is active.
+list holds everything, also for a wire. Beside the graph painting with mouse or pen, a log that is kept in a file, and
+a window of its own for an area other than the picture.
 
 In every window: `:fit` of an `Output` (DEVICE-71, #1167), as each picture is shown as large as it fits.
 

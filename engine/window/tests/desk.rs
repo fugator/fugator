@@ -9,17 +9,22 @@ use std::time::{Duration, Instant};
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2};
 use fugator::command::{At, LOSS, Placed, Reason, Shown, State, Told, UNKNOWN};
 use fugator::mapping::{Beam, Mapping, Side, Surface, beside};
+use fugator::mode::Mode;
 use fugator::picture::Picture;
-use fugator::play::{Held, Host, Incoming, Seen, play};
+use fugator::play::{Held, Host, Incoming, OnCue, Seen, play};
 use fugator::project::{File, Project};
 use fugator::shown::shown_value;
 use fugator::touch::Touched;
 use fugator::{Finding, Program, Size, Texels, Tick, Value};
 use fugator_window::areas::Areas;
-use fugator_window::desk::{ALONE, Asked, DARK, Desk, Elsewhere, Onto, Projected};
+use fugator_window::cues::{END, LIGHT, PANIC};
+use fugator_window::desk::{
+    ALONE, Asked, DARK, Desk, Elsewhere, LOCKED, Onto, Projected, SHOW as TO_THE_SHOW, UNLOCK,
+};
 use fugator_window::kept::Kept;
 use fugator_window::paint::PICTURE;
 use fugator_window::performer::{Latest, News};
+use fugator_window::press::HELD;
 use fugator_window::texts::{of_a_finding, of_a_reason, plain};
 use fugator_window::touch::touched;
 use winit::dpi::PhysicalPosition;
@@ -1538,4 +1543,289 @@ fn the_desk_turns_to_an_output() {
     // A program with one output has nothing to choose.
     table.settles();
     assert!(!table.shows("links"));
+}
+
+const EVENING: &str = "\
+(Control w :default 0.0 :range [0 4])
+(Cues Evening (Cue 1 \"Doors\" :set {w 1.0}) (Cue 2 \"Storm\" :set {w 2.0} :fade 8.0) (Cue 3 :set {w 0.0}))
+(control w)";
+
+impl Table {
+    /// The program has given a tick, behind which its list stands so.
+    fn stands(&mut self, cue: Option<&str>, next: Option<&str>, is_dark: bool) {
+        let cues = vec![OnCue {
+            list: "Evening".to_string(),
+            cue: cue.map(str::to_string),
+            next: next.map(str::to_string),
+            on_its_way: cue.map(|_| [2.0, 8.0]),
+        }];
+        self.desk.takes(&Latest {
+            number: 2,
+            shown: Shown {
+                value: None,
+                effects: Vec::new(),
+                picture: None,
+                no_picture: None,
+                given: None,
+                is_dark,
+            },
+            picture: None,
+            sees: Some((8, 4)),
+            late: 0,
+            seen: Arc::new(Seen {
+                cues,
+                ..Seen::default()
+            }),
+            version: 1,
+        });
+        self.settles();
+    }
+
+    /// Holds what is there for so many seconds; a frame takes a sixtieth.
+    fn holds(&mut self, at: Pos2, seconds: f64) -> Vec<Asked> {
+        let mut asked = self.frame(vec![Event::PointerMoved(at)]);
+        asked.extend(self.frame(vec![button(at, true)]));
+        for _ in 0..(seconds * 60.0) as usize {
+            asked.extend(self.frame(Vec::new()));
+        }
+        asked.extend(self.frame(vec![button(at, false)]));
+        self.settles();
+        asked
+    }
+
+    /// The desk in the view for the show.
+    fn of_a_show(program: &str) -> Table {
+        let mut table = Table::new(program);
+        table.clicks(table.place(TO_THE_SHOW).center());
+        table.settles();
+        assert!(table.desk.is_locked());
+        table
+    }
+}
+
+/// The desk says which cue is active and which one the next `Go` brings, and the button for that asks for it once, as
+/// soon as it is pressed (CUE-15). Behind the last one it asks for nothing (CUE-17).
+#[test]
+fn one_goes_from_cue_to_cue() {
+    let mut table = Table::of_a_show(EVENING);
+    table.stands(None, Some("1"), false);
+    assert!(table.shows("GO   1  Doors") && !table.shows("now"));
+    table.stands(Some("1"), Some("2"), false);
+    assert!(table.shows("now  2.0 of 8.0 s") && table.shows("next  8.0 s"));
+    let at = table.place("GO   2  Storm").center();
+    table.frame(vec![Event::PointerMoved(at)]);
+    assert_eq!(
+        lines(&table.frame(vec![button(at, true)])),
+        ["(Go Evening)"]
+    );
+    assert_eq!(table.frame(Vec::new()), []);
+    assert_eq!(table.frame(vec![button(at, false)]), []);
+    // Where a frame takes long it goes down and comes up in one.
+    let both = vec![button(at, true), button(at, false)];
+    assert_eq!(lines(&table.frame(both)), ["(Go Evening)"]);
+    table.stands(Some("3"), None, false);
+    assert_eq!(
+        table.clicks(table.place(&format!("GO   {END}")).center()),
+        []
+    );
+    // A cue that is not in the text any more is named all the same (CUE-54).
+    table.stands(Some("7"), Some("2"), false);
+    assert!(table.shows("cue 7") && table.shows("GO   2  Storm"));
+}
+
+/// A click on a cue asks for nothing yet: only the button that comes with it goes there (CUE-16).
+#[test]
+fn a_cue_is_reached_in_two_steps() {
+    let mut table = Table::of_a_show(EVENING);
+    table.stands(None, Some("1"), false);
+    let row = table.place("2  Storm").center();
+    assert_eq!(table.clicks(row), []);
+    table.settles();
+    let goes = table.place("go to 2 now").center();
+    assert_eq!(lines(&table.clicks(goes)), ["(Go Evening :cue 2)"]);
+    table.settles();
+    assert!(!table.shows("go to"));
+    // A second click on it takes the button away.
+    table.clicks(row);
+    table.settles();
+    assert!(table.shows("go to 2 now"));
+    table.clicks(row);
+    table.settles();
+    assert!(!table.shows("go to"));
+}
+
+/// `Panic` goes on with one press, and who presses twice in a hurry does not end it (CUE-46, CUE-48). It ends only where
+/// one holds the button.
+#[test]
+fn panic_goes_on_at_once_and_ends_on_purpose() {
+    let mut table = Table::of_a_show(EVENING);
+    table.stands(None, Some("1"), false);
+    let at = table.place(PANIC).center();
+    let mut asked = table.clicks(at);
+    asked.extend(table.clicks(at));
+    assert_eq!(lines(&asked), ["(Panic)"]);
+    table.stands(None, Some("1"), true);
+    assert!(table.shows(LIGHT) && !table.shows(PANIC) && !table.shows(DARK));
+    let at = table.place(LIGHT).center();
+    assert_eq!(table.clicks(at), []);
+    assert_eq!(table.holds(at, 0.5 * HELD), []);
+    assert_eq!(lines(&table.holds(at, 3.0 * HELD)), ["(Panic)"]);
+    table.stands(None, Some("1"), false);
+    assert_eq!(
+        lines(&table.clicks(table.place(PANIC).center())),
+        ["(Panic)"]
+    );
+    // Where nothing performs, nobody would hear it.
+    table.desk.hears(News::Ended(None));
+    table.settles();
+    assert_eq!(table.clicks(table.place(PANIC).center()), []);
+}
+
+/// The two buttons lie in the same place, so a finger that stays down when one becomes the other presses only the first.
+/// Whoever is back in the light can go into the dark again at once.
+#[test]
+fn a_finger_that_stays_down_presses_one_button() {
+    let mut table = Table::of_a_show(EVENING);
+    table.stands(None, Some("1"), false);
+    let at = table.place(PANIC).center();
+    let waits = |table: &mut Table| {
+        let frames = (0..(3.0 * HELD * 60.0) as usize).flat_map(|_| table.frame(Vec::new()));
+        frames.collect::<Vec<_>>()
+    };
+    table.frame(vec![Event::PointerMoved(at)]);
+    assert_eq!(lines(&table.frame(vec![button(at, true)])), ["(Panic)"]);
+    table.stands(None, Some("1"), true);
+    assert_eq!(waits(&mut table), []);
+    assert_eq!(table.frame(vec![button(at, false)]), []);
+    table.frame(vec![button(at, true)]);
+    assert_eq!(lines(&waits(&mut table)), ["(Panic)"]);
+    table.stands(None, Some("1"), false);
+    assert_eq!(waits(&mut table), []);
+    assert_eq!(table.frame(vec![button(at, false)]), []);
+    assert_eq!(lines(&table.frame(vec![button(at, true)])), ["(Panic)"]);
+}
+
+/// Where there are several lists, each says which one its button goes on in.
+#[test]
+fn each_list_has_its_own_button() {
+    let program = format!("{EVENING}\n(Cues Light (Cue 1 \"Blue\" :set {{w 3.0}}))");
+    let mut table = Table::of_a_show(&program);
+    let at = table.place("GO Light").center();
+    assert_eq!(lines(&table.clicks(at)), ["(Go Light)"]);
+    let at = table.place("GO Evening").center();
+    assert_eq!(lines(&table.clicks(at)), ["(Go Evening)"]);
+}
+
+/// In the view for the show there is nothing with which one changes the program, chooses another one or takes a picture
+/// away, wherever one clicks. What one plays with is there.
+#[test]
+fn a_locked_desk_only_plays() {
+    let program = format!("(Trigger flash)\n{EVENING}");
+    let mut table = Table::of_a_show(&program);
+    table.desk.is_elsewhere(Elsewhere {
+        screens: vec!["Beamer".to_string()],
+        projectors: vec![projected(1, Onto::Window, "main", 60)],
+    });
+    table.stands(None, Some("1"), false);
+    assert!(table.desk.sheet().place().is_none() && table.desk.text().place().is_none());
+    let names = ["flash", "w", "GO   1  Doors", PANIC, UNLOCK];
+    assert!(
+        names
+            .iter()
+            .all(|of| table.texts.iter().any(|text| text.0 == *of))
+    );
+    assert_eq!(table.pictures.len(), 1);
+    let mut asked = Vec::new();
+    for x in 0..32 {
+        for y in 0..48 {
+            let at = Pos2::new(40.0 * x as f32 + 7.0, 15.0 * y as f32 + 7.0);
+            asked.extend(table.clicks(at));
+        }
+    }
+    assert!(table.desk.is_locked());
+    // It panics where one of them is no line.
+    let lines = lines(&asked);
+    for line in ["flash", "(Go Evening)", "(Go Evening :cue 1)", "(Panic)"] {
+        assert!(lines.iter().any(|of| of == line), "{line}");
+    }
+}
+
+/// Who wants to close the window, or to drop another program on it, is told that it is locked, and why the window still
+/// closes when one wants it once more. The picture alone is left with the key that has brought it.
+#[test]
+fn a_locked_desk_says_what_it_does_not_do() {
+    let mut table = Table::of_a_show(EVENING);
+    assert!(!table.shows(LOCKED));
+    assert!(!table.desk.allows("another program"));
+    table.settles();
+    assert!(table.shows("locked: another program"));
+    // That is not what one has to do once more.
+    assert!(!table.desk.lets_go());
+    table.settles();
+    assert!(table.shows("Close it once more"));
+    assert!(table.desk.lets_go());
+    // After a while it is as before.
+    for _ in 0..600 {
+        table.frame(Vec::new());
+    }
+    assert!(!table.shows(LOCKED) && !table.desk.lets_go());
+    table.types(ALONE);
+    table.types(Key::Escape);
+    assert!(table.desk.is_alone());
+    table.types(ALONE);
+    assert!(!table.desk.is_alone());
+    // A click does not unlock it.
+    table.settles();
+    let at = table.place(UNLOCK).center();
+    table.clicks(at);
+    assert!(table.desk.is_locked());
+    table.holds(at, 2.0 * HELD);
+    assert!(!table.desk.is_locked() && !table.shows(LOCKED));
+    assert!(table.desk.sheet().place().is_some() && table.shows("programs"));
+    assert!(table.desk.allows("another program") && table.desk.lets_go());
+}
+
+/// In a show and in an installation nobody works on the program, so the desk begins locked, and it says its mode.
+#[test]
+fn a_show_begins_locked() {
+    for (word, mode) in Mode::WORDS {
+        let mut table = Table::new(EVENING);
+        table.desk.is_in(mode);
+        table.settles();
+        let is_played = matches!(mode, Mode::Show | Mode::Installation);
+        assert_eq!(table.desk.is_locked(), is_played, "{word}");
+        assert!(table.shows(word) && table.shows(UNLOCK) == is_played);
+    }
+}
+
+/// The cues are an area of their own beside the Controls, which is there where the program has a list of them.
+#[test]
+fn the_cues_are_an_area() {
+    let mut table = Table::new(EVENING);
+    table.stands(None, Some("1"), false);
+    assert!(!table.shows(PANIC));
+    table.clicks(table.place("cues").center());
+    table.settles();
+    let line = lines(&table.clicks(table.place("GO   1  Doors").center()));
+    assert_eq!(line, ["(Go Evening)"]);
+    table.is_told(swapped(PROGRAM));
+    assert!(!table.shows("cues"));
+    table.is_told(swapped(EVENING));
+    assert!(table.shows("cues") && table.shows(PANIC));
+}
+
+/// Below the view for the show stands what is broken or gone, and no hint nor what is as it should be.
+#[test]
+fn a_locked_desk_says_only_what_is_wrong() {
+    let mut table = Table::new(EVENING);
+    let device = |name: &str, state| Told::Device {
+        name: name.to_string(),
+        state,
+    };
+    table.is_told(device("lamps", State::Open("universe 1".to_string())));
+    table.is_told(device("phone", State::Gone("no net".to_string())));
+    assert!(table.shows("lamps: universe 1") && table.shows("phone is gone"));
+    table.clicks(table.place(TO_THE_SHOW).center());
+    table.settles();
+    assert!(!table.shows("lamps") && table.shows("phone is gone"));
 }

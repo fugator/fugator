@@ -94,7 +94,8 @@ fn a_program_says_which_keys_it_takes() {
 (Bindings Stage (Bind (key :f) flash) (Bind (key :escape) (Panic)))
 (if (fired? flash) 0.0 (control w))";
     let movable = movable(text).unwrap();
-    assert_eq!(movable.lists, ["Evening", "Side"]);
+    let lists = movable.lists.iter().map(|of| of.name.as_str());
+    assert_eq!(lists.collect::<Vec<_>>(), ["Evening", "Side"]);
     let keys: Vec<(&str, &str)> = movable
         .keys
         .iter()
@@ -106,6 +107,38 @@ fn a_program_says_which_keys_it_takes() {
         ("space", "Desk (key :space)"),
     ];
     assert_eq!(keys, expected);
+}
+
+/// Of each cue there is what stands in the text for those at the desk, in its order (CUE-02 to CUE-04, CUE-07), and how
+/// long it takes, where that is a time (CUE-13, CUE-63).
+#[test]
+fn a_program_says_what_its_cues_are() {
+    let text = "\
+(Control w :default 0.5 :range [0 1])
+(Presets Looks (Preset calm {w 0.0}) (Preset storm {w 1.0}))
+(Cues Evening :update-fade 2
+  (Cue 1 \"Doors \\\"open\\\"\" :recall calm)
+  (Cue 12.5 \"Storm\" :recall storm :fade (* 2.0 4.0))
+  (Cue 3 :set {w 0.25} :fade 0.5)
+  (Cue out :fade (at! [1.0] 4))
+  (Cue end \"End\" :fade -1.0))
+(control w)";
+    let movable = movable(text).unwrap();
+    let [list] = &movable.lists[..] else {
+        panic!("{:?}", movable.lists);
+    };
+    let cues = list.cues.iter().map(|of| {
+        let words = (of.title.as_deref(), of.recall.as_deref());
+        (of.key.as_str(), words.0, words.1, of.fade)
+    });
+    let expected = [
+        ("1", Some("Doors \"open\""), Some("calm"), None),
+        ("12.5", Some("Storm"), Some("storm"), Some(8.0)),
+        ("3", None, None, Some(0.5)),
+        ("out", None, None, None),
+        ("end", Some("End"), None, None),
+    ];
+    assert_eq!(cues.collect::<Vec<_>>(), expected);
 }
 
 /// Where nothing plays there is nothing to move.
@@ -196,7 +229,7 @@ fn a_line_with_the_name_moves_it() {
         let movable = movable(text).unwrap();
         let controls = movable.controls.iter();
         let controls = controls.map(|of| format!("{} 2.0", of.name));
-        let lists = movable.lists.iter().map(|of| format!("(Go {of})"));
+        let lists = movable.lists.iter().map(|of| format!("(Go {})", of.name));
         let keys = movable.keys.into_values();
         let lines = controls.chain(movable.triggers).chain(lists).chain(keys);
         let lines: Vec<String> = lines.collect();
@@ -269,7 +302,7 @@ fn a_cue_moves_it_to_one_of_its_choices() {
         let project = performing(files);
         let text = project.text();
         let movable = movable(text).unwrap();
-        let host = Moves::of(text, vec![format!("(Go {})", movable.lists[0])]);
+        let host = Moves::of(text, vec![format!("(Go {})", movable.lists[0].name)]);
         let [told] = &host.moved[..] else {
             panic!("{text}: {:?}", host.moved);
         };
