@@ -598,8 +598,8 @@ fn a_program_that_finds_no_memory_stops() {
             ..Program::new(&large)
         };
         // Where a driver shares the memory of the computer, another program can take it meanwhile, and the smaller
-        // one then loses a card that was whole. So once does not count, nor twice; where the larger one leaves
-        // the card broken, it happens again and again.
+        // one then loses a card that was whole. So once does not count, if a later one computes. A card that says
+        // itself that it is lost tells nothing of that.
         let mut broken = 0;
         for _ in 0..8 {
             // The least part on which the smaller one computes: a driver takes memory in large pieces, so one
@@ -621,12 +621,16 @@ fn a_program_that_finds_no_memory_stops() {
                     assert_eq!(reason, "lost GPU");
                     broken += usize::from(!was_lost);
                 }
-                after => assert_eq!(after, computed, "{}", gpu.name()),
+                after => {
+                    assert_eq!(after, computed, "{}", gpu.name());
+                    broken = 0;
+                }
             }
-            assert!(broken < 3, "{} is left broken", gpu.name());
+            assert!(broken < 2, "{} is left broken", gpu.name());
             if broken == 0 {
                 break;
             }
         }
+        assert_eq!(broken, 0, "after it no card computes");
     }
 }
