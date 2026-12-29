@@ -232,6 +232,43 @@ pub(crate) fn sides_of_pools(
     }
 }
 
+/// The expressions that get no type because a name gives their value that is wrong itself (TYPE-23, FIND-12), as far as
+/// the text shows it. Of two branches the first one gives the type.
+pub(super) fn without_a_type(tree: &Tree<'_>, scoped: &Scoped) -> Vec<bool> {
+    let twice = scoped.bound_twice(tree);
+    let mut of = vec![false; scoped.roles.len()];
+    for &id in &scoped.order {
+        let behind = match &scoped.roles[id] {
+            Role::Name(used) if is_plain(tree, id) => {
+                let used = &scoped.uses[*used];
+                let is_wrong =
+                    used.is_too_early() || scoped.on_circle[used.binding] || twice[used.binding];
+                if is_wrong {
+                    of[id] = true;
+                    continue;
+                }
+                Some(scoped.bindings[used.binding].expression)
+            }
+            Role::Body { body, .. }
+            | Role::ResetWhen { body, .. }
+            | Role::EveryWhen { body, .. } => body.last().copied(),
+            Role::If { then, .. } => Some(*then),
+            Role::Match { branches, .. } => branches.first().and_then(|&k| match scoped.roles[k] {
+                Role::Branch { expression, .. } => Some(expression),
+                _ => None,
+            }),
+            Role::ForEach { pairs, .. } => Some(pairs[0].1),
+            Role::Operation {
+                of: Operation::Filter | Operation::Append,
+                ..
+            } => tree.children(id).get(1).copied(),
+            _ => None,
+        };
+        of[id] = behind.is_some_and(|behind| of[behind]);
+    }
+    of
+}
+
 fn side_here(tree: &Tree<'_>, scoped: &Scoped, of: &[Kinds], id: usize) -> Kinds {
     let last = |body: &[usize]| of[body[body.len() - 1]];
     match &scoped.roles[id] {

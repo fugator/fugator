@@ -48,12 +48,15 @@ pub(crate) struct Small<'x, 'a> {
     named: HashMap<usize, Vec<usize>>,
     /// The names of the `defop` that the checker comes to: not of one in a form that is not written as it must be.
     defops: HashSet<&'a str>,
-    /// Of each function that was looked at, whether something in its body is not small.
+    /// Of each function that was looked at, and of each form whose work on the GPU is fixed, whether something in its
+    /// body is not small.
     functions: RefCell<HashMap<usize, Result<bool, &'static str>>>,
     /// The operators and the methods that lie in a circle of calls, where one of them calls a method.
     circles: OnceCell<Circles>,
     /// How many methods lie around the one that is looked at.
     depth: Cell<usize>,
+    /// Whether something is small to the model that is not ([`Within::misses`]).
+    misses: Cell<bool>,
 }
 
 /// The operators and the methods that lie in a circle of calls.
@@ -135,17 +138,33 @@ fn defops<'a>(tree: &Tree<'a>, out: &Scoped) -> HashSet<&'a str> {
         .collect()
 }
 
-/// The functions that one walk looks into.
+/// The functions that one walk looks into, and the forms whose work on the GPU is fixed (INCR-15).
 struct Within {
     /// Those that it is in, from outside to inside.
-    open: Vec<usize>,
-    /// Each that it began, with its place among those that were open then.
+    open: Vec<Open>,
+    /// Each that it began, with how many it began before.
     begun: HashMap<usize, usize>,
-    /// The outermost one that a function in it calls again, by its place: a circle of `fn` (CYCLE-01). What lies
-    /// in it is known once that one ends.
-    least: usize,
-    /// Those that ended before that.
+    /// Those that ended and lie in a circle with one that is still open: what they are is known once the first of the
+    /// circle ends.
     waiting: Vec<usize>,
+    /// Those of a circle that goes through a form, once it ended. Nothing more is known of them: from elsewhere the walk
+    /// may come to the form first, and then that comes back to itself.
+    unknown: HashSet<usize>,
+    /// Whether the walk came to such a circle from outside. That is not small (INCR-15), but the model looks into each
+    /// function once, and finds nothing there (#1016).
+    misses: bool,
+}
+
+/// One that the walk is in.
+struct Open {
+    id: usize,
+    /// How many the walk began before it.
+    number: usize,
+    /// The first one that it comes back to, by that number, also through what it calls: a circle (CYCLE-01, INCR-18).
+    /// `usize::MAX` where it comes back to none.
+    least: usize,
+    /// How many waited when it began.
+    waiting: usize,
 }
 
 impl Within {
@@ -153,8 +172,9 @@ impl Within {
         let mut within = Within {
             open: Vec::new(),
             begun: HashMap::new(),
-            least: usize::MAX,
             waiting: Vec::new(),
+            unknown: HashSet::new(),
+            misses: false,
         };
         if let Some(function) = function {
             within.begin(function);
@@ -162,25 +182,48 @@ impl Within {
         within
     }
 
-    /// Whether the walk goes into this function: a second time it adds nothing.
-    fn begin(&mut self, function: usize) -> bool {
-        if let Some(&place) = self.begun.get(&function) {
-            self.least = self.least.min(place);
+    /// Whether the walk goes into this function or form, of which nothing is known yet: a second time it adds nothing.
+    fn begin(&mut self, id: usize) -> bool {
+        if self.unknown.contains(&id) {
             return false;
         }
-        self.begun.insert(function, self.open.len());
-        self.open.push(function);
+        if let Some(&number) = self.begun.get(&id) {
+            // It is open, or waits for one that is.
+            if let Some(last) = self.open.last_mut() {
+                last.least = last.least.min(number);
+            }
+            return false;
+        }
+        let number = self.begun.len();
+        self.begun.insert(id, number);
+        self.open.push(Open {
+            id,
+            number,
+            least: usize::MAX,
+            waiting: self.waiting.len(),
+        });
         true
     }
 
-    /// Ends the innermost function: all that are known now.
-    fn end(&mut self) -> Vec<usize> {
-        self.waiting.extend(self.open.pop());
-        if self.least < self.open.len() {
+    /// Ends the innermost one: all that are known now to compute nothing that is not small.
+    fn end(&mut self, is_a_form: impl Fn(usize) -> bool) -> Vec<usize> {
+        let ended = self.open.pop().expect("one that began");
+        self.waiting.push(ended.id);
+        if ended.least < ended.number {
+            let around = self.open.last_mut().expect("the one it comes back to");
+            around.least = around.least.min(ended.least);
             return Vec::new();
         }
-        self.least = usize::MAX;
-        std::mem::take(&mut self.waiting)
+        let is_a_circle = ended.least == ended.number;
+        let known = self.waiting.split_off(ended.waiting);
+        self.misses |= is_a_circle && known.iter().any(|&id| is_a_form(id));
+        match self.misses {
+            true => {
+                self.unknown.extend(known);
+                Vec::new()
+            }
+            false => known,
+        }
     }
 }
 
@@ -257,7 +300,13 @@ impl<'x, 'a> Small<'x, 'a> {
             functions: RefCell::default(),
             circles: OnceCell::new(),
             depth: Cell::new(0),
+            misses: Cell::new(false),
         }
+    }
+
+    /// Whether the model took something for small that is not.
+    pub(crate) fn takes_for_small(&self) -> bool {
+        self.misses.get()
     }
 
     /// Where this function is named.
@@ -412,13 +461,16 @@ impl<'x, 'a> Small<'x, 'a> {
         self.look(body, None)
     }
 
-    /// The same, where it is the body of this function. What ends the walk is the first such thing in each
-    /// function that it is in.
+    /// The same, where it is the body of this function, or what this form computes. What ends the walk is the first such
+    /// thing in each function that it is in.
     fn look(&self, body: &[usize], function: Option<usize>) -> Result<bool, &'static str> {
         let mut within = Within::new(function);
         let found = self.look_through(body, &mut within);
+        if within.misses && found == Ok(false) {
+            self.misses.set(true);
+        }
         let mut functions = self.functions.borrow_mut();
-        functions.extend(within.open.into_iter().map(|function| (function, found)));
+        functions.extend(within.open.into_iter().map(|of| (of.id, found)));
         found
     }
 
@@ -441,28 +493,36 @@ impl<'x, 'a> Small<'x, 'a> {
                     id
                 }
                 Part::End => {
-                    let known = within.end().into_iter();
+                    let known = within.end(|id| self.is_a_loop(id)).into_iter();
                     let mut functions = self.functions.borrow_mut();
                     functions.extend(known.map(|function| (function, Ok(false))));
                     continue;
                 }
             };
-            match self.size_of(id)? {
-                Size::Small => {}
+            let is_a_form = self.is_a_loop(id);
+            let (of, computed) = match self.size_of(id)? {
+                Size::Small => continue,
                 Size::NotSmall => return Ok(true),
-                Size::OfThese(computed) => todo.extend(ranges(&computed)),
-                Size::OfTheBody(function, body) => {
-                    let known = self.functions.borrow().get(&function).copied();
-                    match known {
-                        Some(Ok(false)) => {}
-                        Some(found) => return found,
-                        None if within.begin(function) => {
-                            todo.push(Part::End);
-                            todo.extend(ranges(body));
-                        }
-                        None => {}
-                    }
+                // What comes back to itself is not small (INCR-18). Of what the walk went through on the way that says nothing.
+                Size::OfThese(_)
+                    if let Some(at) = within.open.iter().position(|of| of.id == id) =>
+                {
+                    within.open.truncate(at + 1);
+                    return Ok(true);
                 }
+                Size::OfThese(computed) => (id, ranges(&computed)),
+                Size::OfTheBody(function, body) => (function, ranges(body)),
+            };
+            match self.functions.borrow().get(&of) {
+                Some(Ok(false)) => {}
+                // Of a form that is not small the walk asks again: where a circle makes it so, the model misses that from
+                // here ([`Within::misses`]).
+                Some(&found) if !is_a_form => return found,
+                _ if within.begin(of) => {
+                    todo.push(Part::End);
+                    todo.extend(computed);
+                }
+                _ => {}
             }
         }
         Ok(false)
@@ -823,7 +883,7 @@ impl<'x, 'a> Small<'x, 'a> {
             return self.is_large(self.out.defops[*defop].node);
         }
         let body = self.fixed_on_the_gpu(id)?;
-        body.map_or(Ok(true), |body| self.is_not_small(&body))
+        body.map_or(Ok(true), |body| self.look(&body, Some(id)))
     }
 
     /// The expressions of the branches of a `match` or an `xfade`.
