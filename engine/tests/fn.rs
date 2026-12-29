@@ -348,7 +348,7 @@ fn a_name_of_the_library_is_the_fn_that_calls_it() {
         ("max", "(fn [a b] (max a b))", "(fold 0 [t (* t t)] OF)"),
         ("*", "(fn [a b c] (* a b c))", "(drei OF)"),
         ("list", "(fn [a b] (list a b))", "(let [f OF] (f t 1))"),
-        // Those that are wrong are so alike: one that does not take so many, and two uses that want different numbers.
+        // Those that are wrong are so alike.
         ("*", "(fn [a b] (* a b))", "(sort-by [3 t 2] OF)"),
         ("+", "(fn [a b] (+ a b))", "(let [f OF] (f 1))"),
         ("sin", "(fn [x] (sin x))", "(let [f OF] (f 1.0 2.0))"),
