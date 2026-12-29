@@ -99,9 +99,10 @@ All passes of a tick go to the GPU together, at the latest when the tick ends: t
 work over, and more each time that it waits. It waits earlier only where it has to know something before it can go on: the
 texels of a raster that it reads itself, such as those for a `sum`, what a pass for a pool gives, whether a drawing or a mark
 of the program needs the CPU, and whether a number is not finite in a cell whose name the tick reads (FINITE-16). So a chain
-of rasters goes over once in a tick, and once more for each raster with a `prev` whose name something reads, or twice where
-such a number is in it. `Gpu::handed_over` counts it. Where more than 256 passes wait, or more than 64 MiB lie ready to go up
-for them, they go over without a wait, so that the next ones can have their buffers. That the GPU went shows only when the CPU
+of rasters goes over once in a tick, and once more for each raster with a `prev` whose name something reads, or a few times
+more where numbers in it are not finite. `Gpu::handed_over` counts it. Where more than 256 passes wait, or more than 64 MiB
+lie ready to go up for them, they go over without a wait, so that the next ones can have their buffers; only where more than
+4096 have said something that nobody has heard yet does the CPU wait for that. That the GPU went shows only when the CPU
 waits, still in the same tick; so does it where there was no memory for a pass, but for what a cell takes in the tick that
 reads the cell.
 

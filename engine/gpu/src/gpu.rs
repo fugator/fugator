@@ -691,6 +691,7 @@ fn work_that_finds_no_memory_gives_nothing() {
             }
             finds_no_memory(gpu);
             for of in &kept.texels {
+                assert_eq!(there(of).beyond(), kernel::Beyond::Never);
                 assert!(there(of).read().is_err());
             }
             None
