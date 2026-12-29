@@ -912,7 +912,7 @@ impl Walk<'_, '_, '_> {
             let mut oldest: Vec<usize> = pools.filled(lane).collect();
             oldest.sort_unstable_by_key(|&place| own[place].since);
             let mut oldest = VecDeque::from(oldest);
-            let since = oldest.back().map_or(0, |&place| own[place].since + 1);
+            let since = Pools::have_come(&own);
             let (from, begin, length) = new.piece(lane);
             for (k, since) in (begin..begin + length).zip(since..) {
                 let next = match empty.pop_front() {
@@ -950,8 +950,7 @@ pub(super) fn begun(pools: &Pools, start: &Pools, active: &[bool]) -> Pools {
         let from = places.len();
         places.extend_from_slice(pools.places(lane));
         let own = &mut places[from..];
-        let last = own.iter().filter(|place| place.filled);
-        let last = last.map(|place| place.since + 1).max().unwrap_or(0);
+        let last = Pools::have_come(own);
         let ((old, old_from, _), (new, new_from, _)) =
             (pools.values.piece(lane), start.values.piece(lane));
         let (mut olds, mut news) = (old_from.., new_from..);
