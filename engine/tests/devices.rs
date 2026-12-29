@@ -764,6 +764,9 @@ fn what_only_the_module_of_a_device_sees_comes_in() {
             "(module a)\n(use b)\n{reads}\n;; ---\n(module b :private [Ort Person])\n{devices}"
         ),
         format!("(use b)\n{devices}\n{reads}\n;; ---\n(module b)"),
+        // Anyone may name these.
+        format!("(module a)\n(use b)\n{reads}\n;; ---\n(module b)\n{devices}"),
+        format!("(module a)\n(use b)\n{devices}\n{reads}\n;; ---\n(module b)"),
     ] {
         let text = project(&block).performing().text().to_string();
         let host = played(&text, 4, come.clone());
