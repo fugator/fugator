@@ -284,7 +284,7 @@ pub(super) const LEFT_OUT: [(&str, &str); 7] = [
     (
         "it stands for something else, or the engine does not know it yet",
         "tick-rate event-id id-of new-id silence stereo pan layout text extent draw-text hud is-nan finite? \
-         finite",
+         finite time-scaled",
     ),
 ];
 

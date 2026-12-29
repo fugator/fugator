@@ -149,6 +149,10 @@ impl<'t, 'a> Walk<'t, 'a> {
             let Some(top) = after.checked_sub(1) else {
                 continue;
             };
+            // It defines something on the top level alone (NATIVE-23).
+            if tops[top] != node && tree.was_a_native(node) {
+                continue;
+            }
             self.definitions.all.push(Definition {
                 node,
                 name,
@@ -183,7 +187,8 @@ impl<'t, 'a> Walk<'t, 'a> {
         for of in &self.definitions.all {
             let text = self.leaf(of.name).expect("a name");
             if unmet.contains(&of.node) {
-                if matches!(of.sort, Sort::Operator | Sort::Record) {
+                let is_a_pattern = self.definitions.in_patterns.contains(&of.node);
+                if matches!(of.sort, Sort::Operator | Sort::Record) && !is_a_pattern {
                     holes.insert(text);
                 }
                 continue;
@@ -307,9 +312,10 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// before a case, and a case before a method; of two of one sort the first in the text counts.
     pub(super) fn give_meanings(&mut self) {
         let holes = std::mem::take(&mut self.definitions.holes);
+        let patterns = &self.definitions.in_patterns;
         let mut meanings: HashMap<&'a str, Meaning> = HashMap::new();
         for of in &self.definitions.all {
-            if of.sort != Sort::Operator {
+            if of.sort != Sort::Operator || patterns.contains(&of.node) {
                 continue;
             }
             let name = self.leaf(of.name).expect("a name");
@@ -339,7 +345,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 let parts = parts.into_iter().flat_map(|parts| parts.parts);
                 of_a_second.extend(parts.filter_map(|(case, _)| self.leaf(case)));
             }
-            if of.sort != Sort::Record {
+            if of.sort != Sort::Record || patterns.contains(&of.node) {
                 continue;
             }
             let name = self.leaf(of.name).expect("a name");
@@ -371,6 +377,21 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         self.definitions.meanings = meanings;
         self.definitions.holes = holes;
+    }
+
+    /// Whether a form that defines a record, or would, has this name.
+    pub(super) fn names_a_record(&self, name: &str) -> bool {
+        self.names_one(Sort::Record, name)
+    }
+
+    /// The same for an operator.
+    pub(super) fn names_an_operator(&self, name: &str) -> bool {
+        self.names_one(Sort::Operator, name)
+    }
+
+    fn names_one(&self, sort: Sort, name: &str) -> bool {
+        let mut all = self.definitions.all.iter();
+        all.any(|of| of.sort == sort && self.leaf(of.name) == Some(name))
     }
 
     /// Each form that defines an operator, or would.
@@ -426,7 +447,10 @@ impl<'t, 'a> Walk<'t, 'a> {
     pub(super) fn is_defined_below_the_top(&self, name: &str) -> bool {
         let first = |sort| {
             let mut all = self.definitions.all.iter();
-            all.find(|of| of.sort == sort && self.leaf(of.name) == Some(name))
+            all.find(|of| {
+                let is_a_pattern = self.definitions.in_patterns.contains(&of.node);
+                of.sort == sort && self.leaf(of.name) == Some(name) && !is_a_pattern
+            })
         };
         let first = first(Sort::Operator).or_else(|| first(Sort::Record));
         first.is_some_and(|of| of.node != of.top)
@@ -447,19 +471,13 @@ impl<'t, 'a> Walk<'t, 'a> {
         let mut types = Vec::new();
         // The names that are bound, each with its line.
         let mut bound: Vec<(&'a str, u32)> = Vec::new();
-        let mut in_no_definition = false;
         let mut is_unseen = false;
         for of in &self.definitions.all {
             let text = self.leaf(of.name).expect("a name");
             if !self.is_met(of.node) {
-                // The model finds the prefix there too, though nothing is checked in such a form (FIND-10, MOD-24).
-                let around = self.tree.head(of.top);
-                let is_broken = matches!(around, Some("use" | "module"));
-                // Nor does a pattern define anything, whatever its first word is (MATCH-01).
+                // A pattern defines nothing, whatever its first word is (MATCH-01), and elsewhere the name is taken all the
+                // same (FIND-11).
                 let is_a_pattern = self.definitions.in_patterns.contains(&of.node);
-                in_no_definition |= module::is_prefixed(text) && (is_broken || is_a_pattern)
-                    || CORE_FORMS.contains(&text) && is_a_pattern;
-                // There its name is taken all the same (FIND-11).
                 if !is_a_pattern && self.stands_for_no_expression(of) {
                     bound.push((text, self.line(of.name)));
                 }
@@ -473,12 +491,14 @@ impl<'t, 'a> Walk<'t, 'a> {
                 line,
             };
             let is_read = matches!(self.out.roles[of.node], Role::Definition);
-            // The model looks for the prefix only where a value or a function has the name (MOD-24). One that begins with no
+            // The model looks for the prefix only where a value or a function has the name (MOD-24, #1097). One that begins with no
             // capital has a finding all the same (REC-13), and in an interface that is written wrong nothing is checked
             // (FIND-10).
             let begins_well = module::is_prefixed(text) && leaf::begins_with_a_capital(text);
             let children = self.tree.children(of.node);
             match of.sort {
+                // Below the top level a `defnative` declares no name (NATIVE-01).
+                Sort::Operator if of.node != of.top && self.tree.was_a_native(of.node) => {}
                 Sort::Operator => {
                     functions.push((of.node, false, text, line));
                     bound.push((text, self.line(of.name)));
@@ -521,7 +541,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 }
             }
         }
-        if in_no_definition || is_unseen {
+        if is_unseen {
             self.unstated(part::FAULT);
         }
         types.sort_by_key(|of| of.node);

@@ -1,4 +1,5 @@
-//! The numbers in a Control (`72-sources`, SRC-12, SRC-13, SRC-17, SRC-34): the checker computes them.
+//! The numbers in a Control (`72-sources`, SRC-12, SRC-13, SRC-17, SRC-34), and what a lamp falls back to (FALLBACK-15):
+//! the checker computes them.
 //!
 //! It does so where the declaration has no finding of its types beside the definitions and the `Timeline`s alone: whatever
 //! else is wrong in the program or keeps the checker from an answer does not matter there, not even in
@@ -19,7 +20,7 @@ use crate::read::Tree;
 use crate::scope::{Hole, Reader, Role, Scoped, TimelineRead, resolve};
 use crate::source::Control;
 use crate::{Finding, Size};
-use crate::{compute, source};
+use crate::{compute, finite, source};
 
 /// The reason to stop where a Control calls an operator that has a finding, or something that no rule
 /// explains.
@@ -80,6 +81,7 @@ pub(super) fn add_findings(
     if checked.unstated.is_some() {
         return;
     }
+    of_the_lamps(tree, modules, scoped, checked);
     let controls = &scoped.outside.sources.controls;
     let has_numbers = |of: &&Control| of.default.is_some() && (of.has_range || of.slew.is_some());
     let is_whole = checked.open.is_none() && !checked.findings.iter().any(Finding::is_error);
@@ -90,7 +92,7 @@ pub(super) fn add_findings(
         }
         false => {
             let nodes = controls.iter().filter(has_numbers).map(|of| of.node);
-            beside_definitions(tree, modules, scoped.size, nodes)
+            beside_definitions(tree, modules, scoped.size, nodes, &numbers_of_controls)
         }
     };
     for control in controls {
@@ -166,7 +168,8 @@ fn of_the_desk(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped, checked: &mu
             let values = some.iter().map(|&k| pairs[k].1);
             let modules = modules.around(tree, definitions.iter().copied().chain(values));
             let nodes = controls.iter().copied();
-            let mut found = beside_definitions(&beside, &modules, scoped.size, nodes);
+            let mut found =
+                beside_definitions(&beside, &modules, scoped.size, nodes, &numbers_of_controls);
             let found = some
                 .iter()
                 .zip(&controls)
@@ -195,17 +198,108 @@ fn of_the_desk(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped, checked: &mu
     }
 }
 
-/// A look at some Controls beside the definitions that they use.
+/// Adds the findings on what a lamp falls back to that is not finite (FALLBACK-15).
+fn of_the_lamps(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped, checked: &mut Checked) {
+    let devices = scoped.outside.sources.devices.iter();
+    let is_computed = |&value: &usize| !is_a_number(tree, value);
+    let lamps: Vec<(usize, Vec<usize>)> = devices
+        .map(|device| {
+            let values = device.values_of_chains(tree).map(|(_, value)| value);
+            (device.node, values.filter(is_computed).collect())
+        })
+        .filter(|(_, values): &(usize, Vec<usize>)| !values.is_empty())
+        .collect();
+    if lamps.is_empty() {
+        return;
+    }
+    let is_whole = checked.open.is_none() && !checked.findings.iter().any(Finding::is_error);
+    let mut found: HashMap<usize, Found> = HashMap::new();
+    if is_whole {
+        for &value in lamps.iter().flat_map(|(_, values)| values) {
+            found.insert(value, code_of_a_lamp(tree, scoped, checked, value));
+        }
+    } else {
+        let nodes = lamps.iter().map(|&(device, _)| device);
+        found = beside_definitions(tree, modules, scoped.size, nodes, &codes_of_lamps);
+    }
+    for &value in lamps.iter().flat_map(|(_, values)| values) {
+        match found.remove(&value) {
+            Some(Ok(codes)) => {
+                let line = tree.nodes()[value].line;
+                checked
+                    .findings
+                    .extend(codes.into_iter().map(|code| Finding {
+                        code: code.to_string(),
+                        line,
+                    }));
+            }
+            Some(Err(Stop::Open(reason) | Stop::Unstated(reason))) => {
+                checked.place.get_or_insert((reason, value));
+                checked.unstated.get_or_insert(reason);
+            }
+            None => {}
+        }
+    }
+}
+
+/// The same for each value that a lamp of these devices falls back to.
+fn codes_of_lamps(tree: &Tree<'_>, scoped: &Scoped, checked: &Checked) -> Vec<(usize, Found)> {
+    let devices = scoped.outside.sources.devices.iter();
+    let values = devices.flat_map(|device| device.values_of_chains(tree));
+    values
+        .map(|(_, value)| (value, code_of_a_lamp(tree, scoped, checked, value)))
+        .collect()
+}
+
+/// The code of the finding on this value of a lamp, if it has one. What has an error or a hole the checker does not compute.
+fn code_of_a_lamp(tree: &Tree<'_>, scoped: &Scoped, checked: &Checked, value: usize) -> Found {
+    // What the lamp shows then has nothing to do with what else stands there (FALLBACK-16).
+    let mut inside = scoped.blanks.range(value..scoped.ends[value]);
+    if inside.next().is_some() {
+        return Ok(Vec::new());
+    }
+    match is_faulty(tree, scoped, checked, value, &[value]) {
+        Some(true) => return Ok(Vec::new()),
+        Some(false) => {}
+        None => return Err(Stop::Unstated(BROKEN_OPERATOR)),
+    }
+    // Where the program stops for a name that nobody knows, this is not computed either.
+    if scoped.roles[value..scoped.ends[value]]
+        .iter()
+        .any(is_unknown)
+    {
+        return Ok(Vec::new());
+    }
+    let mut post = Post::new(tree, scoped, 0).map_err(Stop::Unstated)?;
+    let value = compute::alone(tree, scoped, &checked.typed, value, &mut post);
+    // That it fails has another finding (FAIL-43).
+    let is_endless = value
+        .map_err(Stop::Unstated)?
+        .is_ok_and(|value| !finite::is_finite(&value));
+    Ok(is_endless.then_some("E-GERAET-02").into_iter().collect())
+}
+
+/// A look at some declarations beside the definitions that they use.
 #[derive(Clone)]
 struct Look {
     /// Those that count.
     definitions: Vec<usize>,
     /// All of them, where instances of the program are left out so far.
     with: Option<Vec<usize>>,
-    controls: Vec<usize>,
+    declarations: Vec<usize>,
 }
 
-/// What is found of the numbers of each of these Controls, by its node, in a program of which only the definitions
+/// What a look finds of each number that it is about, by its node.
+type Looks<'l> = &'l dyn Fn(&Tree<'_>, &Scoped, &Checked) -> Vec<(usize, Found)>;
+
+/// What is found of the numbers of each Control, by its node.
+fn numbers_of_controls(tree: &Tree<'_>, scoped: &Scoped, checked: &Checked) -> Vec<(usize, Found)> {
+    let controls = scoped.outside.sources.controls.iter();
+    let codes = |of: &Control| (of.node, codes_of_numbers(tree, scoped, checked, of));
+    controls.map(codes).collect()
+}
+
+/// What is found of the numbers in each of these declarations, in a program of which only the definitions
 /// and the `Timeline`s count that it uses. Those that use the same ones are looked at together, as long as nothing is
 /// wrong there; at the first one of which nobody can say it, that is all. What is right without the instances of the
 /// program is so whatever is wrong in one, and only what is not is looked at with them.
@@ -213,16 +307,17 @@ fn beside_definitions(
     tree: &Tree<'_>,
     modules: &Modules,
     size: Size,
-    controls: impl Iterator<Item = usize>,
+    declarations: impl Iterator<Item = usize>,
+    numbers: Looks<'_>,
 ) -> HashMap<usize, Found> {
     let mut together: BTreeMap<Vec<usize>, Vec<usize>> = BTreeMap::new();
     let about = about(tree);
-    for control in controls {
-        let used = definitions_of(tree, &about, &[control]);
-        together.entry(used).or_default().push(control);
+    for declaration in declarations {
+        let used = definitions_of(tree, &about, &[declaration]);
+        together.entry(used).or_default().push(declaration);
     }
     let is_an = |heads: &[&str], top: usize| tree.head(top).is_some_and(|of| heads.contains(&of));
-    let looks = together.into_iter().map(|(used, controls)| {
+    let looks = together.into_iter().map(|(used, declarations)| {
         let mut definitions = used.clone();
         let with = used.iter().any(|&top| is_an(&["instance"], top));
         if with {
@@ -231,22 +326,22 @@ fn beside_definitions(
         Look {
             definitions,
             with: with.then_some(used),
-            controls,
+            declarations,
         }
     });
     let mut todo: Vec<Look> = looks.collect();
     let mut found = HashMap::new();
     while let Some(look) = todo.pop() {
-        let kept = look.definitions.iter().chain(&look.controls);
+        let kept = look.definitions.iter().chain(&look.declarations);
         let kept = kept.copied().collect();
         let (modules, tree) = (modules.only(tree, &kept), tree.only(&kept).on_own_lines());
         let scoped = resolve(&tree, &modules, size);
         let (scoped, checked) = alone(&tree, &modules, scoped);
         let is_wrong = checked.unstated.or(checked.open).is_some()
             || checked.findings.iter().any(Finding::is_error);
-        if is_wrong && look.controls.len() > 1 {
-            todo.extend(look.controls.iter().map(|&control| Look {
-                controls: vec![control],
+        if is_wrong && look.declarations.len() > 1 {
+            todo.extend(look.declarations.iter().map(|&declaration| Look {
+                declarations: vec![declaration],
                 ..look.clone()
             }));
             continue;
@@ -255,14 +350,13 @@ fn beside_definitions(
             todo.push(Look {
                 definitions,
                 with: None,
-                controls: look.controls,
+                declarations: look.declarations,
             });
             continue;
         }
-        for control in &scoped.outside.sources.controls {
-            let codes = codes_of_numbers(&tree, &scoped, &checked, control);
+        for (node, codes) in numbers(&tree, &scoped, &checked) {
             let is_the_end = matches!(codes, Err(Stop::Unstated(_)));
-            found.insert(control.node, codes);
+            found.insert(node, codes);
             if is_the_end {
                 return found;
             }
@@ -357,7 +451,8 @@ fn codes_of_numbers(
         Role::Hole { of, .. } => *of == Hole::Defop,
         _ => false,
     };
-    match is_faulty(tree, scoped, checked, control) {
+    let computes: Vec<usize> = control.computed().collect();
+    match is_faulty(tree, scoped, checked, control.node, &computes) {
         Some(true) => return Ok(Vec::new()),
         Some(false) if !roles.iter().any(calls_unread) => {}
         _ => return Err(Stop::Unstated(BROKEN_OPERATOR)),
@@ -389,20 +484,22 @@ fn codes_of_numbers(
     ))
 }
 
-/// Whether the checker finds something wrong in a declaration or in what it computes (FIND-12, FIND-15); none where
+fn is_a_number(tree: &Tree<'_>, node: usize) -> bool {
+    let text = tree.leaf(node);
+    text.is_some_and(|text| leaf::kind(text) == Kind::Number)
+}
+
+/// Whether the checker finds something wrong in this part or in what it computes (FIND-12, FIND-15); none where
 /// nobody can say whether what is wrong belongs to that. A program with an error holds only what has to do with it, and
 /// each node of it has a line of its own.
 fn is_faulty(
     tree: &Tree<'_>,
     scoped: &Scoped,
     checked: &Checked,
-    control: &Control,
+    part: usize,
+    computes: &[usize],
 ) -> Option<bool> {
-    let is_a_number = |&node: &usize| {
-        let text = tree.leaf(node);
-        text.is_some_and(|text| leaf::kind(text) == Kind::Number)
-    };
-    if control.computed().all(|node| is_a_number(&node)) {
+    if computes.iter().all(|&node| is_a_number(tree, node)) {
         return Some(false);
     }
     let Computed {
@@ -411,7 +508,7 @@ fn is_faulty(
         has_a_hole,
         methods,
         is_unknown,
-    } = computed_by(tree, scoped, &checked.open_blanks, control.node);
+    } = computed_by(tree, scoped, &checked.open_blanks, part);
     // It does not compute what a hole leaves open, also where the hole does not run.
     if has_a_hole {
         return Some(true);
@@ -437,7 +534,7 @@ fn is_faulty(
             .iter()
             .filter(|&&at| (at..scoped.ends[at]).contains(&node));
         match there.next() {
-            Some(&at) if at == control.node && is_of_a_module(error) => {}
+            Some(&at) if at == part && is_of_a_module(error) => {}
             Some(_) => return Some(true),
             // An operator beside it or another track says nothing of it, but a type, an instance or a method may, and so an
             // operator with the name of a type.

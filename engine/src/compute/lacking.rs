@@ -7,12 +7,14 @@
 //! further there: no branch is taken, no call begins, and no cell is written (FAIL-03, FAIL-06, FAIL-07).
 //! A loop is left there, and without state it begins anew for the lanes that go on.
 
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use super::cells::Key;
 use super::collections::Loop;
 use super::{Task, Walk, both};
-use crate::column::{Column, Data, Function, Mask};
+use crate::column::{Column, Data, Function, Mask, Origin};
+use crate::effect::SIGNATURES;
 use crate::scope::{Role, Target};
 use crate::{Lack, leaf};
 
@@ -135,9 +137,118 @@ impl<'t> Walk<'t, '_, '_> {
 
     /// Whether the call has a kernel in which a hole stands: it computes only what stands beside that (GPU-20).
     pub(super) fn is_an_unfinished_kernel(&self, node: usize) -> bool {
-        self.typed.unfinished.kernels.contains(&node)
+        self.typed.unfinished.kernels.contains_key(&node)
             // One that mixes the values of its branches runs those.
             && !matches!(self.scoped.roles[node], Role::Fade { .. })
+            && !self.is_a_function(node)
+    }
+
+    /// Whether what stands at this node is a function.
+    pub(super) fn is_a_function(&self, node: usize) -> bool {
+        matches!(self.scoped.roles[node], Role::Fn { .. } | Role::Defop(_))
+    }
+
+    /// Whether the kernel at this node does not begin in all of these lanes: a function in which a hole stands comes to it
+    /// as a value, so that it has none (GPU-20), or the names that such a function reads are still to be computed.
+    pub(super) fn gets_a_hole(&mut self, at: Key, active: &Mask) -> Result<bool, &'static str> {
+        let (instance, node) = at;
+        let scoped = self.scoped;
+        self.comes_first.remove(&at);
+        let given: Vec<usize> = match &scoped.roles[node] {
+            Role::Generate { delegate, .. } => vec![*delegate],
+            Role::Draw(drawing) => drawing.bodies().collect(),
+            Role::ForEach { .. } if self.typed.unfinished.reads.contains_key(&node) => Vec::new(),
+            _ => return Ok(false),
+        };
+        if given.iter().any(|&of| !self.has((instance, of), active)) {
+            return Ok(false);
+        }
+        let (mut asked, mut why) = (Vec::new(), vec![None; active.len()]);
+        for lane in (0..active.len()).filter(|&lane| active[lane]) {
+            let mut todo = Vec::new();
+            for &of in given.iter().rev() {
+                if let Data::Function(functions) = &self.computed((instance, of)).data {
+                    todo.push(functions[lane]);
+                }
+            }
+            if given.is_empty() {
+                todo = self.functions_read((instance, node), lane, &mut asked);
+            }
+            if self.brings_a_hole(todo, &mut asked)? {
+                why[lane] = Some(Lack::hole());
+            }
+        }
+        if !asked.is_empty() {
+            self.comes_first.insert(at, asked);
+            return Ok(true);
+        }
+        let any = why.iter().any(Option::is_some);
+        if any {
+            self.failed = Some(why);
+        }
+        Ok(any)
+    }
+
+    /// Whether a hole stands in one of these functions, or in one that they read from outside. Notes what is still to be
+    /// computed to say so.
+    fn brings_a_hole(
+        &self,
+        mut todo: Vec<Function>,
+        asked: &mut Vec<Task>,
+    ) -> Result<bool, &'static str> {
+        let mut seen = HashSet::new();
+        while let Some(function) = todo.pop() {
+            if !seen.insert((function.origin, function.lane)) {
+                continue;
+            }
+            let Origin { node, instance, .. } = function.origin;
+            let form = match self.scoped.roles[node] {
+                Role::Bare { defop, .. } => self.operator_at((instance, node), defop)?.0,
+                _ => node,
+            };
+            match self.typed.unfinished.kernels.get(&form) {
+                Some(true) => return Ok(true),
+                Some(false) => return Err(SIGNATURES),
+                None => {
+                    todo.extend({ self.functions_read((instance, node), function.lane, asked) })
+                }
+            }
+        }
+        Ok(false)
+    }
+
+    /// The functions that what stands at this place reads from outside in this lane, the last one first. Notes what is
+    /// still to be computed.
+    fn functions_read(
+        &self,
+        (instance, node): Key,
+        lane: usize,
+        asked: &mut Vec<Task>,
+    ) -> Vec<Function> {
+        let read = self.typed.unfinished.reads.get(&node).into_iter().flatten();
+        let mut found = Vec::new();
+        for &used in read.rev() {
+            let expression = self.expression(used);
+            let (owner, lanes) = self.owner(instance, expression);
+            let lane = lanes.map_or(lane, |lanes| lanes[lane]);
+            let at = (owner, expression);
+            let mut active = vec![false; self.frames[&owner].lanes()];
+            active[lane] = true;
+            match self.column(at) {
+                Some(Column {
+                    data: Data::Function(functions),
+                    active,
+                }) if active[lane] => {
+                    found.push(functions[lane]);
+                }
+                _ if self.is_done(at, &active) => {}
+                _ => asked.push(Task {
+                    at,
+                    active: active.into(),
+                }),
+            }
+        }
+        found
     }
 
     /// What such a call computes outside its kernel, a function that it gets among it.

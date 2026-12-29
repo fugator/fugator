@@ -11,15 +11,12 @@
 use std::collections::HashSet;
 use std::ops::Range;
 
-use super::{CORE_FORMS, Context, Hole, Role, Step, Walk, rates};
-use crate::civil::Dated;
+use super::{CORE_FORMS, Context, Hole, KERN_FORMS, Role, Step, Walk, rates};
 use crate::effect::SIGNATURES;
 use crate::module;
 use crate::moved;
 use crate::part;
 use crate::read::Tree;
-use crate::stateful::Stateful;
-use crate::text::Text;
 
 impl Walk<'_, '_> {
     /// A form that is not written as its chapter says: a finding in its line (FIND-07), and these parts of it
@@ -259,15 +256,21 @@ impl Walk<'_, '_> {
         if !matches!(part, part::UNKNOWN | part::LIBRARY) {
             return self.is_lacking(node, part);
         }
-        let is_known = |name: &str| {
-            matches!(name, "format" | "format-time")
-                || Text::of(name).is_some()
-                || Dated::of(name).is_some()
-                || Stateful::of(name).is_some()
-        };
+        let is_a_form =
+            KERN_FORMS.contains(&name) || matches!(name, "to" | "back-to" | "defnative" | "is");
+        let is_an_operator =
+            module::is_given(name) && !name.starts_with(|first: char| first.is_ascii_uppercase());
         match self.leaf(node) {
-            // What a function of the library is as a value, no rule says.
-            Some(_) if is_known(name) => self.hole(node, part::LIBRARY),
+            // LIB-64: no `fn` calls a form.
+            Some(_) if is_a_form => {
+                self.of_a_type("E-FORM-03", self.line(node));
+                self.out.roles[node] = Role::Apart(Vec::new());
+                self.out.of_any_type.insert(node);
+            }
+            Some(_) if is_an_operator => {
+                self.unstated_at(node, part::BARE);
+                self.no_value(node);
+            }
             Some(_) => self.hole(node, part),
             None => self.nobody_knows(node, part),
         }
