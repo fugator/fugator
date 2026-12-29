@@ -5,7 +5,7 @@
 //! (`compute/raster.rs`). Where a device computes the texels, all of them become kernels.
 
 use std::ops::Range;
-use std::sync::Arc as Rc;
+use std::sync::Arc;
 
 use super::cells::Key;
 use super::held::{Agree, Held};
@@ -130,7 +130,7 @@ impl Walk<'_, '_, '_> {
             return Ok(None);
         };
         Ok(match self.counted_in_blocks(&kernel, size)? {
-            InBlocks::Computed(texels) => Some(Raster::new(size, Rc::new(texels))),
+            InBlocks::Computed(texels) => Some(Raster::new(size, Arc::new(texels))),
             _ => None,
         })
     }

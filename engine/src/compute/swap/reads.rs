@@ -4,7 +4,7 @@
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc as Rc;
+use std::sync::Arc;
 
 use super::forms::{Version, VersionOf};
 use super::guide::{Reads, Seen, WHOLE};
@@ -33,7 +33,7 @@ impl<'v> Swap<'v, '_> {
         if self.guides.are_none() {
             return self.plain.clone();
         }
-        let of = Rc::clone(&self.guides.parts[part]);
+        let of = Arc::clone(&self.guides.parts[part]);
         let homes = [OLD, NEW].map(|side| {
             let innermost = self.ways[side].calls.innermost(of.calls[side]);
             innermost.map_or(self.guides.island[side], |(call, _)| {
@@ -61,7 +61,7 @@ impl<'v> Swap<'v, '_> {
             }
             // The two before are the one that only the island tells.
             let number = self.guides.read.len() + 2;
-            let hints = Rc::clone(&self.guides.hints);
+            let hints = Arc::clone(&self.guides.hints);
             let left = (side == OLD && !hints.kin.left.is_empty()).then(|| {
                 let mut told = told.clone();
                 self.tells_the_operators(side, &mut told, &hints.kin.left);
@@ -72,8 +72,8 @@ impl<'v> Swap<'v, '_> {
             VersionOf { left, ..version }
         });
         let reads = Reads {
-            versions: Rc::new(versions),
-            apart: Rc::new(apart),
+            versions: Arc::new(versions),
+            apart: Arc::new(apart),
         };
         self.guides.read.insert(key, reads.clone());
         reads
@@ -94,12 +94,12 @@ impl<'v> Swap<'v, '_> {
 
     /// The two versions as the model compares what gives a pool its places: with the names that hints give in the body of
     /// the island, and those in an operator as they are written.
-    pub(super) fn as_in_the_island(&mut self) -> Rc<[Version<'v>; 2]> {
+    pub(super) fn as_in_the_island(&mut self) -> Arc<[Version<'v>; 2]> {
         if self.guides.are_none() {
-            return Rc::clone(&self.plain.versions);
+            return Arc::clone(&self.plain.versions);
         }
         if let Some(known) = &self.guides.seen {
-            return Rc::clone(known);
+            return Arc::clone(known);
         }
         let near = self.guides.contexts[self.guides.parts[WHOLE].context]
             .near
@@ -118,15 +118,15 @@ impl<'v> Swap<'v, '_> {
             self.tells_the_operators(side, &mut told, &Left::default());
             self.told_as(side, &told, 1)
         });
-        let versions = Rc::new(versions);
-        self.guides.seen = Some(Rc::clone(&versions));
+        let versions = Arc::new(versions);
+        self.guides.seen = Some(Arc::clone(&versions));
         versions
     }
 
     /// The hints that can be seen from two bodies that begin so, and then those that begin in each operator.
     fn all_numbered(&mut self, homes: [Start; 2], near: &[Near]) -> Vec<([Start; 2], Numbered)> {
         let mut out = vec![(homes, self.numbered(near, String::new()))];
-        let hints = Rc::clone(&self.guides.hints);
+        let hints = Arc::clone(&self.guides.hints);
         let mut starts: Vec<[Start; 2]> = Vec::new();
         for of in &hints.moves {
             if matches!(of.starts[OLD], Start::Defop(_)) && !starts.contains(&of.starts) {

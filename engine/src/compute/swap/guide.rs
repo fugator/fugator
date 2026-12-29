@@ -6,7 +6,7 @@
 //! elements a `for-each` has and what an instance holds makes no difference to it.
 
 use std::collections::HashMap;
-use std::sync::Arc as Rc;
+use std::sync::Arc;
 
 use super::body::Led;
 use super::content::{Into as Leads, stands_in};
@@ -91,12 +91,12 @@ pub(super) enum Where {
 
 /// What the swap knows of its hints.
 pub(super) struct Guides<'v> {
-    pub(super) hints: Rc<Hints>,
+    pub(super) hints: Arc<Hints>,
     /// Where the bodies of the island begin.
     pub(super) island: [Start; 2],
     pub(super) contexts: Vec<Context>,
     numbers: HashMap<Context, usize>,
-    pub(super) parts: Vec<Rc<Part>>,
+    pub(super) parts: Vec<Arc<Part>>,
     /// The part to which each of the guides of another one leads.
     named: HashMap<(usize, usize), usize>,
     /// The part of each call, `for-each` or step in another one.
@@ -104,16 +104,16 @@ pub(super) struct Guides<'v> {
     /// The versions as they are compared in a context, in these two bodies.
     pub(super) read: HashMap<(usize, [Start; 2]), Reads<'v>>,
     /// The versions as they are compared in the body of the island, but for the names in operators.
-    pub(super) seen: Option<Rc<[Version<'v>; 2]>>,
+    pub(super) seen: Option<Arc<[Version<'v>; 2]>>,
     pub(super) cells: Cells,
 }
 
 /// Two versions with the names that hints give (SWAP-46).
 #[derive(Clone)]
 pub(super) struct Reads<'v> {
-    pub(super) versions: Rc<[Version<'v>; 2]>,
+    pub(super) versions: Arc<[Version<'v>; 2]>,
     /// The operators of each in whose code a hint names something for some of their instances only.
-    pub(super) apart: Rc<[Vec<usize>; 2]>,
+    pub(super) apart: Arc<[Vec<usize>; 2]>,
 }
 
 /// How the names in a body are read of which this part is the innermost one around it.
@@ -152,7 +152,7 @@ impl<'v> Side<'v> {
 }
 
 impl Guides<'_> {
-    pub(super) fn of(hints: Rc<Hints>, sides: [Side<'_>; 2], heads: [Option<usize>; 2]) -> Self {
+    pub(super) fn of(hints: Arc<Hints>, sides: [Side<'_>; 2], heads: [Option<usize>; 2]) -> Self {
         let island =
             [OLD, NEW].map(|side| heads[side].map_or(Start::Main, |node| sides[side].home(node)));
         let mut out = Guides {
@@ -187,7 +187,7 @@ impl Guides<'_> {
     }
 
     fn add(&mut self, part: Part) -> usize {
-        self.parts.push(Rc::new(part));
+        self.parts.push(Arc::new(part));
         self.parts.len() - 1
     }
 
@@ -298,9 +298,9 @@ impl<'v> Swap<'v, '_> {
     ) -> Result<(Where, Vec<Guide>), &'static str> {
         let (mut part, mut others) = (body, Vec::new());
         'inside: loop {
-            let of = Rc::clone(&self.guides.parts[part]);
+            let of = Arc::clone(&self.guides.parts[part]);
             for (k, guide) in of.guides.iter().enumerate() {
-                let hints = Rc::clone(&self.guides.hints);
+                let hints = Arc::clone(&self.guides.hints);
                 let [old, new] = &hints.moves[guide.of].named;
                 others.push(*guide);
                 if !guide.is_there(&hints) {
@@ -328,7 +328,7 @@ impl<'v> Swap<'v, '_> {
 
     /// The calls around what this hint names in the new version.
     pub(super) fn calls_behind(&mut self, guide: &Guide) -> usize {
-        let hints = Rc::clone(&self.guides.hints);
+        let hints = Arc::clone(&self.guides.hints);
         let way = &hints.moves[guide.of].named[NEW].way[guide.begins[NEW]..];
         self.calls_on(NEW, guide.calls, way)
     }
@@ -346,10 +346,10 @@ impl<'v> Swap<'v, '_> {
         if let Some(&known) = self.guides.named.get(&(part, guide)) {
             return Ok(known);
         }
-        let around = Rc::clone(&self.guides.parts[part]);
+        let around = Arc::clone(&self.guides.parts[part]);
         let guide_of = around.guides[guide];
         let sides = self.versions.each_ref().map(|of| of.side);
-        let hints = Rc::clone(&self.guides.hints);
+        let hints = Arc::clone(&self.guides.hints);
         let ways = [OLD, NEW]
             .map(|side| &hints.moves[guide_of.of].named[side].way[guide_of.begins[side]..]);
         // The hints that begin in the operator of the last call on the way.
@@ -403,8 +403,8 @@ impl<'v> Swap<'v, '_> {
         let (Where::Part(part), others) = self.leads(body, call, What::Inside)? else {
             unreachable!("only a cell is named as one")
         };
-        let around = Rc::clone(&self.guides.parts[part]);
-        let hints = Rc::clone(&self.guides.hints);
+        let around = Arc::clone(&self.guides.parts[part]);
+        let hints = Arc::clone(&self.guides.hints);
         let leads_on = |guide: &Guide| {
             let step = hints.moves[guide.of].named[OLD].way.get(guide.gone);
             step.is_some_and(|step| step.node == call)
@@ -485,7 +485,7 @@ impl<'v> Swap<'v, '_> {
         let (Where::Part(part), guides) = self.leads(body, sequence, What::Form)? else {
             unreachable!("only a cell is named as one")
         };
-        let around = Rc::clone(&self.guides.parts[part]);
+        let around = Arc::clone(&self.guides.parts[part]);
         let mut codes = [Whose::Step(step), Whose::Nothing];
         if around.codes[NEW] != Whose::Nothing {
             let versions = self.read_in(part).versions;
@@ -538,7 +538,7 @@ impl<'v> Swap<'v, '_> {
         let mut out = Vec::new();
         let mut next = Some(part);
         while let Some(part) = next {
-            let of = Rc::clone(&self.guides.parts[part]);
+            let of = Arc::clone(&self.guides.parts[part]);
             out.push(Level {
                 calls: [OLD, NEW]
                     .map(|side| self.ways[side].calls.seen_from_outside(of.calls[side])),

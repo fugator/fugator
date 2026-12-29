@@ -526,7 +526,6 @@ impl Drop for Voices {
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
-    use std::sync::Arc as Rc;
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
     use super::*;
@@ -540,7 +539,7 @@ mod tests {
 
     /// A desk on which stands what the test puts there. One whose name ends in a `!` belongs to another program.
     #[derive(Clone, Default)]
-    struct Table(Rc<RefCell<Vec<Port>>>);
+    struct Table(Arc<RefCell<Vec<Port>>>);
 
     impl Link for () {
         fn is_away(&self) -> bool {
@@ -764,7 +763,7 @@ mod tests {
 
     /// A desk with one device, which is there or not.
     #[derive(Clone)]
-    struct One(Rc<(Common<Connection>, Single, RefCell<Vec<Port>>)>);
+    struct One(Arc<(Common<Connection>, Single, RefCell<Vec<Port>>)>);
 
     impl Desk for One {
         type Link = Listener<Connection>;
@@ -784,7 +783,7 @@ mod tests {
     #[test]
     fn one_that_comes_back_is_heard_by_all() {
         let k3 = vec![port("1", "K3")];
-        let desk = One(Rc::new((
+        let desk = One(Arc::new((
             Common(Mutex::default()),
             Single::default(),
             RefCell::new(k3.clone()),

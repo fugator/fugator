@@ -8,7 +8,6 @@
 use std::any::Any;
 use std::collections::VecDeque;
 use std::fmt::{self, Debug, Formatter};
-use std::sync::Arc as Rc;
 use std::sync::Arc;
 
 use crate::Value;
@@ -268,7 +267,7 @@ impl Placed {
 
     /// Its texels; as they came for a device that reads them so.
     fn data(self: &Arc<Placed>, as_it_came: bool) -> Data {
-        let away = |channel| Data::Away(Rc::new(Away::new(Rc::new(channel))));
+        let away = |channel| Data::Away(Arc::new(Away::new(Arc::new(channel))));
         let channels = match as_it_came {
             true => Channel::all_of(self).map(away),
             false => self.channels().map(Data::Float),
@@ -507,11 +506,11 @@ impl OnARaster {
             Some(Shown::Picture(number, inside)) => inside.placed(*number, self.onto),
             Some(Shown::Grey(number, of)) => {
                 let texels = texels(size, grey(*number, *of, size, fit).map(Data::Float));
-                return Raster::new(Extent::of(&size), Rc::new(texels));
+                return Raster::new(Extent::of(&size), Arc::new(texels));
             }
         };
         let placed = placed.unwrap_or_else(|| Arc::new(Placed::transparent(size)));
-        Raster::new(Extent::of(&size), Rc::new(placed.data(as_it_came)))
+        Raster::new(Extent::of(&size), Arc::new(placed.data(as_it_came)))
     }
 }
 
@@ -708,14 +707,14 @@ impl Medium {
 
     /// The texels of the raster for which it stands, as they came for a device that reads them so; none where nobody has
     /// delivered it.
-    pub(crate) fn texels(&self, as_it_came: bool) -> Option<Rc<Data>> {
+    pub(crate) fn texels(&self, as_it_came: bool) -> Option<Arc<Data>> {
         let inside = self.inside.as_ref().filter(|_| self.is_seen())?;
         let onto = Onto {
             size: self.size,
             fit: Fit::Cover,
         };
         let picture = inside.placed(1, onto)?;
-        Some(Rc::new(picture.data(as_it_came)))
+        Some(Arc::new(picture.data(as_it_came)))
     }
 
     /// How many numbers of 32 bits have room where the texels lie that a camera has delivered.

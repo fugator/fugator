@@ -4,7 +4,7 @@
 //! and so is one that begins anew with `:resize :reset`.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::sync::Arc as Rc;
+use std::sync::Arc;
 
 use super::fleeting::{Firm, Of};
 use super::{Key, NEW, OLD, Pair, Side, Swap, active};
@@ -33,7 +33,7 @@ struct Changed<'v> {
     fields: &'v str,
     lane: usize,
     raster: Raster,
-    sizes: Rc<Begun>,
+    sizes: Arc<Begun>,
 }
 
 /// What a swap has found of the sizes of rasters.
@@ -89,7 +89,7 @@ impl<'v> Swap<'v, '_> {
         if self.looks || !column.data.any_within(&lanes, None, &[], &is_one) {
             return Ok(());
         }
-        let versions = Rc::clone(&self.plain.versions);
+        let versions = Arc::clone(&self.plain.versions);
         let begins = [OLD, NEW].map(|side| beginnings(versions[side].side, of[side]));
         let mut sizes: [BTreeMap<&str, Begun>; 2] = Default::default();
         let mut now = Vec::new();
@@ -108,9 +108,9 @@ impl<'v> Swap<'v, '_> {
         let before: Vec<(&str, &Begun)> = sizes[OLD].iter().map(|(&path, of)| (path, of)).collect();
         let before = sizes[NEW].keys().map(|&fields| {
             let begun = beside(&column.data, fields, &before);
-            (fields, Rc::new(begun))
+            (fields, Arc::new(begun))
         });
-        let before: BTreeMap<&str, Rc<Begun>> = before.collect();
+        let before: BTreeMap<&str, Arc<Begun>> = before.collect();
         let mut changed = Vec::new();
         for (&fields, now) in &sizes[NEW] {
             let (_, lying) = column.data.way_behind(fields_of(fields));
@@ -122,19 +122,19 @@ impl<'v> Swap<'v, '_> {
                     let waits = self.whole.unread.get(&at[OLD]).into_iter().flatten();
                     let waits = waits.filter(|of| of.lane == lane && of.raster.is(&raster));
                     let is_read = sizes[OLD].contains_key(fields);
-                    let mut earlier: Vec<(Rc<str>, Begun)> = Vec::new();
+                    let mut earlier: Vec<(Arc<str>, Begun)> = Vec::new();
                     for of in waits.filter(|of| *of.fields == *fields || !is_read) {
                         let texts = of.sizes.texts.iter();
                         let texts = texts.map(|text| self.codes.of_a_lasting(text));
                         let begun = texts.map(|code| (code, of.sizes.one)).collect();
-                        earlier.push((Rc::clone(&of.fields), begun));
+                        earlier.push((Arc::clone(&of.fields), begun));
                     }
                     let earlier: Vec<(&str, &Begun)> =
                         earlier.iter().map(|(path, of)| (&**path, of)).collect();
                     let waited = beside(&column.data, fields, &earlier);
                     let sizes = match waited.is_empty() {
-                        true => Rc::clone(&before[fields]),
-                        false => Rc::new(waited),
+                        true => Arc::clone(&before[fields]),
+                        false => Arc::new(waited),
                     };
                     if !sizes.keys().eq(now.keys()) {
                         let sizes_told = sizes.values().chain(now.values()).all(Option::is_some);
@@ -194,7 +194,7 @@ impl<'v> Swap<'v, '_> {
         fields: &str,
         calls: [usize; 2],
     ) -> bool {
-        let versions = Rc::clone(&self.versions);
+        let versions = Arc::clone(&self.versions);
         let [old, new] = [OLD, NEW].map(|side| {
             let of = begins[side].iter().filter(|begin| begin.fields == fields);
             let codes = of.map(|begin| {
@@ -224,15 +224,15 @@ impl<'v> Swap<'v, '_> {
             false => self.codes.lasting(codes.into_iter()),
         };
         self.to.resized = changed.iter().map(|&(at, _)| at).collect();
-        let mut told: HashMap<*const Begun, Rc<Sizes>> = HashMap::new();
+        let mut told: HashMap<*const Begun, Arc<Sizes>> = HashMap::new();
         for (at, of) in changed {
-            let sizes = told.entry(Rc::as_ptr(&of.sizes)).or_insert_with(|| {
+            let sizes = told.entry(Arc::as_ptr(&of.sizes)).or_insert_with(|| {
                 let one = match of.sizes.values().collect::<Vec<_>>()[..] {
                     [&one] => one,
                     _ => None,
                 };
                 let texts = of.sizes.keys().map(|code| texts[code].clone());
-                Rc::new(Sizes {
+                Arc::new(Sizes {
                     texts: texts.collect(),
                     one,
                 })
@@ -241,7 +241,7 @@ impl<'v> Swap<'v, '_> {
                 fields: of.fields.into(),
                 lane: of.lane,
                 raster: of.raster.identity(),
-                sizes: Rc::clone(sizes),
+                sizes: Arc::clone(sizes),
                 anew: None,
             };
             self.to.unread.entry(at).or_default().push(unread);
@@ -273,7 +273,7 @@ fn beside(value: &Data, fields: &str, all: &[(&str, &Begun)]) -> Begun {
 /// sure comes before what is not told (SWAP-59).
 fn loses(
     begins: &[(&str, Option<Extent>, Shown)],
-    before: &BTreeMap<&str, Rc<Begun>>,
+    before: &BTreeMap<&str, Arc<Begun>>,
     changed: &[&Changed<'_>],
 ) -> Loses {
     let mut out = Loses::Nothing;

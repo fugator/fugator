@@ -3,7 +3,7 @@
 //! it, and neither does a literal that only gives a value (SWAP-61).
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc as Rc;
+use std::sync::Arc;
 
 use super::alike::STRUCTURE;
 use super::fleeting::{Light, Lying, Of};
@@ -48,7 +48,7 @@ impl Written {
 
 /// The expression of a cell as its content counts: its code with a gap for each literal and one word for its own name,
 /// and the literals.
-type Seen = (u32, Rc<[usize]>);
+type Seen = (u32, Arc<[usize]>);
 
 /// The `for-each` in whose elements this node stands and the steps of sequences in which it does, from outside in.
 pub(super) fn stands_in(side: Side<'_>, node: usize) -> Vec<(usize, Into)> {

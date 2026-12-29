@@ -56,7 +56,6 @@ use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::{Range, RangeInclusive};
-use std::sync::Arc as Rc;
 use std::sync::Arc;
 
 use super::cells::{Automaton, Cells, Fading, Key, Standing, is_new};
@@ -222,9 +221,9 @@ struct Undone {
 struct Swap<'v, 'c> {
     codes: &'c mut Codes,
     /// The two versions as they are compared in the pair that is looked at.
-    versions: Rc<[Version<'v>; 2]>,
+    versions: Arc<[Version<'v>; 2]>,
     /// The operators of each in whose code a hint names something for some of their instances only.
-    apart: Rc<[Vec<usize>; 2]>,
+    apart: Arc<[Vec<usize>; 2]>,
     /// The two versions as they are written.
     plain: Reads<'v>,
     guides: Guides<'v>,
@@ -424,7 +423,7 @@ impl<'v, 't> VersionOf<'v, 't> {
             sure: OnceCell::new(),
         };
         VersionOf {
-            told: Rc::new(told),
+            told: Arc::new(told),
             code,
             left: None,
             number: 0,
@@ -473,7 +472,7 @@ impl<'v> Version<'v> {
     /// told, too. That code has this number.
     fn told_as(&self, codes: &mut Codes, words: &HashMap<usize, String>, number: usize) -> Self {
         VersionOf {
-            told: Rc::clone(&self.told),
+            told: Arc::clone(&self.told),
             code: self.code_with(codes, words),
             left: None,
             number,
@@ -562,7 +561,7 @@ pub(crate) fn carried<'v, 't: 'v>(
     roots: [Roots<'v>; 2],
     from: &Cells,
     exact: bool,
-    hints: &Rc<Hints>,
+    hints: &Arc<Hints>,
     ahead: &mut Ahead<'t>,
 ) -> Result<Carried, &'static str> {
     let texts = ahead.texts(sides);
@@ -630,7 +629,7 @@ struct Between<'a, 'v> {
     roots: [Roots<'v>; 2],
     /// Whether it is one with `:replicate :exact`.
     exact: bool,
-    hints: &'a Rc<Hints>,
+    hints: &'a Arc<Hints>,
 }
 
 /// What a swap has taken over.
@@ -693,18 +692,18 @@ impl<'v, 'c> Swap<'v, 'c> {
             exact,
             hints,
         } = between;
-        let versions = Rc::new(texts.versions(sides));
+        let versions = Arc::new(texts.versions(sides));
         let plain = Reads {
-            versions: Rc::clone(&versions),
-            apart: Rc::default(),
+            versions: Arc::clone(&versions),
+            apart: Arc::default(),
         };
         let bindings = sides[OLD].scoped.bindings.iter().enumerate();
         let mut swap = Swap {
             codes: &mut texts.codes,
             versions,
-            apart: Rc::clone(&plain.apart),
+            apart: Arc::clone(&plain.apart),
             plain,
-            guides: Guides::of(Rc::clone(hints), sides, roots.map(|of| of.head)),
+            guides: Guides::of(Arc::clone(hints), sides, roots.map(|of| of.head)),
             roots,
             whole,
             from,
@@ -832,7 +831,7 @@ impl<'v, 'c> Swap<'v, 'c> {
             guide::NONE => Led::default(),
             _ => self.led(side, code, context),
         };
-        let versions = Rc::clone(&self.versions);
+        let versions = Arc::clone(&self.versions);
         let walker = versions[side].walker(code, self.branches, led);
         let body = match code {
             Whose::Named(of) => {
@@ -963,7 +962,7 @@ impl<'v, 'c> Swap<'v, 'c> {
             if self.versions[OLD].held.contains(&leaf) != is_held {
                 continue;
             }
-            let versions = Rc::clone(&self.versions);
+            let versions = Arc::clone(&self.versions);
             let old = &versions[OLD];
             if !column.active.contains(&true) || !old.cells.contains(&k) {
                 continue;
@@ -1175,7 +1174,7 @@ impl<'v, 'c> Swap<'v, 'c> {
         // `Timeline`, whatever that is now (LINE-21, LINE-26).
         if let (Role::Look { .. } | Role::Reads(_), Some(column)) = (&here.roles[node], column) {
             let at = self.moved(key, at);
-            self.to.values.insert(at, Rc::clone(column));
+            self.to.values.insert(at, Arc::clone(column));
             return Ok(true);
         }
         if let Role::Fade { value: old, .. } = here.roles[node] {
@@ -1515,7 +1514,7 @@ impl<'v, 'c> Swap<'v, 'c> {
             return Ok(());
         }
         let cells = self.from;
-        let versions = Rc::clone(&self.versions);
+        let versions = Arc::clone(&self.versions);
         let old = &versions[OLD];
         let (from, step) = (pair.instances[OLD], self.step_of(pair));
         let mut asked = Vec::new();
@@ -1577,7 +1576,7 @@ impl<'v, 'c> Swap<'v, 'c> {
 
     /// The pair of the two expressions that a hint names, for what an instance of the old version holds in its one.
     fn goes_away(&mut self, of: &Away) -> Result<Pair, &'static str> {
-        let part = Rc::clone(&self.guides.parts[of.parts[1]]);
+        let part = Arc::clone(&self.guides.parts[of.parts[1]]);
         let Whose::Named(k) = part.codes[NEW] else {
             unreachable!("a hint leads there")
         };
@@ -1751,7 +1750,7 @@ impl<'v, 'c> Swap<'v, 'c> {
                 .filter(|[(_, leaf), _]| names.contains(leaf))
                 .map(|&[(_, leaf), (_, there)]| [leaf, there])
                 .collect();
-            let versions = Rc::clone(&self.versions);
+            let versions = Arc::clone(&self.versions);
             let both = Both::new(versions.each_ref(), [sequence, other]);
             for (step, _) in &held {
                 let codes = match versions[OLD].steps.contains(step) {

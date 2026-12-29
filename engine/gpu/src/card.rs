@@ -5,7 +5,6 @@ use std::any::Any;
 use std::collections::VecDeque;
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
-use std::sync::Arc as Rc;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use fugator::Texels;
@@ -370,7 +369,7 @@ pub(crate) fn texels_of(lanes: Lanes) -> Texels {
 /// Texels that lie on the device: some of the words that a pass gave.
 #[derive(Debug)]
 pub(crate) struct OnTheCard {
-    pub(crate) result: Rc<Lent>,
+    pub(crate) result: Arc<Lent>,
     pub(crate) first: usize,
     pub(crate) len: usize,
     pub(crate) kind: Kind,

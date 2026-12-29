@@ -5,7 +5,6 @@
 //! their list as `retain` does ([`super::retain`]).
 
 use std::collections::HashSet;
-use std::sync::Arc as Rc;
 use std::sync::Arc;
 
 use super::cells::{Entry, Key, Retained};
@@ -434,11 +433,11 @@ impl Walk<'_, '_, '_> {
             given.push((begin, depth));
             begin += depth;
         }
-        let of = Rc::new(joined(&pieces, value));
+        let of = Arc::new(joined(&pieces, value));
         let lists = |spans| {
             Data::List(Lists {
                 spans,
-                of: Rc::clone(&of),
+                of: Arc::clone(&of),
             })
         };
         Ok((lists(given), lists(kept)))

@@ -10,7 +10,6 @@
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::ops::Deref;
-use std::sync::Arc as Rc;
 use std::sync::Arc;
 
 use super::alike::{self, Pairs, Unnamed};
@@ -81,7 +80,7 @@ fn cells(side: Side<'_>, held: &HashSet<usize>) -> HashSet<usize> {
 /// One version of a swap, with its code as one body of it is compared with another (SWAP-46).
 #[derive(Clone)]
 pub(super) struct VersionOf<'v, 't> {
-    pub(super) told: Rc<Told<'v, 't>>,
+    pub(super) told: Arc<Told<'v, 't>>,
     pub(super) code: Arc<Code>,
     /// Its code for the calls that are left when those of what wandered are found, where that is another one (SWAP-71).
     pub(super) left: Option<Arc<Code>>,

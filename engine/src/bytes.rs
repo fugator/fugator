@@ -6,7 +6,6 @@
 
 use std::any::{Any, TypeId};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::sync::Arc as Rc;
 use std::sync::Arc;
 
 use crate::civil::Civil;
@@ -253,13 +252,13 @@ fn takes_text<'b>(from: &mut In<'b>) -> Option<&'b str> {
     std::str::from_utf8(from.bytes(many)?).ok()
 }
 
-impl InBytes for Rc<str> {
+impl InBytes for Arc<str> {
     fn puts(&self, out: &mut Out) -> Puts {
         puts_text(self, out)
     }
 
-    fn takes(from: &mut In<'_>) -> Option<Rc<str>> {
-        takes_text(from).map(Rc::from)
+    fn takes(from: &mut In<'_>) -> Option<Arc<str>> {
+        takes_text(from).map(Arc::from)
     }
 }
 
@@ -285,24 +284,24 @@ impl<T: InBytes> InBytes for Vec<T> {
 }
 
 /// Several can have the same one.
-impl<T: InBytes + 'static> InBytes for Rc<[T]> {
+impl<T: InBytes + 'static> InBytes for Arc<[T]> {
     fn puts(&self, out: &mut Out) -> Puts {
-        out.once(Rc::as_ptr(self), |out| puts_all(self, out))
+        out.once(Arc::as_ptr(self), |out| puts_all(self, out))
     }
 
-    fn takes(from: &mut In<'_>) -> Option<Rc<[T]>> {
-        from.once(|from| Vec::takes(from).map(Rc::from))
+    fn takes(from: &mut In<'_>) -> Option<Arc<[T]>> {
+        from.once(|from| Vec::takes(from).map(Arc::from))
     }
 }
 
 /// Several can have the same one.
-impl<T: InBytes + 'static> InBytes for Rc<T> {
+impl<T: InBytes + 'static> InBytes for Arc<T> {
     fn puts(&self, out: &mut Out) -> Puts {
-        out.once(Rc::as_ptr(self), |out| T::puts(self, out))
+        out.once(Arc::as_ptr(self), |out| T::puts(self, out))
     }
 
-    fn takes(from: &mut In<'_>) -> Option<Rc<T>> {
-        from.once(|from| T::takes(from).map(Rc::new))
+    fn takes(from: &mut In<'_>) -> Option<Arc<T>> {
+        from.once(|from| T::takes(from).map(Arc::new))
     }
 }
 

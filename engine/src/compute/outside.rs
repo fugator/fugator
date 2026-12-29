@@ -11,7 +11,6 @@
 //! What a `prev` in the delegate gives is its start value in the first tick and what it looks back at
 //! from then on (PREV-06). These are two expressions, so such a delegate has two kernels.
 
-use std::sync::Arc as Rc;
 use std::sync::Arc;
 
 use super::held::{Held, What, number_of};
@@ -88,12 +87,12 @@ pub(super) enum Shape {
         begins: usize,
         lengths: usize,
         most: usize,
-        of: Rc<Shape>,
+        of: Arc<Shape>,
     },
     /// Rasters: which of these it is.
-    Raster(usize, Rc<[Held]>),
+    Raster(usize, Arc<[Held]>),
     /// One that stands for what is not there yet: whatever is read of it takes this mark.
-    Late(usize, Rc<Shape>),
+    Late(usize, Arc<Shape>),
     /// What no kernel reads, such as a text.
     Unread,
 }
@@ -125,23 +124,23 @@ fn every_case(names: &Arc<Names>, numbers: usize) -> Shape {
 /// one for each part of a texel.
 pub(super) struct Image {
     pub(super) raster: Raster,
-    pub(super) shape: Rc<Shape>,
+    pub(super) shape: Arc<Shape>,
 }
 
 impl Walk<'_, '_, '_> {
     /// The number of a stranger: they come behind the nodes of the text.
-    fn stranger(&self, word: &Rc<str>) -> usize {
+    fn stranger(&self, word: &Arc<str>) -> usize {
         let mut strangers = self.strangers.borrow_mut();
         let known = strangers.iter().position(|stranger| stranger == word);
         let place = known.unwrap_or_else(|| {
-            strangers.push(Rc::clone(word));
+            strangers.push(Arc::clone(word));
             strangers.len() - 1
         });
         self.tree.nodes().len() + place
     }
 
     /// The strangers that are known by now, each with its number.
-    pub(super) fn strangers(&self) -> Vec<(usize, Rc<str>)> {
+    pub(super) fn strangers(&self) -> Vec<(usize, Arc<str>)> {
         let strangers = self.strangers.borrow();
         let first = self.tree.nodes().len();
         (first..).zip(strangers.iter().cloned()).collect()
@@ -268,7 +267,12 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 Some((self.row(Data::Int(places.into()))?, is_on_the_gpu))
             }
         };
-        Ok(loops::list_from_outside(Rc::new(shape), None, pool, length))
+        Ok(loops::list_from_outside(
+            Arc::new(shape),
+            None,
+            pool,
+            length,
+        ))
     }
 
     /// The shape of these elements of a list, one in each lane, which are of this type.
@@ -339,7 +343,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     begins: self.numbers(&begins)?,
                     lengths: self.numbers(&lengths)?,
                     most: self.number(&most)?,
-                    of: Rc::new(of),
+                    of: Arc::new(of),
                 }
             }
             Data::Raster(rasters) => {
@@ -374,7 +378,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
     /// One more raster from outside whose texels a kernel reads part by part, and its number. The same one has another
     /// number wherever it is read again, so that the kernel stays the same when two of them become one.
     pub(super) fn image(&mut self, raster: Raster) -> Result<usize, &'static str> {
-        let shape = Rc::new(self.shape_of_a_raster(&raster)?);
+        let shape = Arc::new(self.shape_of_a_raster(&raster)?);
         self.images.push(Image { raster, shape });
         Ok(self.images.len() - 1)
     }
@@ -404,7 +408,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     .ok_or(NO_KERNEL)?;
                 self.more_copied(cases.len())?;
                 let numbers = numbers_of(cases);
-                let numbers = self.raster(Raster::new(raster.size, Rc::new(numbers)));
+                let numbers = self.raster(Raster::new(raster.size, Arc::new(numbers)));
                 every_case(names, numbers)
             }
         })
@@ -413,7 +417,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
     /// The raster of one row with these texels.
     pub(super) fn row(&mut self, texels: Data) -> Result<usize, &'static str> {
         let sides = [u32::try_from(texels.len()).map_err(|_| STEPS)?, 1];
-        Ok(self.raster(Raster::new(Extent::of(&sides), Rc::new(texels))))
+        Ok(self.raster(Raster::new(Extent::of(&sides), Arc::new(texels))))
     }
 
     /// The element of this shape at this place, which a list has or not.
@@ -471,7 +475,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 let length = read(self, *lengths)?;
                 let length = self.at_most(length, Some(*most))?;
                 Ok(loops::list_from_outside(
-                    Rc::clone(of),
+                    Arc::clone(of),
                     Some(begin),
                     None,
                     length,
@@ -494,7 +498,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         let Image { raster, shape } = &self.images[image];
         self.images.push(Image {
             raster: raster.clone(),
-            shape: Rc::new(Shape::Late(mark, Rc::clone(shape))),
+            shape: Arc::new(Shape::Late(mark, Arc::clone(shape))),
         });
         self.images.len() - 1
     }
@@ -605,8 +609,8 @@ impl<'t> Builder<'_, 't, '_, '_> {
             Declared::ShowTime => Data::ShowTime(vec![0]),
             // The CPU computes with it; there is no `cycle` over a length of 0.
             Declared::Duration => Data::Duration(vec![1]),
-            Declared::Audio => Data::Audio(vec![Rc::new([])]),
-            Declared::Layout => Data::Layout(vec![Rc::new(Layout::empty())]),
+            Declared::Audio => Data::Audio(vec![Arc::new([])]),
+            Declared::Layout => Data::Layout(vec![Arc::new(Layout::empty())]),
             &Declared::ToWrite { is_a_picture } => {
                 let content = match is_a_picture {
                     true => Value::Raster {
@@ -615,9 +619,9 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     },
                     false => Value::String(String::new()),
                 };
-                Data::ToWrite(vec![Rc::new((String::new(), content))])
+                Data::ToWrite(vec![Arc::new((String::new(), content))])
             }
-            Declared::OscMessage => Data::OscMessage(vec![Rc::new((String::new(), Vec::new()))]),
+            Declared::OscMessage => Data::OscMessage(vec![Arc::new((String::new(), Vec::new()))]),
             Declared::Civil(of) => Data::Civil(*of, vec![0]),
             Declared::Id | Declared::StrokeId => Data::Id(vec![Id::new(None, Vec::new())]),
             Declared::Keyword => {
@@ -630,7 +634,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             Declared::List(element) => match self.anything(element, depth + 1)? {
                 Some(of) => Data::List(Lists {
                     spans: vec![(0, 0)],
-                    of: Rc::new(of),
+                    of: Arc::new(of),
                 }),
                 None => return Ok(None),
             },
@@ -681,7 +685,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 };
                 match self.anything(of, depth + 1)? {
                     Some(texel) => {
-                        Data::Raster(vec![Raster::new(Extent::of(sides), Rc::new(texel))])
+                        Data::Raster(vec![Raster::new(Extent::of(sides), Arc::new(texel))])
                     }
                     None => return Ok(None),
                 }
@@ -707,13 +711,13 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     _ => 2,
                 };
                 let size = Extent::of(&vec![1; directions]);
-                texel.map(|texel| Data::Raster(vec![Raster::new(size, Rc::new(texel))]))
+                texel.map(|texel| Data::Raster(vec![Raster::new(size, Arc::new(texel))]))
             }
             Type::Of(of) => self.anything(of, 0)?,
             Type::Vector(of) => Some(any_vector(of)),
             Type::Vectors(of) => Some(Data::List(Lists {
                 spans: vec![(0, 0)],
-                of: Rc::new(any_vector(of)),
+                of: Arc::new(any_vector(of)),
             })),
         })
     }

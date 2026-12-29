@@ -9,7 +9,6 @@
 
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::sync::Arc as Rc;
 use std::sync::Arc;
 
 use super::types::{BOOL, FLOAT, INT, Name, Type, Types};
@@ -59,7 +58,7 @@ struct First {
     counts: Counts,
     outputs: Vec<Option<Declared>>,
     /// The outputs of `main` whose type their readers say too.
-    open: Option<Rc<HashSet<usize>>>,
+    open: Option<Arc<HashSet<usize>>>,
 }
 
 fn first(tree: &Tree<'_>, scoped: &Scoped) -> First {
@@ -182,7 +181,7 @@ fn with_what_is_sent<'t, 'a>(
     unseen: &BTreeSet<usize>,
     merged: bool,
     first: Vec<Option<Declared>>,
-    open: Option<Rc<HashSet<usize>>>,
+    open: Option<Arc<HashSet<usize>>>,
 ) -> Checker<'t, 'a> {
     let only = |mut outputs: Vec<Option<Declared>>| {
         for (k, of) in outputs.iter_mut().enumerate() {
@@ -196,7 +195,7 @@ fn with_what_is_sent<'t, 'a>(
             outputs: given.clone(),
             merged,
         };
-        let known = Some(Rc::new(known));
+        let known = Some(Arc::new(known));
         let checker = Checker {
             open_outputs: open.clone(),
             ..Checker::new(tree, scoped, known, Types::new(), HashMap::new())
@@ -218,7 +217,7 @@ pub(crate) fn takes_from_main(
     output: usize,
     message: &Declared,
 ) -> bool {
-    let look = |known: Option<Rc<Known>>| {
+    let look = |known: Option<Arc<Known>>| {
         let mut checker = Checker::typed(tree, scoped, known);
         checker.finish();
         let counts = checker.what_counts();
@@ -231,7 +230,7 @@ pub(crate) fn takes_from_main(
         outputs,
         merged: false,
     };
-    let (_, with_it) = look(Some(Rc::new(known)));
+    let (_, with_it) = look(Some(Arc::new(known)));
     first.takes_what_is_sent(output, message) && !with_it.say_more_than(&before)
 }
 

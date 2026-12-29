@@ -14,7 +14,6 @@
 //! ([`Runs`]).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::sync::Arc as Rc;
 use std::sync::Arc;
 
 use crate::check::Ways;
@@ -112,7 +111,7 @@ pub(crate) struct Runs<'s, 'a> {
     /// For each node the innermost function around it.
     around: Vec<Option<usize>>,
     /// Where the names of methods lead.
-    ways: Rc<Ways>,
+    ways: Arc<Ways>,
     /// The functions that compute on the top level, too, each with the calls that lead there ([`Ways`]).
     on_top: HashSet<Run>,
 }
@@ -130,7 +129,7 @@ impl<'s, 'a> Runs<'s, 'a> {
         tree: &'s Tree<'a>,
         scoped: &'s Scoped,
         meant: Arc<Meant>,
-        ways: Rc<Ways>,
+        ways: Arc<Ways>,
         lifted: HashSet<usize>,
         mut written: Vec<bool>,
     ) -> Result<Runs<'s, 'a>, &'static str> {

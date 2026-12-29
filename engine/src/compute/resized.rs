@@ -3,7 +3,7 @@
 //! `:resize` names it (RASTER-71, RASTER-72). An operator with state that goes on from such a raster goes on in the size
 //! of what it is given. What a tick of the new version computes keeps its size.
 
-use std::sync::Arc as Rc;
+use std::sync::Arc;
 
 use super::Walk;
 use super::blocks::middle;
@@ -25,10 +25,10 @@ use crate::stateful::Stateful;
 #[derive(Clone, Debug)]
 pub(super) struct Unread {
     /// The field path behind which a `prev` reads it.
-    pub(super) fields: Rc<str>,
+    pub(super) fields: Arc<str>,
     pub(super) lane: usize,
     pub(super) raster: Identity,
-    pub(super) sizes: Rc<Sizes>,
+    pub(super) sizes: Arc<Sizes>,
     /// What it became when it was read last, in this size: it stays in its cell as long as nothing takes its place.
     pub(super) anew: Option<(Extent, How, Raster)>,
 }
@@ -112,7 +112,7 @@ fn with_others_in_lists(data: &Data, waits: &dyn Fn(&Raster) -> bool) -> Option<
         Data::List(lists) => with_others_in_lists(&lists.of, waits).map(|of| {
             Data::List(Lists {
                 spans: lists.spans.clone(),
-                of: Rc::new(of),
+                of: Arc::new(of),
             })
         }),
         _ => None,
@@ -241,7 +241,7 @@ impl Walk<'_, '_, '_> {
             .get(&prev)
             .and_then(|&how| self.keyword_at(how));
         let written = written.map_or(How::Filtered, How::of);
-        let whole = Rc::clone(&self.cells.values[at]);
+        let whole = Arc::clone(&self.cells.values[at]);
         let (_, lying) = whole.data.way_behind(fields_of(path));
         let mut others = vec![None; active.len()];
         for lane in (0..active.len()).filter(|&lane| waits[lane]) {
@@ -314,7 +314,7 @@ impl Walk<'_, '_, '_> {
         others.resize(self.cells.values[&at].active.len(), None);
         let anew = self.anew(with_these(&held, &others));
         let cell = self.cells.values.get_mut(&at).expect("it holds one");
-        let cell = Rc::make_mut(cell);
+        let cell = Arc::make_mut(cell);
         cell.data = anew;
         Ok(())
     }
@@ -354,7 +354,7 @@ impl Walk<'_, '_, '_> {
         if elements.iter().any(Option::is_some) {
             held.data = Data::List(Lists {
                 spans: lists.spans.clone(),
-                of: Rc::new(with_these(&lists.of, &elements)),
+                of: Arc::new(with_these(&lists.of, &elements)),
             });
         }
         Ok(())
@@ -451,7 +451,7 @@ impl Walk<'_, '_, '_> {
 fn in_a_cell(raster: &Raster, size: Extent, how: How) -> Raster {
     let anew = convert(raster, size, how);
     match lies_never(raster.texels()) {
-        true => Raster::new(size, Rc::new(as_the_first(anew.texels().clone()))),
+        true => Raster::new(size, Arc::new(as_the_first(anew.texels().clone()))),
         false => anew,
     }
 }

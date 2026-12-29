@@ -1,7 +1,6 @@
 //! The GPU as the device of a command, which says on standard error what becomes of it.
 
 use std::any::Any;
-use std::sync::Arc as Rc;
 use std::sync::Arc;
 
 use fugator::Texels;
@@ -52,10 +51,10 @@ impl Teller {
         for of in texels {
             if let Computed::There(there) = of {
                 let there = ToldThere {
-                    there: Rc::clone(there),
+                    there: Arc::clone(there),
                     teller: self.clone(),
                 };
-                *of = Computed::There(Rc::new(there));
+                *of = Computed::There(Arc::new(there));
             }
         }
     }
@@ -114,7 +113,7 @@ impl Device for Told {
 /// Texels on such a GPU.
 #[derive(Debug)]
 struct ToldThere {
-    there: Rc<dyn There>,
+    there: Arc<dyn There>,
     teller: Teller,
 }
 

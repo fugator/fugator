@@ -1,8 +1,6 @@
 //! What a tick reads of the pictures, films, sounds and fonts of a program (`87-files`), and what it makes for a
 //! `Folder`.
 
-use std::sync::Arc as Rc;
-
 use std::sync::Arc;
 
 use super::cells::Key;
@@ -112,8 +110,8 @@ pub(super) fn stereo(active: &Mask, sample: impl Fn(usize) -> [f32; 2]) -> Colum
 }
 
 /// No voices in so many lanes.
-pub(super) fn silence(lanes: usize) -> Vec<Rc<[Voice]>> {
-    (0..lanes).map(|_| Rc::default()).collect()
+pub(super) fn silence(lanes: usize) -> Vec<Arc<[Voice]>> {
+    (0..lanes).map(|_| Arc::default()).collect()
 }
 
 impl<'t> Walk<'t, '_, '_> {
@@ -449,10 +447,10 @@ impl<'t> Walk<'t, '_, '_> {
         };
         let [name, content] = [name, content].map(|k| self.computed((instance, k)));
         content.data.bring_in(&active)?;
-        let made = |lane: usize| -> Rc<(String, Value)> {
+        let made = |lane: usize| -> Arc<(String, Value)> {
             match name.value(lane) {
-                Value::String(name) if active[lane] => Rc::new((name, content.value(lane))),
-                _ => Rc::new((String::new(), Value::Unit)),
+                Value::String(name) if active[lane] => Arc::new((name, content.value(lane))),
+                _ => Arc::new((String::new(), Value::Unit)),
             }
         };
         let made = (0..active.len()).map(made).collect();
@@ -468,7 +466,7 @@ impl<'t> Walk<'t, '_, '_> {
         active: Mask,
     ) -> Result<Column, &'static str> {
         let args: Vec<&Column> = args.iter().map(|&k| self.computed((instance, k))).collect();
-        let made = |lane: usize| -> Rc<(String, Vec<Value>)> {
+        let made = |lane: usize| -> Arc<(String, Vec<Value>)> {
             let (mut address, mut arguments) = (String::new(), Vec::new());
             if active[lane] {
                 let mut values = args.iter().map(|of| of.value(lane));
@@ -482,7 +480,7 @@ impl<'t> Walk<'t, '_, '_> {
                     }
                 }
             }
-            Rc::new((address, arguments))
+            Arc::new((address, arguments))
         };
         let made = (0..active.len()).map(made).collect();
         Ok(Column::new(Data::OscMessage(made), active))

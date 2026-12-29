@@ -19,7 +19,6 @@
 
 use std::collections::BTreeMap;
 use std::ops::Range;
-use std::sync::Arc as Rc;
 use std::sync::Arc;
 
 use super::cells::Key;
@@ -163,7 +162,7 @@ pub(super) enum Slower {
 #[derive(Clone)]
 pub(super) struct Callee {
     pub(super) base: usize,
-    pub(super) types: Rc<Types>,
+    pub(super) types: Arc<Types>,
     pub(super) around: Around,
     pub(super) entered: Entered,
     pub(super) slower: Option<Slower>,
@@ -184,7 +183,7 @@ pub(super) enum Caller {
 pub(super) struct Body {
     /// The nodes of its code.
     pub(super) code: Range<usize>,
-    types: Rc<Types>,
+    types: Arc<Types>,
     pub(super) around: Around,
     pub(super) entered: Entered,
     pub(super) slower: Option<Slower>,
@@ -349,7 +348,7 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
         let slower = self.slower(at.0, at.1);
         let callee = Callee {
             base,
-            types: Rc::new(types),
+            types: Arc::new(types),
             // It captures nothing, and without state it reads no other context (GPU-31).
             around: Around::Outside(TOP, 0),
             entered: Entered::Inside,
@@ -388,7 +387,7 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
             // Nothing stands in this body but the loop.
             builder.bodies.push(Body {
                 code: node..node,
-                types: Rc::default(),
+                types: Arc::default(),
                 around: Around::Outside(instance, lane),
                 entered: Entered::Inside,
                 slower: None,
@@ -429,7 +428,7 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
         let context = [callee.branch, callee.reader];
         Ok(Callee {
             base: callee.base,
-            types: Rc::new(callee.types),
+            types: Arc::new(callee.types),
             around: Around::Outside(of.origin.instance, of.lane),
             entered: Entered::Outside(context.map(|of| of.map(|(key, lanes)| (key, lanes[0])))),
             slower: (callee.slower).map(|(key, lanes)| Slower::Outside(key, lanes[0])),
@@ -617,7 +616,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         match &column.data {
             Data::Raster(rasters) => {
                 let image = self.image(rasters[lane].clone())?;
-                let shape = Rc::clone(&self.images[image].shape);
+                let shape = Arc::clone(&self.images[image].shape);
                 self.at_the_place(&shape)
             }
             data => self.held_outside(data, lane, Type::Unknown),
@@ -766,7 +765,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             _ => return Err(NO_KERNEL),
         };
         let texel = self.over_a_raster(raster, &mut |builder, image| {
-            let shape = Rc::clone(&builder.images[image].shape);
+            let shape = Arc::clone(&builder.images[image].shape);
             builder.read_at(&shape, &place_of, how)
         })?;
         self.with(texel, raster.step.into_iter().chain(place.step))
@@ -1739,7 +1738,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
     ) -> Result<usize, &'static str> {
         let of = Callee {
             base: node,
-            types: Rc::default(),
+            types: Arc::default(),
             around: Around::Body(body),
             entered: self.bodies[body].entered,
             slower: self.slower((body, node)),
@@ -1850,7 +1849,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         let is_a_name = matches!(self.walk.scoped.roles[node], Role::Bare { .. });
         Callee {
             base,
-            types: Rc::new(types),
+            types: Arc::new(types),
             around: Around::Body(body),
             entered: self.context(body, branch, reader),
             slower: self.slower(at),

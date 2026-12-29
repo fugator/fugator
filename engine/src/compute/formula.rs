@@ -5,7 +5,7 @@
 //!
 //! What it finds out of a node, it keeps for the next ticks, and so it does the value of a literal.
 
-use std::sync::Arc as Rc;
+use std::sync::Arc;
 
 use super::cells::Key;
 use super::collections::EXPRESSION;
@@ -36,8 +36,8 @@ pub(super) enum Known {
     /// It is computed by itself.
     Apart,
     /// The value of a literal, in one lane.
-    Literal(Rc<Column>),
-    Formula(Rc<Formula>),
+    Literal(Arc<Column>),
+    Formula(Arc<Formula>),
 }
 
 /// Operators in one another, as far as they stand in one piece in the text.
@@ -83,31 +83,31 @@ fn number(data: &Data, lane: usize) -> Option<Scalar> {
 
 impl Walk<'_, '_, '_> {
     /// The value of a literal under one lane.
-    pub(super) fn known_literal(&mut self, node: usize) -> Option<Rc<Column>> {
+    pub(super) fn known_literal(&mut self, node: usize) -> Option<Arc<Column>> {
         if let Known::Nothing = self.cells.known[node] {
             self.cells.known[node] = match (&self.scoped.roles[node], &self.tree.nodes()[node].item)
             {
                 (Role::Literal, Item::Leaf(text)) if !self.typed.gpu_values.contains_key(&node) => {
                     let value = literal(text, self.typed.floats[node], [true].into());
-                    Known::Literal(Rc::new(value))
+                    Known::Literal(Arc::new(value))
                 }
                 _ => return None,
             };
         }
         match &self.cells.known[node] {
-            Known::Literal(value) => Some(Rc::clone(value)),
+            Known::Literal(value) => Some(Arc::clone(value)),
             _ => None,
         }
     }
 
     /// The formula that begins at this node, where that is worth it under so many lanes.
-    pub(super) fn formula(&mut self, node: usize, lanes: usize) -> Option<Rc<Formula>> {
+    pub(super) fn formula(&mut self, node: usize, lanes: usize) -> Option<Arc<Formula>> {
         if lanes > MOST_LANES || !matches!(self.scoped.roles[node], Role::Operator(_)) {
             return None;
         }
         if let Known::Nothing = self.cells.known[node] {
             self.cells.known[node] = match self.formula_at(node) {
-                Some(formula) => Known::Formula(Rc::new(formula)),
+                Some(formula) => Known::Formula(Arc::new(formula)),
                 None => Known::Apart,
             };
         }
@@ -115,9 +115,9 @@ impl Walk<'_, '_, '_> {
     }
 
     /// The same where a tick has come to it before.
-    pub(super) fn known_formula(&self, node: usize, lanes: usize) -> Option<Rc<Formula>> {
+    pub(super) fn known_formula(&self, node: usize, lanes: usize) -> Option<Arc<Formula>> {
         match &self.cells.known[node] {
-            Known::Formula(formula) if lanes <= MOST_LANES => Some(Rc::clone(formula)),
+            Known::Formula(formula) if lanes <= MOST_LANES => Some(Arc::clone(formula)),
             _ => None,
         }
     }

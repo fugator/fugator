@@ -3,9 +3,7 @@
 //! of a channel only where it reads one.
 
 use std::any::Any;
-use std::sync::Arc as Rc;
-use std::sync::Arc;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use crate::Texels;
 use crate::kernel::{Kind, There};
@@ -19,7 +17,7 @@ pub struct Channel {
     placed: Arc<Placed>,
     number: usize,
     /// What a device has made of it.
-    there: Mutex<Option<Rc<dyn Any + Send + Sync>>>,
+    there: Mutex<Option<Arc<dyn Any + Send + Sync>>>,
 }
 
 impl Channel {
@@ -43,12 +41,12 @@ impl Channel {
     }
 
     /// What a device left here with [`Channel::keep`].
-    pub fn kept(&self) -> Option<Rc<dyn Any + Send + Sync>> {
+    pub fn kept(&self) -> Option<Arc<dyn Any + Send + Sync>> {
         self.there.lock().unwrap().clone()
     }
 
     /// Leaves here what a device has made of it, for the next kernel that reads it. It goes with the channel.
-    pub fn keep(&self, there: Rc<dyn Any + Send + Sync>) {
+    pub fn keep(&self, there: Arc<dyn Any + Send + Sync>) {
         *self.there.lock().unwrap() = Some(there);
     }
 }

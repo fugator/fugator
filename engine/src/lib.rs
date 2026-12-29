@@ -133,7 +133,6 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::iter;
 use std::ops::{ControlFlow, Range};
-use std::sync::Arc as Rc;
 use std::sync::Arc;
 
 use block::Versions;
@@ -517,7 +516,7 @@ pub struct Effect {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Lack {
     /// The text of its `Error` (FAIL-17), `_` at a hole (FAIL-18).
-    pub text: Rc<str>,
+    pub text: Arc<str>,
     /// Whether that began at a hole.
     pub unfinished: bool,
     /// Whether the limit of the depth lies in what it stands in (PURE-26): nothing there holds state or has an effect, so

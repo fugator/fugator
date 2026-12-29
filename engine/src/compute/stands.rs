@@ -24,7 +24,7 @@ mod tests;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
-use std::sync::Arc as Rc;
+use std::sync::Arc;
 
 use super::cells::Key;
 use super::collections::EXPRESSION;
@@ -68,7 +68,7 @@ pub(super) struct Stood {
     /// The lanes in which it stands.
     lanes: Vec<bool>,
     /// What it gives there. In other lanes that says nothing.
-    value: Rc<Column>,
+    value: Arc<Column>,
     /// In the order in which each lane comes to them.
     read: Vec<Read>,
     /// What it has read of the tick.
@@ -98,7 +98,7 @@ struct Read {
     there: Mask,
     /// For each of its lanes the one there that it sees; none in its own instance.
     sees: Option<Lanes>,
-    value: Rc<Column>,
+    value: Arc<Column>,
     /// Whether it needed the value, once it comes to it in all of these lanes: a kernel looks at some that no texel
     /// needs.
     needed: bool,
@@ -109,7 +109,7 @@ struct Read {
 enum Found {
     Message(Column),
     /// Its start value, and that of the port, where that is the one.
-    Start(Option<Rc<Column>>),
+    Start(Option<Arc<Column>>),
 }
 
 /// What the walk reads at a place for an expression that may stand.
@@ -175,7 +175,7 @@ pub(super) struct Opens {
 }
 
 /// Two values that were compared. As long as they are held here, no other one can lie where they do.
-type Compared = [Rc<Column>; 2];
+type Compared = [Arc<Column>; 2];
 
 impl Opens {
     /// From here on the walk computes a part of the one with this number.
@@ -197,15 +197,15 @@ impl Opens {
     }
 
     /// Whether these two are the same in all lanes, if someone has found out in this tick.
-    fn are_the_same(&self, then: &Rc<Column>, now: &Rc<Column>) -> Option<bool> {
+    fn are_the_same(&self, then: &Arc<Column>, now: &Arc<Column>) -> Option<bool> {
         let compared = self.compared.borrow();
-        let found = compared.get(&[Rc::as_ptr(then), Rc::as_ptr(now)]);
+        let found = compared.get(&[Arc::as_ptr(then), Arc::as_ptr(now)]);
         found.map(|&(_, is_same)| is_same)
     }
 
-    fn were_compared(&self, then: &Rc<Column>, now: &Rc<Column>, is_same: bool) {
-        let at = [Rc::as_ptr(then), Rc::as_ptr(now)];
-        let held = [Rc::clone(then), Rc::clone(now)];
+    fn were_compared(&self, then: &Arc<Column>, now: &Arc<Column>, is_same: bool) {
+        let at = [Arc::as_ptr(then), Arc::as_ptr(now)];
+        let held = [Arc::clone(then), Arc::clone(now)];
         self.compared.borrow_mut().insert(at, (held, is_same));
     }
 
@@ -452,7 +452,7 @@ impl Walk<'_, '_, '_> {
             self.note_for(around, Some(at.0), &task, read.needed && is_sure);
         }
         let stay_there = is_there && pairs.iter().all(|&[then, now]| then == now);
-        if stay_there && Rc::ptr_eq(value, &read.value) {
+        if stay_there && Arc::ptr_eq(value, &read.value) {
             return (stands, None);
         }
         for (&lane, &[then, now]) in lanes.iter().zip(&pairs) {
@@ -515,7 +515,7 @@ impl Walk<'_, '_, '_> {
         let rest = without(active, stands);
         let is_known = without(&stood.lanes, &rest).contains(&true);
         if stands.contains(&true) {
-            let value = Rc::clone(&stood.value);
+            let value = Arc::clone(&stood.value);
             self.weigh(at, &value)?;
             let frame = self.frames.get_mut(&instance).expect("it computes");
             if frame.column(id).is_none() && value.active[..] == *stands {
@@ -583,7 +583,7 @@ impl Walk<'_, '_, '_> {
         before: Option<Stood>,
     ) -> Option<Stood> {
         let (instance, id) = at;
-        let value = Rc::clone(self.frames[&instance].shared(id)?);
+        let value = Arc::clone(self.frames[&instance].shared(id)?);
         if open.moves || !can_stand(&value.data) || self.strays.contains(&at) {
             return None;
         }
@@ -606,7 +606,7 @@ impl Walk<'_, '_, '_> {
                 },
                 there: noted.there,
                 sees,
-                value: Rc::clone(self.frames[&noted.at.0].shared(noted.at.1)?),
+                value: Arc::clone(self.frames[&noted.at.0].shared(noted.at.1)?),
                 needed: noted.needed,
             });
         }
@@ -838,7 +838,7 @@ impl Stood {
         let mut value = Column::clone(&self.value);
         let most = from.iter().max().map_or(0, |&lane| lane + 1);
         value.grow(most.max(value.active.len()));
-        self.value = Rc::new(value.over(from));
+        self.value = Arc::new(value.over(from));
         self.lanes = lanes;
         let stay = from.iter().enumerate().all(|(lane, &from)| lane == from);
         for read in &mut self.read {
@@ -914,7 +914,7 @@ impl Stood {
                 // Where it stood before and has no value now, that is what stood.
                 now.active = of_both(&now.active, &stands).into();
                 Column::keep(&mut value, now);
-                Rc::new(value.expect("it holds what was put there"))
+                Arc::new(value.expect("it holds what was put there"))
             }
         };
         before.read.extend(self.read);
@@ -1028,7 +1028,7 @@ pub(super) fn unchanged(then: &Data, now: &Data, lanes: &[[usize; 2]]) -> Vec<bo
             }
             same
         }
-        (Data::List(a), Data::List(b)) if Rc::ptr_eq(&a.of, &b.of) => {
+        (Data::List(a), Data::List(b)) if Arc::ptr_eq(&a.of, &b.of) => {
             let same = |&[i, j]: &[usize; 2]| a.spans[i] == b.spans[j];
             lanes.iter().map(same).collect()
         }

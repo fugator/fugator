@@ -12,9 +12,7 @@
 //! ([`crate::carried`]).
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
-use std::sync::Arc as Rc;
-use std::sync::Arc;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use crate::behind::Costs;
 use crate::bytes::in_bytes;
@@ -606,7 +604,7 @@ pub(crate) struct Post {
     pub(crate) stands: Mutex<Stands>,
     /// For each output of a camera the texels of the last picture that a tick has read there, with its message: a tick
     /// after it reads them where they lie.
-    texels: Mutex<HashMap<usize, (Sent, Rc<Data>)>>,
+    texels: Mutex<HashMap<usize, (Sent, Arc<Data>)>>,
     /// How the wall clock is set, once something has set it.
     pub(crate) clock: Option<Setting>,
     /// What an output for values of an island that goes on over a restart has sent last before that (PORT-53).
@@ -737,14 +735,14 @@ impl Post {
         if let Some((of, texels)) = last.get(&output)
             && *of == of_this
         {
-            return Some(Raster::new(size, Rc::clone(texels)));
+            return Some(Raster::new(size, Arc::clone(texels)));
         }
         let texels = match &letter.value {
-            Value::Raster { texels, .. } => Rc::new(Data::of_texels(texels, &[])),
+            Value::Raster { texels, .. } => Arc::new(Data::of_texels(texels, &[])),
             Value::Medium(picture) => picture.texels(as_it_came)?,
             _ => return None,
         };
-        last.insert(output, (of_this, Rc::clone(&texels)));
+        last.insert(output, (of_this, Arc::clone(&texels)));
         Some(Raster::new(size, texels))
     }
 

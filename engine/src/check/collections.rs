@@ -1,7 +1,7 @@
 //! Lists, pools and the operations over collections (`64-collections`): the elements of a list have one
 //! type (COLL-05), a function is no element (FN-27), and what each operation takes and gives.
 
-use std::sync::Arc as Rc;
+use std::sync::Arc;
 
 use super::places::Side;
 use super::types::{ANY, BOOL, FLOAT, INT, Left, Name, Type};
@@ -22,7 +22,7 @@ impl Checker<'_, '_> {
             [] => self.types.left(line, Left::Empty),
             _ => self.types.var(line),
         };
-        let among: Rc<[usize]> = items.into();
+        let among: Arc<[usize]> = items.into();
         for &item in items {
             self.is_one_of(item, element, &among);
         }
@@ -30,14 +30,14 @@ impl Checker<'_, '_> {
     }
 
     /// One of the elements that stand together: they have one type (COLL-05), and a function is none (FN-27).
-    fn is_one_of(&mut self, item: usize, element: Type, among: &Rc<[usize]>) {
+    fn is_one_of(&mut self, item: usize, element: Type, among: &Arc<[usize]>) {
         let got = self.typ(item);
         if self.expect(element, got, item, MISFIT) {
             self.soon(Later::Held {
                 got,
                 node: item,
                 element: Some(element),
-                among: Rc::clone(among),
+                among: Arc::clone(among),
             });
         }
     }
@@ -54,7 +54,7 @@ impl Checker<'_, '_> {
         for key in side(0) {
             self.expect(keys, self.typ(key), key, MISFIT);
         }
-        let among: Rc<[usize]> = side(1).collect();
+        let among: Arc<[usize]> = side(1).collect();
         for &value in among.iter() {
             self.is_one_of(value, values, &among);
         }
@@ -306,7 +306,7 @@ impl Checker<'_, '_> {
                             got: start,
                             node: args[0],
                             element: Some(stage),
-                            among: Rc::default(),
+                            among: Arc::default(),
                         });
                         self.types.list(stage)
                     }

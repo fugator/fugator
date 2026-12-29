@@ -11,7 +11,7 @@
 //! It needs only its `start`: without that it has no value and does not begin (STATES-33). A line that lacks a value
 //! does not count (STATES-31), and without what stands behind `:events` no event comes (STATES-32).
 
-use std::sync::Arc as Rc;
+use std::sync::Arc;
 
 use super::cells::{Automaton, Key};
 use super::collections::{EXPRESSION, Loop};
@@ -366,13 +366,13 @@ impl<'t> Walk<'t, '_, '_> {
             let inside = group..self.scoped.ends[group];
             self.cells.begin_anew(instance, inside, &both(&new, anew));
             for (leaf, data) in caught {
-                let column = Rc::new(Column::new(data, new.clone()));
+                let column = Arc::new(Column::new(data, new.clone()));
                 if let Some(name) = self.scoped.cell_of(leaf) {
                     // The cell of this name takes everything in the model, against FINITE-05.
                     if self.is_guarded && !is_finite(&column.data, &column.active) {
                         return Err(FAULT);
                     }
-                    self.write((instance, name), Rc::clone(&column));
+                    self.write((instance, name), Arc::clone(&column));
                 }
                 let frame = self.frames.get_mut(&instance).expect("it computes");
                 frame.set(leaf, column);

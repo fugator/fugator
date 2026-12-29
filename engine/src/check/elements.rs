@@ -6,7 +6,7 @@
 //! default of a parameter where the call gives nothing for it.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::sync::Arc as Rc;
+use std::sync::Arc;
 
 use super::Checker;
 use super::types::Type;
@@ -66,7 +66,7 @@ type Body = (usize, usize);
 #[derive(Clone)]
 pub(super) struct Computed {
     pub(super) body: GpuBody,
-    pub(super) types: Rc<HashMap<usize, Type>>,
+    pub(super) types: Arc<HashMap<usize, Type>>,
 }
 
 struct Elements<'c, 't, 'a> {
@@ -717,7 +717,7 @@ impl<'c, 't, 'a> Elements<'c, 't, 'a> {
             }
             let there = types.entry(of.clone());
             let types = there
-                .or_insert_with(|| Rc::new(self.types_in(worth)))
+                .or_insert_with(|| Arc::new(self.types_in(worth)))
                 .clone();
             bodies.push(Computed { body, types });
         }

@@ -3,7 +3,7 @@
 //! tick of the new version that it reaches.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc as Rc;
+use std::sync::Arc;
 
 use crate::island::{Clock, Moment};
 
@@ -53,7 +53,7 @@ pub(crate) enum Before {
     #[default]
     Nothing,
     /// It went on over a swap.
-    Swap(Rc<Earlier>),
+    Swap(Arc<Earlier>),
     /// The same, and what left before this time it has read long ago: of each port one message is left of that at most. The
     /// rest its first tick after that swap reads, or a later one.
     Read(i128, u64),

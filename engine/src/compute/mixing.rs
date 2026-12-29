@@ -12,7 +12,6 @@
 //! mixed: one branch of an `xfade` alone gives its number, and beside a hole there is no value.
 
 use std::collections::BTreeMap;
-use std::sync::Arc as Rc;
 use std::sync::Arc;
 
 use super::cells::{Cells, Key};
@@ -43,13 +42,13 @@ pub(super) enum Way {
     Library,
     /// Each field of a record or a pair by itself, in one of them by the program. Two fields of one type share theirs: a type
     /// can have many more parts than types lie in it.
-    Fields(Rc<[Way]>),
+    Fields(Arc<[Way]>),
     /// The method whose definition this node is.
     Own(usize),
     /// The texels of a raster in a field, each like this (IFACE-37).
-    Texels(Rc<Way>),
+    Texels(Arc<Way>),
     /// The value on the GPU in a field, like this (IFACE-37).
-    OnTheGpu(Rc<Way>),
+    OnTheGpu(Arc<Way>),
     /// Nobody: an `Int` has no `Lerp`, but a number whose type only a hole leaves open is one (TYPE-39). The model makes a
     /// `Float` of it ([`FAULT`]).
     Unstated,
@@ -414,12 +413,12 @@ fn way_of(scoped: &Scoped, fields: &[Declared], known: &mut BTreeMap<usize, Way>
         .iter()
         .map(|field| match (field, scoped.own_lerp(field)) {
             (Declared::Raster(Dimensions::Zero, texel), None) => {
-                Way::OnTheGpu(Rc::new(way(scoped, texel, known)))
+                Way::OnTheGpu(Arc::new(way(scoped, texel, known)))
             }
-            (Declared::Raster(_, texel), None) => Way::Texels(Rc::new(way(scoped, texel, known))),
+            (Declared::Raster(_, texel), None) => Way::Texels(Arc::new(way(scoped, texel, known))),
             _ => way(scoped, field, known),
         });
-    let ways: Rc<[Way]> = ways.collect();
+    let ways: Arc<[Way]> = ways.collect();
     match ways.iter().all(|way| matches!(way, Way::Library)) {
         true => Way::Library,
         false => Way::Fields(ways),
@@ -937,7 +936,7 @@ impl Builder<'_, '_, '_, '_> {
                 }
                 let method = kernel::Callee {
                     base: *method,
-                    types: Rc::default(),
+                    types: Arc::default(),
                     around: Around::Outside(TOP, 0),
                     entered: Entered::Inside,
                     slower: None,

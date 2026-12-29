@@ -16,8 +16,7 @@ use std::any::Any;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::num::NonZero;
-use std::sync::Arc as Rc;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::thread::available_parallelism;
 use std::time::Duration;
 
@@ -496,7 +495,7 @@ pub enum Slice<'a> {
     Bool(&'a [bool]),
     /// Those that a device has computed and kept ([`Device::keep`]), or a [`Channel`] of a picture that came from
     /// outside.
-    There(&'a Rc<dyn There>),
+    There(&'a Arc<dyn There>),
 }
 
 impl Slice<'_> {
@@ -578,7 +577,7 @@ pub enum Computed {
     /// On the CPU.
     Here(Texels),
     /// Where they were computed.
-    There(Rc<dyn There>),
+    There(Arc<dyn There>),
 }
 
 /// Why there are no texels.

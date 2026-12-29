@@ -3,7 +3,7 @@
 
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::sync::Arc as Rc;
+use std::sync::Arc;
 
 use super::operators::Call;
 use super::raster::ByRaster;
@@ -33,7 +33,7 @@ pub(super) enum Later<'a> {
         got: Type,
         node: usize,
         element: Option<Type>,
-        among: Rc<[usize]>,
+        among: Arc<[usize]>,
     },
     /// A type variable stands for no function (FN-27).
     NoFunction {

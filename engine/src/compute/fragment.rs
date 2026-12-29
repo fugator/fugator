@@ -2,7 +2,6 @@
 //! it learns of the shape there the device computes: what lies between the corners of a triangle (DRAW-35), or the point of
 //! a stroke (DRAW-65).
 
-use std::sync::Arc as Rc;
 use std::sync::Arc;
 
 use super::blocks::{self, How};
@@ -272,7 +271,7 @@ impl Fragment {
                 Some(Takes::Point(part)) => hits.points[part].clone(),
                 Some(Takes::Element) => texels.pick(&hits.elements),
             };
-            rasters.push(Raster::new(sides, Rc::new(of_the_hits)));
+            rasters.push(Raster::new(sides, Arc::new(of_the_hits)));
         }
         let rasters = rasters.iter().map(|of| kernel::Raster {
             sides: of.size.sides(),

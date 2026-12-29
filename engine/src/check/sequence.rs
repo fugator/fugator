@@ -5,7 +5,7 @@
 //! after the other in the order of the text.
 
 use std::collections::HashSet;
-use std::sync::Arc as Rc;
+use std::sync::Arc;
 
 use super::types::{ANY, BOOL, FLOAT, INT, Name, Type, UNIT};
 use super::waiting::Later;
@@ -217,7 +217,7 @@ impl Checker<'_, '_> {
                         got: of,
                         node: bound[k],
                         element: None,
-                        among: Rc::default(),
+                        among: Arc::default(),
                     });
                 }
             }

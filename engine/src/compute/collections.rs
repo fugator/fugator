@@ -7,7 +7,7 @@
 
 use std::array;
 use std::collections::VecDeque;
-use std::sync::Arc as Rc;
+use std::sync::Arc;
 
 use super::cells::Key;
 use super::each::Each;
@@ -160,7 +160,7 @@ fn pools_of(
     Pools {
         values,
         spans: one_after_the_other(lengths),
-        places: Rc::new(places),
+        places: Arc::new(places),
         kinds,
         pasts,
     }
@@ -720,7 +720,7 @@ impl Walk<'_, '_, '_> {
                 let most = i32::try_from(most).expect("no Int is larger");
                 let lists = Lists {
                     spans: lengths.into_iter().map(|n| (0, n)).collect(),
-                    of: Rc::new(Data::Int((0..most).collect())),
+                    of: Arc::new(Data::Int((0..most).collect())),
                 };
                 Column::new(Data::List(lists), active)
             }

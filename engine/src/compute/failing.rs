@@ -1,7 +1,7 @@
 //! What fails with a text and what catches it (`88-failure`): `raise`, `catch`, `and-then` and the names of the
 //! library that end with `!`.
 
-use std::sync::Arc as Rc;
+use std::sync::Arc;
 
 use super::cells::Key;
 use super::lacking::Lacks;
@@ -39,10 +39,10 @@ impl Walk<'_, '_, '_> {
             payloads.push((OK, vec![column.data.clone()]));
         }
         if why.iter().any(Option::is_some) {
-            let nothing: Rc<str> = Rc::from("");
+            let nothing: Arc<str> = Arc::from("");
             let texts = why.iter().map(|why| match why {
-                Some(why) => Rc::clone(&why.text),
-                None => Rc::clone(&nothing),
+                Some(why) => Arc::clone(&why.text),
+                None => Arc::clone(&nothing),
             });
             let is_unfinished = |why: &Option<Lack>| why.as_ref().is_some_and(|why| why.unfinished);
             let unfinished = why.iter().map(is_unfinished);

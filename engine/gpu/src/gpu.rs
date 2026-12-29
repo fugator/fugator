@@ -4,7 +4,6 @@ use std::any::Any;
 use std::collections::HashMap;
 use std::panic::resume_unwind;
 use std::pin::pin;
-use std::sync::Arc as Rc;
 use std::sync::Arc;
 use std::task::{Context, Poll, Wake};
 use std::thread::{self, JoinHandle, Thread};
@@ -294,9 +293,9 @@ impl Gpu {
             let said = self
                 .card
                 .answer(work, &[(&said, 0, pass.together)], of_all)?;
-            let result = Rc::new(result);
+            let result = Arc::new(result);
             let results = results.iter().enumerate().map(|(k, &kind)| OnTheCard {
-                result: Rc::clone(&result),
+                result: Arc::clone(&result),
                 first: k * lanes,
                 len: lanes,
                 kind,
@@ -521,7 +520,7 @@ impl Gpu {
                 continue;
             }
             let texels = match of.as_any().downcast_ref::<Channel>() {
-                Some(channel) => Computed::There(Rc::new(self.of_a_picture(channel)?)),
+                Some(channel) => Computed::There(Arc::new(self.of_a_picture(channel)?)),
                 None => Computed::Here(of.read().map_err(Refusal::Lost)?),
             };
             brought.push((place, texels));
@@ -538,8 +537,8 @@ impl Gpu {
             None => {
                 let card = Arc::clone(&self.card);
                 let made = card.ask(|| came::unpacked(&card, &mut self.unpacks, channel.halves()));
-                let made = Rc::new(made.map_err(refused)?);
-                channel.keep(Rc::clone(&made) as Rc<dyn Any + Send + Sync>);
+                let made = Arc::new(made.map_err(refused)?);
+                channel.keep(Arc::clone(&made) as Arc<dyn Any + Send + Sync>);
                 made
             }
         };
@@ -589,7 +588,7 @@ impl Results {
             }
             Results::There(results) => {
                 let results = results.into_iter();
-                results.map(|of| Computed::There(Rc::new(of))).collect()
+                results.map(|of| Computed::There(Arc::new(of))).collect()
             }
         }
     }
@@ -713,7 +712,7 @@ fn one_after_another(rasters: &[Raster<'_>]) -> (Vec<usize>, usize) {
             Slice::Int(texels) => texels.as_ptr().cast(),
             Slice::Float(texels) => texels.as_ptr().cast(),
             Slice::Bool(texels) => texels.as_ptr().cast(),
-            Slice::There(there) => Rc::as_ptr(there).cast(),
+            Slice::There(there) => Arc::as_ptr(there).cast(),
         };
         (memory, raster.texels.len())
     };

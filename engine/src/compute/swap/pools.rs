@@ -7,7 +7,7 @@
 //! versions say the same there.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc as Rc;
+use std::sync::Arc;
 
 use super::code::Codes;
 use super::fleeting::Side;
@@ -184,22 +184,22 @@ pub(super) struct Ways {
     /// Each as the code of this number has it.
     traced: HashMap<(usize, In), Traced>,
     /// What the type variables stand for in the operators to which these calls lead.
-    types: HashMap<usize, Rc<Types>>,
+    types: HashMap<usize, Arc<Types>>,
     visits: usize,
 }
 
 impl Ways {
     /// What the type variables stand for in the operator to which these calls lead.
-    fn types_at(&mut self, version: &Version<'_>, calls: usize) -> Rc<Types> {
+    fn types_at(&mut self, version: &Version<'_>, calls: usize) -> Arc<Types> {
         if let Some(types) = self.types.get(&calls) {
-            return Rc::clone(types);
+            return Arc::clone(types);
         }
         let all = self.calls.seen_from_outside(calls);
         let types = all.into_iter().fold(Types::default(), |around, call| {
             version.types_at(call, &around)
         });
-        let types = Rc::new(types);
-        self.types.insert(calls, Rc::clone(&types));
+        let types = Arc::new(types);
+        self.types.insert(calls, Arc::clone(&types));
         types
     }
 
@@ -725,6 +725,6 @@ fn with_places(pools: &Pools, lengths: &[usize], awaits: bool) -> Result<Pools, 
         out.spans[lane] = (to, length);
         out.values.spans[lane].1 = kept.iter().filter(|place| place.filled).count();
     }
-    out.places = Rc::new(places);
+    out.places = Arc::new(places);
     Ok(out)
 }

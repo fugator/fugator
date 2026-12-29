@@ -96,7 +96,6 @@ mod ways;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::ops::Range;
-use std::sync::Arc as Rc;
 use std::sync::Arc;
 
 use self::each::SidesOfPools;
@@ -425,7 +424,7 @@ enum Fault {
 }
 
 /// What loops go over.
-type Loops = Rc<HashSet<usize>>;
+type Loops = Arc<HashSet<usize>>;
 
 /// The walk over one program, and what it has found out so far.
 struct Checker<'t, 'a> {
@@ -433,7 +432,7 @@ struct Checker<'t, 'a> {
     scoped: &'t Scoped,
     /// What the engine knows beyond the rules, on its second way through a program without an error:
     /// none on the first way ([`result`]).
-    known: Option<Rc<result::Known>>,
+    known: Option<Arc<result::Known>>,
     types: Types,
     steps: Vec<Step>,
     /// For each expression its type, once the walk has seen it.
@@ -534,7 +533,7 @@ struct Checker<'t, 'a> {
     named_of_main: HashMap<usize, Vec<(Type, usize)>>,
     /// The outputs of `main` that somebody reads and of which each reader has the type (PORT-34): none before the sends
     /// have left one of them open.
-    open_outputs: Option<Rc<HashSet<usize>>>,
+    open_outputs: Option<Arc<HashSet<usize>>>,
     /// Their readers so far, which are typed as names are.
     like_names: Vec<usize>,
     /// The type of each Control, once it is known (SRC-25).
@@ -565,7 +564,7 @@ struct Checker<'t, 'a> {
     /// something asks where a pool lies.
     kinds: Vec<Kinds>,
     /// The sides on which the pools of the program can lie, once something asks for them.
-    sides_of_pools: Option<Rc<SidesOfPools>>,
+    sides_of_pools: Option<Arc<SidesOfPools>>,
     /// For each call and bare name of an operator with type variables, what stands for each.
     instantiated: HashMap<usize, HashMap<usize, Type>>,
     /// The calls that waited for the types of their arguments, each with what stands for its type and whether
@@ -582,7 +581,7 @@ struct Checker<'t, 'a> {
     /// The calls that a raster may lift ([`texels`]).
     lifts: HashSet<usize>,
     /// Where the names of methods lead, once the types are known.
-    ways: Rc<Ways>,
+    ways: Arc<Ways>,
     /// Which functions each call runs, once the types are known.
     meant: Arc<Meant>,
     /// Where its functions go, once something asks what may arrive at an expression.
@@ -625,7 +624,7 @@ impl<'t, 'a> Checker<'t, 'a> {
     fn new(
         tree: &'t Tree<'a>,
         scoped: &'t Scoped,
-        known: Option<Rc<result::Known>>,
+        known: Option<Arc<result::Known>>,
         types: Types,
         starts: HashMap<usize, Type>,
     ) -> Checker<'t, 'a> {
@@ -639,7 +638,7 @@ impl<'t, 'a> Checker<'t, 'a> {
         let defined = scoped.defined.iter().map(|&node| (node, None));
         let mut uses: Vec<(usize, Option<usize>)> = bound.chain(defined).collect();
         uses.sort_unstable();
-        let brings_a_raster = |known: &Rc<result::Known>| known.brings_a_raster(&scoped.types);
+        let brings_a_raster = |known: &Arc<result::Known>| known.brings_a_raster(&scoped.types);
         let has_a_gpu =
             raster::computes_on_the_gpu(scoped) || known.as_ref().is_some_and(brings_a_raster);
         Checker {
@@ -722,7 +721,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             raised: Vec::new(),
             of_unread_signs: HashSet::new(),
             lifts: HashSet::new(),
-            ways: Rc::default(),
+            ways: Arc::default(),
             meant: Arc::default(),
             calls_of: None,
             followed: 0,
@@ -748,7 +747,7 @@ impl<'t, 'a> Checker<'t, 'a> {
     fn typed(
         tree: &'t Tree<'a>,
         scoped: &'t Scoped,
-        known: Option<Rc<result::Known>>,
+        known: Option<Arc<result::Known>>,
     ) -> Checker<'t, 'a> {
         Checker::new(tree, scoped, known, Types::new(), HashMap::new()).rounds()
     }
@@ -769,7 +768,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             let Some(open) = checker.outputs_left_open() else {
                 break;
             };
-            checker = checker.next_round(Some(Rc::new(open)));
+            checker = checker.next_round(Some(Arc::new(open)));
         }
         checker.look_for_missed_loops();
         if checker.listed.is_some() {
@@ -782,7 +781,7 @@ impl<'t, 'a> Checker<'t, 'a> {
     }
 
     /// One more round, with the types of the start values that this one found, and with these outputs of `main` open.
-    fn next_round(mut self, open: Option<Rc<HashSet<usize>>>) -> Checker<'t, 'a> {
+    fn next_round(mut self, open: Option<Arc<HashSet<usize>>>) -> Checker<'t, 'a> {
         let types = std::mem::replace(&mut self.types, Types::new());
         let starts = std::mem::take(&mut self.next);
         let mut next = Checker {
@@ -2327,7 +2326,7 @@ impl<'t, 'a> Checker<'t, 'a> {
         let unknown = std::mem::take(&mut self.unknown_loops);
         if let Some(known) = &self.loops_there {
             // Now that more is known, there may be still more.
-            let known = Rc::clone(known);
+            let known = Arc::clone(known);
             let mut others = unknown.iter().filter(|&pool| !known.contains(pool));
             if others.any(|&pool| self.has_the_type_of_a_pool_there(pool)) {
                 self.leave_open(FAULT);
@@ -2347,10 +2346,10 @@ impl<'t, 'a> Checker<'t, 'a> {
         }
         if !maybe.is_empty() {
             maybe.extend(&there);
-            self.felt.insert(Fault::TakesForTheCpu, Rc::new(maybe));
+            self.felt.insert(Fault::TakesForTheCpu, Arc::new(maybe));
         }
         if is_missed {
-            self.felt.insert(Fault::MissesALoop, Rc::new(there));
+            self.felt.insert(Fault::MissesALoop, Arc::new(there));
         }
     }
 
