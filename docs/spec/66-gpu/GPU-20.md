@@ -249,6 +249,27 @@ Steht daneben in einem anderen Slot ein Loch, das jeder Aufruf hat, ist es gleic
 (let [a (bild 2.0)] (bild 1))
 ```
 
+Welche Funktion ein Muster aus einem Payload nimmt, verfolgt das Modell nicht. Ob in ihr ein Loch steht oder ob sie scheitern kann ([[GPU-18]]), weiß es dann nicht und hält an, wo ein GPU-Körper sie aufruft oder das Programm sie weitergibt (Kasten `fn-flow` in [[63-transitions]]):
+
+```fuga clean open=fn-flow size=2x1 unfinished=1
+(let [o (Some (fn [x] _))]
+  (generate (rel 1.0) (fn [p] (match o ((Some f) (if (< p.uv.x 0.0) (f 1.0) 2.0)) ((None) 1.0)))))
+```
+
+```fuga clean open=fn-flow size=2x1
+(let [o (Some (fn [x] (+ x 1.0)))
+      bild (fn [f] (generate (rel 1.0) (fn [p] (f p.uv.x))))]
+  (match o ((Some f) (bild f)) ((None) (bild (fn [x] x)))))
+```
+
+Ruft nur die CPU sie auf, hat das Programm seinen Wert:
+
+```fuga clean value=2x1[2.0;2.0] size=2x1
+(let [o (Some (fn [x] (+ x 1.0)))
+      k (match o ((Some f) (f 1.0)) ((None) 0.0))]
+  (generate (rel 1.0) (fn [p] k)))
+```
+
 ## Modell
 
 ```python
@@ -294,6 +315,20 @@ def computing(facts):
 
 
 TYPED.append(unfinished_kernels)
+
+
+@rule('GPU-20')
+def functions_in_payloads(facts):
+    """No finding: which function a pattern takes out of a payload the model does not follow, neither where a GPU body calls it
+    nor where the program hands it on, perhaps to one (box fn-flow in chapter 63)."""
+    bodies, t = gpu_bodies(facts), typing(facts)
+    known, called = [form.path for form in functions(facts)], [head.path for call, head in facts.notes.get('calls', [])]
+    for u in facts.uses if bodies else ():
+        b = u.binding
+        of_a_pattern = b is not None and not names_definition(b, facts) and not bound_by_let(b, facts) and b.place not in known
+        if of_a_pattern and is_function(t.own.get(b, ANY)) and (u.path not in called or any(lies_in(u.path, place) for place, line in bodies)):
+            leave_open(facts, 'fn-flow', f'welche Funktion {u.name} in Zeile {u.line} ist')
+    return ()
 
 
 def whole_kernel(call, run, *given):
