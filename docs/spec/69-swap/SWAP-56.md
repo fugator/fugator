@@ -56,6 +56,23 @@ Der Weg zurück, wenn der Editor `g` auflöst:
   [(+ 100 ort) tempo])
 ```
 
+Durch den Aufruf von `f` geht hier nur die alte Stelle, durch den von `g` nur die neue. Der Satz gilt für jeden der beiden: Der Wert des Eingangs von `f` geht an `ort`, und der von `g` beginnt mit ihm:
+
+```fuga clean value=[5|5],[10|5],[115|5],[120|5]
+(defop f [(ort Int)] -> Int
+  (let [tempo (- ort (prev ort 0))] tempo))
+(let [ort (+ (prev ort 0) 5)
+      a (f ort)]
+  [ort a])
+;; === swap 2
+(Moved [main a f tempo] [main b g schnell])
+(defop g [(wo Int)] -> Int
+  (let [schnell (- wo (prev wo 0))] schnell))
+(let [ort (+ (prev ort 0) 5)
+      b (g ort)]
+  [(+ 100 ort) b])
+```
+
 Der Eingang kann anders heißen als der Draht. Sieht draußen niemand mehr zurück, hat `ort` dort keine Zelle mehr, und die im Eingang nimmt ihren Platz ein; verloren geht nichts:
 
 ```fuga clean value=5,5,105,105
@@ -408,7 +425,7 @@ def crossings(state, top):
                     old, new = ({start + place_behind(way[:i], on[0]) + at: defops_at(side.facts)[at].items[1].text
                                  for i, (at, key) in enumerate(way) if key == AT}
                                 for side, start, way in ((top.a, body, move.old.way), (top.b, f[1], move.new.way)))
-                    old = {call: top.hints.same.get(name, name) for call, name in old.items()}
+                    old, new = ({call: top.hints.called(name, side) or name for call, name in calls.items()} for side, calls in enumerate((old, new)))
                     out.append((tuple(c for c in old if old[c] not in new.values()), tuple(c for c in new if new[c] not in old.values())))
     return dict.fromkeys(out)
 

@@ -193,6 +193,14 @@ Ist der Delegate der Name eines Operators, zählt, was dessen Aufruf gibt, nicht
 (generate (rel 1.0) matt)
 ```
 
+Ebenso bei einer Liste. Die, die der Aufruf anlegt, hat ihren Fehler schon ([[GPU-29]]), und die Folge im `:default` gibt er nicht:
+
+```fuga finding=E-GPU-04@3 size=2x1
+(defop matt [(p a) :k (k (List Int) :default (range 2))] -> (List Int)
+  (append [1] [2]))
+(generate (rel 1.0) matt)
+```
+
 An der Funktion steht der Fehler auch, wo der String erst durch den Aufruf eines Operators mit einer Typvariable kommt:
 
 ```fuga finding=E-GPU-04@2 size=2x1

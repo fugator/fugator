@@ -55,7 +55,7 @@ def versions(text):
     for i, lo in enumerate(cuts):
         part = lines[lo:cuts[i + 1] - 1] if i < len(stages) else lines[lo:]
         kind, after, confirm = stages[i - 1][1:] if i else (None, 0, False)
-        kept = type(text)('\n'.join([''] * lo + part + [''] * (len(lines) - lo - len(part))))
+        kept = getattr(text, 'version', str)('\n'.join([''] * lo + part + [''] * (len(lines) - lo - len(part))))    # a block of modules keeps that it is one (chapter 70)
         out.append(Version(out[-1].text if kind == 'restart' and not ''.join(part).strip() else kept, kind, after, confirm))
     return out
 ```
@@ -273,6 +273,7 @@ class Session:
     done: dict            # island -> how many ticks it has begun; main counts its ticks through the whole block
     ran: set              # the islands that computed a tick in this run or bring their cells along
     size: tuple = None    # the reference size of main, where the run names one (67-rasters)
+    types: dict = field(default_factory=dict)      # the name of a type in the text of this version -> the one its values carry, where it is another (69-swap)
 
 
 def first_from(clock, now):
@@ -328,7 +329,7 @@ def restart(s, trees, confirm):
     now = DISPLAY.begins(s.done['main'])
     carried = {n: (s.cells[n], s.done[n]) for n, head in s.islands.heads.items() if resumes(head)}
     again = begin(s.islands.trees, left(s.islands), now, carried)
-    again.size = s.size
+    again.size, again.types = s.size, s.types
     again.islands.computed = s.islands.computed
     again.islands.forced = s.islands.forced              # what waits runs on; in an island that begins anew every body runs first anyway
     again.islands.went = {port: value for port, value in s.islands.went.items() if port[0] in carried}

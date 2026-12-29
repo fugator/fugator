@@ -185,11 +185,11 @@ class Pair:
         where no binding holds the spot."""
         return s.bound and (found(s.bound, self.old.names, self.new.names) or LOST) if body is self.old else s.bound
 
-    def reads(self, side):
+    def reads(self, side, others=None):
         """How the swap reads an expression of this version, in this body or in the one that `body` names from the top of the
-        island on, to compare it with one of the other version (SWAP-46)."""
+        island on, to compare it with one of the other version (SWAP-46); others: with these hints instead of its own."""
         def read(node, body=None):
-            hints = self.hints if body is None else self.hints.seen_from(body, side is self.b)
+            hints = others or self.hints if body is None else self.hints.seen_from(body, side is self.b)
             names = self.once((names_by_hints, id(side), id(hints)), lambda: names_by_hints(self, side, hints))
             return named_as(node, lambda path: names(path, () if body is None else body[len(hints.start[side is self.b]):]))
         return read
@@ -242,6 +242,8 @@ Ein Zuordnungshinweis `(Moved [alt] [neu])` sagt dem Swap, was in Fassung B das 
 ![[SWAP-49]]
 
 ![[SWAP-43]]
+
+![[SWAP-71]]
 
 ![[SWAP-44]]
 
@@ -304,7 +306,8 @@ class Move:
 class Hints:
     """The hints of a swap by the names of the bodies in A and B where they begin, and the defops each says are the same;
     for one pair of bodies: the hints that begin there, what hints name in it and behind it, the hints for the names
-    that can stand in it, where the two lie in the run, and the hints for the bodies around them."""
+    that can stand in it, where the two lie in the run, and the hints for the bodies around them. kin: what the definitions of
+    A and of B are called of which only the module is another, first and, in the second turn, for the calls left (kin_of)."""
     moves: dict = field(default_factory=dict)
     same: dict = field(default_factory=dict)
     here: list = field(default_factory=list)
@@ -313,17 +316,24 @@ class Hints:
     near: list = field(default_factory=list)
     start: tuple = ((), ())
     around: object = None
+    kin: tuple = (({}, {}), ({}, {}))
+    turn: int = 0
 
     def seen_from(self, body, new):
         """The hints for the names in this body of the run of A or of B: those of the innermost bodies around it."""
         return self if body[:len(self.start[new])] == self.start[new] else self.around.seen_from(body, new)
+
+    def called(self, name, new):
+        """What the swap calls a defop of A or of B that is the same as one with another name; None for any other."""
+        same = self.same.values() if new else self.same
+        return f'({name if new else same[name]})' if name in same else self.kin[self.turn][new].get(name)
 
     def behind(self, old, new, here=()):
         """The hints for the bodies behind these ways, of which these begin there."""
         near = [(m.old and inside_of(m.old, old), m.new and inside_of(m.new, new)) for m in self.near]
         return Hints(self.moves, self.same, list(here), farther(self.old, old) + [m.old for m in here], farther(self.new, new) + [m.new for m in here],
                      [Move(x, y) for x, y in near if x or y] + list(here),
-                     tuple(start + tuple(k for at, key in way for k in at + (AT,)) for start, way in zip(self.start, (old, new))), self)
+                     tuple(start + tuple(k for at, key in way for k in at + (AT,)) for start, way in zip(self.start, (old, new))), self, self.kin)
 
 
 def farther(names, way):
@@ -536,7 +546,7 @@ def written_hints(trees):
 
 def hints_of(a, b):
     """The hints that version B brings, and of each that says nothing the Moved and why (SWAP-44, SWAP-45)."""
-    out, wrong, old = Hints(), [], [text_of(t) for t in written_hints(a.trees)]
+    out, wrong, old = Hints(kin=kin_of(a, b)), [], [text_of(t) for t in written_hints(a.trees)]
     for t in written_hints(b.trees):
         if text_of(t) not in old:
             why = add_hint(t, a, b, out)
@@ -932,6 +942,8 @@ def bound_value(node, name):
 
 ![[SWAP-11]]
 
+![[SWAP-70]]
+
 ## Pools mit anderer Kapazität
 
 Ein Pool in einer Zelle hat nach dem Swap so viele Plätze, wie die neue Fassung ihm gibt. `refitted` rechnet das aus ([[SWAP-28]]) und sagt, ob der Swap deshalb eine Bestätigung braucht: sonst immer, wenn er kleiner wird ([[SWAP-29]]), in einer exakten Island nur, wenn ein belegter Platz wegfällt ([[SWAP-30]]). Wird der Pool größer, beginnen die neuen Plätze mit dem Wert aus `:init`, wenn er eines hat ([[SWAP-32]]). Ein geändertes `:overflow` gilt sofort ([[SWAP-33]]). Der Wert eines `every-when`, dessen Körper nach dem Swap einmal läuft, wird neu gerechnet ([[EVERY-16]]); an ihm verliert der Swap nichts.
@@ -998,7 +1010,7 @@ Ein Bild mit Rückkopplung, ein Pool auf der GPU und der Wert, auf den ein `read
 
 ## Der Swap
 
-`swap` beginnt die neue Fassung zur Zeit des nächsten Ticks von `main`, mit den Nachrichten und den `Stored` des Laufs, und legt in jede Island jede Zelle mit Zustand, die es zuordnet. Die oberste Ebene jeder Island, die es behält und die schon gerechnet hat, ist ein zugeordneter Kontext ([[ENTER-13]]); eine Island, die ein Neustart frisch beginnt, tritt in ihrem ersten Tick ein ([[STORE-21]]). Für jedes `every-when`, dessen Körper sich ändert und der rein ist, schreibt es auf, dass der Körper einmal läuft, in jeder Instanz und jedem Element; ebenso für eines, dessen Körper seit einem früheren Swap darauf wartet ([[EVERY-16]]). Eine Nachricht, die schon gesendet ist, hat den Typ ihres Ports; ändert der Swap diesen Typ oder die Definition eines Records oder Enums, den er nennt, sagt E17, was gilt, und das Modell hält an (Kasten `shapes`); lässt ein Loch den Typ eines Ausgangs von `main` offen, sagt ihn der Wert der Nachricht. Was dabei keinen Platz findet, ist ein Verlust ([[SWAP-12]]), außer dem Bit eines Zweigs, eines Elements oder einer Island, in deren Form weder Zustand noch ein `(entered?)` steht ([[SWAP-34]]). Kommen als Eingang eines aufgelösten Aufrufs mehrere Zellen in Frage, nimmt es die, die zuletzt gerechnet wurde ([[SWAP-67]]); hat der Draht selbst eine, nimmt es sie. Wo ein Hinweis zwei Zellen zu einer macht, weil in der einen das Genannte steht und in der anderen derselbe Wert ([[SWAP-51]]), ist es gleich, welche. Mit einem Verlust ohne Bestätigung gibt es den alten Lauf zurück.
+`swap` beginnt die neue Fassung zur Zeit des nächsten Ticks von `main`, mit den Nachrichten und den `Stored` des Laufs, und legt in jede Island jede Zelle mit Zustand, die es zuordnet. Vorher gibt `typed_as_before` den Typen der neuen Fassung die Namen, die ihre Werte tragen ([[SWAP-70]]). Die oberste Ebene jeder Island, die es behält und die schon gerechnet hat, ist ein zugeordneter Kontext ([[ENTER-13]]); eine Island, die ein Neustart frisch beginnt, tritt in ihrem ersten Tick ein ([[STORE-21]]). Für jedes `every-when`, dessen Körper sich ändert und der rein ist, schreibt es auf, dass der Körper einmal läuft, in jeder Instanz und jedem Element; ebenso für eines, dessen Körper seit einem früheren Swap darauf wartet ([[EVERY-16]]). Eine Nachricht, die schon gesendet ist, hat den Typ ihres Ports; ändert der Swap diesen Typ oder die Definition eines Records oder Enums, den er nennt, sagt E17, was gilt, und das Modell hält an (Kasten `shapes`); lässt ein Loch den Typ eines Ausgangs von `main` offen, sagt ihn der Wert der Nachricht. Was dabei keinen Platz findet, ist ein Verlust ([[SWAP-12]]), außer dem Bit eines Zweigs, eines Elements oder einer Island, in deren Form weder Zustand noch ein `(entered?)` steht ([[SWAP-34]]). Kommen als Eingang eines aufgelösten Aufrufs mehrere Zellen in Frage, nimmt es die, die zuletzt gerechnet wurde ([[SWAP-67]]); hat der Draht selbst eine, nimmt es sie. Wo ein Hinweis zwei Zellen zu einer macht, weil in der einen das Genannte steht und in der anderen derselbe Wert ([[SWAP-51]]), ist es gleich, welche. Mit einem Verlust ohne Bestätigung gibt es den alten Lauf zurück.
 
 ```python
 def body_of(trees, name):
@@ -1144,11 +1156,11 @@ def names_by_hints(p, side, hints):
     """The name that the swap gives a name of this version where it compares texts of the two bodies, by the place where it
     is written and the body of the run it lies in, seen from the one of these hints (SWAP-46); None where it stays as it is
     written. The hints of a body have numbers, the same in both versions."""
-    old, defops, known, same = side is p.a, defops_at(side.facts), {}, hints.same
-    if not (same or hints.near or hints.moves):
+    old, defops, known = side is p.a, defops_at(side.facts), {}
+    if not (hints.same or any(hints.kin[hints.turn]) or hints.near or hints.moves):
         return lambda path, body: None
     others = names_without_hints(p, p.b if old else p.a, hints)
-    uses = {u.path: u.binding for u in side.facts.uses if u.binding} | {where_bound(b, side): b for b in side.facts.bindings}
+    uses = {u.path: u.binding for u in side.facts.uses if u.binding} | {b.at: b for b in side.facts.bindings}
 
     def numbers(b, body, moves):
         """Of the hints that begin in the body from which on this one is seen: the numbers of those that name the binding, or
@@ -1159,9 +1171,8 @@ def names_by_hints(p, side, hints):
 
     def name_at(path, body):
         b = uses.get(path)
-        if b is None or any(b is x for d, x in side.facts.notes.get('defops', [])):
-            new = b and (same.get(b.name) if old else b.name)
-            return f'({new})' if new in same.values() else None
+        if b is None or b.at is None:                  # what a definition gives, or a name without a use
+            return hints.called(words(side.nodes[path])[0], not old)
         begins = [((), '', hints.near)]                # where hints begin: in this body, or in the defop of a call on the way
         for i in [i for i, step in enumerate(body) if step == AT and written(body[:i]) in defops]:
             name = defops[written(body[:i])].items[1].text
@@ -1189,7 +1200,7 @@ def home_of(b, p, side):
     """The island or the defop in which a name is bound, a defop by its name in B; None for main."""
     form = side.nodes.get(b.place[:1])
     name = form.items[1].text if head_of(form) in ('defop', 'defisland') else None
-    return p.hints.same.get(name, name) if side is p.a else name
+    return p.hints.called(name, side is p.b) or name
 
 
 def names_without_hints(p, side, hints):
@@ -1200,16 +1211,6 @@ def names_without_hints(p, side, hints):
         if not any(x and x.bound is b for x in named):
             out.setdefault(home_of(b, p, side), set()).add(b.name)
     return out
-
-
-def where_bound(b, side):
-    """The place of the name itself in the form that binds it."""
-    form = side.nodes[b.place]
-    if bound_by_let(b, side.facts):
-        return let_parts(form)[0][b.index].path
-    if any(b is x for d, x in side.facts.notes.get('defops', [])):
-        return form.path + (1,)
-    return next((n.path for n in inside(form) if isinstance(n, Atom) and n.text == b.name and n.path != form.path + (1,)), None)
 
 
 def named_as(node, name_at):
@@ -1293,6 +1294,7 @@ UNDONE = []               # functions({cell of A: the cell of B that takes it ov
 def swap(s, trees, confirm):
     """The swap to the program after the tick of main that the line names. Where the text does not show whether a pool lies on
     the GPU, it goes through it for both, and stops where that makes a difference (box pool-domains)."""
+    trees, names = typed_as_before(trees, s)
     UNSAID[:] = [False]
     new = version_after(s, trees, confirm)
     if len(UNSAID) > 1:
@@ -1302,6 +1304,7 @@ def swap(s, trees, confirm):
             raise Unspecified('pool-domains', f'der Pool in Zeile {line} kann auf der CPU oder der GPU liegen')
     if new is None:
         return s
+    new.types = names
     for told in SWAPPED:
         told(s, new)
     return new
