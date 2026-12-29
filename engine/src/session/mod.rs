@@ -105,8 +105,9 @@ struct Running {
     ways: Ways,
     /// What its expressions give, as long as someone looks.
     glances: Option<Glances>,
-    /// Whether its next tick is looked at.
+    /// Whether its next tick is looked at, and whether the last one was.
     is_looked_at: bool,
+    was_looked_at: bool,
     /// What its expressions cost, as long as someone asks, and from which tick of `show` on, or from when, the next one is measured.
     costs: Option<Costs>,
     is_measured_from: (u64, Instant),
@@ -294,6 +295,7 @@ impl Session {
             ways: Ways::default(),
             glances: None,
             is_looked_at: false,
+            was_looked_at: false,
             costs: None,
             is_measured_from: (0, Instant::now()),
         };
@@ -316,6 +318,7 @@ impl Session {
                 ways: Ways::default(),
                 glances: None,
                 is_looked_at: false,
+                was_looked_at: false,
                 costs: None,
                 is_measured_from: (0, Instant::now()),
             });
@@ -540,6 +543,13 @@ fn turn(
     let k = island.begun;
     island.begun += 1;
     post.book.begins(island.owner);
+    // A tick is looked at or measured. Of an island whose ticks are all due for a look they take turns.
+    let is_measured = island.costs.as_ref().is_some_and(Costs::is_on)
+        && (!island.is_looked_at || island.was_looked_at);
+    island.was_looked_at = island.is_looked_at && !is_measured;
+    if let Some(glances) = &mut island.glances {
+        glances.look(island.was_looked_at);
+    }
     let mut turn = Turn {
         owner: island.owner,
         name: &island.name,
@@ -554,10 +564,7 @@ fn turn(
         post,
         by,
         glances: island.glances.as_mut(),
-        costs: island
-            .costs
-            .as_ref()
-            .filter(|of| of.is_on() && !island.is_looked_at),
+        costs: island.costs.as_ref().filter(|_| is_measured),
     };
     island.ticks += 1;
     let cells = &mut island.cells;
@@ -566,7 +573,8 @@ fn turn(
         let state = (cells, Some(&mut island.ways));
         compute::tick(tree, scoped, typed, &island.roots, state, &mut turn)?
     };
-    island.is_looked_at = false;
+    // What was due and is measured instead is looked at next.
+    island.is_looked_at &= is_measured;
     if let Some((sounds, out)) = &mut out {
         match turn.samples {
             true => {

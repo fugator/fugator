@@ -299,7 +299,7 @@ impl Walk<'_, '_, '_> {
             && now >= ahead.from
             && !self.turn.samples
             // Whoever looks wants to see what each expression gives by itself.
-            && (!self.is_walked_for_a_look() || self.is_measured())
+            && !self.is_walked_for_a_look()
             // To make a way asks for all that the program reads, also in a branch that no tick has taken since.
             && !self.turn.post.book.is_read()
             // Else the ticks have not one length.

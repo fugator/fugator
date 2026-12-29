@@ -3,7 +3,8 @@
 //! is all there is.
 //!
 //! The one process listens on an address that only this computer reaches, and writes down which one that is, with a word
-//! that nobody can guess, in a file that only its user can read. Who does not know the word gets no answer.
+//! that nobody can guess, in a file that only its user can read. Who does not know the word gets no answer. With the answer
+//! comes a second word from that file, so that one is not believed that comes from another program behind the same address.
 
 use std::collections::hash_map::RandomState;
 use std::fs::{self, OpenOptions};
@@ -12,7 +13,7 @@ use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
 use super::{Question, Sight};
@@ -22,10 +23,21 @@ use crate::json::Json;
 const QUESTION: usize = 4096;
 const ANSWER: usize = 16 << 20;
 
-/// How long it takes to reach the other process, to hear its question, and to hear its answer.
-const REACHES: Duration = Duration::from_millis(500);
-const HEARS: Duration = Duration::from_secs(2);
+/// How long it takes at most to reach the other process, to hear its question, and to hear its answer. Windows tries for two
+/// seconds to reach an address at which nobody listens.
+const REACHES: Duration = Duration::from_secs(3);
+const HEARS: Duration = Duration::from_secs(1);
 const ANSWERS: Duration = Duration::from_secs(15);
+
+/// How many can ask at the same time.
+const MANY: usize = 16;
+
+/// The words of a window: who asks says the one, and who answers the other.
+#[derive(Clone)]
+struct Words {
+    asks: String,
+    answers: String,
+}
 
 /// As long as it is there, other processes of this user see the program.
 #[derive(Debug)]
@@ -40,28 +52,59 @@ impl Offer {
     pub fn of(sight: Arc<Sight>, folder: &Path) -> io::Result<Offer> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         let at = listener.local_addr()?;
-        let word = word();
+        let words = Words {
+            asks: word(),
+            answers: word(),
+        };
         let file = folder.join(format!("{}-{}.json", std::process::id(), at.port()));
         let says = Json::object([
             ("port", Json::Int(i64::from(at.port()))),
-            ("word", word.as_str().into()),
+            ("word", words.asks.as_str().into()),
+            ("answers", words.answers.as_str().into()),
         ]);
         only_for_its_user(folder, &file, &says.to_string())?;
         let is_over = Arc::new(AtomicBool::new(false));
         let ends = Arc::clone(&is_over);
         std::thread::spawn(move || {
+            let many = Arc::new(AtomicUsize::new(0));
             for stream in listener.incoming() {
                 if ends.load(Ordering::Relaxed) {
                     return;
                 }
                 match stream {
-                    // Who asks may be gone before it is answered.
-                    Ok(stream) => drop(answers(stream, &word, &sight)),
+                    Ok(stream) if many.load(Ordering::Relaxed) < MANY => {
+                        let one = OneMore::of(&many);
+                        let (words, sight) = (words.clone(), Arc::clone(&sight));
+                        // Each by itself, so that who says nothing holds up nobody.
+                        let begun = std::thread::Builder::new().spawn(move || {
+                            let _one = one;
+                            // Who asks may be gone before it is answered.
+                            let _ = answers(stream, &words, &sight);
+                        });
+                        drop(begun);
+                    }
+                    Ok(_) => {}
                     Err(_) => std::thread::sleep(Duration::from_millis(100)),
                 }
             }
         });
         Ok(Offer { file, at, is_over })
+    }
+}
+
+/// One more who asks, as long as this is there.
+struct OneMore(Arc<AtomicUsize>);
+
+impl OneMore {
+    fn of(many: &Arc<AtomicUsize>) -> OneMore {
+        many.fetch_add(1, Ordering::Relaxed);
+        OneMore(Arc::clone(many))
+    }
+}
+
+impl Drop for OneMore {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
     }
 }
 
@@ -76,27 +119,30 @@ impl Drop for Offer {
 }
 
 /// Answers one question.
-fn answers(mut stream: TcpStream, word: &str, sight: &Sight) -> io::Result<()> {
+fn answers(mut stream: TcpStream, words: &Words, sight: &Sight) -> io::Result<()> {
     let Some(line) = line(&mut stream, QUESTION, HEARS)? else {
         return Ok(());
     };
     let asked = Json::read(&line).filter(|of| {
         let said = of.get("word").and_then(Json::text);
-        said.is_some_and(|said| is_the_same(said, word))
+        said.is_some_and(|said| is_the_same(said, &words.asks))
     });
     let Some(asked) = asked else {
         return Ok(());
     };
     let answer = Question::read(&asked).and_then(|question| sight.asked(&question));
     let answer = match answer {
-        Ok(data) => Json::object([("data", data)]),
-        Err(problem) => Json::object([("problem", Json::Text(problem))]),
+        Ok(data) => ("data", data),
+        Err(problem) => ("problem", Json::Text(problem)),
     };
+    let word = ("word", words.answers.as_str().into());
+    let answer = Json::object([word, answer]);
     stream.set_write_timeout(Some(HEARS))?;
     writeln!(stream, "{answer}")
 }
 
-/// What is to be seen of the program that a window in this folder shows, of several the one that began last.
+/// What is to be seen of the program that a window in this folder shows, of several the one that began last of those in which
+/// one performs.
 pub fn asks(folder: &Path, question: &Question) -> Result<Json, String> {
     let none =
         || "no window shows a program on this computer: open it with fugator-window".to_string();
@@ -108,35 +154,54 @@ pub fn asks(folder: &Path, question: &Question) -> Result<Json, String> {
         }
     }
     files.sort_unstable();
-    let windows = files.iter().rev();
-    let mut windows = windows.filter_map(|(_, file)| asks_one(file, question).ok());
-    let answer = windows.next().ok_or_else(none)?;
-    match (answer.get("data"), answer.get("problem")) {
-        (Some(data), _) => Ok(data.clone()),
-        (_, Some(Json::Text(problem))) => Err(problem.clone()),
-        _ => Err("the window gave no answer that one can read".to_string()),
+    let mut problem = None;
+    for (_, file) in files.iter().rev() {
+        match asks_one(file, question) {
+            Ok(Ok(data)) => return Ok(data),
+            Ok(Err(says)) => {
+                problem.get_or_insert(says);
+            }
+            // One that broke down has left it behind, and nobody listens there any more.
+            Err(of) if of.kind() == io::ErrorKind::ConnectionRefused => {
+                let _ = fs::remove_file(file);
+            }
+            // One that has just been closed.
+            Err(of) if of.kind() == io::ErrorKind::NotFound => {}
+            Err(_) => {
+                problem.get_or_insert("a window is there, but it does not answer".to_string());
+            }
+        }
     }
+    Err(problem.unwrap_or_else(none))
 }
 
-/// Asks the window of this file. One that broke down has left it behind.
-fn asks_one(file: &Path, question: &Question) -> io::Result<Json> {
+/// Asks the window of this file: what it says, or its reason not to.
+fn asks_one(file: &Path, question: &Question) -> io::Result<Result<Json, String>> {
     let is_none = || io::Error::from(io::ErrorKind::InvalidData);
     let says = Json::read(&fs::read_to_string(file)?).ok_or_else(is_none)?;
     let port = says.get("port").and_then(Json::int);
     let port = port.and_then(|port| u16::try_from(port).ok());
     let at = SocketAddr::from((Ipv4Addr::LOCALHOST, port.ok_or_else(is_none)?));
-    let word = says.get("word").cloned().ok_or_else(is_none)?;
+    let word = |name: &str| says.get(name).and_then(Json::text).ok_or_else(is_none);
     let mut stream = TcpStream::connect_timeout(&at, REACHES)?;
     stream.set_write_timeout(Some(HEARS))?;
     let Json::Object(mut asked) = question.json() else {
         return Err(is_none());
     };
-    asked.push(("word".to_string(), word));
+    asked.push(("word".to_string(), word("word")?.into()));
     writeln!(stream, "{}", Json::Object(asked))?;
     let answer = line(&mut stream, ANSWER, ANSWERS)?;
-    answer
-        .and_then(|line| Json::read(&line))
-        .ok_or_else(is_none)
+    let answer = answer.and_then(|line| Json::read(&line));
+    let answer = answer.ok_or_else(is_none)?;
+    let said = answer.get("word").and_then(Json::text).unwrap_or_default();
+    if !is_the_same(said, word("answers")?) {
+        return Err(is_none());
+    }
+    match (answer.get("data"), answer.get("problem")) {
+        (Some(data), _) => Ok(Ok(data.clone())),
+        (_, Some(Json::Text(problem))) => Ok(Err(problem.clone())),
+        _ => Err(is_none()),
+    }
 }
 
 /// The next line, without its end; none where it is too long, or none comes in this time.

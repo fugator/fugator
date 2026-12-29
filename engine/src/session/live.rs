@@ -815,15 +815,12 @@ impl Session {
             {
                 island.glances = Glances::new(watching);
             }
-            island.is_looked_at |= is_due;
-            if let Some(glances) = &mut island.glances {
-                glances.look(island.is_looked_at);
-            }
+            island.is_looked_at = island.glances.is_some() && (island.is_looked_at || is_due);
         }
     }
 
     /// From now on someone asks what the expressions cost, or nobody does. Of each island some ticks are measured, never one
-    /// that is looked at: that is computed in another way than the rest.
+    /// that is looked at: that is computed in another way than the rest ([`super::turn`]).
     fn is_measured(&mut self, is_so: bool, k: u64, mut by: By<'_>) {
         if !is_so {
             self.running.iter_mut().for_each(|of| of.costs = None);

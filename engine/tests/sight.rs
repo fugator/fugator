@@ -241,6 +241,64 @@ fn a_window_is_seen_from_beside() {
     let _ = std::fs::remove_dir_all(&folder);
 }
 
+/// A window in which nothing performs hides no other one, what one has left behind that broke down is taken away, and who says
+/// nothing holds up nobody.
+#[test]
+fn of_several_windows_one_that_performs_is_seen() {
+    let folder = folder("several");
+    let mut window = Window::of(TEXT);
+    let _first = Offer::of(Arc::clone(&window.sight), &folder).expect("an offer");
+    let idle = Offer::of(Arc::new(Sight::default()), &folder).expect("an offer");
+    // Nobody listens there any more.
+    let left = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("an address");
+    let port = left.local_addr().expect("an address").port();
+    drop(left);
+    let file = folder.join("1-1.json");
+    let says = format!(r#"{{"port": {port}, "word": "a", "answers": "b"}}"#);
+    std::fs::write(&file, says).expect("a file");
+    let ports = std::fs::read_dir(&folder).expect("a folder").map(|of| {
+        let text = std::fs::read_to_string(of.expect("a file").path()).expect("a text");
+        let says = Json::read(&text).expect("JSON");
+        says.get("port").and_then(Json::int).expect("a port") as u16
+    });
+    let ports: Vec<u16> = ports.filter(|of| *of != port).collect();
+    let silent = ports.iter().flat_map(|port| [*port; 5]);
+    let silent: Vec<_> = silent
+        .map(|port| std::net::TcpStream::connect(("127.0.0.1", port)))
+        .collect();
+    let given = asks(&folder, &Question::default()).expect("it is known");
+    assert_eq!(text(&given, "program"), "show.fuga");
+    assert!(!file.exists());
+    drop((silent, idle));
+    window.ends();
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+/// One that listens in the place of a window but does not know what it answers with is not believed.
+#[test]
+fn an_answer_without_the_word_is_not_believed() {
+    use std::io::Write;
+    let folder = folder("impostor");
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("an address");
+    let port = listener.local_addr().expect("an address").port();
+    std::fs::create_dir_all(&folder).expect("a folder");
+    let says = format!(r#"{{"port": {port}, "word": "a", "answers": "b"}}"#);
+    std::fs::write(folder.join("1-1.json"), says).expect("a file");
+    let answers = std::thread::spawn(move || {
+        for word in ["c", "b"] {
+            let (mut stream, _) = listener.accept().expect("a question");
+            writeln!(stream, r#"{{"word": "{word}", "data": 1}}"#).expect("an answer");
+            // It is read before the address is given back.
+            let _ = std::io::copy(&mut stream, &mut std::io::sink());
+        }
+    });
+    let given = [(); 2].map(|()| asks(&folder, &Question::default()));
+    assert!(given[0].as_ref().unwrap_err().contains("does not answer"));
+    assert_eq!(given[1], Ok(Json::Int(1)));
+    answers.join().expect("it ends");
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
 /// Without the word nobody gets an answer, and nobody else can read it.
 fn is_closed_to_others(folder: &Path) {
     use std::io::{Read, Write};

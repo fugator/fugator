@@ -4,6 +4,7 @@ use std::ops::ControlFlow;
 use std::sync::Arc;
 
 use fugator::cost::Gathered;
+use fugator::glance::Looked;
 use fugator::mode::Mode;
 use fugator::play::{Host, Incoming, Seen};
 use fugator::{Finding, Tick};
@@ -19,6 +20,8 @@ pub struct Asks {
     pub values: bool,
     pub told: Vec<Option<Arc<Gathered>>>,
     pub ticks: Vec<Tick>,
+    /// What the expressions gave, as it was seen behind each tick.
+    pub seen: Vec<Arc<[Looked]>>,
 }
 
 impl Asks {
@@ -30,6 +33,7 @@ impl Asks {
             values: false,
             told: Vec::new(),
             ticks: Vec::new(),
+            seen: Vec::new(),
         }
     }
 }
@@ -61,6 +65,7 @@ impl Host for Asks {
 
     fn sees(&mut self, seen: Seen) {
         self.told.push(seen.costs);
+        self.seen.push(seen.values);
     }
 
     fn gives(&mut self, tick: Tick) -> ControlFlow<()> {

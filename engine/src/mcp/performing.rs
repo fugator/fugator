@@ -173,6 +173,7 @@ impl Performing {
                 look: Some(&mut look),
                 values: Some(seen.values()),
                 costs: Some(seen.costs()),
+                rests: true,
                 ..Watches::default()
             };
             let ended =

@@ -51,11 +51,11 @@ pub fn costs(graph: &Graph, layout: &Layout, costs: &Costs) -> Vec<Mark> {
     out
 }
 
-/// How long it takes, in no more than so many characters where that goes: the longest of what the processor and the graphics
+/// How long it takes, with a `~` where that is an estimate, in no more than so many characters where that goes: the longest of what the processor and the graphics
 /// card take and of how long the one waits for the other. Behind it stand the bytes that it hands on, where there is room.
 pub fn cost_in_a_word(cost: &Cost, takes: &Takes, tick: Duration, longest: usize) -> Said {
     let (time, of) = self::longest(takes);
-    let mut text = spoken(time);
+    let mut text = format!("{}{}", about(takes), spoken(time));
     let with = format!("{of}{text}");
     if columns(&with) <= longest {
         text = with;
@@ -94,7 +94,8 @@ pub fn cost_in_lines(cost: &Cost, tick: Duration) -> Vec<Said> {
         for (name, time) in times {
             if time >= LEAST || name == "processor" {
                 let part = part(time, tick);
-                let text = format!("  {name:<14}{:>8}  {:>5.1} %", spoken(time), 100.0 * part);
+                let time = format!("{}{}", about(of), spoken(time));
+                let text = format!("  {name:<14}{time:>9}  {:>5.1} %", 100.0 * part);
                 put(text, look::of_a_time_it_takes(part));
             }
         }
@@ -102,6 +103,10 @@ pub fn cost_in_lines(cost: &Cost, tick: Duration) -> Vec<Said> {
     takes("in each tick, itself and what it calls:", &cost.own);
     if cost.whole != cost.own {
         takes("with all that stands in it:", &cost.whole);
+    }
+    if cost.own.is_an_estimate || cost.whole.is_an_estimate {
+        let text = "~ an estimate: its part of what is computed at once";
+        put(text.to_string(), quiet);
     }
     let moves = [
         ("it hands on", cost.gives),
@@ -129,6 +134,10 @@ pub fn costs_in_a_line(costs: &Costs) -> String {
     if costs.waits >= LEAST {
         text += &format!(" · waits {}", spoken(costs.waits));
     }
+    let beside = costs.cpu_beside.max(costs.gpu_beside.unwrap_or_default());
+    if beside >= LEAST {
+        text += &format!(" · {} in no node", spoken(beside));
+    }
     if costs.down >= MANY {
         text += &format!(" · {} back", bytes(costs.down));
     }
@@ -141,6 +150,11 @@ fn longest(of: &Takes) -> (Duration, &'static str) {
     // Of two that are as long the first.
     let longest = of.into_iter().rev().max_by_key(|(time, _)| *time);
     longest.unwrap_or_default()
+}
+
+/// The sign before a time that is an estimate.
+fn about(of: &Takes) -> &'static str {
+    if of.is_an_estimate { "~" } else { "" }
 }
 
 fn part(of: Duration, tick: Duration) -> f64 {

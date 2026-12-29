@@ -6,6 +6,7 @@
 //! once, which part each has in it is an estimate.
 
 use std::collections::HashMap;
+use std::iter::repeat_n;
 use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
@@ -60,10 +61,14 @@ pub(crate) struct Spent {
     pub(crate) up: f64,
     pub(crate) down: f64,
     pub(crate) gives: f64,
+    /// How much of the two times is an estimate, as what was timed as a whole is divided among many. For whom that was
+    /// computed has it below zero, so that with all its parts it is none.
+    pub(crate) guessed: f64,
+    pub(crate) guessed_there: f64,
 }
 
 impl Spent {
-    fn parts(&mut self) -> [&mut f64; 6] {
+    fn parts(&mut self) -> [&mut f64; 8] {
         let Spent {
             cpu,
             gpu,
@@ -71,8 +76,10 @@ impl Spent {
             up,
             down,
             gives,
+            guessed,
+            guessed_there,
         } = self;
-        [cpu, gpu, waits, up, down, gives]
+        [cpu, waits, up, down, gives, guessed, gpu, guessed_there]
     }
 
     pub(crate) fn halves(&mut self) {
@@ -81,16 +88,15 @@ impl Spent {
 
     /// Whether it is less than one would ever see.
     pub(crate) fn is_nothing(mut self) -> bool {
-        self.parts().iter().all(|part| **part < 1.0)
+        self.parts().iter().all(|part| part.abs() < 1.0)
     }
 
     fn adds(&mut self, mut other: Spent, of: &Per) {
-        let gpu = of.there * other.gpu;
-        let parts = other.parts().into_iter();
-        parts.for_each(|part| *part *= of.here);
-        other.gpu = gpu;
-        for (part, more) in self.parts().into_iter().zip(other.parts()) {
-            *part += *more;
+        // The last two are those of the device.
+        let per = repeat_n(of.here, 6).chain(repeat_n(of.there, 2));
+        let both = self.parts().into_iter().zip(other.parts());
+        for ((part, more), per) in both.zip(per) {
+            *part += per * *more;
         }
     }
 }
@@ -151,6 +157,10 @@ pub struct Costs {
     pub waits: Duration,
     /// How long the graphics card computes for it; none where nobody knows.
     pub gpu: Option<Duration>,
+    /// What of the two times belongs to no expression: beginning and ending the ticks, and what the graphics card does
+    /// beside them. With what each expression takes on its way it is the whole time.
+    pub cpu_beside: Duration,
+    pub gpu_beside: Option<Duration>,
     /// How many bytes go to the graphics card and come back.
     pub up: u64,
     pub down: u64,
@@ -193,7 +203,12 @@ pub struct Takes {
     /// How many bytes go to the graphics card for it and come back.
     pub up: u64,
     pub down: u64,
+    /// Whether a time is an estimate, by the steps of what was timed as a whole.
+    pub is_an_estimate: bool,
 }
+
+/// What part of a time can be an estimate before it is called one.
+const A_GUESS: f64 = 0.05;
 
 impl Takes {
     fn of(spent: &Spent) -> Takes {
@@ -203,6 +218,7 @@ impl Takes {
             waits: nanoseconds(spent.waits),
             up: spent.up as u64,
             down: spent.down as u64,
+            is_an_estimate: spent.guessed + spent.guessed_there > A_GUESS * (spent.cpu + spent.gpu),
         }
     }
 
@@ -226,7 +242,7 @@ impl Costs {
         let Stands { at, around } = &*gathered.stands;
         let mut own = vec![Spent::default(); at.len()];
         let mut whole = own.clone();
-        let mut all = Spent::default();
+        let (mut all, mut known) = (Spent::default(), Spent::default());
         let mut islands = Vec::new();
         let mut is_known_there = gathered.is_known_there;
         // The nodes around those of a chain, by the number of the one for which they were found last.
@@ -252,9 +268,10 @@ impl Costs {
                 waits: island.waited,
                 up: island.up,
                 down: island.down,
-                gives: 0.0,
+                ..Spent::default()
             };
             all.adds(of_all, &per);
+            island.of.iter().for_each(|of| known.adds(of.2, &per));
             let takes = nanoseconds(island.took / island.ticks.max(1e-9));
             islands.push(Island {
                 name: island.name.clone(),
@@ -315,9 +332,9 @@ impl Costs {
                 number += 1;
             }
         }
-        let known = at.iter().zip(own.iter().zip(&whole));
-        let known = known.filter(|(_, (_, whole))| !is_little(whole));
-        let known = known.filter_map(|(at, (own, whole))| {
+        let seen = at.iter().zip(own.iter().zip(&whole));
+        let seen = seen.filter(|(_, (_, whole))| !is_little(whole));
+        let seen = seen.filter_map(|(at, (own, whole))| {
             Some(Cost {
                 at: at.clone()?,
                 own: Takes::of(own),
@@ -325,7 +342,7 @@ impl Costs {
                 gives: own.gives as u64,
             })
         });
-        let mut of: Vec<Cost> = known.collect();
+        let mut of: Vec<Cost> = seen.collect();
         of.sort_by_key(|of| (of.at.start, std::cmp::Reverse(of.at.end)));
         // What is written out from one form stands at one place: the outer one has all of it, and any of them does it.
         of.dedup_by(|more, of| {
@@ -341,6 +358,8 @@ impl Costs {
             cpu: nanoseconds(all.cpu),
             waits: nanoseconds(all.waits),
             gpu: is_known_there.then(|| nanoseconds(all.gpu)),
+            cpu_beside: nanoseconds(all.cpu - known.cpu),
+            gpu_beside: is_known_there.then(|| nanoseconds(all.gpu - known.gpu)),
             up: all.up as u64,
             down: all.down as u64,
             islands,
@@ -373,6 +392,7 @@ impl Takes {
             waits: self.waits + other.waits,
             up: self.up + other.up,
             down: self.down + other.down,
+            is_an_estimate: self.is_an_estimate || other.is_an_estimate,
         }
     }
 }

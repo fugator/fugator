@@ -163,6 +163,9 @@ pub(super) fn told(
     let mut all = vec![("may_take_ms", ms(tick)), ("cpu_ms", ms(costs.cpu))];
     all.extend(costs.gpu.map(|gpu| ("gpu_ms", ms(gpu))));
     all.extend((!costs.waits.is_zero()).then_some(("waits_ms", ms(costs.waits))));
+    all.push(("cpu_beside_ms", ms(costs.cpu_beside)));
+    let beside = costs.gpu_beside.filter(|of| !of.is_zero());
+    all.extend(beside.map(|gpu| ("gpu_beside_ms", ms(gpu))));
     all.extend(moved(costs.up, costs.down));
     let mut entries = vec![
         ("program", project.program().name.as_str().into()),
@@ -210,6 +213,7 @@ fn cost_of(of: &Cost, tick: Duration) -> impl Iterator<Item = (&'static str, Jso
     let time = |name, of: Duration| (of.as_nanos() >= 100).then_some((name, ms(of)));
     let part = most(&of.own).as_secs_f64() / tick.as_secs_f64().max(1e-9);
     let part = (part >= 0.001).then_some(("percent", number(100.0 * part, 1)));
+    let estimate = |name, of: &Takes| of.is_an_estimate.then_some((name, Json::Bool(true)));
     let is_more = of.whole != of.own;
     let whole = |of: Duration| if is_more { of } else { Duration::ZERO };
     let times = [
@@ -217,8 +221,10 @@ fn cost_of(of: &Cost, tick: Duration) -> impl Iterator<Item = (&'static str, Jso
         time("gpu_ms", of.own.gpu),
         time("waits_ms", of.own.waits),
         part,
+        estimate("estimate", &of.own),
         time("whole_cpu_ms", whole(of.whole.cpu)),
         time("whole_gpu_ms", whole(of.whole.gpu)),
+        estimate("whole_estimate", &of.whole).filter(|_| is_more),
     ];
     let bytes = (of.gives > 0).then_some(("bytes", Json::Int(of.gives as i64)));
     let moved = moved(of.own.up, of.own.down);

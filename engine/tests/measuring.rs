@@ -1,7 +1,10 @@
 //! Relations between what the expressions of a program are said to cost while it runs and what stands in it. How long
 //! something takes hangs on the computer, so only which part takes far longer than another is looked at.
 
+use std::sync::Arc;
+
 use fugator::cost::{Cost, Costs};
+use fugator::glance::Looked;
 use fugator::play::play;
 use fugator::{Outcome, Program};
 
@@ -45,8 +48,9 @@ fn whole(text: &str, costs: &Costs, expression: &str) -> f64 {
     of(text, costs, expression).whole.cpu.as_secs_f64()
 }
 
-/// What the program gives, tick by tick, or why it stops, by what is shown, so that 0.0 and -0.0 are two.
-fn given(program: &Program, ticks: usize, asks: Asks) -> String {
+/// What the program gives, tick by tick, or why it stops, by what is shown, so that 0.0 and -0.0 are two; and what is seen
+/// of its values.
+fn given(program: &Program, ticks: usize, asks: Asks) -> (String, Vec<Arc<[Looked]>>) {
     let mut host = asks;
     host.many = ticks;
     let outcome = play(program, None, &mut host);
@@ -54,17 +58,17 @@ fn given(program: &Program, ticks: usize, asks: Asks) -> String {
         Outcome::Values { .. } => String::new(),
         other => format!("{other:?}"),
     };
-    format!("{:?} {outcome}", host.ticks)
+    (format!("{:?} {outcome}", host.ticks), host.seen)
 }
 
 /// Who asks what a program costs changes nothing of what it gives, whenever that begins and ends, also where someone looks
-/// at its values meanwhile.
+/// at its values meanwhile; and that one sees the same.
 #[test]
 fn asking_changes_nothing() {
     let few = |of: Vec<String>, every: usize| of.into_iter().step_by(every);
     let texts = PROGRAMS
         .into_iter()
-        .chain([rasters::ROUNDED])
+        .chain([rasters::ROUNDED, OF_ITSELF])
         .map(String::from);
     let texts = texts
         .chain(few(rasters::all_programs().collect(), 7))
@@ -73,18 +77,26 @@ fn asking_changes_nothing() {
         .chain(few(long::programs().chain(long::others()).collect(), 5));
     for text in texts {
         let program = rasters::program(&text);
-        let unasked = given(&program, rasters::TICKS_OF_ROUNDED, Asks::from_to(0, 0));
         for (from, to, values) in [(0, 45, false), (3, 30, true)] {
-            let mut asks = Asks::from_to(from, to);
-            asks.values = values;
-            assert_eq!(
-                given(&program, rasters::TICKS_OF_ROUNDED, asks),
-                unasked,
-                "{text} from {from}"
-            );
+            let given = |(from, to)| {
+                let mut asks = Asks::from_to(from, to);
+                asks.values = values;
+                given(&program, rasters::TICKS_OF_ROUNDED, asks)
+            };
+            let (unasked, seen) = given((0, 0));
+            let (asked, seen_meanwhile) = given((from, to));
+            assert_eq!(asked, unasked, "{text} from {from}");
+            // Of a large program one sees only the ticks at which someone looks.
+            if text == OF_ITSELF {
+                assert_eq!(seen_meanwhile, seen, "{text} from {from}");
+            }
         }
     }
 }
+
+/// Of what holds only now and then one sees when it did so last.
+const OF_ITSELF: &str =
+    "(let [n (+ (prev n 0) 1) x (/ n 50) y (if (= (mod n 13) 5) (* n 2) x)] (+ x y))";
 
 const PROGRAMS: [&str; 7] = [
     "(let [n (+ (prev n 0) 1)] (sum (for-each [x (range 5)] (* x n))))",
@@ -117,8 +129,8 @@ fn only_who_asks_is_told() {
     }
 }
 
-/// What an expression takes by itself is in what takes all that stands there, and all of them together take no longer than
-/// the tick.
+/// What an expression takes by itself is in what takes all that stands there, and all of them together with what belongs to
+/// none take as long as the tick.
 #[test]
 fn the_parts_are_in_the_whole() {
     for text in PROGRAMS {
@@ -131,7 +143,23 @@ fn the_parts_are_in_the_whole() {
             let is_before = a.start < b.start || a.start == b.start && a.end > b.end;
             assert!(is_before, "{two:?} in {text}");
         }
+        // What a definition computes stands at its calls, too, so only a text without one can be summed up.
+        if !text.contains("(defop") {
+            let mut sum = costs.cpu_beside.as_secs_f64();
+            let mut end = 0;
+            for of in costs.of.iter().filter(|of| !of.at.is_empty()) {
+                if of.at.start >= end {
+                    sum += of.whole.cpu.as_secs_f64();
+                    end = of.at.end;
+                }
+            }
+            assert!(
+                (sum / tick - 1.0).abs() < 0.05,
+                "{sum} of {tick} in {text}: {costs:#?}"
+            );
+        }
         for of in &costs.of {
+            assert!(of.own.cpu <= of.whole.cpu + NEAR, "{of:?} in {text}");
             // Each is rounded to a nanosecond.
             assert!(
                 of.whole.cpu.as_secs_f64() <= tick * 1.01 + 1e-8,
@@ -241,4 +269,45 @@ fn an_island_counts_with_all_its_ticks() {
     };
     let [seldom, often] = [30, 240].map(of_a_clock);
     assert!(often > 2.0 * seldom, "{often} and {seldom}");
+}
+
+/// Also an island that ticks less often than anyone looks is measured, whether someone looks at the values or not, and
+/// these are seen meanwhile.
+#[test]
+fn a_slow_island_is_measured_too() {
+    let slow = "(slow (+ (seconds now) 1.0))";
+    for (clock, values) in [(8, false), (8, true), (4, true)] {
+        let text = format!(
+            "(defop slow [(x Float)] -> Float (fold x (range 3000) (fn [a i] (sin (+ a 0.1)))))
+             (defisland a :tick {clock} :out [(n Float :init 0.0)] (send {slow} -> n))
+             (port a n)"
+        );
+        let mut asks = Asks::from_to(0, 180);
+        (asks.many, asks.values) = (180, values);
+        let mut host = asks;
+        play(&Program::new(&text), None, &mut host);
+        let told = host.told.last().expect("a tick").as_ref();
+        let costs = Costs::of(told.expect("it is known"));
+        assert!(costs.islands.iter().any(|of| of.name == "a"), "{costs:?}");
+        assert!(whole(&text, &costs, slow) > 0.0);
+        let at = text.find(slow).expect("it stands there");
+        let seen = host.seen.last().expect("a tick");
+        let is_seen = seen.iter().any(|of| of.at == (at..at + slow.len()));
+        assert_eq!(is_seen, values, "{text}");
+    }
+}
+
+/// A time that is a part of what was timed as a whole says so, and that of the whole does not.
+#[test]
+fn an_estimate_says_that_it_is_one() {
+    let body = "(sin (+ (* 0.1 (seconds now)) p.uv.x))";
+    let raster = format!("(generate (pixels 200 200) (fn [p] {body}))");
+    let text = format!("(let [light {raster}] (sum light))");
+    let costs = costs(&text);
+    let [inside, all] = [body, &raster].map(|expression| of(&text, &costs, expression));
+    assert!(inside.own.is_an_estimate, "{inside:?}");
+    assert!(
+        !all.own.is_an_estimate && !all.whole.is_an_estimate,
+        "{all:?}"
+    );
 }

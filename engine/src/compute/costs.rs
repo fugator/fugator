@@ -227,15 +227,33 @@ pub(super) enum Base {
     At(Key),
 }
 
-/// Which part belongs to which expression, by the calls that led there.
-type Parts = Vec<((u32, u32), f64)>;
+/// Which part of something belongs to which expression, by the calls that led there.
+struct Parts {
+    of: Vec<((u32, u32), f64)>,
+    /// For which expression all of it was, where the parts of several are an estimate.
+    all_for: Option<(u32, u32)>,
+}
+
+impl Parts {
+    /// What each expression has of so much, and how much of that is an estimate, with what makes one of the parts together
+    /// none ([`Spent::guessed`]).
+    fn shares(&self, much: f64) -> impl Iterator<Item = ((u32, u32), f64, f64)> {
+        let is_a_guess = self.of.len() > 1;
+        let parts = self.of.iter().map(move |&(at, part)| {
+            let has = part * much;
+            (at, has, if is_a_guess { has } else { 0.0 })
+        });
+        let all = self.all_for.filter(|_| is_a_guess);
+        parts.chain(all.map(|at| (at, 0.0, -much)))
+    }
+}
 
 /// Passes of a tick of which the device has not said yet how long they took.
 struct Waiting {
     /// For each its number, and which part of it is whose.
     passes: Vec<(u64, Parts)>,
     /// What came by now.
-    took: Parts,
+    took: Vec<((u32, u32), f64, f64)>,
     all: f64,
     /// For how many units of show time it computed, and since how many ticks it waits.
     covers: i128,
@@ -515,7 +533,10 @@ impl Sums {
                 }
             };
             let Some(shares) = shares.filter(|of| !of.parts.is_empty()) else {
-                return Vec::from_iter(at.map(|at| (at, 1.0)));
+                return Parts {
+                    of: Vec::from_iter(at.map(|at| (at, 1.0))),
+                    all_for: None,
+                };
             };
             let mut bodies: Vec<u32> = Vec::with_capacity(shares.called.len());
             for called in &shares.called {
@@ -527,17 +548,26 @@ impl Sums {
             }
             let parts = shares.parts.iter();
             let parts = parts.map(|&((body, node), part)| ((bodies[body as usize], node), part));
-            parts.collect::<Vec<_>>()
+            Parts {
+                of: parts.collect(),
+                all_for: at,
+            }
         };
         for (base, took, shares) in &now.kernels {
-            for (at, part) in whose(*base, Some(shares), chains) {
-                of.entry(at).or_default().cpu += part * f64::from(*took);
+            for (at, has, guessed) in whose(*base, Some(shares), chains).shares(f64::from(*took)) {
+                let of = of.entry(at).or_default();
+                of.cpu += has;
+                of.guessed += guessed;
             }
         }
         let passes = now.passes.iter();
         let passes =
             passes.map(|(number, base, shares)| (*number, whose(*base, shares.as_deref(), chains)));
-        let passes = passes.chain(beside.map(|number| (number, Vec::new())));
+        let of_none = |number| {
+            let of = Vec::new();
+            (number, Parts { of, all_for: None })
+        };
+        let passes = passes.chain(beside.map(of_none));
         let passes: Vec<_> = passes.collect();
         self.covers += covers as f64;
         self.ticks += 1.0;
@@ -573,8 +603,7 @@ impl Sums {
                 let (_, whose) = waiting.passes.swap_remove(place);
                 let took = of.took.as_nanos() as f64;
                 waiting.all += took;
-                let took = whose.into_iter().map(|(at, part)| (at, part * took));
-                waiting.took.extend(took);
+                waiting.took.extend(whose.shares(took));
                 break;
             }
         }
@@ -582,8 +611,10 @@ impl Sums {
         while let Some(done) = self.waiting.pop_front_if(|of| of.passes.is_empty()) {
             self.covers_there += done.covers as f64;
             self.took_there += done.all;
-            for (at, took) in done.took {
-                self.of.entry(at).or_default().gpu += took;
+            for (at, took, guessed) in done.took {
+                let of = self.of.entry(at).or_default();
+                of.gpu += took;
+                of.guessed_there += guessed;
             }
         }
     }
@@ -675,12 +706,6 @@ impl Walk<'_, '_, '_> {
         self.turn.costs?.turns_to(at, &self.turn.by)
     }
 
-    /// Whether this tick is measured.
-    #[inline]
-    pub(super) fn is_measured(&self) -> bool {
-        self.turn.costs.is_some()
-    }
-
     /// This instance was made for what stands there.
     pub(super) fn costs_for(&self, instance: usize, at: Key) {
         if let Some(costs) = self.turn.costs {
@@ -718,9 +743,15 @@ impl Walk<'_, '_, '_> {
         let costs = self.turn.costs.filter(|_| self.turn.by.tells_time())?;
         let mut now = costs.now.borrow_mut();
         let at = now.at?;
+        now.charges(&self.turn.by);
         let number = next_number();
         let shares = ready.map(|of| Shares::of_a_kernel(&of.kernel, &of.origins, true));
         now.passes.push((number, Base::At(at), shares));
+        // That took time only because someone asks.
+        let until = Instant::now();
+        let apart = until - now.since;
+        now.apart += apart;
+        now.since = until;
         Some(number)
     }
 }

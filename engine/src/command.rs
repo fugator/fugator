@@ -612,6 +612,8 @@ pub struct Watches<'w> {
     pub values: Option<&'w AtomicBool>,
     /// And whether what they cost ([`Host::measures`]).
     pub costs: Option<&'w AtomicBool>,
+    /// Whether who looks sees nothing at all while it wants neither.
+    pub rests: bool,
 }
 
 /// [`perform`], and someone looks into the program meanwhile.
@@ -633,6 +635,7 @@ pub fn perform_and_look(
         look,
         values,
         costs,
+        rests,
     } = watches;
     let mut stage = Stage {
         project,
@@ -643,6 +646,7 @@ pub fn perform_and_look(
         look,
         values,
         costs,
+        rests,
         hear,
         begun: None,
         ticks: 0,
@@ -817,6 +821,7 @@ struct Stage<'s, 'k, 'l, 'h> {
     look: Option<Look<'l>>,
     values: Option<&'l AtomicBool>,
     costs: Option<&'l AtomicBool>,
+    rests: bool,
     hear: Hear<'h>,
     begun: Option<Instant>,
     ticks: usize,
@@ -1256,7 +1261,7 @@ impl Host for Stage<'_, '_, '_, '_> {
     }
 
     fn looks(&self) -> bool {
-        self.look.is_some()
+        self.look.is_some() && (!self.rests || self.watches() || self.measures())
     }
 
     fn watches(&self) -> bool {
