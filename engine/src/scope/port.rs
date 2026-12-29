@@ -196,6 +196,9 @@ impl<'a> Walk<'_, 'a> {
                     faults.push((island.node, self.line(island.node)));
                 }
             }
+            if !island.says_how_it_catches_up(self.tree) {
+                faults.push((island.node, self.line(island.node)));
+            }
             for entry in &island.inputs {
                 let source = entry.from.and_then(|from| self.leaf(from));
                 let output = source.and_then(|source| self.out.outside.output(source, &entry.word));

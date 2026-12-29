@@ -50,6 +50,7 @@ mod arriving;
 mod civil;
 mod collections;
 mod desk;
+mod display;
 mod draw;
 mod each;
 mod elements;
@@ -808,6 +809,8 @@ impl<'t, 'a> Checker<'t, 'a> {
         self.find_meant();
         self.find_places();
         self.seconds_of_the_show();
+        self.rates_of_the_display();
+        self.fades_with_each_picture();
         self.find_what_is_unfinished();
         self.two_types();
         self.of_sequences();

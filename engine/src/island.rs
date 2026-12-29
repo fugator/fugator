@@ -1,6 +1,7 @@
 //! Islands (`60-islands`): what is written of one, and when its ticks begin. How they run beside
 //! each other, `session/` says.
 
+use crate::leaf::{self, Kind};
 use crate::port::Entry;
 use crate::read::Tree;
 
@@ -98,6 +99,8 @@ pub(crate) struct Island {
     pub(crate) node: usize,
     pub(crate) name: String,
     pub(crate) clock: Clock,
+    /// It computes on the clock of the display (ISLAND-23).
+    pub(crate) display: bool,
     /// It computes on the sample clock (ISLAND-22).
     pub(crate) samples: bool,
     /// It computes a block of samples at once (ISLAND-10).
@@ -112,6 +115,9 @@ pub(crate) struct Island {
     pub(crate) resume: Option<usize>,
     /// What stands behind its `:nan-guard`.
     pub(crate) guard: Option<usize>,
+    /// What stands behind its `:max-catchup`, and behind its `:on-overrun`.
+    pub(crate) catchup: Option<usize>,
+    pub(crate) overrun: Option<usize>,
     /// What stands behind its `:size`.
     pub(crate) size: Option<usize>,
     pub(crate) inputs: Vec<Entry>,
@@ -135,6 +141,27 @@ impl Island {
     pub(crate) fn takes_everything(&self, tree: &Tree<'_>) -> bool {
         self.guard
             .is_some_and(|node| tree.leaf(node) == Some("false"))
+    }
+
+    /// Whether its head says as it must how far it catches up (LAG-04): how many seconds, from 0 on, or whether it does so
+    /// at all; neither on the clock of the display, and no seconds where it does not. Beside a hole that is open.
+    pub(crate) fn says_how_it_catches_up(&self, tree: &Tree<'_>) -> bool {
+        let said = [self.catchup, self.overrun].map(|node| node.map(|node| tree.text(node)));
+        let is_a_number = |text: &String| {
+            let number = (leaf::kind(text) == Kind::Number).then(|| text.parse::<f32>());
+            number.is_some_and(|number| number.is_ok_and(|number| number >= 0.0))
+        };
+        match &said {
+            [None, None] => true,
+            said if said.iter().flatten().any(|text| text == "_") => true,
+            _ if self.display => false,
+            [seconds, None] => seconds.iter().all(is_a_number),
+            [seconds, Some(how)] => match how.as_str() {
+                ":catch-up" => seconds.iter().all(is_a_number),
+                ":skip" => seconds.is_none(),
+                _ => false,
+            },
+        }
     }
 
     /// Whether it goes on after a restart as if it had not stopped: with `:resume true`, or where it

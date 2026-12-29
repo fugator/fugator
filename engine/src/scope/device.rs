@@ -182,6 +182,7 @@ impl<'a> Walk<'_, 'a> {
                         entry: k,
                     },
                     fallback: entry.fallback,
+                    rate: None,
                 }),
                 Ports::Outputs | Ports::Words => add(Output {
                     events: entry.events,
@@ -202,6 +203,7 @@ impl<'a> Walk<'_, 'a> {
                 name: name.to_string(),
                 shows,
                 fallback: None,
+                rate: None,
             });
         }
         let content = (kind.ports == Ports::Content).then(|| {
@@ -252,7 +254,7 @@ impl<'a> Walk<'_, 'a> {
     /// DEVICE-73). A device of such a name, which it may not have (ISLAND-15), is not meant by it.
     pub(super) fn pictures(&mut self) {
         let tree = self.tree;
-        let mut outputs: Vec<(&str, Option<usize>)> = Vec::new();
+        let mut outputs: Vec<(&str, [Option<usize>; 2])> = Vec::new();
         let mut has_a_venue = false;
         for &top in tree.tops() {
             let children = tree.children(top);
@@ -265,17 +267,19 @@ impl<'a> Walk<'_, 'a> {
             let named = children[2..].iter();
             outputs.extend(named.filter_map(|&inner| {
                 let (name, pairs) = self.output_of_a_venue(inner)?;
-                Some((name, option(&pairs, ":fallback")))
+                let said = [":fallback", ":rate"].map(|word| option(&pairs, word));
+                Some((name, said))
             }));
         }
         if !has_a_venue {
-            outputs.push(("main", None));
+            outputs.push(("main", [None; 2]));
         }
-        for (name, fallback) in outputs {
+        for (name, [fallback, rate]) in outputs {
             let sink = Sink {
                 name: name.to_string(),
                 shows: Shows::Picture,
                 fallback,
+                rate,
             };
             match self.out.outside.sink(name) {
                 Some(place) => self.out.outside.sinks[place] = sink,
@@ -294,14 +298,14 @@ impl<'a> Walk<'_, 'a> {
         }
     }
 
-    /// Whether what stands in a `Venue` behind its name are outputs, each with nothing but its display and what it shows
-    /// when nothing new comes (DEVICE-72).
+    /// Whether what stands in a `Venue` behind its name are outputs, each with nothing but its display, how many pictures
+    /// it shows in a second, and what it shows when nothing new comes (DEVICE-72, LAG-22).
     fn names_only_outputs(&self, outputs: &[usize]) -> bool {
         outputs.iter().all(|&output| {
             let output = self.output_of_a_venue(output);
             output.is_some_and(|(_, pairs)| {
                 let mut words = pairs.iter().map(|(word, _)| *word);
-                words.all(|word| [":display", ":fallback"].contains(&word))
+                words.all(|word| [":display", ":fallback", ":rate"].contains(&word))
             })
         })
     }
@@ -328,7 +332,9 @@ impl<'a> Walk<'_, 'a> {
         let mut named = vec![(node, children[1])];
         if is_first {
             let names = outputs.iter().map(|&o| (o, self.tree.children(o)[1]));
-            named.extend(names);
+            named.extend(names.clone());
+            let of_pictures = names.map(|(output, name)| (output, self.tree.text(name)));
+            self.out.outside.of_pictures = of_pictures.collect();
             if outputs.iter().any(|&of| self.says_something_twice(of)) {
                 self.open_at(node, SIGNATURES);
             }

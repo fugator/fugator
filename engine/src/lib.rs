@@ -684,18 +684,26 @@ fn run_by(
             })
         }
         Ok(Some(Versions { texts, stages })) => {
-            let mut inputs = recording.inputs().iter();
-            match inputs.any(|input| matches!(input, Input::Script { .. })) {
-                // A script stands in no such block (ADR-0091).
-                true => {
+            let inputs = recording.inputs().iter();
+            let lines = inputs.filter_map(|input| match input {
+                Input::Script { line, .. } => Some(source::is_on_the_computer(line)),
+                Input::Tick => None,
+            });
+            let lines: Vec<bool> = lines.collect();
+            match lines.is_empty() {
+                // A script stands in no such block (ADR-0091), but for what it says of the computer (LAG-27, LAG-28).
+                false => {
+                    let other = lines
+                        .iter()
+                        .position(|&is_on_the_computer| !is_on_the_computer);
                     let halt = Halt {
-                        reason: source::NO_LINE,
-                        line: Some(0),
+                        reason: other.map_or(source::ON_THE_COMPUTER, |_| source::NO_LINE),
+                        line: other.or(Some(0)),
                     };
                     let halt = in_a_script(program.text, recording, halt);
                     Err(stop(halt, Vec::new()))
                 }
-                false => {
+                true => {
                     let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
                     of_versions(&texts, &stages, given, recording, |block, _, _| {
                         let versions = block.versions;

@@ -291,6 +291,8 @@ pub(crate) struct Outside {
     pub(crate) misheard: Vec<usize>,
     /// The walk has met a `Venue` that is written as one.
     pub(crate) has_a_venue: bool,
+    /// The outputs that the first `Venue` names, each with its name.
+    pub(crate) of_pictures: Vec<(usize, String)>,
     /// Each `defisland` that the walk has met with its name, also one that is wrong.
     pub(crate) met: Vec<(usize, String)>,
     /// The islands whose heads have a fault, each with the line of it, and their names: none of them is

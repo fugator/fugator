@@ -30,8 +30,8 @@ pub(super) const WORDS: [(&str, Option<&str>); 15] = [
     (":replicate", None),
     (":resume", None),
     (":max-dt", None),
-    (":on-overrun", Some("overrun")),
-    (":max-catchup", Some("overrun")),
+    (":on-overrun", None),
+    (":max-catchup", None),
     (":nan-guard", None),
     (":phase", Some("phase")),
     (":size", Some(ISLAND_RASTERS)),
@@ -64,9 +64,10 @@ impl Walk<'_, '_> {
         let of = |word: &str| pairs.iter().find(|p| p.0 == word).map(|p| p.1);
         let tick = of(":tick")?;
         let rate = self.positive(tick);
+        let display = text(tick) == Some(":display");
         let mut clock = match rate {
             Some(rate) => Clock::raster(rate),
-            None if text(tick) == Some(":display") => Clock::DISPLAY,
+            None if display => Clock::DISPLAY,
             None => self.block_clock(tick)?,
         };
         if let Some(block) = of(":block") {
@@ -90,7 +91,7 @@ impl Walk<'_, '_> {
                 boxes.push(CLUSTER);
             }
         }
-        if exact && text(tick) == Some(":display") {
+        if exact && display {
             boxes.push(OFFLINE);
         }
         let entries = |side: &str, words: &[&str]| match of(side) {
@@ -101,13 +102,16 @@ impl Walk<'_, '_> {
             node,
             name: name.to_string(),
             clock,
+            display,
             samples: of(":block").is_some(),
-            blocks: rate.is_none() && text(tick) != Some(":display"),
+            blocks: rate.is_none() && !display,
             exact,
             longest,
             boxes,
             resume: of(":resume"),
             guard: of(":nan-guard"),
+            catchup: of(":max-catchup"),
+            overrun: of(":on-overrun"),
             size: of(":size"),
             inputs: entries(":in", &[":from", ":init", ":read", ":offset", ":on"])?,
             outputs: entries(":out", &[":init", ":to"])?,

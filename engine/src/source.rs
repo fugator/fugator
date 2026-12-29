@@ -35,6 +35,10 @@ use crate::{Input, Lack, Place, Recording, Value, compute};
 /// The reason to stop at a line that ADR-0091 does not allow in a script.
 pub(crate) const NO_LINE: &str = "no line of a script";
 
+/// The reason to stop at a line that says when the computer stands still, or how many pictures a screen shows
+/// (LAG-27, LAG-28).
+pub(crate) const ON_THE_COMPUTER: &str = "a line of a script on the computer";
+
 /// The reason to refuse a script in which a value is not finite (SRC-33).
 const ENDLESS: &str = "a number in a script that is not finite";
 
@@ -199,6 +203,9 @@ impl<'r> Script<'r> {
                 reason,
                 line: Some(lines.len()),
             };
+            if is_on_the_computer(line) {
+                return Err(halt(ON_THE_COMPUTER));
+            }
             let line = line_of((tree, modules), scoped, line, *module);
             let line = line.ok_or_else(|| halt(NO_LINE))?;
             if lines.last().is_some_and(|before| before.k > line.k) {
@@ -520,6 +527,16 @@ fn float_at(version: &Version<'_>, control: usize, written: &str) -> Option<Valu
 fn word_of(text: &str) -> (&str, &str) {
     let text = text.trim_start_matches(is_space);
     text.split_once(is_space).unwrap_or((text, ""))
+}
+
+/// Whether this line says something of the computer, and not of the program (LAG-27, LAG-28).
+pub(crate) fn is_on_the_computer(line: &str) -> bool {
+    let mut words = line.split(is_space).filter(|word| !word.is_empty()).skip(3);
+    words.next().is_some_and(is_of_the_computer) || words.next().is_some_and(is_of_the_computer)
+}
+
+fn is_of_the_computer(word: &str) -> bool {
+    matches!(word, ":stands" | ":shows")
 }
 
 /// The island `show` in a run (PORT-24): what it sends in each of its ticks.
