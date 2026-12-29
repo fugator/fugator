@@ -14,33 +14,45 @@ use super::paint::{Blend, Shape};
 use super::stroke::Stroke;
 use super::triangle::Triangle;
 use super::tube::Tube;
-use super::view::{MIDDLE, Rays};
+use super::vector;
+use super::view::{MIDDLE, PROBES, Rays};
 
 /// How many texels a tile has to each side.
 pub const TILE: usize = 8;
 
 /// How many words lie before all others. The first two are 0 (`gpu/src/wgsl.rs`). Then come width and height, how many
-/// tiles stand side by side, the number of the way to mix, the eye, `near` and `far`, and where these begin: the tiles, and
-/// the texels as they are before; last whether that is one colour for all of them.
-const BEFORE_ALL: usize = 16;
+/// tiles stand side by side, the number of the way to mix, the eye, `near` and `far`, where the tiles begin, and where the
+/// table of what the target holds before. The last two are for the device ([`FOR_THE_DEVICE`]).
+const BEFORE_ALL: usize = 15;
+
+/// The first of two words that say nothing here: the device lays out what the kernel of `:fragment` takes from outside, and
+/// keeps there where it lies.
+pub const FOR_THE_DEVICE: usize = 13;
 
 /// Numbers for a device. Behind the first words ([`BEFORE_ALL`]) come
 ///
 /// - for each column of texels and then for each row the four places of its probes and its middle, with the parts of the
 ///   rays there: four numbers each;
-/// - the parts of all shapes, of which a tile says where they begin. A triangle: 1, how many edges it has, a point of its
-///   plane, the normal, the square of its length, its three corners, their three colours, and each edge with its normal, two
-///   places with what lies between each and the edge, and in one word whether it is turned and whether it holds. A stroke:
-///   0 and its colour;
+/// - the parts of all shapes, of which a tile says where they begin. A triangle: 1, how many edges it has, what its plane
+///   gives for its depth, the normal, the square of its length, its three corners, twelve words for its value, and each edge
+///   with its normal, two places with what lies between each and the edge, and in one word whether it is turned and whether
+///   it holds. Its value are the colours of the corners, or for `:fragment` the numbers of the first vertex and of the
+///   instance. A stroke whose value is the same everywhere: 0, its colour and the number of its element. Any other one: 2,
+///   where its pieces begin, the number of the element, the length of its whole curve, and for each of its points the colour
+///   there and the length up to it;
 /// - its straight pieces, of which a tile says where they begin: eleven numbers each ([`super::tube::Tube::numbers`]);
 /// - for each tile the word where its list begins, and one where the last one ends;
 /// - these lists. For each part that can cover something in a tile, one shape after the other and of one shape the last part
 ///   first: where it lies, with [`BEGINS`] and [`WHOLE`], then of how many pieces it needs to know, then where these lie;
-/// - the one colour of all texels before, if there is one.
+/// - a table with two words for each part of what the target holds before, that of the depths last: where it begins, and 1, or
+///   0 where it is the same for all texels;
+/// - these parts that are the same for all.
 pub struct Sheet {
     pub words: Vec<u32>,
     /// How many tiles the target has.
     pub tiles: usize,
+    /// How many parts of shapes the lists of all tiles name.
+    pub entries: usize,
 }
 
 /// In the word of a part: it is the first one of its shape in this tile; and it covers all of the tile.
@@ -51,26 +63,48 @@ const WHOLE: u32 = 1 << 30;
 /// away that computes for seconds at once: what is more the CPU draws, which counts its steps.
 const MOST: usize = 1 << 23;
 
+/// For so many words counts one that names a piece of a stroke whose place on the centre line or whose depth a texel needs:
+/// for these it takes every step with it, for the depth in each of its probes. So much longer took the driver of Mesa.
+const WITH_PLACES: usize = 3;
+const WITH_DEPTHS: usize = 16;
+
 /// How many words a list takes for a part beside those for its pieces.
 const OF_AN_ENTRY: usize = 2;
 
 /// Beyond this a place in the space of the target has no digits left for a texel.
 const FARTHEST: f32 = 16777216.0;
 
-/// Sixteen times what a number of binary32 is off by when it is rounded: more than a piece moves whose ends come to lie in
-/// one place ([`Tube::or_a_point`]).
-const OFF: f64 = 1.0 / 1048576.0;
-
 /// What is drawn, and onto what.
 #[derive(Clone, Copy)]
 pub(crate) struct Drawn<'a> {
     pub(crate) rays: &'a Rays,
     pub(crate) shapes: &'a [Shape],
-    /// For each triangle the colours of its corners.
-    pub(crate) corners: &'a [[[f32; 4]; 3]],
+    pub(crate) values: Values<'a>,
     pub(crate) blend: Blend,
-    /// The colour of all texels before, if they have one.
-    pub(crate) before: Option<[f32; 4]>,
+    /// For each part of what the target holds before its bits, if they are the same for all texels: first the parts of its
+    /// fields, then the depths, where it has some.
+    pub(crate) before: &'a [Option<u32>],
+    pub(crate) has_depths: bool,
+    /// Whether the middle of a texel counts for itself (DRAW-44).
+    pub(crate) asks_the_middle: bool,
+}
+
+/// Where the value of a shape in a texel comes from.
+#[derive(Clone, Copy)]
+pub(crate) enum Values<'a> {
+    /// For each triangle the colours of its corners.
+    OfTheCorners(&'a [[[f32; 4]; 3]]),
+    /// The colours of the strokes themselves.
+    OfTheStrokes,
+    /// From `:fragment`: of triangles, each instance of which has so many vertices.
+    FromVertices(usize),
+    /// From `:fragment`: of strokes, for the parts of each shape the numbers of their elements, and whether it reads the
+    /// colour of the point and where that lies.
+    FromPoints {
+        elements: &'a [Vec<usize>],
+        reads_the_color: bool,
+        reads_the_place: bool,
+    },
 }
 
 /// What is left of the words that the lists may take, for all threads together.
@@ -88,8 +122,8 @@ impl Room {
 /// The tiles that a part of a shape can cover something in.
 #[derive(Default)]
 struct Reached {
-    /// Each with how many of its pieces can do so there, or none where the part covers all of it.
-    tiles: Vec<(u32, Option<u32>)>,
+    /// Each with whether the part covers all of it, and with how many of its pieces a device needs to know there.
+    tiles: Vec<(u32, bool, u32)>,
     /// The pieces in the first of these tiles, then those in the next one.
     pieces: Vec<u32>,
 }
@@ -106,8 +140,8 @@ struct Part {
 }
 
 impl Drawn<'_> {
-    /// All of it in words; none where a number is so large that something does not fit into binary32, where a stroke has
-    /// more than one colour, or where it is too much.
+    /// All of it in words; none where a number is so large that something does not fit into binary32, or where it is too
+    /// much.
     pub(crate) fn sheet(&self, threads: usize) -> Option<Sheet> {
         let sides = [self.rays.width, self.rays.height];
         let [across, down] = sides.map(|side| side.div_ceil(TILE));
@@ -118,9 +152,26 @@ impl Drawn<'_> {
             self.lay_out(number, reached, &mut words, &mut parts)?;
         }
         let tiles = words.len();
-        lists(&parts, across * down, &mut words)?;
-        let before = words.len();
-        words.extend(self.before.into_iter().flatten().map(f32::to_bits));
+        let entries = lists(&parts, across * down, &mut words)?;
+        let one_depth = self.before.last().copied().flatten();
+        let one_depth = one_depth.filter(|_| self.has_depths).map(f32::from_bits);
+        if one_depth.is_some_and(|depth| !depth.is_finite()) {
+            return None;
+        }
+        let table = words.len();
+        let ones = self.before.iter().flatten();
+        let mut at = table + 2 * self.before.len();
+        // What each texel has for itself lies behind all words.
+        let mut behind = at + ones.clone().count();
+        for one in self.before {
+            let (next, texels) = match one {
+                Some(_) => (&mut at, 1),
+                None => (&mut behind, sides[0] * sides[1]),
+            };
+            words.extend([*next as u32, one.is_none().into()]);
+            *next += texels;
+        }
+        words.extend(ones);
         let sides = [sides[0], sides[1], across].map(|side| side as u32);
         let blend = match self.blend {
             Blend::Over => 0,
@@ -131,13 +182,40 @@ impl Drawn<'_> {
         let view = &self.rays.view;
         let [x, y, z] = view.eye;
         let numbers = [x, y, z, view.near, view.far].map(f32::to_bits);
-        let places = [tiles as u32, before as u32, self.before.is_some().into()];
+        let places = [tiles, table].map(|place| place as u32);
         let first = [&[0, 0], &sides[..], &[blend], &numbers, &places].concat();
         words[..first.len()].copy_from_slice(&first);
         Some(Sheet {
             words,
             tiles: across * down,
+            entries,
         })
+    }
+
+    pub(crate) fn is_of_triangles(&self) -> bool {
+        matches!(
+            self.values,
+            Values::OfTheCorners(_) | Values::FromVertices(_)
+        )
+    }
+
+    pub(crate) fn needs_places(&self) -> bool {
+        self.shapes.iter().any(|shape| match shape {
+            Shape::Strokes(strokes) => strokes.iter().any(|of| self.needs_the_place(of)),
+            Shape::Triangle(_) | Shape::Letters(_) => false,
+        })
+    }
+
+    /// Whether the value of a stroke in a texel hangs on the place of its centre line to which that belongs.
+    fn needs_the_place(&self, stroke: &Stroke) -> bool {
+        match self.values {
+            Values::FromPoints {
+                reads_the_color,
+                reads_the_place,
+                ..
+            } => reads_the_place || reads_the_color && stroke.one_color().is_none(),
+            _ => stroke.one_color().is_none(),
+        }
     }
 
     /// For each part of each shape the tiles that it reaches.
@@ -179,27 +257,15 @@ impl Drawn<'_> {
         Some(all.into_iter().map(|(_, reached)| reached).collect())
     }
 
-    /// Whether some probe of a texel lies so near an edge of a shape that the steps in binary32 may put it on the other
-    /// side of it.
+    /// Whether some probe of a texel lies so near an edge of a triangle that the steps in binary32 may put it on the other
+    /// side of it. With the pieces of a stroke the device takes the steps of the CPU.
     pub(crate) fn is_near_an_edge(&self, texel: [usize; 2]) -> bool {
-        let rays = self.rays;
-        let mut probes =
-            (0..MIDDLE).map(|probe| (rays.place(texel, probe), rays.ray(texel, probe)));
-        probes.any(|(place, ray)| {
+        let probes = if self.asks_the_middle { PROBES } else { MIDDLE };
+        let mut places = (0..probes).map(|probe| self.rays.place(texel, probe));
+        places.any(|place| {
             self.shapes.iter().any(|shape| match shape {
                 Shape::Triangle(triangle) => triangle.seen.is_near_an_edge(place),
-                Shape::Strokes(strokes) => {
-                    let mut tubes = strokes.iter().flat_map(|stroke| &stroke.tubes);
-                    let is_here = |of: Range<usize>, n: usize| of.contains(&texel[n]);
-                    // With any other piece the device takes the steps of the CPU.
-                    tubes.any(|tube| {
-                        !tube.is_certain()
-                            && is_here(tube.columns(), 0)
-                            && is_here(tube.rows(), 1)
-                            && tube.is_near_the_edge(&rays.view, ray, OFF)
-                    })
-                }
-                Shape::Letters(_) => false,
+                Shape::Strokes(_) | Shape::Letters(_) => false,
             })
         })
     }
@@ -213,8 +279,7 @@ impl Drawn<'_> {
         for (tile, texels) in self.tiles(seen.reach(self.rays)) {
             match seen.covers_all_in_binary32(self.rays.between(texels)) {
                 Some(false) => {}
-                Some(true) => reached.tiles.push((tile, None)),
-                None => reached.tiles.push((tile, Some(0))),
+                held => reached.tiles.push((tile, held.is_some(), 0)),
             }
         }
         room.take(OF_AN_ENTRY * reached.tiles.len())?;
@@ -238,20 +303,30 @@ impl Drawn<'_> {
         })
     }
 
-    /// The pieces of a stroke, whose every step gives a number also in binary32; none where one has none.
-    fn tubes<'a>(&self, stroke: &'a Stroke) -> Option<Cow<'a, [Tube]>> {
-        if stroke.tubes.iter().all(Tube::is_certain) {
-            return Some(Cow::Borrowed(&stroke.tubes));
-        }
-        let tubes = stroke.tubes.iter().map(|tube| tube.or_a_point(self.rays));
-        tubes.collect::<Option<_>>().map(Cow::Owned)
-    }
-
     fn by_a_stroke(&self, stroke: &Stroke, room: &Room) -> Option<Reached> {
         let mut reached = Reached::default();
-        let all = self.tubes(stroke)?;
+        let all = &stroke.tubes[..];
+        // With any other piece a step may give no number.
+        if !all.iter().all(Tube::is_certain) {
+            return None;
+        }
+        let is_colored = self.needs_the_place(stroke);
+        // Where the pieces say more than what they cover, a device needs to know them everywhere.
+        let needs_all = is_colored || self.has_depths;
+        let each_counts = match (self.has_depths, is_colored) {
+            (true, _) => WITH_DEPTHS,
+            (false, true) => WITH_PLACES,
+            (false, false) => 1,
+        };
+        // To which place of the centre line a texel belongs also those say that cover nothing there but lie as near as the
+        // widest piece.
+        let around = match is_colored {
+            true => Cow::Owned(around(all, self.rays)?),
+            false => Cow::Borrowed(all),
+        };
         let tubes = || {
-            all.iter()
+            around
+                .iter()
                 .filter(|tube| !tube.columns().is_empty() && !tube.rows().is_empty())
         };
         let both = |a: Range<usize>, b: Range<usize>| a.start.min(b.start)..a.end.max(b.end);
@@ -262,51 +337,60 @@ impl Drawn<'_> {
         };
         let [columns, rows] = [columns, rows].map(in_tiles);
         let across = columns.len();
-        // For each of these tiles how many pieces can cover something there; none where one covers all of it.
-        let mut counts = vec![Some(0u32); across * rows.len()];
+        // For each of these tiles whether one piece covers all of it, and how many a device needs to know there.
+        let mut counts = vec![(false, 0u32); across * rows.len()];
         let mut found: Vec<(u32, u32)> = Vec::new();
-        for (piece, tube) in all.iter().enumerate() {
-            let [of_columns, of_rows] = [tube.columns(), tube.rows()].map(in_tiles);
+        for (piece, (tube, near)) in all.iter().zip(around.iter()).enumerate() {
+            let [of_columns, of_rows] = [near.columns(), near.rows()].map(in_tiles);
             if of_columns.is_empty() || of_rows.is_empty() {
                 continue;
             }
             let certain = tube.of_a_tile(self.rays, TILE);
+            let nearly = is_colored.then(|| near.of_a_tile(self.rays, TILE));
             let before = found.len();
             for row in of_rows {
                 for column in of_columns.clone() {
                     let tile = (row - rows.start) * across + column - columns.start;
-                    let Some(count) = &mut counts[tile] else {
+                    let (is_whole, count) = &mut counts[tile];
+                    if *is_whole && !needs_all {
                         continue;
+                    }
+                    let middle = self.rays.through_a_tile([column, row], TILE);
+                    let of_the_piece = certain(middle);
+                    *is_whole |= of_the_piece == Some(Certain::Inside);
+                    let is_out = match &nearly {
+                        Some(nearly) => nearly(middle) == Some(Certain::Outside),
+                        None => of_the_piece == Some(Certain::Outside),
                     };
-                    match certain(self.rays.through_a_tile([column, row], TILE)) {
-                        Some(Certain::Outside) => {}
-                        Some(Certain::Inside) => counts[tile] = None,
-                        None => {
-                            *count += 1;
-                            found.push((tile as u32, piece as u32));
-                        }
+                    if !is_out {
+                        *count += 1;
+                        found.push((tile as u32, piece as u32));
                     }
                 }
             }
-            room.take(found.len() - before)?;
+            room.take(each_counts * (found.len() - before))?;
+        }
+        if !needs_all {
+            let wholes = counts.iter_mut().filter(|(is_whole, _)| *is_whole);
+            wholes.for_each(|(_, count)| *count = 0);
         }
         // Where the pieces of each tile begin.
         let mut next = vec![0; counts.len()];
         let mut sum = 0;
         let tiles_across = self.rays.width.div_ceil(TILE);
-        for (tile, count) in counts.iter().enumerate() {
+        for (tile, &(is_whole, count)) in counts.iter().enumerate() {
             next[tile] = sum;
-            sum += count.unwrap_or(0);
-            if *count != Some(0) {
+            sum += count;
+            if is_whole || count > 0 {
                 let (column, row) = (columns.start + tile % across, rows.start + tile / across);
                 let tile = row * tiles_across + column;
-                reached.tiles.push((tile as u32, *count));
+                reached.tiles.push((tile as u32, is_whole, count));
             }
         }
         room.take(OF_AN_ENTRY * reached.tiles.len())?;
         reached.pieces = vec![0; sum as usize];
         for (tile, piece) in found {
-            if counts[tile as usize].is_some() {
+            if counts[tile as usize].1 > 0 {
                 let place = &mut next[tile as usize];
                 reached.pieces[*place as usize] = piece;
                 *place += 1;
@@ -323,7 +407,14 @@ impl Drawn<'_> {
         words: &mut Vec<u32>,
         parts: &mut Vec<Part>,
     ) -> Option<()> {
+        let has_a_slot = matches!(
+            self.values,
+            Values::FromVertices(_) | Values::FromPoints { .. }
+        );
         let hides = |alphas: &[f32]| match self.blend {
+            // What lies before it still shows.
+            _ if self.has_depths => false,
+            Blend::Over if has_a_slot => false,
             Blend::Over => alphas.iter().all(|&alpha| alpha == 1.0),
             Blend::Replace => true,
             Blend::Add | Blend::Max => false,
@@ -337,9 +428,22 @@ impl Drawn<'_> {
         };
         match &self.shapes[number] {
             Shape::Triangle(triangle) => {
-                let colors = &self.corners[number];
-                if !colors.iter().flatten().all(|x| x.is_finite()) {
-                    return None;
+                let mut values = [0; 12];
+                match self.values {
+                    Values::OfTheCorners(colors) => {
+                        let colors = colors[number].as_flattened();
+                        if !vector::is_finite::<12>(colors.try_into().expect("three of four")) {
+                            return None;
+                        }
+                        let bits = colors.iter().map(|x| x.to_bits());
+                        values.iter_mut().zip(bits).for_each(|(to, x)| *to = x);
+                    }
+                    Values::FromVertices(of_each) => {
+                        let (instance, there) = (number / (of_each / 3), number % (of_each / 3));
+                        values[0] = u32::try_from(instance * of_each + 3 * there).ok()?;
+                        values[1] = instance as u32;
+                    }
+                    _ => unreachable!("strokes are no triangles"),
                 }
                 for reached in reached {
                     let Some(halves) = triangle.seen.halves() else {
@@ -347,9 +451,9 @@ impl Drawn<'_> {
                     };
                     let at = words.len();
                     words.extend([1, halves.len() as u32]);
-                    let numbers = triangle.numbers();
-                    let numbers = numbers.iter().chain(colors.iter().flatten());
-                    words.extend(numbers.map(|x| x.to_bits()));
+                    let numbers = triangle.numbers(&self.rays.view);
+                    words.extend(numbers.into_iter().map(f32::to_bits));
+                    words.extend(values);
                     for half in halves {
                         let [a, b] = half.places;
                         let numbers = [&half.normal[..], &a, &b].concat();
@@ -361,25 +465,50 @@ impl Drawn<'_> {
                 }
             }
             Shape::Strokes(strokes) => {
-                for (stroke, reached) in strokes.iter().zip(reached).rev() {
+                for (n, (stroke, reached)) in strokes.iter().zip(reached).enumerate().rev() {
                     if reached.tiles.is_empty() {
                         continue;
                     }
-                    let color = stroke.one_color()?;
                     let at = words.len();
-                    words.push(0);
-                    words.extend(color.map(f32::to_bits));
+                    let element = match self.values {
+                        Values::FromPoints { elements, .. } => elements[number][n] as u32,
+                        _ => 0,
+                    };
+                    let is_hiding = if self.needs_the_place(stroke) {
+                        let points = stroke.colors_and_lengths()?;
+                        words.extend([2, (at + 4 + 5 * points.len()) as u32, element]);
+                        words.push(stroke.whole().to_bits());
+                        words.extend(points.as_flattened().iter().map(|x| x.to_bits()));
+                        let alphas = points.iter().map(|point| point[3]);
+                        hides(&alphas.collect::<Vec<_>>())
+                    } else {
+                        let color = stroke.one_color().unwrap_or_default();
+                        words.push(0);
+                        words.extend(color.map(f32::to_bits));
+                        words.push(element);
+                        hides(&color[3..])
+                    };
                     let pieces = words.len();
-                    let tubes = self.tubes(stroke)?;
-                    let numbers = tubes.iter().flat_map(|tube| tube.numbers(&self.rays.view));
-                    words.extend(numbers.map(f32::to_bits));
-                    parts.push(part(at, pieces, hides(&color[3..]), reached));
+                    let tubes = stroke.tubes.iter();
+                    let numbers = tubes.flat_map(|tube| tube.numbers(&self.rays.view));
+                    words.extend(numbers.into_iter().map(f32::to_bits));
+                    parts.push(part(at, pieces, is_hiding, reached));
                 }
             }
             Shape::Letters(_) => return None,
         }
         Some(())
     }
+}
+
+/// These pieces of a stroke, all as wide as the widest of them and wider by what a ray through a probe can lie apart from the
+/// one through the middle of its texel. What the middle of a texel with a covered probe is nearest to lies in one of them.
+fn around(tubes: &[Tube], rays: &Rays) -> Option<Vec<Tube>> {
+    let widest = tubes.iter().map(Tube::widest).fold(0.0, f64::max);
+    let apart = tubes.iter().map(Tube::apart).fold(0.0, f64::max);
+    let width = (widest + 2.0 * apart) * 1.001;
+    let around = tubes.iter().map(|tube| tube.as_wide_as(width, rays));
+    around.collect()
 }
 
 /// How many words a piece takes ([`super::tube::Tube::numbers`]).
@@ -394,16 +523,13 @@ fn in_tiles(texels: Range<usize>) -> Range<usize> {
 }
 
 impl Reached {
-    /// Each tile with its pieces, or none where the part covers all of it.
-    fn each(&self) -> impl Iterator<Item = (usize, Option<&[u32]>)> {
+    /// Each tile with whether the part covers all of it, and its pieces.
+    fn each(&self) -> impl Iterator<Item = (usize, bool, &[u32])> {
         let mut pieces = &self.pieces[..];
-        self.tiles.iter().map(move |&(tile, count)| {
-            let here = count.map(|count| {
-                let (here, rest) = pieces.split_at(count as usize);
-                pieces = rest;
-                here
-            });
-            (tile as usize, here)
+        self.tiles.iter().map(move |&(tile, is_whole, count)| {
+            let (here, rest) = pieces.split_at(count as usize);
+            pieces = rest;
+            (tile as usize, is_whole, here)
         })
     }
 }
@@ -429,8 +555,9 @@ struct Entry<'a> {
     part: &'a Part,
     /// Whether it is the first one of its shape there.
     is_first: bool,
-    /// Its pieces there; none where it covers the whole tile.
-    pieces: Option<&'a [u32]>,
+    /// Whether it covers the whole tile.
+    is_whole: bool,
+    pieces: &'a [u32],
 }
 
 /// Goes over the entries of all lists, and gives where each list begins and ends.
@@ -444,7 +571,7 @@ fn entries(parts: &[Part], tiles: usize, mut put: impl FnMut(Entry<'_>)) -> Vec<
     };
     let mut lists = vec![empty; tiles];
     for part in parts {
-        for (tile, pieces) in part.reached.each() {
+        for (tile, is_whole, pieces) in part.reached.each() {
             let list = &mut lists[tile];
             let is_first = list.shape != part.shape;
             if is_first {
@@ -452,7 +579,7 @@ fn entries(parts: &[Part], tiles: usize, mut put: impl FnMut(Entry<'_>)) -> Vec<
                 list.shows = false;
             }
             // Where a part behind this one in the shape shows something through, that lies before the shape (DRAW-58).
-            if pieces.is_none() && part.hides && !list.shows {
+            if is_whole && part.hides && !list.shows {
                 list.from = list.begins;
             }
             list.shows |= !part.hides;
@@ -461,17 +588,18 @@ fn entries(parts: &[Part], tiles: usize, mut put: impl FnMut(Entry<'_>)) -> Vec<
                 at: list.to,
                 part,
                 is_first,
+                is_whole,
                 pieces,
             });
-            list.to += OF_AN_ENTRY + pieces.map_or(0, <[u32]>::len);
+            list.to += OF_AN_ENTRY + pieces.len();
         }
     }
     lists
 }
 
 /// Adds for each tile where its list lies, and the lists: of each only what is not hidden by a part that covers the
-/// whole tile.
-fn lists(parts: &[Part], tiles: usize, words: &mut Vec<u32>) -> Option<()> {
+/// whole tile. Gives how many parts they name.
+fn lists(parts: &[Part], tiles: usize, words: &mut Vec<u32>) -> Option<usize> {
     // The same twice: first how long the lists are, then what stands in them.
     let lists = entries(parts, tiles, |_| {});
     let mut end = words.len() + tiles + 1;
@@ -486,13 +614,15 @@ fn lists(parts: &[Part], tiles: usize, words: &mut Vec<u32>) -> Option<()> {
     }
     words.extend(begins.iter().chain([&end]).map(|&begins| begins as u32));
     words.resize(end, 0);
+    let mut named = 0;
     entries(parts, tiles, |entry| {
         let Some(behind) = entry.at.checked_sub(lists[entry.tile].from) else {
             return;
         };
+        named += 1;
         let is_first = if entry.is_first { BEGINS } else { 0 };
-        let whole = if entry.pieces.is_none() { WHOLE } else { 0 };
-        let pieces = entry.pieces.unwrap_or_default();
+        let whole = if entry.is_whole { WHOLE } else { 0 };
+        let pieces = entry.pieces;
         let here = &mut words[begins[entry.tile] + behind..][..OF_AN_ENTRY + pieces.len()];
         here[0] = entry.part.at | is_first | whole;
         here[1] = pieces.len() as u32;
@@ -500,7 +630,7 @@ fn lists(parts: &[Part], tiles: usize, words: &mut Vec<u32>) -> Option<()> {
             *word = entry.part.pieces + OF_A_PIECE * piece;
         }
     });
-    Some(())
+    Some(named)
 }
 
 #[cfg(test)]
@@ -520,9 +650,11 @@ mod tests {
             let drawn = Drawn {
                 rays: &rays,
                 shapes: &shapes,
-                corners: &colors,
+                values: Values::OfTheCorners(&colors),
                 blend: Blend::Over,
-                before: Some([0.0; 4]),
+                before: &[Some(0); 4],
+                has_depths: false,
+                asks_the_middle: false,
             };
             drawn.sheet(threads)
         };

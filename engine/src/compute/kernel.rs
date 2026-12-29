@@ -406,6 +406,11 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
         }
     }
 
+    /// How many more steps the texels of this tick may make on a device.
+    pub(super) fn steps_left_on_the_device(&self) -> u64 {
+        MOST_ON_THE_DEVICE.saturating_sub(self.on_the_device)
+    }
+
     /// A function that stands outside the delegate.
     pub(super) fn outside(&self, of: Function) -> Result<Callee, &'static str> {
         let callee = self.callee(&[of], &[true])?;
@@ -520,7 +525,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
     }
 
     /// The kernel that gives this value for each texel, part by part.
-    fn that_gives(mut self, value: Held) -> Result<OfATexel, &'static str> {
+    pub(super) fn that_gives(mut self, value: Held) -> Result<OfATexel, &'static str> {
         if !value.can_be_given() {
             return Err(NO_KERNEL);
         }

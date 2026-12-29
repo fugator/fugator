@@ -588,6 +588,9 @@ pub enum Refusal {
     NotFinite(Vec<bool>),
     /// The raster is larger than what computes it takes.
     TooLarge,
+    /// The device still gets ready for this drawing, which can take seconds, and until then the CPU draws it. Only where
+    /// that takes it no long time ([`crate::drawing::Drawing::is_light`]).
+    NotYet,
     /// The device is gone, for this reason, as after a crash of its driver. It computes nothing more.
     Lost(String),
 }

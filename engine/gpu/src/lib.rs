@@ -9,6 +9,8 @@
 
 mod came;
 mod card;
+#[cfg(test)]
+mod coarse;
 mod compared;
 mod gpu;
 mod kernel;

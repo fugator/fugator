@@ -4,7 +4,7 @@ use std::any::Any;
 use std::rc::Rc;
 
 use fugator::Texels;
-use fugator::drawing::Drawing;
+use fugator::drawing::{Drawing, Mixes};
 use fugator::kernel::{
     Computed, Device, Given, Kept, Kernel, Kind, Near, Outside, Raster, Refusal, Slice, There,
 };
@@ -60,7 +60,7 @@ pub struct Drawn {
 impl Compared {
     pub fn on(gpu: Gpu) -> Compared {
         Compared {
-            gpu,
+            gpu: gpu.that_waits(),
             rasters: 0,
             texels: 0,
             other: 0,
@@ -70,6 +70,11 @@ impl Compared {
             too_large: 0,
             drawn: Drawn::default(),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn gpu_mut(&mut self) -> &mut Gpu {
+        &mut self.gpu
     }
 
     pub fn gpu(&self) -> &Gpu {
@@ -132,7 +137,7 @@ impl Compared {
                 self.too_large += 1;
                 return gpu.map(|gpu| (gpu, false));
             }
-            Err(Refusal::Lost(_)) => return gpu.map(|gpu| (gpu, false)),
+            Err(Refusal::Lost(_) | Refusal::NotYet) => return gpu.map(|gpu| (gpu, false)),
             Ok(_) | Err(Refusal::NotFinite(_)) => {}
         }
         self.rasters += 1;
@@ -157,7 +162,7 @@ impl Compared {
         let judged = judged.filter(|&(&differs, &small)| differs && !small);
         let needed = match &gpu {
             Ok(Given { needed, .. }) | Err(Refusal::NotFinite(needed)) => needed,
-            Err(Refusal::TooLarge | Refusal::Lost(_)) => unreachable!("that is said already"),
+            Err(_) => unreachable!("that is said already"),
         };
         if *needed != due.given.needed && subnormal == 0 {
             self.other += 1;
@@ -341,8 +346,10 @@ impl Device for Compared {
 
     /// Goes on with the colours of the CPU, too.
     fn draw(&mut self, drawing: &Drawing<'_>) -> Result<Vec<Computed>, Refusal> {
-        let before = drawing.before.map(|parts| parts.map(there));
-        let gpu = match self.gpu.draw(&drawing.onto(before)) {
+        let before = drawing.before.iter().map(|&texels| there(texels));
+        let rasters = drawing.fragment.map_or(&[][..], |of| of.outside.rasters);
+        let rasters = on_the_gpu(rasters);
+        let gpu = match self.gpu.draw(&drawing.with(before.collect(), &rasters)) {
             Ok(gpu) => gpu,
             Err(refusal) => {
                 self.drawn.refused += 1;
@@ -372,17 +379,21 @@ impl Drawn {
         let width = drawing.sides[0] as usize;
         self.texels += cpu[0].len();
         for texel in 0..cpu[0].len() {
-            let mut parts = cpu
-                .iter()
-                .zip(&gpu)
-                .map(|(cpu, gpu)| [cpu[texel], gpu[texel]]);
-            if parts.clone().all(|[cpu, gpu]| cpu == gpu) {
+            let parts = cpu.iter().zip(&gpu);
+            let parts = parts.map(|(cpu, gpu)| [cpu[texel], gpu[texel]]);
+            let parts: Vec<[u32; 2]> = parts.collect();
+            if parts.iter().all(|[cpu, gpu]| cpu == gpu) {
                 continue;
             }
-            // A colour of a drawing has a channel of 1 at some corner in general.
-            let largest = parts.clone().flatten().map(|x| f32::from_bits(x).abs());
-            let largest = largest.fold(1.0, f32::max);
-            let count = if parts.all(|both| is_the_same_but_for_rounding(both, largest)) {
+            let mut rest = &parts[..];
+            let mut fields = drawing.fields.iter().map(|&field| {
+                let (of_the_field, others) = rest.split_at(field.parts());
+                rest = others;
+                is_the_same_but_for_rounding(field, of_the_field)
+            });
+            // Of the depths every step is the one of the CPU.
+            let count = if fields.all(|is_near| is_near) && rest.iter().all(|[cpu, gpu]| cpu == gpu)
+            {
                 &mut self.rounded
             } else if drawing.is_near_an_edge([texel % width, texel / width]) {
                 &mut self.near_an_edge
@@ -394,13 +405,24 @@ impl Drawn {
     }
 }
 
-/// Whether a channel of a texel on the CPU and on the GPU is the same up to the last digits of the steps behind it: in
-/// binary16 the next number at most, and where little is left of larger ones no more than their digits in binary32.
-fn is_the_same_but_for_rounding([a, b]: [u32; 2], largest: f32) -> bool {
-    let [a, b] = [a, b].map(f32::from_bits);
-    // Below 2⁻¹⁴ the numbers of binary16 lie 2⁻²⁴ apart, and from there on each has eleven digits.
-    let next = (a.abs().max(b.abs()) / 1024.0).max(1.0 / 16777216.0);
-    (a - b).abs() <= next.max(largest / 65536.0)
+/// Whether a value of a texel on the CPU and on the GPU is the same up to the last digits of the steps behind it: of a colour
+/// in binary16 the next number at most, and where little is left of larger ones no more than their digits in binary32.
+fn is_the_same_but_for_rounding(field: Mixes, parts: &[[u32; 2]]) -> bool {
+    if let Mixes::Never(..) = field {
+        return parts.iter().all(|[cpu, gpu]| cpu == gpu);
+    }
+    // In general a value of a drawing has a number of 1 at some corner.
+    let largest = parts.iter().flatten().map(|&x| f32::from_bits(x).abs());
+    let largest = largest.fold(1.0, f32::max);
+    parts.iter().all(|&both| {
+        let [a, b] = both.map(f32::from_bits);
+        // Below 2⁻¹⁴ the numbers of binary16 lie 2⁻²⁴ apart, and from there on each has eleven digits.
+        let next = match field {
+            Mixes::AsAColor => (a.abs().max(b.abs()) / 1024.0).max(1.0 / 16777216.0),
+            _ => 0.0,
+        };
+        (a - b).abs() <= next.max(largest / 65536.0)
+    })
 }
 
 fn bits(texels: &Texels) -> Vec<u32> {
