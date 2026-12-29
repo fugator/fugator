@@ -659,6 +659,58 @@ Steht ein Loch in der Größe oder statt des Operators, der sie rechnet, zeigt d
   (send (+ r s) -> p))
 ```
 
+Ebenso, wo erst das Loch sagt, worauf ein `prev` zurückblickt, welche Instanz ein Aufruf nimmt oder ob zwei Zweige gleich groß sind:
+
+```fuga clean value=(),_ effects=1x1[2.0]->p,- unfinished=3
+(let [t (+ (prev t 1) 1)
+      r (fill (pixels (prev t 1) 1) 1.0)
+      s (fill (pixels (prev _ 1) 1) 1.0)]
+  (send (+ r s) -> p))
+```
+
+```fuga finding=W-HINWEIS-30@4 value=_ unfinished=3
+(let [t (+ (prev t 1) 1)
+      r (fill (pixels (prev t 1) 1) 1.0)
+      s (fill (pixels (prev _ 2) 1) 1.0)]
+  (send (+ r s) -> p))
+```
+
+```fuga clean value=2x1[2.0;2.0],2x1[3.0;3.0] unfinished=1
+(let [k (prev _ 2)
+      z (+ (prev z (fill (pixels k 1) 1.0)) (fill (pixels k 1) 1.0))]
+  z)
+```
+
+```fuga clean value=_ unfinished=5
+(definterface Reicht [t]
+  (reicht [(x t) (r (Texture Float))] -> (Texture Float)))
+(instance Reicht Int (reicht [x r] r))
+(let [r (fill (pixels 2 1) 1.0)
+      z (+ (prev z r) (reicht _ r))]
+  z)
+```
+
+```fuga clean value=_ unfinished=2
+(let [c true
+      a (if c _ (fill (pixels 1 1) 1.0))
+      b (if c (fill (pixels 2 1) 1.0) (fill (pixels 1 1) 1.0))]
+  (send (+ a b) -> p))
+```
+
+```fuga clean value=_ unfinished=2
+(let [c true
+      a (if c _ (fill (pixels 1 1) 1.0))
+      b (fill (pixels 1 1) 1.0)]
+  (send (+ a b) -> p))
+```
+
+```fuga finding=W-HINWEIS-30@4 value=_ unfinished=2
+(let [c true
+      a (if c _ (fill (pixels 1 1) 1.0))
+      b (if c (fill (pixels 2 1) 1.0) (fill (pixels 3 1) 1.0))]
+  (send (+ a b) -> p))
+```
+
 Auch in einem `fn` kann es an der Größe scheitern, und dann fehlt der Wert dem, der ihn aufruft:
 
 ```fuga finding=W-HINWEIS-30@3
@@ -1007,6 +1059,33 @@ Ruft noch niemand den Operator, zeigt der Text nicht, wie groß `src` ist:
   (let [x (max src (* 0.5 (prev x (fill (size-of src) 0.0))))]
     x))
 1
+```
+
+In einem Loch kann ein Aufruf stehen, der es zeigt ([[FIND-17]]), aber nicht in einem, das im Operator selbst steht:
+
+```fuga clean value=_ unfinished=4
+(defop nachleuchten [(src (Texture Float))] -> (Texture Float)
+  (let [x (max src (* 0.5 (prev x (fill (size-of src) 0.0))))]
+    x))
+_
+```
+
+```fuga finding=W-HINWEIS-30@2 value=1 unfinished=3
+(defop nachleuchten [(src (Texture Float))] -> (Texture Float)
+  (let [x (max src (* 0.5 (prev x (fill (size-of src) 0.0))))]
+    (+ x _)))
+1
+```
+
+Geht eine Funktion dorthin, wo der Prüfer ihr nicht folgt, ändert ein Loch daneben nichts:
+
+```fuga finding=W-HINWEIS-30@4,W-HINWEIS-30@5 value=_ unfinished=6
+(defop je [(g (Fn [(Texture Float) (Texture Float)] (Texture Float)))]
+  -> (Texture Float)
+  (g (fill (pixels 2 1) 1.0) (fill (pixels 2 1) 2.0)))
+(let [f (fn [a b] (+ a b))
+      x (max (je f) (prev x (je f)))]
+  _)
 ```
 
 Welches `nachleuchten` ein Aufruf meint, zeigt erst die Reparatur ([[TYPE-33]]):

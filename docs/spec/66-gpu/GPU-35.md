@@ -116,6 +116,24 @@ Ebenso als `:default` eines Parameters, wo ein Aufruf nichts anderes gibt oder k
 1
 ```
 
+Ruft vielleicht erst ein Loch den Operator, kann dort ein anderer Delegate stehen ([[FIND-17]]); ein Loch im Operator selbst ruft ihn nicht:
+
+```fuga clean open=native-code unfinished=5
+(defnative hell [(x Float)] -> Bool
+  :crate "fugator-test" :symbol "hell")
+(defop sieb [(n Int) :f (f (Fn [Float] Bool) :default hell)] -> Int
+  (let [ps (filter (pool Float :capacity 2) f)] n))
+(+ 1 _)
+```
+
+```fuga finding=E-GPU-07@3 open=native-code unfinished=4
+(defnative hell [(x Float)] -> Bool
+  :crate "fugator-test" :symbol "hell")
+(defop sieb [(n Int) :f (f (Fn [Float] Bool) :default hell)] -> Int
+  (let [ps (filter (pool Float :capacity 2) f)] (+ n _)))
+1
+```
+
 ```fuga finding=E-GPU-07@5 open=native-code
 (defnative hell [(x Float)] -> Bool
   :crate "fugator-test" :symbol "hell")

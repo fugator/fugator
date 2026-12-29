@@ -201,9 +201,10 @@ def size_shown(node, facts, given=None, seen=(), fields=(), whole=False):
         return first, *((f,) for f in fields), *parts
 
     def one_of(found, otherwise):
-        return otherwise() if unlike(found) else functools.reduce(either, found)
+        same = None if unlike(found) else functools.reduce(either, found)
+        return otherwise() if unlike(found) else same if all(map(no_hole, found)) else frozenset({same, otherwise()})
     own, reading = of_their_own(facts)
-    if is_blank(node) or is_call(node) and is_blank(node.items[0]) or any(use.path in (node.path, node.path + (0,)) for use in loose_uses(facts)):
+    if not_known(node.path, facts):
         return None                                       # also of an operator that is not chosen yet, the text says nothing
     if node.path in seen:
         return shown(node.path, *map(value, args))
@@ -238,7 +239,7 @@ def size_shown(node, facts, given=None, seen=(), fields=(), whole=False):
         return more(args[0], fields=(), whole=False)
     if head == 'prev' and len(args) > 1:                  # the cell keeps the size it began with (RASTER-76)
         size, b, back = None if whole else more(args[1]), binding_at(args[0], facts), bound_expression(args[0], facts)
-        cell = place_in(node.path, given) if b is None else (*place_in(b.place, given), text_of(args[0]))
+        cell = None if is_blank(args[0]) else place_in(node.path, given) if b is None else (*place_in(b.place, given), text_of(args[0]))
         if back is not None and not isinstance(back, Seq) and not is_name(back):
             cell = str(cell)                              # it looks back on a number, which stays (settled, RASTER-58)
         return size if not whole and settled(size) else shown(cell, *map(value, args[1:]))
@@ -314,21 +315,37 @@ def unlike(sizes):
     return any(not may_agree(a, b) for a in sizes for b in sizes)
 
 
+def may_be(size):
+    """What this size may be: where parts of an if or a match are the same only once a hole in them is filled so, each of the two."""
+    return size if isinstance(size, frozenset) else [size]
+
+
+def no_hole(size):
+    """Has this size no hole in it, as size_shown gives it?"""
+    return all(map(no_hole, size)) if isinstance(size, tuple) else size is not None and not isinstance(size, frozenset)
+
+
 def may_agree(a, b):
     """Are these two sizes, as size_shown gives them, the same, or may they be once the holes are filled?"""
     if None in (a, b) or a == b:
         return True
+    if frozenset in (type(a), type(b)):
+        return any(may_agree(x, y) for x in may_be(a) for y in may_be(b))
     return isinstance(a, tuple) and isinstance(b, tuple) and len(a) == len(b) and all(map(may_agree, a, b))
 
 
 def either(a, b):
     """What at least one of these two sizes says, which may be the same (may_agree)."""
+    if frozenset in (type(a), type(b)):
+        return frozenset(either(x, y) for x in may_be(a) for y in may_be(b) if may_agree(x, y))
     return a if b is None or a == b else b if a is None else tuple(map(either, a, b))
 
 
 def settled(size):
     """Does the text alone say this size, as size_shown gives it, so that it is the same in every tick, or may it?"""
-    return size is None or isinstance(size, tuple) and isinstance(size[0], str) and all(map(settled, size[1:]))
+    if isinstance(size, frozenset):
+        return any(map(settled, size))
+    return size is None or isinstance(size, tuple) and (size[0] is None or isinstance(size[0], str)) and all(map(settled, size[1:]))
 
 
 def given_to(call, form, given, facts, seen=()):
@@ -341,11 +358,14 @@ def given_to(call, form, given, facts, seen=()):
 
 
 def givens(path, facts, seen=()):
-    """What is given at this place, once for each way of calls that leads to it."""
+    """What is given at this place, once for each way of calls that leads to it. Where nothing names a defop or a method yet,
+    but a hole may, the text says nothing of what it gets (FIND-17)."""
     around = [form for form in functions(facts) if lies_in(path, form.path) and path != form.path and form.path not in seen]
     if not around:
         return [{'known': {}}]
     form = max(around, key=lambda f: len(f.path))
+    if form.items[0].text != 'fn' and not uses_leading_to(form, facts) and calling_holes(form, facts):
+        return [outer | {b: lambda fields, whole: None for b in facts.bindings if b.place == form.path} for outer in givens(form.path, facts, seen)]
     calls = calls_into(form, facts)
     if form.items[0].text == 'fn' and any(c not in [call.path for call in calls] for c, args in calls_of_fn(form, facts) or [(None, [])]):
         calls = []                                        # it goes to a call that does not say what it gives

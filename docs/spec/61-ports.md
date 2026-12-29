@@ -115,7 +115,8 @@ def unseen_type(port, start, events, t):
 
 def output_type(name, got, t):
     """The type of an output of main, the same for whoever sends to it or reads it (PORT-34): the one that comes first in the
-    round says it."""
+    round says it. Who reads it in a hole may still fix it (FIND-17)."""
+    t.holes += [got] * bool(t.facts.notes.get('holes'))
     return t.facts.notes.setdefault('main-port-types', {}).setdefault(name, got)
 
 

@@ -38,6 +38,17 @@ _
 (* 0.5 (port main p :init 1))
 ```
 
+Umgekehrt kann dort noch einer lesen, was ein `send` schickt, und damit sagen, wovon die Liste eine ist ([[PORT-34]]):
+
+```fuga clean value=_ effects=[]->p unfinished=2
+(send [] -> p)
+(+ 1 _)
+```
+
+```fuga finding=E-TYP-01@1 unfinished=1
+(+ (count []) _)
+```
+
 Ein Eingang ohne `:from` liest, was die Show schickt ([[SRC-08]]); mit dem Loch in `main` hat er nichts zu tun:
 
 ```fuga clean value=0,0 unfinished=2
@@ -335,6 +346,12 @@ Zustand kann auch in einem Körper liegen, den der `for-each` ruft, und wo ein L
 (for-each [x [1 2] :key x] (g x))
 ```
 
+```fuga clean value=_ unfinished=1
+(defop g [(x Int)] -> Int _)
+(let [h g]
+  (for-each [x [1 2] :key x] (h x)))
+```
+
 ```fuga clean value=4 unfinished=2
 (defop paare [(k Int)] -> Int (count (for-each [x [1 2] :key x] [x k])))
 (defop auch [] -> Int _)
@@ -344,6 +361,12 @@ Zustand kann auch in einem Körper liegen, den der `for-each` ruft, und wo ein L
 ```fuga clean value=_ unfinished=1
 (let [f (fn [k] _)]
   (for-each [x [1 2] :key x] (f x)))
+```
+
+```fuga clean value=_ unfinished=1
+(let [f (fn [k] _)
+      g f]
+  (for-each [x [1 2] :key x] (g x)))
 ```
 
 ```fuga clean value=_ unfinished=2
@@ -522,4 +545,11 @@ Umgekehrt kann hier mit einer `Int` im Loch die Instanz gemeint sein, die `g` in
 (definterface Malt [t] (mal [(x t) (g (Fn [Bool] Int))] -> (Volume Int)))
 (instance Malt Int (mal [x g] (generate (vox 2 1 1) (fn [p] (g true)))))
 (let [ps (pool Int :capacity 2)] (mal _ (fn [x] (if x (count ps) 0))))
+```
+
+```fuga clean value=_ unfinished=4
+(definterface Malt [t] (mal [(x t) (g (Fn [Bool] Int))] -> (Volume Int)))
+(instance Malt Int (mal [x g] (generate (vox 2 1 1) (fn [p] (g true)))))
+(let [ps (pool Int :capacity 2) z mal]
+  (z _ (fn [x] (if x (count ps) 0))))
 ```
