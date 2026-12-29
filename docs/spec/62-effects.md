@@ -404,6 +404,7 @@ def scan_output(node, scope, owner, facts):
     if len(items) not in (3, 5) or is_keyword(items[2]) or not (is_name(items[1]) or begins_with_name(items[1])) or len(items) == 5 and not (
             text_of(items[3]) == ':fit' and text_of(items[4]) in FITS):
         leave_open(facts, 'signatures', f'output in Zeile {node.line} ist nicht (output ziel wert) oder (output ziel wert :fit art)')
+        facts.note('unread-outputs', node)
         return                                           # what stands under it is not read
     facts.note('outputs', node)
     facts.note('effects', node)

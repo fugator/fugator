@@ -134,7 +134,7 @@ def saved(islands, name, k, effects):
     for n, (target, value, line) in enumerate(effects):
         if isinstance(target, Store):
             held = (saved_type(islands.trees, target.name), value)
-            islands.saves.append(Letter(Message(name, k, n, clock.time(k)), target.name, held, clock.begins(k)))
+            islands.saves.append(Letter(Message(name, k, n, clock.sends(k)), target.name, held, clock.moment(k)))
 
 
 TOLD.append(saved)

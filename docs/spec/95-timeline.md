@@ -380,9 +380,12 @@ PASSED = '(passed?)'      # the cell of a passed?: the place of the tick before
 
 @dataclass(frozen=True)
 class Head:
-    """What a playhead holds: its place, in units of show time, and whether :leave was true since it came into the loop."""
+    """What a playhead holds: its place, in units of show time, whether :leave was true since it came into the loop,
+    whether it runs, and whether :leave was true in this tick."""
     at: int
     leaves: bool
+    runs: bool = None     # eval_playhead says these two at the end of a tick
+    leave: bool = None
 
 
 def holding_a_place(head, sig, what):
@@ -404,18 +407,34 @@ holding_a_place('playhead', Signature('playhead', [], {':run': (BOOL, 'true'), '
 holding_a_place('passed?', Signature('passed?', [DURATION], {}, BOOL, {}), 'passed? hält die Stelle des vorigen Ticks')
 
 
+def through(head, time, loops):
+    """The head after the part of a gap that is no period, in which each of these Loops held it as often as the time brought
+    it round (LAG-18)."""
+    at, leaves, end = head.at, head.leaves, head.at + time
+    for begins, ends in sorted(loops):
+        if at < ends <= end:
+            if not (leaves and begins <= at):
+                return Head(begins + (end - begins) % (ends - begins), False)
+            at, leaves = ends, False                      # out at its end (LINE-24)
+    return head_at(end, loops, leaves and around(end, loops) == around(at, loops))
+
+
 @form('playhead')
 def eval_playhead(node, env, run):
     behind = {w.text: evaluate(x, env, run) for w, x in zip(node.items[2::2], node.items[3::2])}
     loops = loops_of(timeline_read(node, run))
-    leave, to = behind.get(':leave', False), behind.get(':to', Case('None', ()))
+    leave, to, runs = behind.get(':leave', False), behind.get(':to', Case('None', ())), behind.get(':run', True)
     if to.name == 'Some':
         now = head_at(to.payload[0].units, loops, leave)  # LINE-22
     elif (node.path, HEAD) not in run.cells:
         now = head_at(0, loops, leave)
     else:
-        now = moved(run.cells[(node.path, HEAD)], tick_dt(node.path, run) if behind.get(':run', True) else 0, loops, leave)
-    run.fresh[(node.path, HEAD)] = now
+        before, time = run.cells[(node.path, HEAD)], lapse(node.path, run)
+        if runs and before.runs and time.whole > time.beat:     # a head that begins to run in this tick saw no gap (LAG-15)
+            held = [] if leave and before.leave else loops      # a :leave that is true on both sides was true all the time (LAG-18)
+            before = through(before, time.whole - time.beat, [loop for loop in held if loop[1] - loop[0] >= time.beat])
+        now = moved(before, time.beat if runs else 0, loops, leave)
+    run.fresh[(node.path, HEAD)] = replace(now, runs=runs, leave=leave)
     return time_counted(Duration, now.at)                      # TIME-49
 ```
 
