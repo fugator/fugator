@@ -193,6 +193,6 @@ fn it_tells_why_a_gpu_is_gone() {
     };
     let texels = "(generate (rel 1.0) (fn [p] p.uv.x))";
     ends(texels, finds_no_memory);
-    let nobody_reads = format!("(let [r {texels} s (prev r r)] (size-of s))");
+    let nobody_reads = format!("(let [r {texels}] (size-of r))");
     ends(&nobody_reads, Gpu::destroy);
 }
