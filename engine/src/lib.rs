@@ -120,6 +120,7 @@ pub use civil::{Civil, WallClock};
 pub use identity::Id;
 pub use library::Head;
 pub use op::Op;
+pub use zone::Clocks;
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
