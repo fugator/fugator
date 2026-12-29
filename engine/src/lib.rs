@@ -120,6 +120,7 @@ pub use identity::Id;
 pub use library::Head;
 pub use module::links;
 pub use op::Op;
+pub use zone::Clocks;
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;

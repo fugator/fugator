@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2};
-use fugator::command::{At, LOSS, Placed, Reason, Shown, State, Told};
+use fugator::command::{At, LOSS, Placed, Reason, Shown, State, Told, UNKNOWN};
 use fugator::picture::Picture;
 use fugator::play::{Held, Host, Incoming, Seen, play};
 use fugator::project::{File, Project};
@@ -19,6 +19,7 @@ use fugator_window::desk::{ALONE, Asked, DARK, Desk};
 use fugator_window::kept::Kept;
 use fugator_window::paint::PICTURE;
 use fugator_window::performer::{Latest, News};
+use fugator_window::texts::{of_a_finding, of_a_reason, plain};
 use fugator_window::touch::touched;
 use winit::dpi::PhysicalPosition;
 use winit::event::{DeviceId, Touch, TouchPhase};
@@ -653,6 +654,53 @@ fn what_goes_on_is_told() {
     assert!(!table.shows("on from the run before"));
 }
 
+/// A finding says in words what is wrong and once what one can do about it, and beside that stands its code. One without
+/// words has only that (ADR-0191 sentence 3). A click on the words leads where one on the code does.
+#[test]
+fn a_finding_is_explained() {
+    let mut table = Table::new(PROGRAM);
+    let finding = |code: &str, line| Placed {
+        code: code.to_string(),
+        error: true,
+        file: "a.fuga".to_string(),
+        line,
+    };
+    let findings = [("E-NAME-01", 2), ("E-NAME-01", 3), ("E-NOBODY-01", 4)];
+    let findings = findings.map(|(code, line)| finding(code, line));
+    table.is_told(Told::Findings(findings.to_vec()));
+    let words = of_a_finding("E-NAME-01").unwrap();
+    let count = |table: &Table, says: &str| {
+        let mut texts = table.texts.iter();
+        texts.by_ref().filter(|(of, _)| *of == says).count()
+    };
+    assert_eq!(count(&table, &plain(&words.says)), 2);
+    assert_eq!(count(&table, &plain(&words.more)), 1);
+    for place in ["E-NAME-01  a.fuga line 2", "E-NAME-01  a.fuga line 3"] {
+        assert_eq!(count(&table, place), 1, "{place}");
+    }
+    assert_eq!(count(&table, "E-NOBODY-01  a.fuga line 4"), 1);
+}
+
+/// What stops a program without a finding is explained, too, where there are words for it.
+#[test]
+fn a_reason_is_explained() {
+    for says in [UNKNOWN, LOSS] {
+        let reason = Reason::from(says);
+        let words = plain(&of_a_reason(&reason).unwrap().says);
+        let mut table = Table::new(PROGRAM);
+        assert!(!table.shows(&words));
+        table.is_told(Told::Kept {
+            reason: reason.clone(),
+            findings: Vec::new(),
+        });
+        assert!(table.shows(&words), "{words}");
+        let mut table = Table::new(PROGRAM);
+        table.is_told(Told::Stops(reason));
+        assert!(table.shows(&words), "{words}");
+    }
+    assert!(of_a_reason(&"no reason".into()).is_none());
+}
+
 /// However much there is to say, the picture, the Controls and what one can do keep their place.
 #[test]
 fn many_findings_leave_room() {
@@ -710,6 +758,9 @@ fn an_area_stays_where_one_drags_it() {
     assert!(sheet.max.x < begins.min.x);
     // To the lower edge of the graph.
     table.drags_an_area("controls", Pos2::new(300.0, 640.0));
+    // The log, which lay behind the Controls, stays until it is dragged, too: behind the text.
+    assert!(table.place("log").min.x == picture.min.x && table.picture() == begins);
+    table.drags_an_area("log", table.place("text").center());
     let put = table.place("controls");
     assert!(put.min.x == graph.min.x && put.min.y > graph.max.y + 100.0);
     let below = table.picture();
