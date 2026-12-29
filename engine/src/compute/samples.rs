@@ -177,6 +177,11 @@ impl<'t> Builder<'_, 't, '_, '_> {
         !self.walk.turn.is_known_to_run(self.walk.scoped, read)
     }
 
+    /// Whether a sample that reads this source asks someone to open its file ([`Walk::content_of`]).
+    pub(super) fn asks_for(&self, of: usize) -> bool {
+        self.walk.turn.content(self.walk.scoped, of).is_none()
+    }
+
     /// What a port gives, if that is made of numbers alone: another message does not ask for another kernel then.
     pub(super) fn port_of_a_sample(
         &mut self,
@@ -230,7 +235,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
     ) -> Result<Held, &'static str> {
         let (body, _) = at;
         let of = reads.of.expect("the checker saw the source");
-        let content = self.walk.content_of(of);
+        let content = self.walk.turn.content(self.walk.scoped, of);
         let fed = self.fed.as_mut().expect("it is one of a sample");
         fed.sources.insert(of);
         let args: Vec<Held> = reads.args.iter().map(|&k| self.given((body, k))).collect();
@@ -832,6 +837,8 @@ pub(crate) struct Way {
     called: Vec<(usize, u32)>,
     /// The reads of events that had not run before.
     heard: Vec<(usize, u32)>,
+    /// The sources in which nothing stood, for each read of one.
+    asked: Vec<(usize, u32)>,
     sends: Vec<OfASend>,
     calls: Vec<Option<At>>,
     /// The readers of ports.
@@ -1171,6 +1178,7 @@ impl Way {
             resets: Vec::new(),
             called: Vec::new(),
             heard: Vec::new(),
+            asked: Vec::new(),
             sends: Vec::new(),
             calls,
             reads: Vec::new(),
@@ -1198,9 +1206,12 @@ impl Way {
             let parts = match &of.what {
                 Wrote::Cell(_, parts) | Wrote::Sent(.., parts) => next(*parts),
                 Wrote::Branch | Wrote::Every(..) => next(1),
-                Wrote::Reset | Wrote::Pulse | Wrote::Called | Wrote::Heard(_) | Wrote::Since => {
-                    Vec::new()
-                }
+                Wrote::Reset
+                | Wrote::Pulse
+                | Wrote::Called
+                | Wrote::Heard(_)
+                | Wrote::Asked(_)
+                | Wrote::Since => Vec::new(),
                 Wrote::Cases(_) | Wrote::Elements(_) => return Err(NO_KERNEL),
             };
             // A `send` reads the row before the sample leaves anything.
@@ -1411,6 +1422,11 @@ impl Way {
                     let heard = writer.lasting(0);
                     updates.push(Box::new(move |writer| writer.sets(when, heard)));
                     self.heard.push((read, heard));
+                }
+                Wrote::Asked(of) => {
+                    let asked = writer.lasting(0);
+                    updates.push(Box::new(move |writer| writer.sets(when, asked)));
+                    self.asked.push((of, asked));
                 }
                 Wrote::Sent(goal, held, _) => {
                     let value = Made::of(&held, &mut parts.into_iter()).ok_or(NO_KERNEL)?;
@@ -1626,6 +1642,8 @@ impl Walk<'_, '_, '_> {
             return Ok(None);
         }
         self.bring_back(way, &row, sent.ends.len() as u64)?;
+        #[cfg(test)]
+        tests::AT_ONCE.set(tests::AT_ONCE.get() + sent.ends.len());
         Ok(Some(sent))
     }
 
@@ -1639,7 +1657,8 @@ impl Walk<'_, '_, '_> {
                     let others = others.map(|&read| Ok((read, self.reads_now(read)?)));
                     let others = others.collect::<Result<_, &'static str>>()?;
                     let sources = of.fed.sources.iter();
-                    let sources = sources.map(|&of| (of, self.content_of(of))).collect();
+                    let sources = sources.map(|&of| (of, self.turn.content(self.scoped, of)));
+                    let sources = sources.collect();
                     let mut way = Way::of(*of, self)?;
                     (way.reads, way.others, way.sources) = (reads, others, sources);
                     return Ok(way);
@@ -1679,10 +1698,12 @@ impl Walk<'_, '_, '_> {
         let mut others = way.others.iter();
         let mut sources = way.sources.iter();
         others.all(|(read, was)| self.reads_now(*read).as_ref() == Ok(was))
-            && sources.all(|(of, was)| match (self.content_of(*of), was) {
-                (Some(now), Some(was)) => Arc::ptr_eq(&now, was),
-                (now, was) => now.is_none() && was.is_none(),
-            })
+            && sources.all(
+                |(of, was)| match (self.turn.content(self.scoped, *of), was) {
+                    (Some(now), Some(was)) => Arc::ptr_eq(&now, was),
+                    (now, was) => now.is_none() && was.is_none(),
+                },
+            )
     }
 
     /// What an `audio` has counted since its last event, if there was one.
@@ -1805,6 +1826,11 @@ impl Walk<'_, '_, '_> {
             if holds(heard) {
                 let read = &self.scoped.outside.reads[read];
                 self.turn.has_run(self.scoped, read);
+            }
+        }
+        for &(of, asked) in &way.asked {
+            if holds(asked) {
+                self.content_of(of);
             }
         }
         for of in way
@@ -1977,5 +2003,71 @@ impl Way {
             go(&self.behind, &mut row);
         }
         (sent, row)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use fugator::kernel::Blocks;
+    use fugator::{Outcome, Program, Recording, run_in_blocks};
+
+    thread_local! {
+        /// How many samples a kernel has computed on this thread.
+        pub(super) static AT_ONCE: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// ISLAND-33: what was sent before a swap arrives by the times of the version before. Once it has, the samples are
+    /// computed at once again, whatever still lies there of it.
+    #[test]
+    fn after_a_swap_the_samples_are_computed_at_once_again() {
+        let slow = "(defisland slow :tick 30 :out [(w Float :init 0.5)]
+                      (let [c (+ (prev c 0.0) 0.37)] (send (fract c) -> w)))";
+        let (ticks, swap) = (16, 6);
+        for (sender, reads, main) in [
+            ("", "0.5", "K"),
+            (
+                "(Control g :default 0.5 :range [0 1])",
+                "(port show g)",
+                "K",
+            ),
+            (slow, "(port slow w)", "K"),
+            // `main` has sent a value once, long before the swap.
+            (
+                "",
+                "(port main tap :init 0.0)",
+                "(let [q (+ (prev q 0) 1)] (do (when (= q 2) (send 1.0 -> tap)) K))",
+            ),
+            (
+                "",
+                "(float (count (port main tap :read :all)))",
+                "(let [q (+ (prev q 0) 1)] (do (when (= (mod q 4) 1) (send 1.0 -> tap)) K))",
+            ),
+        ] {
+            let version = |number: &str| {
+                let main = main.replace('K', number);
+                format!(
+                    "(AudioOut boxen)\n{sender}\n(defisland klang :tick 48000 :block 256
+                       (output boxen (let [y (+ (* 0.9 (prev y 0.0)) (* 0.1 {reads}))] y)))\n{main}"
+                )
+            };
+            let at_once = |text: &str| {
+                AT_ONCE.set(0);
+                let recording = Recording::of_block(text, ticks);
+                let outcome = run_in_blocks(&Program::new(text), &recording, Blocks::default());
+                assert!(
+                    matches!(outcome, Outcome::Values { .. }),
+                    "{text}: {outcome:?}"
+                );
+                AT_ONCE.get()
+            };
+            let (first, then) = (version("1.0"), version("2.0"));
+            let without = at_once(&first);
+            assert!(without > ticks * 700, "{first}: {without}");
+            let with = at_once(&format!("{first}\n;; === swap {swap}\n{then}"));
+            // Up to the end of its block the walk computes what a message from before the swap comes into.
+            assert!(with + 3 * 256 > without, "{then}: {with} of {without}");
+        }
     }
 }

@@ -1463,23 +1463,35 @@ impl Turn<'_> {
         let is_of_one_version = letters
             .front()
             .is_none_or(|letter| !reader.was_before(letter.times()));
-        if !is_of_one_version || self.post.mixed.contains(&output) {
-            return self.k;
+        if is_of_one_version && !self.post.mixed.contains(&output) {
+            let Ok((clock, offset)) = reader.counts(mail) else {
+                return self.k;
+            };
+            let tick = |letter: &Letter| clock.arrival(letter.sent, letter.leaves, offset);
+            let next = letters.partition_point(|letter| tick(letter) <= self.k);
+            let last = next.checked_sub(1).map(|last| tick(&letters[last]));
+            return match events && last == Some(self.k) {
+                true => self.k,
+                false => letters.get(next).map_or(u64::MAX, tick),
+            };
         }
-        let Ok((clock, offset)) = reader.counts(mail) else {
-            return self.k;
-        };
-        let tick = |letter: &Letter| clock.arrival(letter.sent, letter.leaves, offset);
-        let next = letters.partition_point(|letter| tick(letter) <= self.k);
-        let is_here = |letter: &Letter| tick(letter) == self.k;
-        if events
-            && next
-                .checked_sub(1)
-                .is_some_and(|last| is_here(&letters[last]))
-        {
-            return self.k;
+        // Behind a swap those of the version before lie there, too: as [`Turn::come`] finds them.
+        let now = i128::from(self.k);
+        let (mut next, mut past) = (u64::MAX, None);
+        for letter in letters.iter().rev() {
+            if past.is_some_and(|left| letter.sent <= left) {
+                break;
+            }
+            match reader.arrival(mail, letter.times()) {
+                Ok(tick) if tick > now => {
+                    next = next.min(u64::try_from(tick).unwrap_or(u64::MAX));
+                }
+                Ok(tick) if tick < now => past = past.or(Some(letter.leaves)),
+                Ok(_) if !events => {}
+                _ => return self.k,
+            }
         }
-        letters.get(next).map_or(u64::MAX, tick)
+        next
     }
 
     /// That a tick has run this read of events, which a swap asks for ([`Post::offsets`]).

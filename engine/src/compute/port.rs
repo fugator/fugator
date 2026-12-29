@@ -224,7 +224,11 @@ impl Builder<'_, '_, '_, '_> {
             }
             Ok(None) => {
                 let start = match of.init {
-                    Some(init) => self.start_of_its_own(self.given((body, init)))?,
+                    Some(init) => {
+                        let start = self.given((body, init));
+                        self.is_heard_as_it_is(of, &start)?;
+                        self.start_of_its_own(start)?
+                    }
                     None => self.start_at_the_port(of, node)?,
                 };
                 if let What::Unknown = start.what {
@@ -269,6 +273,16 @@ impl Builder<'_, '_, '_, '_> {
             Ok(None) => Ok(What::Unknown.into()),
             Err(_) => self.as_a_start(&start),
         }
+    }
+
+    /// A microphone begins only with some values ([`Turn::hears`]), and which one this is, the texels do not say.
+    fn is_heard_as_it_is(&mut self, read: &Read, start: &Held) -> Result<(), &'static str> {
+        if !self.walk.turn.is_heard(self.walk.scoped, read) || matches!(start.what, What::Unknown) {
+            return Ok(());
+        }
+        let there = self.alike(start)?.ok_or(NO_KERNEL)?;
+        let there = Column::new(there, vec![true]);
+        self.walk.turn.hears(self.walk.scoped, read, &there)
     }
 
     /// The start value that stands at the port, or what stands for it.
