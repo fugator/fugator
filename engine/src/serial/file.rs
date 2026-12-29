@@ -27,6 +27,9 @@ const THERE: (&str, &str) = ("/dev", "cu.");
 #[cfg(not(target_vendor = "apple"))]
 const THERE: (&str, &str) = ("/sys/class/tty", "tty");
 
+/// The terminal of whoever performs, which is no port.
+const TERMINAL: &str = "/dev/tty";
+
 /// Opens the first port that a program means and that can be opened, and says what it is called.
 pub(super) fn open(
     named: &Named,
@@ -45,14 +48,16 @@ pub(super) fn open(
 
 /// The ports that a program means, of those that are there; the error says that there is none.
 fn meant(named: &Named, there: Vec<String>) -> io::Result<Vec<String>> {
+    let meant = named.among(&there);
     if let Named::By(name) = named
+        && meant.is_empty()
         && Path::new(name).is_absolute()
         && Path::new(name).exists()
+        && name != TERMINAL
     {
         // A port has more names than the system lists, such as one that says what hangs at it.
         return Ok(vec![name.clone()]);
     }
-    let meant = named.among(&there);
     match (meant.is_empty(), there.is_empty()) {
         (false, _) => Ok(meant.into_iter().map(|k| there[k].clone()).collect()),
         (true, true) => Err(io::Error::other("there is no serial port")),
@@ -171,6 +176,9 @@ mod tests {
         assert_eq!(by("/dev/ttyUSB2").unwrap(), [names[2]]);
         // It is there, though it is not on the list.
         assert_eq!(by("/dev/null").unwrap(), ["/dev/null"]);
+        // So is the terminal of whoever performs, but it is no port.
+        assert_eq!(by(TERMINAL).unwrap(), names);
+        assert!(meant(&Named::By(TERMINAL.to_string()), Vec::new()).is_err());
         assert_eq!(
             meant(&Named::Number(Some(1)), there.clone()).unwrap(),
             [names[1]]

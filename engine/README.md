@@ -637,8 +637,9 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
     module sees, something that neither it nor the module of the device sees, or something of the library where the root
     defines that name as well: the model takes what the program has by that name (#734);
   - where a function that can fail or that holds a hole comes into a GPU body in another value (GPU-18, GPU-20, #876); where
-    a whole number beside a hole becomes a `Float` only after the checks that wait for its type (TYPE-39), and where a
-    `pulse-every` with a wrong number stands where no state may (EVERY-14, FIND-12; both #1097); and where a raster has its
+    a whole number beside a hole becomes a `Float` only after the checks that wait for its type (TYPE-39), where a
+    `pulse-every` with a wrong number stands where no state may (EVERY-14, FIND-12), and where two uses of a bare name in the
+    `:default` or `:range` of a Control want different numbers of arguments (LIB-63; all #1097); and where a raster has its
     size from an operator that is written wrong (RASTER-24, FIND-12, #1001);
   - where a hole leaves open on which side a value lies, and the model finds an error that is one on this side alone
     (FIND-17); where a name is used with two types on the top level and a body that nobody calls fixed the first (GPU-82);
@@ -1204,7 +1205,10 @@ The engine opens each `OscIn`, each `OscOut`, each `DmxOut` and each `Serial` th
   goes out when a version or another show has no device any more for a universe (FALLBACK-20). It goes out also where the
   engine is broken off, by Ctrl-C, by whoever ends the process or because it breaks down: for that a second process of the
   same program stands beside it from the first light on, hears with each packet which one would be the last, and sends that
-  when it hears no more (`src/last.rs`). When the computer itself goes out, nobody sends anything.
+  when it hears no more (`src/last.rs`). On Linux and macOS that one does not end when it is asked to, so the light goes
+  out also where all processes of an installation are asked to end, as by `systemctl stop` or `pkill`. Nobody sends anything
+  where both are ended at once by force, as by `kill -9` or, on Windows, `taskkill /F` with the name of the program, or
+  where the computer itself goes out.
 - The value behind `(value x)` is computed when a version comes, once, unless nobody ever sees it: one behind a step
   without an end counts only as the last step of its chain. Where it hangs on a hole, also on a `_`, the lamp is dark in
   that step (FALLBACK-16).
@@ -1231,7 +1235,8 @@ The engine opens each `OscIn`, each `OscOut`, each `DmxOut` and each `Serial` th
   than one line, does not go out, and the command says so once.
 - What a `Pen` does the engine does not see; it comes in as lines.
 - A `Keyboard` is there where the program performs in a window, such as that of [`window/`](window/README.md): whoever has
-  one says what happens to its keys (`src/keys.rs`). A command has none.
+  one says what happens to its keys (`src/keys.rs`). A command has none. It is number 0 of its kind, and so is the touch
+  screen (PLUG-04).
 - A `Touch` is there in a window, too (`src/touch.rs`). Each finger on the picture of the program has an `id` that no
   other one gets as long as the version performs, and where it is counts in the world of the camera without options
   (DEVICE-33): the middle of the picture is (0, 0), and its height goes from -1 to 1. With `:output` only the picture of

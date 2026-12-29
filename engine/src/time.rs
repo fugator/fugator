@@ -190,23 +190,33 @@ pub(crate) fn of_float(seconds: f32) -> i64 {
     match seconds.is_infinite() {
         true if seconds > 0.0 => i64::MAX,
         true => i64::MIN,
-        false => bounded(stretched(SECOND, seconds)),
+        false => bounded(later(0, SECOND, seconds)),
     }
 }
 
-/// A span that is not below zero times a number, as the nearest whole number of units, at a tie the even one (STATE-49);
-/// nothing where the number is not finite (STATE-50). What is too large for the count is as far as it goes.
-pub(crate) fn stretched(span: i128, by: f32) -> i128 {
-    if !by.is_finite() {
-        return 0;
+/// A time that goes on by a span, which is not below zero, times a number: by the nearest whole number of units, at a tie
+/// the even one (STATE-49), and by none where the number is not finite (STATE-50). Beyond its bounds it does not go
+/// (TIME-49), so the step itself may be as long as from one of them to the other.
+pub(crate) fn later(before: i128, span: i128, by: f32) -> i128 {
+    let step = match by.is_finite() {
+        true => stretched(span.unsigned_abs(), by),
+        false => 0,
+    };
+    match by < 0.0 {
+        true => before.saturating_sub_unsigned(step),
+        false => before.saturating_add_unsigned(step),
     }
+}
+
+/// How many units a span times the amount of a finite number has; the most that can be said where there are more.
+fn stretched(span: u128, by: f32) -> u128 {
     let (whole, exponent) = parts(by);
-    let units = span * whole;
-    let units = match exponent {
-        0.. if units == 0 => 0,
-        0.. if exponent.unsigned_abs() < units.leading_zeros() => units << exponent,
-        0.. if by < 0.0 => return i128::MIN,
-        0.. => i128::MAX,
+    let units = span * whole.unsigned_abs();
+    match exponent {
+        0.. if units == 0 || exponent.unsigned_abs() <= units.leading_zeros() => {
+            units << exponent.min(127)
+        }
+        0.. => u128::MAX,
         // Less than half a unit.
         ..-120 => 0,
         _ => {
@@ -217,8 +227,7 @@ pub(crate) fn stretched(span: i128, by: f32) -> i128 {
                 Ordering::Greater => kept + 1,
             }
         }
-    };
-    if by < 0.0 { -units } else { units }
+    }
 }
 
 /// The share of the period that the time has reached (TIME-12), 0.0 without one (TIME-13); where it
@@ -318,6 +327,7 @@ mod tests {
     /// finite number, and what is too much stays at the bound.
     #[test]
     fn a_span_is_stretched_to_the_nearest_unit() {
+        let stretched = |span, by| later(0, span, by);
         for span in [0i128, 1, 2, 3, 5, 4_233_600_000, 1 << 76] {
             for by in [1u8, 2, 3, 200] {
                 let whole = span * i128::from(by);
@@ -339,6 +349,12 @@ mod tests {
         }
         assert_eq!(stretched(SECOND, f32::MAX), i128::MAX);
         assert_eq!(stretched(SECOND, -f32::MAX), i128::MIN);
+        // From one bound a step of any length goes as far as its two halves, the first of which reaches no other.
+        for by in [1e20f32, 6e26, 7e26, 9e26, 1.2e27, 1.3e27, 1.4e27, 1e30] {
+            let twice = |bound, by: f32| later(later(bound, SECOND, by / 2.0), SECOND, by / 2.0);
+            assert_eq!(later(i128::MIN, SECOND, by), twice(i128::MIN, by), "{by}");
+            assert_eq!(later(i128::MAX, SECOND, -by), twice(i128::MAX, -by), "{by}");
+        }
     }
 
     /// STATE-34: as many multiples come after any whole number of them, however far out.

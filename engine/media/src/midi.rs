@@ -83,6 +83,9 @@ fn meant(there: &[Port], named: Option<&Named>) -> Result<Vec<Port>, String> {
     };
     match named {
         _ if !meant.is_empty() => Ok(meant.into_iter().cloned().collect()),
+        Some(named @ Named::Number(_)) if !there.is_empty() => {
+            Err(named.is_none_of(there.iter().map(|port| port.says())))
+        }
         Some(named) if !instruments.is_empty() => {
             Err(named.is_none_of(instruments.iter().map(|port| port.says())))
         }
@@ -637,6 +640,11 @@ mod tests {
         assert_eq!(
             ids(by("k3")).unwrap_err(),
             r#"there is none of this name, but "K3:K3 MIDI 1", "K3:K3 MIDI 2""#
+        );
+        let all = ids(Some(Named::Number(Some(4)))).unwrap_err();
+        assert!(
+            all.contains(r#"0 "Midi Through:Midi Through Port-0", 1 "K3:K3 MIDI 1""#),
+            "{all}"
         );
     }
 
