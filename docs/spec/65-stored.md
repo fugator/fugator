@@ -344,12 +344,15 @@ def session_after(text, ticks, size=None):
 def restart(s, trees, confirm):
     """The host starts anew: main and each island that does not resume begin as at the first start, with the first tick
     of their clock from then on (STORE-33), one that resumes computes on; the Stored hold what the run left; no message
-    of the run before arrives. A host that starts anew in a standstill would end it, and no line of the script says so (68-lag)."""
+    of the run before arrives. A host that starts anew in a standstill, or while a tick computes, would end it, and no line of the script says so (68-lag)."""
     for note in RESTARTED:
         note()
     now = s.islands.clock('main').due(s.done['main'])
-    if any(begins < now < ends for _, begins, ends in s.islands.host.stands):
+    host = s.islands.host
+    if any(begins < now < ends for _, begins, ends in host.stands):
         raise ValueError('ein Neustart liegt nicht in einem Stillstand des Drehbuchs')
+    if any(begins < now < ends for _, (begins, _), ends in host.busy.values()):
+        raise ValueError('ein Neustart liegt nicht in einem Tick, der nach dem Drehbuch noch rechnet')
     carried = {n: (s.cells[n], s.done[n]) for n, head in s.islands.heads.items() if resumes(head)}
     again = begin(s.islands.trees, left(s.islands), now, carried, before=s.islands)
     again.islands.last = {n: at for n, at in s.islands.last.items() if n in carried}

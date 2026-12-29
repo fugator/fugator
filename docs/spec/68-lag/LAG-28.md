@@ -52,6 +52,7 @@ def showing(name, text, trees):
 def shows_pictures(islands, line):
     islands.host.screens.append((SHOW.time(line.k), line.word, line.value if line.value[0] else None))
     display_clock(islands)
+    busy_ticks(islands)
 
 
 HOST_LINES[':shows'] = showing, shows_pictures

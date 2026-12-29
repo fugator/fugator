@@ -210,7 +210,7 @@ Logik mit Zustand über Nachrichten von außen steht auf oberster Ebene einer Is
 
 Den Takt einer Island beschreibt im Modell eine Uhr: wann ihr Tick k liegt und wann er beginnt. Auf dem Raster liegt Tick k bei ⌊k·254.016.000.000/f⌋ und beginnt dort. Im Block-Takt ist ein Tick ein Block von n Samples ([[ISLAND-21]]); im Sample-Takt beginnen die Ticks eines Blocks zusammen ([[ISLAND-22]]). `after(t)` zählt die Ticks, deren Zeit bei t oder davor liegt, und ist damit der erste Tick nach t.
 
-Kommt der Rechner nicht mit, beginnt ein Tick später, als er liegt, oder fällt aus, und der Bildtakt kann sich im Lauf ändern; beides steht in [[68-lag]]. Eine Uhr hält dafür, wann die Island nichts rechnet (`stands`), wie weit sie aufholt (`catchup`) und ab welchem Tick der Bildtakt ein anderer ist (`turns`); ohne das beginnt jeder Tick, wo er liegt. Beginnen mehrere Ticks im selben Augenblick, weil sie gewartet haben, geht es nach der Zeit, zu der sie fällig waren ([[LAG-11]]); ein Augenblick (`moment`) ist deshalb ein Paar aus beidem.
+Kommt der Rechner nicht mit, beginnt ein Tick später, als er liegt, oder fällt aus, und der Bildtakt kann sich im Lauf ändern; beides steht in [[68-lag]]. Eine Uhr hält dafür, wann die Island nichts rechnet (`stands`), welcher Tick wie lange rechnet (`busy`), wie weit sie aufholt (`catchup`) und ab welchem Tick der Bildtakt ein anderer ist (`turns`); ohne das beginnt jeder Tick, wo er liegt. Beginnen mehrere Ticks im selben Augenblick, weil sie gewartet haben, geht es nach der Zeit, zu der sie fällig waren ([[LAG-11]]); ein Augenblick (`moment`) ist deshalb ein Paar aus beidem.
 
 ```python
 import math
@@ -226,6 +226,7 @@ class Clock:
     stands: tuple = ()     # (from, to) for each time in which the island computes nothing (LAG-27)
     catchup: int = 0       # how far back a tick that waited may be due and is still computed (LAG-02)
     screen: bool = False   # is this the display clock, whose ticks send when they begin (ISLAND-24)?
+    busy: tuple = field(default=(), repr=False)           # (moment, end) for each tick that computes for a while (LAG-34)
     last: float = field(default=math.inf, repr=False)     # the last tick before a swap to come, where the island has none due after it once it computes again (LAG-12)
 
     def part(self, k):
@@ -245,14 +246,18 @@ class Clock:
         return max(self.due(k), self.part(k)[4])
 
     def begins(self, k):
-        """When it begins: when it is due, or when the island computes again."""
-        now = self.known(k)
-        while any(start <= now < end for start, end in self.stands):
-            now = max(end for start, end in self.stands if start <= now < end)
+        """When it begins: when it is due, or when the island computes again and has ended the tick before."""
+        now, due = self.known(k), self.due(k)
+        while waits := [end for start, end in self.stands if start <= now < end] + [end for moment, end in self.busy if moment < (now, due) and now < end]:
+            now = max(waits)
         return now
 
     def moment(self, k):
         return self.begins(k), self.due(k)
+
+    def leaves(self, k):
+        """The moment at which what the tick sends leaves: when it ends (ISLAND-07), at once where nothing says how long it computes."""
+        return dict(self.busy).get(self.moment(k), self.begins(k)), self.due(k)
 
     def sends(self, k):
         """The send time of what the tick sends: its time (ISLAND-02), on the display clock when it begins (ISLAND-24)."""

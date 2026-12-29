@@ -1447,7 +1447,7 @@ def outside_state_hint(facts):
 
 ## Der Lauf der Islands
 
-Eine Nachricht, wie der Lauf sie trägt, hat außer Sender, Tick, Nummer und Sendezeit ([[60-islands]]) einen Port, einen Wert und den Augenblick, in dem sie abgeht: Im Modell ist das der Beginn des Ticks, der sie sendet.
+Eine Nachricht, wie der Lauf sie trägt, hat außer Sender, Tick, Nummer und Sendezeit ([[60-islands]]) einen Port, einen Wert und den Augenblick, in dem sie abgeht: das Ende des Ticks, der sie sendet ([[ISLAND-07]]). Im Modell ist es zugleich sein Beginn, wenn das Drehbuch nicht sagt, dass er eine Weile rechnet ([[LAG-34]]).
 
 ```python
 @dataclass(frozen=True)
@@ -1455,16 +1455,18 @@ class Letter:
     message: object       # Message: sender, tick, number, send time
     port: object          # the output of the sender; of show, the control, the trigger or (island, input) (72-sources)
     value: object
-    leaves: tuple         # when it leaves: the moment at which the tick that sends it begins (Clock.moment)
+    leaves: tuple         # the moment at which it leaves: when the tick that sends it ends (Clock.leaves)
 ```
 
-Was das Drehbuch vom Rechner sagt, liest [[68-lag]]: wann er stillsteht und wie viele Bilder seine Schirme zeigen. Wie sich der Takt einer Island damit ändert, sagt `PACED`.
+Was das Drehbuch vom Rechner sagt, liest [[68-lag]]: wann er stillsteht, welcher Tick wie lange rechnet und wie viele Bilder seine Schirme zeigen. Wie sich der Takt einer Island damit ändert, sagt `PACED`.
 
 ```python
 @dataclass
 class Host:
     """What the script says of the computer, for all versions of a run (68-lag)."""
     stands: list = field(default_factory=list)      # (island, None for all, from, to): when it computes nothing
+    takes: list = field(default_factory=list)       # (island, from, how long): its next tick from then on computes for so long
+    busy: dict = field(default_factory=dict)        # the place of an entry in takes -> (island, moment of the tick it means, when this one ends)
     screens: list = field(default_factory=list)     # (time, output, how many pictures a second its screen shows from then on)
 
 
@@ -1607,7 +1609,7 @@ def input_of(islands, port):
 
 
 def compute(islands, name, k, cells, size=None):
-    """Tick k of the island: its value, its cells afterwards and its effects; what it sends to its outputs leaves now."""
+    """Tick k of the island: its value, its cells afterwards and its effects; what it sends to its outputs leaves when it ends."""
     clock, turn = islands.clock(name), turn_of(islands, name, k, None)
     if name == 'show':
         value, effects, sent = None, [], [(port, v, None) for port, v in SHOW_SENDS[0](islands, k)]
@@ -1624,7 +1626,7 @@ def compute(islands, name, k, cells, size=None):
         if name != 'show':
             effects.append((port, v, line))
         if name == 'show' or out:
-            islands.post(Letter(Message(name, k, next(numbers), clock.sends(k)), port, v, clock.moment(k)))
+            islands.post(Letter(Message(name, k, next(numbers), clock.sends(k)), port, v, clock.leaves(k)))
     for told in TOLD:
         told(islands, name, k, effects)
     islands.last[name] = clock.time(k)
