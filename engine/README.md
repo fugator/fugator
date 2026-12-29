@@ -764,6 +764,7 @@ src/nodes.rs          who in the network answers that it takes light as Art-Net
 src/effect.rs, src/time.rs, src/identity.rs
                       what the three folders share of effects, of times and of ids and `random`
 src/shown.rs          a value and an effect as text, as the model shows them
+src/lexed.rs          the text in pieces of a colour, also where nobody can read it, and which brackets belong together
 src/project.rs        a program out of several files, and in which of them a line of it stands
 src/picture.rs        a value as a picture, and that as a PNG
 src/movable.rs        the Controls, triggers, lists of cues and keys of a program, for whoever shows them
