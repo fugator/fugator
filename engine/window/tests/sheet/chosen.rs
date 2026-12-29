@@ -1,6 +1,7 @@
 //! What one chooses in the graph with the mouse, and what goes with the keys and the buttons then.
 
 use egui::{Event, Key, Modifiers, Pos2, Rect, Vec2};
+use fugator_window::text::Marked;
 
 use super::wires::{Desk, with};
 use super::{Table, button, is_near};
@@ -64,6 +65,27 @@ fn one_chooses_several() {
     desk.presses(Key::Escape);
     assert!(desk.table.lit < lit && !desk.table.shows("(cos a)"));
     assert_eq!(desk.text(), PROGRAM);
+}
+
+/// A node that is lit only because the cursor of the text stands in it is not among those that one chooses.
+#[test]
+fn a_click_leaves_where_one_only_points() {
+    let mut desk = Desk::new("pointed", PROGRAM);
+    let piece = PROGRAM.find("(sin").unwrap();
+    desk.table.sheet.points_at(Marked {
+        file: desk.file.to_str().unwrap().to_string(),
+        text: PROGRAM.to_string(),
+        piece: piece..piece,
+    });
+    desk.table.settles();
+    assert!(desk.table.shows("(sin 0.5)"), "{:?}", desk.table.words);
+    let cos = desk.table.word("cos").center();
+    desk.table.holds(Modifiers::SHIFT);
+    desk.table.clicks(cos);
+    desk.table.holds(Modifiers::NONE);
+    assert!(desk.table.shows("(cos a)") && !desk.table.shows("nodes:"));
+    desk.presses(Key::Delete);
+    assert!(desk.text().contains("(sin 0.5)") && !desk.text().contains("(cos a)"));
 }
 
 /// A frame chooses what it touches in the region in which it begins, and leaves what was chosen before.

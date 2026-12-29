@@ -122,6 +122,10 @@ impl Drawn {
             return Some(chosen);
         };
         let mut nodes = chosen.nodes;
+        if chosen.is_pointed {
+            // Only the cursor in the text stands there, and nobody has chosen it.
+            nodes.clear();
+        }
         let before = nodes.len();
         nodes.retain(|&of| of != node);
         if nodes.len() == before {

@@ -410,6 +410,8 @@ impl<'t, 'a> Meanings<'t, 'a> {
                     self.elements(items, value);
                 }
             }
+            // REWRITE-03: the value and the one behind `:init` are the branches of an `if`.
+            "hold-when" => self.branches(children, 2),
             "prev" | "readback" => {
                 self.branches(children, 2);
                 if let Some(&back) = children.get(1)
@@ -421,7 +423,7 @@ impl<'t, 'a> Meanings<'t, 'a> {
                     self.slots[back] = Slot::Back;
                 }
             }
-            "reset-when" | "every-when" | "when" | "hold-when" | "every" => self.body(children, 2),
+            "reset-when" | "every-when" | "when" | "every" => self.body(children, 2),
             "frame" => self.body(children, 1),
             "control" | "fired?" | "stored" | "Save" | "file" | "audio" | "ended?" | "duration"
             | "ok?" | "ready?" | "age" | "track" | "playhead" | "passed?" => {
