@@ -71,6 +71,7 @@ mod library;
 mod light;
 pub mod lighting;
 pub mod line;
+pub mod mapping;
 pub mod mcp;
 mod meaning;
 mod meant;
