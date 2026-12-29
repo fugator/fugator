@@ -467,6 +467,10 @@ L S  [3]
 
 ![[NR-131]]
 
+![[INCR-43]]
+
+![[NR-255]]
+
 ## Was das Modell noch nicht enthält
 
 > [!missing] memory
@@ -476,11 +480,11 @@ L S  [3]
 > „Klein“ gilt je Ausprägung (kern 9.4): Ob im Körper eines Operators oder eines `for-each` etwas steht, das nicht klein ist, kann an der Funktion hängen, die ein Aufruf als Argument gibt, und daran, wo der Körper läuft. Das Modell leitet „klein“ je Definition ab. Wo es fragt, ob der Körper eines Operators oder eines `for-each` etwas rechnet, das nicht klein ist, und der Körper eine Funktion aufruft, die ein Parameter, ein Binder oder ein anderer Wert nennt als ein `fn` oder ein Operator, den ein `let` an den Namen bindet, hält es an ([[INCR-18]]), und auch, wo er eine Methode aufruft, von deren Instanzen eine klein ist und eine andere nicht. Ebenso, wo [[COLL-56]] fragt, ob im Körper eines `for-each` etwas je Element stehen bleibt, und der `for-each` im Körper eines `fn` oder eines Operators steht, der als Wert weitergeht: an einen Parameter, an einen anderen Namen oder an etwas anderes als eine Form über eine Sammlung.
 
 > [!missing] gpu-work
-> „Klein“ ist „auf der GPU feste Arbeit je Texel oder je Element“ ([[INCR-15]]). Das Modell erkennt feste Arbeit im Delegate von `generate`, an einem `iterate`, dessen Zahl von Schritten im Text steht, und an `for-each` und `filter` über einen Pool auf der GPU. Steht im Körper des `for-each` Zustand (`nf-abschluss.md` Abschnitt 5, Punkt 4 nennt nur einen Pool „ohne Zustand“) oder in einem GPU-Körper eine andere Form, die auf der CPU nicht klein wäre, etwa ein `iterate` mit einer gerechneten Zahl von Schritten, weiß es nicht, ob die Arbeit fest ist, und hält an, wo es darauf ankommt.
+> „Klein“ ist „auf der GPU feste Arbeit je Texel oder je Element“ ([[INCR-15]]). Das Modell erkennt feste Arbeit im Delegate von `generate`, an `for-each` und `filter` über einen Pool auf der GPU und in einem GPU-Körper an jeder Schleife, die Schritte zählt oder über eine Liste läuft ([[INCR-43]]). Steht im Körper des `for-each` über einen Pool Zustand (`nf-abschluss.md` Abschnitt 5, Punkt 4 nennt nur einen Pool „ohne Zustand“) oder in einem GPU-Körper eine andere Form, die auf der CPU nicht klein wäre, etwa ein Aggregat über einen Pool oder ein Raster, weiß es nicht, ob die Arbeit fest ist, und hält an, wo es darauf ankommt.
 
 ```fuga clean open=gpu-work size=2x1
-(let [n (+ 1 (round-int (seconds now)))]
-  (generate (rel 1.0) (fn [p] (iterate p.uv.x n (fn [x i] (* x 0.5)) :max 8))))
+(let [ps (pool Float :capacity 4 :init (fn [i] 1.5))]
+  (generate (rel 1.0) (fn [p] (+ (seconds now) (sum ps)))))
 ```
 
 ```fuga clean open=gpu-work

@@ -107,7 +107,7 @@ Ebenso im Körper einer Methode, die der GPU-Körper aufruft:
 (generate (rel 1.0) (fn [p] (+ (* 0.0 (seconds now)) (hell p.uv.x))))
 ```
 
-Steht in einem GPU-Körper anderes, das sonst nicht klein ist, weiß das Modell nicht, ob seine Arbeit fest ist, und hält am Kasten `gpu-work` in [[71-incremental]] an.
+Eine Schleife in einem GPU-Körper, die Schritte zählt oder über eine Liste läuft, ist ebenso feste Arbeit, auch wenn der Text nur ihre Obergrenze nennt ([[INCR-43]]). Steht in einem GPU-Körper anderes, das sonst nicht klein ist, weiß das Modell nicht, ob seine Arbeit fest ist, und hält am Kasten `gpu-work` in [[71-incremental]] an.
 
 Ein Aufruf eines rekursiven Operators ist nicht klein ([[INCR-07]]); nativer Code nur mit `:small` ([[NATIVE-30]]), `delay` also nicht ([[89-native]]). Ob eine Rechnung auf `Bool` klein ist, sagt [[INCR-34]].
 
@@ -116,9 +116,9 @@ Ein Aufruf eines rekursiven Operators ist nicht klein ([[INCR-07]]); nativer Cod
 ```python
 def fixed_work(node, facts, seen=()):
     """Is the work of this form fixed per texel or per element on the GPU, and so small? The delegate of a generate,
-    the body of a for-each over a pool there, without state, the delegate of a filter over one, and that of an iterate
-    in a GPU body with its number of steps written down, where all they compute is small. In a method whose instance a hole
-    leaves open, a GPU body may still call it (FIND-17)."""
+    the body of a for-each over a pool there, without state, the delegate of a filter over one, and in a GPU body what
+    counts steps or runs over lists (INCR-43), where all they compute is small. In a method whose instance a hole leaves
+    open, a GPU body may still call it (FIND-17)."""
     head, t = node.items[0].text, typing(facts)
     faulty = [u.path for u in facts.uses if u.binding is not None and like_a_hole(u, t)]      # E-KAUSAL-01 and others say so
     over = [c for name, c in each_parts(node)[0]] if head == 'for-each' else []
@@ -129,9 +129,9 @@ def fixed_work(node, facts, seen=()):
         computed = delegate_body(node.items[2], facts)
     elif head == 'for-each' and over_gpu_pool(node, facts) and not has_state(node, facts):
         computed = each_parts(node)[2]
-    elif head == 'iterate' and len(node.items) > 3 and is_number(node.items[2]) and (in_body or any(
+    elif loops(node, facts) and (in_body or any(
             left_open(u, facts) and any(lies_in(node.path, m.path) for m in led_to(u, facts)) for u in facts.uses)):
-        computed = delegate_body(node.items[3], facts)
+        computed = [e for a in node.items[2:] for e in (delegate_body(a, facts) if is_function(final_type(a, t)) else [a])]
     elif in_body or head == 'for-each' and over_gpu_pool(node, facts):
         not_modelled('gpu-work', f'ob {text_of(node)} in Zeile {node.line} feste Arbeit auf der GPU ist')
     else:
