@@ -213,9 +213,11 @@ How long a jump in a film takes, during which the last picture stands (FILE-06),
 - With Windows a device for MIDI belongs to one program. In it an instrument is open once for all that listen to it, such
   as a `MidiIn` and a `Bindings`; a second `MidiOut` to one device is told that it cannot be opened. On macOS an
   instrument that is plugged in while the program plays may stay unseen until the next start.
-- **A camera.** Without a `:device` the first that can be opened counts, in the order of the system. A camera delivers in some ways, each with a size, a rate and a format. The
-  one that is taken has pictures at least as large as `:size` if there is one, then as many in a second as `:fps` says, or
-  30, then as few texels as possible. So `:fps` is a wish: `play` says which size and rate it has become.
+- **A camera.** Without a `:device` the first that can be opened counts, in the order of the system. On Linux a camera has
+  a second device that gives no pictures; what `udev` knows says which it is, and no number counts it. Where nobody says
+  that, as in a container, it counts. A camera delivers in some ways, each with a size, a rate and a format. The one that is
+  taken has pictures at least as large as `:size` if there is one, then as many in a second as `:fps` says, or 30, then as
+  few texels as possible. So `:fps` is a wish: `play` says which size and rate it has become.
 - Its pictures come in YUYV, NV12 or as JPEG (MJPEG); a camera that has none of these, such as one with H.264 alone, is
   gone, and `play` says why. Their numbers count as those of a film with the differences of BT.601 and the primaries of
   sRGB, as a camera for a computer has them where it says nothing (PLUG-05). What a system says otherwise is not read.

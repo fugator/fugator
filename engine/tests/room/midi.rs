@@ -269,6 +269,22 @@ fn a_note_ends_where_its_turn_is_not_known() {
     });
 }
 
+/// STEP-57: a step that ends by its time in any case says when what comes behind it has its turn, whatever else it waits
+/// for.
+#[test]
+fn a_note_waits_for_a_step_whose_time_is_known() {
+    let text = "(MidiOut synth :device \"K3\")\n\
+        (sequence (send (NoteOn 60 0.5) -> synth) (stay 0.5 :until (< (raise \"kaputt\") 1) :for 2.0)\n\
+          (send (NoteOff 60) -> synth) (stay 60.0))\n\
+        0";
+    let room = Room::default();
+    room.performed(text, |_, _| match lasted(&room) {
+        Some(_) => Next::Ends,
+        None => Next::Plays,
+    });
+    assert!(lasted(&room).unwrap() > Duration::from_millis(1500));
+}
+
 /// FALLBACK-13: one that sends nothing, as there is nothing to play, holds its note.
 #[test]
 fn a_long_note_goes_on() {

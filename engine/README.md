@@ -1200,7 +1200,10 @@ The engine opens each `OscIn`, each `OscOut`, each `DmxOut` and each `Serial` th
   goes out when a version or another show has no device any more for a universe (FALLBACK-20). It goes out also where the
   engine is broken off, by Ctrl-C, by whoever ends the process or because it breaks down: for that a second process of the
   same program stands beside it from the first light on, hears with each packet which one would be the last, and sends that
-  when it hears no more (`src/last.rs`). When the computer itself goes out, nobody sends anything.
+  when it hears no more (`src/last.rs`). On Linux and macOS that one does not end when it is asked to, so the light goes
+  out also where all processes of an installation are asked to end, as by `systemctl stop` or `pkill`. Nobody sends anything
+  where both are ended at once by force, as by `kill -9` or, on Windows, `taskkill /F` with the name of the program, or
+  where the computer itself goes out.
 - The value behind `(value x)` is computed when a version comes, once, unless nobody ever sees it: one behind a step
   without an end counts only as the last step of its chain. Where it hangs on a hole, also on a `_`, the lamp is dark in
   that step (FALLBACK-16).
@@ -1227,7 +1230,8 @@ The engine opens each `OscIn`, each `OscOut`, each `DmxOut` and each `Serial` th
   than one line, does not go out, and the command says so once.
 - What a `Pen` does the engine does not see; it comes in as lines.
 - A `Keyboard` is there where the program performs in a window, such as that of [`window/`](window/README.md): whoever has
-  one says what happens to its keys (`src/keys.rs`). A command has none.
+  one says what happens to its keys (`src/keys.rs`). A command has none. It is number 0 of its kind, and so is the touch
+  screen (PLUG-04).
 - A `Touch` is there in a window, too (`src/touch.rs`). Each finger on the picture of the program has an `id` that no
   other one gets as long as the version performs, and where it is counts in the world of the camera without options
   (DEVICE-33): the middle of the picture is (0, 0), and its height goes from -1 to 1. With `:output` only the picture of

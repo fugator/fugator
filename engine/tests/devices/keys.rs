@@ -166,13 +166,19 @@ fn a_text_is_in_its_normal_form() {
     assert_eq!(one, two);
 }
 
-/// DEVICE-52, DEVICE-60: without a window there is no keyboard, and one of several cannot be named.
+/// DEVICE-52, DEVICE-60: without a window there is no keyboard, and there is only one.
 #[test]
 fn a_keyboard_needs_a_window() {
     let told = performed("(Keyboard t)\n1", 3, Vec::new(), |_| {});
     assert!(matches!(states(&told)[..], [State::Gone(_)]), "{told:?}");
     assert_eq!(heard(&told), ["t :gone"]);
-    for (options, is_there) in [(":device :default", true), (":device \"Pult\"", false)] {
+    for (options, is_there) in [
+        (":device :default", true),
+        // PLUG-04: the first of its kind.
+        (":device 0", true),
+        (":device 1", false),
+        (":device \"Pult\"", false),
+    ] {
         let of = project(&format!("(Keyboard t {options})\n1"));
         let of = of.with_keyboard(Some(Keyboard::default()));
         let told = performed_as(&of, 3, Vec::new(), |_| {});

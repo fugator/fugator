@@ -2,7 +2,7 @@
 //! FALLBACK-10, FALLBACK-11, FALLBACK-14, FALLBACK-16), and once nobody sends any more (FALLBACK-19, FALLBACK-20). Where a step says `(value x)` the lamp is held against one that is given `x`.
 
 use std::io::{BufRead, BufReader};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use fugator::lighting::Lighting;
@@ -380,7 +380,26 @@ fn a_universe_that_nobody_lights_gets_its_last_light() {
 /// FALLBACK-19: `play` ends also where it is broken off and gets to do nothing any more.
 #[test]
 fn the_last_light_goes_out_where_play_is_broken_off() {
-    let folder = std::env::temp_dir().join(format!("fugator-{}-broken-off", std::process::id()));
+    goes_out_where("broken-off", |play| play.kill().unwrap());
+}
+
+/// FALLBACK-19: and where whoever stops an installation, such as `systemd`, asks each of its processes to end.
+#[cfg(unix)]
+#[test]
+fn the_last_light_goes_out_where_all_of_it_is_asked_to_end() {
+    goes_out_where("asked", |play| {
+        let pid = play.id().to_string();
+        // The one beside it first, so that it would be gone when its time comes.
+        for (command, args) in [("pkill", &["-TERM", "-P"][..]), ("kill", &["-TERM"])] {
+            let asked = Command::new(command).args(args).arg(&pid).status();
+            assert!(asked.unwrap().success(), "{command}");
+        }
+    });
+}
+
+/// Breaks a show off so and looks at what goes out then.
+fn goes_out_where(name: &str, breaks_off: impl Fn(&mut Child)) {
+    let folder = std::env::temp_dir().join(format!("fugator-{}-{name}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
     let show = folder.join("show.fuga");
     std::fs::write(&show, format!("{LAST}(do {GIVEN})")).unwrap();
@@ -390,7 +409,7 @@ fn the_last_light_goes_out_where_play_is_broken_off() {
         let mut play = command.stdout(Stdio::piped()).spawn().unwrap();
         let mut told = BufReader::new(play.stdout.take().unwrap()).lines();
         told.nth(9).unwrap().unwrap();
-        play.kill().unwrap();
+        breaks_off(&mut play);
         play.wait().unwrap();
         std::thread::sleep(LATE);
     });

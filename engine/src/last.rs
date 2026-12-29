@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::io::{self, BufRead, Write};
 use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
+use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
@@ -82,6 +83,21 @@ fn bytes(written: &str) -> Option<Vec<u8>> {
     pairs.collect()
 }
 
+/// This executable, as one that goes on where it is asked to end: whoever stops an installation, such as `systemd`, asks each
+/// of its processes for that, and this one ends once `play` does.
+#[cfg(unix)]
+fn outliving(itself: &Path) -> Command {
+    let mut command = Command::new("/bin/sh");
+    let shell = "trap '' HUP INT TERM; exec \"$0\" \"$@\"";
+    command.args(["-c", shell]).arg(itself);
+    command
+}
+
+#[cfg(not(unix))]
+fn outliving(itself: &Path) -> Command {
+    Command::new(itself)
+}
+
 /// The process beside this one. When this goes, it goes, too.
 #[derive(Debug)]
 pub(crate) struct Beside {
@@ -92,8 +108,11 @@ pub(crate) struct Beside {
 impl Beside {
     /// Begins it: the same executable with another argument. None where it does not answer to that, or does not begin.
     pub(crate) fn begin() -> Option<Beside> {
-        let itself = ANSWERS.load(Relaxed).then(std::env::current_exe)?;
-        let mut command = Command::new(itself.ok()?);
+        let itself = ANSWERS.load(Relaxed).then(std::env::current_exe)?.ok()?;
+        Beside::of(outliving(&itself)).or_else(|| Beside::of(Command::new(&itself)))
+    }
+
+    fn of(mut command: Command) -> Option<Beside> {
         command
             .arg(BESIDE)
             .stdin(Stdio::piped())
