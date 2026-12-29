@@ -53,6 +53,29 @@ Hat `x` schon einen anderen Fehler oder ein Loch, rechnet der Prüfer es nicht:
 (DmxOut buehne :universe 1 :in [(nebel Float :at 40 :fallback [:hold 2.0 (value (/ 1.0 _))])])
 ```
 
+Auch über einen Operator, der nicht so geschrieben ist, wie er es muss, rechnet er nicht. Der Befund steht dort und nur dort ([[FIND-07]]):
+
+```fuga finding=E-FORM-03@1
+(defop halb [x] -> Float (* 0.5 x))
+(DmxOut buehne :universe 1 :in [(nebel Float :at 40 :fallback [(value (halb 0.5))])])
+```
+
+```fuga finding=E-FORM-03@1
+(defop halb [(x Float)] Float (* 0.5 x))
+(DmxOut buehne :universe 1 :in [(nebel Float :at 40 :fallback [(value (halb 0.5))])])
+```
+
+```fuga finding=E-FORM-03@1
+(defop halb [_] -> Float 0.5)
+(DmxOut buehne :universe 1 :in [(nebel Float :at 40 :fallback [(value (halb 0.5))])])
+```
+
+```fuga finding=E-FORM-03@1
+(defop halb [x] -> Float (* 0.5 x))
+(defop viertel [(y Float)] -> Float (halb (halb y)))
+(DmxOut buehne :universe 1 :in [(nebel Float :at 40 :fallback [(value (viertel 0.5))])])
+```
+
 Hält das Modell beim Rechnen an, sagt auch der Prüfer, dass er es nicht weiß:
 
 ```fuga clean open=unicode
@@ -65,7 +88,7 @@ Hält das Modell beim Rechnen an, sagt auch der Prüfer, dass er es nicht weiß:
 def value_of_chain(x, facts, program):
     """What x is worth, computed beside the definitions alone; None where the checker does not compute it. Where the model
     stops on the way, the checker says so."""
-    if faulty(x.path, facts):
+    if faulty(x.path, facts) or incomplete(x, facts):
         return None
     try:
         value = tried(evaluate, x, defined_env(tuple(facts.top)), Run({}, {}, types=types_of(tuple(facts.top))))
