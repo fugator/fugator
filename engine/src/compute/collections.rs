@@ -21,7 +21,7 @@ use super::{Task, Walk, port};
 use crate::arithmetic;
 use crate::collection::{Operation, PoolKind};
 use crate::column::{
-    Column, Data, Function, Lists, Mask, Of, Piece, Place, Pools, one_after_the_other,
+    Column, Data, Filling, Function, Lists, Mask, Of, Piece, Place, Pools, one_after_the_other,
 };
 use crate::effect::SIGNATURES;
 use crate::library::Vector;
@@ -516,16 +516,16 @@ impl Walk<'_, '_, '_> {
             }
         };
         self.leave(at);
-        let place = |k: usize| match calls {
-            0 => Place::default(),
-            _ => Place {
-                filled: true,
-                generation: 1,
-                since: k as u64,
-                awaits: false,
-            },
+        let places = |&length: &usize| {
+            let mut places = vec![Place::default(); length];
+            if calls > 0 {
+                let mut filling = Filling::default();
+                let each = places.iter_mut().enumerate();
+                each.for_each(|(k, place)| filling.fill(place, k));
+            }
+            places
         };
-        let places = lengths.iter().flat_map(|&n| (0..n).map(place)).collect();
+        let places = lengths.iter().flat_map(places).collect();
         let kinds = vec![kind; active.len()];
         Column::new(Data::Pool(pools_of(lengths, places, values, kinds)), active)
     }
@@ -912,9 +912,9 @@ impl Walk<'_, '_, '_> {
             let mut oldest: Vec<usize> = pools.filled(lane).collect();
             oldest.sort_unstable_by_key(|&place| own[place].since);
             let mut oldest = VecDeque::from(oldest);
-            let since = Pools::have_come(&own);
+            let mut filling = Filling::after(&own);
             let (from, begin, length) = new.piece(lane);
-            for (k, since) in (begin..begin + length).zip(since..) {
+            for k in begin..begin + length {
                 let next = match empty.pop_front() {
                     None if pools.kinds[lane].ring => oldest.pop_front(),
                     next => next,
@@ -924,12 +924,7 @@ impl Walk<'_, '_, '_> {
                 };
                 held[place] = Some((from, k, 1));
                 oldest.push_back(place);
-                own[place] = Place {
-                    filled: true,
-                    generation: own[place].generation + 1,
-                    since,
-                    awaits: false,
-                };
+                filling.fill(&mut own[place], place);
             }
             lengths[lane] = own.len();
             filled[lane] = held.iter().flatten().count();
@@ -950,11 +945,11 @@ pub(super) fn begun(pools: &Pools, start: &Pools, active: &[bool]) -> Pools {
         let from = places.len();
         places.extend_from_slice(pools.places(lane));
         let own = &mut places[from..];
-        let last = Pools::have_come(own);
+        let mut filling = Filling::after(own);
         let ((old, old_from, _), (new, new_from, _)) =
             (pools.values.piece(lane), start.values.piece(lane));
         let (mut olds, mut news) = (old_from.., new_from..);
-        for ((place, first), since) in own.iter_mut().zip(start.places(lane)).zip(last..) {
+        for (k, (place, first)) in own.iter_mut().zip(start.places(lane)).enumerate() {
             let (kept, begun) = (
                 place.filled.then(|| olds.next()).flatten(),
                 first.filled.then(|| news.next()).flatten(),
@@ -966,14 +961,9 @@ pub(super) fn begun(pools: &Pools, start: &Pools, active: &[bool]) -> Pools {
                 continue;
             }
             place.awaits = false;
-            if let Some(k) = begun {
-                pieces.push((new, k, 1));
-                *place = Place {
-                    filled: true,
-                    generation: place.generation + 1,
-                    since,
-                    awaits: false,
-                };
+            if let Some(value) = begun {
+                pieces.push((new, value, 1));
+                filling.fill(place, k);
             }
         }
         lengths[lane] = own.len();

@@ -196,7 +196,7 @@ macro_rules! numbers {
         }
     )*};
 }
-numbers!(u8, i32, u32, f32, i64, u64, i128);
+numbers!(u8, u16, i32, u32, f32, i64, u64, i128);
 
 impl InBytes for usize {
     fn puts(&self, out: &mut Out) -> Puts {

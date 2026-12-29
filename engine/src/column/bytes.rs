@@ -23,6 +23,7 @@ in_bytes!(Place {
     filled,
     generation,
     since,
+    past,
     awaits
 });
 in_bytes!(PoolKind { ring, on_the_gpu });

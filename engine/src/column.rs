@@ -289,8 +289,8 @@ pub(crate) enum Counts {
     Bits,
     /// What an equality compares: they are one.
     Value,
-    /// The same, and of two pools also when each place was filled for the last time, counted from their first element on,
-    /// those that were dropped since then with it. No rule makes that a part of the value (INCR-41).
+    /// The same, and of two pools also in which order their places were filled each time. No rule makes that a part of the
+    /// value (INCR-41).
     Past,
 }
 
@@ -302,9 +302,45 @@ pub(crate) struct Place {
     pub(crate) generation: u32,
     /// When it was filled last (COLL-26): how many elements had come into its pool before.
     pub(crate) since: u64,
+    /// Which places of its pool had been filled until then, each time, in their order: as a number that two others hardly
+    /// have in common.
+    pub(crate) past: u16,
     /// A swap has brought it, and the next `prev` that reads the pool puts there what its start value has
     /// there (SWAP-32). Until then it is not filled.
     pub(crate) awaits: bool,
+}
+
+/// The next filling of a place in a pool.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Filling {
+    since: u64,
+    past: u16,
+}
+
+impl Filling {
+    /// The one that comes next in a pool with these places.
+    pub(crate) fn after(places: &[Place]) -> Filling {
+        let ever = places.iter().filter(|place| place.generation > 0);
+        let last = ever.max_by_key(|place| place.since);
+        last.map_or(Filling::default(), |last| Filling {
+            since: last.since + 1,
+            past: last.past,
+        })
+    }
+
+    /// This place, with this number in its pool, once it is filled anew.
+    pub(crate) fn fill(&mut self, place: &mut Place, number: usize) {
+        let past = (u32::from(self.past) << 16 | self.since as u32 & 0xffff) ^ number as u32;
+        self.past = (past.wrapping_mul(0x9e37_79b1) >> 16) as u16;
+        *place = Place {
+            filled: true,
+            generation: place.generation + 1,
+            since: self.since,
+            past: self.past,
+            awaits: false,
+        };
+        self.since += 1;
+    }
 }
 
 impl Pools {
@@ -317,12 +353,6 @@ impl Pools {
     /// Whether a place of the pool in this lane waits for what the start value has there.
     pub(crate) fn awaits(&self, lane: usize) -> bool {
         self.places(lane).iter().any(|place| place.awaits)
-    }
-
-    /// How many elements have come into a pool with these places.
-    pub(crate) fn have_come(places: &[Place]) -> u64 {
-        let ever = places.iter().filter(|place| place.generation > 0);
-        ever.map(|place| place.since + 1).max().unwrap_or(0)
     }
 
     /// Of each place in the lane how often it was filled, and how many filled ones were filled before it; none in an
@@ -2054,9 +2084,8 @@ impl Data {
             (Data::List(a), Data::List(b)) => in_lists(&mut same, (a, b), lanes, what, left),
             (Data::Pool(a), Data::Pool(b)) => {
                 let kinds = |[i, j]: [usize; 2]| a.kinds[i] == b.kinds[j];
-                let pasts = |a: &[Place], b: &[Place]| {
-                    let mut each = a.iter().zip(b).filter(|(a, _)| a.generation > 0);
-                    what != Counts::Past || each.all(|(a, b)| a.since == b.since)
+                let pasts = |[a, b]: [&[Place]; 2]| {
+                    what != Counts::Past || Filling::after(a).past == Filling::after(b).past
                 };
                 let spans = |[i, j]: [usize; 2]| [a.spans[i], b.spans[j]];
                 same = once(lanes, spans, |[i, j]| {
@@ -2064,7 +2093,7 @@ impl Data {
                     let steps = COMPARED.saturating_mul(16 + places[0].len() + places[1].len());
                     *left = left.saturating_sub(steps);
                     let [x, y] = places.map(|of| of.iter().map(|place| place.filled));
-                    *left == 0 || x.eq(y) && a.order(i) == b.order(j) && pasts(places[0], places[1])
+                    *left == 0 || x.eq(y) && a.order(i) == b.order(j) && pasts(places)
                 });
                 for (same, &lane) in same.iter_mut().zip(lanes) {
                     *same &= kinds(lane);
