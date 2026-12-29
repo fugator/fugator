@@ -103,8 +103,11 @@ fn written(n: u32) {
     let mut before = WRITTEN.lock().unwrap_or_else(|e| e.into_inner());
     if first(&mut before, n) {
         let folder = std::env::var_os("REACHED").expect("REACHED names a folder");
-        std::fs::File::create(std::path::Path::new(&folder).join(n.to_string()))
-            .expect("the folder of REACHED takes a file");
+        let file = std::path::Path::new(&folder).join(n.to_string());
+        // A panic may end no more than a thread, and nobody would notice that this fault is missing.
+        if std::fs::File::create(file).is_err() {
+            std::process::abort();
+        }
     }
 }
 
