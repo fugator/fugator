@@ -21,7 +21,5 @@ Satz N38 ([[ADR-0200]]). Wer Licht rechnet, braucht sie. Ohne eine in der Datei 
 
 ```python
 def face_normal(a, b, c):
-    x, y, z = v_cross(v_sub(b, a), v_sub(c, a))
-    n = math.sqrt(x * x + y * y + z * z)
-    return x / n, y / n, z / n
+    return of_length_one(v_cross(v_sub(b, a), v_sub(c, a)))
 ```
