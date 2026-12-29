@@ -20,6 +20,7 @@ use fugator::typeface::Faces;
 use fugator::{Program, Size, Value};
 
 use crate::areas::{Area, Areas};
+use crate::log::Log;
 use crate::paint::PICTURE;
 use crate::performer::{Latest, News};
 use crate::sheet::Sheet;
@@ -56,6 +57,8 @@ pub struct Desk {
     sheet: Sheet,
     /// Its text.
     text: Text,
+    /// What was told of it until now.
+    log: Log,
     /// How many versions of a program it has heard of.
     versions: usize,
     faders: Vec<Fader>,
@@ -262,6 +265,7 @@ impl Desk {
             size,
             sheet,
             text: Text::default(),
+            log: Log::new(),
             versions: 0,
             faders: Vec::new(),
             triggers: Vec::new(),
@@ -327,6 +331,7 @@ impl Desk {
 
     /// Shows this problem until the program begins anew.
     pub fn trouble(&mut self, problem: String) {
+        self.log.trouble(&self.name, &problem);
         self.problem = Some(problem);
     }
 
@@ -380,6 +385,7 @@ impl Desk {
                 self.resumed.clear();
                 (self.problem, self.kept, self.refused) = (None, None, None);
                 self.has_ended = false;
+                self.log.begins(&self.name);
                 self.sheet.begins(project.clone());
                 self.has(&project);
             }
@@ -388,9 +394,20 @@ impl Desk {
                 self.sent.clear();
                 self.devices.clear();
                 (self.has_ended, self.kept) = (true, None);
-                self.problem = problem.or(self.problem.take());
+                match problem {
+                    Some(problem) => self.trouble(problem),
+                    None => self.log.ends(&self.name),
+                }
             }
-            News::Told(told) => self.is_told(told),
+            News::Ticked {
+                number,
+                effects,
+                late,
+            } => self.log.ticks(number, effects, late),
+            News::Told(told) => {
+                self.log.hears(&told, &self.name, &self.findings);
+                self.is_told(told);
+            }
         }
     }
 
@@ -426,7 +443,7 @@ impl Desk {
                 (self.findings, self.kept) = (findings, Some(reason));
             }
             Told::Stops(reason) => {
-                self.trouble(format!("the engine stops: {}", in_words(&reason)));
+                self.problem = Some(format!("the engine stops: {}", in_words(&reason)));
             }
             Told::Resumed { island } => self.resumed.push(island),
             Told::Device { name, state } => {
@@ -444,7 +461,7 @@ impl Desk {
                 name,
                 after,
                 reason,
-            } => self.trouble(format!("{name} ends behind tick {after}: {reason}")),
+            } => self.problem = Some(format!("{name} ends behind tick {after}: {reason}")),
             Told::Dropped {
                 expression, line, ..
             } => self.refused = Some(format!("dropped  line {line}: {expression}")),
@@ -519,11 +536,12 @@ impl Desk {
         let presses_nothing = self.triggers.is_empty() && self.lists.is_empty();
         let moves_nothing = self.faders.is_empty() && presses_nothing;
         let seen: &[Area] = if moves_nothing {
-            &[Area::Graph, Area::Text, Area::Picture]
+            &[Area::Graph, Area::Text, Area::Picture, Area::Log]
         } else {
             &Area::ALL
         };
         let filled = Frame::NONE.fill(ui.visuals().panel_fill);
+        let mut goes = None;
         let central = egui::CentralPanel::default().frame(filled);
         central.show(ui, |ui| {
             areas.show(ui, seen, |area, ui| match area {
@@ -545,8 +563,14 @@ impl Desk {
                 }
                 Area::Picture => self.sees(ui),
                 Area::Controls => self.moves(ui, &mut asked),
+                Area::Log => goes = self.log.show(ui),
             });
         });
+        if let Some((file, line)) = goes {
+            self.text.goes_to(&file, line);
+            areas.brings(Area::Text);
+            ui.ctx().request_repaint();
+        }
         asked
     }
 
@@ -694,7 +718,7 @@ impl Desk {
 }
 
 /// The reason, and behind it the word and the place that give it.
-fn in_words(reason: &Reason) -> String {
+pub(crate) fn in_words(reason: &Reason) -> String {
     let Some(At { word, file, line }) = &reason.at else {
         return reason.says.clone();
     };

@@ -60,6 +60,14 @@ pub enum News {
     /// A performance of this program begins. What the engine finds in it comes behind it.
     Begins(Project),
     Told(Told),
+    /// What the tick with this number did beside its picture: each value that it sent, with the name of where it went, and
+    /// how much too late it was. It comes only where there is something of that, and for each such tick, also where the
+    /// window leaves out its picture.
+    Ticked {
+        number: usize,
+        effects: Vec<(String, String)>,
+        late: Option<Duration>,
+    },
     /// The performance has ended, by an error or a stop that was told before, or by this problem. The next version of
     /// the program begins anew, and so does [`Performer::again`].
     Ended(Option<String>),
@@ -317,6 +325,15 @@ impl Stage {
                     late,
                 } => {
                     lateness += usize::from(late.is_some());
+                    if late.is_some() || !shown.effects.is_empty() {
+                        let effects = shown.effects.clone();
+                        // The window wakes with the tick itself.
+                        let _ = self.news.send(News::Ticked {
+                            number,
+                            effects,
+                            late,
+                        });
+                    }
                     let picture = taken.take();
                     let mut wall = held(&self.wall);
                     wall.is_put_out(shown.is_dark);

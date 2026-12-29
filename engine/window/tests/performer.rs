@@ -47,6 +47,8 @@ struct Performance {
     performer: Performer,
     woken: Receiver<()>,
     news: Vec<News>,
+    /// The ticks that did something beside their picture, which are not among the news here.
+    ticked: Vec<News>,
 }
 
 impl Performance {
@@ -108,6 +110,7 @@ impl Performance {
             performer,
             woken,
             news: Vec::new(),
+            ticked: Vec::new(),
         }
     }
 
@@ -115,7 +118,11 @@ impl Performance {
     fn until(&mut self, holds: impl Fn(&[News], Option<&Latest>) -> bool) -> Option<Latest> {
         let ends = Instant::now() + PATIENCE;
         loop {
-            self.news.extend(self.performer.news());
+            // Any tick can be late, and what one waits for is then no longer the last thing that was told.
+            let is_a_tick = |of: &News| matches!(of, News::Ticked { .. });
+            let (ticked, news): (Vec<News>, Vec<News>) = self.performer.news().partition(is_a_tick);
+            self.ticked.extend(ticked);
+            self.news.extend(news);
             let latest = self.performer.latest();
             if holds(&self.news, latest.as_ref()) {
                 return latest;
@@ -461,6 +468,23 @@ fn what_cannot_begin_says_why() {
     call.record = Some(folder.join("b"));
     assert!(problem(&call).contains("there is a file already"));
     std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// What a program sends is told of each tick, in their order, also where the window takes only the last one that is ready.
+#[test]
+fn what_is_sent_is_told_of_each_tick() {
+    let mut performance = Performance::of("sent", "(send 1.5 -> somewhere)");
+    performance.until(|_, latest| latest.is_some_and(|of| of.number > 30));
+    let ticks = performance.ticked.iter().map(|of| match of {
+        News::Ticked {
+            number, effects, ..
+        } => (*number, effects.len()),
+        _ => unreachable!(),
+    });
+    let ticks: Vec<(usize, usize)> = ticks.collect();
+    let each: Vec<(usize, usize)> = (1..=ticks.len()).map(|number| (number, 1)).collect();
+    assert!(ticks.len() >= 30 && ticks == each, "{ticks:?}");
+    performance.closed();
 }
 
 /// DEVICE-28, DEVICE-52: the program hears the keys of the window as long as it has a `Keyboard`, also as another
