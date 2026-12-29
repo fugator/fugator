@@ -106,7 +106,7 @@ pub(crate) enum Journal {
     #[default]
     Closed,
     /// They write into it.
-    Written(Writes),
+    Written(Box<Writes>),
     /// They are computed once more, as it says.
     Read(Reads),
 }
