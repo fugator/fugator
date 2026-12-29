@@ -555,6 +555,7 @@ impl Desk {
         if self.is_alone {
             let central = egui::CentralPanel::default().frame(Frame::NONE);
             central.show(ui, |ui| self.sees(ui));
+            self.mapper.keep(ui);
             // Nothing but the picture, so no pointer either.
             ui.ctx().set_cursor_icon(CursorIcon::None);
             return asked;
@@ -589,6 +590,7 @@ impl Desk {
                 Area::Controls => self.moves(ui, &mut asked),
             });
         });
+        self.mapper.keep(ui);
         asked
     }
 
@@ -657,6 +659,9 @@ impl Desk {
         let unsent = self.text.warns();
         for problem in self.problem.iter().chain(&self.refused).chain(&unsent) {
             ui.colored_label(red, problem);
+        }
+        if let Some(problem) = self.mapper.problem() {
+            ui.colored_label(red, format!("the mapping is not kept yet: {problem}"));
         }
         if self.is_dark() {
             ui.colored_label(red, DARK);

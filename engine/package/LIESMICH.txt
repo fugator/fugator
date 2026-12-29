@@ -20,9 +20,10 @@ SPIELEN
 
 AUF EINEN KÖRPER PROJIZIEREN
   Hinter dem Bild liegt der Reiter „mapping“. „+ surface“ legt eine Fläche an. In „the picture“ sagt man, welchen Teil
-  des Bildes sie zeigt, in „the wall“ zieht man ihre Ecken dorthin, wo sie liegen soll. F11 wirft das Ergebnis auf den
-  Projektor, „test grid on the wall“ hilft beim Einmessen. Die Punkte stehen in einer Datei daneben,
-  malen.mapping.json für malen.fuga; das Programm ändert sich dadurch nicht.
+  des Bildes sie zeigt, in „the wall“ zieht man ihre Ecken dorthin, wo sie liegen soll. Dann das Fenster auf
+  den Bildschirm des Projektors schieben und F11 drücken. „test grid on the wall“ zeigt dort ein Gitter zum Einmessen.
+  Zum Ziehen holt F11 alles zurück. Die Punkte stehen in einer Datei daneben, malen.mapping.json für malen.fuga; das
+  Programm ändert sich dadurch nicht.
 
 ÄNDERN
   Eine Datei aus beispiele mit dem Editor öffnen, eine Zahl ändern, speichern: Das Bild läuft als das neue Programm

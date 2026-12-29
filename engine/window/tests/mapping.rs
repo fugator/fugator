@@ -18,6 +18,9 @@ const PICTURE_SIZE: [u32; 2] = [160, 90];
 struct Table {
     context: egui::Context,
     mapper: Mapper,
+    is_seen: bool,
+    /// In seconds; each frame takes a sixtieth.
+    time: f64,
     texts: Vec<(String, Rect)>,
     /// What is drawn of the picture: on the left the one of the program, and on the right what the wall shows of it.
     meshes: Vec<Mesh>,
@@ -41,6 +44,8 @@ impl Table {
         let mut table = Table {
             context,
             mapper,
+            is_seen: true,
+            time: 0.0,
             texts: Vec::new(),
             meshes: Vec::new(),
         };
@@ -49,13 +54,18 @@ impl Table {
     }
 
     fn frame(&mut self, events: Vec<Event>) {
+        self.time += 1.0 / 60.0;
         let input = RawInput {
+            time: Some(self.time),
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, SIZE)),
             events,
             ..RawInput::default()
         };
         let output = self.context.run_ui(input, |ui| {
-            self.mapper.show(Some(PICTURE_SIZE), ui);
+            if self.is_seen {
+                self.mapper.show(Some(PICTURE_SIZE), ui);
+            }
+            self.mapper.keep(ui);
         });
         self.texts.clear();
         self.meshes.clear();
@@ -349,6 +359,141 @@ fn a_file_that_nobody_reads_stays() {
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "hours of work");
     table.presses(REPLACES);
     assert_eq!(&Mapping::of(&path).unwrap(), table.mapper.mapping());
+}
+
+/// What cannot be written stays, also where the program begins again, one is told so, and it is tried again by itself.
+#[test]
+fn what_cannot_be_written_is_written_later() {
+    let path = file("later");
+    let folder = path.parent().unwrap();
+    let mut table = Table::new(&path);
+    std::fs::remove_dir_all(folder).unwrap();
+    table.presses(NEW);
+    assert!(table.mapper.problem().is_some());
+    let made = table.surfaces().to_vec();
+    table.mapper.begins();
+    table.settles();
+    assert_eq!(table.surfaces(), made);
+    std::fs::create_dir_all(folder).unwrap();
+    (0..150).for_each(|_| table.frame(Vec::new()));
+    assert_eq!(table.mapper.problem(), None);
+    assert_eq!(&Mapping::of(&path).unwrap(), table.mapper.mapping());
+}
+
+/// What someone else has written for another output meanwhile stays.
+#[test]
+fn another_window_keeps_its_output() {
+    let path = file("two");
+    let [mut one, mut two] = [Table::new(&path), Table::new(&path)];
+    two.mapper.is_of(Some("rechts".to_string()));
+    one.presses(NEW);
+    two.presses(NEW);
+    one.presses(NEW);
+    let kept = Mapping::of(&path).unwrap();
+    assert_eq!(kept.surfaces("wand").len(), 2);
+    assert_eq!(kept.surfaces("rechts").len(), 1);
+    assert_eq!(one.mapper.mapping(), &kept);
+}
+
+/// While a program begins again there is no output for a moment, and the picture before is still to be seen: it lies on
+/// the wall as it did.
+#[test]
+fn the_wall_stays_while_a_program_begins_again() {
+    let mut table = Table::new(&file("again"));
+    table.presses(NEW);
+    table.mapper.begins();
+    table.mapper.is_of(None);
+    assert!(!table.mapper.thrown().is_plain());
+}
+
+/// One goes back over what one sees, and not over another output.
+#[test]
+fn undo_stays_with_its_output() {
+    let mut table = Table::new(&file("outputs"));
+    table.presses(NEW);
+    table.mapper.is_of(Some("rechts".to_string()));
+    table.settles();
+    table.presses(NEW);
+    table.presses(UNDO);
+    table.presses(UNDO);
+    assert_eq!(table.mapper.mapping().surfaces("rechts"), []);
+    assert_eq!(table.surfaces().len(), 1);
+    table.mapper.is_of(Some("wand".to_string()));
+    table.settles();
+    table.presses(UNDO);
+    assert_eq!(table.surfaces(), []);
+}
+
+/// Where the area goes away under the hand, or the output changes, what one drags stays where it is, as a step and in the
+/// file.
+#[test]
+fn what_one_drags_is_let_go() {
+    for is_another in [false, true] {
+        let path = file("let-go");
+        let mut table = Table::new(&path);
+        table.presses(NEW);
+        let [from, to] = [[0.0, 0.0], [0.2, 0.2]].map(|at| table.at(Side::Wall, at));
+        table.takes(from, to);
+        match is_another {
+            true => table.mapper.is_of(Some("rechts".to_string())),
+            false => table.is_seen = false,
+        }
+        table.frame(Vec::new());
+        table.lets_go(to);
+        assert!(is_near(table.corners(0, Side::Wall)[0], [0.2, 0.2]));
+        assert_eq!(&Mapping::of(&path).unwrap(), table.mapper.mapping());
+        table.is_seen = true;
+        table.mapper.is_of(Some("wand".to_string()));
+        table.settles();
+        table.presses(UNDO);
+        assert_eq!(table.surfaces(), [Surface::whole("1".to_string())]);
+    }
+}
+
+/// The numbers of a grid go through others on the way to the one that one wants. Those take nothing of how it is bent, and
+/// all of it is one step.
+#[test]
+fn the_grid_goes_straight_to_its_number() {
+    let path = file("numbers");
+    let mut bent = Surface::whole("a".to_string());
+    bent.is_divided([4, 3]);
+    bent.puts(Side::Wall, 7, [0.55, 0.4]);
+    let mut made = Mapping::default();
+    made.change("wand", |of| of.push(bent.clone()));
+    made.keep(&path).unwrap();
+    let mut table = Table::new(&path);
+    table.presses("a");
+    table.presses("4");
+    for text in ["1", "2"] {
+        table.frame(vec![Event::Text(text.to_string())]);
+    }
+    table.types(Key::Enter, Modifiers::NONE);
+    let mut finer = bent.clone();
+    finer.is_divided([12, 3]);
+    assert!(finer.is_bent());
+    assert_eq!(table.surfaces(), std::slice::from_ref(&finer));
+    table.presses(UNDO);
+    assert_eq!(table.surfaces(), [bent]);
+}
+
+/// An arrow at the edge moves nothing, so there is nothing to go back over; and Ctrl+Z goes back also over a button.
+#[test]
+fn only_what_changes_is_a_step() {
+    let mut table = Table::new(&file("edge"));
+    table.presses(NEW);
+    let corner = table.at(Side::Picture, [0.0, 0.0]);
+    table.drags(corner, corner);
+    table.types(Key::ArrowLeft, Modifiers::NONE);
+    for _ in 0..3 {
+        table.types(Key::ArrowRight, Modifiers::NONE);
+    }
+    assert_ne!(table.surfaces(), [Surface::whole("1".to_string())]);
+    table.types(Key::Z, Modifiers::COMMAND);
+    assert_eq!(table.surfaces(), [Surface::whole("1".to_string())]);
+    table.presses(GONE);
+    assert_eq!(table.surfaces(), []);
+    table.types(Key::Z, Modifiers::COMMAND);
+    assert_eq!(table.surfaces(), [Surface::whole("1".to_string())]);
 }
 
 /// The test grid stands on the wall in the place of the picture, with the name of each surface, and no finger touches

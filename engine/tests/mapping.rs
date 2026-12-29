@@ -72,7 +72,7 @@ fn the_triangles_are_near_enough() {
     bent.is_divided([3, 2]);
     let [x, y] = bent.points(Side::Wall)[5];
     assert!(bent.puts(Side::Wall, 5, [x + 0.03, y - 0.04]));
-    for (surface, off) in [(slanted(), 2e-4), (bent, 4e-3)] {
+    for (surface, off) in [(slanted(), 2e-4), (bent, 3e-4)] {
         let tiles = surface.tiles();
         for at in places() {
             let at = at.map(|of| 0.013 + 0.96 * of);
@@ -310,4 +310,47 @@ fn nobody_reads_what_is_none() {
     ] {
         assert_eq!(Mapping::read(&bad), None, "{bad}");
     }
+}
+
+/// What bulges out over an edge cannot be drawn so near that a part of it would lie behind the one who looks: the corner
+/// stays where it was, and no place goes out to nowhere.
+#[test]
+fn a_bulge_stays_before_the_one_who_looks() {
+    let mut surface = Surface::whole("a".to_string());
+    surface.is_divided([4, 4]);
+    for k in [5, 10, 15] {
+        let [_, y] = surface.points(Side::Wall)[k];
+        assert!(surface.puts(Side::Wall, k, [-0.25, y]));
+    }
+    let mut is_refused = false;
+    for step in 1..50 {
+        let y = f64::from(step) / 100.0;
+        for (k, at) in [(4, [1.0, y]), (24, [1.0, 1.0 - y])] {
+            let before = surface.clone();
+            if !surface.puts(Side::Wall, k, at) {
+                is_refused = true;
+                assert_eq!(surface, before);
+            }
+            let tiles = surface.tiles();
+            let far = tiles.points.iter().flat_map(|[to, _]| *to);
+            assert!(far.fold(0.0, |most: f64, of| most.max(of.abs())) < 100.0);
+        }
+    }
+    assert!(is_refused);
+}
+
+/// Two who change different outputs do not take anything from each other.
+#[test]
+fn what_others_changed_is_taken_over() {
+    let of = |outputs: &[(&str, &str)]| {
+        let mut mapping = Mapping::default();
+        for (output, name) in outputs {
+            mapping.change(output, |of| of.push(Surface::whole(name.to_string())));
+        }
+        mapping
+    };
+    let kept = of(&[("a", "1"), ("b", "1"), ("d", "1")]);
+    let mut mine = of(&[("a", "2"), ("b", "1"), ("d", "1")]);
+    mine.takes_over(&kept, &of(&[("a", "3"), ("b", "4"), ("c", "5")]));
+    assert_eq!(mine, of(&[("a", "2"), ("b", "4"), ("c", "5")]));
 }

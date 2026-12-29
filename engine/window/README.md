@@ -219,7 +219,8 @@ cannot be written, which the window tries again every two seconds. Whoever gives
 that node placed anew, and the others where they were; only where there is no room for its new name between them, what
 follows goes down or aside.
 
-**The graph, the text, the picture, the mapping and the Controls** are areas that one moves (ADR-0163). One takes an area by its tab, or all
+**The graph, the text, the picture, the mapping and the Controls** are areas that one moves (ADR-0163).
+One takes an area by its tab, or all
 that lie over each other by the bar beside their tabs, and lets go at an edge of another area, so that it lies beside
 it, above or below, or in its middle or among its tabs, so that both lie over each other and a click brings each to the
 front. The line between two areas moves, too. No area can be closed. One that has nothing to show, as the Controls of a
@@ -248,14 +249,20 @@ The numbers behind "grid" divide a surface and give it more points to drag, so t
 takes the bends back. "turn" and "mirror" change which corner of the picture lies in which corner of the wall, and "to
 the front" brings a surface over the others. What one drags lands on a point of another surface when it comes near, but
 not while Alt is down; the arrows move by one texel, with Shift by ten; Escape takes back what one is dragging, and
-"undo" or Ctrl+Z the last step. "test grid on the wall" shows lines and names in place of the picture, to measure by.
-Alone on the screen, which is where the projector gets it, everything no surface covers is black.
+"undo" or Ctrl+Z the last step for the output that one sees. A program with a `Keyboard` has these keys, so there one has
+the mouse and the buttons.
+
+Alone on the screen, which is what the projector gets, everything no surface covers is black. F11 fills the screen on
+which the window is, so the window has to stand on that of the projector, and nothing can be dragged there: one goes back
+and forth with F11. "test grid on the wall" shows lines and names in place of the picture there, to measure by. The tab of
+the mapping is always there, also for a program without a picture, which then has nothing to lay on a wall.
 
 The mapping is no part of the program: `show` paints its picture as before, and no Cue and no Control moves a point. It
 stands in a file beside the program, `malen.mapping.json` for `malen.fuga` (`../src/mapping.rs`), for each output by its
-name, and is written as soon as one lets go. A program without that file throws its whole picture. A file that cannot be
-read is not written over: the area says what is wrong with it, and only "replace it" begins anew. A soft edge between
-two projectors is not in it.
+name, and is written as soon as one lets go. Where that fails, a red line below says why, and it is tried again every two
+seconds. What another window has written there for another output meanwhile stays. A program without that file throws its
+whole picture. A file that cannot be read is not written over: the area says what is wrong with it, and only "replace it"
+begins anew. A soft edge between two projectors is not in it.
 
 **The keys of the window** are for the `Keyboard` of the program, if it has one (DEVICE-28 to DEVICE-31), and then do
 nothing else in the window: a space does not press the button that was used last, and over the graph the buttons do what
@@ -267,7 +274,8 @@ before the window came to the front counts from when it is pressed anew. What of
 all keyboards as one, so a `Keyboard` with a `:device` of its own is gone.
 
 **The fingers on the picture** are for the `Touch` of the program, if it has one (DEVICE-32, DEVICE-33). While the picture
-is alone on the screen, a finger is where the picture shows it through the mapping. One that begins
+is alone on the screen, a finger is at the place of the picture that the mapping shows there; one that goes where the
+mapping shows nothing stays where it was last until it comes back or is lifted. One that begins
 on the picture counts until it is lifted, also where it has left the picture; one that begins elsewhere is for the window,
 as a mouse is. A mouse is no finger. The window does not learn from the system whether there is a touch screen, so a
 `Touch` is there in every window, nor does it tell two screens apart; and macOS says nothing of fingers.

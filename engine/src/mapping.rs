@@ -37,6 +37,8 @@ const OFF: f64 = 1e-4;
 /// The most and, for a cell of one that is bent, the least pieces that triangles divide it into.
 const MOST: usize = 128;
 const PER_CELL: usize = 8;
+/// How near a place of a surface comes at least to the one who looks, as a part of how near its corners come.
+const NEAREST: f64 = 0.05;
 
 /// The two sides of a mapping.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -244,8 +246,12 @@ impl Surface {
             }
             let (there, even) = (Plane::of(self.to).back().at(at), self.even(k));
             let bend = [there[0] - even[0], there[1] - even[1]];
-            self.bends[k] = within(bend, -BENT, BENT);
-            return true;
+            let before = std::mem::replace(&mut self.bends[k], within(bend, -BENT, BENT));
+            let is_ahead = self.is_ahead();
+            if !is_ahead {
+                self.bends[k] = before;
+            }
+            return is_ahead;
         };
         let mut corners = self.corners(side);
         corners[corner] = within_side(side, at);
@@ -269,14 +275,33 @@ impl Surface {
     }
 
     fn lies_in(&mut self, side: Side, corners: [Point; 4]) -> bool {
-        let is_whole = is_whole(&corners);
-        if is_whole {
-            match side {
-                Side::Picture => self.from = corners,
-                Side::Wall => self.to = corners,
+        if !is_whole(&corners) {
+            return false;
+        }
+        match side {
+            Side::Picture => self.from = corners,
+            Side::Wall => {
+                let before = std::mem::replace(&mut self.to, corners);
+                if !self.is_ahead() {
+                    self.to = before;
+                    return false;
+                }
             }
         }
-        is_whole
+        true
+    }
+
+    /// Whether all of it lies before the one who looks. What is bent outwards at a side that comes near could go past
+    /// them, where no place on the wall is.
+    fn is_ahead(&self) -> bool {
+        if !self.is_bent() {
+            return true;
+        }
+        let plane = Plane::of(self.to);
+        let corners = SQUARE.map(|at| plane.depth(at));
+        let least = NEAREST * corners.into_iter().fold(f64::MAX, f64::min);
+        let mut places = evenly(self.cells.map(|of| of * PER_CELL));
+        places.all(|at| plane.depth(plus(at, self.bend(at))) >= least)
     }
 
     /// Turns what is seen on it by a quarter, with the clock.
@@ -290,7 +315,8 @@ impl Surface {
         self.from.swap(2, 3);
     }
 
-    /// Gives it a grid with so many cells across and down. It stays bent as it was, as far as that many points can say it.
+    /// Gives it a grid with so many cells across and down. It stays bent as it was, as far as that many points can say it;
+    /// where that would lead past the one who looks, it keeps the grid it has.
     pub fn is_divided(&mut self, cells: [usize; 2]) {
         let cells = cells.map(|of| of.clamp(1, CELLS));
         if cells == self.cells {
@@ -298,12 +324,16 @@ impl Surface {
         }
         let before = self.clone();
         self.cells = cells;
+        self.bends.clear();
         let points = (cells[0] + 1) * (cells[1] + 1);
         let bends = (0..points).map(|k| match self.corner(k) {
             Some(_) => [0.0; 2],
             None => within(before.bend(self.even(k)), -BENT, BENT),
         });
         self.bends = bends.collect();
+        if !self.is_ahead() {
+            *self = before;
+        }
     }
 
     /// Whether a point of its grid was moved.
@@ -372,15 +402,7 @@ impl Surface {
             true => cells * least.div_ceil(cells).max(PER_CELL),
             false => least,
         });
-        let points = (0..=pieces[1]).flat_map(|row| {
-            (0..=pieces[0]).map(move |column| {
-                [
-                    column as f64 / pieces[0] as f64,
-                    row as f64 / pieces[1] as f64,
-                ]
-            })
-        });
-        let points = points.map(|at| [to.at(plus(at, self.bend(at))), from.at(at)]);
+        let points = evenly(pieces).map(|at| [to.at(plus(at, self.bend(at))), from.at(at)]);
         Tiles {
             pieces,
             points: points.collect(),
@@ -433,8 +455,15 @@ impl Surface {
         let points = (surface.cells[0] + 1) * (surface.cells[1] + 1);
         let is_one = surface.bends.len() == points
             && (0..points).all(|k| surface.corner(k).is_none() || surface.bends[k] == [0.0; 2]);
-        is_one.then_some(surface)
+        (is_one && surface.is_ahead()).then_some(surface)
     }
+}
+
+/// The places from 0 to 1 at the corners of so many pieces across and down, row by row.
+fn evenly([across, down]: [usize; 2]) -> impl Iterator<Item = Point> {
+    (0..=down).flat_map(move |row| {
+        (0..=across).map(move |column| [column as f64 / across as f64, row as f64 / down as f64])
+    })
 }
 
 /// From where to where a corner can lie on this side.
@@ -542,6 +571,16 @@ impl Mapping {
             self.outputs.insert(output.to_string(), surfaces);
         }
         given
+    }
+
+    /// Takes each output from `there` whose surfaces are still those of `kept` here: someone else has changed them.
+    pub fn takes_over(&mut self, kept: &Mapping, there: &Mapping) {
+        let outputs = kept.outputs.keys().chain(there.outputs.keys());
+        for output in outputs {
+            if self.surfaces(output) == kept.surfaces(output) {
+                self.change(output, |of| *of = there.surfaces(output).to_vec());
+            }
+        }
     }
 
     /// The mapping as this text says it; none where it is not one that says one.

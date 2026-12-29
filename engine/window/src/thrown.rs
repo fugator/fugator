@@ -1,7 +1,7 @@
 //! What a projector throws: the picture of the program, or the surfaces that someone has laid on it, each where it goes.
 //! It is plain data, so that a window with a thread of its own can draw it, too.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use egui::epaint::{Mesh, Vertex};
 use egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Shape, Stroke, Vec2, pos2};
@@ -13,6 +13,9 @@ use crate::paint::PICTURE;
 const FIELDS: usize = 8;
 /// Into how many pieces each of its lines is cut.
 const PIECES: usize = 32;
+
+/// At how many places it is drawn at once: in the area, and by a projector.
+const PLACES: usize = 2;
 
 /// The colours of the surfaces, one after the other.
 const COLOURS: [Color32; 6] = [
@@ -38,6 +41,16 @@ pub struct Thrown {
     grids: Option<Arc<Vec<Grid>>>,
     /// The point that one moves just now, which the test grid shows.
     held: Option<Point>,
+    /// What was drawn of these surfaces last, for every copy of this.
+    drawn: Arc<Mutex<Vec<Drawn>>>,
+}
+
+/// The triangles of all surfaces, as they lie at a place.
+#[derive(Clone, Debug)]
+struct Drawn {
+    place: Rect,
+    pixels_per_point: f32,
+    meshes: Vec<Arc<Mesh>>,
 }
 
 /// The test grid of a surface.
@@ -87,6 +100,7 @@ impl Thrown {
             faces: Arc::new(surfaces.iter().map(Surface::tiles).collect()),
             grids: grids.map(Arc::new),
             held: held.filter(|_| has_a_grid),
+            drawn: Arc::default(),
         }
     }
 
@@ -141,9 +155,37 @@ impl Thrown {
             let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
             painter.image(PICTURE, place, whole, Color32::WHITE);
         }
-        for tiles in self.faces.iter() {
-            painter.add(mesh(tiles, place, painter.pixels_per_point()));
+        for mesh in self.meshes(place, painter.pixels_per_point()) {
+            painter.add(mesh);
         }
+    }
+
+    /// The triangles of all surfaces. They are worked out once for a place: many surfaces with fine grids have a hundred
+    /// thousand, and mostly nobody moves one.
+    fn meshes(&self, place: Rect, pixels_per_point: f32) -> Vec<Arc<Mesh>> {
+        let mut drawn = self.drawn.lock().unwrap_or_else(PoisonError::into_inner);
+        let is_it = |of: &Drawn| of.place == place && of.pixels_per_point == pixels_per_point;
+        if let Some(of) = drawn.iter().find(|of| is_it(of)) {
+            return of.meshes.clone();
+        }
+        let faces = self.faces.iter();
+        let meshes = faces.map(|of| Arc::new(mesh(of, place, pixels_per_point)));
+        let meshes: Vec<_> = meshes.collect();
+        if drawn.len() == PLACES {
+            drawn.remove(0);
+        }
+        drawn.push(Drawn {
+            place,
+            pixels_per_point,
+            meshes: meshes.clone(),
+        });
+        meshes
+    }
+
+    /// Whether the surface with this number lies at this place of the wall, also below others.
+    pub fn lies_at(&self, surface: usize, at: Point) -> bool {
+        let tiles = self.faces.get(surface);
+        tiles.is_some_and(|of| of.back(at).is_some())
     }
 
     /// The place of the picture that is seen at this place of the wall, both counted from 0 to 1; none where there is
