@@ -125,6 +125,8 @@ class Show(trial.Window):
     def steps(self):
         only = pathlib.Path(__file__).with_name('show') / 'only.txt'
         only = only.read_text(encoding='utf-8').split('\n') if only.exists() else None
+        # `first page` does it, too, but may be left out.
+        desktop.sized(*trial.SCREEN)
         steps, last = [], False
         for name, step in self.all_steps():
             # `close` belongs to what it closes.
