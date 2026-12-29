@@ -18,7 +18,7 @@ use crate::read::Tree;
 use crate::source::Control;
 
 /// The words of a declaration `Control` (SRC-10, SRC-14, SRC-18, PORT-29).
-const WORDS: [&str; 4] = [":default", ":range", ":slew", ":owner"];
+pub(super) const WORDS: [&str; 4] = [":default", ":range", ":slew", ":owner"];
 
 /// The names of the islands that every program has. No declaration has one (PORT-52).
 const BUILT_IN: [&str; 3] = ["main", "show", "system"];
