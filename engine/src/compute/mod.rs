@@ -40,6 +40,7 @@
 //!   outside, and [`same`] what is the same for all its texels;
 //! - [`loops`]: the loops and lists of a kernel;
 //! - [`long`]: long loops outside a GPU body, as kernels;
+//! - [`small`]: the small steps of which the plans of the CPU are made, and what each of them computes;
 //! - [`trace`]: a kernel computed on the CPU, to compare a device with;
 //! - [`lacking`]: expressions without a value (`88-failure`);
 //! - [`instances`]: the instances that calls make;
@@ -59,6 +60,7 @@
 //! again for those alone, and its column takes them over.
 
 mod again;
+mod ahead;
 mod animation;
 mod blocks;
 mod branch;
@@ -116,6 +118,7 @@ mod same;
 mod samples;
 mod sequence;
 mod sides;
+mod small;
 mod spatial;
 mod stands;
 mod state;
@@ -144,7 +147,7 @@ use crate::column::{Column, Data, Mask, Pools};
 use crate::drawing::A_SECOND;
 use crate::effect::{Goal, SIGNATURES};
 use crate::half::in_format;
-use crate::kernel::{By, Scalar};
+use crate::kernel::By;
 use crate::library::{Generic, Head};
 use crate::op::Op;
 use crate::port::{Owner, Post, Turn};
@@ -371,8 +374,10 @@ struct Walk<'t, 'a, 'r> {
     opens: Opens,
     /// How many steps it took beside the others to compare what these have read.
     looks: u64,
-    /// Room for the values in a formula.
-    numbers: Vec<Scalar>,
+    /// Room for the numbers of a formula.
+    numbers: Vec<u32>,
+    /// What it has computed ahead, all at once.
+    ahead: Option<ahead::Computed>,
 }
 
 /// What a tick gives: its value or why it has none, nothing where there is no expression (TICK-04), and its
@@ -392,11 +397,21 @@ pub(crate) fn tick(
     scoped: &Scoped,
     typed: &Typed,
     roots: &[usize],
-    cells: &mut Cells,
+    (cells, ways): (&mut Cells, Option<&mut Ways>),
     turn: &mut Turn<'_>,
 ) -> Result<Given, &'static str> {
     let mut walk = Walk::new(tree, scoped, typed, cells, turn);
     walk.no_events_from_before()?;
+    if let Some(ways) = ways {
+        let code = match walk.turn.owner {
+            Owner::Island(island) => {
+                let node = scoped.outside.islands[island].node;
+                node..scoped.ends[node]
+            }
+            _ => 0..tree.nodes().len(),
+        };
+        walk.compute_ahead(code, roots, ways)?;
+    }
     walk.walk(roots)?;
     let is_an_island = matches!(walk.turn.owner, Owner::Island(_));
     let last = roots.last().filter(|_| !is_an_island);
@@ -440,7 +455,7 @@ pub(crate) fn alone(
     post: &mut Post,
 ) -> Result<Result<Value, Lack>, &'static str> {
     let (mut cells, mut turn) = (Cells::default(), Turn::of_show(post));
-    let (value, ..) = tick(tree, scoped, typed, &[node], &mut cells, &mut turn)?;
+    let (value, ..) = tick(tree, scoped, typed, &[node], (&mut cells, None), &mut turn)?;
     Ok(value.expect("it has one expression"))
 }
 
@@ -554,6 +569,7 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
             opens: Opens::default(),
             looks: 0,
             numbers: Vec::new(),
+            ahead: None,
         }
     }
 }
@@ -578,6 +594,15 @@ impl<'t> Walk<'t, '_, '_> {
                 None if !self.lacks_any => Rc::clone(&next.task.active),
                 _ => self.missing(at, &next.task.active).into(),
             };
+            if is_new
+                && at.0 == TOP
+                && let Some(column) = self.from_ahead(at)
+            {
+                let frame = self.frames.get_mut(&TOP).expect("it computes");
+                frame.share(at.1, column);
+                todo.pop();
+                continue;
+            }
             if !active.contains(&true) {
                 let task = Rc::clone(&next.task.active);
                 self.ends_without_a_value(at);
@@ -1389,6 +1414,7 @@ impl<'t> Walk<'t, '_, '_> {
 
     /// The tick has ended: the cells take over what it wrote (TICK-02).
     fn end(mut self) -> Result<(), &'static str> {
+        self.leave_what_is_ahead();
         self.keep_readbacks();
         for Written {
             place,

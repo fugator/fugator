@@ -10,6 +10,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
+use super::small::Lanes;
 use super::trace::Guesses;
 use crate::column::Data;
 use crate::kernel::{Kernel, Kind, Outside, Raster, Scalar, Slice, Step};
@@ -17,8 +18,7 @@ use crate::op::Op;
 use crate::row::Row;
 use plan::{Plan, Register};
 use queue::{Queue, Turn, Unsure};
-pub(super) use registers::floor;
-use registers::{Registers, Taken};
+use registers::Registers;
 
 mod plan;
 mod queue;
@@ -30,8 +30,8 @@ mod tests;
 /// need no memory beyond them. One that is all there is, such as what a loop gives, is a block of its own.
 const MANY: usize = 256;
 
-/// One value for each of the `N` lanes of a block.
-type Lanes<T, const N: usize> = [T; N];
+/// Which of the `N` lanes of a block are meant.
+type On<const N: usize> = [bool; N];
 
 /// How many texels a thread takes at once at most.
 const PART: usize = 32 * MANY;
@@ -533,7 +533,7 @@ impl Idle {
         &mut self,
         from: &AtomicU64,
         steps: u64,
-        running: &Lanes<bool, N>,
+        running: &On<N>,
     ) -> Result<(), Refused> {
         let texels = running.iter().filter(|&&is_in| is_in).count() as u64;
         let alone = steps * texels * ALONE.min(N as u64) / N as u64;
@@ -556,11 +556,16 @@ impl Place<'_> {
         from: Register,
         registers: &Registers<N>,
     ) {
-        let to = at..at + lanes;
+        fn put<T>(to: &mut [T], from: &[u32], of: impl Fn(u32) -> T) {
+            for (to, &from) in to.iter_mut().zip(from) {
+                *to = of(from);
+            }
+        }
+        let (to, from) = (at..at + lanes, registers.row(from));
         match self {
-            Place::Int(of) => of[to].copy_from_slice(&registers.ints[from.number][..lanes]),
-            Place::Float(of) => of[to].copy_from_slice(&registers.floats[from.number][..lanes]),
-            Place::Bool(of) => of[to].copy_from_slice(&registers.bools[from.number][..lanes]),
+            Place::Int(of) => put(&mut of[to], from, u32::cast_signed),
+            Place::Float(of) => put(&mut of[to], from, f32::from_bits),
+            Place::Bool(of) => put(&mut of[to], from, |of| of != 0),
         }
     }
 
@@ -581,16 +586,16 @@ impl Place<'_> {
 
 /// A loop in which some lanes of a block make a round.
 struct Open<const N: usize> {
-    running: Lanes<bool, N>,
+    running: On<N>,
 }
 
 /// Which lanes a guard lets pass, and whether there are any.
-type Pass<const N: usize> = (Lanes<bool, N>, bool);
+type Pass<const N: usize> = (On<N>, bool);
 
 impl<'a, const N: usize> Block<'a, N> {
     /// Goes through the lanes whose texels lie one after another in this direction, or have one number there:
     /// `put` gets that of the first one. They go along the rows and then the layers (RASTER-10).
-    fn along<T>(&self, direction: usize, to: &mut Lanes<T, N>, mut put: impl FnMut(u32, &mut [T])) {
+    fn along<T>(&self, direction: usize, to: &mut [T; N], mut put: impl FnMut(u32, &mut [T])) {
         let before = self.sides[..direction].iter();
         // So many texels have one number, one after another.
         let alike: usize = before.map(|&side| side as usize).product();
@@ -641,16 +646,16 @@ impl<'a, const N: usize> Block<'a, N> {
                         None => *pass,
                     };
                     for (&state, &value) in plan.states[at].iter().zip(first) {
-                        let value = registers.take(plan.registers[value]);
+                        let value = *registers.row(plan.registers[value]);
                         registers.put(state, &value, &running);
                     }
                     loops.push(Open { running });
                     earlier = made;
                 }
                 Step::While(begin, condition) => {
-                    let holds = &registers.bools[plan.registers[*condition].number];
+                    let holds = registers.where_it_is(plan.registers[*condition], true);
                     let around = loops.last_mut().expect("it stands in its loop");
-                    around.running = both(&around.running, holds);
+                    around.running = both(&around.running, &holds);
                     if !around.running.contains(&true) {
                         loops.pop();
                         at = plan.ends[*begin];
@@ -663,15 +668,15 @@ impl<'a, const N: usize> Block<'a, N> {
                     let updates = plan.updates[at].iter().filter_map(|update| {
                         let on = match update.under {
                             Some((condition, holding)) => {
-                                let holds = &registers.bools[plan.registers[condition].number];
-                                both(running, &holds.map(|holds| holds == holding))
+                                let condition = plan.registers[condition];
+                                both(running, &registers.where_it_is(condition, holding))
                             }
                             None => *running,
                         };
-                        let value = || registers.take(update.value);
+                        let value = || *registers.row(update.value);
                         on.contains(&true).then(|| (update.state, value(), on))
                     });
-                    let updates: Vec<(Register, Taken<N>, Lanes<bool, N>)> = updates.collect();
+                    let updates: Vec<(Register, Lanes<N>, On<N>)> = updates.collect();
                     for (state, value, on) in &updates {
                         registers.put(*state, value, on);
                     }
@@ -705,13 +710,13 @@ impl<'a, const N: usize> Block<'a, N> {
             }
             for &guard in &plan.known[at] {
                 let of = &plan.guards[guard];
-                let holds = &registers.bools[plan.registers[of.condition].number];
+                let holds = registers.where_it_is(plan.registers[of.condition], of.holding);
                 let mut pass = passes[of.around].0;
                 if let Some(around) = loops.last() {
                     pass = both(&around.running, &pass);
                 }
-                for (pass, &holds) in pass.iter_mut().zip(holds) {
-                    *pass &= holds == of.holding;
+                for (pass, holds) in pass.iter_mut().zip(holds) {
+                    *pass &= holds;
                 }
                 passes[guard] = (pass, pass.contains(&true));
             }
@@ -764,9 +769,8 @@ impl<'a, const N: usize> Block<'a, N> {
         plan: &Plan<'_>,
         registers: &Registers<N>,
     ) -> Result<(), Refused> {
-        let holds = |of: Register| &registers.bools[of.number];
-        let guessed = plan.guessed(holds);
-        let needed = plan.needed(self.lanes, &guessed, holds);
+        let guessed = plan.guessed(registers);
+        let needed = plan.needed(self.lanes, &guessed, registers);
         let marks = plan.kernel.asks().iter();
         let marks = marks.map(|&mark| needed[mark].contains(&true));
         self.say(marks.collect())
@@ -781,17 +785,14 @@ impl<'a, const N: usize> Block<'a, N> {
     }
 }
 
-fn both<const N: usize>(a: &Lanes<bool, N>, b: &Lanes<bool, N>) -> Lanes<bool, N> {
+fn both<const N: usize>(a: &On<N>, b: &On<N>) -> On<N> {
     let mut both = *a;
     both.iter_mut().zip(b).for_each(|(both, b)| *both &= b);
     both
 }
 
 /// The first ones without the others, of which there may be none at all.
-fn without<const N: usize>(
-    a: &Lanes<bool, N>,
-    less: &Option<Box<Lanes<bool, N>>>,
-) -> Lanes<bool, N> {
+fn without<const N: usize>(a: &On<N>, less: &Option<Box<On<N>>>) -> On<N> {
     match less {
         Some(less) => both(a, &less.map(|less| !less)),
         None => *a,

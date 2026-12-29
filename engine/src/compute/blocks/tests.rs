@@ -3,10 +3,10 @@ use std::cell::RefCell;
 use fugator::kernel::Blocks;
 use fugator::{Recording, run_in_blocks};
 
-use super::registers::floor;
 use super::{How, MOST_STEPS, Refused, middle, texels};
 use crate::Texels;
 use crate::column::Data;
+use crate::compute::small::floor;
 use crate::compute::trace::{Guesses, Traced};
 use crate::kernel::{Kernel, Outside};
 
@@ -73,6 +73,7 @@ fn compared_for(ticks: usize, programs: impl Iterator<Item = String>) -> [usize;
         rounds: 0,
         stands: true,
         samples: true,
+        ahead: true,
     };
     for text in programs {
         let recording = Recording::of_block(&text, ticks);

@@ -3,23 +3,23 @@
 //! bit, and it counts as many steps. Whether the values are single numbers is seen when they are there: where they
 //! are not, the walk computes each node by itself, as it does under many lanes.
 //!
-//! What it finds out of a node, it keeps for the next ticks, and so it does the value of a literal.
+//! Such a formula is a plan of small steps ([`super::small`]) that begins inside an expression which the walk computes. It
+//! is made when the types of what it reads are seen, and kept for the next ticks, and so is the value of a literal.
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use super::cells::Key;
 use super::collections::EXPRESSION;
 use super::literal::literal;
+use super::small::{Code, Small, bits_of, code_of, go, kind_of};
 use super::taken::holds_nothing;
 use super::{Task, Walk};
-use crate::arithmetic;
 use crate::column::{Column, Data, Mask};
-use crate::exact;
-use crate::kernel::Scalar;
+use crate::kernel::{Kind, Scalar};
 use crate::library::Head;
 use crate::op::Op;
 use crate::read::Item;
-use crate::row::{InRows, Row};
 use crate::scope::{Role, Stay, Target};
 
 /// Under more lanes a column at a time is quicker.
@@ -49,6 +49,22 @@ pub(super) struct Formula {
     /// How many nodes it has without what the walk computes before, and how many of them compare two values.
     nodes: usize,
     compare: usize,
+    /// Its plan for each choice of types that it has met: in a body it can be computed over `Int` at one call and over
+    /// `Float` at another. None where it is not over single numbers.
+    plans: RefCell<Vec<OfTypes>>,
+}
+
+/// The types of what a formula reads, and its plan for them.
+type OfTypes = (Vec<Kind>, Option<Rc<Plan>>);
+
+/// The small steps of a formula over numbers of certain types.
+struct Plan {
+    /// The numbers before the first step. What it reads lies at the beginning, in the order of the text.
+    row: Vec<u32>,
+    steps: Vec<Small>,
+    /// Where its value lies, and of which type that is.
+    gives: u32,
+    kind: Kind,
 }
 
 enum Step {
@@ -187,6 +203,7 @@ impl Walk<'_, '_, '_> {
             reads: Vec::new(),
             nodes: 1,
             compare: 0,
+            plans: RefCell::default(),
         };
         // An operator comes a second time, behind its arguments.
         let mut todo = vec![(node, false)];
@@ -248,11 +265,10 @@ impl Walk<'_, '_, '_> {
         formula: &Formula,
         active: &Mask,
     ) -> Result<Option<Column>, &'static str> {
-        let mut numbers = std::mem::take(&mut self.numbers);
-        let given = self.all_of_a_formula(at.0, formula, active, &mut numbers);
-        numbers.clear();
-        self.numbers = numbers;
-        let Some(data) = given? else {
+        let mut row = std::mem::take(&mut self.numbers);
+        let given = self.all_of_a_formula(at.0, formula, active, &mut row);
+        self.numbers = row;
+        let Some(data) = given else {
             self.cells.known[at.1] = Known::Apart;
             return Ok(None);
         };
@@ -284,77 +300,144 @@ impl Walk<'_, '_, '_> {
         instance: usize,
         formula: &Formula,
         active: &[bool],
-        numbers: &mut Vec<Scalar>,
-    ) -> Result<Option<Data>, &'static str> {
-        /// The value of one kind in the only lane that computes, or in each of more.
-        fn put<T: InRows>(held: &mut Row<T>, lanes: usize, lane: usize, value: T) {
-            if held.is_empty() {
-                held.resize(lanes, T::default());
-            }
-            held[lane] = value;
-        }
-        let mut all: Option<Data> = None;
-        for lane in (0..active.len()).filter(|&lane| active[lane]) {
-            let Some(value) = self.one_of_a_formula(instance, formula, lane, numbers)? else {
-                return Ok(None);
-            };
-            let all = all.get_or_insert_with(|| match value {
-                Scalar::Int(_) => Data::Int(Row::default()),
-                Scalar::Float(_) => Data::Float(Row::default()),
-                Scalar::Bool(_) => Data::Bool(Row::default()),
-            });
-            match (all, value) {
-                (Data::Int(all), Scalar::Int(x)) => put(all, active.len(), lane, x),
-                (Data::Float(all), Scalar::Float(x)) => put(all, active.len(), lane, x),
-                (Data::Bool(all), Scalar::Bool(x)) => put(all, active.len(), lane, x),
-                _ => unreachable!("each lane has a value of the same type"),
-            }
-        }
-        Ok(all)
-    }
-
-    fn one_of_a_formula(
-        &self,
-        instance: usize,
-        formula: &Formula,
-        lane: usize,
-        numbers: &mut Vec<Scalar>,
-    ) -> Result<Option<Scalar>, &'static str> {
-        let mut reads = formula.reads.iter();
-        numbers.clear();
-        for step in &formula.steps {
-            let value = match step {
-                Step::Number(value) => Some(*value),
-                Step::Read => match *reads.next().expect("each step has its own") {
-                    Read::Node(node) => number(&self.computed((instance, node)).data, lane),
-                    Read::Held(node, used) => match self.column((instance, node)) {
-                        Some(column) if column.active[lane] => number(&column.data, lane),
-                        _ => self.held(instance, used, lane),
-                    },
-                    Read::Name(used) => {
-                        let expression = self.expression(used);
-                        let (owner, lanes) = self.owner(instance, expression);
-                        let lane = lanes.map_or(lane, |lanes| lanes[lane]);
-                        number(&self.computed((owner, expression)).data, lane)
-                    }
-                },
-                Step::Call(op, count) => {
-                    let args = numbers.len() - count;
-                    let value = of_one(*op, &numbers[args..]);
-                    numbers.truncate(args);
-                    value
+        row: &mut Vec<u32>,
+    ) -> Option<Data> {
+        let lanes = active.len();
+        let reads = formula.reads.len();
+        let mut plan: Option<Rc<Plan>> = None;
+        let mut given = vec![0; lanes];
+        for lane in (0..lanes).filter(|&lane| active[lane]) {
+            let plan = match &plan {
+                Some(plan) => plan,
+                None => {
+                    let of = |read| self.read_in_a_lane(instance, read, lane).map(kind_of);
+                    let kinds = formula.reads.iter().map(of).collect::<Option<Vec<_>>>()?;
+                    let found = formula.plan(&kinds)?;
+                    row.clear();
+                    row.extend_from_slice(&found.row);
+                    plan.insert(found)
                 }
             };
-            match value {
-                Some(value) => numbers.push(value),
-                None => return Ok(None),
+            for (place, read) in row[..reads].iter_mut().zip(&formula.reads) {
+                *place = bits_of(self.read_in_a_lane(instance, read, lane)?);
+            }
+            go::<1>(&plan.steps, row.as_chunks_mut().0);
+            given[lane] = row[plan.gives as usize];
+        }
+        let given = given.into_iter();
+        Some(match plan?.kind {
+            Kind::Int => Data::Int(given.map(u32::cast_signed).collect::<Vec<_>>().into()),
+            Kind::Float => Data::Float(given.map(f32::from_bits).collect::<Vec<_>>().into()),
+            Kind::Bool => Data::Bool(given.map(|of| of != 0).collect::<Vec<_>>().into()),
+        })
+    }
+
+    /// What a formula reads there in this lane, if it is a single number or a `Bool`.
+    fn read_in_a_lane(&self, instance: usize, read: &Read, lane: usize) -> Option<Scalar> {
+        match *read {
+            Read::Node(node) => number(&self.computed((instance, node)).data, lane),
+            Read::Held(node, used) => match self.column((instance, node)) {
+                Some(column) if column.active[lane] => number(&column.data, lane),
+                _ => self.held(instance, used, lane),
+            },
+            Read::Name(used) => {
+                let expression = self.expression(used);
+                let (owner, lanes) = self.owner(instance, expression);
+                let lane = lanes.map_or(lane, |lanes| lanes[lane]);
+                number(&self.computed((owner, expression)).data, lane)
             }
         }
-        Ok(numbers.pop())
     }
 }
 
-/// Whether [`of_one`] knows the operator.
+impl Formula {
+    /// The plan where what it reads is of these types.
+    fn plan(&self, kinds: &[Kind]) -> Option<Rc<Plan>> {
+        let mut plans = self.plans.borrow_mut();
+        if let Some((_, plan)) = plans.iter().find(|(of, _)| of == kinds) {
+            return plan.clone();
+        }
+        let plan = self.plan_over(kinds).map(Rc::new);
+        plans.push((kinds.to_vec(), plan.clone()));
+        plan
+    }
+
+    fn plan_over(&self, kinds: &[Kind]) -> Option<Plan> {
+        let mut writer = Writer {
+            row: vec![0; kinds.len()],
+            steps: Vec::new(),
+        };
+        // Where the values lie that no operator has taken yet, and of which type they are.
+        let mut values: Vec<(u32, Kind)> = Vec::new();
+        let mut reads = (0..).zip(kinds.iter().copied());
+        for step in &self.steps {
+            let value = match step {
+                Step::Number(value) => (writer.place(bits_of(*value)), kind_of(*value)),
+                Step::Read => reads.next().expect("each step has its own"),
+                Step::Call(op, count) => {
+                    let args = values.split_off(values.len() - count);
+                    writer.call(*op, &args)?
+                }
+            };
+            values.push(value);
+        }
+        let (gives, kind) = values.pop()?;
+        Some(Plan {
+            row: writer.row,
+            steps: writer.steps,
+            gives,
+            kind,
+        })
+    }
+}
+
+/// Writes the small steps of a formula down.
+struct Writer {
+    row: Vec<u32>,
+    steps: Vec<Small>,
+}
+
+impl Writer {
+    fn place(&mut self, value: u32) -> u32 {
+        self.row.push(value);
+        (self.row.len() - 1) as u32
+    }
+
+    fn step(&mut self, code: Code, args: &[(u32, Kind)]) -> u32 {
+        let mut from = [0; 4];
+        for (from, (place, _)) in from.iter_mut().zip(args) {
+            *from = *place;
+        }
+        let to = self.place(0);
+        self.steps.push(Small { code, from, to });
+        to
+    }
+
+    /// An operator over these numbers. One over more than it takes goes over them from the left (LIB-04).
+    fn call(&mut self, op: Op, args: &[(u32, Kind)]) -> Option<(u32, Kind)> {
+        let (first, rest) = args.split_first()?;
+        if rest.iter().any(|(_, kind)| *kind != first.1) {
+            return None;
+        }
+        if op == Op::Library(Head::NotEqual) {
+            let is_equal = self.call(Op::Equal, args)?;
+            return self.call(Op::Not, &[is_equal]);
+        }
+        let from_left = match op {
+            Op::Add | Op::Subtract | Op::Multiply | Op::Divide | Op::Modulo => true,
+            Op::Library(head) => matches!(head, Head::And | Head::Or),
+            _ => false,
+        };
+        let (code, kind) = code_of(op, args.len(), first.1)?;
+        if !from_left || rest.is_empty() {
+            return Some((self.step(code, args), kind));
+        }
+        let of_two = |so_far, next: &(u32, Kind)| (self.step(code, &[so_far, *next]), kind);
+        Some(rest.iter().fold(*first, of_two))
+    }
+}
+
+/// Whether there is a small step for the operator.
 fn is_over_numbers(op: Op) -> bool {
     match op {
         Op::Library(head) => matches!(
@@ -397,267 +480,55 @@ fn is_over_numbers(op: Op) -> bool {
     }
 }
 
-/// What the operator gives over these values, as `compute/operators.rs` computes it for whole columns; none for values
-/// that are not of its types.
-fn of_one(op: Op, args: &[Scalar]) -> Option<Scalar> {
-    use Scalar::{Bool, Float, Int};
-    let in_order = |of_ints: fn(i32, i32) -> bool, of_floats: fn(f32, f32) -> bool| match args {
-        [Int(a), Int(b)] => Some(Bool(of_ints(*a, *b))),
-        [Float(a), Float(b)] => Some(Bool(of_floats(*a, *b))),
-        _ => None,
-    };
-    let from_left = |of_ints: fn(i32, i32) -> i32, of_floats: fn(f32, f32) -> f32| {
-        let (first, rest) = args
-            .split_first()
-            .filter(|(first, _)| !matches!(first, Bool(_)))?;
-        rest.iter()
-            .try_fold(*first, |so_far, next| match (so_far, *next) {
-                (Int(a), Int(b)) => Some(Int(of_ints(a, b))),
-                (Float(a), Float(b)) => Some(Float(of_floats(a, b))),
-                _ => None,
-            })
-    };
-    match op {
-        Op::Add => from_left(arithmetic::add, |a, b| a + b),
-        Op::Subtract => match args {
-            [Int(a)] => Some(Int(arithmetic::negate(*a))),
-            [Float(a)] => Some(Float(-a)),
-            _ => from_left(arithmetic::subtract, |a, b| a - b),
-        },
-        Op::Multiply => from_left(arithmetic::multiply, |a, b| a * b),
-        Op::Divide => from_left(arithmetic::quotient, |a, b| a / b),
-        Op::Modulo => match args {
-            [Int(_), Int(_)] => from_left(arithmetic::remainder, |a, _| a),
-            _ => None,
-        },
-        Op::Less => in_order(|a, b| a < b, |a, b| a < b),
-        Op::Equal => is_equal(args).map(Bool),
-        Op::Not => match args {
-            [Bool(a)] => Some(Bool(!a)),
-            _ => None,
-        },
-        Op::Library(head) => match head {
-            Head::And | Head::Or => {
-                let is_and = head == Head::And;
-                let all = args.iter().try_fold(is_and, |so_far, arg| match arg {
-                    Bool(a) if is_and => Some(so_far && *a),
-                    Bool(a) => Some(so_far || *a),
-                    _ => None,
-                });
-                all.map(Bool)
-            }
-            Head::Greater => in_order(|a, b| a > b, |a, b| a > b),
-            Head::AtMost => in_order(|a, b| a <= b, |a, b| a <= b),
-            Head::AtLeast => in_order(|a, b| a >= b, |a, b| a >= b),
-            Head::NotEqual => is_equal(args).map(|is_equal| Bool(!is_equal)),
-            Head::Min => match args {
-                [a, b] => smaller(*a, *b),
-                _ => None,
-            },
-            Head::Max => match args {
-                [a, b] => larger(*a, *b),
-                _ => None,
-            },
-            Head::Clamp => match args {
-                [x, low, high] => smaller(larger(*x, *low)?, *high),
-                _ => None,
-            },
-            _ => of_a_float(head, args),
-        },
-    }
-}
-
-/// `=` over two values of one type.
-fn is_equal(args: &[Scalar]) -> Option<bool> {
-    match args {
-        [Scalar::Int(a), Scalar::Int(b)] => Some(a == b),
-        [Scalar::Float(a), Scalar::Float(b)] => Some(a == b),
-        [Scalar::Bool(a), Scalar::Bool(b)] => Some(a == b),
-        _ => None,
-    }
-}
-
-/// LIB-14.
-fn smaller(a: Scalar, b: Scalar) -> Option<Scalar> {
-    match (a, b) {
-        (Scalar::Int(a), Scalar::Int(b)) => Some(Scalar::Int(a.min(b))),
-        (Scalar::Float(a), Scalar::Float(b)) => Some(Scalar::Float(arithmetic::smaller(a, b))),
-        _ => None,
-    }
-}
-
-/// LIB-15.
-fn larger(a: Scalar, b: Scalar) -> Option<Scalar> {
-    match (a, b) {
-        (Scalar::Int(a), Scalar::Int(b)) => Some(Scalar::Int(a.max(b))),
-        (Scalar::Float(a), Scalar::Float(b)) => Some(Scalar::Float(arithmetic::larger(a, b))),
-        _ => None,
-    }
-}
-
-/// The names over one `Float`, and those over two.
-fn of_a_float(head: Head, args: &[Scalar]) -> Option<Scalar> {
-    use super::library::{ease_in, ease_in_out, ease_out};
-    use Scalar::{Float, Int};
-    let x = match *args {
-        [Int(n)] if head == Head::Abs => return Some(Int(arithmetic::magnitude(n))),
-        [Int(n)] if head == Head::Float => return Some(Float(n as f32)),
-        [Float(a), Float(b)] => {
-            return match head {
-                Head::Atan2 => Some(Float(exact::atan2(a, b))),
-                Head::Pow => Some(Float(exact::pow(a, b))),
-                _ => None,
-            };
-        }
-        [Float(x)] => x,
-        _ => return None,
-    };
-    let whole = |x: f32| Some(Int(arithmetic::whole(x)));
-    Some(Float(match head {
-        Head::FloorInt => return whole(x.floor()),
-        Head::CeilInt => return whole(x.ceil()),
-        Head::RoundInt => return whole(x.round_ties_even()),
-        Head::Int => return whole(x),
-        Head::Abs => x.abs(),
-        Head::Sqrt => x.sqrt(),
-        Head::Floor => x.floor(),
-        Head::Ceil => x.ceil(),
-        Head::Round => x.round_ties_even(),
-        Head::Fract => x - x.floor(),
-        Head::EaseIn => ease_in(x),
-        Head::EaseOut => ease_out(x),
-        Head::EaseInOut => ease_in_out(x),
-        Head::Sin => exact::sin(x),
-        Head::Cos => exact::cos(x),
-        Head::Tan => exact::tan(x),
-        Head::Asin => exact::asin(x),
-        Head::Acos => exact::acos(x),
-        Head::Atan => exact::atan(x),
-        Head::Exp => exact::exp(x),
-        Head::Log => exact::log(x),
-        _ => return None,
-    }))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::compute::operators::apply;
+    use crate::compute::small::scalar;
+    use crate::compute::small::tests::{as_a_column, same};
 
-    /// NUM-11, LIB-04 to LIB-24, MATH-09 to MATH-19: what comes out for one value is what comes out for a column.
-    #[test]
-    fn one_value_is_computed_as_a_column_is() {
-        let ints = [0, 1, -1, 2, -7, 12, i32::MAX, i32::MIN];
-        let floats = [
-            0.0,
-            -0.0,
-            0.25,
-            0.5,
-            -0.5,
-            1.0,
-            1.5,
-            2.5,
-            -3.75,
-            9.5,
-            1e-40,
-            3e9,
-            -1e20,
-            f32::MAX,
-        ];
-        let mut values: Vec<Scalar> = ints.map(Scalar::Int).to_vec();
-        values.extend(floats.map(Scalar::Float));
-        values.extend([true, false].map(Scalar::Bool));
-        let mut computed = 0;
-        let mut compare = |op: Op, args: &[Scalar]| {
-            let Some(one) = of_one(op, args) else {
-                return false;
-            };
-            let columns: Vec<Column> = args.iter().map(column).collect();
-            let columns: Vec<&Column> = columns.iter().collect();
-            let whole = number(&apply(op, &columns, [true].into()).data, 0);
-            let bits = |of: Option<Scalar>| match of {
-                Some(Scalar::Float(x)) => (0, x.to_bits() as i32),
-                Some(Scalar::Int(n)) => (1, n),
-                Some(Scalar::Bool(b)) => (2, i32::from(b)),
-                None => (3, 0),
-            };
-            assert_eq!(bits(Some(one)), bits(whole), "{op:?} {args:?}");
-            computed += 1;
-            true
+    /// What a formula of one operator over these values gives.
+    fn of_one(op: Op, args: &[Scalar]) -> Option<Scalar> {
+        let mut steps: Vec<Step> = args.iter().map(|_| Step::Read).collect();
+        steps.push(Step::Call(op, args.len()));
+        let formula = Formula {
+            steps,
+            reads: Vec::new(),
+            nodes: 1,
+            compare: 0,
+            plans: RefCell::default(),
         };
-        for op in all() {
-            let mut is_known = false;
-            for &a in &values {
-                is_known |= compare(op, &[a]);
-                for &b in &values {
-                    is_known |= compare(op, &[a, b]);
-                    for &c in &values {
-                        is_known |= compare(op, &[a, b, c]);
+        let kinds: Vec<Kind> = args.iter().copied().map(kind_of).collect();
+        let plan = formula.plan(&kinds)?;
+        let mut row = plan.row.clone();
+        for (place, value) in row.iter_mut().zip(args) {
+            *place = bits_of(*value);
+        }
+        go::<1>(&plan.steps, row.as_chunks_mut().0);
+        Some(scalar(row[plan.gives as usize], plan.kind))
+    }
+
+    /// LIB-04, NUM-11: an operator over many values goes over them from the left, and `not=` is no step of its own.
+    #[test]
+    fn a_formula_computes_an_operator_as_a_column_is_computed() {
+        let ints = [7, -3, 0, i32::MAX, 2, i32::MIN].map(Scalar::Int);
+        let floats = [0.1, -2.5, 1e20, 0.3, f32::MAX, -0.0].map(Scalar::Float);
+        let bools = [true, false, true, true, false, false].map(Scalar::Bool);
+        let mut computed = 0;
+        for name in ["+", "-", "*", "/", "mod", "=", "not=", "and", "or", "min"] {
+            let op = Op::of(name).expect("it is there");
+            for values in [ints, floats, bools] {
+                for args in (1..=values.len()).flat_map(|many| values.windows(many)) {
+                    if op.takes(args.len())
+                        && let Some(one) = of_one(op, args)
+                    {
+                        assert_eq!(same(one), same(as_a_column(op, args)), "{name} {args:?}");
+                        computed += 1;
                     }
                 }
             }
-            assert!(is_known, "{op:?}");
         }
-        assert!(computed > 10_000);
-    }
-
-    fn column(value: &Scalar) -> Column {
-        let data = match *value {
-            Scalar::Int(n) => Data::Int(vec![n].into()),
-            Scalar::Float(x) => Data::Float(vec![x].into()),
-            Scalar::Bool(b) => Data::Bool(vec![b].into()),
-        };
-        Column::new(data, [true])
-    }
-
-    fn all() -> impl Iterator<Item = Op> {
-        let names = [
-            "+",
-            "-",
-            "*",
-            "/",
-            "mod",
-            "<",
-            "=",
-            "not",
-            "and",
-            "or",
-            ">",
-            "<=",
-            ">=",
-            "not=",
-            "min",
-            "max",
-            "clamp",
-            "abs",
-            "sqrt",
-            "floor",
-            "ceil",
-            "round",
-            "fract",
-            "floor-int",
-            "ceil-int",
-            "round-int",
-            "int",
-            "float",
-            "ease-in",
-            "ease-out",
-            "ease-in-out",
-            "sin",
-            "cos",
-            "tan",
-            "asin",
-            "acos",
-            "atan",
-            "exp",
-            "log",
-            "atan2",
-            "pow",
-        ];
-        names.into_iter().map(|name| {
-            let op = Op::of(name).unwrap_or_else(|| panic!("{name}"));
-            assert!(is_over_numbers(op), "{name}");
-            op
-        })
+        assert!(computed > 100, "{computed}");
+        let mixed = [Scalar::Int(1), Scalar::Float(1.0)];
+        assert!(Op::of("+").is_some_and(|op| of_one(op, &mixed).is_none()));
     }
 }

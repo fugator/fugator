@@ -36,7 +36,7 @@ use super::samples::Fed;
 use super::{Task, Walk, collections, operators, time};
 use crate::check::NON_FINITE;
 use crate::collection::Operation;
-use crate::column::{Column, Data, Function, Names, Raster};
+use crate::column::{Column, Data, Function, Names, Of, Raster};
 use crate::kernel::{self, Kernel, Note, Read, Scalar, Step};
 use crate::library::{Generic, Head, NONE, SOME};
 use crate::op::Op;
@@ -64,6 +64,8 @@ fn no_raster(args: &[Held]) -> Result<(), &'static str> {
 /// The compiler of a shader takes far longer for twice the steps than twice as long: that of Mesa
 /// needs some ten seconds for this many additions, and minutes for as many divisions of an `Int`.
 const MOST: usize = 1 << 12;
+/// The same for all that a tick of `main` computes ahead ([`super::ahead`]): no compiler sees it.
+const MOST_OF_A_TICK: usize = 1 << 17;
 /// How many parts the builder of a kernel looks at in all: expressions, and what a value is made of.
 /// Not every one of them has a step, such as a `String` in a record that no texel reads; so the steps
 /// alone hold neither its time nor its memory.
@@ -185,6 +187,8 @@ pub(super) enum Caller {
 pub(super) struct Body {
     /// The nodes of its code.
     pub(super) code: Range<usize>,
+    /// Whether it is that of `main`: then the first node is not that of the body, but one in it.
+    pub(super) is_main: bool,
     types: Rc<Types>,
     pub(super) around: Around,
     pub(super) entered: Entered,
@@ -222,6 +226,7 @@ impl Body {
     pub(super) fn of_an_island(code: Range<usize>, state: State) -> Body {
         Body {
             code,
+            is_main: false,
             types: Rc::default(),
             around: Around::Outside(TOP, 0),
             entered: Entered::Outside([None, None]),
@@ -234,6 +239,11 @@ impl Body {
             branches: BTreeMap::new(),
             round: 0,
         }
+    }
+
+    /// Whether the node, which lies before the end of its code, is one in it, and not the body itself or one around it.
+    pub(super) fn holds(&self, node: usize) -> bool {
+        node > self.code.start || self.is_main
     }
 
     /// The branches of this `match` that a texel can take.
@@ -409,6 +419,7 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
             // Nothing stands in this body but the loop.
             builder.bodies.push(Body {
                 code: node..node,
+                is_main: false,
                 types: Rc::default(),
                 around: Around::Outside(instance, lane),
                 entered: Entered::Inside,
@@ -503,6 +514,14 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         match left {
             Some(_) if self.parts <= MOST_PARTS => Ok(()),
             _ => Err(self.too_large()),
+        }
+    }
+
+    /// How many steps it has at most, and how many bodies are written out for it.
+    fn most(&self) -> usize {
+        match self.fed.as_ref().is_some_and(Fed::is_of_a_tick) {
+            true => MOST_OF_A_TICK,
+            false => MOST,
         }
     }
 
@@ -701,6 +720,12 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             What::Record(of) => Some(Arc::clone(&of.names)),
             _ => None,
         });
+        let is_a_sign = matches!(op, Op::Add | Op::Subtract | Op::Multiply | Op::Divide);
+        let is_of_the_program = |names: &Arc<Names>| names.of != Of::Vector;
+        if is_a_sign && vector.as_ref().is_some_and(is_of_the_program) {
+            // A hole leaves open which sign of the program it means (SIGN-09).
+            return Err(NO_KERNEL);
+        }
         if let Some(names) = vector {
             // Per component, a number beside a vector with each (LIB-33, LIB-34).
             let components = (0..names.parts.len()).map(|k| {
@@ -1004,6 +1029,9 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
     /// it calls.
     fn before(&self, at: At) -> Vec<At> {
         let (body, node) = at;
+        if self.is_of_the_time_alone(node) {
+            return Vec::new();
+        }
         let here = |nodes: &[usize]| -> Vec<At> { nodes.iter().map(|&k| (body, k)).collect() };
         if let Some(making) = self.making.get(&at) {
             return making.waits.clone();
@@ -1257,6 +1285,9 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         }
         if walk.typed.stays.of[node] == Stay::Moves {
             walk.note_what_moves(node, self.slower(at).is_some());
+        }
+        if self.is_of_the_time_alone(node) {
+            return self.of_the_time(node).map(Some);
         }
         if self.fed.is_some() {
             self.can_be_in_a_sample(at)?;
@@ -1942,7 +1973,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         of: Callee,
         given: Vec<Option<Held>>,
     ) -> Result<usize, &'static str> {
-        if self.bodies.len() >= MOST {
+        if self.bodies.len() >= self.most() {
             return Err(self.too_large());
         }
         let params = self.walk.params(of.base);
@@ -1955,6 +1986,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         let is_an_operator = matches!(self.walk.scoped.roles[of.base], Role::Defop(_));
         self.bodies.push(Body {
             code: of.base..self.walk.scoped.ends[of.base],
+            is_main: false,
             types: of.types,
             around: of.around,
             entered: of.entered,
@@ -1993,8 +2025,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
     pub(super) fn owner(&self, mut body: usize, node: usize) -> Around {
         loop {
             // The function itself stands around its code.
-            let code = &self.bodies[body].code;
-            if code.start < node && node < code.end {
+            if self.bodies[body].holds(node) && node < self.bodies[body].code.end {
                 return Around::Body(body);
             }
             match self.bodies[body].around {
@@ -2082,9 +2113,10 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
 
     /// One more step, and its number.
     pub(super) fn push(&mut self, step: Step) -> Result<usize, &'static str> {
+        let most = self.most();
         let round = &mut self.rounds[self.round];
         self.made = self.made.saturating_add(round.times);
-        if self.steps.len() >= MOST || self.made > MOST_MADE {
+        if self.steps.len() >= most || self.made > MOST_MADE {
             return Err(self.too_large());
         }
         round.order.push(self.steps.len());

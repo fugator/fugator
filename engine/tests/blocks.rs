@@ -20,6 +20,7 @@ fn on(threads: usize) -> Blocks {
         rounds: 0,
         stands: true,
         samples: true,
+        ahead: true,
     }
 }
 

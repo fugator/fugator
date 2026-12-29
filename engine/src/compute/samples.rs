@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use super::blocks::floor;
+use super::ahead::{Ahead, Beside};
 use super::cells::{Branch, Cells, Key};
 use super::effect::Place;
 use super::held::{Held, What};
@@ -25,24 +25,20 @@ use super::medium::{Reads, duration, time_of};
 use super::outside::{Shape, Type};
 use super::pooled::{After, Elements, OUTSIDE_ALL, State, Wrote};
 use super::renew::OUTERMOST;
+use super::small::{Code, Small, bits_of, go, kind_of, scalar, small_of};
 use super::{Task, Walk};
 use crate::check::{Typed, Unfinished};
 use crate::column::{Column, Data, Names, named_as};
 use crate::effect::Goal;
-use crate::exact;
-use crate::half::half;
-use crate::identity::{Hash, bits, word_of};
 use crate::island::SECOND;
 use crate::kernel::{Kind, Need, Scalar, Step};
-use crate::library::{Head, Vector};
+use crate::library::Vector;
 use crate::medium::{Look, Medium};
-use crate::noise::noise;
-use crate::op::Op;
 use crate::port::Turn;
 use crate::read::Tree;
 use crate::scope::{Role, Scoped};
 use crate::time::Moment;
-use crate::{Effect, Value, arithmetic};
+use crate::{Effect, Value};
 
 /// For fewer samples no kernel is made or taken up.
 const FEWEST: u64 = 16;
@@ -56,7 +52,7 @@ const MOST_BLOCKS: u32 = 6;
 
 /// What a sample reads anew.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Feed {
+pub(super) enum Feed {
     /// Whether the cell at this place holds a value.
     Holds(At),
     /// The part of this number of what it holds.
@@ -77,12 +73,16 @@ enum Feed {
     Beats(At, u64, u64),
     /// What a `random` at this call site mixes before its salts.
     Salts(u32),
+    /// What the walk has computed for this node, which reads nothing but the time ([`super::ahead`]).
+    OfTheTime(usize),
+    /// Whether the walk asks for what this expression gives.
+    IsAsked(usize),
 }
 
 /// The source of an `audio`, by its number, and the `audio` itself where the time counts from an event on (FILE-17), else
 /// from the start of the show.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Plays {
+pub(super) struct Plays {
     of: usize,
     on: Option<At>,
 }
@@ -99,6 +99,17 @@ pub(super) struct Fed {
     numbers: BTreeSet<usize>,
     /// The sources that it reads.
     sources: BTreeSet<usize>,
+    /// Where it is no sample, but a tick of `main`, what the walk computes of that.
+    pub(super) beside: Option<Beside>,
+}
+
+impl Fed {
+    pub(super) fn of_a_tick(beside: Beside) -> Fed {
+        Fed {
+            beside: Some(beside),
+            ..Fed::default()
+        }
+    }
 }
 
 /// Whether it is made of numbers and `Bool` alone, whatever the cell holds later.
@@ -112,7 +123,7 @@ fn is_plain(of: &Shape) -> bool {
 
 impl<'t> Builder<'_, 't, '_, '_> {
     /// What the sample reads of this, which it gives a value of now.
-    fn fed_by(&mut self, feed: Feed, now: Data) -> Result<usize, &'static str> {
+    pub(super) fn fed_by(&mut self, feed: Feed, now: Data) -> Result<usize, &'static str> {
         let fed = self.fed.as_ref().expect("it is one of a sample");
         let there = fed.feeds.iter().find(|(_, of)| **of == feed);
         let raster = match there {
@@ -317,6 +328,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
     pub(super) fn can_be_in_a_sample(&mut self, at: At) -> Result<(), &'static str> {
         let (_, node) = at;
         let scoped = self.walk.scoped;
+        self.can_be_in_a_tick(at)?;
         let is_one = |body: &[usize]| body.len() == 1;
         let can = match &scoped.roles[node] {
             Role::Read(read) | Role::Fired(read) => {
@@ -393,11 +405,11 @@ impl<'t> Builder<'_, 't, '_, '_> {
 }
 
 /// The kernel of a sample.
-struct OfASample {
-    ready: Ready,
-    after: Vec<After>,
-    calls: Vec<Option<At>>,
-    fed: Fed,
+pub(super) struct OfASample {
+    pub(super) ready: Ready,
+    pub(super) after: Vec<After>,
+    pub(super) calls: Vec<Option<At>>,
+    pub(super) fed: Fed,
 }
 
 enum Built {
@@ -478,177 +490,8 @@ impl Builder<'_, '_, '_, '_> {
     }
 }
 
-/// What a small step computes with the numbers of the row at `a`, `b` and `c`.
-#[derive(Clone, Copy, Debug)]
-enum Code {
-    Copy,
-    AddFloat,
-    SubtractFloat,
-    MultiplyFloat,
-    DivideFloat,
-    NegateFloat,
-    Smaller,
-    Larger,
-    Clamp,
-    AbsFloat,
-    Sqrt,
-    Floor,
-    Ceil,
-    Round,
-    Fract,
-    Sin,
-    Cos,
-    Tan,
-    Exp,
-    Log,
-    /// The other functions that are rounded exactly.
-    Exact(Head),
-    LessFloat,
-    EqualFloat,
-    GreaterFloat,
-    AtMostFloat,
-    AtLeastFloat,
-    SameFloat,
-    AddInt,
-    SubtractInt,
-    MultiplyInt,
-    DivideInt,
-    ModuloInt,
-    NegateInt,
-    MinInt,
-    MaxInt,
-    ClampInt,
-    AbsInt,
-    LessInt,
-    /// Of `Int` and of `Bool`.
-    EqualBits,
-    GreaterInt,
-    AtMostInt,
-    AtLeastInt,
-    Whole,
-    FloorInt,
-    CeilInt,
-    RoundInt,
-    FloatOfInt,
-    Not,
-    And,
-    Or,
-    /// `a` and not `b`.
-    AndNot,
-    If,
-    Half,
-    HashInt,
-    HashFloats,
-    HashedFloat,
-    Noise2,
-    /// The place at `a`, `b` and `c`, and the seed where it writes.
-    Noise3,
-}
-
-/// A small step.
-#[derive(Clone, Copy, Debug)]
-struct Small {
-    code: Code,
-    a: u32,
-    b: u32,
-    c: u32,
-    to: u32,
-}
-
-/// The numbers of a sample, each in 32 bits.
-type Row = Vec<u32>;
-
-/// Computes these steps.
-fn go(steps: &[Small], row: &mut [u32]) {
-    for &Small { code, a, b, c, to } in steps {
-        let bit = |k: u32| row[k as usize];
-        let float = |k: u32| f32::from_bits(row[k as usize]);
-        let int = |k: u32| row[k as usize].cast_signed();
-        let of = |x: f32| x.to_bits();
-        let whole = |x: i32| x.cast_unsigned();
-        row[to as usize] = match code {
-            Code::Copy => bit(a),
-            Code::AddFloat => of(float(a) + float(b)),
-            Code::SubtractFloat => of(float(a) - float(b)),
-            Code::MultiplyFloat => of(float(a) * float(b)),
-            Code::DivideFloat => of(float(a) / float(b)),
-            Code::NegateFloat => of(-float(a)),
-            Code::Smaller => of(arithmetic::smaller(float(a), float(b))),
-            Code::Larger => of(arithmetic::larger(float(a), float(b))),
-            Code::Clamp => {
-                let above = arithmetic::larger(float(a), float(b));
-                of(arithmetic::smaller(above, float(c)))
-            }
-            Code::AbsFloat => of(float(a).abs()),
-            Code::Sqrt => of(float(a).sqrt()),
-            Code::Floor => of(floor(float(a))),
-            Code::Ceil => of(-floor(-float(a))),
-            Code::Round => of(float(a).round_ties_even()),
-            Code::Fract => of(float(a) - floor(float(a))),
-            Code::Sin => of(exact::sin(float(a))),
-            Code::Cos => of(exact::cos(float(a))),
-            Code::Tan => of(exact::tan(float(a))),
-            Code::Exp => of(exact::exp(float(a))),
-            Code::Log => of(exact::log(float(a))),
-            Code::Exact(head) => of(match head {
-                Head::Asin => exact::asin(float(a)),
-                Head::Acos => exact::acos(float(a)),
-                Head::Atan => exact::atan(float(a)),
-                Head::Atan2 => exact::atan2(float(a), float(b)),
-                Head::Pow => exact::pow(float(a), float(b)),
-                _ => unreachable!("no other one is rounded so"),
-            }),
-            Code::LessFloat => (float(a) < float(b)).into(),
-            Code::EqualFloat => (float(a) == float(b)).into(),
-            Code::GreaterFloat => (float(a) > float(b)).into(),
-            Code::AtMostFloat => (float(a) <= float(b)).into(),
-            Code::AtLeastFloat => (float(a) >= float(b)).into(),
-            Code::SameFloat => (bits(float(a)) == bits(float(b))).into(),
-            Code::AddInt => whole(arithmetic::add(int(a), int(b))),
-            Code::SubtractInt => whole(arithmetic::subtract(int(a), int(b))),
-            Code::MultiplyInt => whole(arithmetic::multiply(int(a), int(b))),
-            Code::DivideInt => whole(arithmetic::quotient(int(a), int(b))),
-            Code::ModuloInt => whole(arithmetic::remainder(int(a), int(b))),
-            Code::NegateInt => whole(arithmetic::negate(int(a))),
-            Code::MinInt => whole(int(a).min(int(b))),
-            Code::MaxInt => whole(int(a).max(int(b))),
-            Code::ClampInt => whole(int(a).max(int(b)).min(int(c))),
-            Code::AbsInt => whole(arithmetic::magnitude(int(a))),
-            Code::LessInt => (int(a) < int(b)).into(),
-            Code::EqualBits => (bit(a) == bit(b)).into(),
-            Code::GreaterInt => (int(a) > int(b)).into(),
-            Code::AtMostInt => (int(a) <= int(b)).into(),
-            Code::AtLeastInt => (int(a) >= int(b)).into(),
-            Code::Whole => whole(arithmetic::whole(float(a))),
-            Code::FloorInt => whole(arithmetic::whole(floor(float(a)))),
-            Code::CeilInt => whole(arithmetic::whole(-floor(-float(a)))),
-            Code::RoundInt => whole(arithmetic::whole(float(a).round_ties_even())),
-            Code::FloatOfInt => of(int(a) as f32),
-            Code::Not => bit(a) ^ 1,
-            Code::And => bit(a) & bit(b),
-            Code::Or => bit(a) | bit(b),
-            Code::AndNot => bit(a) & (bit(b) ^ 1),
-            Code::If => match bit(a) {
-                0 => bit(c),
-                _ => bit(b),
-            },
-            Code::Half => of(half(float(a))),
-            Code::HashInt => {
-                let mut hash = Hash::after(int(a));
-                hash.word(bit(b));
-                whole(hash.int())
-            }
-            Code::HashFloats => {
-                let mut hash = Hash::after(int(a));
-                hash.word(word_of(float(b)));
-                whole(hash.int())
-            }
-            Code::HashedFloat => of(Hash::after(int(a)).float()),
-            Code::Noise2 => of(noise([float(a), float(b)], int(c))),
-            Code::Noise3 => of(noise([float(a), float(b), float(c)], int(to))),
-        };
-    }
-}
+/// The numbers of a sample.
+pub(super) type Row = Vec<u32>;
 
 /// When something is so in a sample: always, or where the number at this place of the row is 1.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -709,7 +552,7 @@ struct OfASend {
 }
 
 /// Of which numbers of the row a value is made.
-enum Made {
+pub(super) enum Made {
     Number(u32, Kind),
     Record(Arc<Names>, Vec<Made>),
 }
@@ -730,7 +573,7 @@ impl Made {
         })
     }
 
-    fn data(&self, row: &[u32]) -> Data {
+    pub(super) fn data(&self, row: &[u32]) -> Data {
         match self {
             Made::Number(place, kind) => match scalar(row[*place as usize], *kind) {
                 Scalar::Int(x) => Data::Int(vec![x].into()),
@@ -754,14 +597,6 @@ impl Made {
                 named_as(names, fields.iter().map(|of| of.value(row)).collect())
             }
         }
-    }
-}
-
-fn scalar(bits: u32, kind: Kind) -> Scalar {
-    match kind {
-        Kind::Int => Scalar::Int(bits.cast_signed()),
-        Kind::Float => Scalar::Float(f32::from_bits(bits)),
-        Kind::Bool => Scalar::Bool(bits != 0),
     }
 }
 
@@ -847,6 +682,10 @@ pub(crate) struct Way {
     others: Vec<(usize, Option<Value>)>,
     /// The sources, each with what stood in it as it was made.
     sources: Vec<(usize, Option<Arc<Medium>>)>,
+    /// In a tick of `main` the expressions, each with what it gives, and how many of the steps compute no more than that:
+    /// the others say when something is needed.
+    given: Vec<(usize, Made)>,
+    values: usize,
 }
 
 /// What a node leaves for the next sample: where it lies, when, what it is, and where its parts stand.
@@ -880,7 +719,8 @@ impl Writer {
 
     fn each(&mut self, code: Code, [a, b, c]: [u32; 3]) -> u32 {
         let to = self.place(0);
-        self.each.push(Small { code, a, b, c, to });
+        let from = [a, b, c, 0];
+        self.each.push(Small { code, from, to });
         to
     }
 
@@ -905,7 +745,8 @@ impl Writer {
     }
 
     fn behind(&mut self, code: Code, [a, b, c]: [u32; 3], to: u32) {
-        self.behind.push(Small { code, a, b, c, to });
+        let from = [a, b, c, 0];
+        self.behind.push(Small { code, from, to });
     }
 
     /// Leaves this there where that is so.
@@ -934,86 +775,6 @@ impl Writer {
             (When::If(a), When::If(b)) => When::If(self.each(Code::And, [a, b, 0])),
         }
     }
-}
-
-fn number_of(value: Scalar) -> u32 {
-    match value {
-        Scalar::Int(x) => x.cast_unsigned(),
-        Scalar::Float(x) => x.to_bits(),
-        Scalar::Bool(x) => x.into(),
-    }
-}
-
-fn kind_of(value: Scalar) -> Kind {
-    match value {
-        Scalar::Int(_) => Kind::Int,
-        Scalar::Float(_) => Kind::Float,
-        Scalar::Bool(_) => Kind::Bool,
-    }
-}
-
-/// The small step of an operator over numbers of this kind, and the kind of what it gives.
-fn code_of(op: Op, count: usize, of: Kind) -> Option<(Code, Kind)> {
-    use Kind::{Bool, Float, Int};
-    let code = match (of, op) {
-        (Float, Op::Subtract) if count == 1 => Code::NegateFloat,
-        (Float, Op::Add) => Code::AddFloat,
-        (Float, Op::Subtract) => Code::SubtractFloat,
-        (Float, Op::Multiply) => Code::MultiplyFloat,
-        (Float, Op::Divide) => Code::DivideFloat,
-        (Float, Op::Less) => return Some((Code::LessFloat, Bool)),
-        (Float, Op::Equal) => return Some((Code::EqualFloat, Bool)),
-        (Int, Op::Subtract) if count == 1 => Code::NegateInt,
-        (Int, Op::Add) => Code::AddInt,
-        (Int, Op::Subtract) => Code::SubtractInt,
-        (Int, Op::Multiply) => Code::MultiplyInt,
-        (Int, Op::Divide) => Code::DivideInt,
-        (Int, Op::Modulo) => Code::ModuloInt,
-        (Int, Op::Less) => return Some((Code::LessInt, Bool)),
-        (Int | Bool, Op::Equal) => return Some((Code::EqualBits, Bool)),
-        (Bool, Op::Not) => Code::Not,
-        (_, Op::Library(head)) => {
-            return Some(match (of, head) {
-                (Float, Head::Min) => (Code::Smaller, Float),
-                (Float, Head::Max) => (Code::Larger, Float),
-                (Float, Head::Clamp) => (Code::Clamp, Float),
-                (Float, Head::Abs) => (Code::AbsFloat, Float),
-                (Float, Head::Sqrt) => (Code::Sqrt, Float),
-                (Float, Head::Floor) => (Code::Floor, Float),
-                (Float, Head::Ceil) => (Code::Ceil, Float),
-                (Float, Head::Round) => (Code::Round, Float),
-                (Float, Head::Fract) => (Code::Fract, Float),
-                (Float, Head::Sin) => (Code::Sin, Float),
-                (Float, Head::Cos) => (Code::Cos, Float),
-                (Float, Head::Tan) => (Code::Tan, Float),
-                (Float, Head::Exp) => (Code::Exp, Float),
-                (Float, Head::Log) => (Code::Log, Float),
-                (Float, Head::Asin | Head::Acos | Head::Atan | Head::Atan2 | Head::Pow) => {
-                    (Code::Exact(head), Float)
-                }
-                (Float, Head::FloorInt) => (Code::FloorInt, Int),
-                (Float, Head::CeilInt) => (Code::CeilInt, Int),
-                (Float, Head::RoundInt) => (Code::RoundInt, Int),
-                (Float, Head::Int) => (Code::Whole, Int),
-                (Float, Head::Greater) => (Code::GreaterFloat, Bool),
-                (Float, Head::AtMost) => (Code::AtMostFloat, Bool),
-                (Float, Head::AtLeast) => (Code::AtLeastFloat, Bool),
-                (Int, Head::Float) => (Code::FloatOfInt, Float),
-                (Int, Head::Min) => (Code::MinInt, Int),
-                (Int, Head::Max) => (Code::MaxInt, Int),
-                (Int, Head::Clamp) => (Code::ClampInt, Int),
-                (Int, Head::Abs) => (Code::AbsInt, Int),
-                (Int, Head::Greater) => (Code::GreaterInt, Bool),
-                (Int, Head::AtMost) => (Code::AtMostInt, Bool),
-                (Int, Head::AtLeast) => (Code::AtLeastInt, Bool),
-                (Bool, Head::And) => (Code::And, Bool),
-                (Bool, Head::Or) => (Code::Or, Bool),
-                _ => return None,
-            });
-        }
-        _ => return None,
-    };
-    Some((code, of))
 }
 
 /// The one number of a texel of this kind.
@@ -1068,16 +829,16 @@ impl Way {
             }
             let of = |step: usize| places[step];
             let given = match step {
-                Step::Literal(value) => (writer.place(number_of(*value)), kind_of(*value), true),
+                Step::Literal(value) => (writer.place(bits_of(*value)), kind_of(*value), true),
                 Step::Outside(outside) => {
                     let value = ready.values[*outside];
-                    (writer.place(number_of(value)), kind_of(value), true)
+                    (writer.place(bits_of(value)), kind_of(value), true)
                 }
                 Step::Mark => (writer.place(1), Kind::Bool, true),
                 Step::Texel(raster) => {
                     let value = texel(ready.rasters[*raster].texels()).ok_or(NO_KERNEL)?;
                     match fed.feeds.get(raster) {
-                        None => (writer.place(number_of(value)), kind_of(value), true),
+                        None => (writer.place(bits_of(value)), kind_of(value), true),
                         Some(feed) => {
                             let there = feeds.iter().find(|(of, ..)| of == feed);
                             let place = match there {
@@ -1103,62 +864,20 @@ impl Way {
                 | Step::While(..)
                 | Step::Next(..) => return Err(NO_KERNEL),
                 step => {
-                    let ([a, b, c], code, kind) = match step {
-                        Step::Call(op, args) => {
-                            let kind = of(args[0]).1;
-                            let (code, kind) = code_of(*op, args.len(), kind).ok_or(NO_KERNEL)?;
-                            let arg = |k: usize| args.get(k).map_or(0, |&arg| of(arg).0);
-                            ([arg(0), arg(1), arg(2)], code, kind)
-                        }
-                        Step::If(condition, then, otherwise) => {
-                            let three = [condition, then, otherwise].map(|&step| of(step).0);
-                            (three, Code::If, of(*then).1)
-                        }
-                        Step::Same(a, b) => {
-                            let code = match of(*a).1 {
-                                Kind::Float => Code::SameFloat,
-                                _ => Code::EqualBits,
-                            };
-                            ([of(*a).0, of(*b).0, 0], code, Kind::Bool)
-                        }
-                        Step::Hash(before, value) => {
-                            let code = match of(*value).1 {
-                                Kind::Float => Code::HashFloats,
-                                _ => Code::HashInt,
-                            };
-                            ([of(*before).0, of(*value).0, 0], code, Kind::Int)
-                        }
-                        Step::HashFloat(hash) => {
-                            ([of(*hash).0, 0, 0], Code::HashedFloat, Kind::Float)
-                        }
-                        Step::Half(value) => ([of(*value).0, 0, 0], Code::Half, Kind::Float),
-                        Step::Noise(place, seed) => match place[..] {
-                            [x, y] => ([of(x).0, of(y).0, of(*seed).0], Code::Noise2, Kind::Float),
-                            [x, y, z] => ([of(x).0, of(y).0, of(z).0], Code::Noise3, Kind::Float),
-                            _ => unreachable!("a place has two components or three"),
-                        },
-                        _ => unreachable!("the others are above"),
-                    };
-                    let is_the_same = step.takes().iter().all(|&(step, _)| of(step).2);
-                    let seed = match step {
-                        Step::Noise(place, seed) if place.len() == 3 => Some(of(*seed).0),
-                        _ => None,
-                    };
                     let to = writer.place(0);
-                    let into = match is_the_same {
-                        true => &mut writer.once,
-                        false => &mut writer.each,
-                    };
-                    if let Some(a) = seed {
-                        let (code, b, c) = (Code::Copy, 0, 0);
-                        into.push(Small { code, a, b, c, to });
+                    let lies = |step: usize| (of(step).0, of(step).1);
+                    let (small, kind) = small_of(step, lies, to).ok_or(NO_KERNEL)?;
+                    let is_the_same = step.takes().iter().all(|&(step, _)| of(step).2);
+                    match is_the_same {
+                        true => writer.once.push(small),
+                        false => writer.each.push(small),
                     }
-                    into.push(Small { code, a, b, c, to });
                     (to, kind, is_the_same)
                 }
             };
             places.push(given);
         }
+        let values = writer.each.len();
         let marks = after.iter().map(|of| ready.kernel.gives().1[of.note].mark);
         let needed = needed(&ready, marks, &places, &mut writer);
 
@@ -1184,6 +903,8 @@ impl Way {
             reads: Vec::new(),
             others: Vec::new(),
             sources: Vec::new(),
+            given: Vec::new(),
+            values,
         };
         // Of each note how many of the steps that it gives are taken.
         let (_, notes) = ready.kernel.gives();
@@ -1204,7 +925,9 @@ impl Way {
                 when = writer.both(when, When::If(next(1)[0].0));
             }
             let parts = match &of.what {
-                Wrote::Cell(_, parts) | Wrote::Sent(.., parts) => next(*parts),
+                Wrote::Cell(_, parts) | Wrote::Sent(.., parts) | Wrote::Given(_, parts) => {
+                    next(*parts)
+                }
                 Wrote::Branch | Wrote::Every(..) => next(1),
                 Wrote::Reset
                 | Wrote::Pulse
@@ -1214,6 +937,11 @@ impl Way {
                 | Wrote::Since => Vec::new(),
                 Wrote::Cases(_) | Wrote::Elements(_) => return Err(NO_KERNEL),
             };
+            if let Wrote::Given(held, _) = &of.what {
+                let made = Made::of(held, &mut parts.into_iter()).ok_or(NO_KERNEL)?;
+                way.given.push((of.at.1, made));
+                continue;
+            }
             // A `send` reads the row before the sample leaves anything.
             let is_sent = matches!(of.what, Wrote::Sent(..));
             let floats = parts.iter().filter(|(_, kind)| *kind == Kind::Float);
@@ -1232,7 +960,7 @@ impl Way {
             what.push((of.at, when, of.what, parts));
         }
         way.lay_out(what, &mut writer, walk)?;
-        go(&writer.once, &mut writer.row);
+        go::<1>(&writer.once, writer.row.as_chunks_mut().0);
         way.first = writer.row;
         way.steps = writer.each;
         way.behind = writer.behind;
@@ -1432,7 +1160,7 @@ impl Way {
                     let value = Made::of(&held, &mut parts.into_iter()).ok_or(NO_KERNEL)?;
                     self.sends.push(OfASend { goal, when, value });
                 }
-                Wrote::Cases(_) | Wrote::Elements(_) => return Err(NO_KERNEL),
+                Wrote::Cases(_) | Wrote::Elements(_) | Wrote::Given(..) => return Err(NO_KERNEL),
             }
         }
         let [zero, one] = [0, 1].map(|of| writer.place(of));
@@ -1545,6 +1273,8 @@ pub(crate) struct Ways {
     from: u64,
     /// How often in a row there was none.
     failed: u32,
+    /// What a tick computes ahead, in an island that is not in the clock of samples.
+    pub(super) ahead: Ahead,
 }
 
 /// Computes the next ticks of an island in the clock of samples, at most so many, and says what they have sent;
@@ -1641,7 +1371,7 @@ impl Walk<'_, '_, '_> {
         if sent.ends.is_empty() {
             return Ok(None);
         }
-        self.bring_back(way, &row, sent.ends.len() as u64)?;
+        self.bring_back(way, &row, sent.ends.len() as u64);
         #[cfg(test)]
         tests::AT_ONCE.set(tests::AT_ONCE.get() + sent.ends.len());
         Ok(Some(sent))
@@ -1651,18 +1381,7 @@ impl Walk<'_, '_, '_> {
     fn way(&mut self, node: usize, roots: &[usize]) -> Result<Way, &'static str> {
         for _ in 0..MOST_TIMES {
             match self.kernel_of_a_sample(node, roots)? {
-                Built::Kernel(of) => {
-                    let reads: Vec<usize> = of.fed.reads.iter().copied().collect();
-                    let others = of.fed.reads.difference(&of.fed.numbers);
-                    let others = others.map(|&read| Ok((read, self.reads_now(read)?)));
-                    let others = others.collect::<Result<_, &'static str>>()?;
-                    let sources = of.fed.sources.iter();
-                    let sources = sources.map(|&of| (of, self.turn.content(self.scoped, of)));
-                    let sources = sources.collect();
-                    let mut way = Way::of(*of, self)?;
-                    (way.reads, way.others, way.sources) = (reads, others, sources);
-                    return Ok(way);
-                }
+                Built::Kernel(of) => return self.way_of(*of),
                 Built::Needs(tasks) => {
                     if tasks.iter().any(|task| !self.is_constant(task.at.1)) {
                         return Err(NO_KERNEL);
@@ -1672,6 +1391,20 @@ impl Walk<'_, '_, '_> {
             }
         }
         Err(NO_KERNEL)
+    }
+
+    /// The way that goes by this kernel.
+    pub(super) fn way_of(&self, of: OfASample) -> Result<Way, &'static str> {
+        let reads: Vec<usize> = of.fed.reads.iter().copied().collect();
+        let others = of.fed.reads.difference(&of.fed.numbers);
+        let others = others.map(|&read| Ok((read, self.reads_now(read)?)));
+        let others = others.collect::<Result<_, &'static str>>()?;
+        let sources = of.fed.sources.iter();
+        let sources = sources.map(|&of| (of, self.turn.content(self.scoped, of)));
+        let sources = sources.collect();
+        let mut way = Way::of(of, self)?;
+        (way.reads, way.others, way.sources) = (reads, others, sources);
+        Ok(way)
     }
 
     /// Whether what stands here is made of literals alone.
@@ -1687,14 +1420,14 @@ impl Walk<'_, '_, '_> {
     }
 
     /// What this tick reads there; none where that is the start value.
-    fn reads_now(&self, read: usize) -> Result<Option<Value>, &'static str> {
+    pub(super) fn reads_now(&self, read: usize) -> Result<Option<Value>, &'static str> {
         let read = &self.scoped.outside.reads[read];
         let there = self.turn.read(self.tree, self.scoped, read, &[true])?;
         Ok(there.map(|there| there.value(0)))
     }
 
     /// Whether the ports give the same as when it was made, but for the numbers, and the sources, too.
-    fn is_the_same_way(&self, way: &Way) -> bool {
+    pub(super) fn is_the_same_way(&self, way: &Way) -> bool {
         let mut others = way.others.iter();
         let mut sources = way.sources.iter();
         others.all(|(read, was)| self.reads_now(*read).as_ref() == Ok(was))
@@ -1730,7 +1463,7 @@ impl Walk<'_, '_, '_> {
     }
 
     /// The numbers before the next sample; none where the cells hold something of another kind than when it was made.
-    fn row_of(&self, way: &Way) -> Option<Row> {
+    pub(super) fn row_of(&self, way: &Way) -> Option<Row> {
         let mut row = way.first.clone();
         let place = |(body, node): At| Some((self.instance_now(way, body)?, node));
         for &(feed, to, kind) in &way.feeds {
@@ -1754,7 +1487,7 @@ impl Walk<'_, '_, '_> {
                             if kind_of(value) != kind {
                                 return None;
                             }
-                            number_of(value)
+                            bits_of(value)
                         }
                     }
                 }
@@ -1772,14 +1505,28 @@ impl Walk<'_, '_, '_> {
                     if kind_of(value) != kind {
                         return None;
                     }
-                    number_of(value)
+                    bits_of(value)
                 }
                 Feed::GoesOn(at) => {
                     let since = place(at).and_then(|at| self.since_an_event(at));
                     since.is_some().into()
                 }
+                Feed::OfTheTime(node) => {
+                    let of = self
+                        .column((TOP, node))
+                        .filter(|of| of.active[..] == [true]);
+                    let value = of.and_then(|of| texel(&of.data))?;
+                    if kind_of(value) != kind {
+                        return None;
+                    }
+                    bits_of(value)
+                }
+                Feed::Salts(site) => before_the_salts(site, self.turn.since)
+                    .int()
+                    .cast_unsigned(),
+                Feed::IsAsked(_) => 0,
                 // These the pulses say, the sources and the number of the sample.
-                Feed::Beats(..) | Feed::Salts(_) | Feed::Plays(..) => 0,
+                Feed::Beats(..) | Feed::Plays(..) => 0,
                 // One that is not there is over (FILE-16).
                 Feed::IsOver(_) => 1,
             };
@@ -1799,7 +1546,16 @@ impl Walk<'_, '_, '_> {
     }
 
     /// Brings to the cells what so many samples have left.
-    fn bring_back(&mut self, way: &Way, row: &[u32], many: u64) -> Result<(), &'static str> {
+    fn bring_back(&mut self, way: &Way, row: &[u32], many: u64) {
+        self.bring(way, row);
+        self.cells.ticks += many;
+        // What stands was computed from what the cells held before.
+        self.cells.stood.clear();
+        self.cells.restless.clear();
+    }
+
+    /// The same without the ticks that have gone by.
+    pub(super) fn bring(&mut self, way: &Way, row: &[u32]) {
         let before = self.cells.ticks;
         let holds = |place: u32| row[place as usize] != 0;
         let number = |place: u32| u64::from(row[place as usize]);
@@ -1896,15 +1652,60 @@ impl Walk<'_, '_, '_> {
                 sums[0] = Some(so_far + since);
             }
         }
-        self.cells.ticks += many;
-        // What stands was computed from what the cells held before.
-        self.cells.stood.clear();
-        self.cells.restless.clear();
-        Ok(())
     }
 }
 
 impl Way {
+    /// What a tick of `main` computes ahead: whether all numbers in it are finite that have to be.
+    pub(super) fn begins(&self, row: &mut Row) -> bool {
+        row[self.number as usize] = 1;
+        go::<1>(&self.steps, row.as_chunks_mut().0);
+        let is_finite = |&(when, place): &(When, u32)| {
+            let is_so = match when {
+                When::Always => true,
+                When::If(place) => row[place as usize] != 0,
+            };
+            f32::from_bits(row[place as usize]).is_finite() || !is_so
+        };
+        self.finite.iter().all(is_finite)
+    }
+
+    /// What it leaves for the next tick, once the walk has asked for all that it needs.
+    pub(super) fn ends(&self, row: &mut Row) {
+        if self.asks().any(|(_, place)| row[place as usize] != 0) {
+            go::<1>(&self.steps[self.values..], row.as_chunks_mut().0);
+        }
+        go::<1>(&self.behind, row.as_chunks_mut().0);
+    }
+
+    /// The expressions that it computes though nothing may need them, each with where the walk says that something does.
+    pub(super) fn asks(&self) -> impl Iterator<Item = (usize, u32)> {
+        self.feeds
+            .iter()
+            .filter_map(|&(feed, place, _)| match feed {
+                Feed::IsAsked(node) => Some((node, place)),
+                _ => None,
+            })
+    }
+
+    /// What it reads that the walk computes for it.
+    pub(super) fn of_the_time(&self) -> impl Iterator<Item = usize> {
+        self.feeds.iter().filter_map(|&(feed, ..)| match feed {
+            Feed::OfTheTime(node) => Some(node),
+            _ => None,
+        })
+    }
+
+    /// The expressions whose values it gives.
+    pub(super) fn given(&self) -> &[(usize, Made)] {
+        &self.given
+    }
+
+    /// Whether it computes and leaves nothing.
+    pub(super) fn is_empty(&self) -> bool {
+        self.steps.is_empty() && self.behind.is_empty()
+    }
+
     /// What the next samples read of the sources that are there; of one that is not, what is in the row by now stays.
     fn sounds(&self, walk: &Walk<'_, '_, '_>) -> Vec<Sound<'_>> {
         let clock = walk.turn.clock;
@@ -1980,7 +1781,7 @@ impl Way {
             for of in sounds {
                 of.feeds(t, &mut row);
             }
-            go(&self.steps, &mut row);
+            go::<1>(&self.steps, row.as_chunks_mut().0);
             let is_so = |when: When| match when {
                 When::Always => true,
                 When::If(place) => row[place as usize] != 0,
@@ -2000,7 +1801,7 @@ impl Way {
                 sent.all.push((of.goal, effect));
             }
             sent.ends.push(sent.all.len());
-            go(&self.behind, &mut row);
+            go::<1>(&self.behind, row.as_chunks_mut().0);
         }
         (sent, row)
     }

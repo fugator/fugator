@@ -316,6 +316,11 @@ impl Frame {
         self.columns[node - self.base].as_deref()
     }
 
+    /// Nothing is computed any more for these nodes.
+    pub(super) fn forget(&mut self, nodes: Range<usize>) {
+        self.columns[nodes.start - self.base..nodes.end - self.base].fill(None);
+    }
+
     /// So many lanes, of which the new ones have computed nothing and see nothing yet.
     fn grow(&mut self, lanes: usize) {
         fn grow<T>(seen: &mut Option<(T, Lanes)>, lanes: usize) {

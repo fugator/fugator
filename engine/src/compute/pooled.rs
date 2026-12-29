@@ -139,6 +139,8 @@ pub(super) enum Wrote {
     Pulse,
     /// A `send` of a sample: where it goes, and this, whose parts so many steps give.
     Sent(Goal, Held, usize),
+    /// What an expression of `main` gives, whose parts so many steps give ([`super::ahead`]).
+    Given(Held, usize),
     /// A definition that was called: a swap looks for its call, whether or not it holds state.
     Called,
     /// An `(audio q :on e)`: the time since the last event has gone on.
@@ -752,6 +754,7 @@ impl Walk<'_, '_, '_> {
                     unreachable!("only a sample says it")
                 }
                 Wrote::Sent(..) => unreachable!("no element acts"),
+                Wrote::Given(..) => unreachable!("that is one of `main`"),
             }
         }
         Ok(value)
@@ -853,7 +856,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             loop {
                 let (body, node) = here?;
                 let around = self.walk.tree.around(node);
-                match around.filter(|&around| around > self.bodies[body].code.start) {
+                match around.filter(|&around| self.bodies[body].holds(around)) {
                     Some(around) => {
                         here = Some((body, around));
                         return Some(((body, around), node));
@@ -1310,7 +1313,8 @@ impl<'t> Builder<'_, 't, '_, '_> {
         let (body, node) = context;
         let of = &self.bodies[body];
         let state = of.state.ok_or(NO_KERNEL)?;
-        let is_the_body = matches!(&self.walk.scoped.roles[of.code.start],
+        let is_the_body = !of.is_main
+            && matches!(&self.walk.scoped.roles[of.code.start],
             Role::ForEach { body, .. } if body[0] == node);
         let new = elements.new;
         let walk = self.walk;
@@ -1357,7 +1361,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     Some((mark, (callee, name), None, (callee, k)))
                 })
             };
-            if node == self.bodies[body].code.start {
+            if !self.bodies[body].holds(node) {
                 cells.extend(with_a_body(body));
                 continue;
             }

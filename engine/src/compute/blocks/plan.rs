@@ -4,12 +4,11 @@
 use std::collections::BTreeMap;
 
 use super::registers::Registers;
-use super::{Around, Here, Lanes};
-use crate::kernel::{Field, Kernel, Kind, Need, Scalar, Step};
-use crate::library::Head;
-use crate::op::Op;
+use super::{Around, Here, On};
+use crate::compute::small::{Small, kind_of, small_of};
+use crate::kernel::{Field, Kernel, Kind, Need, Step};
 
-/// Where the values of a step lie: in this one of the registers of its type.
+/// Where the values of a step lie, and of which type they are.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Register {
     pub(super) kind: Kind,
@@ -50,8 +49,9 @@ pub(super) struct Plan<'k> {
     pub(super) is_told: Vec<bool>,
     /// For each [`Step::Loop`] its [`Step::Next`].
     pub(super) ends: Vec<usize>,
-    /// How many registers there are of each type, in the order of [`Kind`].
-    pub(super) counts: [usize; 3],
+    pub(super) count: usize,
+    /// For each step that is a small one what it computes.
+    pub(super) small: Vec<Option<Small>>,
     /// The steps that give the same in all texels: they are computed once.
     pub(super) same: Vec<bool>,
     pub(super) has_loops: bool,
@@ -78,7 +78,7 @@ pub(super) struct Plan<'k> {
 }
 
 /// The lanes in which a value hangs on a guess, if there are any.
-pub(super) type Guessed<const N: usize> = Option<Box<Lanes<bool, N>>>;
+pub(super) type Guessed<const N: usize> = Option<Box<On<N>>>;
 
 /// How many middles there are at most: more texels than any screen has in a row.
 const MOST_MIDDLES: u32 = 1 << 16;
@@ -97,13 +97,12 @@ impl<'k> Plan<'k> {
             kinds.push(kind(step, steps, &kinds, outside));
             same.push(is_the_same(step, &same));
         }
-        let mut counts = [0; 3];
+        let mut count = 0;
         let mut register = |kind: Kind| {
-            let count = &mut counts[kind as usize];
-            *count += 1;
+            count += 1;
             Register {
                 kind,
-                number: *count - 1,
+                number: count - 1,
             }
         };
         let mut registers: Vec<Register> = Vec::with_capacity(steps.len());
@@ -118,6 +117,14 @@ impl<'k> Plan<'k> {
                 _ => register(kinds[k]),
             });
         }
+        let small = steps.iter().zip(&registers).map(|(step, to)| {
+            let lies = |step: usize| {
+                let Register { kind, number } = registers[step];
+                (number as u32, kind)
+            };
+            small_of(step, lies, to.number as u32).map(|(small, _)| small)
+        });
+        let small = small.collect();
         let needs = kernel.needs();
         let mut updates: Vec<Vec<Update>> = steps.iter().map(|_| Vec::new()).collect();
         let mut is_told = vec![false; steps.len()];
@@ -191,7 +198,8 @@ impl<'k> Plan<'k> {
             updates,
             is_told,
             ends,
-            counts,
+            count,
+            small,
             same,
             has_loops: !loops.is_empty(),
             guards,
@@ -207,11 +215,8 @@ impl<'k> Plan<'k> {
     }
 
     /// For each step of a kernel without loops the lanes in which its value hangs on a mark that the kernel asks
-    /// for, once its values are there; none where there are no such lanes. `holds` gives those of a condition.
-    pub(super) fn guessed<'r, const N: usize>(
-        &self,
-        holds: impl Fn(Register) -> &'r Lanes<bool, N>,
-    ) -> Vec<Guessed<N>> {
+    /// for, once its values are there; none where there are no such lanes.
+    pub(super) fn guessed<const N: usize>(&self, registers: &Registers<N>) -> Vec<Guessed<N>> {
         let mut guessed: Vec<Guessed<N>> = vec![None; self.needs.len()];
         for &mark in self.kernel.asks() {
             guessed[mark] = Some(Box::new([true; N]));
@@ -221,7 +226,7 @@ impl<'k> Plan<'k> {
                 continue;
             };
             for need in &self.needs[step] {
-                let on = self.under(&of, need, &holds);
+                let on = self.under(&of, need, registers);
                 let by = guessed[need.by].get_or_insert_with(|| Box::new([false; N]));
                 or(by, &on);
             }
@@ -232,30 +237,30 @@ impl<'k> Plan<'k> {
 
     /// The lanes that surely need each step of a kernel without loops, once its values are there: those that
     /// need it whatever stands for the marks ([`Kernel::trace_with`]).
-    pub(super) fn needed<'r, const N: usize>(
+    pub(super) fn needed<const N: usize>(
         &self,
         lanes: usize,
         guessed: &[Guessed<N>],
-        holds: impl Fn(Register) -> &'r Lanes<bool, N>,
-    ) -> Vec<Lanes<bool, N>> {
-        self.needed_from(0, lanes, guessed, holds)
+        registers: &Registers<N>,
+    ) -> Vec<On<N>> {
+        self.needed_from(0, lanes, guessed, registers)
     }
 
     /// The same for the steps from this one on; of those before it, it says nothing.
-    fn needed_from<'r, const N: usize>(
+    fn needed_from<const N: usize>(
         &self,
         first: usize,
         lanes: usize,
         guessed: &[Guessed<N>],
-        holds: impl Fn(Register) -> &'r Lanes<bool, N>,
-    ) -> Vec<Lanes<bool, N>> {
+        registers: &Registers<N>,
+    ) -> Vec<On<N>> {
         let last = self.needs.len() - 1;
         let mut needed = vec![[false; N]; last + 1];
         needed[last][..lanes].fill(true);
         for step in (first..last).rev() {
             let mut on = [false; N];
             for need in &self.needs[step] {
-                let by = self.under(&needed[need.by], need, &holds);
+                let by = self.under(&needed[need.by], need, registers);
                 match need.under {
                     Some((condition, _)) => or(&mut on, &super::without(&by, &guessed[condition])),
                     None => or(&mut on, &by),
@@ -271,7 +276,7 @@ impl<'k> Plan<'k> {
         &self,
         lanes: usize,
         registers: &Registers<N>,
-    ) -> Vec<Lanes<bool, N>> {
+    ) -> Vec<On<N>> {
         let (_, notes) = self.kernel.gives();
         let mut all = [false; N];
         all[..lanes].fill(true);
@@ -280,8 +285,7 @@ impl<'k> Plan<'k> {
         }
         // No lane needs a guess: what hangs on one is nothing that a lane needs.
         let guessed = vec![None; self.needs.len()];
-        let holds = |of: Register| &registers.bools[of.number];
-        let needed = self.needed_from(self.noted_from, lanes, &guessed, holds);
+        let needed = self.needed_from(self.noted_from, lanes, &guessed, registers);
         let marks = notes.iter().map(|note| match note.mark < self.noted_from {
             true => all,
             false => needed[note.mark],
@@ -290,21 +294,18 @@ impl<'k> Plan<'k> {
     }
 
     /// Those of these lanes in which the condition of the need holds.
-    fn under<'r, const N: usize>(
-        &self,
-        lanes: &Lanes<bool, N>,
-        need: &Need,
-        holds: impl Fn(Register) -> &'r Lanes<bool, N>,
-    ) -> Lanes<bool, N> {
+    fn under<const N: usize>(&self, lanes: &On<N>, need: &Need, registers: &Registers<N>) -> On<N> {
         let Some((condition, holding)) = need.under else {
             return *lanes;
         };
-        let holds = holds(self.registers[condition]);
-        super::both(lanes, &holds.map(|holds| holds == holding))
+        super::both(
+            lanes,
+            &registers.where_it_is(self.registers[condition], holding),
+        )
     }
 }
 
-fn or<const N: usize>(all: &mut Lanes<bool, N>, more: &Lanes<bool, N>) {
+fn or<const N: usize>(all: &mut On<N>, more: &On<N>) {
     all.iter_mut()
         .zip(more)
         .for_each(|(all, more)| *all |= more);
@@ -365,33 +366,14 @@ fn kind(step: &Step, steps: &[Step], kinds: &[Kind], outside: Around<'_>) -> Kin
         Here::Float(_) => Kind::Float,
         Here::Bool(_) => Kind::Bool,
     };
-    let of_scalar = |value: Scalar| match value {
-        Scalar::Int(_) => Kind::Int,
-        Scalar::Float(_) => Kind::Float,
-        Scalar::Bool(_) => Kind::Bool,
-    };
     match step {
-        Step::Literal(value) => of_scalar(*value),
-        Step::Outside(k) => of_scalar(outside.values[*k]),
+        Step::Literal(value) => kind_of(*value),
+        Step::Outside(k) => kind_of(outside.values[*k]),
         Step::Texel(raster) => of_texels(*raster),
         Step::Read(read) => of_texels(read.raster),
-        Step::Side(..)
-        | Step::HashFloat(_)
-        | Step::Noise(..)
-        | Step::Half(_)
-        | Step::Place(Field::Uv, _) => Kind::Float,
-        Step::Place(..) | Step::Hash(..) => Kind::Int,
-        Step::Same(..) => Kind::Bool,
-        Step::Call(op, args) => match op {
-            Op::Less | Op::Equal | Op::Not => Kind::Bool,
-            Op::Library(Head::And | Head::Or | Head::Greater | Head::AtMost | Head::AtLeast) => {
-                Kind::Bool
-            }
-            Op::Library(Head::FloorInt | Head::CeilInt | Head::RoundInt | Head::Int) => Kind::Int,
-            Op::Library(Head::Float) => Kind::Float,
-            _ => kinds[args[0]],
-        },
-        Step::If(_, value, _) | Step::With(value, _) => kinds[*value],
+        Step::Side(..) | Step::Place(Field::Uv, _) => Kind::Float,
+        Step::Place(..) => Kind::Int,
+        Step::With(value, _) => kinds[*value],
         Step::State(begin, state) | Step::After(begin, state) => match &steps[*begin] {
             Step::Loop(first) => kinds[first[*state]],
             _ => unreachable!("a state is one of a loop"),
@@ -399,6 +381,10 @@ fn kind(step: &Step, steps: &[Step], kinds: &[Kind], outside: Around<'_>) -> Kin
         // Only a mark has a value.
         Step::Loop(_) | Step::While(..) | Step::Next(..) | Step::Mark | Step::Give(..) => {
             Kind::Bool
+        }
+        step => {
+            let (_, kind) = small_of(step, |step| (0, kinds[step]), 0).expect("it is a small step");
+            kind
         }
     }
 }
