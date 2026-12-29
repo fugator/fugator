@@ -59,9 +59,12 @@ const MOST_BLOCKS: u32 = 6;
 /// Why there is no kernel for the next sample, though there may be one for that after it.
 pub(super) const NOT_NOW: &str = "no kernel for this sample";
 
-/// How often in a row a kernel can end after few samples until the walk computes no more of them before the next one:
-/// two to the power of this.
-const MOST_SHORT: u32 = 6;
+/// Where kernels end after few samples again and again, the walk computes at most as many samples before the next one as
+/// that takes to make, times two to the power of this.
+const MOST_SHORT: u32 = 4;
+
+/// To make a kernel takes as long as the walk needs for about one sample for so many small steps.
+const STEPS_FOR_A_SAMPLE: u64 = 16;
 
 /// What a sample reads anew.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1425,7 +1428,16 @@ impl Way {
                 when = writer.both(when, When::If(next(1)[0].0));
             }
             let parts = match &of.what {
-                Wrote::Cell(_, parts) | Wrote::Sent(.., parts) => next(*parts),
+                Wrote::Cell(held, parts) => {
+                    let parts = next(*parts);
+                    if !way.has_the_lengths(of.at, held, &parts)? {
+                        // After a sample that needs this mark the cell holds other elements.
+                        way.expects.push((when, writer.place(0), 1));
+                        continue;
+                    }
+                    parts
+                }
+                Wrote::Sent(.., parts) => next(*parts),
                 Wrote::Branch | Wrote::Every(..) => next(1),
                 Wrote::Reset
                 | Wrote::Pulse
@@ -1495,6 +1507,21 @@ impl Way {
         }
     }
 
+    /// Whether the lists in this value of a cell, which is made of these parts, are as long as those that the sample reads
+    /// there, if it reads any.
+    fn has_the_lengths(
+        &mut self,
+        at: At,
+        held: &Held,
+        parts: &[(u32, Kind)],
+    ) -> Result<bool, &'static str> {
+        let made = Made::of(held, &mut parts.iter().copied()).ok_or(NO_KERNEL)?;
+        let mut lengths = Vec::new();
+        made.lengths(&mut lengths);
+        let read = self.lengths.entry(at).or_insert_with(|| lengths.clone());
+        Ok(*read == lengths)
+    }
+
     /// Finds the place of a feed, or makes one where no step reads it.
     fn fed(&mut self, feed: Feed, kind: Kind, writer: &mut Writer) -> u32 {
         match self.feeds.iter().find(|(of, ..)| *of == feed) {
@@ -1543,15 +1570,6 @@ impl Way {
                     let read = self.feeds.iter();
                     let read = read.filter(|(of, ..)| matches!(of, Feed::Part(of, _) if *of == at));
                     let read = read.count();
-                    let mut lies = parts.iter().copied();
-                    let made = Made::of(&held, &mut lies).ok_or(NO_KERNEL)?;
-                    let mut lengths = Vec::new();
-                    made.lengths(&mut lengths);
-                    let of_lists = self.lengths.entry(at);
-                    if *of_lists.or_insert_with(|| lengths.clone()) != lengths {
-                        // The next sample has other elements.
-                        return Err(NOT_NOW);
-                    }
                     if read > parts.len() {
                         return Err(NO_KERNEL);
                     }
@@ -1837,15 +1855,19 @@ pub(crate) fn block(
 }
 
 impl Ways {
-    /// The kernel has computed so many samples from this one on, and can compute none after them. The walk has to
-    /// compute the next one, and more where that comes again and again: to make a kernel takes about as long.
+    /// The kernel has computed so many samples from this one on, and can compute none after them. The walk has to compute
+    /// the next one. Where the kernel has not computed as many as the walk does while a kernel is made, the walk goes on
+    /// for that long, and for twice as long each time that comes again.
     fn ends(&mut self, since: u64, many: u64) {
-        self.way = None;
-        self.short = match many < FEWEST {
-            true => (self.short + 1).min(MOST_SHORT),
-            false => 0,
-        };
-        self.from = since + many + (1 << self.short);
+        let steps = self.way.take().map_or(0, |way| way.steps.len() as u64);
+        let to_make_one = FEWEST + steps / STEPS_FOR_A_SAMPLE;
+        self.from = since + many + 1;
+        if many >= to_make_one {
+            self.short = 0;
+            return;
+        }
+        self.from += to_make_one << self.short;
+        self.short = (self.short + 1).min(MOST_SHORT);
     }
 }
 
@@ -2059,13 +2081,20 @@ impl Walk<'_, '_, '_> {
             let cell = self.cells.values.get(&at)?;
             (cell.active.get(lane) == Some(&true)).then_some((cell, lane))
         };
+        // The numbers in it, and the lengths of the lists.
+        let taken_apart = |cell: &Column, lane: usize| {
+            let (mut parts, mut lengths) = (Vec::new(), Vec::new());
+            let are_numbers = parts_of(&cell.data.pick(&[lane]), &mut parts, &mut lengths);
+            are_numbers.then_some((parts, lengths))
+        };
+        let mut numbers: BTreeMap<At, Vec<Scalar>> = BTreeMap::new();
         for (&at, was) in &way.lengths {
             if let Some((cell, lane)) = held(at) {
-                let mut lengths = Vec::new();
-                let data = cell.data.pick(&[lane]);
-                if !parts_of(&data, &mut Vec::new(), &mut lengths) || lengths != *was {
+                let (parts, lengths) = taken_apart(cell, lane)?;
+                if lengths != *was {
                     return None;
                 }
+                numbers.insert(at, parts);
             }
         }
         for &(feed, to, kind) in &way.feeds {
@@ -2079,10 +2108,11 @@ impl Walk<'_, '_, '_> {
                 Feed::Part(at, part) => match held(at) {
                     None => 0,
                     Some((cell, lane)) => {
-                        let mut parts = Vec::new();
-                        let data = cell.data.pick(&[lane]);
-                        let are_numbers = parts_of(&data, &mut parts, &mut Vec::new());
-                        let value = *parts.get(part).filter(|_| are_numbers)?;
+                        let parts = match numbers.entry(at) {
+                            Entry::Occupied(parts) => parts.into_mut(),
+                            Entry::Vacant(place) => place.insert(taken_apart(cell, lane)?.0),
+                        };
+                        let value = *parts.get(part)?;
                         if kind_of(value) != kind {
                             return None;
                         }

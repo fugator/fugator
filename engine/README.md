@@ -437,8 +437,9 @@ In such a kernel a list is written out, each element by itself, and so is each b
 state in the same row (`src/compute/unrolled.rs`). How many elements there are, which of them a `filter` keeps and which
 keys they have is what the numbers say when the kernel is made. The first sample in which it is something else, such as
 one in which a voice comes, goes or changes its place, computes the walk, and then a kernel is made for the elements
-there are now. Where the elements change again after few samples, the walk computes more and more of them before the next
-kernel, up to 64.
+there are now. To make a kernel takes about as long as the walk needs for 16 samples and more, by how large it is. Where
+a kernel ends before that many samples, the walk computes as many before the next one, then twice as many and so on, up
+to eight times as many; so a cloud of grains in which one comes every few samples takes little longer than by the walk.
 
 **Little beside the arithmetic.** Under few lanes most of the time goes into what lies around a value, not into the
 value. So the walk computes operators over single numbers that lie in one another, such as `(mod (+ n by) 1000)`, in

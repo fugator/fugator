@@ -226,6 +226,15 @@ const LISTS: &[&str] = &[
        (sum (for-each [g gs :key g.id] (* g.left (saw 300.0)))))",
     "(let [vs (fold (prev vs [0.5]) (port main tap :read :all) (fn [a e] (if (> (count a) 3) [0.25] (append a [0.75]))))]
        (sum (for-each [v vs] (* v (saw 200.0)))))",
+    // In an every-when the list grows, whatever the other samples do.
+    "(+ (every-when (= (mod n 110) 0) (sum (let [xs (append (append (list Float) (prev xs (list Float))) [x])] xs))) (sum (for-each [f [1.0 2.0]] (low (* f x) 0.1))))",
+    // One of its own for each element.
+    "(sum (for-each [k (range 3)]
+       (sum (let [xs (append (append (list Float) (filter (prev xs [0.5]) (fn [y] (> y (* 0.2 (float k)))))) (if (= (mod n (+ 50 k)) 0) [x] (list Float)))] xs))))",
+    // Lists of lists.
+    "(let [zs (for-each [k (range 3)] (for-each [j (range (- 3 k) :max 3)] (+ (float (count-up)) (float (* k j)))))] (sum (for-each [z zs] (sum z))))",
+    "(let [zs (for-each [k (range 3)] (filter [1.0 2.0 x] (fn [y] (> y (* 0.5 (float k))))))] (sum (for-each [z zs] (+ (float (count z)) (sum z)))))",
+    "(sum (for-each [z (let [zs (for-each [k (range (+ 1 (mod (/ n 130) 2)) :max 3)] [x (float k)])] (prev zs [[1.0] [2.0 3.0]]))] (sum z)))",
     // More than a sample has at once.
     "(sum (for-each [f (range 70)] (let [c (+ (prev c 0) f)] (float c))))",
 ];
@@ -329,6 +338,41 @@ fn bodies_give_the_same() {
 #[test]
 fn bodies_with_lists_give_the_same() {
     all_give_the_same(LISTS, SLOW, 10);
+}
+
+/// Lists come out of an island, too, also one that has no element.
+#[test]
+fn lists_that_are_sent_are_the_same() {
+    for (list, grains) in [
+        ("[x (* 2.0 x)]", "[(Grain :id n :left x)]"),
+        ("(list Float)", "(list Grain)"),
+        (
+            "(append (list Float) (filter [x 1.0 (* 2.0 x)] (fn [y] (> y 0.2))))",
+            "(for-each [k (range (mod (/ n 90) 4) :max 4)] (Grain :id (count-up) :left x))",
+        ),
+        (
+            "(for-each [f [1.0 0.0]] (/ x f))",
+            "(let [gs (append (append (list Grain) (bounded (prev gs (list Grain)) 3)) [(Grain :id n :left t)])] gs)",
+        ),
+    ] {
+        for clock in SLOW {
+            let text = format!(
+                "{DEFOPS}(defisland klang {clock}
+                   :out [(numbers (Events (List Float))) (all (Events (List Grain))) (last (List Grain) :init (list Grain))]
+                   (let [n (+ (prev n 0) 1) x (- (fract (* (float n) 0.0317)) 0.5) t (saw 310.0) grains {grains}]
+                     (do (send {list} -> numbers) (send grains -> all) (send grains -> last)
+                         (for-each [k (range 3)] (when (> (* x (float k)) 0.3) (send [(float k)] -> numbers))))))
+                 [(sum (for-each [e (port klang numbers)] (sum (for-each [y e :index i] (* y (float (+ i 1)))))))
+                  (sum (for-each [e (port klang all)] (sum (for-each [g e] (* g.left (float (mod g.id 7)))))))
+                  (sum (for-each [g (port klang last)] g.left))]"
+            );
+            let outcome = both_ways(&text, 10);
+            assert!(
+                matches!(outcome, Outcome::Values { .. }),
+                "{text}: {outcome:?}"
+            );
+        }
+    }
 }
 
 fn all_give_the_same(bodies: &[&str], clocks: [&str; 3], ticks: usize) {
