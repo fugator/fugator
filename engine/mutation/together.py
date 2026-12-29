@@ -45,12 +45,19 @@ Program = collections.namedtuple('Program', 'path folder lock')      # lock: all
 Test = collections.namedtuple('Test', 'program name seconds reached')
 
 
+def with_docs(folder):
+    """The folder for a copy of the engine, with `docs/` in it as beside the engine: a test may read the specification."""
+    folder.mkdir(parents=True)
+    (folder / 'docs').symlink_to(HERE.parent.parent / 'docs')
+    return folder
+
+
 class Together:
     def __init__(self, folder, root, faults, out, jobs):
         """`faults`: what cargo-mutants says of each; `root`: the crate in `folder` that all others use."""
         self.root, self.jobs, self.out = root, jobs, out
         self.faults = dict(enumerate(faults, ENDS + 1))
-        self.source, self.folder = folder, out / 'together' / folder.name
+        self.source, self.folder = folder, with_docs(out / 'together') / folder.name
         shutil.copytree(folder, self.folder, ignore=shutil.ignore_patterns('target', '__pycache__'))
         toolchain = tomllib.loads((HERE.parent / 'rust-toolchain.toml').read_text(encoding='utf-8'))['toolchain']
         # A switch gives warnings of its own; what the compiler denies it denies in the copy too.

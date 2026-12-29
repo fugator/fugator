@@ -71,6 +71,8 @@ like the copies with one, must build and pass before each stage and all stages o
 fails, or no fault at all can be built, the run says so, prints no `Result: complete` and says nothing about the
 engine.
 
+Beside every copy lies a link to `docs/`, as beside the engine itself: a test may read the specification.
+
 ## How to run it
 
 With the answers of the model (`../conformance/README.md`) and cargo-mutants, from the root of the repository:

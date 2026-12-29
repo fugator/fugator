@@ -27,7 +27,7 @@ import tempfile
 import time
 import tomllib
 
-from together import MEMORY, NOTICED, SLOWER, TIME, Stop, Together
+from together import MEMORY, NOTICED, SLOWER, TIME, Stop, Together, with_docs
 
 HERE = pathlib.Path(__file__).resolve().parent
 ENGINE = HERE.parent
@@ -181,7 +181,7 @@ class Unchanged:
     """A copy of the engine without a fault, outside the repository, where cargo-mutants puts its copies too."""
 
     def __init__(self, out, settings):
-        self.folder, self.settings = out / 'unchanged' / 'engine', settings
+        self.folder, self.settings = with_docs(out / 'unchanged') / 'engine', settings
         shutil.copytree(ENGINE, self.folder, ignore=shutil.ignore_patterns('target', '__pycache__'))
 
     def cargo_test(self, stage, *args):
@@ -241,7 +241,9 @@ def all_in_one(chosen, kinds, stages, out, jobs):
 def one_by_one(chosen, everything, stages, out, jobs):
     """The same for the others: cargo-mutants builds the engine anew for each."""
     # LTO also joins the parts of one crate anew after every change: most of the computing time of a build.
-    settings = {'CARGO_PROFILE_DEV_OPT_LEVEL': '1', 'CARGO_PROFILE_DEV_LTO': 'off', 'CARGO_PROFILE_DEV_DEBUG': '0'}
+    # Its copies lie in TMPDIR.
+    settings = {'CARGO_PROFILE_DEV_OPT_LEVEL': '1', 'CARGO_PROFILE_DEV_LTO': 'off', 'CARGO_PROFILE_DEV_DEBUG': '0',
+                'TMPDIR': str(with_docs(out / 'copies'))}
     if shutil.which('prlimit'):
         host = subprocess.run(['rustc', '-vV'], cwd=ENGINE, text=True, stdout=subprocess.PIPE).stdout
         host = re.search(r'^host: (.*)$', host, re.M)[1].upper().replace('-', '_')
