@@ -1,7 +1,6 @@
 //! What `draw-strokes` draws (`77-draw`): the curves of the elements of a collection as strokes, those with the same
 //! `id` as one (DRAW-58).
 
-use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -10,7 +9,7 @@ use super::fragment::Hits;
 use super::spatial::placed;
 use super::vertex::{between, in_the_plane, names_of_a_stroke_point, numbers, places, vectors};
 use crate::column::Data;
-use crate::draw::{self, Band, Cuts, Hit, Passed, Point, Rays, Shape, Stroke};
+use crate::draw::{self, Band, Changes, Cuts, Hit, Passed, Point, Rays, Reach, Shape, Stroke};
 use crate::library::Vector;
 use crate::scope::Says;
 
@@ -44,48 +43,156 @@ pub(super) struct Strokes {
     whole: Vec<usize>,
     /// The points of each of these, and the length of its whole curve.
     points: Vec<(Vec<Point>, f32)>,
+    /// Whether some curve has more than one colour, where only a part of the strokes is built.
+    has_colors: bool,
 }
 
-/// Strokes once all slots but `:fragment` have answered, to tell whether others are the same.
+/// Strokes once all slots but `:fragment` have answered, to tell in a later tick which others are the same.
+#[derive(Default)]
 pub(super) struct Stroked {
-    groups: Vec<Vec<usize>>,
-    whole: Vec<usize>,
-    /// Of each curve how many points it has, and the bits of its length.
-    curves: Vec<(usize, u32)>,
+    /// Of each shape the numbers of its curves.
+    shapes: Vec<Range<usize>>,
+    /// Of each curve the numbers of its points, and how long it is as a whole.
+    curves: Vec<(Range<usize>, f32)>,
     points: Vec<Point>,
+    /// What each shape reaches, once they are built.
+    reach: Vec<Reach>,
+}
+
+/// Shapes of which most are as they were in the last tick.
+pub(super) struct Partly {
+    /// The others among those that are there now and among those of the last tick, by their numbers.
+    now: Vec<usize>,
+    then: Vec<usize>,
 }
 
 impl Stroked {
-    pub(super) fn is_of(&self, strokes: &Strokes) -> bool {
-        let points = strokes.points.iter().flat_map(|(points, _)| points);
-        self.whole == strokes.whole
-            && self.curves.iter().copied().eq(strokes.curves_cut_up())
-            && self.groups == strokes.groups
-            && self.points.iter().zip(points).all(|(a, b)| a.is(b))
+    /// Which of these strokes are others than here; none where most of them are.
+    pub(super) fn beside(&self, strokes: &Strokes) -> Option<Partly> {
+        let shapes = strokes.curves_of_the_shapes();
+        let [before, there] = [self.shapes.len(), shapes.len()];
+        let mut partly = Partly {
+            now: (before.min(there)..there).collect(),
+            then: (there.min(before)..before).collect(),
+        };
+        let most = before.max(there) / 2;
+        for (number, (then, now)) in self.shapes.iter().zip(shapes).enumerate() {
+            if !self.is(then, &strokes.points[now]) {
+                partly.now.push(number);
+                partly.then.push(number);
+            }
+            if partly.now.len().max(partly.then.len()) > most {
+                return None;
+            }
+        }
+        // Also where there is no pair of them.
+        (partly.now.len().max(partly.then.len()) <= most).then_some(partly)
     }
+
+    /// Whether these curves are those of the shape here.
+    fn is(&self, shape: &Range<usize>, curves: &[(Vec<Point>, f32)]) -> bool {
+        let here = &self.curves[shape.clone()];
+        here.len() == curves.len()
+            && here.iter().zip(curves).all(|((here, whole), curve)| {
+                whole.to_bits() == curve.1.to_bits()
+                    && here.len() == curve.0.len()
+                    && (self.points[here.clone()].iter())
+                        .zip(&curve.0)
+                        .all(|(a, b)| a.is(b))
+            })
+    }
+
+    /// All shapes.
+    pub(super) fn all(&self, rays: &Rays, threads: usize) -> Vec<Shape> {
+        let numbers: Vec<usize> = (0..self.shapes.len()).collect();
+        self.shapes(&numbers, rays, threads)
+    }
+
+    /// The shapes with these numbers.
+    fn shapes(&self, numbers: &[usize], rays: &Rays, threads: usize) -> Vec<Shape> {
+        let of = numbers
+            .iter()
+            .map(|&number| &self.curves[self.shapes[number].clone()]);
+        let points = of
+            .clone()
+            .flatten()
+            .map(|(points, whole)| (self.points[points.clone()].to_vec(), *whole));
+        let strokes = Stroke::all(points.collect(), rays, threads);
+        in_shapes(strokes, of.map(<[_]>::len))
+    }
+
+    /// Takes note of what the shapes reach, now that they are built.
+    pub(super) fn reach(&mut self, reach: Vec<Reach>) {
+        self.reach = reach;
+    }
+}
+
+impl Partly {
+    /// Whether none of them is another one.
+    pub(super) fn is_empty(&self) -> bool {
+        self.now.is_empty() && self.then.is_empty()
+    }
+}
+
+/// These strokes in shapes, each of so many as it says.
+fn in_shapes(strokes: Vec<Stroke>, of_each: impl Iterator<Item = usize>) -> Vec<Shape> {
+    let mut strokes = strokes.into_iter();
+    of_each
+        .map(|many| Shape::Strokes(strokes.by_ref().take(many).collect()))
+        .collect()
 }
 
 impl Strokes {
     pub(super) fn stroked(&self) -> Stroked {
-        let points = self.points.iter().map(|(points, _)| &points[..]);
+        let mut points =
+            Vec::with_capacity(self.points.iter().map(|(points, _)| points.len()).sum());
+        let mut curves = Vec::with_capacity(self.points.len());
+        for (of_a_curve, whole) in &self.points {
+            let begin = points.len();
+            points.extend_from_slice(of_a_curve);
+            curves.push((begin..points.len(), *whole));
+        }
         Stroked {
-            groups: self.groups.clone(),
-            whole: self.whole.clone(),
-            curves: self.curves_cut_up().collect(),
-            points: points.collect::<Vec<_>>().concat(),
+            shapes: self.curves_of_the_shapes().collect(),
+            curves,
+            points,
+            reach: Vec::new(),
         }
     }
 
     /// About how many plain values [`Self::stroked`] takes.
     pub(super) fn size(&self) -> usize {
         let points: usize = self.points.iter().map(|(points, _)| points.len()).sum();
-        let of_an_element = 14;
-        points * (size_of::<Point>() / size_of::<f32>()) + self.count * of_an_element
+        let of_a_stroke =
+            size_of::<(Range<usize>, f32)>() + size_of::<Range<usize>>() + size_of::<Reach>();
+        (points * size_of::<Point>() + self.count * of_a_stroke) / size_of::<f32>()
     }
 
-    fn curves_cut_up(&self) -> impl Iterator<Item = (usize, u32)> + '_ {
-        let curves = self.points.iter();
-        curves.map(|(points, length)| (points.len(), length.to_bits()))
+    /// Lets go the curves that draw nothing, as a slot has moved one of their points to where none can lie.
+    fn lets_go_what_is_not_there(&mut self) {
+        let mut stay = self
+            .points
+            .iter()
+            .map(|(points, _)| draw::is_finite(points))
+            .collect::<Vec<_>>()
+            .into_iter();
+        self.whole.retain(|_| stay.next().expect("one for each"));
+        self.points.retain(|(points, _)| draw::is_finite(points));
+        // An element without a curve covers nothing.
+        let whole = &self.whole;
+        for group in &mut self.groups {
+            group.retain(|lane| whole.binary_search(lane).is_ok());
+        }
+    }
+
+    /// Of each shape the numbers of its curves. They lie in the order of the elements, and these in that of the shapes.
+    fn curves_of_the_shapes(&self) -> impl ExactSizeIterator<Item = Range<usize>> + '_ {
+        let mut end = 0;
+        self.groups.iter().map(move |group| {
+            let begin = end;
+            end += group.len();
+            begin..end
+        })
     }
 
     pub(super) fn new(elements: Data, count: usize) -> Strokes {
@@ -97,6 +204,7 @@ impl Strokes {
             widths: None,
             whole: Vec::new(),
             points: Vec::new(),
+            has_colors: false,
         }
     }
 
@@ -240,6 +348,7 @@ impl Strokes {
                 if let Some(poses) = answer.or_else(|| of_the_whole("pose")) {
                     self.place(&poses);
                 }
+                self.lets_go_what_is_not_there();
             }
             _ => unreachable!("it has no other slot"),
         }
@@ -322,24 +431,62 @@ impl Strokes {
         }
     }
 
+    /// Whether some curve has more than one colour; asked only where a part of the strokes is built.
+    pub(super) fn has_colors(&self) -> bool {
+        self.has_colors
+    }
+
     pub(super) fn shapes(&mut self, rays: &Rays, threads: usize) -> Vec<Shape> {
         let points = std::mem::take(&mut self.points);
-        // What a slot has moved can lie there no more.
-        let there = self.whole.iter().zip(points);
-        let there = there.filter(|(_, (points, _))| draw::is_finite(points));
-        let (lanes, points): (Vec<usize>, Vec<_>) = there.unzip();
-        let strokes = Stroke::all(points, rays, threads);
-        let mut strokes: HashMap<usize, Stroke> = lanes.into_iter().zip(strokes).collect();
-        // An element without such a stroke covers nothing.
-        for group in &mut self.groups {
-            group.retain(|lane| strokes.contains_key(lane));
+        in_shapes(
+            Stroke::all(points, rays, threads),
+            self.groups.iter().map(Vec::len),
+        )
+    }
+
+    /// The shapes beside a picture of the last tick, from which only these are others: where something changes, and of the
+    /// shapes only those that can cover something there, the others without a stroke; and what each reaches.
+    pub(super) fn shapes_beside(
+        &mut self,
+        (last, partly): (&Stroked, &Partly),
+        (rays, threads): (&Rays, usize),
+    ) -> (Vec<Shape>, Changes, Vec<Reach>) {
+        let curves: Vec<Range<usize>> = self.curves_of_the_shapes().collect();
+        let mut points = self.points.iter();
+        self.has_colors = points.any(|(points, _)| draw::one_color(points).is_none());
+        let mut points = std::mem::take(&mut self.points);
+        let mut shapes = vec![Shape::Strokes(Vec::new()); curves.len()];
+        let mut build = |numbers: &[usize], shapes: &mut [Shape]| {
+            let of = numbers.iter().map(|&number| curves[number].clone());
+            let points = of
+                .clone()
+                .flatten()
+                .map(|curve| std::mem::take(&mut points[curve]));
+            let strokes = Stroke::all(points.collect(), rays, threads);
+            for (&number, shape) in numbers
+                .iter()
+                .zip(in_shapes(strokes, of.map(|of| of.len())))
+            {
+                shapes[number] = shape;
+            }
+        };
+        build(&partly.now, &mut shapes);
+        let then = last.shapes(&partly.then, rays, threads);
+        let changes = Changes::by(shapes.iter().chain(&then), rays);
+        let mut reach: Vec<Reach> = last.reach.iter().take(shapes.len()).cloned().collect();
+        reach.resize(shapes.len(), Reach::default());
+        for &number in &partly.now {
+            reach[number] = Reach::of(&shapes[number]);
         }
-        let mut stroke = |lane| strokes.remove(lane).expect("each element is in one group");
-        let mut shapes = Vec::with_capacity(self.groups.len());
-        for group in &self.groups {
-            shapes.push(Shape::Strokes(group.iter().map(&mut stroke).collect()));
-        }
-        shapes
+        let mut is_there = vec![false; shapes.len()];
+        partly
+            .now
+            .iter()
+            .for_each(|&number| is_there[number] = true);
+        let others =
+            (0..shapes.len()).filter(|&number| !is_there[number] && changes.meet(&reach[number]));
+        build(&others.collect::<Vec<_>>(), &mut shapes);
+        (shapes, changes, reach)
     }
 
     /// What `:fragment` gets for these texels: the point of the stroke and the element (DRAW-65).
