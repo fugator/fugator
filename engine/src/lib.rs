@@ -36,6 +36,7 @@ mod column;
 pub mod command;
 mod compute;
 mod content;
+pub mod cost;
 mod desk;
 mod device;
 mod disk;

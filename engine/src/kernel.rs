@@ -19,6 +19,7 @@ use std::num::NonZero;
 use std::rc::Rc;
 use std::sync::OnceLock;
 use std::thread::available_parallelism;
+use std::time::Duration;
 
 use crate::Texels;
 use crate::drawing::Drawing;
@@ -700,6 +701,25 @@ pub trait Device {
         Err(Refusal::TooLarge)
     }
 
+    /// The passes from now on count for this number, until the next call of this: [`Device::timed`] says how long they took.
+    fn times(&mut self, _: Option<u64>) {}
+
+    /// Of which numbers it is known by now, and was not before, how long the device computed for them. It does not wait for
+    /// that.
+    fn timed(&mut self) -> Vec<Timed> {
+        Vec::new()
+    }
+
+    /// Whether it can say that at all.
+    fn tells_time(&self) -> bool {
+        false
+    }
+
+    /// What it has done so far.
+    fn meter(&self) -> Meter {
+        Meter::default()
+    }
+
     /// Whether it reads the pictures of files and cameras as they came, each channel as a [`Channel`]. One that does not
     /// gets a `Float` for each texel.
     fn takes_channels(&self) -> bool {
@@ -710,6 +730,32 @@ pub trait Device {
     /// it is gone.
     fn end_a_tick(&mut self) -> Result<(), String> {
         Ok(())
+    }
+}
+
+/// How long a device computed for a number that it was given ([`Device::times`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Timed {
+    pub number: u64,
+    pub took: Duration,
+}
+
+/// How long the CPU has waited for a device since its beginning, and how many bytes went there and came back.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Meter {
+    pub waited: Duration,
+    pub up: u64,
+    pub down: u64,
+}
+
+impl Meter {
+    /// What has come since this one.
+    pub(crate) fn since(&self, before: &Meter) -> Meter {
+        Meter {
+            waited: self.waited.saturating_sub(before.waited),
+            up: self.up.saturating_sub(before.up),
+            down: self.down.saturating_sub(before.down),
+        }
     }
 }
 
@@ -791,6 +837,29 @@ impl<'d> By<'d> {
         match self {
             By::Cpu(blocks) => By::Cpu(*blocks),
             By::Device(device) => By::Device(*device),
+        }
+    }
+
+    /// What a device has said of the time that it needed ([`Device::timed`]).
+    pub(crate) fn timed(&mut self) -> Vec<Timed> {
+        match self {
+            By::Cpu(_) => Vec::new(),
+            By::Device(device) => device.timed(),
+        }
+    }
+
+    /// Whether there is a device that says so.
+    pub(crate) fn tells_time(&self) -> bool {
+        match self {
+            By::Cpu(_) => false,
+            By::Device(device) => device.tells_time(),
+        }
+    }
+
+    pub(crate) fn meter(&self) -> Meter {
+        match self {
+            By::Cpu(_) => Meter::default(),
+            By::Device(device) => device.meter(),
         }
     }
 

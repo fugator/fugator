@@ -822,10 +822,15 @@ impl<'t> Walk<'t, '_, '_> {
             &steps,
             &on_the_cpu,
         );
+        let number = self.costs_a_pass(None);
         let By::Device(device) = &mut self.turn.by else {
             unreachable!("a device draws it")
         };
+        device.times(number);
         let drawn = device.draw(&drawing);
+        if let Some(costs) = self.turn.costs {
+            costs.goes_on_beside(&mut self.turn.by);
+        }
         self.for_the_sheets += steps.for_the_sheet.get();
         let parts = match drawn {
             Ok(parts) => parts,

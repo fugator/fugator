@@ -42,6 +42,7 @@
 //! - [`long`]: long loops outside a GPU body, as kernels;
 //! - [`small`]: the small steps of which the plans of the CPU are made, and what each of them computes;
 //! - [`trace`]: a kernel computed on the CPU, to compare a device with;
+//! - [`costs`]: what each expression costs, for whoever wants to make the program faster;
 //! - [`glances`]: what each expression gives, for whoever looks into the program;
 //! - [`lacking`]: expressions without a value (`88-failure`);
 //! - [`instances`]: the instances that calls make;
@@ -72,6 +73,7 @@ mod civil;
 mod collections;
 mod components;
 mod composed;
+mod costs;
 mod defop;
 mod draw;
 mod each;
@@ -181,6 +183,7 @@ use stands::{Next, Opens};
 use taken::{has_never, lies_never, taken};
 
 pub(crate) use cells::Cells;
+pub(crate) use costs::Costs;
 pub(crate) use glances::Glances;
 pub(crate) use mixing::{ToMix, mixed_alone};
 pub(crate) use samples::{Sent, Ways, block};
@@ -405,6 +408,9 @@ pub(crate) fn tick(
     (cells, ways): (&mut Cells, Option<&mut Ways>),
     turn: &mut Turn<'_>,
 ) -> Result<Given, &'static str> {
+    if let Some(costs) = turn.costs {
+        costs.begins(&mut turn.by);
+    }
     let mut walk = Walk::new(tree, scoped, typed, cells, turn);
     walk.begins_a_look();
     walk.no_events_from_before()?;
@@ -451,6 +457,9 @@ pub(crate) fn tick(
     walk.end()?;
     if let By::Device(device) = &mut turn.by {
         device.end_a_tick().map_err(|_| LOST)?;
+    }
+    if let Some(costs) = turn.costs {
+        costs.ends(&mut turn.by, turn.clock.lasts(turn.k));
     }
     Ok((value, effects, unsent))
 }
@@ -591,12 +600,14 @@ impl<'t> Walk<'t, '_, '_> {
 
     /// Computes what is still to compute, the next on top; each needs what is put above it.
     fn compute_these(&mut self, first: Vec<Task>) -> Result<(), &'static str> {
+        let around = self.turns_to(None);
         let mut todo: Vec<Todo> = Vec::new();
         let first = first.into_iter().enumerate();
         todo.extend(first.map(|(own, task)| Todo::new(task, 0, own)));
         let mut needs = Vec::new();
         while let Some(next) = todo.last_mut() {
             let (at, by, mut part_of) = (next.task.at, next.by, next.part_of);
+            self.turns_to(Some(at));
             let mut is_new = std::mem::take(&mut next.is_new);
             let waits_in = next.waits_in.take();
             let mut active: Mask = match self.column(at) {
@@ -757,6 +768,7 @@ impl<'t> Walk<'t, '_, '_> {
             // What it has copied.
             self.more_steps(column.data.entries(false))?;
             self.weigh(at, &column)?;
+            self.flows(at, &column.data);
             let (instance, id) = at;
             let column = self.shows(at, column.into());
             let frame = self.frames.get_mut(&instance).expect("it computes");
@@ -769,6 +781,7 @@ impl<'t> Walk<'t, '_, '_> {
                 todo.pop();
             }
         }
+        self.turns_to(around);
         Ok(())
     }
 

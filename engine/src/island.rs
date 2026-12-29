@@ -50,6 +50,11 @@ impl Clock {
         self.time(k - k % self.block)
     }
 
+    /// How long the time from tick `k` to the next one is.
+    pub(crate) fn lasts(&self, k: u64) -> i128 {
+        self.time(k + 1) - self.time(k)
+    }
+
     /// How many ticks of `show` begin from one block of ticks to the next, at least one.
     pub(crate) fn ticks_of_show(&self) -> u64 {
         Clock::SHOW.begun(self.time(self.block) - 1).max(1)

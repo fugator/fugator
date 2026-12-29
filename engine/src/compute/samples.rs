@@ -19,6 +19,7 @@ use super::ahead::{Ahead, Beside};
 use super::alone::{self, List};
 use super::cells::{Branch, Cells, ElementKey, Key, off};
 use super::collections::empty_lists;
+use super::costs::{OfSmall, of_small};
 use super::effect::Place;
 use super::held::{Held, What};
 use super::identity::before_the_salts;
@@ -960,6 +961,8 @@ pub(crate) struct Way {
     values: usize,
     /// Whether some of the steps are a loop.
     has_loops: bool,
+    /// From which nodes the steps come.
+    origins: OfSmall,
     /// Of what it reads anew, what no sample leaves itself.
     anew: Vec<(Feed, u32, Kind)>,
     /// Whether some of that lies in cells.
@@ -1135,6 +1138,7 @@ impl Way {
             Ok(Some((list.place(bits_of(value)), kind_of(value), true)))
         })?;
         let values = list.each.len();
+        let origins = OfSmall::of(&ready.origins, &places, list.row.len());
         let has_loops = !ready.kernel.loops().is_empty();
         let mut writer = Writer {
             list,
@@ -1175,6 +1179,7 @@ impl Way {
             given: Vec::new(),
             values,
             has_loops,
+            origins,
             anew: Vec::new(),
             reads_other_cells: false,
         };
@@ -1657,9 +1662,16 @@ pub(crate) fn block(
     if !can_be {
         return Ok(None);
     }
+    if let Some(costs) = turn.costs {
+        costs.begins(&mut turn.by);
+    }
     let mut walk = Walk::new(tree, scoped, typed, cells, turn);
     let sent = walk.block(node, roots, ways, most);
     walk.cells.frames = std::mem::take(&mut walk.frames).at_the_end();
+    if let (Some(costs), Ok(Some(sent))) = (turn.costs, &sent) {
+        let many = sent.ends.len() as i128;
+        costs.ends(&mut turn.by, many * turn.clock.lasts(turn.k));
+    }
     sent
 }
 
@@ -1746,8 +1758,12 @@ impl Walk<'_, '_, '_> {
             _ => None,
         });
         let heard: Vec<_> = heard.collect();
-        let (sent, row, is_over) =
-            way.go(row, (&heard, &sounds), self.turn.since, (end - k) as usize);
+        let (costs, by) = (self.turn.costs, &self.turn.by);
+        let (since, many) = (self.turn.since, (end - k) as usize);
+        let mut row = row;
+        let (sent, row, is_over) = of_small(costs, by, way.costs(), &mut row, |row| {
+            way.go(std::mem::take(row), (&heard, &sounds), since, many)
+        });
         let many = sent.ends.len() as u64;
         if many > 0 {
             self.bring_back(way, &row, many);
@@ -2186,6 +2202,11 @@ impl Way {
         alone::run(&self.steps, row, &mut left, |_, _| {
             unreachable!("no step of a tick reads a raster")
         })
+    }
+
+    /// The steps, and whose they are, for whoever measures what they cost.
+    pub(super) fn costs(&self) -> (&[Small], &OfSmall, bool) {
+        (&self.steps, &self.origins, self.has_loops)
     }
 
     /// What a tick of `main` computes ahead: whether all numbers in it are finite that have to be.

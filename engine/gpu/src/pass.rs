@@ -76,7 +76,7 @@ impl Card {
         }
         let result = self.lend(BufferUsages::STORAGE | BufferUsages::COPY_SRC, bytes)?;
         let pipeline = self.pipeline(&pass.shader);
-        let said = self.add_a_pass(pass.together, |work, said| {
+        let said = self.add_a_pass(pass.together, |work, said, how| {
             for (of, from, to, words) in copies {
                 let [from, to, bytes] = [from, to, words].map(|words| 4 * words as u64);
                 work.copy_buffer_to_buffer(of, from, &there, to, bytes);
@@ -100,7 +100,7 @@ impl Card {
                 layout: &self.layout,
                 entries: &entries,
             });
-            let mut pass = work.begin_compute_pass(&Default::default());
+            let mut pass = work.begin_compute_pass(how);
             pass.set_pipeline(&pipeline);
             pass.set_bind_group(0, &group, &[]);
             pass.dispatch_workgroups(across, down, 1);

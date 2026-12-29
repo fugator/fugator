@@ -324,6 +324,26 @@ pub(super) fn run(
     true
 }
 
+/// How often each of these steps is made, from this row on: they read no raster, and their loops have ended before.
+pub(super) fn counted(steps: &[Small], row: &mut [u32]) -> Vec<u32> {
+    let row = row.as_chunks_mut().0;
+    let mut times = vec![0; steps.len()];
+    let mut at = 0;
+    while let Some(step) = steps.get(at) {
+        times[at] += 1;
+        at += 1;
+        match step.code {
+            Code::Unless => {
+                let [holds] = row[step.from[0] as usize];
+                at += if holds == 0 { step.to as usize } else { 0 };
+            }
+            Code::Back => at -= step.to as usize,
+            _ => compute(step, row),
+        }
+    }
+    times
+}
+
 /// What a kernel with loops gives for the only texel of a raster, for each of its values, where it may make no more than
 /// `left` steps, from which those are taken that it made. It says what it needs, whatever it takes to find that out, or
 /// gives up.

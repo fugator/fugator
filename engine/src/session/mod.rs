@@ -23,7 +23,7 @@ use std::ops::ControlFlow;
 use crate::block::{Kind, Stage};
 use crate::check::Checked;
 use crate::civil::WallClock;
-use crate::compute::{self, Cells, Glances, Ways};
+use crate::compute::{self, Cells, Costs, Glances, Ways};
 use crate::device::Shows;
 use crate::earlier::{Before, Reads};
 use crate::effect::Goal;
@@ -106,6 +106,9 @@ struct Running {
     glances: Option<Glances>,
     /// Whether its next tick is looked at.
     is_looked_at: bool,
+    /// What its expressions cost, as long as someone asks, and before which tick of `show` none is measured again.
+    costs: Option<Costs>,
+    is_measured_from: u64,
 }
 
 impl Running {
@@ -290,6 +293,8 @@ impl Session {
             ways: Ways::default(),
             glances: None,
             is_looked_at: false,
+            costs: None,
+            is_measured_from: 0,
         };
         let mut running = vec![main];
         for (index, island) in scoped.outside.islands.iter().enumerate() {
@@ -310,6 +315,8 @@ impl Session {
                 ways: Ways::default(),
                 glances: None,
                 is_looked_at: false,
+                costs: None,
+                is_measured_from: 0,
             });
         }
         running.sort_by(|a, b| a.name.cmp(&b.name));
@@ -485,6 +492,7 @@ fn samples<'o>(
         post,
         by,
         glances: None,
+        costs: island.costs.as_ref().filter(|of| of.is_on()),
     };
     let program = (tree, scoped, &checked.typed);
     let body = (outside.islands[index].node, &island.roots[..]);
@@ -545,6 +553,10 @@ fn turn(
         post,
         by,
         glances: island.glances.as_mut(),
+        costs: island
+            .costs
+            .as_ref()
+            .filter(|of| of.is_on() && !island.is_looked_at),
     };
     island.ticks += 1;
     let cells = &mut island.cells;
