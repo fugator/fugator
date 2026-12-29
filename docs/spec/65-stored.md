@@ -336,7 +336,7 @@ def session_after(text, ticks, size=None):
                     seen += [(value, effects)] if n == 'main' else []
             if len(seen) == ticks:
                 return seen, s
-            if until == end and nxt.kind == 'swap' and over(s, end) != s.done:
+            if over(s, end) != s.done:
                 know_the_next(s, nxt, end)
         s.done = over(s, end)
         s = restart(s, read(nxt.text), nxt.confirm) if nxt.kind == 'restart' else SWAPS[0](s, read(nxt.text), nxt.confirm)
