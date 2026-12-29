@@ -24,8 +24,8 @@ src/sheet/          the wires that one draws in it, the list of new nodes, the p
                     text that all of them change
 src/text.rs         the text of the program, in which one types
 src/text/           a file of it: what is typed there and not sent yet, and how that and a change of others become one;
-                    the list of words below the cursor, the line that finds and replaces, and the ways from a name to
-                    its definition and back
+                    the list of words below the cursor, the line that finds and replaces, the ways from a name to its
+                    definition and back, and the line that gives a name another one
 src/log.rs          what was told of the program, in its order; src/log/view.rs shows it and chooses among it
 src/listed.rs       how a node stands in a list, in the graph and in the text
 src/mapping.rs      the surfaces that one lays on the picture and on the wall
@@ -347,13 +347,23 @@ everywhere in this file, and one step back takes back all of that. Large and sma
 program. With "all files", or opened with Shift held, the line looks in every file of the program: behind the last place of
 one comes the first of the next, a row below names the files that have some, each with their number, and leads there, and
 "all" replaces in every one of them, which it says. Nothing of that performs before it is sent, and one step back takes it
-back in the file in which one stands.
+back in all of them.
 
 F12, a click with Ctrl held or the button "definition" leads from a name to the place that gives it: a binding or a
 parameter, a definition, a declaration, an output of an island or a module, also in another file, and the graph follows as
 with a click. Of a name of the library, which has no such place, it is said what it takes and gives, as in the list of
 words. Alt and the left arrow or the button "back" leads to where one was before, step by step, also where lines have come
 or gone meanwhile. What one has typed counts, sent or not, as long as it can be read; else it is what the program has.
+
+F2 or the button "rename" opens a line in which the name at the cursor gets another one, in all files of the program and in
+every place that means it: behind the prefix of a module and behind `:only`, as a keyword, as a cue or as what an input
+reads. What is only called the same stays, as in a comment, in a string or by another binding. The line says in how many
+places the name stands. Where the new one is taken, or a word would mean something else by it, or only types say who reads
+the name, or a device or a file goes by it, nothing changes and the line says why. What comes of it is typed and not sent:
+a star says in which files, "send all" sends it, and Ctrl and Z takes it back in all of them. Where somebody has typed on
+in one of the files since, that one keeps what it has, and the area says that the step went back only here. What changes
+although every word means the same it says at once, such as other numbers of `random`; what the program would lose, such as
+the value of a `Stored`, it says when that is sent, as with any other change.
 
 A gesture in the graph writes into the same file, and so may another editor. The area looks at its files ten times a
 second. What has changed there is seen at once, and the cursor stays where it is in the text. What one has typed meanwhile
@@ -437,9 +447,9 @@ first time, on a thread of its own. Which place gives a name it says as well (`.
 
 ## Not there yet
 
-In the text: giving a name another one everywhere, changing several places at once, and pasting what comes from another program (see above). A field behind a point (`ball.pos`) leads to what the name before it
-means, as only types say of which record it is. One step back goes only up to
-the last change that came from outside.
+In the text: changing several places at once, and pasting what comes from another program (see above). A field behind a
+point (`ball.pos`) leads to what the name before it means, as only types say of which record it is; for that reason a field
+that the program reads in this way gets no other name. One step back goes only up to the last change that came from outside.
 
 In the graph: deleting a node, and typing its values and any name. In the list of nodes: effects such as `send` and
 `output`, forms with branches or names of their own such as `match`, `cond` and `let`, a node into a wire through the

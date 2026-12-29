@@ -25,7 +25,7 @@ pub const WHOLE: &str = "whole words";
 pub const EVERYWHERE: &str = "all files";
 
 /// How wide each of the two fields is, in points.
-const WIDTH: f32 = 160.0;
+pub(super) const WIDTH: f32 = 160.0;
 
 /// What one looks for, and what is to stand there instead.
 #[derive(Default)]
@@ -68,7 +68,7 @@ pub(super) struct Seen<'t> {
 type There = (usize, Range<usize>);
 
 /// The text that a file gets, by its number, and where the cursor stands in that.
-type Written = (usize, String, usize);
+pub(super) type Written = (usize, String, usize);
 
 /// What comes of the line that is open for it.
 pub(super) enum Does {

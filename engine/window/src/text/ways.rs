@@ -80,6 +80,12 @@ impl Ways {
     }
 }
 
+/// The program as one sees it in its files, sent or not.
+pub(super) fn as_typed(project: &Project, pages: &[Page]) -> Option<Project> {
+    let page = |name: &str| pages.iter().find(|of| of.name == name);
+    project.with_texts(|name| Some(&page(name)?.text))
+}
+
 /// The number of the file that gives the name at this place of a page, and where in it. What one sees counts, sent or not;
 /// where nobody can read that, it is what the program has.
 pub(super) fn definition(
@@ -89,8 +95,9 @@ pub(super) fn definition(
     at: usize,
 ) -> Option<(usize, Range<usize>)> {
     let number = |name: &str| pages.iter().position(|of| of.name == name);
-    let typed = project.with_texts(|name| Some(&pages[number(name)?].text));
-    if let Some((links, of)) = typed.and_then(|of| Some((links(of.written())?, of))) {
+    if let Some((links, of)) =
+        as_typed(project, pages).and_then(|of| Some((links(of.written())?, of)))
+    {
         let link = link_at(&links, of.written_at(&page.name, at)?)?;
         let (file, to) = of.placed(link.to.clone())?;
         return Some((number(&file.name)?, to));
