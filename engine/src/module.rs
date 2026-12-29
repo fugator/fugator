@@ -136,6 +136,13 @@ pub(crate) fn names_of_nodes() -> std::collections::BTreeSet<&'static str> {
     names.flat_map(str::split_whitespace).collect()
 }
 
+/// The names that no program defines: those of the library and of what is built in.
+pub(crate) fn names<'n>() -> impl Iterator<Item = &'n str> {
+    let of_the_library = OF_THE_LIBRARY.iter().map(|(_, names)| *names);
+    let names = of_the_library.chain([GIVEN, IN_NO_MODULE, BUILT_IN, INTERFACES, TYPES]);
+    names.flat_map(str::split_whitespace)
+}
+
 /// Whether every module sees the name without a `use` (MOD-05).
 pub(crate) fn is_given(name: &str) -> bool {
     holds(GIVEN, name) || is_of_the_library(name) || holds(IN_NO_MODULE, name) || is_built_in(name)

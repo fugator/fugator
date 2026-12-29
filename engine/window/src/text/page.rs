@@ -255,7 +255,7 @@ fn seen(raw: &str) -> String {
 }
 
 /// Where each line of a text begins.
-fn begins(text: &str) -> Vec<usize> {
+pub(super) fn begins(text: &str) -> Vec<usize> {
     let behind = text.match_indices('\n').map(|(at, _)| at + 1);
     std::iter::once(0).chain(behind).collect()
 }

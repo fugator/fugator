@@ -144,6 +144,17 @@ pub(crate) use stay::{Stay, Stays, stays};
 pub(crate) use texel::{Dimensions, Holder};
 pub(crate) use timeline::{Reader, TimelineRead};
 
+/// The keywords that a form with this head knows, where the checker has a list of them.
+pub(crate) fn keywords(head: &str) -> Vec<&'static str> {
+    match head {
+        "defisland" => island::WORDS.iter().map(|of| of.0).collect(),
+        "Control" => source::WORDS.to_vec(),
+        "Stored" => stored::WORDS.to_vec(),
+        "pool" => collections::OF_A_POOL.to_vec(),
+        _ => Operation::of(head).map_or(Vec::new(), |of| of.options().to_vec()),
+    }
+}
+
 /// The names of the nineteen core forms, which no program binds (LET-10, STEP-01, STATES-01).
 pub(crate) const CORE_FORMS: [&str; 19] = [
     "module",
