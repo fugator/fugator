@@ -47,6 +47,29 @@ pub enum Asked {
     Programs,
     /// The program is to begin anew, as its files are now.
     Again,
+    /// The picture is to be seen there, too, or only here.
+    On(Option<Onto>),
+}
+
+/// Where else the picture can be seen.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Onto {
+    /// In a window that one moves oneself.
+    Window,
+    /// On the whole of the screen that is called so.
+    Screen(String),
+}
+
+/// The screens beside the one with the desk, and the picture there.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Elsewhere {
+    pub screens: Vec<String>,
+    /// Where the picture is to be seen now.
+    pub on: Option<Onto>,
+    /// How many pictures were shown there within the last second.
+    pub rate: usize,
+    /// Whether that screen is not there just now.
+    pub is_gone: bool,
 }
 
 /// The desk of a program.
@@ -88,6 +111,7 @@ pub struct Desk {
     stands: Option<(Rect, LayerId)>,
     /// Whether nothing is seen but the picture.
     is_alone: bool,
+    elsewhere: Elsewhere,
     rate: Rate,
 }
 
@@ -284,6 +308,7 @@ impl Desk {
             picture: None,
             stands: None,
             is_alone: false,
+            elsewhere: Elsewhere::default(),
             rate: Rate::default(),
         }
     }
@@ -355,14 +380,14 @@ impl Desk {
         self.picture = Some(picture.size().into());
     }
 
+    /// Where else the picture can be seen, and is.
+    pub fn is_elsewhere(&mut self, elsewhere: Elsewhere) {
+        self.elsewhere = elsewhere;
+    }
+
     /// Where a place of the window lies on the picture, or beside it; none while no picture is to be seen.
     pub fn on_the_picture(&self, at: Pos2) -> Option<Place> {
-        let ((stands, _), size) = (self.stands?, self.picture?);
-        let at = (at - stands.min) / stands.size() * Vec2::from(size.map(|side| side as f32));
-        Some(Place {
-            at: [at.x, at.y].map(f64::from),
-            size,
-        })
+        Some(place_on(self.stands?.0, self.picture?, at))
     }
 
     /// Whether the picture is what one sees at this place of the window.
@@ -667,6 +692,10 @@ impl Desk {
                 explains(&format!("{} {}", of.says, of.more), ui);
             }
         }
+        if let (Some(Onto::Screen(screen)), true) = (&self.elsewhere.on, self.elsewhere.is_gone) {
+            let says = format!("{screen} is gone: the picture is there again when it comes back");
+            ui.colored_label(yellow, says);
+        }
         if self.has_ended {
             ui.horizontal_wrapped(|ui| {
                 ui.label("It has ended. When its file changes, it begins anew.");
@@ -726,6 +755,23 @@ impl Desk {
                 if ui.button("programs").clicked() {
                     asked.push(Asked::Programs);
                 }
+                let called = match (&self.elsewhere.on, self.elsewhere.rate) {
+                    (None, _) => "projector".to_string(),
+                    (Some(_), rate) => format!("projector: {rate} pictures a second"),
+                };
+                ui.menu_button(called, |ui| {
+                    let screens = self.elsewhere.screens.iter().cloned();
+                    let screens = screens.map(|of| (of.clone(), Some(Onto::Screen(of))));
+                    let own = ("a window of its own".to_string(), Some(Onto::Window));
+                    let here = ("only in this window".to_string(), None);
+                    for (says, on) in screens.chain([own, here]) {
+                        let is_it = on == self.elsewhere.on;
+                        if ui.selectable_label(is_it, says).clicked() {
+                            asked.push(Asked::On(on));
+                            ui.close();
+                        }
+                    }
+                });
                 if areas.text().is_some() && ui.button("areas as at first").clicked() {
                     areas.reset();
                 }
@@ -818,11 +864,20 @@ impl Rate {
 }
 
 /// The largest place in the middle of this one that has the sides of a picture in their proportion, on whole pixels.
-fn fitted(size: [u32; 2], place: Rect, pixels_per_point: f32) -> Rect {
+pub fn fitted(size: [u32; 2], place: Rect, pixels_per_point: f32) -> Rect {
     let size = Vec2::from(size.map(|side| side as f32));
     let scale = (place.width() / size.x).min(place.height() / size.y);
     let whole = |of: f32| (of * pixels_per_point).round() / pixels_per_point;
     let sides = egui::vec2(whole(size.x * scale), whole(size.y * scale));
     let from = place.min + ((place.size() - sides) / 2.0).max(Vec2::ZERO);
     Rect::from_min_size(egui::pos2(whole(from.x), whole(from.y)), sides)
+}
+
+/// Where this place lies on a picture of this size that stands there, or beside it.
+pub fn place_on(stands: Rect, size: [u32; 2], at: Pos2) -> Place {
+    let at = (at - stands.min) / stands.size() * Vec2::from(size.map(|side| side as f32));
+    Place {
+        at: [at.x, at.y].map(f64::from),
+        size,
+    }
 }
