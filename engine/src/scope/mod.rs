@@ -1574,6 +1574,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             }
             "stored" => self.stored_call(node, children),
             "Save" => self.save_call(node, children, context),
+            crate::moved::MOVED => self.broken(node, "E-FORM-04", &[], Context::default()),
             // They are declarations on the top level alone.
             "Stored" => self.stored_elsewhere(node, children),
             _ if source::is_source(head) => {

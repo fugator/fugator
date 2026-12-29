@@ -833,14 +833,14 @@ impl Host for Stage<'_, '_, '_, '_> {
         }
     }
 
-    fn stays_with(&mut self, text: &str, change: Change<'_>) {
+    fn stays_with(&mut self, text: &str, change: Change<'_>, findings: &[Finding]) {
         // As if the program had begun with the version before and this one came at once.
         self.clock.is_for(text);
         self.coming = Some((self.project.as_it_was(text), false, Vec::new()));
         self.changed(Change::Swapped { after: 0 }, &[]);
         let missing = missing_files(self.project, self.performance.size, &mut self.disk);
         self.coming = Some((self.project.clone(), self.performance.confirm, missing));
-        self.changed(change, &[]);
+        self.changed(change, findings);
     }
 
     fn forgets(&mut self, island: &str, why: &str) {

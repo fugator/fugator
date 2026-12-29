@@ -29,7 +29,7 @@ pub(crate) const NAMELESS_PATH: &str = "field path without a name";
 pub(crate) const HOLES: &str = "holes";
 /// The foreign code of an operator that a `defnative` declares, which nobody knows (`89-native`).
 pub(crate) const NATIVE: &str = "native operator";
-/// What tells a swap what a place of the version before is now (`69-swap`, SWAP-35 on).
+/// What a `Keep` tells a swap, or a `Moved` where the engine does not follow it (`69-swap`, SWAP-42, SWAP-46, SWAP-67).
 pub(crate) const HINTS: &str = "hint for a swap";
 /// What a name of the library is where no rule says it, though the engine has the name: one that stands where a
 /// value does, a declaration of it, or what an operator does at values that are no numbers.
@@ -48,7 +48,7 @@ pub(crate) const FAULT: &str = "fault of the model";
 /// engine has, and [`UNKNOWN`] for one that names none.
 pub(crate) fn of_head(head: &str) -> &'static str {
     match head {
-        "Moved" | "Keep" => HINTS,
+        "Keep" => HINTS,
         ">" | ">=" | "<=" | "not=" | "and" | "or" | "abs" | "min" | "max" | "clamp" | "fract"
         | "round" | "ceil" | "floor" | "int" | "round-int" | "ceil-int" | "floor-int" | "float"
         | "mix" | "sqrt" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "atan2" | "exp"
@@ -64,8 +64,8 @@ pub(crate) fn of_head(head: &str) -> &'static str {
         | "from-entries" | "group-by" | "sort-by" | "sort" | "reverse" | "drop" | "set-at"
         | "contains?" | "distinct" | "points" | "length-of" | "is-none" | "at" | "at!"
         | "raise" | "Ok" | "Err" | "Error" | "oks" | "and-then" | "first!" | "last!" | "get!"
-        | "Layout" | "layout" | "text" | "extent" | "draw-text" | "hud" | "Stereo" | "stereo"
-        | "pan" => LIBRARY,
+        | "Moved" | "Layout" | "layout" | "text" | "extent" | "draw-text" | "hud" | "Stereo"
+        | "stereo" | "pan" => LIBRARY,
         // The model takes each on the top level for a declaration, which gives no value (TICK-01, TICK-05).
         "WriteText" | "WriteImage" => FAULT,
         _ => UNKNOWN,

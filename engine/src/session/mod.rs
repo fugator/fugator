@@ -35,7 +35,7 @@ use crate::row;
 use crate::scope::Scoped;
 use crate::sound::Sounds;
 use crate::source::{Halt, Happens, Show};
-use crate::{Input, Recording, Size, Tick, Value};
+use crate::{Input, Size, Tick, Value};
 
 use left::Rest;
 pub(crate) use live::{Judged, play};
@@ -165,29 +165,32 @@ struct Session {
 }
 
 /// Computes programs without an error for each tick of the recording: the first, and then as the
-/// stages say. The ticks of `main` are those of the recording; the other islands go along. `each`
-/// gets what `main` does in a tick as soon as it is computed, and can break the run off.
+/// stages say. The ticks of `main` are those of the inputs; the other islands go along. `each`
+/// gets what `main` does in a tick as soon as it is computed, and can break the run off. `found` gets the number of the
+/// version that runs when a stage comes.
 pub(crate) fn run(
     versions: &[Version<'_>],
     stages: &[Stage],
-    recording: &Recording,
+    inputs: &mut dyn Iterator<Item = &Input>,
     script: Vec<Happens>,
     mut by: By<'_>,
+    found: &mut Vec<usize>,
     each: &mut dyn FnMut(Tick) -> ControlFlow<()>,
 ) -> Result<(), Halt> {
-    let mut version = &versions[0];
+    let (mut version, mut number) = (&versions[0], 0);
     let mut session = Session::begin(version, 0, 0, !stages.is_empty())?;
     let show = &mut session.show;
     show.follow(script, version)?;
     let mut stages = stages.iter().peekable();
     let mut given = Given::default();
     let mut wanted = 0;
-    for input in recording.inputs() {
+    for input in inputs {
         match input {
             Input::Tick => wanted += 1,
             Input::Script { .. } => continue,
         }
         if let Some(stage) = stages.next_if(|stage| stage.after < wanted) {
+            found.push(number);
             let to = &versions[stage.version];
             let changes = match stage.kind {
                 Kind::Swap => true,
@@ -199,7 +202,7 @@ pub(crate) fn run(
                 }
             };
             if changes && let Some(after) = session.swapped([version, to], stage.confirm)? {
-                (session, version) = (after, to);
+                (session, version, number) = (after, to, stage.version);
             }
         }
         // Every tick that begins before the next one of `main` does.
