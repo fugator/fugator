@@ -56,7 +56,18 @@ Sagt ein `output`, wie sein Bild auf den Ausgang passt ([[RASTER-27]]), zählt e
 ;; @ 0 wand :shows 30
 ```
 
-Bindet das Programm einen Namen selbst, meint er dort seinen Wert und nicht den Operator ([[LET-08]]). Hier ruft `main` das obere `zeige` nicht auf, und danach ist `output` eine Funktion, die zwei Zahlen addiert:
+Was nur so heißt, zählt nicht. Hinter `output` steht hier der Name des Ausgangs und kein Aufruf des `defop` `wand`:
+
+```fuga clean value=0,1,2
+(Venue Foyer (Output boden :display 2) (Output wand :display 1))
+(defop wand [] -> Unit (output boden (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0)))))
+(output wand (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
+(round-int (* 30.0 (seconds now)))
+;; @ 0 boden :shows 144
+;; @ 0 wand :shows 30
+```
+
+Ein Name, den das Programm selbst bindet, meint dort seinen Wert ([[LET-08]]). Im ersten Beispiel ruft `main` das obere `zeige` nicht auf, im zweiten ist `output` eine Funktion, die zwei Zahlen addiert:
 
 ```fuga clean value=0,1,2
 (Venue Foyer (Output boden :display 2) (Output wand :display 1))
@@ -114,21 +125,16 @@ Schreibt `main` an keinen Ausgang für Bilder, zählt sie auch keine; sie rechne
 ## Modell
 
 ```python
+def computed_by_main(nodes, facts):
+    """Those of these places that main computes, itself or in an operator it calls. What stands in a declaration it does not."""
+    places = reached_from([tree.path for tree in expressions(facts.top)], facts) if nodes else []
+    return [n for n in nodes if any(lies_in(n.path, place) for place in places)]
+
+
 def first_output(facts):
     """The output for pictures to which main writes first in the text, itself or in an operator it calls; None where it
-    writes to none. It reads the text also where the checker does not, beside a form that is not written as it must be."""
+    writes to none."""
     shown = {name for name, sink in island_heads(facts.top).sinks.items() if sink.what == 'image'}
-    bodies, found, met = {d.items[1].text: d for d in definitions(facts.top, 'defop')}, [], list(expressions(facts.top))
-    own = {b.at for b in facts.bindings} | {u.path for u in facts.uses if u.binding is not None and u.binding.at is not None}
-    writes = not any(b.at is None and b.name == 'output' for b in facts.bindings)     # else the name means what the program defines
-    for tree in met:                                      # it grows on the way
-        for n in inside(tree):
-            head = n.items[0] if is_call(n) else n
-            if head.path in own:                          # what the program binds is no operator (LET-08)
-                continue
-            if writes and is_call(n) and head.text == 'output' and len(n.items) > 1 and text_of(n.items[1]) in shown:
-                found.append(n)
-            if is_name(n) and n.text in bodies:
-                met.append(bodies.pop(n.text))
-    return min(found, key=lambda n: n.path).items[1].text if found else None
+    written = [n for n in computed_by_main(facts.notes.get('outputs', []), facts) if text_of(n.items[1]) in shown]
+    return min(written, key=lambda n: n.path).items[1].text if written else None
 ```

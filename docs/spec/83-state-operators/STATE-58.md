@@ -45,13 +45,7 @@ Rechnet der andere Faktor oder der Teiler nicht mit der Zeit, bleibt der Hinweis
   (+ x y z))
 ```
 
-Es gilt für den ganzen Weg, auch wenn die Zahl in einem `*` davor steht:
-
-```fuga clean
-(let [x (+ (prev x 0.1) (* (seconds tick-dt) (* 0.8 (prev x 0.1))))] x)
-```
-
-Ebenso, wenn das Programm die Namen `tick-dt` und `tick-rate` selbst bindet ([[LET-08]]). Was dann zählt, ist, was der Name bekommt:
+Er bleibt auch, wo nur ein Name so heißt. Einer, den das Programm bindet, meint dort seinen Wert ([[LET-08]]), hier einmal in einem `let` und einmal als Parameter:
 
 ```fuga finding=W-HINWEIS-39@1,W-HINWEIS-39@3
 (defop schritt [(tick-dt Float) (x Float)] -> Float (max 0.1 (* 0.9 tick-dt x)))
@@ -61,26 +55,39 @@ Ebenso, wenn das Programm die Namen `tick-dt` und `tick-rate` selbst bindet ([[L
   (+ x y))
 ```
 
+Dasselbe gilt für einen eigenen `defop` dieses Namens ([[DEFOP-08]]) und für einen Namen, der nur gebunden und nirgends gelesen wird:
+
+```fuga finding=W-HINWEIS-39@2,W-HINWEIS-39@3
+(defop tick-dt [(a Float)] -> Float (+ a 1.0))
+(let [x (max 0.1 (* 0.9 (tick-dt 0.0) (prev x 1.0)))
+      y (max 0.1 (* 0.9 (let [tick-rate 2.0] 1.0) (prev y 1.0)))]
+  (+ x y))
+```
+
+Kommt unter einem solchen Namen die Zeit hinein, zählt sie:
+
 ```fuga clean
 (defop schritt [(tick-dt Float) (x Float)] -> Float (+ x (* 0.9 tick-dt x)))
 (let [y (schritt (seconds tick-dt) (prev y 0.1))] y)
 ```
 
-Auch ein eigener `defop` dieses Namens ist nicht die Zeit ([[DEFOP-08]]), und ein Name, den nur jemand bindet und niemand liest, rechnet nicht mit ihr:
+Es gilt für den ganzen Weg, auch wenn die Zahl in einem `*` davor steht:
 
-```fuga finding=W-HINWEIS-39@3,W-HINWEIS-39@4,W-HINWEIS-39@5
-(defop tick-dt [(a Float)] -> Float (+ a 1.0))
-(defop grenze [(tick-rate Float)] -> Float (clamp tick-rate 0.0 1.0))
-(let [x (max 0.1 (* 0.9 (tick-dt 0.0) (prev x 1.0)))
-      y (max 0.1 (* 0.9 (grenze 1.0) (prev y 1.0)))
-      z (max 0.1 (* 0.9 (let [tick-rate 2.0] 1.0) (prev z 1.0)))]
-  (+ x y z))
+```fuga clean
+(let [x (+ (prev x 0.1) (* (seconds tick-dt) (* 0.8 (prev x 0.1))))] x)
 ```
 
 In ein Loch daneben kann sie noch kommen ([[FIND-17]]):
 
 ```fuga clean unfinished=1
 (let [x (max 0.1 (* 0.9 _ (prev x 1.0)))] x)
+```
+
+Ein `_` anstelle eines Namens ist kein Loch ([[LET-09]]), und das Programm ist fertig:
+
+```fuga finding=W-HINWEIS-39@2
+(defop erster [(a Float) (_ Float)] -> Float a)
+(let [x (max 0.1 (* 0.9 (erster 1.0 2.0) (prev x 1.0)))] x)
 ```
 
 Steht die Zeit an einer anderen Stelle, verklingt es weiter je Bild:
@@ -104,6 +111,6 @@ Auch durch einen Aufruf gilt, was dieser Aufruf hineingibt:
 def by_the_time(node, calls, facts):
     """Does this expression, in the body these calls run, compute with the time a tick takes, in each run of it, or may it
     still do so once its holes are filled (FIND-17)?"""
-    read = {u.path for u in tick_names(facts)}
-    return met_in(node, calls, facts, lambda n: n.path in read or is_blank(n) or unchecked(n, facts), all)
+    places = {n.path for n in tick_names(facts) + facts.notes.get('holes', [])}
+    return met_in(node, calls, facts, lambda n: n.path in places or unchecked(n, facts), all)
 ```
