@@ -261,6 +261,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         };
         // A key holds no state.
         let mut waits = Vec::new();
+        self.writes_out(at, at.1, given.len())?;
         for given in &given {
             let body = self.body_of_each(at, given.clone())?;
             waits.push((body, key));
@@ -355,6 +356,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         }
         let mark = also.last().copied();
         let mut waits = Vec::new();
+        self.writes_out(at, node, given.len())?;
         for (number, (given, lies)) in given.into_iter().zip(lies).enumerate() {
             let of = self.body_of_each(at, given)?;
             self.bodies[of].state = around.map(|around| {
@@ -438,6 +440,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         let Some(function) = function_of(step)? else {
             return Ok(Some(What::Unknown.into()));
         };
+        self.writes_out(at, function.base, rest.len() + 1)?;
         let body = self.body(function, vec![so_far, element])?;
         let waits = vec![self.result_of(body)];
         let then = Then::Fold(rest, step.clone());
@@ -507,6 +510,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 let list = short_items_of(list)?.ok_or(NO_KERNEL)?;
                 let keep = function_of(keep)?.ok_or(NO_KERNEL)?;
                 let mut waits = Vec::new();
+                self.writes_out(at, keep.base, list.elements.len())?;
                 for element in &list.elements {
                     let body = self.body(keep.clone(), vec![element.clone()])?;
                     waits.push(self.result_of(body));

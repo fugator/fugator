@@ -2278,6 +2278,11 @@ impl Way {
         &self.given
     }
 
+    /// How many steps it has.
+    pub(super) fn many_steps(&self) -> u64 {
+        self.steps.len() as u64
+    }
+
     /// Whether it computes and leaves nothing.
     pub(super) fn is_empty(&self) -> bool {
         self.steps.is_empty() && self.behind.is_empty()
