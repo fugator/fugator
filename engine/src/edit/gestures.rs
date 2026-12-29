@@ -60,9 +60,13 @@ pub(crate) fn declared<'t>(tree: &Tree<'t>, top: usize) -> Option<(bool, &'t str
     let head = tree.head(top)?;
     let defines =
         defines_an_operator(head) || matches!(head, "defrecord" | "defenum" | "definterface");
-    let declares = head == "defisland" || leaf::initial(head) == Initial::Capital;
     let name = tree.name(*tree.children(top).get(1)?)?;
-    (defines || declares && !matches!(head, "Save" | "Keep" | "Moved")).then_some((defines, name))
+    (defines || head == "defisland" || declares(head)).then_some((defines, name))
+}
+
+/// Whether a form with this head on the top level declares something, as a control or a device (MOD-15).
+pub(super) fn declares(head: &str) -> bool {
+    leaf::initial(head) == Initial::Capital && !matches!(head, "Save" | "Keep" | "Moved")
 }
 
 /// The bytes of a new node, and those of the hole with this number in it, where a wire goes in; none where the node is
@@ -526,7 +530,11 @@ impl Draft<'_, '_> {
         let stage = self.is_a_stage(node);
         let through = match through {
             None => None,
-            Some(_) if self.is_an_effect(self.whole(node)) => return Err(Refusal::Effect),
+            Some(_)
+                if self.is_an_effect(self.whole(node)) || self.gives_a_step(self.whole(node)) =>
+            {
+                return Err(Refusal::Effect);
+            }
             // The first input of a stage is the value before it.
             Some(1) if stage => {
                 return self.delete_stage(node, children.get(1..).unwrap_or(&[]));
@@ -593,6 +601,34 @@ impl Draft<'_, '_> {
         let is_a_value = self.tree.keyword(before).is_some();
         let holds = self.meanings.form(around);
         matches!(holds, Some("sequence" | "repeat" | "together")) && !is_a_value
+    }
+
+    /// Whether a step of a `sequence` stands there, also in a branch or a body with steps (STEP-05).
+    fn gives_a_step(&self, mut node: usize) -> bool {
+        loop {
+            if self.binding_of(node).is_some() {
+                return false;
+            }
+            if self.is_a_step(node) {
+                return true;
+            }
+            let Some(mut around) = self.tree.around(node) else {
+                return false;
+            };
+            if self.meanings.slot(around) == Slot::Part {
+                around = self.tree.around(around).unwrap_or(around);
+            }
+            let form = self.meanings.form(around);
+            let is_one = match self.meanings.slot(node) {
+                Slot::Result => true,
+                Slot::Body { .. } => matches!(form, Some("if" | "when" | "cond" | "match")),
+                _ => form == Some("do"),
+            };
+            if !is_one {
+                return false;
+            }
+            node = around;
+        }
     }
 
     /// Takes a stage out of its chain.

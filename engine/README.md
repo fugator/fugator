@@ -1018,10 +1018,11 @@ stand that it chose itself. `src/edit/mod.rs` lists the gestures and why one is 
   deletes no definition and no declaration, and renames no declaration and no port.
 - `edit::without` takes definitions, islands and declarations out of a program, all at once, where nothing that stays in
   any of its modules reads a name of them. What only types know, as which `defop` of `+` a call takes, it asks the
-  checker, which has to find no error that it did not find before; where an error, a hole or something that the engine
-  does not know could hide one, a word that stays and has such a name is enough to refuse. It refuses a `module`, a `use`
-  and an `instance`, of which nothing says who needs them. The comments in a form go with it, and so do those in the lines
-  directly above, unless the file begins with them.
+  checker: each call that stays has to take the one that it took (`Named::signs`), and no error may come that was not
+  there. Where an error, a hole or something that the engine does not know could hide that, a word that stays and has such
+  a name is enough to refuse. It refuses a `module`, a `use` and an `instance`, and `Graph::delete` a declaration that is
+  written as a chain, of which nothing says who needs them. The comments in a form go with it, and so do those in the
+  lines directly above, unless the file begins with them.
 - `Graph::delete` takes out several nodes at once (`src/graph/chosen.rs`): the last in the text first, one gesture after
   the other, and `src/edit/series.rs` makes one change of them.
 - `edit::everywhere` gives any name another one in all modules at once: a definition, a declaration, a port, a cue, a
