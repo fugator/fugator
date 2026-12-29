@@ -29,8 +29,8 @@ Hat der Schritt eine Frist, deren Zeit einen Wert hat, dann kann sie ihn beenden
 (MidiOut orgel :device "K3")
 (sequence
   (send (NoteOn 60 0.5) -> orgel)
-  (stay () :until (> (raise "kaputt") 2.0) :for 0.05)
-  (send (NoteOff 60) -> orgel))
+  (let [weg (wait-for (> (raise "kaputt") 2.0) :timeout 0.05)]
+    (send (NoteOff 60) -> orgel)))
 ```
 
 Was die beiden senden, je Tick:
@@ -38,11 +38,11 @@ Was die beiden senden, je Tick:
 ```pycon
 >>> def gesendet(schritt):
 ...     text = f'''(MidiOut orgel :device "K3")
-...       (sequence (send (NoteOn 60 0.5) -> orgel) {schritt} (send (NoteOff 60) -> orgel))'''
+...       (sequence (send (NoteOn 60 0.5) -> orgel) (let [weg {schritt}] (send (NoteOff 60) -> orgel)))'''
 ...     return [[show_value(value) for _, value, _ in effects] for _, effects in run_ticks(read(text), 4)]
->>> gesendet('(wait-for (> (raise "kaputt") 2.0))')
+>>> gesendet('(wait-for (if (> (raise "kaputt") 2.0) (Some 1) (None)))')
 [['(NoteOn 60 0.5)'], [], [], []]
->>> gesendet('(stay () :until (> (raise "kaputt") 2.0) :for 0.05)')
+>>> gesendet('(wait-for (> (raise "kaputt") 2.0) :timeout 0.05)')
 [['(NoteOn 60 0.5)'], [], [], ['(NoteOff 60)']]
 ```
 
