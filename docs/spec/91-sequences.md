@@ -548,6 +548,8 @@ Die Stelle eines Ablaufs ist Zustand, und ein Swap übernimmt sie ([[69-swap]]).
 
 ![[STEP-56]]
 
+![[STEP-61]]
+
 ![[STEP-42]]
 
 ![[STEP-41]]

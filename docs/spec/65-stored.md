@@ -198,6 +198,8 @@ Den Namen einer Deklaration, der eine Angabe fehlt, nennt `(stored x)` trotzdem;
 
 ![[STORE-20]]
 
+![[STORE-34]]
+
 ![[STORE-32]]
 
 ## Ein `:else`, das umgebungsfrei ist
@@ -256,7 +258,7 @@ def else_free(facts):
 
 ## Neustart
 
-Nach einem Neustart beginnt `main` wie beim ersten Start, denn sie hat keinen Kopf und damit kein `:resume` ([[ISLAND-15]]). Eine Island, die nicht wieder aufnimmt, beginnt ebenso; eine, die wieder aufnimmt, rechnet mit ihren Zellen weiter, und ihren nächsten Tick in ihrem Takt, als hätte der Host nicht angehalten (Z4; E6: „Die Show-Zeit läuft weiter, wo sie stand.“). Eine Nachricht aus dem alten Lauf kommt im neuen nicht an. Wo die Ticks einer Island liegen, die neu beginnt, hängt an der Zeit der Show nach dem Neustart, und die gehört nicht zu diesem Paket (Kasten `time-values` in [[60-islands]]): Liegen sie in ihrem Takt von vorn ab dem Neustart oder in ihrem alten Takt? Das Modell rechnet nur, wo beides dasselbe gibt: wo ihr nächster Tick genau zum Neustart beginnt. Dann ist seine Zeit nicht gerundet, denn der Neustart liegt auf einem Tick von `main` ([[ISLAND-01]]), und beide Takte geben dieselben Zeiten. Sonst hält es an.
+Nach einem Neustart beginnt `main` wie beim ersten Start, denn sie hat keinen Kopf und damit kein `:resume` ([[ISLAND-15]]). Eine Island, die nicht wieder aufnimmt, beginnt ebenso; eine, die wieder aufnimmt, rechnet mit ihren Zellen weiter, und ihren nächsten Tick in ihrem Takt, als hätte der Host nicht angehalten (Z4; E6: „Die Show-Zeit läuft weiter, wo sie stand.“). Eine Nachricht aus dem alten Lauf kommt im neuen nicht an. Eine Island, die neu beginnt, tut es mit dem ersten Tick ihres Takts, der dann oder später liegt ([[STORE-33]]).
 
 Ein Lauf ist eine `Session`: die Islands des Programms, ihre Zellen, wie viele Ticks jede begonnen hat und welche in ihm schon gerechnet haben. `begin` beginnt einen Lauf zur Zeit `now`: Jede Island beginnt mit ihrem ersten Tick, der dann oder später beginnt (`first_from`), ohne Zellen, außer denen, die ihre Zellen und Ticks mitbringen. `run_session` rechnet die Läufe und Fassungen eines Blocks nacheinander und gibt, was `main` in ihren Ticks gibt, wie `run_ticks` ([[TICK-01]]). Eine Trennzeile gilt, wenn der Tick von `main` nach dem, den sie nennt, beginnt; ein Tick einer anderen Island, der vorher beginnt, gehört zum Lauf davor. `restart` beginnt den neuen Lauf; ist das Programm ein anderes, folgt der Swap beim Start ([[STORE-29]]).
 
@@ -325,10 +327,9 @@ def session_after(text, ticks, size=None):
 
 
 def restart(s, trees, confirm):
-    """The host starts anew: main and each island that does not resume begin as at the first start, one that resumes
-    computes on; the Stored hold what the run left; no message of the run before arrives. Where the ticks of an island
-    that begins anew lie depends on the show time (box time-values), except where its next tick begins at the restart.
-    A host that starts anew in a standstill would end it, and no line of the script says so (68-lag)."""
+    """The host starts anew: main and each island that does not resume begin as at the first start, with the first tick
+    of their clock from then on (STORE-33), one that resumes computes on; the Stored hold what the run left; no message
+    of the run before arrives. A host that starts anew in a standstill would end it, and no line of the script says so (68-lag)."""
     for note in RESTARTED:
         note()
     now = s.islands.clock('main').due(s.done['main'])
@@ -343,10 +344,6 @@ def restart(s, trees, confirm):
     again.islands.went = {port: value for port, value in s.islands.went.items() if port[0] in carried}
     for note in RESUMED:
         note(s.islands, again.islands, carried)
-    for n, k in again.done.items():
-        clock = again.islands.clock(n)
-        if n not in carried and clock.due(k) != now:
-            raise Unspecified('time-values', f'der erste Tick der Island {n} nach dem Neustart läge nicht genau auf ihm')
     return again if [as_code(t) for t in trees] == [as_code(t) for t in s.islands.trees] else SWAPS[0](again, trees, confirm)
 ```
 
@@ -360,6 +357,8 @@ True
 ```
 
 ![[STORE-21]]
+
+![[STORE-33]]
 
 ![[STORE-22]]
 

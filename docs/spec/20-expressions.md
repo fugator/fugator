@@ -792,6 +792,7 @@ class Run:
     calls: tuple = ()                             # the places of the instances around this one, the outermost first; more than PURE-30 allows, only those in a circle
     begun: list = field(default_factory=list)     # (prev, cell, start value) for each prev that read its start value in this tick (chapter 64)
     lost: list = field(default_factory=list)      # the errors of what stands before the last expression of a body (FAIL-04; chapter 91 asks)
+    element: tuple = ()                           # the place of the element that computes (chapter 48; chapter 87 asks)
 
 
 def lies_in(place, part):

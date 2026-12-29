@@ -596,6 +596,8 @@ def since_heard(turn, device):
 
 ![[DEVICE-54]]
 
+![[PLUG-20]]
+
 ![[DEVICE-55]]
 
 ![[NR-242]]
@@ -619,6 +621,8 @@ def since_heard(turn, device):
 ![[PLUG-04]]
 
 ![[PLUG-03]]
+
+![[PLUG-18]]
 
 ### In mehreren Modulen
 
@@ -950,6 +954,8 @@ Womit und wohin der Host die Kanäle sendet, sagen ihm `:protocol` und `:address
 ![[DEVICE-94]]
 
 ![[DEVICE-75]]
+
+![[PLUG-19]]
 
 ### Wenn nichts Neues mehr kommt
 
