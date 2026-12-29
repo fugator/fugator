@@ -161,7 +161,7 @@ fn block(text: &str, later: &[Later<'_>]) -> String {
 }
 
 fn rehearsed(text: &str, ticks: usize) -> Vec<Tick> {
-    match run(&Program::new(text), &Recording::ticks(ticks)) {
+    match run(&Program::new(text), &Recording::of_block(text, ticks)) {
         Outcome::Values { ticks, .. } => ticks,
         other => panic!("{text}: {other:?}"),
     }
