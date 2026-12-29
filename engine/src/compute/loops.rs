@@ -1236,7 +1236,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             self.close(&making)?;
             return self.after(&making, state).map(Held::of_step);
         }
-        // The first of those that are equal.
+        // The first of those that are equal, and not NaN beside a number (COLL-77).
         let zero = match float {
             true => Scalar::Float(0.0),
             false => Scalar::Int(0),
@@ -1249,7 +1249,15 @@ impl<'t> Builder<'_, 't, '_, '_> {
             _ => vec![so_far, x],
         };
         let less = self.push(Step::Call(Op::Less, less))?;
-        let better = self.push(Step::If(less, x, so_far))?;
+        let takes = match float {
+            true => {
+                let is_one = self.push(Step::Call(Op::Equal, vec![so_far, so_far]))?;
+                let is_none = self.push(Step::Call(Op::Not, vec![is_one]))?;
+                self.push(Step::Call(Op::Library(Head::Or), vec![less, is_none]))?
+            }
+            false => less,
+        };
+        let better = self.push(Step::If(takes, x, so_far))?;
         let next = self.push(Step::If(any, better, x))?;
         self.set(&mut making, state, next, is_there)?;
         let holds = self.push(Step::Literal(Scalar::Bool(true)))?;

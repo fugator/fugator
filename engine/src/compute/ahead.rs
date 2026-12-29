@@ -568,7 +568,7 @@ impl Walk<'_, '_, '_> {
                         }
                         way => way?,
                     };
-                    if way.is_empty() {
+                    if way.is_empty() && way.given().is_empty() {
                         return Err(NO_KERNEL);
                     }
                     let others = way.others_in();

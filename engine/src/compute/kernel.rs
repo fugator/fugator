@@ -1312,6 +1312,10 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         if self.is_of_the_time_alone(node) {
             return self.of_the_time(node).map(Some);
         }
+        if walk.typed.uncovered.contains(&node) {
+            // It has no value where no branch fits, and no step says that.
+            return Err(NO_KERNEL);
+        }
         if self.fed.is_some() {
             self.can_be_in_a_sample(at)?;
         }

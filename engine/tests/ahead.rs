@@ -127,6 +127,10 @@ const BODIES: &[&str] = &[
     "(sum (range (+ 90 (mod n 7)) :max 200))",
     "(sum (for-each [k (range 100)] (* (float k) (sin (float (+ k n))))))",
     "(max-of (filter (range 100) (fn [k] (= 0 (mod (+ k n) 7)))) :else 3)",
+    // COLL-77: a number that is not one among the others, first, last and between them.
+    "(max-of (for-each [k (range 100)] (/ (float (mod (+ k n) 50)) 0.0)) :else 3.0)",
+    "(min-of (for-each [k (range 100)] (if (= (mod k 9) (mod n 9)) (/ 0.0 0.0) (sin (float k)))) :else 3.0)",
+    "(max-of (for-each [k (range 100)] (/ 0.0 (float (mod (+ k n) 2)))) :else 3.0)",
     // Of what only some rounds need, or only some ticks.
     "(if (> x 0.0) (iterate n 100 (fn [a i] (if (= i 50) (+ a (/ n 2)) (mod (* a 3) 101)))) 5)",
     "(let [m (count-by 3)] (iterate n 100 (fn [a i] (if (= i (* 3 n)) (+ a m) (mod (* a 3) 101)))))",
@@ -139,6 +143,33 @@ const BODIES: &[&str] = &[
 fn a_tick_that_is_computed_ahead_gives_what_the_walk_gives() {
     for body in BODIES {
         let outcome = all_ways(&main_of(body), 40);
+        assert!(
+            matches!(outcome, Outcome::Values { .. }),
+            "{body}: {outcome:?}"
+        );
+    }
+}
+
+/// MATCH-06, FADE-12: a case without a branch gives no value in the ticks in which it comes, and all else goes on.
+#[test]
+fn a_case_without_a_branch_has_no_value() {
+    let bodies = [
+        "(match (if (> n 3) (Some n) (None)) ((None) 0))",
+        "[(match look ((Bright) 1) ((Dark) 0)) (count-up)]",
+        "(+ (count-up) (match look ((Bright) 1) ((Dark) 0)))",
+        "(let [m (+ (prev m 0) (match look ((Bright) 1) ((Dark) 0)))] m)",
+        "(xfade look ((Bright) 1.0) ((Dark) 0.0))",
+        "(fold 0 (range 100) (fn [a i] (match (if (= (+ i n) 105) look (Dark)) ((Bright) a) ((Dark) (+ a 1)))))",
+        "(for-each [i (range 2000)] (match (if (> i n) (Dark) look) ((Bright) 1) ((Dark) 0)))",
+    ];
+    for body in bodies {
+        let text = format!(
+            "(defenum Look (Bright) (Dark) (Dim))\n{DEFOPS}{}",
+            top(&format!(
+                "(let [look (if (= n 7) (Dim) (if (> n 3) (Bright) (Dark)))] {body})"
+            ))
+        );
+        let outcome = all_ways(&text, 12);
         assert!(
             matches!(outcome, Outcome::Values { .. }),
             "{body}: {outcome:?}"
