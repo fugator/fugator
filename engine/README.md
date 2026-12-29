@@ -1680,7 +1680,8 @@ wires and places as data. Without it the page goes to standard output.
 - It says which part of an open score lies at a point, such as a Key or the end of a Clip, where that comes to stand
   when a hand moves it, and what of the text that changes (`src/graph/slide.rs`): the numbers of its time, with those
   of its end where that goes along, and the value of a Key where that is a number. No Key and no Clip passes another
-  one of its track (LINE-06), also none that is not finished yet, and no loop another loop (LINE-25). Where the
+  one of its track (LINE-06), also none that is not finished yet, and no loop another loop (LINE-25). Where whoever shows
+  it wants that, it gets the time of something else near the hand instead of one in steps (`src/graph/snap.rs`). Where the
   beginning of a Clip moves alone, `:from` goes along, so that the source stands where it stood at each time (LINE-16),
   but not for an `Image`, in which no time goes on; how a Clip comes and goes is a part of its own, and so is the way
   to a Key, which turns from one curve to the next (LINE-13). `src/graph/put.rs` puts something new there, a Key, a

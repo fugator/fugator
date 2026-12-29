@@ -5,6 +5,7 @@ use fugator::graph::Graph;
 use fugator::graph::put::New;
 use fugator::graph::slide::{Goal, Part};
 use fugator::graph::timeline::Stretch;
+use fugator::play::Head;
 
 use super::{Brush, Drawn, point};
 
@@ -60,9 +61,15 @@ pub(super) fn movable_at(drawn: &Drawn, at: Pos2, scale: f32) -> Option<Of> {
 }
 
 /// What two clicks put into a score here, with its node.
-pub(super) fn free_at(drawn: &Drawn, at: Pos2, scale: f32) -> Option<(usize, New)> {
+pub(super) fn free_at(drawn: &Drawn, at: Pos2, sight: Sight) -> Option<(usize, New)> {
     let seen = &drawn.layout.seen;
-    drawn.graph.free_at(seen, point(at), fine(scale))
+    drawn.graph.free_at(seen, point(at), sight)
+}
+
+/// Whether one sees a score in which something can snap.
+pub(super) fn is_open(drawn: &Drawn) -> bool {
+    let is_open = |node: usize| drawn.layout.seen.score(node).is_some();
+    (0..drawn.graph.nodes.len()).any(is_open)
 }
 
 /// The node in whose score a click here puts a new track.
@@ -75,8 +82,12 @@ pub(super) fn scale_at(drawn: &Drawn, at: Pos2) -> Option<usize> {
     drawn.graph.scale_at(&drawn.layout.seen, point(at))
 }
 
+/// How much of the sheet a point of the window is, and the playheads to which a part in the hand snaps; none where it snaps
+/// to nothing at all.
+pub(super) type Sight<'a> = (f64, Option<&'a [Head]>);
+
 /// How much of the sheet a point of the window is, where it is shown so large.
-fn fine(scale: f32) -> f64 {
+pub(super) fn fine(scale: f32) -> f64 {
     1.0 / f64::from(scale)
 }
 
@@ -116,10 +127,10 @@ impl Slides {
         }
     }
 
-    /// The hand is there now, on a sheet that is shown so large.
-    pub fn goes_to(&mut self, drawn: &Drawn, at: Pos2, scale: f32) {
+    /// The hand is there now.
+    pub fn goes_to(&mut self, drawn: &Drawn, at: Pos2, sight: Sight) {
         let (seen, way) = (&drawn.layout.seen, (point(self.from), point(at)));
-        self.goal = drawn.graph.slides_to(seen, self.of, way, fine(scale));
+        self.goal = drawn.graph.slides_to(seen, self.of, way, sight);
     }
 
     /// Where it stands once one lets it go; none where that is where it stood.
@@ -145,10 +156,10 @@ impl Spans {
         Spans { node, from, is }
     }
 
-    /// The hand is there now, on a sheet that is shown so large.
-    pub fn goes_to(&mut self, drawn: &Drawn, at: Pos2, scale: f32) {
+    /// The hand is there now.
+    pub fn goes_to(&mut self, drawn: &Drawn, at: Pos2, sight: Sight) {
         let (seen, way) = (&drawn.layout.seen, (point(self.from), point(at)));
-        self.is = drawn.graph.spans(seen, self.node, way, fine(scale));
+        self.is = drawn.graph.spans(seen, self.node, way, sight);
     }
 
     pub fn draws(&self, drawn: &Drawn, brush: &Brush) {

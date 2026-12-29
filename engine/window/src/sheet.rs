@@ -34,7 +34,7 @@ use fugator::graph::{
     self, End, Faults, Graph, Kind, Layout, Opened, Places, Point, live, of_text, rename, same,
     wrong,
 };
-use fugator::play::Seen;
+use fugator::play::{Head, Seen};
 use fugator::project::Project;
 use fugator::read::in_a_line;
 use fugator::{Program, Size};
@@ -69,6 +69,10 @@ const ANOTHER_END: &str = "the gesture before has changed what this wire would j
 /// Why two clicks on a wire open no list.
 const THROUGH: &str =
     "a node goes neither into a wire that leads through an edge nor into one of a prev";
+
+/// What the button for it does.
+const SNAPS: &str = "what one moves in a score snaps to what stands beside it: markers, loops, Keys, Clips, \
+    a playhead that stands still; Shift does the other one of the two";
 
 /// How wide a letter is at least that is drawn at all, in points.
 const LEGIBLE: f32 = 2.0;
@@ -122,6 +126,10 @@ pub struct Sheet {
     slides: Option<Slides>,
     /// The loop that one draws on the scale of a score.
     spans: Option<Spans>,
+    /// Whether parts go past what stands beside them, and snap to it only with Shift.
+    is_loose: bool,
+    /// The playheads that stand still.
+    still: Vec<Head>,
     /// The part that the last gesture has put in, by the node before that gesture.
     put_in: Option<score::Of>,
     /// The gesture behind which the graph is not laid out yet.
@@ -258,6 +266,8 @@ enum Asked {
     Before,
     /// The part of a score that is chosen is to go.
     Gone,
+    /// Parts of a score are to snap, or no longer.
+    Snap,
 }
 
 /// The node that a gesture has put into the text. What a wire comes from can get its first name with this gesture, too. A
@@ -588,7 +598,7 @@ impl Sheet {
         (self.kept.places, self.kept.problem) = (places, problem);
         self.before.clear();
         self.open.clear();
-        self.seen = Arc::default();
+        self.runs(Seen::default());
         self.written.begins(project);
         self.is_another();
     }
@@ -597,7 +607,7 @@ impl Sheet {
     /// shown already, or one on whose heels another one follows. As long as its graph is not laid out, one sees the one
     /// before.
     pub fn has(&mut self, project: Project) {
-        self.seen = Arc::default();
+        self.runs(Seen::default());
         if self.written.performs(project) == Comes::Another {
             // Nothing in the text is as those gestures have left it.
             self.before.retain(|of| of.text.is_none());
@@ -614,7 +624,11 @@ impl Sheet {
 
     /// This is to be seen now of the program that performs.
     pub fn runs(&mut self, seen: impl Into<Arc<Seen>>) {
-        self.seen = seen.into();
+        let seen = seen.into();
+        let heads = seen.heads.iter();
+        let is_still = |of: &&Head| self.seen.heads.contains(of);
+        self.still = heads.filter(is_still).cloned().collect();
+        self.seen = seen;
     }
 
     fn lays_out(&mut self) {
@@ -1137,6 +1151,13 @@ impl Sheet {
                 if !self.before.is_empty() && ui.small_button("undo").clicked() {
                     asked = Some(Asked::Before);
                 }
+                if drawn.is_some_and(score::is_open) {
+                    let snap = egui::Button::selectable(!self.is_loose, "snap").small();
+                    let snap = ui.add(snap).on_hover_text(SNAPS);
+                    if snap.clicked() {
+                        asked = Some(Asked::Snap);
+                    }
+                }
                 // The key for it is that of the program where this has a `Keyboard`.
                 if self.part.is_some() && ui.small_button("delete").clicked() {
                     asked = Some(Asked::Gone);
@@ -1246,6 +1267,11 @@ impl Sheet {
         let is_primary = hand.dragged_by(PointerButton::Primary);
         // A gesture begins where the graph is that of the text.
         let is_ready = drawn.version == self.written.version();
+        // The bytes that the engine names are those of the text that performs.
+        let performs = is_ready && self.written.plays();
+        let heads = if performs { &self.still[..] } else { &[] };
+        let snaps = self.is_loose == ui.input(|input| input.modifiers.shift);
+        let snaps = snaps.then_some(heads);
         let near = reach(before.scale);
         // Where one lets go of something, not where the hand is when the frame comes.
         let released = ui.input(|input| {
@@ -1325,6 +1351,7 @@ impl Sheet {
             self.fits = Fits::Moved(view);
         }
         self.view = Some(view);
+        let sight = (score::fine(view.scale), snaps);
         let at = released.or(hand.interact_pointer_pos());
         let clicked = at.filter(|_| hand.clicked());
         let mut puts_in = None;
@@ -1339,7 +1366,7 @@ impl Sheet {
             let is_twice = hand.double_clicked() && is_ready;
             let goes_on = self.part.and_then(|of| score::goes_on(drawn, of));
             if is_twice && (self.part.is_none() || goes_on == Some(true)) {
-                puts_in = score::free_at(drawn, on_the_sheet(view, at), view.scale);
+                puts_in = score::free_at(drawn, on_the_sheet(view, at), sight);
             } else if is_twice && goes_on == Some(false) {
                 self.refused = Some(score::NO_ROOM.to_string());
             }
@@ -1384,10 +1411,10 @@ impl Sheet {
         if let (Some(slides), Some(at)) = (&mut self.slides, at)
             && !slides.is_let_go
         {
-            slides.goes_to(drawn, on_the_sheet(view, at), view.scale);
+            slides.goes_to(drawn, on_the_sheet(view, at), sight);
         }
         if let (Some(spans), Some(at)) = (&mut self.spans, at) {
-            spans.goes_to(drawn, on_the_sheet(view, at), view.scale);
+            spans.goes_to(drawn, on_the_sheet(view, at), sight);
         }
         let is_over_a_head = |at: Pos2| drawn.head_at(on_the_sheet(view, at)).is_some();
         let is_over_an_opener = |at: Pos2| drawn.opener_at(on_the_sheet(view, at)).is_some();
@@ -1426,7 +1453,7 @@ impl Sheet {
             off: self.drags.as_ref().and_then(|of| of.loose.off),
         };
         brush.draws(drawn, self.held.as_ref(), &stands_out);
-        if is_ready && self.written.plays() {
+        if performs {
             let layout = self.held.as_ref().map(|of| &of.layout);
             let marks = live(
                 &drawn.graph,
@@ -1473,6 +1500,7 @@ impl Sheet {
         match asked {
             Some(Asked::ByItself) => self.puts(Places::default(), None),
             Some(Asked::Before) => self.takes_back(),
+            Some(Asked::Snap) => self.is_loose = !self.is_loose,
             Some(Asked::Gone) => {
                 self.takes_out();
                 ui.ctx().request_repaint();
