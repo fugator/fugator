@@ -1055,7 +1055,8 @@ A version that cannot take the place of the one that plays changes nothing of th
   so a module of the same name in the folder of the show hides the one in `my-nodes`, and that hides the one in `nodes`,
   also while it is broken: then its errors are reported, and no other module comes instead. A file there that no `use`
   reaches stops no program, whatever is in it. When one of them is saved, a program that plays goes on as the new version,
-  as with its other files.
+  as with its other files. Where a file of the program is gone or empty, as while it is saved, the version that plays goes
+  on for a second, before another module of its name may come instead.
 - `--size` is the size of reference of `main` (RASTER-16). Without it a program is computed as one of
   which nobody names a size.
 - The picture of a tick is what the output shows to which the program gives one with `output`, `main` or one

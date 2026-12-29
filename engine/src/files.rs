@@ -18,9 +18,8 @@ pub const SHELVES: [&str; 2] = ["my-nodes", "nodes"];
 /// Where the modules lie that every show finds: beside the program that runs, or beside its folder where only there is
 /// one of these folders, as the commands have a folder of their own. They need not be there.
 pub fn shelves() -> Vec<PathBuf> {
-    let itself = std::env::current_exe().and_then(|of| of.canonicalize());
-    let itself = itself.unwrap_or_default();
-    shelves_beside(&itself)
+    let itself = std::env::current_exe();
+    itself.map_or(Vec::new(), |of| shelves_beside(&of))
 }
 
 /// The [`shelves`] of a program in this file.
@@ -54,7 +53,7 @@ pub fn gathered(
 }
 
 /// The program as [`gathered`] reads it, with these folders as its shelves ([`Project::with_shelves`]). One that is not
-/// there holds nothing.
+/// there or cannot be read holds nothing.
 pub fn gathered_with(
     root: Root,
     others: &[PathBuf],
@@ -88,7 +87,7 @@ pub fn gathered_with(
     }
     let mut on_shelves = Vec::new();
     for shelf in shelves.iter().filter(|of| of.is_dir()) {
-        let files = files_of(std::slice::from_ref(shelf), record)?;
+        let files = files_of(std::slice::from_ref(shelf), record).unwrap_or_default();
         let files = files.into_iter().filter(|path| is_new(path));
         on_shelves.push(files.map(|path| shelved(&path, within)).collect());
     }
@@ -160,18 +159,24 @@ fn file(path: &Path, within: Option<&Path>) -> Result<File, String> {
     of.problem.map_or(Ok(of.file), Err)
 }
 
+/// Why a file is no text of Fuga.
+const NO_TEXT: &str = "stream did not contain valid UTF-8";
+
 /// A file with what can be read of it, and why that is not all of it.
 fn shelved(path: &Path, within: Option<&Path>) -> Shelved {
     let name = within.and_then(|within| path.strip_prefix(within).ok());
     let name = name.unwrap_or(path);
-    let (text, problem) = match std::fs::read_to_string(path) {
-        Ok(text) => (text, None),
-        Err(e) => {
-            // The name of a module is to be read also where a letter beside it is not.
-            let bytes = std::fs::read(path).unwrap_or_default();
-            let text = String::from_utf8_lossy(&bytes).into_owned();
-            (text, Some(told(name, &e)))
+    // It is read once, as what is no file, such as a pipe, gives its text only once.
+    let read = std::fs::read(path).map(String::from_utf8);
+    let (text, problem) = match read {
+        Ok(Ok(text)) => (text, None),
+        Ok(Err(e)) => {
+            // The name of a module is to be read also where a letter beside it is not, or where each has two bytes.
+            let text = String::from_utf8_lossy(e.as_bytes()).replace('\0', "");
+            let problem = io::Error::new(io::ErrorKind::InvalidData, NO_TEXT);
+            (text, Some(told(name, &problem)))
         }
+        Err(e) => (String::new(), Some(told(name, &e))),
     };
     let name = name.display().to_string();
     Shelved {
@@ -193,6 +198,9 @@ pub struct Watched {
     /// How many looks to come still read them, although they look the same: a file can change twice
     /// within what a clock tells apart.
     settles: u32,
+    /// The files of the last program that could be read, and for how many looks one of them is gone or empty.
+    reached: Vec<PathBuf>,
+    lacks: u32,
     /// What was read last, or why it could not be.
     last: Result<Project, String>,
 }
@@ -206,6 +214,9 @@ impl Watched {
     pub const PAUSE: Duration = Duration::from_millis(50);
     /// How many looks behind a change read the files.
     const SETTLES: u32 = 40;
+    /// For how many looks it waits for a file that is gone or empty. Whoever saves a file may take it away or empty it
+    /// before, and until it is there again no other module of its name may come instead.
+    const LACKS: u32 = 20;
 
     /// The program as [`gathered`] reads it from these files and folders, as it performs
     /// ([`Project::performing`]), and what looks at them from then on; its `record` is none of them.
@@ -231,11 +242,14 @@ impl Watched {
             record: record.map(Path::to_path_buf),
             looks: Vec::new(),
             settles: Watched::SETTLES,
+            reached: Vec::new(),
+            lacks: 0,
             last: Err(String::new()),
         };
         // Before they are read, so that a change behind that is seen.
         watched.looks = watched.looks();
         let project = watched.read()?;
+        watched.reaches(&project);
         watched.last = Ok(project.clone());
         Ok((project, watched))
     }
@@ -245,6 +259,27 @@ impl Watched {
         let record = self.record.as_deref();
         let project = gathered_with(root, &self.others, &self.shelves, record, None);
         project.map(Project::performing)
+    }
+
+    /// Remembers the files of this program.
+    fn reaches(&mut self, project: &Project) {
+        let files = project.files().map(|of| PathBuf::from(&of.name));
+        self.reached = files.skip(1).collect();
+    }
+
+    /// The first module of the last program whose file is there and has nothing in it, or cannot be read.
+    fn hollow(&self) -> Option<&PathBuf> {
+        let is_hollow = |path: &&PathBuf| {
+            let text = std::fs::read(path).unwrap_or_default();
+            path.is_file() && text.trim_ascii().is_empty()
+        };
+        self.reached.iter().find(is_hollow)
+    }
+
+    /// Whether this program has a module that the last one did not have.
+    fn has_another(&self, project: &Project) -> bool {
+        let mut files = project.files().skip(1);
+        files.any(|of| !self.reached.iter().any(|path| path == Path::new(&of.name)))
     }
 
     fn looks(&self) -> Vec<Look> {
@@ -276,11 +311,26 @@ impl Watched {
             return None;
         }
         self.settles = self.settles.checked_sub(1)?;
+        let hollow = self.hollow().map(|of| of.display().to_string());
+        let is_whole = hollow.is_none() && self.reached.iter().all(|of| of.is_file());
+        self.lacks = if is_whole { 0 } else { self.lacks + 1 };
+        if (1..Watched::LACKS).contains(&self.lacks) {
+            return None;
+        }
         let read = self.read();
+        let read = match hollow {
+            Some(file) if read.as_ref().is_ok_and(|of| self.has_another(of)) => {
+                Err(format!("{file}: {NOTHING_IN_IT}"))
+            }
+            _ => read,
+        };
         if read == self.last || self.has_changed() {
             return None;
         }
         self.last.clone_from(&read);
+        if let Ok(project) = &read {
+            self.reaches(project);
+        }
         // Whoever writes a file often empties it first.
         let is_empty = |project: &Project| project.program().text.trim().is_empty();
         Some(match read {

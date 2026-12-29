@@ -6,11 +6,10 @@ in der Datei steht ein Name, darunter stehen die Nodes, zum Beispiel in farben.f
     ; Farben für meine Shows
     (module meine.farben)
 
-    ; macht ein Bild wärmer, um 0 bis 1
+    ; macht ein Bild wärmer. um: 0 ändert nichts, 1 ist viel
     (defop warm [(bild (Texture Color)) (um Float)] -> (Texture Color)
       (generate (size-of bild) (fn [p]
-        (let [c (sample bild p.uv)]
-          (rgba (* c.r (+ 1.0 um)) c.g (* c.b (- 1.0 um)) c.a)))))
+        (* (texel bild p.px) (rgb (+ 1.0 um) 1.0 (max 0.0 (- 1.0 um)))))))
 
 In der Show steht dann oben (use meine.farben), und „warm“ ist dort ein Node wie jeder andere. Wird die Datei
 gespeichert, läuft jede Show, die sie benutzt, mit dem neuen Stand weiter.
