@@ -1437,6 +1437,8 @@ impl Walk<'_, '_, '_> {
             return Ok(None);
         }
         self.bring_back(way, &row, sent.ends.len() as u64)?;
+        #[cfg(test)]
+        tests::AT_ONCE.set(tests::AT_ONCE.get() + sent.ends.len());
         Ok(Some(sent))
     }
 
@@ -1700,5 +1702,71 @@ impl Way {
             go(&self.behind, &mut row);
         }
         (sent, row)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use fugator::kernel::Blocks;
+    use fugator::{Outcome, Program, Recording, run_in_blocks};
+
+    thread_local! {
+        /// How many samples a kernel has computed on this thread.
+        pub(super) static AT_ONCE: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// ISLAND-33: what was sent before a swap arrives by the times of the version before. Once it has, the samples are
+    /// computed at once again, whatever still lies there of it.
+    #[test]
+    fn after_a_swap_the_samples_are_computed_at_once_again() {
+        let slow = "(defisland slow :tick 30 :out [(w Float :init 0.5)]
+                      (let [c (+ (prev c 0.0) 0.37)] (send (fract c) -> w)))";
+        let (ticks, swap) = (16, 6);
+        for (sender, reads, main) in [
+            ("", "0.5", "K"),
+            (
+                "(Control g :default 0.5 :range [0 1])",
+                "(port show g)",
+                "K",
+            ),
+            (slow, "(port slow w)", "K"),
+            // `main` has sent a value once, long before the swap.
+            (
+                "",
+                "(port main tap :init 0.0)",
+                "(let [q (+ (prev q 0) 1)] (do (when (= q 2) (send 1.0 -> tap)) K))",
+            ),
+            (
+                "",
+                "(float (count (port main tap :read :all)))",
+                "(let [q (+ (prev q 0) 1)] (do (when (= (mod q 4) 1) (send 1.0 -> tap)) K))",
+            ),
+        ] {
+            let version = |number: &str| {
+                let main = main.replace('K', number);
+                format!(
+                    "(AudioOut boxen)\n{sender}\n(defisland klang :tick 48000 :block 256
+                       (output boxen (let [y (+ (* 0.9 (prev y 0.0)) (* 0.1 {reads}))] y)))\n{main}"
+                )
+            };
+            let at_once = |text: &str| {
+                AT_ONCE.set(0);
+                let recording = Recording::of_block(text, ticks);
+                let outcome = run_in_blocks(&Program::new(text), &recording, Blocks::default());
+                assert!(
+                    matches!(outcome, Outcome::Values { .. }),
+                    "{text}: {outcome:?}"
+                );
+                AT_ONCE.get()
+            };
+            let (first, then) = (version("1.0"), version("2.0"));
+            let without = at_once(&first);
+            assert!(without > ticks * 700, "{first}: {without}");
+            let with = at_once(&format!("{first}\n;; === swap {swap}\n{then}"));
+            // Up to the end of its block the walk computes what a message from before the swap comes into.
+            assert!(with + 3 * 256 > without, "{then}: {with} of {without}");
+        }
     }
 }

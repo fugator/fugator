@@ -421,12 +421,11 @@ fn an_island_hears_the_same_with_a_kernel() {
             ..Blocks::default()
         };
         let outcome = play_in_blocks(&Program::new(text), blocks, &mut stage);
-        assert!(
-            matches!(outcome, Outcome::Values { .. }),
-            "{text} {outcome:?}"
-        );
+        let is_as_ever = matches!(outcome, Outcome::Values { .. }) || text.contains(":init");
+        assert!(is_as_ever, "{text} {outcome:?}");
         // Also what is not a number, or a zero with a sign, stands in it as it is.
-        (format!("{:?}", stage.samples), format!("{:?}", stage.ticks))
+        let (samples, ticks) = (&stage.samples, &stage.ticks);
+        (format!("{samples:?}"), format!("{ticks:?} {outcome:?}"))
     };
     let mono = [
         "audio",
@@ -439,9 +438,18 @@ fn an_island_hears_the_same_with_a_kernel() {
         "(+ audio (port mic audio))",
         "(if (ok? mic) audio 0.25)",
         "(- audio (prev audio 0.0))",
+        // Where it hears nothing the reader begins with a value of its own, which has to be silent (FILE-19).
+        "(port mic audio :init 0.0)",
+        "(port mic audio :init 0.3)",
+        "(port mic audio :init (port mic level))",
+        "(port mic audio :init (* 0.0 (port mic level)))",
+        "(let [n (+ (prev n 0.0) 0.001)] (port mic audio :init n))",
+        "(let [n (+ (prev n 0.0) 0.001)] (if (> n 1.2) (port mic audio :init 0.3) n))",
     ];
     let stereo = [
         "audio",
+        "(port mic audio :init (stereo 0.0 0.0))",
+        "(port mic audio :init (stereo 0.0 0.3))",
         "(stereo audio.right audio.left)",
         "(let [y (+ (* 0.9 (prev y 0.0)) (* 0.1 audio.left))] (stereo y audio.right))",
     ];
