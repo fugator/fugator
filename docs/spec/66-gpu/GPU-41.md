@@ -906,6 +906,43 @@ Eine Klammer ohne Namen am Kopf liest der Prüfer nicht (Kasten `values` in [[20
   (fold [] ((if true 1 2)) (fn [a x] x))))
 ```
 
+Haben zwei Operatoren einen Namen ([[TYPE-33]]), kann ein Aufruf den einen oder den anderen meinen. Bringt er dem ersten keine `Seq`, ist die Liste bei jeder Reparatur eine, die ihn behält; bringt er eine, kann sie passen:
+
+```fuga finding=E-GPU-04@3,E-NAME-02@4
+(defop mk [(xs (List Int))] -> (Volume Int)
+  (let [ys (if true xs (range 2))]
+    (generate (vox 2 1 1) (fn [p] (sum ys)))))
+(defop mk [(x Float)] -> Float x)
+(mk [5 6])
+```
+
+```fuga finding=E-NAME-02@4
+(defop mk [(xs (List Int))] -> (Volume Int)
+  (let [ys (if true xs (range 2))]
+    (generate (vox 2 1 1) (fn [p] (sum ys)))))
+(defop mk [(x Float)] -> Float x)
+(mk (range 2))
+```
+
+Ein zweiter Aufruf, der passt, ändert am ersten nichts:
+
+```fuga finding=E-GPU-04@3,E-NAME-02@4
+(defop mk [(xs (List Int))] -> (Volume Int)
+  (let [ys (if true xs (range 2))]
+    (generate (vox 2 1 1) (fn [p] (sum ys)))))
+(defop mk [(x Float)] -> Float x)
+(let [a (mk [5 6]) b (mk (range 2))] 1)
+```
+
+Was ein Ausgang von zwei Islands eines Namens gibt, zeigt ebenso erst die Reparatur:
+
+```fuga finding=E-NAME-02@2 size=2x1
+(defisland takt :tick 60 :out [(e (Events Int))] (send 1 -> e))
+(defisland takt :tick 120 :out [(e (Events Int))] (send 1 -> e))
+(let [xs (for-each [x (port takt e)] x)]
+  (generate (rel 1.0) (fn [p] (count xs))))
+```
+
 ## Modell
 
 ```python

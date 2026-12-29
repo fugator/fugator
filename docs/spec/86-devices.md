@@ -846,7 +846,7 @@ HOLDS['Audio'] = lambda value, args, holds: isinstance(value, Audio)
 
 def clocks_at(node, facts):
     """How each island ticks whose ticks reach this place (sample_clocked)."""
-    return {sample_clocked(name, facts) for name, places in islands_reaching(facts) if any(lies_in(node.path, p) for p in places)}
+    return {sample_clocked(head) for head, places in islands_reaching(facts) if any(lies_in(node.path, p) for p in places)}
 
 
 def sound_where(node, t):

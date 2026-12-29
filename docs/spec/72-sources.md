@@ -433,16 +433,15 @@ BUILDERS = {'list', 'vec2', 'vec3', 'rgb', 'rgba', 'Some', 'Ok', 'Err', 'pair', 
 def written_starts(facts):
     """The start values a program writes for what refuses a number that is not finite: of a prev and a readback, except in
     what only islands with :nan-guard false compute (ISLAND-43), and what counts like one (FINITE-18)."""
-    heads = island_heads(facts.top)
-    off = {name for name, head in heads.items() if takes_everything(head)}
-    places = {name: reached(paths, facts) for name, paths in island_bodies(facts.top, facts).items()} if off else {}
+    heads = [island_head(node) for node in facts.notes.get('islands', [])]
+    places = [(head is not None and takes_everything(head), reached(paths, facts)) for head, paths in island_bodies(facts.top, facts)] if any(map(takes_everything, heads)) else []
 
     def without_guard(place):
-        users = {name for name, inside in places.items() if any(lies_in(place, p) for p in inside)}
-        return bool(users) and users <= off
+        users = [off for off, inside in places if any(lies_in(place, p) for p in inside)]
+        return bool(users) and all(users)
     return ([p.start for p in facts.notes.get('prevs', []) if p.start is not None and not without_guard(p.place)]
             + reader_inits(facts)
-            + [e.get(':init') for head in heads.values() for side in (':in', ':out') for e in entries(head, side) if e.get(':init')]
+            + [e.get(':init') for head in heads for side in (':in', ':out') for e in entries(head, side) if e.get(':init')]
             + [value for kind, word in (('controls', ':default'), ('stored', ':else')) for node in facts.notes.get(kind, [])
                if (value := option(read_parts(node, 1)[1], word)) is not None])
 

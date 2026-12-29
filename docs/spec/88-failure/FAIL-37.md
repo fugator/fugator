@@ -959,6 +959,85 @@ Ein `smooth` hält, was es mischt ([[STATE-24]]); scheitert das Mischen, bekommt
 (lerp 1 2 0.5)
 ```
 
+Die zweite von zwei Islands desselben Namens hat ihre Ports wie die erste:
+
+```fuga finding=E-NAME-02@2,W-HINWEIS-30@2
+(defisland a :tick 60 :out [(n Int :init 0)] (send 1 -> n))
+(defisland a :tick 60 :out [(n Int :init (at! [1] 0))] (send 1 -> n))
+1
+```
+
+Welche Methode `doppelt` meint und welches `L`, zeigt erst die Reparatur ([[TYPE-33]]). Was dann scheitern kann und wie groß `a` ist, weiß noch niemand:
+
+```fuga finding=E-NAME-02@2
+(definterface Doppelt [t] (doppelt [(x t)] -> t))
+(definterface Zweifach [t] (doppelt [(x t)] -> Int))
+(send (doppelt (at! [1 2] 1)) -> e)
+```
+
+```fuga finding=E-NAME-02@2
+(defrecord L (n Int))
+(defenum L (A) (B))
+(let [l (L :n 1)
+      a (fill (pixels l.n 1) 1.0)
+      s (+ (prev s a) a)]
+  s)
+```
+
+```fuga finding=E-NAME-02@2
+(defop breite [] -> Int 1)
+(defop breite [] -> Int 2)
+(send (+ (fill (pixels (breite) 1) 1.0) (fill (pixels 2 1) 1.0)) -> r)
+```
+
+Zwei Größen, in denen der Name nicht steht, zeigt der Text wie sonst:
+
+```fuga finding=E-NAME-02@2,W-HINWEIS-30@5
+(defop breite [] -> Int 1)
+(defop breite [] -> Int 2)
+(let [i (+ (prev i 0) 1)]
+  (send (breite) -> b)
+  (send (+ (fill (pixels i 1) 1.0) (fill (pixels 2 1) 1.0)) -> r))
+```
+
+Ruft noch niemand den Operator, zeigt der Text nicht, wie groß `src` ist:
+
+```fuga finding=W-HINWEIS-30@2 value=1
+(defop nachleuchten [(src (Texture Float))] -> (Texture Float)
+  (let [x (max src (* 0.5 (prev x (fill (size-of src) 0.0))))]
+    x))
+1
+```
+
+Welches `nachleuchten` ein Aufruf meint, zeigt erst die Reparatur ([[TYPE-33]]):
+
+```fuga finding=E-NAME-02@4 size=2x1
+(defop nachleuchten [(src (Texture Float))] -> (Texture Float)
+  (let [x (max src (* 0.5 (prev x (fill (size-of src) 0.0))))]
+    x))
+(defop nachleuchten [] -> Int 1)
+(nachleuchten (fill (rel 1.0) 1.0))
+```
+
+Zeigt der einzige Aufruf zwei Größen, die nicht gleich sind, bleibt der Hinweis bei jeder Reparatur, die dieses `nl` behält:
+
+```fuga finding=W-HINWEIS-30@2,E-NAME-02@3
+(defop nl [(a (Texture Float)) (b (Texture Float))] -> (Texture Float)
+  (let [x (max a (prev x b))] x))
+(defop nl [] -> Int 1)
+(nl (fill (pixels 3 1) 1.0) (fill (pixels 2 1) 1.0))
+```
+
+Ebenso zeigt erst die Reparatur, ob ein Aufruf eine Methode meint. Ihr `prev` ist dort in jedem Fall ein Fehler ([[PURE-22]]):
+
+```fuga finding=E-FREI-01@3,E-NAME-02@4
+(definterface N [t] (nl [(r t)] -> (Texture Float)))
+(defrecord R (t (Texture Float)))
+(instance N R (nl [r] (let [x (max r.t (prev x (fill (size-of r.t) 0.0)))] x)))
+(defop nl [] -> Int 1)
+(nl (R :t (fill (pixels 3 1) 1.0)))
+```
+
 ## Modell
 
 ```python
