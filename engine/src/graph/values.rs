@@ -32,7 +32,7 @@ const STAYS: Duration = Duration::from_secs(1);
 
 /// How many characters a line has that says more, and how many of them there are.
 const LONGEST_LINE: usize = 56;
-const LINES: usize = 14;
+const LINES: usize = 20;
 
 /// What is said of an expression, and how it is meant.
 #[derive(Clone, Debug, PartialEq)]
@@ -148,7 +148,7 @@ fn room(graph: &Graph, layout: &Layout, node: usize, place: &Rect) -> f64 {
 fn gives_events(of: &Looked) -> bool {
     match &of.gives {
         Some(gives) => matches!(gives, Glance::Many(Many::Events, ..)),
-        None => of.came.is_some(),
+        None => matches!(of.came, Some((Glance::Many(..), _))),
     }
 }
 
@@ -203,7 +203,15 @@ pub fn in_a_word(of: &Looked, longest: usize) -> Said {
     };
     // Most of them are false most of the time.
     if is_the_only_one && *gives == Glance::Value(Value::Bool(false)) {
-        return quiet("false");
+        // Or it was true a moment ago, between two looks.
+        return match of.came {
+            Some((_, ago)) if ago < STAYS => Said {
+                text: "true".to_string(),
+                letters: look::of_an_event(ago),
+                field: None,
+            },
+            _ => quiet("false"),
+        };
     }
     let field = match gives {
         Glance::Colour(of) => Some(on_a_screen(*of)),
@@ -286,6 +294,9 @@ pub fn in_lines(of: &Looked) -> Vec<Said> {
     } else if of.rests.is_some_and(|rests| rests >= STAYS) && of.gives.is_some() {
         put("it gave last:".to_string(), quiet);
     }
+    if let Some((Glance::Value(Value::Bool(true)), ago)) = &of.came {
+        put(format!("true {} ago", spoken(*ago)), quiet);
+    }
     let gives = match &of.came {
         _ if !gives_events(of) => of.gives.as_ref(),
         Some((came, ago)) => {
@@ -300,7 +311,15 @@ pub fn in_lines(of: &Looked) -> Vec<Said> {
     for text in gives.map(lines_of).unwrap_or_default() {
         put(text, value);
     }
-    out.truncate(LINES);
+    if out.len() > LINES {
+        let more = out.len() + 1 - LINES;
+        out.truncate(LINES - 1);
+        out.push(Said {
+            text: format!("and {more} lines more"),
+            letters: quiet,
+            field: None,
+        });
+    }
     out
 }
 

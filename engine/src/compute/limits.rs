@@ -87,7 +87,8 @@ impl Walk<'_, '_, '_> {
             before: self.counts_not(),
             instances: self.frames.len(),
             places: self.places,
-            texels: self.texels.get(),
+            // What has no limit of its own here begins anew: it was computed in one tick before.
+            texels: self.texels.replace(0),
         }
     }
 

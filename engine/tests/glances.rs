@@ -598,3 +598,132 @@ fn a_word_says_that_there_may_be_more() {
         "{lines:?}"
     );
 }
+
+/// What is not computed in each tick is met by some looks and by others not, or by none of them: it says what it gave last
+/// all the same, and does not rest longer than it does (EVERY-01).
+#[test]
+fn what_runs_between_the_looks_is_not_off() {
+    for every in [5, 6, 12] {
+        for phase in 0..every {
+            let is_due = format!("(= (mod n {every}) {phase})");
+            let slow = format!("(every-when {is_due} (+ (* n 5) 1))");
+            let branch = format!("(if {is_due} (+ (* n 5) 1) 0)");
+            for part in [slow, branch] {
+                let text = format!("(let [n (+ (prev n 0) 1) part {part}] (+ n part))");
+                for (tick, of) in looks_at(&plays(&text, Some(Mode::Develop)), &text, "(* n 5)") {
+                    if tick < 30 {
+                        // Until then a look has found out that it is not met.
+                        continue;
+                    }
+                    let n = tick + 1;
+                    let ago = (n + every - phase) % every;
+                    let last = i32::try_from(5 * (n - ago)).expect("it is small");
+                    let gives = Some(Glance::Value(Value::Int(last)));
+                    assert_eq!(of.gives, gives, "{tick}: {of:?} in {text}");
+                    let rests = of.rests.map_or(0.0, |rests| rests.as_secs_f64());
+                    let since = ago as f64 / 60.0;
+                    assert!((rests - since).abs() < 0.01, "{tick}: {of:?} in {text}");
+                }
+            }
+        }
+    }
+}
+
+/// A `Bool` that is true only between two looks is false now, and says beside that when it was true.
+#[test]
+fn what_was_true_for_a_moment_is_false_now() {
+    let text = "(let [n (+ (prev n 0) 1) d (= (mod n 6) 3)] (if d 1 2))";
+    let seen = plays(text, Some(Mode::Develop));
+    let mut found = 0;
+    for (tick, of) in looks_at(&seen, text, "(= (mod n 6) 3)") {
+        let ago = (tick + 1 + 6 - 3) % 6;
+        assert_eq!(of.gives, Some(Glance::Value(Value::Bool(ago == 0))));
+        if let (Some((came, since)), true) = (&of.came, ago > 0) {
+            assert_eq!(*came, Glance::Value(Value::Bool(true)));
+            assert!((since.as_secs_f64() - ago as f64 / 60.0).abs() < 0.01);
+            assert!(graph::in_a_word(of, 10).text == "true");
+            found += 1;
+        }
+    }
+    assert!(found > 4, "{found}");
+}
+
+/// A function is called also where the text has only a name for it: in what is not computed for a look it may run, too.
+#[test]
+fn a_function_may_run_where_nobody_knows() {
+    // What has texels is not computed for a look.
+    let texels = "(count [(generate (vox 2 2 1) (fn [p] (< p.px.x i)))])";
+    let ways = [
+        ("", "(f i)"),
+        ("g f", "(g i)"),
+        ("h (fn [k] (+ 1 (f k)))", "(h i)"),
+        ("h (fn [g k] (+ 1 (g k)))", "(h f i)"),
+        ("h (fn [g k] (g k)) j h", "(j f i)"),
+    ];
+    for (names, call) in ways {
+        let text = format!(
+            "(let [n (+ (prev n 0) 1) f (fn [x] (mod (* x 7) 1000)) {names}
+                   a (fold 0 (range 3) (fn [s i] (+ s {call} {texels})))
+                   b (f n)]
+               (+ a b))"
+        );
+        for (mode, from) in [(Mode::Develop, 17), (Mode::Rehearsal, 9), (Mode::Show, 24)] {
+            let seen = plays_from(&text, Some(mode), from);
+            for (tick, of) in looks_at(&seen, &text, "(* x 7)") {
+                assert!(of.more, "{mode:?} {tick}: {of:?} in {text}");
+            }
+        }
+        // From the first tick on all of them are known.
+        let seen = plays(&text, Some(Mode::Develop));
+        for (tick, of) in looks_at(&seen, &text, "(* x 7)") {
+            assert!(!of.more, "{tick}: {of:?} in {text}");
+        }
+    }
+}
+
+/// What has too many lines says how many more there are.
+#[test]
+fn no_line_goes_without_a_word() {
+    let field = |k: i32| (format!("f{k}"), Glance::Value(Value::Int(k)));
+    let looked = Looked {
+        at: 0..1,
+        places: 1,
+        more: false,
+        gives: Some(Glance::Record(
+            "Many".into(),
+            (0..16).map(field).collect(),
+            4,
+        )),
+        range: None,
+        lacks: None,
+        rests: None,
+        came: None,
+    };
+    let lines = graph::in_lines(&looked);
+    let last = &lines.last().expect("some").text;
+    let seen = lines.iter().filter(|line| line.text.starts_with('f'));
+    assert_eq!(*last, format!("and {} more", 20 - seen.count()));
+}
+
+/// To find out whether something stands takes a value in some places only: the others are still there.
+#[test]
+fn what_is_looked_up_in_one_place_stands_in_the_others() {
+    let text = "(let [n (+ (prev n 0) 1) late (if (< n 44) 2 4) same (min n 3)]
+                  (sum (for-each [x (range same)] (count (filter (range (mod late 5)) (fn [y] (< y n)))))))";
+    let seen = plays(text, Some(Mode::Develop));
+    for (tick, of) in looks_at(&seen, text, "(mod late 5)") {
+        assert_eq!(
+            (of.places, of.more),
+            (3.min(tick + 1), false),
+            "{tick}: {of:?}"
+        );
+        let begins = text.find("late 5").expect("it is there");
+        let (_, all) = seen.anew().find(|(k, _)| *k == tick).expect("a look");
+        let late = all.iter().find(|of| of.at == (begins..begins + 4));
+        assert_eq!(
+            late.map(|of| of.places),
+            Some(of.places),
+            "{tick}: {late:?}"
+        );
+    }
+}

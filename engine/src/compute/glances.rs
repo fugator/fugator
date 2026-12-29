@@ -1,12 +1,13 @@
 //! What the expressions give, for whoever looks into the program ([`crate::glance`]).
 //!
-//! Some ticks are looked at, about ten in a second. Of such a tick it takes what each expression gave, by the call in which it
-//! lies: an account. In between it only keeps what else would be missed, events and what was true for a moment.
+//! Some ticks are looked at, about ten in a second. Of such a tick it takes what each expression gave, by the call in which
+//! it lies: an account. In between it keeps what else would be missed: events, a `Bool` that was true, and what the
+//! expressions give that a look has not met of late, as they are not computed in each tick ([`WANTED`]).
 //!
 //! A look changes nothing. While someone works on the program, the tick that is looked at computes operators one by one that
 //! else are one formula ([`super::formula`]), which gives the same bits and counts the same. Whatever else is computed for a
 //! look, which is what stands ([`super::stands`]), counts towards no limit, and there is no more of it in a tick than
-//! [`A_LOOK`]. In a show nothing is computed for a look.
+//! [`A_LOOK`], and nothing that a kernel computes or that has texels. In a show nothing is computed for a look.
 //!
 //! What stands is as it was when it was computed, and so is all that lies in it. So the account of an expression in it holds
 //! as long as it stands, if a tick was looked at that computed the whole of it ([`Content`]). Where that is not so, nobody
@@ -14,7 +15,9 @@
 //!
 //! The accounts are no state of the program: nothing but the look reads them.
 
+use std::cell::OnceCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::ops::Range;
 use std::rc::{Rc, Weak};
 
 use super::Walk;
@@ -22,6 +25,7 @@ use super::cells::{Key, Quick};
 use super::instances::{Frame, lasts};
 use super::lacking::Lacks;
 use crate::Value;
+use crate::collection::Operation;
 use crate::column::{Column, Data, Mask};
 use crate::glance::{Glance, Watching};
 use crate::read::Tree;
@@ -30,11 +34,16 @@ use crate::scope::{Role, Scoped, Stay};
 /// Of how many expressions it keeps an account that no tick computes any more.
 const MOST: usize = 1 << 16;
 
-/// How many steps a tick makes at most only for a look: one or two thousandths of a second.
-const A_LOOK: u64 = 1 << 20;
+/// How many steps a tick makes at most only for a look: about a thousandth of a second.
+const A_LOOK: u64 = 1 << 18;
 
-/// How often what stands is computed once more because something in it was too much for the look before.
+/// How often what stands is computed once more because something in it was too much for the look before, or without that
+/// anyone knows afterwards what lies in it.
 const PATIENCE: u32 = 8;
+
+/// For how many looks more the ticks in between, too, take what an expression gives that a look has not met: until these
+/// have met it one after the other.
+const WANTED: u8 = 8;
 
 /// An expression, by the instance in which it lies. An instance that lives only for a tick has another number in the next
 /// one, so it goes by the place in one that lasts from which it was called: then the expression is one with all others that
@@ -80,12 +89,17 @@ pub(crate) struct Glances {
     /// What is computed, although something in it stands of which nothing is known.
     missed: HashSet<Key, Quick>,
     times_missed: HashMap<Key, u32, Quick>,
+    /// How often in a row something was computed for a look.
+    times_computed: HashMap<Key, u32, Quick>,
     /// How many steps are left for the look.
     left: u64,
     /// The events that came last at a node, and in which tick.
     came: HashMap<usize, (u64, Glance), Quick>,
-    /// The nodes that were true since the last look.
-    were_true: HashSet<usize, Quick>,
+    /// The last tick in which a node was true.
+    were_true: HashMap<usize, u64, Quick>,
+    /// For each node how many looks more it is wanted ([`WANTED`]), and for each and the end how many before it are.
+    wanted: Vec<u8>,
+    wanted_before: Vec<usize>,
 }
 
 /// What is known of an expression at its place.
@@ -98,6 +112,9 @@ struct Account {
     /// What may stand has its value here, by which one knows it again, and the lanes in which it was computed.
     value: Option<(Weak<Column>, Mask)>,
     sum: Sum,
+    /// What was known of it in more places. Whether something around it stands is found out in some lanes only, so it holds as
+    /// long as that stands.
+    before: Option<Box<Account>>,
 }
 
 /// Since when what lies in an expression is as it is.
@@ -140,7 +157,7 @@ pub(crate) struct Given {
     pub(crate) lacks: Option<(Rc<str>, usize)>,
     /// For how many ticks nothing has asked for it.
     pub(crate) rests: Option<u64>,
-    /// The events that came last, and how many ticks ago.
+    /// The events that came last, or that it was true where it is not now, and how many ticks ago.
     pub(crate) came: Option<(Glance, u64)>,
 }
 
@@ -198,9 +215,18 @@ impl Sum {
 }
 
 impl Account {
+    /// That of the tick that has computed the whole of what is around it, if this is known.
+    fn of_the_whole(&self, tick: u64) -> Option<&Account> {
+        self.before.as_deref().filter(|before| before.last >= tick)
+    }
+
     /// What lies in it, if that is so around it.
     fn within(&self, around: Around) -> Around {
-        match (around, self.content) {
+        let content = match around {
+            Around::IsOf(tick) => self.of_the_whole(tick).unwrap_or(self).content,
+            _ => self.content,
+        };
+        match (around, content) {
             (Around::IsOf(tick), _) if self.last < tick => Around::Rests,
             (Around::IsOf(_), Content::Of(tick)) => Around::IsOf(tick),
             (Around::IsOf(_), Content::Unknown) => Around::Unknown,
@@ -272,7 +298,9 @@ impl Glances {
                         self.came.insert(node, (self.now, came));
                     }
                 }
-                Data::Bool(of) if on.any(|lane| of[lane]) => _ = self.were_true.insert(node),
+                Data::Bool(of) if on.any(|lane| of[lane]) => {
+                    self.were_true.insert(node, self.now);
+                }
                 _ => {}
             }
         }
@@ -281,7 +309,8 @@ impl Glances {
     /// Takes what an instance has computed in this tick.
     fn takes(&mut self, instance: usize, frame: &Frame, roles: &[Role], stays: &[Stay]) {
         self.notes(frame);
-        if !self.looks || frame.computes_on_the_gpu() {
+        let between = !self.looks;
+        if between && !(self.keeps && self.wants_in(frame.nodes())) || frame.computes_on_the_gpu() {
             // There it computes for texels.
             return;
         }
@@ -295,7 +324,8 @@ impl Glances {
         };
         for (node, column, lacks) in frame.all_computed() {
             let may_stand = is_lasting && stays[node] == Stay::Stands;
-            if !may_stand && !gives_something_to_see(&roles[node]) {
+            let is_of_use = may_stand || gives_something_to_see(&roles[node]);
+            if !is_of_use || between && self.wanted[node] == 0 {
                 continue;
             }
             let at = (instance, node);
@@ -318,6 +348,13 @@ impl Glances {
             }
             let is_unknown = self.closed.contains(&at) || self.missed.contains(&at);
             let content = match (is_unknown, self.stands.get(&at), column) {
+                // Only what stands is as it was: not all that lies in the others is taken.
+                (_, _, Some(column)) if between => {
+                    let account = self.of.get(&place);
+                    let account = account.filter(|of| of.knows(column, &column.active));
+                    account.map_or(Content::Unknown, |of| of.content)
+                }
+                (_, _, None) if between => Content::Unknown,
                 (true, ..) => Content::Unknown,
                 (_, None, _) => Content::Of(self.now),
                 (_, Some(stands), Some(column)) => {
@@ -329,9 +366,14 @@ impl Glances {
                 (_, Some(_), None) => Content::Unknown,
             };
             let value = column.filter(|_| may_stand);
+            let before = self.of.remove(&place).and_then(|mut old| {
+                let before = old.before.take();
+                before.or_else(|| (old.sum.places > sum.places).then(|| Box::new(old)))
+            });
             let account = Account {
                 last: self.now,
                 held: self.now,
+                before,
                 content,
                 value: value.map(|of| (Rc::downgrade(of), Rc::clone(&of.active))),
                 sum,
@@ -353,18 +395,27 @@ impl Glances {
             }
         };
         let is: Vec<Around> = places.iter().map(|of| is(of, &mut known)).collect();
+        for (place, is) in places.iter().zip(&is) {
+            let account = self.of.get_mut(place).expect("it is there");
+            let before = account.before.take();
+            if let Around::IsOf(tick) = *is {
+                if let Some(whole) = before.filter(|before| before.last >= tick) {
+                    *account = *whole;
+                }
+                account.held = self.looked;
+            }
+        }
         let hides = places.iter().zip(&is).filter(|(place, is)| {
             matches!(is, Around::IsOf(_)) && self.of[place].content == Content::Unknown
         });
         let hides: BTreeSet<usize> = hides.map(|(place, _)| place.node).collect();
-        let may_run_unseen = self.lies_in(&hides, scoped);
-        for (place, _) in places
-            .iter()
-            .zip(&is)
-            .filter(|(_, is)| matches!(is, Around::IsOf(_)))
-        {
-            self.of.get_mut(place).expect("it is there").held = self.looked;
-        }
+        let ways = Ways {
+            tree,
+            scoped,
+            wander: OnceCell::new(),
+        };
+        let may_run_unseen = self.lies_in(&hides, &ways);
+        self.wants_what_was_not_met(places.iter().zip(&is), scoped);
         let mut out = Vec::new();
         let mut begin = 0;
         for of in places.chunk_by(|a, b| a.node == b.node) {
@@ -384,10 +435,12 @@ impl Glances {
             if !runs.is_empty() {
                 let mut sum = Sum::default();
                 runs.iter().for_each(|of| sum.takes(&of.sum));
-                if let (1, Some(Glance::Value(Value::Bool(is_true)))) = (sum.places, &mut sum.first)
-                {
-                    *is_true |= self.were_true.contains(&node);
-                }
+                let is_false = sum.first == Some(Glance::Value(Value::Bool(false)));
+                let was_true = self.were_true.get(&node).filter(|_| is_false);
+                let was_true = was_true.map(|tick| {
+                    let is_true = Glance::Value(Value::Bool(true));
+                    (is_true, self.now.saturating_sub(*tick))
+                });
                 out.push(Given {
                     node,
                     places: sum.places,
@@ -396,7 +449,7 @@ impl Glances {
                     range: sum.range.filter(|_| sum.places > 1),
                     lacks: sum.lacks,
                     rests: None,
-                    came,
+                    came: came.or(was_true),
                 });
             } else if more {
                 // Another island may know something of it.
@@ -425,7 +478,6 @@ impl Glances {
                 });
             }
         }
-        self.were_true.clear();
         if self.of.len() > MOST {
             // Those that go on are as many as the engine computes at most.
             let looked = self.looked;
@@ -498,31 +550,167 @@ impl Glances {
         found
     }
 
-    /// For each node whether it lies in one of these, or in code that one of them calls.
-    fn lies_in(&self, these: &BTreeSet<usize>, scoped: &Scoped) -> Vec<bool> {
-        let mut lies = vec![false; scoped.roles.len()];
+    /// Whether the ticks between two looks take what one of these nodes gives.
+    fn wants_in(&self, nodes: Range<usize>) -> bool {
+        let before = |node: usize| self.wanted_before.get(node).copied().unwrap_or_default();
+        before(nodes.end) > before(nodes.start)
+    }
+
+    /// What this look has not met is taken from now on in the ticks between two looks, too.
+    fn wants_what_was_not_met<'p>(
+        &mut self,
+        places: impl Iterator<Item = (&'p Place, &'p Around)>,
+        scoped: &Scoped,
+    ) {
+        if !self.keeps {
+            return;
+        }
+        let mut is_met = vec![false; scoped.roles.len()];
+        for (place, _) in places.filter(|(_, is)| matches!(is, Around::IsOf(_))) {
+            is_met[place.node] = true;
+        }
+        self.wanted.resize(is_met.len(), 0);
+        self.wanted_before = Vec::with_capacity(is_met.len() + 1);
+        let mut before = 0;
+        for (node, is_met) in is_met.into_iter().enumerate() {
+            self.wanted_before.push(before);
+            let wanted = &mut self.wanted[node];
+            *wanted = match is_met || !gives_something_to_see(&scoped.roles[node]) {
+                true => wanted.saturating_sub(1),
+                false => WANTED,
+            };
+            before += usize::from(*wanted > 0);
+        }
+        self.wanted_before.push(before);
+    }
+
+    /// For each node whether it lies in one of these, or in code that one of them may call: as the text says, or as a look
+    /// has seen it.
+    fn lies_in(&self, these: &BTreeSet<usize>, ways: &Ways<'_>) -> Vec<bool> {
+        let mut lies = vec![false; ways.scoped.roles.len()];
         let mut todo: Vec<(usize, bool)> = these.iter().map(|&node| (node, false)).collect();
+        let mut met = HashSet::new();
         while let Some((node, itself)) = todo.pop() {
-            let first = node + usize::from(!itself);
-            for within in first..scoped.ends[node] {
-                if !std::mem::replace(&mut lies[within], true) {
-                    self.calls(within, scoped, &mut todo);
+            let nodes = node..ways.scoped.ends[node];
+            for (within, lies) in nodes.clone().zip(&mut lies[nodes]) {
+                let is_new = !*lies;
+                *lies |= itself || within > node;
+                if is_new {
+                    let seen = self.called.range([within, 0]..=[within, usize::MAX]);
+                    let called = seen.map(|&[_, base]| base);
+                    let called = called.chain(ways.called_at(within, &mut met));
+                    todo.extend(called.map(|base| (base, true)));
                 }
-            }
-            if !itself {
-                self.calls(node, scoped, &mut todo);
             }
         }
         lies
     }
+}
 
-    /// The code that this node calls, as far as the text says so or a look has seen it.
-    fn calls(&self, node: usize, scoped: &Scoped, into: &mut Vec<(usize, bool)>) {
-        if let Role::Call { defop, .. } | Role::Bare { defop, .. } = scoped.roles[node] {
-            into.push((scoped.defops[defop].node, true));
+/// Which functions the text may call, where a value may be one.
+struct Ways<'t> {
+    tree: &'t Tree<'t>,
+    scoped: &'t Scoped,
+    wander: OnceCell<Vec<usize>>,
+}
+
+/// Where a function may come from.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Origin {
+    /// From the value of this binding, or from what a call of that gives.
+    Name(usize, bool),
+    /// From what stands behind this node: from it itself, or only from what lies in it.
+    Node(usize, bool),
+}
+
+impl Ways<'_> {
+    /// The code that this node may call. What was met before is not looked at again.
+    fn called_at(&self, node: usize, met: &mut HashSet<Origin>) -> Vec<usize> {
+        let scoped = self.scoped;
+        let mut todo = match scoped.roles[node] {
+            Role::Call { defop, .. } | Role::Bare { defop, .. } => {
+                return vec![scoped.defops[defop].node];
+            }
+            // The value may be a function that is called here.
+            Role::Name(used) | Role::Apply(used) => {
+                vec![Origin::Name(scoped.uses[used].binding, false)]
+            }
+            _ => return Vec::new(),
+        };
+        let mut out = Vec::new();
+        while let Some(origin) = todo.pop() {
+            if !met.insert(origin) {
+                continue;
+            }
+            match origin {
+                Origin::Name(binding, is_called) => {
+                    let of = &scoped.bindings[binding];
+                    match scoped.roles[of.form()].is_let() {
+                        true => todo.push(Origin::Node(of.expression, is_called)),
+                        false => {
+                            let wander = self.wander.get_or_init(|| self.that_wander());
+                            todo.extend(wander.iter().map(|&of| Origin::Node(of, is_called)));
+                        }
+                    }
+                }
+                Origin::Node(begin, is_called) => {
+                    for node in begin + usize::from(is_called)..scoped.ends[begin] {
+                        match scoped.roles[node] {
+                            Role::Fn { .. } if !self.is_a_delegate(node) => out.push(node),
+                            Role::Bare { defop, .. } if !self.is_a_delegate(node) => {
+                                out.push(scoped.defops[defop].node);
+                            }
+                            Role::Name(used) => {
+                                todo.push(Origin::Name(scoped.uses[used].binding, false));
+                            }
+                            Role::Apply(used) => {
+                                todo.push(Origin::Name(scoped.uses[used].binding, true));
+                            }
+                            Role::Call { defop, .. } => {
+                                todo.push(Origin::Node(scoped.defops[defop].node, true));
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
         }
-        let seen = self.called.range([node, 0]..=[node, usize::MAX]);
-        into.extend(seen.map(|&[_, base]| (base, true)));
+        out
+    }
+
+    /// Whether this is what a loop or a `filter` calls: there it goes nowhere else.
+    fn is_a_delegate(&self, node: usize) -> bool {
+        let around = self.tree.parent(node).map(|of| &self.scoped.roles[of]);
+        let Some(Role::Operation { of, args, .. }) = around else {
+            return false;
+        };
+        let is_it = |&k: &usize| args.get(k) == Some(&node);
+        of.delegates().iter().any(is_it) || *of == Operation::Filter && is_it(&1)
+    }
+
+    /// The functions that go another way than through a `let` to what calls them: to a parameter, or into a value.
+    fn that_wander(&self) -> Vec<usize> {
+        let scoped = self.scoped;
+        let mut is_only_called = vec![true; scoped.bindings.len()];
+        let mut is_called = vec![false; scoped.uses.len()];
+        for role in &scoped.roles {
+            if let Role::Apply(used) = *role {
+                is_called[used] = true;
+            }
+        }
+        for (of, is_called) in scoped.uses.iter().zip(is_called) {
+            is_only_called[of.binding] &= is_called || self.is_a_delegate(of.node);
+        }
+        let bound = scoped.bindings.iter().zip(&is_only_called);
+        let bound = bound
+            .filter(|(of, is_only_called)| **is_only_called && scoped.roles[of.form()].is_let());
+        let stay: HashSet<usize> = bound.map(|(of, _)| of.expression).collect();
+        let is_one =
+            |&node: &usize| matches!(scoped.roles[node], Role::Fn { .. } | Role::Bare { .. });
+        let functions = (0..scoped.roles.len()).filter(is_one);
+        functions
+            .filter(|&of| !stay.contains(&of) && !self.is_a_delegate(of))
+            .collect()
     }
 }
 
@@ -557,16 +745,23 @@ impl Walk<'_, '_, '_> {
         self.turn.glances.as_ref().is_some_and(looks)
     }
 
+    /// Whether each of the operators that begin at this node is computed by itself, as someone looks at one of them.
+    pub(super) fn is_computed_apart(&self, node: usize) -> bool {
+        let within = node..self.scoped.ends[node];
+        let looks = |of: &&mut Glances| of.keeps && (of.looks || of.wants_in(within));
+        self.turn.glances.as_ref().is_some_and(looks)
+    }
+
     /// A tick begins into which someone may look.
     pub(super) fn begins_a_look(&mut self) {
         let Some(glances) = &mut self.turn.glances else {
             return;
         };
         glances.now = self.cells.ticks;
+        glances.fleeting.clear();
         if glances.looks {
             glances.looked = glances.now;
             glances.left = A_LOOK;
-            glances.fleeting.clear();
             glances.stands.clear();
             glances.closed.clear();
             glances.missed.clear();
@@ -576,7 +771,7 @@ impl Walk<'_, '_, '_> {
     /// This instance computes for what stands at this place: the code that begins at `base`.
     pub(super) fn is_made_for(&mut self, instance: usize, base: usize, at: Key) {
         if let Some(glances) = &mut self.turn.glances
-            && glances.looks
+            && (glances.looks || glances.keeps && glances.wants_in(0..usize::MAX))
         {
             match lasts(instance) {
                 true => _ = glances.instances.insert(instance, (base, at)),
@@ -609,13 +804,14 @@ impl Walk<'_, '_, '_> {
     }
 
     /// Whether an expression that stands in some of these lanes is computed in all of them all the same, because whoever
-    /// looks does not know what lies in it. Its value took so many steps.
+    /// looks does not know what lies in it. Its value took it so many steps of its own; none where that says too little.
     pub(super) fn is_computed_for_a_look(
         &mut self,
         at: Key,
-        (value, steps): (&Rc<Column>, u64),
+        (value, own): (&Rc<Column>, Option<u64>),
         [stands, active]: [&[bool]; 2],
     ) -> bool {
+        let Some(steps) = own else { return false };
         // Another raster would take its place on the GPU.
         if !self.is_looked_at() || !stands.contains(&true) || value.data.has_rasters() {
             return false;
@@ -624,9 +820,15 @@ impl Walk<'_, '_, '_> {
         let glances = self.turn.glances.as_mut().expect("someone looks");
         let account = glances.of.get(&Place::of(at));
         if stands == active && account.is_some_and(|of| of.knows(value, active)) {
+            glances.times_computed.remove(&at);
+            return false;
+        }
+        let times = glances.times_computed.entry(at).or_default();
+        if *times >= PATIENCE {
             return false;
         }
         if let Some(left) = glances.left.checked_sub(steps) {
+            *times += 1;
             glances.left = left;
             return true;
         }

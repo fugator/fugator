@@ -48,9 +48,10 @@ pub struct Looked {
     pub range: Option<[f64; 2]>,
     /// Why it has no value, where it has none in some place, and in how many.
     pub lacks: Option<(String, usize)>,
-    /// For how long it has not been computed, and nothing asks for its value; none where the tick has one.
+    /// How long ago one saw it computed last; none where the tick has a value of it.
     pub rests: Option<Duration>,
-    /// The events that came last, and how long ago; none for anything else, and before the first one.
+    /// The events that came last, or that a `Bool` was true which is false now, and how long ago; none for anything else, and
+    /// where nobody has seen that.
     pub came: Option<(Glance, Duration)>,
 }
 

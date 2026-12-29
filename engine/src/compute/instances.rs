@@ -277,6 +277,11 @@ impl Frame {
         self.on_the_gpu
     }
 
+    /// The nodes of its code.
+    pub(super) fn nodes(&self) -> Range<usize> {
+        self.base..self.base + self.columns.len()
+    }
+
     /// Each node of its code that has a value in some lane, or none and why.
     pub(super) fn all_computed(
         &self,
