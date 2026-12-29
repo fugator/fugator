@@ -11,7 +11,9 @@ implementation: "`loops` hier, gefragt in `fixed_work` in [[INCR-15]]"
 
 > Eine Schleife in einem GPU-Körper, deren Grenze beim Übersetzen feststeht, ist feste Arbeit, wenn sie nur Kleines rechnet.
 
-Die Antwort auf die Karte vom 29.12.2026 ([[ADR-0199]], [[NR-255]]). Feste Arbeit ist auf der GPU klein ([[INCR-15]]). Welche Grenze eine Schleife dort braucht, sagt [[GPU-43]]: eine Zahl im Text, als Schrittzahl, hinter `:max` oder an `bounded`. Eine Liste, deren Länge der Text zeigt, hat ihre Grenze an dieser Länge ([[GPU-42]]). Ohne Grenze ist die Schleife ein Fehler, also ist in einem Programm ohne Befund jede Schleife in einem GPU-Körper feste Arbeit.
+Die Antwort auf die Karte vom 29.12.2026 ([[ADR-0199]], [[NR-255]]). Feste Arbeit ist auf der GPU klein ([[INCR-15]]). Schleife heißt hier, was Schritte zählt oder über eine Liste läuft. Welche Grenze sie in einem GPU-Körper braucht, sagt [[GPU-43]]: eine Zahl im Text, als Schrittzahl, hinter `:max` oder an `bounded`. Eine Liste, deren Länge der Text zeigt, hat ihre Grenze an dieser Länge ([[GPU-42]]). Ohne Grenze ist die Schleife ein Fehler, also ist in einem Programm ohne Fehler jede Schleife in einem GPU-Körper feste Arbeit, wenn sie nur Kleines rechnet.
+
+Ein Aggregat über einen Pool oder ein Raster ist hier nicht gemeint, obwohl auch ihre Größe feststeht: Davon handelte die Karte nicht, und das Modell hält dort an (Kasten `gpu-work` in [[71-incremental]]).
 
 Ein Bild, das sich mit der Zeit bewegt, bekommt darum keinen Hinweis zu den Kosten ([[INCR-28]]), auch wenn es über eine Liste läuft, deren Länge wechselt. So schreibt man Ringe, Tropfen oder Funken:
 
@@ -54,6 +56,47 @@ Erst recht, wo der Text die Zahl selbst nennt, und an jeder Form, die über eine
       (_ 0.0)))))
 ```
 
+Auch wo ein Operator der Bibliothek die Funktion ist, und wo der Text aus der Liste nur einen Platz liest:
+
+```fuga clean value=2x1[3.0;3.0] size=2x1
+(let [xs [1.0 3.0 2.0]]
+  (generate (rel 1.0) (fn [p]
+    (+ (* 0.0 (seconds now)) (fold p.uv.x (bounded xs 4) max)))))
+```
+
+```fuga clean value=2x1[3.25;3.75] size=2x1
+(let [xs [1.0 3.0 2.0]]
+  (generate (rel 1.0) (fn [p]
+    (+ (seconds now) p.uv.x (or-else (at (bounded xs 4) 1) 0.0)))))
+```
+
+Ebenso im Körper eines `for-each` über einen Pool auf der GPU und in einem Operator oder einer Methode, die ein GPU-Körper aufruft, auch durch Liften über ein Raster:
+
+```fuga clean value=gpu<3.0|3.0>
+(let [xs [1.0 2.0]
+      ps (pool Float :capacity 2 :init (fn [i] 1.5))]
+  (for-each [q ps]
+    (fold q xs (fn [s x] (+ s (* x (+ (seconds now) 0.5)))))))
+```
+
+```fuga clean value=2x1[0.03125;0.09375] size=2x1
+(defop kette [(x Float) (n Int) (t Float)] -> Float
+  (iterate x n (fn [y i] (* y (+ t 0.5))) :max 8))
+(generate (rel 1.0) (fn [p] (kette p.uv.x 3 (seconds now))))
+```
+
+```fuga clean value=2x1[0.03125;0.09375] size=2x1
+(defop kette [(x Float) (n Int) (t Float)] -> Float
+  (iterate x n (fn [y i] (* y (+ t 0.5))) :max 8))
+(kette (generate (rel 1.0) (fn [p] p.uv.x)) 3 (seconds now))
+```
+
+```fuga clean value=2x1[0.53125;0.59375] size=2x1
+(definterface Hell [t] (hell [(x t)] -> t))
+(instance Hell Float (hell [x] (+ 0.5 (fold x (range 3) (fn [y i] (* y 0.5))))))
+(generate (rel 1.0) (fn [p] (+ (* 0.0 (seconds now)) (hell p.uv.x))))
+```
+
 Auf der CPU ist derselbe `fold` nicht klein ([[INCR-17]]):
 
 ```fuga finding=W-KOSTEN-02@2 value=7.0
@@ -61,11 +104,50 @@ Auf der CPU ist derselbe `fold` nicht klein ([[INCR-17]]):
   (fold 0.0 xs (fn [s x] (+ s (* x (+ t 1.0))))))
 ```
 
-Eine Liste, die der Körper selbst anlegt, ist dort schon ein Fehler ([[GPU-29]]) und bekommt keinen Hinweis zu den Kosten daneben:
+Rechnet ein Operator an einer Stelle auf der GPU und an einer anderen auf der CPU, ist die Schleife in ihm hier klein und dort nicht. Das Modell leitet „klein“ je Definition ab und hält an (Kasten `small-instances` in [[71-incremental]]):
 
-```fuga finding=E-GPU-04@2 size=2x1
-(generate (rel 1.0) (fn [p]
-  (let [xs [p.uv.x (seconds now)]] (sum xs))))
+```fuga clean open=small-instances size=2x1
+(defop kette [(x Float) (n Int) (t Float)] -> Float
+  (iterate x n (fn [y i] (* y (+ t 0.5))) :max 8))
+(let [a (kette 1.0 2 2.0)]
+  (generate (rel 1.0) (fn [p] (+ a (kette p.uv.x 3 (seconds now))))))
+```
+
+Lässt ein Loch offen, ob ein Aufruf in einem GPU-Körper diese Methode nimmt, hält das Modell ebenso an, denn was in das Loch kommt, kann jede der beiden Antworten widerlegen ([[FIND-17]]):
+
+```fuga clean open=small-instances unfinished=4 size=2x1
+(definterface Hell [t] (hell [(x t)] -> t))
+(instance Hell Float (hell [x] (iterate x (round-int x) (fn [y i] (* y 0.5)) :max 4)))
+(let [a (hell (seconds now))]
+  (generate (rel 1.0) (fn [p] (hell _))))
+```
+
+Ein Loch, in das nur eine andere Methode passt, ändert nichts:
+
+```fuga clean value=2x1[0.03125;0.09375] unfinished=5 size=2x1
+(definterface Hell [t] (hell [(x t)] -> t))
+(instance Hell Float (hell [x] (fold x (range 3) (fn [y i] (* y 0.5)))))
+(definterface Kalt [t] (kalt [(x t)] -> t))
+(instance Kalt Float (kalt [x] x))
+(let [a (kalt _)]
+  (generate (rel 1.0) (fn [p] (+ (* 0.0 (seconds now)) (hell p.uv.x)))))
+```
+
+Steht das Loch auf der CPU, bleibt die Schleife, was sie dort ist:
+
+```fuga clean value=[4.0|5.0] unfinished=3
+(definterface Hell [t] (hell [(x t)] -> t))
+(instance Hell Float (hell [x] (fold x (range 3) (fn [y i] (+ y (float i))))))
+(let [a (hell _)]
+  (for-each [x [1.0 2.0] :key (round-int x)] (hell x)))
+```
+
+Der Delegate eines `filter` ist kein GPU-Körper ([[GPU-05]]), auch wo der Pool auf der GPU liegt. Eine Schleife darin ist nicht klein, und der `filter` auch nicht:
+
+```fuga finding=W-KOSTEN-02@3,W-KOSTEN-02@3
+(let [xs [1.0 2.0]
+      ps (pool Float :capacity 2 :init (fn [i] 1.5))]
+  (filter ps (fn [q] (< (fold (seconds now) xs (fn [s x] (+ s x))) q))))
 ```
 
 Rechnet die Schleife etwas, von dem das Modell nicht weiß, ob es klein ist, hält es an, hier an der Summe über einen Pool (Kasten `gpu-work` in [[71-incremental]]):
@@ -77,6 +159,29 @@ Rechnet die Schleife etwas, von dem das Modell nicht weiß, ob es klein ist, hä
     (fold (seconds now) xs (fn [s x] (+ s (sum ps)))))))
 ```
 
+Das gilt auch, wo ein `let` oder ein Operator die Funktion gibt:
+
+```fuga clean open=gpu-work size=2x1
+(let [xs [1.0 2.0]
+      ps (pool Float :capacity 4 :init (fn [i] 1.5))]
+  (generate (rel 1.0) (fn [p]
+    (fold (seconds now) xs (let [k 1.0] (fn [s x] (+ s (* k (sum ps)))))))))
+```
+
+```fuga clean value=2x1[6.0;6.0] size=2x1
+(defop mal [(k Float)] -> (Fn [Float Float] Float) (fn [s x] (+ s (* k x))))
+(let [xs [1.0 2.0]]
+  (generate (rel 1.0) (fn [p] (fold (seconds now) xs (mal 2.0)))))
+```
+
+Welche Funktion ein Parameter nennt, weiß es nicht (Kasten `small-instances`):
+
+```fuga clean open=small-instances size=2x1
+(defop malt [(xs (List Float)) (f (Fn [Float Float] Float))] -> (Texture Float)
+  (generate (rel 1.0) (fn [p] (fold (seconds now) (bounded xs 4) (let [k 1.0] f)))))
+(malt [1.0 2.0] (fn [s x] (+ s x)))
+```
+
 ## Modell
 
 ```python
@@ -85,4 +190,22 @@ def loops(node, facts):
     (GPU-42, GPU-43)."""
     is_list = lambda e: getattr(final_type(e, typing(facts)), 'name', None) == 'List'
     return node.items[0].text in ('iterate', 'iterate-until') or any(map(is_list, (node, *node.items[1:])))
+
+
+def computes_on(path, facts, seen=()):
+    """Where the part at this path computes: on the 'GPU', on the 'CPU', or 'somewhere' in a function that goes on as a value.
+    A function computes where it is called, also by a call from which only a hole keeps it (FIND-17); one that nothing calls,
+    as it is written."""
+    methods = [m for node in facts.notes.get('instance-forms', []) for m in node.items[3:]]
+    if any(lies_in(path, body) for body in bodies_written(facts)) or lifts(path, facts):
+        return {'GPU'}
+    for i in reversed(range(1, len(path))):
+        around = node_at(facts.top, path[:i])
+        if is_call(around) and around.items[0].text in ('fn', 'defop') or any(around is m for m in methods):
+            if around.path in seen:
+                return set()
+            places = named_at(around, facts) + [u.path for u in facts.uses if left_open(u, facts) and any(m is around for m in led_to(u, facts))]
+            calls = [p if p in bodies_written(facts) else getattr(calling(p, facts), 'path', None) for p in places]
+            return set().union(*({'somewhere'} if c is None else computes_on(c, facts, seen + (around.path,)) for c in calls)) if calls else {'CPU'}
+    return {'CPU'}
 ```

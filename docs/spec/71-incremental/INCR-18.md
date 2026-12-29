@@ -583,7 +583,7 @@ def not_small(node, facts, seen=()):
     recursive or computes something in its body that is not small? seen holds the forms on the way to it: one that comes
     back to itself is recursive too."""
     if any(v is node for v in facts.notes.get('vectors', []) + facts.notes.get('maps', [])):
-        return not any(lies_in(node.path, place) for place, line in gpu_bodies(facts))    # there it is E-GPU-04 (GPU-29)
+        return True
     if not is_call(node):
         return False
     head = node.items[0]

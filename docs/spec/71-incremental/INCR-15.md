@@ -107,6 +107,22 @@ Ebenso im Körper einer Methode, die der GPU-Körper aufruft:
 (generate (rel 1.0) (fn [p] (+ (* 0.0 (seconds now)) (hell p.uv.x))))
 ```
 
+Und auch, wenn derselbe Operator daneben auf der CPU eine Zahl rechnet, die steht:
+
+```fuga clean size=2x1 value=2x1[0.15625;0.21875]
+(defop kette [(x Float)] -> Float (iterate x 3 (fn [y i] (* y 0.5))))
+(let [a (kette 1.0)]
+  (generate (rel 1.0) (fn [p] (+ (* 0.0 (seconds now)) (+ a (kette p.uv.x))))))
+```
+
+Auf der CPU ist dieselbe Schleife nicht klein, und was sich mit der Zeit bewegt, bekommt den Hinweis:
+
+```fuga finding=W-KOSTEN-02@3 open=rates
+(definterface Hell [t] (hell [(x t)] -> t))
+(instance Hell Float (hell [x] (iterate x 3 (fn [y i] (* y 0.5)))))
+(+ (hell 1.0) (hell (seconds now)))
+```
+
 Eine Schleife in einem GPU-Körper, die Schritte zählt oder über eine Liste läuft, ist ebenso feste Arbeit, auch wenn der Text nur ihre Obergrenze nennt ([[INCR-43]]). Steht in einem GPU-Körper anderes, das sonst nicht klein ist, weiß das Modell nicht, ob seine Arbeit fest ist, und hält am Kasten `gpu-work` in [[71-incremental]] an.
 
 Ein Aufruf eines rekursiven Operators ist nicht klein ([[INCR-07]]); nativer Code nur mit `:small` ([[NATIVE-30]]), `delay` also nicht ([[89-native]]). Ob eine Rechnung auf `Bool` klein ist, sagt [[INCR-34]].
@@ -116,9 +132,10 @@ Ein Aufruf eines rekursiven Operators ist nicht klein ([[INCR-07]]); nativer Cod
 ```python
 def fixed_work(node, facts, seen=()):
     """Is the work of this form fixed per texel or per element on the GPU, and so small? The delegate of a generate,
-    the body of a for-each over a pool there, without state, the delegate of a filter over one, and in a GPU body what
-    counts steps or runs over lists (INCR-43), where all they compute is small. In a method whose instance a hole leaves
-    open, a GPU body may still call it (FIND-17)."""
+    the body of a for-each over a pool there, without state, the delegate of a filter over one, and that of an iterate
+    in a GPU body with its number of steps written down, where all they compute is small; and in a GPU body any other form
+    that counts steps or runs over lists (INCR-43). In a method whose instance a hole leaves open, a GPU body may still call
+    it (FIND-17)."""
     head, t = node.items[0].text, typing(facts)
     faulty = [u.path for u in facts.uses if u.binding is not None and like_a_hole(u, t)]      # E-KAUSAL-01 and others say so
     over = [c for name, c in each_parts(node)[0]] if head == 'for-each' else []
@@ -129,9 +146,14 @@ def fixed_work(node, facts, seen=()):
         computed = delegate_body(node.items[2], facts)
     elif head == 'for-each' and over_gpu_pool(node, facts) and not has_state(node, facts):
         computed = each_parts(node)[2]
-    elif loops(node, facts) and (in_body or any(
+    elif head == 'iterate' and len(node.items) > 3 and is_number(node.items[2]) and (in_body or any(
             left_open(u, facts) and any(lies_in(node.path, m.path) for m in led_to(u, facts)) for u in facts.uses)):
-        computed = [e for a in node.items[2:] for e in (delegate_body(a, facts) if is_function(final_type(a, t)) else [a])]
+        computed = delegate_body(node.items[3], facts)
+    elif loops(node, facts) and in_body:
+        if computes_on(node.path, facts) != {'GPU'}:
+            not_modelled('small-instances', f'ob {text_of(node)} in Zeile {node.line} auf der GPU rechnet')
+        computed = (each_parts(node)[2] if head == 'for-each' else
+                    [e for a in node.items if is_function(final_type(a, t)) for e in delegate_body(a, facts)])
     elif in_body or head == 'for-each' and over_gpu_pool(node, facts):
         not_modelled('gpu-work', f'ob {text_of(node)} in Zeile {node.line} feste Arbeit auf der GPU ist')
     else:
@@ -146,9 +168,14 @@ def over_gpu_pool(call, facts):
 
 
 def delegate_body(delegate, facts):
-    """What a delegate computes: the body of the fn written there, or of the function its name names (INCR-20)."""
+    """What a delegate computes: the body of the fn written there, or of the functions its name or another expression gives (INCR-20, FN-29)."""
     if is_call(delegate) and delegate.items[0].text == 'fn' and fn_parts(delegate) is not None:
         return fn_parts(delegate)[1]
     use = next((u for u in facts.uses if u.path == delegate.path and u.binding is not None), None)
-    return body_called(use, facts, ()) if use is not None else []
+    if use is not None:
+        return body_called(use, facts, ())
+    if not is_function(final_type(delegate, typing(facts))):
+        return []                                         # one of the library, or a fault that others name
+    return ([node_at(facts.top, place) for function in functions_from(delegate.path, frozenset(), facts) for place, worth in bodies_of(function, facts)]
+            or not_modelled('small-instances', f'welche Funktion {text_of(delegate)} in Zeile {delegate.line} gibt'))
 ```
