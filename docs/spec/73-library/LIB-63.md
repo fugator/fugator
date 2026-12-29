@@ -2,14 +2,15 @@
 type: rule
 id: LIB-63
 title: "Mit wie vielen Argumenten der bloße Name eines Operators ruft"
-status: interpretation
-source: "Auslegung von `nf-abschluss.md` Abschnitt 3 Punkt 10 (NF Schritt 1, entschieden am 03.12.2026) für Operatoren, die verschieden viele Argumente nehmen"
+status: decided
+decisions:
+  - "[[ADR-0176]]"
 ---
 # LIB-63 Mit wie vielen Argumenten der bloße Name eines Operators ruft
 
 > Nimmt ein Operator der Bibliothek verschieden viele Argumente, hat der `fn`, für den sein bloßer Name steht, so viele Parameter, wie sein Ort verlangt.
 
-Punkt 10 sagt, woher die Typen eines `fn` kommen: „er folgt aus dem Ort, bei einem gebundenen `fn` aus seinem Gebrauch im selben `let`“, und ein benannter Operator passt, wenn „seine positionellen Parameter passen“ ([[FN-31]]). Bei `+`, das zwei oder mehr Argumente nimmt ([[LIB-03]]), folgt aus dem Ort auch, wie viele es sind. Der Delegate von `fold` hat zwei Parameter, der von `sort-by` einen; mit einem Argument kehrt `-` das Vorzeichen um ([[LIB-07]]), und die Liste steht vom größten zum kleinsten:
+Satz aus [[ADR-0176]], so wie er bis dahin als Auslegung von `nf-abschluss.md` Abschnitt 3 Punkt 10 stand. Punkt 10 sagt, woher die Typen eines `fn` kommen: „er folgt aus dem Ort, bei einem gebundenen `fn` aus seinem Gebrauch im selben `let`“, und ein benannter Operator passt, wenn „seine positionellen Parameter passen“ ([[FN-31]]). Bei `+`, das zwei oder mehr Argumente nimmt ([[LIB-03]]), folgt aus dem Ort auch, wie viele es sind. Der Delegate von `fold` hat zwei Parameter, der von `sort-by` einen; mit einem Argument kehrt `-` das Vorzeichen um ([[LIB-07]]), und die Liste steht vom größten zum kleinsten:
 
 ```fuga clean value=3
 (fold 0 [1 2] +)
