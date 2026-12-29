@@ -36,6 +36,20 @@ Wie viele andere Namen der Körper bindet, zählt dabei nicht:
   (if (< t 100) (let [a (+ (prev a 0) 1)] (+ (* 10 a) u)) 0))
 ```
 
+Der Name des Operators zählt nicht dazu; ihn bindet nicht der Körper. `zaehl` steht hier in jeder Fassung einmal im Körper, und die Instanz in seinem Ausdruck zählt weiter, in Fassung B in Zehnerschritten:
+
+```fuga clean value=1,2,3,13,23
+(defop schritte [(d Int)] -> Int (let [n (+ (prev n 0) d)] n))
+(defop zaehl [(d Int)] -> Int
+  (let [zaehl (+ 0 (schritte d))] zaehl))
+(zaehl 1)
+;; === swap 3
+(defop schritte [(d Int)] -> Int (let [n (+ (prev n 0) d)] n))
+(defop zaehl [(d Int)] -> Int
+  (let [q (let [zaehl (+ 0 (schritte (* 10 d)))] zaehl)] q))
+(zaehl 1)
+```
+
 Ist der Name auf einer Seite nicht eindeutig, findet der Swap die Zelle nicht, und ohne `confirm` wird er abgelehnt:
 
 ```fuga clean value=1,2,3,4,5,6

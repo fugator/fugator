@@ -593,7 +593,7 @@ def known_to_fit(form, call, given, facts):
     """Is it known that this call has the types of what it calls: each expression given that of its parameter, the call that of the body?"""
     t = typing(facts)
     pairs = [(e, t.own.get(b)) for b, e in given] + [(call, t.types.get(form.items[-1].path))]
-    return all(typ is not None and show_type(t.types[e.path]) == show_type(typ) and '?' not in show_type(typ) for e, typ in pairs)
+    return all(e.path in t.types and typ is not None and show_type(t.types[e.path]) == show_type(typ) and '?' not in show_type(typ) for e, typ in pairs)
 
 
 def without_end(functions, facts):

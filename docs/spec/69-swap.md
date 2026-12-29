@@ -150,7 +150,7 @@ class Body:
         self.element = element and Spot(element)
         for s in self.spots + [self.element] * bool(element):
             self.at.setdefault(s.node.path, s)
-        self.binders = [(s, b) for b in side.facts.bindings for s in [self.at.get(cell_place(b, side.facts))] if s
+        self.binders = [(s, b) for b in side.facts.bindings for s in [self.at.get(cell_place(b, side.facts))] if s and b.at is not None    # not the name of the defop
                         and (s is self.element or head_of(s.node) != 'for-each') and not is_blank(s.node)]
         bound = [(s, b.name) for s, b in self.binders if (() if s is self.element else s.node.path, b.name) not in self.moved]
         self.names = by_stelle([(s, n) for s, n in bound if s is not self.element])
