@@ -3,8 +3,8 @@
     python engine/package/pack.py OUT [--target x86_64-pc-windows-msvc]
 
 writes OUT/Fugator/ and OUT/Fugator-windows-x64.zip; OUT must not hold them yet. In it lie the window, the commands,
-programs to open, the nodes that come with Fugator as files of Fuga, a folder for one's own, a text on how to start it,
-and the licences of all that others wrote and that is in the programs.
+programs to open, the nodes that come with Fugator as files of Fuga, a folder for one's own, the sentences with which the
+window explains, a text on how to start it, and the licences of all that others wrote and that is in the programs.
 Python 3.11 or newer, standard library only. It runs where Cargo can build for the target.
 """
 import argparse
@@ -53,6 +53,8 @@ def main():
         crates |= crates_of(ENGINE / workspace, args.target)
     for name in ('beispiele', 'beispiele-nodes', 'nodes', 'my-nodes'):
         shutil.copytree(HERE / name, folder / name)
+    # What the window explains is in the program, too. These copies go before that, so that one can change a sentence.
+    shutil.copytree(ENGINE.parent / 'docs' / 'texts', folder / 'texte')
     text = (HERE / 'LIESMICH.txt').read_text(encoding='utf-8').replace('COMMIT', commit)
     (folder / 'LIESMICH.txt').write_text(text, encoding='utf-8', newline='\r\n')
     (folder / 'LIZENZEN.txt').write_text(licences(crates, args.target), encoding='utf-8', newline='\r\n')
@@ -66,7 +68,7 @@ def state():
     """The commit it is built from, with its day; a + where something was changed since."""
     def git(*what):
         return subprocess.run(['git', *what], cwd=ENGINE, check=True, capture_output=True, text=True).stdout.strip()
-    changed = '+' if git('status', '--porcelain', '--untracked-files=no', '.') else ''
+    changed = '+' if git('status', '--porcelain', '--untracked-files=no', '.', '../docs/texts') else ''
     return git('log', '-1', '--format=%h') + changed + git('log', '-1', '--format=, %cs')
 
 

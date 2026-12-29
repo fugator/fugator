@@ -20,6 +20,7 @@ use crate::command::{
 use crate::files::{Record, Root, Watched, gathered, told};
 use crate::graph::draw;
 use crate::kernel::Device;
+use crate::lighting::sends_the_last_light;
 use crate::mcp::{Apart, Server};
 use crate::media::Media;
 use crate::mode::Mode;
@@ -85,6 +86,9 @@ pub struct Engine {
 impl Engine {
     /// Does what the arguments of this process ask for, and says how that went.
     pub fn called(self) -> ExitCode {
+        if sends_the_last_light() {
+            return ExitCode::SUCCESS;
+        }
         let args: Vec<String> = std::env::args().skip(1).collect();
         let result = match args.as_slice() {
             [mcp, folder @ ..] if mcp == "mcp" => self.serve(folder).map(|()| true),

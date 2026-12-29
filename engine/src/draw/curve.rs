@@ -63,6 +63,16 @@ pub(crate) struct Point {
 }
 
 impl Point {
+    /// Whether another one has the same bits.
+    pub(crate) fn is(&self, other: &Point) -> bool {
+        let bits = |of: &Point| {
+            let [x, y, z] = of.place;
+            let [r, g, b, a] = of.color;
+            [x, y, z, of.width, r, g, b, a, of.length].map(f32::to_bits)
+        };
+        bits(self) == bits(other)
+    }
+
     /// The point at s on the straight piece from here to another.
     pub(super) fn toward(&self, other: &Point, s: f32) -> Point {
         let along = |a, b| vector::between([a], [b], s)[0];

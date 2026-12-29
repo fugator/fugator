@@ -19,7 +19,7 @@ Satz N18 zu P6, Karte 9 „A: :latest wie :delay 1“ ([[ADR-0058]]). Das Beispi
   (readback g 0.0))
 ```
 
-In Echtzeit ist, welcher Wert angekommen ist, ein Eingang des Ticks; Echtzeit kennt das Modell nicht (Kästen `display-clock` und `journal` in [[60-islands]]).
+In Echtzeit ist, welcher Wert angekommen ist, ein Eingang des Ticks; Echtzeit kennt das Modell nicht (Kasten `journal` in [[60-islands]]).
 
 War der Wert aus dem Tick davor keine endliche Zahl, gilt der letzte davor, der es war ([[FINITE-05]]):
 

@@ -5,13 +5,15 @@
 //! list the checker looks at the program once more: there a hole takes the type that its place expects, as a `raise` does
 //! (FAIL-16), and nothing is left to the expression that is still to come.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::ops::Range;
 
 use super::matching::MOST_LOOKED_AT;
 use super::types::{Name, Type, Types};
 use super::{Checker, Fault, LARGE_TYPES, Loops};
-use crate::leaf::{self, Kind};
-use crate::module::without_a_number;
+use crate::bare::Numbers;
+use crate::hints::value_place;
+use crate::module::without_a_mark;
 use crate::part::FAULT;
 use crate::port::Owner;
 use crate::read::Tree;
@@ -38,6 +40,8 @@ pub(super) struct Listed {
     /// Of those among them whose type stays open in the first round what the program says of it. In the next one a cell
     /// brings the type that the checker has taken for its start value.
     open: HashMap<usize, Expected>,
+    /// What gets its type alone: the start value of a `prev`, a Control and a track (PREV-07, SRC-25, LINE-07).
+    pub(super) alone: Vec<usize>,
 }
 
 impl Listed {
@@ -81,7 +85,10 @@ pub(crate) fn unfinished(
         return Err(LARGE_TYPES);
     }
     let fields = scoped.blank_fields.difference(&scoped.blanks);
-    let fields = fields.map(|&hole| (hole, Lacking::Field));
+    let fields = fields.map(|&hole| match scoped.is_a_size_of_an_island(hole) {
+        true => (hole, Lacking::Expression(Expected::Size)),
+        false => (hole, Lacking::Field),
+    });
     let holes = scoped.blanks.iter();
     let mut holes: Vec<(usize, Lacking)> = holes
         .map(|&hole| (hole, checker.missing_at(hole, &listed.holes)))
@@ -94,8 +101,8 @@ pub(crate) fn unfinished(
             return Err(FAULT);
         }
         for (hole, what) in &mut holes {
-            let is_the_same =
-                *what == Lacking::Field || *what == other.missing_at(*hole, &others.holes);
+            let is_a_field = !scoped.blanks.contains(hole);
+            let is_the_same = is_a_field || *what == other.missing_at(*hole, &others.holes);
             if !is_the_same {
                 *what = Lacking::Expression(Expected::Unsaid(FAULT.to_string()));
             }
@@ -154,7 +161,114 @@ pub(crate) fn types_at(tree: &Tree<'_>, scoped: &Scoped, nodes: &[usize]) -> Vec
     nodes.iter().map(at).collect()
 }
 
+/// With how many arguments the `fn` in the place of the bare name of each operator of the library calls it: with as many
+/// as its place wants, or the uses of the names that a `let` binds to it, and with the fewest that the operator may have
+/// where that is a number it does not take (LIB-63). A name whose uses want different numbers is not among them. In a
+/// start value, a Control and a track the model does not ask the uses, but what type they gave its place (#1097): where
+/// that says something else, this gives the reason to stop.
+pub(crate) fn numbers_of_names(
+    tree: &Tree<'_>,
+    scoped: &Scoped,
+) -> Result<HashMap<usize, usize>, &'static str> {
+    let has_several = scoped.bare.iter().any(|(_, of)| of.are_several);
+    let looked = has_several.then(|| {
+        let checker = Checker::new(tree, scoped, None, Types::new(), HashMap::new());
+        Checker {
+            listed: Some(Listed::default()),
+            ..checker
+        }
+        .rounds()
+    });
+    let alone = looked
+        .as_ref()
+        .map(Checker::typed_alone)
+        .unwrap_or_default();
+    let is_typed_alone = |node: usize| {
+        let behind = alone.partition_point(|part| part.start <= node);
+        behind > 0 && alone[behind - 1].contains(&node)
+    };
+    let mut numbers = HashMap::new();
+    for &(node, may_have) in &scoped.bare {
+        let Some(checker) = looked.as_ref().filter(|_| may_have.are_several) else {
+            numbers.insert(node, may_have.least);
+            continue;
+        };
+        let number = |wanted: Vec<Type>| {
+            let mut wanted = checker.numbers_of(wanted).into_iter();
+            let first = wanted.next().filter(|&count| may_have.hold(count));
+            let is_one = wanted.next().is_none();
+            is_one.then(|| first.unwrap_or(may_have.least))
+        };
+        let said = number(checker.wanted_of(node));
+        if is_typed_alone(node) && number(checker.of[node].into_iter().collect()) != said {
+            return Err(FAULT);
+        }
+        numbers.extend(said.map(|count| (node, count)));
+    }
+    Ok(numbers)
+}
+
 impl Checker<'_, '_> {
+    /// The bare name of an operator of the library may be any function until its uses have met (LIB-63).
+    pub(super) fn bare_operator(&mut self, id: usize) -> Type {
+        let of = self.types.var(self.line(id));
+        let takes_several = |&(node, numbers): &(usize, Numbers)| node == id && numbers.are_several;
+        if let Some(listed) = &mut self.listed
+            && self.scoped.bare.iter().any(takes_several)
+        {
+            listed.holes.insert(id, of);
+            self.raised.push(of);
+        }
+        of
+    }
+
+    /// The nodes of what gets its type alone, in the order of the text.
+    fn typed_alone(&self) -> Vec<Range<usize>> {
+        let alone = self.listed.iter().flat_map(|listed| &listed.alone);
+        let mut places = Vec::from_iter(alone.copied());
+        places.sort_unstable();
+        let mut parts: Vec<Range<usize>> = Vec::new();
+        for place in places {
+            if parts.last().is_none_or(|part| part.end <= place) {
+                parts.push(place..self.tree.end(place));
+            }
+        }
+        parts
+    }
+
+    /// What the place of this name wants there, and each use of a name that a `let` binds to it.
+    fn wanted_of(&self, name: usize) -> Vec<Type> {
+        let scoped = self.scoped;
+        let mut wanted = Vec::from_iter(self.of[name]);
+        let mut names = Vec::from_iter(self.bound_to(name));
+        let mut next = 0;
+        while let Some(&binding) = names.get(next) {
+            next += 1;
+            for used in scoped.uses.iter().filter(|used| used.binding == binding) {
+                let uses = self.wanted[binding].iter().flatten();
+                wanted.extend(uses.filter(|of| of.1 == used.node).map(|of| of.0));
+                let further = self.bound_to(used.node);
+                names.extend(further.filter(|of| !names.contains(of)));
+            }
+        }
+        wanted
+    }
+
+    /// The numbers of parameters of the functions among these types.
+    fn numbers_of(&self, wanted: Vec<Type>) -> BTreeSet<usize> {
+        let functions = wanted.into_iter().filter(|&of| self.types.is_function(of));
+        functions.map(|of| self.types.args(of).len() - 1).collect()
+    }
+
+    /// The name that a `let` binds to what this expression gives.
+    fn bound_to(&self, node: usize) -> Option<usize> {
+        let place = value_place(self.tree, self.scoped, node);
+        let of = self.bound.get(&place)?;
+        self.scoped.roles[self.scoped.bindings[*of].form()]
+            .is_let()
+            .then_some(*of)
+    }
+
     /// Notes the types that are still open where all that reads an expression has said what it takes. A number of which
     /// one does not know whether it is an `Int` or a `Float` is none of them.
     pub(super) fn note_what_is_open(&mut self) {
@@ -177,36 +291,17 @@ impl Checker<'_, '_> {
         if let Some(wanted) = self.wanted_in_the_text(hole) {
             return Lacking::Expression(Expected::Written(wanted));
         }
-        if self.is_passed_over(hole) {
-            return Lacking::Expression(Expected::Unsaid(FAULT.to_string()));
+        if self.scoped.is_a_size_of_an_island(hole) {
+            return Lacking::Expression(Expected::Size);
         }
         let expected = |node: usize| {
             let of = types.get(&node);
-            of.map_or(Expected::Anything, |&of| self.expected(of))
+            of.map_or(Expected::Unknown, |&of| self.expected(of))
         };
-        if let Some(call) = tree.headed_by(hole) {
-            // The model says that of the calls alone that its checker comes to, not in a method of an interface that it does not
-            // know.
-            return match types.contains_key(&call) {
-                true => Lacking::Operator(expected(call)),
-                false => Lacking::Operator(Expected::Unsaid(FAULT.to_string())),
-            };
+        match tree.headed_by(hole) {
+            Some(call) => Lacking::Operator(expected(call)),
+            None => Lacking::Expression(expected(hole)),
         }
-        // An argument of a call with a hole at its head may be of any type (HOLE-03). The model says of it what the place of
-        // the call expects.
-        let around = tree.parent(hole).and_then(|call| tree.head(call));
-        if around.is_some_and(|head| leaf::kind(head) == Kind::Blank) {
-            return Lacking::Expression(Expected::Unsaid(FAULT.to_string()));
-        }
-        Lacking::Expression(expected(hole))
-    }
-
-    /// Whether it stands behind `:resize` (RASTER-70) or behind `:size` at the head of an island (RASTER-67). There the
-    /// checker of the model does not look at the types, and says that any fits.
-    fn is_passed_over(&self, hole: usize) -> bool {
-        let scoped = self.scoped;
-        let mut resizes = scoped.resizes.values();
-        scoped.is_in_a_size(hole) || resizes.any(|&of| (of..scoped.ends[of]).contains(&hole))
     }
 
     /// What the call around a hole wants written in its place in the text (HOLE-05), also where the call is not written as
@@ -239,7 +334,8 @@ impl Checker<'_, '_> {
             ("port" | "control", _, Some(":read"))
             | ("pool", _, Some(":domain" | ":overflow"))
             | ("at" | "texel" | "sample", _, Some(":edge"))
-            | ("sample", _, Some(":filter")) => Written::Word,
+            | ("sample", _, Some(":filter"))
+            | ("prev", _, Some(":resize")) => Written::Word,
             _ => return None,
         })
     }
@@ -283,7 +379,7 @@ impl Checker<'_, '_> {
                 out.push(')');
                 return Some(());
             }
-            Name::Defined(of) => without_a_number(&self.scoped.types[of].names.name),
+            Name::Defined(of) => without_a_mark(&self.scoped.types[of].names.name),
             Name::Rigid(of) => self.scoped.variables[of].name.as_str().into(),
             name => name.word().into(),
         };
@@ -377,7 +473,7 @@ impl Checker<'_, '_> {
                 Some(parts)
             });
             let types: Vec<Declared> = payload.iter().chain(others).cloned().collect();
-            let name = without_a_number(&names[number]);
+            let name = without_a_mark(&names[number]);
             for row in self.uncovered(fitting.collect(), &types, &met, looked_at)? {
                 let (parts, others) = row.split_at(payload.len());
                 let mut words = vec![name.as_ref()];

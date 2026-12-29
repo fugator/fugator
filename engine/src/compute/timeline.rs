@@ -21,7 +21,7 @@ use crate::op::Op;
 use crate::row::Row;
 use crate::scope::{Reader, TimelineRead};
 use crate::source::Sources;
-use crate::time::LONG;
+use crate::time;
 use crate::timeline::{Ease, Head, Showing, Timeline, Track, came_from};
 use crate::{Step, Voice};
 
@@ -401,8 +401,8 @@ impl<'t> Walk<'t, '_, '_> {
                 }
             });
         }
-        let places = heads.iter().map(|head| i64::try_from(head.at));
-        let places = places.collect::<Result<_, _>>().map_err(|_| LONG)?;
+        // TIME-49.
+        let places = heads.iter().map(|head| time::bounded(head.at)).collect();
         let held = [
             Data::ShowTime(heads.iter().map(|head| head.at).collect()),
             Data::Bool(heads.iter().map(|head| head.leaves).collect()),

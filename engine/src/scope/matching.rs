@@ -230,7 +230,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 let form = self.tree.parent(node);
                 let form = form.filter(|&form| self.tree.children(form).get(1) == Some(&node));
                 let sign = form.and_then(|form| self.definitions.signs.get(&form).cloned());
-                if !before.insert((name, sign)) {
+                if !before.insert((self.has_a_prefix(node), name, sign)) {
                     self.found("E-NAME-02", self.line(node));
                 }
                 continue;
@@ -247,7 +247,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.found("E-MUSTER-01", self.line(node));
                 continue;
             };
-            if super::definitions::Sort::of(case).is_some() || self.is_for_an_instance(node) {
+            if self.is_for_an_instance(node) {
                 self.definitions.in_patterns.insert(node);
             }
             self.out.roles[node] = match self.case_named(case) {

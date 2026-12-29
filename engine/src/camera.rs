@@ -34,7 +34,7 @@ impl Beside for Box<dyn Camera> {
     fn opens(media: &dyn Media, of: &Peripheral) -> Result<Self, String> {
         let rate = of.options.get(":fps").and_then(|rate| rate.parse().ok());
         media.looks(&Sight {
-            device: named(of)?.as_deref(),
+            device: named(of)?.as_ref(),
             size: size(of),
             rate,
         })

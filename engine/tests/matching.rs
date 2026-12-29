@@ -518,12 +518,15 @@ fn an_is_has_a_value_and_a_name() {
         "(is (A) 1)",
         "(is (A) A B)",
         "(is (A) A 1)",
-        "(|> (A) is)",
     ] {
         let first = answer(&format!("{TYPES}{form}"));
         assert!(matches!(first, Outcome::Error { .. }), "{form}: {first:?}");
         assert_eq!(first, answer(&format!("{TYPES}(is (B) (B))")), "{form}");
     }
+    // By its bare name it is no step, and like any form it does not stand alone (LIB-64).
+    let [first, other] = ["is", "match"].map(|name| answer(&format!("{TYPES}(|> (A) {name})")));
+    assert!(matches!(first, Outcome::Error { .. }), "{first:?}");
+    assert_eq!(first, other);
 }
 
 /// MATCH-02, LET-08: a branch is no call, so what the program or the library names otherwise with the word

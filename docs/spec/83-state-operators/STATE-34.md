@@ -88,6 +88,6 @@ def multiples(span, hz):
 def step_pulse_rate(before, node, run, hz):
     if before is None:
         return True, ShowTime(0)
-    now = ShowTime(before.units + tick_dt(node.path, run))      # not a Duration, whose bound it would reach (TIME-49)
+    now = ShowTime(before.units + lapse(node.path, run).whole)      # not a Duration, whose bound it would reach (TIME-49)
     return multiples(now, hz) > multiples(before, hz), now
 ```
