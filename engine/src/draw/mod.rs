@@ -44,8 +44,8 @@ pub(crate) use letters::{Letters, Seen};
 pub(crate) use paint::{
     Band, Blend, Depths, Hit, MANY, ONE, Shape, Touched, cover, mean, rows_of_a_band,
 };
-pub use sheet::{Are, FOR_THE_DEVICE, Sheet, TILE};
-pub(crate) use sheet::{Drawn, Values};
+pub use sheet::{Are, FOR_THE_DEVICE, OF_A_TRIANGLE, Sheet, TILE};
+pub(crate) use sheet::{Drawn, MOST_ENTRIES, Values};
 pub(crate) use stroke::{Passed, Stroke, one_color};
 pub(crate) use triangle::Triangle;
 pub(crate) use turns::each;

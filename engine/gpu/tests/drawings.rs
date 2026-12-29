@@ -87,6 +87,35 @@ fn a_gpu_draws_what_a_slot_gives() {
     }
 }
 
+/// DRAW-26, DRAW-29, DRAW-41, ADR-0119: where the instances of a mesh lie on the GPU, it computes the corners as the CPU would,
+/// and draws from them what it draws from those of the CPU. Few drawings it leaves, as where a corner lies too far away.
+#[test]
+fn a_gpu_draws_the_corners_that_it_computes() {
+    for gpu in gpus() {
+        let is_software = gpu.is_software();
+        let mut compared = Compared::on(gpu);
+        for seed in 1..=SCENES {
+            let (text, [width, height]) = Dice::new(seed).crowd();
+            let program = Program {
+                text: &text,
+                size: Size::Of(width, height),
+            };
+            let before = compared.drawn;
+            let outcome = run_on(&program, &Recording::ticks(1), &mut compared);
+            let is_drawn = matches!(outcome, Outcome::Values { .. });
+            assert!(is_drawn, "{seed}: {outcome:?}\n{text}");
+            assert_eq!((compared.other, compared.drawn.other), (0, 0), "{seed}, {width}x{height}: {text}");
+            let is_exact = is_software && !text.contains("(sin ");
+            let rounded = compared.drawn.rounded - before.rounded;
+            assert!(!is_exact || rounded == 0, "{seed}, {width}x{height}: {text}");
+        }
+        println!("{}", compared.counted());
+        let drawn = compared.drawn;
+        assert!(drawn.near_an_edge * 1000 < drawn.texels, "{drawn:?}");
+        assert!(drawn.with_corners as u64 > SCENES * 9 / 10, "{drawn:?}");
+    }
+}
+
 /// DRAW-35, DRAW-44, DRAW-47, DRAW-49, DRAW-72: which shape is the nearest one, how deep it is and what it has there.
 #[test]
 fn a_gpu_draws_what_is_nearest() {

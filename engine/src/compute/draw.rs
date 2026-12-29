@@ -3,13 +3,14 @@
 //! (`triangles.rs`, `strokes.rs`, `texts.rs`), and in the end, band by band of the target (`target.rs`), what is in
 //! the pixels that the shapes cover. The numbers in between come from `crate::draw`.
 
-use std::cell::Cell;
+use std::cell::{Cell, OnceCell};
 use std::collections::VecDeque;
 use std::rc::Rc;
 
 use super::again::{Beside, Found, Of};
 use super::cells::Key;
 use super::collections::{ELEMENTS, MOST_STEPS};
+use super::corners;
 use super::fragment::{Fragment, Hits, Learns, Made};
 use super::lifted::one_of;
 use super::limits::Aside;
@@ -21,7 +22,7 @@ use super::triangles::{self, Triangles};
 use super::{Task, Walk};
 use crate::column::{Column, Data, LOST, Mask, Piece};
 use crate::draw::{self, BESIDE, Band, Camera, Drawn, Rays, Reach, Room, Shape, V3, Values, View};
-use crate::drawing::{Drawing, Mixes, Steps};
+use crate::drawing::{Compares, Corners, Drawing, Mixes, Steps};
 use crate::kernel::{Blocks, By, Refusal};
 use crate::part::FAULT;
 use crate::scope::{self, Draws, Says};
@@ -161,6 +162,22 @@ impl Scene {
             Scene::Strokes(of) => of.hits(band, shapes),
             Scene::Texts(_) => unreachable!("no device draws a text"),
         }
+    }
+
+    /// Whether a device has the instances of a mesh, or their vertices.
+    fn lies_there(&self) -> bool {
+        matches!(self, Scene::Mesh(of) if of.are_there())
+    }
+
+    /// Where a device has these triangles, the same on the CPU with their shapes; none where it is gone.
+    fn brought(&self, rays: &Rays, threads: usize) -> Option<(Scene, Vec<Shape>)> {
+        let Scene::Mesh(of) = self else {
+            return None;
+        };
+        let mut of = of.clone();
+        of.come_here().ok()?;
+        let shapes = of.shapes(rays, threads);
+        Some((Scene::Mesh(of), shapes))
     }
 
     /// How many plain values `:fragment` gets for each hit.
@@ -460,8 +477,13 @@ impl<'t> Walk<'t, '_, '_> {
             Draws::Mesh => {
                 let (vertices, begin, of_each) = self.computed(of).data.vertices().piece(lane);
                 let vertices = part(vertices, begin, of_each);
-                let (instances, count) = self.instances(drawing, instance, lane, part)?;
-                Scene::Mesh(Triangles::new(instances, count, vertices, of_each))
+                Scene::Mesh(match self.instances_there(drawing, instance, lane) {
+                    Some(instances) if of_each >= 3 => Triangles::there(instances, vertices),
+                    _ => {
+                        let (instances, count) = self.instances(drawing, instance, lane, part)?;
+                        Triangles::new(instances, count, vertices, of_each)
+                    }
+                })
             }
         };
         let elements = self.room_for(held)?;
@@ -534,6 +556,26 @@ impl<'t> Walk<'t, '_, '_> {
         Ok(current.target.done())
     }
 
+    /// The instances of `draw` where they are the texels of a raster on a device that may also compute what `:vertex` gives for
+    /// them. An `:order` the CPU makes (DRAW-27).
+    fn instances_there(
+        &self,
+        drawing: &scope::Drawing,
+        instance: usize,
+        lane: usize,
+    ) -> Option<Data> {
+        if !self.turn.by.is_a_device() || drawing.option(Says::Order).is_some() {
+            return None;
+        }
+        drawing.option(Says::Vertex)?;
+        let instances = (instance, drawing.option(Says::Instances)?);
+        let Data::Raster(rasters) = &self.computed(instances).data else {
+            return None;
+        };
+        let texels = rasters[lane].texels();
+        texels.lies_there().then(|| texels.clone())
+    }
+
     /// The instances of `draw` in the order of their collection (DRAW-26 to DRAW-29), and how many they are.
     fn instances(
         &self,
@@ -597,6 +639,17 @@ impl<'t> Walk<'t, '_, '_> {
                         return Ok(false);
                     }
                 }
+                (Says::Vertex, None) if current.scene.lies_there() => {
+                    let slot = drawing.option(says).expect("else nothing lies there");
+                    if !self.vertices_there((at.0, slot), current)? {
+                        return Ok(false);
+                    }
+                    if current.scene.lies_there() {
+                        current.slots += 1;
+                        continue;
+                    }
+                    self.hold(current, current.scene.makes(says))?;
+                }
                 (_, None) => self.hold(current, current.scene.makes(says))?,
             }
             let slot = drawing.option(says);
@@ -647,6 +700,39 @@ impl<'t> Walk<'t, '_, '_> {
         Ok(true)
     }
 
+    /// Lets the device compute this slot for the instances that lie there, or brings them. Or not yet, where something outside
+    /// the slot must be computed before.
+    fn vertices_there(&mut self, slot: Key, current: &mut Current) -> Result<bool, &'static str> {
+        current.outside.clear();
+        let Data::Function(functions) = &self.computed(slot).data else {
+            unreachable!("the checker gives a slot its function")
+        };
+        let function = functions[current.lane];
+        let Scene::Mesh(of) = &mut current.scene else {
+            unreachable!("only a mesh has vertices")
+        };
+        let [vertices, instances] = of.given();
+        match self.corners(function, vertices, instances)? {
+            corners::Corners::There(vertices) => of.answered(Says::Vertex, Some(vertices)),
+            corners::Corners::Needs(tasks) => {
+                current.outside = tasks;
+                return Ok(false);
+            }
+            corners::Corners::Here => self.comes_here(current)?,
+        }
+        Ok(true)
+    }
+
+    /// Brings what lies on the device of a mesh.
+    fn comes_here(&mut self, current: &mut Current) -> Result<(), &'static str> {
+        let Scene::Mesh(of) = &mut current.scene else {
+            unreachable!("nothing else lies there")
+        };
+        let [values, _] = of.values_there();
+        of.come_here()?;
+        self.hold(current, values)
+    }
+
     /// Nothing of a drawing that is done counts any more but what it gives.
     fn no_longer_counts(&mut self, current: &mut Current) {
         if let Some(aside) = current.aside.take() {
@@ -693,6 +779,18 @@ impl<'t> Walk<'t, '_, '_> {
                 }
             }
             let mut drawn = self.drawn_by_a_device(current, slot)?;
+            let is_refused = matches!(drawn, OnADevice::Not | OnADevice::NotYet(_));
+            if is_refused && current.scene.lies_there() {
+                self.comes_here(current)?;
+                self.hold(current, current.scene.makes(Says::Fragment))?;
+                current.lasting = current.elements;
+                let threads = self.threads();
+                let Scene::Mesh(of) = &current.scene else {
+                    unreachable!("nothing else lies there")
+                };
+                current.shapes = of.shapes(&current.rays, threads);
+                drawn = self.drawn_by_a_device(current, slot)?;
+            }
             // It may have no room for the last picture beside this one. And the CPU never draws a part of what is the device's.
             let is_refused = matches!(drawn, OnADevice::Not | OnADevice::NotYet(_));
             if is_refused && self.turn.by.is_a_device() && current.draws_all(self.threads()) {
@@ -746,9 +844,11 @@ impl<'t> Walk<'t, '_, '_> {
         if !self.turn.by.is_a_device() {
             return Ok(OnADevice::Not);
         }
+        let are_there = current.scene.lies_there();
+        let is_empty = shapes.is_empty() && !are_there;
         let fragment = match slot {
             // No texel asks for it.
-            Some(_) if shapes.is_empty() => None,
+            Some(_) if is_empty => None,
             Some(slot) => match self.fragment_of(slot, current) {
                 Ok(Made::Fragment(fragment)) => Some(fragment),
                 Ok(Made::Needs(tasks)) => return Ok(OnADevice::Needs(tasks)),
@@ -772,8 +872,19 @@ impl<'t> Walk<'t, '_, '_> {
             }
             _ => Vec::new(),
         };
+        let corners = match &current.scene {
+            Scene::Mesh(of) if are_there => {
+                let room = self.elements_left();
+                let takes = of.values_there().into_iter().fold(0, usize::saturating_add);
+                Some(Corners {
+                    can_come: takes <= room / 2,
+                    ..of.corners(fragment.is_some(), rays)
+                })
+            }
+            _ => None,
+        };
         let values = match (&current.scene, &fragment) {
-            _ if shapes.is_empty() => Values::OfTheCorners(&[]),
+            _ if is_empty => Values::OfTheCorners(&[]),
             (_, None) if !is_a_color => return Ok(OnADevice::Not),
             (Scene::Mesh(_), None) => Values::OfTheCorners(&of_the_corners),
             (Scene::Mesh(of), Some(_)) => Values::FromVertices(of.for_a_device().1),
@@ -795,6 +906,7 @@ impl<'t> Walk<'t, '_, '_> {
             asks_the_middle: (content.fields.iter()).any(|field| matches!(field, Mixes::Never(..))),
             changes: content.last.as_ref().map(|&(_, changes)| changes),
             has_colors: matches!(&current.scene, Scene::Strokes(of) if of.has_colors()),
+            there: corners.as_ref().map_or(0, Corners::triangles),
         };
         let steps = Steps {
             of_a_hit: fragment.as_ref().map_or(0, |of| of.made()),
@@ -806,21 +918,35 @@ impl<'t> Walk<'t, '_, '_> {
             left: self.in_its_place,
             takes: Cell::new(0.0),
         };
-        let on_the_cpu = || {
-            let fragment = fragment.as_deref();
-            let texels = current
-                .scene
-                .painted(target.again(), (rays, shapes), fragment);
-            texels.map_err(str::to_string)
-        };
         let sides = [target.width, target.height].map(|side| side as u32);
         let threads = self.threads();
+        // Who compares needs the shapes also where the device has their corners.
+        let brought = OnceCell::new();
+        let here = || match are_there {
+            true => brought
+                .get_or_init(|| current.scene.brought(rays, threads))
+                .as_ref()
+                .map(|(scene, shapes)| (scene, &shapes[..])),
+            false => Some((&current.scene, shapes)),
+        };
+        let on_the_cpu = || {
+            let (scene, shapes) = here().ok_or(LOST)?;
+            let fragment = fragment.as_deref();
+            let texels = scene.painted(target.again(), (rays, shapes), fragment);
+            texels.map_err(str::to_string)
+        };
+        let is_near_an_edge = |texel| {
+            here().is_some_and(|(_, shapes)| Drawn { shapes, ..drawn }.is_near_an_edge(texel))
+        };
         let drawing = Drawing::new(
-            (drawn, kernel),
+            (drawn, kernel, corners),
             (sides, content.fields.clone(), rasters_before.collect()),
             threads,
             &steps,
-            &on_the_cpu,
+            Compares {
+                on_the_cpu: &on_the_cpu,
+                is_near_an_edge: &is_near_an_edge,
+            },
         );
         let By::Device(device) = &mut self.turn.by else {
             unreachable!("a device draws it")

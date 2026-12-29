@@ -9,7 +9,7 @@ use super::blocks::{self, How};
 use super::held::{Held, What};
 use super::kernel::{Builder, Callee, NO_KERNEL, OfATexel};
 use super::outside::{Shape, Type};
-use super::vertex::{between, names_of_a_stroke_point, numbers};
+use super::vertex::{between, mixes, names_of_a_stroke_point};
 use super::{Task, Walk};
 
 use crate::column::{Data, Extent, Function, Names, Of, Raster};
@@ -96,9 +96,9 @@ impl Builder<'_, '_, '_, '_> {
     ) -> Result<Shape, &'static str> {
         let mut field = |field: &Data| {
             let shape = self.shape_of(field, Type::Unknown)?;
-            let mixes = match numbers(field) {
-                Some(_) => Takes::Between,
-                None => Takes::First,
+            let mixes = match mixes(field) {
+                true => Takes::Between,
+                false => Takes::First,
             };
             takes.resize(self.rasters.len(), mixes);
             Ok(shape)
@@ -183,7 +183,7 @@ impl Builder<'_, '_, '_, '_> {
 }
 
 /// Whether the kernel gives a value of a target as it is: a number, a `Bool` or the number of a case, or a vector of them.
-fn is_made_of_numbers(held: &Held) -> bool {
+pub(super) fn is_made_of_numbers(held: &Held) -> bool {
     match &held.what {
         What::Value => true,
         What::Record(of) => of.fields.iter().all(is_made_of_numbers),

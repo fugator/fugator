@@ -62,7 +62,12 @@ fn a_quotient_that_is_off_turns_no_probe() {
     let Some(gpu) = made_of_software() else {
         return;
     };
-    let shaders = [include_str!("draw.wgsl"), include_str!("exact.wgsl")].concat();
+    let shaders = [
+        include_str!("draw.wgsl"),
+        include_str!("steps.wgsl"),
+        include_str!("exact.wgsl"),
+    ];
+    let shaders = shaders.concat();
     assert!(STEPS.iter().all(|step| shaders.contains(step)));
     let mut compared = Compared::on(gpu);
     // How many of them have a drawing that the GPU leaves to the CPU, as some that are tiny.
@@ -132,10 +137,7 @@ fn a_quotient_and_a_root_are_the_nearest_numbers() {
     let Some(mut gpu) = made_of_software() else {
         return;
     };
-    let exact = include_str!("exact.wgsl");
-    let (steps, _) = exact
-        .split_once("// What of the gap between")
-        .expect("they come first");
+    let steps = include_str!("steps.wgsl");
     let lanes = |of: &str| {
         format!(
             "{BUFFERS}{steps}

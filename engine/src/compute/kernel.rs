@@ -499,7 +499,11 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
     }
 
     /// The same for what this node gives, in a raster or not.
-    fn one_given_at(mut self, at: At, in_a_raster: bool) -> Result<Built, &'static str> {
+    pub(super) fn one_given_at(
+        mut self,
+        at: At,
+        in_a_raster: bool,
+    ) -> Result<Built, &'static str> {
         let texel = self.walk_through(at).map(|()| self.given(at));
         // What it met without them says nothing.
         if !self.needs.is_empty() {

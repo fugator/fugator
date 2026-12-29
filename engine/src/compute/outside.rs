@@ -301,6 +301,13 @@ impl<'t> Builder<'_, 't, '_, '_> {
         is_not_too_deep(data)?;
         Ok(match data {
             Data::Int(_) | Data::Float(_) | Data::Bool(_) => Shape::Value(self.row(data.clone())?),
+            Data::Away(of) => {
+                let texels = self.row(data.clone())?;
+                match &of.cases {
+                    Some(names) => every_case(names, texels),
+                    None => Shape::Value(texels),
+                }
+            }
             Data::Keyword(_) => {
                 // Each is looked up.
                 self.more_parts(data.len())?;

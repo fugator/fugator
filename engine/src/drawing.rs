@@ -6,10 +6,10 @@ use std::cell::Cell;
 use std::fmt;
 
 use crate::Texels;
-use crate::draw::Drawn;
+use crate::draw::{Drawn, MOST_ENTRIES};
 use crate::kernel::{Kernel, Kind, Outside, Raster, Slice};
 
-pub use crate::draw::{Are, FOR_THE_DEVICE, Sheet, TILE};
+pub use crate::draw::{Are, FOR_THE_DEVICE, OF_A_TRIANGLE, Sheet, TILE};
 
 /// So many steps for the values of texels the CPU makes in about a second, and no longer than that it draws in a tick in the
 /// place of a device ([`Drawing::is_light`]).
@@ -32,10 +32,54 @@ pub struct Drawing<'a> {
     pub before: Vec<Slice<'a>>,
     /// What gives the value of a shape in a texel, where the program says it.
     pub fragment: Option<Fragment<'a>>,
+    /// The corners of its triangles, where the device has them already. Then these are not among the shapes in the [`Sheet`]: the
+    /// device says itself what each of them covers.
+    pub corners: Option<Corners<'a>>,
     drawn: Drawn<'a>,
     threads: usize,
     steps: &'a Steps,
-    on_the_cpu: &'a dyn Fn() -> Result<Vec<Texels>, String>,
+    compares: Compares<'a>,
+}
+
+/// What a comparison asks for: what the CPU gives, and whether a probe of this texel lies near an edge.
+#[derive(Clone, Copy)]
+pub(crate) struct Compares<'a> {
+    pub(crate) on_the_cpu: &'a dyn Fn() -> Result<Vec<Texels>, String>,
+    pub(crate) is_near_an_edge: &'a dyn Fn([usize; 2]) -> bool,
+}
+
+/// The corners of the triangles of a mesh, once for each instance.
+#[derive(Clone, Debug)]
+pub struct Corners<'a> {
+    /// For each of the two or three numbers of a place those of all vertices of the first instance, then of the next.
+    pub places: Vec<Slice<'a>>,
+    /// The same for the four of a colour, where no `:fragment` gives the value of a texel.
+    pub colors: Vec<Slice<'a>>,
+    /// How many vertices each instance has, and how many instances there are. One vertex or two that are left belong to no
+    /// triangle.
+    pub of_each: usize,
+    pub count: usize,
+    /// The bits of what they are seen with: width by height of the target, the eye, the directions forward, to the right and up,
+    /// how high the target is at the depth 1, `near` and `far`.
+    pub view: Vec<u32>,
+    /// Whether the CPU has room for them, so that it can draw while the device gets ready.
+    pub(crate) can_come: bool,
+}
+
+impl<'a> Corners<'a> {
+    pub fn triangles(&self) -> usize {
+        self.of_each / 3 * self.count
+    }
+
+    /// The same with each of these rasters as this gives it.
+    pub fn with(&self, of: impl Fn(Slice<'a>) -> Slice<'a>) -> Corners<'a> {
+        Corners {
+            places: self.places.iter().map(|&texels| of(texels)).collect(),
+            colors: self.colors.iter().map(|&texels| of(texels)).collect(),
+            view: self.view.clone(),
+            ..*self
+        }
+    }
 }
 
 /// How the values of a field mix into its texels, and of how many parts they are.
@@ -120,26 +164,32 @@ impl fmt::Debug for Drawing<'_> {
 
 impl<'a> Drawing<'a> {
     pub(crate) fn new(
-        (drawn, fragment): (Drawn<'a>, Option<Fragment<'a>>),
+        (drawn, fragment, corners): (Drawn<'a>, Option<Fragment<'a>>, Option<Corners<'a>>),
         (sides, fields, before): ([u32; 2], Vec<Mixes>, Vec<Slice<'a>>),
         threads: usize,
         steps: &'a Steps,
-        on_the_cpu: &'a dyn Fn() -> Result<Vec<Texels>, String>,
+        compares: Compares<'a>,
     ) -> Drawing<'a> {
         Drawing {
             sides,
             fields,
             before,
             fragment,
+            corners,
             drawn,
             threads,
             steps,
-            on_the_cpu,
+            compares,
         }
     }
 
-    /// The same onto these texels, and with these rasters for what `:fragment` takes from outside.
-    pub fn with(&self, before: Vec<Slice<'a>>, rasters: &'a [Raster<'a>]) -> Drawing<'a> {
+    /// The same onto these texels, with these rasters for what `:fragment` takes from outside and these corners.
+    pub fn with(
+        &self,
+        before: Vec<Slice<'a>>,
+        rasters: &'a [Raster<'a>],
+        corners: Option<Corners<'a>>,
+    ) -> Drawing<'a> {
         let fragment = self.fragment.map(|of| Fragment {
             outside: Outside {
                 rasters,
@@ -151,6 +201,7 @@ impl<'a> Drawing<'a> {
             fields: self.fields.clone(),
             before,
             fragment,
+            corners,
             ..*self
         }
     }
@@ -163,16 +214,39 @@ impl<'a> Drawing<'a> {
         }
         self.steps.for_the_sheet.set(steps);
         let sheet = self.drawn.sheet(self.threads)?;
-        let hits = (sheet.entries * TILE * TILE) as u64;
+        (self.makes(sheet.entries) <= self.steps.most).then_some(sheet)
+    }
+
+    /// The same where the device has the corners of its triangles: it makes what the sheet says of these, with room for so many
+    /// parts in the lists of all tiles.
+    pub fn sheet_beside(&self, entries: usize) -> Option<Sheet> {
+        let sheet = self.drawn.sheet_without_shapes(entries)?;
+        (self.makes(entries) <= self.steps.most).then_some(sheet)
+    }
+
+    /// For how many parts of shapes in the lists of all tiles there can be room.
+    pub fn most_entries(&self) -> usize {
+        let steps = self.steps.of_a_hit.saturating_mul((TILE * TILE) as u64);
+        let most = self.steps.most.checked_div(steps).unwrap_or(u64::MAX);
+        usize::try_from(most).map_or(MOST_ENTRIES, |most| most.min(MOST_ENTRIES))
+    }
+
+    /// How many steps the texels make where the lists name so many parts of shapes, which counts for this drawing.
+    pub fn makes(&self, entries: usize) -> u64 {
+        let hits = (entries * TILE * TILE) as u64;
         let made = hits.saturating_mul(self.steps.of_a_hit);
         self.steps.made.set(made);
-        (made <= self.steps.most).then_some(sheet)
+        made
     }
 
     /// Whether the CPU draws it, with all that it draws in this tick in the place of a device, in less than about a second.
     /// Only such a drawing may a device that is not ready yet leave to it ([`crate::kernel::Refusal::NotYet`]): for any other
     /// one it is better to wait until the device is ready.
     pub fn is_light(&self) -> bool {
+        if let Some(corners) = &self.corners {
+            // Once they have come it asks again.
+            return corners.can_come;
+        }
         let of_a_hit = usize::try_from(self.steps.of_a_hit).unwrap_or(usize::MAX);
         let of_a_hit = of_a_hit.saturating_mul(OF_A_STEP);
         let of_a_hit = of_a_hit.saturating_add(self.steps.numbers * OF_A_NUMBER);
@@ -198,13 +272,13 @@ impl<'a> Drawing<'a> {
 
     /// What the CPU gives, which a comparison asks for: a raster for each part of each field, and then the depths.
     pub fn on_the_cpu(&self) -> Result<Vec<Texels>, String> {
-        (self.on_the_cpu)()
+        (self.compares.on_the_cpu)()
     }
 
     /// Whether some probe of the texel in this column and row lies so near an edge of a shape that a device may see it on
     /// the other side (GPU-90).
     pub fn is_near_an_edge(&self, texel: [usize; 2]) -> bool {
-        self.drawn.is_near_an_edge(texel)
+        (self.compares.is_near_an_edge)(texel)
     }
 }
 

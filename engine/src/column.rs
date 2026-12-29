@@ -2355,6 +2355,14 @@ impl Data {
         }
     }
 
+    /// Whether these texels of a raster lie on a device, all of them, and nobody has asked for them here.
+    pub(crate) fn lies_there(&self) -> bool {
+        let mut away = Vec::new();
+        self.find_away(&mut away);
+        let is_there = |of: &&Away| of.here.get().is_none() && !of.there.as_any().is::<Channel>();
+        !away.is_empty() && away.iter().all(is_there)
+    }
+
     /// The type of the texels, where they are numbers, `Bool` or the numbers of cases.
     pub(crate) fn kind(&self) -> Option<Kind> {
         match self {
