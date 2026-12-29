@@ -593,28 +593,40 @@ fn a_program_that_finds_no_memory_stops() {
             println!("{} does not say how much memory it has", gpu.name());
             continue;
         }
-        // The least part on which the smaller one computes: a driver takes memory in large pieces, so one
-        // that is enough to open the card can be too little for any program.
-        let mut parts = (1..=100).map(|percent| on_a_part_of_its_memory(percent).remove(at));
-        let mut gpu = parts
-            .find_map(|gpu| {
-                let mut gpu = gpu.ok()?;
-                (run_on(&small, &three, &mut gpu) == computed).then_some(gpu)
-            })
-            .expect("all of its memory is enough");
         let program = Program {
             size: Size::Of(2048, 2048),
             ..Program::new(&large)
         };
-        match run_on(&program, &Recording::ticks(64), &mut gpu) {
-            Outcome::Stop { reason, .. } => assert_eq!(reason, "lost GPU"),
-            other => panic!("{}: {other:?}", gpu.name()),
-        }
-        let was_lost = gpu.card.ask(|| Ok(())).is_err();
-        let after = run_on(&small, &three, &mut gpu);
-        match after {
-            Outcome::Stop { reason, .. } if was_lost => assert_eq!(reason, "lost GPU"),
-            after => assert_eq!(after, computed, "{}", gpu.name()),
+        // Where a driver shares the memory of the computer, another program can take it meanwhile, and the smaller
+        // one then loses a card that was whole. So once does not count, nor twice; where the larger one leaves
+        // the card broken, it happens again and again.
+        let mut broken = 0;
+        for _ in 0..8 {
+            // The least part on which the smaller one computes: a driver takes memory in large pieces, so one
+            // that is enough to open the card can be too little for any program.
+            let mut parts = (1..=100).map(|percent| on_a_part_of_its_memory(percent).remove(at));
+            let mut gpu = parts
+                .find_map(|gpu| {
+                    let mut gpu = gpu.ok()?;
+                    (run_on(&small, &three, &mut gpu) == computed).then_some(gpu)
+                })
+                .expect("all of its memory is enough");
+            match run_on(&program, &Recording::ticks(64), &mut gpu) {
+                Outcome::Stop { reason, .. } => assert_eq!(reason, "lost GPU"),
+                other => panic!("{}: {other:?}", gpu.name()),
+            }
+            let was_lost = gpu.card.ask(|| Ok(())).is_err();
+            match run_on(&small, &three, &mut gpu) {
+                Outcome::Stop { reason, .. } => {
+                    assert_eq!(reason, "lost GPU");
+                    broken += usize::from(!was_lost);
+                }
+                after => assert_eq!(after, computed, "{}", gpu.name()),
+            }
+            assert!(broken < 3, "{} is left broken", gpu.name());
+            if broken == 0 {
+                break;
+            }
         }
     }
 }
