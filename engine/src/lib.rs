@@ -141,7 +141,8 @@ use medium::Medium;
 use port::{Position, Post};
 use read::{Item, Tree, apart};
 use scope::Declared;
-use session::Version;
+use session::{Anew, Block, Version};
+use shelf::Shelf;
 use source::{Halt, Script};
 use typeface::Faces;
 
@@ -670,14 +671,14 @@ fn run_by(
         Err((line, reason)) => Err(stop(at_a_line(program.text, line, reason), Vec::new())),
         Ok(None) => {
             let text = program.text;
-            of_versions(&[text], &[], given, recording, |versions, script, _| {
-                let version = &versions[0];
+            of_versions(&[text], &[], given, recording, |block, script, _| {
+                let version = &block.versions[0];
                 let script = script.happens(version, None, |value, clock| {
                     value_beside(version, program.size, value, None, clock)
                 });
                 let ran = script.and_then(|script| {
                     let (inputs, came) = (&mut recording.inputs().iter(), &mut Vec::new());
-                    session::run(versions, &[], inputs, script, by, came, each)
+                    session::run(block, inputs, script, by, came, each)
                 });
                 ran.map_err(|halt| in_a_script(text, recording, halt))
             })
@@ -696,11 +697,11 @@ fn run_by(
                 }
                 false => {
                     let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
-                    of_versions(&texts, &stages, given, recording, |versions, _, _| {
+                    of_versions(&texts, &stages, given, recording, |block, _, _| {
+                        let versions = block.versions;
                         let (inputs, script) = (&mut recording.inputs().iter(), Vec::new());
                         let mut came = Vec::new();
-                        let ran =
-                            session::run(versions, &stages, inputs, script, by, &mut came, each);
+                        let ran = session::run(block, inputs, script, by, &mut came, each);
                         ran.map_err(|halt| at_a_stage(versions, &stages, came.len(), halt.reason))
                     })
                 }
@@ -726,7 +727,7 @@ fn of_versions(
     stages: &[block::Stage],
     given: Given<'_>,
     recording: &Recording,
-    computed: impl FnOnce(&[Version<'_>], &Script<'_>, &[Finding]) -> Result<(), Stopped>,
+    computed: impl FnOnce(Block<'_, '_>, &Script<'_>, &[Finding]) -> Result<(), Stopped>,
 ) -> Result<Outcome, Outcome> {
     let nothing = |reason: &'static str| stop(reason, Vec::new());
     let mut findings = Vec::new();
@@ -769,6 +770,15 @@ fn of_versions(
         findings.extend(version.checked.findings.iter().cloned());
         versions.push(version);
     }
+    let read_again = Shelf::new();
+    let mut anew = |k: usize, before: &Version<'_>| {
+        let (at, read) = &trees[k];
+        let mut program = module::read(texts[*at], read, None)?;
+        before.calls(read, &mut program);
+        let program = read_again.keep(program);
+        let version = version(given.with(texts[*at]), read, program, Some(&mut names));
+        version.map_err(|of| of.reason)
+    };
     for (pair, places) in versions.windows(2).zip(trees.windows(2)) {
         // Between them no version is left out that cannot be read.
         if places[0].0 + 1 == places[1].0 {
@@ -777,7 +787,7 @@ fn of_versions(
     }
     let are_readable = trees.iter().zip(0..).take_while(|((k, _), at)| k == at);
     let readable = &versions[..are_readable.count()];
-    let of_hints = hinted(readable, stages).map_err(|of| stop(of, Vec::new()))?;
+    let of_hints = hinted(readable, stages, &mut anew).map_err(|of| stop(of, Vec::new()))?;
     findings.extend(of_hints);
     let findings = passed(&versions, findings)?;
     if let Some(of) = versions.iter().find(|of| of.scoped.leaves_a_lamp_open) {
@@ -786,7 +796,12 @@ fn of_versions(
     if let Some(of) = unread {
         return Err(stop(of, findings));
     }
-    match computed(&versions, &script, &findings) {
+    let block = Block {
+        versions: &versions,
+        stages,
+        anew: &mut anew,
+    };
+    match computed(block, &script, &findings) {
         Ok(()) => Ok(Outcome::Values {
             findings,
             ticks: Vec::new(),
@@ -988,7 +1003,11 @@ fn renamed(versions: [&Version<'_>; 2]) -> Vec<Finding> {
 /// What is found at the hints of each version that a stage brings, seen from the version that runs when it comes: where a
 /// swap was refused that is the one before (SWAP-48). Behind a version that does not run nothing is found, and nothing
 /// where the engine does not know what a hint names, as the swap itself stops there.
-fn hinted(versions: &[Version<'_>], stages: &[block::Stage]) -> Result<Vec<Finding>, Stopped> {
+fn hinted<'v>(
+    versions: &[Version<'v>],
+    stages: &[block::Stage],
+    anew: Anew<'_, 'v>,
+) -> Result<Vec<Finding>, Stopped> {
     let runs = |of: &Version<'_>| {
         let is_open = of.checked.open.is_some() || of.scoped.leaves_a_lamp_open;
         !is_open && !of.checked.findings.iter().any(Finding::is_error)
@@ -1027,15 +1046,12 @@ fn hinted(versions: &[Version<'_>], stages: &[block::Stage]) -> Result<Vec<Findi
         let inputs = &mut iter::repeat_n(&Input::Tick, stages[last].after.saturating_add(1));
         let go_on = &mut |_| ControlFlow::Continue(());
         let by = By::of(None);
-        ran = session::run(
+        let block = Block {
             versions,
             stages,
-            inputs,
-            Vec::new(),
-            by,
-            &mut running,
-            go_on,
-        );
+            anew,
+        };
+        ran = session::run(block, inputs, Vec::new(), by, &mut running, go_on);
     }
     let mut out = Vec::new();
     for (k, is_open) in with_hints {
@@ -1100,15 +1116,14 @@ impl Version<'_> {
     fn calls(&self, read: &read::Tree<'_>, program: &mut module::Written) {
         let new = program.tree(read);
         let both = [(&self.written, self.modules), (&new, &program.modules)];
-        let (called, twins) = compute::called(both);
+        let called = compute::called(both);
         program.call(read, called);
-        program.modules.twins = twins;
     }
 
     /// Whether something in it stands in another module of this version, which does not call it so yet.
     fn has_what_wanders_to(&self, version: &Version<'_>) -> bool {
         let both = [self, version].map(|of| (&of.written, of.modules));
-        compute::called(both).0 != version.modules.called
+        compute::called(both) != version.modules.called
     }
 
     /// Why it stops, before a tick or in one, and the first place that gives this reason, if one does.
