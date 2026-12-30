@@ -412,18 +412,11 @@ pub(crate) fn tick(
 ) -> Result<Given, &'static str> {
     let mut walk = Walk::new(tree, scoped, typed, cells, turn);
     walk.no_events_from_before()?;
-    let done = walk.walk(roots);
-    if walk.late.is_lost() {
-        return Err(LOST);
-    }
-    done?;
+    walk.walk(roots)?;
     let is_an_island = matches!(walk.turn.owner, Owner::Island(_));
     let last = roots.last().filter(|_| !is_an_island);
     let lack = last.and_then(|&last| walk.lack((TOP, last), 0));
     if let (Some(&last), None) = (last, &lack) {
-        if walk.frames[&TOP].late(last).is_some() {
-            walk.late.come(None)?;
-        }
         // Lists that share their elements are written out apart. The texels of a raster are counted
         // as such.
         let value = walk.computed((TOP, last));

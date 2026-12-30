@@ -35,7 +35,7 @@ const STARTS: [&str; 9] = [
 ];
 
 /// What reads such a raster, and `s`, its start value.
-const READ: [&str; 8] = [
+const READ: [&str; 9] = [
     "(+ r (prev r s))",
     "(generate (rel 1.0) (fn [p] (+ (texel r p.px) (* 0.5 (texel (prev r s) p.px)))))",
     "(sample (prev r s) (vec2 0.3 0.6))",
@@ -43,6 +43,8 @@ const READ: [&str; 8] = [
     "(every-when (= (mod t 2) 0) r)",
     "(hold-when (< (mod t 3) 1) r :init s)",
     "(readback (mean r :else 0.0) (float t) :delay 2)",
+    // The name of a name, at which a `prev` looks back.
+    "(let [a (mean r :else 0.0) x a] (+ x (prev x a)))",
     "(+ r (delay r 0.02))",
 ];
 
