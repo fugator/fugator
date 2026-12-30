@@ -19,6 +19,7 @@ fn on(threads: usize) -> Blocks {
         for_a_part: 0,
         rounds: 0,
         stands: true,
+        samples: true,
     }
 }
 

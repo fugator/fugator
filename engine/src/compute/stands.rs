@@ -726,10 +726,17 @@ impl Walk<'_, '_, '_> {
         self.read_from(read, &[true])
     }
 
+    /// The same where that decides whether the tick reads it once more: what stands counts as read, too.
+    fn found_again(&self, read: usize) -> Result<Option<Column>, &'static str> {
+        self.turn
+            .has_run(self.scoped, &self.scoped.outside.reads[read]);
+        self.found_at(read)
+    }
+
     fn is_as_then(&self, of: &OfTheTick) -> bool {
         match of {
             OfTheTick::Length(length) => *length == self.turn.tick_dt(),
-            OfTheTick::Port(read, then) => match (then, self.found_at(*read)) {
+            OfTheTick::Port(read, then) => match (then, self.found_again(*read)) {
                 (Found::Start(_), Ok(None)) => true,
                 (Found::Message(then), Ok(Some(now))) => {
                     unchanged(&then.data, &now.data, &[[0, 0]])[0]

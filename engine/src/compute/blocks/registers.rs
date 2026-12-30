@@ -429,7 +429,7 @@ fn compare<T: Copy + PartialOrd, const N: usize>(
 /// `f32::floor`, bit for bit, in steps that the compiler makes for several lanes at once. The other one
 /// is a call for each of them, where a program is built for any x86-64.
 #[inline(always)]
-pub(super) fn floor(x: f32) -> f32 {
+pub(in crate::compute) fn floor(x: f32) -> f32 {
     /// From here on every `Float` is a whole number.
     const WHOLE: f32 = 8_388_608.0;
     let whole = arithmetic::whole(x) as f32;
