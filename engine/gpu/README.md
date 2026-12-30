@@ -34,6 +34,7 @@ src/parts.rs        what a cell takes of texels that lie on the device
 src/trial.rs        the program with NaN and infinity that a device has to compute first
 src/gpu.rs          the devices wgpu finds, and one kernel or one drawing run on one of them
 src/card.rs         what lies on a device: buffers that are used again, and rasters that stay there
+src/standing.rs     which buffers of passes stay as they are, as what these read stands
 src/came.rs         a picture of a file or a camera on its way to a device
 src/blocks.rs       the same for one that came in blocks, as those of a film in HAP do
 src/blocks.wgsl     the shader that unpacks these
@@ -49,6 +50,7 @@ tests/drawings.rs   random drawings on the GPU and on the CPU, and what stays on
 tests/pools.rs      the same for bodies over the elements of a pool, with their state and with swaps
 tests/command.rs    the command fugator-gpu
 tests/stays.rs      rasters that stay on the GPU over the ticks, and how much goes up and comes back
+tests/standing.rs   how much the GPU copies of what stands
 tests/pictures.rs   photos, films and cameras: what a GPU reads in them, and how much of them goes up
 tests/lost.rs       a GPU that goes while a program runs
 tests/shared/       the GPUs that the tests ask
@@ -128,6 +130,12 @@ this tick or, with `prev` or because it stays, in a later one. So a picture of 1
 CPU made `Float` of it first and 33 MB went up for every pass that read it. Where a driver in software stands in for the
 GPU, with four cores that other work shared, a pass over such a film took 31 to 34 ms in each tick before and takes 26 to
 28 now; no card was measured.
+
+What stands, such as all pictures of a folder from which each texel chooses one, need not be copied in each tick. Where a pass
+reads 1 MiB or more, and at least half of it lay in the buffer of a pass before it at the same places, its buffer stays, and
+from then on the card copies only the rasters that are other ones than before (`src/standing.rs`). Such buffers have up to
+1 GiB together, and one that no pass has read for a second goes. `Gpu::copied` counts what is copied. With a driver in software
+on those four cores, a tick at 1280 x 720 took @@ZEIT@@; no card was measured.
 
 A picture of a film in HAP goes up in the blocks of four by four texels in which it stands in its file, all four channels at
 once: 1 to 3 MB for one of 1920 × 1080 texels. A shader finds in them the bits that the CPU would find, and lays them on the

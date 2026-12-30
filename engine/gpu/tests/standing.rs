@@ -7,11 +7,12 @@ mod gpus;
 use fugator::{Outcome, Program, Recording, Size, run, run_on};
 use gpus::gpus;
 
-/// Three rasters that stand, and one that is another one in each tick, each of a mebibyte.
+/// Rasters that stand, and one that is another one in each tick, each of a mebibyte for each of its numbers.
 const BEGINS: &str = "(let [t (+ (prev t 0) 1) h (float t) even (= (mod t 2) 0)
     a (generate (pixels 512 512) (fn [p] (+ (float p.px.x) (* 3.0 (float p.px.y)))))
     b (generate (pixels 512 512) (fn [p] (- (* 5.0 (float p.px.x)) (float p.px.y))))
     c (generate (pixels 512 512) (fn [p] (* 0.5 (float (+ p.px.x p.px.y)))))
+    v (generate (pixels 512 512) (fn [p] (vec3 (float p.px.x) (float p.px.y) 7.0)))
     m (generate (pixels 512 512) (fn [p] (+ h (float p.px.x))))]";
 
 /// GPU-09: a kernel gives the same whether its rasters stand, some of them move, or they change places, and once the first
@@ -33,6 +34,11 @@ fn what_stands_is_copied_once() {
         (reads(&["a", "b", "c"]), 0),
         (reads(&["a", "m", "c"]), 1),
         (reads(&["m", "b"]), 1),
+        // One of its three numbers is read.
+        (
+            "(generate (pixels 16 8) (fn [p] (let [q (texel v (* 9 p.px))] q.y)))".to_string(),
+            0,
+        ),
         // Less than half of it stands.
         (reads(&["m", "b", "(prev m m)"]), 3),
         // The same two in turn, for each of which a buffer stands.
