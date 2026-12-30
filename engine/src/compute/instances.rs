@@ -526,7 +526,7 @@ impl std::ops::Index<&usize> for Frames {
 }
 
 /// The types that the type variables of an operator stand for in a call of it (TYPE-18).
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq)]
 pub(super) struct Types {
     /// The first of the variables, which stand in a row.
     pub(super) first: usize,

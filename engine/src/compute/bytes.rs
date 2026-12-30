@@ -83,6 +83,7 @@ impl InBytes for Cells {
             habits: _,
             known: _,
             frames: _,
+            kernels: _,
             // That is for whoever reads them to say.
             keeps: _,
         } = self;

@@ -66,9 +66,7 @@ impl Builder<'_, '_, '_, '_> {
     /// The rasters of these images once more, so that those that one step reads stand behind each other: all that hold the
     /// first part of a texel, then those of the next one. None where they are not made alike.
     fn behind_each_other(&mut self, images: &[usize]) -> Result<Option<Rc<Shape>>, &'static str> {
-        let shapes = images
-            .iter()
-            .map(|&image| Rc::clone(&self.image_of(image).shape));
+        let shapes = images.iter().map(|&image| self.shape_of_image(image));
         let shapes: Vec<Rc<Shape>> = shapes.collect();
         let parts = shapes.iter().map(|shape| {
             let mut parts = Vec::new();
@@ -78,10 +76,7 @@ impl Builder<'_, '_, '_, '_> {
             return Ok(None);
         };
         let looks = |builder: &Self, of: &[usize]| {
-            let looks = of.iter().map(|&raster| {
-                let raster = builder.raster_of(raster);
-                (raster.texels().kind(), raster.size.sides().len())
-            });
+            let looks = of.iter().map(|&raster| builder.look_of(raster));
             looks.collect::<Vec<_>>()
         };
         let first = looks(self, &parts[0]);
@@ -99,7 +94,7 @@ impl Builder<'_, '_, '_, '_> {
         let mut begins = Vec::new();
         for part in 0..first.len() {
             for (k, of) in parts.iter().enumerate() {
-                let raster = self.raster_of(of[part]).clone();
+                let raster = self.rasters[of[part]].clone();
                 let copy = self.raster(raster);
                 self.copies.push((copy, of[part]));
                 if k == 0 {

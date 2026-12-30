@@ -217,8 +217,9 @@ impl Builder<'_, '_, '_, '_> {
             }
             Texel::Vector(of) => self.vector(*of, args.to_vec()),
             Texel::Made(maker, at) => {
-                let before = self.walk.before_its_salts(*maker, *at)?;
-                self.mixed_behind(before, *maker, args)
+                let before = self.walk.now().before_its_salts(*maker, *at)?;
+                let before = before.map(|before| self.outside(Scalar::Int(before.int())));
+                self.mixed_behind(before.transpose()?, *maker, args)
             }
             Texel::Grain(places) => self.grained(args, places),
             Texel::Mixed(way) => {

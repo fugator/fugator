@@ -31,6 +31,7 @@ use super::each::{Arranged, Each};
 use super::fading::{Kept, KeptByLane, Weights};
 use super::held::{Agree, Held, What};
 use super::instances::Types;
+use super::kept::From;
 use super::kernel::{Around, At, Builder, Callee, Entered, NO_KERNEL, Ready, Slower, fields_of};
 use super::lifted::Texel;
 use super::outside::Type;
@@ -504,6 +505,7 @@ impl Walk<'_, '_, '_> {
             entered: Entered::Inside,
             slower: slower.map(|(every, of)| Slower::Outside(every, of[device.done])),
             call: None,
+            from: From::Here,
         };
         let body = builder.body(of, given)?;
         // In a `fn` there is none, and the CPU writes nothing down (FN-02).
@@ -802,7 +804,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         let of = self.bodies[body].state?;
         let instance = of.instance;
         Some(State {
-            instance: instance.and_then(|of| self.walk.cells.called_at((of, call))),
+            instance: instance.and_then(|of| self.walk.now().cells.called_at((of, call))),
             call: Some((body, call)),
         })
     }
@@ -846,7 +848,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             return Ok(held);
         }
         let scoped = self.walk.scoped;
-        let keeps = self.walk.cells.keeps;
+        let keeps = self.walk.now().cells.keeps;
         // What stands in the branches is there by now.
         let is_read = |branches: &[usize]| {
             let mut branches = branches.iter();
@@ -891,7 +893,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
     /// has some.
     pub(super) fn has_elements(&mut self, at: At) -> Result<Option<usize>, &'static str> {
         let (body, _) = at;
-        if self.bodies[body].state.is_none() || !self.walk.cells.keeps {
+        if self.bodies[body].state.is_none() || !self.walk.now().cells.keeps {
             return Ok(None);
         }
         // The walk knows more of its elements than whether there are some, and so does a swap after it.
@@ -990,7 +992,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             return Ok(false);
         };
         let at = (instance, node);
-        let cell = self.walk.cells.values.get(&at);
+        let cell = self.walk.now().cells.values.get(&at);
         cell.map_or(Ok(false), |cell| {
             self.waits(at, &cell.data.behind(fields_of(path)))
         })
@@ -1011,7 +1013,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         let (body, node) = at;
         // One for each element of a list in the body has no place in the cells of a `for-each`.
         let state = self.bodies[body].state.ok_or(NO_KERNEL)?;
-        let walk = self.walk;
+        let walk = self.walk.now();
         let cell = state
             .instance
             .and_then(|of| walk.cells.values.get(&(of, node)));
@@ -1095,7 +1097,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         let mut runs = due;
         let (body, node) = at;
         let state = self.bodies[body].state.ok_or(NO_KERNEL)?;
-        let forced = &self.walk.cells.forced;
+        let forced = &self.walk.now().cells.forced;
         if let Some(waiting) = state.instance.and_then(|of| forced.get(&(of, node))) {
             let waits = self.flag(|lane| waiting.get(lane) == Some(&true))?;
             runs = self.push(Step::Call(or, vec![due, waits]))?;
@@ -1115,7 +1117,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
     ) -> Result<Held, &'static str> {
         let (body, node) = at;
         let state = self.bodies[body].state.ok_or(NO_KERNEL)?;
-        let walk = self.walk;
+        let walk = self.walk.now();
         let counts = state
             .instance
             .and_then(|of| walk.cells.counts.get(&(of, node)));
@@ -1244,7 +1246,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         let around = self.bodies[context.0]
             .state
             .and_then(|state| state.instance);
-        let cells = &self.walk.cells;
+        let cells = &self.walk.now().cells;
         let places = around.zip(state.instance);
         let seen = places.and_then(|(around, of)| {
             let place = ((around, context.1), (of, node));
@@ -1275,7 +1277,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         let is_the_body = matches!(&self.walk.scoped.roles[of.code.start],
             Role::ForEach { body, .. } if body[0] == node);
         let new = elements.new;
-        let walk = self.walk;
+        let walk = self.walk.now();
         let round = std::mem::take(&mut self.round);
         let entering = match is_the_body {
             true => self.flag(|lane| new[lane])?,
@@ -1322,7 +1324,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             match &scoped.roles[node] {
                 Role::Call { .. } => {
                     let callee = self.bodies[body].called[&node];
-                    if self.walk.cells.keeps {
+                    if self.walk.now().cells.keeps {
                         let at = (callee, self.bodies[callee].code.start);
                         notes.add(mark, at, None, Vec::new(), Wrote::Called);
                     }
@@ -1457,7 +1459,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         for (branch, taking) in branches {
             let elements = self.elements.as_ref().expect("it has some");
             // Another version of the program may ask what this one does not.
-            if elements.entering.contains_key(&(body, branch)) || self.walk.cells.keeps {
+            if elements.entering.contains_key(&(body, branch)) || self.walk.now().cells.keeps {
                 let taking = match taking {
                     Some(taking) => taking,
                     None => self.push(Step::Literal(Scalar::Bool(true)))?,

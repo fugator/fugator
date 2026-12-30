@@ -153,14 +153,14 @@ impl Builder<'_, '_, '_, '_> {
 
     /// The weights of several cases where this node reads a Control that a cue moves from one to another.
     pub(super) fn weights_there(&self, value: usize) -> Option<Vec<(Value, f32)>> {
-        let weights = self.walk.weights_of_a_cue(value)?;
+        let weights = self.walk.now().weights_of_a_cue(value)?;
         (weights.len() > 1).then_some(weights)
     }
 
     /// The value of the one case that has all the weight, where this node reads a Control that a cue moves: in the tick
     /// in which the way begins, what the Control had before (CUE-28).
     pub(super) fn still_by_a_cue(&mut self, value: usize) -> Result<Option<Held>, &'static str> {
-        let weights = self.walk.weights_of_a_cue(value).unwrap_or_default();
+        let weights = self.walk.now().weights_of_a_cue(value).unwrap_or_default();
         let [(still, _)] = &weights[..] else {
             return Ok(None);
         };
@@ -297,7 +297,7 @@ impl Builder<'_, '_, '_, '_> {
         let elements = self.elements.as_ref().ok_or(NO_KERNEL)?;
         let (body, node) = at;
         let state = self.bodies[body].state.ok_or(NO_KERNEL)?;
-        let (walk, lanes) = (self.walk, elements.lanes);
+        let (walk, lanes) = (self.walk.now(), elements.lanes);
         let kept = state
             .instance
             .and_then(|of| walk.cells.fades.get(&(of, node)));
@@ -366,8 +366,8 @@ impl Builder<'_, '_, '_, '_> {
         let (mut inside, mut around) = (Vec::new(), at);
         let length = loop {
             match self.slower(around) {
-                None => break self.walk.turn.tick_dt(),
-                Some(Slower::Outside(every, lane)) => break self.walk.lengths[&every][lane],
+                None => break self.walk.now().turn.tick_dt(),
+                Some(Slower::Outside(every, lane)) => break self.walk.now().lengths[&every][lane],
                 Some(Slower::Inside(every)) => {
                     inside.push(every);
                     around = every;
@@ -385,7 +385,7 @@ impl Builder<'_, '_, '_, '_> {
         for (body, node) in inside {
             let state = self.bodies[body].state.ok_or(NO_KERNEL)?;
             // What has passed since it was last due (`Walk::add_up`).
-            let sums = &self.walk.cells.sums;
+            let sums = &self.walk.now().cells.sums;
             let sums = state.instance.and_then(|of| sums.get(&(of, node)));
             for (length, &lane) in lengths.iter_mut().zip(lanes) {
                 *length += sums.and_then(|sums| *sums.get(lane)?).unwrap_or(0);

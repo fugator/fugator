@@ -7,6 +7,8 @@ use std::sync::Arc;
 
 use super::cells::Key;
 use super::held::{Held, What};
+use super::instances::TOP;
+use super::kept::Question;
 use super::kernel::{At, Builder, NO_KERNEL};
 use super::raster::{LARGE, MOST_TEXELS};
 use super::{Task, Walk};
@@ -507,16 +509,53 @@ impl<'t> Walk<'t, '_, '_> {
     }
 }
 
+impl Walk<'_, '_, '_> {
+    /// The picture that a source shows now to one who reads it in a GPU body; none where what is missing has another value.
+    pub(super) fn picture_now(&self, reads: Reads<'_>) -> Result<Option<Raster>, &'static str> {
+        let of = reads.of.expect("the checker saw the source");
+        let content = self.turn.content(self.scoped, of);
+        if content.is_none() {
+            self.turn.post.asked.borrow_mut().insert(of);
+        }
+        let content = content.as_ref();
+        let declared = &self.scoped.outside.sources.devices[of];
+        let which = match declared.kind.name {
+            "Image" => content.map_or(Which::Missing, |_| Which::Of(1)),
+            "Images" => return Err(NO_KERNEL),
+            _ => {
+                let loops = declared.says(self.tree, ":loop", "true");
+                let now = self.turn.clock.time(self.turn.k);
+                of_the_film(content, Some(now), loops)?
+            }
+        };
+        // Where the size of reference is not known, only the walk finds out whether any texel needs it.
+        let shown = self.shown(of, content, which);
+        let shown = shown.map_err(|_| NO_KERNEL)?;
+        if shown.is_missing && reads.otherwise.is_some() {
+            return Ok(None);
+        }
+        shown.onto.map_err(|_| NO_KERNEL)?;
+        self.picture(of, shown).map(Some)
+    }
+}
+
 impl Builder<'_, '_, '_, '_> {
     /// What a read of a source gives in a GPU body: the CPU finds it out before, as it is the same in all texels, or it
     /// brings all pictures of a folder there. Another time of a film in each texel has no kernel.
     pub(super) fn looked_at(&mut self, (body, node): At) -> Result<Held, &'static str> {
         let reads = self.walk.look(node);
-        let walk = self.walk;
         // It counts the time since an event, and so has state.
         if reads.on.is_some() || matches!(reads.look, Look::Audio | Look::File) {
             return Err(NO_KERNEL);
         }
+        if matches!(reads.look, Look::Texture)
+            && reads.args.is_empty()
+            && let Some(picture) = self.ask(Question::picture(node), (TOP, 0))?
+        {
+            let otherwise = reads.otherwise.map(|of| self.given((body, of)));
+            return self.with(picture, otherwise.and_then(|otherwise| otherwise.step));
+        }
+        let walk = self.walk.now();
         let of = reads.of.expect("the checker saw the source");
         let content = walk.turn.content(walk.scoped, of);
         if content.is_none() {
@@ -596,7 +635,7 @@ impl Builder<'_, '_, '_, '_> {
         place: &Held,
         otherwise: Option<&Held>,
     ) -> Result<Held, &'static str> {
-        let walk = self.walk;
+        let walk = self.walk.now();
         let declared = &walk.scoped.outside.sources.devices[of];
         let is_as_the_file = declared.says(walk.tree, ":size", ":original");
         let count = count(content)?;

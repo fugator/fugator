@@ -3,11 +3,13 @@
 //! for numbers and `Bool`; that a value is made of others, only the text of the program says, the
 //! same for all texels. So an `if` over two records is one over each of their fields.
 
+use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use super::composed::Steps;
 use super::kernel::{Builder, Callee, NO_KERNEL};
+use super::lifted::same_lanes;
 use super::loops::List;
 use super::outside::Type;
 use super::picked::images_of;
@@ -38,6 +40,13 @@ pub(super) struct Held {
     pub(super) step: Option<usize>,
 }
 
+/// A value that no kernel computes with, as a column of one lane.
+pub(super) struct Fixed {
+    data: Rc<Data>,
+    /// Whether the builder has looked at it. Many a record holds a time that no texel reads.
+    is_read: Cell<bool>,
+}
+
 /// What kind of thing a node gives, the same for all texels but for the values of steps.
 #[derive(Clone)]
 pub(super) enum What {
@@ -61,7 +70,7 @@ pub(super) enum What {
     List(Rc<List>),
     /// What no kernel computes with and all texels have alike, such as a time or a size: a column of
     /// one lane. The CPU computes what comes of it.
-    Same(Rc<Data>),
+    Same(Rc<Fixed>),
     /// The one of these that has the number which the step gives: rasters, or values that no kernel
     /// computes with. Only what a loop keeps from round to round is said so ([`Builder::choices`]), and
     /// beside them in how many rounds others can still join them.
@@ -178,10 +187,32 @@ impl From<What> for Held {
     }
 }
 
+impl Fixed {
+    fn new(data: Data) -> Rc<Fixed> {
+        let (data, is_read) = (Rc::new(data), Cell::new(false));
+        Rc::new(Fixed { data, is_read })
+    }
+
+    /// What it is. The kernel hangs on it from now on.
+    pub(super) fn read(&self) -> &Rc<Data> {
+        self.is_read.set(true);
+        &self.data
+    }
+
+    pub(super) fn is_read(&self) -> bool {
+        self.is_read.get()
+    }
+
+    /// Whether a kernel that has read this one stays the same with that one.
+    pub(super) fn is_like(&self, before: &Fixed) -> bool {
+        !before.is_read() || same_lanes(&self.data, &before.data, &[true])[0]
+    }
+}
+
 impl Held {
     /// A value that no kernel computes with and all texels have alike.
     pub(super) fn the_same(data: Data) -> Held {
-        What::Same(Rc::new(data)).into()
+        What::Same(Fixed::new(data)).into()
     }
 
     pub(super) fn of_step(step: usize) -> Held {
@@ -221,7 +252,7 @@ impl Held {
         match &self.what {
             What::Record(of) => of.extent.size,
             What::Case(of) => of.extent.size,
-            What::Same(data) => data.size(),
+            What::Same(of) => of.data.size(),
             _ => 1,
         }
     }
@@ -247,7 +278,8 @@ impl Held {
         let mut todo = vec![self];
         while let Some(held) = todo.pop() {
             match &held.what {
-                What::Value | What::Keyword | What::Same(_) => {}
+                What::Value | What::Keyword => {}
+                What::Same(of) => _ = of.read(),
                 What::Record(of) => todo.extend(&of.fields),
                 What::Case(of) => todo.extend(of.payloads.iter().flat_map(|(_, payload)| payload)),
                 _ => return false,
@@ -534,7 +566,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     extent: of.extent,
                 }))
             }
-            What::Same(of) if !is_told(of) => return Err(NO_KERNEL),
+            What::Same(of) if !is_told(of.read()) => return Err(NO_KERNEL),
             What::Raster(_) | What::Same(_) | What::Either(..) | What::Other => {
                 let (of, left) = match among {
                     Among::Those(Held {
@@ -581,13 +613,10 @@ impl<'t> Builder<'_, 't, '_, '_> {
     /// times, and each time a raster that it reads has another number.
     fn is_that_one(&self, one: &Held, other: &Held) -> bool {
         match (&one.what, &other.what) {
-            (What::Raster(a), What::Raster(b)) => {
-                let [a, b] = [a, b].map(|&of| &self.images[of].raster);
-                are_one(a, b)
-            }
+            (What::Raster(a), What::Raster(b)) => self.are_one([*a, *b]),
             // No kernel reads any of them.
             (What::Other, What::Other) => true,
-            (What::Same(a), What::Same(b)) => match (&**a, &**b) {
+            (What::Same(a), What::Same(b)) => match (&**a.read(), &**b.read()) {
                 (Data::Size(a), Data::Size(b)) => a == b,
                 (a, b) => a.equal(b, 1)[0],
             },
@@ -793,10 +822,10 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     let number = of.names.parts.iter().position(|part| part == name);
                     of.fields[number.expect("the checker passes only fields of the record")].clone()
                 }
-                What::Same(of) if matches!(**of, Data::Civil(..)) => {
-                    let part = of.pick(&[0]);
+                What::Same(of) if matches!(**of.read(), Data::Civil(..)) => {
+                    let part = of.read().pick(&[0]);
                     let names = std::iter::once(name);
-                    let part = self.walk.parts_of_a_time(part, names, &[true])?;
+                    let part = self.walk.now().parts_of_a_time(part, names, &[true])?;
                     self.held_outside(&part, 0, Type::Unknown)?
                 }
                 What::Unknown => return Ok(held),
@@ -817,7 +846,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         }
         let what = match &of.what {
             &What::Raster(image) => {
-                let raster = Data::Raster(vec![self.image_of(image).raster.clone()]);
+                let raster = Data::Raster(vec![self.raster_now(image).clone()]);
                 match raster.behind(path.split('.')).into_owned() {
                     Data::Raster(mut rasters) => {
                         // A loop that is written again asks for the same one.
@@ -1015,7 +1044,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
 
     /// This start value as the guard has it: the neutral value for each part that is not finite (FINITE-15).
     pub(super) fn as_the_guard_has_it(&mut self, start: &Held) -> Result<Held, &'static str> {
-        match self.walk.is_guarded {
+        match self.walk.is_guarded() {
             true => self.as_a_start(start),
             false => Ok(start.clone()),
         }
@@ -1043,11 +1072,11 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 of.with(payloads)
             }
             What::Keyword | What::Place(_) | What::Unknown => return Ok(start.clone()),
-            What::Same(of) if is_finite(of, &[true]) => return Ok(start.clone()),
+            What::Same(of) if is_finite(of.read(), &[true]) => return Ok(start.clone()),
             _ if !self.for_a_device => return Err(NO_KERNEL),
-            What::Same(of) => What::Same(Rc::new(as_a_start(of))),
+            What::Same(of) => What::Same(Fixed::new(as_a_start(of.read()))),
             What::Raster(image) => {
-                let raster = self.image_of(*image).raster.clone();
+                let raster = self.raster_now(*image).clone();
                 if is_finite(&Data::Raster(vec![raster.clone()]), &[true]) {
                     return Ok(start.clone());
                 }
@@ -1196,14 +1225,14 @@ impl Walk<'_, '_, '_> {
                 payloads.retain(|(case, _)| cases.contains(case));
                 Data::of_cases(&of.names, cases, payloads)
             }
-            What::Same(data) => data.pick(&vec![0; lanes]),
+            What::Same(of) => of.read().pick(&vec![0; lanes]),
             _ => unreachable!("a kernel gives no such value"),
         }
     }
 }
 
 /// Whether these are the same raster, and not only two with the same texels.
-fn are_one(a: &Raster, b: &Raster) -> bool {
+pub(super) fn are_one(a: &Raster, b: &Raster) -> bool {
     a.size == b.size && std::ptr::eq(a.texels(), b.texels())
 }
 

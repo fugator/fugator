@@ -686,6 +686,21 @@ fn a_raster_that_reads_nothing_new_is_computed_once() {
             "(for-each [x [1.0 2.0]] (generate (vox 3 2 1) (fn [p] (* x late))))",
             4,
         ),
+        // The clock moves, but no length and no number that a text says.
+        (
+            "(generate (vox 3 2 1) (fn [p] (* p.uvw.x (seconds now))))",
+            ticks,
+        ),
+        (
+            "(generate (vox 3 2 1) (fn [p] (+ p.uvw.x (cycle now (seconds 0.05)))))",
+            ticks,
+        ),
+        (
+            "(generate (vox 3 2 1) (fn [p] (+ (seconds tick-dt) (seconds (seconds 0.5)))))",
+            1,
+        ),
+        ("(generate (vox 3 2 1) (fn [p] (random p.px)))", 1),
+        ("(generate (vox 3 2 1) (fn [p] (random p.px n)))", ticks),
     ] {
         let text = format!(
             "(let [n (+ (prev n 0) 1) late (if (< n 4) 1.0 2.0) \

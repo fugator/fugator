@@ -19,6 +19,7 @@ use super::each::Arranged;
 use super::formula::Known;
 use super::habit::Habit;
 use super::instances::{Frames, Lanes, TOP};
+use super::kept::Kernels;
 use super::meshes::Meshes;
 use super::readback::Held;
 use super::renew::OUTERMOST;
@@ -352,6 +353,8 @@ pub(crate) struct Cells {
     pub(super) known: Vec<Known>,
     /// The memory of the instances of the tick before.
     pub(super) frames: Frames,
+    /// The kernels that stay. They are no state either.
+    pub(super) kernels: Kernels,
 }
 
 /// Whether a context was entered since the body of an `every-when` ran in it, if it did (ENTER-08).
