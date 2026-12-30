@@ -80,23 +80,24 @@ fn a_figure_has_the_joints_of_the_scene_that_the_file_names() {
     let folder = Folder::new();
     let path = Numbers::default().written(
         &folder,
-        r#""scene":1,"scenes":[{"nodes":[0]},{"nodes":[4,1]}],"nodes":[
+        r#""scene":1,"scenes":[{"nodes":[0]},{"nodes":[4,1,5]}],"nodes":[
             {"name":"another"},
             {"name":"arm","children":[3,2],"translation":[1,2,3],"scale":[1,2,4]},
             {"name":"hand","rotation":[0,0,-0.6,-0.8]},
             {},
-            {"name":"arm","scale":[3,2,1]}]"#,
+            {"name":"arm","scale":[3,2,1]},
+            {"name":"hidden","scale":[0,0,0]}]"#,
     );
     let (figure, missed) = read(&path).unwrap();
     let names: Vec<_> = figure.joints.iter().map(|of| of.name.as_str()).collect();
-    assert_eq!(names, ["arm", "arm", "", "hand"]);
+    assert_eq!(names, ["arm", "arm", "", "hand", "hidden"]);
     let parents: Vec<_> = figure.joints.iter().map(|of| of.parent).collect();
-    assert_eq!(parents, [-1, -1, 1, 1]);
+    assert_eq!(parents, [-1, -1, 1, 1, -1]);
     is_near(&figure.joints[1].rest.pos, &[1.0, 2.0, 3.0]);
     is_near(&figure.joints[3].rest.rot, &[0.8, 0.0, 0.0, 0.6]);
     is_near(
-        &[figure.joints[0].rest.scale, figure.joints[1].rest.scale],
-        &[1.0, 2.0],
+        &[0, 1, 4].map(|k| figure.joints[k].rest.scale),
+        &[1.0, 2.0, 0.0],
     );
     // What does not arrive as it stands in the file is told.
     assert_eq!(missed.len(), 1);

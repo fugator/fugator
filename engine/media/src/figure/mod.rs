@@ -180,7 +180,7 @@ fn baked(knots: &[Knot], missed: &mut Vec<(String, String)>) -> Vec<Option<Point
         let [x, y, z] = knot.rest.scales;
         // What a file has computed is seldom the same to the last digit.
         let is_near = |a: f64, b: f64| (a - b).abs() <= 1e-5 * a.abs().max(b.abs());
-        let is_even = is_near(x, y) && is_near(y, z) && x > 0.0;
+        let is_even = is_near(x, y) && is_near(y, z) && x >= 0.0;
         if is_even {
             return None;
         }
