@@ -10,19 +10,22 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
+use crate::block;
 use crate::carried;
 use crate::check::Checked;
 use crate::civil::Setting;
 use crate::desk::{self, Around, Board, Desk, Does, Sent, Source, To};
 use crate::device::{self, Before, Declaration, HELD, NOTES, RELEASED, SAMPLES};
 use crate::effect::SIGNATURES;
+use crate::figure;
 use crate::finite;
 use crate::island::Clock;
 use crate::late::Late;
 use crate::leaf::{self, Kind};
 use crate::medium::{Look, Medium};
-use crate::module::without_a_number;
+use crate::module::without_a_mark;
 use crate::part::FAULT;
+use crate::play::OnCue;
 use crate::port::{Load, Post, TYPE_AT_A_PORT, to_input};
 use crate::read::{self, Tree, is_space};
 use crate::reading::mixed;
@@ -171,14 +174,14 @@ struct Line<'r> {
     moves: Moves,
     /// What is written as its value; a trigger has none.
     value: Option<Written<'r>>,
-    /// Or what it says of a picture, a film, a sound or a folder.
+    /// Or what it says of a picture, a film, a sound or a folder. A figure can have both, which say the same.
     medium: Option<Result<Medium, &'static str>>,
 }
 
 /// The value of a line, as it is written.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Written<'r> {
-    pub(crate) text: &'r str,
+    pub(crate) text: Cow<'r, str>,
     /// The number of the module that reads it ([`Input::Script`]).
     pub(crate) module: usize,
 }
@@ -221,14 +224,21 @@ impl<'r> Script<'r> {
             if let Moves::Clock(setting) = &of.moves {
                 clock = Some(setting);
             }
-            let value = match &of.medium {
+            // Where the program means something of its own by a name of the library, so does the line.
+            let means_another = |written: &Written<'_>| {
+                let hides = &version.modules.hides;
+                written.module != block::last_module(version.text)
+                    || figure::IN_A_LINE.iter().any(|&name| hides.contains(name))
+            };
+            let is_read_otherwise = of.value.as_ref().is_some_and(means_another);
+            let value = match of.medium.as_ref().filter(|_| !is_read_otherwise) {
                 Some(medium) => medium.clone().map(|of| Value::Medium(Arc::new(of))),
-                None => of.value.map_or(Ok(Value::Unit), |written| {
+                None => of.value.as_ref().map_or(Ok(Value::Unit), |written| {
                     let number = match of.moves {
-                        Moves::Fader(control) => float_at(version, control, written.text),
+                        Moves::Fader(control) => float_at(version, control, &written.text),
                         _ => None,
                     };
-                    let value = number.map_or_else(|| value(&written, clock), Ok)?;
+                    let value = number.map_or_else(|| value(written, clock), Ok)?;
                     // SRC-33.
                     match finite::is_finite(&value) {
                         true => Ok(value),
@@ -353,6 +363,7 @@ fn line_of<'r>(tree: &Tree<'_>, scoped: &Scoped, line: &'r str, module: usize) -
     let outside = &scoped.outside;
     let sources = &outside.sources;
     let mut medium = None;
+    let mut out = None;
     let (moves, value, rest) = match kind {
         "Trigger" => {
             let output = sources.triggers.get(word).copied();
@@ -416,8 +427,14 @@ fn line_of<'r>(tree: &Tree<'_>, scoped: &Scoped, line: &'r str, module: usize) -
                         let &[top] = tree.tops() else {
                             return None;
                         };
-                        medium = Medium::written(device.kind.name, &tree, top).transpose();
-                        medium.as_ref()?;
+                        if Look::Model.is_given_by(kind) {
+                            out = Some(figure::written_out(&tree, top)?);
+                            let figure = figure::read_again(&tree, top);
+                            medium = figure.map(|of| Ok(Medium::figure(Arc::new(of))));
+                        } else {
+                            medium = Medium::written(device.kind.name, &tree, top).transpose();
+                            medium.as_ref()?;
+                        }
                     }
                     (Moves::Device(of, says), None, "")
                 }
@@ -442,6 +459,7 @@ fn line_of<'r>(tree: &Tree<'_>, scoped: &Scoped, line: &'r str, module: usize) -
         None if rest.is_empty() => {}
         _ => return None,
     }
+    let value = value.map(Cow::Borrowed).or(out.map(Cow::Owned));
     let value = value.map(|text| Written { text, module });
     Some(Line {
         k,
@@ -723,7 +741,15 @@ impl Show {
                 match &says {
                     Says::Delivers(output) => is_delivered(*output, &value, scoped, checked)?,
                     Says::Holds(content) => {
-                        if !matches!(value, Value::Medium(_)) {
+                        let kind = scoped.outside.sources.devices[of].kind.name;
+                        if Look::Model.is_given_by(kind) {
+                            // It has meshes in it, which no port carries.
+                            let declared = checked.elements[*content].as_ref();
+                            let is_one = |of: &Declared| of.is_type_of_any(&value, &scoped.types);
+                            if !matches!(value, Value::Medium(_)) && !declared.is_some_and(is_one) {
+                                return Err(SIGNATURES);
+                            }
+                        } else if !matches!(value, Value::Medium(_)) {
                             fits(*content, &value, scoped, checked)?;
                         }
                         // It is not read anew (FILE-66).
@@ -778,7 +804,10 @@ impl Show {
         if let Some(content) = declared.content {
             // Whatever it says, whether the source is there arrives too (FILE-65, FILE-69).
             let (is_there, is_gone) = (matches!(says, Says::Holds(_)), matches!(says, Says::Gone));
-            let is_a_file = Look::File.is_given_by(declared.kind.name);
+            let holds_the_last = [Look::File, Look::Model];
+            let holds_the_last = holds_the_last
+                .iter()
+                .any(|of| of.is_given_by(declared.kind.name));
             device.is_there = is_there;
             device.is_unpacked =
                 matches!(&value, Value::Medium(medium) if medium.inside().is_some());
@@ -790,8 +819,8 @@ impl Show {
                 }
                 return Ok(());
             }
-            // What a `File` gave last still holds (FILE-43).
-            if is_there || is_gone && !is_a_file {
+            // What a `File` or a `Model` gave last still holds (FILE-43, MODEL-04).
+            if is_there || is_gone && !holds_the_last {
                 let value = if is_there { value } else { Value::Unit };
                 send(Sends::To(content, value));
             }
@@ -881,7 +910,7 @@ impl Show {
                 return Err(READY);
             }
             Moves::Device(_, Says::Delivers(output))
-                if is_of_another_size(output, &of.value, scoped) =>
+                if scoped.outside.outputs[output].has_another_size(&of.value) =>
             {
                 return Err(ANOTHER_SIZE);
             }
@@ -970,7 +999,7 @@ impl Show {
         self.clock.clone_from(&before.clock);
         let (new, checked) = (&to.scoped, &to.checked);
         let old = &from.scoped.outside;
-        for (of, last) in device::stay([from.side(), to.side()])?
+        for (of, last) in device::stay([from.side(), to.side()])
             .into_iter()
             .enumerate()
         {
@@ -1015,6 +1044,12 @@ impl Show {
         self.desk.is_dark()
     }
 
+    /// How each list of cues stands behind its last tick.
+    pub(crate) fn on_cues(&self, version: &Version<'_>) -> Vec<OnCue> {
+        let board = &version.scoped.outside.sources.board;
+        self.desk.on_cues(board, self.begun.saturating_sub(1))
+    }
+
     /// The Controls whose faders a cue or a control of the desk, and no line of their own behind it, has moved since the
     /// last time, by their names, and where they stand.
     pub(crate) fn moved_by_itself<'n>(
@@ -1038,7 +1073,7 @@ impl Show {
         fn as_written(_: usize, leaf: &str) -> Cow<'_, str> {
             match leaf::kind(leaf) {
                 Kind::String => leaf.into(),
-                _ => without_a_number(leaf),
+                _ => without_a_mark(leaf),
             }
         }
         let dropped = dropped.map(|node| Place {
@@ -1051,6 +1086,11 @@ impl Show {
     /// How the wall clock stands behind all lines so far.
     pub(crate) fn clock(&self) -> Option<&Setting> {
         self.clock.as_ref()
+    }
+
+    /// The wall clock goes on as in the run before.
+    pub(crate) fn has_the_clock(&mut self, setting: Option<Setting>) {
+        self.clock = setting;
     }
 
     /// When its next tick begins.
@@ -1344,21 +1384,7 @@ fn is_delivered(
         // Against PORT-17 the model takes this for silence, too.
         Value::Int(0) if is_a_sound => Err(FAULT),
         Value::Float(sample) if is_a_sound && *sample != 0.0 => Err(SIGNATURES),
-        // The model takes a picture of another size, too, against DEVICE-35.
-        _ if is_of_another_size(output, value, scoped) => Err(FAULT),
         _ => fits(output, value, scoped, checked),
-    }
-}
-
-/// Whether it is a picture that is not as large as those of the camera (DEVICE-35).
-fn is_of_another_size(output: usize, value: &Value, scoped: &Scoped) -> bool {
-    let Some(Before::NoPicture(of)) = &scoped.outside.outputs[output].before else {
-        return false;
-    };
-    match value {
-        Value::Raster { size, .. } => size[..] != of[..],
-        Value::Medium(picture) => picture.size() != *of,
-        _ => false,
     }
 }
 

@@ -10,7 +10,7 @@ use super::draw::ascending;
 use super::spatial::placed;
 use super::vertex::{numbers, places, vectors};
 use crate::column::Data;
-use crate::draw::{self, Hit, Letters, Rays, Room, Seen, Shape, V3};
+use crate::draw::{self, Band, Letters, Rays, Room, Seen, Shape, V3};
 use crate::lettering::Layout;
 use crate::library::{Spatial, Vector};
 use crate::scope::Says;
@@ -293,9 +293,15 @@ impl Texts {
         self.looks.iter().map(shape).collect()
     }
 
-    /// The colours of these hits.
-    pub(super) fn colors(&self, hits: &[Hit]) -> Data {
-        let colors = hits.iter().map(|hit| self.colors[hit.shape as usize]);
+    /// The colours of all texts, as [`Texts::shapes`] gives their shapes.
+    pub(super) fn colors_of_all(&self) -> &[[f32; 4]] {
+        &self.colors
+    }
+
+    /// The colours of the hits of these bands.
+    pub(super) fn colors(&self, bands: &[&Band]) -> Data {
+        let hits = bands.iter().flat_map(|band| &band.hits);
+        let colors = hits.map(|hit| self.colors[hit.shape as usize]);
         vectors(Vector::COLOR, &colors.collect::<Vec<_>>())
     }
 }

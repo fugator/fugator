@@ -102,7 +102,7 @@ Ein Programm, das mit `port` von `main` oder von einem Trigger liest, liest der 
 
 ```python
 def unseen_type(port, start, events, t):
-    """The type of what a reader reads of main or a trigger, or of a device where the checker does not know it (UNTYPED),
+    """The type of what a reader reads of main or a trigger,
     port being (island, name): any type, or events of any type; in a further typing (typed_readers) the type given there, or what start gives where none is: for
     merge (73-library) that of its arguments."""
     t.facts.notes.setdefault('unseen-reads', set()).add(port)
@@ -444,9 +444,6 @@ def options_known(pairs, known, facts, what):
     if offset is not None and not is_number(offset):
         leave_open(facts, 'signatures', f':offset {text_of(offset)} an {what}')
     how_read(pairs, facts, what)
-
-
-UNTYPED = []              # the types a device delivers that the checker does not know (SRC-03)
 
 
 def reading_stops(facts):
@@ -987,7 +984,7 @@ def of_known_kind(name, facts):
     found = declaration_of(name, facts)
     written = found is not None and (read_parts(found, 1) is not None or found in facts.notes.get('venues', [])
                                      or found.items[0].text in NO_PAIRS)
-    return written and len(found.path) == 1 and found.items[0].text in SCANNERS
+    return written and len(found.path) == 1 and found.items[0].text in SCANNERS and found.items[0].text not in LIBRARY_RECORDS.keys() - DEVICES.keys()
 
 
 def named_targets(facts):
@@ -1461,7 +1458,7 @@ def outside_state_hint(facts):
 
 ## Der Lauf der Islands
 
-Eine Nachricht, wie der Lauf sie trägt, hat außer Sender, Tick, Nummer und Sendezeit ([[60-islands]]) einen Port, einen Wert und den Augenblick, in dem sie abgeht: Im Modell ist das der Beginn des Ticks, der sie sendet.
+Eine Nachricht, wie der Lauf sie trägt, hat außer Sender, Tick, Nummer und Sendezeit ([[60-islands]]) einen Port, einen Wert und den Augenblick, in dem sie abgeht: das Ende des Ticks, der sie sendet ([[ISLAND-07]]). Im Modell ist es zugleich sein Beginn, wenn das Drehbuch nicht sagt, dass er eine Weile rechnet ([[LAG-34]]).
 
 ```python
 @dataclass(frozen=True)
@@ -1469,16 +1466,17 @@ class Letter:
     message: object       # Message: sender, tick, number, send time
     port: object          # the output of the sender; of show, the control, the trigger or (island, input) (72-sources)
     value: object
-    leaves: tuple         # when it leaves: the moment at which the tick that sends it begins (Clock.moment)
+    leaves: tuple         # the moment at which it leaves: when the tick that sends it ends (Clock.leaves)
 ```
 
-Was das Drehbuch vom Rechner sagt, liest [[68-lag]]: wann er stillsteht und wie viele Bilder seine Schirme zeigen. Wie sich der Takt einer Island damit ändert, sagt `PACED`.
+Was das Drehbuch vom Rechner sagt, liest [[68-lag]]: wann er stillsteht, welcher Tick wie lange rechnet und wie viele Bilder seine Schirme zeigen. Wie sich der Takt einer Island damit ändert, sagt `PACED`.
 
 ```python
 @dataclass
 class Host:
     """What the script says of the computer, for all versions of a run (68-lag)."""
     stands: list = field(default_factory=list)      # (island, None for all, from, to): when it computes nothing
+    takes: list = field(default_factory=list)       # (island, from, how long): its next tick from then on computes for so long
     screens: list = field(default_factory=list)     # (time, output, how many pictures a second its screen shows from then on)
 
 
@@ -1517,6 +1515,9 @@ class Islands:
     given: dict = field(default_factory=dict)       # target of a Sink -> [(time, value)] for what the ticks gave it (86-devices)
     desk: object = None                             # what show holds of the cue lists (99-cues)
     host: object = field(default_factory=Host)      # what the script says of the computer (68-lag)
+    busy: dict = field(default_factory=dict)        # the place of an entry in Host.takes -> (island, moment of the tick it means, when this one ends) (68-lag)
+    unordered: list = field(default_factory=list)   # (time, island): from then on every other island may have to wait for this one (box lag-order)
+    coming: dict = field(default_factory=dict)      # island -> Clock.swap, once the next version is known (65-stored)
     display: object = DISPLAY                       # the clock of main and of each island on the display clock (68-lag)
     now: int = 0                                    # the show time at which this version begins to run
     last: dict = field(default_factory=dict)        # island -> the time of the tick it computed last (ISLAND-27)
@@ -1604,6 +1605,7 @@ import itertools
 
 TOLD = []                 # functions(islands, name, k, effects) told what a tick of an island did (65-stored)
 SHOW_SENDS = []           # the function(islands, k) that gives what show sends in tick k: (port, value) each (72-sources)
+SCRIPT_READ = []          # functions(islands) told after those of BEGUN, once the script is read, and again where a last tick before a swap is known (68-lag)
 BEGUN = []                # functions(islands, text) told when the islands of a program begin, with its text where a run has it (72-sources)
 SCRIPT_WORDS = {}         # a word of a line of the script that names no declaration -> (function(text) giving the value of the line, None where it writes none; function(islands, line) told of it when a run begins) (74-time)
 
@@ -1620,7 +1622,7 @@ def input_of(islands, port):
 
 
 def compute(islands, name, k, cells, size=None):
-    """Tick k of the island: its value, its cells afterwards and its effects; what it sends to its outputs leaves now."""
+    """Tick k of the island: its value, its cells afterwards and its effects; what it sends to its outputs leaves when it ends."""
     clock, turn = islands.clock(name), turn_of(islands, name, k, None)
     if name == 'show':
         value, effects, sent = None, [], [(port, v, None) for port, v in SHOW_SENDS[0](islands, k)]
@@ -1637,7 +1639,7 @@ def compute(islands, name, k, cells, size=None):
         if name != 'show':
             effects.append((port, v, line))
         if name == 'show' or out:
-            islands.post(Letter(Message(name, k, next(numbers), clock.sends(k)), port, v, clock.moment(k)))
+            islands.post(Letter(Message(name, k, next(numbers), clock.sends(k)), port, v, clock.leaves(k)))
     for told in TOLD:
         told(islands, name, k, effects)
     islands.last[name] = clock.time(k)
@@ -1651,6 +1653,8 @@ def islands_of(trees, faders=None, text=None, **more):
     islands.heads.main = main_outputs(trees, types_of(trees))
     for begun in BEGUN:
         begun(islands, text)
+    for read_on in SCRIPT_READ:
+        read_on(islands)
     return islands
 
 
@@ -1670,10 +1674,10 @@ def run_islands(trees, name, ticks, faders=None, size=None, text=None):
 
 
 def next_moment(islands, done, end=math.inf):
-    """When the next tick of an island begins that it computes, of those due before `end`: the time and, where several
+    """When the next tick of an island begins that it computes, of those due before `end` that the island knows by then (LAG-26): the time and, where several
     waited for it, when it was due (LAG-11); None if there is none. done says how many ticks each island has begun."""
     ahead = [(clock, clock.next_run(k)) for clock, k in ((islands.clock(n), k) for n, k in done.items())]
-    return min((clock.moment(k) for clock, k in ahead if clock.due(k) < end), default=None)
+    return min((clock.moment(k) for clock, k in ahead if clock.known(k) < end), default=None)
 
 
 def next_instant(islands, cells, done, size=None, end=math.inf):
@@ -1684,6 +1688,8 @@ def next_instant(islands, cells, done, size=None, end=math.inf):
     for n in sorted(done):
         clock = islands.clock(n)
         while clock.moment(clock.next_run(done[n])) == now:
+            if any(at <= now[0] and name != n for at, name in islands.unordered):
+                not_modelled('lag-order', f'ob {n} nach dem Stillstand auf die übrigen Ticks einer Island wartet, die noch rechnet')
             done[n] = clock.next_run(done[n])
             value, cells[n], effects = compute(islands, n, done[n], cells[n], size if n == 'main' else None)
             out.append((n, value, effects))

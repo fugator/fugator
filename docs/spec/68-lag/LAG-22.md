@@ -113,6 +113,33 @@ _
 (output wand (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
 ```
 
+Am Kopf eines Aufrufs und als Schritt einer Kette fehlt ein Operator, den das Programm erst noch definieren kann, und der kann es auch:
+
+```fuga clean unfinished=4
+(Venue Foyer
+  (Output wand :display 1)
+  (Output boden :display 2 :rate 30))
+(_ 1)
+(output wand (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
+```
+
+```fuga clean unfinished=4
+(Venue Foyer
+  (Output wand :display 1)
+  (Output boden :display 2 :rate 30))
+(|> 1 _)
+(output wand (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
+```
+
+In einem Startwert steht nie eine Wirkung, auch nicht über einen Operator ([[PREV-10]]):
+
+```fuga finding=E-GERAET-02@3 unfinished=4
+(Venue Foyer
+  (Output wand :display 1)
+  (Output boden :display 2 :rate 30))
+(let [n (prev n (_ 1))] (output wand (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0)))))
+```
+
 Ebenso, wenn ein Name noch fehlt; dort hält der Prüfer ohnehin an:
 
 ```fuga clean open=library unfinished=3
@@ -248,7 +275,7 @@ def may_write_first(facts):
     first, outputs = first_output(facts), facts.notes.get('outputs', [])
     written = computed_by_main(outputs, facts)
     begins = min((n.path for n in written if text_of(n.items[1]) == first), default=(math.inf,))
-    places = [n.path for n in computed_by_main(not_settled(facts), facts) if may_act(n, facts)]
+    places = [n.path for n in computed_by_main(not_settled(facts), facts) if may_show(n, facts)]
     return min(places + [n.path for n in outputs if places and n not in written], default=begins) < begins
 
 

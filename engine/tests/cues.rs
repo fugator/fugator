@@ -11,7 +11,8 @@ use fugator::media::{Does, Played, SECOND};
 use fugator::medium::{Inside, Medium};
 use fugator::picture::Picture;
 use fugator::play::{
-    Change, Host, Incoming, New, Peripheral, Sent, begins_at, play, recorded, script_line,
+    Change, Host, Incoming, New, OnCue, Peripheral, Seen, Sent, begins_at, play, recorded,
+    script_line,
 };
 use fugator::project::{File, Project};
 use fugator::shown::shown_value;
@@ -80,6 +81,8 @@ struct Stage<'l> {
     /// What a desk is told of its faders, by lines and by cues, in this order.
     desk: Vec<String>,
     ticks: Vec<Tick>,
+    /// How the lists of cues stand behind each tick.
+    cues: Vec<Vec<OnCue>>,
     /// What has gone out to devices.
     sent: Vec<Sent>,
     /// The sources whose files are to be read.
@@ -134,6 +137,14 @@ impl Host for Stage<'_> {
     fn gives(&mut self, tick: Tick) -> ControlFlow<()> {
         self.ticks.push(tick);
         ControlFlow::Continue(())
+    }
+
+    fn looks(&self) -> bool {
+        true
+    }
+
+    fn sees(&mut self, seen: Seen) {
+        self.cues.push(seen.cues);
     }
 
     fn sends(&mut self, sent: Vec<Sent>) {
@@ -748,6 +759,94 @@ fn a_list_goes_on_where_its_active_cue_is_gone() {
         let lines = [(1, "(Go N)"), (40, next)];
         assert_eq!(ticks, rehearsed(&with(&of_two(&both), &lines), 50), "{go}");
     }
+}
+
+/// Behind each tick a list says which cue the next `Go` makes active: a `Go` to that one does the same, and where it
+/// says none, a `Go` does nothing (CUE-14, CUE-15, CUE-17), also where a version has taken cues away (CUE-55) or brought
+/// the list (CUE-57).
+#[test]
+fn a_list_says_what_the_next_go_does() {
+    let of = |n: u8| format!("(Cue {n} :set {{w 0.{n} v {n}.0}} :fade 0.1)");
+    let list = |cues: &[u8]| {
+        let cues: Vec<String> = cues.iter().map(|&n| of(n)).collect();
+        of_two(&format!("(Cues M {})", cues.join(" ")))
+    };
+    let before = list(&[1, 2, 3, 4]);
+    let names: Vec<String> = (0..5).map(|n| format!("(Go M :cue {n})")).collect();
+    let (mut some, mut none) = (0, 0);
+    for at in [None, Some(1), Some(2), Some(4)] {
+        for after in [None, Some(&[1, 3, 4][..]), Some(&[4, 1]), Some(&[1])] {
+            let first = at.map(|n: usize| (1, names[n].as_str()));
+            let first: Vec<(u64, &str)> = first.into_iter().collect();
+            let version = || after.map(|cues| (10, list(cues)));
+            // What it gives and says behind each tick, with this line far behind the swap.
+            let with = |line: Option<&str>| {
+                let lines = first.iter().copied().chain(line.map(|line| (60, line)));
+                let lines: Vec<(u64, &str)> = lines.collect();
+                let stage = played(&before, &lines, version(), 50);
+                (stage.ticks, stage.cues)
+            };
+            let still = with(None);
+            let [says] = &still.1[29][..] else {
+                panic!("{:?}", still.1[29]);
+            };
+            let active = at.map(|n| n.to_string());
+            assert_eq!((says.list.as_str(), &says.cue), ("M", &active));
+            let go = with(Some("(Go M)"));
+            match &says.next {
+                Some(next) => {
+                    let named = format!("(Go M :cue {next})");
+                    assert_eq!(go.0, with(Some(&named)).0, "{at:?} {after:?}");
+                    assert_ne!(go.0, still.0, "{at:?} {after:?}");
+                    assert_eq!(go.1[49][0].cue.as_ref(), Some(next));
+                    some += 1;
+                }
+                None => {
+                    assert_eq!(go.0, still.0, "{at:?} {after:?}");
+                    assert_eq!(go.1[49][0].cue, active);
+                    none += 1;
+                }
+            }
+        }
+    }
+    assert!(some > 0 && none > 0);
+}
+
+/// A list says how far the time of its cue is over for as long as that moves a fader (CUE-24), also over a swap (CUE-51),
+/// and until `Panic` (CUE-46). Without a `:fade` nothing is on its way (CUE-25).
+#[test]
+fn a_list_says_how_far_a_cue_has_come() {
+    let text = of_one("(Cues M (Cue 1 :set {w 1.0} :fade 0.2) (Cue 2 :set {w 0.5}))");
+    let ways = |stage: &Stage<'_>| -> Vec<Option<[f32; 2]>> {
+        stage.cues.iter().map(|of| of[0].on_its_way).collect()
+    };
+    for version in [None, Some((10, format!("{text} ")))] {
+        let stage = played(&text, &[(4, "(Go M)")], version, 24);
+        let ways = ways(&stage);
+        let (first, last) = stage.moved.first().zip(stage.moved.last()).unwrap();
+        for (k, way) in ways.iter().enumerate() {
+            let now = 2 * k as u64;
+            // The tick in which it is there is the last one that moves it.
+            assert_eq!(
+                way.is_some(),
+                (first.0..last.0).contains(&now),
+                "{now} {way:?}"
+            );
+            if let Some([is_over, lasts]) = way {
+                assert!(*lasts == 0.2 && (0.0..0.2).contains(is_over));
+            }
+        }
+        let over: Vec<f32> = ways.iter().flatten().map(|of| of[0]).collect();
+        assert!(
+            over.len() > 3 && over.is_sorted_by(|a, b| a < b),
+            "{over:?}"
+        );
+    }
+    let stopped = played(&text, &[(4, "(Go M)"), (10, "(Panic)")], None, 24);
+    let ways_of_it = ways(&stopped);
+    assert!(ways_of_it[3].is_some() && ways_of_it[6..].iter().all(Option::is_none));
+    let at_once = played(&text, &[(4, "(Go M :cue 2)")], None, 24);
+    assert!(ways(&at_once).iter().all(Option::is_none));
 }
 
 /// What waits behind a cue comes over a swap where it still stands there, and what has come there waits for the next

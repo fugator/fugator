@@ -20,4 +20,4 @@ Satz R11 ([[ADR-0181]]). Ohne den Satz begänne `main` seinen einen Tick viellei
 ;; @ 2 :stands 0.1
 ```
 
-Ein Tick, der zu dieser Zeit pünktlich ist, war später fällig als alle, die gewartet haben, und kommt nach ihnen. Das Warten ist auf ein Bild begrenzt; danach gilt [[LAG-10]]. Im Modell rechnet jeder Tick ohne Dauer, und niemand wartet.
+Ein Tick, der zu dieser Zeit pünktlich ist, war später fällig als alle, die gewartet haben, und kommt nach ihnen. Das Warten ist auf ein Bild begrenzt; danach gilt [[LAG-10]]. Im Modell rechnet ein Tick ohne Dauer, wenn das Drehbuch nichts anderes sagt ([[LAG-34]]), und niemand wartet; wo jemand warten müsste, hält es am Kasten `lag-order` an.

@@ -2259,9 +2259,9 @@ def types_held(typ, t, met=(), functions=False):
     return [typ] + [inner for part in parts for inner in types_held(part, t, (*met, typ), functions)]
 
 
-def unfixed(typ, t, met=(), kinds=('List', 'Pool', 'Events', 'Fn', 'Map', 'Curve', 'Mesh', 'Layout', 'Anim')):
-    """A part of the type without a fixed size: a collection, a function, a curve, a mesh, a text that is set or an
-    animation (DRAW-01, DRAW-16, LETTER-08, ANIM-01), also in a field, in a payload or behind Some; None if there is none. A type that holds itself has its finding
+def unfixed(typ, t, met=(), kinds=('List', 'Pool', 'Events', 'Fn', 'Map', 'Curve', 'Mesh', 'Layout', 'Anim', 'Score')):
+    """A part of the type without a fixed size: a collection, a function, a curve, a mesh, a text that is set, an
+    animation or a score (DRAW-01, DRAW-16, LETTER-08, ANIM-01, SCORE-01), also in a field, in a payload or behind Some; None if there is none. A type that holds itself has its finding
     already (TYPE-11)."""
     typ = resolved(typ)
     if not isinstance(typ, Con) or typ in met:

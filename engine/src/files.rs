@@ -3,13 +3,35 @@
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
+use std::sync::{PoisonError, RwLock};
 use std::time::{Duration, SystemTime};
 
 use crate::block;
 use crate::command::{Changed, Told};
 use crate::edit::Splice;
+use crate::module;
 use crate::play::{recorded, script_line, swap_line};
-use crate::project::{File, Project, replaced};
+use crate::project::{File, Project, Shelved, replaced};
+
+/// The folders beside Fugator whose modules every show finds, the first before the second: one's own, and those that come
+/// with Fugator, which a new version replaces.
+pub const SHELVES: [&str; 2] = ["my-nodes", "nodes"];
+
+/// Where the modules lie that every show finds: beside the program that runs, or beside its folder where only there is
+/// one of these folders, as the commands have a folder of their own. They need not be there.
+pub fn shelves() -> Vec<PathBuf> {
+    let itself = std::env::current_exe();
+    itself.map_or(Vec::new(), |of| shelves_beside(&of))
+}
+
+/// The [`shelves`] of a program in this file.
+pub fn shelves_beside(program: &Path) -> Vec<PathBuf> {
+    let folders = || program.ancestors().skip(1).take(2);
+    let has_one = |folder: &&Path| SHELVES.iter().any(|name| folder.join(name).is_dir());
+    let folder = folders().find(has_one).or(folders().next());
+    let folder = folder.unwrap_or(Path::new(""));
+    SHELVES.map(|name| folder.join(name)).to_vec()
+}
 
 /// Where the program itself comes from.
 #[derive(Clone, Debug)]
@@ -19,17 +41,28 @@ pub enum Root {
     Text(File),
 }
 
-/// The program with the modules it reaches, which lie in these files, and in the files `*.fuga` of
-/// these folders but for its `record`. What an answer calls a file leaves out the folder `within`, and that is the
-/// folder of a program that comes from no file. The error says which file cannot be read, or why they make no
-/// program.
+/// The program with the modules it reaches, which lie in these files, and in the files `*.fuga` of these folders but for
+/// its `record`, or else on the [`shelves`]. What an answer calls a file leaves out the folder `within`, and that is the
+/// folder of a program that comes from no file. The error says which file cannot be read, or why they make no program.
 pub fn gathered(
     root: Root,
     others: &[PathBuf],
     record: Option<&Path>,
     within: Option<&Path>,
 ) -> Result<Project, String> {
-    let paths = files_of(others, record)?;
+    gathered_with(root, others, &shelves(), record, within)
+}
+
+/// The program as [`gathered`] reads it, with these folders as its shelves ([`Project::with_shelves`]). One that is not
+/// there or cannot be read holds nothing.
+pub fn gathered_with(
+    root: Root,
+    others: &[PathBuf],
+    shelves: &[PathBuf],
+    record: Option<&Path>,
+    within: Option<&Path>,
+) -> Result<Project, String> {
+    let (paths, named) = (files_of(others, record)?, others.to_vec());
     // Each file once, whichever way it was named.
     let mut seen = Vec::new();
     let mut is_new = |path: &Path| {
@@ -53,11 +86,63 @@ pub fn gathered(
             others.push(file(&path, within)?);
         }
     }
-    let project = Project::new(program, others)?;
+    let on_shelves = on_shelves(shelves, record, within, is_new);
+    let project = Project::with_shelves(program, others, on_shelves)?;
+    let project = project.among(Around {
+        others: named,
+        shelves: shelves.to_vec(),
+        record: record.map(Path::to_path_buf),
+        within: within.map(Path::to_path_buf),
+    });
     Ok(match folder {
         Some(folder) => project.in_folder(&folder),
         None => project,
     })
+}
+
+/// The files that lie on each of these shelves, as far as they are new.
+fn on_shelves(
+    shelves: &[PathBuf],
+    record: Option<&Path>,
+    within: Option<&Path>,
+    mut is_new: impl FnMut(&Path) -> bool,
+) -> Vec<Vec<Shelved>> {
+    let shelves = shelves.iter().filter(|of| of.is_dir());
+    let shelves = shelves.map(|shelf| {
+        let files = files_of(std::slice::from_ref(shelf), record).unwrap_or_default();
+        let files = files.into_iter().filter(|path| is_new(path));
+        files.map(|path| on_a_shelf(&path, within)).collect()
+    });
+    shelves.collect()
+}
+
+/// Where the modules of a program were looked for: these files and folders, and these shelves.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Around {
+    others: Vec<PathBuf>,
+    shelves: Vec<PathBuf>,
+    record: Option<PathBuf>,
+    within: Option<PathBuf>,
+}
+
+/// The modules that a `use` would bring to a program and that it does not have, each in its file as that stands now. One
+/// that cannot be read is none of them.
+pub fn beside(project: &Project) -> Vec<File> {
+    let Some(of) = project.around() else {
+        return Vec::new();
+    };
+    let (record, within) = (of.record.as_deref(), of.within.as_deref());
+    let mut seen = Vec::new();
+    let mut is_new = |path: &Path| {
+        let real = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        let new = !seen.contains(&real);
+        seen.push(real);
+        new
+    };
+    let others = files_of(&of.others, record).unwrap_or_default();
+    let others = others.iter().filter(|path| path.is_file() && is_new(path));
+    let others = others.filter_map(|path| file(path, within).ok()).collect();
+    project.usable(others, on_shelves(&of.shelves, record, within, is_new))
 }
 
 /// These files, and in the place of each folder its files that hold Fuga; the recording of the program is
@@ -117,13 +202,44 @@ fn programs_in(folder: &Path) -> io::Result<Vec<PathBuf>> {
 }
 
 fn file(path: &Path, within: Option<&Path>) -> Result<File, String> {
+    let of = shelved(path, within);
+    of.problem.map_or(Ok(of.file), Err)
+}
+
+/// Why a file is no text of Fuga.
+const NO_TEXT: &str = "stream did not contain valid UTF-8";
+
+/// A file with what can be read of it, and why that is not all of it.
+fn shelved(path: &Path, within: Option<&Path>) -> Shelved {
     let name = within.and_then(|within| path.strip_prefix(within).ok());
     let name = name.unwrap_or(path);
-    let text = std::fs::read_to_string(path).map_err(|e| told(name, &e))?;
-    Ok(File {
-        name: name.display().to_string(),
-        text,
-    })
+    // It is read once, as what is no file, such as a pipe, gives its text only once.
+    let read = std::fs::read(path).map(String::from_utf8);
+    let (text, problem) = match read {
+        Ok(Ok(text)) => (text, None),
+        Ok(Err(e)) => {
+            // The name of a module is to be read also where a letter beside it is not, or where each has two bytes.
+            let text = String::from_utf8_lossy(e.as_bytes()).replace('\0', "");
+            let problem = io::Error::new(io::ErrorKind::InvalidData, NO_TEXT);
+            (text, Some(told(name, &problem)))
+        }
+        Err(e) => (String::new(), Some(told(name, &e))),
+    };
+    let name = name.display().to_string();
+    Shelved {
+        file: File { name, text },
+        problem,
+    }
+}
+
+/// A file on a shelf. One that an editor has saved with two bytes for each letter can be read, but as nothing one can use.
+fn on_a_shelf(path: &Path, within: Option<&Path>) -> Shelved {
+    let mut of = shelved(path, within);
+    if of.problem.is_none() && of.file.text.contains('\0') {
+        of.file.text = of.file.text.replace('\0', "");
+        of.problem = Some(format!("{}: {NO_TEXT}", of.file.name));
+    }
+    of
 }
 
 /// A program in files that can change while it plays. It is looked at again and again, as no file says by
@@ -132,14 +248,30 @@ fn file(path: &Path, within: Option<&Path>) -> Result<File, String> {
 pub struct Watched {
     program: PathBuf,
     others: Vec<PathBuf>,
+    shelves: Vec<PathBuf>,
     record: Option<PathBuf>,
     /// How the files were at the last look.
     looks: Vec<Look>,
     /// How many looks to come still read them, although they look the same: a file can change twice
     /// within what a clock tells apart.
     settles: u32,
+    /// The files of the last program that had modules in files, each with the name of its module, and for how many looks
+    /// one of them is gone or empty.
+    reached: Vec<(PathBuf, String)>,
+    lacks: u32,
     /// What was read last, or why it could not be.
     last: Result<Project, String>,
+}
+
+/// The files of a program behind its first, each with the name of the module in it.
+fn modules_of(project: &Project) -> impl Iterator<Item = (PathBuf, String)> {
+    let files = project.files().skip(1);
+    files.filter_map(|of| {
+        Some((
+            PathBuf::from(&of.name),
+            module::in_a_file(&of.text)?.named.name?,
+        ))
+    })
 }
 
 /// How a file looks from outside: its path, its length and when it was written, as far as it is there.
@@ -151,6 +283,9 @@ impl Watched {
     pub const PAUSE: Duration = Duration::from_millis(50);
     /// How many looks behind a change read the files.
     const SETTLES: u32 = 40;
+    /// For how many looks it waits for a file that is gone or empty. Whoever saves a file may take it away or empty it
+    /// before, and until it is there again no other module of its name may come instead.
+    const LACKS: u32 = 20;
 
     /// The program as [`gathered`] reads it from these files and folders, as it performs
     /// ([`Project::performing`]), and what looks at them from then on; its `record` is none of them.
@@ -159,25 +294,58 @@ impl Watched {
         others: &[PathBuf],
         record: Option<&Path>,
     ) -> Result<(Project, Watched), String> {
+        Watched::gathered_with(program, others, &shelves(), record)
+    }
+
+    /// The program as [`gathered_with`] reads it, and what looks at its files.
+    pub fn gathered_with(
+        program: &Path,
+        others: &[PathBuf],
+        shelves: &[PathBuf],
+        record: Option<&Path>,
+    ) -> Result<(Project, Watched), String> {
         let mut watched = Watched {
             program: program.to_path_buf(),
             others: others.to_vec(),
+            shelves: shelves.to_vec(),
             record: record.map(Path::to_path_buf),
             looks: Vec::new(),
             settles: Watched::SETTLES,
+            reached: Vec::new(),
+            lacks: 0,
             last: Err(String::new()),
         };
         // Before they are read, so that a change behind that is seen.
         watched.looks = watched.looks();
         let project = watched.read()?;
+        watched.reaches(&project);
         watched.last = Ok(project.clone());
         Ok((project, watched))
     }
 
     fn read(&self) -> Result<Project, String> {
+        let _together = TOGETHER.read().unwrap_or_else(PoisonError::into_inner);
         let root = Root::Path(self.program.clone());
-        let project = gathered(root, &self.others, self.record.as_deref(), None);
+        let record = self.record.as_deref();
+        let project = gathered_with(root, &self.others, &self.shelves, record, None);
         project.map(Project::performing)
+    }
+
+    /// Remembers the files of this program. One without any may be broken, so it keeps those of the last one.
+    fn reaches(&mut self, project: &Project) {
+        let of: Vec<_> = modules_of(project).collect();
+        if !of.is_empty() {
+            self.reached = of;
+        }
+    }
+
+    /// The modules of the last program whose files are there and have nothing in them, or cannot be read.
+    fn hollow(&self) -> Vec<(PathBuf, String)> {
+        let is_hollow = |(path, _): &&(PathBuf, String)| {
+            let text = std::fs::read(path).unwrap_or_default();
+            path.is_file() && text.trim_ascii().is_empty()
+        };
+        self.reached.iter().filter(is_hollow).cloned().collect()
     }
 
     fn looks(&self) -> Vec<Look> {
@@ -186,7 +354,8 @@ impl Watched {
             (path, of.map(|of| (of.len(), of.modified().ok())))
         };
         // A folder that cannot be read has none.
-        let files = self.others.iter().flat_map(|path| {
+        let shelves = self.shelves.iter().filter(|path| path.is_dir());
+        let files = self.others.iter().chain(shelves).flat_map(|path| {
             let path = std::slice::from_ref(path);
             files_of(path, self.record.as_deref()).unwrap_or_default()
         });
@@ -208,11 +377,29 @@ impl Watched {
             return None;
         }
         self.settles = self.settles.checked_sub(1)?;
+        let hollow = self.hollow();
+        let is_whole = hollow.is_empty() && self.reached.iter().all(|of| of.0.is_file());
+        self.lacks = if is_whole { 0 } else { self.lacks + 1 };
+        if (1..Watched::LACKS).contains(&self.lacks) {
+            return None;
+        }
         let read = self.read();
+        // A module may come from another file, but not as its own has nothing in it.
+        let read = read.and_then(|project| {
+            let names: Vec<String> = modules_of(&project).map(|(_, name)| name).collect();
+            let instead = hollow.iter().find(|(_, name)| names.contains(name));
+            match instead {
+                Some((path, _)) => Err(format!("{}: {NOTHING_IN_IT}", path.display())),
+                None => Ok(project),
+            }
+        });
         if read == self.last || self.has_changed() {
             return None;
         }
         self.last.clone_from(&read);
+        if let Ok(project) = &read {
+            self.reaches(project);
+        }
         // Whoever writes a file often empties it first.
         let is_empty = |project: &Project| project.program().text.trim().is_empty();
         Some(match read {
@@ -293,6 +480,36 @@ pub fn put_back(path: &Path, from: &str, to: &str) -> Result<(), String> {
         return Err(format!("{}: {ANOTHER_TEXT}", path.display()));
     }
     writes_whole(path, to).map_err(|e| told(path, &e))
+}
+
+/// Whoever writes several files at once has this alone, so that nobody here reads a program with half of them.
+static TOGETHER: RwLock<()> = RwLock::new(());
+
+/// A file with the text that stands in it, and the one that is to stand there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rewritten {
+    pub path: PathBuf,
+    pub from: String,
+    pub to: String,
+}
+
+/// Writes into several files at once, each of which still holds the text that it is said to hold. A program that is
+/// [`Watched`] here has all of them or none. Where one cannot be written, all stay as they are, and the error says why.
+pub fn put_all_back(files: &[Rewritten]) -> Result<(), String> {
+    let _together = TOGETHER.write().unwrap_or_else(PoisonError::into_inner);
+    for (k, of) in files.iter().enumerate() {
+        let Err(mut problems) = put_back(&of.path, &of.from, &of.to) else {
+            continue;
+        };
+        for before in files[..k].iter().rev() {
+            if let Err(problem) = put_back(&before.path, &before.to, &before.from) {
+                problems += "; ";
+                problems += &problem;
+            }
+        }
+        return Err(problems);
+    }
+    Ok(())
 }
 
 /// Why a gesture is not written into a file.

@@ -54,9 +54,9 @@ class Seen:
 
 
 @functools.lru_cache(maxsize=1024)
-def small_form(trees, path):
+def small_form(trees, path, gpu):
     """Is the form at this place small, since its work on the GPU is fixed (INCR-15)?"""
-    return not not_small(node_at(trees, path), facts_of(trees))
+    return not not_small(node_at(trees, path), facts_of(trees), gpu)
 
 
 class Report:
@@ -181,13 +181,18 @@ class Report:
         """A form that runs over a collection or builds a list, or a list literal; a list literal written directly in
         another is one expression with it (INCR-06)."""
         def watched(node, env, run):
-            if is_call(node) and small_form(self.trees, written(node.path)):
+            if is_call(node) and small_form(self.trees, written(node.path), self.per_element(node.path)):
                 return evaluate_form(node, env, run)
             outer = self.frames[-1] if self.frames and self.frames[-1] != 'quiet' else None
             if node.open == '[' and outer is not None and outer.open == '[' and outer.path == node.path[:-1]:
                 return evaluate_form(node, env, run)
             return self.occurrence(node, run, lambda: evaluate_form(node, env, run), lambda: inputs(self, node, env, run))
         return watched
+
+    def per_element(self, path):
+        """Does this place of the run compute in a GPU body: does it, or a call or an element on the way there, stand in one?"""
+        ways = [written(way[:i]) for way in (*self.contexts, path) for i, step in enumerate((*way, AT)) if step == AT]
+        return any(written_on_the_gpu(tuple(k for k in way if not isinstance(k, tuple)), facts_of(self.trees)) for way in ways)
 
     def runs(self, call):
         """Is this a form that runs a function, not a call of a function that hides its name?"""
@@ -213,7 +218,7 @@ class Report:
         self.operators.append(defop)
         try:
             head = written(call.path) + (0,)
-            if not any(u.path == head and u.binding is not None for u in uses_leading_to(defop, facts)) or not large(defop, facts):
+            if not any(u.path == head and u.binding is not None for u in uses_leading_to(defop, facts)) or not large(defop, facts, self.per_element(call.path)):
                 return compute()
             return self.occurrence(call, run, compute, lambda: {'code': code_of(self.trees, call.path),
                                                                  'args': [value_of(self, a, run) for a in args]})
@@ -246,7 +251,7 @@ class Report:
         taken = instances_at('Lerp', typ, facts.notes['instance-of'], facts.notes['fields'])
         if any(self.closes_circle(method, facts) for inst in taken for method in inst.items[3:]):
             return self.quiet(compute)
-        if small_form(self.trees, written(node.path)):
+        if small_form(self.trees, written(node.path), self.per_element(node.path)):
             return compute()
         return self.occurrence(node, run, compute, lambda: {'code': code_of(self.trees, node.path),
                                                             'args': [value_of(self, v, run) for v in values]})
@@ -467,20 +472,24 @@ L S  [3]
 
 ![[NR-131]]
 
+![[INCR-43]]
+
+![[NR-255]]
+
 ## Was das Modell noch nicht enthält
 
 > [!missing] memory
 > Was steht, belegt Speicher, und stehende Raster zählen ins Budget ([[INCR-26]]). Das Modell kennt keinen Speicher und kein Budget; es zeigt, was steht, aber nicht, seit wann es mit wie viel Speicher steht.
 
 > [!missing] small-instances
-> „Klein“ gilt je Ausprägung (kern 9.4): Ob im Körper eines Operators oder eines `for-each` etwas steht, das nicht klein ist, kann an der Funktion hängen, die ein Aufruf als Argument gibt, und daran, wo der Körper läuft. Das Modell leitet „klein“ je Definition ab. Wo es fragt, ob der Körper eines Operators oder eines `for-each` etwas rechnet, das nicht klein ist, und der Körper eine Funktion aufruft, die ein Parameter, ein Binder oder ein anderer Wert nennt als ein `fn` oder ein Operator, den ein `let` an den Namen bindet, hält es an ([[INCR-18]]), und auch, wo er eine Methode aufruft, von deren Instanzen eine klein ist und eine andere nicht. Ebenso, wo [[COLL-56]] fragt, ob im Körper eines `for-each` etwas je Element stehen bleibt, und der `for-each` im Körper eines `fn` oder eines Operators steht, der als Wert weitergeht: an einen Parameter, an einen anderen Namen oder an etwas anderes als eine Form über eine Sammlung.
+> „Klein“ gilt je Ausprägung (kern 9.4): Ob im Körper eines Operators oder eines `for-each` etwas steht, das nicht klein ist, kann an der Funktion hängen, die ein Aufruf als Argument gibt. Das Modell leitet „klein“ je Definition ab und je Seite, auf der sie rechnet ([[INCR-15]]). Wo es fragt, ob der Körper eines Operators oder eines `for-each` etwas rechnet, das nicht klein ist, und der Körper eine Funktion aufruft, die ein Parameter, ein Binder oder ein anderer Wert nennt als ein `fn` oder ein Operator, den ein `let` an den Namen bindet, hält es an ([[INCR-18]]), und auch, wo er eine Methode aufruft, von deren Instanzen eine klein ist und eine andere nicht. Ebenso, wo [[COLL-56]] fragt, ob im Körper eines `for-each` etwas je Element stehen bleibt, und der `for-each` im Körper eines `fn` oder eines Operators steht, der als Wert weitergeht: an einen Parameter, an einen anderen Namen oder an etwas anderes als eine Form über eine Sammlung.
 
 > [!missing] gpu-work
-> „Klein“ ist „auf der GPU feste Arbeit je Texel oder je Element“ ([[INCR-15]]). Das Modell erkennt feste Arbeit im Delegate von `generate`, an einem `iterate`, dessen Zahl von Schritten im Text steht, und an `for-each` und `filter` über einen Pool auf der GPU. Steht im Körper des `for-each` Zustand (`nf-abschluss.md` Abschnitt 5, Punkt 4 nennt nur einen Pool „ohne Zustand“) oder in einem GPU-Körper eine andere Form, die auf der CPU nicht klein wäre, etwa ein `iterate` mit einer gerechneten Zahl von Schritten, weiß es nicht, ob die Arbeit fest ist, und hält an, wo es darauf ankommt.
+> „Klein“ ist „auf der GPU feste Arbeit je Texel oder je Element“ ([[INCR-15]]). Das Modell erkennt feste Arbeit im Delegate von `generate`, an `for-each` und `filter` über einen Pool auf der GPU und in einem GPU-Körper an jeder Schleife, die Schritte zählt oder über eine Liste läuft ([[INCR-43]]). Steht im Körper des `for-each` über einen Pool Zustand (`nf-abschluss.md` Abschnitt 5, Punkt 4 nennt nur einen Pool „ohne Zustand“) oder in einem GPU-Körper eine andere Form, die auf der CPU nicht klein wäre, etwa ein Aggregat über einen Pool oder ein Raster, weiß es nicht, ob die Arbeit fest ist, und hält an, wo es darauf ankommt.
 
 ```fuga clean open=gpu-work size=2x1
-(let [n (+ 1 (round-int (seconds now)))]
-  (generate (rel 1.0) (fn [p] (iterate p.uv.x n (fn [x i] (* x 0.5)) :max 8))))
+(let [ps (pool Float :capacity 4 :init (fn [i] 1.5))]
+  (generate (rel 1.0) (fn [p] (+ (seconds now) (sum ps)))))
 ```
 
 ```fuga clean open=gpu-work
@@ -489,7 +498,7 @@ L S  [3]
 ```
 
 > [!missing] rates
-> Die Raten leitet das Modell je Name ab, nicht je Ausprägung ([[INCR-28]]): Einem Parameter gibt es die Raten aller Argumente, mit denen seine Funktion aufgerufen wird, und `(entered?)` und dem Zustand in ihrem Körper die Raten der Kontexte und Resets um alle ihre Aufrufe ([[INCR-38]], [[INCR-39]]). Hat etwas, das nicht klein ist, eine Rate nur darüber, und läuft seine Funktion an einer Stelle im Körper eines `every-when` und an einer anderen außerhalb, weiß es nicht, ob die Rate zu einem Aufruf außerhalb gehört. Rufen `pool`, `retain`, `draw` oder `draw-strokes` die Funktion auf, gibt es jedem Parameter die Raten aller Argumente, mehr als nötig. Geht die Funktion als Wert weiter, an einen Parameter oder an etwas anderes als einen Aufruf, weiß es nicht, wo sie läuft und was sie bekommt; ebenso bei einem Namen, dessen Wert es nicht herleitet, und im Körper einer Methode bei deren Parametern. Wo davon abhängt, ob etwas, das nicht klein ist, die Rate „in jedem Tick“ hat, hält es an, und die Meldung nennt den Ausdruck. Hier rechnet `g` mit `now` nur im Körper des `every-when`:
+> Die Raten leitet das Modell je Name und je Seite ab, nicht je Ausprägung ([[INCR-28]]): Einem Parameter gibt es die Raten aller Argumente, mit denen seine Funktion auf dieser Seite aufgerufen wird, und `(entered?)` und dem Zustand in ihrem Körper die Raten der Kontexte und Resets um alle ihre Aufrufe ([[INCR-38]], [[INCR-39]]). Hat etwas, das nicht klein ist, eine Rate nur darüber, und läuft seine Funktion an einer Stelle im Körper eines `every-when` und an einer anderen außerhalb, weiß es nicht, ob die Rate zu einem Aufruf außerhalb gehört. Rufen `pool`, `retain`, `draw` oder `draw-strokes` die Funktion auf, gibt es jedem Parameter die Raten aller Argumente, mehr als nötig. Geht die Funktion als Wert weiter, an einen Parameter oder an etwas anderes als einen Aufruf, weiß es nicht, wo sie läuft und was sie bekommt; ebenso bei einem Namen, dessen Wert es nicht herleitet, und im Körper einer Methode bei deren Parametern. Wo davon abhängt, ob etwas, das nicht klein ist, die Rate „in jedem Tick“ hat, hält es an, und die Meldung nennt den Ausdruck. Hier rechnet `g` mit `now` nur im Körper des `every-when`:
 
 ```fuga clean open=rates
 (defop g [(k Int)] -> Int (count [k]))

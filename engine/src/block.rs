@@ -20,8 +20,24 @@ pub(crate) fn separators(text: &str) -> Vec<u32> {
     cuts.map(|(number, _)| number).collect()
 }
 
-fn is_of_a_script(line: &str) -> bool {
+pub(crate) fn is_of_a_script(line: &str) -> bool {
     words(line).take(2).eq([";;", "@"])
+}
+
+/// What the lines of a script in the block say behind the number of their tick, each with the place where that begins.
+pub(crate) fn said_in_a_script(text: &str) -> impl Iterator<Item = (usize, &str)> {
+    let mut begin = 0;
+    let lines = text.split('\n').map(move |line| {
+        let at = begin;
+        begin += line.len() + 1;
+        (at, line)
+    });
+    let lines = lines.filter(|(_, line)| is_of_a_script(line));
+    lines.filter_map(|(at, line)| {
+        let tick = line[line.find('@')? + 1..].trim_start_matches(is_space);
+        let said = &tick[tick.find(is_space)?..];
+        Some((at + line.len() - said.len(), said))
+    })
 }
 
 /// The lines of a script in the block, each with its number, counted from 1.

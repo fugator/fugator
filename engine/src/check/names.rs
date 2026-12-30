@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::types::{ANY, Left, Name, Shape, Type};
 use super::waiting::Later;
-use super::{Checker, MISFIT};
+use super::{Checker, FieldRead, MISFIT, OwnField};
 use crate::column::FIELDS_OF_A_PAIR;
 use crate::leaf;
 use crate::library::Vector;
@@ -165,32 +165,18 @@ impl<'a> Checker<'_, 'a> {
         of
     }
 
-    /// What has a field that a use of this type names. Where the way to the name is a circle, that is one type: of a hole
-    /// where one lies on it.
-    fn whose_field(&self, of: Type) -> Type {
-        self.types.of_the_name(of).unwrap_or_else(|circle| {
-            let mut holes = self.holes.iter().map(|&of| self.types.now(of));
-            holes.find(|of| circle.contains(of)).unwrap_or(circle[0])
-        })
-    }
-
-    /// The type of the field behind the name, one field after the other. A field of a hole has one type, whatever stands
-    /// there (TYPE-35).
+    /// The type of the field behind the name, one field after the other.
     pub(super) fn fields(&mut self, id: usize, of: Type) -> Type {
         let text = self.tree.leaf(id).expect("a name is a leaf");
         let mut of = of;
         for field in text.split('.').skip(1) {
-            let whose = self.whose_field(of);
-            if let Some(&known) = self.fields_of_holes.get(&(whose, field)) {
-                of = known;
-                continue;
-            }
             let out = self.types.left(self.line(id), Left::Waits);
-            self.fields.push((of, out));
-            if self.is_a_hole(whose) {
-                self.fields_of_holes.insert((whose, field), out);
-                self.holes.push(out);
-            }
+            self.fields.push(FieldRead {
+                of,
+                field,
+                node: id,
+                out,
+            });
             self.soon(Later::Field {
                 of,
                 field,
@@ -202,6 +188,102 @@ impl<'a> Checker<'_, 'a> {
         of
     }
 
+    /// The same field of one value has one type at each use, also where nothing says which value it is (TYPE-35): it is
+    /// like a name of its own, whose uses meet once those of the names have.
+    pub(super) fn fields_meet(&mut self) {
+        let binding = |of: &FieldRead| match self.scoped.roles[of.node] {
+            Role::Name(used) => Some(self.scoped.uses[used].binding),
+            _ => None,
+        };
+        let reads = self.fields.iter();
+        let reads = reads.filter_map(|of| Some((*of, binding(of)?)));
+        let mut todo: Vec<(FieldRead<'a>, usize)> = reads.collect();
+        if todo.iter().all(|(read, _)| !self.types.is_open(read.of)) {
+            return;
+        }
+        let of_fields: HashSet<Type> = todo.iter().map(|(read, _)| read.out).collect();
+        // For what a use of a value was the type of all its uses: of a field too, of which there may be a field again.
+        let mut own = HashMap::new();
+        for (read, binding) in &todo {
+            if let (Some(of), false) = (self.own[*binding], of_fields.contains(&read.of)) {
+                own.insert(read.of, of);
+            }
+        }
+        while let Some((read, binding)) = todo.first().copied() {
+            let ways = self.known_as(read.of, &own);
+            let first = ways[0];
+            if !self.types.is_open(first) {
+                todo.remove(0);
+                continue;
+            }
+            let one = self.types.open_texel(first).unwrap_or(first);
+            if self.types.is_open(one) && !self.may_have_a_field(one, read) {
+                let form = self.tree.parent(read.node);
+                self.find_in((self.line(read.node), "E-TYP-11"), form);
+                todo.remove(0);
+                continue;
+            }
+            // What comes of another type says more once that one is known.
+            if !self.types.is_open(one) || self.says_more_later(first) {
+                todo.remove(0);
+                continue;
+            }
+            // Also of another name for it, which a GPU body leaves for itself.
+            let (same, others): (Vec<_>, Vec<_>) = todo.into_iter().partition(|(other, _)| {
+                self.types.visited += 1;
+                other.field == read.field
+                    && (self.known_as(other.of, &own).iter()).any(|of| ways.contains(of))
+            });
+            todo = others;
+            let whole = self.types.left(self.line(read.node), Left::Waits);
+            self.of_any_type.push(whole);
+            self.own_of_fields.push(OwnField {
+                binding,
+                own: whole,
+                node: read.node,
+            });
+            own.extend(same.iter().map(|(read, _)| (read.out, whole)));
+            let uses = same.iter().map(|(read, _)| (read.out, read.node)).collect();
+            self.uses_meet(whole, uses, self.value_of(binding), true);
+            self.run_waiting();
+        }
+    }
+
+    /// What a use of a value is: the type of all uses of its name, and that of the name from which that one comes.
+    fn known_as(&self, of: Type, own: &HashMap<Type, Type>) -> Vec<Type> {
+        let names = self.types.names_behind(of).into_iter();
+        let known = names.map(|of| self.types.now(own.get(&of).copied().unwrap_or(of)));
+        known.collect()
+    }
+
+    /// Whether this open type is only what comes of another one that is not known yet, and no hole.
+    fn says_more_later(&mut self, of: Type) -> bool {
+        let Some(v) = self.types.root(of) else {
+            return false;
+        };
+        let left = self.types.left_open();
+        self.types.visited += self.holes.len() + self.of_any_type.len();
+        let mut of_any_type = self.holes.iter().chain(&self.of_any_type);
+        matches!(left.get(&v), Some((Left::Waits, _)))
+            && !of_any_type.any(|&of| self.types.root(of) == Some(v))
+    }
+
+    /// Whether a type that fits here has such a field: a new one has any.
+    fn may_have_a_field(&mut self, of: Type, read: FieldRead<'a>) -> bool {
+        let new = self.types.atom(Name::New);
+        if self.types.fits(of, new) {
+            return true;
+        }
+        let Some(v) = self.types.root(of) else {
+            return false;
+        };
+        let shapes = self.shapes(v, read.node, &[]);
+        shapes.into_iter().any(|(shape, _)| {
+            self.type_of_a_field(shape, read.field, read.node).is_some()
+                && self.types.fits(of, shape)
+        })
+    }
+
     /// The type of the value of a field path, once that of the value before the point is known; whether
     /// that has such a field (TYPE-15, LIB-30, REC-04, FADE-42). Of a raster it is the raster of that field of
     /// its texels (RASTER-08, RASTER-81).
@@ -210,7 +292,23 @@ impl<'a> Checker<'_, 'a> {
             Shape::Raster(over) => (Some(over), self.types.args(of)[0]),
             _ => (None, of),
         };
-        let typ = match self.types.name(of) {
+        if let Some(typ) = self.type_of_a_field(of, field, node) {
+            let typ = match over {
+                Some(over) => self.types.raster(over, typ),
+                None => typ,
+            };
+            self.becomes(typ, out, node);
+            return;
+        }
+        if !self.types.is_any(of) {
+            self.report("E-TYP-11", self.line(node));
+        }
+        self.give_up(&[out]);
+    }
+
+    /// The type of this field of a value of this type; none where it has no such field.
+    fn type_of_a_field(&mut self, of: Type, field: &'a str, node: usize) -> Option<Type> {
+        match self.types.name(of) {
             _ if self.types.is_any(of) => None,
             Some(Name::Vector(Vector { of_int, .. }))
                 if self
@@ -244,19 +342,7 @@ impl<'a> Checker<'_, 'a> {
                 layers.find(|&(name, _)| name == field).map(|(_, of)| of)
             }
             _ => None,
-        };
-        if let Some(typ) = typ {
-            let typ = match over {
-                Some(over) => self.types.raster(over, typ),
-                None => typ,
-            };
-            self.becomes(typ, out, node);
-            return;
         }
-        if !self.types.is_any(of) {
-            self.report("E-TYP-11", self.line(node));
-        }
-        self.give_up(&[out]);
     }
 
     pub(super) fn let_or_do(&mut self, id: usize, body: &[usize]) -> Type {

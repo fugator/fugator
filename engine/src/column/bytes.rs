@@ -1,7 +1,9 @@
 //! Columns as bytes ([`crate::bytes`]).
 
+use std::rc::Rc;
+
 use super::{
-    Away, Column, Data, Extent, Function, Lists, Names, Of, Origin, Place, Pools, Raster,
+    Away, Column, Data, Extent, Function, Lists, Names, Of, Origin, Past, Place, Pools, Raster,
     TexelPlace,
 };
 use crate::bytes::{In, InBytes, Out, Puts, in_bytes};
@@ -17,8 +19,10 @@ in_bytes!(Pools {
     values,
     spans,
     places,
-    kinds
+    kinds,
+    pasts
 });
+in_bytes!(Past { come, order, lost });
 in_bytes!(Place {
     filled,
     generation,
@@ -28,13 +32,6 @@ in_bytes!(Place {
 in_bytes!(PoolKind { ring, on_the_gpu });
 in_bytes!(Extent { sides });
 in_bytes!(TexelPlace { size, texel });
-in_bytes!(Raster {
-    size,
-    whole,
-    fields,
-    other,
-    laid
-});
 in_bytes!(Function { origin, lane });
 in_bytes!(Origin {
     node,
@@ -44,6 +41,36 @@ in_bytes!(Origin {
     slower
 });
 in_bytes!(Column { data, active });
+
+/// What is known of its texels is found out again when someone asks.
+impl InBytes for Raster {
+    fn puts(&self, out: &mut Out) -> Puts {
+        let Raster {
+            size,
+            whole,
+            known: _,
+            fields,
+            other,
+            laid,
+        } = self;
+        size.puts(out)?;
+        whole.puts(out)?;
+        fields.puts(out)?;
+        other.puts(out)?;
+        laid.puts(out)
+    }
+
+    fn takes(from: &mut In<'_>) -> Option<Raster> {
+        Some(Raster {
+            size: InBytes::takes(from)?,
+            whole: InBytes::takes(from)?,
+            known: Rc::default(),
+            fields: InBytes::takes(from)?,
+            other: InBytes::takes(from)?,
+            laid: InBytes::takes(from)?,
+        })
+    }
+}
 
 impl InBytes for Data {
     fn puts(&self, out: &mut Out) -> Puts {
@@ -88,7 +115,7 @@ impl InBytes for Data {
             Data::OscMessage(of) => puts(22, of, out),
             // The next start has them on the CPU, and what computes there brings them to the device again.
             Data::Away(of) => {
-                Away::bring(of)?;
+                Away::bring(&[of])?;
                 self.here().puts(out)
             }
         }

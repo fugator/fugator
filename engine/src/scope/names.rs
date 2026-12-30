@@ -3,10 +3,12 @@
 
 use std::collections::{HashMap, HashSet};
 
+use super::definitions::Meaning;
 use super::{Binding, CORE_FORMS, Context, Frame, Role, Scoped, Step, Use, Walk};
 use crate::leaf::{self, Kind};
+use crate::module::Prefix;
+use crate::part;
 use crate::read::Tree;
-use crate::{module, part};
 
 /// The pairs of name and expression of a `let`, and its body.
 struct Parts {
@@ -87,10 +89,9 @@ impl<'t, 'a> Walk<'t, 'a> {
         context: Context,
         in_prev: bool,
     ) -> Option<usize> {
-        if self.is_taken_for_a_local_name(node, name, in_prev) {
-            self.unstated(part::FAULT);
-        }
-        let Some(meant) = self.binding_of(name, in_prev) else {
+        // What a form binds hides no name behind the prefix of a module (MOD-21).
+        let bound = (!self.has_a_prefix(node)).then(|| self.binding_of(name, in_prev));
+        let Some(meant) = bound.flatten() else {
             self.is_unbound(node);
             if self.definitions.holes.contains_key(name) {
                 self.out.holes.insert(node);
@@ -125,14 +126,45 @@ impl<'t, 'a> Walk<'t, 'a> {
         Some(self.out.uses.len() - 1)
     }
 
-    /// Whether the word has a prefix and the model takes it for what a `let`, a parameter or a pattern binds under the
-    /// same name without one: by MOD-21 it means the definition of the module, which no local name hides.
-    fn is_taken_for_a_local_name(&self, node: usize, name: &str, in_prev: bool) -> bool {
-        let written = self.tree.nodes()[node].written();
-        if !module::is_prefixed(written) || module::is_prefixed(name) {
-            return false;
+    /// Whether the name here stood behind the prefix of a module that has it.
+    pub(super) fn has_a_prefix(&self, node: usize) -> bool {
+        self.tree.nodes()[node].prefix().is_some()
+    }
+
+    /// What the program defines under the name here, unless it stood behind the prefix of a module of the library
+    /// (MOD-21).
+    pub(super) fn defined(&self, node: usize, name: &str) -> Option<Meaning> {
+        let is_of_the_library = self.tree.nodes()[node].prefix() == Some(Prefix::OfTheLibrary);
+        let meaning = self.definitions.meanings.get(name);
+        meaning.filter(|_| !is_of_the_library).copied()
+    }
+
+    /// Whether a form around binds the name here.
+    pub(super) fn is_hidden_here(&self, node: usize, name: &str) -> bool {
+        !self.has_a_prefix(node) && self.sight.get(name).is_some_and(|of| !of.is_empty())
+    }
+
+    /// Brings the name of a binding into sight, at this place in its form. One with the prefix of a module is not the name
+    /// behind it, and none that a word could mean (MOD-24).
+    pub(super) fn comes_into_sight(&mut self, frame: usize, pair: usize, binding: usize) {
+        let leaf = self.out.bindings[binding].name;
+        if self.has_a_prefix(leaf) {
+            return;
         }
-        self.binding_of(name, in_prev).is_some()
+        let name = self.leaf(leaf).expect("a name");
+        let bound = self.sight.entry(name).or_default();
+        bound.push((frame, pair, binding));
+    }
+
+    /// The names of a form are no longer in sight.
+    pub(super) fn leave_frame(&mut self, frame: usize) {
+        for binding in std::mem::take(&mut self.frames[frame].names) {
+            let leaf = self.out.bindings[binding].name;
+            if !self.has_a_prefix(leaf) {
+                let name = self.leaf(leaf).expect("a name");
+                self.sight.get_mut(name).expect("it is in sight").pop();
+            }
+        }
     }
 
     /// Whether this is a method that is called `defenum` or `defrecord`, in an instance of an interface that has it or
@@ -197,7 +229,8 @@ impl<'t, 'a> Walk<'t, 'a> {
             Kind::FieldPath => text.split('.').next().unwrap_or(""),
             _ => return,
         };
-        if let Some(meant) = self.binding_of(name, false).filter(|_| !own.contains(name)) {
+        let is_seen = !self.has_a_prefix(leaf) && !own.contains(name);
+        if let Some(meant) = self.binding_of(name, false).filter(|_| is_seen) {
             self.out.under_unknown.push(meant.binding);
         }
     }
@@ -214,27 +247,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             !(self.out.roles[of.form].is_let() && value.contains(&node))
         });
         bindings.sort_unstable();
-        let (missed, seen): (Vec<usize>, Vec<usize>) = bindings
-            .into_iter()
-            .partition(|&binding| self.is_missed_there(binding, node));
-        self.out.under_unknown.extend(seen);
-        self.out.missed_there.extend(missed);
-    }
-
-    /// Whether the model takes this hole for one in the value of a name in a pattern: it looks for that value where
-    /// a `let` has it, and in the branch of a `match` a part of the expression stands there.
-    fn is_missed_there(&self, binding: usize, hole: usize) -> bool {
-        let of = &self.out.bindings[binding];
-        let &[pattern, expression, ..] = self.tree.children(of.form) else {
-            return false;
-        };
-        if !(pattern..self.out.ends[pattern]).contains(&of.name) {
-            return false;
-        }
-        let before = self.out.bindings[..binding].iter().rev();
-        let index = before.take_while(|other| other.form == of.form).count();
-        let part = self.tree.children(expression).get(2 * index + 1);
-        part.is_some_and(|&part| (part..self.out.ends[part]).contains(&hole))
+        self.out.beside_holes.extend(bindings);
     }
 
     /// The pairs and the body of a `let` that is written as one (LET-01, LET-13).
@@ -289,12 +302,9 @@ impl<'t, 'a> Walk<'t, 'a> {
             });
             contexts[pair].owner = Some(binding);
             names.push(binding);
-            self.sight
-                .entry(text)
-                .or_default()
-                .push((frame, pair, binding));
+            self.comes_into_sight(frame, pair, binding);
             self.is_bound(name, text);
-            if !before.insert(text) {
+            if !before.insert((self.has_a_prefix(name), text)) {
                 self.found("E-NAME-02", self.line(name));
             }
         }
@@ -317,7 +327,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// The findings on a name that something in the program binds: no program binds the name of a core
     /// form (LET-10).
     pub(super) fn is_bound(&mut self, leaf: usize, text: &str) {
-        if CORE_FORMS.contains(&text) {
+        if CORE_FORMS.contains(&text) && !self.has_a_prefix(leaf) {
             self.found("E-NAME-04", self.line(leaf));
         }
     }
@@ -389,8 +399,8 @@ impl<'t, 'a> Walk<'t, 'a> {
 impl Scoped {
     /// For each name whether its form binds it twice (E-NAME-02).
     pub(crate) fn bound_twice(&self, tree: &Tree<'_>) -> Vec<bool> {
-        let place = |of: &Binding| (of.form(), tree.leaf(of.name).unwrap_or(""));
-        let mut counts: HashMap<(usize, &str), u32> = HashMap::new();
+        let place = |of: &Binding| (of.form(), tree.code(of.name));
+        let mut counts: HashMap<(usize, String), u32> = HashMap::new();
         for of in &self.bindings {
             *counts.entry(place(of)).or_insert(0) += 1;
         }
