@@ -144,6 +144,16 @@ Ebenso bei drei Definitionen eines Namens. In zweien der drei `f` ist die `Seq` 
 (f (range 2))
 ```
 
+Und bei drei Records eines Namens. Ob `F` schon ein `Eq` hat, hängt an `K`, auch solange noch zwei so heißen:
+
+```fuga finding=E-NAME-02@2,E-NAME-02@3
+(defrecord K (n Int))
+(defrecord K (n Int))
+(defrecord K (n Int))
+(defrecord F (a K))
+(derive Eq F)
+```
+
 Ebenso ein Name, den zwei `use` bringen ([[MOD-12]]). Welches der beiden `seil` hier gemeint ist, zeigt erst die Reparatur; was in seinem Argument steht, hängt nicht daran:
 
 ```fuga finding=E-NAME-06@3,E-TYP-09@4

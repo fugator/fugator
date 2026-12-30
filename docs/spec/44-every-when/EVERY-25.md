@@ -5,7 +5,7 @@ title: "Eine weitergegebene Funktion ist Code des Körpers"
 status: proposed
 decisions:
   - "[[ADR-0168]]"
-implementation: "`code_at`, `is_taken` und `functions_at` in [[69-swap]], hinter einem `Some` mit `matched_there`; welcher Aufruf einem Parameter die Funktion gibt, sagt `call_around`"
+implementation: "`code_at`, `is_taken` und `functions_at` in [[69-swap]]; welcher Aufruf einem Parameter die Funktion gibt, sagt `call_around`"
 ---
 # EVERY-25 Eine weitergegebene Funktion ist Code des Körpers
 
@@ -920,4 +920,68 @@ Ebenso, wenn sie nur in einem `Some` steht, auf das ein `match` blickt, und ein 
       o (Some doppelt)
       p (match o ((Some h) (Some gleich)) ((None) (None)))]
   (every-when (= t 1) (match p ((Some g) (g t)) ((None) 0))))
+```
+
+Auch wenn er sie aus dem `Some` nimmt, aber nicht aufruft, oder wenn sie in einem `Ok` oder `Err` steht:
+
+```fuga clean value=1,1,1,1,1
+(defop doppelt [(x Int)] -> Int (* 2 x))
+(let [t (+ (prev t 0) 1)
+      o (Some doppelt)]
+  (every-when (= t 1) (match o ((Some g) t) ((None) 0))))
+;; === swap 3
+(defop doppelt [(x Int)] -> Int (* 3 x))
+(let [t (+ (prev t 0) 1)
+      o (Some doppelt)]
+  (every-when (= t 1) (match o ((Some g) t) ((None) 0))))
+```
+
+```fuga clean value=1,1,1,1,1
+(defop doppelt [(x Int)] -> Int (* 2 x))
+(let [t (+ (prev t 0) 1)]
+  (every-when (= t 1) (let [o (Ok doppelt)] t)))
+;; === swap 3
+(defop doppelt [(x Int)] -> Int (* 3 x))
+(let [t (+ (prev t 0) 1)]
+  (every-when (= t 1) (let [o (Ok doppelt)] t)))
+```
+
+```fuga clean value=1,1,1,1,1
+(defop doppelt [(x Int)] -> Int (* 2 x))
+(defop statt [] -> (Result Int (Fn [Int] Int)) (Err doppelt))
+(let [t (+ (prev t 0) 1)]
+  (every-when (= t 1) (let [o (statt)] t)))
+;; === swap 3
+(defop doppelt [(x Int)] -> Int (* 3 x))
+(defop statt [] -> (Result Int (Fn [Int] Int)) (Err doppelt))
+(let [t (+ (prev t 0) 1)]
+  (every-when (= t 1) (let [o (statt)] t)))
+```
+
+Ruft er sie auf, nachdem ein `let` in dem steht, worauf das `match` blickt, zählt sie:
+
+```fuga clean value=2,2,2,12,12
+(let [t (+ (prev t 0) 1)
+      f (fn [x] (* 2 x))]
+  (every-when (= t 1) (match (let [g f] (Some g)) ((Some h) (h t)) ((None) 0))))
+;; === swap 3
+(let [t (+ (prev t 0) 1)
+      f (fn [x] (* 3 x))]
+  (every-when (= t 1) (match (let [g f] (Some g)) ((Some h) (h t)) ((None) 0))))
+```
+
+Eine Methode, die er einem Operator gibt, der sie nicht weitergibt, ruft er auch nicht auf:
+
+```fuga clean value=4,4,4,4,4
+(definterface Misch [t] (misch [(a t) (x t)] -> t))
+(instance Misch Int (misch [a x] (+ a x)))
+(defop erst [(f (Fn [Int Int] Int)) (g (Fn [Int Int] Int))] -> (Fn [Int Int] Int) f)
+(let [t (+ (prev t 0) 1)]
+  (every-when (= t 1) (+ t (fold 0 [1 2] (erst (fn [a x] (+ a x)) misch)))))
+;; === swap 3
+(definterface Misch [t] (misch [(a t) (x t)] -> t))
+(instance Misch Int (misch [a x] (+ a (* 10 x))))
+(defop erst [(f (Fn [Int Int] Int)) (g (Fn [Int Int] Int))] -> (Fn [Int Int] Int) f)
+(let [t (+ (prev t 0) 1)]
+  (every-when (= t 1) (+ t (fold 0 [1 2] (erst (fn [a x] (+ a x)) misch)))))
 ```
