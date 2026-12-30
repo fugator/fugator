@@ -13,8 +13,8 @@ So far it computes the texels of a `generate` (RASTER-09), also where its delega
 rasters (RASTER-42, RASTER-49), and of an operator, a `defop` and a `select` over rasters
 (RASTER-30, RASTER-31, RASTER-35), with the loops, the lists and the rasters in such a body:
 `fugator::run_on(program, recording, &mut gpu)` runs a program and leaves its rasters to the GPU, and
-with them the body of a `for-each` over a pool on the GPU (GPU-05), and the triangles and strokes of a
-drawing with their `:fragment`. All else stays on the CPU: a `texel`, a
+with them the body of a `for-each` over a pool on the GPU (GPU-05), the triangles and strokes of a
+drawing with their `:fragment`, and texts. All else stays on the CPU: a `texel`, a
 `sample`, an aggregate or a `readback` outside a delegate, and `:init`, `append` and `filter`. What goes up
 and what comes back, the next section says.
 
@@ -84,10 +84,10 @@ open one again by itself, and what holds then of such a cell, no rule says yet (
 A raster stays on the GPU after its pass, and a later one reads it there, also in a later tick by `prev`: a
 pass copies each raster that it reads from the buffer of the one that gave it, on the card, into the one that
 its shader gets. Up go only the numbers from outside, a `sum` among them, the lists, the elements of a pool
-with their state, the shapes of a drawing, and a raster that the CPU has computed, which only a `fill`, what the CPU
-draws and the clips of a `Timeline` that fade or lie over each other are, and the places of the noise that a `paper-grain`
-makes for the columns and the rows of its picture: whole, for each pass that reads it. Back come the few words that the
-shader says for all lanes together, what it gives for a
+with their state, the shapes of a drawing, the probes that a text covers, and a raster that the CPU has computed, which
+only a `fill`, what the CPU draws and the clips of a `Timeline` that fade or lie over each other are, and the places of the
+noise that a `paper-grain` makes for the columns and the rows of its picture: whole, for each pass that reads it. Back come
+the few words that the shader says for all lanes together, what it gives for a
 pool, and a raster once the CPU reads one of its texels (`../README.md`). At 1920 × 1080 a chain of seven
 passes with a `prev` moves 8.3 MB in each tick, the value of `main`, where it moved 58 MB up and as many back
 while each raster came to the CPU. `Gpu::travelled` counts them.
@@ -212,7 +212,7 @@ Of a function that the CPU rounds exactly the GPU has to give the bits of its ow
 computes in Rust; the run goes on with what the CPU gives. `tests/functions.rs` gives each of these functions
 half a million numbers.
 
-`tests/drawings.rs` draws random triangles and strokes (`../tests/shared/scenes.rs`) on the GPU and on the CPU. There a
+`tests/drawings.rs` draws random triangles, strokes and texts (`../tests/shared/scenes.rs`) on the GPU and on the CPU. There a
 texel may be another one where one of its probes lies so near the edge of a triangle that GPU-92 lets it flip, on a graphics
 card a number may have another last digit, as one from a sine in `:fragment` may everywhere (AN-03), and nothing else.
 `Compared` counts these by themselves. In a longer run on 28 December 2026, with the driver of Mesa, of ten million

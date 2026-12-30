@@ -88,6 +88,29 @@ Wo der Startwert gerechnet Unendlich ist, gilt [[FINITE-15]]. Unter `:nan-guard 
 (port a n)
 ```
 
+Haben zwei Islands einen Namen ([[ISLAND-16]]), zählt jede für sich, die zweite wie die erste, mit ihrem Startwert und mit ihrem `:nan-guard`:
+
+```fuga finding=E-NAME-02@2,E-ZUSTAND-03@2
+(defisland a :tick 60 :out [(n Float :init 0.0)] (send 1.0 -> n))
+(defisland a :tick 60 :out [(n Float :init 400000000000000000000000000000000000000.0)] (send 1.0 -> n))
+1
+```
+
+```fuga finding=E-NAME-02@2
+(defisland a :tick 60 :out [(n Float :init 0.0)] (send 1.0 -> n))
+(defisland a :tick 60 :nan-guard false :out [(n Float :init 0.0)]
+  (let [b (min (prev b 400000000000000000000000000000000000000.0) 3.0)] (send b -> n)))
+1
+```
+
+```fuga finding=E-NAME-02@3,E-ZUSTAND-03@2
+(defisland a :tick 60 :out [(n Float :init 0.0)]
+  (let [b (min (prev b 400000000000000000000000000000000000000.0) 3.0)] (send b -> n)))
+(defisland a :tick 60 :nan-guard false :out [(n Float :init 0.0)]
+  (let [b (min (prev b 400000000000000000000000000000000000000.0) 3.0)] (send b -> n)))
+1
+```
+
 ## Modell
 
 ```python

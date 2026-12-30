@@ -41,8 +41,7 @@ fn sentence(what: &Lacking) -> Result<String, String> {
             let expected = expected(of)?;
             format!("_ am Kopf eines Aufrufs, für den Aufruf erwartet: {expected}")
         }
-        // The model does not say what such a part is, and takes any type for it.
-        Lacking::Field => "_, erwartet: ein beliebiger Typ".to_string(),
+        Lacking::Field => format!("_, erwartet: {UNKNOWN}"),
         Lacking::Branches { form, cases } => format!("einem {form} fehlt {}", cases.join(", ")),
     })
 }
@@ -52,6 +51,8 @@ fn expected(of: &Expected) -> Result<String, String> {
         Expected::Anything => return Ok("ein beliebiger Typ".to_string()),
         Expected::Type(of) => return Ok(in_the_model(of)),
         Expected::Unsaid(reason) => return Err(reason.clone()),
+        Expected::Size => return Ok("eine Größe mit zwei Achsen".to_string()),
+        Expected::Unknown => return Ok(UNKNOWN.to_string()),
         Expected::Written(of) => match of {
             Written::Int => "Int",
             Written::Float => "Float",
@@ -62,6 +63,9 @@ fn expected(of: &Expected) -> Result<String, String> {
     };
     Ok(format!("{written} im Text"))
 }
+
+/// What the model says where its checker asks for no type.
+const UNKNOWN: &str = "was das Modell nicht kennt";
 
 /// The types that no program writes, and what the model calls them.
 const NEVER_WRITTEN: [(&str, &str); 4] = [

@@ -171,7 +171,9 @@ impl<'v> Swap<'v, '_> {
         if losses.iter().any(|&of| of != Loses::Nothing) {
             match self.is_a_loss(pair.lying(), of[OLD], Some(column))? {
                 Firm::No => {}
-                Firm::Disputed => self.resized.lost = self.resized.lost.max(Firm::Disputed),
+                firm @ (Firm::Open | Firm::Disputed) => {
+                    self.resized.lost = self.resized.lost.max(firm);
+                }
                 Firm::Yes => {
                     self.resized.untold |= losses.contains(&Loses::Untold);
                     if losses.contains(&Loses::Some) {
