@@ -71,9 +71,11 @@ impl<'t> Walk<'t, '_, '_> {
             })
     }
 
-    /// Whether it is the last expression in the code of its instance.
-    fn gives_the_value(&self, (instance, node): Key) -> bool {
-        self.last_of(self.frames[&instance].base()) == node
+    /// Whether it is the last expression in the code of its instance, or a default before that: without the value of an
+    /// argument a call has none either (FAIL-02).
+    fn gives_the_value(&self, at: Key) -> bool {
+        let (instance, node) = at;
+        self.last_of(self.frames[&instance].base()) == node || self.is_owed(at)
     }
 
     /// What is computed just now has no value in these lanes: a column that has none in any.
@@ -490,12 +492,25 @@ impl<'t> Walk<'t, '_, '_> {
     pub(super) fn lacks_of_the_applied(&self, at: Key, lanes: &[bool]) -> Lacks {
         let mut why = vec![None; lanes.len()];
         for part in self.applied.get(&at).into_iter().flatten() {
-            let (callee, node) = self.result_of(part.callee);
-            let Some(lacks) = self.frames[&callee].lacks(node) else {
+            let lacks = self.lacks_of_the_call(part.callee, &both(lanes, &part.lanes));
+            for (why, lack) in why.iter_mut().zip(lacks) {
+                *why = why.take().or(lack);
+            }
+        }
+        why
+    }
+
+    /// Why this instance gives no value in each of these lanes, where it gives none: a default that has none, or its last
+    /// expression.
+    pub(super) fn lacks_of_the_call(&self, callee: usize, lanes: &[bool]) -> Lacks {
+        let frame = &self.frames[&callee];
+        let last = self.last_of(frame.base());
+        let mut why = vec![None; lanes.len()];
+        for &node in frame.owed().iter().chain([&last]) {
+            let Some(lacks) = frame.lacks(node) else {
                 continue;
             };
-            let here = both(lanes, &part.lanes);
-            for lane in (0..lanes.len()).filter(|&lane| here[lane]) {
+            for lane in (0..lanes.len()).filter(|&lane| lanes[lane]) {
                 if why[lane].is_none() {
                     why[lane].clone_from(&lacks[lane]);
                 }

@@ -163,14 +163,39 @@ pub(crate) struct Checked {
     pub(crate) never_ending: HashSet<usize>,
     /// What can keep one of its sequences for ever that comes to it, what is like a hole among them (STEP-59).
     pub(crate) staying: HashSet<usize>,
-    /// The holes whose type stays open.
-    pub(crate) open_blanks: HashSet<usize>,
+    /// What nobody can compute in it, where it has something wrong or a hole.
+    pub(crate) unknown: Unknown,
     /// The sequences that surely give other values than `()` (STEP-20).
     pub(crate) with_values: HashSet<usize>,
     /// The types of the values as far as the rules say them, where the engine knows more.
     pub(crate) seen: Option<HashMap<usize, Written>>,
     /// The first unfinished thing on which something hangs that the program gives to the outside (MATCH-08).
     pub(crate) hanging: Option<usize>,
+}
+
+/// What a program with something wrong in it leaves open, and what it asks of its types.
+#[derive(Default)]
+pub(crate) struct Unknown {
+    /// The expressions of which nobody knows the type.
+    pub(crate) untyped: HashSet<usize>,
+    /// The forms `fn` that nobody uses (FN-08): nothing computes in them.
+    pub(crate) of_nobody: Vec<usize>,
+    /// For each expression that asks a type for an interface (IFACE-03) that and the type, where one is known, in the
+    /// order of the text; but for those in a `fn` that nobody uses.
+    pub(crate) asked: Vec<(usize, usize, Told)>,
+    /// The nodes at which the model is not determined, and the first reason that no one node gives.
+    pub(crate) stops: HashSet<usize>,
+    pub(crate) placeless: Option<&'static str>,
+}
+
+/// What is known of a type.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Told {
+    Type(Declared),
+    /// No signature can name it.
+    Nameless,
+    /// Something of it is open, or like a hole.
+    Open,
 }
 
 /// What a `changed?` or a `debounce` compares, where a value on the GPU can lie in it.
@@ -446,6 +471,8 @@ struct Checker<'t, 'a> {
     here: Option<usize>,
     /// Each place that asks a type for an interface of the library other than `Lerp`, and gets it.
     interfaces_met: Vec<Met>,
+    /// Each place that needs an instance, with the interface and the type.
+    asked: Vec<(usize, usize, Type)>,
     /// For each place that needs an instance of `Lerp` the type that does ([`Typed::mixed`]).
     mixed: HashMap<usize, Type>,
     /// Those in whose type there is a number that only a hole leaves open.
@@ -583,6 +610,9 @@ struct Checker<'t, 'a> {
     unstated: Option<&'static str>,
     open: Option<&'static str>,
     place: Option<(&'static str, usize)>,
+    /// Every node that is why the engine stops, and the first reason that no one node gives.
+    stops: Vec<usize>,
+    placeless: Option<&'static str>,
 }
 
 impl<'t, 'a> Checker<'t, 'a> {
@@ -637,6 +667,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             handed: HashSet::new(),
             here: None,
             interfaces_met: Vec::new(),
+            asked: Vec::new(),
             mixed: HashMap::new(),
             mixed_beside_a_hole: HashMap::new(),
             leaves_an_int: false,
@@ -701,6 +732,8 @@ impl<'t, 'a> Checker<'t, 'a> {
             unstated: scoped.unstated,
             open: scoped.open,
             place: None,
+            placeless: scoped.placeless,
+            stops: Vec::new(),
         }
     }
 
@@ -762,7 +795,7 @@ impl<'t, 'a> Checker<'t, 'a> {
     /// What is found by the types once no round changes them any more.
     fn at_last(&mut self) {
         if self.leaves_an_int {
-            self.open.get_or_insert(FAULT);
+            self.leave_open(FAULT);
         }
         let mut found = self
             .found
@@ -1447,13 +1480,15 @@ impl<'t, 'a> Checker<'t, 'a> {
 
     /// The program is not determined where it has no error.
     fn leave_open(&mut self, reason: &'static str) {
+        self.placeless.get_or_insert(reason);
         self.open.get_or_insert(reason);
     }
 
     /// The same, because of this node.
     fn leave_open_at(&mut self, node: usize, reason: &'static str) {
         self.place.get_or_insert((reason, node));
-        self.leave_open(reason);
+        self.stops.push(node);
+        self.open.get_or_insert(reason);
     }
 
     /// A call whose arguments do not fit the parameters (DEFOP-34): which of them is one too many, or
@@ -2286,7 +2321,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             let known = Rc::clone(known);
             let mut others = unknown.iter().filter(|&pool| !known.contains(pool));
             if others.any(|&pool| self.has_the_type_of_a_pool_there(pool)) {
-                self.open.get_or_insert(FAULT);
+                self.leave_open(FAULT);
             }
             return;
         }

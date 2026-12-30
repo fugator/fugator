@@ -460,6 +460,7 @@ impl<'t> Walk<'t, '_, '_> {
                 reader: frame.reader().cloned(),
                 slower: frame.slower().cloned(),
                 name: None,
+                owed: Vec::new(),
             };
             let place = (instance, arrow.node);
             let callee = self.make(place, of, lanes)?;

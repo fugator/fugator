@@ -107,6 +107,8 @@ pub(super) struct Frame {
     call: Option<Key>,
     /// The bare name of an operator that it computes, which stands in the instance around.
     name: Option<usize>,
+    /// Its parameters that its call gives no value and whose defaults it computes itself, before its body.
+    owed: Vec<usize>,
     /// For a step of a `sequence`, the node of that, and how many steps it has come to before in this tick.
     step: Option<(usize, usize)>,
     /// For the elements of a `for-each` without state which one each lane is, where a `new-id` asks for it.
@@ -176,6 +178,7 @@ impl Frame {
             slower: None,
             call: None,
             name: None,
+            owed: Vec::new(),
             step: None,
             for_ids: Vec::new(),
         }
@@ -205,6 +208,7 @@ impl Frame {
         self.begun.0.clear();
         self.for_ids.clear();
         (self.around, self.branch, self.reader, self.slower) = (None, None, None, None);
+        self.owed.clear();
         self.types.of.clear();
     }
 
@@ -286,6 +290,11 @@ impl Frame {
 
     pub(super) fn types(&self) -> &Types {
         &self.types
+    }
+
+    /// The parameters whose defaults it computes itself.
+    pub(super) fn owed(&self) -> &[usize] {
+        &self.owed
     }
 
     /// The instance that its code stands in, if it stands in one.
@@ -548,6 +557,8 @@ pub(super) struct Callee {
     pub(super) slower: Option<Context>,
     /// The bare name of the operator that it computes: the call of that stands there (RAND-11).
     pub(super) name: Option<usize>,
+    /// The parameters whose defaults it computes ([`Walk::owed_by`]).
+    pub(super) owed: Vec<usize>,
 }
 
 /// How much of the memory of a tick these columns take, sixteen lanes as much as a place.
@@ -677,8 +688,9 @@ impl<'t> Walk<'t, '_, '_> {
         let params = self.params(self.frames[&callee].base).into_owned();
         let is_stateless = self.frames[&callee].stateless;
         for (column, param) in given.into_iter().zip(params) {
-            // Nobody reads that of a `_`.
-            if self.lacks_any && !self.is_named(param) {
+            // Nobody reads that of a `_`, and it computes a default itself.
+            if self.lacks_any && !self.is_named(param) || self.frames[&callee].owed.contains(&param)
+            {
                 continue;
             }
             let mut column: Rc<Column> = column.into();
@@ -694,15 +706,50 @@ impl<'t> Walk<'t, '_, '_> {
         Ok(())
     }
 
-    /// The value of a default, which stands in no instance and is a literal (DEFOP-30); none for any
-    /// other argument.
+    /// The value of a default (DEFOP-33), which stands in no instance; none for any other argument. One that is no
+    /// literal has its value in the instance of the call, and nobody reads this one.
     pub(super) fn default(&self, arg: usize, active: &[bool]) -> Option<Column> {
-        match self.tree.nodes()[arg].item {
-            Item::Leaf(text) if self.scoped.is_default(arg) => {
-                Some(literal(text, self.typed.floats[arg], active.into()))
+        let is_default = self.scoped.is_default(arg);
+        is_default.then(|| match self.tree.nodes()[arg].item {
+            Item::Leaf(text) if self.is_a_literal(arg) => {
+                literal(text, self.typed.floats[arg], active.into())
             }
-            _ => None,
+            _ => Column::new(Data::Unit(vec![(); active.len()]), active),
+        })
+    }
+
+    fn is_a_literal(&self, node: usize) -> bool {
+        matches!(self.scoped.roles[node], Role::Literal)
+    }
+
+    /// The parameters of the operator at this node for which a call has only a default that computes something: each
+    /// call computes it anew, with the operator and before its body.
+    pub(super) fn owed_by(&self, base: usize, args: &[usize]) -> Vec<usize> {
+        let owed = args
+            .iter()
+            .filter(|&&arg| self.scoped.is_default(arg) && !self.is_a_literal(arg));
+        let mut owed = owed.peekable();
+        if owed.peek().is_none() {
+            return Vec::new();
         }
+        let owed: Vec<usize> = owed.copied().collect();
+        let params = self.params(base);
+        let is_owed = |&&param: &&usize| {
+            let default = self.scoped.default_of(param);
+            default.is_some_and(|default| owed.contains(&default))
+        };
+        params.iter().filter(is_owed).copied().collect()
+    }
+
+    /// Whether an instance has no value yet in some of these lanes for a parameter whose default it computes.
+    pub(super) fn owes(&self, callee: usize, active: &[bool]) -> bool {
+        let mut owed = self.frames[&callee].owed.iter();
+        owed.any(|&param| !self.has((callee, param), active))
+    }
+
+    /// Whether this node is such a parameter in this instance.
+    pub(super) fn is_owed(&self, (instance, node): Key) -> bool {
+        self.frames[&instance].owed.contains(&node)
     }
 
     /// Forgets the instances that the call at this place has in this tick, with all that is called
@@ -861,6 +908,7 @@ impl<'t> Walk<'t, '_, '_> {
             slower: of.slower,
             call: is_called.then_some(at),
             name: of.name,
+            owed: of.owed,
             ..Frame::top()
         };
         self.frames.insert(callee, frame, nodes);
@@ -875,9 +923,14 @@ impl<'t> Walk<'t, '_, '_> {
         }
     }
 
-    /// The body that this instance computes for its call.
-    pub(super) fn body_of(&self, callee: usize) -> &'t [usize] {
-        self.code_of(self.frames[&callee].base)
+    /// What this instance computes for its call in these lanes: its body, and before that each default that it needs.
+    /// Where one has no value, the body does not run.
+    fn nodes_of(&self, callee: usize, active: &[bool]) -> &[usize] {
+        let frame = &self.frames[&callee];
+        match self.owes(callee, active) {
+            true => &frame.owed,
+            false => self.code_of(frame.base),
+        }
     }
 
     /// The expressions of the body of the `fn`, `defop` or `for-each` at this node.
@@ -891,7 +944,11 @@ impl<'t> Walk<'t, '_, '_> {
 
     /// What this instance has to compute for its call in these lanes.
     pub(super) fn tasks_of(&self, callee: usize, active: &Mask) -> Vec<Task> {
-        Task::each(callee, self.body_of(callee).iter().copied(), active)
+        Task::each(
+            callee,
+            self.nodes_of(callee, active).iter().copied(),
+            active,
+        )
     }
 
     /// The last expression of the body that this instance computes for its call.
