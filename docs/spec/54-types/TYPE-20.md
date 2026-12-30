@@ -84,7 +84,7 @@ Ebenso wenig, was `y` ist, wenn nur solche Gebräuche es sagen könnten:
 
 Zwei Fehler, die nichts miteinander zu tun haben, sind zwei Befunde. Die `0` müsste `0.0` heißen; die Zelle ist wegen ihr ein `Int`, und das passt weder zu `0.9` noch zum Ergebnis von `f`:
 
-```fuga finding=E-TYP-09@2,E-TYP-09@3
+```fuga finding=E-TYP-09@2,W-HINWEIS-39@2,E-TYP-09@3
 (defop f [(x Float)] -> Float
   (let [y (+ (* (prev y 0) 0.9) x)]
     y))

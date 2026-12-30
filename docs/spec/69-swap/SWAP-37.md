@@ -13,7 +13,7 @@ implementation: "`named_pair` ([[69-swap]]) macht aus den beiden Ausdrücken ein
 
 Satz 3 ([[ADR-0144]]). Ein zweiter Draht aus einem Aufruf ohne Namen: Der Editor gibt ihm einen Namen, `weich1`, und der Zustand in `weich` geht mit:
 
-```fuga clean value=8.0,12.0,14.0,17.5,18.25,18.625
+```fuga finding=W-HINWEIS-39@2,W-HINWEIS-39@8 value=8.0,12.0,14.0,17.5,18.25,18.625
 (defop weich [(ziel Float)] -> Float
   (let [s (+ (* 0.5 (prev s 0.0)) (* 0.5 ziel))] s))
 (let [licht (* 2.0 (weich 8.0))]
@@ -134,7 +134,7 @@ Heißt sie darin nur anders, braucht sie einen eigenen; mit ihm zählt sie weite
 
 Eine Bindung und der Aufruf, der ihr ganzer Wert ist, sind zweierlei: `licht` heißt jetzt `lampe`, und der Aufruf darin bekommt den Namen `weich1`. In welcher Reihenfolge die beiden dastehen, ist gleich:
 
-```fuga clean value=4.0,6.0,14.0,15.0
+```fuga finding=W-HINWEIS-39@2,W-HINWEIS-39@8 value=4.0,6.0,14.0,15.0
 (defop weich [(ziel Float)] -> Float
   (let [s (+ (* 0.5 (prev s 0.0)) (* 0.5 ziel))] s))
 (let [licht (weich 8.0)] licht)

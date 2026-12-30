@@ -729,7 +729,7 @@ def gave(islands, name, k, effects):
         if target in islands.heads.sinks:
             sink, clock = islands.heads.sinks[target], islands.clock(name)
             begins = sink.node is not None and sink.node.items[0].text in AT_BEGIN
-            islands.given.setdefault(target, []).append((clock.begins(k) if begins else clock.time(k), value))
+            islands.given.setdefault(target, []).append((clock.begins(k) if begins else max(clock.begins(k), clock.time(k)), value))
 
 
 TOLD.append(gave)
