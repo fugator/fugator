@@ -177,6 +177,7 @@ impl Session {
         session.post.take_over(&self.post, sides, &islands)?;
         session.show.take_over(&self.show, [from, to])?;
         session.lights = self.lights.clone();
+        session.is_put_out = self.is_put_out;
         session.sounds = match from.says_the_same(to) {
             true => self.sounds.clone(),
             false => {

@@ -199,6 +199,7 @@ macro_rules! is_told_the_stage {
             judged(k: u64, of: &Incoming, line: &str, judged: Result<(), &'static str>);
             passes_by(device: &str, message: &Message);
             moves(faders: Vec<(&str, Value)>);
+            puts_out(is_dark: bool);
             drops(expressions: Vec<Place>);
             leaves_out(device: &str, line: &str);
             sees(seen: Seen);

@@ -4,7 +4,7 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use fugator::command::{Rehearsal, Taken, in_short, rehearse};
 use fugator::json::Json;
@@ -349,6 +349,32 @@ fn a_picture_belongs_to_its_tick() {
         assert!(data.get("value").is_some());
         assert_eq!(data.get("no_picture").is_some(), is_a_raster, "{data}");
     }
+}
+
+/// CUE-49: as long as Panic is on, the picture is black, whatever its tick gives.
+#[test]
+fn panic_makes_the_picture_black() {
+    let mut server = Server::default();
+    let play = [("program", text(PICTURES)), ("size", text("5x3"))];
+    given(&mut server, "play", Json::object(play));
+    let mut seen = Vec::new();
+    for is_on in [true, false, true] {
+        let panic = Json::object([("lines", list(&["(Panic)"]))]);
+        given(&mut server, "send", panic);
+        let ends = Instant::now() + Duration::from_secs(60);
+        let (data, images) = loop {
+            let (data, images) = given(&mut server, "look", Json::object([]));
+            assert!(data.get("plays").is_some(), "{data}");
+            if data.get("dark").is_some() == is_on {
+                break (data, images);
+            }
+            assert!(Instant::now() < ends, "{data}");
+        };
+        assert_eq!(data.get("picture").and_then(Json::text), Some("image 1"));
+        seen.push(images);
+    }
+    assert_eq!(seen[0], seen[2]);
+    assert_ne!(seen[0], seen[1]);
 }
 
 /// A program with an error, or one that the engine cannot go on with, plays no more, and says why; then

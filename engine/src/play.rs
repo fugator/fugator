@@ -412,6 +412,11 @@ pub trait Host {
     /// For a minute the island of this name, which was behind, has left out none.
     fn is_behind_no_more(&mut self, _island: &str) {}
 
+    /// Panic is on from the last tick of `show` on, or is off again: as long as it is on, each output for a picture shows
+    /// black (CUE-49). It is said before the next tick of `main` is given, which can still compute for long, and what is said
+    /// last holds for what that gives, too. In the beginning it is off.
+    fn puts_out(&mut self, _is_dark: bool) {}
+
     /// How long it still is until tick `k` of `show` is to begin, before it is asked for with [`Host::is_late`]: for so long
     /// the run waits for a tick of `main` that goes on beside the others, and what that gives is given at once. None where it
     /// is not to wait, as in a rehearsal.

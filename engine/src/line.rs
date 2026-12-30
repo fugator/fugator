@@ -645,6 +645,7 @@ impl<W: Write> Teller<W> {
             | Told::Heard { .. }
             | Told::Lasted { .. }
             | Told::Moved { .. }
+            | Told::PutOut { .. }
             | Told::Tick { .. }
             | Told::Findings(_)
             | Told::Stops(_) => String::new(),

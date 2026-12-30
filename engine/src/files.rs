@@ -725,7 +725,7 @@ fn behind(of: &Told) -> Option<io::Result<String>> {
             Some(text) => Ok(format!("{}\n{text}", swap_line(*from as u64 - 1, *confirm))),
             None => Err(io::Error::other(NOT_RECORDED)),
         },
-        Told::Tick { .. } | Told::Moved { .. } => Ok(String::new()),
+        Told::Tick { .. } | Told::Moved { .. } | Told::PutOut { .. } => Ok(String::new()),
         _ => return None,
     })
 }
