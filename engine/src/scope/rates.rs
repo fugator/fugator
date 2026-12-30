@@ -782,6 +782,8 @@ fn ticks(small: &Small<'_, '_>, node: usize) -> bool {
             of: Hole::Anything | Hole::Method,
             ..
         } if tree.leaf(node).is_some() => is_rated(tree.leaf(node)),
+        // Its uses want different numbers of arguments, or it would be a call by now (LIB-63).
+        Role::BareOperator => is_rated(tree.leaf(node)),
         _ => false,
     }
 }

@@ -207,6 +207,9 @@ impl Walk<'_, '_> {
         self.steps.push(Step::Inputs(node, index));
         let entries = island.inputs.iter().chain(&island.outputs);
         let of_its_head = entries.filter_map(|entry| entry.init).chain(island.size);
+        // Nobody looks for types in it.
+        let size = island.size.map(|size| size..self.out.ends[size]);
+        self.untyped.extend(size);
         for expression in of_its_head.collect::<Vec<_>>().into_iter().rev() {
             self.steps.push(Step::Enter(expression, Context::default()));
         }

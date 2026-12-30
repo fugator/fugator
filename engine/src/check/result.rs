@@ -683,6 +683,7 @@ impl Checker<'_, '_> {
                 mixed: self.mixed_types(),
                 unread: self.mixed_for_nobody(),
                 units: self.each_of_units(),
+                functions_of_cues: self.functions_of_cues(),
                 lifted: self.lifts.clone(),
                 sizing: self
                     .lifts

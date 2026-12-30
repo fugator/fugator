@@ -12,6 +12,7 @@ use std::collections::HashSet;
 use std::ops::Range;
 
 use super::{CORE_FORMS, Context, Hole, KERN_FORMS, Role, Step, Walk, rates};
+use crate::bare::{self, Bare};
 use crate::effect::SIGNATURES;
 use crate::module;
 use crate::moved;
@@ -256,24 +257,56 @@ impl Walk<'_, '_> {
         if !matches!(part, part::UNKNOWN | part::LIBRARY) {
             return self.is_lacking(node, part);
         }
-        let is_a_form =
-            KERN_FORMS.contains(&name) || matches!(name, "to" | "back-to" | "defnative" | "is");
+        let is_a_form = KERN_FORMS.contains(&name)
+            || matches!(name, "to" | "back-to" | "defnative" | "is" | "do");
         let is_an_operator =
             module::is_given(name) && !name.starts_with(|first: char| first.is_ascii_uppercase());
         match self.leaf(node) {
-            // LIB-64: no `fn` calls a form.
-            Some(_) if is_a_form => {
-                self.of_a_type("E-FORM-03", self.line(node));
-                self.out.roles[node] = Role::Apart(Vec::new());
-                self.out.of_any_type.insert(node);
-            }
-            Some(_) if is_an_operator => {
-                self.unstated_at(node, part::BARE);
-                self.no_value(node);
-            }
+            Some(_) if is_a_form => self.bare_operator(node, Bare::Form, false),
+            Some(path) if is_an_operator => match bare::of(name) {
+                Ok(of) => self.bare_operator(node, of, path != name),
+                Err(part) => {
+                    self.unstated_at(node, part);
+                    self.no_value(node);
+                }
+            },
             Some(_) => self.hole(node, part),
             None => self.nobody_knows(node, part),
         }
+    }
+
+    /// The name of an operator or of a form of the library that stands where a value does, perhaps in the path of a field:
+    /// that of an operator stands for the `fn` that calls it (LIB-63), any other is wrong (LIB-64).
+    fn bare_operator(&mut self, node: usize, of: Bare, has_a_field: bool) {
+        let line = self.line(node);
+        let is_untyped = self.untyped.iter().any(|of| of.contains(&node));
+        match of {
+            Bare::Operator(numbers) if !has_a_field => {
+                self.out.bare.push((node, numbers));
+                self.out.roles[node] = Role::BareOperator;
+                return self.out.order.push(node);
+            }
+            Bare::Operator(_) | Bare::Form if is_untyped => {
+                return self.hole(node, part::LIBRARY);
+            }
+            Bare::WantsAWord { has_state } if is_untyped => {
+                if has_state {
+                    self.of_a_type("E-REIN-01", line);
+                }
+                return self.hole(node, part::LIBRARY);
+            }
+            Bare::Operator(_) => self.of_a_type("E-TYP-11", line),
+            // It fits no type of a function (FN-31).
+            Bare::WantsAWord { has_state } => {
+                self.of_a_type("E-TYP-09", line);
+                if has_state {
+                    self.of_a_type("E-REIN-01", line);
+                }
+            }
+            Bare::Form => self.of_a_type("E-FORM-03", line),
+        }
+        self.out.roles[node] = Role::Apart(Vec::new());
+        self.out.of_any_type.insert(node);
     }
 
     /// A call on the top level whose head begins with a capital letter and that no definition means
@@ -315,7 +348,7 @@ impl Walk<'_, '_> {
 }
 
 /// Whether the checker looks for holes in a declaration with this head also where it is not written as its chapter says.
-fn is_declared(head: &str) -> bool {
+pub(super) fn is_declared(head: &str) -> bool {
     head == moved::MOVED || super::source::is_source(head)
 }
 

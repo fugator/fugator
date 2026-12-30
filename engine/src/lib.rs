@@ -21,6 +21,7 @@ extern crate self as fugator;
 
 mod arithmetic;
 mod audio;
+mod bare;
 mod beside;
 mod block;
 mod bytes;
@@ -849,6 +850,26 @@ fn read_as_far(text: &str) -> Result<Result<read::Tree<'_>, Finding>, &'static s
     }
 }
 
+/// The codes of the errors in such a program, which can be read; none where nobody knows them all. Or the reason to stop.
+fn errors_of(text: &str) -> Result<Option<HashSet<String>>, &'static str> {
+    let Ok(tree) = read_as_far(text)? else {
+        return Ok(None);
+    };
+    let written = module::read(text, &tree, None)?;
+    let program = Program {
+        text,
+        size: Size::Without,
+    };
+    let version = version(Given::new(program), &tree, &written, None).map_err(|of| of.reason)?;
+    let errors = version
+        .checked
+        .findings
+        .into_iter()
+        .filter(Finding::is_error);
+    let errors = errors.map(|of| of.code).collect();
+    Ok(version.checked.open.is_none().then_some(errors))
+}
+
 /// What the checker finds in a program of one version, without computing anything; none where the engine
 /// cannot say all of it.
 fn findings_of(program: &Program<'_>) -> Option<Vec<Finding>> {
@@ -1114,10 +1135,11 @@ fn at_its_place(
     Stopped { reason, at }
 }
 
-/// Resolves a program, or names the reason to stop: a part of it that the engine lacks. Which names a program
-/// binds says where the head of a rewrite is one, and the types say which calls of `+`, `-`, `*` and `/` are ones of
-/// an own sign (SIGN-05), of which the type that such a call gives can tell what the next one means: the tree that
-/// comes back has every rewrite written out (REWRITE-02) and names all these calls.
+/// Resolves a program, or names the reason to stop: a part of it that the engine lacks. Which names a program binds says
+/// where the head of a rewrite is one and where a name is that of an operator of the library, and the types say which
+/// calls of `+`, `-`, `*` and `/` are ones of an own sign (SIGN-05), of which the type that such a call gives can tell what
+/// the next one means: the tree that comes back has every rewrite written out (REWRITE-02), has the `fn` that calls an
+/// operator in the place of its bare name (LIB-63) and names all these calls.
 fn resolved<'a>(
     mut tree: read::Tree<'a>,
     modules: &'a module::Modules,
@@ -1127,11 +1149,22 @@ fn resolved<'a>(
     if leaves.any(|leaf| leaf::kind(leaf) == leaf::Kind::Unsure) {
         return Err(UNICODE);
     }
+    let mut are_called = false;
     loop {
         let scoped = scope::resolve(&tree, modules, size);
         if !scoped.rewrites.is_empty() {
             let written = tree.rewritten(&scoped.rewrites, &modules.names_of_cells);
             tree = written.ok_or(LARGE_REWRITES)?;
+            continue;
+        }
+        // Once: a name whose uses want different numbers of arguments stays as it is (LIB-63).
+        if !scoped.bare.is_empty() && !are_called {
+            let names = check::numbers_of_names(&tree, &scoped)?;
+            if names.values().any(|&count| count > read::MOST_PARAMETERS) {
+                return Err(LARGE_REWRITES);
+            }
+            tree = tree.with_names_called(&names);
+            are_called = true;
             continue;
         }
         if scoped.defops.iter().all(|defop| defop.sign.is_none()) {

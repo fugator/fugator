@@ -98,6 +98,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 
+use crate::bare::Numbers;
 use crate::civil::{self, Dated, Language, ZoneReads};
 use crate::collection::{Operation, PoolKind};
 use crate::column::Names;
@@ -272,6 +273,9 @@ pub(crate) enum Role {
     },
     /// The bare name of a record or of a case, which stands for no function (REC-16).
     BareBuilder,
+    /// The bare name of an operator of the library, as long as the `fn` that calls it does not stand there
+    /// ([`Tree::with_names_called`]); then only that of one whose uses want different numbers of arguments (LIB-63).
+    BareOperator,
     /// A name, or a field path that begins with one (LET-07): this use.
     Name(usize),
     /// A call of an operator over the other children.
@@ -865,6 +869,9 @@ pub(crate) struct Scoped {
     /// Each form that stands for another tree: `cond`, `hold-when`, and `prev` with `:reset`. As long as there is one,
     /// nothing else here says anything ([`Tree::rewritten`]).
     pub(crate) rewrites: HashSet<usize>,
+    /// The bare names of operators of the library ([`Role::BareOperator`]), each with the numbers of arguments that the
+    /// operator may have.
+    pub(crate) bare: Vec<(usize, Numbers)>,
     /// The first expression in a wrong `cond` that the model reads in another way than the rules say ([`Tree::misread`]).
     pub(crate) misread: Option<usize>,
     /// Each chain of `|>` that is written as one, in a tree in which they still stand
@@ -1598,10 +1605,13 @@ impl<'t, 'a> Walk<'t, 'a> {
             }
             "stored" => self.stored_call(node, children),
             "Save" => self.save_call(node, children, context),
-            crate::moved::MOVED => self.broken(node, "E-FORM-04", &[], Context::default()),
+            crate::moved::MOVED => {
+                self.found("E-FORM-04", self.line(node));
+                self.hole(node, part::LIBRARY);
+            }
             // They are declarations on the top level alone.
             "Stored" => self.stored_elsewhere(node, children),
-            _ if source::is_source(head) => {
+            _ if source::is_source(head) || head == "Timeline" => {
                 // What stands behind the `:else` of a file is an expression, also here (FILE-41).
                 let is_a_file =
                     crate::device::Kind::of(head).is_some_and(crate::device::Kind::has_a_path);
@@ -1825,6 +1835,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 of_holes: HashMap::new(),
                 followed: HashMap::new(),
                 rewrites: HashSet::new(),
+                bare: Vec::new(),
                 misread: None,
                 chains: Vec::new(),
                 natives: Vec::new(),
