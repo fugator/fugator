@@ -239,7 +239,7 @@ impl Checker<'_, '_> {
     }
 
     /// The forms `fn` that nobody uses (FN-08).
-    fn of_nobody(&self) -> HashSet<usize> {
+    pub(super) fn of_nobody(&self) -> HashSet<usize> {
         let is_exempt = |&(_, owner): &(usize, usize)| self.wanted[owner].is_none();
         let exempt = self.scoped.functions.iter().filter(|of| is_exempt(of));
         let exempt = exempt.map(|&(form, _)| form);

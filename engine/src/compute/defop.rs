@@ -120,6 +120,7 @@ impl<'t> Walk<'t, '_, '_> {
             reader,
             slower: self.slower(instance, id),
             name: None,
+            owed: self.owed_by(base, args),
         };
         let given = self.given(instance, args, active);
         self.enter(at, callee, given, active)?;

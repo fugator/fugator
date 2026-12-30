@@ -600,9 +600,6 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
   outside is one of the GPU still, which it does not compare (STATE-41);
 - `pools that show the same` (#642): whether a `changed?` or a `debounce` takes two pools for one value where their
   places show the same, but were filled in another way, or of which only one is a `:ring` (STATE-06);
-- `default that is no literal` (#435): a default of a parameter that is no literal;
-- `value of a broken operator` (#435): a Control whose numbers call an operator that has a finding, or in
-  which something stands that no rule explains; the model computes it all the same;
 - `definition that wanders to another module` (#1113): a swap at which something wanders to another module and its names
   alone do not tell so, because something else has its old name now, or because that module had the same already (SWAP-70,
   SWAP-71): where it is an interface, or a type of which a value or a port would have to come over;
@@ -642,8 +639,12 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
     in the start value of a `prev`, in a Control or in the keys of a `Track` do not fit together (LIB-63), where a
     definition has the name that a `texture` or a `count` reads as a source, or a `texture` or an `audio` as a
     `Timeline` (ADR-0133), and where an island or a `Timeline` has the name of a Control and a number that this
-    computes, or that a cue or a preset sets, does not fit (FIND-02; all #1097); and where a raster has its size from an
-    operator that is written wrong (RASTER-24, FIND-12, #1001);
+    computes, or that a cue or a preset sets, does not fit (FIND-02; all #1097); where, in a program of several modules,
+    the type parameter of an interface has the name of a definition that its module sees (#1097); where the default of a
+    parameter leads to a call of its own operator, which the model follows also where that call gives the parameter: at a
+    list in a GPU body, at an `append` or a `:key` in a program with a `range` or a `bounded`, and at the value to which a
+    lamp falls back (DEFOP-33, FAIL-43, #1097); and where a raster has its size from an operator that is written wrong
+    (RASTER-24, FIND-12, #1001);
   - where a hole leaves open on which side a value lies, and the model finds an error that is one on this side alone
     (FIND-17); where a name is used with two types on the top level and a body that nobody calls fixed the first (GPU-82);
     in the body of a `for-each` that computes on the GPU, or may, and that the model takes for one on the CPU: the name of
@@ -651,8 +652,9 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
     is not known in time (GPU-05, GPU-79), or nobody knows yet what comes there or on which side it lies, also where the
     model takes it for a list because of a hole, and where the program makes pools on both sides (FIND-17); where such a body
     sends something and a hole of the program keeps the model from finding that (GPU-36); where something calls from outside
-    a circle that goes through a form on the GPU, as the model takes that for small (INCR-15); and where the fade of a cue
-    gives no value (CUE-24; all #1016);
+    a circle that goes through a form on the GPU, or one that an operator closes only through the default of a parameter
+    and that is called by the name of a value, as the model takes both for small (INCR-15, INCR-18); and where the fade of
+    a cue gives no value (CUE-24; all #1016);
   - at a name with two definitions, where the model takes one of them for what is meant (TYPE-33, TYPE-36): at a case
     that only the second of two enums has (MATCH-12); at a type in a file, a GPU body, a texel, a target of a `draw` or
     a `pool`; at a native operator, an instance and a hint on what can fail or what it costs; at a case of a `states`

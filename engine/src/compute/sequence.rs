@@ -336,6 +336,7 @@ impl<'t> Walk<'t, '_, '_> {
             reader: None,
             slower: frame.slower().cloned(),
             name: None,
+            owed: Vec::new(),
         };
         let callee = self.make(place, of, lanes.len())?;
         self.calls(place, callee);

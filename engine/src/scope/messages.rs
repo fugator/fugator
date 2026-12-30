@@ -334,8 +334,7 @@ pub(super) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
     let unclear = unclear.into_iter().find(|&node| there[node]);
     scoped.unstated = scoped.unstated.or(unstated);
     if let Some(node) = unclear {
-        scoped.stops_at(node, SIGNATURES);
-        scoped.open(SIGNATURES);
+        scoped.open_at(node, SIGNATURES);
     }
     for node in found.into_iter().filter(|&node| there[node]) {
         scoped.found("W-HINWEIS-20", tree.nodes()[node].line);

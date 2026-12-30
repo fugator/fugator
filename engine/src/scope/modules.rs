@@ -47,6 +47,16 @@ impl Walk<'_, '_> {
         if let Some(reason) = self.modules.unstated {
             self.unstated(reason);
         }
+        // For the model that of an interface whose name a definition has is none any more (#1097).
+        let definitions = self.tree.tops().iter().copied();
+        let interfaces = definitions.filter(|&top| self.tree.head(top) == Some("definterface"));
+        let variables = interfaces.filter_map(|top| self.square(*self.tree.children(top).get(2)?));
+        let mut variables = variables.flatten().copied();
+        let is_named_in_a_module = |&of: &usize| self.leaf(of).is_some_and(|of| of.contains('{'));
+        if let Some(variable) = variables.find(is_named_in_a_module) {
+            self.unstated_at(variable, part::FAULT);
+            self.out.misreads_an_interface = true;
+        }
         for binding in 0..self.out.bindings.len() {
             // MOD-24.
             let (name, form) = (
@@ -64,6 +74,7 @@ impl Walk<'_, '_> {
         }
         for line in self.instances_in_two_modules() {
             self.found("E-TYP-14", line);
+            self.out.given_in_two_modules.push(line);
         }
     }
 

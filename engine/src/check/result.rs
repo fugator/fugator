@@ -13,7 +13,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use super::types::{BOOL, FLOAT, INT, Name, Type, Types};
-use super::{Checked, Checker, Compared, Fault, SIGNATURES, Typed, sources};
+use super::{Checked, Checker, Compared, Fault, SIGNATURES, Told, Typed, Unknown, sources};
 use crate::Finding;
 use crate::collection::Operation;
 use crate::library::Vector;
@@ -154,6 +154,7 @@ fn look(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> Checked {
     let second = second.checked(&outputs);
     if is_another || others.say_more_than(&counts) {
         first.open.get_or_insert(SIGNATURES);
+        first.unknown.placeless.get_or_insert(SIGNATURES);
     }
     let findings = &mut first.findings;
     findings.retain(|of| !counts.has(of) || others.has(of));
@@ -249,6 +250,7 @@ fn beside_the_model(checker: Checker<'_, '_>, with: &Counts, first: &mut Checked
         first.unstated.get_or_insert(FAULT);
     } else if without != *with {
         first.open.get_or_insert(FAULT);
+        first.unknown.placeless.get_or_insert(FAULT);
     }
 }
 
@@ -647,6 +649,41 @@ impl Checker<'_, '_> {
         stays(self.scoped, &over_texels.collect(), &in_a_zone.collect())
     }
 
+    /// What nobody can compute here ([`Unknown`]).
+    fn nobody_knows(&mut self) -> Unknown {
+        let met = self.interfaces_met.iter();
+        let met = met.map(|met| (met.node, self.scoped.common(met.interface), met.of));
+        let mut asked: Vec<(usize, usize, Type)> = self.asked.iter().copied().chain(met).collect();
+        let of_nobody: Vec<usize> = self.of_nobody().into_iter().collect();
+        let mut unused = vec![false; self.of.len()];
+        for &form in &of_nobody {
+            unused[form..self.scoped.ends[form]].fill(true);
+        }
+        asked.retain(|of| !unused[of.0]);
+        asked.sort_by_key(|of| of.0);
+        let mut told = |of: Type| match self.types.open_but_numbers(of).is_empty() {
+            true => (self.types.written_so_far(of)).map_or(Told::Nameless, Told::Type),
+            false => Told::Open,
+        };
+        let asked = asked.into_iter();
+        let asked = asked
+            .map(|(node, interface, of)| (node, interface, told(of)))
+            .collect();
+        let is_untyped =
+            |&node: &usize| self.of[node].is_some() && self.types.is_any(self.typ(node));
+        Unknown {
+            untyped: (0..self.of.len()).filter(is_untyped).collect(),
+            of_nobody,
+            asked,
+            stops: self
+                .scoped
+                .stops()
+                .chain(self.stops.iter().copied())
+                .collect(),
+            placeless: self.placeless,
+        }
+    }
+
     /// What the engine takes from the checker, once the outputs have these types.
     fn checked(mut self, outputs: &[Option<Declared>]) -> Checked {
         let (held, lies_there) = match self.scoped.versions {
@@ -661,9 +698,12 @@ impl Checker<'_, '_> {
         let types = &self.scoped.types;
         let element = |of: &Option<Declared>| of.clone().filter(|of| of.can_be_sent(types));
         let stays = self.what_stays();
-        let blanks = self.scoped.blanks.iter().copied();
-        let open_blanks = blanks.filter(|&k| self.types.is_any(self.typ(k)));
-        let open_blanks = open_blanks.collect();
+        let is_wrong =
+            self.unstated.or(self.open).is_some() || findings.iter().any(Finding::is_error);
+        let unknown = match is_wrong || !self.scoped.blanks.is_empty() {
+            true => self.nobody_knows(),
+            false => Unknown::default(),
+        };
         let hanging = self.hanging();
         Checked {
             findings,
@@ -707,7 +747,7 @@ impl Checker<'_, '_> {
             zone_reads: std::mem::take(&mut self.zone_reads),
             never_ending: std::mem::take(&mut self.sequences.never_ending),
             staying: std::mem::take(&mut self.sequences.staying),
-            open_blanks,
+            unknown,
             with_values: std::mem::take(&mut self.sequences.with_values),
             seen: None,
             hanging,
