@@ -107,9 +107,9 @@ impl Offer {
             .any(|(topic, _)| *topic == self.topic)
     }
 
-    /// The files that the program reaches only with it.
-    pub fn files(&self) -> &[File] {
-        self.brings.as_ref().map_or(&[], |of| &of.files)
+    /// The files that the program reaches only with it, where it brings a `use`.
+    pub fn files(&self) -> Option<&[File]> {
+        Some(&self.brings.as_ref()?.files)
     }
 }
 

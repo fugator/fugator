@@ -280,6 +280,14 @@ impl<'t> Module<'t> {
         named.map(|(name, _)| name).collect()
     }
 
+    /// The names that something in it binds: in a `let`, as a parameter or in a pattern.
+    pub(super) fn bound_names(&self) -> Vec<&'t str> {
+        let meanings = Meanings::of(&self.tree);
+        let is_bound = |&node: &usize| meanings.means(node) == Meaning::Bound(node);
+        let bound = (0..self.tree.size()).filter(is_bound);
+        bound.filter_map(|node| self.tree.leaf(node)).collect()
+    }
+
     /// The names of all that it defines and declares and that other modules can see, but for those of signs, which stand in
     /// no module. A case or a method is hidden with what it belongs to (MOD-28, MOD-29).
     pub(super) fn names(&self) -> Vec<&'t str> {

@@ -959,7 +959,7 @@ impl Sheet {
 
     /// Writes a gesture into the text, or says why there is none. This node of the graph stays where one sees it.
     fn changes(&mut self, change: Result<Change, Refusal>, node: Option<usize>) {
-        self.changes_with(change, node, None, &[]);
+        self.changes_with(change, node, None, None);
     }
 
     /// The same, for a gesture whose new node is to lie at this place of the sheet, on the ground of this region.
@@ -969,7 +969,7 @@ impl Sheet {
         change: Result<Change, Refusal>,
         node: Option<usize>,
         puts: Option<(usize, Pos2)>,
-        files: &[File],
+        files: Option<&[File]>,
     ) {
         let Some(Ok(drawn)) = &mut self.drawn else {
             return;

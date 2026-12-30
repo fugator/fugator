@@ -59,9 +59,9 @@ pub struct After {
     pub file: usize,
     /// What is replaced in the text of that file.
     pub splices: Vec<Splice>,
-    /// What came into the text of the project behind the gesture, one piece after the other: the files that came with it,
-    /// each with the place where it begins.
-    pub files: Vec<(usize, String)>,
+    /// Where each file stood in what is written behind the gesture alone, and where it begins now, if more has changed: a
+    /// `use` can bring other files and another order.
+    pub moved: Vec<(Range<usize>, usize)>,
 }
 
 /// What reads the pictures, films, sounds and fonts of a project.
@@ -268,11 +268,11 @@ impl Project {
     /// The project after a gesture that replaces these pieces of what is [written](Project::written); none where they
     /// stand in several files or in none.
     pub fn after(&self, splices: &[Splice]) -> Option<After> {
-        self.after_with(splices, &[])
+        self.after_with(splices, None)
     }
 
-    /// The same, where a `use` in these pieces brings these modules to the program.
-    pub fn after_with(&self, splices: &[Splice], more: &[File]) -> Option<After> {
+    /// The same, where a `use` in these pieces brings these modules to the program, which may have some of them already.
+    pub fn after_with(&self, splices: &[Splice], more: Option<&[File]>) -> Option<After> {
         let first = splices.first()?.range.start;
         let own: Vec<Range<usize>> = self.places().collect();
         let file = own.partition_point(|own| own.end + BETWEEN.len() <= first);
@@ -297,33 +297,31 @@ impl Project {
             false => of.clone(),
         });
         let project = self.of(files)?;
-        let (project, files) = match more {
-            [] => (project, Vec::new()),
-            more => project.with(more)?,
+        let (project, moved) = match more {
+            None => (project, Vec::new()),
+            Some(more) => project.with(more)?,
         };
         Some(After {
             project,
-            files,
+            moved,
             file,
             splices,
         })
     }
 
-    /// The project with these modules beside its own, each at the place that it has once a `use` in the program reaches it,
-    /// and what comes with each into what is [written](Project::written), by the place where it stands then. None where they
-    /// do not go together.
-    fn with(&self, more: &[File]) -> Option<(Project, Vec<(usize, String)>)> {
+    /// The project with these modules beside its own, all in the order in which the `use`s reach them, and where each of its
+    /// own stood in what is [written](Project::written) and where it stands then. None where they do not go together.
+    fn with(&self, more: &[File]) -> Option<(Project, Vec<(Range<usize>, usize)>)> {
         let others = self.files().skip(1).chain(more).cloned().collect();
         let all = Project::new(self.program().clone(), others).ok()?;
-        let is_new = |of: &File| self.files().all(|own| own.name != of.name);
-        if !all.files().filter(|of| !is_new(of)).eq(self.files()) {
-            return None;
-        }
-        let places = all.places().zip(all.files());
-        let new = places.filter(|(_, of)| is_new(of));
-        let new = new.map(|(at, of)| (at.start - BETWEEN.len(), format!("{BETWEEN}{}", of.text)));
-        let new = new.collect();
-        Some((self.of(all.files().cloned())?, new))
+        let all = self.of(all.files().cloned())?;
+        let moved = self.files().zip(self.places()).map(|(file, from)| {
+            let mut there = all.files().zip(all.places());
+            let (_, to) = there.find(|(of, _)| *of == file)?;
+            Some((from, to.start))
+        });
+        let moved = moved.collect::<Option<_>>()?;
+        Some((all, moved))
     }
 
     /// The same project, whose files were looked for there.

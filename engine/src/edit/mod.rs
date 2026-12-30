@@ -407,7 +407,8 @@ impl Change {
         Change { splices, ..change }
     }
 
-    /// The same with one more piece of the old text replaced, that lies in none of the others. None where it does.
+    /// The same with one more piece put into the old text, that lies in none of the others. None where it lies in one, or
+    /// where it takes the place of something.
     pub(crate) fn and(mut self, piece: Splice) -> Option<Change> {
         // Of two at one place this one stands first.
         let first = self
@@ -426,8 +427,44 @@ impl Change {
         Some(self)
     }
 
-    /// The new text gets this at this place, as it gets another file between two.
-    pub fn puts_in(&mut self, at: usize, text: &str) {
+    /// The new text is this one from now on, which holds these pieces of it, each from this place on: as where its files
+    /// stand in another order, with new ones among them. What lies in none of them is not kept.
+    pub fn goes_into(&mut self, text: String, pieces: &[(Range<usize>, usize)]) {
+        let goes = |of: &Range<usize>| {
+            let is_in = |(piece, _): &&(Range<usize>, usize)| {
+                piece.start <= of.start && of.end <= piece.end
+            };
+            let (piece, to) = pieces.iter().find(is_in)?;
+            Some(to + of.start - piece.start..to + of.end - piece.start)
+        };
+        let mut kept = Vec::new();
+        for of in &self.kept {
+            for (piece, _) in pieces {
+                let start = piece.start.max(of.to);
+                let end = piece.end.min(of.to + of.from.len());
+                if let Some(to) = Some(start..end)
+                    .filter(|of| start < of.end)
+                    .and_then(|of| goes(&of))
+                {
+                    let from = of.from.start + start - of.to..of.from.start + end - of.to;
+                    kept.push(Kept { from, to: to.start });
+                }
+            }
+        }
+        kept.sort_by_key(|of| of.to);
+        self.kept = kept;
+        self.moved.retain_mut(|of| {
+            let to: Option<Vec<_>> = of.to.iter().map(goes).collect();
+            let is_there = to.is_some();
+            of.to = to.unwrap_or_default();
+            is_there
+        });
+        self.named = self.named.iter().filter_map(goes).collect();
+        self.text = text;
+    }
+
+    /// The new text gets this at this place.
+    fn puts_in(&mut self, at: usize, text: &str) {
         self.text.insert_str(at, text);
         let kept = std::mem::take(&mut self.kept).into_iter();
         self.kept = kept

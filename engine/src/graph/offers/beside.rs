@@ -51,12 +51,38 @@ pub(super) fn items(text: &str, at: usize, files: &[File]) -> Vec<Item> {
     });
     let read: Vec<(&File, Module<'_>)> = read.collect();
     let in_a_file = |name: &str| read.iter().position(|(_, of)| of.name == Some(name));
-    let is_there = |name: &str| there.iter().any(|(_, of)| of.name == Some(name));
     let here = &there[here].1;
+    // The files of all modules that come with one. None where one of them is missing, or uses the module of this place: an
+    // operator could lead back to itself.
+    let files_with = |name: &str| {
+        let (mut reached, mut brought) = (vec![name.to_string()], Vec::new());
+        let mut at = 0;
+        while let Some(name) = reached.get(at).cloned() {
+            at += 1;
+            let mut there = there.iter().map(|(_, of)| of);
+            let own = there.find(|of| of.name == Some(&name));
+            let used = match (own, in_a_file(&name)) {
+                _ if here.name == Some(&name) => return None,
+                (Some(own), _) => own.uses(),
+                (None, _) if crate::module::is_a_library(&name) => continue,
+                (None, k) => {
+                    brought.push(k?);
+                    read[k?].1.uses()
+                }
+            };
+            for of in used {
+                if !reached.iter().any(|name| name == of.module) {
+                    reached.push(of.module.to_string());
+                }
+            }
+        }
+        Some(brought)
+    };
     let uses = here.uses();
     let used: HashSet<&str> = uses.iter().map(|of| of.module).collect();
     let mut known: HashSet<String> = trial::library().iter().map(|of| of.name.clone()).collect();
-    known.extend(here.all_names().into_iter().map(str::to_string));
+    let names = here.all_names().into_iter().chain(here.bound_names());
+    known.extend(names.map(str::to_string));
     known.extend(own::names(text, at));
     let own = there.iter().map(|(_, of)| of);
     let others = read.iter().map(|(_, of)| of);
@@ -65,29 +91,9 @@ pub(super) fn items(text: &str, at: usize, files: &[File]) -> Vec<Item> {
         let Some(name) = module.name.filter(|name| !used.contains(name)) else {
             continue;
         };
-        if here.name == Some(name) {
+        let Some(brought) = files_with(name) else {
             continue;
-        }
-        // The files of all modules that come with it.
-        let mut brought: Vec<usize> = Vec::new();
-        let mut next = vec![name];
-        let mut is_whole = true;
-        while let Some(name) = next.pop() {
-            if is_there(name) || crate::module::is_a_library(name) {
-                continue;
-            }
-            match in_a_file(name) {
-                Some(k) if brought.contains(&k) => (),
-                Some(k) => {
-                    brought.push(k);
-                    next.extend(read[k].1.uses().iter().map(|of| of.module));
-                }
-                None => is_whole = false,
-            }
-        }
-        if !is_whole {
-            continue;
-        }
+        };
         let is_plain = module.names().iter().all(|name| !known.contains(*name));
         let prefix = match is_plain {
             true => None,

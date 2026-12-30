@@ -74,8 +74,9 @@ FERTIGE EFFEKTE
 
 EIGENE NODES FÜR ALLE SHOWS
   Was mehrere Shows brauchen, gehört in den Ordner my-nodes: Jede Show findet es dort, egal in welchem Ordner sie
-  liegt, und im Graphen steht es in der Liste der Nodes. Wie eine solche Datei aussieht, steht in my-nodes\LIESMICH.txt. Zieht eine neue Version von Fugator ein, dann
-  my-nodes und die Ordner mit deinen Shows aus dem alten Ordner in den neuen kopieren.
+  liegt, und im Graphen steht es in der Liste der Nodes. Wie eine solche Datei aussieht, steht in
+  my-nodes\LIESMICH.txt. Zieht eine neue Version von Fugator ein, dann my-nodes und die Ordner mit deinen Shows aus
+  dem alten Ordner in den neuen kopieren.
 
 WENN ETWAS NICHT GEHT
   Unten auf der ersten Seite stehen der Stand und die Grafikkarte. Beides hilft bei der Suche, dazu die rote Zeile,

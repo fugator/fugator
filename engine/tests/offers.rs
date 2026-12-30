@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use fugator::files::{Root, beside, gathered_with};
 use fugator::graph::offers::{Offer, Spot};
-use fugator::graph::{Graph, of_text};
+use fugator::graph::{Graph, Kind, of_text};
 use fugator::project::Project;
 use fugator::{Outcome, Program, Recording, Size, run};
 
@@ -64,11 +64,19 @@ fn takes(folder: &Folder, name: &str) -> String {
     std::fs::write(&file.name, &file.text).unwrap();
     let text = file.text.clone();
     assert_eq!(after.project, folder.show());
-    for (at, text) in &after.files {
-        change.puts_in(*at, text);
-    }
     let (old, new) = (project.written(), after.project.written());
-    assert_eq!(change.text, new);
+    let before = change.text.clone();
+    let kept: usize = change.kept.iter().map(|of| of.from.len()).sum();
+    if offer.files().is_some() {
+        for (from, to) in &after.moved {
+            assert_eq!(before[from.clone()], new[*to..to + from.len()]);
+        }
+        change.goes_into(new.to_string(), &after.moved);
+    }
+    // All of it is still there, but for the lines between two files.
+    let between = 8 * project.files().count();
+    let still: usize = change.kept.iter().map(|of| of.from.len()).sum();
+    assert!(still <= kept && kept <= still + between, "{still} {kept}");
     for of in &change.kept {
         assert_eq!(old[of.from.clone()], new[of.to..of.to + of.from.len()]);
     }
@@ -211,7 +219,88 @@ fn a_module_of_the_program_is_offered_where_it_is_not_used() {
     let folder = Folder::of("inside", &files);
     let (_, _, offers) = offered(&folder.show());
     assert_eq!(names(&offers), ["a eins", "b zwei"]);
-    assert!(offers[1].files().is_empty());
+    assert_eq!(offers[1].files(), Some(&[][..]));
     let text = takes(&folder, "zwei");
     assert!(text.contains("(use a)\n(use b)\n"), "{text}");
+}
+
+/// Another `use` can bring the files into another order, those of the program among them. The graph shows them so at once.
+#[test]
+fn the_files_come_into_the_order_of_the_uses() {
+    let own = [
+        (
+            "show/a.fuga",
+            "(module a)\n(use b)\n(use c)\n(defop eins [] -> Float (+ (zwei) (drei)))",
+        ),
+        ("show/b.fuga", "(module b)\n(defop zwei [] -> Float 1.0)"),
+        ("show/c.fuga", "(module c)\n(defop drei [] -> Float 1.0)"),
+        (
+            "show/k.fuga",
+            "(module k)\n(use a)\n(defop kk [] -> Float (eins))",
+        ),
+        (
+            "nodes/x.fuga",
+            "(module x)\n(use c)\n(defop vier [] -> Float (drei))",
+        ),
+    ];
+    for (show, name) in [
+        ("(use a)\n(eins)", "drei"),
+        ("(use k)\n(kk)", "drei"),
+        ("(use k)\n(kk)", "vier"),
+    ] {
+        let files = [&own[..], &[("show/show.fuga", show)]].concat();
+        let folder = Folder::of("order", &files);
+        takes(&folder, name);
+    }
+}
+
+/// A name that something in the module binds is taken, too.
+#[test]
+fn a_name_of_a_let_or_a_parameter_is_taken() {
+    let module = (
+        "nodes/a.fuga",
+        "(module fx.a)\n(defop weich [(x Float)] -> Float 2.0)",
+    );
+    for show in [
+        "(let [weich 1.0]\n  (+ weich 2.0))",
+        "(defop f [(weich Float)] -> Float (+ weich 2.0))\n(f 1.0)",
+    ] {
+        let folder = Folder::of("bound", &[("show/show.fuga", show), module]);
+        assert!(takes(&folder, "a/weich").contains("(use fx.a :as a)"));
+    }
+}
+
+/// In the file of a module nothing is offered of a module that uses this one: an operator could lead back to itself.
+#[test]
+fn nothing_leads_back() {
+    let files = [
+        (
+            "show/show.fuga",
+            "(module show)\n(use k)\n(defop wurzel [] -> Float (kk))\n(wurzel)",
+        ),
+        (
+            "show/k.fuga",
+            "(module k)\n(use a)\n(defop kk [] -> Float (eins))",
+        ),
+        (
+            "show/a.fuga",
+            "(module a)\n(defop eins [] -> Float (+ 1.0 2.0))",
+        ),
+        (
+            "nodes/x.fuga",
+            "(module x)\n(use a)\n(defop vier [] -> Float (eins))",
+        ),
+        ("nodes/y.fuga", "(module y)\n(defop frei [] -> Float 1.0)"),
+    ];
+    let folder = Folder::of("back", &files);
+    let project = folder.show();
+    let graph = of_text(project.text()).unwrap();
+    let eins = graph.nodes.iter().position(|of| {
+        of.kind == Kind::Definition && of.title.split(' ').any(|word| word == "eins")
+    });
+    let spot = Spot::Free(eins.expect("the definition"));
+    let offers = graph.offers_beside(project.text(), SIZE, spot, &beside(&project), || true);
+    let mut offers = offers.unwrap();
+    offers.retain(|of| !of.is_of_the_library());
+    assert_eq!(names(&offers), ["y frei"]);
 }
