@@ -2,6 +2,7 @@
 //! rehearsal of the recording (ZS-10).
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::net::UdpSocket;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -17,6 +18,7 @@ use fugator::lighting::Lighting;
 use fugator::media::Media;
 use fugator::mode::Mode;
 use fugator::picture::Picture;
+use fugator::together::{Follower, Leader};
 use fugator::touch::{Place, Touched};
 use fugator::{Outcome, Program, Recording, run};
 use fugator::{Size, Value};
@@ -76,17 +78,31 @@ impl Performance {
         has_files: bool,
         parts: Parts,
     ) -> Performance {
+        Performance::called(name, program, has_files, parts, |call| call.mode = mode)
+    }
+
+    /// The same where something in the call is otherwise.
+    fn called(
+        name: &str,
+        program: &str,
+        has_files: bool,
+        parts: Parts,
+        changes: impl FnOnce(&mut Call),
+    ) -> Performance {
         let folder = format!("fugator-window-{}-{name}", std::process::id());
         let folder = std::env::temp_dir().join(folder);
         std::fs::create_dir(&folder).unwrap();
-        let call = Call {
+        let mut call = Call {
             program: folder.join("a.fuga"),
             others: Vec::new(),
             size: SIZE,
             record: Some(folder.join("record.fuga")),
             confirm: false,
-            mode,
+            mode: Mode::Develop,
+            lead: None,
+            follow: None,
         };
+        changes(&mut call);
         std::fs::write(&call.program, program).unwrap();
         if has_files {
             // Those that the part for pictures, films and sounds has for its tests, and a picture of the engine itself.
@@ -417,6 +433,7 @@ fn films_photos_and_sounds_are_there_in_every_performance() {
         let parts = Parts {
             device,
             media: Some(files),
+            ..Parts::default()
         };
         let mut performance = Performance::with(name, &stops, true, parts);
         let shows_it = |performance: &mut Performance| {
@@ -457,6 +474,8 @@ fn what_cannot_begin_says_why() {
         record: None,
         confirm: false,
         mode: Mode::Develop,
+        lead: None,
+        follow: None,
     };
     let problem = |call: &Call| {
         let performer = Performer::of(call, Parts::default(), &Lighting::default(), || {});
@@ -823,4 +842,82 @@ fn the_light_goes_on_without_the_program() {
     next(|level, is_last| level == 4 && !is_last);
     drop(lighting);
     next(|_, is_last| is_last);
+}
+
+/// A window that follows another one shows the same pictures in the same ticks, also behind a line, for another version and
+/// for another program. As long as there is none it waits, and says so.
+#[test]
+fn a_window_follows_another() {
+    const STEPS: usize = 5;
+    const LONG: Duration = Duration::from_secs(60);
+    let leader = Leader::at(0).unwrap();
+    let address = format!("127.0.0.1:{}", leader.port());
+    let mut follows = Performance::called("follows", "", false, Parts::default(), |call| {
+        // What the leader says of that counts.
+        (call.size, call.record) = (Size::Of(1, 1), None);
+        call.follow = Some(Follower::of(&address));
+    });
+    let waits = |news: &News| matches!(news, News::Ended(Some(why)) if why.contains("waits for"));
+    follows.until(|news, _| news.iter().any(waits));
+
+    let leads = |name: &str, program: &str| {
+        Performance::called(name, program, false, Parts::default(), |call| {
+            (call.mode, call.lead) = (Mode::Show, Some(leader.clone()));
+        })
+    };
+    let show_the_same = |leads: &mut Performance, follows: &mut Performance| {
+        let mut shown = [BTreeMap::new(), BTreeMap::new()];
+        let begun = Instant::now();
+        let both = |shown: &[BTreeMap<usize, Picture>; 2]| {
+            let there = shown[0].keys();
+            there.filter(|tick| shown[1].contains_key(tick)).count()
+        };
+        while both(&shown) < STEPS {
+            assert!(begun.elapsed() < LONG, "they show other ticks");
+            for (of, shown) in [&mut *leads, &mut *follows].into_iter().zip(&mut shown) {
+                let latest = of.until(|_, latest| latest.is_some()).unwrap();
+                shown.insert(latest.number, latest.picture.expect("a picture"));
+            }
+        }
+        for (number, picture) in &shown[0] {
+            if let Some(there) = shown[1].get(number) {
+                assert_eq!(picture, there, "tick {number}");
+                assert_eq!(picture.size(), (4, 2));
+            }
+        }
+    };
+    let mut first = leads("leads", PROGRAM);
+    follows.until(|news, _| news.iter().any(|of| begins(of, PROGRAM)));
+    show_the_same(&mut first, &mut follows);
+    follows.performer.send("light 0.75".to_string());
+    first.until(|news, _| is_taken(news));
+    follows.until(|news, _| is_taken(news));
+    show_the_same(&mut first, &mut follows);
+    let other = PROGRAM.replace("0.0001", "0.0002");
+    // In a show the text of a program is read anew, too.
+    first.saves(&other);
+    let is_swapped = |of: &News| matches!(of, News::Told(Told::Swapped { .. }));
+    first.until(|news, _| news.iter().any(is_swapped));
+    follows.until(|news, _| news.iter().any(is_swapped));
+    show_the_same(&mut first, &mut follows);
+
+    let project = follows.news.iter().rev().find_map(|of| match of {
+        News::Told(Told::Swapped { project, .. }) => Some(project.clone()),
+        _ => None,
+    });
+    let project = project.unwrap();
+    assert_eq!((project.text(), project.mode()), (&*other, Mode::Show));
+    assert!(project.can_change().unwrap_err().contains(&address));
+
+    // The next program of the leader is another show.
+    first.closed();
+    follows.until(|news, _| matches!(news.last(), Some(News::Ended(_))));
+    let mut second = leads("leads-again", PHOTO);
+    follows.until(|news, _| news.iter().any(|of| begins(of, PHOTO)));
+    show_the_same(&mut second, &mut follows);
+    second.closed();
+    // Also where it waits it closes at once.
+    let begun = Instant::now();
+    follows.closed();
+    assert!(begun.elapsed() < PATIENCE / 2);
 }

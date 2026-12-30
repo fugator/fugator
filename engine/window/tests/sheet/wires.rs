@@ -30,11 +30,15 @@ impl Desk {
         Desk::of(file, &[])
     }
 
-    fn of(file: PathBuf, others: &[PathBuf]) -> Desk {
+    pub fn of(file: PathBuf, others: &[PathBuf]) -> Desk {
+        Desk::with_shelves(file, others, &[])
+    }
+
+    pub fn with_shelves(file: PathBuf, others: &[PathBuf], shelves: &[PathBuf]) -> Desk {
         let mut table = Table::new("");
         table.sheet.judges(Size::read("640x360").unwrap());
         table.sheet.keeps_in(file.with_extension("layout.json"));
-        let (project, _) = Watched::gathered(&file, others, None).unwrap();
+        let (project, _) = Watched::gathered_with(&file, others, shelves, None).unwrap();
         table.sheet.begins(project);
         table.settles();
         Desk { file, table }
@@ -89,7 +93,7 @@ impl Desk {
     }
 
     /// A place where nothing lies.
-    fn beside(&self) -> Pos2 {
+    pub fn beside(&self) -> Pos2 {
         self.table.sheet.place().unwrap().left_bottom() + Vec2::new(12.0, -12.0)
     }
 

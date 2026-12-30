@@ -25,6 +25,7 @@ use crate::leaf::{self, Kind};
 use crate::medium::{Look, Medium};
 use crate::module::without_a_mark;
 use crate::part::FAULT;
+use crate::play::OnCue;
 use crate::port::{Load, Post, TYPE_AT_A_PORT, to_input};
 use crate::read::{self, Tree, is_space};
 use crate::reading::mixed;
@@ -1041,6 +1042,12 @@ impl Show {
     /// Whether `Panic` is on (CUE-46).
     pub(crate) fn is_dark(&self) -> bool {
         self.desk.is_dark()
+    }
+
+    /// How each list of cues stands behind its last tick.
+    pub(crate) fn on_cues(&self, version: &Version<'_>) -> Vec<OnCue> {
+        let board = &version.scoped.outside.sources.board;
+        self.desk.on_cues(board, self.begun.saturating_sub(1))
     }
 
     /// The Controls whose faders a cue or a control of the desk, and no line of their own behind it, has moved since the

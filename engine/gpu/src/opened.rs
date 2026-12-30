@@ -7,7 +7,10 @@ use std::sync::Arc;
 use fugator::Texels;
 use fugator::command::Opened;
 use fugator::drawing::Drawing;
-use fugator::kernel::{Computed, Device, Given, Kept, Kernel, Kind, Outside, Refusal, There};
+use fugator::kernel::{
+    Beyond, Computed, Device, Given, Kept, Kernel, Kind, Meter, Outside, Parts, Refusal, There,
+    Timed,
+};
 use fugator::line::aside;
 
 use crate::Gpu;
@@ -51,13 +54,14 @@ impl Teller {
     fn hears_of(&self, texels: &mut [Computed]) {
         for of in texels {
             if let Computed::There(there) = of {
-                let there = ToldThere {
-                    there: Rc::clone(there),
-                    teller: self.clone(),
-                };
-                *of = Computed::There(Rc::new(there));
+                *of = Computed::There(self.told(Rc::clone(there)));
             }
         }
+    }
+
+    fn told(&self, there: Rc<dyn There>) -> Rc<dyn There> {
+        let teller = self.clone();
+        Rc::new(ToldThere { there, teller })
     }
 }
 
@@ -109,6 +113,27 @@ impl Device for Told {
     fn takes_channels(&self) -> bool {
         self.gpu.takes_channels()
     }
+
+    fn end_a_tick(&mut self) -> Result<(), String> {
+        let ended = self.gpu.end_a_tick();
+        ended.inspect_err(|why| self.teller.lost(why))
+    }
+
+    fn times(&mut self, number: Option<u64>) {
+        self.gpu.times(number);
+    }
+
+    fn timed(&mut self) -> Vec<Timed> {
+        self.gpu.timed()
+    }
+
+    fn tells_time(&self) -> bool {
+        self.gpu.tells_time()
+    }
+
+    fn meter(&self) -> Meter {
+        self.gpu.meter()
+    }
 }
 
 /// Texels on such a GPU.
@@ -131,7 +156,60 @@ impl There for ToldThere {
         self.there.read().inspect_err(|why| self.teller.lost(why))
     }
 
+    fn read_all(&self, all: &[&Rc<dyn There>]) -> Result<Vec<Texels>, String> {
+        let read = self.there.read_all(all);
+        read.inspect_err(|why| self.teller.lost(why))
+    }
+
+    fn beyond(&self) -> Beyond {
+        self.there.beyond()
+    }
+
+    fn settled(&self, parts: Parts<'_>) -> Option<Result<Vec<Rc<dyn There>>, String>> {
+        let settled = self.there.settled(parts)?;
+        let settled = settled.inspect_err(|why| self.teller.lost(why));
+        Some(settled.map(|all| {
+            all.into_iter()
+                .map(|there| self.teller.told(there))
+                .collect()
+        }))
+    }
+
     fn as_any(&self) -> &dyn Any {
         self.there.as_any()
     }
+}
+
+/// It tells why a GPU is gone, to whoever reads texels and at the end of a tick in which nobody does.
+#[test]
+fn it_tells_why_a_gpu_is_gone() {
+    use std::cell::RefCell;
+
+    use crate::gpu::{Then, finds_no_memory, ticks};
+    thread_local! {
+        static LINES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    }
+    let ends = |body: &str, goes: fn(&Gpu)| {
+        for gpu in Gpu::all() {
+            let gpu = gpu.unwrap();
+            let teller = Teller {
+                name: gpu.name().into(),
+                tell: |line| LINES.with_borrow_mut(|lines| lines.push(line.to_string())),
+            };
+            let begins = format!("lost     {}: ", gpu.name());
+            let goes = move |told: &mut Told, kept: Kept| {
+                goes(&told.gpu);
+                Some(kept)
+            };
+            let [given, _] = ticks(1, body, &mut Then(Told { gpu, teller }, goes));
+            assert!(matches!(given, fugator::Outcome::Stop { .. }), "{given:?}");
+            let lines = LINES.take();
+            let is_told = |line: &String| line.len() > begins.len() && line.starts_with(&begins);
+            assert!(!lines.is_empty() && lines.iter().all(is_told), "{lines:?}");
+        }
+    };
+    let texels = "(generate (rel 1.0) (fn [p] p.uv.x))";
+    ends(texels, finds_no_memory);
+    let nobody_reads = format!("(let [r {texels}] (size-of r))");
+    ends(&nobody_reads, Gpu::destroy);
 }

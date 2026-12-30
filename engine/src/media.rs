@@ -100,6 +100,12 @@ impl Show {
         self.known().time = time;
     }
 
+    /// It has this time at this instant.
+    pub(crate) fn is_at(&self, time: Duration, now: Instant) {
+        let at = Some(now);
+        *self.known() = Begins { at, time };
+    }
+
     /// Its time at this instant; none before it has begun.
     pub fn time(&self, now: Instant) -> Option<Duration> {
         let Begins { at, time } = *self.known();

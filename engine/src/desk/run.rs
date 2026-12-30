@@ -13,6 +13,7 @@ use crate::compute::{self, ToMix};
 use crate::finite;
 use crate::island::Clock;
 use crate::part::FAULT;
+use crate::play::OnCue;
 use crate::port::to_input;
 use crate::read::Tree;
 use crate::reading::mixed;
@@ -66,6 +67,9 @@ struct Stand {
     after: Vec<String>,
     /// For each Control the cue from which its value comes, and the value.
     values: BTreeMap<String, (String, Goal)>,
+    /// The tick of `show` of its last `Go`, and how many seconds what that has moved is on its way; none where nothing is.
+    since: u64,
+    lasts: f32,
 }
 
 /// The cases of an enum with their weights: of each case the value that it has.
@@ -253,13 +257,14 @@ impl Desk {
         let Some(cue) = cue.or_else(next) else {
             return Ok(Vec::new());
         };
-        let now = self.stand_at(version, list, cue)?;
+        let mut now = self.stand_at(version, list, cue)?;
         // CUE-36.
         self.waiting.retain(|of| of.list != list.name);
         let before = before.map(|k| self.stands.remove(k).values);
         let before = before.unwrap_or_default();
         let cue = &list.cues[cue];
         let lasts = self.seconds(version, cue.fade)?.unwrap_or(0.0);
+        (now.since, now.lasts) = (around.k, lasts);
         // CUE-21.
         let moves = |(control, (by, goal)): &(&String, &(String, Goal))| match before.get(*control)
         {
@@ -315,6 +320,8 @@ impl Desk {
             values: goals
                 .map(|((control, by), goal)| (control.to_string(), (by.key.clone(), goal)))
                 .collect(),
+            since: 0,
+            lasts: 0.0,
         })
     }
 
@@ -498,6 +505,7 @@ impl Desk {
         if !self.is_dark {
             self.blends.clear();
             self.waiting.clear();
+            self.stands.iter_mut().for_each(|of| of.lasts = 0.0);
         }
         self.is_dark = !self.is_dark;
     }
@@ -509,6 +517,28 @@ impl Desk {
 
     pub(crate) fn is_dark(&self) -> bool {
         self.is_dark
+    }
+
+    /// How each list of the program stands behind this tick of `show`, in the order of the text.
+    pub(crate) fn on_cues(&self, board: &Board, k: u64) -> Vec<OnCue> {
+        let lists = board.lists.iter().map(|list| {
+            let stand = self.stands.iter().find(|of| of.list == list.name);
+            let next = match stand {
+                Some(stand) => next_after(list, stand),
+                None => (!list.cues.is_empty()).then_some(0),
+            };
+            let on_its_way = stand.and_then(|of| {
+                let is_over = in_seconds(Clock::SHOW.time(k.saturating_sub(of.since)));
+                (is_over < of.lasts).then_some([is_over, of.lasts])
+            });
+            OnCue {
+                list: list.name.clone(),
+                cue: stand.map(|of| of.cue.clone()),
+                next: next.map(|cue| list.cues[cue].key.clone()),
+                on_its_way,
+            }
+        });
+        lists.collect()
     }
 
     /// What the actions behind a `:then` send whose time is over in this tick (CUE-35).
@@ -574,7 +604,8 @@ impl Desk {
             let Some((list, cue)) = active(board, &self.stands[k]) else {
                 continue;
             };
-            let now = self.stand_at(version, list, cue)?;
+            let mut now = self.stand_at(version, list, cue)?;
+            (now.since, now.lasts) = (self.stands[k].since, self.stands[k].lasts);
             changed.push((list, std::mem::replace(&mut self.stands[k], now)));
         }
         for (list, before) in changed {

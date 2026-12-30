@@ -5,6 +5,7 @@ use std::fmt::{self, Debug, Formatter};
 use std::sync::Arc;
 
 use crate::Value;
+use crate::bytes::{In, InBytes, Out, Puts, in_bytes};
 use crate::medium::{Fit, Medium, Onto, Picture, Placed};
 use crate::message::written;
 use crate::read::Tree;
@@ -145,6 +146,20 @@ impl Figure {
         out
     }
 
+    /// Whether a program computes the same with both: they differ in their triangles and in what their pictures show at most.
+    pub(crate) fn gives_the_same(&self, other: &Figure) -> bool {
+        let parts = self.parts.iter().map(|of| (of.color, of.image, &of.bind));
+        self.joints == other.joints
+            && self.motions == other.motions
+            && parts.eq(other.parts.iter().map(|of| (of.color, of.image, &of.bind)))
+            && self.sizes().eq(other.sizes())
+    }
+
+    /// Those of its pictures.
+    fn sizes(&self) -> impl Iterator<Item = [u32; 2]> {
+        self.images.iter().map(|image| image.size())
+    }
+
     /// Whether every number is finite; else no one can read the file (MODEL-06).
     pub fn is_finite(&self) -> bool {
         let joints = self.joints.iter().map(|joint| &joint.rest);
@@ -208,11 +223,7 @@ pub(crate) fn read_again(tree: &Tree<'_>, node: usize) -> Option<Figure> {
     let (motions, parts) = (line.each(motions, motion)?, line.each(parts, part)?);
     let images = tree.square(images)?.iter().enumerate().map(|(k, &image)| {
         let size = Medium::written("Image", tree, image).ok()??.size();
-        let onto = Onto {
-            size,
-            fit: Fit::Cover,
-        };
-        Some(Arc::new(Placed::of(&Grey(k as f32, size), onto, 1)))
+        Some(grey(k, size))
     });
     Some(Figure {
         images: images.collect::<Option<_>>()?,
@@ -235,6 +246,67 @@ impl Picture for Grey {
 
     fn row(&self, _: u32, texels: &mut [[f32; 4]]) {
         texels.fill([self.0, self.0, self.0, 1.0]);
+    }
+}
+
+/// The k-th picture of a figure of which nobody here knows more than the size.
+fn grey(k: usize, size: [u32; 2]) -> Arc<Placed> {
+    let onto = Onto {
+        size,
+        fit: Fit::Cover,
+    };
+    Arc::new(Placed::of(&Grey(k as f32, size), onto, 1))
+}
+
+/// What another computer of the same show has to have of a figure to compute the same: what a line says of it.
+#[derive(Clone, Debug)]
+pub(crate) struct Values(pub(crate) Arc<Figure>);
+
+in_bytes!(Lie { pos, rot, scale });
+in_bytes!(Joint { name, parent, rest });
+in_bytes!(Motion {
+    name,
+    postures,
+    poses
+});
+
+impl InBytes for Values {
+    fn puts(&self, out: &mut Out) -> Puts {
+        let Values(figure) = self;
+        figure.joints.puts(out)?;
+        figure.motions.puts(out)?;
+        figure.parts.len().puts(out)?;
+        for part in &figure.parts {
+            part.bind.puts(out)?;
+            part.color.puts(out)?;
+            part.image.puts(out)?;
+        }
+        figure.sizes().collect::<Vec<_>>().puts(out)
+    }
+
+    fn takes(from: &mut In<'_>) -> Option<Values> {
+        let joints: Vec<Joint> = InBytes::takes(from)?;
+        let motions: Vec<Motion> = InBytes::takes(from)?;
+        let is_whole = |of: &Motion| of.postures.checked_mul(joints.len()) == Some(of.poses.len());
+        motions.iter().all(is_whole).then_some(())?;
+        let many = usize::takes(from)?;
+        let part = |_| {
+            Some(Part {
+                corners: Vec::new(),
+                bind: InBytes::takes(from)?,
+                color: InBytes::takes(from)?,
+                image: InBytes::takes(from)?,
+            })
+        };
+        let parts = (0..many).map(part).collect::<Option<_>>()?;
+        let sizes: Vec<[u32; 2]> = InBytes::takes(from)?;
+        let images = sizes.into_iter().enumerate();
+        Some(Values(Arc::new(Figure {
+            joints,
+            motions,
+            parts,
+            images: images.map(|(k, size)| grey(k, size)).collect(),
+        })))
     }
 }
 

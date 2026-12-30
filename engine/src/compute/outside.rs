@@ -16,6 +16,7 @@ use std::sync::Arc;
 
 use super::held::{Held, What, number_of};
 use super::kernel::{Builder, NO_KERNEL, STEPS};
+use super::unrolled::MOST_ITEMS;
 use super::{Walk, loops};
 use crate::check::FromOutside;
 use crate::column::{Data, Extent, FIELDS_OF_A_PAIR, Lists, Names, Raster};
@@ -94,6 +95,8 @@ pub(super) enum Shape {
     Raster(usize, Rc<[Held]>),
     /// One that stands for what is not there yet: whatever is read of it takes this mark.
     Late(usize, Rc<Shape>),
+    /// One of a start value: whatever is read of it counts as a cell with a guard takes it ([`Builder::as_a_start`]).
+    Start(Rc<Shape>),
     /// What no kernel reads, such as a text.
     Unread,
 }
@@ -106,7 +109,7 @@ impl Shape {
                 Some(*raster)
             }
             Shape::Record(_, fields) => fields.iter().find_map(Shape::first),
-            Shape::Late(_, of) => of.first(),
+            Shape::Late(_, of) | Shape::Start(of) => of.first(),
             Shape::List { .. } | Shape::Raster(..) | Shape::Unread => {
                 unreachable!("no texel has such a part")
             }
@@ -165,6 +168,13 @@ impl<'t> Builder<'_, 't, '_, '_> {
         Ok(match data {
             Data::Function(functions) => What::Function(self.walk.outside(functions[lane])?).into(),
             Data::Raster(rasters) => What::Raster(self.image(rasters[lane].clone())?).into(),
+            Data::List(lists) if self.fed.is_some() => {
+                let (begin, length) = lists.spans[lane];
+                let elements = (begin..begin + length.min(MOST_ITEMS + 1))
+                    .map(|k| self.held_outside(&lists.of, k, of.of_the_elements()));
+                let elements = elements.collect::<Result<_, _>>()?;
+                self.items(elements)?
+            }
             Data::List(lists) => self.list_outside(lists, None, lane, of)?,
             // What stands in its places (COLL-17).
             Data::Pool(pools) => {
@@ -299,6 +309,13 @@ impl<'t> Builder<'_, 't, '_, '_> {
         is_not_too_deep(data)?;
         Ok(match data {
             Data::Int(_) | Data::Float(_) | Data::Bool(_) => Shape::Value(self.row(data.clone())?),
+            Data::Away(of) => {
+                let texels = self.row(data.clone())?;
+                match &of.cases {
+                    Some(names) => every_case(names, texels),
+                    None => Shape::Value(texels),
+                }
+            }
             Data::Keyword(_) => {
                 // Each is looked up.
                 self.more_parts(data.len())?;
@@ -410,6 +427,32 @@ impl<'t> Builder<'_, 't, '_, '_> {
         })
     }
 
+    /// The same for values of which a kernel may read only some parts: those of a record are not copied.
+    pub(super) fn shape_of_all(&mut self, values: &Data) -> Result<Shape, &'static str> {
+        let Data::Record(_) = values else {
+            return self.shape_of(values, Type::Unknown);
+        };
+        is_not_too_deep(values)?;
+        let row = Extent::of(&[u32::try_from(values.len()).map_err(|_| STEPS)?, 1]);
+        self.shape_of_parts(&Raster::new(row, Rc::new(values.clone())))
+    }
+
+    fn shape_of_parts(&mut self, of: &Raster) -> Result<Shape, &'static str> {
+        self.more_parts(1)?;
+        Ok(match of.texels() {
+            Data::Int(_) | Data::Float(_) | Data::Bool(_) => Shape::Value(self.raster(of.clone())),
+            Data::Record(record) => {
+                let fields = 0..of.texels().fields().len();
+                let fields = fields.map(|k| self.shape_of_parts(&of.part(k)));
+                Shape::Record(
+                    Arc::clone(record.names()),
+                    fields.collect::<Result<_, _>>()?,
+                )
+            }
+            other => self.shape_of(other, Type::Unknown)?,
+        })
+    }
+
     /// The raster of one row with these texels.
     pub(super) fn row(&mut self, texels: Data) -> Result<usize, &'static str> {
         let sides = [u32::try_from(texels.len()).map_err(|_| STEPS)?, 1];
@@ -484,6 +527,10 @@ impl<'t> Builder<'_, 't, '_, '_> {
             Shape::Late(mark, of) => {
                 let held = self.read_by(of, read)?;
                 self.with_its_mark(&held, *mark)
+            }
+            Shape::Start(of) => {
+                let held = self.read_by(of, read)?;
+                self.as_a_start(&held)
             }
             Shape::Unread => Ok(What::Other.into()),
         }
@@ -765,7 +812,7 @@ impl Builder<'_, '_, '_, '_> {
 }
 
 /// The numbers of these cases, as a kernel holds them.
-fn numbers_of(cases: &[usize]) -> Data {
+pub(super) fn numbers_of(cases: &[usize]) -> Data {
     let numbers = cases.iter().map(|&case| match number_of(case) {
         Scalar::Int(case) => case,
         _ => unreachable!("the number of a case is an Int"),
@@ -776,6 +823,7 @@ fn numbers_of(cases: &[usize]) -> Data {
 fn in_a_row(raster: usize, place: usize, row: usize) -> Step {
     Step::Read(Read {
         raster,
+        chosen: None,
         edge: Edge::Zero,
         at: [place, row].map(|step| (step, false)).to_vec(),
     })
