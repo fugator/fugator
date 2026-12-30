@@ -1302,8 +1302,14 @@ impl Host for Stage<'_, '_, '_, '_> {
         self.ticks += 1;
         let takes = (&mut self.keep, &mut self.gives);
         let (is_dark, mut sent) = (tick.is_dark, SentOut::new());
-        let (mut shown, kept) =
-            shown(self.ticks, tick, self.show, takes, &mut self.screen, &mut sent);
+        let (mut shown, kept) = shown(
+            self.ticks,
+            tick,
+            self.show,
+            takes,
+            &mut self.screen,
+            &mut sent,
+        );
         self.sent_out.takes(&mut self.outlets, sent, is_dark);
         if let Err(problem) = kept {
             // The show goes on without it, and the next tick tries again.

@@ -457,12 +457,7 @@ impl Kind {
     pub(crate) fn delivers(&self) -> bool {
         !matches!(
             self.ports,
-            Ports::Lamps
-                | Ports::Sound
-                | Ports::Pictures
-                | Ports::Lines
-                | Ports::Osc
-                | Ports::Midi
+            Ports::Lamps | Ports::Sound | Ports::Pictures | Ports::Lines | Ports::Osc | Ports::Midi
         )
     }
 

@@ -1,5 +1,6 @@
 //! The devices of a program that plays which the engine opens beside its ticks (`86-devices`), in a room with a camera
-//! before which the test holds pictures, instruments on which it plays, and a synthesizer that writes down what it gets.
+//! before which the test holds pictures, instruments on which it plays, and a synthesizer and an outlet for pictures that
+//! write down what they get.
 //! What a program gives is not stated here (AGENTS.md rule 30): it is held against a rehearsal of the recording (ZS-10).
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,8 +13,8 @@ use fugator::command::{
     Changed, END, Performance, Rehearsal, State, Told, in_short, perform, rehearse,
 };
 use fugator::media::{
-    Camera, Input, Instruments, Media, Microphone, Midi, Opened, Opening, Output, Sight, Speaker,
-    Synth,
+    Camera, Input, Instruments, Media, Microphone, Midi, Opened, Opening, Outlet, Output, Sending,
+    Sight, Speaker, Synth,
 };
 use fugator::medium::Placed;
 use fugator::named::Named;
@@ -24,6 +25,8 @@ use fugator::project::{File, Project};
 mod cameras;
 #[path = "room/midi.rs"]
 mod midi;
+#[path = "room/ndi.rs"]
+mod ndi;
 
 const SIZE: Size = Size::Of(4, 2);
 /// For a test that waits for something: it does not come for ever.
@@ -50,6 +53,8 @@ struct Room {
     more: Arc<Mutex<String>>,
     /// What the synthesizer got, and when.
     sent: Arc<Mutex<Vec<Sent>>>,
+    /// What the outlets were asked for and got, one after the other.
+    out: Arc<Mutex<Vec<ndi::Out>>>,
 }
 
 /// When a message came to the synthesizer, and its bytes.
@@ -167,6 +172,14 @@ impl Media for Room {
     fn looks(&self, of: &Sight<'_>) -> Result<Box<dyn Camera>, String> {
         self.sights.lock().unwrap().push((of.size, of.rate));
         Ok(self.opens(of.device)?)
+    }
+
+    fn receives(&self, of: &Sight<'_>) -> Result<Box<dyn Camera>, String> {
+        self.looks(of)
+    }
+
+    fn transmits(&self, of: &Sending<'_>) -> Result<Box<dyn Outlet>, String> {
+        self.sends(of)
     }
 
     fn is_played_on(&self, device: Option<&Named>) -> Result<Box<dyn Instruments>, String> {

@@ -496,7 +496,9 @@ mod tests {
     #[test]
     fn a_grey_is_the_nearest_one() {
         let searched = |light: f64| BEGINS.partition_point(|&begin| begin <= light) as u8;
-        let borders = BEGINS.iter().flat_map(|&at| [at.next_down(), at, at.next_up()]);
+        let borders = BEGINS
+            .iter()
+            .flat_map(|&at| [at.next_down(), at, at.next_up()]);
         let between = (0..200_000).map(|k| f64::from(k) / 190_000.0);
         let dark = [-1.0, -0.0, DARK.next_down(), DARK, 1f64.next_down(), 1e300];
         for light in borders.chain(between).chain(dark) {

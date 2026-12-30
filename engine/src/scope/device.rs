@@ -17,8 +17,8 @@ use super::{Context, Role, Step, Walk};
 use crate::calls::LARGE;
 use crate::desk::is_of_the_desk;
 use crate::device::{
-    self, CONTENT, Declaration, ELSEWHERE, HEARD, Kind, NAME, PICTURE, Ports, SAMPLES, Shows, Sink, Sounding,
-    THERE,
+    self, CONTENT, Declaration, ELSEWHERE, HEARD, Kind, NAME, PICTURE, Ports, SAMPLES, Shows, Sink,
+    Sounding, THERE,
 };
 use crate::dmx::Protocol;
 use crate::effect::{Goal, SIGNATURES, head_of};

@@ -5,7 +5,7 @@
 
 use crate::beside::{Beside, Devices, named};
 use crate::camera::size;
-use crate::command::Told;
+use crate::command::{State, Told};
 use crate::device::{NAME, NDI_OUT};
 use crate::leaf::string_of;
 use crate::media::{Camera, Media, Outlet, Sending, Sight};
@@ -99,15 +99,25 @@ pub(crate) struct Given {
 impl Given {
     /// A version with these devices performs from now on: what an outlet of another one was given is of no use.
     pub(crate) fn goes_on(&mut self, devices: &[Peripheral]) {
-        self.last
-            .retain(|(name, _)| devices.iter().any(|of| of.kind == NDI_OUT && of.name == *name));
+        self.last.retain(|(name, _)| {
+            devices
+                .iter()
+                .any(|of| of.kind == NDI_OUT && of.name == *name)
+        });
     }
 
     /// A tick has given these pictures.
-    pub(crate) fn takes(&mut self, outlets: &mut Outlets, given: Vec<(String, Picture)>, is_dark: bool) {
+    pub(crate) fn takes(
+        &mut self,
+        outlets: &mut Outlets,
+        given: Vec<(String, Picture)>,
+        is_dark: bool,
+    ) {
         if self.is_dark != is_dark {
             self.is_dark = is_dark;
-            outlets.open().for_each(|(_, outlet)| outlet.is_put_out(is_dark));
+            outlets
+                .open()
+                .for_each(|(_, outlet)| outlet.is_put_out(is_dark));
         }
         for (name, picture) in given {
             if let Some((_, outlet)) = outlets.open().find(|(of, _)| *of == name) {
@@ -121,20 +131,16 @@ impl Given {
     /// What has happened to the outlets since the last tick of `show`. One that is open again goes on with the last picture.
     pub(crate) fn comes_in(&self, outlets: &mut Outlets) -> (Vec<Incoming>, Vec<Told>) {
         let (incoming, told) = outlets.turns();
-        let is_back = |name: &str| {
-            let mut came = incoming.iter();
-            came.any(|of| matches!(of, Incoming::Back(back) if back == name))
+        let is_new = |name: &str| {
+            let is_open = |of: &Told| matches!(of, Told::Device { name: of, state: State::Open(_) } if of == name);
+            told.iter().any(is_open)
         };
-        for (name, outlet) in outlets.open().filter(|(name, _)| is_back(name)) {
-            self.goes_on_at(name, &mut **outlet);
+        for (name, outlet) in outlets.open().filter(|(name, _)| is_new(name)) {
+            outlet.is_put_out(self.is_dark);
+            if let Some((_, picture)) = self.last.iter().find(|(of, _)| of == name) {
+                outlet.shows(picture.clone());
+            }
         }
         (incoming, told)
-    }
-
-    fn goes_on_at(&self, name: &str, outlet: &mut dyn Outlet) {
-        outlet.is_put_out(self.is_dark);
-        if let Some((_, picture)) = self.last.iter().find(|(of, _)| of == name) {
-            outlet.shows(picture.clone());
-        }
     }
 }
