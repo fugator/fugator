@@ -46,6 +46,19 @@ Deckung und Tiefe kommen aus derselben Rechnung (P21 in [[ADR-0094]]): Ein gerad
 True
 ```
 
+Ist `near` NaN, deckt ein Strich nichts ([[DRAW-53]]), und so hat er auch keine Tiefe; jeder Texel zeigt die von `far` ([[DRAW-49]]):
+
+```fuga clean value=2x2[1000.0;1000.0|1000.0;1000.0] size=2x2
+(defrecord Spur (curve (Curve Vec3)) (width Float) (color Color))
+(let [strich (Spur :curve (curve [(vec3 -3.0 0.0 0.0) (vec3 -3.0 0.0 0.0) (vec3 3.0 0.0 0.0) (vec3 3.0 0.0 0.0)])
+                   :width 6.0 :color (rgb 1.0 1.0 1.0))]
+  (match (draw-strokes [strich]
+           :camera (camera :eye (vec3 0.0 0.0 8.0) :target (vec3 0.0 0.0 0.0) :up (vec3 0.0 1.0 0.0) :fov 40.0
+                           :near (/ 0.0 0.0))
+           :depth true)
+    (d d.depth)))
+```
+
 Läuft der Strahl parallel zu einem geraden Stück, ist P = AC − B² gleich 0 und die Gleichung für die Seite linear; ist auch Q gleich 0, hat sie keine Lösung:
 
 ```pycon
