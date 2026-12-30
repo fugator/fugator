@@ -62,6 +62,14 @@ fn the_cues_come_behind_the_controls() {
     }
 }
 
+/// A window before this one had no versions of the program. They lie behind the Controls, too, as the last ones.
+#[test]
+fn the_versions_come_behind_the_controls() {
+    let before = MOVED.replace(" versions", "");
+    let read = Areas::read(&before).unwrap().text();
+    assert_eq!(read, Some(before.replace(" log", " log versions")));
+}
+
 /// A file that nobody can read, and a computer without a place for it, give the areas as at first.
 #[test]
 fn a_window_opens_without_it() {

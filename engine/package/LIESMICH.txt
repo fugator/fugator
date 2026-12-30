@@ -54,7 +54,7 @@ FILME, FOTOS UND TON
 
 FRÜHERE FASSUNGEN
   Fugator hebt von selbst auf, was ein Programm vorher war: jede Fassung, die mindestens drei Sekunden lief, sobald eine
-  andere an ihre Stelle tritt. Hinter dem Text liegt der Reiter „versions“ mit einem Bild von jeder. Auf eines klicken:
+  andere an ihre Stelle tritt. Hinter den Reglern liegt der Reiter „versions“ mit einem Bild von jeder. Auf eines klicken:
   Darunter steht, welche Zeilen anders wären, und „go back to it“ holt die Fassung zurück. Was bis dahin da stand, liegt
   dann ebenso dort, es geht also nichts verloren. Die Fassungen liegen im Ordner .fugator/versions neben dem Programm, je
   eine in einem Ordner mit ihren Dateien und dem Bild.

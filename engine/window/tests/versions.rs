@@ -184,14 +184,19 @@ impl Table {
     /// The words below the pictures, the newest first.
     fn times(&self) -> Vec<&str> {
         let is_time = |of: &&str| of.len() >= 8 && of.as_bytes()[2] == b':';
-        // The log on the right has some, too.
-        let texts = self.texts.iter().filter(|(_, at)| at.max.x < 640.0);
-        let texts = texts.map(|(of, _)| of.as_str());
+        // The log has some, too, but it lies behind them.
+        let texts = self.texts.iter().map(|(of, _)| of.as_str());
         texts.filter(is_time).collect()
     }
 
     fn shows(&self, text: &str) -> bool {
         self.texts.iter().any(|(of, _)| of.contains(text))
+    }
+
+    /// Whether this stands in the right half, where the versions are; the text of the program is in the left one.
+    fn says(&self, text: &str) -> bool {
+        let there = |(of, at): &(String, Rect)| at.min.x > 640.0 && of.contains(text);
+        self.texts.iter().any(there)
     }
 
     /// What is kept on the disk: the text of each version. As they begin here within the same second, their order says
@@ -266,8 +271,8 @@ fn one_goes_back_with_the_mouse() {
     table.writes(SECOND);
     let first = table.times()[0].to_string();
     table.clicks_on(&first);
-    assert!(table.shows("-   (+ a 3.0))") && table.shows("+   (+ a 2.0))"));
-    assert!(!table.shows("(let [a 1.0]"));
+    assert!(table.says("-   (+ a 3.0))") && table.says("+   (+ a 2.0))"));
+    assert!(!table.says("(let [a 1.0]") && table.shows("(let [a 1.0]"));
     assert_eq!(table.text(), SECOND);
     table.clicks_on(GOES);
     assert_eq!(table.text(), FIRST);
@@ -314,7 +319,7 @@ fn one_goes_back_from_what_does_not_perform() {
     };
     table.desk().hears(refused());
     table.settles();
-    assert!(table.shows("- (+ 1"));
+    assert!(table.says("- (+ 1"));
     // Someone has mended it by hand, and then it is broken again.
     table.writes(FIRST);
     assert!(table.shows("what stands in the files"));

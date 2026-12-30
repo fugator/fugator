@@ -343,8 +343,8 @@ go at an edge of another area, so that it lies beside it, above or below, or in 
 both lie over each other and a click brings each to the front. The line between two areas moves, too. No area can be
 closed. One that has nothing to show, as the Controls of a program without any, is not seen meanwhile and comes back
 where it was, in front if it was there. A window begins with the graph above the text in its left half and the picture
-above the Controls in the right one, and the versions lie behind the text, the mapping behind the picture, and the cues
-and the log behind the Controls; when the window becomes larger, each area grows with it.
+above the Controls in the right one, and the mapping lies behind the picture, and the cues, the log and the versions
+behind the Controls; when the window becomes larger, each area grows with it.
 
 Where the areas are belongs to the window and not to a program, so they stay when another one is opened, and also after
 a restart: as soon as one has let go of an area, that is kept in the file `fugator/areas.txt` where the system has the
@@ -352,9 +352,8 @@ settings of programs (`%APPDATA%` with Windows, `~/Library/Application Support` 
 `~/.config`). The button "areas as at first" in the lowest line, which is there once something was moved, brings back
 the beginning and removes the file. A file that this window does not understand counts as none and stays as it is until
 something is moved, as a later version may have written it. In one from before there was a graph, the graph comes to the
-left of what it says, where there was no text yet, that lies behind the graph, where there were no versions, those lie
-behind the text, where there was no mapping, that lies behind the picture, and where there were no cues or no log, those
-lie behind the Controls.
+left of what it says, where there was no text yet, that lies behind the graph, where there was no mapping, that lies
+behind the picture, and where there were no cues, no log or no versions, those lie behind the Controls.
 
 **The cues** stand below each other as in the text, each with its name, its title and how long it fades. The active one is
 marked "now", and a bar says how much of its fade is over since the `Go`; what a new version changes about the active cue
@@ -518,7 +517,7 @@ What is typed and not sent stays when another program takes the place of this on
 program until it is sent. It is none of its files, so "all files" and "send all" leave it out. When one closes the
 window, that says first what would be lost, and closes with the next time.
 
-**The versions** of the program stand under a tab behind the text, as pictures with their times, the newest first: what
+**The versions** of the program stand under a tab behind the Controls, as pictures with their times, the newest first: what
 the program was before. Each is kept that has performed for three seconds, once another one takes its place, in
 whichever way it came, so not each stop of a slider, and the last one when the window lets the program go. A program
 that nobody changes leaves nothing behind. The picture is what the program gave last. A click on one shows the lines
