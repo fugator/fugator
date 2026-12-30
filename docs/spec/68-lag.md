@@ -20,16 +20,16 @@ Was eine Show tut, die nicht mitkommt, und wie oft `main` rechnet, wenn ein Bild
 
 Zwei Fälle sind auseinanderzuhalten. Bei einem **Hänger** steht der Rechner kurz und ist danach wieder schnell genug. Bei **Überlast** braucht jeder Tick länger, als Zeit ist. In beiden kommt ein Tick, der fällig war, erst später an die Reihe oder fällt aus.
 
-Im Modell rechnet jeder Tick ohne Dauer ([[60-islands]]). Damit etwas zurückliegen kann, sagt ein Beispiel in seinem Drehbuch, wann der Rechner stillsteht ([[LAG-27]]): `;; @ 2 :stands 2.0`. Die Uhr einer Island weiß dann, wann ein Tick beginnt und welche ausfallen; den Rest des Laufs rechnet [[61-ports]] wie immer.
+Im Modell rechnet jeder Tick ohne Dauer ([[60-islands]]). Damit etwas zurückliegen kann, sagt ein Beispiel in seinem Drehbuch, wann der Rechner stillsteht ([[LAG-27]]): `;; @ 2 :stands 2.0`, oder dass ein Tick eine Weile rechnet ([[LAG-34]]): `;; @ 2 main :takes 0.05`. Die Uhr einer Island weiß dann, wann ein Tick beginnt und welche ausfallen; den Rest des Laufs rechnet [[61-ports]] wie immer.
 
 ```python
 def paced(islands, name, clock):
     """The clock of an island as the computer keeps up with it: the display clock as its screen has it, and the times in
-    which the island computes nothing."""
+    which the island computes nothing or one tick."""
     clock = islands.display if clock is DISPLAY else clock
     stands = tuple((begins, ends) for who, begins, ends in islands.host.stands if who in (None, name))
-    return replace(clock, stands=stands, catchup=caught_up(islands.heads.get(name), clock), swap=islands.coming.get(name, (math.inf, math.inf))) if stands else clock
-
+    busy = tuple((moment, ends) for who, moment, ends in islands.busy.values() if who == name)
+    return replace(clock, stands=stands, busy=busy, catchup=caught_up(islands.heads.get(name), clock), swap=islands.coming.get(name, (math.inf, math.inf))) if stands or busy else clock
 
 PACED.append(paced)
 ```
@@ -98,7 +98,7 @@ Wo etwas je Bild verklingt statt je Zeit, gibt `check` einen Hinweis ([[STATE-55
 
 ## Im Drehbuch und in der Aufnahme
 
-Beide Zeilen sagen etwas vom Rechner und nicht vom Programm. Sie dürfen deshalb auch in einem Block mit Trennzeilen `;; ===` stehen ([[65-stored]]) und gelten dort über alle Fassungen; die Namen in ihnen sind die der ersten.
+Die Zeilen `:stands`, `:takes` und `:shows` sagen etwas vom Rechner und nicht vom Programm. Sie dürfen deshalb auch in einem Block mit Trennzeilen `;; ===` stehen ([[65-stored]]) und gelten dort über alle Fassungen; die Namen in ihnen sind die der ersten.
 
 ```python
 def positive(text, zero=False):
@@ -115,6 +115,8 @@ def positive(text, zero=False):
 ```
 
 ![[LAG-27]]
+
+![[LAG-34]]
 
 ![[LAG-28]]
 
@@ -166,3 +168,6 @@ Kommt der zweite Swap erst nach der Lücke, steht alles fest. `uhr` steht hier v
 (defisland uhr :tick 20 :out [(n Int :init 0)] (send 3 -> n))
 (port uhr n)
 ```
+
+> [!missing] lag-order
+> In welcher Folge es nach einem gemeinsamen Stillstand weitergeht ([[LAG-11]]), wenn eine Island mehrere Ticks nachholt und einer davon lange rechnet ([[LAG-34]]): Die anderen Islands warten dann mit ihren Ticks, die später fällig waren, auf ihre, eine im Bildtakt höchstens eine Periode. Das Modell hält an, wo die erste andere weiterrechnen könnte.

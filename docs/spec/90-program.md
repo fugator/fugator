@@ -80,7 +80,7 @@ Traceback (most recent call last):
 ValueError: Zeile 5: ein Drehbuch steht nicht in einem Block mit Trennzeilen
 ```
 
-Nur was der Rechner und die Bildschirme tun, steht auch dort ([[LAG-27]], [[LAG-28]]), mit den Namen der ersten Fassung; lässt sich die nicht lesen, sagt das der Befund:
+Nur was der Rechner und die Bildschirme tun, steht auch dort ([[LAG-27]], [[LAG-28]], [[LAG-34]]), mit den Namen der ersten Fassung; lässt sich die nicht lesen, sagt das der Befund:
 
 ```pycon
 >>> check_text('1\n;; @ 2 :stands 0\n;; === swap 2\n2')
