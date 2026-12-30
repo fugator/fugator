@@ -36,10 +36,13 @@ fn rasters(size: &str, texels: usize) -> String {
     )
 }
 
+const HEAD: &str =
+    "(defrecord L (color Color) (far Float) (many Int))\n(defrecord V (pos Vec2) (color Color))";
+
 /// The program with this value and these rasters.
 fn program_of(size: &str, texels: usize, gives: &str) -> String {
     let let_them = rasters(size, texels);
-    format!("(defrecord L (color Color) (far Float) (many Int))\n(let [{let_them}] {gives})")
+    format!("{HEAD}\n(let [{let_them}] {gives})")
 }
 
 /// RASTER-33, RASTER-55, COLL-52, COLL-77: what an aggregate gives over a raster on the GPU has the bits of the CPU, however many
@@ -110,7 +113,6 @@ fn an_aggregate_is_the_same_on_the_gpu() {
 }
 
 fn is_the_same(gpu: &mut Gpu, text: &str, ticks: usize) {
-    let text = &format!("(defrecord V (pos Vec2) (color Color))\n{text}");
     let program = Program {
         text,
         size: Size::Of(7, 5),
@@ -205,5 +207,70 @@ fn only_what_is_asked_for_comes_back() {
                 "{body}: {down} bytes come back in a tick"
             );
         }
+    }
+}
+
+/// GPU-53, GPU-57, GPU-59: behind a `readback` it is the same, a tick later or several, also beside itself, in a record, in
+/// each element of a `for-each`, over a swap and after a restart, and where it is not finite.
+#[test]
+fn a_readback_gives_the_same_later() {
+    const COLOR: &str = "(rgba 0.1 0.2 0.3 0.4)";
+    let held = [
+        ("Float", "(sum f)", "0.5"),
+        ("Float", "(mean w :else 0.0)", "0.5"),
+        ("Float", "(max-of z :else 0.0)", "0.5"),
+        ("Float", "(texel w (ivec2 (* 101 t) 0))", "0.25"),
+        ("Int", "(sum i)", "3"),
+        ("Bool", "(any (> w (* 1000.0 h)))", "true"),
+        (
+            "Vec3",
+            "(mean v :else (vec3 0.0 0.0 0.0))",
+            "(vec3 0.1 0.2 0.3)",
+        ),
+        ("Color", "(sum c)", COLOR),
+        ("Color", "(sample c (vec2 (* 0.1 h) 0.3))", COLOR),
+    ];
+    for mut gpu in gpus().into_iter().filter(Gpu::is_software) {
+        for (sort, of, start) in held {
+            for gives in [
+                format!("(readback {of} {start})"),
+                format!("(let [q {of}] [(readback q {start} :delay 2) (readback q {start})])"),
+                format!("(for-each [k [1 2]] (readback {of} {start} :delay 3))"),
+                format!("(H :now {of} :before (readback {of} {start}))"),
+            ] {
+                let head = format!("(defrecord H (now (GpuValue {sort})) (before {sort}))");
+                let program = program_of("(pixels 300 220)", 300 * 220, &gives);
+                let text = format!("{head}\n{program}");
+                let anew = text.replace("4096.0", "1024.0");
+                let text = format!("{text}\n;; === swap 3\n{anew}\n;; === restart 5\n{text}");
+                is_the_same(&mut gpu, &text, 7);
+            }
+        }
+    }
+}
+
+/// GPU-53: a program that uses the value of a raster only behind a `readback` waits for the GPU no more often than without.
+#[test]
+fn a_readback_waits_for_nothing() {
+    for mut gpu in gpus() {
+        let mut in_ticks = |of: &str, ticks| {
+            let text = format!(
+                "(let [t (+ (prev t 0) 1) h (* 0.1 (float t))
+                       r (generate (pixels 300 220) (fn [p] (* h p.uv.x p.uv.y)))]
+                   (* r {of}))"
+            );
+            let begun = gpu.handed_over();
+            is_the_same(&mut gpu, &text, ticks);
+            gpu.handed_over() - begun
+        };
+        let mut in_a_tick = |of| in_ticks(of, 9) - in_ticks(of, 5);
+        let without = in_a_tick("0.5");
+        for of in [
+            "(readback (mean r :else 0.0) 0.5)",
+            "(+ (readback (sum r) 0.5) (readback (max-of r :else 0.0) 0.5 :delay 2) (readback (texel r (ivec2 t 3)) 0.5))",
+        ] {
+            assert_eq!(in_a_tick(of), without, "{of}");
+        }
+        assert!(in_a_tick("(mean r :else 0.0)") > without);
     }
 }

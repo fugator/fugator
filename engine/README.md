@@ -529,7 +529,11 @@ a GPU body, the device computes that (`src/compute/gathered.rs`), so also for a 
 `mean` add neighbours in pairs, step by step (COLL-52): in one pass each lane takes sixteen texels that lie
 side by side, which is four of these steps, the next pass goes on with what they gave, and the last 256 at
 most come to the CPU, which takes the steps that are left. The other aggregates go the same way. A place that
-is read becomes a lane of a small kernel. Each time the CPU waits for the device, so from the ninth read of
+is read becomes a lane of a small kernel. What such a kernel gives in one lane stays on the device too
+(`src/compute/late.rs`): once an expression needs it, all that has not come yet comes in one go, and what only
+a cell or a `readback` holds comes when the tick ends, where the CPU waits for the device anyway. So a picture
+that depends on its own brightness of the tick before makes nobody wait (GPU-53). Each time the CPU asks for
+something within the tick it does wait, so from the ninth read of
 one raster on, in this tick or a later one, with more than 256 places at once or with places in several
 rasters, it takes all texels, and so it does with a raster of fewer than 65,536, where a pass costs more than
 it saves. A picture of a file or a camera that only a `texel` or a `sample` reads the CPU reads itself, as it

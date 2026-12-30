@@ -524,6 +524,38 @@ fn a_readback_lets_nobody_wait() {
     }
 }
 
+/// GPU-53, STEP-18: a step can be over before the tick is, and what it asked the device for comes only then: what stands of it
+/// and what its cells hold is as without a device, also where a `repeat` begins it anew in the same tick.
+#[test]
+fn what_a_step_asks_for_comes_when_the_tick_ends() {
+    let steps = [
+        "(stay (send (readback (sum r) 0.5) -> q) :for 0.05)",
+        "(repeat (stay (send (readback (mean n :else 0.0) 0.5) -> q) :for 0.03))",
+        "(repeat (stay (send (let [y (+ 1.0 (mean n :else 0.0))] (readback y 0.5)) -> q) :for 0.03))",
+        "(repeat (send (readback (sum r) 0.5) -> q) (wait 0.01))",
+        "(repeat (let [y (readback (mean n :else 0.0) 0.5)] (wait 0.02) (send y -> q)))",
+        "(repeat :times 5 (stay (send (readback (sum r) 0.5 :delay 2) -> q) :for (if (= (mod t 3) 0) 0.0 0.02)))",
+        "(together (stay (send (readback (sum r) 0.5) -> q) :for 0.05) (repeat :times 3 (send (readback (sum n) 0.5) -> q) (wait 0.02)))",
+    ];
+    for step in steps {
+        let text = format!(
+            "(let [t (+ (prev t 0) 1) h (* 0.3 (float t))
+                   n (generate (pixels 300 220) (fn [p] (* p.uv.x p.uv.y)))
+                   r (generate (pixels 300 220) (fn [p] (* h p.uv.x)))
+                   _ (sequence {step})] h)"
+        );
+        for text in [text.clone(), format!("{text}\n;; === swap 4\n{text}")] {
+            let program = Program::new(&text);
+            let recording = Recording::ticks(9);
+            let without = run(&program, &recording);
+            let is_well = matches!(without, Outcome::Values { .. });
+            assert!(is_well, "{text}: {without:?}");
+            let with = run_on(&program, &recording, &mut Keeps::default());
+            assert_eq!(shown(&with), shown(&without), "{text}");
+        }
+    }
+}
+
 /// GPU-09: what the CPU has already it reads itself.
 #[test]
 fn what_the_cpu_has_does_not_go_there_to_be_added() {
