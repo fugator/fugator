@@ -758,6 +758,9 @@ fn an_area_stays_where_one_drags_it() {
     assert!(sheet.max.x < begins.min.x);
     // To the lower edge of the graph.
     table.drags_an_area("controls", Pos2::new(300.0, 640.0));
+    // The log, which lay behind the Controls, stays until it is dragged, too: behind the text.
+    assert!(table.place("log").min.x == picture.min.x && table.picture() == begins);
+    table.drags_an_area("log", table.place("text").center());
     let put = table.place("controls");
     assert!(put.min.x == graph.min.x && put.min.y > graph.max.y + 100.0);
     let below = table.picture();

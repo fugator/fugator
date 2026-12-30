@@ -482,6 +482,12 @@ Die Zeit der Show. `(seconds now)` macht eine Zahl daraus.
 
 `(seconds now)`
 
+### `time-scaled`
+
+Eine Zeit mit eigenem Tempo: Mit 2.0 läuft sie doppelt so schnell wie die Show, mit 0.0 steht sie. Ändert sich das Tempo, geht sie ohne Sprung weiter.
+
+`(cycle (time-scaled 2.0) (seconds 4.0))`
+
 ### `tick-dt`
 
 Wie lang ein Tick dauert. Damit läuft etwas auf jedem Rechner gleich schnell.
