@@ -9,13 +9,14 @@
 //! The program may itself be a block of several modules. In the other files a line that would divide a
 //! block is the comment that it is for Fuga (READ-02).
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::block;
 use crate::edit::Splice;
+use crate::files::Around;
 use crate::keys::Keyboard;
 use crate::leaf::{self, Kind};
 use crate::lighting::Lighting;
@@ -58,7 +59,13 @@ pub struct After {
     pub file: usize,
     /// What is replaced in the text of that file.
     pub splices: Vec<Splice>,
+    /// Where each file stood in what is written behind the gesture alone, and where it begins now, if more has changed: a
+    /// `use` can bring other files and another order.
+    pub moved: Goes,
 }
+
+/// Pieces of a text, each with the place where it begins in another one.
+pub type Goes = Vec<(Range<usize>, usize)>;
 
 /// What reads the pictures, films, sounds and fonts of a project.
 #[derive(Clone, Debug)]
@@ -86,6 +93,8 @@ pub struct Project {
     touch_screen: Option<TouchScreen>,
     lighting: Option<Lighting>,
     mode: Mode,
+    /// Where its files were looked for, and where more of them are.
+    around: Option<Arc<Around>>,
     /// Each file, the program first, with the line of the block in which it begins.
     files: Vec<(u32, File)>,
 }
@@ -206,6 +215,7 @@ impl Project {
             touch_screen: None,
             lighting: None,
             mode: Mode::default(),
+            around: None,
             files: Vec::new(),
         };
         let mut files: Vec<Option<File>> = files.into_iter().map(Some).collect();
@@ -261,6 +271,11 @@ impl Project {
     /// The project after a gesture that replaces these pieces of what is [written](Project::written); none where they
     /// stand in several files or in none.
     pub fn after(&self, splices: &[Splice]) -> Option<After> {
+        self.after_with(splices, None)
+    }
+
+    /// The same, where a `use` in these pieces brings these modules to the program, which may have some of them already.
+    pub fn after_with(&self, splices: &[Splice], more: Option<&[File]>) -> Option<After> {
         let first = splices.first()?.range.start;
         let own: Vec<Range<usize>> = self.places().collect();
         let file = own.partition_point(|own| own.end + BETWEEN.len() <= first);
@@ -285,11 +300,77 @@ impl Project {
             false => of.clone(),
         });
         let project = self.of(files)?;
+        let (project, moved) = match more {
+            None => (project, Vec::new()),
+            Some(more) => project.with(more)?,
+        };
         Some(After {
             project,
+            moved,
             file,
             splices,
         })
+    }
+
+    /// The project with these modules beside its own, all in the order in which the `use`s reach them, and where each of its
+    /// own stood in what is [written](Project::written) and where it stands then. None where they do not go together.
+    fn with(&self, more: &[File]) -> Option<(Project, Goes)> {
+        let others = self.files().skip(1).chain(more).cloned().collect();
+        let all = Project::new(self.program().clone(), others).ok()?;
+        let all = self.of(all.files().cloned())?;
+        let moved = self.files().zip(self.places()).map(|(file, from)| {
+            let mut there = all.files().zip(all.places());
+            let (_, to) = there.find(|(of, _)| *of == file)?;
+            Some((from, to.start))
+        });
+        let moved = moved.collect::<Option<_>>()?;
+        Some((all, moved))
+    }
+
+    /// The same project, whose files were looked for there.
+    pub(crate) fn among(self, around: Around) -> Project {
+        let around = Some(Arc::new(around));
+        Project { around, ..self }
+    }
+
+    pub(crate) fn around(&self) -> Option<&Around> {
+        self.around.as_deref()
+    }
+
+    /// The modules that a `use` would bring to it from these files that it does not have yet: of two with one name that in
+    /// the nearer place, and none where nobody can say which it is.
+    pub(crate) fn usable(&self, others: Vec<File>, shelves: Vec<Vec<Shelved>>) -> Vec<File> {
+        let own = self.files().filter_map(|of| module::in_a_file(&of.text));
+        let mut taken: HashSet<String> = own.flat_map(|of| of.names).collect();
+        let others = others.into_iter().map(|file| Shelved {
+            file,
+            problem: None,
+        });
+        let mut found = Vec::new();
+        for (k, place) in [others.collect()].into_iter().chain(shelves).enumerate() {
+            let (mut modules, mut broken) = (BTreeMap::<_, Vec<File>>::new(), Vec::new());
+            for Shelved { file, problem } in place {
+                match module::in_a_file(&file.text) {
+                    Some(InAFile {
+                        named:
+                            Named {
+                                name: Some(name), ..
+                            },
+                        is_whole: true,
+                        ..
+                    }) if problem.is_none() => modules.entry(name).or_default().push(file),
+                    Some(of) => broken.extend(of.names),
+                    None => broken.extend(said(&file.text).map(str::to_string)),
+                }
+            }
+            for (name, mut files) in modules {
+                let is_hidden = k > 0 && module::is_a_library(&name) || !taken.insert(name);
+                let file = files.pop().filter(|_| !is_hidden && files.is_empty());
+                found.extend(file.and_then(|file| one_module(file).ok()));
+            }
+            taken.extend(broken);
+        }
+        found
     }
 
     /// The project with these files instead of its own.

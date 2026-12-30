@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use fugator::edit::Change;
 use fugator::files::{put_back, rewrite};
-use fugator::project::Project;
+use fugator::project::{File, Project};
 
 /// The program that the graph shows, and the one that performs.
 #[derive(Default)]
@@ -102,10 +102,15 @@ impl Written {
     }
 
     /// Writes a gesture into the file in which it changes something, and gives what one has back with it. Where that
-    /// cannot be, all stays as it is, and the error says why.
-    pub fn changes(&mut self, change: &Change) -> Result<Before, String> {
+    /// cannot be, all stays as it is, and the error says why. These files come into the program with it, and then the change
+    /// counts in the text that has them.
+    pub fn changes(
+        &mut self,
+        change: &mut Change,
+        files: Option<&[File]>,
+    ) -> Result<Before, String> {
         let project = self.shown.as_ref().ok_or("there is no program")?;
-        let after = project.after(&change.splices);
+        let after = project.after_with(&change.splices, files);
         let after = after.ok_or("this would change several files at once")?;
         let file = project.files().nth(after.file).expect("it is one of them");
         let path = Path::new(&file.name);
@@ -116,6 +121,9 @@ impl Written {
             was,
             is: is.clone(),
         };
+        if files.is_some() {
+            change.goes_into(after.project.written().to_string(), &after.moved);
+        }
         self.last = Some((path.to_path_buf(), is));
         self.shows(after.project);
         Ok(before)
