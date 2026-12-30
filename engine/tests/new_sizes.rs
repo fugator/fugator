@@ -178,19 +178,33 @@ fn a_part_that_was_never_finite_is_that_of_the_start_value() {
     };
     for first in [first("(/ 1.0 0.0)"), first("7.0")] {
         for begins in ["(+ 3.0 p.uv.x)", "(/ (float (- p.px.x 1)) 0.0)"] {
-            for resize in ["", ":resize :nearest", ":resize :reset", ":resize art"] {
+            let mut all: Vec<[String; 2]> =
+                ["", ":resize :nearest", ":resize :reset", ":resize art"]
+                    .map(|resize| {
+                        let prev = format!("(prev w r {resize})");
+                        [format!("v {prev}"), format!("(texel {prev} p.px)")]
+                    })
+                    .into();
+            // Each texel chooses.
+            all.push([
+                "u (prev w r :resize :nearest) v (prev w r :resize :reset)".into(),
+                "(texel (prev w r :resize (if (< p.px.x 2) :nearest :reset)) p.px)".into(),
+            ]);
+            for (k, [before, inside]) in all.iter().enumerate() {
                 for size in ["(pixels 5 4)", "(pixels 1 1)", "(rel 1.0)"] {
                     let version = |[outside, inside]: [&str; 2]| {
                         format!(
                             "(let [t (+ (prev t 0) 1) art (if (= (mod t 2) 0) :reset :nearest)
                                    r (generate {size} (fn [p] {begins})) {outside}
-                                   w (generate {size} (fn [p] (+ 0.5 (texel {inside} p.px))))]
+                                   w (generate {size} (fn [p] (+ 0.5 {inside})))]
                                w)"
                         )
                     };
-                    let prev = format!("(prev w r {resize})");
-                    let outside = format!("v {prev}");
-                    let [inside, outside] = [["", &*prev], [&*outside, "v"]]
+                    let behind = match k {
+                        4 => "(if (< p.px.x 2) (texel u p.px) (texel v p.px))",
+                        _ => "(texel v p.px)",
+                    };
+                    let [inside, outside] = [["", inside], [before, behind]]
                         .map(|reads| swapped(&[first.clone(), version(reads)]));
                     assert_eq!(given(&inside), given(&outside), "{inside}");
                 }
