@@ -40,5 +40,5 @@ Ohne `:channel` hört ein `MidiIn` alle Kanäle ([[DEVICE-26]]), und ein `MidiOu
 ```python
 @rule('PLUG-18')
 def channel_not_there(facts):
-    return number_off(facts, ':channel', 16)
+    return number_off([d for d in facts.notes.get('devices', []) if d.items[0].text in ('MidiIn', 'MidiOut')], ':channel', 16)
 ```
