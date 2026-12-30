@@ -14,7 +14,8 @@ const BEGINS: &str = "(let [t (+ (prev t 0) 1) h (float t) even (= (mod t 2) 0)
     c (generate (pixels 512 512) (fn [p] (* 0.5 (float (+ p.px.x p.px.y)))))
     v (generate (pixels 512 512) (fn [p] (vec3 (float p.px.x) (float p.px.y) 7.0)))
     m (generate (pixels 512 512) (fn [p] (+ h (float p.px.x))))
-    n (* 2.0 m) f (fill (pixels 9 9) h)]";
+    n (* 2.0 m) f (fill (pixels 9 9) h)
+    w (if even v.x v.y) d (if even a b) e (if even b a)]";
 
 /// GPU-09: a kernel gives the same whether its rasters stand, some of them move, or they change places, and once the first
 /// ticks are over, only those are copied that are other ones than before, whatever else other kernels read.
@@ -46,8 +47,9 @@ fn what_stands_is_copied_once() {
         ),
         // Less than half of it stands.
         (reads(&["m", "b", "(prev m m)"]), 3),
-        // The same two in turn, for each of which a buffer stands.
+        // The same two in turn, for each of which a buffer stands, whether the body asks for the turn or not.
         (reads(&["(if even a b)", "(if even b a)"]), 0),
+        (reads(&["d", "e"]), 0),
         // Two kernels that read the same, and one that reads something else as large.
         (
             format!(
@@ -61,7 +63,7 @@ fn what_stands_is_copied_once() {
         // Of these the kernel knows only two at a time.
         (reads(&["a", "(if (< (mod t 8) 4) b c)"]), 0),
         // Another one of its numbers in each tick, from the same buffer.
-        (reads(&["(if even v.x v.y)"]), 0),
+        (reads(&["w"]), 0),
         // Beside what the CPU sends.
         (reads(&["a", "f", "b"]), 0),
         (reads(&["f", "a", "m", "c"]), 1),
