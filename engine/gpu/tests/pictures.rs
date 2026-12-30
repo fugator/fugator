@@ -283,30 +283,37 @@ fn a_large_picture_goes_up_too() {
     }
 }
 
-/// RASTER-50, GPU-09: a channel that came for one kernel does not go up again for another one that reads others with it. The
-/// card copies it to these, once.
+/// RASTER-50, GPU-09: a channel that came for one kernel does not go up again for another one, whether that reads it alone or
+/// others with it. To these the card copies it, once.
 #[test]
 fn the_channels_of_a_picture_come_together_once() {
     let film = Medium::film(SIZE, [60, 1], 100, Arc::new(EVERY));
-    let text = "(Video x :file \"a.mp4\")
-        (let [c (texture x)
-              one (generate (rel 1.0) (fn [p] (let [q (texel c p.px)] (- q.r (+ q.g (texel c.r (ivec2 p.px.y 0)))))))
+    let together = "one (generate (rel 1.0) (fn [p] (let [q (texel c p.px)] (- q.r (+ q.g (texel c.r (ivec2 p.px.y 0)))))))
               two (generate (rel 1.0) (fn [p] (let [q (texel c p.px)] (max q.b (max q.g q.a)))))
               three (generate (rel 1.0) (fn [p] (let [q (texel c p.px)] (min q.g (min q.a q.b)))))
-              four (generate (rel 1.0) (fn [p] (- (texel c.g p.px))))]
-          (+ one two three four))";
+              four (generate (rel 1.0) (fn [p] (- (texel c.g p.px))))";
+    let apart = "one (generate (rel 1.0) (fn [p] (let [q (texel c p.px)] q.r)))
+              two (generate (rel 1.0) (fn [p] (let [q (texel c p.px)] q.b)))
+              three (generate (rel 1.0) (fn [p] (let [q (texel c p.px)] (- q.g))))
+              four (generate (rel 1.0) (fn [p] (let [q (texel c p.px)] (* 0.5 q.a))))";
     let channel = u64::from(SIZE[0] * SIZE[1] * 2);
-    let without = played(text, film.clone(), None);
-    for mut gpu in gpus() {
-        let begun = gpu.travelled().up;
-        let with = played(text, film.clone(), Some(&mut gpu));
-        assert!(with == without);
-        let pictures = with.len() as u64;
-        let up = gpu.travelled().up - begun;
-        assert_eq!(up / channel, 4 * pictures, "{up} bytes go up");
-        // Red and green come first.
-        let copied = gpu.copied();
-        assert_eq!(copied / (2 * channel), pictures, "{copied} bytes copied");
+    // Of the first ones red and green come before the others.
+    for (kernels, copies) in [(together, 1), (apart, 0)] {
+        let text = format!(
+            "(Video x :file \"a.mp4\")
+             (let [c (texture x) {kernels}] (+ one two three four))"
+        );
+        let without = played(&text, film.clone(), None);
+        for mut gpu in gpus() {
+            let begun = gpu.travelled().up;
+            let with = played(&text, film.clone(), Some(&mut gpu));
+            assert!(with == without, "{text}");
+            let pictures = with.len() as u64;
+            let up = gpu.travelled().up - begun;
+            assert_eq!(up / channel, 4 * pictures, "{text}: {up} bytes go up");
+            let copied = gpu.copied();
+            assert_eq!(copied, copies * 2 * channel * pictures, "{text}");
+        }
     }
 }
 

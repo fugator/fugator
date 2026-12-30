@@ -334,7 +334,8 @@ fn only_what_the_cpu_needs_travels() {
 #[test]
 fn a_number_that_is_not_finite_stops_nothing_and_stays_there() {
     let raster = "(generate (rel 1.0) (fn [p] (/ 1.0 (- h (float p.px.x)))))";
-    // How many rasters of one number for each texel come back.
+    let color = "(generate (rel 1.0) (fn [p] (rgba p.uv.x 0.25 0.5 (/ 1.0 (- h (float p.px.x))))))";
+    // How many words for each texel come back: one for a number, and one for two channels of a colour.
     let bodies = [
         (format!("(size-of {raster})"), 0),
         (format!("(let [s {raster}] (count [s s]))"), 0),
@@ -352,6 +353,11 @@ fn a_number_that_is_not_finite_stops_nothing_and_stays_there() {
             format!("(let [r {raster} s (+ (* 0.5 (prev s r)) r)] s)"),
             1,
         ),
+        (
+            format!("(let [c {color} s (+ (* 0.5 (prev s c)) c)] (size-of s))"),
+            0,
+        ),
+        (format!("(let [c {color} s (+ (* 0.5 (prev s c)) c)] s)"), 2),
     ];
     let ticks = 7;
     for (body, back) in bodies {
