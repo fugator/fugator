@@ -34,6 +34,20 @@ Eine Zahl ohne Punkt ist hier eine `Float` ([[NUM-08]]), auch über einen Namen 
 (finite 1 0)
 ```
 
+Auch dort, wo ein Loch oder erst ein Aufruf sagt, was `x` ist ([[FIND-17]]):
+
+```fuga clean value=_ unfinished=1
+(finite _ 0)
+```
+
+```fuga finding=E-TYP-09@1 unfinished=1
+(finite _ true)
+```
+
+```fuga clean value=1.0
+(let [f (fn [x] (finite x 0))] (f 1.0))
+```
+
 ```fuga finding=E-TYP-09@1
 (finite 1.0 true)
 ```
@@ -116,6 +130,11 @@ def of_floats(typ):
     return typ == FLOAT or isinstance(typ, Con) and COMPONENTWISE.get(typ.name, (None,))[0] == FLOAT
 
 
+def open_number(typ):
+    """A number without a point whose type nothing has fixed: it becomes a Float where one stands beside it (NUM-08)."""
+    return isinstance(typ, Var) and typ.number
+
+
 def type_of_floats(head, a, node, t):
     """The type of x, once it is known."""
     typ = seen(a, t)
@@ -138,7 +157,7 @@ def type_finite(node, t):
     def typed(args):
         x, instead = args
         return type_of_floats('finite', x, node, t) if alike(args, node, t) else ANY
-    return library_typed('finite', node, t, 2, 2, lambda args: waiting_type(node, t, args, lambda: typed(args), lambda k, typ: of_floats(typ)))
+    return library_typed('finite', node, t, 2, 2, lambda args: waiting_type(node, t, args, lambda: typed(args), lambda k, typ: of_floats(typ) or open_number(typ)))
 
 
 for name in ('is-nan', 'finite?', 'finite'):              # over rasters texel by texel, like the names of LIB-59

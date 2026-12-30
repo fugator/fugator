@@ -22,12 +22,13 @@ on:
       - 'engine/package/**'
       - 'engine/window/**'
       - 'engine/media/**'
+      - 'docs/texts/**'
       - 'engine/src/command.rs'     # what trial.py reads from the commands
       - 'engine/src/line.rs'
       - '.github/workflows/engine-package.yml'
   push:
     branches: [main]
-    paths: ['engine/**', '.github/workflows/engine-package.yml']
+    paths: ['engine/**', 'docs/texts/**', '.github/workflows/engine-package.yml']
   workflow_dispatch:
 
 concurrency:

@@ -146,14 +146,14 @@ Ebenso durch eine Methode und durch einen `fn`; kommen mehrere Instanzen in Frag
 
 Auch wenn der `fn` sein eigenes Ergebnis bekommt:
 
-```fuga clean value=2x1[0.5;0.5],2x1[0.375;0.375]
+```fuga finding=W-HINWEIS-39@2 value=2x1[0.5;0.5],2x1[0.375;0.375]
 (let [r (fill (pixels 2 1) 1.0)
       f (fn [a] (* 0.5 a))
       z (+ (f (f (prev z r))) (f (f r)))]
   z)
 ```
 
-```fuga finding=W-HINWEIS-30@3 value=_,_
+```fuga finding=W-HINWEIS-39@2,W-HINWEIS-30@3 value=_,_
 (let [r (fill (pixels 2 1) 1.0)
       f (fn [a] (* 0.5 a))
       z (+ (f (f (prev z r))) (f (f (fill (pixels 1 1) 1.0))))]
@@ -517,14 +517,14 @@ Das gilt auch hinter einem Aufruf und hinter einem Blick zurück:
 
 Ein Bild von außen und eine Kamera behalten ihre Größe, und eine Rückkopplung darüber ist kein Grund für einen Hinweis; zwei Bilder können verschieden groß sein:
 
-```fuga clean ticks=1 size=1x1
+```fuga finding=W-HINWEIS-39@3 ticks=1 size=1x1
 (Image bild :file "a.png")
 (let [t (texture bild)
       z (+ (* 0.9 (prev z t)) (* 0.1 t))]
   (output main z))
 ```
 
-```fuga clean ticks=1
+```fuga finding=W-HINWEIS-39@3 ticks=1
 (Camera kamera :size [1 1])
 (let [t (port kamera image)
       z (+ (* 0.9 (prev z t)) (* 0.1 t))]
@@ -539,7 +539,7 @@ Ein Bild von außen und eine Kamera behalten ihre Größe, und eine Rückkopplun
 
 Eine Island kann dagegen im nächsten Tick ein anderes Raster senden:
 
-```fuga finding=W-HINWEIS-30@4 open=island-rasters
+```fuga finding=W-HINWEIS-30@4,W-HINWEIS-39@4 open=island-rasters
 (defisland a :tick 60 :out [(r (Texture Float) :init (fill (pixels 1 1) 0.0))]
   (send (fill (pixels 1 1) 1.0) -> r))
 (let [t (port a r)
@@ -657,6 +657,154 @@ Steht ein Loch in der Größe oder statt des Operators, der sie rechnet, zeigt d
 (let [r (fill (pixels 1 1) 1.0)
       s (if (> 1 2) (fill (pixels _ 1) 1.0) (fill (pixels 2 1) 1.0))]
   (send (+ r s) -> p))
+```
+
+Ebenso, wo erst das Loch sagt, worauf ein `prev` zurückblickt, welche Instanz ein Aufruf nimmt oder ob zwei Zweige gleich groß sind:
+
+```fuga clean value=(),_ effects=1x1[2.0]->p,- unfinished=3
+(let [t (+ (prev t 1) 1)
+      r (fill (pixels (prev t 1) 1) 1.0)
+      s (fill (pixels (prev _ 1) 1) 1.0)]
+  (send (+ r s) -> p))
+```
+
+```fuga finding=W-HINWEIS-30@4 value=_ unfinished=3
+(let [t (+ (prev t 1) 1)
+      r (fill (pixels (prev t 1) 1) 1.0)
+      s (fill (pixels (prev _ 2) 1) 1.0)]
+  (send (+ r s) -> p))
+```
+
+Was auf eine Zahl im Text zurückblickt oder auf anderes, was dort fest steht, bleibt gleich. Hier kann im Loch `n` stehen, im dritten Programm kein solcher Name:
+
+```fuga clean value=2x1[2.0;2.0],2x1[3.0;3.0] unfinished=2
+(let [n 3
+      k (prev _ 2)
+      z (+ (prev z (fill (pixels k 1) 1.0)) (fill (pixels k 1) 1.0))]
+  z)
+```
+
+```fuga clean value=1x1[2.0],1x1[3.0] unfinished=2
+(let [n true
+      k (if (prev _ true) 1 2)
+      z (+ (prev z (fill (pixels k 1) 1.0)) (fill (pixels k 1) 1.0))]
+  z)
+```
+
+```fuga finding=W-HINWEIS-30@2 value=2x1[2.0;2.0],2x1[3.0;3.0] unfinished=1
+(let [k (prev _ 2)
+      z (+ (prev z (fill (pixels k 1) 1.0)) (fill (pixels k 1) 1.0))]
+  z)
+```
+
+```fuga clean value=_ unfinished=5
+(definterface Reicht [t]
+  (reicht [(x t) (r (Texture Float))] -> (Texture Float)))
+(instance Reicht Int (reicht [x r] r))
+(let [r (fill (pixels 2 1) 1.0)
+      z (+ (prev z r) (reicht _ r))]
+  z)
+```
+
+Auch ein Feld kann im Loch stehen, aber kein `t` aus einem anderen `let`:
+
+```fuga clean value=(),_ effects=1x1[2.0]->q,- unfinished=3
+(defrecord P (n Int) (m Int))
+(let [p (P :n (+ (prev p.n 1) 1) :m 2)]
+  (send (+ (fill (pixels (prev p.n 1) 1) 1.0) (fill (pixels (prev _ 1) 1) 1.0)) -> q))
+```
+
+```fuga finding=W-HINWEIS-30@1 value=(),_ effects=1x1[2.0]->p,- unfinished=2
+(send (+ (let [t (+ (prev t 0) 1)] (fill (pixels t 1) 1.0))
+         (let [t (+ (prev _ 0) 1)] (fill (pixels t 1) 1.0))) -> p)
+```
+
+In einem Zweig kann wieder ein `if` stehen. Unten passt keine Größe zu der anderen, was auch in den Löchern steht:
+
+```fuga finding=W-HINWEIS-30@2 effects=-,-
+(let [c true d false r (fn [n] (fill (pixels n 1) 1.0))]
+  (send (+ (if c (if d (r 2) (r 2)) (r 3))
+           (if c (r 5) (r 3))) -> q))
+```
+
+```fuga finding=W-HINWEIS-30@2 effects=-,- unfinished=2,2
+(let [c true]
+  (send (+ (if c (fill (pixels 2 _) 1.0) (fill (pixels _ 3) 1.0))
+           (fill (pixels 5 3) 1.0)) -> q))
+```
+
+```fuga clean effects=-,- unfinished=2,2
+(let [c true]
+  (send (+ (if c (fill (pixels 2 _) 1.0) (fill (pixels _ 3) 1.0))
+           (fill (pixels 2 3) 1.0)) -> q))
+```
+
+Hier sagt jede Instanz eine Größe, und keine ist die von `r`; im zweiten Programm ist es die für `Float`:
+
+```fuga finding=W-HINWEIS-30@7 value=_ unfinished=7
+(definterface Malt [t]
+  (mal [(x t) (r (Texture Float))] -> (Texture Float)))
+(instance Malt Int (mal [x r] r))
+(instance Malt Float (mal [x r] (* x r)))
+(let [r (fill (pixels 2 1) 1.0)
+      s (fill (pixels 3 1) 1.0)
+      z (+ (prev z r) (mal _ s))]
+  z)
+```
+
+```fuga clean value=_ unfinished=7
+(definterface Malt [t]
+  (mal [(x t) (r (Texture Float))] -> (Texture Float)))
+(instance Malt Int (mal [x r] r))
+(instance Malt Float (mal [x r] (fill (pixels 2 1) x)))
+(let [r (fill (pixels 2 1) 1.0)
+      s (fill (pixels 3 1) 1.0)
+      z (+ (prev z r) (mal _ s))]
+  z)
+```
+
+```fuga clean value=_ unfinished=2
+(let [c true
+      a (if c _ (fill (pixels 1 1) 1.0))
+      b (if c (fill (pixels 2 1) 1.0) (fill (pixels 1 1) 1.0))]
+  (send (+ a b) -> p))
+```
+
+```fuga clean value=_ unfinished=2
+(let [c true
+      a (if c _ (fill (pixels 1 1) 1.0))
+      b (fill (pixels 1 1) 1.0)]
+  (send (+ a b) -> p))
+```
+
+```fuga finding=W-HINWEIS-30@4 value=_ unfinished=2
+(let [c true
+      a (if c _ (fill (pixels 1 1) 1.0))
+      b (if c (fill (pixels 2 1) 1.0) (fill (pixels 3 1) 1.0))]
+  (send (+ a b) -> p))
+```
+
+```fuga clean value=_ unfinished=2
+(let [c true
+      r (if c _ (fill (pixels 1 1) 1.0))
+      z (+ (prev z r) (fill (pixels 1 1) 1.0))]
+  z)
+```
+
+```fuga clean value=() effects=1x1[2.0]->p unfinished=3
+(let [c true d false
+      x (fill (pixels 1 1) 1.0)
+      a (if c (if d _ x) x)
+      b (if c (if d (fill (pixels 2 1) 1.0) x) x)]
+  (send (+ a b) -> p))
+```
+
+```fuga finding=W-HINWEIS-30@5 value=() effects=1x1[2.0]->p unfinished=3
+(let [c true d false
+      x (fill (pixels 1 1) 1.0)
+      a (if c (if d _ x) x)
+      b (if d (fill (pixels 2 1) 1.0) x)]
+  (send (+ a b) -> p))
 ```
 
 Auch in einem `fn` kann es an der Größe scheitern, und dann fehlt der Wert dem, der ihn aufruft:
@@ -957,6 +1105,209 @@ Ein `smooth` hält, was es mischt ([[STATE-24]]); scheitert das Mischen, bekommt
 ```fuga clean value=1
 (instance Lerp Int (lerp [a b t] (first! [a])))
 (lerp 1 2 0.5)
+```
+
+Die zweite von zwei Islands desselben Namens hat ihre Ports wie die erste:
+
+```fuga finding=E-NAME-02@2,W-HINWEIS-30@2
+(defisland a :tick 60 :out [(n Int :init 0)] (send 1 -> n))
+(defisland a :tick 60 :out [(n Int :init (at! [1] 0))] (send 1 -> n))
+1
+```
+
+Welche Methode `doppelt` meint und welches `L`, zeigt erst die Reparatur ([[TYPE-33]]). Was dann scheitern kann und wie groß `a` ist, weiß noch niemand:
+
+```fuga finding=E-NAME-02@2
+(definterface Doppelt [t] (doppelt [(x t)] -> t))
+(definterface Zweifach [t] (doppelt [(x t)] -> Int))
+(send (doppelt (at! [1 2] 1)) -> e)
+```
+
+```fuga finding=E-NAME-02@2
+(defrecord L (n Int))
+(defenum L (A) (B))
+(let [l (L :n 1)
+      a (fill (pixels l.n 1) 1.0)
+      s (+ (prev s a) a)]
+  s)
+```
+
+```fuga finding=E-NAME-02@2
+(defop breite [] -> Int 1)
+(defop breite [] -> Int 2)
+(send (+ (fill (pixels (breite) 1) 1.0) (fill (pixels 2 1) 1.0)) -> r)
+```
+
+Zwei Größen, in denen der Name nicht steht, zeigt der Text wie sonst:
+
+```fuga finding=E-NAME-02@2,W-HINWEIS-30@5
+(defop breite [] -> Int 1)
+(defop breite [] -> Int 2)
+(let [i (+ (prev i 0) 1)]
+  (send (breite) -> b)
+  (send (+ (fill (pixels i 1) 1.0) (fill (pixels 2 1) 1.0)) -> r))
+```
+
+Ruft noch niemand den Operator, zeigt der Text nicht, wie groß `src` ist:
+
+```fuga finding=W-HINWEIS-30@2 value=1
+(defop nachleuchten [(src (Texture Float))] -> (Texture Float)
+  (let [x (max src (* 0.5 (prev x (fill (size-of src) 0.0))))]
+    x))
+1
+```
+
+In einem Loch kann ein Aufruf stehen, der es zeigt ([[FIND-17]]), aber nicht in einem, das im Operator selbst steht:
+
+```fuga clean value=_ unfinished=4
+(defop nachleuchten [(src (Texture Float))] -> (Texture Float)
+  (let [x (max src (* 0.5 (prev x (fill (size-of src) 0.0))))]
+    x))
+_
+```
+
+```fuga finding=W-HINWEIS-30@2 value=1 unfinished=3
+(defop nachleuchten [(src (Texture Float))] -> (Texture Float)
+  (let [x (max src (* 0.5 (prev x (fill (size-of src) 0.0))))]
+    (+ x _)))
+1
+```
+
+Ein Aufruf im Loch gibt für `n` eine Zahl. Um 1 größer ist eine andere, auch wenn sie erst ein zweiter Operator weitergibt:
+
+```fuga finding=W-HINWEIS-30@2 value=_ unfinished=3
+(defop spur [(n Int)] -> (Texture Float)
+  (let [x (max (fill (pixels n 1) 1.0) (prev x (fill (pixels (+ n 1) 1) 2.0)))] x))
+_
+```
+
+```fuga clean value=_ unfinished=3
+(defop spur [(a Int) (b Int)] -> (Texture Float)
+  (let [x (max (fill (pixels a 1) 1.0) (prev x (fill (pixels b 1) 2.0)))] x))
+_
+```
+
+```fuga finding=W-HINWEIS-30@2 value=_ unfinished=4
+(defop spur [(a Int) (b Int)] -> (Texture Float)
+  (let [x (max (fill (pixels a 1) 1.0) (prev x (fill (pixels b 1) 2.0)))] x))
+(defop breiter [(n Int)] -> (Texture Float) (spur n (+ n 1)))
+_
+```
+
+```fuga clean value=_ unfinished=4
+(defop spur [(a Int) (b Int)] -> (Texture Float)
+  (let [x (max (fill (pixels a 1) 1.0) (prev x (fill (pixels b 1) 2.0)))] x))
+(defop gleich [(n Int)] -> (Texture Float) (spur n n))
+_
+```
+
+Kein Aufruf gibt `src` die Größe, die der Operator selbst zählt, und wo eine Zahl im Text stehen muss, steht kein Aufruf ([[HOLE-05]]):
+
+```fuga finding=W-HINWEIS-30@3 value=_ unfinished=5
+(defop wachsen [(src (Texture Float))] -> (Texture Float)
+  (let [n (+ (prev n 1) 1)
+        x (max (fill (pixels n 1) 1.0) (prev x src))]
+    x))
+_
+```
+
+```fuga finding=W-HINWEIS-30@2 value=1 unfinished=4
+(defop nachleuchten [(src (Texture Float))] -> (Texture Float)
+  (let [x (max src (* 0.5 (prev x (fill (size-of src) 0.0))))]
+    x))
+(let [xs (history 1 :depth _)] 1)
+```
+
+Geht eine Funktion dorthin, wo der Prüfer ihr nicht folgt, ändert ein Loch daneben nichts:
+
+```fuga finding=W-HINWEIS-30@4 value=_ unfinished=6
+(defop je [(g (Fn [(Texture Float) (Texture Float)] (Texture Float)))]
+  -> (Texture Float)
+  (g (fill (pixels 2 1) 1.0) (fill (pixels 3 1) 2.0)))
+(let [f (fn [a b] (+ a b))]
+  (send (je f) -> p)
+  _)
+```
+
+Legt erst das Loch fest, welche Methode läuft, steht der Hinweis nur, wo jede scheitert:
+
+```fuga clean value=_ unfinished=4
+(definterface Teilt [t] (teile [(x t)] -> Int))
+(instance Teilt Int (teile [x] x))
+(instance Teilt String (teile [x] (raise "kein Teil")))
+(send (teile _) -> p)
+```
+
+```fuga finding=W-HINWEIS-30@4 value=_ unfinished=4
+(definterface Teilt [t] (teile [(x t)] -> Int))
+(instance Teilt Int (teile [x] (raise "eine Zahl")))
+(instance Teilt String (teile [x] (raise "kein Teil")))
+(send (teile _) -> p)
+```
+
+```fuga clean value=_ unfinished=4
+(definterface Teilt [t] (teile [(x t)] -> Int))
+(instance Teilt Int (teile [x] x))
+(instance Teilt String (teile [x] (raise "kein Teil")))
+(let [z teile] (send (z _) -> p))
+```
+
+Zahlen mischt die Bibliothek selbst:
+
+```fuga clean value=_ unfinished=3,3
+(defrecord V (x Float))
+(instance Lerp V (lerp [a b t] (raise "nie")))
+(send (mix _ _ 0.5) -> p)
+```
+
+```fuga finding=W-HINWEIS-30@3 value=_ unfinished=3
+(defrecord V (x Float))
+(instance Lerp V (lerp [a b t] (raise "immer")))
+(send (mix (V :x 1.0) _ 0.5) -> p)
+```
+
+Hängt eine Kette von Bildern an einem Schalter und beginnt mit einem Loch, sagt der Prüfer so schnell etwas dazu wie sonst:
+
+```fuga clean value=_ unfinished=2
+(let [an true
+      a (if an _ (fill (pixels 1 1) 1.0))
+      b (if an (* a 0.5) a)
+      c (if an (* b 0.5) b)
+      d (if an (* c 0.5) c)
+      e (if an (* d 0.5) d)
+      f (if an (* e 0.5) e)
+      g (if an (* f 0.5) f)
+      h (if an (* g 0.5) g)]
+  (send (+ h (fill (pixels 1 1) 1.0)) -> p))
+```
+
+Welches `nachleuchten` ein Aufruf meint, zeigt erst die Reparatur ([[TYPE-33]]):
+
+```fuga finding=E-NAME-02@4 size=2x1
+(defop nachleuchten [(src (Texture Float))] -> (Texture Float)
+  (let [x (max src (* 0.5 (prev x (fill (size-of src) 0.0))))]
+    x))
+(defop nachleuchten [] -> Int 1)
+(nachleuchten (fill (rel 1.0) 1.0))
+```
+
+Zeigt der einzige Aufruf zwei Größen, die nicht gleich sind, bleibt der Hinweis bei jeder Reparatur, die dieses `nl` behält:
+
+```fuga finding=W-HINWEIS-30@2,E-NAME-02@3
+(defop nl [(a (Texture Float)) (b (Texture Float))] -> (Texture Float)
+  (let [x (max a (prev x b))] x))
+(defop nl [] -> Int 1)
+(nl (fill (pixels 3 1) 1.0) (fill (pixels 2 1) 1.0))
+```
+
+Ebenso zeigt erst die Reparatur, ob ein Aufruf eine Methode meint. Ihr `prev` ist dort in jedem Fall ein Fehler ([[PURE-22]]):
+
+```fuga finding=E-FREI-01@3,E-NAME-02@4
+(definterface N [t] (nl [(r t)] -> (Texture Float)))
+(defrecord R (t (Texture Float)))
+(instance N R (nl [r] (let [x (max r.t (prev x (fill (size-of r.t) 0.0)))] x)))
+(defop nl [] -> Int 1)
+(nl (R :t (fill (pixels 3 1) 1.0)))
 ```
 
 ## Modell

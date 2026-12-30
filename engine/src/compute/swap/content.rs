@@ -6,14 +6,12 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use super::alike::STRUCTURE;
-use super::code::View;
-use super::fleeting::{Firm, Light, Lying, Of};
+use super::fleeting::{Light, Lying, Of};
 use super::structure::Sure;
 use super::{GPU_STATE, Key, NEW, NO_CALL, OLD, Pair, Side, Swap, has_a_cell};
 use crate::compute::cells::Cells;
 use crate::compute::instances::TOP;
 use crate::compute::kernel::NO_KERNEL;
-use crate::part::FAULT;
 use crate::scope::Role;
 
 /// Says that the content of a cell leads into a `for-each` that has the same elements in other lanes than the one around
@@ -49,8 +47,8 @@ impl Written {
 }
 
 /// The expression of a cell as its content counts: its code with a gap for each literal and one word for its own name,
-/// by the rules and to the model, and the literals.
-type Seen = ([u32; 2], Rc<[usize]>);
+/// and the literals.
+type Seen = (u32, Rc<[usize]>);
 
 /// The `for-each` in whose elements this node stands and the steps of sequences in which it does, from outside in.
 pub(super) fn stands_in(side: Side<'_>, node: usize) -> Vec<(usize, Into)> {
@@ -79,7 +77,6 @@ impl Swap<'_, '_> {
     /// The cells that the text of the island holds.
     fn written_cells(&mut self, side: usize) -> Result<Vec<Written>, &'static str> {
         let bodies = self.bodies_run(side)?;
-        let of_holes = self.reading.of_holes;
         let version = &self.versions[side];
         let scoped = version.side.scoped;
         let mut bound: Vec<(usize, usize)> = (version.cells.iter())
@@ -97,7 +94,7 @@ impl Swap<'_, '_> {
                 binding: Some(k),
                 expression: scoped.bindings[k].expression,
             }));
-            let forms = nodes.filter(|&node| has_a_cell(&scoped.roles[node], of_holes));
+            let forms = nodes.filter(|&node| has_a_cell(&scoped.roles[node]));
             out.extend(forms.map(|expression| Written {
                 calls,
                 binding: None,
@@ -123,42 +120,30 @@ impl Swap<'_, '_> {
     /// a value (SWAP-61).
     fn are_alike(&self, sides: [usize; 2], seen: [&Seen; 2]) -> Result<bool, &'static str> {
         let [(old, xs), (new, ys)] = seen;
-        let literals = || xs.iter().zip(ys.iter()).map(|(&x, &y)| [x, y]);
-        let alike = [View::Rules, View::Model].map(|view| {
-            let mut out = Ok(old[view as usize] == new[view as usize]);
-            if out == Ok(true) {
-                for literals in literals() {
-                    match self.are_one(sides, literals, view) {
-                        // One that differs for sure settles it, before one of which it is not told.
-                        Ok(false) => return Ok(false),
-                        Ok(true) => {}
-                        Err(reason) => out = Err(reason),
-                    }
-                }
-            }
-            out
-        });
-        match alike {
-            [by_the_rules, to_the_model] if by_the_rules == to_the_model => by_the_rules,
-            [_, Err(reason)] => Err(reason),
-            _ => Err(FAULT),
+        if old != new {
+            return Ok(false);
         }
+        let mut out = Ok(true);
+        for (&x, &y) in xs.iter().zip(ys.iter()) {
+            match self.are_one(sides, [x, y]) {
+                // One that differs for sure settles it, before one of which it is not told.
+                Ok(false) => return Ok(false),
+                Ok(true) => {}
+                Err(reason) => out = Err(reason),
+            }
+        }
+        out
     }
 
     /// Whether these literals, at the same place of two expressions, count as one: only one of a value may be another.
-    fn are_one(
-        &self,
-        sides: [usize; 2],
-        literals: [usize; 2],
-        view: View,
-    ) -> Result<bool, &'static str> {
+    fn are_one(&self, sides: [usize; 2], literals: [usize; 2]) -> Result<bool, &'static str> {
         let versions = sides.map(|side| &self.versions[side]);
         let whole = [0, 1].map(|k| versions[k].code.whole[literals[k]]);
         if whole[0] == whole[1] {
             return Ok(true);
         }
         let sure = [0, 1].map(|k| versions[k].structure()[literals[k]]);
-        let types = [0, 1].map(|k| versions[k].side.type_of_a_literal(literals[k], view));
+        let types = [0, 1].map(|k| versions[k].side.type_of_a_literal(literals[k]));
         if sure.contains(&Sure::Structure) || types[0] != types[1] {
             return Ok(false);
         }
@@ -232,11 +217,11 @@ impl Swap<'_, '_> {
                 }
             }
             if let ([_], &[there]) = (&same[OLD][..], &same[NEW][..]) {
-                match light.firm {
-                    // To the model it is none that goes by its content, or by the rules it is none.
-                    Firm::Disputed => return Err(FAULT),
-                    _ => self.goes_to(light, there)?,
+                // To the model it is none that goes by its content, or by the rules it is none.
+                if let Some(reason) = light.firm.stops() {
+                    return Err(reason);
                 }
+                self.goes_to(light, there)?;
             }
         }
         Ok(())
@@ -373,8 +358,6 @@ impl Swap<'_, '_> {
         if self.to.has_elements(instance, elements) {
             return Ok(instance);
         }
-        let keys = elements.iter().flatten().map(|element| &element.key);
-        self.keeps_keys(keys)?;
         let (_, call) = self.way_to(old);
         let is_untold =
             from.are_untold(old) && (self.to.has_any(instance) || self.reads_elements(call, new.1));

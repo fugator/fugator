@@ -11,7 +11,7 @@ use super::{Walk, over, put};
 use crate::column::{Column, Data, Mask};
 use crate::island::SECOND;
 use crate::op::Op;
-use crate::time::{self, LONG, Moment, Timed};
+use crate::time::{self, Moment, Timed};
 
 impl Walk<'_, '_, '_> {
     /// The innermost `every-when` in whose body a node stands, with its instance: in its own code
@@ -57,7 +57,7 @@ impl Walk<'_, '_, '_> {
         let data = match moment {
             Moment::Now => Data::ShowTime(vec![self.turn.clock.time(self.turn.k); active.len()]),
             Moment::WallClock => self.wall_clock(self.tree.fields(id), &active)?,
-            _ => of_a_length(moment, &self.length(instance, id), &active)?,
+            _ => of_a_length(moment, &self.length(instance, id), &active),
         };
         Ok(Column::new(data, active))
     }
@@ -77,7 +77,7 @@ impl Walk<'_, '_, '_> {
         match moment {
             Moment::Now => Ok(Data::ShowTime(vec![self.turn.clock.time(self.turn.k)])),
             Moment::WallClock => self.wall_clock(self.tree.fields(node), &[true]),
-            _ => of_a_length(moment, &[length()], &[true]),
+            _ => Ok(of_a_length(moment, &[length()], &[true])),
         }
     }
 
@@ -89,20 +89,20 @@ impl Walk<'_, '_, '_> {
 }
 
 /// `tick-dt` or `tick-rate` where a tick has these lengths.
-fn of_a_length(moment: Moment, length: &[i128], active: &[bool]) -> Result<Data, &'static str> {
+fn of_a_length(moment: Moment, length: &[i128], active: &[bool]) -> Data {
     // A lane that does not compute has a value of no meaning.
     let lanes = length.iter().zip(active);
     let of = lanes.map(|(&length, &active)| if active { length } else { SECOND });
-    Ok(match moment {
+    match moment {
         Moment::TickRate => {
             let rates = of.map(time::rate);
             Data::Float(rates.collect())
         }
         _ => {
-            let lengths = of.map(|length| i64::try_from(length).map_err(|_| LONG));
-            Data::Duration(lengths.collect::<Result<_, _>>()?)
+            // TIME-49.
+            Data::Duration(of.map(time::bounded).collect())
         }
-    })
+    }
 }
 
 /// What `seconds` or `cycle` gives for these arguments.

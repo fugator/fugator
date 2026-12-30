@@ -28,6 +28,13 @@ impl Plane {
     fn above(&self, view: &View) -> f32 {
         vector::dot(self.normal, vector::minus(self.at, view.eye))
     }
+
+    /// What a device needs to compute [`Plane::depth`]: that, the normal, and the square of its length.
+    pub(super) fn numbers(&self, view: &View) -> [f32; 5] {
+        let [x, y, z] = self.normal;
+        let square = vector::dot(self.normal, self.normal);
+        [self.above(view), x, y, z, square]
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -57,12 +64,9 @@ impl Triangle {
         }
     }
 
-    /// What a device needs to compute [`Triangle::shares`] and [`Plane::depth`]: how far the plane lies before the eye, by
-    /// its normal, the normal, the square of its length and the corners.
+    /// What a device needs to compute [`Triangle::shares`]: the numbers of the plane and the corners.
     pub(super) fn numbers(&self, view: &View) -> Vec<f32> {
-        let normal = self.plane.normal;
-        let both = [self.plane.above(view), vector::dot(normal, normal)];
-        [&both[..1], &normal, &both[1..], self.corners.as_flattened()].concat()
+        [&self.plane.numbers(view), self.corners.as_flattened()].concat()
     }
 
     /// The share of each corner in the value of a texel, where the ray through its middle meets the plane:

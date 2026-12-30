@@ -5,6 +5,7 @@ use std::ops::Range;
 
 use super::edge::Polygon;
 use super::outline::Region;
+use super::paint::{covered, shared};
 use super::triangle::{Plane, cut};
 use super::vector::V3;
 use super::view::Rays;
@@ -29,6 +30,46 @@ impl Letters {
             plane: Plane::through(plane),
             seen,
         }
+    }
+
+    /// The columns and those of these rows in which all signs of the text lie.
+    pub(super) fn reach(&self, rays: &Rays, rows: &Range<usize>) -> [Range<usize>; 2] {
+        let here = self.seen.iter().map(|seen| {
+            let [columns, down] = seen.reach(rays);
+            [columns, shared(&down, rows)]
+        });
+        let here = here.filter(|sides| sides.iter().all(|side| !side.is_empty()));
+        let both = |a: Range<usize>, b: Range<usize>| a.start.min(b.start)..a.end.max(b.end);
+        let all = here.reduce(|[a, b], [c, d]| [both(a, c), both(b, d)]);
+        all.unwrap_or([0..0, 0..0])
+    }
+
+    /// Those of the wanted probes that some sign covers, for each texel of these columns and rows, row by row.
+    pub(super) fn cover(
+        &self,
+        rays: &Rays,
+        [across, down]: [&Range<usize>; 2],
+        wanted: u32,
+    ) -> Vec<u32> {
+        let mut there = vec![0; across.len() * down.len()];
+        for seen in &self.seen {
+            let seen = match seen {
+                Seen::Box(seen) => seen,
+                Seen::Picture(seen) => {
+                    seen.cover(rays, [across, down], wanted, &mut there);
+                    continue;
+                }
+            };
+            let [columns, rows] = seen.reach(rays);
+            for row in shared(&rows, down) {
+                for column in columns.clone() {
+                    let place = (row - down.start) * across.len() + column - across.start;
+                    let probes = &mut there[place];
+                    *probes |= covered(seen, rays, [column, row], wanted & !*probes);
+                }
+            }
+        }
+        there
     }
 }
 

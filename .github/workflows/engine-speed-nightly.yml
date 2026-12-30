@@ -1,0 +1,131 @@
+# What the engine needs for the programs of engine/benches/programs/, counted every night at 03:00 UTC on main and by
+# hand (ADR-0194): has it become slower? The work is done by engine/speed/run.py; engine/speed/README.md says how, also
+# for a run at home. No pull request waits for this run.
+#
+# Where a program needs more than a tenth more than in the best run of the last thirty days, the run keeps one issue up
+# to date, "engine speed: n programs slower on main at <commit>" (kind:engine). A slower engine does not fail the run; it
+# fails only where it could not count, and then the issue stays as it is. A night when engine/ and this file read the
+# same as at the last run that came to its end does not count again; a run by hand always does.
+name: engine speed nightly
+
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: engine-speed-nightly
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  count:
+    if: github.ref == 'refs/heads/main'      # the issue speaks of main
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    outputs:
+      same: ${{ steps.since.outputs.same }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: since
+        name: Ask for the last run that came to its end, and whether the engine changed since
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          # Only a run that came to its end leaves this artifact. A pull request from a fork could bring one of that name
+          # from a branch it calls main, so the repository counts too.
+          last=$(gh api "repos/$REPO/actions/artifacts?name=engine-speed&per_page=100" \
+            --jq '[.artifacts[] | select((.expired | not) and .workflow_run.head_branch == "main" and .workflow_run.head_repository_id == .workflow_run.repository_id)] | sort_by(.created_at) | last // empty | "\(.workflow_run.id):\(.workflow_run.head_sha)"')
+          echo "The last run that came to its end: ${last:-none}" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "last=${last%%:*}" >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_EVENT_NAME" = schedule ] && [ -n "$last" ] && git cat-file -e "${last##*:}^{commit}" &&
+            git diff --quiet "${last##*:}" HEAD -- engine .github/workflows/engine-speed-nightly.yml; then
+            echo "The engine is the same as then, so nothing is counted." | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "same=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.since.outputs.same != 'true' && steps.since.outputs.last != ''
+        uses: actions/download-artifact@v8
+        with:
+          name: engine-speed
+          run-id: ${{ steps.since.outputs.last }}
+          github-token: ${{ github.token }}
+      - if: steps.since.outputs.same != 'true'
+        name: Install Valgrind and the Rust of engine/rust-toolchain.toml, and build the engine
+        working-directory: engine
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq valgrind
+          rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
+          cargo build --release --locked
+      - if: steps.since.outputs.same != 'true'
+        name: Count
+        run: |
+          python3 engine/speed/run.py --history speed.json --commit "$GITHUB_SHA" --list list.md
+          cat list.md >> "$GITHUB_STEP_SUMMARY"
+      - if: steps.since.outputs.same != 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: engine-speed-counted
+          path: |
+            speed.json
+            list.md
+          retention-days: 3
+
+  issue:
+    needs: count
+    if: needs.count.outputs.same != 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: engine-speed-counted
+      - name: Keep the issue up to date
+        run: |
+          n=$(sed -n '1s/^Slower: //p' list.md)
+          new=$(sed -n '2s/^New since the last run: //p' list.md)
+          title="engine speed: $n programs slower on main at ${GITHUB_SHA::10}"
+          { echo "What the engine on \`main\` at \`${GITHUB_SHA::10}\` needs for the programs of \`engine/benches/programs/\` ($RUN):"
+            echo; sed 1,3d list.md
+            echo
+            echo "\`start\` is reading, checking and the first tick, \`tick\` each tick behind it. Slower is what needs more than a tenth more than in the best run of the last thirty days; the column \`Least at\` names its commit. What is meant to need more leaves this list by itself when the runs with less are older than that (ADR-0194). How to count by hand: \`engine/speed/README.md\`."
+          } > body.md
+          open=$(gh api "repos/$REPO/issues?state=open&labels=kind:engine&creator=github-actions%5Bbot%5D&per_page=100" \
+            --jq '[.[] | select(.title | startswith("engine speed: "))][0] // empty | "\(.number) \(.title)"')
+          before=${open#* }
+          open=${open%% *}
+          if [ -n "$open" ]; then
+            gh api -X PATCH "repos/$REPO/issues/$open" -f title="$title" -F body=@body.md > /dev/null
+            if [ "$n" = 0 ] && [[ "$before" != "engine speed: 0 "* ]]; then
+              gh api -X POST "repos/$REPO/issues/$open/comments" -f body="No program counts as slower any more ($RUN)." > /dev/null
+            elif [ "$new" -gt 0 ]; then
+              gh api -X POST "repos/$REPO/issues/$open/comments" -f body="$new programs slower since the last run ($RUN)." > /dev/null
+            fi
+            echo "Issue #$open: $n programs, $new new" | tee -a "$GITHUB_STEP_SUMMARY"
+          elif [ "$n" -gt 0 ]; then
+            gh api -X POST "repos/$REPO/issues" -f title="$title" -F body=@body.md -f "labels[]=kind:engine" \
+              --jq '"Issue #\(.number): opened"' | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+      # The next night looks for this artifact: it says that the run came to its end, and holds the counts of the last
+      # thirty days.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: engine-speed
+          path: speed.json
+          retention-days: 90
