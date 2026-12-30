@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use crate::medium::{Fit, Medium, Placed};
+use crate::named::Named;
 use crate::pan;
 use crate::typeface::Face;
 
@@ -41,17 +42,17 @@ pub trait Media: Debug + Send + Sync {
     /// Opens a camera, or says why that is not possible.
     fn looks(&self, of: &Sight<'_>) -> Result<Box<dyn Camera>, String>;
 
-    /// Opens the instrument for MIDI of this name, or all of them, or says why that is not possible.
-    fn is_played_on(&self, device: Option<&str>) -> Result<Box<dyn Instruments>, String>;
+    /// Opens the instruments for MIDI that this means, or all of them, or says why that is not possible.
+    fn is_played_on(&self, device: Option<&Named>) -> Result<Box<dyn Instruments>, String>;
 
-    /// Opens the device of this name that takes MIDI, or says why that is not possible.
-    fn plays_on(&self, device: &str) -> Result<Box<dyn Synth>, String>;
+    /// Opens the first device that takes MIDI of those that this means, or says why that is not possible.
+    fn plays_on(&self, device: &Named) -> Result<Box<dyn Synth>, String>;
 }
 
 /// A source that is to be read.
 #[derive(Clone, Copy, Debug)]
 pub struct Opening<'o> {
-    /// `Image`, `Images`, `Video`, `Sound` or `Font`.
+    /// `Image`, `Images`, `Video`, `Sound`, `Font` or `Model`.
     pub kind: &'static str,
     /// The name of the source in the program.
     pub source: &'o str,
@@ -99,6 +100,12 @@ impl Show {
         self.known().time = time;
     }
 
+    /// It has this time at this instant.
+    pub(crate) fn is_at(&self, time: Duration, now: Instant) {
+        let at = Some(now);
+        *self.known() = Begins { at, time };
+    }
+
     /// Its time at this instant; none before it has begun.
     pub fn time(&self, now: Instant) -> Option<Duration> {
         let Begins { at, time } = *self.known();
@@ -111,6 +118,9 @@ pub trait Lies: Debug + Send + Sync {
     /// Opens the file, or the one of this name in the folder. Where a program may read only what lies in its own folder,
     /// that is asked each time, as a link that leads out of it may come there while the program plays.
     fn opens(&self, name: Option<&str>) -> io::Result<File>;
+
+    /// Opens the file with this name that lies beside this one, such as a picture on a figure.
+    fn beside(&self, name: &str) -> io::Result<File>;
 }
 
 /// A place that every program may read.
@@ -121,13 +131,18 @@ impl Lies for PathBuf {
             None => File::open(self),
         }
     }
+
+    fn beside(&self, name: &str) -> io::Result<File> {
+        File::open(self.with_file_name(name))
+    }
 }
 
 /// What was read.
 #[derive(Clone, Debug)]
 pub struct Opened {
     pub medium: Medium,
-    /// The files of a folder that no one can read, each with the reason (FILE-32).
+    /// The files of a folder that no one can read, each with the reason (FILE-32); of a figure what does not arrive as it
+    /// stands in its file, each with what became of it.
     pub unreadable: Vec<(String, String)>,
 }
 
@@ -137,8 +152,8 @@ pub const NO_ANSWER: &str = "it does not answer";
 /// An `AudioOut` as the program declares it.
 #[derive(Clone, Copy, Debug)]
 pub struct Output<'o> {
-    /// The name behind `:device`; none for the one that the system takes.
-    pub device: Option<&'o str>,
+    /// What stands behind `:device`; none for the one that the system takes.
+    pub device: Option<&'o Named>,
     /// One or two.
     pub channels: u16,
     /// Samples in a second.
@@ -164,8 +179,8 @@ pub trait Speaker: Send {
 /// An `AudioIn` as the program declares it.
 #[derive(Clone, Copy, Debug)]
 pub struct Input<'i> {
-    /// The name behind `:device`; none for the one that the system takes.
-    pub device: Option<&'i str>,
+    /// What stands behind `:device`; none for the one that the system takes.
+    pub device: Option<&'i Named>,
     /// One or two.
     pub channels: u16,
     /// Samples in a second.
@@ -211,8 +226,8 @@ pub struct Stretch {
 /// A `Camera` as the program declares it.
 #[derive(Clone, Copy, Debug)]
 pub struct Sight<'s> {
-    /// The name behind `:device`; none for the one that the system takes.
-    pub device: Option<&'s str>,
+    /// What stands behind `:device`; none for the one that the system takes.
+    pub device: Option<&'s Named>,
     /// How large its pictures are for the program (DEVICE-35).
     pub size: [u32; 2],
     /// How many pictures it is to deliver in a second, if the program says so.

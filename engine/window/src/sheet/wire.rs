@@ -1,12 +1,9 @@
-//! A wire whose loose end one holds, and the name of a node that one types.
+//! A wire whose loose end one holds.
 
-use std::ops::Range;
-
-use egui::text::{CCursor, CCursorRange};
-use egui::{FontId, Id, Key, Pos2, Rect, Response, Stroke, StrokeKind, TextEdit, Ui, Vec2};
-use fugator::graph::look::{CHOSEN, Colour, THICK, WRONG};
+use egui::{Pos2, Stroke, StrokeKind};
+use fugator::graph::look::{CHOSEN, Colour, THICK};
 use fugator::graph::offers::Spot;
-use fugator::graph::{End, Graph, Loose, rename};
+use fugator::graph::{End, Graph, Loose};
 
 use super::{Brush, Drawn, colour, on_the_sheet, point};
 
@@ -14,13 +11,6 @@ use super::{Brush, Drawn, colour, on_the_sheet, point};
 const REACH: f32 = 8.0;
 const NEAREST: f32 = 5.0;
 const FARTHEST: f32 = 10.0;
-
-/// How large the letters of a name are at least that one types, and how wide its field is, in points.
-const TYPED: f32 = 13.0;
-const FIELD: f32 = 110.0;
-
-/// How much of the lower edge of its node the field leaves free, on the sheet, so that one gets at the pin there.
-const FREE: f32 = 7.0;
 
 /// The colour of a wire that would go in nowhere where one holds it.
 const NOWHERE: Colour = Colour(0xc4, 0xc9, 0xd1);
@@ -182,99 +172,5 @@ impl Drags {
             stroke,
         );
         brush.painter.add(curve);
-    }
-}
-
-/// The name of a node that the tool has chosen, as long as one can type another one (ADR-0157 sentence 2).
-pub(super) struct Naming {
-    /// Where in the text it is bound.
-    pub at: Range<usize>,
-    typed: String,
-    /// Whether what is typed can be no name there.
-    is_wrong: bool,
-    /// Whether the field was there already, so that one has it under the hand.
-    is_there: bool,
-}
-
-/// What comes of the field for a name.
-pub(super) enum Typed {
-    /// One goes on typing.
-    Not,
-    /// The name stays that the tool has chosen.
-    Nothing,
-    /// The node is to be called so; one has pressed Enter, or gone somewhere else.
-    Name { name: String, is_entered: bool },
-}
-
-impl Naming {
-    pub fn of(text: &str, at: Range<usize>) -> Naming {
-        Naming {
-            typed: text[at.clone()].to_string(),
-            at,
-            is_wrong: false,
-            is_there: false,
-        }
-    }
-
-    /// Whether nobody has seen the field yet.
-    pub fn is_new(&self) -> bool {
-        !self.is_there
-    }
-
-    /// One is to type it again.
-    pub fn again(&mut self) {
-        self.is_there = false;
-    }
-
-    /// Shows the field at the lower edge of this node, where its name stands.
-    pub fn shows(&mut self, text: &str, node: Rect, scale: f32, ui: &mut Ui) -> Typed {
-        let size = (scale * 11.0).max(TYPED);
-        let height = size + 7.0;
-        let place = Rect::from_min_size(
-            Pos2::new(node.min.x, node.max.y - height - (scale * FREE).max(4.0)),
-            Vec2::new(node.width().max(FIELD), height),
-        );
-        let red = colour(WRONG);
-        let id = Id::unique("the name of a node");
-        let mut field = TextEdit::singleline(&mut self.typed)
-            .id(id)
-            .font(FontId::monospace(size))
-            .desired_width(place.width());
-        if self.is_wrong {
-            field = field.text_color(red);
-        }
-        let response: Response = ui.put(place, field);
-        if response.changed() {
-            self.is_wrong = rename(text, &self.at, self.typed.trim()).is_err();
-        }
-        if !std::mem::replace(&mut self.is_there, true) {
-            response.request_focus();
-            let mut state = TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
-            let all = [0, self.typed.chars().count()].map(CCursor::new);
-            let all = CCursorRange::two(all[0], all[1]);
-            state.cursor.set_char_range(Some(all));
-            state.store(ui.ctx(), id);
-            return Typed::Not;
-        }
-        // It counts as soon as one presses something else, so that the wire one draws next finds it in the text.
-        let is_left = ui.input(|of| {
-            let from = of.pointer.press_origin();
-            let is_pressed = of.pointer.any_pressed() || of.pointer.any_down();
-            is_pressed && from.is_some_and(|at| !place.contains(at))
-        });
-        if is_left {
-            response.surrender_focus();
-        } else if response.has_focus() {
-            return Typed::Not;
-        }
-        let (is_out, is_entered) = ui
-            .input(|of| [Key::Escape, Key::Enter].map(|key| of.key_pressed(key)))
-            .into();
-        let name = self.typed.trim();
-        if is_out || name.is_empty() || name == &text[self.at.clone()] {
-            return Typed::Nothing;
-        }
-        let name = name.to_string();
-        Typed::Name { name, is_entered }
     }
 }

@@ -9,16 +9,16 @@ use super::code::{Code, Codes};
 use super::forms::{Found, Tables, VersionOf};
 use super::hints::said;
 use super::steps::Both;
-use super::{NEW, OLD, Reading, Roots, SideOf, Whose, code_of, has_a_bit, reaching};
+use super::{NEW, OLD, Roots, SideOf, Whose, code_of, has_a_bit, reaching};
 use crate::scope::Role;
 
-/// It, for each way to read the two versions.
+/// It, once something asks for it.
 #[derive(Default)]
 pub(crate) struct Ahead<'t> {
-    read: Vec<(Reading, Texts<'t>)>,
+    texts: Option<Texts<'t>>,
 }
 
-/// It, for one of them. What is not found here yet, a swap finds by itself.
+/// What is not found here yet, a swap finds by itself.
 pub(super) struct Texts<'t> {
     pub(super) codes: Codes,
     pub(super) branches: Branches,
@@ -54,40 +54,33 @@ impl<'t> Ahead<'t> {
         let mut out = Ahead::default();
         // What hints name takes no part in what is found else, in each body of the calls around it another way.
         let is_led = said(sides).map_or(true, |said| !said.hints.are_none());
-        for reading in Reading::all(sides) {
-            let texts = out.read(sides, reading);
-            if is_led {
-                continue;
-            }
+        let texts = out.texts(sides);
+        if !is_led {
             let versions = texts.versions(sides);
             for &roots in islands {
-                texts.find(versions.each_ref(), roots, reading);
+                texts.find(versions.each_ref(), roots);
             }
         }
         out
     }
 
-    /// What is known where the versions are read in this way.
-    pub(super) fn read(&mut self, sides: [SideOf<'_, '_>; 2], reading: Reading) -> &mut Texts<'t> {
-        let known = self.read.iter().position(|(of, _)| *of == reading);
-        let known = known.unwrap_or_else(|| {
+    /// What is known of these two versions.
+    pub(super) fn texts(&mut self, sides: [SideOf<'_, '_>; 2]) -> &mut Texts<'t> {
+        self.texts.get_or_insert_with(|| {
             let mut codes = Codes::default();
             let nothing = HashMap::new();
             let written = sides.map(|side| {
-                let tables = Tables::of(side, reading);
-                let code = code_of(side, &mut codes, &tables.steps, reading, &nothing);
+                let tables = Tables::of(side);
+                let code = code_of(side, &mut codes, &tables.steps, &nothing);
                 (Arc::new(code), Arc::new(tables))
             });
-            let texts = Texts {
+            Texts {
                 codes,
                 branches: Branches::default(),
                 written,
                 found: HashMap::new(),
-            };
-            self.read.push((reading, texts));
-            self.read.len() - 1
-        });
-        &mut self.read[known].1
+            }
+        })
     }
 }
 
@@ -101,7 +94,7 @@ impl<'t> Texts<'t> {
     }
 
     /// Finds again what lies in these two islands and in all that they call with state.
-    fn find(&mut self, versions: [&VersionOf<'_, 't>; 2], roots: [Roots<'_>; 2], reading: Reading) {
+    fn find(&mut self, versions: [&VersionOf<'_, 't>; 2], roots: [Roots<'_>; 2]) {
         let mut bodies: [HashMap<Whose, Arc<Body<'t>>>; 2] = Default::default();
         let bits = reaching(versions[OLD].side.scoped, has_a_bit);
         let mut todo = vec![[Whose::Island; 2]];
@@ -112,8 +105,7 @@ impl<'t> Texts<'t> {
             }
             let bodies = [OLD, NEW].map(|k| {
                 let body = bodies[k].entry(codes[k]).or_insert_with(|| {
-                    let (by_module, branches) = (reading.by_module, &mut self.branches);
-                    let walker = versions[k].walker(codes[k], by_module, branches, Led::default());
+                    let walker = versions[k].walker(codes[k], &mut self.branches, Led::default());
                     Arc::new(versions[k].body(roots[k], codes[k], walker))
                 });
                 Arc::clone(body)
@@ -123,7 +115,6 @@ impl<'t> Texts<'t> {
                 versions,
                 bodies,
                 None,
-                reading.by_module,
                 matches!(codes[OLD], Whose::Sequence(_)),
             );
             behind(&found, versions, &bits, codes[OLD], &mut todo);

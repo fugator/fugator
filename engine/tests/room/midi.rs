@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use fugator::command::{State, Told};
 use fugator::media::Midi;
+use fugator::named::Named;
 
 use super::{Next, Room, heard, is_as_recorded, states, values};
 
@@ -74,7 +75,10 @@ fn only_what_is_named_is_heard() {
         }
         if ticks == 10 { Next::Ends } else { Next::Plays }
     });
-    assert_eq!(*room.asked.lock().unwrap(), [Some("K3".to_string())]);
+    assert_eq!(
+        *room.asked.lock().unwrap(),
+        [Some(Named::By("K3".to_string()))]
+    );
     assert_eq!(heard(&told), ["tasten notes (NoteOn 62 1.0)"]);
     is_as_recorded(&text, &told);
 }
@@ -162,7 +166,10 @@ fn what_is_sent_goes_out() {
         20 => Next::Ends,
         _ => Next::Plays,
     });
-    assert_eq!(*room.asked.lock().unwrap(), [Some("K3".to_string())]);
+    assert_eq!(
+        *room.asked.lock().unwrap(),
+        [Some(Named::By("K3".to_string()))]
+    );
     assert!(matches!(states(&told, "synth")[..], [State::Open(_)]));
     let (on, off) = (NOTE_ON | 15, NOTE_OFF | 15);
     let sent = [
@@ -212,6 +219,69 @@ fn a_note_ends_where_a_value_is_missing() {
     // It ends once.
     assert_eq!(room.sent().len(), 2);
     assert!(values(&told).len() > 150);
+}
+
+/// FALLBACK-18: so it does where nobody can say whether it is the turn of what would end it, and not where that is so of
+/// what goes to another device.
+#[test]
+fn a_note_ends_where_its_turn_is_not_known() {
+    let begins = "(send (NoteOn 60 0.5) -> synth)";
+    let (ends, lacks) = ("(send (NoteOff 60) -> synth)", "(raise \"kaputt\")");
+    let first = |value: &str| format!("(if (= n 1) {value} {lacks})");
+    let lasts = |show: &str| {
+        let text = format!(
+            "(MidiOut synth :device \"K3\")\n\
+             (MidiOut bass :device \"Moog\")\n\
+             (defop beendet [(note Int)] -> Unit (send (NoteOff note) -> synth))\n\
+             (let [n (+ (prev n 0) 1)] {show})\n0"
+        );
+        let room = Room::default();
+        room.performed(&text, |ticks, _| match ticks {
+            100 => Next::Ends,
+            _ => Next::Plays,
+        });
+        lasted(&room).unwrap()
+    };
+    let hangs = [
+        format!("(when (> {} 0.5) {begins})", first("1.0")),
+        format!("(if {} {begins} (beendet 60))", first("true")),
+        format!(
+            "(match {} ((None) {ends}) ((Some x) {begins}))",
+            first("(Some 1)")
+        ),
+        format!(
+            "(for-each [x {}] (send (NoteOn x 0.5) -> synth))",
+            first("[60]")
+        ),
+        format!("(sequence {begins} (wait-for (< {lacks} 1)) {ends})"),
+    ];
+    let other = format!("(do (when (= n 1) {begins}) (when {lacks} (send (NoteOff 60) -> bass)))");
+    std::thread::scope(|scope| {
+        let hangs = hangs
+            .each_ref()
+            .map(|show| (show, scope.spawn(|| lasts(show))));
+        let other = scope.spawn(|| lasts(&other));
+        for (show, lasted) in hangs {
+            let lasted = lasted.join().unwrap();
+            assert!(is_a_second(lasted), "{show} {lasted:?}");
+        }
+        assert!(other.join().unwrap() > Duration::from_millis(1500));
+    });
+}
+
+/// STEP-57: a step that ends by its time in any case says when what comes behind it has its turn, whatever else it waits
+/// for.
+#[test]
+fn a_note_waits_for_a_step_whose_time_is_known() {
+    let text = "(MidiOut synth :device \"K3\")\n\
+        (sequence (send (NoteOn 60 0.5) -> synth) (stay 1 :until (< (raise \"kaputt\") 1) :for 2.0)\n\
+          (do (send (NoteOff 60) -> synth) (stay 2)))";
+    let room = Room::default();
+    room.performed(text, |_, _| match lasted(&room) {
+        Some(_) => Next::Ends,
+        None => Next::Plays,
+    });
+    assert!(lasted(&room).unwrap() > Duration::from_millis(1500));
 }
 
 /// FALLBACK-13: one that sends nothing, as there is nothing to play, holds its note.

@@ -1,0 +1,17 @@
+; Zeigt fx.color: ein Verlauf mit Wolken, den man einstellt und umfärbt
+(use fx.color fx.blend fx.pattern)
+(Control hell      :default 1.0 :range [0.0 3.0] :slew 0.2)
+(Control kontrast  :default 1.0 :range [0.2 3.0] :slew 0.2)
+(Control saettigung :default 1.0 :range [0.0 2.0] :slew 0.2)
+(Control farbton   :default 0.0 :range [0.0 1.0] :slew 0.2)
+(Control zwei-farben :default 0.0 :range [0.0 1.0] :slew 0.2)
+(Control stufen    :default 32 :range [2 32])
+(Control negativ   :default 0.0 :range [0.0 1.0] :slew 0.2)
+
+(|> (multiply (ramp (rgb 0.9 0.2 0.1) (rgb 0.1 0.4 0.9) :turn 0.1)
+              (clouds (rgb 0.05 0.05 0.05) (rgb 1.0 1.0 1.0)) 1.0)
+    (grade :bright (control hell) :contrast (control kontrast)
+           :saturation (control saettigung) :hue (control farbton))
+    (two-tone (rgb 0.05 0.0 0.15) (rgb 1.0 0.85 0.5) (control zwei-farben))
+    (posterize (control stufen))
+    (negative (control negativ)))

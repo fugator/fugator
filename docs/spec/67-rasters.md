@@ -792,19 +792,25 @@ def size_lacks(facts):
     """Does main lack a reference size: () for an example without size= (ADR-0062); None where no one names a size, but there an
     output gives main that of its device (RASTER-16), also one that may still come into a hole (FIND-17)."""
     return facts.size == () or facts.size is None and not facts.notes.get('outputs') and not any(
-        may_act(hole, facts) and any(lies_in(hole.path, place) for place in main_reach(facts)) for hole in facts.notes.get('holes', []))
+        may_show(hole, facts) and any(lies_in(hole.path, place) for place in main_reach(facts)) for hole in facts.notes.get('holes', []))
 ```
 
-In ein Loch, das `main` rechnet, kann noch ein `output` kommen ([[FIND-17]]), nicht aber an den Kopf eines Aufrufs und nicht in ein `defop`, das `main` nicht ruft:
+In ein Loch, das `main` rechnet, kann noch ein `output` kommen ([[FIND-17]]), an den Kopf eines Aufrufs und als Schritt einer Kette mit einem Operator, den das Programm erst noch definiert, nicht aber in ein `defop`, das `main` nicht ruft, und nicht in einen Startwert:
 
 ```pycon
 >>> for p in ('(let [a (generate (rel 1.0) (fn [p] 1.0))]\n  _)',
 ...           '(let [a (generate (rel 1.0) (fn [p] 1.0))]\n  (_ a))',
+...           '(let [a (generate (rel 1.0) (fn [p] 1.0))]\n  (|> a _))',
+...           '(let [a (generate (rel 1.0) (fn [p] 1.0))]\n  (|> _ a))',
+...           '(let [a (prev a (generate (_) (fn [p] 1.0)))]\n  a)',
 ...           '(defop m [(x Int)] -> Unit _)\n(let [a (generate (rel 1.0) (fn [p] 1.0))] (m 1))',
 ...           '(defop m [(x Int)] -> Unit _)\n(let [a (generate (rel 1.0) (fn [p] 1.0))] a)'):
 ...     facts = gather(read(p))
 ...     facts.size = None
 ...     size_lacks(facts)
+False
+False
+False
 False
 True
 False

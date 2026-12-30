@@ -359,22 +359,25 @@ fn a_branch_for_the_rest_hides_no_hint() {
     }
 }
 
-/// GPU-54, FAIL-37: the cell of a `readback` lies where it stands, whether it looks back at a name or at an expression.
+/// GPU-54, FAIL-37: a `readback` over a name keeps what the name stands for, as a `prev` does, and so where that name is
+/// bound; over an expression it has a cell of its own where it stands.
 #[test]
-fn a_readback_over_a_name_keeps_as_much() {
+fn a_readback_over_a_name_keeps_what_a_prev_does() {
     for form in [
-        "(reset-when (= t (raise \"x\")) (readback OF 0))",
-        "(if (= t (raise \"x\")) (readback OF 0) 1)",
-        "(every-when (raise \"x\") (readback OF 0))",
-        "(match (raise \"x\") ((Some n) (readback OF n)) ((None) 0))",
+        "(reset-when (= t (raise \"x\")) (LOOK 0))",
+        "(if (= t (raise \"x\")) (LOOK 0) 1)",
+        "(every-when (raise \"x\") (LOOK 0))",
+        "(match (if (= t 2) (Some 1) (raise \"x\")) ((Some n) (LOOK n)) ((None) 0))",
     ] {
-        let program = |of: &str| {
-            let form = form.replace("OF", of);
+        let program = |look: &str| {
+            let form = form.replace("LOOK", look);
             let sum = "(sum (generate (vox 2 1 1) (fn [p] t)))";
-            findings(&format!("(let [t (+ (prev t 0) 1) s {sum}] {form})"))
+            findings(&format!(
+                "(let [t (+ (prev t 0) 1) u (+ t 1) s {sum}] {form})"
+            ))
         };
-        assert!(!program("s").is_empty(), "{form}");
-        assert_eq!(program("s"), program("(+ s 0)"), "{form}");
+        assert!(!program("readback (+ s 0)").is_empty(), "{form}");
+        assert_eq!(program("readback s"), program("prev u"), "{form}");
     }
 }
 

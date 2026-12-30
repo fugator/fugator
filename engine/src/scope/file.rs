@@ -8,11 +8,12 @@ use std::collections::HashSet;
 
 use super::device::{CALENDAR, is_a_type_of_the_library};
 use super::timeline::Reader;
-use super::{Context, Given, Role, Walk};
+use super::{Context, Declared, Given, Role, Walk};
 use crate::collection::Operation;
 use crate::device::{self, Declaration, PATHS, Ports};
 use crate::effect::SIGNATURES;
 use crate::leaf::{self, Kind as Leaf};
+use crate::library::Figured;
 use crate::medium::Look;
 use crate::part;
 use crate::port::Read;
@@ -51,6 +52,13 @@ fn all(answers: impl Iterator<Item = Option<bool>>) -> Option<bool> {
 }
 
 impl<'a> Walk<'_, 'a> {
+    /// Whether a definition of the program has the name that stands here, of a field path the one before its first point.
+    fn is_defined(&self, node: usize) -> bool {
+        let text = self.leaf(node).unwrap_or_default();
+        let name = text.split_once('.').map_or(text, |(name, _)| name);
+        self.defined(node, name).is_some()
+    }
+
     /// A form that reads a source from a file (FILE-76). None where `count` counts something else (COLL-18).
     pub(super) fn look_form(
         &mut self,
@@ -69,6 +77,11 @@ impl<'a> Walk<'_, 'a> {
         if let Some(by) = of_a_timeline
             && name.is_some_and(|name| self.is_meant_on_a_timeline(name))
         {
+            // Before it goes only a name that a `let` binds (ADR-0133); to the model a definition does, too.
+            if name.is_some_and(|name| self.is_defined(name)) {
+                self.nobody_knows_its_type(node, part::FAULT);
+                return Some(());
+            }
             self.reads_a_timeline(node, by, children, context);
             return Some(());
         }
@@ -84,8 +97,15 @@ impl<'a> Walk<'_, 'a> {
                 return Some(());
             }
             Look::Count if is_bound || kind.is_none() => return None,
-            Look::Count if name.is_some_and(|name| self.tree.nodes()[name].is_of_the_library()) => {
-                return None;
+            // What stands behind a prefix is no folder.
+            Look::Count if name.is_some_and(|name| self.has_a_prefix(name)) => return None,
+            // The same goes for a source. What a list would be the model counts.
+            Look::Texture | Look::Count if name.is_some_and(|name| self.is_defined(name)) => {
+                if look == Look::Count {
+                    self.unstated_at(node, part::FAULT);
+                }
+                self.nobody_knows_its_type(node, part::FAULT);
+                return Some(());
             }
             _ => {}
         }
@@ -214,6 +234,16 @@ impl<'a> Walk<'_, 'a> {
             let path = of.path(tree);
             if path.as_deref().is_some_and(device::leaves_the_project) {
                 found.push(("E-DATEI-02", of.node));
+            }
+            // MODEL-02.
+            let is_of_a_model = |path: &str| {
+                let path = path.to_lowercase();
+                [".fbx", ".glb", ".gltf"]
+                    .iter()
+                    .any(|of| path.ends_with(of))
+            };
+            if is_a("Model") && path.as_deref().is_some_and(|path| !is_of_a_model(path)) {
+                found.push(("E-DATEI-01", of.node));
             }
             // LETTER-07.
             let is_of_a_font = |path: &str| path.ends_with(".ttf") || path.ends_with(".otf");
@@ -437,6 +467,12 @@ impl<'a> Walk<'_, 'a> {
     /// The type of what a `File` gives, and that of what a `CsvLog` takes: only where it can stand in a file the
     /// checker reads that of the first.
     pub(super) fn type_of_a_file(&mut self, of: &mut Declaration) {
+        if Look::Model.is_given_by(of.kind.name)
+            && let Some(content) = of.content
+        {
+            let of = Declared::Named(self.out.figured(Figured::Model));
+            self.out.outside.outputs[content].declared = Some(of);
+        }
         if let Some(entry) = &mut of.file
             && (self.fits_a_file(entry.of, false, &mut Vec::new()) != Some(false)
                 || self.holds_a_hole(entry.of))

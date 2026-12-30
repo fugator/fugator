@@ -14,9 +14,9 @@ impl Walk<'_, '_, '_> {
         of: Option<usize>,
         active: &[bool],
     ) -> Result<bool, &'static str> {
-        let of = &self.scoped.outside.stored.all[of.expect("the checker saw the Stored")];
-        let content = self.turn.post.store.content(self.turn, of)?;
-        let content = content.map(|value| Column::of(value, active, &self.scoped.types));
+        let of = of.expect("the checker saw the Stored");
+        let content = self.turn.stored(self.scoped, of)?;
+        let content = content.map(|value| Column::of(&value, active, &self.scoped.types));
         match (self.read.get_mut(&at), content) {
             (Some(held), Some(more)) => Column::keep(held, more),
             (Some(_), None) => {}

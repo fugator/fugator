@@ -1,13 +1,13 @@
 //! A change of a text while it comes about: what is cut out of it and what is put in, and how the
 //! new text is laid out.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 
 use super::{Change, Kept, Refusal, Splice, ways};
 use crate::block::divides;
 use crate::leaf::{self, Kind};
-use crate::meaning::{Home, Meaning, Meanings, Slot, before_the_point};
+use crate::meaning::{Home, Meaning, Meanings, Slot, before_the_point, keeps_or_begins};
 use crate::read::{self, Item, Tree};
 
 /// What a name is known by through the change: where the name that it means was bound in the old
@@ -29,6 +29,10 @@ pub(super) enum Piece {
     Copy(Range<usize>, Vec<(Range<usize>, Piece)>),
     /// A name, and what it is known by; where a field path is written, what it begins with.
     Name(String, Key),
+    /// Several pieces, with nothing between them.
+    Group(Vec<Piece>),
+    /// The words of what was copied, with its number. The columns of its lines count from where it begins.
+    Block(usize, Vec<Piece>),
 }
 
 impl Piece {
@@ -73,6 +77,8 @@ pub(super) struct Drawn {
     /// The pieces of the old text that were replaced, and where in the new one stands what is there
     /// now.
     replaced: Vec<(Range<usize>, Range<usize>)>,
+    /// Where the words stand of what was copied, by its number.
+    put: Vec<(usize, Range<usize>)>,
 }
 
 /// Which cuts count within a range.
@@ -104,7 +110,7 @@ pub(super) struct Draft<'t, 'a> {
     bindings: Vec<Binding>,
     named: HashMap<usize, Named>,
     /// The names that the tool chose.
-    chosen: Vec<String>,
+    pub(super) chosen: Vec<String>,
     keys: Key,
 }
 
@@ -196,7 +202,7 @@ impl<'t, 'a> Draft<'t, 'a> {
     // Wires.
 
     /// The bracket of the chain a node is a stage of, and its number there.
-    fn chain_of(&self, node: usize) -> Option<(usize, usize)> {
+    pub(super) fn chain_of(&self, node: usize) -> Option<(usize, usize)> {
         let around = self.tree.around(node)?;
         let number = self.tree.number(node);
         (number > 0 && self.meanings.form(around) == Some("|>")).then_some((around, number))
@@ -526,7 +532,18 @@ impl<'t, 'a> Draft<'t, 'a> {
             self.know(node, &name, key, None);
             return Ok((name, key));
         }
-        let home = self.meanings.home(node).ok_or(Refusal::Fixed)?;
+        let home = self.home(node).ok_or(Refusal::Fixed)?;
+        self.name_at(home, node, wanted, left)
+    }
+
+    /// Gives a node a name that is bound at a place. It has none so far.
+    pub(super) fn name_at(
+        &mut self,
+        home: Home,
+        node: usize,
+        wanted: Option<&str>,
+        left: Option<Vec<Piece>>,
+    ) -> Result<(String, Key), Refusal> {
         if self.is_an_effect(node) {
             return Err(Refusal::Effect);
         }
@@ -573,25 +590,185 @@ impl<'t, 'a> Draft<'t, 'a> {
     /// The expressions of the body in which a node is one of several, or could be: those of a `let`,
     /// of a body with a context of its own, or of the top level, where they are those of `main`
     /// (TICK-06).
-    fn body_of(&self, node: usize) -> Vec<usize> {
+    pub(super) fn body_of(&self, node: usize) -> Vec<usize> {
         let slot = self.meanings.slot(node);
         let around = match self.tree.around(node) {
             Some(around) => self.tree.children(around),
             None => self.tree.tops(),
         };
+        // In a `sequence` one effect follows another.
+        if self.is_a_step(node) && self.tree.around(node).is_some_and(|k| self.holds_steps(k)) {
+            let steps = around[1..].iter().copied();
+            return steps.filter(|&k| self.is_a_step(k)).collect();
+        }
         match slot {
             Slot::Result | Slot::Top => {
                 let alike = |&&k: &&usize| self.meanings.slot(k) == slot;
                 around.iter().filter(alike).copied().collect()
             }
             Slot::Body { first, last } => around[first..=last].to_vec(),
-            // LET-14: `(do a …)` is a body, and in a `sequence` one effect follows another.
+            // LET-14: `(do a …)` is a body.
             Slot::Value => match self.tree.around(node).and_then(|k| self.meanings.form(k)) {
-                Some("do" | "sequence") => around[1..].to_vec(),
+                Some("do") => around[1..].to_vec(),
                 _ => Vec::new(),
             },
             _ => Vec::new(),
         }
+    }
+
+    /// Whether what stands in this form are the steps of a `sequence`.
+    pub(super) fn holds_steps(&self, form: usize) -> bool {
+        let of = self.meanings.form(form);
+        matches!(of, Some("sequence" | "repeat" | "together"))
+    }
+
+    /// Whether an expression is a step of a `sequence`, which can stand nowhere else.
+    pub(super) fn is_a_step(&self, node: usize) -> bool {
+        let waits = self.meanings.form(node);
+        if let Some("wait" | "wait-for" | "stay" | "repeat" | "together") = waits {
+            return true;
+        }
+        let Some(around) = self.tree.around(node).filter(|&k| self.holds_steps(k)) else {
+            return false;
+        };
+        // Behind `:times` stands a value.
+        let before = self.tree.children(around)[self.tree.number(node).max(1) - 1];
+        self.tree.keyword(node).is_none() && self.tree.keyword(before).is_none()
+    }
+
+    /// The body in which a node gets its name: where what it gives is the same as where it stands.
+    pub(super) fn home(&self, node: usize) -> Option<Home> {
+        let home = self.meanings.home(node)?;
+        let Some(apart) = self.apart(node) else {
+            return Some(home);
+        };
+        let form = match home {
+            Home::Let { form, .. } => form,
+            Home::Body { first, .. } => first,
+        };
+        // STEP-22: a `sequence` computes the names of a `let` once, when it comes to that. Outside of all of them one is
+        // computed in each tick, and is there what it is here, unless it keeps a value.
+        let steps = std::iter::successors(Some(apart), |&of| self.tree.around(of));
+        let mut steps = steps.filter(|&of| self.is_a_step(of));
+        let is_in_a_sequence = steps.any(|step| {
+            let sequence = self.tree.around(step);
+            sequence.is_some_and(|of| (of..self.tree.end(of)).contains(&form))
+        });
+        // A stage of a chain gives what comes of all before it, too.
+        let parts = match self.chain_of(node) {
+            Some((chain, number)) => &self.tree.children(chain)[1..=number],
+            None => &[node],
+        };
+        let mut seen = BTreeSet::new();
+        let mut parts = parts.iter();
+        match is_in_a_sequence || parts.any(|&part| self.hangs_on_its_context(part, &mut seen)) {
+            true => Some(Home::Body {
+                first: apart,
+                last: apart,
+            }),
+            false => Some(home),
+        }
+    }
+
+    /// The expression around a node, or the node itself, that is computed at other times than what stands beside it in the
+    /// same body: a step of a `sequence`, when that comes to it (STEP-05, STEP-37), a condition of a `cond` behind the first
+    /// one, when those before it do not hold (COND-04), and what a `prev` with a `:reset` holds, when that does not hold
+    /// (PREV-15). None where a `let` or another body lies between.
+    pub(super) fn apart(&self, mut node: usize) -> Option<usize> {
+        loop {
+            let is_one = self.gives_a_step(node) || self.is_a_later_condition(node);
+            if is_one || self.is_held_over_a_reset(node) {
+                return Some(node);
+            }
+            match self.meanings.slot(node) {
+                Slot::Value | Slot::Head | Slot::Back | Slot::Part => {
+                    node = self.tree.around(node)?
+                }
+                _ => return None,
+            }
+        }
+    }
+
+    fn is_a_later_condition(&self, node: usize) -> bool {
+        let case = self
+            .tree
+            .around(node)
+            .filter(|_| self.tree.number(node) == 0);
+        let form = case.and_then(|case| self.tree.around(case));
+        let Some(form) = form.filter(|&form| self.meanings.form(form) == Some("cond")) else {
+            return false;
+        };
+        let parts = self.tree.parts_of_cond(form);
+        let number = parts.iter().position(|part| part.first() == case.as_ref());
+        number.is_some_and(|number| number > 0 && self.tree.is_a_case(parts[number]))
+    }
+
+    /// Whether a `prev` holds what this gives, but not in a tick in which its `:reset` holds (PREV-15).
+    pub(super) fn is_held_over_a_reset(&self, node: usize) -> bool {
+        let around = self
+            .tree
+            .around(node)
+            .filter(|_| self.tree.number(node) == 1);
+        around.is_some_and(|form| {
+            let mut parts = self.tree.children(form).iter();
+            self.meanings.form(form) == Some("prev")
+                && self.meanings.slot(node) != Slot::Back
+                && parts.any(|&k| self.tree.keyword(k) == Some(":reset"))
+        })
+    }
+
+    /// Whether an `xfade` takes the weights that a cue gives from what stands here, if that reads them (CUE-29).
+    pub(super) fn is_faded(&self, node: usize) -> bool {
+        let Some(around) = self.tree.around(node) else {
+            return false;
+        };
+        let items = self.tree.children(around);
+        let number = self.tree.number(node);
+        // The first argument of a stage is what stands before it.
+        let by = match self.meanings.form(around) {
+            Some("|>") => items.get(number + 1).copied().filter(|_| number > 0),
+            _ if self.chain_of(around).is_some_and(|(_, stage)| stage > 1) => None,
+            _ => (number == 1).then_some(around),
+        };
+        let has_its_time = |form: usize| {
+            let mut parts = self.tree.children(form).iter();
+            parts.any(|&k| self.tree.keyword(k) == Some(":time"))
+        };
+        by.is_some_and(|form| self.meanings.form(form) == Some("xfade") && !has_its_time(form))
+    }
+
+    /// Whether a node reads a Control, and so the weights of its cases where it stands in an `xfade`.
+    pub(super) fn reads_weights(&self, node: usize) -> bool {
+        match self.meanings.form(node) {
+            Some("control") => true,
+            Some("port") => {
+                let of = self.tree.children(node).get(1);
+                of.is_some_and(|&of| self.tree.leaf(of) == Some("show"))
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether something in it, or in a definition that it calls, keeps a value, reads whether its context begins or has an
+    /// effect. Of a definition in another module nobody knows it here.
+    pub(super) fn hangs_on_its_context(&self, node: usize, seen: &mut BTreeSet<usize>) -> bool {
+        let is_one = |k: usize| match self.tree.name(k).map(|name| (name, self.meanings.means(k))) {
+            Some((_, Meaning::Bound(of))) => {
+                let definition = self.tree.around(of);
+                let definition = definition.filter(|&form| self.tree.head(form) == Some("defop"));
+                definition
+                    .is_some_and(|form| seen.insert(form) && self.hangs_on_its_context(form, seen))
+            }
+            // The others are since the last time that it ran (EVERY-07).
+            Some((name, _)) => {
+                keeps_or_begins(name)
+                    || matches!(name, "tick-dt" | "tick-rate")
+                    || matches!(name, "send" | "emit" | "output" | "Save")
+                    || name.len() > 1 && name.contains('/')
+            }
+            None => false,
+        };
+        (node..self.tree.end(node)).any(is_one)
     }
 
     /// Whether a node is an effect and gives no value: a call of one of the forms that do nothing
@@ -610,7 +787,18 @@ impl<'t, 'a> Draft<'t, 'a> {
                 self.meanings.slot(around) == Slot::Part
                     || matches!(
                         form,
-                        Some("if" | "when" | "cond" | "catch" | "try" | "prev" | "readback")
+                        Some(
+                            "if" | "when"
+                                | "cond"
+                                | "catch"
+                                | "try"
+                                | "prev"
+                                | "readback"
+                                | "hold-when"
+                                | "wait"
+                                | "wait-for"
+                                | "stay"
+                        )
                     )
             })
     }
@@ -744,17 +932,24 @@ impl<'t, 'a> Draft<'t, 'a> {
         }
     }
 
-    /// Puts a `let` around a body that has none.
-    fn lay_out_around(&mut self, first: usize, last: usize, own: Vec<Binding>) {
-        let body = self.range(first).start..self.range(last).end;
-        let broken = |piece: &Piece| match piece {
+    fn goes_over_a_line(&self, piece: &Piece) -> bool {
+        match piece {
             Piece::New(text) => text.contains('\n'),
             Piece::Old(range) | Piece::Around(range) | Piece::Copy(range, _) => {
                 self.is_broken(range.clone())
             }
             Piece::Line(_) => true,
             Piece::Name(..) => false,
-        };
+            Piece::Group(pieces) | Piece::Block(_, pieces) => {
+                pieces.iter().any(|piece| self.goes_over_a_line(piece))
+            }
+        }
+    }
+
+    /// Puts a `let` around a body that has none.
+    fn lay_out_around(&mut self, first: usize, last: usize, own: Vec<Binding>) {
+        let body = self.range(first).start..self.range(last).end;
+        let broken = |piece: &Piece| self.goes_over_a_line(piece);
         let lines = self.is_broken(body.clone()) || own.iter().any(|b| b.value.iter().any(broken));
         let column = self.column(body.start);
         let next = |by: usize| match lines {
@@ -847,6 +1042,7 @@ impl<'t, 'a> Draft<'t, 'a> {
             kept,
             moved,
             named,
+            put: drawn.put,
             text: drawn.text,
         })
     }
@@ -1092,6 +1288,14 @@ impl Pen<'_> {
                 self.drawn.names.insert(self.drawn.text.len(), *key);
                 self.drawn.text.push_str(name);
             }
+            Piece::Group(pieces) => pieces.iter().for_each(|piece| self.piece(piece, by)),
+            Piece::Block(number, pieces) => {
+                // A bracket or a leaf that stands before it would else be one with it.
+                let begins = column(&self.drawn.text) as isize;
+                let from = self.drawn.text.len();
+                pieces.iter().for_each(|piece| self.piece(piece, begins));
+                self.drawn.put.push((*number, from..self.drawn.text.len()));
+            }
         }
     }
 
@@ -1151,10 +1355,8 @@ pub(super) fn does_something(of: &Meanings<'_, '_>, mut node: usize) -> bool {
     let tree = of.tree();
     loop {
         match of.form(node) {
-            Some(
-                "send" | "emit" | "output" | "Save" | "nothing" | "when" | "sequence" | "repeat"
-                | "wait",
-            ) => return true,
+            Some("send" | "emit" | "output" | "Save" | "nothing" | "when" | "wait") => return true,
+            Some("sequence" | "repeat") => return !gives_a_value(of, node),
             Some(
                 "let" | "do" | "if" | "cond" | "every-when" | "every" | "reset-when" | "for-each",
             ) => {
@@ -1164,6 +1366,17 @@ pub(super) fn does_something(of: &Meanings<'_, '_>, mut node: usize) -> bool {
             _ => return false,
         }
     }
+}
+
+/// Whether a `sequence` or a `repeat` gives the value of a `stay` in it (STEP-16). In a `together` it would be `()` (STEP-38).
+fn gives_a_value(of: &Meanings<'_, '_>, node: usize) -> bool {
+    let tree = of.tree();
+    let mut stays = (node..tree.end(node)).filter(|&k| of.form(k) == Some("stay"));
+    stays.any(|stay| {
+        let mut around = std::iter::successors(tree.around(stay), |&k| tree.around(k));
+        let ends = |k: usize| matches!(of.form(k), Some("sequence" | "together"));
+        around.find(|&k| k == node || ends(k)) == Some(node)
+    })
 }
 
 /// The word for what a node does, as a tool can name it.

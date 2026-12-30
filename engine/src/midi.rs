@@ -60,7 +60,7 @@ impl Beside for Played {
 
     fn opens(media: &dyn Media, of: &Peripheral) -> Result<Self, String> {
         Ok(Played {
-            on: media.is_played_on(named(of)?.as_deref())?,
+            on: media.is_played_on(named(of)?.as_ref())?,
             channel: channel(of),
             held: BTreeSet::new(),
         })
@@ -279,8 +279,9 @@ impl Beside for Voices {
     }
 
     fn opens(media: &dyn Media, of: &Peripheral) -> Result<Self, String> {
+        let device = named(of)?.ok_or("it lacks its :device")?;
         let ringing = Arc::new(Mutex::new(Ringing {
-            synth: Some(media.plays_on(&named(of)?.unwrap_or_default())?),
+            synth: Some(media.plays_on(&device)?),
             channel: channel(of).unwrap_or(0),
             held: BTreeSet::new(),
             senders: HashMap::new(),
