@@ -814,6 +814,12 @@ Auch hier legt nur, was in das Loch kommt, fest, wovon die leere Liste eine ist:
 (merge (port main p :read :all) (for-each [x (port main p :read :all)] []))
 ```
 
+Ebenso ohne Loch: Was ein `merge` ohne Argument gibt, sagte nur seine Signatur, und die kennt das Modell nicht. Der Prüfer meldet deshalb nicht, dass nichts den Typ der leeren Liste festlegt:
+
+```fuga clean open=signatures
+(merge (merge) (for-each [x (merge)] []))
+```
+
 Von einem Stift weiß er es ([[SRC-04]]); ein `PenEvent` und ein `Bool` passen nicht zusammen, und eine leere Liste ist kein `PenEvent`:
 
 ```fuga clean open=signatures
