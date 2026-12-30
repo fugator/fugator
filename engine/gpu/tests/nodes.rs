@@ -7,10 +7,13 @@ mod gpus;
 #[path = "../../tests/shared/nodes.rs"]
 mod nodes;
 
-use fugator::{Outcome, Program, Recording, Size, run_on};
+use fugator::{Outcome, Program, Recording, Size, Value, run_on};
 use fugator_gpu::Compared;
 use gpus::gpus;
-use nodes::{TICKS, shows};
+use nodes::{SIMULATION, TICKS, shows};
+
+/// The hint that something is computed in every tick (INCR-28), as a simulation has to be.
+const EVERY_TICK: &str = "W-KOSTEN-02";
 
 /// GPU-11, GPU-16, AN-03: every show computes on the GPU, wherever one of its Controls stands, and what the shader gives is
 /// what the CPU gives.
@@ -25,8 +28,17 @@ fn every_show_computes_on_the_gpu() {
             };
             let before = compared.rasters;
             let outcome = run_on(&program, &Recording::of_block(&text, TICKS), &mut compared);
-            let is_computed = matches!(outcome, Outcome::Values { .. });
-            assert!(is_computed, "{name}: {outcome:?}");
+            let Outcome::Values { findings, ticks } = &outcome else {
+                panic!("{name}: {outcome:?}");
+            };
+            let is_meant = |of: &str| of == EVERY_TICK && name.starts_with(SIMULATION);
+            assert!(
+                findings.iter().all(|of| is_meant(&of.code)),
+                "{name}: {findings:?}"
+            );
+            assert_eq!(ticks.len(), TICKS, "{name}");
+            let is_a_picture = |value: &Option<Value>| matches!(value, Some(Value::Raster { size, .. }) if size == &[32, 18]);
+            assert!(ticks.iter().all(|of| is_a_picture(&of.value)), "{name}");
             assert!(compared.rasters > before, "{name} has a raster");
             let is_exact = compared.gpu().is_software();
             assert!(
