@@ -307,13 +307,20 @@ fn one_goes_back_from_what_does_not_perform() {
     assert!(table.shows("what stands in the files"));
     let broken = "(+ 1";
     std::fs::write(table.folder.join("a.fuga"), broken).unwrap();
-    let reason = Reason::from("it cannot be read");
-    let findings = Vec::new();
-    table
-        .desk()
-        .hears(News::Told(Told::Kept { reason, findings }));
+    let refused = || {
+        let reason = Reason::from("it cannot be read");
+        let findings = Vec::new();
+        News::Told(Told::Kept { reason, findings })
+    };
+    table.desk().hears(refused());
     table.settles();
     assert!(table.shows("- (+ 1"));
+    // Someone has mended it by hand, and then it is broken again.
+    table.writes(FIRST);
+    assert!(table.shows("what stands in the files"));
+    std::fs::write(table.folder.join("a.fuga"), broken).unwrap();
+    table.desk().hears(refused());
+    table.settles();
     table.clicks_on(GOES);
     assert_eq!(table.text(), FIRST);
     assert!(table.kept().contains(&broken.to_string()));

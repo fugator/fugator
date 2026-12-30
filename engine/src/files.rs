@@ -483,10 +483,20 @@ pub(crate) fn as_it_stands(path: &Path, shown: &str) -> String {
 
 /// What stands in a file. Nothing else is read, such as a pipe, of which nobody knows when it ends.
 pub(crate) fn text_of(path: &Path) -> io::Result<String> {
-    if !std::fs::metadata(path)?.is_file() {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "it is no file"));
-    }
+    is_a_file(path)?;
     std::fs::read_to_string(path)
+}
+
+pub(crate) fn bytes_of(path: &Path) -> io::Result<Vec<u8>> {
+    is_a_file(path)?;
+    std::fs::read(path)
+}
+
+fn is_a_file(path: &Path) -> io::Result<()> {
+    match std::fs::metadata(path)?.is_file() {
+        true => Ok(()),
+        false => Err(io::Error::new(io::ErrorKind::InvalidInput, "it is no file")),
+    }
 }
 
 /// Puts a text back into a file where one stands that a gesture made of it.

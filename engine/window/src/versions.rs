@@ -303,6 +303,8 @@ impl Versions {
         }
         if let Some(now) = &self.now {
             if now.project.files().eq(project.files()) {
+                // The files can have held something else meanwhile, which did not perform.
+                self.compares();
                 return;
             }
             self.has_changed = true;

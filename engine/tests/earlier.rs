@@ -357,9 +357,16 @@ fn a_link_leads_elsewhere() {
     symlink(elsewhere.0.join("b.fuga"), folder.0.join("b.fuga")).unwrap();
     let names: Vec<String> = folder.files().into_iter().map(|of| of.name).collect();
     assert_eq!(names, ["a.fuga"]);
-    folder.write("a.fuga", &USES.replace("(b/x)", "(+ 1.0 (b/x))"));
+    let other_use = USES.replace("(b/x)", "(+ 1.0 (b/x))");
+    folder.write("a.fuga", &other_use);
     let files = folder.files();
     let now = folder.text("a.fuga");
+    // Where the same stands there, there is nothing to write.
+    elsewhere.write("b.fuga", MODULE);
+    assert_eq!(folder.versions().goes_back(&first, &files, WHEN), Ok(()));
+    assert_eq!(folder.text("a.fuga"), USES);
+    folder.write("a.fuga", &other_use);
+    elsewhere.write("b.fuga", &other);
     for is_there in [true, false] {
         if !is_there {
             fs::remove_file(elsewhere.0.join("b.fuga")).unwrap();

@@ -10,9 +10,12 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Component, Path, PathBuf, absolute};
+use std::time::Duration;
 
 use crate::disk::sum;
-use crate::files::{Rewritten, as_it_stands, put_together, shelves, text_of, told, writes_new};
+use crate::files::{
+    Rewritten, as_it_stands, bytes_of, put_together, shelves, text_of, told, writes_new,
+};
 use crate::medium::{Fit, Onto, Placed};
 use crate::picture::{self, Picture};
 use crate::project::{File, Project};
@@ -26,6 +29,9 @@ const SIDE: u32 = 192;
 /// Why one cannot go back to a version.
 const NOT_WHOLE: &str = "its files are not all there as they were kept";
 const ELSEWHERE: &str = "it leads to somewhere else, so it stays as it is";
+/// How often it tries to give a folder its name, and how long it waits between two times.
+const TRIES: usize = 10;
+const PAUSE: Duration = Duration::from_millis(50);
 
 /// A version that is kept. The first in their order is the one that began first.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -174,8 +180,7 @@ impl Versions {
                 let (part, folder) = (self.kept.join(part), self.folder_of(&version));
                 let mut files = files.iter();
                 let written = files.try_for_each(|of| writes_new(&part.join(&of.name), &of.text));
-                let written = written
-                    .and_then(|()| fs::rename(&part, &folder).map_err(|e| told(&folder, &e)));
+                let written = written.and_then(|()| renames(&part, &folder));
                 if written.is_err() {
                     let _ = fs::remove_dir_all(&part);
                 }
@@ -229,7 +234,7 @@ impl Versions {
 
     /// The small picture of a version; none where it has none, or one that another program has written.
     pub fn picture(&self, version: &Version) -> Option<Small> {
-        let file = fs::read(self.folder_of(version).join(PICTURE)).ok()?;
+        let file = bytes_of(&self.folder_of(version).join(PICTURE)).ok()?;
         let (size, rgba) = picture::read(&file)?;
         Some(Small { size, rgba })
     }
@@ -255,10 +260,6 @@ impl Versions {
         [began, is_now]: [&str; 2],
     ) -> Result<(), String> {
         let back = self.files(to)?;
-        if let Some(of) = back.iter().find(|of| !self.lies_here(&of.name)) {
-            let path = self.folder.join(&of.name);
-            return Err(format!("{}: {ELSEWHERE}", path.display()));
-        }
         let names = now.iter().chain(&back).map(|of| &of.name);
         let names: BTreeSet<&String> = names.collect();
         let mut stand = Vec::new();
@@ -273,9 +274,15 @@ impl Versions {
         let (mut new, mut others, mut has_all) = (Vec::new(), Vec::new(), true);
         for of in back {
             let path = self.folder.join(&of.name);
-            match stand.iter().find(|there| there.name == of.name) {
+            let there = stand.iter().find(|there| there.name == of.name);
+            if there.is_some_and(|there| there.text == of.text) {
+                continue;
+            }
+            if !self.lies_here(&of.name) {
+                return Err(format!("{}: {ELSEWHERE}", path.display()));
+            }
+            match there {
                 None => new.push((path, of.text)),
-                Some(there) if there.text == of.text => {}
                 Some(there) => {
                     has_all &= is_own(there);
                     others.push(Rewritten {
@@ -296,6 +303,19 @@ impl Versions {
             self.keeps(&stand, when, None)?;
         }
         put_together(&new, &others)
+    }
+}
+
+/// Gives a folder another name. Where someone still looks at a file in it, as what looks for viruses does with a new one,
+/// Windows refuses that, so it tries again for a moment.
+fn renames(from: &Path, to: &Path) -> Result<(), String> {
+    let mut tries = 1;
+    loop {
+        match fs::rename(from, to) {
+            Err(_) if tries < TRIES => std::thread::sleep(PAUSE),
+            done => return done.map_err(|e| told(to, &e)),
+        }
+        tries += 1;
     }
 }
 
