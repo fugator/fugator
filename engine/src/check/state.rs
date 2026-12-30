@@ -94,6 +94,9 @@ impl Checker<'_, '_> {
                 self.meet(binding);
             }
         }
+        if let Some(listed) = &mut self.listed {
+            listed.alone.push(place);
+        }
         self.run_waiting_in(Some(place));
     }
 
