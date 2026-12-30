@@ -67,7 +67,7 @@ Am Kopf eines Aufrufs steht auch kein `prev`, das einen späteren Namen lesen d�
 (let [a (_ a 0)] a)
 ```
 
-Ein Ausgang für ein Bild entsteht nur in einer `Venue`, und der, den das Loch dort noch bringt, macht aus `q` keinen:
+Ein Ausgang für ein Bild entsteht nur in einer `Venue` oder mit einem `NdiOut` ([[NDI-09]]), und der, den das Loch dort noch bringt, macht aus `q` keinen:
 
 ```fuga finding=E-PORT-04@2 unfinished=1
 (do (send 1 -> q) _)

@@ -1736,7 +1736,7 @@ Auch die Teile einer Form, die falsch geschrieben ist, bekommen ihre Typen, wenn
 (entered? (+ 1 true))
 ```
 
-Die Bedingung von `reset-when` und `every-when` ist ein `Bool` ([[RESET-01]], [[EVERY-01]]); der Befund steht an ihr:
+Die Bedingung von `reset-when` und `every-when` ist ein `Bool` ([[RESET-07]], [[EVERY-26]]); der Befund steht an ihr, nur ein Raster als Bedingung ist `E-LIFT-01` am Kopf der Form ([[RASTER-41]]):
 
 ```fuga finding=E-TYP-09@1
 (reset-when 1
@@ -2091,7 +2091,7 @@ def each_alone(items, t):
 
 @typer('reset-when', 'every-when')
 def type_when(node, t):
-    """The condition is a Bool (RESET-01, EVERY-01); the form has the type of its body."""
+    """The condition is a Bool (RESET-07, EVERY-26); the form has the type of its body."""
     condition_type(type_of(node.items[1], t), node.items[1], f'die Bedingung von {node.items[0].text}', t)
     return no_function(body_type(node.items[2:], t), node, t)
 

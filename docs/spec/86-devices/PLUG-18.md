@@ -5,13 +5,14 @@ title: "Ein Kanal bei MIDI"
 status: decided
 decisions:
   - "[[ADR-0183]]"
+  - "[[ADR-0202]]"
 diagnostic: E-GERAET-02
 ---
 # PLUG-18 Ein Kanal bei MIDI
 
 > Steht hinter `:channel` keine ganze Zahl von 1 bis 16, meldet der Prüfer `E-GERAET-02`.
 
-Zu #971, Punkt 1 ([[ADR-0183]]), für `MidiIn` und `MidiOut`, wie [[PLUG-03]] für einen Port. Einen anderen Kanal hat MIDI nicht. Manche Geräte und Programme zählen ihre Kanäle ab 0; wer die 0 von dort übernimmt, hörte ohne den Fehler nichts oder spielte auf einem fremden Kanal.
+Zu #971, Punkt 1 ([[ADR-0183]]), für `MidiIn` und `MidiOut`, wie [[PLUG-03]] für einen Port. Einen anderen Kanal hat MIDI nicht. Manche Geräte und Programme zählen ihre Kanäle ab 0; wer die 0 von dort übernimmt, hörte ohne den Fehler nichts oder spielte auf einem fremden Kanal. Der Kanal eines `Timecode` ist einer der Tonkarte, und für ihn gilt [[TC-12]].
 
 ```fuga finding=E-GERAET-02@1
 (MidiOut synth :device "K3" :channel 0)
@@ -40,5 +41,5 @@ Ohne `:channel` hört ein `MidiIn` alle Kanäle ([[DEVICE-26]]), und ein `MidiOu
 ```python
 @rule('PLUG-18')
 def channel_not_there(facts):
-    return number_off(facts, ':channel', 16)
+    return number_off([d for d in facts.notes.get('devices', []) if d.items[0].text in ('MidiIn', 'MidiOut')], ':channel', 16)
 ```
