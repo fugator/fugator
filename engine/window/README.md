@@ -153,15 +153,16 @@ counts once. The window then does nothing else with it: Escape is `Panic` where 
 whole screen, which F11 always does. While one types a text or a number, a key is a letter of that. As long as `Panic` is
 on, the picture is black, and a line below says why, or in the view for the show a button (CUE-49).
 
-**A control of a MIDI device** that a `Bind` names moves its fader, too (CUE-39). Beside each Control for which that can be,
-a `Float` with a `:range` (CUE-44), stands which one that is, such as `MIDI 7`, or only `MIDI`. One clicks there and turns a
-control of any device: the line `(Bind (midi-cc 7) speed)` then stands in the text of the program, as a gesture in the graph
-would write it, and `undo` there takes it back. The two belong only to each other from then on. What the control has moved
-before it moves no more, and the desk says so. `×` takes it off. As long as it waits, the line below says which devices it
-hears, or why there is none; a control counts as turned once it has gone two steps, so that one that trembles by itself is
-not taken. It waits until one clicks there once more, presses Escape, or no longer sees it, and only for so long it listens
-(`../src/learn.rs`). In the view for the show and at a window that follows another one there is nothing of it, as it changes
-the program.
+**A control of a MIDI device** that a `Bind` names moves its fader, too (CUE-39). Beside each Control for which that can
+be, a `Float` with a `:range` (CUE-44), stands which one that is, such as `MIDI 7`, or only `MIDI`. One clicks there and
+turns a control of any device: the line `(Bind (midi-cc 7) speed)` then stands in the text of the program, as a gesture
+in the graph would write it, and `undo` there takes it back. The two belong only to each other from then on. What the
+control has moved before it moves no more, and the desk says so. `×` takes it off. Where the two lines for that stand in
+two files, it is not written, as no gesture of the graph changes two at once, and the desk says that. As long as it
+waits, the line below says which devices it hears, or why there is none; a control counts as turned once it has gone two
+steps, so that one that trembles by itself is not taken. It waits until one clicks there once more, presses Escape, or
+no longer sees it, and only for so long it listens (`../src/learn.rs`). In the view for the show and at a window that
+follows another one there is nothing of it, as it changes the program.
 
 **The graph** is that of the text that performs, as `fugator graph` draws it (`../README.md`, "The graph of a program").
 Until one moves it, all of it is seen, or its upper part where the words would be too small else. The mouse drags the

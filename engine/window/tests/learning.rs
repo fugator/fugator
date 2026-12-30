@@ -203,16 +203,16 @@ fn a_click_and_a_turn_write_the_line() {
     }
     // Nobody has asked for it.
     table.hears(Heard::Turned(3));
-    assert!(!table.desk.is_learning() && table.text() == PROGRAM);
+    assert!(table.desk.is_learning().is_none() && table.text() == PROGRAM);
     table.clicks_beside("speed", NOTHING);
-    assert!(table.desk.is_learning());
+    assert_eq!(table.desk.is_learning(), Some("speed"));
     assert_eq!(table.says("speed"), [WAITS]);
     table.hears(Heard::Stands(State::Gone("no device".to_string())));
     assert!(table.shows("no device"));
     table.hears(Heard::Stands(State::Open("the desk".to_string())));
     assert!(table.shows("hears the desk") && !table.shows("no device"));
     table.hears(Heard::Turned(7));
-    assert!(!table.desk.is_learning() && !table.shows("hears"));
+    assert!(table.desk.is_learning().is_none() && !table.shows("hears"));
     let line = "(Bind (midi-cc 7) speed)";
     assert_eq!(table.text().matches(line).count(), 1);
     table.swaps();
@@ -230,10 +230,16 @@ fn it_goes_from_one_to_the_other_and_back() {
     let first = table.text();
     table.clicks_beside("wild", NOTHING);
     table.hears(Heard::Turned(7));
-    assert!(table.shows("control 7 moved speed before"));
     table.swaps();
+    assert!(table.shows("control 7 moved speed before"));
     assert_eq!(table.says("speed"), [NOTHING]);
     assert_eq!(table.says("wild"), ["MIDI 7", OFF]);
+    // That is no longer so once one has it back.
+    let undo = table.texts.iter().find(|(of, _)| of == "undo").unwrap().1;
+    table.clicks(undo.center());
+    table.swaps();
+    assert!(table.text() == first && !table.shows("moved speed before"));
+    table.learns("wild", NOTHING, 7);
     table.learns("wild", "MIDI 7", 12);
     assert_eq!(table.says("wild"), ["MIDI 12", OFF]);
     assert!(!table.shows("moved speed before"));
@@ -261,11 +267,11 @@ fn it_waits_only_where_one_sees_it() {
     let mut table = Table::new("waits");
     let waits = |table: &mut Table| {
         table.clicks_beside("speed", NOTHING);
-        assert!(table.desk.is_learning());
+        assert_eq!(table.desk.is_learning(), Some("speed"));
     };
     waits(&mut table);
     table.clicks_beside("speed", WAITS);
-    assert!(!table.desk.is_learning());
+    assert!(table.desk.is_learning().is_none());
     waits(&mut table);
     let escape = |pressed| Event::Key {
         key: Key::Escape,
@@ -276,19 +282,34 @@ fn it_waits_only_where_one_sees_it() {
     };
     table.frame(vec![escape(true), escape(false)]);
     table.settles();
-    assert!(!table.desk.is_learning());
+    assert!(table.desk.is_learning().is_none());
+    // So it does where the program has a `Keyboard`, which hears that key alone.
+    waits(&mut table);
+    table.desk.waits_no_more();
+    table.settles();
+    assert_eq!(table.says("speed"), [NOTHING]);
     // Another Control waits in its place.
     waits(&mut table);
+    table.hears(Heard::Stands(State::Open("the desk".to_string())));
     table.clicks_beside("wild", NOTHING);
     assert_eq!(
         (table.says("speed"), table.says("wild")),
         (vec![NOTHING], vec![WAITS])
     );
+    assert_eq!(table.desk.is_learning(), Some("wild"));
     let lock = table.texts.iter().find(|(of, _)| of == SHOW).unwrap().1;
     table.clicks(lock.center());
-    assert!(!table.desk.is_learning() && !table.shows(NOTHING) && !table.shows(WAITS));
+    assert!(table.desk.is_learning().is_none() && !table.shows(NOTHING) && !table.shows(WAITS));
     table.hears(Heard::Turned(7));
     assert_eq!(table.text(), PROGRAM);
+    // What it said about one of them is not to be seen either.
+    let mut shown = Table::new("shown");
+    shown.learns("speed", NOTHING, 7);
+    shown.learns("wild", NOTHING, 7);
+    assert!(shown.shows("moved speed before"));
+    let lock = shown.texts.iter().find(|(of, _)| of == SHOW).unwrap().1;
+    shown.clicks(lock.center());
+    assert!(!shown.shows("moved speed before"));
     let mut follows = Table::new("follows");
     follows.desk.follows();
     follows.settles();

@@ -137,7 +137,7 @@ pub struct Performer {
     media: Option<fn() -> Arc<dyn Media>>,
     wake: Arc<dyn Fn() + Send + Sync>,
     /// What listens to the MIDI devices for the window, if something does.
-    ear: RefCell<Option<Ear>>,
+    ear: RefCell<Option<(String, Ear)>>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -377,18 +377,23 @@ impl Performer {
         self.begins_anew.store(true, Ordering::Relaxed);
     }
 
-    /// Whether someone wants to know which control of a MIDI device is turned: only then it listens to them.
-    pub fn is_learning(&self, wants: bool) {
+    /// The Control for which someone wants to know which control of a MIDI device is turned: only then it listens to them, and
+    /// anew for each, so that it says again which there are and nothing that was turned for another one is still to come.
+    pub fn is_learning(&self, control: Option<&str>) {
         let mut ear = self.ear.borrow_mut();
-        if wants != ear.is_some() {
-            let wake = Arc::clone(&self.wake);
-            *ear = wants.then(|| Ear::listens(self.media.map(|media| media()), move || wake()));
+        if control != ear.as_ref().map(|(of, _)| of.as_str()) {
+            *ear = control.map(|control| {
+                let wake = Arc::clone(&self.wake);
+                let ear = Ear::listens(self.media.map(|media| media()), move || wake());
+                (control.to_string(), ear)
+            });
         }
     }
 
     /// What was told since the last time.
     pub fn news(&self) -> impl Iterator<Item = News> {
-        let heard: Vec<Heard> = self.ear.borrow().iter().flat_map(Ear::hears).collect();
+        let ear = self.ear.borrow();
+        let heard: Vec<Heard> = ear.iter().flat_map(|(_, ear)| ear.hears()).collect();
         self.news
             .try_iter()
             .chain(heard.into_iter().map(News::Learns))

@@ -120,21 +120,151 @@ fn the_line_stands_where_the_name_is_seen() {
     };
     let entry = "\n  (Bind (midi-cc 7) w)";
     let (desk, own) = ("(Bindings pult)", "(Bindings desk\n  (Bind (midi-cc 7) w))");
+    let uses = "\n(use pult)";
     assert_eq!(
-        learns(&modules("", desk, "")),
-        modules("", &format!("(Bindings pult{entry})"), "")
+        learns(&modules(uses, desk, "")),
+        modules(uses, &format!("(Bindings pult{entry})"), "")
     );
     // The module `pult` does not use that of the Control.
-    let after = modules("", "", "(Bindings nebenan (Bind (midi-cc 7) weg))");
-    let after = learns(&after);
+    let taken = "(Bindings nebenan (Bind (midi-cc 7) weg))";
+    let after = learns(&modules(uses, "", taken));
     assert!(after.contains(&format!("{W}\n{own}")), "{after}");
     assert!(after.ends_with("(Bindings nebenan)"), "{after}");
+    // It sees it now.
+    let sees = |other: &str| modules(uses, "", &format!("(use regler)\n{other}"));
+    let after = "(Bindings nebenan (Bind (midi-cc 7) w))";
+    assert_eq!(learns(&sees(taken)), sees(after));
     assert_eq!(
         turned_by(W, "v", Some(7)),
         Err(Refusal::Definition("v".to_string()))
     );
     let versions = format!("{W}\n;; ===\n{W}");
     assert_eq!(turned_by(&versions, "w", Some(7)), Err(Refusal::Several));
+}
+
+/// MOD-33: what stands in a module that no `use` reaches is no part of the program. Nothing there changes, and nothing there
+/// gets a line.
+#[test]
+fn a_module_that_nothing_reaches_stays_as_it_is() {
+    for other in [
+        "",
+        "(Bindings nebenan)",
+        "(Bindings nebenan (Bind (midi-cc 7) h))",
+        "(Bindings nebenan (Bind (midi-cc 1) w))",
+    ] {
+        let modules = |own: &str| {
+            let main = "(module haupt)\n(use regler)\n(control w)\n;; ---";
+            let used = format!("(module regler)\n{W}{own}\n;; ---");
+            format!("{main}\n{used}\n(module pult)\n(use regler)\n{H}\n{other}")
+        };
+        let after = modules("\n(Bindings desk\n  (Bind (midi-cc 7) w))");
+        assert_eq!(learns(&modules("")), after);
+        let off = turned_by(&after, "w", None).unwrap().text;
+        assert_eq!(off, modules("\n(Bindings desk)"));
+        let unreached = turned_by(&after, "h", Some(9));
+        assert_eq!(unreached, Err(Refusal::Definition("h".to_string())));
+    }
+}
+
+/// A module that sees the Control behind a prefix alone (MOD-20) names it so. The change then stays in one module, and so in
+/// one file.
+#[test]
+fn it_is_named_as_its_module_sees_it() {
+    let modules = |line: &str| {
+        let main = format!("(module haupt)\n(use regler :as r)\n(Bindings pult{line})");
+        format!("{main}\n[(control r/w) (control r/h)]\n;; ---\n(module regler)\n{W}\n{H}")
+    };
+    for (before, after) in [
+        ("", "\n  (Bind (midi-cc 7) r/w)"),
+        (" (Bind (midi-cc 7) r/h)", " (Bind (midi-cc 7) r/w)"),
+        (" (Bind (midi-cc 1) r/w)", " (Bind (midi-cc 7) r/w)"),
+    ] {
+        assert_eq!(learns(&modules(before)), modules(after));
+        assert_eq!(
+            turned_by(&modules(after), "w", None).unwrap().text,
+            modules("")
+        );
+    }
+}
+
+/// A declaration can also be written as a chain (DEFOP-31): its lines are lines like any other, and its Control is one.
+#[test]
+fn a_chain_declares_as_well() {
+    let program = |controls: &str, a: &str, b: &str| {
+        let desks = format!("(Bindings a{a})\n(|> b (Bindings{b}))");
+        format!("{controls}\n{desks}\n[(control w) (control h)]")
+    };
+    let key = " (Bind (key :a) (Panic))";
+    let both = format!("{W}\n{H}");
+    let of = |a: &str, b: &str| program(&both, a, b);
+    let says = |number: u8, name: &str| format!(" (Bind (midi-cc {number}) {name})");
+    // The control has moved another one there, and now another one moves that.
+    let taken = of(&says(1, "w"), &says(7, "h"));
+    assert_eq!(learns(&taken), of(&says(7, "w"), ""));
+    let own = of(key, &says(7, "h"));
+    let change = |number| turned_by(&own, "h", number).unwrap().text;
+    assert_eq!(change(Some(9)), of(key, &says(9, "h")));
+    assert_eq!(change(None), of(key, ""));
+    assert_eq!(learns(&own), of(key, &says(7, "w")));
+    // The Control is a chain.
+    let chain = format!("(|> w (Control :default 0.0 :range [0 1]))\n{H}");
+    let of = |a: &str| program(&chain, a, key);
+    assert_eq!(learns(&of(&says(1, "w"))), of(&says(7, "w")));
+    assert_eq!(
+        turned_by(&of(&says(1, "w")), "w", None).unwrap().text,
+        of("")
+    );
+    let alone = "(|> w (Control :default 0.0 :range [0 1])) ; how wild\n(control w)";
+    let desk = "(Bindings desk\n  (Bind (midi-cc 7) w))";
+    assert_eq!(
+        learns(alone),
+        alone.replace("wild\n", &format!("wild\n{desk}\n"))
+    );
+}
+
+/// Where a line of a script below the program plays a control of the desk (ADR-0091), that has to stay: the program would
+/// stop at the line otherwise.
+#[test]
+fn what_a_script_plays_stays() {
+    let program = |lines: &str| {
+        let desk = format!("(Bindings pult {lines})");
+        format!("{W}\n{H}\n{desk}\n(control w)\n;; @ 1 pult (midi-cc 1) 0.5 ; halb")
+    };
+    let read = Err(Refusal::Read("pult (midi-cc 1)".to_string()));
+    let own = program("(Bind (midi-cc 1) w)");
+    assert_eq!(turned_by(&own, "w", Some(7)), read);
+    assert_eq!(turned_by(&own, "w", None), read);
+    // It plays another Control then.
+    assert_eq!(
+        turned_by(&own, "h", Some(1)).unwrap().text,
+        program("(Bind (midi-cc 1) h)")
+    );
+    let other = program("(Bind (midi-cc 1) h)\n  (Bind (midi-cc 2) w)");
+    assert_eq!(
+        learns(&other),
+        program("(Bind (midi-cc 1) h)\n  (Bind (midi-cc 7) w)")
+    );
+}
+
+/// A comment behind a line that goes stays where it is, unless it would divide the text into two modules there.
+#[test]
+fn a_comment_divides_nothing() {
+    let program = |comment: &str| {
+        let lines = format!("(Bind (midi-cc 7) h) {comment}\n  (Bind (midi-cc 1) w)");
+        format!("{W}\n{H}\n(Bindings pult\n  {lines})\n(control w)")
+    };
+    let after = learns(&program("; oben links"));
+    assert!(
+        after.contains("; oben links\n  (Bind (midi-cc 7) w))"),
+        "{after}"
+    );
+    for comment in [";; ---", ";; ==="] {
+        let program = program(comment).replace("pult", "pult ; Pult");
+        assert_eq!(turned_by(&program, "h", None), Err(Refusal::Divides));
+        // Where the other line goes, it stays behind one.
+        let beside = format!("(Bind (midi-cc 7) w) {comment}");
+        assert!(learns(&program).contains(&beside));
+    }
 }
 
 fn codes(findings: Vec<Finding>) -> Vec<String> {
@@ -144,7 +274,8 @@ fn codes(findings: Vec<Finding>) -> Vec<String> {
 }
 
 /// In each program of the specification each Control that a control of MIDI can move is moved by it then, by that one alone,
-/// and by none once that is taken off; the others are moved as before, and nothing new is wrong.
+/// and by none once that is taken off; the others are moved as before, and nothing new is wrong. Only what a script plays
+/// stays.
 #[test]
 fn a_program_stays_right() {
     let movable = |text: &str| Movable::of(&Program::new(text), &Faces::default());
@@ -153,7 +284,14 @@ fn a_program_stays_right() {
         Outcome::Error { findings } | Outcome::Stop { findings, .. } => (codes(findings), None),
         Outcome::Values { findings, ticks } => (codes(findings), Some(format!("{ticks:?}"))),
     };
-    let mut count = [0; 3];
+    let mut count = [0; 4];
+    let is_played = |text: &str, why: Refusal| {
+        let lines = text.lines().filter(|line| line.starts_with(";; @"));
+        let mut lines = lines.map(|line| line.contains(" (midi-cc "));
+        assert!(lines.any(|of| of), "{why}\n{text}");
+        assert!(matches!(why, Refusal::Read(_)), "{why}\n{text}");
+        1
+    };
     for text in with_controls() {
         let Some(before) = movable(&text) else {
             continue;
@@ -170,7 +308,13 @@ fn a_program_stays_right() {
             {
                 let of = |change: &str| format!("{number} at {}: {change}\n{text}", control.name);
                 let change = turned_by(&text, &control.name, Some(number));
-                let change = change.unwrap_or_else(|why| panic!("{}", of(&why.to_string())));
+                let change = match change {
+                    Ok(change) => change,
+                    Err(why) => {
+                        count[3] += is_played(&text, why);
+                        continue;
+                    }
+                };
                 let after = &change.text;
                 let now = movable(after).unwrap_or_else(|| panic!("{}", of(after)));
                 assert_eq!(now.controls.len(), before.controls.len());
@@ -187,7 +331,13 @@ fn a_program_stays_right() {
                 // Once more, and nothing changes.
                 let again = turned_by(after, &control.name, Some(number)).unwrap();
                 assert!(again.splices.is_empty(), "{}", of(after));
-                let off = turned_by(after, &control.name, None).unwrap();
+                let off = match turned_by(after, &control.name, None) {
+                    Ok(off) => off,
+                    Err(why) => {
+                        count[3] += is_played(after, why);
+                        continue;
+                    }
+                };
                 let free = movable(&off.text).unwrap();
                 assert_eq!(
                     free.controls[k].turned_by,

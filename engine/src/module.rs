@@ -694,6 +694,29 @@ pub(crate) fn named(text: &str) -> Option<Vec<Named>> {
     Some(modules.iter().map(Named::of).collect())
 }
 
+/// A module of the program, for whoever writes a declaration into its text or one that is there anew.
+pub(crate) struct Declares<'a> {
+    /// The numbers of its forms among those on the top level of the text.
+    pub(crate) forms: Vec<usize>,
+    /// The prefixes behind which it sees names of other modules (MOD-20).
+    pub(crate) prefixes: Vec<&'a str>,
+}
+
+/// The modules that belong to the program (MOD-33), in the order of the text; none where nobody can say which it has.
+pub(crate) fn of_the_program<'a>(text: &str, tree: &Tree<'a>) -> Option<Vec<Declares<'a>>> {
+    let view = View { tree };
+    let block = view.pieces(text, tree.tops()).ok()?;
+    let modules = reached(&block).into_iter().map(|m| {
+        let number = |form: &usize| tree.tops().partition_point(|top| top < form);
+        let prefixes = m.uses.iter().filter_map(|used| used.option(":as"));
+        Declares {
+            forms: m.forms.iter().map(number).collect(),
+            prefixes: prefixes.filter_map(|node| tree.name(node)).collect(),
+        }
+    });
+    Some(modules.collect())
+}
+
 /// A file as one module, where a program has more than its own file.
 pub(crate) struct InAFile {
     pub(crate) named: Named,

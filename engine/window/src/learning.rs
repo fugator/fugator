@@ -30,8 +30,8 @@ pub struct Learning {
     waits: Option<Waits>,
     /// Whether that was to be seen in this frame.
     is_seen: bool,
-    /// The Control that has got one last, and what is to be said about that.
-    said: Option<(String, String)>,
+    /// The Control that has got one last with its number, and what is to be said about that.
+    said: Option<(String, u8, String)>,
 }
 
 struct Waits {
@@ -41,9 +41,14 @@ struct Waits {
 }
 
 impl Learning {
-    /// Whether it waits for a control that is turned.
-    pub fn waits(&self) -> bool {
-        self.waits.is_some()
+    /// The Control for which it waits that one is turned.
+    pub fn waits(&self) -> Option<&str> {
+        Some(&self.waits.as_ref()?.control)
+    }
+
+    /// It waits no more.
+    pub fn ceases(&mut self) {
+        self.waits = None;
     }
 
     /// Hears what comes from the devices, and gives what one has said with it.
@@ -62,9 +67,9 @@ impl Learning {
         }
     }
 
-    /// Says this about a Control until one clicks there again.
-    pub fn says(&mut self, control: String, what: String) {
-        self.said = Some((control, what));
+    /// Says this about a Control as long as the one with this number moves it, until one clicks there again.
+    pub fn says(&mut self, control: String, number: u8, what: String) {
+        self.said = Some((control, number, what));
     }
 
     /// A frame begins. It waits only as long as one sees that.
@@ -88,7 +93,9 @@ impl Learning {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if waits {
                 self.is_seen = true;
-                let is_clicked = ui.add(Button::selectable(true, WAITS).small()).clicked();
+                // Where there is no room it does not lie over the name.
+                let button = Button::selectable(true, WAITS).small().truncate();
+                let is_clicked = ui.add(button).clicked();
                 if is_clicked || ui.input_mut(|of| of.consume_key(Default::default(), Key::Escape))
                 {
                     self.waits = None;
@@ -136,7 +143,11 @@ impl Learning {
                 Some(State::Gone(why)) => ui.colored_label(ui.visuals().warn_fg_color, why),
             };
         }
-        if let Some((_, says)) = self.said.as_ref().filter(|of| of.0 == control.name) {
+        let numbers = control.turned_by.as_deref().unwrap_or_default();
+        let is_so = |(of, number, _): &&(String, u8, String)| {
+            *of == control.name && numbers.contains(number)
+        };
+        if let Some((_, _, says)) = self.said.as_ref().filter(is_so) {
             ui.weak(says);
         }
     }
