@@ -48,7 +48,7 @@ struct Reading<'r> {
 /// The functions that a call may call, each with the number of the parameter that one of its arguments goes to, where it
 /// goes to one.
 pub(crate) struct GivenTo {
-    call: usize,
+    pub(crate) call: usize,
     pub(crate) parameters: Vec<(usize, usize)>,
 }
 
@@ -138,6 +138,11 @@ impl<'s, 'a> Program<'s, 'a> {
         let number_of = |arg| meant::number_of(self.tree, self.scoped, args, arg, function);
         let of = numbers.find(|&arg| number_of(arg) == Some(number));
         of.map(|arg| args[arg])
+    }
+
+    /// The leaves that are uses of this name, by its binding.
+    pub(crate) fn uses_of(&self, binding: usize) -> &[usize] {
+        &self.uses[binding]
     }
 
     /// The binding of the parameter with this number; `_` binds nothing (DEFOP-36).
