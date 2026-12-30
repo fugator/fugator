@@ -1015,6 +1015,11 @@ def behind(part, node, env):
     return node.items[k + 1:]
 
 
+def of_a_hole(node):
+    """Is this a hole, or a call with one at its head, which may give anything as well (HOLE-03)?"""
+    return is_blank(node) or is_call(node) and is_blank(node.items[0])
+
+
 def value_at(node, env, run):
     if is_number(node):
         if '.' in node.text:
@@ -1029,7 +1034,7 @@ def value_at(node, env, run):
         return Keyword(node.text)
     if leaf_written(node) is not None:
         return leaf_written(node)[1]
-    if is_blank(node) or is_call(node) and is_blank(node.items[0]):    # never a value (HOLE-01, HOLE-03)
+    if of_a_hole(node):                                  # never a value (HOLE-01, HOLE-03)
         raise Missing(HOLE, None if is_blank(node) else node.items[0])
     head = node.items[0].text if is_call(node) else ''
     if head in IN_TEXT and not is_bound(node.items[0], env) and unwritten(node) or (UNWRITTEN, written(node.path)) in run.types:    # nothing in it runs (HOLE-05)
