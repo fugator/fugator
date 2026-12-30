@@ -674,7 +674,8 @@ impl Desk {
                 self.mapper.begins();
                 self.has(&project);
             }
-            News::Follows(size) => {
+            News::Follows(size, mode) => {
+                self.is_in(mode);
                 self.size = size;
                 self.sheet.judges(size);
             }

@@ -64,6 +64,22 @@ Auch der Kreis selbst kann es fangen:
   :fallback [(value (halb 2))])])
 ```
 
+Es zählt nur, was der Aufruf rechnet. Nennt er `k`, rechnet er dessen Vorgabe nicht ([[DEFOP-33]]), und auch sie ruft `dimmen` hier mit `:k` auf, also nicht im Kreis:
+
+```fuga clean
+(defop dimmen [(x Float) :k (k Float :default (dimmen 0.1 :k 0.2))] -> Float (* x k))
+(DmxOut buehne :universe 1 :in [(nebel Float :at 40
+  :fallback [(value (+ (dimmen 1.0) (dimmen 1.0 :k 0.5)))])])
+```
+
+Ohne `:k` rechnet jeder Aufruf die Vorgabe, und die ruft wieder ohne `:k` auf:
+
+```fuga finding=E-GERAET-02@3
+(defop dimmen [(x Float) :k (k Float :default (dimmen 0.1))] -> Float (* x k))
+(DmxOut buehne :universe 1 :in [(nebel Float :at 40
+  :fallback [(value (dimmen 1.0))])])
+```
+
 Läuft er durch eine Methode, ist es dasselbe. `teile` ruft hier `halb`, und `halb` ruft `teile`:
 
 ```fuga finding=E-GERAET-02@5
@@ -128,13 +144,14 @@ Ein Ersatz, der einfach rechnet, bleibt richtig, und was anderswo im Programm sc
 ```python
 def endless(facts):
     """Does what stands in this part of the program lead into a circle of defops and methods, where no catch lies between: a
-    function(path). Where a hole leaves open which one a name leads to, each of them must (FIND-17)."""
-    ways = [(u.path, [f and f.path for f in group]) for u in facts.uses for group in alternatives(u, facts)]
-    left = {path for at, group in ways for path in group}
+    function(path). Where a hole leaves open which one a name leads to, each of them must (FIND-17); the default of what a
+    call gives does not run (computed_at)."""
+    runs = {u.path: computed_at(u, facts) for u in facts.uses}
+    left = {at for at, groups in runs.items() if groups}
 
     def round_from(part):
-        return any(lies_in(at, part) and all(path in left for path in group) and not caught(at, part, facts) for at, group in ways)
-    while out := {path for path in left if path is None or not round_from(path)}:
+        return any(lies_in(at, part) and not caught(at, part, facts) for at in left)
+    while out := {at for at in left if not any(all(any(map(round_from, parts)) for parts in group) for group in runs[at])}:
         left -= out
     return round_from
 

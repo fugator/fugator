@@ -73,8 +73,8 @@ pub struct Parts {
 pub enum News {
     /// A performance of this program begins. What the engine finds in it comes behind it.
     Begins(Project),
-    /// It comes from a leader, whose picture has this size. That is told ahead of it.
-    Follows(Size),
+    /// It comes from a leader, whose picture has this size and which performs in this mode. That is told ahead of it.
+    Follows(Size, Mode),
     Told(Told),
     /// What the tick with this number did beside its picture: each value that it sent, with the name of where it went, and
     /// how much too late it was. It comes for each tick, also where the window leaves out its picture.
@@ -509,7 +509,7 @@ impl Stage {
         self.size.set(size);
         self.mode.set(project.mode());
         self.walls.hear(|wall| wall.is_for(project.mode(), size));
-        self.tell(News::Follows(size));
+        self.tell(News::Follows(size, project.mode()));
         Some(project)
     }
 

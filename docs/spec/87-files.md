@@ -210,6 +210,13 @@ def reads_well(head, kind, args, options):
     return least <= len(args) <= most and set(options) <= known and not (':on' in options and len(args) == 2)
 
 
+def stands_for_a_value(word, scope, owner, facts):
+    """Does a let, a parameter or a pattern bind this name here? Then it comes before a source or a Timeline of the name
+    (ADR-0133, LINE-38); a definition binds nothing."""
+    binding = resolve(word, scope, owner).binding
+    return binding is not None and not names_definition(binding, facts)
+
+
 def reading_a_source(before):
     """The scanner of one of these forms; before: how the form is read where it names no source."""
     def scan_read_of_a_source(node, scope, owner, facts):
@@ -217,7 +224,7 @@ def reading_a_source(before):
         named = bool(args) and is_name(args[0])
         kind = kind_of(args[0].text, facts) if named and not isinstance(args[0], Prefixed) else None
         well = named and options is not None and reads_well(head, kind, args, options)
-        if before is not None and (not named or resolve(args[0], scope, owner).binding is not None
+        if before is not None and (not named or stands_for_a_value(args[0], scope, owner, facts)
                                    or head == 'count' and kind is None):
             before(node, scope, owner, facts)
             return
@@ -454,6 +461,52 @@ Ein gebundener Name an `texture` ist ein Bild, das die Bibliothek kennt; an `cou
 ```fuga clean value=2
 (Images bilder :folder "fotos/" :watch true)
 (let [bilder [7 8]] (count bilder))
+```
+
+Eine Definition bindet keinen Namen in einem `let`. Ein `defop`, der wie eine Quelle heißt, verdeckt sie deshalb auch an `texture` und `count` nicht, wie an `file` und wie ein Control ([[ADR-0133]], [[MOD-15]]):
+
+```fuga clean size=1x1
+(Image logo :file "logo.png")
+(defop logo [] -> Int 1)
+(texture logo)
+```
+
+```fuga clean value=0
+(Images bilder :folder "fotos/" :watch true)
+(defop bilder [] -> Int 1)
+(count bilder)
+```
+
+```fuga clean value=0
+(module haupt)
+(use fotos)
+(defop bilder [] -> Int 1)
+(count bilder)
+;; ---
+(module fotos)
+(Images bilder :folder "fotos/" :watch true)
+```
+
+```fuga clean value=2
+(module haupt)
+(use fotos)
+(defop bilder [] -> Int 1)
+(let [bilder [7 8]] (count bilder))
+;; ---
+(module fotos)
+(Images bilder :folder "fotos/" :watch true)
+```
+
+Eine Island ist keine Quelle. Heißt eine wie der `defop`, meint der Name an `count` den `defop`, und der gibt keine Sammlung:
+
+```fuga finding=E-TYP-07@4
+(module haupt)
+(use lib)
+(defisland liste :tick 60 :out [(n Int :init 0)] (send 1 -> n))
+(count liste)
+;; ---
+(module lib)
+(defop liste [] -> Int 1)
 ```
 
 Eine Angabe, deren Wert das Kapitel nicht kennt, hält das Modell an: hinter `:loop`, `:watch` und `:time` steht `true` oder `false`, hinter `:fit` `:contain`, `:cover` oder `:stretch`, hinter `:size` `:original`, hinter `:preload` `:at-start`, `:on-cue` oder `:on-use`, hinter `:separator` `","` oder `";"`.

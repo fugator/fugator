@@ -66,7 +66,7 @@ Ebenso die beiden Hälften eines Paars, und was an den Plätzen eines Pools steh
 ## Modell
 
 ```python
-IN_ORDER = {Raster: 'texels', Case: 'payload', Curve: 'vertices', Mesh: 'vertices', Anim: 'keys'}     # class -> where its parts stand, one behind the other
+IN_ORDER = {Raster: 'texels', Case: 'payload', Curve: 'vertices', Mesh: 'vertices', Anim: 'keys', Score: 'clips'}     # class -> where its parts stand, one behind the other
 BY_NAME = {Record: 'fields', Layers: 'fields', MapValue: 'entries'}                                   # class -> where its parts stand, each with its name or its key
 
 
@@ -76,6 +76,8 @@ def opened(value):
     kind = type(value)
     if kind is Items:
         return list(enumerate(value))
+    if kind is Score:
+        return [(field_of_clip(clip, 'nr'), clip) for clip in value.clips]    # SCORE-41
     if kind in IN_ORDER:
         return [((value.name, k) if kind is Case else k, v) for k, v in enumerate(getattr(value, IN_ORDER[kind]))]
     if kind in BY_NAME:
