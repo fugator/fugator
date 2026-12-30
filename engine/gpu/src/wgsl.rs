@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use fugator::drawing::{Drawing, Mixes, TILE, Takes};
+use fugator::drawing::{Are, Drawing, Mixes, TILE, Takes};
 use fugator::kernel::{Edge, Field, Read, Scalar};
 use fugator::{Head, Op};
 
@@ -357,7 +357,8 @@ pub(crate) fn drawing(
     let fields = &drawing.fields[..];
     // What it does not need its compiler does not have to read, which takes some of them seconds.
     let has_depths = drawing.has_depths();
-    let of_triangles = drawing.is_of_triangles();
+    let [of_triangles, of_texts] = [Are::Triangles, Are::Texts].map(|of| drawing.are() == of);
+    let in_planes = of_triangles || of_texts;
     let needs_places = drawing.needs_the_place();
     let places = places(fields);
     let value = match fragment {
@@ -381,6 +382,8 @@ var<private> rasters: u32;
 const TILE = {TILE}u;
 const HAS_DEPTHS = {has_depths};
 const OF_TRIANGLES = {of_triangles};
+const OF_TEXTS = {of_texts};
+const IN_PLANES = {in_planes};
 const NEEDS_PLACES = {needs_places};
 const PROBES = {probes}u;
 const ALL = {all:#x}u;

@@ -85,7 +85,7 @@ impl<'t> Checker<'t, '_> {
             self.walk_these([key.value]);
             self.expect(of, self.typ(key.value), key.value, MISFIT);
         }
-        self.meet_since(before.names);
+        self.meet_since(before.names, track.node);
         if self.types.has_function(of) {
             self.leave_open_at(track.node, SIGNATURES);
             return ANY;

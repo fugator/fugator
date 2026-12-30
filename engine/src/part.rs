@@ -35,7 +35,7 @@ pub(crate) const HINTS: &str = "hint for a swap";
 /// value does, a declaration of it, or what an operator does at values that are no numbers.
 pub(crate) const LIBRARY: &str = "library";
 /// A name that nothing binds and that is no name of a part.
-pub(crate) const UNKNOWN: &str = "unknown name";
+pub const UNKNOWN: &str = "unknown name";
 
 /// The box of the model for rasters in another island than `main`, for the size that the head of one names, and for
 /// rasters in the `:default` of a Control.

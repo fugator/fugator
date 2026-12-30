@@ -3,22 +3,21 @@
 //! where both have met, that is a finding (GPU-81, GPU-82); in a GPU body they have one (GPU-79).
 
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::rc::Rc;
 
+use super::elements::Computed;
 use super::types::{Place, Shape, Type, UNIT};
 use super::{Checker, MISFIT};
 use crate::calls::{LARGE, Runs};
-use crate::part::FAULT;
-use crate::scope::{self, Dimensions, GpuBody, Kinds, MANY_FINDINGS, Role, Scoped};
+use crate::part::{FAULT, LIBRARY};
+use crate::scope::{self, Common, Dimensions, GpuBody, Kinds, MANY_FINDINGS, Role, Scoped};
 
 /// The box of the model where only the type at a call says which instance computes there (`59-interfaces`).
 const SIGNATURES: &str = "signatures";
 
-/// How many nodes the engine looks at to find what the GPU bodies reach: bodies can lie in one another and be
-/// reached from many lines.
+/// How many nodes the engine looks at in what the GPU bodies reach: bodies can lie in one another and be reached from many
+/// lines.
 const MOST_LOOKED_AT: usize = 1 << 22;
-
-/// How many bodies, each from each line, the GPU bodies may reach before the engine stops.
-const MOST_REACHED: usize = 10_000;
 
 /// Which bodies compute on the GPU: by the text, and because a call lifts what it calls.
 #[derive(Default)]
@@ -73,13 +72,12 @@ impl Side {
 /// Where the parts of a program compute that has values on the GPU.
 #[derive(Default)]
 pub(super) struct Places<'t, 'a> {
-    /// The GPU bodies, and those that their calls reach.
+    /// What computes on the GPU: the values of the functions that come to the GPU bodies, whoever gives them, and what their
+    /// calls reach. Each once for its line.
     pub(super) bodies: Vec<GpuBody>,
-    /// Of these the operators whose calls lead back to them, also through others.
-    pub(super) recursive: Vec<GpuBody>,
+    /// The same, each once also for the types that the type variables stand for in it.
+    computed: Rc<[Computed]>,
     pub(super) written: Written,
-    /// The bodies without what the calls of this operator reach, once something asks for them.
-    beside: HashMap<usize, Vec<GpuBody>>,
     /// For each node whether it lies in a GPU body itself.
     there: Vec<bool>,
     runs: Option<Runs<'t, 'a>>,
@@ -122,9 +120,6 @@ impl Checker<'_, '_> {
         if self.sides.is_empty() && !self.has_a_gpu {
             return;
         }
-        if self.ways.lead_elsewhere() {
-            self.unstated.get_or_insert(FAULT);
-        }
         self.find_kinds();
         let scoped = self.scoped;
         let mut lifted: Vec<usize> = self.lifts.iter().copied().collect();
@@ -135,16 +130,18 @@ impl Checker<'_, '_> {
             bodies: scoped.written_bodies(|pool| pools.contains(&pool)),
             lifted,
         };
-        let (bodies, calls) = self.gpu_bodies(&written, None);
+        let computed = self.on_the_gpu_there(&written);
+        let mut seen = HashSet::new();
+        let bodies = computed.iter().map(|of| of.body);
+        let bodies: Vec<GpuBody> = bodies.filter(|&body| seen.insert(body)).collect();
         let own = bodies.iter().filter(|body| body.line.is_none());
         let own: Vec<usize> = own.map(|body| body.node).collect();
         let lifted = written.lifted.iter().copied().collect();
         let inside = scoped.inside(&written.bodies);
         self.places = Places {
-            recursive: self.recursive(&bodies, &calls),
             bodies,
+            computed,
             written,
-            beside: HashMap::new(),
             there: scoped.inside(&own),
             runs: match Runs::new(
                 self.tree,
@@ -163,75 +160,16 @@ impl Checker<'_, '_> {
         };
     }
 
-    /// The bodies that compute on the GPU, and those their calls reach: also the body of an operator or of a method
-    /// that a call lifts, and of an instance of `Lerp` with which the library mixes texel by texel (GPU-05,
-    /// FADE-52). Beside that what each of them calls. The calls of the operator `beside` are not followed.
-    fn gpu_bodies(
-        &mut self,
-        written: &Written,
-        beside: Option<usize>,
-    ) -> (Vec<GpuBody>, HashMap<usize, Vec<GpuBody>>) {
-        let scoped = self.scoped;
-        let mut found = self.bodies_at(&written.bodies);
-        for call in written.lifted(scoped) {
-            self.leads_to(call, call, None, &mut found);
-        }
-        let mut mixing: Vec<usize> = self.ways.places().collect();
-        mixing.retain(|&node| scoped.mixes(self.tree, node));
-        for node in mixing {
-            self.leads_to(node, node, Some(true), &mut found);
-        }
-        self.with_called(found, beside)
-    }
-
-    /// These as bodies that nothing had to call: of a name the `fn` that it stands for, else the node itself.
-    pub(super) fn bodies_at(&self, nodes: &[usize]) -> Vec<GpuBody> {
-        let nodes = nodes.iter().map(|&node| {
-            let behind = self.scoped.behind_names(node);
-            let is_a_fn = matches!(self.scoped.roles[behind], Role::Fn { .. });
-            if is_a_fn { behind } else { node }
-        });
-        nodes.map(|node| GpuBody { node, line: None }).collect()
-    }
-
-    /// These bodies and those that the calls in them reach, beside that what each of them calls. The calls of the operator
-    /// `beside` are not followed.
-    pub(super) fn with_called(
-        &mut self,
-        mut found: Vec<GpuBody>,
-        beside: Option<usize>,
-    ) -> (Vec<GpuBody>, HashMap<usize, Vec<GpuBody>>) {
-        let scoped = self.scoped;
-        found.sort_unstable_by_key(|body| (body.node, body.line));
-        found.dedup();
-        let mut seen: HashSet<GpuBody> = found.iter().copied().collect();
-        let mut calls: HashMap<usize, Vec<GpuBody>> = HashMap::new();
-        let (mut looked_at, mut next) = (0, 0);
-        while let Some(&GpuBody { node, line }) = found.get(next) {
-            next += 1;
-            let calls = calls.entry(node).or_insert_with(|| {
-                looked_at += scoped.ends[node] - node;
-                self.called_from(node)
-            });
-            for callee in calls.iter() {
-                let reached = GpuBody {
-                    line: line.or(callee.line),
-                    ..*callee
-                };
-                if Some(reached.node) != beside && seen.insert(reached) {
-                    found.push(reached);
-                }
-            }
-            if looked_at > MOST_LOOKED_AT || found.len() > MOST_REACHED {
-                self.unstated.get_or_insert(MANY_FINDINGS);
-                break;
-            }
-        }
-        if found.len().saturating_mul(scoped.roles.len()) > MOST_LOOKED_AT {
+    /// What computes on the GPU: the bodies that the text writes, those of an operator or of a method that a call lifts, and
+    /// those of an instance of `Lerp` with which the library mixes texel by texel (GPU-05, FADE-52), and what their calls
+    /// reach.
+    fn on_the_gpu_there(&mut self, written: &Written) -> Rc<[Computed]> {
+        let found = self.per_element(&written.bodies, true);
+        if found.len().saturating_mul(self.scoped.roles.len()) > MOST_LOOKED_AT {
             self.unstated.get_or_insert(MANY_FINDINGS);
-            found.clear();
+            return Rc::default();
         }
-        (found, calls)
+        found.into()
     }
 
     /// The body of what the call or the bare name at `of` leads to, reached at this node; where several instances may
@@ -306,69 +244,103 @@ impl Checker<'_, '_> {
         inside
     }
 
-    /// Those of the bodies that a call reaches which lie in a circle of calls: no `fn`, as which nothing calls itself.
-    fn recursive(&self, bodies: &[GpuBody], calls: &HashMap<usize, Vec<GpuBody>>) -> Vec<GpuBody> {
+    /// The lines at which a call in a GPU body reaches an operator or a method that calls itself, also through others; no
+    /// `fn`, as which nothing calls itself (GPU-37).
+    pub(super) fn lines_of_what_calls_itself(&mut self) -> BTreeSet<u32> {
+        let scoped = self.scoped;
+        let mut calls: HashMap<usize, Vec<usize>> = HashMap::new();
         let mut known: HashMap<usize, bool> = HashMap::new();
-        let mut comes_back = |of: usize| {
-            *known.entry(of).or_insert_with(|| {
-                let (mut todo, mut seen) = (vec![of], HashSet::new());
-                while let Some(node) = todo.pop() {
-                    let callees = calls.get(&node).into_iter().flatten();
-                    todo.extend(callees.map(|of| of.node).filter(|&of| seen.insert(of)));
+        let mut lines = BTreeSet::new();
+        for GpuBody { node, line } in self.places.bodies.clone() {
+            let around = self.tree.parent(node).map(|form| &scoped.roles[form]);
+            let Some(line) = line.filter(|_| !matches!(around, Some(Role::Fn { .. }))) else {
+                continue;
+            };
+            let comes_back = *known.entry(node).or_insert_with(|| {
+                let (mut todo, mut seen) = (vec![node], HashSet::new());
+                while let Some(at) = todo.pop() {
+                    let called = calls.entry(at).or_insert_with(|| {
+                        let called = self.called_from(at).into_iter();
+                        called.map(|body| body.node).collect()
+                    });
+                    todo.extend(called.iter().copied().filter(|&form| seen.insert(form)));
                 }
-                seen.contains(&of)
-            })
-        };
-        let mut found = bodies.to_vec();
-        found.retain(|body| {
-            let is_a_fn = matches!(self.scoped.roles[body.node], Role::Fn { .. });
-            body.line.is_some() && !is_a_fn && comes_back(body.node)
-        });
-        found
+                let mut reached = seen.into_iter();
+                reached.any(|form| (form..scoped.ends[form]).contains(&node))
+            });
+            if comes_back {
+                lines.insert(line);
+            }
+        }
+        lines
     }
 
-    /// The lines at which a GPU body has at this place a type of which this holds: that at the node, or one that the
-    /// calls of the operator around it give for its type variables (GPU-80). The place is the node itself, or a call
-    /// of the function that it names.
+    /// The lines at which a GPU body has at this node a type of which this holds: the type there, with what the call that the
+    /// body computes gives for its type variables (GPU-80).
     pub(super) fn lines_where(
         &mut self,
         of: Type,
         node: usize,
-        place: usize,
         holds: &dyn Fn(&mut Self, Type) -> bool,
     ) -> BTreeSet<u32> {
-        let mut lines = match holds(self, of) {
-            true => self.lines_on_the_gpu(&[place]),
-            false => BTreeSet::new(),
-        };
-        lines.extend(self.lines_by_the_calls(of, node, place, holds));
+        if !self.types.has_variable(of) {
+            return match holds(self, of) {
+                true => self.lines_on_the_gpu(&[node]),
+                false => BTreeSet::new(),
+            };
+        }
+        let mut lines = BTreeSet::new();
+        for Computed { body, types } in self.places.computed.clone().iter() {
+            let line = body.line.unwrap_or(self.line(node));
+            if self.is_in(node, body.node) && !lines.contains(&line) {
+                let there = self.types.substituted(of, types);
+                if holds(self, there) {
+                    lines.insert(line);
+                }
+            }
+        }
         lines
     }
 
-    /// Of these the ones of the types that the calls give.
-    pub(super) fn lines_by_the_calls(
+    /// The lines at which a GPU body calls an operator whose `:where` asks a type of which this holds for an interface, or for
+    /// this one: what the operator is called with there, whoever gives it (FN-05).
+    pub(super) fn lines_where_asked(
         &mut self,
-        of: Type,
-        node: usize,
-        place: usize,
+        interface: Option<Common>,
         holds: &dyn Fn(&mut Self, Type) -> bool,
     ) -> BTreeSet<u32> {
-        let lines = BTreeSet::new();
-        let Some(defop) = self.scoped.defop_around(node) else {
-            return lines;
-        };
-        let there = self.at_calls(of, node);
-        if !there.into_iter().any(|(of, _)| holds(self, of)) {
-            return lines;
+        let scoped = self.scoped;
+        let mut lines = BTreeSet::new();
+        for Computed { body, types } in self.places.computed.clone().iter() {
+            let form = self.tree.parent(body.node).map(|form| &scoped.roles[form]);
+            let (Some(Role::Defop(defop)), Some(line)) = (form, body.line) else {
+                continue;
+            };
+            for variable in scoped.defops[*defop].variables.clone() {
+                let needs = scoped.variables[variable].needs.iter();
+                let needs = needs.filter_map(|&of| scoped.interfaces[of].common);
+                let mut needs = needs.filter(|&of| of != Common::Lerp);
+                let is_asked = needs.any(|of| interface.is_none_or(|wanted| wanted == of));
+                if let Some(&there) = types.get(&variable)
+                    && is_asked
+                    && holds(self, there)
+                {
+                    lines.insert(line);
+                }
+            }
         }
-        let beside = self.scoped.defops[defop].node;
-        if !self.places.beside.contains_key(&beside) {
-            let written = std::mem::take(&mut self.places.written);
-            let (bodies, _) = self.gpu_bodies(&written, Some(beside));
-            self.places.written = written;
-            self.places.beside.insert(beside, bodies);
-        }
-        self.lines_in(&self.places.beside[&beside], &[place])
+        lines
+    }
+
+    /// Whether this node stands in this body.
+    pub(super) fn is_in(&self, node: usize, body: usize) -> bool {
+        (body..self.scoped.ends[body]).contains(&node)
+    }
+
+    /// Whether what stands here, which binds a name or holds a state, belongs to this body: it stands in it, or it is the form
+    /// whose body it is, for its parameters.
+    pub(super) fn belongs_to(&self, form: usize, body: usize) -> bool {
+        self.is_in(form, body) || self.tree.parent(body) == Some(form)
     }
 
     /// The type of this value where one of the CPU stands: of a value on the GPU that of its texel, and there the
@@ -404,8 +376,10 @@ impl Checker<'_, '_> {
                 None if is_a_function => runs.goes_to(node),
                 None => vec![node],
             };
+            let of_all = places.len();
             let on_top = places.into_iter().filter(|&place| runs.is_on_top(place));
             let on_top: Vec<usize> = on_top.collect();
+            let is_all_on_top = on_top.len() == of_all;
             let uses = match self.types.is_function(self.typ(used)) {
                 true => runs.goes_to(used),
                 false => vec![used],
@@ -417,7 +391,12 @@ impl Checker<'_, '_> {
                 self.unstated.get_or_insert(LARGE);
                 return;
             }
-            if given.is_some() {
+            if code == LIBRARY {
+                // Only the library knows what holds there in a GPU body; on the top level it is wrong all the same.
+                if !is_all_on_top {
+                    self.leave_open_at(node, LIBRARY);
+                }
+            } else if given.is_some() {
                 for call in on_top {
                     self.report(MISFIT, self.line(call));
                 }
@@ -438,19 +417,6 @@ impl Checker<'_, '_> {
                 self.unstated.get_or_insert(FAULT);
             }
         }
-    }
-
-    /// The calls of the function that this value is.
-    pub(super) fn calls_of_the_value(&mut self, node: usize) -> Vec<usize> {
-        let Some(mut runs) = self.places.runs.take() else {
-            return Vec::new();
-        };
-        let calls = runs.calls_of(node);
-        if runs.is_large() {
-            self.unstated.get_or_insert(LARGE);
-        }
-        self.places.runs = Some(runs);
-        calls
     }
 
     /// The lines in which something at these nodes, in reading order, is found that no GPU body does:
@@ -490,8 +456,8 @@ impl Checker<'_, '_> {
             let captured = names.iter().filter(|id| inside.contains(id));
             let captured = captured.filter(|&&id| match self.scoped.roles[id] {
                 Role::Name(used) => {
-                    let binding = self.scoped.uses[used].binding;
-                    !inside.contains(&self.scoped.bindings[binding].name)
+                    let binding = &self.scoped.bindings[self.scoped.uses[used].binding];
+                    !self.belongs_to(binding.form(), body.node)
                 }
                 _ => false,
             });

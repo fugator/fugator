@@ -217,6 +217,30 @@ Kommt auf demselben Weg eine Folge, steht er am `generate`:
 (generate (rel 1.0) (fest (range 2)))
 ```
 
+Endet eine der Funktionen in einem Loch, kann dort eine Liste stehen, die ihren Fehler selbst hat ([[FIND-17]]); die andere hat ihn schon:
+
+```fuga finding=E-GPU-04@2 unfinished=3 size=2x1
+(let [h (fn [f] (generate (rel 1.0) f))
+      a (h (fn [p] (append [p.uv.x] [1.0])))
+      b (h (fn [p] (let [k 1.0] _)))]
+  1)
+```
+
+```fuga finding=E-TYP-09@1 unfinished=3 size=2x1
+(let [h (fn [f] (generate (rel 1.0) f))
+      a (h (fn [p] (range 2)))
+      b (h (fn [p] _))]
+  1)
+```
+
+Sagt der Operator selbst, dass er eine Liste gibt, hilft kein Inhalt des Lochs:
+
+```fuga finding=E-TYP-09@3 unfinished=2 size=2x1
+(defop f [(p a)] -> (List Int)
+  _)
+(generate (rel 1.0) f)
+```
+
 Aus Texel-Typen geht beides:
 
 ```fuga clean value=gpu[0]
@@ -277,7 +301,8 @@ def lists_as_texels(facts):
             given = texels_given(node.items[2], facts)
             given = [e for e in given if wrong_texel(e, gives, t)] or given
             with place(facts):
-                if not given or not all(has_a_code(e, gives, facts) for e in given):
+                rest = [e for e in given if not has_a_code(e, gives, facts)]
+                if len(rest) == len(given) or not all(only_holes(e, facts) for e in rest):      # beside one that has, what stands in a hole may have one, too (FIND-17)
                     found.setdefault(node.line, NO_TEXEL + show_type(gives))
     for line, text in sorted(found.items()):
         yield Finding('E-TYP-09', line, text)

@@ -39,11 +39,12 @@ use crate::media::{Played, Samples, Stretch};
 use crate::medium::{Medium, Placed};
 use crate::message::Heard;
 use crate::mode::Mode;
+use crate::module::Called;
 use crate::osc::Message;
 use crate::port::Load;
 use crate::read::apart;
 use crate::scope::Declared;
-use crate::session::{Judged, Loaded, Version};
+use crate::session::{After, Judged, Loaded, Version};
 use crate::shelf::Shelf;
 use crate::source::{self, Happens, NO_LINE, Script, Show, Written};
 use crate::typeface::{Face, Faces};
@@ -233,6 +234,8 @@ pub struct Snapshot {
     pub text: Arc<str>,
     /// How they stand. Only the engine that has written it can read it.
     pub state: Vec<u8>,
+    /// What each tick of the island `show` since then has said of theirs, in its order ([`Host::notes`]).
+    pub journal: Vec<Vec<u8>>,
 }
 
 impl Snapshot {
@@ -307,6 +310,15 @@ pub trait Host {
     /// change it, for a large one only now and then, and at the end of the run.
     fn snaps(&mut self, _snapshot: Option<Snapshot>) {}
 
+    /// With this the next start computes once more what the islands have computed in this tick of `show`. It goes behind all
+    /// that was said so since the last snapshot, which is too large to be written down behind each tick.
+    fn notes(&mut self, _tick: Vec<u8>) {}
+
+    /// Now messages go out that no start is to send once more: a host that keeps what the program leaves waits, for as long
+    /// as a tick has time for it, until what it was told last stands where the next start finds it. Where nothing of this run
+    /// does yet, before the first messages, it waits for longer, and the show begins that much later.
+    fn stands(&mut self, _is_the_first_time: bool) {}
+
     /// These files are to stand in the data folder from now on, so that the program finds there what was saved last. It is
     /// said behind the ticks that save something.
     fn keeps(&mut self, _files: Vec<kept::File>) {}
@@ -316,8 +328,13 @@ pub trait Host {
     /// is gone, but for those that the version before had the same: they are as they were.
     fn opens(&mut self, _devices: &[Peripheral]) {}
 
+    /// The names of the outputs for a picture that the program has which begins, or the version that has taken the place of
+    /// another one (DEVICE-72, DEVICE-73).
+    fn shows_at(&mut self, _outputs: &[String]) {}
+
     /// The version that is to come reads the files of these sources or, in the beginning, the program. A source that
-    /// goes on from the version before is none of them.
+    /// goes on from the version before is none of them. In the beginning that can be said for the version that has broken
+    /// off and then for the program: a source that is there only the first time goes on as it was read for that one.
     fn loads(&mut self, _sources: &[Peripheral]) {}
 
     /// What stands in these files: it comes in with the first tick. None while that is still being read, unless the
@@ -452,7 +469,7 @@ pub fn play(
     let (texts, pairs, modules) = (Shelf::new(), Shelf::new(), Shelf::new());
     let mut names = Vec::new();
     // The program, or the version that comes after another one, with its findings.
-    let mut load = |text: String, before: Option<&Version<'_>>| -> Loaded<'_> {
+    let mut load = |text: String, after: After<'_, '_>| -> Loaded<'_> {
         let nothing = |reason: &'static str| crate::stop(reason, Vec::new());
         let text: &str = texts.keep(text);
         if !matches!(block::versions(text), Ok(None)) {
@@ -467,7 +484,18 @@ pub fn play(
         };
         let pairs = pairs.keep(apart::Names::of(&read));
         let read = read.with_pairs_apart(pairs);
-        let program = modules.keep(module::read(text, &read, None).map_err(nothing)?);
+        let mut program = module::read(text, &read, None).map_err(nothing)?;
+        let before = match after {
+            After::Run(called) => {
+                program.call(&read, called);
+                None
+            }
+            After::Version(before) => {
+                before.calls(&read, &mut program);
+                Some(before)
+            }
+        };
+        let program = modules.keep(program);
         let given = Given {
             program: Program { text, size },
             faces: Some(&faces),
@@ -476,7 +504,7 @@ pub fn play(
         let mut version = version.map_err(|of| crate::stop(of, Vec::new()))?;
         let mut findings = version.checked.findings.clone();
         if let Some(before) = before {
-            findings.extend(crate::renamed([before, &version]).map_err(nothing)?);
+            findings.extend(crate::renamed([before, &version]));
         }
         let mut findings = crate::passed(std::slice::from_ref(&version), findings)?;
         if let Some(before) = before {
@@ -490,10 +518,11 @@ pub fn play(
         }
         Ok((version, findings))
     };
-    let (version, mut findings) = match load(program.text.to_string(), None) {
-        Ok(loaded) => loaded,
-        Err(of) => return of.into(),
-    };
+    let (version, mut findings) =
+        match load(program.text.to_string(), After::Run(Called::default())) {
+            Ok(loaded) => loaded,
+            Err(of) => return of.into(),
+        };
     let judged = |version: &Version<'_>, show: &mut Show, k: u64, line: &str| {
         let line = Input::Script {
             line: script_line(k, line).ok_or(NO_LINE)?,

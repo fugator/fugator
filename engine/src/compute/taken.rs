@@ -40,12 +40,14 @@ enum How {
     Filled,
     /// The same, and where nothing stands there it is the neutral one.
     Settled,
+    /// It is a start value beside a guard: where it is not finite, it is the neutral one.
+    Begun,
 }
 
 impl How {
     fn stays(self, part: &[f32]) -> bool {
         match self {
-            How::Taken => part.iter().all(|x| x.is_finite()),
+            How::Taken | How::Begun => part.iter().all(|x| x.is_finite()),
             How::Filled | How::Settled => !part.iter().copied().any(was_never),
         }
     }
@@ -54,7 +56,7 @@ impl How {
     fn else_is(self) -> f32 {
         match self {
             How::Taken | How::Filled => never(),
-            How::Settled => 0.0,
+            How::Settled | How::Begun => 0.0,
         }
     }
 }
@@ -350,6 +352,7 @@ fn of_the_pools(how: How, pools: &Pools, other: Option<&Pools>, pairs: &Pairs<'_
         spans: pairs.all().map(|(k, _)| pools.spans[k]).collect(),
         places: Rc::clone(&pools.places),
         kinds: pairs.all().map(|(k, _)| pools.kinds[k]).collect(),
+        pasts: pairs.all().map(|(k, _)| pools.pasts[k].clone()).collect(),
     }
 }
 
@@ -364,8 +367,13 @@ fn of_the_rasters(
     let each = pairs.all().map(|(k, there)| {
         let raster = &rasters[k];
         let texels = raster.texels();
-        if !has_one(how, texels, None) {
+        if !lies_in(how, raster) {
             return raster.clone();
+        }
+        if let How::Begun = how {
+            // A body asks for it for each part of its texels, and always of the same raster.
+            let anew = || begun(raster);
+            return raster.known().start.get_or_init(anew).clone();
         }
         let other = other.zip(there).map(|(of, there)| &of[there]);
         let key = [
@@ -385,6 +393,15 @@ fn of_the_rasters(
         anew.clone()
     });
     each.collect()
+}
+
+fn begun(raster: &Raster) -> Raster {
+    let texels = raster.texels();
+    let pairs = Pairs::Alone(texels.len());
+    Raster::new(
+        raster.size,
+        Rc::new(parted(How::Begun, texels, None, &pairs)),
+    )
 }
 
 /// Whether a part that does not stay as it is lies in these lanes, in all of them where none are named.
@@ -413,7 +430,7 @@ fn has_one(how: How, data: &Data, lanes: Option<&[usize]>) -> bool {
     match data {
         Data::Float(row) => {
             let any = |part: &[f32]| match how {
-                How::Taken => part.iter().fold(false, |any, x| any | !x.is_finite()),
+                How::Taken | How::Begun => part.iter().fold(false, |any, x| any | !x.is_finite()),
                 How::Filled | How::Settled => part.iter().fold(false, |any, &x| any | was_never(x)),
             };
             match lanes {
@@ -445,8 +462,7 @@ fn has_one(how: How, data: &Data, lanes: Option<&[usize]>) -> bool {
         Data::Raster(of) => {
             let mut met = HashSet::new();
             let mut is_one = |raster: &Raster| {
-                let texels = raster.texels();
-                met.insert(std::ptr::from_ref(texels)) && has_one(how, texels, None)
+                met.insert(std::ptr::from_ref(raster.texels())) && lies_in(how, raster)
             };
             match lanes {
                 Some(lanes) => lanes.iter().any(|&lane| is_one(&of[lane])),
@@ -455,6 +471,21 @@ fn has_one(how: How, data: &Data, lanes: Option<&[usize]>) -> bool {
         }
         // What lies on a device is finite: there the engine stops at any other number (#657).
         _ => false,
+    }
+}
+
+/// Whether one lies in a raster. A body asks this of the same raster for each part of its texels, so that they are looked
+/// at once.
+fn lies_in(how: How, raster: &Raster) -> bool {
+    let known = raster.known();
+    let has = |how: How| has_one(how, raster.texels(), None);
+    if *known.is_finite.get_or_init(|| !has(How::Taken)) {
+        // A part that was never finite is none that is finite either.
+        return false;
+    }
+    match how {
+        How::Taken | How::Begun => true,
+        How::Filled | How::Settled => *known.has_never.get_or_init(|| has(how)),
     }
 }
 
@@ -585,7 +616,10 @@ pub(super) fn shown(held: Data, new: &Column) -> Data {
 
 /// These values as a start value beside a guard: the neutral value for each part that is not finite.
 pub(super) fn as_a_start(start: &Data) -> Data {
-    settled(as_the_first(start.clone()))
+    match has_one(How::Begun, start, None) {
+        true => parted(How::Begun, start, None, &Pairs::Alone(start.len())),
+        false => start.clone(),
+    }
 }
 
 /// The same for a value outside of the walk.
@@ -805,5 +839,83 @@ impl Walk<'_, '_, '_> {
             },
             false => start.clone(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::column::Extent;
+    use crate::library::Vector;
+
+    /// A raster of records with a field that has a number that is not finite, at its end, and one that has none.
+    fn both() -> Raster {
+        let row = |last: f32| Data::Float((0..999).map(|x| x as f32).chain([last]).collect());
+        let names = Vector::VEC2.names();
+        let texels = Data::record(&names, vec![row(f32::INFINITY), row(999.0)], 1000);
+        Raster::new(Extent::of(&[1000, 1]), Rc::new(texels))
+    }
+
+    fn started(raster: &Raster) -> Vec<Raster> {
+        // As many lanes as a block of a body has, all with the same raster.
+        match as_a_start(&Data::Raster(vec![raster.clone(); 256])) {
+            Data::Raster(of) => of.to_vec(),
+            _ => unreachable!("a raster stays one"),
+        }
+    }
+
+    /// FINITE-15: a body asks for each part of its texels for the start value of a cell. A raster and a field of one are
+    /// made anew once for that, whichever copy of it is asked and however often.
+    #[test]
+    fn a_start_value_is_made_once() {
+        let raster = both();
+        let whole = started(&raster);
+        let field = started(&raster.part(0));
+        for (of, again) in [
+            (&whole, raster.as_another()),
+            (&field, raster.clone().part(0)),
+        ] {
+            let mut all = of
+                .iter()
+                .chain(&started(&again))
+                .cloned()
+                .collect::<Vec<_>>();
+            let first = all.pop().expect("there are lanes");
+            assert!(is_finite(first.texels(), &[true; 1000]));
+            assert!(
+                all.iter()
+                    .all(|raster| Rc::ptr_eq(raster.holder(), first.holder()))
+            );
+        }
+        assert!(!Rc::ptr_eq(whole[0].holder(), field[0].holder()));
+        // The field without such a number stays what it is.
+        let finite = started(&raster.part(1));
+        assert!(Rc::ptr_eq(finite[0].holder(), raster.holder()));
+    }
+
+    /// Nobody looks at the texels of a raster again: what is known of them holds, here even where it is wrong.
+    #[test]
+    fn a_raster_is_looked_at_once() {
+        for (k, is_so) in [(0, true), (1, false)] {
+            let part = both().part(k);
+            assert!(part.known().is_finite.get().is_none());
+            assert_eq!(lies_in(How::Taken, &part), is_so);
+            assert_eq!(part.known().is_finite.get(), Some(&!is_so));
+
+            let part = both().part(k);
+            part.known()
+                .is_finite
+                .set(is_so)
+                .expect("nobody has looked");
+            assert_eq!(lies_in(How::Taken, &part), !is_so);
+            assert_eq!(lies_in(How::Begun, &part.clone()), !is_so);
+        }
+        let raster = both();
+        raster
+            .known()
+            .has_never
+            .set(true)
+            .expect("nobody has looked");
+        assert!(lies_in(How::Filled, &raster) && lies_in(How::Settled, &raster));
     }
 }

@@ -52,6 +52,13 @@ fn all(answers: impl Iterator<Item = Option<bool>>) -> Option<bool> {
 }
 
 impl<'a> Walk<'_, 'a> {
+    /// Whether a definition of the program has the name that stands here, of a field path the one before its first point.
+    fn is_defined(&self, node: usize) -> bool {
+        let text = self.leaf(node).unwrap_or_default();
+        let name = text.split_once('.').map_or(text, |(name, _)| name);
+        self.defined(node, name).is_some()
+    }
+
     /// A form that reads a source from a file (FILE-76). None where `count` counts something else (COLL-18).
     pub(super) fn look_form(
         &mut self,
@@ -70,6 +77,11 @@ impl<'a> Walk<'_, 'a> {
         if let Some(by) = of_a_timeline
             && name.is_some_and(|name| self.is_meant_on_a_timeline(name))
         {
+            // Before it goes only a name that a `let` binds (ADR-0133); to the model a definition does, too.
+            if name.is_some_and(|name| self.is_defined(name)) {
+                self.nobody_knows_its_type(node, part::FAULT);
+                return Some(());
+            }
             self.reads_a_timeline(node, by, children, context);
             return Some(());
         }
@@ -85,8 +97,15 @@ impl<'a> Walk<'_, 'a> {
                 return Some(());
             }
             Look::Count if is_bound || kind.is_none() => return None,
-            Look::Count if name.is_some_and(|name| self.tree.nodes()[name].is_of_the_library()) => {
-                return None;
+            // What stands behind a prefix is no folder.
+            Look::Count if name.is_some_and(|name| self.has_a_prefix(name)) => return None,
+            // The same goes for a source. What a list would be the model counts.
+            Look::Texture | Look::Count if name.is_some_and(|name| self.is_defined(name)) => {
+                if look == Look::Count {
+                    self.unstated_at(node, part::FAULT);
+                }
+                self.nobody_knows_its_type(node, part::FAULT);
+                return Some(());
             }
             _ => {}
         }

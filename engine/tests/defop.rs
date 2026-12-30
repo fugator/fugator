@@ -218,6 +218,88 @@ fn a_default_left_out_is_the_same_as_written() {
     }
 }
 
+/// DEFOP-30, DEFOP-33: a default that is computed is the value it would be as an argument, in every call that leaves it
+/// out and wherever such a call stands: under state, in a `for-each`, and behind the name of the operator (FN-16).
+#[test]
+fn a_computed_default_left_out_is_the_same_as_written() {
+    let more = "(defrecord P (x Float) (y Float)) (defop half [(x Float)] -> Float (/ x 2.0)) ";
+    for (of, default, body) in [
+        ("Float", "(+ 1.0 0.5)", "(* x k)"),
+        (
+            "Float",
+            "(half 3.0)",
+            "(let [s (+ (prev s 0.0) k)] (+ s x))",
+        ),
+        ("Float", "(let [z 2.0] (* z z))", "(+ x (prev k 0.0))"),
+        ("Int", "(count [1 2 3])", "(if (= k 3) x 0.0)"),
+        (
+            "(List Float)",
+            "(for-each [z [1.0 2.0]] (half z))",
+            "(fold x k (fn [a b] (+ a b)))",
+        ),
+        ("(Fn [Float] Float)", "half", "(k x)"),
+        (
+            "(Fn [Float] Float)",
+            "(let [z 3.0] (fn [a] (* a z)))",
+            "(k x)",
+        ),
+        ("P", "(P :x (half 1.0) :y 2.0)", "(+ x k.y)"),
+        ("Color", "(rgb 1.0 0.5 0.0)", "(* x k.g)"),
+    ] {
+        let f =
+            format!("{more}(defop f [(x Float) :k (k {of} :default {default})] -> Float {body}) ");
+        for user in [
+            "(f 1.0 BY)",
+            "(+ (f 1.0 BY) (f 2.0 BY))",
+            "(let [g (fn [z] (f z BY))] (+ (g 1.0) (g 2.0)))",
+            "(for-each [e [1.0 2.0 3.0]] (f e BY))",
+            "(reset-when (let [g (not (prev g false))] g) (f 1.0 BY))",
+            "(fold 0.0 [1.0 2.0] (fn [a b] (+ a (f b BY))))",
+        ] {
+            let with = |by: &str| bits(&format!("{f}{}", user.replace("BY", by)));
+            let left_out = with("");
+            assert_eq!(left_out, with(&format!(":k {default}")), "{f}{user}");
+            assert!(left_out.is_some() || body.contains("prev"), "{f}{user}");
+        }
+        // What a name for it calls has no state of its own (FN-15).
+        if !body.contains("prev") {
+            let by_name = bits(&format!("{f}(let [g f] (g 1.0))"));
+            assert_eq!(by_name, bits(&format!("{f}(f 1.0)")), "{f}");
+            assert!(by_name.is_some(), "{f}");
+        }
+    }
+}
+
+/// FAIL-02, DEFOP-33: a call that leaves out a default without a value has none; one that gives the parameter does not ask.
+#[test]
+fn a_default_that_fails_leaves_only_the_calls_without_it() {
+    let f = "(defop f [(x Int) :k (k Int :default (first! []))] -> Int (+ x k)) ";
+    let given = bits(&format!("{f}(f 1 :k 2)")).expect("values");
+    assert_eq!(bits(&format!("{f}(try (f 1) :else 3)")), Some(given));
+    let failing = "(first! (filter [1] (fn [a] false)))";
+    let written = bits(&format!("{f}(f 1 :k {failing})"));
+    assert_eq!(bits(&format!("{f}(f 1)")), written);
+    assert_ne!(written, bits(&format!("{f}(f 1 :k 2)")));
+}
+
+/// DEFOP-33: a default stands in the operator, not at the call: names around the call do not change it (LET-08).
+#[test]
+fn a_computed_default_means_what_it_means_at_its_operator() {
+    let f = "(defop g [(x Int)] -> Int (* x 2)) (defop f [(x Int) :k (k Int :default (g 3))] -> Int (+ x k)) ";
+    let alone = bits(&format!("{f}(f 1)")).expect("values");
+    for around in [
+        "(let [g 5] (f 1))",
+        "(let [k 9] (f 1))",
+        "(let [g (fn [x] 0) x 7] (f 1))",
+    ] {
+        assert_eq!(
+            bits(&format!("{f}{around}")),
+            Some(alone.clone()),
+            "{around}"
+        );
+    }
+}
+
 /// DEFOP-31: a chain says what the call it writes out says, also where the hints on the two cues
 /// look at what a condition reads.
 #[test]

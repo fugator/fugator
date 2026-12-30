@@ -123,6 +123,7 @@ wall-clock
 (rising _x)
 (falling _x)
 (time-true _x)
+(time-scaled _x)
 (first?)
 (since-enter)
 (entered?)

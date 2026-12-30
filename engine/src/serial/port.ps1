@@ -16,22 +16,53 @@ function Say([byte]$kind, [byte[]]$bytes, [int]$length) {
 $goes = New-Object byte[] 4096
 $comes = New-Object byte[] 4096
 $asked = $from.ReadAsync($goes, 0, $goes.Length)
-$port = New-Object System.IO.Ports.SerialPort $env:FUGATOR_PORT, ([int]$env:FUGATOR_BAUD), 'None', 8, 'One'
+# The ports that the program means (PLUG-01, PLUG-04), by their names, in the order of their numbers. Without one it says
+# which there are.
+function Meant {
+    $there = @([IO.Ports.SerialPort]::GetPortNames() | Sort-Object { [long]('0' + ($_ -replace '\D')) }, { $_ })
+    if ($there.Length -eq 0) { throw 'there is no serial port' }
+    $what = 'name'
+    if ($env:FUGATOR_NUMBER) {
+        $what = 'number'
+        $number = [int]$env:FUGATOR_NUMBER
+        $meant = @(if ($number -ge 0) { $there | Select-Object -Skip $number -First 1 })
+    } else {
+        $meant = @($there | Where-Object { $_ -ceq $env:FUGATOR_PORT })
+        if ($meant.Length -eq 0) { $meant = @($there | Where-Object { $_.Contains([string]$env:FUGATOR_PORT) }) }
+    }
+    if ($meant.Length -eq 0) { throw ('there is none of this ' + $what + ', but ' + ($there -join ', ')) }
+    $meant
+}
+# The name is only the first that comes to mind: each that is meant is put in its place.
+$port = New-Object System.IO.Ports.SerialPort 'COM1', ([int]$env:FUGATOR_BAUD), 'None', 8, 'One'
 # Some computers send only to one that says that it is ready.
 $port.DtrEnable = $true
 $port.RtsEnable = $true
 while (-not $port.IsOpen) {
+    $why = $null
     try {
-        $port.Open()
+        foreach ($name in (Meant)) {
+            try {
+                $port.PortName = $name
+                $port.Open()
+                break
+            } catch {
+                if (-not $why) { $why = $_ }
+            }
+        }
     } catch {
-        $why = $_.Exception.GetBaseException().Message -replace '\s+', ' '
+        $why = $_
+    }
+    if (-not $port.IsOpen) {
+        $why = $why.Exception.GetBaseException().Message -replace '\s+', ' '
         $why = [Text.Encoding]::UTF8.GetBytes($why)
         Say 0 $why $why.Length
         # The next attempt is due, or nobody waits for the port any more.
         if ($asked.Wait(250)) { exit }
     }
 }
-Say 1 @() 0
+$name = [Text.Encoding]::UTF8.GetBytes($port.PortName)
+Say 1 $name $name.Length
 $line = $port.BaseStream
 $heard = $line.ReadAsync($comes, 0, $comes.Length)
 $written = $null
