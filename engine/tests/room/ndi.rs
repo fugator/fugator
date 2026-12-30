@@ -16,7 +16,7 @@ use super::{Next, Room, SIZE, heard, is_as_recorded, is_as_with, states, values}
 pub(super) enum Out {
     Opens(String, [u32; 2], f64),
     Shows(String, Picture),
-    IsPutOut(String, bool),
+    Darkens(String, bool),
 }
 
 struct Sends {
@@ -56,7 +56,7 @@ impl Outlet for Sends {
     }
 
     fn is_put_out(&mut self, is_dark: bool) {
-        let put_out = Out::IsPutOut(self.name.clone(), is_dark);
+        let put_out = Out::Darkens(self.name.clone(), is_dark);
         self.room.out.lock().unwrap().push(put_out);
     }
 
@@ -164,8 +164,8 @@ fn panic_puts_an_outlet_out() {
         _ => Next::Plays,
     });
     let out = room.out.lock().unwrap().clone();
-    let put_out = out.iter().filter(|of| matches!(of, Out::IsPutOut(..)));
-    let is = Out::IsPutOut("Programm".to_string(), true);
+    let put_out = out.iter().filter(|of| matches!(of, Out::Darkens(..)));
+    let is = Out::Darkens("Programm".to_string(), true);
     assert_eq!(put_out.collect::<Vec<_>>(), [&is]);
     assert_eq!(room.shown_at("Programm").len(), values(&told).len());
 }
@@ -204,7 +204,7 @@ fn an_outlet_goes_on_where_it_was() {
     assert!(heard(&told).ends_with(&["sende :gone", "sende :back"]));
     let out = room.out.lock().unwrap().clone();
     let again = out.iter().rposition(|of| matches!(of, Out::Opens(..)));
-    let is_dark = Out::IsPutOut("sende".to_string(), true);
+    let is_dark = Out::Darkens("sende".to_string(), true);
     assert_eq!(out[again.unwrap() + 1], is_dark);
     let last = room.shown_at("sende");
     assert_eq!(last.first(), last.last());
@@ -222,7 +222,7 @@ fn an_outlet_goes_on_where_it_was() {
     let behind = &out[again.unwrap()..];
     let opens = Out::Opens("sende".to_string(), [8, 4], 60.0);
     assert!(
-        matches!(behind, [first, Out::IsPutOut(_, false), Out::Shows(..)] if *first == opens),
+        matches!(behind, [first, Out::Darkens(_, false), Out::Shows(..)] if *first == opens),
         "{behind:?}"
     );
 }
