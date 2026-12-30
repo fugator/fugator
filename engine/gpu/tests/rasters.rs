@@ -151,10 +151,9 @@ fn a_colour_is_the_same_wherever_it_lies() {
         "(+ (texel c.r p.px) (texel c.r (ivec2 0 0)))".to_string(),
         "(rgb (texel c.b p.px) (texel d.b p.px) (texel d.g p.px))".to_string(),
         "(let [q (texel r p.px)] (L :of (* 0.5 q.of) :at (+ q.at q.of.b) :n q.n))".to_string(),
-        "(let [q (texel (or-else (at [c d e] (mod p.px.x 4)) c) p.px)] (+ q (texel e p.px)))"
+        "(let [q (texel (or-else (at all (mod p.px.x 4)) c) p.px)] (+ q (texel e p.px)))"
             .to_string(),
-        "(let [q (texel (or-else (at [c.r c.g d.b] (mod p.px.x 4)) c.a) p.px)] (* 2.0 q))"
-            .to_string(),
+        "(let [q (texel (or-else (at some (mod p.px.x 4)) c.a) p.px)] (* 2.0 q))".to_string(),
         "(texel s p.px)".to_string(),
         "(let [q (texel s p.px)] (+ q.r q.a))".to_string(),
     ];
@@ -163,7 +162,8 @@ fn a_colour_is_the_same_wherever_it_lies() {
         d (+ (prev d c) (* 0.25 c))
         e (fill (rel 1.0) (rgba 0.1 0.2 h 0.7))
         s (+ (* 0.5 (prev s e)) c)
-        r (generate (rel 1.0) (fn [p] (L :of (texel d p.px) :at p.uv :n p.px.x)))";
+        r (generate (rel 1.0) (fn [p] (L :of (texel d p.px) :at p.uv :n p.px.x)))
+        all [c d e] some [c.r c.g d.b]";
     let program = |body: &String| {
         let begins = "(defrecord L (of Color) (at Vec2) (n Int))";
         format!("{begins}\n(let [{rasters}] (generate (rel 1.0) (fn [p] {body})))")
