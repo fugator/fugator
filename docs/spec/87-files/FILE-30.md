@@ -59,7 +59,7 @@ TYPERS['count'] = typed_read(lambda node, t: INT, TYPERS['count'])
 
 def pictures_counted(trees):
     """For the run: (PICTURES, its place) for each count of a source."""
-    return {(PICTURES, node.path): True for node in facts_of(trees).notes.get('file-reads', []) if node.items[0].text == 'count'}
+    return dict.fromkeys((PICTURES, node.path) for node in facts_of(trees).notes.get('file-reads', []) if node.items[0].text == 'count')
 
 
 PICTURES = 'pictures'
