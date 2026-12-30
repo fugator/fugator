@@ -772,7 +772,7 @@ def kin_of(a, b):
     went = [(x, y) for x, y in same if (x, x) not in same and (y, y) not in same]
     into = [(x, y) for x, y in same if x not in here and (y, y) in same and [v for v, _ in same].count(x) == 1]
     fits, took = {}, {}
-    for x, y in sorted(went + into + [(y, y) for _, y in into]):
+    for x, y in sorted({*went, *into, *((y, y) for _, y in into)}):
         fits.setdefault(x, []).append(y)
     called = {x: f'({min(v for v in fits if fits[v] == fits[x])})' for x in fits}
     for x in fits:
