@@ -1,0 +1,14 @@
+; Zeigt fx.trail: ein Licht zieht Spuren; mit tunnel über 0 fliegen sie auf einen zu
+(use fx.trail)
+(Control dauer  :default 2.0 :range [0.1 10.0])
+(Control tunnel-an :default 0 :range [0 1])
+(Control tempo  :default 0.3 :range [0.0 2.0] :slew 0.3)
+
+(let [phase (fract (+ (prev phase 0.0) (* (control tempo) (seconds tick-dt))))
+      wo    (vec2 (+ 0.5 (* 0.25 (cos (* tau phase)))) (+ 0.5 (* 0.35 (sin (* tau 2.0 phase)))))
+      licht (generate (rel 1.0) (fn [p]
+              (let [d (length (vec2 (* 1.7778 (- p.uv.x wo.x)) (- p.uv.y wo.y)))]
+                (* (- 1.0 (smoothstep 0.03 0.05 d)) (shift-hue (rgb 1.0 0.3 0.1) phase)))))]
+  (if (= (control tunnel-an) 1)
+    (tunnel licht (control dauer))
+    (trails licht (control dauer))))
