@@ -7,7 +7,7 @@ use fugator_window::areas::Areas;
 use fugator_window::kept::{Kept, on_this_computer};
 
 const MOVED: &str =
-    "(above 0.6 (tabs 1 picture mapping) 0.4 (tabs 1 controls graph text cues log))";
+    "(above 0.6 (tabs 1 picture mapping) 0.4 (tabs 1 controls graph text versions cues log))";
 
 fn folder(name: &str) -> PathBuf {
     let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);

@@ -198,6 +198,16 @@ impl Versions {
         Some(Small { size, rgba })
     }
 
+    /// What stands in the file of this name now; none where it is not there.
+    pub fn stands(&self, name: &str) -> Result<Option<String>, String> {
+        let path = self.folder.join(name);
+        match fs::read_to_string(&path) {
+            Ok(text) => Ok(Some(text)),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(told(&path, &e)),
+        }
+    }
+
     /// Goes back to a version, while the program has the files of these names: writes each file of it that is another one now,
     /// all of them or none. What stands there until then is kept before, from this moment on, unless a version has it, so
     /// that nothing gets lost. A file that the version does not have stays as it is.
@@ -207,22 +217,17 @@ impl Versions {
         let names: BTreeSet<&String> = names.collect();
         let mut stand = Vec::new();
         for name in names {
-            let path = self.folder.join(name);
-            match fs::read_to_string(&path) {
-                Ok(text) => stand.push(File {
-                    name: name.clone(),
-                    text,
-                }),
-                Err(e) if e.kind() == ErrorKind::NotFound => {}
-                Err(e) => return Err(told(&path, &e)),
-            }
+            let text = self.stands(name)?;
+            stand.extend(text.map(|text| File {
+                name: name.clone(),
+                text,
+            }));
         }
-        let stands = |name: &String| stand.iter().find(|of| of.name == *name);
         let is_own = |of: &File| now.iter().any(|own| own.name == of.name);
         let (mut new, mut others, mut has_all) = (Vec::new(), Vec::new(), true);
         for of in back {
             let path = self.folder.join(&of.name);
-            match stands(&of.name) {
+            match stand.iter().find(|there| there.name == of.name) {
                 None => new.push((path, of.text)),
                 Some(there) if there.text == of.text => {}
                 Some(there) => {

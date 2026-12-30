@@ -29,6 +29,7 @@ pub mod text;
 pub mod texts;
 pub mod thrown;
 pub mod touch;
+pub mod versions;
 
 pub use fonts::of_this_computer;
 pub use performer::Parts;
