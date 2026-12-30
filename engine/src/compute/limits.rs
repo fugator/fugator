@@ -53,7 +53,51 @@ pub(super) struct ForALook {
     texels: usize,
 }
 
+/// How far a tick was before something that the walk can also make in another way.
+#[derive(Clone, Copy)]
+pub(super) struct Counted {
+    limits: Limits,
+    pub(super) steps: u64,
+    pub(super) parts: usize,
+    pub(super) elements: usize,
+}
+
+impl Counted {
+    /// How many steps came since then.
+    pub(super) fn steps_since(&self, since: &Counted) -> u64 {
+        self.steps.saturating_sub(since.steps)
+    }
+
+    /// What came between these two was there before, too.
+    pub(super) fn goes_on(&mut self, from: &Counted, to: &Counted) {
+        self.steps += to.steps_since(from);
+        self.parts += to.parts.saturating_sub(from.parts);
+        self.elements += to.elements.saturating_sub(from.elements);
+    }
+}
+
 impl Walk<'_, '_, '_> {
+    pub(super) fn counted(&self) -> Counted {
+        Counted {
+            limits: self.most,
+            steps: self.steps,
+            parts: self.parts,
+            elements: self.elements,
+        }
+    }
+
+    /// Nothing that came since then counts.
+    pub(super) fn counts_from(&mut self, before: Counted) {
+        (self.steps, self.parts, self.elements) = (before.steps, before.parts, before.elements);
+        self.most = before.limits;
+    }
+
+    /// So many elements are gone.
+    pub(super) fn fewer_elements(&mut self, elements: usize) {
+        // What a `fold` computes besides its steps may have been counted as one of them.
+        self.elements = self.elements.saturating_sub(elements);
+    }
+
     /// From now on nothing counts, until [`Walk::counts_again`].
     pub(super) fn counts_not(&mut self) -> Aside {
         Aside {

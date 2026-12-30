@@ -779,7 +779,7 @@ impl<'t> Walk<'t, '_, '_> {
             let is_over = match (&mut current.scene, says) {
                 (_, Says::Fragment) => {
                     // What the texels of these hits had is gone with them.
-                    self.elements -= current.elements - current.lasting;
+                    self.fewer_elements(current.elements - current.lasting);
                     current.elements = current.lasting;
                     current.painted(answer)
                 }
@@ -847,7 +847,7 @@ impl<'t> Walk<'t, '_, '_> {
             self.counts_again(aside);
             current.elements = current.lasting;
         }
-        self.elements -= current.elements;
+        self.fewer_elements(current.elements);
     }
 
     /// Counts what a drawing makes and holds while it goes on, before it makes it.
@@ -1160,7 +1160,7 @@ impl<'t> Walk<'t, '_, '_> {
     fn look_at_signs(&mut self, of: &mut Texts, rays: &Rays) -> Result<(), &'static str> {
         let held = self.room_for(of.sizes_make())?;
         of.is_seen_by(rays);
-        self.elements -= held;
+        self.fewer_elements(held);
         for beside in BESIDE {
             // What the values of its hits take must have room, too.
             let points = self.steps_left() / STEPS_OF_AN_ELEMENT + 1;
@@ -1224,7 +1224,8 @@ impl<'t> Walk<'t, '_, '_> {
             let lanes = vec![true; call.now];
             if self.has_applied(at, &lanes) {
                 let part = self.applied(at, &lanes).data;
-                self.elements -= self.leave(at);
+                let held = self.leave(at);
+                self.fewer_elements(held);
                 self.more_steps(part.text())?;
                 self.hold(current, part.size().saturating_mul(call.now))?;
                 call.parts.push(part);
@@ -1237,7 +1238,8 @@ impl<'t> Walk<'t, '_, '_> {
                 let Some((lane, why)) = first.filter(|_| !says.is_on_the_gpu()) else {
                     return Err(FAULT);
                 };
-                self.elements -= self.leave(at);
+                let held = self.leave(at);
+                self.fewer_elements(held);
                 current.fails(says, call.done + lane, why);
                 call = current.asks(says);
             }

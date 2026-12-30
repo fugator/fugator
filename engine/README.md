@@ -169,8 +169,16 @@ site and a cell that a swap looks for name both names as the vector writes them 
 a program (`src/meaning.rs`, `src/edit/`) sees the vector itself.
 
 **Collections.** A function that an operation calls for each element is computed for all elements at
-once; `fold` and the forms of `iterate` go step by step (COLL-33, COLL-34). Several lanes share the
-elements of a list they all hold. A `for-each` computes its body for all elements at once. With state in
+once; `fold` and the forms of `iterate` go step by step (COLL-33, COLL-34). Only a `fold` that puts a list or a text
+together makes all its steps at once too: where the step reads what there is so far only to put something behind it
+with `append` or `str`, also behind a `let`, an `if`, a `match` or a call, each step gets an empty list, and the pieces
+are put behind each other once (`src/scope/gathering.rs`). Where a few steps take far longer than the others, one
+after the other takes less than that. So the walk goes one way as long as it takes no more than so many steps of the
+tick, goes back then and tries the other way with twice as many, and begins the next tick with the way that led to the
+end (`src/compute/ways.rs`); what a way left without its end took does not count. A `fold` that reads what there is
+so far in another way, such as one that looks whether an element is there already, copies the list in each step, so
+from about 5 800 steps on that make it longer the engine stops with `more elements than the engine counts`.
+Several lanes share the elements of a list they all hold. A `for-each` computes its body for all elements at once. With state in
 its body an element is found by its key and its rank among those with the same key (EACH-28), over a pool
 by its place and generation, and without a key by its index; one that is gone takes its state with it
 (EACH-16). Without `:domain :cpu` a pool lies on the GPU (GPU-03): here it computes as on the CPU, the

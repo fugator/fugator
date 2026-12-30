@@ -37,7 +37,7 @@ use crate::scope::{Declared, Role};
 pub(super) const TOP: usize = 0;
 
 /// The first number of an instance without state.
-const STATELESS: usize = usize::MAX / 2 + 1;
+pub(super) const STATELESS: usize = usize::MAX / 2 + 1;
 
 /// Whether an instance has its number for longer than a tick.
 pub(super) fn lasts(instance: usize) -> bool {
@@ -954,10 +954,10 @@ impl<'t> Walk<'t, '_, '_> {
         let outward = of.around.as_ref().map_or(0, |_| frame.outward + 1);
         let nodes = scoped.ends[base] - base;
         self.more_steps(4 * EXPRESSION + 16 * nodes)?;
-        self.places += weight(nodes, lanes);
-        if self.frames.len() >= self.most.instances || self.places > self.most.places {
+        if self.frames.len() >= self.most.instances || !self.has_room_for(base, lanes) {
             return Err(INSTANCES);
         }
+        self.places += weight(nodes, lanes);
         if deep > MOST_DEEP {
             if self.typed.counted.is_unsaid() {
                 return Err(FAULT);
