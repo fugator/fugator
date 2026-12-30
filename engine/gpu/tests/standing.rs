@@ -114,7 +114,7 @@ fn what_one_pass_has_given_is_not_copied() {
             0,
         ),
         (
-            "(generate (pixels 16 8) (fn [p] (let [q (sample v p.uv)] q.y)))",
+            "(let [s (* h v)] (generate (pixels 16 8) (fn [p] (let [q (sample s p.uv)] q.y))))",
             0,
         ),
         // A feedback, and one through a cell that looks at each number.

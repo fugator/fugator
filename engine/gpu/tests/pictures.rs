@@ -94,11 +94,11 @@ impl Inside for Shows {
     }
 }
 
-/// Plays a program for so many ticks of `show`, whose picture `x` holds this, or whose camera `x` gives a new picture
-/// before each.
+/// Plays a program for so many ticks of `show`, whose pictures `x` and `y` hold these, or whose camera `x` gives a new
+/// picture before each.
 struct Plays {
     ends: u64,
-    medium: Option<Medium>,
+    media: Vec<Medium>,
     ticks: Vec<Tick>,
 }
 
@@ -106,9 +106,9 @@ impl Host for Plays {
     fn begins(&mut self, _: &[Finding]) {}
 
     fn loaded(&mut self, _: bool) -> Option<Vec<Incoming>> {
-        let medium = self.medium.clone();
-        let medium = medium.map(|medium| Incoming::Medium("x".to_string(), Some(medium)));
-        Some(medium.into_iter().collect())
+        let media = ["x", "y"].into_iter().zip(self.media.clone());
+        let media = media.map(|(name, medium)| Incoming::Medium(name.to_string(), Some(medium)));
+        Some(media.collect())
     }
 
     fn comes_in(&mut self, k: u64) -> Option<Vec<Incoming>> {
@@ -117,9 +117,9 @@ impl Host for Plays {
             fit: Default::default(),
         };
         let sees = || Arc::new(Placed::of(&Every(k as usize), onto, 1));
-        let picture = match self.medium {
-            Some(_) => None,
-            None => Some(Incoming::Picture("x".to_string(), sees())),
+        let picture = match self.media.is_empty() {
+            false => None,
+            true => Some(Incoming::Picture("x".to_string(), sees())),
         };
         (k < self.ends).then(|| picture.into_iter().collect())
     }
@@ -150,7 +150,7 @@ fn played(
 fn played_on(
     [width, height]: [u32; 2],
     text: &str,
-    medium: Option<Medium>,
+    media: impl IntoIterator<Item = Medium>,
     device: Option<&mut (dyn Device + 'static)>,
 ) -> Vec<Tick> {
     let program = Program {
@@ -159,7 +159,7 @@ fn played_on(
     };
     let mut host = Plays {
         ends: ENDS,
-        medium,
+        media: media.into_iter().collect(),
         ticks: Vec::new(),
     };
     let outcome = play(&program, device, &mut host);
@@ -283,18 +283,18 @@ fn a_large_picture_goes_up_too() {
     }
 }
 
-/// RASTER-50, GPU-09: a channel that came for one kernel does not go up again for another one that reads all four. The card
-/// copies it to the others, once.
+/// RASTER-50, GPU-09: a channel that came for one kernel does not go up again for another one that reads others with it. The
+/// card copies it to these, once.
 #[test]
 fn the_channels_of_a_picture_come_together_once() {
     let film = Medium::film(SIZE, [60, 1], 100, Arc::new(EVERY));
     let text = "(Video x :file \"a.mp4\")
         (let [c (texture x)
-              one (generate (rel 1.0) (fn [p] (texel c.g p.px)))
-              two (generate (rel 1.0) (fn [p] (let [q (texel c p.px)] (max (max q.r q.g) (max (max q.b q.a) (texel one p.px))))))
-              three (generate (rel 1.0) (fn [p] (let [q (texel c p.px)] (max q.b (- q.g)))))
+              one (generate (rel 1.0) (fn [p] (let [q (texel c p.px)] (- q.r (+ q.g (texel c.r (ivec2 p.px.y 0)))))))
+              two (generate (rel 1.0) (fn [p] (let [q (texel c p.px)] (max q.b (max q.g q.a)))))
+              three (generate (rel 1.0) (fn [p] (let [q (texel c p.px)] (min q.g (min q.a q.b)))))
               four (generate (rel 1.0) (fn [p] (- (texel c.g p.px))))]
-          (+ two three four))";
+          (+ one two three four))";
     let channel = u64::from(SIZE[0] * SIZE[1] * 2);
     let without = played(text, film.clone(), None);
     for mut gpu in gpus() {
@@ -307,6 +307,20 @@ fn the_channels_of_a_picture_come_together_once() {
         // It has four bytes for a number there.
         let copied = gpu.copied();
         assert_eq!(copied / (2 * channel), pictures, "{copied} bytes copied");
+    }
+}
+
+/// RASTER-50, GPU-09: a kernel that reads two pictures of other sizes gets the texels of each.
+#[test]
+fn a_kernel_reads_two_pictures() {
+    let photos = [SIZE, [63, 41]].map(|size| Medium::image(size, Arc::new(EVERY)));
+    let text = "(Image x :file \"a.png\")\n(Image y :file \"b.png\" :size :original)
+        (let [c (texture x) d (texture y)] (generate (rel 1.0) (fn [p]
+          (let [q (texel d (ivec2 p.px.y p.px.x) :edge :wrap) r (texel c p.px)] (rgba q.b r.g r.r q.a)))))";
+    let without = played_on(SIZE, text, photos.clone(), None);
+    for mut gpu in gpus() {
+        let with = played_on(SIZE, text, photos.clone(), Some(&mut gpu));
+        assert!(with == without);
     }
 }
 

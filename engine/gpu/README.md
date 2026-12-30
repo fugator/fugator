@@ -139,8 +139,8 @@ has is not used. What a body reads by its name, such as `a.x` and `a.y`, counts 
 what has to lie behind the numbers from outside, in one buffer for all of them: what is more than that, with the fewest
 numbers first, the rasters between which each texel chooses, and one whose numbers do not lie side by side, as no single pass
 has given them all. What the CPU sends goes there, too. Of a picture of a file or a camera only the channels go up that a
-kernel reads; where a later one reads more of them, the card copies the first ones to these, and every kernel after it finds
-all in one place. With a driver in software, at 1920 x 1080: @@TIMES@@ No card was measured.
+kernel reads; where a later one reads others with one of these, the card copies that one to the others, once for all kernels
+that come behind it. With a driver in software, at 1920 x 1080: @@TIMES@@ No card was measured.
 
 What stands of these, such as all pictures of a folder from which each texel chooses one, need not be copied in each tick. Where a
 pass reads 1 MiB or more of what lies on the card, and at least half of it was what a pass before it read at the same places,
