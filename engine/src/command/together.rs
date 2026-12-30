@@ -221,6 +221,14 @@ macro_rules! is_told_the_stage {
         fn looks(&self) -> bool {
             self.stage.looks()
         }
+
+        fn watches(&self) -> bool {
+            self.stage.watches()
+        }
+
+        fn measures(&self) -> bool {
+            self.stage.measures()
+        }
     };
 }
 

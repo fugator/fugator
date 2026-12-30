@@ -101,9 +101,10 @@ fugator-window --follow 192.168.0.10 pictures/
 
 A window that leads does so for whatever program performs in it, also for the next one, and says how many follow. One
 that follows waits for the leader, also before it is there, and shows its graph, its text and its Controls, too. A
-Control that one moves there moves everywhere; the program changes only at the leader. Where its projectors throw the
-picture is its own: that is kept in `follower.mapping.json` in its folder. Keys, fingers and `take the new one all the
-same` count only at the leader.
+Control that one moves there moves everywhere, and so do `Go` and `PANIC`: they go to the leader and hold for all. The
+program changes only at the leader. It performs in the mode of the leader, so in a show its desk begins locked, too.
+Where its projectors throw the picture is its own: that is kept in `follower.mapping.json` in its folder. Keys, fingers
+and `take the new one all the same` count only at the leader.
 
 **When no picture comes any more**, because the program gives none, hangs or has ended, the last one stays, as long as
 someone works on the program. With `--mode rehearsal`, `show` or `installation` the wall goes to what stands behind the

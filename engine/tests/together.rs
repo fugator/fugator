@@ -11,13 +11,16 @@ use std::thread::{JoinHandle, sleep};
 use std::time::{Duration, Instant};
 
 use fugator::Size;
-use fugator::command::{Changed, END, LOSS, Performance, State, Told, in_short, perform};
+use fugator::command::{
+    Changed, END, LOSS, Performance, State, Told, Watches, in_short, perform_and_look,
+};
 use fugator::media::{
     Camera, Input, Instruments, Media, Microphone, Opened, Opening, Output, Sight, Speaker, Synth,
 };
 use fugator::medium::{Inside, Medium, Onto, Picture, Placed};
 use fugator::named::Named;
-use fugator::project::{File, Project};
+use fugator::play::Seen;
+use fugator::project::{File, Project, Shelved};
 use fugator::together::{Follower, Leader, Together};
 
 /// For a test that waits for something: it does not wait for ever.
@@ -53,6 +56,9 @@ struct Runs {
     says: Sender<Result<String, String>>,
     changes: Sender<Changed>,
     told: Arc<Mutex<Vec<(Instant, Told)>>>,
+    /// Whether someone looks into the program, what the expressions give and cost, and whether that was seen.
+    looks: Arc<AtomicBool>,
+    seen: Arc<[AtomicBool; 2]>,
     thread: JoinHandle<Result<(), String>>,
 }
 
@@ -63,6 +69,8 @@ impl Runs {
         let told = Arc::new(Mutex::new(Vec::new()));
         let hears = Arc::clone(&told);
         let performs = project.clone();
+        let (looks, seen) = (Arc::new(AtomicBool::new(false)), Arc::default());
+        let (wants, sees) = (Arc::clone(&looks), Arc::<[AtomicBool; 2]>::clone(&seen));
         let thread = std::thread::spawn(move || {
             let performance = Performance {
                 size,
@@ -76,13 +84,26 @@ impl Runs {
                 hears.lock().unwrap().push((Instant::now(), of));
                 Ok(())
             };
-            perform(&performs, &performance, None, in_short, None, &mut hear)
+            let mut look = |of: Seen| {
+                sees[0].fetch_or(!of.values.is_empty(), Ordering::Relaxed);
+                sees[1].fetch_or(of.costs.is_some(), Ordering::Relaxed);
+            };
+            let watches = Watches {
+                look: Some(&mut look),
+                values: Some(&wants),
+                costs: Some(&wants),
+                rests: true,
+                ..Watches::default()
+            };
+            perform_and_look(&performs, &performance, None, in_short, watches, &mut hear)
         });
         Runs {
             project,
             says,
             changes,
             told,
+            looks,
+            seen,
             thread,
         }
     }
@@ -392,6 +413,66 @@ fn all_compute_the_same_show() {
     latest.waits_for(2, is_swapped);
     assert_eq!(leader.followers(), 3);
     end(leads, vec![first, late, latest]);
+}
+
+/// Whoever looks into the program sees what its expressions give and cost at each computer, and changes nothing with it.
+#[test]
+fn each_computer_shows_what_the_expressions_give_and_cost() {
+    let leader = leader();
+    let leads = Runs::leads(project(SHOW), &leader);
+    let follows = Runs::follows(leader.port(), &Project::empty());
+    follows.goes_on(5);
+    for of in [&leads, &follows] {
+        of.looks.store(true, Ordering::Relaxed);
+        let begun = Instant::now();
+        while !of.seen.iter().all(|of| of.load(Ordering::Relaxed)) {
+            assert!(begun.elapsed() < LONG, "{:?}", of.seen);
+            sleep(Duration::from_millis(5));
+        }
+    }
+    end(leads, vec![follows]);
+}
+
+/// A module that every program finds, as one that comes with Fugator, lies at the leader and goes over the network, too.
+#[test]
+fn a_follower_gets_the_modules_from_everywhere() {
+    let file = |name: &str, text: &str| File {
+        name: name.to_string(),
+        text: text.to_string(),
+    };
+    let shelved = |name: &str, text: &str| Shelved {
+        file: file(name, text),
+        problem: None,
+    };
+    let of = |text: &str| {
+        let shelf = vec![
+            shelved(
+                "nodes/unread.fuga",
+                "(module unread)\n(defop three [(x Int)] -> Int (* 3 x))",
+            ),
+            shelved(
+                "nodes/more.fuga",
+                "(module more)\n(defop twice [(x Int)] -> Int (* 2 x))",
+            ),
+        ];
+        Project::with_shelves(file("show.fuga", text), Vec::new(), vec![shelf])
+            .unwrap()
+            .performing()
+    };
+    let leader = leader();
+    let leads = Runs::leads(
+        of("(use more)\n(let [n (+ (prev n 0) 1)] (twice n))"),
+        &leader,
+    );
+    let follows = Runs::follows(leader.port(), &Project::empty());
+    follows.goes_on(5);
+    let project = Ok(of("(use more unread)\n(+ (three 5) (twice 4))"));
+    let confirm = true;
+    let version = Changed::Version { project, confirm };
+    leads.changes.send(version).unwrap();
+    leads.waits_for(1, is_swapped);
+    follows.waits_for(1, is_swapped);
+    end(leads, vec![follows]);
 }
 
 /// The ticks of all begin at the same time.

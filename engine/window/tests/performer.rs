@@ -887,6 +887,8 @@ fn a_window_follows_another() {
         }
     };
     let mut first = leads("leads", PROGRAM);
+    let is_told = |of: &News| matches!(of, News::Follows(_, Mode::Show));
+    follows.until(|news, _| news.iter().any(is_told));
     follows.until(|news, _| news.iter().any(|of| begins(of, PROGRAM)));
     show_the_same(&mut first, &mut follows);
     follows.performer.send("light 0.75".to_string());
