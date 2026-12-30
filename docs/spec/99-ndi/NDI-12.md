@@ -28,7 +28,16 @@ Steht das Programm nach zwei Ticks, geht das letzte Bild weiter hinaus:
 ['1x1[0.0]', '1x1[1.0]', '1x1[1.0]', '1x1[1.0]']
 ```
 
-Eine Zahl mit Komma geht auch, etwa 29.97. Steht dort 0 oder weniger, ist es `E-GERAET-02`, wie bei `:rate` ([[LAG-22]]):
+Eine Zahl mit Komma geht auch. Bei 7.5 liegen zwei Bilder acht Ticks auseinander, bei 29.97 fast genau zwei:
+
+```pycon
+>>> show = """(NdiOut sende :fps {})
+... (let [n (+ (prev n -1) 1)] (output sende (generate (pixels 1 1) (fn [p] (float n)))))"""
+>>> [[str(leaves(run_until(show.format(fps), 18), 'sende', i)) for i in range(3)] for fps in ('7.5', '29.97')]
+[['1x1[0.0]', '1x1[8.0]', '1x1[16.0]'], ['1x1[0.0]', '1x1[2.0]', '1x1[4.0]']]
+```
+
+Steht dort 0 oder weniger, ist es `E-GERAET-02`, wie bei `:rate` ([[LAG-22]]):
 
 ```fuga finding=E-GERAET-02@1
 (NdiOut sende :fps 0)
@@ -40,6 +49,10 @@ Eine Zahl mit Komma geht auch, etwa 29.97. Steht dort 0 oder weniger, ist es `E-
 ```
 ```fuga clean value=true
 (NdiOut sende :fps 29.97)
+(ok? sende)
+```
+```fuga clean value=true
+(NdiOut sende :fps 0.5)
 (ok? sende)
 ```
 

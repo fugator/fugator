@@ -54,6 +54,18 @@ Eine Lampe ist kein Bild, und eine Zahl kein Name:
 (count (port tisch held))
 ```
 
+Die Meldung sagt, woran es liegt:
+
+```pycon
+>>> said = lambda lines: [f.text for f in RULES['PLUG-08'](gather(read(lines + '\n(count (port tisch held))')))]
+>>> said('(Touch tisch :output wand)')
+['wand ist kein Bild-Ausgang des Programms']
+>>> said('(DmxOut licht :universe 1 :in [(front Float :at 1)])\n(Touch tisch :output licht.front)')
+['licht.front ist kein Bild-Ausgang des Programms']
+>>> said('(NdiOut sende)\n(Touch tisch :output sende)')
+['sende schickt sein Bild nur hinaus, auf ihm kommt kein Finger an']
+```
+
 Ein Loch ist noch kein Fehler, auch nicht dort, wo die `Venue` ihre Ausgänge nennt; es kann `wand` werden:
 
 ```fuga clean open=holes unfinished=1
