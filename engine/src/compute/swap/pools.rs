@@ -507,8 +507,6 @@ pub(super) struct Refitted {
     pub(super) column: Column,
     /// Some of them lose places (SWAP-29), in an exact island some that are filled (SWAP-30).
     pub(super) lost: bool,
-    /// The highest generation of a place that fell away.
-    pub(super) dropped: u32,
 }
 
 /// What gives the pools of an island as many places as the new version writes for them.
@@ -520,9 +518,6 @@ pub(super) struct Refit<'r, 'v> {
     pub(super) ways: &'r mut [Ways; 2],
     /// The island is one with `:replicate :exact`.
     pub(super) exact: bool,
-    /// Each new place follows on this generation, so that no element of a place that fell away before
-    /// comes back (COLL-24).
-    pub(super) generation: u32,
 }
 
 impl Refit<'_, '_> {
@@ -544,7 +539,6 @@ impl Refit<'_, '_> {
         let mut out = Refitted {
             column: column.clone(),
             lost: false,
-            dropped: 0,
         };
         if !column.data.any_within(lanes, None, types, &holds_one) {
             return Ok(out);
@@ -625,7 +619,6 @@ impl Refit<'_, '_> {
         };
         out.lost =
             after < before && (!self.exact || dropped().any(|place| place.filled || place.awaits));
-        out.dropped = dropped().map(|place| place.generation).max().unwrap_or(0);
         let mut lengths: Vec<usize> = (0..pools.spans.len())
             .map(|lane| {
                 if column.active[lane] {
@@ -636,12 +629,7 @@ impl Refit<'_, '_> {
             })
             .collect();
         lanes.iter().for_each(|&lane| lengths[lane] = after);
-        let more = Place {
-            generation: self.generation,
-            awaits: fills,
-            ..Place::default()
-        };
-        let mut pools = with_places(pools, &lengths, more)?;
+        let mut pools = with_places(pools, &lengths, fills)?;
         lanes.iter().for_each(|&lane| pools.kinds[lane].ring = ring);
         out.column.data = Data::Pool(pools);
         Ok(out)
@@ -709,9 +697,9 @@ fn numbers(of: &[Written]) -> Option<HashSet<usize>> {
     numbers.collect()
 }
 
-/// The pools with these numbers of places: the first of those they had, and behind them ones like this
-/// (SWAP-31).
-fn with_places(pools: &Pools, lengths: &[usize], more: Place) -> Result<Pools, &'static str> {
+/// The pools with these numbers of places: the first of those they had, and behind them empty ones, which may wait for
+/// what the start value has there (SWAP-31).
+fn with_places(pools: &Pools, lengths: &[usize], awaits: bool) -> Result<Pools, &'static str> {
     let (mut out, mut places) = (pools.clone(), Vec::new());
     // Lanes can share their places.
     let mut moved = HashMap::new();
@@ -719,13 +707,20 @@ fn with_places(pools: &Pools, lengths: &[usize], more: Place) -> Result<Pools, &
         let (begin, had) = pools.spans[lane];
         let kept = &pools.places[begin..begin + had.min(length)];
         let next = places.len();
-        let to = *moved.entry((begin, had, length)).or_insert(next);
+        let more = out.pasts[lane].resize(pools.places(lane), length);
+        let to = *moved
+            .entry((begin, had, more.clone(), length))
+            .or_insert(next);
         if to == next {
             if next.saturating_add(length) > MOST_ELEMENTS {
                 return Err(ELEMENTS);
             }
             places.extend(kept);
-            places.resize(to + length, more);
+            places.extend(more.into_iter().map(|generation| Place {
+                generation,
+                awaits,
+                ..Place::default()
+            }));
         }
         out.spans[lane] = (to, length);
         out.values.spans[lane].1 = kept.iter().filter(|place| place.filled).count();

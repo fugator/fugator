@@ -240,16 +240,18 @@ STATE_TIME = '(state-time)'    # the name under which a :when finds the time of 
 
 @dataclass(frozen=True)
 class Holds:
-    """What a states holds: the state, for how long, in units of show time, the events that wait, and (state, time) of
-    the states that held, the last one first; of those that every pattern fits alike only the last (STATES-19)."""
+    """What a states holds: the state, for how long, in units of show time, the events that wait, (state, time) of the
+    states that held, the last one first, of those that every pattern fits alike only the last (STATES-19), and what is left
+    of a gap for the lines of a state that began in the tick before (LAG-16)."""
     state: object
     time: int
     waiting: tuple = ()
     past: tuple = ()
+    owed: int = field(default=None, repr=False)
 
     def settled(self, taken, lasts):
         """The same, with each state as taken gives it and only the events that last."""
-        return Holds(taken(self.state), self.time, tuple(filter(lasts, self.waiting)), tuple((taken(s), t) for s, t in self.past))
+        return Holds(taken(self.state), self.time, tuple(filter(lasts, self.waiting)), tuple((taken(s), t) for s, t in self.past), self.owed)
 
 
 KEEPERS[Holds] = lambda held: (held.state, held.waiting, held.past), Holds.settled
@@ -274,7 +276,8 @@ def eval_states(node, env, run):
 class Tick:
     """One tick of a states."""
     def __init__(self, node, env, run):
-        self.node, self.env, self.run, self.dt = node, env, run, tick_dt(node.path, run)
+        self.node, self.env, self.run, self.lapse = node, env, run, lapse(node.path, run)
+        self.dt = self.lapse.whole                        # at most so long ago a time was over that ends in this tick (STATES-15)
         self.start, self.events, self.groups = states_parts(node)
         self.said, self.asked = [], set()                 # (the place of an expression, its effects); the groups asked in this tick
 
@@ -286,13 +289,15 @@ class Tick:
             was = run.cells[cell]
             if brings_events(was.state):                  # where the checker did not see them, as behind a type variable (STATES-35)
                 not_modelled('signatures', f'der Zustand {show_value(was.state)} des states in Zeile {self.node.line} trägt Events aus einem früheren Tick')
-            now = self.goes_on(Holds(was.state, was.time + self.dt, was.waiting + new, was.past))
+            if was.owed:                                  # LAG-16
+                self.dt += was.owed
+            now = self.goes_on(Holds(was.state, was.time + self.lapse.whole, was.waiting + new, was.past))
         else:                                             # the first tick: the events in it are used up (STATES-05)
             now = Holds(*all_of([self.compute(self.start, self.env, run)]), 0)    # STATES-33
             self.ask(now)
         state = from_cell(into_cell(now.state, run.cells[cell].state if cell in run.cells else None, run))    # FINITE-28
         run.fresh[cell] = Holds(state, now.time, tuple(e for e in now.waiting if GUARD['lasts'](e, run)),     # FINITE-27
-                                ((state, now.time), *[p for p in now.past if not alike(p[0], state)]))
+                                ((state, now.time), *[p for p in now.past if not alike(p[0], state)]), now.owed)
         run.effects[effects:] = [effect for place, said in sorted(self.said, key=lambda s: s[0]) for effect in said]
         return now.state
 
@@ -310,7 +315,7 @@ class Tick:
             if to is not None:
                 return replace(to, waiting=holds.waiting[k + 1:])    # STATES-13
         for line, length, true, env in asked:
-            if true and (length is None or runs_out(length, holds.time, self.dt)):
+            if true and (length is None or runs_out(length, holds.time, self.lapse.beat)):
                 to = self.leads(line, holds, 0 if length is None else min(holds.time - length, self.dt), env)    # STATES-15
                 if to is not None:
                     return to
@@ -336,12 +341,12 @@ class Tick:
             last = next((p for p in holds.past if matched(line.aim, p[0]) is not None), None)
             if last is None or matched(line.aim, holds.state) is not None:
                 return None
-            state, time = last[0], last[1] + self.dt
+            state, time, owed = last[0], last[1] + self.lapse.beat, None    # LAG-15
         else:
-            state = self.compute(line.aim, env, self.run)
+            state, owed = self.compute(line.aim, env, self.run), still_owed(time, self.lapse.beat)
             if isinstance(state, NoValue) or state == holds.state and not {':on', ':after'} & set(line.behind):
                 return None
-        to = Holds(state, time, past=holds.past)
+        to = Holds(state, time, past=holds.past, owed=owed)
         self.ask(to, line.head == 'back-to')
         return to
 

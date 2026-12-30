@@ -13,7 +13,7 @@ use super::outside::Type;
 use super::taken::is_finite;
 use super::unrolled::Items;
 use super::{DEEPEST_VALUE, LARGE_VALUES, MOST_IN_A_VALUE, Walk};
-use crate::column::{Data, Names, Of};
+use crate::column::{Counts, Data, Names, Of};
 use crate::kernel::{Field, Scalar, Step};
 use crate::library::{Head, Vector};
 use crate::op::Op;
@@ -912,7 +912,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     Ok(Data::Bool(match how {
                         Agree::Equal => of[0].equal(of[1], 1),
                         Agree::Bits => of[0]
-                            .same(of[1], &[[0, 0]], true, &mut { usize::MAX })
+                            .same(of[1], &[[0, 0]], Counts::Bits, &mut { usize::MAX })
                             .into(),
                     }))
                 })?;

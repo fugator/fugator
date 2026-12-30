@@ -10,6 +10,7 @@ needs:
   - "[[54-types]]"
   - "[[63-transitions]]"
   - "[[66-gpu]]"
+  - "[[68-lag]]"
   - "[[69-swap]]"
   - "[[70-modules]]"
   - "[[71-incremental]]"
@@ -286,6 +287,16 @@ Zwei Hinweise sagen beim Schreiben, was erst nach Stunden oder Tagen auffällt.
 ![[STATE-53]]
 
 ![[STATE-54]]
+
+Was mit jedem Tick um denselben Teil kleiner wird, verklingt in einer Island im Bildtakt auf einem schnellen Schirm schneller ([[LAG-21]]). Auch dazu sagt `check` etwas ([[ADR-0181]]):
+
+![[STATE-55]]
+
+![[STATE-56]]
+
+![[STATE-57]]
+
+![[STATE-58]]
 
 ## Glätten
 

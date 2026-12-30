@@ -52,7 +52,9 @@ runs:
             job=$(gh api "repos/$REPO/actions/runs/$id/jobs?per_page=100" \
               --jq "[.jobs[] | select(.name == \"$RISK\" and .conclusion == \"success\")][0].id // empty")
             if [ -z "$job" ]; then continue; fi
-            gh api "repos/$REPO/actions/jobs/$job/logs" | sed 's/\r$//; s/^[^ ]*Z //' | sed -n '/^Risk against /,/^Class: /p' > "$said"
+            # Not with gh: it gives out no answer with colours in it, or only with a switch that an older one does not know.
+            curl -sSfL -H "Authorization: Bearer $GH_TOKEN" "$GITHUB_API_URL/repos/$REPO/actions/jobs/$job/logs" \
+              | sed 's/\r$//; s/^[^ ]*Z //' | sed -n '/^Risk against /,/^Class: /p' > "$said"
             if ! head -n 1 "$said" | grep -qF "(${main:0:10})" || ! tail -n 1 "$said" | grep -q '^Class: '; then continue; fi
             { echo "risk<<END_OF_RISK"; cat "$said"; echo "END_OF_RISK"; } >> "$GITHUB_OUTPUT"
           fi

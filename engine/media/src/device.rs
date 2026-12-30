@@ -11,8 +11,9 @@ use cpal::{
 };
 
 use fugator::media::NO_ANSWER;
+use fugator::named::Named;
 
-use crate::locked;
+use crate::{first, locked};
 
 /// How long a device may take to open.
 pub(crate) const OPENS: Duration = Duration::from_secs(4);
@@ -77,8 +78,16 @@ impl Held {
     }
 }
 
-/// The device of this name, or the one that the system takes.
-pub(crate) fn device(way: Way, named: Option<&str>) -> Result<Device, String> {
+/// Opens the first of the devices that a program means and that can be opened, or the one that the system takes.
+pub(crate) fn opened<T>(
+    way: Way,
+    named: Option<&Named>,
+    opens: impl FnMut(&Device) -> Result<T, String>,
+) -> Result<T, String> {
+    first(&meant(way, named)?, opens)
+}
+
+fn meant(way: Way, named: Option<&Named>) -> Result<Vec<Device>, String> {
     let host = cpal::default_host();
     let none = || match way {
         Way::Out => "this computer has no output for sound".to_string(),
@@ -89,28 +98,24 @@ pub(crate) fn device(way: Way, named: Option<&str>) -> Result<Device, String> {
             Way::Out => host.default_output_device(),
             Way::In => host.default_input_device(),
         };
-        return device.ok_or_else(none);
+        return device.map(|device| vec![device]).ok_or_else(none);
     };
     let devices = match way {
         Way::Out => host.output_devices(),
         Way::In => host.input_devices(),
     };
     let devices = devices.map_err(|problem| problem.to_string())?;
-    let mut names = Vec::new();
-    for device in devices {
-        let Ok(says) = device.description() else {
-            continue;
-        };
-        if says.name() == named {
-            return Ok(device);
-        }
-        names.push(format!("{:?}", says.name()));
+    let there = devices.filter_map(|device| {
+        let name = device.description().ok()?.name().to_string();
+        Some((name, device))
+    });
+    let (names, there): (Vec<String>, Vec<Device>) = there.unzip();
+    let meant = named.among(&names);
+    match (names.is_empty(), meant.is_empty()) {
+        (true, _) => Err(none()),
+        (false, true) => Err(named.is_none_of(names)),
+        (false, false) => Ok(meant.into_iter().map(|k| there[k].clone()).collect()),
     }
-    names.dedup();
-    Err(match names.is_empty() {
-        true => none(),
-        false => format!("there is none of this name, but {}", names.join(", ")),
-    })
 }
 
 /// What a device is, for a person.

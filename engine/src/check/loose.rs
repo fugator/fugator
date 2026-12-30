@@ -7,6 +7,10 @@ use std::rc::Rc;
 
 use super::Checker;
 use crate::calls;
+use crate::device::{self, Before};
+use crate::leaf::{self, Kind};
+use crate::module;
+use crate::port::Owner;
 use crate::read::Tree;
 use crate::scope::Role;
 
@@ -166,21 +170,43 @@ pub(super) struct Loose {
     pub(super) is_misread: bool,
 }
 
-/// The names that the definitions of types and of interfaces give, also those that are not written as they must be. A
-/// `defrecord` gives its name wherever it stands (FIND-11), the others give the names in them on the top level alone.
+/// The names that the definitions of types and of interfaces give. A `defrecord` gives its name wherever it stands, also
+/// where it is not written as it must be (FIND-11), but in no pattern (MATCH-01); the others give the names in them, on the
+/// top level alone and where they are written as they must be.
 fn defined<'a>(tree: &Tree<'a>) -> HashSet<&'a str> {
+    let none = module::no_definitions_in(tree, 0..tree.size());
     let mut names = HashSet::new();
     for node in 0..tree.nodes().len() {
-        let (from, to) = match (tree.head(node), tree.parent(node)) {
-            (Some("defrecord"), _) => (1, 2),
-            (Some("defenum"), None) => (2, usize::MAX),
-            (Some("definterface"), None) => (3, usize::MAX),
+        let children = tree.children(node);
+        let named: Vec<usize> = match (tree.head(node), tree.parent(node)) {
+            (Some("defrecord"), _) if !none.contains(&node) => {
+                children.get(1).copied().into_iter().collect()
+            }
+            (Some("defenum"), None) => {
+                let parts = tree.enum_parts(children).map(|of| of.parts);
+                parts.into_iter().flatten().map(|(case, _)| case).collect()
+            }
+            (Some("definterface"), None) => {
+                let parts = tree.interface_parts(node, &children[1..]);
+                let methods = parts.filter(|of| of.parameter.is_some());
+                let methods = methods.into_iter().flat_map(|of| of.methods);
+                methods.map(|method| method.name).collect()
+            }
             _ => continue,
         };
-        let named = tree.children(node).iter().take(to).skip(from);
-        names.extend(named.filter_map(|&part| tree.leaf(part).or_else(|| tree.head(part))));
+        names.extend(named.into_iter().filter_map(|name| tree.leaf(name)));
     }
     names
+}
+
+/// The text of a leaf that is no name. Two numbers are the same where their values are: `02` is `2`.
+fn text_of(leaf: &str) -> String {
+    let number = match leaf::kind(leaf) {
+        Kind::Number if leaf.contains('.') => leaf.parse().ok().map(|of: f64| format!("{of:?}")),
+        Kind::Number => leaf.parse().ok().map(|of: i128| of.to_string()),
+        _ => None,
+    };
+    number.unwrap_or_else(|| leaf.to_string())
 }
 
 impl Checker<'_, '_> {
@@ -256,11 +282,7 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
 
     fn has_its_own(&self, node: usize) -> bool {
         let role = &self.checker.scoped.roles[node];
-        role.cells() > 0
-            || matches!(
-                role,
-                Role::Prev { .. } | Role::EveryWhen { .. } | Role::Entered { .. }
-            )
+        role.is_state(self.checker.tree)
             || matches!(role, Role::Make(maker) if maker.reads_its_place())
     }
 
@@ -615,19 +637,52 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
             return self.made(there(self), asked, Vec::new());
         }
         let Some(bracket) = tree.bracket(node) else {
-            return self.made(First::Text(tree.text(node)), asked, Vec::new());
+            return self.made(First::Text(text_of(&tree.text(node))), asked, Vec::new());
         };
+        let kept = match head {
+            Some("port") if !asked.whole => self.size_of_a_picture(node),
+            _ => None,
+        };
+        if let Some(kept) = &kept {
+            let own = args
+                .windows(2)
+                .find(|pair| tree.leaf(pair[0]) == Some(":init"));
+            let own = own.map(|pair| self.shown(pair[1], given, seen, asked));
+            if own.is_none_or(|own| self.may_agree(&own, kept)) {
+                return kept.clone();
+            }
+        }
         let from_an_island = || {
             let from = args.first().and_then(|&from| tree.leaf(from));
             head == Some("port") && from.is_some_and(|from| self.islands.contains(&from))
         };
-        let stands = !self.is_reading[node] || !asked.whole && !from_an_island();
+        let keeps_its_size = !asked.whole && !from_an_island() && kept.is_none();
+        let stands = !self.is_reading[node] || keeps_its_size;
         let first = match stands {
             true => First::Text(bracket.into()),
             false => First::Reading(bracket.into()),
         };
         let parts = self.values(tree.children(node), given, seen);
         self.made(first, asked, parts)
+    }
+
+    /// The size of the picture that this `port` of a camera gives, as its declaration says it (DEVICE-35), written as one
+    /// made with `pixels`; none where it says none, or where a hole stands for it.
+    fn size_of_a_picture(&self, node: usize) -> Option<Shown> {
+        let scoped = self.checker.scoped;
+        let Role::Read(read) = scoped.roles[node] else {
+            return None;
+        };
+        let outside = &scoped.outside;
+        let output = &outside.outputs[outside.reads[read].output?];
+        let (Some(Before::NoPicture(_)), Owner::Device(of)) = (&output.before, output.owner) else {
+            return None;
+        };
+        let size = outside.sources.devices[of].option(":size");
+        let size = device::size_of_the_picture(self.checker.tree, size)?;
+        let sides = size.map(|side| Shown::text(&side.to_string()));
+        let parts: Vec<Shown> = [Shown::text("pixels")].into_iter().chain(sides).collect();
+        Some(Shown::Made(First::Text("(".into()), parts.into()))
     }
 
     /// The same for a name or a path to a field that begins with one.
@@ -649,7 +704,7 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
             ..asked
         };
         let Some(&binding) = self.used.get(&node) else {
-            let text = tree.text(node);
+            let (text, code) = (tree.text(node), tree.code(node));
             // Under a form that nobody knows it means nothing.
             let is_other = |&of: &usize| matches!(scoped.roles[of], Role::Other);
             let is_met = !is_other(&node) || !tree.parent(node).is_some_and(|up| is_other(&up));
@@ -660,8 +715,8 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
             }
             let first = match name {
                 Some(name) if self.defined.contains(name) => First::Defined(name.into()),
-                _ if self.is_reading[node] => First::Reading(text),
-                _ => First::Text(text),
+                _ if self.is_reading[node] => First::Reading(code),
+                _ => First::Text(code),
             };
             return self.made(first, asked, Vec::new());
         };

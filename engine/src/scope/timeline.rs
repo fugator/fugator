@@ -57,6 +57,8 @@ pub(crate) struct TimelineRead {
     /// The `Timeline` among [`Outside::timelines`](crate::port::Outside), and the number of its track or its marker; none
     /// where the form names nothing that it can read.
     pub(crate) of: Option<(usize, usize)>,
+    /// Whether the name is that of a track, also of one that the form cannot read.
+    pub(crate) names_a_track: bool,
     /// The expressions behind the name.
     pub(crate) args: Vec<usize>,
     /// Those of them that stand behind `:run`, `:to` and `:leave` of a `playhead`.
@@ -195,6 +197,7 @@ impl Walk<'_, '_> {
         self.out.roles[node] = Role::Reads(TimelineRead {
             by,
             of,
+            names_a_track: name.is_some_and(|name| self.names_a_track(&self.tree.text(name))),
             args: args.clone(),
             run,
             to,
@@ -239,6 +242,14 @@ impl Walk<'_, '_> {
                 }
             };
             Some((k, part?))
+        })
+    }
+
+    fn names_a_track(&self, text: &str) -> bool {
+        let timelines = &self.out.outside.timelines;
+        text.split_once('.').is_some_and(|(name, part)| {
+            let mut named = timelines.iter().filter(|of| of.name == name);
+            named.any(|of| of.tracks.iter().any(|track| track.name == part))
         })
     }
 

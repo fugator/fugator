@@ -17,11 +17,12 @@
     (Clip wellen 0:28 :until 6:00 :fade-in 2.0))                         ; zwei Sekunden übereinander
   (Track ton   (Clip song 0:20))
   (Track wind  (Key 0:20 0.0) (Key 2:00 1.0 :ease :out) (Key 5:00 0.2))
-  (Track licht (Key 0:00 0.4) (Key 0:20 0.0) (Key 5:30 0.0) (Key 6:00 1.0)))
+  (Track licht (Key 0:00 0.4) (Key 0:20 0.0) (Key 5:30 0.0) (Key 6:00 1.0))
+  (Loop 0:00 0:20)                                       ; der Vorlauf und die Schleife laufen im Kreis
+  (Loop 4:00 4:30))
 
 (defenum Cmd (Go) (Notfall) (Entwarnung))
 (defenum Teil (Vorlauf) (Haupt) (Schleife) (Schluss) (Ende))
-(defrecord Sprung (bei Duration) (nach Duration))     ; erreicht die Position bei, steht sie danach auf nach
 (defrecord Funke (pos Vec2) (vel Vec2) (alter Float))
 
 (defop teil-bei [(k Duration)] -> Teil
@@ -30,48 +31,46 @@
       (if (< k (seconds 270.0)) (Schleife)
         (if (< k (seconds 360.0)) (Schluss) (Ende))))))
 
-;; die Position in einer Island: läuft mit ihrer eigenen Zeit und springt genau an der Stelle des Plans
-(defop position [(laeuft Bool) (plan (Option Sprung))] -> Duration
-  (let [p (prev n (seconds 0.0))                                ; die Position in diesem Tick
-        n (let [w (if laeuft (+ p tick-dt) p)]                  ; die im nächsten
-            (match plan
-              ((Some s) (if (< w s.bei) w (+ s.nach (- w s.bei))))
-              ((None)   w)))]
-    p))
+;; Die Position ist ein Abspielkopf, in jeder der drei Islands einer. Bis ADR-0181 zählte jede sie sich selbst
+;; aus tick-dt und einem Plan mit Sprüngen; so eine Stelle bliebe nach einem Hänger zurück, denn tick-dt ist
+;; danach höchstens eine Zehntelsekunde. Der Kopf zählt die ganze Zeit, und die Kreise stehen auf der Timeline.
 
 ;; Vorlauf und Schleife laufen im Kreis, bis Go kommt. Go wirkt am Ende des Durchgangs,
-;; wenn es mindestens 1 s vorher kommt, sonst am Ende des nächsten.
+;; wenn es mindestens 1 s vorher kommt, sonst am Ende des nächsten. So hat jeder der drei Köpfe
+;; raus gelesen, bevor er am Ende steht: ablauf rechnet 120-mal in der Sekunde, das Bild seltener,
+;; der Ton Sample für Sample.
 (defisland ablauf :tick 120 :resume true
   :in  [(cmd (Events Cmd) :from pult)]
-  :out [(plan (Option Sprung) :init (Some (Sprung :bei (seconds 20.0) :nach (seconds 0.0))))
+  :out [(raus Bool :init false)                          ; am Ende dieses Durchgangs geht es weiter
         (laeuft Bool :init true)]
   (let [notfall (fold (prev notfall false) cmd
                   (fn [n c] (match c ((Notfall) true) ((Entwarnung) false) (_ n))))
         laeuft  (and (not notfall) (not (control probe)))
-        alt     (prev plan (Some (Sprung :bei (seconds 20.0) :nach (seconds 0.0))))
-        k       (position laeuft alt)
-        t       (teil-bei k)   hinein (became? t Schleife)
-        offen   (if (is alt None) false (or (any cmd (fn [c] (is c Go))) (prev offen false)))
-        plan    (match alt
-                  ((Some s) (if (and offen (< (+ k (seconds 1.0)) s.bei)) (None) alt))
-                  ((None)   (if hinein
-                              (Some (Sprung :bei (seconds 270.0) :nach (seconds 240.0)))
-                              alt)))]
-    (send plan -> plan)
+        alt     (prev k (seconds 0.0))                          ; die Position im vorigen Tick
+        ende    (match (teil-bei alt)                           ; das Ende des Kreises, in dem sie steht
+                  ((Vorlauf)  (Some (seconds 20.0)))
+                  ((Schleife) (Some (seconds 270.0)))
+                  (_          (None)))
+        offen   (and (is ende Some) (or (any cmd (fn [c] (is c Go))) (prev offen false)))
+        raus    (match ende
+                  ((Some e) (or (prev raus false) (and offen (< (+ alt (seconds 1.0)) e))))
+                  ((None)   false))
+        k       (playhead stueck :run laeuft :leave raus)]
+    (send raus -> raus)
     (send laeuft -> laeuft)))
 
 ;; der Ton: dieselbe Position, Sample für Sample
 (defisland klang :tick 48000 :block 256
-  :in  [(plan (Option Sprung) :from ablauf :init (Some (Sprung :bei (seconds 20.0) :nach (seconds 0.0))))
+  :in  [(raus Bool :from ablauf :init false)
         (laeuft Bool :from ablauf :init true)]
   :out [(audio Stereo :to boxen)]
-  (let [k (position laeuft plan)]
+  (let [k (playhead stueck :run laeuft :leave raus)]
     (send (if laeuft (audio stueck.ton k) (silence)) -> audio)))
 
 ;; das Bild: dieselbe Position, Bild für Bild; in der Probe der Fader
 (let [laeuft  (port ablauf laeuft)
       probe   (control probe)
-      lauf    (position laeuft (port ablauf plan))         ; steht in der Probe still
+      lauf    (playhead stueck :run laeuft :leave (port ablauf raus))   ; steht in der Probe still
       k       (if probe (control fader) lauf)
       dt      (seconds tick-dt)
       zurueck (< k (prev k (seconds 0.0)))                ; die Position ist zurückgesprungen

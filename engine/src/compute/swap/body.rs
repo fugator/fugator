@@ -175,8 +175,6 @@ pub(super) struct Walker<'v, 't, 'c> {
     pub(super) cells: &'c HashSet<usize>,
     /// The steps in which a sequence can stand, where the body is what lies between these.
     pub(super) steps: Option<&'c HashSet<usize>>,
-    /// Modules are told apart by their names and not by their numbers in the block.
-    pub(super) by_module: bool,
     pub(super) branches: &'c mut Branches,
     pub(super) led: Led,
 }
@@ -275,7 +273,7 @@ impl<'t> Walker<'_, 't, '_> {
 
     /// The name of a binding.
     fn name(&self, binding: &Binding) -> &'t str {
-        self.side.local(binding.name, self.by_module)
+        self.side.local(binding.name)
     }
 
     /// Notes a place and the names that the form there binds.
@@ -286,7 +284,7 @@ impl<'t> Walker<'_, 't, '_> {
         out.at.insert(place.node, number);
         if let Role::Defop(_) = scoped.roles[place.node] {
             let name = tree.children(place.node)[1];
-            out.operator = Some(self.side.local(name, self.by_module));
+            out.operator = Some(self.side.local(name));
         }
         let is_a_loop = matches!(scoped.roles[place.node], Role::ForEach { .. });
         let within = !is_a_loop || place.part == Part::Head;
@@ -336,7 +334,7 @@ impl<'t> Walker<'_, 't, '_> {
         let head = tree.head(place.node);
         if head == Some("let") && role.is_let() {
             for pair in tree.children(children[1]).chunks(2) {
-                let name = self.side.local(pair[0], self.by_module);
+                let name = self.side.local(pair[0]);
                 let value = match name {
                     "_" => inside,
                     _ => {

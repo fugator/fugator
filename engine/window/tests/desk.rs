@@ -7,7 +7,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2};
-use fugator::command::{At, LOSS, Placed, Reason, Shown, State, Told};
+use fugator::command::{At, LOSS, Placed, Reason, Shown, State, Told, UNKNOWN};
+use fugator::mapping::{Beam, Mapping, Side, Surface, beside};
 use fugator::picture::Picture;
 use fugator::play::{Held, Host, Incoming, Seen, play};
 use fugator::project::{File, Project};
@@ -15,10 +16,11 @@ use fugator::shown::shown_value;
 use fugator::touch::Touched;
 use fugator::{Finding, Program, Size, Texels, Tick, Value};
 use fugator_window::areas::Areas;
-use fugator_window::desk::{ALONE, Asked, DARK, Desk};
+use fugator_window::desk::{ALONE, Asked, DARK, Desk, Elsewhere, Onto, Projected};
 use fugator_window::kept::Kept;
 use fugator_window::paint::PICTURE;
 use fugator_window::performer::{Latest, News};
+use fugator_window::texts::{of_a_finding, of_a_reason, plain};
 use fugator_window::touch::touched;
 use winit::dpi::PhysicalPosition;
 use winit::event::{DeviceId, Touch, TouchPhase};
@@ -30,6 +32,11 @@ const PROGRAM: &str = "\
 (Control on :default false)
 (Control free :default 0.5)
 (if (fired? flash) 0.0 (if (control on) (control speed) (+ (control free) (float (control many)))))";
+
+/// One with two outputs for a picture.
+const VENUE: &str = "\
+(Venue halle (Output links :display 1) (Output rechts :display 2))
+(output links (generate (pixels 8 4) (fn [p] 0.5)))";
 
 /// The program of one file.
 fn project(text: &str) -> Project {
@@ -259,7 +266,14 @@ fn pictures(shape: &egui::Shape, into: &mut Vec<Rect>) {
 fn lines(asked: &[Asked]) -> Vec<String> {
     let line = |of: &Asked| match of {
         Asked::Line(line) => line.clone(),
-        Asked::Confirm | Asked::Again | Asked::Programs => panic!("no line in {asked:?}"),
+        Asked::Confirm
+        | Asked::Again
+        | Asked::Programs
+        | Asked::On(_)
+        | Asked::Throws(..)
+        | Asked::Back(_) => {
+            panic!("no line in {asked:?}")
+        }
     };
     asked.iter().map(line).collect()
 }
@@ -653,6 +667,53 @@ fn what_goes_on_is_told() {
     assert!(!table.shows("on from the run before"));
 }
 
+/// A finding says in words what is wrong and once what one can do about it, and beside that stands its code. One without
+/// words has only that (ADR-0191 sentence 3). A click on the words leads where one on the code does.
+#[test]
+fn a_finding_is_explained() {
+    let mut table = Table::new(PROGRAM);
+    let finding = |code: &str, line| Placed {
+        code: code.to_string(),
+        error: true,
+        file: "a.fuga".to_string(),
+        line,
+    };
+    let findings = [("E-NAME-01", 2), ("E-NAME-01", 3), ("E-NOBODY-01", 4)];
+    let findings = findings.map(|(code, line)| finding(code, line));
+    table.is_told(Told::Findings(findings.to_vec()));
+    let words = of_a_finding("E-NAME-01").unwrap();
+    let count = |table: &Table, says: &str| {
+        let mut texts = table.texts.iter();
+        texts.by_ref().filter(|(of, _)| *of == says).count()
+    };
+    assert_eq!(count(&table, &plain(&words.says)), 2);
+    assert_eq!(count(&table, &plain(&words.more)), 1);
+    for place in ["E-NAME-01  a.fuga line 2", "E-NAME-01  a.fuga line 3"] {
+        assert_eq!(count(&table, place), 1, "{place}");
+    }
+    assert_eq!(count(&table, "E-NOBODY-01  a.fuga line 4"), 1);
+}
+
+/// What stops a program without a finding is explained, too, where there are words for it.
+#[test]
+fn a_reason_is_explained() {
+    for says in [UNKNOWN, LOSS] {
+        let reason = Reason::from(says);
+        let words = plain(&of_a_reason(&reason).unwrap().says);
+        let mut table = Table::new(PROGRAM);
+        assert!(!table.shows(&words));
+        table.is_told(Told::Kept {
+            reason: reason.clone(),
+            findings: Vec::new(),
+        });
+        assert!(table.shows(&words), "{words}");
+        let mut table = Table::new(PROGRAM);
+        table.is_told(Told::Stops(reason));
+        assert!(table.shows(&words), "{words}");
+    }
+    assert!(of_a_reason(&"no reason".into()).is_none());
+}
+
 /// However much there is to say, the picture, the Controls and what one can do keep their place.
 #[test]
 fn many_findings_leave_room() {
@@ -710,6 +771,9 @@ fn an_area_stays_where_one_drags_it() {
     assert!(sheet.max.x < begins.min.x);
     // To the lower edge of the graph.
     table.drags_an_area("controls", Pos2::new(300.0, 640.0));
+    // The log, which lay behind the Controls, stays until it is dragged, too: behind the text.
+    assert!(table.place("log").min.x == picture.min.x && table.picture() == begins);
+    table.drags_an_area("log", table.place("text").center());
     let put = table.place("controls");
     assert!(put.min.x == graph.min.x && put.min.y > graph.max.y + 100.0);
     let below = table.picture();
@@ -944,7 +1008,7 @@ fn an_area_is_kept_when_one_lets_go() {
     table.settles();
     assert_eq!(table.areas.text(), dropped);
     let dropped = dropped.unwrap();
-    assert!(dropped.contains(" controls picture)"), "{dropped}");
+    assert!(dropped.contains(" controls picture mapping)"), "{dropped}");
     // And nothing is written where nothing is new.
     std::fs::remove_file(&file).unwrap();
     for _ in 0..3 {
@@ -1069,8 +1133,11 @@ fn a_bar_is_dragged_with_its_tabs() {
     for _ in 0..3 {
         table.frame(Vec::new());
     }
-    let titles = table.texts.iter().filter(|(of, _)| of == "picture");
-    assert!(titles.count() == 2 && !table.shows("Tabs"));
+    let titles = table
+        .texts
+        .iter()
+        .filter(|(of, _)| of == "picture, mapping");
+    assert!(titles.count() == 1 && !table.shows("Tabs"));
     table.frame(vec![button(to, false)]);
     table.settles();
     assert!(table.place("picture").min.x > table.place("controls").max.x);
@@ -1239,6 +1306,48 @@ fn a_desk_says_why_it_is_dark() {
     }
 }
 
+/// Where the picture stands alone on the screen it lies as its mapping says, and a finger is at the place of the picture
+/// that one sees there; beside the surfaces there is none. Beside the graph the picture stands as the program gives it.
+#[test]
+fn a_finger_on_a_surface_is_where_one_sees_it() {
+    let folder = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("mapped");
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = beside(&folder.join("a.fuga"));
+    let mut surface = Surface::whole("a".to_string());
+    // To the left half of the wall, and out over its upper edge.
+    for (k, at) in [(1, [0.5, 0.0]), (3, [0.5, 1.0]), (0, [0.0, -0.1])] {
+        assert!(surface.puts(Side::Wall, k, at));
+    }
+    let mut mapping = Mapping::default();
+    mapping.change("wand", |of| of.push(surface));
+    mapping.keep(&file).unwrap();
+    let mut table = Table::new(PROGRAM);
+    table.desk.keeps_mapping_in(file);
+    table.desk.hears(News::Begins(project(PROGRAM)));
+    table.desk.is_of(Some("wand".to_string()));
+    table.settles();
+    let at = |table: &Table, at| match table.touched(TouchPhase::Started, at)? {
+        Touched::Down { at, .. } => Some(at.at),
+        _ => None,
+    };
+    let whole = table.picture();
+    let middle = at(&table, whole.center()).unwrap();
+    assert!((middle[0] - 4.0).abs() < 0.1, "{middle:?}");
+    table.types(ALONE);
+    let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 720.0));
+    let below = Vec2::new(1.0, screen.height() / 2.0 - 60.0);
+    let corner = at(&table, screen.center() + below - Vec2::new(3.0, 0.0)).unwrap();
+    assert!(
+        (corner[0] - 8.0).abs() < 0.1 && corner[1] > 3.0,
+        "{corner:?}"
+    );
+    assert_eq!(at(&table, screen.center() + below), None);
+    // Above the place where the picture would lie by itself.
+    let above = Pos2::new(5.0, 30.0);
+    assert!(at(&table, above).is_some());
+}
+
 /// DEVICE-33: a finger that comes down on the picture is on that place of it, however large it stands there, and stays with
 /// the program when it leaves the picture. Any other is for the window.
 #[test]
@@ -1292,4 +1401,141 @@ fn a_finger_on_the_picture_is_for_the_program() {
         });
     }
     assert_eq!(table.touched(TouchPhase::Started, at), None);
+}
+
+/// The picture goes to another screen, to a window of its own, and comes back; the desk says where it is, how many
+/// pictures come there, and when that screen is gone.
+#[test]
+fn the_picture_goes_to_another_screen() {
+    let mut table = Table::new(PROGRAM);
+    let screen = "DISPLAY2  1920x1080  60 Hz".to_string();
+    let free = |screens: &[&String]| screens.iter().map(|of| (*of).clone()).collect();
+    let chooses = |table: &mut Table, button: &str, entry: &str| {
+        table.clicks(table.place(button).center());
+        table.settles();
+        let asked = table.clicks(table.place(entry).center());
+        table.settles();
+        assert!(!table.shows("a window of its own"), "the list closes");
+        asked
+    };
+    table.desk.is_elsewhere(Elsewhere {
+        screens: free(&[&screen]),
+        projectors: Vec::new(),
+    });
+    table.settles();
+    let on = Onto::Screen(screen.clone());
+    let asked = chooses(&mut table, "projector", &screen);
+    assert_eq!(asked, [Asked::On(on.clone())]);
+    let mut there = Elsewhere {
+        screens: Vec::new(),
+        projectors: vec![projected(1, on, "main", 60)],
+    };
+    table.desk.is_elsewhere(there.clone());
+    table.settles();
+    let button = "projector: 60 pictures a second";
+    let asked = chooses(&mut table, button, "a window of its own");
+    assert_eq!(asked, [Asked::On(Onto::Window)]);
+    let asked = chooses(&mut table, button, "only in this window");
+    assert_eq!(asked, [Asked::Back(None)]);
+    assert!(!table.shows("is gone"));
+    there.projectors[0].is_gone = true;
+    table.desk.is_elsewhere(there);
+    table.settles();
+    assert!(table.shows(&format!("{screen} is gone")));
+    // The picture stays at the desk, too.
+    table.picture();
+}
+
+fn projected(id: usize, on: Onto, beam: &str, rate: usize) -> Projected {
+    Projected {
+        id,
+        on,
+        beam: Some(Beam::read(beam)),
+        size: [1920, 1080],
+        rate,
+        is_gone: false,
+    }
+}
+
+/// Of several projectors one says for each what it throws, or lets one go; what both throw is a part of one picture.
+#[test]
+fn each_projector_throws_what_one_says() {
+    let mut table = Table::new(VENUE);
+    let screen = |k: usize| Onto::Screen(format!("DISPLAY{k}  1920x1080  60 Hz"));
+    table.desk.is_elsewhere(Elsewhere {
+        screens: Vec::new(),
+        projectors: vec![
+            projected(3, screen(2), "links", 60),
+            projected(5, screen(3), "rechts", 50),
+        ],
+    });
+    table.settles();
+    let button = table
+        .place("2 projectors: 60, 50 pictures a second")
+        .center();
+    table.clicks(button);
+    table.settles();
+    // Those of the second one stand below those of the first. The part that nobody throws yet stands there, too.
+    let below = |table: &Table, text: &str| {
+        let all = table.texts.iter().filter(|(of, _)| of == text);
+        let all = all.map(|(_, at)| at.center());
+        all.max_by(|a, b| a.y.total_cmp(&b.y)).unwrap()
+    };
+    let asked = table.clicks(below(&table, "links 2"));
+    assert_eq!(asked, [Asked::Throws(5, Beam::read("links 2"))]);
+    // The list stays, so that one can go on.
+    table.settles();
+    let asked = table.clicks(below(&table, "close"));
+    assert_eq!(asked, [Asked::Back(Some(5))]);
+}
+
+/// Whoever looks at the part of a projector sees the first one again when that projector is closed.
+#[test]
+fn a_closed_projector_leaves_no_part_behind() {
+    let mut table = Table::new(PROGRAM);
+    let thrown = |beams: &[&str]| Elsewhere {
+        screens: Vec::new(),
+        projectors: (1..)
+            .zip(beams)
+            .map(|(id, beam)| projected(id, Onto::Window, beam, 60))
+            .collect(),
+    };
+    table.desk.is_of(Some("main".to_string()));
+    table.desk.is_elsewhere(thrown(&["main", "main 2"]));
+    table.settles();
+    table.clicks(table.place("mapping").center());
+    table.settles();
+    table.clicks(table.place("main 2").center());
+    let seen = |table: &Table, name: &str| {
+        let of = table.desk.mapper().thrown();
+        table.desk.throws(&Beam::read(name)).is(of)
+    };
+    assert!(seen(&table, "main 2") && !seen(&table, "main"));
+    table.desk.is_elsewhere(thrown(&["main 2"]));
+    assert!(seen(&table, "main 2"));
+    table.desk.is_elsewhere(thrown(&["main"]));
+    assert!(seen(&table, "main") && !seen(&table, "main 2"));
+}
+
+/// The desk shows the picture of any output of a `Venue`, and the mapping that belongs to it.
+#[test]
+fn the_desk_turns_to_an_output() {
+    let mut table = Table::new(VENUE);
+    assert_eq!(table.desk.outputs(), ["links", "rechts"]);
+    table.desk.is_of(Some("links".to_string()));
+    table.settles();
+    assert_eq!(table.desk.turned_to(), None);
+    table.clicks(table.place("rechts").center());
+    assert_eq!(table.desk.turned_to(), Some("rechts"));
+    assert_eq!(table.desk.output(), Some("rechts"));
+    // What the program gives first changes nothing of that, and a version without this output shows what it gives.
+    table.desk.is_of(Some("links".to_string()));
+    assert_eq!(table.desk.output(), Some("rechts"));
+    table.is_told(swapped(PROGRAM));
+    assert_eq!(table.desk.turned_to(), None);
+    table.desk.is_of(Some("main".to_string()));
+    assert_eq!(table.desk.output(), Some("main"));
+    // A program with one output has nothing to choose.
+    table.settles();
+    assert!(!table.shows("links"));
 }
