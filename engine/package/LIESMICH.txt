@@ -52,6 +52,11 @@ EIGENE PROGRAMME
   ziehen. Gespeichert wird als UTF-8, wie es der Editor von selbst macht. Ist eine Datei anders gespeichert, öffnet sich
   kein Programm aus ihrem Ordner, und die rote Zeile nennt sie.
 
+EIGENE NODES FÜR ALLE SHOWS
+  Was mehrere Shows brauchen, gehört in den Ordner my-nodes: Jede Show findet es dort, egal in welchem Ordner sie
+  liegt. Wie eine solche Datei aussieht, steht in my-nodes\LIESMICH.txt. Zieht eine neue Version von Fugator ein, dann
+  my-nodes und die Ordner mit deinen Shows aus dem alten Ordner in den neuen kopieren.
+
 WENN ETWAS NICHT GEHT
   Unten auf der ersten Seite stehen der Stand und die Grafikkarte. Beides hilft bei der Suche, dazu die rote Zeile,
   wenn eine da ist. Öffnet sich gar kein Fenster, öffnet sich der Editor mit dem Grund.

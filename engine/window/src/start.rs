@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use egui::{Button, Color32, RichText, Ui};
+use fugator::files::SHELVES;
 use fugator::project::parts;
 
 /// How often it looks for new programs, in seconds.
@@ -41,8 +42,10 @@ type Look = (PathBuf, Option<(u64, Option<SystemTime>)>);
 struct Group {
     name: String,
     programs: Vec<Found>,
-    /// The files that are modules of these programs. One can open each by itself, too.
+    /// The files that are modules of these programs, or all that lie on a shelf. One can open each by itself, too.
     parts: Vec<Found>,
+    /// Whether every program finds what lies there.
+    is_shelf: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -140,7 +143,10 @@ impl Start {
                 });
                 if !group.parts.is_empty() {
                     ui.horizontal_wrapped(|ui| {
-                        ui.weak("their modules:");
+                        ui.weak(match group.is_shelf {
+                            true => "modules for every program:",
+                            false => "their modules:",
+                        });
                         for part in &group.parts {
                             let name = RichText::new(&part.name).weak();
                             let mut button = ui.add(Button::new(name).frame(false));
@@ -177,7 +183,7 @@ fn folders(folder: &Path) -> Vec<Folder> {
     folders.into_iter().map(of).collect()
 }
 
-/// The programs in these folders, and whether each file could be read; a folder without any is left out.
+/// The programs in these folders, the shelves last, and whether each file could be read; a folder without any is left out.
 fn groups(folders: &[Folder]) -> (Vec<Group>, bool) {
     let mut is_whole = true;
     let group = |Folder { path, files }: &Folder| {
@@ -189,7 +195,11 @@ fn groups(folders: &[Folder]) -> (Vec<Group>, bool) {
             text.unwrap_or_default()
         };
         let texts: Vec<String> = files.iter().map(text).collect();
-        let is_part = parts(&texts);
+        let is_shelf = SHELVES.contains(&&*named(path.file_name()));
+        let is_part = match is_shelf {
+            true => (0..texts.len()).collect(),
+            false => parts(&texts),
+        };
         let (mut programs, mut parts) = (Vec::new(), Vec::new());
         for (k, ((file, _), text)) in files.iter().zip(&texts).enumerate() {
             match is_part.contains(&k) {
@@ -201,10 +211,13 @@ fn groups(folders: &[Folder]) -> (Vec<Group>, bool) {
             name: named(path.file_name()),
             programs,
             parts,
+            is_shelf,
         }
     };
     let groups = folders.iter().map(group);
-    let groups = groups.filter(|of| !of.programs.is_empty()).collect();
+    let has_any = |of: &Group| !of.programs.is_empty() || of.is_shelf && !of.parts.is_empty();
+    let mut groups: Vec<Group> = groups.filter(has_any).collect();
+    groups.sort_by_key(|of| of.is_shelf);
     (groups, is_whole)
 }
 

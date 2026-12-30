@@ -5,12 +5,13 @@ one unpacks `Fugator-windows-x64.zip` and opens `Fugator.exe`. Which three progr
 them needs more than a bare Windows of 64 bits with Direct3D 12 or Vulkan.
 
 ```
-pack.py         builds the programs, and packs them with beispiele/, LIESMICH.txt and the licences of the crates
+pack.py         builds the programs, and packs them with beispiele/, my-nodes/, LIESMICH.txt and the licences of the crates
 trial.py        takes the zip on Windows and uses it as someone does who has only that; --defects tries the trial
 desktop.py      what trial.py needs of Windows: windows, the mouse, the screen
 licences/       texts that a crate asks for and does not carry
 LIESMICH.txt    how to start it, in German, as it is for those who use the folder and not for those who build it
 beispiele/      programs to begin with, for the same reason in German, and a film for one of them
+my-nodes/       the folder for modules that every program finds (../README.md), with a text on what it is for
 ```
 
 `.github/workflows/engine-package.yml` runs both at GitHub and keeps the zip there, under "Artifacts" of the run. It is
