@@ -100,6 +100,14 @@ Auch wohin ein Argument geht, hängt daran, welches `f` gemeint ist. In nur eine
 (let [g f] (g (range 2)))
 ```
 
+Ebenso, wenn die andere Definition gar kein Argument nimmt; welche der beiden zuerst steht, ist gleich:
+
+```fuga finding=E-NAME-02@2
+(defop f [(xs (List Int))] -> (List Int) (append xs [1]))
+(defop f [] -> Int 1)
+(f (range 2))
+```
+
 Ob `F` schon ein `Eq` hat ([[IFACE-05]]), hängt an `K`:
 
 ```fuga finding=E-NAME-02@2

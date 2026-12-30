@@ -676,7 +676,8 @@ def like_a_hole(use, t):
 
 def of_no_use(use, t):
     """Is this the name of a definition that is like a hole (FIND-12), and not one that a let or a parameter gives?"""
-    return not {use.name, use.path}.isdisjoint(t.facts.notes.get('like-holes', ())) and (use.binding is None or use.binding.index is None or use.binding in t.schemes)
+    holes = t.facts.notes.get('like-holes', ())
+    return (use.name in holes or use.path in holes) and (use.binding is None or use.binding.index is None or use.binding in t.schemes)
 
 
 def incomplete(node, facts, but=()):
