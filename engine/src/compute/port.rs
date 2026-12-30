@@ -68,6 +68,7 @@ impl Walk<'_, '_, '_> {
         active: &[bool],
     ) -> Result<bool, &'static str> {
         let read = &self.scoped.outside.reads[read];
+        self.turn.has_run(self.scoped, read);
         let read = self.read_from(read, active)?;
         match (self.read.get_mut(&at), read) {
             (Some(held), Some(more)) => Column::keep(held, more),
@@ -203,6 +204,10 @@ pub(super) fn count(events: &[Events]) -> Result<Data, &'static str> {
 impl Builder<'_, '_, '_, '_> {
     /// What the tick reads there; none where that is the start value.
     fn message(&self, read: &Read) -> Result<Option<Data>, &'static str> {
+        // Of a sample only its kernel says whether it runs the read.
+        if self.fed.is_none() {
+            self.walk.turn.has_run(self.walk.scoped, read);
+        }
         let read = self.walk.read_from(read, &[true])?;
         Ok(read.map(|column| column.data))
     }
@@ -211,7 +216,12 @@ impl Builder<'_, '_, '_, '_> {
         let (body, node) = at;
         let of = &self.walk.scoped.outside.reads[read];
         let reason = match self.message(of) {
-            Ok(Some(there)) => return self.held_outside(&there, 0, self.type_of(node)),
+            Ok(Some(there)) => {
+                return match self.port_of_a_sample(read, &there)? {
+                    Some(held) => Ok(held),
+                    None => self.held_outside(&there, 0, self.type_of(node)),
+                };
+            }
             Ok(None) => {
                 let start = match of.init {
                     Some(init) => self.start_of_its_own(self.given((body, init)))?,
