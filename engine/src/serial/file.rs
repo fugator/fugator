@@ -139,13 +139,12 @@ fn opened(_: &str) -> io::Result<File> {
     Err(io::Error::new(ErrorKind::Unsupported, problem))
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_vendor = "apple")))]
 mod tests {
     use super::*;
 
     /// PLUG-01, PLUG-04: what a person writes behind `:device` means the ports that the system lists.
     #[test]
-    #[cfg(not(target_vendor = "apple"))]
     fn a_part_of_a_name_finds_the_port() {
         let folder = std::env::temp_dir().join(format!("fugator-ports-{}", std::process::id()));
         let port = |name: &str, has: &[(&str, &str)]| {
