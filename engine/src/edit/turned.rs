@@ -179,11 +179,11 @@ impl<'d, 't> Desk<'d, 't> {
             Some(Place::In(range(*children.last()?), children.len() == 2))
         });
         let mut places: Vec<Place> = places.collect();
-        let controls = tops.iter().copied().filter(|&top| {
+        let mut controls = tops.iter().copied().filter(|&top| {
             let is_one = tree.head(top) == Some("Control") || top == self.form;
             is_one && self.module(top) == own
         });
-        let last = controls.last().unwrap_or(self.form);
+        let last = controls.next_back().unwrap_or(self.form);
         let known: Vec<String> = words(tree).collect();
         let names = (2..).map(|k| format!("{DESK}-{k}"));
         let mut names = std::iter::once(DESK.to_string()).chain(names);
