@@ -1579,4 +1579,29 @@ mod tests {
             assert_eq!(rehearsed.stands(number, onto, 1), Some(number));
         }
     }
+
+    /// A picture that nobody can read is called as its file where each has one, and else by its number: each has another
+    /// name, and a second of a sound is not called as a picture of a film.
+    #[test]
+    fn each_picture_has_a_name_of_its_own() {
+        /// Everybody can read it.
+        #[derive(Debug)]
+        struct Read;
+
+        impl Inside for Read {}
+
+        let files = ["b.png", "a.png", "c.png"].map(str::to_string);
+        let images = Medium::images(&files, &[], [2, 2], Arc::new(Read));
+        let film = Medium::film([2, 2], [25, 1], 100, Arc::new(Read)).expect("a film");
+        let sound = Medium::sound(1, Arc::new(Read));
+        for (number, file) in files.iter().enumerate() {
+            assert_eq!(images.named(number), *file);
+        }
+        for number in 0..9 {
+            let names = [&film, &sound].map(|of| of.named(number));
+            assert!(names.iter().all(|name| name.contains(&number.to_string())));
+            assert_ne!(names[0], names[1]);
+            assert_ne!(names, [&film, &sound].map(|of| of.named(number + 1)));
+        }
+    }
 }
