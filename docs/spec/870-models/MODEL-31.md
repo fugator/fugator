@@ -25,8 +25,9 @@ Satz N31 ([[ADR-0200]]). Fünf Gelenke ziehen an einer Ecke, mit den Gewichten 0
 ```python
 def pulled(weights, own):
     """(j0 to j3, w0 to w3) of a corner; weights: place of a joint -> its weight in the file, own: the place of the node at which the part hangs."""
-    most = sorted((k for k, w in weights.items() if w > 0.0), key=lambda k: (-weights[k], k))[:4] or [own]
-    each = [weights.get(k, 1.0) for k in most]
-    empty = [0] * (4 - len(most))
+    most = sorted((k for k, w in weights.items() if w > 0.0), key=lambda k: (-weights[k], k))[:4]
+    if not most:
+        return [own, 0, 0, 0], [1.0, 0.0, 0.0, 0.0]
+    each, empty = [weights[k] for k in most], [0] * (4 - len(most))
     return most + empty, [single(w / sum(each)) for w in each] + [0.0] * len(empty)
 ```

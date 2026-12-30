@@ -8,7 +8,7 @@ decisions:
 ---
 # MODEL-27 Was ein Teil ist
 
-> Ein Teil sind die Dreiecke des Netzes an einem Knoten, die dasselbe Material haben.
+> Ein Teil sind die Dreiecke des Netzes an einem Knoten, die dasselbe Material haben, in der Folge der Datei, und die Teile eines Netzes stehen in der Folge ihrer ersten Dreiecke.
 
 Satz N27 ([[ADR-0200]]). Haut und Kleid sind also zwei Teile, wenn sie zwei Materialien haben, und ein Netz an zwei Knoten steht zweimal da. Ein Netz aus fünf Dreiecken:
 
@@ -16,6 +16,8 @@ Satz N27 ([[ADR-0200]]). Haut und Kleid sind also zwei Teile, wenn sie zwei Mate
 >>> parts_of(['haut', 'kleid', 'haut', 'haut', 'kleid']), parts_of([])
 ([('haut', [0, 2, 3]), ('kleid', [1, 4])], [])
 ```
+
+Zuerst steht der Teil, zu dem das erste Dreieck gehört, gleich in welcher Folge die Datei ihre Materialien nennt.
 
 ## Modell
 

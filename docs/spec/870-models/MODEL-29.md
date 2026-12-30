@@ -13,7 +13,9 @@ decisions:
 Satz N29 ([[ADR-0200]]). Ein Bild trägt meist die Farben und `color` ist Weiß; mit einer anderen Farbe ist die Figur getönt. Rot mal ein Grau von 0.5:
 
 ```fuga clean value=0.5
-(let [c (* (rgb 1.0 0.0 0.0) (rgb 0.5 0.5 0.5))] c.r)
+(let [t (Part :mesh (mesh (list Corner)) :bind (list Pose) :color (rgb 1.0 0.0 0.0) :image 0)
+      c (* t.color (rgb 0.5 0.5 0.5))]
+  c.r)
 ```
 
 ```pycon
