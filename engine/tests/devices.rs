@@ -1333,6 +1333,7 @@ fn each_output_gives_its_pictures() {
                 pictures.push((output.to_string(), picture));
             }),
             look: None,
+            values: None,
         };
         let mut hear = |_| Ok(());
         perform_and_look(

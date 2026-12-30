@@ -42,6 +42,7 @@
 //! - [`long`]: long loops outside a GPU body, as kernels;
 //! - [`small`]: the small steps of which the plans of the CPU are made, and what each of them computes;
 //! - [`trace`]: a kernel computed on the CPU, to compare a device with;
+//! - [`glances`]: what each expression gives, for whoever looks into the program;
 //! - [`lacking`]: expressions without a value (`88-failure`);
 //! - [`instances`]: the instances that calls make;
 //! - [`cells`]: the state between two ticks;
@@ -82,6 +83,7 @@ mod failing;
 mod fragment;
 mod function;
 mod generic;
+mod glances;
 mod grain;
 mod habit;
 mod held;
@@ -178,6 +180,7 @@ use stands::{Next, Opens};
 use taken::{has_never, lies_never, taken};
 
 pub(crate) use cells::Cells;
+pub(crate) use glances::Glances;
 pub(crate) use mixing::{ToMix, mixed_alone};
 pub(crate) use samples::{Sent, Ways, block};
 pub(crate) use swap::{
@@ -402,6 +405,7 @@ pub(crate) fn tick(
     turn: &mut Turn<'_>,
 ) -> Result<Given, &'static str> {
     let mut walk = Walk::new(tree, scoped, typed, cells, turn);
+    walk.begins_a_look();
     walk.no_events_from_before()?;
     if let Some(ways) = ways {
         let code = match walk.turn.owner {
@@ -441,6 +445,7 @@ pub(crate) fn tick(
     let value = value.transpose()?;
     let effects = walk.leaving()?;
     walk.pools_stay_on_their_side()?;
+    walk.ends_the_look();
     let unsent = std::mem::take(&mut walk.unsent);
     walk.end()?;
     Ok((value, effects, unsent))

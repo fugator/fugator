@@ -1765,6 +1765,7 @@ fn a_locked_desk_only_plays() {
     });
     table.stands(None, Some("1"), false);
     assert!(table.desk.sheet().place().is_none() && table.desk.text().place().is_none());
+    assert!(!table.desk.watches());
     let names = ["flash", "w", "GO   1  Doors", PANIC, UNLOCK];
     assert!(
         names
