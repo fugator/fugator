@@ -20,6 +20,7 @@ use fugator::media::{
     SECOND, Samples, Sight, Sounding, Speaker, Stretch, Synth,
 };
 use fugator::medium::{Inside, Medium, Onto, Picture, Placed};
+use fugator::named::Named;
 use fugator::play::script_line;
 use fugator::project::{File, Project};
 
@@ -47,6 +48,14 @@ struct Lines {
     problem: Arc<Mutex<Option<String>>>,
     /// How loud it hums at every microphone, in billionths.
     hums: Arc<AtomicUsize>,
+}
+
+/// The name behind a `:device`, or a line where none stands.
+fn called(device: Option<&Named>) -> &str {
+    match device {
+        Some(Named::By(name)) => name,
+        _ => "-",
+    }
 }
 
 /// The greys of a file, whose sizes stand here, and whether of three only the first comes in time, and none of the first
@@ -218,7 +227,7 @@ impl Media for Lines {
         if self.is_mute.load(Ordering::Relaxed) {
             return Err("no such output".to_string());
         }
-        let says = format!("{} {} {}", of.device.unwrap_or("-"), of.channels, of.rate);
+        let says = format!("{} {} {}", called(of.device), of.channels, of.rate);
         self.outputs.lock().unwrap().push(says.clone());
         Ok(Box::new(Writes {
             says,
@@ -234,7 +243,7 @@ impl Media for Lines {
             return Err("no such microphone".to_string());
         }
         Ok(Box::new(Hums {
-            says: format!("{} {} {}", of.device.unwrap_or("-"), of.channels, of.rate),
+            says: format!("{} {} {}", called(of.device), of.channels, of.rate),
             rate: of.rate,
             loud: Arc::clone(&self.hums),
             begun: Instant::now(),
@@ -247,11 +256,11 @@ impl Media for Lines {
         Err("no camera is here".to_string())
     }
 
-    fn is_played_on(&self, _: Option<&str>) -> Result<Box<dyn Instruments>, String> {
+    fn is_played_on(&self, _: Option<&Named>) -> Result<Box<dyn Instruments>, String> {
         Err("no such instrument".to_string())
     }
 
-    fn plays_on(&self, _: &str) -> Result<Box<dyn Synth>, String> {
+    fn plays_on(&self, _: &Named) -> Result<Box<dyn Synth>, String> {
         Err("no such synthesizer".to_string())
     }
 }

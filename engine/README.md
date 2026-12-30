@@ -666,8 +666,7 @@ Some reasons have no line, although beyond the compared programs the engine meet
 verdict: `no line of a script`, where the model never comes to the script; `unicode`, where a newer Python
 than 3.11 runs the model, which needs no issue as long as `.github/workflows/engine.yml` judges with 3.11, and
 at a letter of the scripts of India and its neighbours in the pattern of a `format-time`, where the engine
-does not tell letters from marks (TIME-46, #745); `a lamp that does not hold first` (#957), where a program is to
-play, as the comparison does not see what goes out as light; and the limits of the engine, below. And `what goes out hangs
+does not tell letters from marks (TIME-46, #745); and the limits of the engine, below. And `what goes out hangs
 on something unfinished` is no part that is missing: outside of `develop` the engine has to say so ("In which mode").
 
 ### What nobody knows yet
@@ -822,8 +821,10 @@ src/native.rs         what a `defnative` says of its code; src/read/native.rs wr
 src/fallback.rs       the chain behind a `:fallback`, and which of its steps holds
 src/light.rs          where the lamps of a program stand, at each time of `show`, and what they fall back to
 src/lighting.rs       the light goes on while the program does not compute
+src/last.rs           a process beside `play` that sends the last light where the engine is broken off
 src/wall.rs           what the output for a picture shows, with what it falls back to and how it fades there
 src/mode.rs           the mode in which a program performs
+src/named.rs          which devices of a computer a program means behind `:device`
 src/network.rs        the devices that a program opens on the network and at a serial port while it plays
 src/serial/           a serial port: lines of text come in and go out; how each system opens one
 src/beside.rs         the devices of one kind that are open beside a program, and when each is tried again
@@ -1174,8 +1175,7 @@ The engine opens each `OscIn`, each `OscOut`, each `DmxOut` and each `Serial` th
 - No sender brings a show to its end: of what a slow island has still to read, half of the room is for what
   comes from outside, and a message that does not fit in there is lost like one that no entry takes.
 - `DmxOut` sends its universe as sACN (ANSI E1.31), at most 44 times a second while something moves and once a
-  second at least; when the program ends or no longer has the device, it says that no more comes. Broken off
-  with Ctrl-C it cannot, and a receiver finds out after 2.5 seconds; so a show ends with the line `;; end`.
+  second at least; when the program ends or no longer has the device, it says that no more comes.
   Which universes it sends it does not announce (universe discovery). Without
   `:address` it goes to the multicast group of the universe, on the network that the system takes for that,
   with `:address "10.0.0.7"` to there alone.
@@ -1187,22 +1187,27 @@ The engine opens each `OscIn`, each `OscOut`, each `DmxOut` and each `Serial` th
   needed. No packet of Art-Net says that no more comes, so a light stays as it was when the program ends. The
   question goes into each network of the computer on Linux, elsewhere into the one that the system takes for that
   (#639). The engine does not answer the questions of others.
-- A `DmxOut` with another word behind `:protocol` than `:art-net` and `:sacn` stays closed, as no rule says what
-  it is to do (NR-220).
 - What a tick gives a lamp counts from the time of that tick on, also in an island whose ticks are computed
   together with those before it.
 - A lamp with a `:fallback` goes from step to step by the clock of the computer, from when the program gave it something
   last (FALLBACK-04), so also while a tick takes long or the GPU does not answer, and also where another version brings
-  the chain only later. Light goes out then as before, and the devices of Art-Net are asked as before. When the program
-  ends, by itself or because the engine stops, `play` ends too, and sends nothing any more: a receiver of sACN hears
-  that, but one of Art-Net leaves every channel where it stood, also a fog machine at 255 (FALLBACK-19, #957). In the window the light
+  the chain only later. Light goes out then as before, and the devices of Art-Net are asked as before. A chain that does
+  not begin with `:hold` begins a quarter of a second after that, as a wall does (FALLBACK-14). In the window the light
   goes on after the end of a program, also on the page where one chooses the next, until the show of another one begins,
-  whose lamps are dark before it gives them something (DEVICE-88), or until the window is closed (`src/lighting.rs`). A
-  device that the next program, or the next version, does not have gets nothing more from then on.
-- The value behind `(value x)` is computed when a version comes, once, unless it stands behind a step without an end and
-  never shines. Where it hangs on a hole the lamp is dark in that step (FALLBACK-16). Before a chain that does not begin
-  with `:hold` the engine does not hold yet (FALLBACK-14), and it does not begin while a `_` stands in one (#957): there it
-  stops before the first tick, for `a lamp that does not hold first` or `holes`, and at a swap the version before plays on.
+  whose lamps are dark before it gives them something (DEVICE-88), or until the window is closed (`src/lighting.rs`).
+- When `play` ends or the window is closed, one more packet goes out to each universe: with the last step of the chain at
+  each lamp that has one, and what the program gave it last at each other one (FALLBACK-19). So a fog machine with
+  `:fallback [:hold 2.0 (value 0.0)]` goes out also over Art-Net, where nobody hears that no more comes. The same packet
+  goes out when a version or another show has no device any more for a universe (FALLBACK-20). It goes out also where the
+  engine is broken off, by Ctrl-C, by whoever ends the process or because it breaks down: for that a second process of the
+  same program stands beside it from the first light on, hears with each packet which one would be the last, and sends that
+  when it hears no more (`src/last.rs`). On Linux and macOS that one does not end when it is asked to, so the light goes
+  out also where all processes of an installation are asked to end, as by `systemctl stop` or `pkill`. Nobody sends anything
+  where both are ended at once by force, as by `kill -9` or, on Windows, `taskkill /F` with the name of the program, or
+  where the computer itself goes out.
+- The value behind `(value x)` is computed when a version comes, once, unless nobody ever sees it: one behind a step
+  without an end counts only as the last step of its chain. Where it hangs on a hole, also on a `_`, the lamp is dark in
+  that step (FALLBACK-16).
 - A device that cannot be opened, as another program has its port or the network is not there, is gone for the
   program: `ok?` is false (DEVICE-52). Once a second the engine tries again. A device that lacks its `:port` or
   its `:universe` is not opened (W-HINWEIS-23). A swap opens one again only where something else than its
@@ -1214,27 +1219,35 @@ The engine opens each `OscIn`, each `OscOut`, each `DmxOut` and each `Serial` th
   waits for it at most five seconds, a swap does not wait. On Windows only one program at a time has a port, elsewhere only
   one of those that lock it, as the engine does.
 
+  Of its name a part is enough: `"usbmodem"`, `"ACM"` or `"COM"` is the first such port that can be opened, and `0` the
+  first of all (PLUG-01 to PLUG-04). `play` says which one it has become. The engine takes the ports in the order of their
+  names and of the numbers behind them. On Linux and macOS the whole path of any other file counts too, such as
+  `"/dev/serial/by-id/usb-Arduino_Uno-if00"`, which says what hangs there.
+
   A line whose words do not fit the entries does nothing (DEVICE-07), and the command says so once for each number of
   words. The first line does not count either if it comes within 50 milliseconds after the port is open: it may have begun
-  before, and `0.25` without its beginning is `25`. So a board that says once how it is, and then only what changes, waits
-  that long before it does. Whether that is right, and which words are numbers, such as `1e5`, asks #823. What the port
-  does not take at once waits, up to 4 KB; a line for which there is no room, or a text with a line break, which is more
+  before, and `0.25` without its beginning is `25` (PLUG-10). So a board that says once how it is, and then only what
+  changes, waits that long before it does. What the port does not take at once waits, up to 4 KB; a line for which there is no room, or a text with a line break, which is more
   than one line, does not go out, and the command says so once.
 - What a `Pen` does the engine does not see; it comes in as lines.
 - A `Keyboard` is there where the program performs in a window, such as that of [`window/`](window/README.md): whoever has
-  one says what happens to its keys (`src/keys.rs`). A command has none.
+  one says what happens to its keys (`src/keys.rs`). A command has none. It is number 0 of its kind, and so is the touch
+  screen (PLUG-04).
 - A `Touch` is there in a window, too (`src/touch.rs`). Each finger on the picture of the program has an `id` that no
   other one gets as long as the version performs, and where it is counts in the world of the camera without options
   (DEVICE-33): the middle of the picture is (0, 0), and its height goes from -1 to 1. With `:output` only the picture of
-  that output counts, without it whichever the window shows. Which one that is where there are several, and what a name
-  means that no output has, no rule says (#912).
+  that output counts, without it whichever the window shows (PLUG-07).
 - An `AudioIn`, a `MidiIn`, a `MidiOut` and a `Camera` are there where the command knows the devices of the computer, as
   `fugator-media` does (see "Pictures, films and sound"). One that is not there, or goes, is gone for the program, and
   every second the engine looks for it, or every half minute where it did not answer at all.
-- **MIDI** (`src/midi.rs`). A `MidiIn` without `:device` hears every instrument (DEVICE-26), one with it those of this
-  name, and with `:channel`, from 1 to 16, only what comes on it. Of what they send notes and controls count. When an
+- What stands behind the `:device` of each of them is read in `src/named.rs`: a text means the devices of just this name,
+  and where there is none, those in whose name it stands, with small and large letters as they are (PLUG-01); a number
+  counts the devices of the kind from 0 (PLUG-04). A `MidiIn` hears all that are meant, and everything else opens the
+  first of them that it can (PLUG-02).
+- **MIDI** (`src/midi.rs`). A `MidiIn` without `:device` hears every instrument (DEVICE-26), one with it those that it
+  means, and with `:channel`, from 1 to 16, only what comes on it. Of what they send notes and controls count. When an
   instrument is pulled out, the notes that were held on it end, and all of them do so when the `MidiIn` closes
-  (DEVICE-42). A note that is held on two instruments begins twice and ends twice (#912).
+  (DEVICE-42). A note that is held on two instruments begins twice and ends twice (PLUG-06).
 
   A `Bindings` with a control of MIDI hears every instrument on every channel, beside each `MidiIn` (CUE-39). The command
   says at `Desk (midi-cc)`, with the name of the declaration, which ones are there, or that none is; the program hears
@@ -1249,7 +1262,7 @@ The engine opens each `OscIn`, each `OscOut`, each `DmxOut` and each `Serial` th
 - **A camera** (`src/camera.rs`). Of what it has delivered since the last tick of `show` the newest picture counts, laid on
   a raster of `:size` that it fills (DEVICE-36). A recording does not hold these pictures: where one came in stands the
   line `kamera image (generate (pixels 640 480) (fn [p] (rgba 0.0 0.0 0.0 0.0)))`, a transparent one of the same size. So
-  `run` gives each tick with the same `ready?`, but not what a program computes from the picture (#912). Where a
+  `run` gives each tick with the same `ready?`, but not what a program computes from the picture (PLUG-17). Where a
   program gives `generate`, `pixels` or `rgba` a meaning of its own, no line can stand there, and no picture comes in.
 - A `Gpio` the engine does not open itself (#802), nor the sensor of a `Tracker` (TRACK-03 to TRACK-06). So each is gone
   in the beginning, as is a `Keyboard` or a `Touch` without a window or an instrument at a command that knows none, and
