@@ -63,7 +63,7 @@ def costly_for_each(facts):
             if word not in NATIVE_CALLS[node.items[0].text] or value.path not in typing(facts).types or seen(typing(facts).types[value.path], typing(facts)).name != 'Fn':
                 continue
             try:
-                costly = any(computes_not_small(computing(body), facts) for body in delegate_body(value, facts))
+                costly = any(computes_not_small(computing(body), facts, False) for body in delegate_body(value, facts, False))
             except Unspecified as stop:
                 facts.undetermined.append(str(stop))
                 continue

@@ -130,6 +130,46 @@ Auf der CPU ist dieselbe Schleife nicht klein, und was sich mit der Zeit bewegt,
 (+ (hell 1.0) (hell (seconds now)))
 ```
 
+Ein Loch, in das dieselbe Methode passt, ändert daran nichts:
+
+```fuga finding=W-KOSTEN-02@3 open=rates unfinished=3
+(definterface Hell [t] (hell [(x t)] -> t))
+(instance Hell Float (hell [x] (iterate x 3 (fn [y i] (* y 0.5)))))
+(+ (hell _) (hell (seconds now)))
+```
+
+Rechnet ein Operator auf beiden Seiten, ist die Schleife in ihm nur auf der GPU klein. Bewegt sich, was er auf der CPU rechnet, stehen die Hinweise dort, an der Schleife und am Aufruf:
+
+```fuga finding=W-KOSTEN-02@2,W-KOSTEN-02@3 size=2x1 value=2x1[0.96875;2.65625]
+(defop kette [(x Float) (t Float)] -> Float
+  (iterate x 3 (fn [y i] (* y (+ t 0.5)))))
+(let [a (kette 1.0 (seconds now))]
+  (generate (rel 1.0) (fn [p] (+ a (kette p.uv.x 1.0)))))
+```
+
+```fuga finding=W-KOSTEN-02@2,W-KOSTEN-02@4 value=gpu<0.3125|0.3125>
+(defop kette [(x Float) (t Float)] -> Float
+  (iterate x 3 (fn [y i] (* y (+ t 0.5)))))
+(let [ps (pool Float :capacity 2 :init (fn [i] 1.5))
+      a (kette 1.0 (seconds now))]
+  (for-each [q ps] (+ a (kette q (seconds now)))))
+```
+
+Ebenso ein `fn` und was die Bibliothek mit einer Instanz mischt:
+
+```fuga finding=W-KOSTEN-02@1 size=2x1 value=2x1[0.15625;0.21875]
+(let [f (fn [x] (iterate x 3 (fn [y i] (* y (+ (seconds now) 0.5)))))
+      a (f 1.0)]
+  (generate (rel 1.0) (fn [p] (+ a (f p.uv.x)))))
+```
+
+```fuga finding=W-KOSTEN-02@3 open=rates size=2x1 value=2x1[0.0]
+(defrecord W (x Float))
+(instance Lerp W (lerp [a b t] (W :x (iterate a.x 3 (fn [y i] (* y 0.5))))))
+(let [w (lerp (W :x 1.0) (W :x 2.0) (seconds now))]
+  (generate (rel 1.0) (fn [p] (+ w.x (let [u (lerp (W :x p.uv.x) (W :x 2.0) 0.5)] u.x)))))
+```
+
 Eine Schleife in einem GPU-Körper, die Schritte zählt oder über eine Liste läuft, ist ebenso feste Arbeit, auch wenn der Text nur ihre Obergrenze nennt ([[INCR-43]]). Steht in einem GPU-Körper anderes, das sonst nicht klein ist, weiß das Modell nicht, ob seine Arbeit fest ist, und hält am Kasten `gpu-work` in [[71-incremental]] an.
 
 Ein Aufruf eines rekursiven Operators ist nicht klein ([[INCR-07]]); nativer Code nur mit `:small` ([[NATIVE-30]]), `delay` also nicht ([[89-native]]). Ob eine Rechnung auf `Bool` klein ist, sagt [[INCR-34]].
@@ -137,35 +177,27 @@ Ein Aufruf eines rekursiven Operators ist nicht klein ([[INCR-07]]); nativer Cod
 ## Modell
 
 ```python
-def fixed_work(node, facts, seen=()):
+def fixed_work(node, facts, gpu, seen=()):
     """Is the work of this form fixed per texel or per element on the GPU, and so small? The delegate of a generate,
-    the body of a for-each over a pool there, without state, the delegate of a filter over one, and that of an iterate
-    in a GPU body with its number of steps written down, where all they compute is small; and in a GPU body any other form
-    that counts steps or runs over lists (INCR-43). In a method whose instance a hole leaves open, a GPU body may still call
-    it (FIND-17)."""
+    the body of a for-each over a pool there, without state, the delegate of a filter over one, and in a GPU body any form
+    that counts steps or runs over lists (INCR-43), where all they compute is small. gpu: does it compute in a GPU body?"""
     head, t = node.items[0].text, typing(facts)
     faulty = [u.path for u in facts.uses if u.binding is not None and like_a_hole(u, t)]      # E-KAUSAL-01 and others say so
     over = [c for name, c in each_parts(node)[0]] if head == 'for-each' else []
     if any(a.path in t.types and final_type(a, t) == ANY and a.path not in faulty for a in (*node.items, *over)):
         return True                                       # what gets its value from a hole never runs (FAIL-03)
-    in_body = any(lies_in(node.path, place) for place, line in gpu_bodies(facts))
     if head == 'generate' and len(node.items) > 2 or head == 'filter' and len(node.items) > 2 and over_gpu_pool(node, facts):
-        computed = delegate_body(node.items[2], facts)
+        computed = delegate_body(node.items[2], facts, gpu or head == 'generate')
     elif head == 'for-each' and over_gpu_pool(node, facts) and not has_state(node, facts):
         computed = each_parts(node)[2]
-    elif head == 'iterate' and len(node.items) > 3 and is_number(node.items[2]) and (in_body or any(
-            left_open(u, facts) and any(lies_in(node.path, m.path) for m in led_to(u, facts)) for u in facts.uses)):
-        computed = delegate_body(node.items[3], facts)
-    elif loops(node, facts) and in_body:
-        if computes_on(node.path, facts) != {'GPU'}:
-            not_modelled('small-instances', f'ob {text_of(node)} in Zeile {node.line} auf der GPU rechnet')
+    elif gpu and loops(node, facts):
         computed = (each_parts(node)[2] if head == 'for-each' else
-                    [e for a in node.items if is_function(final_type(a, t)) for e in delegate_body(a, facts)])
-    elif in_body or head == 'for-each' and over_gpu_pool(node, facts):
+                    [e for a in node.items if is_function(final_type(a, t)) for e in delegate_body(a, facts, gpu)])
+    elif gpu or head == 'for-each' and over_gpu_pool(node, facts):
         not_modelled('gpu-work', f'ob {text_of(node)} in Zeile {node.line} feste Arbeit auf der GPU ist')
     else:
         return False
-    return not any(computes_not_small(computing(e), facts, seen) for e in computed)
+    return not any(computes_not_small(computing(e), facts, gpu or head == 'generate', seen) for e in computed)
 
 
 def over_gpu_pool(call, facts):
@@ -174,13 +206,13 @@ def over_gpu_pool(call, facts):
     return (collection_kind(collection, facts) or kind_by_type(collection, call, facts)) == 'gpu-pool'
 
 
-def delegate_body(delegate, facts):
+def delegate_body(delegate, facts, gpu):
     """What a delegate computes: the body of the fn written there, or of the functions its name or another expression gives (INCR-20, FN-29)."""
     if is_call(delegate) and delegate.items[0].text == 'fn' and fn_parts(delegate) is not None:
         return fn_parts(delegate)[1]
     use = next((u for u in facts.uses if u.path == delegate.path and u.binding is not None), None)
     if use is not None:
-        return body_called(use, facts, ())
+        return body_called(use, facts, gpu, ())
     if not is_function(final_type(delegate, typing(facts))):
         return []                                         # one of the library, or a fault that others name
     return ([node_at(facts.top, place) for function in functions_from(delegate.path, frozenset(), facts) for place, worth in bodies_of(function, facts)]

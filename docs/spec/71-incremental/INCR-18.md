@@ -566,9 +566,9 @@ def written_body(form):
     return body[1] if body else not_modelled('options', f'ob ein Aufruf des defop in Zeile {form.line} klein ist')
 
 
-def large(form, facts):
-    """Is a call of this defop or method not small: is it recursive, or does its body compute something that is not small?"""
-    return comes_back(form, form, facts) or any(computes_not_small(computing(b), facts) for b in written_body(form))
+def large(form, facts, gpu):
+    """Is a call of this defop or method not small on this side: is it recursive, or does its body compute something that is not small?"""
+    return comes_back(form, form, facts) or any(computes_not_small(computing(b), facts, gpu) for b in written_body(form))
 
 
 def agreed(answers, use):
@@ -578,20 +578,20 @@ def agreed(answers, use):
     return any(answers)
 
 
-def not_small(node, facts, seen=()):
+def not_small(node, facts, gpu, seen=()):
     """Is this expression not small: a list or a map written out, a form that runs over a collection, or a call of a defop or a method that is
-    recursive or computes something in its body that is not small? seen holds the forms on the way to it: one that comes
-    back to itself is recursive too."""
+    recursive or computes something in its body that is not small? gpu: does it compute in a GPU body, where fixed work is small?
+    seen holds the forms on the way to it: one that comes back to itself is recursive too."""
     if any(v is node for v in facts.notes.get('vectors', []) + facts.notes.get('maps', [])):
         return True
     if not is_call(node):
         return False
     head = node.items[0]
     if built_in(node, facts) in LOOPS:
-        return node.path in seen or not fixed_work(node, facts, seen + (node.path,))
+        return node.path in seen or not fixed_work(node, facts, gpu, seen + (node.path,))
     if head.text not in {*FORMS, *SCANNERS, *OPERATORS} and not any(u.path == head.path for u in facts.uses):
         not_modelled('library', f'ob {head.text} in Zeile {node.line} klein ist')
-    return any(agreed([any(large(form, facts) for form in way) for way in all_ways(u, facts)], u)
+    return any(agreed([any(large(form, facts, gpu) for form in way) for way in all_ways(u, facts)], u)
                for u in facts.uses + mixes(facts) if u.path == head.path)
 
 
@@ -611,14 +611,14 @@ def computing(node):
         yield from computing(kid)
 
 
-def body_called(use, facts, seen):
+def body_called(use, facts, gpu, seen):
     """The body that a call computes where it stands (INCR-20), by the name at its head: of a defop, of a method, or of the fn that
     a let binds to the name, also through a name that a let binds to another; a record or a case of an enum has none.
     Which function a parameter or another value names, only an instance knows (kern 9.4)."""
     forms = leads(use, facts)
     if forms:
         if len(forms) > 1:
-            agreed([large(form, facts) for form in forms], use)
+            agreed([large(form, facts, gpu) for form in forms], use)
         return written_body(forms[0])
     form = node_at(facts.top, use.binding.place)
     if is_call(form) and form.items[0].text in ('defrecord', 'defenum'):
@@ -629,18 +629,19 @@ def body_called(use, facts, seen):
             return fn_parts(value)[1]
         named = next((u for u in facts.uses if u.path == value.path and u.binding is not None), None)
         if named is not None:
-            return body_called(named, facts, seen + (id(use.binding),))
+            return body_called(named, facts, gpu, seen + (id(use.binding),))
     not_modelled('small-instances', f'welche Funktion {use.name} in Zeile {use.line} nennt')
 
 
-def computes_not_small(nodes, facts, seen=()):
+def computes_not_small(nodes, facts, gpu, seen=()):
     """Does something that is not small compute where these nodes compute, also in the bodies they call?"""
     for n in nodes:
-        if not_small(n, facts, seen):
+        there = gpu or on_the_gpu(n.path, facts)
+        if not_small(n, facts, there, seen):
             return True
         use = next((u for u in facts.uses if is_call(n) and u.path == n.items[0].path and u.binding is not None), None)
         if use is not None and not leads(use, facts) and id(use.binding) not in seen and any(          # not_small asked what it leads to
-                computes_not_small(computing(b), facts, seen + (id(use.binding),)) for b in body_called(use, facts, ())):
+                computes_not_small(computing(b), facts, there, seen + (id(use.binding),)) for b in body_called(use, facts, there, ())):
             return True
     return False
 
@@ -700,7 +701,7 @@ def stands_in(node, facts):
             or any(incomplete(node_at(facts.top, p), facts) for b in bodies for p in reach(b, facts, called_bodies))
             or holes and any(lies_in(hole, part) for b in bodies for part in reach(b, facts, called_bodies) for hole in holes)):
         return True
-    if not any(computes_not_small(computing(b), facts) for b in each_parts(node)[2]):
+    if not any(computes_not_small(computing(b), facts, side == 'GPU') for side in computes_on(node.path, facts) for b in each_parts(node)[2]):
         return False
     answers = stands_where(node.path, facts)
     unknown = [a for a in answers if isinstance(a, str)]
