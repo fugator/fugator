@@ -1063,6 +1063,14 @@ Eine Zahl ist auch ein neuer Record nicht:
   (pair a.farbe (mod a 2)))
 ```
 
+Ebenso ist ein Eckpunkt nie die Zahl, die `range` braucht, auch keiner von einem neuen Typ:
+
+```fuga finding=E-ZEICHNEN-01@2 unfinished=1
+(let [v _
+      c (curve [v])]
+  (range v))
+```
+
 Eine Liste hat keine Instanz von `Lerp`, was auch immer in ihr liegt. Auch hier steht nur ein Befund, denn mit `[(vec2 1.0 2.0)]` für `a` wäre die Kurve richtig:
 
 ```fuga finding=E-TYP-12@3 unfinished=1
