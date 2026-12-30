@@ -174,9 +174,11 @@ def in_program(module, name, kind, many):
     """The name of a definition in a program of more than one module: with the mark of its module in braces, as
     well as a type, a case or an interface that has the name of one of the library or of a function, which it hides
     (MOD-30), or of one of the language, from which the checker tells it by the mark (MOD-31). An island and a
-    declaration keep their names (MOD-15), and so does what has the name of a core form (LET-10)."""
+    declaration keep their names (MOD-15), and so does what has the name of a core form (LET-10). Beside a type with a
+    small letter (REC-13) the mark tells it from a type variable of its name (own_names)."""
     hides = kind in ('type', 'case', 'interface') and (name in LIBRARY_NAMES or given(name) and not name[:1].isupper())
-    return name if kind in UNIQUE or name in CORE_FORMS or not (many or hides) else f'{name}{{{module.mark}}}'
+    lower = kind == 'type' and small(name)
+    return name if kind in UNIQUE or name in CORE_FORMS or not (many or hides or lower) else f'{name}{{{module.mark}}}'
 
 
 @dataclass
@@ -191,11 +193,13 @@ class Sight:
     chosen: dict = field(default_factory=dict)     # x -> the names behind :only, for each (use m :only [a …] :as x) (MOD-53)
 
 
-def sight(m, program, many):
+def sight(m, program, many, block):
+    """What this module sees. Where the program does not reach it, it may use a module of the block that is not in the
+    program either; what that brings means a name of the program that nothing there defines."""
     taken = [(d.items[1].text, CARRIED[d.items[0].text], None) for d in definitions(m.forms, *CARRIED)
              if len(d.path) > 1 and d not in m.nameless]
     own = carried(m)
-    s = Sight({n: in_program(m, n, kind, many) for n, kind, owner in taken + own if kind not in UNIQUE}, {}, {},
+    s = Sight(dict(sorted((n, in_program(m, n, kind, many)) for n, kind, owner in taken + own if kind not in UNIQUE)), {}, {},      # the mark that one definition of a name gives it stays (MOD-30)
               {n for n, kind, owner in own if kind in UNIQUE})
     for use in uses_of(m):
         pairs = dict(options_of(use, 1 + len(named(use))) or ())
@@ -203,13 +207,13 @@ def sight(m, program, many):
         if only is not None and ':as' in pairs:
             s.chosen[text_of(pairs[':as'])] = {text_of(x) for x in getattr(only, 'items', ())}
         for name in named(use):
-            found = [u for u in program if u.name == name]
+            found = [u for u in block if u.name == name]
             s.outside = s.outside or not found and name not in LIBRARY_MODULES
             if ':as' in pairs:
                 if not found and name in LIBRARY_MODULES:
                     s.library[text_of(pairs[':as'])] = name
                 else:
-                    s.prefixed[text_of(pairs[':as'])] = found[0] if found else None
+                    s.prefixed[text_of(pairs[':as'])] = next((u for u in found if u in program), None)
                 continue
             names = None if only is None else {text_of(x) for x in getattr(only, 'items', ())}
             for u in found:
@@ -408,7 +412,7 @@ def renamed(node, place, rename, keep, taken, skip=frozenset(), refs=frozenset()
         here = place + (i,)
         if (i,) in goals and isinstance(item, Atom):
             return keep(item, here, True)
-        if counts and i == 1 and isinstance(item, Atom) and is_prefixed(item.text) and (folder := keep(item, here, sure=False)) is not item:
+        if counts and i == 1 and isinstance(item, Atom) and (folder := keep(item, here, sure=False)) is not item:
             return folder
         return renamed(item, here, rename, keep, hiding(node, i, taken), *({p[1:] for p in places if p[:1] == (i,)} for places in (skip, refs, plain)))
     return Seq(node.open, tuple(read(i, item) for i, item in enumerate(node.items)), node.line)
@@ -454,7 +458,10 @@ def in_names(s, m, program, forced, many):
     def keep(atom, place, target=False, sure=True):
         """An island or a declaration with a prefix: that of the module :as names (MOD-21), if :only does not leave it
         out (MOD-53); where it has none of the name, but a definition, it is no island and no declaration, else, and at
-        a target, MOD-23 reports it. Not sure: any other word may stand there, and rename says what it is."""
+        a target, MOD-23 reports it. Not sure: any other word may stand there, and rename says what it is; a source of
+        the name without a prefix comes before a definition (ADR-0133)."""
+        if not sure and atom.text in s.unique and any(atom.text in island_heads(u.forms).devices for u in program):
+            return Atom(atom.text, atom.line)
         alias, _, name = atom.text.partition('/')
         name, dot, entry = name.partition('.')
         u = s.prefixed.get(alias) if name in s.chosen.get(alias, {name}) else None
@@ -504,10 +511,10 @@ def in_one(text, trees, every=False):
     for m in program:
         def owned(word, m=m):
             types = {in_program(u, n, kind, many) for u in program for n, kind, owner in carried(u) if kind == 'type'}
-            return meaning(word, sight(m, program, many), m, program, many)[0] in types
+            return meaning(word, sight(m, program, many, block), m, program, many)[0] in types
         m.nameless = [d for d in definitions(m.forms, 'defop') if any(nameless(d, owned) for nameless in NAMELESS)]
     for m in program:
-        s = sight(m, program, many)
+        s = sight(m, program, many, block)
         if s.outside:
             outside.append(m)
         for tree in m.forms:
@@ -527,26 +534,39 @@ def in_one(text, trees, every=False):
     return out
 
 
+def signature_types(tree):
+    """The places of a type in the signature of a defop, or of a definterface with its methods, where a name with a small letter
+    is a type variable (TYPE-08)."""
+    if is_form(tree, 'defop') and defop_parts(tree) is not None:
+        name, params, result, body = defop_parts(tree)
+        return [p.items[1] for p in params if not is_keyword(p)] + [result] + [var for iface, var in where_parts(option_value(tree, ':where')) or ()]
+    if is_form(tree, 'definterface') and interface_parts(tree) is not None:
+        return [tree.items[2]] + [typ for m, params, result in interface_parts(tree)[2] for typ in [*(p.items[1] for p in params), result]]
+    return []
+
+
 def own_names(program):
     """The program with every word that means no definition as it is written: a name that a form binds, which nothing outside
     the form sees, a type variable (TYPE-08), the name behind :step; a word with a prefix means one (MOD-21). So it stays the
     same word where a definition of that name comes to the module, and a swap finds what has the same name (SWAP-08, STEP-34)."""
-    if not program.modules.many:
+    typed = {in_program(u, n, kind, program.modules.many) for u in program.modules.program for n, kind, owner in carried(u) if kind in ('type', 'case', 'interface')}
+    if not program.modules.many and not any(small(name) and written_name(name) != name for name in typed):
         return program
     facts = scanned(program)
     inner = [b for b in facts.bindings if b.at is not None]
     local = {b.at for b in inner} | {u.path for u in facts.uses if any(u.binding is b for b in inner)}
     means = {u.path for u in facts.uses} - local
     means |= {d.path + (1,) for d in definitions(program, *CARRIED)}
-    means |= {(k, i, 0) for k, tree in enumerate(program) if is_form(tree, 'definterface') or is_form(tree, 'instance') for i in range(len(tree.items))}
+    means |= {(k, i, 0) for k, tree in enumerate(program) if is_form(tree, 'definterface') or is_form(tree, 'instance')
+              for i, part in enumerate(tree.items) if is_call(part)}      # each method, but not the type parameter
+    variables = {n.path for tree in program for typ in signature_types(tree) for n in lower_names(typ)}
 
     def over(node):
         if isinstance(node, Atom):
-            meant = isinstance(node, Prefixed) or node.path in means or node.text in types
+            meant = isinstance(node, Prefixed) or node.path in means or node.text in typed and node.path not in variables
             plain = node.path in local or small(node.text) and not meant
             return type(node)(written_name(node.text), node.line, node.path) if plain else node
         return Seq(node.open, tuple(map(over, node.items)), node.line, node.path)
-    types = {in_program(u, n, kind, True) for u in program.modules.program for n, kind, owner in carried(u) if kind == 'type'}
     out = Program(map(over, program))
     out.modules = program.modules
     return out
@@ -563,11 +583,26 @@ ANEW.append(modules_anew)
 
 
 
-def read_beside(modules, tree, place):
-    """A tree that stands beside the program, as the module reads it in whose text its line lies, and what is forced."""
-    m, forced = modules.block[sum(m.line < tree.line for m in modules.block[1:])], []
-    s = sight(m, modules.program, modules.many)
-    return renamed(tree, place, *in_names(s, m, modules.program, forced, modules.many)), forced
+def read_beside(modules, tree, place, named):
+    """A tree that stands beside the program, as the module reads it in whose text its line lies, and what is forced; a
+    name that this module does not see, as the module reads it in whose text the line named lies (ADR-0186)."""
+    def read_in(line):
+        m, forced = modules.block[sum(m.line < line for m in modules.block[1:])], []
+        s = sight(m, modules.program, modules.many, modules.block)
+        return renamed(tree, place, *in_names(s, m, modules.program, forced, modules.many)), forced
+
+    def unseen(forced):
+        return {p for code, p, *_ in forced if code == 'E-NAME-07'}
+    (read, forced), (other, theirs) = read_in(tree.line), read_in(named)
+    helped = unseen(forced) - unseen(theirs)
+
+    def both(ours, their, here):
+        if here in helped:
+            return their
+        if isinstance(ours, Atom):
+            return ours
+        return replace(ours, items=tuple(both(a, b, here + (i,)) for i, (a, b) in enumerate(zip(ours.items, their.items))))
+    return both(read, other, place), [f for f in forced if f[1] not in helped] + [f for f in theirs if f[1] in helped]
 ```
 
 Danach schreibt er die Umschreibungen aus, `(prev x start :reset c)` und `hold-when` ([[40-state]]), in einer Zeile des Drehbuchs auch die Pipe `|>` ([[DEFOP-31]]): Erst jetzt steht fest, welchen Namen ein Modul meint, und ob eine Bindung das Wort `hold-when` oder `|>` verdeckt. Was der Leser zu einem Wort notiert hat, bleibt bei seinem Knoten.

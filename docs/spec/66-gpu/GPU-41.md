@@ -906,6 +906,133 @@ Eine Klammer ohne Namen am Kopf liest der Prüfer nicht (Kasten `values` in [[20
   (fold [] ((if true 1 2)) (fn [a x] x))))
 ```
 
+Haben zwei Operatoren einen Namen ([[TYPE-33]]), kann ein Aufruf den einen oder den anderen meinen. Bringt er dem ersten keine `Seq`, ist die Liste bei jeder Reparatur eine, die ihn behält; bringt er eine, kann sie passen:
+
+```fuga finding=E-GPU-04@3,E-NAME-02@4
+(defop mk [(xs (List Int))] -> (Volume Int)
+  (let [ys (if true xs (range 2))]
+    (generate (vox 2 1 1) (fn [p] (sum ys)))))
+(defop mk [(x Float)] -> Float x)
+(mk [5 6])
+```
+
+```fuga finding=E-NAME-02@4
+(defop mk [(xs (List Int))] -> (Volume Int)
+  (let [ys (if true xs (range 2))]
+    (generate (vox 2 1 1) (fn [p] (sum ys)))))
+(defop mk [(x Float)] -> Float x)
+(mk (range 2))
+```
+
+Ein zweiter Aufruf, der passt, ändert am ersten nichts:
+
+```fuga finding=E-GPU-04@3,E-NAME-02@4
+(defop mk [(xs (List Int))] -> (Volume Int)
+  (let [ys (if true xs (range 2))]
+    (generate (vox 2 1 1) (fn [p] (sum ys)))))
+(defop mk [(x Float)] -> Float x)
+(let [a (mk [5 6]) b (mk (range 2))] 1)
+```
+
+Was ein Ausgang von zwei Islands eines Namens gibt, zeigt ebenso erst die Reparatur:
+
+```fuga finding=E-NAME-02@2 size=2x1
+(defisland takt :tick 60 :out [(e (Events Int))] (send 1 -> e))
+(defisland takt :tick 120 :out [(e (Events Int))] (send 1 -> e))
+(let [xs (for-each [x (port takt e)] x)]
+  (generate (rel 1.0) (fn [p] (count xs))))
+```
+
+Steht neben einem String ein Loch, ist nur der String falsch; ins Loch passt auch etwas anderes, sobald er weg ist ([[FIND-17]]):
+
+```fuga finding=E-GPU-04@1 unfinished=2 size=2x1
+(generate (rel 1.0) (fn [p] (if (< p.uv.x 0.5) "a"
+  _)))
+```
+
+```fuga finding=E-GPU-04@1 unfinished=2,3 size=2x1
+(generate (rel 1.0) (fn [p] (if (< p.uv.x 0.5) "a" (if true
+  _
+  _))))
+```
+
+```fuga finding=E-GPU-04@1 unfinished=2 size=2x1
+(generate (rel 1.0) (fn [p] (match (Some 1) ((Some n) "a") (_
+  _))))
+```
+
+```fuga finding=E-GPU-04@1,E-GPU-04@2 unfinished=3 size=2x1
+(generate (rel 1.0) (fn [p] (match (Some 1)
+  ((Some n) "a")
+  (_ _))))
+```
+
+```fuga finding=E-GPU-04@1,E-TYP-08@2 unfinished=2 size=2x1
+(generate (rel 1.0) (fn [p] (if (< p.uv.x 0.5) "a"
+  (do 1 _))))
+```
+
+Ebenso, wenn der String aus einem anderen `fn` kommt:
+
+```fuga finding=E-GPU-04@2 unfinished=4 size=2x1
+(let [h (fn [f] (generate (rel 1.0) f))
+      a (h (fn [p] "a"))
+      b (h (fn [p] (let [q 1]
+        _)))]
+  1)
+```
+
+Auch über einen Namen:
+
+```fuga finding=E-GPU-04@2 unfinished=1 size=2x1
+(let [s _]
+  (generate (rel 1.0) (fn [p] (if (< p.uv.x 0.5) "a"
+    s))))
+```
+
+Verlangt der Aufruf selbst einen String, ist jeder Inhalt des Lochs falsch, auch neben einem, der dasteht, und am Ende eines `fn`:
+
+```fuga finding=E-GPU-04@3 unfinished=3 size=2x1
+(defop laut [(s String)] -> Float 1.0)
+(generate (rel 1.0) (fn [p] (laut
+  _)))
+```
+
+```fuga finding=E-GPU-04@3,E-GPU-04@4,E-GPU-04@5 unfinished=4,5 size=2x1
+(defop laut [(s String)] -> Float 1.0)
+(generate (rel 1.0) (fn [p] (laut
+  (if true
+    _
+    _))))
+```
+
+```fuga finding=E-GPU-04@2,E-GPU-04@3 unfinished=3 size=2x1
+(defop laut [(s String)] -> Float 1.0)
+(generate (rel 1.0) (fn [p] (laut (if true "a"
+  _))))
+```
+
+```fuga finding=E-GPU-04@3 unfinished=3 size=2x1
+(defop fest [(f (Fn [Float] String))] -> Float 1.0)
+(generate (rel 1.0) (fn [p] (fest (fn [x]
+  _))))
+```
+
+Mit einer Map ist es dasselbe:
+
+```fuga finding=E-GPU-04@3 unfinished=3 size=2x1
+(defop fest [(f (Fn [Float] (Map Int Float)))] -> Float 1.0)
+(generate (rel 1.0) (fn [p] (fest (fn [x]
+  _))))
+```
+
+```fuga finding=E-GPU-04@2,E-GPU-04@3 unfinished=4 size=2x1
+(let [m {1 0.5}]
+  (generate (rel 1.0) (fn [p] (let [n (if (< p.uv.x 0.5)
+      m
+      _)] 1.0))))
+```
+
 ## Modell
 
 ```python
@@ -936,15 +1063,15 @@ def lines_unbounded(node, facts, unknown):
     found, inside = following(facts), [place for place in bodies_only(facts) if lies_in(node.path, place)]
     ways, by_line = found.arriving(node), {}
 
-    def may_call(hole):                                  # what stands in the GPU body calls no function that has one
-        return not any(lies_in(hole.path, place) for place in inside)
+    def may_call(hole, form):                            # what stands in the GPU body does not call the function around it
+        return not (lies_in(hole.path, form.path) and any(lies_in(hole.path, place) for place in inside))
 
     def arrives(way):                                    # a Seq
         kinds = ways[way].kinds
         if False not in kinds:                           # else a list arrives in one branch that is none for sure
             part = Shape(of_parameters(kinds) or kinds)  # nor is a parameter one that no call gives anything
             may_come = part.kinds == of_parameters(kinds) and any(    # nothing calls the function here yet, and what comes into a hole may (FIND-17)
-                may_call(hole) for form in functions_around((*way, node.path)[0], facts) for hole in naming_holes(form, facts))
+                may_call(hole, form) for form in functions_around((*way, node.path)[0], facts) for hole in naming_holes(form, facts))
             if found.lost(node, ways[way] if may_come else part):
                 not_modelled('fn-flow', f'ob in Zeile {node.line} eine Seq ankommt')
             if may_come:
@@ -1003,7 +1130,7 @@ def is_made(node, facts):
     return isinstance(node, Seq) and (node.open == '[' or built_in(node, facts) in MADE)
 
 
-def named_there(name, node, facts):
+def named_there(node, facts, name):
     """The lines at which a GPU body has a list or a map at this node."""
     return lines_where(lambda typ: getattr(resolved(typ), 'name', '') == name, final_type(node, typing(facts)), node, facts)
 
@@ -1017,7 +1144,7 @@ def loose_lists(facts, unknown):
 
     def loose(node):
         kind = collection_kind(node, facts)
-        if not named_there('List', node, facts) or node.path in bounded or not kinds_of(node, facts) or fixed_length(node, facts, unknown=math.inf) is not None:
+        if not named_there(node, facts, 'List') or node.path in bounded or not kinds_of(node, facts) or fixed_length(node, facts, unknown=math.inf) is not None:
             return set()                                  # also where a hole may be a Seq (TYPE-35)
         return set(reported(node, bodies)) if kind == 'list' else set() if kind == 'seq' else lines_unbounded(node, facts, unknown)
     return loose
@@ -1063,9 +1190,10 @@ def list_on_the_gpu(facts):
     for line in sorted(lines):
         yield Finding('E-GPU-04', line, 'eine Liste wechselnder Länge im GPU-Körper; (bounded liste n)')
     lines = set(met_on_the_gpu(STRING, facts))
+    maps = functools.partial(named_there, name='Map')
     for node in [node_at(facts, path) for path in t.types]:
-        if not out_of_field(node, facts):                # a field with a map: GPU-28
-            lines |= named_there('Map', node, facts)
+        if not out_of_field(node, facts) and not typed_from_beside(node, facts, maps):      # a field with a map: GPU-28
+            lines |= maps(node, facts)
     for line in sorted(lines):
         yield Finding('E-GPU-04', line, 'ein String oder eine Map im GPU-Körper')
 ```

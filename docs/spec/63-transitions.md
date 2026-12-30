@@ -432,11 +432,6 @@ def value_places(b, inside, facts):
     return [node_at(facts, b.place[:-1]).items[1].path] if later is None else later    # of a match or an xfade: the value it matches
 
 
-def names_definition(b, facts):
-    """Is this the name of a defop, a record, a case or a method? Such a name reads nothing."""
-    return b.index is None or text_of(node_at(facts, b.place).items[0]) in ('defenum', 'definterface')
-
-
 def read_by(places, inside, facts):
     """What an expression at these places reads: the places whose values it reads, itself or through names bound in these
     parts, and the uses there of names bound elsewhere."""
@@ -848,7 +843,7 @@ Eine Funktion, die der Wert von `main` ist, ruft niemand im Programm auf; ihr fo
 ## Was das Modell noch nicht enthält
 
 > [!missing] fn-flow
-> Wohin eine Funktion als Wert geht, wenn nicht über einen Namen, den ein `let` an sie bindet, einen Parameter, dem sie übergeben wird, das Ergebnis eines `let` oder `do`, einer Funktion oder eines `defop` oder als `:key` eines `retain`, verfolgt das Modell für die zwei Hinweise eines Cues nicht ([[RESET-05]], [[EVERY-15]]): etwa über das Feld eines Records, als Argument des Aufrufs eines Parameters oder durch einen Operator der Bibliothek. Gibt es eine solche Funktion im Programm und dazu ein `every-when` und einen Reset, hält es an, denn ob ein Hinweis kommt, kann daran hängen, zu welchem Körper die Funktion gehört und was eine Bedingung über sie liest. Für die Frage, ob an einem Aufruf eine `Seq` ankommt ([[COLL-69]], Abschnitt „Wo eine `Seq` ankommt“ in [[64-collections]]), verfolgt es außerdem nicht, was eine Methode eines Interface bekommt und gibt, noch eine Funktion, die ein Operator bei jedem Aufruf seiner selbst neu um die alte baut, noch weiter, als dort steht: derselben `fn` höchstens fünfmal in sich selbst, einem Wert, der eine von mehr als zwanzig Funktionen sein kann, gar nicht, und im ganzen Programm höchstens 20 000 Aufrufen; hängt eine Meldung daran, hält es dort an. Im ersten Beispiel läse die Bedingung `c` über `h` den Namen `t` von außerhalb des `every-when`:
+> Wohin eine Funktion als Wert geht, wenn nicht über einen Namen, den ein `let` an sie bindet, einen Parameter, dem sie übergeben wird, das Ergebnis eines `let` oder `do`, einer Funktion oder eines `defop` oder als `:key` eines `retain`, verfolgt das Modell für die zwei Hinweise eines Cues nicht ([[RESET-05]], [[EVERY-15]]): etwa über das Feld eines Records, als Argument des Aufrufs eines Parameters oder durch einen Operator der Bibliothek. Gibt es eine solche Funktion im Programm und dazu ein `every-when` und einen Reset, hält es an, denn ob ein Hinweis kommt, kann daran hängen, zu welchem Körper die Funktion gehört und was eine Bedingung über sie liest. Für die Frage, ob an einem Aufruf eine `Seq` ankommt ([[COLL-69]], Abschnitt „Wo eine `Seq` ankommt“ in [[64-collections]]), verfolgt es außerdem nicht, was eine Methode eines Interface bekommt und gibt, noch eine Funktion, die ein Operator bei jedem Aufruf seiner selbst neu um die alte baut, noch weiter, als dort steht: derselben `fn` höchstens fünfmal in sich selbst, einem Wert, der eine von mehr als zwanzig Funktionen sein kann, gar nicht, und im ganzen Programm höchstens 20 000 Aufrufen; hängt eine Meldung daran, hält es dort an. Welche Funktion ein Muster aus einem Payload nimmt, verfolgt es auch für einen GPU-Körper nicht und hält dort an ([[GPU-20]]). Im ersten Beispiel läse die Bedingung `c` über `h` den Namen `t` von außerhalb des `every-when`:
 
 ```fuga open=fn-flow
 (defop ap [(k (Fn [(Fn [Bool] Int)] Int))] -> Int (k (fn [c] (reset-when c 1))))

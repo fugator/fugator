@@ -25,9 +25,16 @@ Satz N102 zu P12 ([[ADR-0124]]). Ein „Go“ von vor zwei Minuten, das nach dem
 
 ```python
 def received(islands, device):
-    """The messages that reach a device, in their order: those given while it is there that the host sends (DEVICE-99)."""
-    def there(time):
-        letters = [l.value for l in islands.letters.get((device, THERE), []) if l.message.sent <= time]
-        return letters[-1] if letters else islands.present[device]
-    return [m for time, m in islands.given.get(device, []) if there(time) and is_sent(m)]
+    """The messages that reach a device, in their order: those given while it is there that the host sends (DEVICE-99), and
+    first what it gets when it is back (PLUG-19)."""
+    turns = [(l.message.sent, False, l.value) for l in islands.letters.get((device, THERE), [])]
+    there, reached, lost = islands.present[device], [], []
+    for time, given, what in sorted(turns + [(time, True, m) for time, m in islands.given.get(device, [])], key=lambda e: e[:2]):
+        if given:
+            (reached if there else lost).extend([what] if is_sent(what) else [])
+        else:
+            there = what
+            reached += ends_late(islands.heads.devices[device].items[0].text, reached, lost) if there else []
+            lost = []
+    return reached
 ```

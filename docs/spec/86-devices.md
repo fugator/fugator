@@ -596,6 +596,8 @@ def since_heard(turn, device):
 
 ![[DEVICE-54]]
 
+![[PLUG-20]]
+
 ![[DEVICE-55]]
 
 ![[NR-242]]
@@ -619,6 +621,8 @@ def since_heard(turn, device):
 ![[PLUG-04]]
 
 ![[PLUG-03]]
+
+![[PLUG-18]]
 
 ### In mehreren Modulen
 
@@ -729,7 +733,7 @@ def gave(islands, name, k, effects):
         if target in islands.heads.sinks:
             sink, clock = islands.heads.sinks[target], islands.clock(name)
             begins = sink.node is not None and sink.node.items[0].text in AT_BEGIN
-            islands.given.setdefault(target, []).append((clock.begins(k) if begins else clock.time(k), value))
+            islands.given.setdefault(target, []).append((clock.begins(k) if begins else max(clock.begins(k), clock.time(k)), value))
 
 
 TOLD.append(gave)
@@ -842,7 +846,7 @@ HOLDS['Audio'] = lambda value, args, holds: isinstance(value, Audio)
 
 def clocks_at(node, facts):
     """How each island ticks whose ticks reach this place (sample_clocked)."""
-    return {sample_clocked(name, facts) for name, places in islands_reaching(facts) if any(lies_in(node.path, p) for p in places)}
+    return {sample_clocked(head) for head, places in islands_reaching(facts) if any(lies_in(node.path, p) for p in places)}
 
 
 def sound_where(node, t):
@@ -950,6 +954,8 @@ Womit und wohin der Host die Kanäle sendet, sagen ihm `:protocol` und `:address
 ![[DEVICE-94]]
 
 ![[DEVICE-75]]
+
+![[PLUG-19]]
 
 ### Wenn nichts Neues mehr kommt
 

@@ -436,7 +436,24 @@ def holds(value, typ, found):
 
 def has_type(value, text, trees):
     """Has the value the type that is shown so? None where the model does not know the type."""
-    return holds(value, read(text)[0], program_types(trees))
+    return holds(value, type_shown(text), program_types(trees))
+
+
+def type_shown(text):
+    """The form of a type that is shown so (show_type). A name in it may carry the braces with its module (70-modules), at
+    which the reader would end the name."""
+    forms = [('', [])]
+    for bracket in '()[]':
+        text = text.replace(bracket, f' {bracket} ')
+    for word in text.split():
+        if word in CLOSING:
+            forms.append((word, []))
+        elif word in CLOSING.values():
+            opened, items = forms.pop()
+            forms[-1][1].append(Seq(opened, tuple(items), None))
+        else:
+            forms[-1][1].append(Atom(word, None))
+    return forms[0][1][0]
 
 
 def type_of_value(value, trees):

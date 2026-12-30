@@ -17,7 +17,7 @@ needs:
 
 Eine Island rechnet in ihrem eigenen Takt, und Islands schicken einander Nachrichten (kern 7). Dieses Kapitel enthält, wie man eine Island schreibt, ihren Takt, `tick-dt` und `tick-rate` und die Zustellung zwischen Islands: wann ein Tick liegt, welche Sendezeit eine Nachricht trägt, wann sie abgeht, welcher Tick des Empfängers sie liest und in welcher Reihenfolge. Die Sätze stehen in [[ADR-0056]]. Wie eine Island ihre Ports liest und beschreibt und wie die Islands eines Programms nebeneinander laufen, steht in [[61-ports]].
 
-Im Modell rechnet jeder Tick ohne Dauer zu seiner Zeit: Er beginnt, liest, was ihm zugestellt ist, rechnet, und was er sendet, geht im selben Augenblick ab. Was in einem Augenblick beginnt, hat begonnen, bevor etwas abgeht, das in diesem Augenblick gerechnet wird. Wie lange ein Tick wirklich dauert, lässt das Modell offen (Kasten `overrun` unten); der Automat am Ende des Kapitels zeigt, was jede Dauer ändern kann.
+Im Modell rechnet jeder Tick ohne Dauer zu seiner Zeit: Er beginnt, liest, was ihm zugestellt ist, rechnet, und was er sendet, geht im selben Augenblick ab. Was in einem Augenblick beginnt, hat begonnen, bevor etwas abgeht, das in diesem Augenblick gerechnet wird. Wie lange ein Tick wirklich dauert, lässt das Modell offen; der Automat am Ende des Kapitels zeigt, was jede Dauer ändern kann, und was gilt, wenn der Rechner nicht mitkommt, sagt [[68-lag]] ([[ADR-0181]]).
 
 Der Treiber `model/drivers/islands.py` geht für einige Paare von Islands jeden Zustand dieses Automaten durch, bis kein neuer mehr kommt (KR22 in `brainstorming/formal.md` 13.5), und legt jede Lesung den Zusagen [[ZS-19]] und [[ZS-25]] vor. Weil der Takt ohne Ende weiterläuft, begrenzt der Treiber die Show-Zeit: Jede Island rechnet die Ticks, die vor dieser Grenze liegen.
 
@@ -112,8 +112,8 @@ HEAD_FAULTS = []          # functions(head, heads) -> True where a later chapter
 
 
 def island_heads(trees):
-    """The heads of the islands written on the top level, by name; of two with the same name the first (ISLAND-16). An
-    island whose head has a fault is not among them: what one reads from it is like a hole (FIND-12)."""
+    """The heads of the islands written on the top level, by name. Two of one name (ISLAND-16) and an island whose head has a
+    fault are not among them: what one reads from them is like a hole (TYPE-33, FIND-12)."""
     heads = read_heads(trees)
     for name in [name for name, head in heads.items() if any(wrong(head, heads) for wrong in HEAD_FAULTS)]:
         del heads[name]
@@ -121,12 +121,12 @@ def island_heads(trees):
 
 
 def read_heads(trees):
-    heads = Heads()
+    heads, names = Heads(), written_islands(trees)
     for tree in trees:
         if is_call(tree) and tree.items[0].text == 'defisland':
             head = island_head(tree)
-            if head is not None and head_fault(head) is None and None not in (entries(head, ':in'), entries(head, ':out')):
-                heads.setdefault(head.name.text, head)
+            if head is not None and head_fault(head) is None and None not in (entries(head, ':in'), entries(head, ':out')) and names.count(head.name.text) == 1:
+                heads[head.name.text] = head
     for add in HEAD_PARTS:
         add(trees, heads)
     return heads
@@ -135,8 +135,6 @@ def read_heads(trees):
 def written_islands(trees):
     """The names of the islands of the program, also of those not written as one (FIND-11)."""
     return [node.items[1].text for node in definitions(trees, 'defisland')]
-
-
 
 
 @scanner('defisland')
@@ -210,19 +208,65 @@ Logik mit Zustand über Nachrichten von außen steht auf oberster Ebene einer Is
 
 Den Takt einer Island beschreibt im Modell eine Uhr: wann ihr Tick k liegt und wann er beginnt. Auf dem Raster liegt Tick k bei ⌊k·254.016.000.000/f⌋ und beginnt dort. Im Block-Takt ist ein Tick ein Block von n Samples ([[ISLAND-21]]); im Sample-Takt beginnen die Ticks eines Blocks zusammen ([[ISLAND-22]]). `after(t)` zählt die Ticks, deren Zeit bei t oder davor liegt, und ist damit der erste Tick nach t.
 
+Kommt der Rechner nicht mit, beginnt ein Tick später, als er liegt, oder fällt aus, und der Bildtakt kann sich im Lauf ändern; beides steht in [[68-lag]]. Eine Uhr hält dafür, wann die Island nichts rechnet (`stands`), wie weit sie aufholt (`catchup`) und ab welchem Tick der Bildtakt ein anderer ist (`turns`); ohne das beginnt jeder Tick, wo er liegt. Beginnen mehrere Ticks im selben Augenblick, weil sie gewartet haben, geht es nach der Zeit, zu der sie fällig waren ([[LAG-11]]); ein Augenblick (`moment`) ist deshalb ein Paar aus beidem.
+
 ```python
+import math
+
+
 @dataclass(frozen=True)
 class Clock:
     """Where the ticks of an island lie in show time, and when they begin."""
     rate: int              # ticks per second; on the block clock samples per second
-    step: int = 1          # samples per tick on the block clock, else 1
+    step: int = 1          # samples per tick on the block clock; on the display clock what the rate is divided by (LAG-23); else 1
     block: int = 1         # on the sample clock, the ticks of a block, which begin together; else 1
+    turns: tuple = ()      # on the display clock (tick, its time, rate and step after it, since when it is known) for each change (LAG-26)
+    stands: tuple = ()     # (from, to) for each time in which the island computes nothing (LAG-27)
+    catchup: int = 0       # how far back a tick that waited may be due and is still computed (LAG-02)
+    screen: bool = False   # is this the display clock, whose ticks send when they begin (ISLAND-24)?
+
+    def part(self, k):
+        """(tick, its time, rate and step after it, since when it is known) for the last change before tick k."""
+        return next((turn for turn in reversed(self.turns) if turn[0] < k), (0, 0, self.rate, self.step, 0))
 
     def time(self, k):
-        return tick_time(self.rate, k * self.step)
+        first, at, rate, step, _ = self.part(k)
+        return at + tick_time(rate, (k - first) * step)
+
+    def due(self, k):
+        """When the tick could begin: at its time, on the sample clock at that of the first of its block."""
+        return self.time(k - k % self.block)
+
+    def known(self, k):
+        """When it is due and the island knows so: of a tick after a change it does not before the change (LAG-26)."""
+        return max(self.due(k), self.part(k)[4])
 
     def begins(self, k):
-        return self.time(k - k % self.block)
+        """When it begins: when it is due, or when the island computes again."""
+        now = self.known(k)
+        while any(start <= now < end for start, end in self.stands):
+            now = max(end for start, end in self.stands if start <= now < end)
+        return now
+
+    def moment(self, k):
+        return self.begins(k), self.due(k)
+
+    def sends(self, k):
+        """The send time of what the tick sends: its time (ISLAND-02), on the display clock when it begins (ISLAND-24)."""
+        return self.begins(k) if self.screen else self.time(k)
+
+    def next_run(self, k):
+        """The first tick from k on that the island computes. It leaves out one that was due longer ago than it catches up,
+        unless it is the last one due (LAG-02, LAG-08)."""
+        while self.begins(k) - self.due(k) > self.catchup and self.known(k - k % self.block + self.block) <= self.begins(k):
+            k += self.block - k % self.block
+        return k
+
+    def left_out(self, k):
+        """The first of the ticks right before tick k that the island leaves out; k where there is none."""
+        while k and self.next_run(k - 1) != k - 1:
+            k -= 1
+        return k
 
     def after(self, t):
         """How many ticks lie at time t or before: the first tick whose time lies after t. Tick 0 lies at 0, before every t."""
@@ -231,9 +275,13 @@ class Clock:
             k += 1
         return k
 
-    def begun(self, t):
-        """How many ticks have begun at time t: every tick of each block whose first tick lies at t or before."""
-        return -(-self.after(t) // self.block) * self.block
+    def begun(self, t, due=math.inf):
+        """How many ticks have begun at time t: every tick of each block that begins at t or before, of those that begin at t
+        for they waited, only the ones due until then."""
+        k = -(-self.after(t) // self.block) * self.block
+        while k > 0 and self.moment(k - 1) > (t, due):
+            k -= self.block
+        return k
 
     def first(self, sent, computed):
         """The first tick from `computed` on whose time lies after `sent` (ISLAND-03 on this clock)."""
@@ -249,6 +297,12 @@ class Clock:
 ([1, 2, 3, 4], 1)
 >>> samples.begins(300), samples.begun(samples.time(300)), samples.begun(samples.time(511)), samples.begun(samples.time(512))
 (1354752000, 512, 512, 768)
+>>> late = Clock(100, block=4, stands=((SECOND // 25, SECOND // 10),))     # the block of ticks 4 to 7 waits until the one of 8 to 11 is due
+>>> [late.next_run(k) for k in range(3, 13)], late.left_out(8), late.left_out(7), raster.catchup
+([3, 8, 8, 8, 8, 8, 9, 10, 11, 12], 4, 4, 0)
+>>> asleep = Clock(120, stands=((0, SECOND // 20),))                       # it stands from its first tick on
+>>> [asleep.begun(asleep.time(k)) for k in (0, 5, 6)]
+[0, 0, 7]
 ```
 
 ![[ISLAND-20]]
@@ -513,14 +567,11 @@ Liest ein Tick mehr als eine Nachricht, kommt es auf ihre Reihenfolge an: `:late
 
 ## Was das Modell weglässt
 
-> [!missing] display-clock
-> Der Bildtakt mit einem Bildschirm (`:tick :display`, kern 7 Nr. 2 und 3): Seine Ticks liegen nicht auf dem Raster, sondern dort, wo der Bildschirm ein Bild verlangt. Ohne Bildschirm rechnet eine Island im Bildtakt mit festem Takt 60 ([[ISLAND-23]]), und nur so rechnet das Modell sie, auch `main` ([[TICK-01]]).
-
 > [!missing] journal
 > `:exact` und das Journal (kern 7 Nr. 5 und 6, kern 4.2 Nr. 3): In `:exact`-Islands steht der Tick der Zustellung im Journal, für eine nicht exakte Island als Nummer des sendenden Ticks (NE 8.2), und jede Änderung eines `Stored` ([[STORE-02]]). Der Automat zeigt, welche Ticks möglich sind; welcher es in einem Lauf war, hielte das Journal fest.
 
-> [!missing] overrun
-> Rückstand und Überlast (kern 7 Nr. 5, `brainstorming/ne-abschluss.md` 6.6): `:on-overrun`, `:max-catchup`, ausgelassene Ticks und Hänger. Im Lauf eines Programms rechnet jeder Tick ohne Dauer; im Automaten rechnet jede Island jeden ihrer Ticks, und wie lange ein Tick dauert, lässt er offen. Dazu gehört, was ein `AudioIn` an `level` liefert, wenn eine Show Sekunden hinterherhinkt ([[DEVICE-19]]).
+> [!missing] hang
+> Ein Tick, der nicht endet, und Speicher, der nicht reicht (`brainstorming/ne-abschluss.md` 6.6 Punkt 4 bis 9): `:max-tick`, das Ende eines laufenden Ticks, der Ausdruck, der danach gesperrt ist, der Tick, der für einen bereiten Swap entfällt, und `:max-size`. Was gilt, wenn ein Tick zu spät kommt oder ausfällt, sagt [[68-lag]].
 
 > [!missing] phase
 > `:phase` an festen Takten, das die Verzögerung zwischen Islands verkleinert (E15).
