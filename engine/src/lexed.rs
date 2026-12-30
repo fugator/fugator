@@ -26,6 +26,11 @@ pub enum Sort {
     Bracket,
 }
 
+/// Whether a piece is a name, wherever that stands.
+pub fn is_a_name(sort: Sort) -> bool {
+    matches!(sort, Sort::Capital | Sort::Head | Sort::Name)
+}
+
 /// The pieces of a text in their order, with their bytes. White space is none. A string without its end is one up to the
 /// end of its line, so that it does not take what is behind it as long as it is typed.
 pub fn pieces(text: &str) -> Vec<(Range<usize>, Sort)> {

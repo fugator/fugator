@@ -229,7 +229,7 @@ impl Checker<'_, '_> {
         if let Op::Library(Head::EaseIn | Head::EaseOut | Head::EaseInOut) = op {
             if !op.takes(whole.len()) {
                 self.miscalled(id, nodes);
-                return FLOAT;
+                return self.of_the_library_per_texel(FLOAT, &whole, id);
             }
             return self.per_texel_of(FLOAT, FLOAT, &whole, id);
         }
@@ -316,7 +316,9 @@ impl Checker<'_, '_> {
             true => (b, a),
             false => (a, b),
         };
-        let fit = self.expect(first.0, second.0, second.1, MISFIT);
+        let having = self.having(first.0, second.0, second.1);
+        let beside = Some(first.1);
+        let fit = self.expect_with(first.0, second.0, second.1, MISFIT, Some(&having), beside);
         fit.then_some(first.0)
     }
 
@@ -409,7 +411,7 @@ impl Checker<'_, '_> {
     /// Whether a number, a vector, a time or a sound is of this type.
     fn is_computed_with(&self, of: Type) -> bool {
         match self.types.name(of) {
-            Some(Name::Option) => false,
+            Some(Name::Option | Name::Layout) => false,
             Some(Name::Civil(of)) => of.is_computed_with(),
             _ => self.types.is_number(of) || self.is_of_the_library(of),
         }

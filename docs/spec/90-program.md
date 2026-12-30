@@ -30,6 +30,9 @@ Haben zwei Definitionen einen Namen ([[TYPE-33]]), fragt er die Regeln auch zu j
 Beide Eingänge nehmen die Bezugsgröße von `main` mit ([[ADR-0062]]): `(B, H)`, wo ein Beispiel sie mit `size=` nennt; `()` für ein Beispiel ohne das Attribut, in dem `main` keine Bezugsgröße hat; nichts, wo niemand eine Größe nennt, wie in den Treibern. Was daraus folgt, sagt [[RASTER-17]].
 
 ```python
+COUNTED = []              # functions(trees, findings, says) -> the findings: what counts once although the reader copied its place (chapter 95)
+
+
 def check(trees, size=None):
     facts, findings = judged(trees, size)
     healed = healed_by_a_name(facts, {(f.code, f.line) for f in findings}, size)
@@ -40,12 +43,12 @@ def healed_by_a_name(facts, told, size):
     """Of these findings, each (code, line), those that came from a name with two definitions (TYPE-36): a repair takes them
     away and brings no other but hints, or none leaves them. What is wrong with a name itself stays. Where a repaired
     program stops and this one does not, it says nothing."""
-    taken, alone = [], []
-    for named, gone in repairs(facts) if any(not code.startswith('E-NAME') for code, _ in told) else ():
+    taken, alone, others = [], [], {(code, line) for code, line in told if not code.startswith('E-NAME')}
+    for named, gone in repairs(facts) if others else ():
         still, stops = said_there(facts, named, size)
         for there, lines in [(still, ())] + ([(left, gone[1]) for left, more in [said_there(facts, gone[0], size)]
                                               if left <= still and more <= stops] if gone else []):      # else something needs what is gone
-            taken.append({(code, line) for code, line in told - there if not code.startswith('E-NAME') and line not in lines} if stops <= {*facts.undetermined} else set())
+            taken.append({(code, line) for code, line in others - there if line not in lines} if stops <= {*facts.undetermined} else set())
             alone += [taken[-1]] if all(code.startswith('W-') for code, _ in there - told) else []
     return set().union(*alone, set.intersection(*taken) if taken else ())
 
@@ -57,7 +60,14 @@ def said_there(facts, new, size):
 
 
 def judged(trees, size):
-    """What is gathered of the program, and the findings of its rules."""
+    """What is gathered of the program, and the findings of its rules, each as often as it counts (COUNTED)."""
+    facts, findings = said_of_program(trees, size)
+    for counted in COUNTED:
+        findings = counted(trees, findings, lambda other: said_of_program(other, size)[1])
+    return facts, findings
+
+
+def said_of_program(trees, size):
     facts, findings = said_by_rules(trees, size)
     if 'other-types' in facts.notes:
         findings = said_with_types(facts, findings, said_by_rules(trees, size, {'given-types': facts.notes['other-types']}))
@@ -136,7 +146,7 @@ Traceback (most recent call last):
 ValueError: Zeile 5: ein Drehbuch steht nicht in einem Block mit Trennzeilen
 ```
 
-Nur was der Rechner und die Bildschirme tun, steht auch dort ([[LAG-27]], [[LAG-28]]), mit den Namen der ersten Fassung; lässt sich die nicht lesen, sagt das der Befund:
+Nur was der Rechner und die Bildschirme tun, steht auch dort ([[LAG-27]], [[LAG-28]], [[LAG-34]]), mit den Namen der ersten Fassung; lässt sich die nicht lesen, sagt das der Befund:
 
 ```pycon
 >>> check_text('1\n;; @ 2 :stands 0\n;; === swap 2\n2')

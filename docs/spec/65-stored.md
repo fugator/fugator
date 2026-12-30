@@ -289,8 +289,8 @@ def first_from(clock, now):
 def begin(trees, kept, now=0, carried=None, text=None, before=None):
     """A run of the program from time now on, the Stored holding what kept says: each island without cells from its first
     tick that begins at now or later, except those that bring their cells and ticks along. With the text of the block,
-    the script it writes (72-sources). The computer and the display clock stay those of the islands before."""
-    islands = islands_of(trees, text=text, kept=kept, now=now, **({'host': before.host, 'display': before.display} if before else {}))
+    the script it writes (72-sources). The computer, the display clock and the ticks that compute for a while stay those of the islands before."""
+    islands = islands_of(trees, text=text, kept=kept, now=now, **({'host': before.host, 'display': before.display, 'busy': before.busy} if before else {}))
     islands.since = {g: now for g in islands.heads.devices}
     names = names_of(islands)
     done = {n: first_from(islands.clock(n), now) for n in names}
@@ -300,41 +300,91 @@ def begin(trees, kept, now=0, carried=None, text=None, before=None):
     return Session(islands, cells, done, set(carried or ()))
 
 
+def over(s, end):
+    """How many ticks of each island are over at the swap or restart at `end`: also what it left out before is."""
+    return {n: max(k, first_from(s.islands.clock(n), end)) for n, k in s.done.items()}
+
+
+def know_the_next(s, rest, end):
+    """The islands that still have a tick to compute from before `end`, when the version ends: which of them is the last one due
+    hangs on the first tick after it, in the first version of `rest` that has one before it ends, too (LAG-02, LAG-08, LAG-12).
+    Says of each swap it has tried for that whether it is accepted."""
+    clocks = {n: s.islands.clock(n) for n in s.done}
+    waits = max(clock.begins(first_from(clock, end) - clock.block) for n, clock in clocks.items() if s.done[n] < first_from(clock, end))
+    firsts, accepted, now, at = dict.fromkeys(s.done, math.inf), [], s, end
+    for nxt, later in zip(rest, rest[1:] + [None]):
+        before = replace(now, done=over(now, at))
+        now = begin(read(nxt.text), {}, at, before=now.islands) if nxt.kind == 'restart' else SWAPS[0](before, read(nxt.text), nxt.confirm)
+        accepted.append(now.islands is not before.islands)
+        at = now.islands.clock('main').due(later.after) if later else math.inf
+        for n in now.done:
+            first = now.islands.clock(n).known(now.done[n])
+            if firsts.get(n) == math.inf and first < at:
+                firsts[n] = first
+        if at > waits:
+            break
+    s.islands.coming = {n: (end, first) for n, first in firsts.items()}
+    s.islands.arrivals.clear()                           # a tick that is computed now after all reads, too
+    for read_on in SCRIPT_READ:                          # and may compute for a while
+        read_on(s.islands)
+    return accepted
+
+
 def run_session(text, ticks, size=None):
     """What main gives in its first ticks over the runs and versions of a block (ADR-0076): its value and its effects
     in each tick."""
-    return session_after(text, ticks, size)[0]
+    return run_versions(versions(text), text, ticks, size)[0]
 
 
-def session_after(text, ticks, size=None):
-    """What run_session gives, and the session as it stands then."""
-    vs, seen = versions(text), []
+def session_before(i, text, size=None):
+    """The session as version i of a block comes upon it (69-swap); a later one may be broken."""
+    return run_versions(versions(text)[:i + 1], text, math.inf, size, i)[1]
+
+
+def run_versions(vs, text, ticks, size, last=None):
+    seen, tried = [], []
     s = begin(read(vs[0].text), {}, text=text)
     s.size = size
-    for v, nxt in zip(vs, vs[1:] + [None]):
-        clock = s.islands.clock('main')
-        end = clock.due(nxt.after) if nxt else math.inf
-        while next_moment(s.islands, s.done, end) is not None:
-            if len(seen) == ticks and next_moment(s.islands, s.done, end) >= clock.moment(clock.next_run(s.done['main'])):
-                return seen, s
-            for n, value, effects in next_instant(s.islands, s.cells, s.done, size, end):
-                s.ran.add(n)
-                seen += [(value, effects)] if n == 'main' else []
-        if len(seen) == ticks:
+    for i, nxt in enumerate(vs[1:] + [None], 1):
+        end = s.islands.clock('main').due(nxt.after) if nxt else math.inf
+        if runs_until(s, seen, ticks, end, end):
             return seen, s
-        s.done = {n: max(k, first_from(s.islands.clock(n), end)) for n, k in s.done.items()}      # what was left out before is over
+        waited = over(s, end) != s.done
+        tried = know_the_next(s, vs[i:], end) if waited else tried[1:]
+        runs_until(s, seen, ticks, end, math.inf)        # what waited; whether it runs hangs on the swap, so go on to that
+        if i == last:
+            return seen, s
+        s.done, before = over(s, end), s.islands
         s = restart(s, read(nxt.text), nxt.confirm) if nxt.kind == 'restart' else SWAPS[0](s, read(nxt.text), nxt.confirm)
+        if tried and tried[0] != (s.islands is not before):
+            if waited:
+                open_question('NR-253', 'ob ein Swap etwas verliert, das erst der letzte Tick davor anlegt')
+            not_modelled('lag-swaps', 'der zweite Swap einer Lücke hängt an einem Tick zwischen beiden')
+
+
+def runs_until(s, seen, ticks, end, until):
+    """Computes the ticks due before `end` that begin before `until`, what main gives into `seen`; True once main has all its ticks."""
+    while (now := next_moment(s.islands, s.done, end)) is not None and now[0] < until:
+        clock = s.islands.clock('main')
+        if len(seen) == ticks and now >= clock.moment(clock.next_run(s.done['main'])):
+            return True
+        for n, value, effects in next_instant(s.islands, s.cells, s.done, s.size, end):
+            s.ran.add(n)
+            seen += [(value, effects)] if n == 'main' else []
+    return len(seen) == ticks
 
 
 def restart(s, trees, confirm):
     """The host starts anew: main and each island that does not resume begin as at the first start, with the first tick
     of their clock from then on (STORE-33), one that resumes computes on; the Stored hold what the run left; no message
-    of the run before arrives. A host that starts anew in a standstill would end it, and no line of the script says so (68-lag)."""
+    of the run before arrives. A host that starts anew in a standstill, or while a tick computes, would end it, and no line of the script says so (68-lag)."""
     for note in RESTARTED:
         note()
     now = s.islands.clock('main').due(s.done['main'])
     if any(begins < now < ends for _, begins, ends in s.islands.host.stands):
         raise ValueError('ein Neustart liegt nicht in einem Stillstand des Drehbuchs')
+    if any(due < now < ends for _, (_, due), ends in s.islands.busy.values()):
+        raise ValueError('ein Neustart liegt nicht in einem Tick, der nach dem Drehbuch noch rechnet')
     carried = {n: (s.cells[n], s.done[n]) for n, head in s.islands.heads.items() if resumes(head)}
     again = begin(s.islands.trees, left(s.islands), now, carried, before=s.islands)
     again.islands.last = {n: at for n, at in s.islands.last.items() if n in carried}

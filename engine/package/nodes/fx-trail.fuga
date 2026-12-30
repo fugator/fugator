@@ -1,0 +1,33 @@
+; Spuren: Das Bild erinnert sich an die Bilder davor
+(module fx.trail :private [fading])
+
+; Wie viel vom Bild davor noch da ist, wenn nach length Sekunden nur noch ein Hundertstel übrig sein soll. Eine Farbe
+; hat nur 16 Bit, und ein sehr kleiner Schritt ginge beim Runden verloren: Dann wartet der Node, bis er groß genug ist.
+(defop fading [(length Float)] -> Float
+  (let [due    (+ (prev left 0.0) (/ (seconds tick-dt) (max 0.001 length)))
+        is-due (>= due 0.001)
+        left   (if is-due 0.0 due)]
+    (if is-due (exp (* -4.6 due)) 1.0)))
+
+; Was sich bewegt, zieht eine Spur aus Licht hinter sich her. length: nach wie vielen Sekunden sie weg ist
+(defop trails [(image (Texture Color)) (length Float)] -> (Texture Color)
+  (let [keep (fading length)
+        out  (generate (size-of image) (fn [p]
+               (max (texel image p.px) (* keep (texel (prev out image) p.px)))))]
+    out))
+
+; Lässt die Spuren wandern, wie eine Kamera, die ihren eigenen Schirm filmt. zoom: über 1 kommt es näher, unter 1
+; zieht es weg; turn: Umdrehungen in der Sekunde; length: nach wie vielen Sekunden die Spur weg ist
+(defop tunnel [(image (Texture Color)) (length Float)
+               :zoom (zoom Float :default 1.5) :turn (turn Float :default 0.02)] -> (Texture Color)
+  (let [dt   (seconds tick-dt)
+        keep (fading length)
+        ; zoom gilt für eine Sekunde, hier für einen Tick.
+        by   (pow (max 0.01 zoom) (* -1.0 dt))
+        out  (generate (size-of image) (fn [p]
+                (let [shape (/ (float p.size.x) (float p.size.y))
+                      d (vec2 (* shape (- p.uv.x 0.5)) (- p.uv.y 0.5))
+                      q (* by (rotate d (* -1.0 tau turn dt)))
+                      before (sample (prev out image) (vec2 (+ 0.5 (/ q.x shape)) (+ 0.5 q.y)) :edge :zero)]
+                  (max (texel image p.px) (* keep before)))))]
+    out))

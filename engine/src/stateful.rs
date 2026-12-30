@@ -11,6 +11,7 @@ pub(crate) enum Stateful {
     Became,
     First,
     TimeTrue,
+    TimeScaled,
     SinceEnter,
     Smooth,
     Debounce,
@@ -32,6 +33,7 @@ impl Stateful {
             "became?" => Stateful::Became,
             "first?" => Stateful::First,
             "time-true" => Stateful::TimeTrue,
+            "time-scaled" => Stateful::TimeScaled,
             "since-enter" => Stateful::SinceEnter,
             "smooth" => Stateful::Smooth,
             "debounce" => Stateful::Debounce,
@@ -83,12 +85,16 @@ impl Stateful {
         Some(args)
     }
 
-    /// Whether it counts show time in its cell (STATE-20, STATE-22, STATE-28, STATE-34), which nobody knows of a cell on the GPU
+    /// Whether it counts show time in its cell (STATE-20, STATE-22, STATE-28, STATE-34, STATE-48), which nobody knows of a cell on the GPU
     /// (NR-125).
     pub(crate) fn is_timed(self) -> bool {
         matches!(
             self,
-            Stateful::TimeTrue | Stateful::SinceEnter | Stateful::Debounce | Stateful::PulseRate
+            Stateful::TimeTrue
+                | Stateful::TimeScaled
+                | Stateful::SinceEnter
+                | Stateful::Debounce
+                | Stateful::PulseRate
         )
     }
 

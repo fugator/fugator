@@ -299,6 +299,8 @@ pub(super) struct Place {
     pub(super) given: bool,
     /// Whether it is the whole of that type, not a part of it (TYPE-38).
     pub(super) whole: bool,
+    /// The expression that is compared with it there.
+    pub(super) beside: Option<usize>,
     /// Whether the place gave the type itself, not only that it is like another one.
     itself: bool,
 }
@@ -310,8 +312,14 @@ impl Place {
             node,
             given,
             whole,
+            beside: None,
             itself: false,
         }
+    }
+
+    /// The same where this expression stands beside the one there, and the two must have one type.
+    pub(super) fn compared_with(self, beside: Option<usize>) -> Place {
+        Place { beside, ..self }
     }
 }
 
@@ -377,6 +385,8 @@ pub(super) struct Types {
     /// The names of the fields that a record of rasters has.
     layers: Vec<Vec<String>>,
     places: Vec<Place>,
+    /// Those of them that a number got from what it met. With the model one that a trial left there comes first (#1097).
+    handed_to_a_number: HashSet<u32>,
     trail: Vec<Step>,
     /// The number of the last time that a `(GpuValue T)` met a `T`, among those that no step took back
     /// (GPU-79); and how often it happened.
@@ -413,6 +423,7 @@ impl Types {
             atoms: (0..).zip(FIRST).map(|(k, name)| (name, k)).collect(),
             layers: Vec::new(),
             places: Vec::new(),
+            handed_to_a_number: HashSet::new(),
             trail: Vec::new(),
             met: 0,
             times: 0,
@@ -675,38 +686,6 @@ impl Types {
         by.itself.or(by.first)
     }
 
-    /// What the type of a use stands for in the end in that of the name (TYPE-02). Where a loop hands its value on as it is,
-    /// the way leads back: then the types of the circle, from the one at which it comes to it.
-    pub(super) fn of_the_name(&self, t: Type) -> Result<Type, Vec<Type>> {
-        let mut at = self.now(t);
-        let (mut before, mut steps) = (at, 0_usize);
-        while let Some(next) = self.of_its_name(at) {
-            if next == before {
-                return Err(self.circle_behind(t));
-            }
-            steps += 1;
-            if steps.is_power_of_two() {
-                before = next;
-            }
-            at = next;
-        }
-        Ok(at)
-    }
-
-    fn circle_behind(&self, t: Type) -> Vec<Type> {
-        let mut way = vec![self.now(t)];
-        let mut places = HashMap::from([(way[0], 0)]);
-        loop {
-            let next = self.of_its_name(way[way.len() - 1]);
-            let next = next.expect("the way leads back");
-            if let Some(&from) = places.get(&next) {
-                return way.split_off(from);
-            }
-            places.insert(next, way.len());
-            way.push(next);
-        }
-    }
-
     /// Whether a name of which this open type is a use, or one of which that is a use, and so on, has any type: a finding
     /// took it (TYPE-36).
     pub(super) fn is_of_any_name(&self, v: u32) -> bool {
@@ -714,12 +693,20 @@ impl Types {
         std::iter::successors(of_it(&v), of_it).any(|v| self.is_any(Type::Var(v)))
     }
 
-    /// The type of the name whose use this one is.
-    fn of_its_name(&self, t: Type) -> Option<Type> {
-        match t {
-            Type::Var(v) => self.vars[v as usize].of.map(|of| self.now(Type::Var(of))),
-            _ => None,
-        }
+    /// This type as it was made, then that in the type of the name of which it is a use, and so on.
+    pub(super) fn names_behind(&self, t: Type) -> Vec<Type> {
+        let of_it = |t: &Type| match *t {
+            Type::Var(v) => self.vars[v as usize].of.map(Type::Var),
+            Type::Con(_) => None,
+        };
+        std::iter::successors(Some(t), of_it).collect()
+    }
+
+    /// The types of the names of which this open type is a use, one name after the other.
+    pub(super) fn copied_from(&self, v: u32) -> Vec<Type> {
+        let of_it = |&v: &u32| self.vars[v as usize].of;
+        let names = std::iter::successors(of_it(&v), of_it);
+        names.map(|v| self.now(Type::Var(v))).collect()
     }
 
     /// Whether a type says anything yet: of one that does not, a place knows only which other type it is (TYPE-32).
@@ -732,6 +719,32 @@ impl Types {
 
     pub(super) fn fixed_by(&self, t: Type) -> Option<Place> {
         self.fixed_at(t).map(|by| self.places[by as usize])
+    }
+
+    /// Whether a number got the place that fixed this type from what it met.
+    pub(super) fn is_handed_to_a_number(&self, t: Type) -> bool {
+        self.fixed_at(t)
+            .is_some_and(|by| self.handed_to_a_number.contains(&by))
+    }
+
+    /// The same of a type that turns out to be another one, where what it knew from the start is only that it may be a
+    /// raster or one value.
+    pub(super) fn fixed_by_or_like(&self, t: Type) -> Option<Place> {
+        self.fixed_by(t).or_else(|| {
+            let (mut at, mut by) = (t, Fixed::default());
+            while let Type::Var(v) = at {
+                let of = &self.vars[v as usize];
+                by = by.then(Fixed {
+                    is_known: of.by.is_some() || self.is_one(v),
+                    ..self.fixed_there(v)
+                });
+                match of.to.or(of.texel) {
+                    Some(next) => at = next,
+                    None => break,
+                }
+            }
+            by.first.map(|by| self.places[by as usize])
+        })
     }
 
     /// The name of a type, where it is known.
@@ -1278,6 +1291,12 @@ impl Types {
             return true;
         };
         if let Type::Var(w) = b
+            && self.vars[w as usize].listed.is_some()
+            && (self.vars[v as usize].number || self.vars[v as usize].added)
+        {
+            return false; // A number is no list.
+        }
+        if let Type::Var(w) = b
             && self.vars[v as usize].number
         {
             // A step also where it changes nothing: this place, too, said what the variable is.
@@ -1381,7 +1400,12 @@ impl Types {
             return false;
         }
         self.bind(v, to);
-        if self.vars[v as usize].by.is_none() && by.is_some() {
+        if self.vars[v as usize].by.is_none()
+            && let Some(place) = by
+        {
+            if self.vars[v as usize].number {
+                self.handed_to_a_number.insert(place);
+            }
             self.vars[v as usize].by = by;
             self.step(Step::By(v, None));
         }
@@ -1483,6 +1507,11 @@ impl Types {
         self.made(name, &new)
     }
 
+    /// The type of this name, of which nothing else is known.
+    pub(super) fn with_nothing_known(&mut self, t: Type) -> Type {
+        self.with_args(t, |_, _| ANY)
+    }
+
     /// The type with these for its type variables.
     pub(super) fn substituted(&mut self, t: Type, fresh: &HashMap<usize, Type>) -> Type {
         // Of a signature, whose types are not deep.
@@ -1509,6 +1538,30 @@ impl Types {
         }
     }
 
+    /// The type with something open for each part that nobody knows, which it adds to `fresh`.
+    pub(super) fn opened(&mut self, t: Type, line: u32, fresh: &mut Vec<Type>) -> Type {
+        self.opened_in(t, line, fresh, 0)
+    }
+
+    fn opened_in(&mut self, t: Type, line: u32, fresh: &mut Vec<Type>, depth: usize) -> Type {
+        self.visited += 1;
+        self.deep |= depth > DEEPEST;
+        if self.is_large() {
+            return ANY;
+        }
+        match self.now(t) {
+            ANY => {
+                let open = self.var(line);
+                fresh.push(open);
+                open
+            }
+            t @ Type::Var(_) => t,
+            t @ Type::Con(_) => {
+                self.with_args(t, |types, arg| types.opened_in(arg, line, fresh, depth + 1))
+            }
+        }
+    }
+
     fn closed_in(&mut self, t: Type, depth: usize) -> Type {
         self.visited += 1;
         self.deep |= depth > DEEPEST;
@@ -1529,33 +1582,6 @@ impl Types {
                 return !self.is_large();
             }
             todo.extend(self.args(t));
-        }
-        false
-    }
-
-    /// Whether something else than an `Int` comes together with a number that a hole has left open: `was` is a type
-    /// before that, as another round has it ([`Types::closed`]), `is` the same one now, and `beside` what it meets.
-    pub(super) fn is_no_int_beside(&mut self, was: Type, is: Type, beside: Type) -> bool {
-        let mut todo = vec![(was, is, beside)];
-        while let Some((was, is, beside)) = todo.pop() {
-            self.visited += 1;
-            if self.is_large() {
-                return false;
-            }
-            if self.name(was) == Some(Name::SomeNumber) {
-                let now = self.now(beside);
-                if self.is_any(is) && !matches!(now, INT | ANY | Type::Var(_)) {
-                    return true;
-                }
-                continue;
-            }
-            let args = [is, beside].map(|of| self.args(of).to_vec());
-            let args = self
-                .args(was)
-                .to_vec()
-                .into_iter()
-                .zip(args[0].iter().zip(&args[1]));
-            todo.extend(args.map(|(was, (&is, &beside))| (was, is, beside)));
         }
         false
     }

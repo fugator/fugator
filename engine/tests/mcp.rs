@@ -601,8 +601,9 @@ fn a_schema_says_what_a_tool_takes() {
         assert_eq!(required, Some(&needs), "{tool_name}");
         for (name, schema) in properties {
             let is = |schema: &Json, kind: &str| schema.get("type") == Some(&text(kind));
+            let one_of = schema.get("enum").and_then(Json::items);
             let of = |schema: &Json| match is(schema, "string") {
-                true => text("1"),
+                true => one_of.map_or(text("1"), |of| of[0].clone()),
                 false if is(schema, "boolean") => Json::Bool(true),
                 false => Json::Int(1),
             };
@@ -619,7 +620,7 @@ fn a_schema_says_what_a_tool_takes() {
                 Json::Null,
             ];
             let refused = format!("\"{name}\" is ");
-            for other in others {
+            for other in others.into_iter().chain([value.clone()]) {
                 let given = Json::object([(name.as_str(), other.clone())]);
                 let (_, data, _) = called(&mut server, tool_name, given);
                 let is_refused = data.text().is_some_and(|of| of.starts_with(&refused));
@@ -883,7 +884,7 @@ fn it_speaks_the_protocol() {
         .collect();
     assert_eq!(
         names,
-        ["run", "play", "swap", "send", "look", "stop"].map(Some)
+        ["run", "play", "swap", "send", "look", "nodes", "stop"].map(Some)
     );
     for tool in tools {
         let schema = tool.get("inputSchema").unwrap();

@@ -11,29 +11,19 @@ use super::types::{
     STRING, TIME_OF_DAY, Type, UNIT, WALL_TIME,
 };
 use super::waiting::{FoundIn, Later};
-use super::{Checker, Fault};
+use super::{Cell, Checker, FieldRead, OwnField};
 use crate::leaf::{self, Kind};
-use crate::library::{Head, Vector};
-use crate::op::Op;
+use crate::library::Vector;
 use crate::part::FAULT;
-use crate::scope::{Dimensions, Geometry, Role, name_before};
+use crate::scope::{Dimensions, Geometry, name_before};
 
 /// What the definition of a type that the program does not name yet can heal: a field `pos` or `t` that is missing.
 const BROUGHT: [&str; 2] = ["E-ZEICHNEN-01", "E-ANIMATION-01"];
 
-/// What is so on whichever side a value lies.
-#[derive(Default)]
-pub(super) struct OnBothSides {
-    /// The findings, each with its line.
-    pub(super) wrong: Vec<(u32, &'static str)>,
-    /// The number literals that are a `Float`, each with its type.
-    pub(super) floats: Vec<(usize, Type)>,
-}
-
 /// Who tries this shape for a hole. All the parameters of a function have one type where the model tries one, though each
 /// has its own (TYPE-35): a fault of the model ([`FAULT`]), so the engine stops where it makes a difference.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Tries {
+pub(super) enum Tries {
     Both,
     Rule,
     Model,
@@ -162,12 +152,6 @@ impl Checker<'_, '_> {
         })
     }
 
-    /// Whether this type, which nothing has fixed, is that of a hole.
-    pub(super) fn is_a_hole(&mut self, of: Type) -> bool {
-        self.types.visited += self.holes.len();
-        self.types.is_open(of) && self.holes.iter().any(|&hole| self.types.now(hole) == of)
-    }
-
     /// For each call that waited for a type, the types of its arguments and its own, as far as they are open.
     fn open_in_calls(&mut self) -> Vec<Vec<Type>> {
         let computed = self.computed.iter().map(|(call, out, _)| {
@@ -183,7 +167,8 @@ impl Checker<'_, '_> {
     }
 
     /// These types, and with them those of each call that still waits for one of them: what fixes the one may fix the
-    /// others. And those of the fields of one of them; but a field does not say what it is a field of.
+    /// others. And those of the fields of one of them, but a field does not say what it is a field of; and that of a cell
+    /// which begins with one of them (PREV-07).
     pub(super) fn beside(&mut self, types: Vec<Type>) -> Vec<Type> {
         let mut there = self.open_in(&types);
         if there.is_empty() {
@@ -202,13 +187,27 @@ impl Checker<'_, '_> {
             }
         }
         let mut calls = calls;
-        for (whose, field) in self.fields.clone() {
-            let open = self.types.open(field);
+        for FieldRead { of, out, .. } in self.fields.clone() {
+            let open = self.types.open(out);
             if !open.is_empty() {
-                for v in self.types.open(whose) {
+                for v in self.types.open(of) {
+                    let names = self.types.copied_from(v);
+                    let names = names.into_iter().filter_map(|of| self.types.root(of));
+                    for v in names.chain([v]) {
+                        by.entry(v).or_default().push(calls.len());
+                    }
+                }
+                calls.push(vec![(out, open)]);
+            }
+        }
+        for k in 0..self.cells.len() {
+            let Cell { own, cell, .. } = self.cells[k];
+            let open = self.types.open(cell);
+            if !open.is_empty() {
+                for v in self.types.open(own) {
                     by.entry(v).or_default().push(calls.len());
                 }
-                calls.push(vec![(field, open)]);
+                calls.push(vec![(cell, open)]);
             }
         }
         let mut todo: Vec<u32> = there.iter().copied().collect();
@@ -278,6 +277,25 @@ impl Checker<'_, '_> {
         }
     }
 
+    /// The expressions of which nobody knows the type yet, but for those that these types leave open where nothing fixes
+    /// them; each with the open type that it has.
+    pub(super) fn open_without(&mut self, types: Vec<Type>) -> Vec<(usize, u32)> {
+        if self.holes.is_empty() {
+            return Vec::new();
+        }
+        let typed = self.of.iter().enumerate();
+        let open = typed.filter_map(|(node, &of)| Some((node, self.types.root(of?)?)));
+        let mut open: Vec<(usize, u32)> = open.collect();
+        if !(types.is_empty() || open.is_empty()) {
+            let trial = self.try_out();
+            self.run_waiting();
+            self.give_up_with_calls(types);
+            open.retain(|&(_, was)| !self.types.is_any(Type::Var(was)));
+            self.go_back(trial);
+        }
+        open
+    }
+
     /// Where nothing is expected, a number may be an `Int` or a `Float`: what is wrong with both is wrong
     /// whatever it is (FIND-04).
     pub(super) fn either_number(&mut self, types: &[Type]) {
@@ -290,9 +308,7 @@ impl Checker<'_, '_> {
             return;
         }
         // What is known by now holds for both, and is asked for once.
-        if self.fault != Some(Fault::TriesFirst) {
-            self.run_waiting();
-        }
+        self.run_waiting();
         let [ints, floats] = [INT, FLOAT].map(|number| {
             let trial = self.try_out();
             for &v in &numbers {
@@ -308,75 +324,97 @@ impl Checker<'_, '_> {
         }
     }
 
+    /// A number that what stands beside a hole leaves open, and that is too large for an `Int`, is a `Float`: only that makes
+    /// the program right (TYPE-39).
+    pub(super) fn floats_there(&mut self, types: Vec<Type>) {
+        let mut large = self.literals.clone();
+        large.retain(|&(id, of)| self.types.is_open(of) && self.is_too_large(id));
+        if large.is_empty() {
+            return;
+        }
+        let trial = self.try_out();
+        self.give_up_with_calls(types);
+        large.retain(|&(_, of)| self.types.is_any(of));
+        self.go_back(trial);
+        for (_, of) in large {
+            self.types.unify(of, FLOAT);
+        }
+    }
+
+    /// Whether this literal is too large for an `Int`.
+    pub(super) fn is_too_large(&self, literal: usize) -> bool {
+        let text = self.tree.leaf(literal).expect("a literal is a leaf");
+        text.parse::<i32>().is_err()
+    }
+
+    /// The numbers that are open now, each with the variable that it stands for.
+    pub(super) fn open_literals(&self) -> Vec<(usize, Type, u32)> {
+        let open = |&(id, of): &(usize, Type)| Some((id, of, self.types.root(of)?));
+        self.literals.iter().filter_map(open).collect()
+    }
+
+    /// Whether one of these, which were open before, is a `Float` by now because a check that waited says so, and not because
+    /// it was the same as one that is too large for an `Int` (TYPE-39). The model asks no such check after it has looked at
+    /// what a `prev` beside a hole writes into its cell, and leaves an `Int` of the number (#1097).
+    pub(super) fn a_check_made_a_float(&self, open: &[(usize, Type, u32)]) -> bool {
+        let large = open.iter().filter(|&&(id, ..)| self.is_too_large(id));
+        let large: HashSet<u32> = large.map(|&(.., root)| root).collect();
+        let mut others = open.iter().filter(|&(.., root)| !large.contains(root));
+        others.any(|&(_, of, _)| self.types.now(of) == FLOAT)
+    }
+
     /// Of a value out of a GPU body a hole can leave open on which side it lies, though the type of its texel is known. What
-    /// is wrong on both sides is wrong whatever stands in the hole (TYPE-35), and a number that is a `Float` on both is one.
-    pub(super) fn on_both_sides(&mut self, types: &[Type]) -> OnBothSides {
+    /// is wrong on both sides is wrong whatever stands in the hole (FIND-18), also where each side finds it at another
+    /// place: the findings of the one with fewer. And a type that is the same on both, such as that of a number beside the
+    /// value or of a field of it, does not hang on it. What only a `fn` that nobody uses takes lies on none.
+    pub(super) fn on_both_sides(&mut self, types: &[Type]) {
         let either = types.iter().flat_map(|&of| self.types.open_rasters(of));
         let mut either: Vec<u32> = either.collect();
         either.retain(|&v| self.types.is_near(v));
-        if either.is_empty() || self.fault == Some(Fault::TriesFirst) {
-            return OnBothSides::default();
+        if either.is_empty() {
+            return;
         }
-        self.run_waiting();
-        let mut floats = self.literals.clone();
-        floats.retain(|&(_, of)| self.types.is_open(of));
-        let [one, raster] = [false, true].map(|is_a_raster| {
+        let used: HashSet<u32> = self.said_in_use().into_iter().collect();
+        let mut idle = self.never_said();
+        idle.retain(|v| !used.contains(v));
+        let seen: Vec<Type> = self.of.iter().copied().flatten().collect();
+        let mut every = Vec::new();
+        for v in seen.into_iter().flat_map(|of| self.types.open(of)) {
+            if !every.contains(&v) {
+                every.push(v);
+            }
+        }
+        let [(one, on_the_cpu), (raster, on_the_gpu)] = [false, true].map(|is_a_raster| {
             let trial = self.try_out();
+            for &v in &idle {
+                self.types.bind(v, ANY);
+            }
             for &v in &either {
-                let texel = self.types.open_texel(Type::Var(v)).unwrap_or(ANY);
-                let side = match is_a_raster {
-                    true => self.types.raster(Dimensions::Zero, texel),
-                    false => texel,
-                };
-                self.types.unify(Type::Var(v), side);
+                if self.types.root(Type::Var(v)) == Some(v) {
+                    let texel = self.types.open_texel(Type::Var(v)).unwrap_or(ANY);
+                    let side = match is_a_raster {
+                        true => self.types.raster(Dimensions::Zero, texel),
+                        false => texel,
+                    };
+                    self.types.unify(Type::Var(v), side);
+                }
             }
             self.run_waiting();
-            floats.retain(|&(_, of)| self.types.now(of) == FLOAT);
-            self.go_back(trial)
+            let known = every.iter().map(|&v| self.types.closed(Type::Var(v)));
+            let known: Vec<Type> = known.collect();
+            (self.go_back(trial), known)
         });
-        let wrong = one.into_keys().filter(|at| raster.contains_key(at));
-        OnBothSides {
-            wrong: wrong.collect(),
-            floats,
-        }
-    }
-
-    /// Whether what comes out is the same whether this number is an `Int` or a `Float`: it is compared, or stands in a sum or a
-    /// product behind a `Float`. The model computes these with the type of what stands first: with an `Int` there it divides
-    /// as whole numbers, and goes round at 32 bits.
-    pub(super) fn is_the_same_as_a_float(&self, number: usize) -> bool {
-        /// A `Float` holds each whole number up to here.
-        const LARGEST: i32 = 1 << 24;
-        let text = self.tree.leaf(number).unwrap_or_default();
-        let is_exact = text
-            .parse()
-            .is_ok_and(|of: i32| (-LARGEST..=LARGEST).contains(&of) && (of != 0 || text == "0"));
-        let Some(call) = self.tree.parent(number).filter(|_| is_exact) else {
-            return false;
+        let fewer = if raster.len() < one.len() {
+            raster
+        } else {
+            one
         };
-        match self.scoped.roles[call] {
-            Role::Operator(
-                Op::Less | Op::Equal | Op::Library(Head::Greater | Head::AtMost | Head::AtLeast),
-            ) => true,
-            Role::Operator(Op::Add | Op::Subtract | Op::Multiply | Op::Divide) => {
-                self.is_surely_a_float(self.tree.children(call)[1])
-            }
-            _ => false,
+        for (at, form) in fewer {
+            self.find_in(at, form);
         }
-    }
-
-    /// Whether the text shows that this is a `Float` and no number that the model may take for an `Int`.
-    fn is_surely_a_float(&self, node: usize) -> bool {
-        match self.scoped.roles[node] {
-            Role::Operator(Op::Add | Op::Subtract | Op::Multiply | Op::Divide) => {
-                let first = self.tree.children(node).get(1);
-                first.is_some_and(|&first| self.is_surely_a_float(first))
-            }
-            // A field of a vector.
-            Role::Name(_) => self.tree.fields(node).ends_with(['x', 'y', 'z', 'w']),
-            _ => {
-                let text = self.tree.leaf(node);
-                text.is_some_and(|text| text.contains('.') && leaf::kind(text) == Kind::Number)
+        for ((v, here), there) in every.into_iter().zip(on_the_cpu).zip(on_the_gpu) {
+            if !self.types.has_hole(here) && self.types.are_same(here, there) {
+                self.types.unify(Type::Var(v), here);
             }
         }
     }
@@ -391,19 +429,22 @@ impl Checker<'_, '_> {
         let holes: Vec<usize> = self.seen.iter().filter(is_open).copied().collect();
         let mut open = Vec::new();
         for hole in holes {
-            open.extend(
-                self.types
-                    .open(self.typ(hole))
-                    .into_iter()
-                    .map(|v| (v, hole)),
-            );
+            let of = self.types.open(self.typ(hole));
+            open.extend(of.into_iter().map(|v| (v, hole)));
+        }
+        if !self.own_of_fields.is_empty() {
+            let given_up = self.open_in(given_up);
+            for OwnField { own, node, .. } in self.own_of_fields.clone() {
+                let of = self.types.open(own);
+                if of.iter().any(|v| given_up.contains(v)) {
+                    open.extend(of.into_iter().map(|v| (v, node)));
+                }
+            }
         }
         if open.is_empty() {
             return;
         }
-        if self.fault != Some(Fault::TriesFirst) {
-            self.run_waiting();
-        }
+        self.run_waiting();
         let trial = self.try_out();
         self.give_up(given_up);
         self.run_waiting();
@@ -501,7 +542,7 @@ impl Checker<'_, '_> {
 
     /// One type of each kind, what stands in it open, of a function one for each of these numbers of parameters; in a
     /// definition also those that its type variables stand for.
-    fn shapes(&mut self, v: u32, hole: usize, counts: &[usize]) -> Vec<(Type, Tries)> {
+    pub(super) fn shapes(&mut self, v: u32, hole: usize, counts: &[usize]) -> Vec<(Type, Tries)> {
         let line = self.types.line(v);
         let mut heads = Vec::new();
         let rasters = [Dimensions::Zero, Dimensions::Two, Dimensions::Three].map(Name::Raster);

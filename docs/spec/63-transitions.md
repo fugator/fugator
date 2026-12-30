@@ -236,6 +236,12 @@ def in_branch(node, pair, value, env, run):
 Das erste Argument hat den Typ des Enums, dessen Fälle die Muster nennen; die Zweige bekommen ihren Typ gemeinsam wie bei `match` ([[TYPE-04]]), und dieser Typ braucht eine Instanz von `Lerp` ([[FADE-20]]). Die Instanz für `Float` hat die Bibliothek ([[FADE-19]]); für einen Typparameter eines `defop` fragt der Prüfer, was `:where` verlangt ([[IFACE-03]]). Über Rastern genügt die Instanz ihres Texel-Typs ([[FADE-52]]); eine für das Raster selbst geht vor ([[FADE-18]]).
 
 ```python
+def mixed_over_texels(node, parts, result, t):
+    """Over rasters a form that mixes these parts does it texel by texel (FADE-52)."""
+    t.soon(lambda: any(interface == 'Lerp' and may_name(name, result) for interface, name in t.facts.notes['instance-of'])
+           or t.lifts.append((node, parts)), lambda: not open_vars(result))
+
+
 @typer('xfade')
 def type_xfade(node, t):
     weights, options, branches = xfade_parts(node)
@@ -250,9 +256,7 @@ def type_xfade(node, t):
     t.known(got, lambda: fading(node, got, cases, branches, t))
     result = t.together(given, 'die Zweige des xfade')
     lerped(result, node, t)
-    t.soon(lambda: any(interface == 'Lerp' and may_name(name, result) for interface, name in t.facts.notes['instance-of'])
-           or t.lifts.append((node, [pair.items[1] for pair in branches])),      # over rasters it mixes texel by texel (FADE-52)
-           lambda: not open_vars(result))
+    mixed_over_texels(node, [pair.items[1] for pair in branches], result, t)
     return no_function(result, node, t)
 ```
 

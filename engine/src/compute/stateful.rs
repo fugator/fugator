@@ -19,19 +19,17 @@ use super::taken::{
 };
 use super::{Walk, both};
 use crate::check::LARGE_TYPES;
-use crate::column::{Column, Data, Lists, Mask, Names, Of, Piece, Raster};
+use crate::column::{Column, Counts, Data, Lists, Mask, Names, Of, Piece, Raster};
 use crate::effect::SIGNATURES;
 use crate::exact;
+use crate::part::FAULT;
 use crate::scope::{Declared, RASTER_SIGNATURES};
 use crate::stateful::Stateful;
-use crate::time::{self, LONG};
+use crate::time;
 
 /// In a body on the GPU the text does not show whether that value comes from outside as one on the GPU, or whether the
 /// body has read it as its number (GPU-79, #694).
 const HELD: &str = "what a compared value holds";
-/// Whether two pools are one value where their places show the same, but were filled in another way, no rule says
-/// (#642).
-pub(super) const POOLS_THAT_SHOW_THE_SAME: &str = "pools that show the same";
 
 /// What the cell of a `time-true` holds where its condition did not: it has run, and no time goes on.
 const NONE: i64 = i64::MIN;
@@ -112,17 +110,21 @@ impl Walk<'_, '_, '_> {
                 let spans = self.longer(at, before.as_ref(), (&ran, &active), goes_on)?;
                 (Data::Duration(spans.clone()), Data::Duration(spans))
             }
+            Stateful::TimeScaled => {
+                let (by, length) = (floats(&given[0].data), self.length(instance, at.1));
+                let later = |lane: usize, before| time::later(before, length[lane], by[lane]);
+                let times = Data::ShowTime(on_from(before.as_ref(), (&ran, &active), later));
+                (times.clone(), times)
+            }
             Stateful::PulseRate => {
-                let rate = floats(&given[0].data);
-                let spans = self.longer(at, before.as_ref(), (&ran, &active), |_, _| true)?;
+                let (rate, length) = (floats(&given[0].data), self.length(instance, at.1));
+                let later = |lane: usize, before| before + length[lane];
+                let spans = on_from(before.as_ref(), (&ran, &active), later);
                 let beats = lanes().map(|lane| {
-                    let from = || match &before {
-                        Some(Data::Duration(before)) => before[lane],
-                        _ => unreachable!("its cell holds a time"),
-                    };
+                    let from = || spans[lane] - length[lane];
                     !ran[lane] || time::reaches_another(from(), spans[lane], rate[lane])
                 });
-                (Data::Bool(beats.collect()), Data::Duration(spans))
+                (Data::Bool(beats.collect()), Data::ShowTime(spans))
             }
             Stateful::Smooth => {
                 let value = self.compute_smooth(at, args, &active)?;
@@ -229,19 +231,19 @@ impl Walk<'_, '_, '_> {
         let Some(before) = before.filter(|_| lanes.contains(&true)) else {
             return Ok(vec![false; lanes.len()]);
         };
-        let same = self.compare(|left| like_lanes(before, now, lanes, true, left))?;
-        let is_a_pool = |data: &Data, _: &[usize], _: Option<&_>| matches!(data, Data::Pool(_));
-        let others: Vec<usize> = (0..lanes.len()).filter(|&k| lanes[k] && !same[k]).collect();
-        if now.any_within(&others, None, &self.scoped.types, &is_a_pool)
-            && self.compare(|left| like_lanes(before, now, lanes, false, left))? != same
+        let same = self.compare(|left| like_lanes(before, now, lanes, Counts::Bits, left))?;
+        // To the model it is a part of a pool how often the places were filled that it has lost, against INCR-41.
+        if (before.has_lost_places() || now.has_lost_places())
+            && self.compare(|left| like_lanes(before, now, lanes, Counts::BitsAndLost, left))?
+                != same
         {
-            return Err(POOLS_THAT_SHOW_THE_SAME);
+            return Err(FAULT);
         }
         Ok(same)
     }
 
     /// The time that a cell counts with that of this tick, where it goes on from what was there before, and else none
-    /// (STATE-20, STATE-22, STATE-34). It wraps around like any `Duration` (TIME-07).
+    /// (STATE-20, STATE-22). Longer than a `Duration` it does not get (TIME-49).
     fn longer(
         &self,
         (instance, id): Key,
@@ -259,8 +261,7 @@ impl Walk<'_, '_, '_> {
         };
         for lane in (0..active.len()).filter(|&lane| active[lane] && ran[lane]) {
             if goes_on(lane, before[lane]) {
-                let length = i64::try_from(length[lane]).map_err(|_| LONG)?;
-                spans[lane] = before[lane].wrapping_add(length);
+                spans[lane] = time::longer(before[lane], length[lane]);
             }
         }
         Ok(spans)
@@ -293,7 +294,7 @@ impl Walk<'_, '_, '_> {
         let before = match self.cells.partly.contains(&at) {
             true => {
                 let start = self.computed((instance, args[0]));
-                settled(self.filled_in(&before.data, start)?)
+                settled(self.filled_in(&before.data, start))
             }
             false => before.data.clone(),
         };
@@ -363,7 +364,7 @@ impl Walk<'_, '_, '_> {
         let (value, time) = (&given[0].data, floats(&given[1].data));
         let lanes = active.len();
         let (last, stood, result) = match before.as_ref().map(Data::fields) {
-            Some([last, Data::Duration(stood), result]) => {
+            Some([last, Data::ShowTime(stood), result]) => {
                 (Some(last), stood.clone(), result.clone())
             }
             _ => (None, vec![0; lanes], value.clone()),
@@ -372,8 +373,7 @@ impl Walk<'_, '_, '_> {
         let length = self.length(instance, id);
         let mut spans = vec![0; lanes];
         for lane in (0..lanes).filter(|&lane| same[lane]) {
-            let length = i64::try_from(length[lane]).map_err(|_| LONG)?;
-            spans[lane] = i64::wrapping_add(stood[lane], length);
+            spans[lane] = stood[lane] + length[lane];
         }
         let is_partly = self.cells.partly.contains(&(instance, id));
         let takes = |lane: usize| {
@@ -385,18 +385,18 @@ impl Walk<'_, '_, '_> {
         let taken = match self.is_guarded {
             true => {
                 let result = Column::new(result.clone(), ran.to_vec());
-                taken(&new, || Some(&result))?
+                taken(&new, || Some(&result))
             }
             false => None,
         };
         // What a part shows that was never finite comes from the value of now (STATE-44).
         let result = match is_partly {
-            true => self.filled_in(&result, &given[0])?,
+            true => self.filled_in(&result, &given[0]),
             false => result,
         };
         let shown = Data::select(&takes, value, &settled(result.clone()));
         let result = Data::select(&takes, taken.as_ref().unwrap_or(value), &result);
-        let fields = vec![value.clone(), Data::Duration(spans), result];
+        let fields = vec![value.clone(), Data::ShowTime(spans), result];
         Ok((shown, of_parts("Debounced", &PARTS, fields, lanes)))
     }
 
@@ -473,7 +473,7 @@ impl Walk<'_, '_, '_> {
             .flat_map(|&(lane, _, length)| vec![lane; length]);
         let of_lanes: Vec<usize> = of_lanes.collect();
         let older = match held.filter(|_| !older.is_empty()) {
-            Some(held) => self.filled_in(&held.of.pick(&older), &value.over(&of_lanes))?,
+            Some(held) => self.filled_in(&held.of.pick(&older), &value.over(&of_lanes)),
             None => value.data.pick(&[]),
         };
         let taken = match self.is_guarded {
@@ -482,7 +482,7 @@ impl Walk<'_, '_, '_> {
                 for &(lane, begin, _) in spans.iter().filter(|(_, _, length)| *length > 0) {
                     newest[lane] = Some(begin);
                 }
-                taken_beside(&value.data, &older, &newest)?
+                taken_beside(&value.data, &older, &newest)
             }
             false => value.data.clone(),
         };
@@ -539,7 +539,6 @@ impl Walk<'_, '_, '_> {
             let Some((values, held)) = held else {
                 continue;
             };
-            let length = i64::try_from(length[lane]).map_err(|_| LONG)?;
             let (of, first, count) = values.piece(lane);
             let (spans, begin, _) = held.piece(lane);
             of_each[lane] = (if is_partly { places.len() } else { first }, count);
@@ -552,12 +551,12 @@ impl Walk<'_, '_, '_> {
                     places.push(first + k);
                     of_lanes.push(lane);
                 }
-                ages[lane].push(durations(spans)[begin + k].wrapping_add(length));
+                ages[lane].push(times(spans)[begin + k] + length[lane]);
             }
         }
         let older = match held {
             Some((values, _)) if is_partly => {
-                self.filled_in(&values.of.pick(&places), &given[0].over(&of_lanes))?
+                self.filled_in(&values.of.pick(&places), &given[0].over(&of_lanes))
             }
             Some((values, _)) => Data::clone(&values.of),
             None => value.pick(&[]),
@@ -567,7 +566,7 @@ impl Walk<'_, '_, '_> {
                 let newest = of_each
                     .iter()
                     .map(|&(first, count)| (count > 0).then_some(first));
-                taken_beside(value, &older, &newest.collect::<Vec<_>>())?
+                taken_beside(value, &older, &newest.collect::<Vec<_>>())
             }
             false => value.clone(),
         };
@@ -601,7 +600,7 @@ impl Walk<'_, '_, '_> {
             self.more_elements(last + 1)?;
         }
         let values = Lists::of_lengths(lengths.iter().copied(), joined(&kept, value));
-        let ages = Lists::of_lengths(lengths, Data::Duration(spans));
+        let ages = Lists::of_lengths(lengths, Data::ShowTime(spans));
         let held = delayed([Data::List(values), Data::List(ages)], active.len());
         Ok((joined(&out, value), held))
     }
@@ -756,7 +755,7 @@ impl Walk<'_, '_, '_> {
             });
             let new = lists.of.pick(&laid);
             let taken = match held {
-                Some(held) => taken_beside(&new, &held.of, &places)?,
+                Some(held) => taken_beside(&new, &held.of, &places),
                 None => as_the_first(new),
             };
             if lies_never(&taken) {
@@ -785,8 +784,22 @@ fn count(depth: i32) -> usize {
     usize::try_from(depth).expect("the checker passes no other depth")
 }
 
+/// What a cell counts in 128 bits: where it has run before, what is later than that by this tick, and else none (STATE-34,
+/// STATE-48).
+fn on_from(
+    before: Option<&Data>,
+    (ran, active): (&[bool], &[bool]),
+    later: impl Fn(usize, i128) -> i128,
+) -> Vec<i128> {
+    let counted = |lane: usize| match before {
+        Some(before) if ran[lane] && active[lane] => later(lane, times(before)[lane]),
+        _ => 0,
+    };
+    (0..active.len()).map(counted).collect()
+}
+
 /// Which of these ages, the newest first, is nearest to so many seconds (NATIVE-06): the one of now where they are no number.
-fn nearest(ages: &[i64], seconds: f32) -> usize {
+fn nearest(ages: &[i128], seconds: f32) -> usize {
     if seconds.is_nan() || seconds == f32::NEG_INFINITY {
         return 0;
     }
@@ -830,9 +843,9 @@ fn floats(data: &Data) -> &[f32] {
     }
 }
 
-fn durations(data: &Data) -> &[i64] {
+fn times(data: &Data) -> &[i128] {
     match data {
-        Data::Duration(values) => values,
+        Data::ShowTime(values) => values,
         _ => unreachable!("its cell holds times"),
     }
 }

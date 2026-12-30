@@ -132,7 +132,7 @@ Ein `when` ist der Dann-Zweig; seine Bedingung liegt davor ([[EFFECT-18]]):
 [(1, '/a#0'), (1, '/a/then#0')]
 ```
 
-Der Name eines Operators, der nicht am Kopf eines Aufrufs steht, zählt wie ein Aufruf ([[RAND-11]]). Eine andere Definition als ein `defop` oder eine Island kommt in keinem Weg vor: N46 nennt nur diese beiden, und in jeder anderen ist `random` der Fehler `E-FREI-01`, in der Methode einer `instance` ([[PURE-22]], [[RAND-07]]) wie am `:default` eines Controls.
+Der Name eines Operators, der nicht am Kopf eines Aufrufs steht, zählt wie ein Aufruf ([[RAND-11]]). Eine andere Definition als ein `defop` oder eine Island kommt in keinem Weg vor: N46 nennt nur diese beiden, und in jeder anderen ist `random` der Fehler `E-FREI-01`, in der Methode einer `instance` ([[PURE-22]], [[RAND-07]]) wie am `:default` eines Controls. Der `fn` in einem `Clip` einer `Timeline` ist keine Ausnahme davon: Er rechnet bei der Form, die seine Spur liest, und deren Aufrufstelle steht davor ([[LINE-55]]).
 
 Das gilt auch, wo ein Operator sich selbst so aufruft; die Aufrufstelle des zweiten Aufrufs von `f` ist hier die des Namens `f` an `g`:
 
@@ -150,10 +150,11 @@ Der Prüfer rechnet für jede Stelle, wie sie geschrieben steht, ihren Text (`si
 import functools
 
 
-def labels_of(path, facts):
-    """The names of the let bindings and the branches on the way to this written place, from outside in."""
-    node, out = facts.top[path[0]], ()
-    for i, k in enumerate(path[1:], 1):
+def labels_of(path, facts, start):
+    """The names of the let bindings and the branches on the way to this written place, from outside in; from a form on
+    the top level, or from the one the first start steps lead to."""
+    node, out = tree_at(facts, path[:start]), ()
+    for i, k in enumerate(path[start:], start):
         head = built_in(node, facts)
         if head == 'let' and k == 1 and let_parts(node) is not None and path[i + 1] % 2:     # a place in the bindings lies deeper
             name = node.items[1].items[path[i + 1] - 1]
@@ -165,6 +166,9 @@ def labels_of(path, facts):
             out += ('case:' + case_of(node.items[k].items[0]),)
         node = node.items[k]
     return out
+
+
+TRACKS = []               # the heads of the forms beside which something stands (chapter 95)
 
 
 def frame_of(top, facts):
@@ -182,11 +186,17 @@ def sites_in(trees):
     facts = gather(trees)
     kinds = {node.path: SITES[built_in(node, facts)] for node in calls_of(facts, lambda head: head in SITES)}
     kinds.update({call.path: ('op', defop.items[1].text) for call, defop in calls_and_names(facts)})    # a bare name is the call of the fn it stands for (RAND-11)
+    kinds.update({node.path: 'track' for node in facts.notes.get('timeline-reads', []) if node.items[0].text in TRACKS})    # chapter 95
     counted, out = {}, {}
-    for path in sorted(kinds):
-        frame = frame_of(facts.top[path[0]], facts)
+    for path in sorted(kinds, key=lambda path: (len(ways_beside(path, facts.top)), path)):       # a form before what stands beside it
+        beside = ways_beside(path, facts.top)
+        if beside:
+            reader = path[:beside[-1] - 1]
+            frame = f'{out[reader]}/{tree_at(facts, reader).items[path[beside[-1] - 1] - 1].step}' if reader in out else None
+        else:
+            frame = frame_of(facts.top[path[0]], facts)
         if frame is not None:
-            labels = labels_of(path, facts)
+            labels = labels_of(path, facts, beside[-1] if beside else 1)
             n = counted[(frame, labels, kinds[path])] = counted.get((frame, labels, kinds[path]), -1) + 1
             out[path] = frame + ''.join('/' + x for x in labels) + f'#{n}'
     return out
@@ -206,7 +216,7 @@ def call_site(node, env):
 def site_texts(text):
     """The call sites a program writes: (line, text), in the order of the text; for the examples."""
     trees = read(text)
-    lines = {n.path: n.line for t in trees for n in inside(t)}
+    lines = {n.path: n.line for t in gather(trees).top for n in inside(t)}
     return [(lines[path], site) for path, site in sites_in(trees).items()]
 
 
