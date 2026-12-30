@@ -13,15 +13,21 @@ use crate::scope::CORE_FORMS;
 
 /// Writes a gesture into a text.
 pub(super) fn written(text: &str, gesture: &Gesture) -> Result<Change, Refusal> {
+    let tree = alone(text)?;
+    let meanings = Meanings::of(&tree);
+    let mut draft = Draft::new(text, &meanings);
+    draft.gesture(gesture)?;
+    draft.change()
+}
+
+/// Reads a text that is one module in one version.
+pub(super) fn alone(text: &str) -> Result<Tree<'_>, Refusal> {
     let tree = read::read(text).map_err(|_| Refusal::Unread)?;
     let several = |line: &str| line.trim_start().starts_with(";; ===");
     if !block::separators(text).is_empty() || text.lines().any(several) {
         return Err(Refusal::Several);
     }
-    let meanings = Meanings::of(&tree);
-    let mut draft = Draft::new(text, &meanings);
-    draft.gesture(gesture)?;
-    draft.change()
+    Ok(tree)
 }
 
 /// The one expression of a text that a gesture brings along.
@@ -153,7 +159,7 @@ impl Draft<'_, '_> {
     }
 
     /// The expression at a place; at the name of a binding its value.
-    fn expression(&self, place: &Place) -> Result<usize, Refusal> {
+    pub(super) fn expression(&self, place: &Place) -> Result<usize, Refusal> {
         let node = self.node(place)?;
         if let Some((form, number)) = self.binding_of(node) {
             return Ok(self.pairs(form)[number].1);
@@ -465,7 +471,7 @@ impl Draft<'_, '_> {
     }
 
     /// Where a new node goes: into this `let`, or into the body in which this expression stands.
-    fn home_at(&self, at: &Place) -> Result<Home, Refusal> {
+    pub(super) fn home_at(&self, at: &Place) -> Result<Home, Refusal> {
         let form = self.node(at)?;
         if self.meanings.is_a_let(form) {
             return Ok(Home::Let { form, binding: 0 });
@@ -476,7 +482,7 @@ impl Draft<'_, '_> {
     }
 
     /// The last expression of a body.
-    fn in_the_body_of(&self, home: Home) -> Result<usize, Refusal> {
+    pub(super) fn in_the_body_of(&self, home: Home) -> Result<usize, Refusal> {
         match home {
             Home::Let { form, .. } => self
                 .tree
@@ -545,6 +551,10 @@ impl Draft<'_, '_> {
                     .get(number)
                     .copied()
                     .filter(|&child| number > 0 && self.meanings.is_an_expression(child));
+                // A `sequence` can have a value, and its steps have a place only in it.
+                if kept.is_some_and(|child| self.is_a_step(child)) {
+                    return Err(Refusal::Effect);
+                }
                 Some(kept.ok_or(Refusal::Place)?)
             }
         };
@@ -588,7 +598,7 @@ impl Draft<'_, '_> {
     }
 
     /// Whether an expression is a step of a `sequence`, which can stand nowhere else.
-    fn is_a_step(&self, node: usize) -> bool {
+    pub(super) fn is_a_step(&self, node: usize) -> bool {
         let waits = self.meanings.form(node);
         if let Some("wait" | "wait-for" | "stay" | "repeat" | "together") = waits {
             return true;
@@ -604,7 +614,7 @@ impl Draft<'_, '_> {
     }
 
     /// Whether a step of a `sequence` stands there, also in a branch or a body with steps (STEP-05).
-    fn gives_a_step(&self, mut node: usize) -> bool {
+    pub(super) fn gives_a_step(&self, mut node: usize) -> bool {
         loop {
             if self.binding_of(node).is_some() {
                 return false;
@@ -1369,6 +1379,15 @@ impl Draft<'_, '_> {
     // The top level.
 
     fn declare(&mut self, text: &str) -> Result<(), Refusal> {
+        self.declares(text, |own| Piece::new(&text[own]))
+    }
+
+    /// Puts forms on the top level, whose words `piece` gives for the bytes of them.
+    pub(super) fn declares(
+        &mut self,
+        text: &str,
+        piece: impl FnOnce(Range<usize>) -> Piece,
+    ) -> Result<(), Refusal> {
         let wrong = || Refusal::Text(text.to_string());
         let new = read::read(text).map_err(|_| wrong())?;
         let meanings = Meanings::of(&new);
@@ -1394,7 +1413,7 @@ impl Draft<'_, '_> {
             }
         }
         let own = new.nodes()[first].range().start..new.nodes()[last].range().end;
-        let own = Piece::new(&text[own]);
+        let own = piece(own);
         let head = new.head(first);
         let alike = tops.iter().rfind(|&&top| self.tree.head(top) == head);
         let defines = head.is_some_and(|head| head.starts_with("def"));

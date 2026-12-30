@@ -15,8 +15,8 @@ use crate::op::Op;
 use crate::read::{self, Tree};
 use crate::{Finding, Named, Program, named};
 
-/// The forms of which no name says who would miss them.
-const STAY: [&str; 3] = ["module", "use", "instance"];
+/// The forms of which no name says who would miss them, and of which nobody needs another one of the same words.
+pub(super) const STAY: [&str; 3] = ["module", "use", "instance"];
 
 /// The one of which only the checker says it.
 const DERIVE: &str = "derive";
@@ -84,7 +84,7 @@ pub fn without(text: &str, forms: &[Range<usize>]) -> Result<Change, Refusal> {
         }
     }
     // An error that stands there, a hole or what the engine does not know can hide one.
-    let is_sure = |of: &Named| !of.is_open && of.errors().next().is_none();
+    let is_sure = |of: &Named| of.open.is_none() && of.errors().next().is_none();
     if !before.as_ref().is_some_and(is_sure) || !after.as_ref().is_some_and(is_sure) {
         if heads.contains(&DERIVE) {
             return Err(Refusal::Stays(DERIVE.to_string()));
