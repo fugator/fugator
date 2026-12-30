@@ -1,4 +1,4 @@
-# Scratch, never to be merged: the tests of the GPU on Windows, for #1288.
+# Scratch, never to be merged: the tests of the GPU on Windows, for #1311.
 name: gpu-probe
 on:
   push:
@@ -16,7 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: 0bc083acf2584c897acc93edc6bc7d3c3ba0d725
+          ref: af6a449ddea941325b9afd4fa13cab7779c18e03
           path: branch
       - run: cd branch/engine && rustup toolchain install
       - run: cd branch/engine/gpu && cargo test --release --locked --no-fail-fast
