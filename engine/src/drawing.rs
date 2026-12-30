@@ -9,7 +9,7 @@ use crate::Texels;
 use crate::draw::Drawn;
 use crate::kernel::{Kernel, Kind, Outside, Raster, Slice};
 
-pub use crate::draw::{Are, FOR_THE_DEVICE, MOST_ENTRIES, OF_A_TRIANGLE, Sheet, TILE};
+pub use crate::draw::{Are, FOR_THE_DEVICE, HOLDS_BEFORE, MOST_ENTRIES, OF_A_TRIANGLE, Sheet, TILE};
 
 /// So many steps for the values of texels the CPU makes in about a second, and no longer than that it draws in a tick in the
 /// place of a device ([`Drawing::is_light`]).

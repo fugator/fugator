@@ -274,6 +274,8 @@ pub(super) struct Builder<'w, 't, 'a, 'r> {
     pub(super) made: u64,
     pub(super) outside: Vec<Scalar>,
     pub(super) rasters: Vec<Raster>,
+    /// Those that are the parts of one image each.
+    pub(super) wholes: Vec<Range<usize>>,
     pub(super) images: Vec<Image>,
     /// What it reads in the place of rasters, as some of their texels were not finite.
     pub(super) in_place: Vec<InPlace>,
@@ -488,6 +490,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             made: 0,
             outside: Vec::new(),
             rasters: Vec::new(),
+            wholes: Vec::new(),
             images: Vec::new(),
             in_place: Vec::new(),
             names: BTreeMap::new(),
@@ -611,7 +614,10 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             step.renumber(&place);
             steps.push(step);
         }
-        let mut kernel = Kernel { steps };
+        let mut kernel = Kernel {
+            steps,
+            wholes: self.wholes,
+        };
         let (mut readers, mut missing) = (self.readers, self.missing);
         if !readers.is_empty() || !missing.is_empty() || !self.seen.is_empty() {
             let always = kernel.always_needed(&self.outside);

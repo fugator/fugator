@@ -1,5 +1,5 @@
-//! A picture that came from a file or a camera on its way to the card: a channel of it goes up as it came, in binary16, and
-//! a shader makes the words of it that a kernel reads.
+//! A picture that came from a file or a camera on its way to the card: its channels go up as they came, in binary16, and a
+//! shader makes the words of them that a kernel reads.
 
 use std::sync::Arc;
 
@@ -40,15 +40,22 @@ fn unpack(@builtin(global_invocation_id) at: vec3u, @builtin(num_workgroups) gro
 }
 ";
 
-/// The words of these numbers, on the card.
-pub(crate) fn unpacked(card: &Arc<Card>, numbers: &[u16]) -> Result<Words, Error> {
+/// The words of these channels, all of them as long as the first one, on the card. They lie there one after the other, and
+/// each begins so many words behind the one before.
+pub(crate) fn unpacked(card: &Arc<Card>, channels: &[&[u16]]) -> Result<(Words, usize), Error> {
     let device = &card.device;
     // They come two by two.
-    let pairs = numbers.len().div_ceil(2);
+    let of_each = channels[0].len().div_ceil(2);
+    let pairs = channels.len() * of_each;
     let bytes = 8 * pairs as u64;
+    if card.is_too_large(bytes) {
+        return Err(Error::TooLarge);
+    }
     let (across, down) = groups(device, pairs.div_ceil(WORKGROUP)).ok_or(Error::TooLarge)?;
     let halves = card.lend_to_fill(BufferUsages::STORAGE | BufferUsages::COPY_DST, bytes / 2)?;
-    card.write_halves(&halves, numbers);
+    for (k, numbers) in channels.iter().enumerate() {
+        card.write_halves(&halves, k * of_each, numbers);
+    }
     let words = card.lend(BufferUsages::STORAGE | BufferUsages::COPY_SRC, bytes)?;
     let pipeline = card.unpacks(compiled);
     let entries = [(&halves, bytes / 2), (&words, bytes)];
@@ -72,7 +79,7 @@ pub(crate) fn unpacked(card: &Arc<Card>, numbers: &[u16]) -> Result<Words, Error
         pass.dispatch_workgroups(across, down, 1);
     })?;
     card.is_filled(halves.size())?;
-    Ok(Words { there: words, said })
+    Ok((Words { there: words, said }, 2 * of_each))
 }
 
 fn compiled(device: &wgpu::Device) -> wgpu::ComputePipeline {

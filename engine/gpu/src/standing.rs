@@ -203,14 +203,20 @@ mod tests {
     use super::{LONG, MOST_KEPT};
     use crate::gpu::{Gpu, Then, finds_no_memory};
 
-    /// A program that knows these rasters, each of a mebibyte.
+    /// A program that knows these rasters, each of a mebibyte. Each texel of a kernel chooses between them, so that they have
+    /// to lie in one buffer.
     fn over(kernels: &[&[&str]]) -> String {
         let kernels = kernels.iter().map(|rasters| {
-            let reads = rasters.iter().map(|raster| {
-                format!(" (texel {raster} (ivec2 (* 9 p.px.x) (+ t (* 9 p.px.y))) :edge :wrap)")
+            let (first, count) = (rasters[0], rasters.len());
+            let reads = (0..count).map(|k| {
+                format!(
+                    " (texel (or-else (at all (mod (+ {k} p.px.x) {count})) {first})
+                        (ivec2 (* 9 p.px.x) (+ t (* 9 p.px.y))) :edge :wrap)"
+                )
             });
             let reads: String = reads.collect();
-            format!(" (generate (pixels 16 8) (fn [p] (+ 0.25{reads})))")
+            let all = rasters.join(" ");
+            format!(" (let [all [{all}]] (generate (pixels 16 8) (fn [p] (+ 0.25{reads}))))")
         });
         let kernels: String = kernels.collect();
         let stand = "abcd".chars().zip(1..).map(|(name, k)| {
@@ -254,8 +260,8 @@ mod tests {
             let asked = Rc::clone(&kernels);
             let forgets = move |gpu: &mut Gpu, kept| {
                 asked.set(asked.get() + 1);
-                // The first tick makes the rasters.
-                if asked.get() <= 4 {
+                // The first two ticks make the rasters.
+                if asked.get() <= 5 {
                     return Some(kept);
                 }
                 finds_no_memory(gpu);
@@ -264,7 +270,7 @@ mod tests {
             let ticks = Recording::ticks(12);
             let given = run_on(&program(&text), &ticks, &mut Then(gpu.unwrap(), forgets));
             assert_eq!(given, run(&program(&text), &ticks));
-            assert_eq!(kernels.get(), 4 + 11);
+            assert_eq!(kernels.get(), 5 + 10);
         }
     }
 

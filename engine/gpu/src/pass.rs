@@ -1,6 +1,7 @@
 //! One pass of the card: a shader that computes something for every lane, what it is given, and where its results go.
 
 use std::any::Any;
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -12,15 +13,19 @@ use crate::came;
 use crate::card::{Card, Lent, OnTheCard, ROOM, Words, lanes_of, texels_of};
 use crate::gpu::{Error, slice};
 use crate::lanes::{Kind, Lanes};
+use crate::own::{Lying, memory};
 use crate::standing::{Filling, Lies};
+use crate::wgsl::Shader;
 
 /// What one pass computes.
 pub(crate) struct Pass<'a> {
-    pub(crate) shader: String,
+    pub(crate) shader: Shader,
     /// The first words that the shader is given, of which the first two are 0.
     pub(crate) given: &'a [u32],
     /// The rasters among the words behind them, each with the first word where it goes.
     pub(crate) rasters: &'a [(Slice<'a>, usize)],
+    /// What each buffer that the shader has of its own for rasters stands for: these words, or else what it is given.
+    pub(crate) own: &'a [Option<Lying>],
     /// How many workgroups compute it.
     pub(crate) groups: usize,
     pub(crate) lanes: usize,
@@ -37,11 +42,18 @@ pub(crate) struct Pass<'a> {
 
 /// One of several shaders that work on the same words.
 pub(crate) struct Stage {
-    pub(crate) shader: String,
+    pub(crate) shader: Shader,
     /// What it is given alone, two 0 first, and none where that is what all of them are given.
     pub(crate) given: Option<Vec<u32>>,
     pub(crate) lanes: usize,
 }
+
+/// How many buffers each shader has: what it is given, what it gives, and what it says for all lanes together. Behind them come
+/// its own for rasters.
+pub(crate) const OF_EACH: usize = 3;
+
+/// A buffer, and of it so many bytes from this one on.
+type Part<'a> = (&'a wgpu::Buffer, u64, u64);
 
 /// How many lanes of such a shader make a workgroup.
 pub(crate) const OF_A_STAGE: usize = 64;
@@ -50,8 +62,9 @@ pub(crate) const OF_A_STAGE: usize = 64;
 struct Filled<'a> {
     there: Arc<Lent>,
     bytes: u64,
-    /// The first words, and what else the CPU sends that does not go into the large buffer itself.
-    head: Lent,
+    /// The first words, and what else the CPU sends that does not go into the large buffer itself; none where that has no more
+    /// than the first words.
+    head: Option<Lent>,
     /// Where that goes, and what comes from other buffers: from which word on, to which one, and how many.
     own: Vec<[usize; 3]>,
     copies: Vec<(&'a wgpu::Buffer, [usize; 3])>,
@@ -64,8 +77,11 @@ struct Filled<'a> {
 impl Card {
     /// Lets the device copy it before a pass reads it. From then on another pass can find it again.
     fn copy(&self, filled: &mut Filled<'_>, work: &mut wgpu::CommandEncoder) {
-        let own = filled.own.iter().map(|&words| (&*filled.head, words));
-        for (of, words) in own.chain(filled.copies.iter().copied()) {
+        let head = filled.head.iter().flat_map(|head| {
+            let own = filled.own.iter();
+            own.map(|&words| (&**head, words))
+        });
+        for (of, words) in head.chain(filled.copies.iter().copied()) {
             let [from, to, bytes] = words.map(|words| 4 * words as u64);
             work.copy_buffer_to_buffer(of, from, &filled.there, to, bytes);
         }
@@ -94,16 +110,24 @@ impl Card {
         let groups = groups(&self.device, pass.groups).filter(|_| !self.is_too_large(bytes));
         let (across, down) = groups.ok_or(Error::TooLarge)?;
         let mut given = self.filled(pass.given, pass.rasters)?;
+        let own = pass.own.iter().map(|of| match of {
+            Some(Lying { words, end }) => Ok(Some((words.buffer()?, 0, 4 * *end as u64))),
+            None => Ok(None),
+        });
+        let own = own.collect::<Result<Vec<_>, _>>()?;
         let result = self.lend(BufferUsages::STORAGE | BufferUsages::COPY_SRC, bytes)?;
         let pipeline = self.pipeline(&pass.shader);
         let said = self.add_a_pass(pass.together, |work, said| {
             self.copy(&mut given, work);
             // The shader counts its lanes by how much it gets.
-            let group = self.bound([
-                (&given.there, 0, given.bytes),
+            let there: Part<'_> = (&given.there, 0, given.bytes);
+            let first = [
+                there,
                 (&result, 0, bytes),
                 (said, 0, 4 * pass.together as u64),
-            ]);
+            ];
+            let own = own.iter().map(|of| of.unwrap_or(there));
+            let group = self.bound(&first.into_iter().chain(own).collect::<Vec<_>>());
             let mut pass = work.begin_compute_pass(&Default::default());
             pass.set_pipeline(&pipeline);
             pass.set_bind_group(0, &group, &[]);
@@ -148,7 +172,21 @@ impl Card {
         if self.is_too_large(bytes) {
             return Err(Error::TooLarge);
         }
+        let usage = BufferUsages::STORAGE | BufferUsages::COPY_DST;
         // Of a raster that no step reads nothing comes.
+        if rasters.iter().all(|(of, _)| of.is_empty()) {
+            let there = self.lend_to_fill(usage, bytes)?;
+            self.write_words(&there, given);
+            return Ok(Filled {
+                filled: there.size(),
+                there: Arc::new(there),
+                bytes,
+                head: None,
+                own: Vec::new(),
+                copies: Vec::new(),
+                filling: None,
+            });
+        }
         let of_some = rasters.iter().filter(|(of, _)| !of.is_empty());
         let (mut sent, mut lies, mut from) = (Vec::new(), Vec::new(), Vec::new());
         for &(of, first) in of_some {
@@ -178,7 +216,6 @@ impl Card {
         };
         // The queue fills it before the work that waits begins. That may read one that stays.
         let is_sent = !stays && !sent.is_empty();
-        let usage = BufferUsages::STORAGE | BufferUsages::COPY_DST;
         let (there, before) = match known {
             Some(Filling {
                 there: Some(there),
@@ -205,8 +242,8 @@ impl Card {
                 words += of.len();
             }
         }
-        let head = BufferUsages::COPY_SRC | BufferUsages::COPY_DST;
-        let head = self.lend_to_fill(head, 4 * words as u64)?;
+        let to_copy = BufferUsages::COPY_SRC | BufferUsages::COPY_DST;
+        let head = self.lend_to_fill(to_copy, 4 * words as u64)?;
         self.write_words(&head, given);
         for (k, &(of, first)) in sent.iter().enumerate() {
             match own.get(1 + k) {
@@ -228,7 +265,7 @@ impl Card {
         Ok(Filled {
             there,
             bytes,
-            head,
+            head: Some(head),
             own,
             copies,
             filled,
@@ -236,20 +273,21 @@ impl Card {
         })
     }
 
-    /// The buffers of a shader in their order, of each so many bytes from this one on.
-    fn bound(&self, buffers: [(&wgpu::Buffer, u64, u64); 3]) -> wgpu::BindGroup {
-        let entries = [0, 1, 2].map(|k| wgpu::BindGroupEntry {
-            binding: k as u32,
+    /// The buffers of a shader in their order: first those that each has ([`OF_EACH`]).
+    fn bound(&self, buffers: &[Part<'_>]) -> wgpu::BindGroup {
+        let entries = (0..).zip(buffers);
+        let entries = entries.map(|(binding, &(buffer, offset, bytes))| wgpu::BindGroupEntry {
+            binding,
             resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                buffer: buffers[k].0,
-                offset: buffers[k].1,
-                size: wgpu::BufferSize::new(buffers[k].2),
+                buffer,
+                offset,
+                size: wgpu::BufferSize::new(bytes),
             }),
         });
         self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("kernel"),
-            layout: &self.layout,
-            entries: &entries,
+            layout: &self.layouts[buffers.len() - OF_EACH],
+            entries: &entries.collect::<Vec<_>>(),
         })
     }
 
@@ -308,7 +346,7 @@ impl Card {
                     Some((begin, bytes)) => (&*own, *begin, *bytes),
                     None => (&**given.there, 0, given.bytes),
                 };
-                let group = self.bound([given, (&result, 0, bytes), (said, 0, 4 * SAYS as u64)]);
+                let group = self.bound(&[given, (&result, 0, bytes), (said, 0, 4 * SAYS as u64)]);
                 pass.set_pipeline(pipeline);
                 pass.set_bind_group(0, &group, &[]);
                 pass.dispatch_workgroups(across, down, 1);
@@ -321,32 +359,48 @@ impl Card {
         }))
     }
 
-    /// The texels of those rasters that lie on another device or have come from outside, each with its place among these.
-    pub(crate) fn brought(
+    /// Those of these texels that lie on another device or have come from outside, each with its place among them.
+    pub(crate) fn brought<'r>(
         self: &Arc<Card>,
-        rasters: &[(Slice<'_>, usize)],
-    ) -> Result<Vec<(usize, Computed)>, Refusal> {
+        rasters: impl Iterator<Item = Slice<'r>>,
+    ) -> Result<Vec<(usize, Rc<Computed>)>, Refusal> {
+        let away = rasters.enumerate().filter_map(|(place, of)| match of {
+            Slice::There(there) => Some((place, memory(of), there)),
+            _ => None,
+        });
+        let away: Vec<_> = away.collect();
+        let channels = away.iter().map(|(.., of)| of.as_any().downcast_ref());
+        let channels: Vec<Option<&Channel>> = channels.collect();
         let mut brought = Vec::new();
-        for (place, (of, _)) in rasters.iter().enumerate() {
-            let Slice::There(of) = of else {
-                continue;
-            };
-            let known = of.as_any().downcast_ref::<OnTheCard>();
-            if known.is_some_and(|known| known.is_on(self)) {
+        let mut known = HashMap::new();
+        for (k, (place, memory, of)) in away.iter().enumerate() {
+            let lies = of.as_any().downcast_ref::<OnTheCard>();
+            if lies.is_some_and(|lies| lies.is_on(self)) {
                 continue;
             }
-            let texels = match of.as_any().downcast_ref::<Channel>() {
-                Some(channel) => Computed::There(Rc::new(self.of_a_picture(channel)?)),
-                None => Computed::Here(of.read().map_err(Refusal::Lost)?),
+            // One that is there twice comes once.
+            let texels = match (known.get(memory), channels[k]) {
+                (Some(texels), _) => Rc::clone(texels),
+                (None, Some(channel)) => {
+                    let others = channels[k..].iter().copied().flatten();
+                    let there = self.of_a_picture(channel, others)?;
+                    Rc::new(Computed::There(Rc::new(there)))
+                }
+                (None, None) => Rc::new(Computed::Here(of.read().map_err(Refusal::Lost)?)),
             };
-            brought.push((place, texels));
+            known.insert(*memory, Rc::clone(&texels));
+            brought.push((*place, texels));
         }
         Ok(brought)
     }
 
-    /// A channel of a picture that came from outside, on this card. It goes there once, as it came, for all kernels that
-    /// read it.
-    fn of_a_picture(self: &Arc<Card>, channel: &Channel) -> Result<OnTheCard, Refusal> {
+    /// A channel of a picture that came from outside, on this card. It goes there once, as it came, for all kernels that read
+    /// it, and together with those of these others that belong to the same picture.
+    fn of_a_picture<'r>(
+        self: &Arc<Card>,
+        channel: &'r Channel,
+        others: impl Iterator<Item = &'r Channel>,
+    ) -> Result<OnTheCard, Refusal> {
         let is_there = |kept: &Rc<Words>| kept.is_on(self) && !kept.are_gone();
         if let Some((picture, number)) = channel.packed() {
             let kept = channel.all_kept();
@@ -358,38 +412,66 @@ impl Card {
             match made {
                 Ok(made) => {
                     channel.keep_all(Rc::clone(&made) as Rc<dyn Any>);
-                    return Ok(self.of_a_channel(made, number, channel.len()));
+                    return Ok(self.of_a_channel(made, number * channel.len(), channel.len()));
                 }
                 // Then the CPU unpacks it.
                 Err(Error::TooLarge) => {}
                 Err(error) => return Err(refused(error)),
             }
         }
-        let kept = channel
-            .kept()
-            .and_then(|kept| kept.downcast::<Words>().ok());
-        let result = match kept.filter(is_there) {
-            Some(kept) => kept,
-            None => {
-                let made = self.ask(|| came::unpacked(self, channel.halves()));
-                let made = Rc::new(made.map_err(refused)?);
-                channel.keep(Rc::clone(&made) as Rc<dyn Any>);
-                made
-            }
+        let kept = |channel: &Channel| {
+            let kept = channel.kept()?.downcast::<Came>().ok()?;
+            is_there(&kept.words).then_some(kept)
         };
-        Ok(self.of_a_channel(result, 0, channel.len()))
+        if let Some(came) = kept(channel) {
+            return Ok(self.of_a_channel(Rc::clone(&came.words), came.first, channel.len()));
+        }
+        let mut these = vec![channel];
+        for other in others {
+            let is_new = || !these.iter().any(|&one| std::ptr::eq(one, other));
+            if other.is_beside(channel) && kept(other).is_none() && is_new() {
+                these.push(other);
+            }
+        }
+        let unpacked = |these: &[&Channel]| {
+            let halves = these.iter().map(|of| of.halves()).collect::<Vec<_>>();
+            self.ask(|| came::unpacked(self, &halves))
+        };
+        let made = match unpacked(&these) {
+            // Then each comes alone.
+            Err(Error::TooLarge) if these.len() > 1 => {
+                these.truncate(1);
+                unpacked(&these)
+            }
+            made => made,
+        };
+        let (words, of_each) = made.map_err(refused)?;
+        let words = Rc::new(words);
+        for (k, channel) in these.iter().enumerate() {
+            channel.keep(Rc::new(Came {
+                words: Rc::clone(&words),
+                first: k * of_each,
+            }));
+        }
+        Ok(self.of_a_channel(words, 0, channel.len()))
     }
 
-    /// The channel of this number among those that lie there one after the other, each of so many texels.
-    fn of_a_channel(self: &Arc<Card>, result: Rc<Words>, number: usize, len: usize) -> OnTheCard {
+    /// The channel that begins with this word and has so many texels.
+    fn of_a_channel(self: &Arc<Card>, result: Rc<Words>, first: usize, len: usize) -> OnTheCard {
         OnTheCard {
             card: Arc::clone(self),
             result,
-            first: number * len,
+            first,
             len,
             kind: Kind::Float,
         }
     }
+}
+
+/// What a channel of a picture keeps: the words in which it lies, and the first one.
+struct Came {
+    words: Rc<Words>,
+    first: usize,
 }
 
 /// Why a kernel is not computed.

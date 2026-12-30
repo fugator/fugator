@@ -10,7 +10,8 @@ use fugator::{Head, Op};
 use crate::kernel::{self, Gives, Kernel, What};
 use crate::lanes::Kind;
 use crate::near;
-use crate::pass::OF_A_STAGE;
+use crate::own::{self, Own};
+use crate::pass::{OF_A_STAGE, OF_EACH};
 use crate::watch::Watch;
 
 /// How many lanes one workgroup computes; the largest number every device allows by default.
@@ -19,6 +20,20 @@ pub(crate) const WORKGROUP: usize = 256;
 /// The largest side of a raster in which the shader computes the middle of every texel as the CPU
 /// does: it divides `2 * texel + 1` by `2 * side`, and a `Float` holds both exactly.
 pub(crate) const LARGEST_SIDE: u32 = 1 << 23;
+
+/// The text of a shader, and how many buffers it has of its own for rasters.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct Shader {
+    pub(crate) text: String,
+    pub(crate) own: usize,
+}
+
+/// One that has none.
+impl From<String> for Shader {
+    fn from(text: String) -> Shader {
+        Shader { text, own: 0 }
+    }
+}
 
 /// The name of the value of a step.
 pub(crate) fn name(step: usize) -> String {
@@ -62,7 +77,7 @@ pub(crate) fn place(field: Field, direction: usize) -> (What, Kind) {
 }
 
 /// The table of the rasters of a kernel: for each of them where its texels begin among the words that
-/// are given, and its three sides.
+/// are given or in its buffer ([`Own`]), and its three sides.
 pub(crate) const IN_THE_TABLE: usize = 4;
 
 fn in_the_table(raster: usize, chosen: Option<Chosen>, word: usize) -> String {
@@ -82,13 +97,14 @@ pub(crate) fn side(raster: usize, chosen: Option<Chosen>, direction: usize) -> S
 }
 
 /// The word of the texel in a raster of the size that is computed, at the place of the lane.
-pub(crate) fn texel_of_the_lane(raster: usize) -> String {
-    format!("given[{} + lane]", in_the_table(raster, None, 0))
+pub(crate) fn texel_of_the_lane(raster: usize, own: &Own) -> String {
+    let begins = in_the_table(raster, None, 0);
+    format!("{}[{begins} + lane]", own.buffer(raster))
 }
 
 /// The word of a texel that is read at a place (RASTER-42 to RASTER-46). 0 is the neutral value of
 /// every type of a texel; it comes from the buffer, as every other zero does ([`shader`]).
-pub(crate) fn read(read: &Read, is_whole: impl Fn(usize) -> bool) -> String {
+pub(crate) fn read(read: &Read, own: &Own, is_whole: impl Fn(usize) -> bool) -> String {
     let mut at = Vec::new();
     let mut inside = Vec::new();
     for (direction, &(step, next)) in read.at.iter().enumerate() {
@@ -118,9 +134,16 @@ pub(crate) fn read(read: &Read, is_whole: impl Fn(usize) -> bool) -> String {
         let side = in_the_table(read.raster, read.chosen, 1 + direction);
         step += &format!("{side} * ");
     }
+    let buffer = match read.chosen {
+        None => own.buffer(read.raster),
+        Some(_) => "given".to_string(),
+    };
     match read.edge {
-        Edge::Zero => format!("select(nothing, given[{texel}], {})", inside.join(" && ")),
-        _ => format!("given[{texel}]"),
+        Edge::Zero => format!(
+            "select(nothing, {buffer}[{texel}], {})",
+            inside.join(" && ")
+        ),
+        _ => format!("{buffer}[{texel}]"),
     }
 }
 
@@ -350,6 +373,16 @@ fn half(x: f32) -> f32 {
 }
 ";
 
+/// So many buffers of a shader for rasters, behind those that each has ([`BUFFERS`]).
+pub(crate) fn buffers_for_rasters(own: usize) -> String {
+    let buffer = |place| {
+        let name = own::name(place);
+        let binding = OF_EACH + place;
+        format!("@group(0) @binding({binding}) var<storage, read> {name}: array<u32>;\n")
+    };
+    (0..own).map(buffer).collect()
+}
+
 /// The buffers of every shader, and how a step is kept as it stands: see [`shader`].
 pub(crate) const BUFFERS: &str = "@group(0) @binding(0) var<storage, read> given: array<u32>;
 @group(0) @binding(1) var<storage, read_write> result: array<u32>;
@@ -375,11 +408,13 @@ fn quotient(a: i32, b: i32) -> i32 { return select(a / b, 0, b == 0); }
 
 /// The shader that draws a [`fugator::drawing::Sheet`] onto the fields of this drawing. Its results are the parts of all
 /// fields, of the first part those of all texels, and so on, and then a depth where the target has some. The kernel of
-/// `:fragment` gives the value of a shape in a texel, where there is one ([`Kernel::of_a_fragment`]).
+/// `:fragment` gives the value of a shape in a texel, where there is one ([`Kernel::of_a_fragment`]). It has so many buffers of
+/// its own for rasters: the first two for what the target holds before and for the last picture.
 pub(crate) fn drawing(
     drawing: &Drawing<'_>,
     fragment: Option<(&Kernel, &[Option<Takes>])>,
-) -> String {
+    own: usize,
+) -> Shader {
     let exact = [include_str!("steps.wgsl"), include_str!("exact.wgsl")].concat();
     let shader = include_str!("draw.wgsl");
     let fields = &drawing.fields[..];
@@ -403,8 +438,9 @@ pub(crate) fn drawing(
     let all = (1 << probes) - 1;
     let [some_numbers, some_lasts] = [numbers, lasts].map(|many| many.max(1));
     let of_the_target = of_the_target(&places);
-    format!(
-        "{BUFFERS}
+    let buffers = buffers_for_rasters(own);
+    let text = format!(
+        "{BUFFERS}{buffers}
 var<private> values: u32;
 var<private> rasters: u32;
 const TILE = {TILE}u;
@@ -421,12 +457,13 @@ const NUMBERS = {numbers}u;
 const SOME_NUMBERS = {some_numbers}u;
 const SOME_LASTS = {some_lasts}u;
 {HALF}{exact}{shader}{of_the_target}{value}"
-    )
+    );
+    Shader { text, own }
 }
 
 /// One of the shaders that make the parts of triangles and the lists of the tiles from the corners of these ([`crate::corners`]):
 /// that function of `corners.wgsl` or `order.wgsl`, which gets the number of its lane.
-pub(crate) fn stage(name: &str) -> String {
+pub(crate) fn stage(name: &str) -> Shader {
     let text = match name {
         "look" | "spread" => [include_str!("steps.wgsl"), include_str!("corners.wgsl")].concat(),
         _ => include_str!("order.wgsl").to_string(),
@@ -448,6 +485,7 @@ fn compute(
 }}
 "
     )
+    .into()
 }
 
 /// Where the shader keeps a field of a target: first the colours, then the others that mix, and apart from these those that
@@ -644,7 +682,9 @@ fn find_value(entry: Entry, texel: vec2u, middle: vec3f) {{
 ///
 /// Of a raster a third buffer says first whether a number that a texel gives is not finite, and then of each mark that the
 /// kernel asks for whether a texel needs it. Each NaN goes out with the same bits (NUM-24).
-pub(crate) fn shader(kernel: &Kernel, same: usize) -> String {
+///
+/// So many further buffers are its own for rasters: one that it reads there does not lie behind the table.
+pub(crate) fn shader(kernel: &Kernel, same: usize, own: usize) -> Shader {
     let mut before = String::new();
     if kernel.raster.is_some() {
         before += "  let sides = vec3u(given[2], given[3], given[4]);
@@ -691,8 +731,9 @@ pub(crate) fn shader(kernel: &Kernel, same: usize) -> String {
         body += &format!("  if {needed} {{ atomicStore(&said[{}u], 1u); }}\n", n + 1);
     }
     let results = results.len();
-    format!(
-        "{BUFFERS}{OPERATORS}{functions}{rasters}{HALF}
+    let buffers = buffers_for_rasters(own);
+    let text = format!(
+        "{BUFFERS}{buffers}{OPERATORS}{functions}{rasters}{HALF}
 @compute @workgroup_size({WORKGROUP})
 fn compute(
   @builtin(global_invocation_id) place: vec3u,
@@ -705,7 +746,8 @@ fn compute(
   if lane >= lanes {{ return; }}
 {before}{body}}}
 "
-    )
+    );
+    Shader { text, own }
 }
 
 /// The steps of a kernel in WGSL.

@@ -52,6 +52,11 @@ impl Channel {
         self.placed.channel(self.number)
     }
 
+    /// Whether the other one is a channel of the same picture.
+    pub fn is_beside(&self, other: &Channel) -> bool {
+        Rc::ptr_eq(&self.all, &other.all)
+    }
+
     /// What a device left here with [`Channel::keep`].
     pub fn kept(&self) -> Option<Rc<dyn Any>> {
         self.there.borrow().clone()

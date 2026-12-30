@@ -132,6 +132,7 @@ impl Builder<'_, '_, '_, '_> {
         );
         let kernel = Kernel {
             steps: steps.into_iter().chain([gives]).collect(),
+            wholes: Vec::new(),
         };
         let rasters = self.rasters.iter().map(|of| Raster {
             sides: of.size.sides(),

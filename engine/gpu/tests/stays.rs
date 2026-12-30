@@ -419,8 +419,8 @@ fn the_passes_of_a_tick_go_to_the_gpu_together() {
 /// wait for the end of the tick.
 #[test]
 fn much_that_goes_up_does_not_wait() {
-    let sum = (0..6).fold("r".to_string(), |sum, k| format!("(+ f{k} (* 0.5 {sum}))"));
-    let fills = (0..6).map(|k| format!("f{k} (fill (rel 1.0) (+ h {k}.0))"));
+    let sum = (0..10).fold("r".to_string(), |sum, k| format!("(+ f{k} (* 0.5 {sum}))"));
+    let fills = (0..10).map(|k| format!("f{k} (fill (rel 1.0) (+ h {k}.0))"));
     let fills: Vec<String> = fills.collect();
     let text = format!(
         "(let [t (+ (prev t 0) 1) h (float t) r (generate (rel 1.0) (fn [p] (+ h p.uv.x))) {}] {sum})",

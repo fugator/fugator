@@ -7,6 +7,7 @@ use fugator::drawing::Fragment;
 use fugator::kernel::{self, Loop, Need, Note, Outside, Scalar};
 
 use crate::lanes::{Kind, Lanes};
+use crate::own::Own;
 use crate::wgsl;
 
 /// The steps of a computation, each with the type of its value. The last one is the result, or says which
@@ -75,24 +76,25 @@ impl Kernel {
 
     /// The kernel of a raster: step by step the one the part for the CPU gives, with what comes from
     /// outside of these types. Its inputs are the rasters.
-    pub(crate) fn of_a_raster(kernel: &kernel::Kernel, outside: Outside<'_>) -> Kernel {
-        let texel = |raster| What::Word(wgsl::texel_of_the_lane(raster));
-        Kernel::with_texels(kernel, outside, &texel)
+    pub(crate) fn of_a_raster(kernel: &kernel::Kernel, outside: Outside<'_>, own: &Own) -> Kernel {
+        let texel = |raster| What::Word(wgsl::texel_of_the_lane(raster, own));
+        Kernel::with_texels(kernel, outside, own, &texel)
     }
 
     /// The kernel of `:fragment` in the shader that draws.
-    pub(crate) fn of_a_fragment(fragment: &Fragment<'_>) -> Kernel {
+    pub(crate) fn of_a_fragment(fragment: &Fragment<'_>, own: &Own) -> Kernel {
         let texel = |raster: usize| {
             let takes = fragment.takes[raster].expect("a step reads it");
             wgsl::taken(raster, takes)
         };
-        Kernel::with_texels(fragment.kernel, fragment.outside, &texel)
+        Kernel::with_texels(fragment.kernel, fragment.outside, own, &texel)
     }
 
     /// The same, where this stands for the texel of a raster in a lane.
     fn with_texels(
         kernel: &kernel::Kernel,
         outside: Outside<'_>,
+        own: &Own,
         texel: &dyn Fn(usize) -> What,
     ) -> Kernel {
         let mut of = Kernel::new();
@@ -118,7 +120,7 @@ impl Kernel {
                 kernel::Step::Read(read) => {
                     of.reads = true;
                     let is_whole = |step: usize| of.steps[step].1 == Kind::Float;
-                    let word = What::Word(wgsl::read(read, is_whole));
+                    let word = What::Word(wgsl::read(read, own, is_whole));
                     of.push(word, of.inputs[read.raster]);
                 }
                 kernel::Step::Place(field, direction) => {

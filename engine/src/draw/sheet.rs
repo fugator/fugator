@@ -28,6 +28,9 @@ pub const TILE: usize = 8;
 /// table of what the target holds before. The last two are for the device ([`FOR_THE_DEVICE`]).
 const BEFORE_ALL: usize = 15;
 
+/// The word that says where the table of what the target holds before begins.
+pub const HOLDS_BEFORE: usize = 12;
+
 /// The first of two words that say nothing here: the device lays out what the kernel of `:fragment` takes from outside, and
 /// keeps there where it lies.
 pub const FOR_THE_DEVICE: usize = 13;
