@@ -31,12 +31,12 @@ pub(super) fn data(stands: Option<&Value>, types: &[Defined]) -> Data {
     };
     LAID.with_borrow_mut(|laid| {
         laid.retain(|(of, _)| of.strong_count() > 0);
-        let is_it = |of: &&(Weak<Figure>, Data)| of.0.as_ptr() == Arc::as_ptr(figure);
+        let is_it = |of: &&(Weak<Figure>, Data)| of.0.as_ptr() == Arc::as_ptr(&figure);
         if let Some((_, data)) = laid.iter().find(is_it) {
             return data.clone();
         }
-        let data = of_a_figure(figure);
-        laid.push((Arc::downgrade(figure), data.clone()));
+        let data = of_a_figure(&figure);
+        laid.push((Arc::downgrade(&figure), data.clone()));
         data
     })
 }

@@ -644,11 +644,9 @@ impl Follows<'_, '_, '_, '_, '_> {
                     let Some(here) = medium.filter(|_| is_the_same) else {
                         continue;
                     };
-                    let face = here.face().cloned();
-                    if face.is_some() || here.inside_a_model().is_some() {
-                        let there = there.with_inside(Arc::new(Lies(lies)), face);
-                        let there = there.with_figure_of(&here);
-                        held.push(Incoming::Medium(name, Some(there)));
+                    if here.face().is_some() || here.inside_a_model().is_some() {
+                        let own = with_what_is_here(there, lies, Some(here), true);
+                        held.push(Incoming::Medium(name, Some(own)));
                     }
                 }
                 // What the window of this computer says, all of them take.
@@ -696,17 +694,25 @@ impl Follows<'_, '_, '_, '_, '_> {
             };
             let lies = all.entry(name.clone()).or_default().clone();
             let here = lies.get();
-            let face = here.as_ref().and_then(|here| here.face().cloned());
             let name = name.clone();
             self.there.insert(name.clone(), there.clone());
             let is_the_same = self.is_the_same(&name, here.as_ref(), &there);
-            let there = there.with_inside(Arc::new(Lies(lies)), face);
-            *medium = Some(match here.filter(|_| is_the_same) {
-                Some(here) => there.with_figure_of(&here),
-                None => there,
-            });
+            *medium = Some(with_what_is_here(there, lies, here, is_the_same));
         }
         come
+    }
+}
+
+/// A medium of the leader with the pictures, the sound and the letters of this computer. A figure is the one that lies here
+/// only where that is the same, and else goes on as the leader has it.
+fn with_what_is_here(there: Medium, lies: Here, here: Option<Medium>, is_the_same: bool) -> Medium {
+    if there.inside_a_model().is_none() {
+        let face = here.and_then(|here| here.face().cloned());
+        return there.with_inside(Arc::new(Lies(lies)), face);
+    }
+    match here.filter(|_| is_the_same) {
+        Some(here) => there.with_figure_of(&here),
+        None => there,
     }
 }
 

@@ -564,6 +564,9 @@ pub trait Inside: Any + Debug + Send + Sync {
     }
 }
 
+/// What stands in a model file is there as a whole.
+impl Inside for Figure {}
+
 /// What has come from a camera: one picture, which lies on its raster already.
 #[derive(Debug)]
 struct Seen(Arc<Placed>);
@@ -689,7 +692,6 @@ pub struct Medium {
     inside: Option<Arc<dyn Inside>>,
     /// What a font was read as.
     face: Option<Face>,
-    figure: Option<Arc<Figure>>,
     /// What a line says of the figure, written when it is read, as that can take longer than a tick; none for one from
     /// another computer.
     of_the_figure: Option<Arc<str>>,
@@ -727,7 +729,7 @@ impl Outline {
             rate: medium.rate,
             duration: medium.duration,
             names: medium.names.clone(),
-            figure: medium.figure.clone().map(Values),
+            figure: medium.inside_a_model().map(Values),
             sum: medium.sum,
         }
     }
@@ -750,7 +752,7 @@ impl Outline {
                 _ => Vec::new(),
             },
             names: self.names,
-            figure: self.figure.map(|Values(figure)| figure),
+            inside: self.figure.map(|Values(figure)| figure as Arc<dyn Inside>),
             sum: self.sum,
             ..Medium::new(kind)
         })
@@ -761,16 +763,14 @@ impl PartialEq for Medium {
     fn eq(&self, other: &Medium) -> bool {
         let whole = |of: &Medium| (of.kind, of.size, of.rate, of.duration);
         let is_one = match (&self.inside, &other.inside) {
-            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (Some(a), Some(b)) => {
+                let figures = || Some(self.inside_a_model()? == other.inside_a_model()?);
+                Arc::ptr_eq(a, b) || figures().unwrap_or(false)
+            }
             (None, None) => true,
             _ => false,
         };
         let is_one = is_one && self.face == other.face;
-        let is_one = is_one
-            && match (&self.figure, &other.figure) {
-                (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a == b,
-                (a, b) => a.is_none() && b.is_none(),
-            };
         is_one && whole(self) == whole(other) && self.names == other.names
     }
 }
@@ -786,7 +786,6 @@ impl Medium {
             names: Default::default(),
             inside: None,
             face: None,
-            figure: None,
             of_the_figure: None,
             sum: None,
         }
@@ -871,14 +870,15 @@ impl Medium {
     pub fn figure(figure: Arc<Figure>) -> Medium {
         Medium {
             of_the_figure: Some(figure.line().into()),
-            figure: Some(figure),
+            inside: Some(figure),
             ..Medium::new("Model")
         }
     }
 
     /// The figure in it; none where nobody has read one.
-    pub fn inside_a_model(&self) -> Option<&Arc<Figure>> {
-        self.figure.as_ref()
+    pub fn inside_a_model(&self) -> Option<Arc<Figure>> {
+        let inside: Arc<dyn Any + Send + Sync> = self.inside.clone()?;
+        inside.downcast().ok()
     }
 
     /// The font in which its texts are set; none where nobody has read it.
@@ -944,8 +944,8 @@ impl Medium {
     /// Whether both come from the same file, as far as that is known.
     pub(crate) fn is_like(&self, other: &Medium) -> bool {
         let whole = |of: &Medium| (of.kind, of.size, of.rate, of.duration, of.sum);
-        let is_the_figure = match (&self.figure, &other.figure) {
-            (Some(a), Some(b)) => a.gives_the_same(b),
+        let is_the_figure = match (self.inside_a_model(), other.inside_a_model()) {
+            (Some(a), Some(b)) => a.gives_the_same(&b),
             (a, b) => a.is_none() && b.is_none(),
         };
         is_the_figure && whole(self) == whole(other) && self.names == other.names
@@ -954,7 +954,7 @@ impl Medium {
     /// The same medium with the figure of this one, which gives the same and has its triangles and pictures, too.
     pub(crate) fn with_figure_of(self, here: &Medium) -> Medium {
         Medium {
-            figure: here.figure.clone(),
+            inside: here.inside.clone(),
             of_the_figure: here.of_the_figure.clone(),
             ..self
         }
@@ -979,7 +979,7 @@ impl Medium {
         if let Some(line) = &self.of_the_figure {
             return line.to_string();
         }
-        if let Some(figure) = &self.figure {
+        if let Some(figure) = self.inside_a_model() {
             return figure.line();
         }
         let mut line = format!("({}", self.kind);
@@ -1115,7 +1115,7 @@ impl Medium {
                 format!("{width} x {height}, {rate} pictures a second, {seconds:.2} s")
             }
             "Font" => "a font".to_string(),
-            "Model" => match &self.figure {
+            "Model" => match self.inside_a_model() {
                 Some(of) => of.says(),
                 None => "a model".to_string(),
             },
