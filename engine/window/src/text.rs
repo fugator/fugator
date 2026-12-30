@@ -21,18 +21,19 @@ use egui::{
     TextEdit, TextStyle, Ui, Vec2,
 };
 use fugator::command::{At, Placed};
+use fugator::files::{Rewritten, put_all_back};
 use fugator::graph::offers::words::Words;
 use fugator::lexed::{Sort, is_a_name, partner, pieces};
 use fugator::project::Project;
 
 use crate::texts::in_a_line;
-pub use find::{ALL, BEFORE, BY, FINDS, NEXT, ONE, SOUGHT, WHOLE};
+pub use find::{ALL, BEFORE, BY, EVERYWHERE, FINDS, FINDS_ALL, NEXT, ONE, SOUGHT, WHOLE};
 pub use list::ASKS;
 pub use page::{BOTH, TORN, is_the_same};
 pub use ways::{BACK, DEFINES, RETURNS, TO_IT};
 /// What the window says when it is to close with something in it that is not sent, behind the names of the files.
 pub const UNSENT: &str = "What is typed here is not sent. Close the window once more to let it go.";
-use find::{Does, Find};
+use find::{Does, Find, One, Seen as Sought};
 use lines::{Counts, hunks, moved};
 use list::{Heard, List, Picked};
 use page::Page;
@@ -49,6 +50,13 @@ pub const KEEPS: &str = "keep what is typed there";
 pub const SENDS: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Enter);
 /// The same, as other editors have it.
 const SAVES: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::S);
+/// Send what is typed in all files at once.
+pub const SENDS_ALL: KeyboardShortcut =
+    KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::Enter);
+const SAVES_ALL: KeyboardShortcut =
+    KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::S);
+/// The button that does the same.
+pub const TOGETHER: &str = "send all";
 
 /// How far a form stands behind the bracket in which it lies, when a line begins with it.
 const WITHIN: usize = 2;
@@ -73,8 +81,10 @@ struct Painted {
 /// The text of the program.
 #[derive(Default)]
 pub struct Text {
-    /// Its files, that of the program first.
+    /// Its files, that of the program first. Behind them stand those of one before in which something is typed and not sent.
     pages: Vec<Page>,
+    /// How many of them are of this program.
+    files: usize,
     /// The one that is seen.
     open: usize,
     /// The node that is chosen in the graph: its file as the program has it, and its place there.
@@ -88,6 +98,8 @@ pub struct Text {
     /// Where one wants to go from the text, until it is shown again, and the ways that one has gone.
     way: Option<Way>,
     ways: Ways,
+    /// Why nothing was sent when one wanted that last.
+    problem: Option<String>,
     field: Field,
     /// The program as it was heard of last.
     project: Option<Project>,
@@ -141,6 +153,7 @@ impl Text {
             let page = there.map(|k| before.remove(k));
             self.pages.push(page.unwrap_or_else(|| Page::of(file)));
         }
+        self.files = self.pages.len();
         self.pages.extend(before.into_iter().filter(Page::is_typed));
         let is_open = |of: &Page| Some(&of.name) == open.as_ref();
         let open = self.pages.iter().position(is_open);
@@ -336,9 +349,18 @@ impl Text {
         self.goes_the_way(ui.ctx());
         let page = &self.pages[self.open];
         let has_the_hand = ui.memory(|of| of.has_focus(id(page)));
-        let mut is_sent = has_the_hand
-            && ui
-                .input_mut(|input| input.consume_shortcut(&SENDS) | input.consume_shortcut(&SAVES));
+        // Whoever has just replaced something sends it from there.
+        let is_heard = has_the_hand || self.field.find.has_the_hand(ui);
+        // With Shift each of them means all files, so that is asked first.
+        let is_pressed = |[one, other]: [&KeyboardShortcut; 2]| {
+            let is_it = |input: &mut egui::InputState| {
+                input.consume_shortcut(one) | input.consume_shortcut(other)
+            };
+            is_heard && ui.input_mut(is_it)
+        };
+        let mut are_sent = is_pressed([&SENDS_ALL, &SAVES_ALL]);
+        let mut is_sent = is_pressed([&SENDS, &SAVES]);
+        let mut is_by_a_button = false;
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
             for (k, page) in self.pages.iter().enumerate() {
@@ -359,7 +381,20 @@ impl Text {
             let is_typed = page.is_typed() && !page.is_torn;
             let send = ui.add_enabled(is_typed, egui::Button::new("send"));
             let keys = ui.ctx().format_shortcut(&SENDS);
-            is_sent |= send.on_hover_text(keys).clicked();
+            let one = send.on_hover_text(keys).clicked();
+            is_sent |= one;
+            let of_it = &self.pages[..self.files];
+            let mut all = false;
+            if of_it.iter().filter(|of| of.is_typed()).count() > 1 {
+                let send = ui.button(TOGETHER);
+                let keys = ui.ctx().format_shortcut(&SENDS_ALL);
+                all = send.on_hover_text(keys).clicked();
+                are_sent |= all;
+            } else {
+                // The next button is another one, also for whoever has pressed this one.
+                ui.skip_ahead_auto_ids(1);
+            }
+            is_by_a_button = one || all;
             let to_it = ui.button(TO_IT);
             let keys = ui.ctx().format_shortcut(&DEFINES);
             if to_it.on_hover_text(keys).clicked() {
@@ -372,8 +407,21 @@ impl Text {
                 self.way = Some(Way::Back);
             }
         });
+        if are_sent {
+            self.sends((0..self.files).collect(), ui.ctx());
+        } else if is_sent {
+            self.sends(vec![self.open], ui.ctx());
+        }
+        if is_by_a_button {
+            // There is nothing left to press, and so one goes on in the text.
+            let page = &self.pages[self.open];
+            self.field.hand = chosen(ui.ctx(), id(page), &page.text);
+        }
+        if let Some(problem) = &self.problem {
+            ui.colored_label(ui.visuals().warn_fg_color, problem);
+        }
         let page = &mut self.pages[self.open];
-        let mut before = is_sent.then(|| page.sends()).flatten();
+        let mut before = None;
         if page.is_torn {
             ui.horizontal_wrapped(|ui| {
                 ui.colored_label(ui.visuals().warn_fg_color, TORN);
@@ -393,7 +441,8 @@ impl Text {
         if let Some(says) = &self.field.says {
             ui.weak(says);
         }
-        self.field.finds(page, has_the_hand, ui);
+        self.finds(has_the_hand, ui);
+        let page = &mut self.pages[self.open];
         let mut notes: BTreeMap<usize, Note> = BTreeMap::new();
         let places = page.places();
         for of in findings.iter().filter(|of| of.file == page.name) {
@@ -443,41 +492,105 @@ impl Text {
             ui.memory_mut(|of| of.request_focus(id(page)));
         }
     }
-}
 
-impl Field {
-    /// The line in which one says what to find, and what comes of it.
-    fn finds(&mut self, page: &mut Page, has_the_hand: bool, ui: &mut Ui) {
-        let id = id(page);
-        let chosen = || chosen(ui.ctx(), id, &page.text);
-        let is_here = has_the_hand || self.find.has_the_hand(ui);
-        if is_here && ui.input_mut(|input| input.consume_shortcut(&FINDS)) {
-            let of = chosen().filter(|_| has_the_hand).unwrap_or_default();
-            self.find.opens(&page.text, &of, ui);
+    /// Writes what is typed in these files into them, all at once: a version that performs has all of it or nothing. Where
+    /// one of them cannot be written none is, and one sees which.
+    fn sends(&mut self, which: Vec<usize>, context: &Context) {
+        self.problem = None;
+        let which: Vec<usize> = which
+            .into_iter()
+            .filter(|&k| self.pages[k].is_typed())
+            .collect();
+        let mut stops = None;
+        for &k in &which {
+            let page = &mut self.pages[k];
+            let (is_ready, before) = page.is_ready();
+            if let Some(before) = before {
+                stays(context, id(page), &before, &page.text);
+                self.field.find.forgets();
+            }
+            if !is_ready {
+                stops.get_or_insert(k);
+            }
         }
-        if !self.find.is_open() {
+        if let Some(k) = stops {
+            self.open = k;
             return;
         }
-        let mut chosen = chosen().unwrap_or_default();
-        match has_the_hand {
-            true => self.find.goes_to(id, chosen.clone()),
-            false => chosen = self.find.chosen(id, chosen),
+        let typed = |&k: &usize| Some((k, self.pages[k].typed_over()?));
+        let (which, typed): (Vec<usize>, Vec<Rewritten>) = which.iter().filter_map(typed).unzip();
+        if let Err(problem) = put_all_back(&typed) {
+            self.problem = Some(problem);
+            return;
         }
-        let (place, is_done) = match self.find.shows(&page.text, &chosen, has_the_hand, ui) {
-            Some(Does::Chooses(place)) => (place, false),
-            Some(Does::Leaves) => (chosen, true),
-            Some(Does::Writes(text, place, is_done)) => {
-                becomes(page, text, &place, ui.ctx());
-                (place, is_done)
+        for (k, of) in which.into_iter().zip(typed) {
+            let page = &mut self.pages[k];
+            if let Some(before) = page.is_sent(of.to) {
+                stays(context, id(page), &before, &page.text);
+                self.field.find.forgets();
+            }
+        }
+    }
+
+    /// The line in which one says what to find, and what comes of it.
+    fn finds(&mut self, has_the_hand: bool, ui: &mut Ui) {
+        let find = &mut self.field.find;
+        let page = &self.pages[self.open];
+        let own = || chosen(ui.ctx(), id(page), &page.text);
+        if has_the_hand || find.has_the_hand(ui) {
+            let key = |of: &KeyboardShortcut| ui.input_mut(|input| input.consume_shortcut(of));
+            let is_everywhere = key(&FINDS_ALL);
+            if is_everywhere || key(&FINDS) {
+                let of = own().filter(|_| has_the_hand).unwrap_or_default();
+                find.opens(&page.text, &of, is_everywhere, ui);
+            }
+        }
+        if !find.is_open() {
+            return;
+        }
+        let mut place = own().unwrap_or_default();
+        match has_the_hand {
+            true => find.goes_to(id(page), place.clone()),
+            false => place = find.chosen(id(page), place),
+        }
+        let files = self.pages.iter().enumerate();
+        let files = files.map(|(k, of)| One {
+            title: title(&of.name),
+            text: &of.text,
+            cursor: chosen(ui.ctx(), id(of), &of.text).map_or(0, |of| of.end),
+            is_of_it: k < self.files,
+        });
+        let files = files.collect();
+        let sought = Sought {
+            files,
+            open: self.open,
+            chosen: place.clone(),
+            is_in_the_text: has_the_hand,
+        };
+        let (k, place, is_done) = match find.shows(&sought, ui) {
+            Some(Does::Chooses(k, place, is_done)) => (k, place, is_done),
+            Some(Does::Leaves) => (self.open, place, true),
+            Some(Does::Writes(texts, k, place, is_done)) => {
+                for (file, text, at) in texts {
+                    let cursor = if file == k { place.clone() } else { at..at };
+                    becomes(&mut self.pages[file], text, &cursor, ui.ctx());
+                }
+                (k, place, is_done)
             }
             None => return,
         };
-        chooses(ui.ctx(), id, &page.text, &place);
-        self.goes = Some(place.clone());
-        self.hand = is_done.then(|| place.clone());
-        self.find.goes_to(id, place);
+        if k != self.open {
+            (self.open, self.goes_there) = (k, false);
+        }
+        let page = &self.pages[k];
+        chooses(ui.ctx(), id(page), &page.text, &place);
+        self.field.goes = Some(place.clone());
+        self.field.hand = is_done.then(|| place.clone());
+        self.field.find.goes_to(id(page), place);
     }
+}
 
+impl Field {
     /// What the keys mean here, before the field gets them. It says whether one asks for the words that can stand there.
     fn hears(&mut self, page: &mut Page, ui: &Ui) -> bool {
         let at = chosen(ui.ctx(), id(page), &page.text);
