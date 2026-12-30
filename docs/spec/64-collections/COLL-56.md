@@ -23,6 +23,8 @@ Ebenso `take` aus der Bibliothek ([[INCR-17]]):
 (let [xs [1 2 3]] (for-each [x [1 2] :key x] (take xs x)))
 ```
 
+Ebenso steht die Stimme eines `audio` je Element: Ohne `:key` spränge sie, wenn ein anderes geht ([[MEDIA-09]]).
+
 Ohne `:key` gibt es den Hinweis nicht:
 
 ```fuga clean value=[0|1]
@@ -104,6 +106,12 @@ Ebenso, wo das falsch Geschriebene im Körper eines Operators, einer Methode ode
   (for-each [x [1 2] :key x] (f x)))
 ```
 
+```fuga finding=E-FORM-03@1
+(let [f (fn [k] (let [a] k))
+      g f]
+  (for-each [x [1 2] :key x] (g x)))
+```
+
 ```fuga finding=E-FORM-03@2
 (defrecord V (x Float))
 (defop + [(a V) (b)] -> V (V :x (+ a.x b.x)))
@@ -139,6 +147,6 @@ Ob etwas je Element stehen bleibt, sagt [[71-incremental]] über die Liste `STAN
 def key_without_state(facts):
     for node in facts.notes.get('for-eachs', []):
         with place(facts):
-            if ':key' in each_parts(node)[1] and not has_state(node, facts) and not any(stands(node, facts) for stands in STANDING):
+            if ':key' in each_parts(node)[1] and not lasts_per_element(node, facts) and not any(stands(node, facts) for stands in STANDING):
                 yield Finding('W-HINWEIS-01', node.line, 'der Körper hat keinen Zustand, und nichts bleibt je Element stehen; :key ändert hier nichts')
 ```

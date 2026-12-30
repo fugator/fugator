@@ -70,7 +70,7 @@ def since_event(node, events, env, run):
     """The sum of tick-dt since the last tick with an event; None before the first (FILE-18)."""
     cell = (node.path, 'on')
     before, got = run.cells.get(cell), evaluate(events, env, run)
-    run.fresh[cell] = 0 if len(got) else None if before is None else before + tick_dt(node.path, run)
+    run.fresh[cell] = 0 if len(got) else None if before is None else before + lapse(node.path, run).whole
     return run.fresh[cell]
 
 

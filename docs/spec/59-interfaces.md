@@ -241,15 +241,18 @@ LIKE_HOLES = []           # functions(facts) -> names of definitions that no def
 
 def named_twice(facts):
     """A name that two definitions define: which one a use means shows only the repair, so it is like a hole (TYPE-33); so is
-    a case that only the second of two enums of one name has."""
+    a case of an enum that shares its name. No definition says then what the name is: defined_in leaves them out."""
     places = {}
     named = [(b.name, node) for node, b in facts.notes.get('defop-names', [])] + [(n.text, n) for n, *_ in type_names_of(facts)]
     methods = [m.items[0].text for m in methods_of(facts)]
     for name, node in named + [(m.items[0].text, m) for m in methods_of(facts)]:
         places.setdefault(name, set()).add(node.path[0])
-    facts.notes['two-definitions'] = {name for name, found in places.items() if len(found) > 1 or methods.count(name) > 1}
-    second = {n.text for n, kind, *_ in type_names_of(facts) if kind == 'case'} - set(defined_in(facts).cases)
-    facts.notes.setdefault('like-holes', set()).update(second, facts.notes['two-definitions'], *(names(facts) for names in LIKE_HOLES))
+    twice = facts.notes['two-definitions'] = {name for name, found in places.items() if len(found) > 1 or methods.count(name) > 1}
+    theirs = {n.text for n, kind, enum, _ in type_names_of(facts) if kind == 'case' and enum in twice}
+    facts.notes.setdefault('like-holes', set()).update(theirs, twice, *(names(facts) for names in LIKE_HOLES))
+    found = defined_in(facts)
+    facts.notes['defined'] = Defined(*({name: said for name, said in names.items() if name not in twice} for names in (found.records, found.enums)),
+                                     {case: enum for case, enum in found.cases.items() if case not in twice | theirs})
 
 
 AFTER.append(named_twice)
@@ -526,9 +529,12 @@ def variable_has(interface):
 def wants_where(interface, whole, node, t):
     """E-TYP-13 at the defop the node stands in, with the suggestion of every interface it lacks there (IFACE-03): one
     finding per line, that of the first defop there, whose text grows with each interface; a :where not written so has
-    its finding already (IFACE-06). An instance has no :where (NR-249)."""
-    if any(lies_in(node.path, form.path) for form in t.facts.notes.get('instance-forms', [])):
-        leave_open(t.facts, 'NR-249', f'{interface} für {whole.name} in Zeile {node.line}')
+    its finding already (IFACE-06). An instance has no :where: there it is at the method (IFACE-43)."""
+    for form in t.facts.notes.get('instance-forms', []):
+        for m in instance_parts(form)[2] if lies_in(node.path, form.path) else ():
+            if lies_in(node.path, m[0].path):
+                t.report('E-TYP-13', m[0].line, f'{m[0].items[0].text} braucht ({interface} {whole.name}) für eine weitere Typvariable; '
+                                                'gib der Stelle im definterface einen festen Typ, oder schreibe einen defop')
     for d, b in t.facts.notes.get('defops', []):
         written = option_value(d, ':where')
         if lies_in(node.path, d.path) and (written is None or where_parts(written) is not None):
@@ -1058,6 +1064,8 @@ Der Weg führt auch über den bloßen Namen eines Operators im Innern eines ande
 ![[NR-96]]
 
 ![[NR-249]]
+
+![[IFACE-43]]
 
 ![[IFACE-17]]
 

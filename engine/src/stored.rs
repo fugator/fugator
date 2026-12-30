@@ -16,7 +16,7 @@ use crate::module::Modules;
 use crate::part::FAULT;
 use crate::port::{Load, Turn, read_by_all};
 use crate::read::Tree;
-use crate::scope::{Declared, Spelled};
+use crate::scope::{Declared, Spelling};
 
 /// The box of the model where a value was kept under another type than the one that now reads it.
 pub(crate) const SHAPES: &str = "shapes";
@@ -29,7 +29,10 @@ pub(crate) struct Stored {
     /// The type after its `:type`, where that stands, and how it is written.
     pub(crate) of: Declared,
     pub(crate) written: usize,
-    pub(crate) spelled: Arc<Spelled>,
+    pub(crate) spelled: Arc<Spelling>,
+    /// The same as it stands in the text, where the run calls a type otherwise ([`crate::module::Called`]): the next one
+    /// that finds the value on the disk does not know of that.
+    pub(crate) on_disk: Arc<Spelling>,
     /// The expression after `:else`.
     pub(crate) start: Option<usize>,
     /// The path after `:file` (STORE-10).
@@ -62,7 +65,7 @@ impl Declarations {
 /// What lies in a `Stored`: the type as it was written where it was saved, and the value.
 #[derive(Clone, Debug)]
 pub(crate) struct Held {
-    pub(crate) of: Arc<Spelled>,
+    pub(crate) of: Arc<Spelling>,
     pub(crate) value: Arc<Value>,
 }
 
@@ -120,6 +123,8 @@ pub(crate) struct Store {
     /// What was there when the run began, by its name.
     kept: HashMap<String, Held>,
     saves: HashMap<String, Saves>,
+    /// It comes from another version, and the disk does not know of that yet.
+    pub(crate) has_come_over: bool,
     /// How many `Save` it holds, and how much is in them.
     held: Load,
 }
@@ -157,7 +162,7 @@ impl Store {
         &self,
         turn: &Turn<'_>,
         stored: &Stored,
-    ) -> Result<Option<&Value>, &'static str> {
+    ) -> Result<Option<&Arc<Value>>, &'static str> {
         let reader = turn.reader();
         let is_there = |save: &Save| {
             // No `:offset` holds for what is stored, so it does not stop.
@@ -172,7 +177,7 @@ impl Store {
             if let Some(held) = saved.or_else(|| self.kept.get(name)) {
                 // What a value is then whose type, or the definition of it, says something else, no rule
                 // says.
-                return match held.of.is(&stored.spelled)? {
+                return match held.of == stored.spelled {
                     true => Ok(Some(&held.value)),
                     false => Err(SHAPES),
                 };
@@ -237,37 +242,23 @@ impl Store {
 
 /// STORE-19: between two versions a `Stored` goes, and one with another name and the same type comes
 /// without `:was`. What the two declare is read as they are written.
-///
-/// The model tells the modules of the types apart by their numbers in the block, so the findings are
-/// known where their names say the same.
-pub(crate) fn renamed(versions: [(&Tree<'_>, &Modules); 2]) -> Result<Vec<Finding>, &'static str> {
+pub(crate) fn renamed(versions: [(&Tree<'_>, &Modules); 2]) -> Vec<Finding> {
     let [old, new] = versions.map(|(tree, _)| written(tree));
     let is_in = |name: &str, all: &[Written<'_>]| all.iter().any(|of| of.name == name);
-    let lines = |by_module: bool| -> Vec<u32> {
-        let text = |version: usize, of: &Written<'_>| {
-            let (tree, modules) = versions[version];
-            of.of.map(|node| {
-                tree.text_as(node, |_, word| match by_module {
-                    true => modules.told(word),
-                    false => word.into(),
-                })
-            })
-        };
-        let gone = old.iter().filter(|of| !is_in(of.name, &new));
-        let gone: HashSet<Option<String>> = gone.map(|of| text(0, of)).collect();
-        let comes = new.iter().filter(|of| !is_in(of.name, &old) && !of.was);
-        let comes = comes.filter(|of| gone.contains(&text(1, of)));
-        comes.map(|of| of.line).collect()
+    let text = |version: usize, of: &Written<'_>| {
+        let (tree, modules) = versions[version];
+        of.of
+            .map(|node| tree.text_as(node, |_, word| modules.told(word)))
     };
-    let found = lines(false);
-    if found != lines(true) {
-        return Err(FAULT);
-    }
-    let finding = |line| Finding {
+    let gone = old.iter().filter(|of| !is_in(of.name, &new));
+    let gone: HashSet<Option<String>> = gone.map(|of| text(0, of)).collect();
+    let comes = new.iter().filter(|of| !is_in(of.name, &old) && !of.was);
+    let comes = comes.filter(|of| gone.contains(&text(1, of)));
+    let finding = |of: &Written<'_>| Finding {
         code: "W-SPEICHER-01".to_string(),
-        line,
+        line: of.line,
     };
-    Ok(found.into_iter().map(finding).collect())
+    comes.map(finding).collect()
 }
 
 /// A declaration as a version writes it: its name, what stands after its first `:type`, whether it has

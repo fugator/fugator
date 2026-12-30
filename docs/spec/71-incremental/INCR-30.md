@@ -56,3 +56,19 @@ Den Wert des `every-when` kann etwas außerhalb lesen. Es hat dann seine Rate, d
 (let [xs (every 300 (for-each [i [1 2]] (* (float i) (seconds now))))]
   (for-each [x xs] (* x 2.0)))
 ```
+
+Heißt noch ein Operator so, kann dieser Aufruf auch den anderen meinen ([[TYPE-33]]), und wo der Körper in Zeile 1 rechnet, zeigt erst die Reparatur:
+
+```fuga finding=E-NAME-02@2
+(defop f [(n Int)] -> Float (if (< n 1) (fold (seconds now) [1.0 2.0] (fn [a x] (+ a x))) (f (- n 1))))
+(defop f [(n Int)] -> Float 1.0)
+(every-when true (f 2))
+```
+
+Kein Aufruf im `every-when` ist es hier; welches `f` er auch meint, das erste rechnet nie nur dort:
+
+```fuga finding=W-KOSTEN-02@1,W-KOSTEN-02@1,E-NAME-02@2
+(defop f [] -> Float (sum [1.0 (seconds now)]))
+(defop f [] -> Float 1.0)
+(f)
+```

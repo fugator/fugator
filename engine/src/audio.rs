@@ -36,7 +36,7 @@ impl Beside for Box<dyn Speaker> {
     fn opens(media: &dyn Media, of: &Peripheral) -> Result<Self, String> {
         let (channels, rate) = channels_and_rate(of, 2);
         media.speaks(&Output {
-            device: named(of)?.as_deref(),
+            device: named(of)?.as_ref(),
             channels,
             rate,
         })
@@ -71,7 +71,7 @@ impl Beside for Ear {
     fn opens(media: &dyn Media, of: &Peripheral) -> Result<Self, String> {
         let (channels, rate) = channels_and_rate(of, 1);
         let microphone = media.listens(&Input {
-            device: named(of)?.as_deref(),
+            device: named(of)?.as_ref(),
             channels,
             rate,
         })?;

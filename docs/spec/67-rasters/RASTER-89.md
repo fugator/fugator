@@ -28,7 +28,7 @@ Satz N7, die Antwort „A: Ja, (fill größe wert)“ auf Karte K4 ([[ADR-0111]]
 
 Als Startwert eines Nachbilds, wie in `projekt/lib/fx.fuga`:
 
-```fuga clean value=2x1[0.25;0.75],2x1[0.25;0.75] size=2x1 ticks=2
+```fuga finding=W-HINWEIS-39@2 value=2x1[0.25;0.75],2x1[0.25;0.75] size=2x1 ticks=2
 (let [a (generate (rel 1.0) (fn [p] p.uv.x))
       x (max a (* 0.5 (prev x (fill (size-of a) 0.0))))]
   x)

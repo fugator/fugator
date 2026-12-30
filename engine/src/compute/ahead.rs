@@ -1,0 +1,1027 @@
+//! What a tick computes ahead of the walk, outside the clock of samples: the expressions of the body and of the names in it
+//! that are made of numbers, with their state and with the operators that they call. Of all of them together a kernel is
+//! made, as of a sample ([`super::samples`]), and of that a list of small steps, which a tick goes through once. What they
+//! give the walk finds there as if it had computed it, and it computes the rest: what is no number, what acts, and what
+//! has no kernel.
+//!
+//! What the cells hold changes only at the end of the tick, as with the walk. The first tick computes the walk alone, and
+//! so it does one that brings a number to a cell that is not finite, one that reads something else than numbers from a port
+//! that is not as it was, and one behind a swap where a body has still to run. Both ways give the same bits.
+
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
+use std::rc::Rc;
+
+use super::cells::Cells;
+use super::held::{Held, What};
+use super::instances::TOP;
+use super::kernel::{At, Body, Builder, MOST_OF_A_TICK, NO_KERNEL};
+use super::pooled::{Elements, State, Wrote};
+use super::samples::{Fed, Feed, LOOPS, OfASample, Row, Way, Ways};
+use super::small::{kind_of, small_of};
+use super::{Task, Walk};
+use crate::check::Unfinished;
+use crate::column::{Column, Data};
+use crate::island::SECOND;
+use crate::kernel::{By, Scalar, Step};
+use crate::port::Owner;
+use crate::scope::{Role, Stay, Target};
+use crate::time::Moment;
+
+/// How many ticks go by without another try at most after there was no way, as a power of two; and the same after one that
+/// did not fit any more.
+const LONGEST: u32 = 10;
+/// One has fitted for long if it did for so many times the ticks that go by before there is another.
+const FOR_LONG: u64 = 8;
+
+/// How many steps a tick computes anew at most for an expression that stands as long as nothing in it changes: to look
+/// whether something has takes the walk about as long. And how many for all of them together.
+const MOST_ANEW: u64 = 1 << 11;
+const MOST_ANEW_IN_ALL: u64 = 1 << 14;
+
+/// How many nodes a tick writes out at most in the bodies of elements, and how many more for each node of the program. The
+/// walk goes through such a body once for all elements, but to write it out takes about a microsecond for each node of
+/// each element, all in one tick. As many go into expressions that have no kernel in the end, over all tries at one: after
+/// that it leaves every expression to the walk that would write out more, but for those that had one.
+const MOST_WRITTEN_OUT: usize = 1 << 13;
+const WRITTEN_FOR_A_NODE: usize = 8;
+
+/// How many steps are made in the time that a tick can give for that on average.
+const STEPS_FOR_A_TICK: u64 = 64;
+
+/// After how many ticks what they have left comes to the cells at the latest, so that no count is too large for 32 bits.
+const MOST_OPEN: u32 = 1 << 20;
+
+/// What a tick leaves to the walk.
+#[derive(Default)]
+pub(super) struct Beside {
+    /// These expressions of the body and of its names.
+    left: BTreeSet<usize>,
+    /// Those that read nothing but the time.
+    of_the_time: Rc<BTreeSet<usize>>,
+    /// Whether it leaves all loops to it.
+    without_loops: bool,
+    /// Of what may stand, or moves, and has begun how many steps a tick made before it, and how many of them in what moves.
+    begun: BTreeMap<At, (u64, u64)>,
+    /// How many of the steps so far lie in what moves, and how many in what may stand.
+    moves: u64,
+    anew: u64,
+    /// How many nodes are written out by now in the bodies of elements, and how many can be.
+    written: usize,
+    most_written: usize,
+    /// How many nodes the code up to each node takes with those of the operators that it calls ([`Walk::sizes`]).
+    sizes: Rc<Vec<usize>>,
+    tried: Tried,
+    /// Whether the expression that it goes through had a kernel in the try before.
+    had_one: bool,
+    /// The node at which it has found out last that there is no kernel.
+    fails_at: Option<At>,
+}
+
+/// What the tries at one kernel leave to the next one: how many nodes they have written out for nothing, and which
+/// expressions had a kernel.
+#[derive(Clone, Default)]
+struct Tried {
+    in_vain: usize,
+    had_one: BTreeSet<usize>,
+}
+
+/// The way of an island, and when it is made.
+#[derive(Default)]
+pub(super) struct Ahead {
+    way: Option<Rc<OfATick>>,
+    /// Before this tick it is not taken, and none is made.
+    from: u64,
+    /// How often in a row there was none, or it had to be left alone.
+    failed: u32,
+    /// How often there was another one shortly before it, for how many ticks it has fitted, and for how many in a row it
+    /// has not by now.
+    before: u32,
+    hits: u64,
+    misses: u64,
+}
+
+/// What a tick computes ahead.
+struct OfATick {
+    way: Way,
+    /// For each node one more than its number among what the way gives, 0 for all others.
+    numbers: Vec<u32>,
+    /// `tick-dt` as it was made.
+    length: i128,
+    /// Whether something may ask for what a slower part adds up.
+    adds_up: bool,
+    /// Those of its cells that the walk reads.
+    shown: Vec<usize>,
+}
+
+/// What some ticks have computed ahead one after the other and not brought to the cells, where nothing else reads it: the
+/// row behind the last one, and how many ticks there were before the first.
+#[derive(Clone)]
+pub(super) struct Open {
+    of: Rc<OfATick>,
+    row: Row,
+    before: u64,
+}
+
+impl Cells {
+    /// Brings to the cells what the ticks before have computed ahead, for someone who reads them.
+    pub(super) fn settle(&mut self) {
+        if let Some(Open { of, row, before }) = self.open.take() {
+            self.take_over(&of.way, &row, (before, of.length), of.adds_up);
+        }
+    }
+
+    /// The same for someone who only looks at them.
+    pub(crate) fn settled(&self) -> Cow<'_, Cells> {
+        let mut cells = Cow::Borrowed(self);
+        if self.open.is_some() {
+            cells.to_mut().settle();
+        }
+        cells
+    }
+}
+
+/// The same in the tick that is computed.
+pub(super) struct Computed {
+    of: Rc<OfATick>,
+    row: Row,
+    before: u64,
+    /// Which of the values that it gives the walk has asked for.
+    asked: Vec<bool>,
+    /// Whether the frame has all that every tick needs ([`Walk::brings_what_is_needed`]).
+    is_brought: bool,
+}
+
+impl Computed {
+    fn number(&self, node: usize) -> Option<usize> {
+        (self.of.numbers.get(node).copied().unwrap_or(0) as usize).checked_sub(1)
+    }
+}
+
+/// The kernel of a tick, or what more the walk has to compute.
+enum Built {
+    Left(Vec<usize>, Tried),
+    Kernel(Box<OfASample>, Tried),
+}
+
+/// Whether it is a number, or a record, a vector or a list of such.
+fn is_of_numbers(held: &Held) -> bool {
+    let mut todo = vec![held];
+    while let Some(held) = todo.pop() {
+        match &held.what {
+            What::Value => {}
+            What::Record(of) => todo.extend(&of.fields),
+            // One without any may be that of events.
+            What::Items(of) if !of.elements.is_empty() => todo.extend(&of.elements),
+            _ => return false,
+        }
+    }
+    true
+}
+
+impl Fed {
+    /// Whether it is that of a tick, and not of a sample.
+    pub(super) fn is_of_a_tick(&self) -> bool {
+        self.beside.is_some()
+    }
+}
+
+impl Builder<'_, '_, '_, '_> {
+    fn what_is_beside(&self) -> Option<&Beside> {
+        self.fed.as_ref()?.beside.as_ref()
+    }
+
+    /// Whether it makes the kernel of a tick, and not of a sample.
+    pub(super) fn is_of_a_tick(&self) -> bool {
+        self.what_is_beside().is_some()
+    }
+
+    /// Whether the walk computes this node ahead, since it reads nothing but the time.
+    pub(super) fn is_of_the_time_alone(&self, node: usize) -> bool {
+        self.what_is_beside()
+            .is_some_and(|of| of.of_the_time.contains(&node))
+    }
+
+    pub(super) fn of_the_time(&mut self, node: usize) -> Result<Held, &'static str> {
+        let now = self.walk.computed((TOP, node)).data.clone();
+        self.fed_by(Feed::OfTheTime(node), now).map(Held::of_step)
+    }
+
+    /// Whether a tick can compute this node ahead, if it is the kernel of one.
+    pub(super) fn can_be_in_a_tick(&self, (body, node): At) -> Result<(), &'static str> {
+        let Some(beside) = self.what_is_beside() else {
+            return Ok(());
+        };
+        let typed = self.walk.typed;
+        let is_left = body == 0 && beside.left.contains(&node)
+            || typed.gpu_values.contains_key(&node)
+            || typed.on_the_gpu.contains_key(&node)
+            || matches!(
+                self.walk.scoped.roles[node],
+                Role::Send { .. } | Role::Look { .. } | Role::Silence | Role::Nothing
+            );
+        if is_left { Err(NO_KERNEL) } else { Ok(()) }
+    }
+
+    /// Notes that the steps of this node begin, in the kernel of a tick.
+    pub(super) fn begins_in_a_tick(&mut self, at: At) {
+        let stay = self.walk.typed.stays.of.get(at.1);
+        let steps = self.made;
+        let beside = self.fed.as_mut().and_then(|fed| fed.beside.as_mut());
+        if let Some(beside) = beside
+            && matches!(stay, Some(Stay::Stands | Stay::Moves))
+        {
+            beside.begun.entry(at).or_insert((steps, beside.moves));
+        }
+    }
+
+    /// Whether the tick computes all of it anew, though the walk would do so only where something has changed: if that
+    /// takes few steps, but for those that every tick computes.
+    pub(super) fn ends_in_a_tick(&mut self, at: At) -> Result<(), &'static str> {
+        let stay = self.walk.typed.stays.of.get(at.1);
+        let steps = self.made;
+        let beside = self.fed.as_mut().and_then(|fed| fed.beside.as_mut());
+        let Some(beside) = beside else {
+            return Ok(());
+        };
+        let Some((from, moved)) = beside.begun.remove(&at) else {
+            return Ok(());
+        };
+        if stay == Some(&Stay::Moves) {
+            beside.moves = moved + steps.saturating_sub(from);
+            return Ok(());
+        }
+        let moves = beside.moves.saturating_sub(moved);
+        let anew = steps.saturating_sub(from + moves);
+        beside.anew += anew;
+        match anew > MOST_ANEW || beside.anew > MOST_ANEW_IN_ALL {
+            true => Err(NO_KERNEL),
+            false => Ok(()),
+        }
+    }
+
+    /// So many bodies with this code come next, one for each element of a list that this node goes over.
+    pub(super) fn writes_out(
+        &mut self,
+        (body, _): At,
+        base: usize,
+        many: usize,
+    ) -> Result<(), &'static str> {
+        self.times = self.bodies[body].times.saturating_mul(many);
+        self.can_be_written_out(base, self.times)
+    }
+
+    /// Notes one with this code, if it is one of those or is called in them.
+    pub(super) fn is_written_out(&mut self, base: usize) -> Result<(), &'static str> {
+        if self.times == 1 {
+            return Ok(());
+        }
+        self.can_be_written_out(base, 1)?;
+        let nodes = self.walk.scoped.ends[base] - base;
+        if let Some(beside) = self.fed.as_mut().and_then(|fed| fed.beside.as_mut()) {
+            beside.written += nodes;
+        }
+        #[cfg(test)]
+        tests::note_written(nodes);
+        Ok(())
+    }
+
+    /// Whether a tick has room for so many of them, each with the operators that it calls.
+    fn can_be_written_out(&self, base: usize, many: usize) -> Result<(), &'static str> {
+        let Some(of) = self.what_is_beside() else {
+            return Ok(());
+        };
+        let nodes = of.sizes[self.walk.scoped.ends[base]] - of.sizes[base];
+        let all = of.written.saturating_add(nodes.saturating_mul(many));
+        match all > of.most_written || of.tried.in_vain > of.most_written && !of.had_one {
+            true => Err(NO_KERNEL),
+            false => Ok(()),
+        }
+    }
+
+    /// Notes that there is no kernel because of this node.
+    pub(super) fn fails_in_a_tick(&mut self, (body, node): At) {
+        // One that stands for all elements of a list says the node that gives the list.
+        let nodes = self.walk.tree.nodes().len();
+        let at = (body, node.checked_sub(nodes).unwrap_or(node));
+        if let Some(beside) = self.fed.as_mut().and_then(|fed| fed.beside.as_mut()) {
+            beside.fails_at = Some(at);
+        }
+    }
+
+    /// What has no kernel where this expression has none: that, and in it all that stands around the node where this
+    /// showed. Else a program that is nested deeply would be looked at once for each expression around that one.
+    fn what_fails(&mut self, node: usize, why: Option<&'static str>) -> Vec<usize> {
+        let beside = self.fed.as_mut().and_then(|fed| fed.beside.as_mut());
+        let mut all = vec![node];
+        if let Some(at) = beside
+            .and_then(|of| of.fails_at.take())
+            .filter(|_| why.is_some())
+        {
+            // One where only the whole became too large may have one by itself.
+            let itself = (why == Some(NO_KERNEL)).then_some(at);
+            let around = self.around(at).map(|(around, _)| around);
+            let inside = node + 1..self.walk.scoped.ends[node];
+            let around = itself.into_iter().chain(around);
+            all.extend(
+                around.filter_map(|(body, k)| (body == 0 && inside.contains(&k)).then_some(k)),
+            );
+        }
+        all
+    }
+
+    /// Whether each step from this one on is a small one, or none, or one of a loop.
+    fn are_small(&self, from: usize) -> bool {
+        let has_loops = self.what_is_beside().is_some_and(|of| !of.without_loops);
+        self.steps[from..].iter().all(|step| match step {
+            Step::Literal(_)
+            | Step::Outside(_)
+            | Step::Texel(_)
+            | Step::Mark
+            | Step::With(..)
+            | Step::Give(..) => true,
+            Step::Loop(_)
+            | Step::State(..)
+            | Step::While(..)
+            | Step::Next(..)
+            | Step::After(..) => has_loops,
+            step => small_of(step, |of| (0, kind_of(self.zero(of))), 0).is_some(),
+        })
+    }
+}
+
+impl Walk<'_, '_, '_> {
+    /// Computes ahead what this tick can, for the walk over these expressions.
+    pub(super) fn compute_ahead(
+        &mut self,
+        code: Range<usize>,
+        roots: &[usize],
+        ways: &mut Ways,
+    ) -> Result<(), &'static str> {
+        let ahead = &mut ways.ahead;
+        let now = self.turn.since;
+        let is_on = match &self.turn.by {
+            By::Cpu(blocks) => blocks.ahead,
+            By::Device(_) => true,
+        };
+        let can_be = is_on
+            && self.cells.ran()
+            && now >= ahead.from
+            && !self.turn.samples
+            // To make a way asks for all that the program reads, also in a branch that no tick has taken since.
+            && !self.turn.post.book.is_read()
+            // Else the ticks have not one length.
+            && SECOND % self.turn.clock.rate == 0
+            && self.cells.forced.is_empty()
+            && self.cells.unread.is_empty()
+            && self.typed.unfinished == Unfinished::default();
+        if !can_be || ahead.way.is_none() {
+            self.cells.settle();
+        }
+        if !can_be {
+            return Ok(());
+        }
+        let way = match &ahead.way {
+            Some(way) => Rc::clone(way),
+            None => match self.way_of_a_tick(code, roots) {
+                Ok(way) => Rc::clone(ahead.way.insert(Rc::new(way))),
+                Err(_) => {
+                    ahead.waits(now);
+                    return Ok(());
+                }
+            },
+        };
+        let row = match way.length == self.turn.tick_dt() && self.is_the_same_way(&way.way) {
+            true => {
+                let nodes = || way.way.of_the_time();
+                self.compute_these(nodes().map(of_the_top).collect())?;
+                let row = self.row_for(&way);
+                nodes().for_each(|node| self.forget(node));
+                row
+            }
+            false => None,
+        };
+        let Some((mut row, before)) = row else {
+            self.cells.settle();
+            ahead.misses += 1;
+            let to_make_one = way.way.many_steps() / STEPS_FOR_A_TICK;
+            if ahead.misses >= to_make_one.max(1 << ahead.before) {
+                // One that was there for long says nothing about the next one.
+                ahead.before = match ahead.hits > FOR_LONG * ahead.misses {
+                    true => 0,
+                    false => (ahead.before + 1).min(LONGEST),
+                };
+                (ahead.way, ahead.hits, ahead.misses) = (None, 0, 0);
+            }
+            return Ok(());
+        };
+        ahead.misses = 0;
+        ahead.hits += 1;
+        if !way.way.begins(&mut row) {
+            // The steps have left nothing yet.
+            let of = way;
+            self.cells.open = Some(Open { of, row, before });
+            self.cells.settle();
+            ahead.waits(now);
+            return Ok(());
+        }
+        ahead.failed = 0;
+        #[cfg(test)]
+        tests::note(0);
+        let asked = vec![false; way.way.given().len()];
+        self.ahead = Some(Computed {
+            of: way,
+            row,
+            before,
+            asked,
+            is_brought: false,
+        });
+        Ok(())
+    }
+
+    /// The row before this tick, and how many ticks there were before those that it has seen: that behind the last tick, if
+    /// it was this way, else one of what the cells hold. None where the way does not fit any more.
+    fn row_for(&mut self, way: &Rc<OfATick>) -> Option<(Row, u64)> {
+        match self.cells.open.take() {
+            Some(mut open) if Rc::ptr_eq(&open.of, way) => {
+                match self.goes_on_with(&mut open.row, &way.way) {
+                    Some(()) => Some((open.row, open.before)),
+                    None => {
+                        self.cells.open = Some(open);
+                        None
+                    }
+                }
+            }
+            open => {
+                self.cells.open = open;
+                self.cells.settle();
+                Some((self.row_of(&way.way)?, self.cells.ticks))
+            }
+        }
+    }
+
+    /// Whether this expression of the top level is computed ahead.
+    pub(super) fn is_ahead(&self, node: usize) -> bool {
+        let ahead = self.ahead.as_ref();
+        ahead.is_some_and(|of| of.number(node).is_some())
+    }
+
+    /// What it gives, if it is: now the walk needs it.
+    pub(super) fn what_is_ahead(
+        &mut self,
+        (instance, node): super::cells::Key,
+    ) -> Option<Rc<Column>> {
+        let ahead = self.ahead.as_mut().filter(|_| instance == TOP)?;
+        let number = ahead.number(node)?;
+        ahead.asked[number] = true;
+        #[cfg(test)]
+        tests::note(1);
+        let data = ahead.of.way.given()[number].made.data(&ahead.row);
+        Some(Rc::new(Column::new(data, vec![true])))
+    }
+
+    /// Takes over all that every tick needs before a kernel is made: what that reads from outside and is not there yet
+    /// is computed first, and then it is made once more.
+    pub(super) fn brings_what_is_needed(&mut self) {
+        let Some(ahead) = self.ahead.as_mut().filter(|ahead| !ahead.is_brought) else {
+            return;
+        };
+        ahead.is_brought = true;
+        let of = Rc::clone(&ahead.of);
+        for given in of.way.given().iter().filter(|given| given.is_needed()) {
+            let at = (TOP, given.node);
+            if self.column(at).is_none()
+                && let Some(column) = self.what_is_ahead(at)
+            {
+                let frame = self.frames.get_mut(&TOP).expect("it computes");
+                frame.share(given.node, column);
+            }
+        }
+    }
+
+    /// Brings to the cells what the tick has computed ahead.
+    pub(super) fn leave_what_is_ahead(&mut self) {
+        if let Some(ahead) = self.ahead.take() {
+            let (of, mut row, before) = (ahead.of, ahead.row, ahead.before);
+            of.way.ends(&mut row, &ahead.asked);
+            self.tells_others(&of.way, &row);
+            self.cells
+                .shows(&of.way, &row, &of.shown, self.cells.ticks + 1);
+            let is_long = of.way.many(&row) >= MOST_OPEN;
+            self.cells.open = Some(Open { of, row, before });
+            if is_long {
+                self.cells.settle();
+            }
+        }
+    }
+
+    /// Makes the way of a tick.
+    fn way_of_a_tick(
+        &mut self,
+        code: Range<usize>,
+        roots: &[usize],
+    ) -> Result<OfATick, &'static str> {
+        let of_the_time = self.what_reads_the_time_alone(&code)?;
+        let way = self.way_beside(&code, roots, &Rc::new(of_the_time.clone()));
+        of_the_time.into_iter().for_each(|node| self.forget(node));
+        way
+    }
+
+    /// As if nothing had computed this node yet: what stands looks at what is computed in it.
+    fn forget(&mut self, node: usize) {
+        let frame = self.frames.get_mut(&TOP).expect("it computes");
+        frame.forget(node..self.scoped.ends[node]);
+    }
+
+    /// What the walk asks for in this expression, as far as it lies in it, before it has computed anything there.
+    fn asks_in(&mut self, node: usize) -> Vec<usize> {
+        // These begin before they ask for something.
+        let begins = matches!(
+            self.scoped.roles[node],
+            Role::Read(_)
+                | Role::Fired(_)
+                | Role::Content { .. }
+                | Role::Reads(_)
+                | Role::Sequence(_)
+                | Role::States { .. }
+                | Role::StateTime(_)
+        );
+        if begins {
+            return Vec::new();
+        }
+        let mut needs = Vec::new();
+        self.needs((TOP, node), &[true].into(), &mut needs);
+        let inside = node + 1..self.scoped.ends[node];
+        let needs = needs.into_iter().map(|task| task.at);
+        let needs = needs.filter(|&(of, k)| of == TOP && inside.contains(&k));
+        needs.map(|(_, k)| k).collect()
+    }
+
+    /// The expressions that a tick may compute ahead, each with whether every tick needs it: those of these, and in place
+    /// of one that is left to the walk those that it asks for.
+    fn can_be_ahead(&mut self, roots: &[usize], left: &BTreeSet<usize>) -> Vec<(usize, bool)> {
+        let mut all = Vec::new();
+        let first = roots.iter().rev().map(|&root| (root, true, false));
+        let mut todo: Vec<(usize, bool, bool)> = first.collect();
+        while let Some((node, is_needed, in_what_stands)) = todo.pop() {
+            let stay = self.typed.stays.of[node];
+            // Of what may stand the walk notes what it reads: only what moves can be there without that.
+            let is_left = left.contains(&node) || in_what_stands && stay != Stay::Moves;
+            match &self.scoped.roles[node] {
+                Role::Body { bound, body } if is_needed || is_left => {
+                    let body = body.iter().rev();
+                    todo.extend(body.map(|&k| (k, is_needed, in_what_stands)));
+                    let bound = bound.iter().rev();
+                    todo.extend(bound.map(|&k| (k, false, in_what_stands)));
+                }
+                Role::Literal
+                | Role::Constant(_)
+                | Role::Name(_)
+                | Role::Param
+                | Role::Fn { .. }
+                | Role::Bare { .. }
+                | Role::Prev { .. } => {
+                    if self.scoped.cell_of(node).is_some() && !in_what_stands {
+                        all.push((node, is_needed || self.scoped.eager[node]));
+                    }
+                }
+                _ if is_left => {
+                    let in_what_stands = in_what_stands || stay == Stay::Stands;
+                    let asked = self.asks_in(node).into_iter().rev();
+                    todo.extend(asked.map(|k| (k, false, in_what_stands)));
+                }
+                _ => all.push((node, is_needed || self.scoped.eager[node])),
+            }
+        }
+        all.retain(|(node, _)| !left.contains(node));
+        all
+    }
+
+    /// The names whose cells something reads in this code that is not computed ahead, as these numbers of the nodes say.
+    fn names_read_beside(&self, code: &Range<usize>, numbers: &[u32]) -> BTreeSet<usize> {
+        let mut names = BTreeSet::new();
+        let mut node = code.start;
+        while node < code.end {
+            if numbers[node] != 0 {
+                node = self.scoped.ends[node];
+                continue;
+            }
+            if let Role::Prev {
+                target: Target::Name(used),
+                ..
+            } = self.scoped.roles[node]
+            {
+                names.insert(self.scoped.bindings[self.scoped.uses[used].binding].name);
+            }
+            node += 1;
+        }
+        names
+    }
+
+    fn way_beside(
+        &mut self,
+        code: &Range<usize>,
+        roots: &[usize],
+        of_the_time: &Rc<BTreeSet<usize>>,
+    ) -> Result<OfATick, &'static str> {
+        let mut left = BTreeSet::new();
+        let mut without_loops = false;
+        let sizes = Rc::new(self.sizes());
+        let mut tried = Tried::default();
+        loop {
+            let all = self.can_be_ahead(roots, &left);
+            let beside = || Beside {
+                left: left.clone(),
+                of_the_time: Rc::clone(of_the_time),
+                without_loops,
+                most_written: MOST_WRITTEN_OUT + WRITTEN_FOR_A_NODE * self.tree.nodes().len(),
+                sizes: Rc::clone(&sizes),
+                tried: tried.clone(),
+                ..Beside::default()
+            };
+            let built = self.built(|builder| builder.kernel_of_a_tick(code, &all, beside()))?;
+            match built {
+                Built::Left(more, so_far) => {
+                    left.extend(more);
+                    tried = so_far;
+                }
+                Built::Kernel(of, so_far) => {
+                    tried = so_far;
+                    let way = match self.way_of(*of) {
+                        Err(LOOPS) if !without_loops => {
+                            without_loops = true;
+                            continue;
+                        }
+                        way => way?,
+                    };
+                    if way.is_empty() && way.given().is_empty() {
+                        return Err(NO_KERNEL);
+                    }
+                    let others = way.others_in();
+                    if !others.is_empty() {
+                        let is_in = |&node: &usize| {
+                            let nodes = node..self.scoped.ends[node];
+                            let name = self.scoped.cell_of(node);
+                            let is_in = |at: &usize| nodes.contains(at) || name == Some(*at);
+                            others.iter().any(is_in)
+                        };
+                        let more: Vec<_> = all.iter().map(|of| of.0).filter(is_in).collect();
+                        if more.is_empty() {
+                            return Err(NO_KERNEL);
+                        }
+                        left.extend(more);
+                        continue;
+                    }
+                    let mut numbers = vec![0; self.tree.nodes().len()];
+                    for (k, given) in (1..).zip(way.given()) {
+                        numbers[given.node] = k;
+                    }
+                    let shown = way.cells_of(&self.names_read_beside(code, &numbers));
+                    return Ok(OfATick {
+                        way,
+                        numbers,
+                        length: self.turn.tick_dt(),
+                        adds_up: !self.scoped.slower.is_empty(),
+                        shown,
+                    });
+                }
+            }
+        }
+    }
+
+    /// How many nodes stand before each node, and behind the last one, where each call counts as the body of the operator
+    /// that it takes: at least so many are written out for the code between two nodes. An operator that calls itself, and
+    /// a method, whose instance the types say, count once.
+    fn sizes(&self) -> Vec<usize> {
+        let calls = |of: Range<usize>| {
+            of.filter_map(|node| match self.scoped.roles[node] {
+                Role::Call { defop, .. } => Some((node, defop)),
+                _ => None,
+            })
+        };
+        // Of each operator the size, once it is known, and before that whether it is being looked at.
+        let mut known: Vec<Option<usize>> = vec![None; self.scoped.defops.len()];
+        let mut is_begun = vec![false; known.len()];
+        for first in 0..known.len() {
+            let mut todo = vec![first];
+            while let Some(&defop) = todo.last() {
+                let base = self.scoped.defops[defop].node;
+                let code = base..self.scoped.ends[base];
+                if !is_begun[defop] {
+                    is_begun[defop] = true;
+                    todo.extend(calls(code).map(|of| of.1).filter(|&of| !is_begun[of]));
+                    continue;
+                }
+                todo.pop();
+                if known[defop].is_none() {
+                    let called = calls(code.clone()).filter_map(|of| known[of.1]);
+                    known[defop] = Some(called.fold(code.len(), usize::saturating_add));
+                }
+            }
+        }
+        let nodes = self.tree.nodes().len();
+        let mut sizes = vec![0_usize; nodes + 1];
+        for (node, defop) in calls(0..nodes) {
+            sizes[node + 1] = known[defop].unwrap_or(0);
+        }
+        let mut before = 0_usize;
+        for (k, size) in sizes.iter_mut().enumerate() {
+            before = before
+                .saturating_add(usize::from(k > 0))
+                .saturating_add(*size);
+            *size = before;
+        }
+        sizes
+    }
+
+    /// The largest expressions that read nothing but the time and give a number: the walk computes them ahead of the
+    /// steps, for a time is none.
+    fn what_reads_the_time_alone(
+        &mut self,
+        code: &Range<usize>,
+    ) -> Result<BTreeSet<usize>, &'static str> {
+        // Of each node whether it reads nothing else, and whether it reads the time.
+        let mut reads = vec![(false, false); self.tree.nodes().len()];
+        for node in (0..reads.len()).rev() {
+            let args = match &self.scoped.roles[node] {
+                Role::Literal | Role::Constant(_) => {
+                    reads[node] = (true, false);
+                    continue;
+                }
+                Role::Moment(Moment::Now | Moment::WallClock) => {
+                    reads[node] = (true, true);
+                    continue;
+                }
+                Role::Operator(_) | Role::Timed(_) => self.arguments(node),
+                Role::Named { args, .. } => &args[..],
+                _ => continue,
+            };
+            let all = args.iter().all(|&k| reads[k].0);
+            reads[node] = (all, all && args.iter().any(|&k| reads[k].1));
+        }
+        let islands = &self.scoped.outside.islands;
+        let islands = islands.iter().map(|of| of.node..self.scoped.ends[of.node]);
+        let others: Vec<_> = islands.filter(|of| of.start != code.start).collect();
+        let mut found = BTreeSet::new();
+        let mut node = 0;
+        while node < reads.len() {
+            if let Some(island) = others.iter().find(|of| of.start == node) {
+                node = island.end;
+                continue;
+            }
+            if reads[node] == (true, true) {
+                self.compute_these(vec![of_the_top(node)])?;
+                let of = self.column((TOP, node));
+                let is_a_number = of.is_some_and(|of| {
+                    let data = matches!(of.data, Data::Int(_) | Data::Float(_) | Data::Bool(_));
+                    data && of.active[..] == [true]
+                });
+                if is_a_number {
+                    found.insert(node);
+                    node = self.scoped.ends[node];
+                    continue;
+                }
+                self.forget(node);
+            }
+            node += 1;
+        }
+        Ok(found)
+    }
+}
+
+fn of_the_top(node: usize) -> Task {
+    Task {
+        at: (TOP, node),
+        active: [true].into(),
+    }
+}
+
+impl Ahead {
+    /// There is no way now, or none that this tick could take: the next try is some ticks later, and each time more.
+    fn waits(&mut self, now: u64) {
+        self.failed = (self.failed + 1).min(LONGEST);
+        self.from = now + (1 << self.failed);
+    }
+}
+
+impl Builder<'_, '_, '_, '_> {
+    /// The kernel of these expressions in this code, each with whether every tick needs it.
+    fn kernel_of_a_tick(
+        mut self,
+        code: &Range<usize>,
+        all: &[(usize, bool)],
+        beside: Beside,
+    ) -> Result<Built, &'static str> {
+        self.for_a_device = false;
+        self.is_on_the_gpu = false;
+        if all.is_empty() {
+            return Err(NO_KERNEL);
+        }
+        self.fed = Some(Fed::of_a_tick(beside));
+        self.most = MOST_OF_A_TICK;
+        self.elements = Some(Elements::one());
+        let mut body = Body::of_an_island(code.clone(), State::of(Some(TOP)));
+        body.is_main = !matches!(self.walk.turn.owner, Owner::Island(_));
+        self.bodies.push(body);
+        let mut more = Vec::new();
+        for &(node, is_needed) in all {
+            let (from, made) = (self.steps.len(), self.made);
+            let beside = self.of_the_tick();
+            beside.had_one = beside.tried.had_one.contains(&node);
+            let written = beside.written;
+            let walked = self.walk_through((0, node));
+            let is_there = walked.is_ok()
+                && self.needs.is_empty()
+                && self.readers.is_empty()
+                && self.are_small(from);
+            // What is no number the walk computes once more beside it, if it leaves nothing.
+            let scoped = self.walk.scoped;
+            let leaves = scoped.state_inside[node] || scoped.cell_of(node).is_some();
+            if !is_there || (is_needed || leaves) && !is_of_numbers(&self.given((0, node))) {
+                self.needs.clear();
+                self.readers.clear();
+                self.made = made;
+                let beside = self.of_the_tick();
+                beside.tried.in_vain += beside.written - written;
+                beside.written = written;
+                for node in self.what_fails(node, walked.err()) {
+                    self.leave_to_the_walk(node);
+                    more.push(node);
+                }
+            } else {
+                self.of_the_tick().tried.had_one.insert(node);
+            }
+        }
+        if !more.is_empty() {
+            let tried = std::mem::take(&mut self.of_the_tick().tried);
+            return Ok(Built::Left(more, tried));
+        }
+        let (mut gives, mut given) = (Vec::new(), Vec::new());
+        for &(node, is_needed) in all {
+            let held = self.given((0, node));
+            if !is_of_numbers(&held) {
+                continue;
+            }
+            let (leaves, also) = self.leaves_that_count(&held)?.ok_or(NO_KERNEL)?;
+            let parts = leaves.len();
+            let leaves = self.with_the_first(leaves, also)?;
+            let mark = self.mark()?;
+            let all = self.with(Held::of_step(mark), leaves.iter().copied())?;
+            let step = all.step.expect("it is one of a step");
+            gives.push(match is_needed {
+                true => step,
+                false => {
+                    let is_asked = Data::Bool(vec![false].into());
+                    let is_asked = self.fed_by(Feed::IsAsked(node), is_asked)?;
+                    let yes = self.push(Step::Literal(Scalar::Bool(true)))?;
+                    self.push(Step::If(is_asked, step, yes))?
+                }
+            });
+            given.push((node, held, mark, leaves, parts));
+        }
+        let gives = self.with_the_first(Vec::new(), gives)?;
+        let mut notes = self.what_it_writes()?;
+        for (node, held, mark, leaves, parts) in given {
+            if let Some(name) = self.walk.scoped.cell_of(node) {
+                let cell = Wrote::Cell(held.clone(), parts);
+                notes.add(mark, (0, name), None, leaves[..parts].to_vec(), cell);
+            }
+            let what = Wrote::Given(held, parts);
+            notes.add(mark, (0, node), None, leaves[..parts].to_vec(), what);
+        }
+        let tried = std::mem::take(&mut self.of_the_tick().tried);
+        let fed = self.fed.take().expect("it is one of a tick");
+        let of = self.of_a_sample(gives, notes, fed)?;
+        if !of.ready.missing.is_empty() || !of.ready.readers.is_empty() {
+            return Err(NO_KERNEL);
+        }
+        Ok(Built::Kernel(Box::new(of), tried))
+    }
+
+    /// What needs this expression has no kernel either.
+    fn leave_to_the_walk(&mut self, node: usize) {
+        self.of_the_tick().left.insert(node);
+    }
+
+    fn of_the_tick(&mut self) -> &mut Beside {
+        let beside = self.fed.as_mut().and_then(|fed| fed.beside.as_mut());
+        beside.expect("it is one of a tick")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use fugator::kernel::Blocks;
+    use fugator::{Outcome, Program, Recording, run_in_blocks};
+
+    thread_local! {
+        /// How many ticks have computed something ahead on this thread, and how many times the walk has asked for it.
+        static AHEAD: Cell<[usize; 2]> = const { Cell::new([0; 2]) };
+        /// How many nodes it has written out in the bodies of elements, over all tries.
+        static WRITTEN: Cell<usize> = const { Cell::new(0) };
+    }
+
+    pub(super) fn note(which: usize) {
+        let mut many = AHEAD.get();
+        many[which] += 1;
+        AHEAD.set(many);
+    }
+
+    pub(super) fn note_written(nodes: usize) {
+        WRITTEN.set(WRITTEN.get() + nodes);
+    }
+
+    /// The same for this program in so many ticks.
+    fn ahead(text: &str, ticks: usize) -> [usize; 2] {
+        AHEAD.set([0; 2]);
+        let recording = Recording::of_block(text, ticks);
+        let outcome = run_in_blocks(&Program::new(text), &recording, Blocks::default());
+        assert!(
+            matches!(outcome, Outcome::Values { .. }),
+            "{text}: {outcome:?}"
+        );
+        AHEAD.get()
+    }
+
+    const COUNT: &str =
+        "(defop count-by [(by Int)] -> Int (let [n (mod (+ (prev n 0) by) 1000)] n))\n";
+
+    /// The walk computes the first tick alone, and one more after each swap.
+    #[test]
+    fn a_tick_computes_ahead_what_is_made_of_numbers() {
+        for body in [
+            "n",
+            "(count-by n)",
+            "[(count-by 1) (count-by n)]",
+            "(str (count-by n))",
+            "(if (> n 7) (count-by 1) 0)",
+            "(reset-when (= n 9) (count-by 1))",
+            "(every-when (= (mod n 3) 0) (count-by 1))",
+            "(sum (for-each [k [1 2 n]] (count-by k)))",
+            "(random n)",
+            "(iterate n 100 (fn [a i] (mod (+ (* a 5) i) 1001)))",
+            "(sum (for-each [k (range 100)] (* k n)))",
+        ] {
+            let text =
+                |more: &str| format!("{COUNT}(let [n (+ (prev n 0) 1) more (* n {more})] {body})");
+            let [ticks, asked] = ahead(&text("2"), 40);
+            assert!(ticks == 39 && asked >= ticks, "{body}: {ticks}, {asked}");
+            let swapped = format!("{}\n;; === swap 20\n{}", text("2"), text("3"));
+            let [ticks, _] = ahead(&swapped, 40);
+            assert!(ticks >= 37, "{body}: {ticks}");
+        }
+    }
+
+    /// Of a list that becomes longer the walk computes what hangs on it, and the ticks the rest ahead.
+    #[test]
+    fn what_no_tick_can_compute_ahead_does_not_hold_up_the_rest() {
+        for body in [
+            "(let [xs (append (prev xs (list Int)) [n])] (+ (sum xs) (count-by n)))",
+            "[(str n) (str (count-by n))]",
+            "(do (when (> (count-by 1) 3) (send n -> tap)) (count (port main tap :read :all)))",
+        ] {
+            let text = format!("{COUNT}(let [n (+ (prev n 0) 1)] {body})");
+            let [ticks, asked] = ahead(&text, 40);
+            assert!(ticks >= 38 && asked >= ticks, "{body}: {ticks}, {asked}");
+        }
+    }
+
+    /// Many lists over operators, of which only some have room, or none has: over all tries it writes out no more than
+    /// twice what a tick has room for.
+    #[test]
+    fn what_has_no_room_is_not_written_out_again_and_again() {
+        let terms = |many: usize| -> String {
+            let term = |k| format!(" (* 0.{k} (+ x (float k)))");
+            (10..10 + many).map(term).collect()
+        };
+        // Beside the last ones stands what has no kernel, which shows only once the list is written out.
+        for (lists, many, beside) in [
+            (100, 1, ""),
+            (5, 20, ""),
+            (30, 60, ""),
+            (100, 5, " (float (count [(str x)]))"),
+        ] {
+            let step = format!("(+ x{})", terms(many));
+            let names = (0..lists).map(|k| {
+                format!(
+                    " v{k} (+ 0.0 (sum (for-each [j (range 60)] (one-of (+ j {k}) x))){beside})"
+                )
+            });
+            let names: String = names.collect();
+            let sum: String = (0..lists).map(|k| format!(" v{k}")).collect();
+            let text = format!(
+                "(defop one-of [(k Int) (x Float)] -> Float (let [s (+ (* 0.9 (prev s 0.0)) {step})] s))\n\
+                 (let [n (+ (prev n 0) 1) x (float n){names}] (+ 0.0{sum}))"
+            );
+            WRITTEN.set(0);
+            ahead(&text, 2);
+            let nodes = text.split([' ', '(', ')']).count();
+            let room = super::MOST_WRITTEN_OUT + super::WRITTEN_FOR_A_NODE * nodes;
+            let written = WRITTEN.get();
+            assert!(written <= 2 * room, "{lists} lists: {written} of {room}");
+        }
+    }
+}

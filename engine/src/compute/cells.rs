@@ -15,8 +15,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use super::again::Pictures;
+use super::ahead::Open;
 use super::each::Arranged;
-use super::formula::Known;
 use super::habit::Habit;
 use super::instances::{Frames, Lanes, TOP};
 use super::meshes::Meshes;
@@ -144,17 +144,6 @@ impl ElementKey {
                 Value::List(vec![number(*place), number(*generation as usize)])
             }
             ElementKey::Some => Value::Unit,
-        }
-    }
-
-    /// The names of the cases in it.
-    pub(super) fn names(&self) -> Vec<&str> {
-        match self {
-            ElementKey::Case(case, parts) => {
-                let parts = parts.iter().flat_map(ElementKey::names);
-                [case.name()].into_iter().chain(parts).collect()
-            }
-            _ => Vec::new(),
         }
     }
 }
@@ -324,8 +313,6 @@ pub(crate) struct Cells {
     /// The lanes in which the body of an `every-when` runs once more although its condition may not hold:
     /// a swap has changed it, and there it has not run since (EVERY-16).
     pub(super) forced: BTreeMap<Key, Vec<bool>>,
-    /// The highest generation of a place of a pool that fell away with a swap (SWAP-31).
-    pub(super) dropped: u32,
     /// The cells in which a part may lie that was never finite there ([`super::taken`]).
     pub(super) partly: BTreeSet<Key>,
     /// For a cell of whose lanes a tick has left out some that hold something: the tick that computed each last, counted
@@ -336,6 +323,8 @@ pub(crate) struct Cells {
     pub(super) unread: BTreeMap<Key, Vec<Unread>>,
     /// All cells in which it changed the size of one.
     pub(super) resized: BTreeSet<Key>,
+    /// What the last ticks have computed ahead, and not brought to these cells yet ([`Cells::settle`]).
+    pub(super) open: Option<Open>,
     /// What stands (`71-incremental`). It is no state: without it the next tick computes the same anew.
     pub(super) stood: BTreeMap<Key, Stood>,
     /// What was found changed each time.
@@ -346,8 +335,8 @@ pub(crate) struct Cells {
     pub(super) meshes: Meshes,
     /// What the ticks have found out of the body of each `for-each`. It is no state either.
     pub(super) habits: BTreeMap<Key, Habit>,
-    /// What the ticks have found out of each node of the program. It is no state either.
-    pub(super) known: Vec<Known>,
+    /// The value in one lane of each literal of the program that the ticks have read. It is no state either.
+    pub(super) literals: Vec<Option<Rc<Column>>>,
     /// The memory of the instances of the tick before.
     pub(super) frames: Frames,
 }
@@ -468,8 +457,8 @@ impl Cells {
         out
     }
 
-    /// A tick computes this cell in these lanes; the others hold on to what they have.
-    pub(super) fn computes(&mut self, at: Key, active: &[bool]) {
+    /// The tick of this number, counted from 1, computes this cell in these lanes; the others hold on to what they have.
+    pub(super) fn computes(&mut self, at: Key, active: &[bool], now: u64) {
         let held = self.values.get(&at).map(|cell| &*cell.active);
         let held = held.unwrap_or_default();
         let is_one = active.len() >= held.len() && !active.contains(&false);
@@ -478,7 +467,6 @@ impl Cells {
             self.computed.remove(&at);
             return;
         }
-        let now = self.ticks + 1;
         let last = self.computed.entry(at).or_default();
         last.resize(last.len().max(active.len()), Some(0));
         for (last, _) in last.iter_mut().zip(active).filter(|(_, active)| **active) {
