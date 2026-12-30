@@ -45,6 +45,8 @@ pub struct Drawn {
     /// How many drawings, and how many it has left to the CPU.
     pub drawings: usize,
     pub refused: usize,
+    /// For how many it had the corners of the triangles, so that these did not come to the CPU.
+    pub with_corners: usize,
     /// How many texels they have.
     pub texels: usize,
     /// How many of them have another colour where a probe lies so near an edge that the GPU may see it on the other side
@@ -87,7 +89,7 @@ impl Compared {
     pub fn counted(&self) -> String {
         let drawn = &self.drawn;
         format!(
-            "{} rasters, {} texels compared, {} with other bits; set aside {} texels with a subnormal number; {} texels not finite; {} rasters too large; {} drawings and {} left to the CPU, {} texels drawn, {} other near an edge, {} by a last digit, {} for no reason; {}",
+            "{} rasters, {} texels compared, {} with other bits; set aside {} texels with a subnormal number; {} texels not finite; {} rasters too large; {} drawings, {} of these with the corners there, and {} left to the CPU, {} texels drawn, {} other near an edge, {} by a last digit, {} for no reason; {}",
             self.rasters,
             self.texels,
             self.other,
@@ -95,6 +97,7 @@ impl Compared {
             self.not_finite,
             self.too_large,
             drawn.drawings,
+            drawn.with_corners,
             drawn.refused,
             drawn.texels,
             drawn.near_an_edge,
@@ -328,7 +331,10 @@ impl Device for Compared {
         let before = drawing.before.iter().map(|&texels| there(texels));
         let rasters = drawing.fragment.map_or(&[][..], |of| of.outside.rasters);
         let rasters = on_the_gpu(rasters);
-        let gpu = match self.gpu.draw(&drawing.with(before.collect(), &rasters)) {
+        let corners = drawing.corners.as_ref().map(|corners| corners.with(there));
+        let has_corners = corners.is_some();
+        let drawing_there = drawing.with(before.collect(), &rasters, corners);
+        let gpu = match self.gpu.draw(&drawing_there) {
             Ok(gpu) => gpu,
             Err(refusal) => {
                 self.drawn.refused += 1;
@@ -342,6 +348,7 @@ impl Device for Compared {
         let gpu: Vec<Texels> = gpu.collect::<Result<_, _>>().map_err(Refusal::Lost)?;
         let cpu = drawing.on_the_cpu().map_err(Refusal::Lost)?;
         self.drawn.drawings += 1;
+        self.drawn.with_corners += usize::from(has_corners);
         self.drawn.compare(drawing, [&cpu, &gpu]);
         Ok(cpu.into_iter().map(Computed::Here).collect())
     }

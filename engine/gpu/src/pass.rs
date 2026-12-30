@@ -9,7 +9,7 @@ use wgpu::BufferUsages;
 
 use crate::blocks;
 use crate::came;
-use crate::card::{Card, OnTheCard, Words, lanes_of, texels_of};
+use crate::card::{Card, Lent, OnTheCard, Words, lanes_of, texels_of};
 use crate::gpu::{Error, slice};
 use crate::lanes::{Kind, Lanes};
 
@@ -34,6 +34,40 @@ pub(crate) struct Pass<'a> {
     pub(crate) stay: bool,
 }
 
+/// One of several shaders that work on the same words.
+pub(crate) struct Stage {
+    pub(crate) shader: String,
+    /// What it is given alone, two 0 first, and none where that is what all of them are given.
+    pub(crate) given: Option<Vec<u32>>,
+    pub(crate) lanes: usize,
+}
+
+/// How many lanes of such a shader make a workgroup.
+pub(crate) const OF_A_STAGE: usize = 64;
+
+/// A buffer that a shader is given, before the device has copied into it what lies there already.
+struct Filled<'a> {
+    there: Lent,
+    bytes: u64,
+    /// The first words, and how many.
+    head: Lent,
+    words: usize,
+    /// What comes from other buffers: from which of its words on, to which one, and how many.
+    copies: Vec<(&'a wgpu::Buffer, usize, usize, usize)>,
+    /// How many bytes the CPU sends.
+    filled: u64,
+}
+
+impl Filled<'_> {
+    fn copy(&self, work: &mut wgpu::CommandEncoder) {
+        let head = (&*self.head, 0, 0, self.words);
+        for &(of, from, to, words) in std::iter::once(&head).chain(&self.copies) {
+            let [from, to, bytes] = [from, to, words].map(|words| 4 * words as u64);
+            work.copy_buffer_to_buffer(of, from, &self.there, to, bytes);
+        }
+    }
+}
+
 impl Card {
     pub(crate) fn is_too_large(&self, bytes: u64) -> bool {
         let limits = self.device.limits();
@@ -47,66 +81,26 @@ impl Card {
 
     fn pass(self: &Arc<Card>, pass: Pass<'_>) -> Result<(Results, Vec<u32>), Error> {
         let Pass { lanes, results, .. } = pass;
-        let device = &self.device;
-        let ends = pass.rasters.iter().map(|(of, first)| first + of.len());
-        let given = 4 * ends.fold(pass.given.len(), usize::max) as u64;
         let bytes = 4 * (lanes as u64).saturating_mul(results.len() as u64);
-        let too_large = [given, bytes].map(|bytes| self.is_too_large(bytes));
-        let groups = groups(device, pass.groups).filter(|_| !too_large.contains(&true));
+        let groups = groups(&self.device, pass.groups).filter(|_| !self.is_too_large(bytes));
         let (across, down) = groups.ok_or(Error::TooLarge)?;
-        let mut rasters = pass.rasters.iter();
-        let is_filled = rasters.any(|(of, _)| !matches!(of, Slice::There(_)));
-        let usage = BufferUsages::STORAGE | BufferUsages::COPY_DST;
-        let there = match is_filled {
-            true => self.lend_to_fill(usage, given)?,
-            false => self.lend(usage, given)?,
-        };
-        // The first words come by a buffer of their own, so that this large one can be the one of the pass before.
-        let head = BufferUsages::COPY_SRC | BufferUsages::COPY_DST;
-        let head = self.lend_to_fill(head, 4 * pass.given.len() as u64)?;
-        self.write_words(&head, pass.given);
-        let mut copies = vec![(&*head, 0, 0, pass.given.len())];
-        for &(of, first) in pass.rasters {
-            let Slice::There(of) = of else {
-                self.write(&there, first, of);
-                continue;
-            };
-            let of = of.as_any().downcast_ref::<OnTheCard>();
-            let of = of.expect("others were read before");
-            copies.push((of.result.buffer()?, of.first, first, of.len));
-        }
+        let given = self.filled(pass.given, pass.rasters)?;
         let result = self.lend(BufferUsages::STORAGE | BufferUsages::COPY_SRC, bytes)?;
         let pipeline = self.pipeline(&pass.shader);
         let said = self.add_a_pass(pass.together, |work, said| {
-            for (of, from, to, words) in copies {
-                let [from, to, bytes] = [from, to, words].map(|words| 4 * words as u64);
-                work.copy_buffer_to_buffer(of, from, &there, to, bytes);
-            }
+            given.copy(work);
             // The shader counts its lanes by how much it gets.
-            let entries = [
-                (&*there, given),
-                (&*result, bytes),
-                (said, 4 * pass.together as u64),
-            ];
-            let entries = [0, 1, 2].map(|k| wgpu::BindGroupEntry {
-                binding: k as u32,
-                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                    buffer: entries[k].0,
-                    offset: 0,
-                    size: wgpu::BufferSize::new(entries[k].1),
-                }),
-            });
-            let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("kernel"),
-                layout: &self.layout,
-                entries: &entries,
-            });
+            let group = self.bound([
+                (&given.there, 0, given.bytes),
+                (&result, 0, bytes),
+                (said, 0, 4 * pass.together as u64),
+            ]);
             let mut pass = work.begin_compute_pass(&Default::default());
             pass.set_pipeline(&pipeline);
             pass.set_bind_group(0, &group, &[]);
             pass.dispatch_workgroups(across, down, 1);
         })?;
-        self.is_filled(head.size() + if is_filled { there.size() } else { 0 })?;
+        self.is_filled(given.filled)?;
         let of_all = || said.words.get().expect("the device has done it").clone();
         if pass.stay {
             if pass.asks {
@@ -132,6 +126,134 @@ impl Card {
             Results::Here(results.collect())
         })?;
         Ok((results, of_all()))
+    }
+
+    /// A buffer with these words, and behind them each raster from its word on.
+    fn filled<'a>(
+        self: &Arc<Card>,
+        given: &[u32],
+        rasters: &[(Slice<'a>, usize)],
+    ) -> Result<Filled<'a>, Error> {
+        let ends = rasters.iter().map(|(of, first)| first + of.len());
+        let bytes = 4 * ends.fold(given.len(), usize::max) as u64;
+        if self.is_too_large(bytes) {
+            return Err(Error::TooLarge);
+        }
+        let mut from_here = rasters.iter();
+        let is_filled = from_here.any(|(of, _)| !matches!(of, Slice::There(_)));
+        let usage = BufferUsages::STORAGE | BufferUsages::COPY_DST;
+        let there = match is_filled {
+            true => self.lend_to_fill(usage, bytes)?,
+            false => self.lend(usage, bytes)?,
+        };
+        // The first words come by a buffer of their own, so that this large one can be the one of the pass before.
+        let head = BufferUsages::COPY_SRC | BufferUsages::COPY_DST;
+        let head = self.lend_to_fill(head, 4 * given.len() as u64)?;
+        self.write_words(&head, given);
+        let mut copies = Vec::new();
+        for &(of, first) in rasters {
+            let Slice::There(of) = of else {
+                self.write(&there, first, of);
+                continue;
+            };
+            let of = of.as_any().downcast_ref::<OnTheCard>();
+            let of = of.expect("others were read before");
+            copies.push((of.result.buffer()?, of.first, first, of.len));
+        }
+        let filled = head.size() + if is_filled { there.size() } else { 0 };
+        Ok(Filled {
+            there,
+            bytes,
+            head,
+            words: given.len(),
+            copies,
+            filled,
+        })
+    }
+
+    /// The buffers of a shader in their order, of each so many bytes from this one on.
+    fn bound(&self, buffers: [(&wgpu::Buffer, u64, u64); 3]) -> wgpu::BindGroup {
+        let entries = [0, 1, 2].map(|k| wgpu::BindGroupEntry {
+            binding: k as u32,
+            resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                buffer: buffers[k].0,
+                offset: buffers[k].1,
+                size: wgpu::BufferSize::new(buffers[k].2),
+            }),
+        });
+        self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("kernel"),
+            layout: &self.layout,
+            entries: &entries,
+        })
+    }
+
+    /// So many words that these shaders make one after the other, each from what those before it have left there. They stay
+    /// there, and what the shaders say together, two words, one hears when the CPU waits the next time.
+    pub(crate) fn run_all(
+        self: &Arc<Card>,
+        given: &[u32],
+        rasters: &[(Slice<'_>, usize)],
+        stages: &[Stage],
+        words: usize,
+    ) -> Result<Rc<Words>, Error> {
+        self.ask(|| self.all(given, rasters, stages, words))
+    }
+
+    fn all(
+        self: &Arc<Card>,
+        given: &[u32],
+        rasters: &[(Slice<'_>, usize)],
+        stages: &[Stage],
+        words: usize,
+    ) -> Result<Rc<Words>, Error> {
+        const SAYS: usize = 3;
+        let bytes = 4 * words as u64;
+        if self.is_too_large(bytes) {
+            return Err(Error::TooLarge);
+        }
+        let groups = stages.iter().map(|stage| {
+            let groups = groups(&self.device, stage.lanes.div_ceil(OF_A_STAGE));
+            groups.ok_or(Error::TooLarge)
+        });
+        let groups = groups.collect::<Result<Vec<_>, _>>()?;
+        let given = self.filled(given, rasters)?;
+        // What single stages are given lies in one buffer, where each may begin.
+        let step = self.device.limits().min_storage_buffer_offset_alignment as usize / 4;
+        let mut alone = Vec::new();
+        let places = stages.iter().map(|stage| {
+            let words = stage.given.as_ref()?;
+            let begin = alone.len();
+            alone.extend(words);
+            alone.resize(alone.len().next_multiple_of(step), 0);
+            Some((4 * begin as u64, 4 * words.len() as u64))
+        });
+        let places: Vec<_> = places.collect();
+        let usage = BufferUsages::STORAGE | BufferUsages::COPY_DST;
+        let own = self.lend_to_fill(usage, 4 * alone.len() as u64)?;
+        self.write_words(&own, &alone);
+        let result = self.lend(BufferUsages::STORAGE | BufferUsages::COPY_SRC, bytes)?;
+        let pipelines = stages.iter().map(|stage| self.pipeline(&stage.shader));
+        let pipelines: Vec<_> = pipelines.collect();
+        let said = self.add_a_pass(SAYS, |work, said| {
+            given.copy(work);
+            let mut pass = work.begin_compute_pass(&Default::default());
+            for ((place, pipeline), &(across, down)) in places.iter().zip(&pipelines).zip(&groups) {
+                let given = match place {
+                    Some((begin, bytes)) => (&*own, *begin, *bytes),
+                    None => (&*given.there, 0, given.bytes),
+                };
+                let group = self.bound([given, (&result, 0, bytes), (said, 0, 4 * SAYS as u64)]);
+                pass.set_pipeline(pipeline);
+                pass.set_bind_group(0, &group, &[]);
+                pass.dispatch_workgroups(across, down, 1);
+            }
+        })?;
+        self.is_filled(given.filled + own.size())?;
+        Ok(Rc::new(Words {
+            there: result,
+            said,
+        }))
     }
 
     /// The texels of those rasters that lie on another device or have come from outside, each with its place among these.
