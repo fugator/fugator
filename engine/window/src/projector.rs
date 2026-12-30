@@ -360,6 +360,11 @@ impl Projector {
         self.bell.rings();
     }
 
+    /// How large it is, in pixels.
+    pub fn size(&self) -> [u32; 2] {
+        *held(&self.hall.size)
+    }
+
     /// Whether what one types goes to it.
     pub fn has_keys(&self) -> bool {
         self.window.has_focus()

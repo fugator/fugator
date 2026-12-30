@@ -24,12 +24,13 @@ use fugator::mapping;
 use fugator::mode::Mode;
 
 use crate::areas::Areas;
+use crate::beamers::{Beamer, Beamers};
 use crate::canvas::{Canvas, MOMENT, PAUSE, Search};
-use crate::desk::{Asked, Desk, Elsewhere, Onto};
+use crate::desk::{Asked, Desk, Elsewhere, Onto, Projected};
 use crate::kept::{Kept, on_this_computer};
 use crate::paint::Target;
 use crate::performer::{Call, News, Parts, Performer};
-use crate::projector::{Bell, Projector, Screen};
+use crate::projector::{Projector, Screen};
 use crate::start::{Start, is_program};
 use crate::text::Text;
 use crate::{fonts, keys, report, texts, touch};
@@ -106,11 +107,10 @@ pub fn show(wish: Wish, parts: Parts) -> Result<(), String> {
         is_alone: false,
         next: None,
         search: Search::default(),
-        bell: Arc::default(),
-        projector: None,
+        beamers: Beamers::default(),
         screens: Vec::new(),
         looks_again: None,
-        moves: None,
+        opens: Vec::new(),
         keeps_keys: None,
         problem: None,
     };
@@ -163,15 +163,13 @@ struct Shell {
     /// When egui wants the next frame, if nothing happens before.
     next: Option<Instant>,
     search: Search,
-    /// Rings when there is something new to see.
-    bell: Arc<Bell>,
-    /// The picture in a window of its own.
-    projector: Option<Projector>,
+    /// The pictures in windows of their own.
+    beamers: Beamers,
     /// The screens of this computer, and when it is to look again.
     screens: Vec<(Screen, MonitorHandle)>,
     looks_again: Option<Instant>,
-    /// Where the picture is to be seen from now on, too, or only here.
-    moves: Option<Option<Onto>>,
+    /// Where a picture is to be seen from now on, too.
+    opens: Vec<Onto>,
     /// Until then the keys come back to the desk if the system gives them to the window with the picture, as it does with
     /// one that has just opened.
     keeps_keys: Option<Instant>,
@@ -211,9 +209,9 @@ impl Shell {
     fn begins(&mut self, call: &Call) -> Result<(), String> {
         // That one ends first, so that its recording is whole and its device is free.
         self.ends();
-        let (wakes, bell) = (self.wakes.clone(), Arc::clone(&self.bell));
+        let (wakes, bells) = (self.wakes.clone(), self.beamers.bells());
         let performer = Performer::of(call, self.parts, &self.lighting, move || {
-            bell.rings();
+            bells.ring();
             // It fails only where the window is gone.
             let _ = wakes.send_event(());
         });
@@ -225,7 +223,6 @@ impl Shell {
         desk.keeps_places_in(beside(&call.program));
         desk.keeps_mapping_in(mapping::beside(&call.program));
         desk.takes_over(std::mem::take(&mut self.unsent));
-        self.bell.has(Some(performer.view()));
         self.stage = Some(Stage { desk, performer });
         self.start.trouble(None);
         self.is_named();
@@ -235,7 +232,7 @@ impl Shell {
     /// Lets nothing perform any more. What is typed and not sent stays.
     fn ends(&mut self) {
         if let Some(Stage { desk, .. }) = self.stage.take() {
-            self.bell.has(None);
+            self.beamers.is_over();
             self.unsent = desk.unsent();
         }
     }
@@ -266,8 +263,8 @@ impl Shell {
         if let Some(window) = &self.window {
             window.set_title(self.name());
         }
-        if let Some(projector) = &self.projector {
-            projector.is_named(self.name());
+        for of in self.beamers.all() {
+            of.projector.is_named(self.name());
         }
     }
 
@@ -302,6 +299,7 @@ impl Shell {
         if frame.is_some()
             && let Some(Stage { desk, performer }) = &mut self.stage
         {
+            performer.turns_to(desk.turned_to());
             if let Some(latest) = performer.latest() {
                 desk.takes(&latest);
             }
@@ -322,17 +320,22 @@ impl Shell {
         });
         // Not only when the window is closed, as it could end otherwise.
         self.kept.keep(&self.areas, &drawing.context);
-        let mut leaves = false;
+        let (mut leaves, mut closes) = (false, Vec::new());
         if let Some(Stage { desk, performer }) = &mut self.stage {
-            // One sees on the projector what one drags here.
-            self.bell.throws(desk.throws());
+            // One sees on a projector what one drags here.
+            self.beamers.throw(desk, performer);
             for of in asked {
                 match of {
                     Asked::Line(line) => performer.send(line),
                     Asked::Confirm => performer.confirm(),
                     Asked::Again => performer.again(),
                     Asked::Programs => leaves = true,
-                    Asked::On(on) => self.moves = Some(on),
+                    Asked::On(on) => self.opens.push(on),
+                    Asked::Throws(id, beam) => {
+                        self.beamers.turns(id, beam);
+                        self.beamers.throw(desk, performer);
+                    }
+                    Asked::Back(id) => closes.push(id),
                 }
             }
         }
@@ -367,6 +370,12 @@ impl Shell {
         {
             self.is_alone = desk.is_alone();
             window.set_fullscreen(self.is_alone.then_some(Fullscreen::Borderless(None)));
+        }
+        for id in closes {
+            let all = self.beamers.all().iter().map(|of| of.id);
+            let these: Vec<usize> = all.filter(|of| id.is_none_or(|id| id == *of)).collect();
+            these.into_iter().for_each(|id| self.closes(id));
+            self.asks_for_a_frame();
         }
         if leaves {
             self.ends();
@@ -427,14 +436,15 @@ impl Shell {
         }
     }
 
-    /// Tells a projector where which part of the picture goes. The window with the desk need not be seen for that.
+    /// Tells each projector where which part of its picture goes. The window with the desk need not be seen for that.
     fn throws(&mut self) {
         if let Some(Stage { desk, performer }) = &mut self.stage {
+            performer.turns_to(desk.turned_to());
             desk.is_of(performer.output());
-            if desk.throws().is_none() {
+            if desk.output().is_none() {
                 desk.is_of(performer.first());
             }
-            self.bell.throws(desk.throws());
+            self.beamers.throw(desk, performer);
         }
     }
 
@@ -539,40 +549,44 @@ impl Shell {
         Ok(())
     }
 
-    /// The screens on which the picture can be, and where it is.
+    /// The screens on which a picture can be, and those on which one is.
     fn elsewhere(&mut self) -> Elsewhere {
         let here = self.window.as_ref().and_then(|of| of.current_monitor());
         let titles = Screen::titles(self.screens.iter().map(|(of, _)| of));
-        let all = self.screens.iter().zip(&titles);
-        let others = all.clone().filter(|((_, of), _)| here.as_ref() != Some(of));
-        let screens = others.map(|(_, title)| title.clone()).collect();
-        let title = |screen: &Screen| {
-            let there = all.clone().find(|((of, _), _)| of == screen);
-            there.map_or_else(|| screen.title(), |(_, title)| title.clone())
+        let all: Vec<_> = self.screens.iter().zip(&titles).collect();
+        let is_free = |screen: &Screen| {
+            let mut beamers = self.beamers.all().iter();
+            beamers.all(|of| of.projector.fills() != Some(screen))
         };
-        let Some(projector) = &mut self.projector else {
-            return Elsewhere {
-                screens,
-                ..Elsewhere::default()
-            };
+        let others = all.iter().filter(|((_, of), _)| here.as_ref() != Some(of));
+        let free = others.filter(|((of, _), _)| is_free(of));
+        let screens = free.map(|(_, title)| (*title).clone()).collect();
+        let title = |screen: &Screen| {
+            let there = all.iter().find(|((of, _), _)| of == screen);
+            there.map_or_else(|| screen.title(), |(_, title)| (*title).clone())
+        };
+        let projected = |of: &mut Beamer| Projected {
+            id: of.id,
+            on: match of.projector.fills() {
+                Some(screen) => Onto::Screen(title(screen)),
+                None => Onto::Window,
+            },
+            beam: of.beam().cloned(),
+            size: of.projector.size(),
+            rate: of.projector.rate(),
+            is_gone: of.projector.is_gone(),
         };
         Elsewhere {
             screens,
-            on: Some(match projector.fills() {
-                Some(screen) => Onto::Screen(title(screen)),
-                None => Onto::Window,
-            }),
-            rate: projector.rate(),
-            is_gone: projector.is_gone(),
+            projectors: self.beamers.all_mut().iter_mut().map(projected).collect(),
         }
     }
 
-    /// Shows the picture in a window of its own, at the place that was chosen, or closes that window.
-    fn moves(&mut self, on: Option<Onto>, events: &ActiveEventLoop) {
+    /// Shows a picture in one more window of its own, at the place that was chosen.
+    fn opens(&mut self, on: Onto, events: &ActiveEventLoop) {
         let screen = match on {
-            None => return self.closes_the_projector(),
-            Some(Onto::Window) => None,
-            Some(Onto::Screen(title)) => {
+            Onto::Window => None,
+            Onto::Screen(title) => {
                 let titles = Screen::titles(self.screens.iter().map(|(of, _)| of));
                 let mut screens = self.screens.iter().zip(titles);
                 match screens.find(|(_, of)| *of == title) {
@@ -583,24 +597,24 @@ impl Shell {
             }
         };
         self.keeps_keys();
-        if let Some(projector) = &mut self.projector {
-            return projector.moves(screen.as_ref());
-        }
-        let (wakes, bell) = (self.wakes.clone(), Arc::clone(&self.bell));
+        let wakes = self.wakes.clone();
         let wake = move || {
             let _ = wakes.send_event(());
         };
-        let screen = screen.as_ref();
-        match Projector::new(events, self.name(), screen, &self.fonts, bell, wake) {
-            Ok(projector) => self.projector = Some(projector),
+        let name = self.name().to_string();
+        let opened = self
+            .beamers
+            .opens(|bell| Projector::new(events, &name, screen.as_ref(), &self.fonts, bell, wake));
+        match opened {
+            Ok(()) => self.throws(),
             Err(problem) => self.says(problem),
         }
     }
 
-    /// The window with the picture goes. The system tells nobody any more that the keys have left it, so the program hears
+    /// The window with this number goes. The system tells nobody any more that the keys have left it, so the program hears
     /// it from here (PLUG-12).
-    fn closes_the_projector(&mut self) {
-        let projector = self.projector.take();
+    fn closes(&mut self, id: usize) {
+        let projector = self.beamers.takes(id);
         if projector.is_some_and(|of| of.has_keys())
             && let Some(Stage { performer, .. }) = &self.stage
         {
@@ -624,10 +638,10 @@ impl Shell {
         self.asks_for_a_frame();
     }
 
-    /// Looks after the window with the picture, and from time to time which screens there are.
+    /// Looks after the windows with a picture, and from time to time which screens there are.
     fn tends(&mut self, events: &ActiveEventLoop) {
-        if let Some(on) = self.moves.take() {
-            self.moves(on, events);
+        for on in std::mem::take(&mut self.opens) {
+            self.opens(on, events);
             self.asks_for_a_frame();
         }
         let now = Instant::now();
@@ -636,42 +650,43 @@ impl Shell {
             let monitors = events.available_monitors();
             self.screens = monitors.map(|of| (Screen::of(&of), of)).collect();
             self.looks_again = now.checked_add(LOOK);
-            let is_gone = |of: &Option<Projector>| of.as_ref().is_some_and(Projector::is_gone);
-            let was_gone = is_gone(&self.projector);
-            if was_gone {
+            if self.beamers.all().iter().any(|of| of.projector.is_gone()) {
                 self.keeps_keys();
             }
-            if let Some(projector) = &mut self.projector {
-                projector.has_screens(&self.screens);
+            for of in self.beamers.all_mut() {
+                of.projector.has_screens(&self.screens);
             }
-            // The desk says how many pictures it shows, also while nothing else happens there.
-            if self.projector.is_some() {
+            // The desk says how many pictures they show, also while nothing else happens there.
+            if !self.beamers.is_empty() {
                 self.asks_for_a_frame();
             }
         }
-        if let Some(projector) = &mut self.projector
-            && let Err(problem) = projector.tends()
-        {
-            self.closes_the_projector();
-            self.says(problem);
+        let mut problems = Vec::new();
+        for of in self.beamers.all_mut() {
+            if let Err(problem) = of.projector.tends() {
+                problems.push((Some(of.id), problem));
+            }
+            problems.extend(of.projector.trouble().map(|of| (None, of)));
         }
-        if let Some(problem) = self.projector.as_ref().and_then(Projector::trouble) {
+        for (closes, problem) in problems {
+            closes.into_iter().for_each(|id| self.closes(id));
             self.says(problem);
         }
     }
 
-    /// What happens to the window with the picture.
-    fn is_at_the_projector(&mut self, event: &WindowEvent) {
-        let Some(projector) = &self.projector else {
+    /// What happens to a window with a picture.
+    fn is_at_a_projector(&mut self, id: WindowId, event: &WindowEvent) {
+        let is_it = |of: &Beamer| of.projector.id() == id;
+        // One that was closed can still have something to say.
+        let Some(at) = self.beamers.all().iter().position(is_it) else {
             return;
         };
-        let is_whole = projector.fills().is_some();
+        let is_whole = self.beamers.all()[at].projector.fills().is_some();
         let is_for_the_program = self.strikes(event, is_whole, false);
-        let Some(projector) = &mut self.projector else {
-            return;
-        };
+        let beamer = &mut self.beamers.all_mut()[at];
+        let (id, projector) = (beamer.id, &mut beamer.projector);
         match event {
-            WindowEvent::CloseRequested => self.closes_the_projector(),
+            WindowEvent::CloseRequested => self.closes(id),
             WindowEvent::Resized(size) => {
                 projector.is_sized(*size);
                 self.looks_again = None;
@@ -697,9 +712,10 @@ impl Shell {
             }
             WindowEvent::Touch(touch) => {
                 if let Some(Stage { performer, .. }) = &self.stage
-                    && let Some((output, picture)) = performer.output().zip(performer.view().size())
-                    && let Some(touched) =
-                        touch::on(touch, &output, |at| projector.on_the_picture(at, picture))
+                    && let Some((beam, picture)) = beamer.beam().zip(beamer.picture())
+                    && let Some(touched) = touch::on(touch, &beam.output, |at| {
+                        beamer.projector.on_the_picture(at, picture)
+                    })
                 {
                     performer.is_touched(touched);
                 }
@@ -753,11 +769,7 @@ impl ApplicationHandler<()> for Shell {
             return self.dropped.push(file);
         }
         if id != window.id() {
-            // One that was closed can still have something to say.
-            if self.projector.as_ref().is_some_and(|of| of.id() == id) {
-                self.is_at_the_projector(&event);
-            }
-            return;
+            return self.is_at_a_projector(id, &event);
         }
         let is_alone = self.stage.as_ref().is_some_and(|of| of.desk.is_alone());
         let drawing = self.drawing.as_ref();
@@ -799,9 +811,8 @@ impl ApplicationHandler<()> for Shell {
     fn about_to_wait(&mut self, events: &ActiveEventLoop) {
         self.takes_dropped();
         self.tends(events);
-        let projector = self.projector.as_ref();
-        let looks = projector.and(self.looks_again);
-        let tends = projector.and_then(Projector::next);
+        let looks = self.looks_again.filter(|_| !self.beamers.is_empty());
+        let tends = self.beamers.next();
         let next = self.next.into_iter().chain(looks).chain(tends).min();
         events.set_control_flow(next.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
