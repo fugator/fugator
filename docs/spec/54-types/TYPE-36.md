@@ -144,13 +144,13 @@ Ebenso bei drei Definitionen eines Namens. In zweien der drei `f` ist die `Seq` 
 (f (range 2))
 ```
 
-Und bei drei Records eines Namens. Ob `F` schon ein `Eq` hat, hängt an `K`, auch solange noch zwei so heißen:
+Und bei drei Records eines Namens. Dass `F` schon ein `Eq` hat, sagt der Prüfer mit nur einem `K` nicht, mit zweien noch:
 
 ```fuga finding=E-NAME-02@2,E-NAME-02@3
 (defrecord K (n Int))
 (defrecord K (n Int))
 (defrecord K (n Int))
-(defrecord F (a K))
+(defenum F (A K) (B))
 (derive Eq F)
 ```
 
