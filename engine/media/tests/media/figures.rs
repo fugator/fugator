@@ -329,9 +329,9 @@ fn what_is_no_figure_says_why() {
     }
 }
 
-/// An FBX as text: a bone with another at it, a triangle that both move, and a motion of the first. The axis that points
-/// up is this one, and a unit has so many centimetres.
-fn fbx(up: u8, front: (u8, i8), unit: f64) -> String {
+/// An FBX as text: a bone with another at it, a triangle that both move, and a motion of the first. These axes, each with
+/// its sign, point to the right, up and to the front, and a unit has so many centimetres.
+fn fbx([right, up, front]: [(usize, i8); 3], unit: f64) -> String {
     const SECOND: i64 = 46_186_158_000;
     let matrix = |x: f64, y: f64| format!("1,0,0,0,0,1,0,0,0,0,1,0,{x},{y},0,1");
     let model = |id: u32, name: &str, kind: &str, y: f64| {
@@ -359,8 +359,8 @@ fn fbx(up: u8, front: (u8, i8), unit: f64) -> String {
     .concat();
     let end = SECOND / 2;
     let axes = format!(
-        "P: \"UpAxis\", \"int\", \"Integer\", \"\",{up}\n P: \"UpAxisSign\", \"int\", \"Integer\", \"\",1\n P: \"FrontAxis\", \"int\", \"Integer\", \"\",{}\n P: \"FrontAxisSign\", \"int\", \"Integer\", \"\",{}\n P: \"CoordAxis\", \"int\", \"Integer\", \"\",0\n P: \"CoordAxisSign\", \"int\", \"Integer\", \"\",1\n P: \"UnitScaleFactor\", \"double\", \"Number\", \"\",{unit}",
-        front.0, front.1
+        "P: \"UpAxis\", \"int\", \"Integer\", \"\",{}\n P: \"UpAxisSign\", \"int\", \"Integer\", \"\",{}\n P: \"FrontAxis\", \"int\", \"Integer\", \"\",{}\n P: \"FrontAxisSign\", \"int\", \"Integer\", \"\",{}\n P: \"CoordAxis\", \"int\", \"Integer\", \"\",{}\n P: \"CoordAxisSign\", \"int\", \"Integer\", \"\",{}\n P: \"UnitScaleFactor\", \"double\", \"Number\", \"\",{unit}",
+        up.0, up.1, front.0, front.1, right.0, right.1
     );
     let links: String = [
         "\"OO\",1,0",
@@ -446,7 +446,7 @@ fn an_fbx_arrives_in_metres_with_its_joints_and_its_motion() {
     // MODEL-13 to MODEL-17, MODEL-20 to MODEL-25, MODEL-27 to MODEL-29, MODEL-31, MODEL-33, MODEL-36 to MODEL-38.
     let folder = Folder::new();
     let path = folder.0.join("a.fbx");
-    fs::write(&path, fbx(1, (2, 1), 1.0)).unwrap();
+    fs::write(&path, fbx([(0, 1), (1, 1), (2, 1)], 1.0)).unwrap();
     let (figure, missed) = read(&path).unwrap();
     assert_eq!(missed, []);
     let joints: Vec<_> = figure
@@ -499,7 +499,7 @@ fn an_fbx_stands_upright_whatever_points_up_in_it() {
     let folder = Folder::new();
     let path = folder.0.join("a.fbx");
     // With z up the way to the front is -y.
-    fs::write(&path, fbx(2, (1, -1), 100.0)).unwrap();
+    fs::write(&path, fbx([(0, 1), (2, 1), (1, -1)], 100.0)).unwrap();
     let (figure, _) = read(&path).unwrap();
     let rests: Vec<Lie> = figure.joints.iter().map(|of| of.rest).collect();
     let corners = stand(&figure, &rests);
@@ -507,4 +507,47 @@ fn an_fbx_stands_upright_whatever_points_up_in_it() {
         corners.as_flattened(),
         &[0.0, 0.0, -100.0, 10.0, 0.0, 0.0, 0.0, 30.0, 0.0],
     );
+}
+
+#[test]
+fn an_fbx_stands_upright_and_faces_the_front_in_every_space() {
+    // MODEL-34 and MODEL-35, right-handed and left-handed.
+    let folder = Folder::new();
+    let path = folder.0.join("a.fbx");
+    let of_the_file = |motion: f32| {
+        [
+            [motion, 100.0, 0.0],
+            [10.0 + motion, 0.0, 0.0],
+            [0.0, 0.0, 30.0],
+        ]
+    };
+    for axes in [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ] {
+        for signs in 0..8 {
+            let axes: [(usize, i8); 3] =
+                std::array::from_fn(|k| (axes[k], if signs >> k & 1 == 0 { 1 } else { -1 }));
+            fs::write(&path, fbx(axes, 100.0)).unwrap();
+            let (figure, _) = read(&path).unwrap();
+            let rests: Vec<Lie> = figure.joints.iter().map(|of| of.rest).collect();
+            let last = figure.motions[0].poses.chunks(3).next_back().unwrap();
+            for (lies, moved) in [(&rests[..], 0.0), (last, 20.0)] {
+                let mut expected = of_the_file(moved)
+                    .map(|corner| axes.map(|(axis, sign)| corner[axis] * f32::from(sign)));
+                let mut stands: Vec<[f32; 3]> = stand(&figure, lies)
+                    .iter()
+                    .map(|corner| corner.map(|of| of.round() + 0.0))
+                    .collect();
+                // In a left-handed space the corners run the other way.
+                stands.sort_by(|a, b| a.partial_cmp(b).unwrap());
+                expected.sort_by(|a, b| a.partial_cmp(b).unwrap());
+                is_near(stands.as_flattened(), expected.as_flattened());
+            }
+        }
+    }
 }

@@ -168,7 +168,8 @@ fn built(scene: Scene<'_>) -> Built {
     }
 }
 
-/// For each node the scales that stand in the corners of its parts instead, if they do (MODEL-18).
+/// For each node the scales that stand in the corners of its parts without a skin, and in what binds a skin to it, if they do
+/// (MODEL-18).
 fn baked(knots: &[Knot], missed: &mut Vec<(String, String)>) -> Vec<Option<Point>> {
     let mut has_below = vec![false; knots.len()];
     for knot in knots {
@@ -179,8 +180,8 @@ fn baked(knots: &[Knot], missed: &mut Vec<(String, String)>) -> Vec<Option<Point
     let baked = knots.iter().zip(has_below).map(|(knot, has_below)| {
         let [x, y, z] = knot.rest.scales;
         // What a file has computed is seldom the same to the last digit.
-        let is_near = |a: f64, b: f64| (a - b).abs() <= 1e-5 * a.abs().max(b.abs());
-        let is_even = is_near(x, y) && is_near(y, z) && x >= 0.0;
+        let (largest, least) = (x.max(y).max(z), x.min(y).min(z));
+        let is_even = largest - least <= largest / 100_000.0;
         if is_even {
             return None;
         }
@@ -351,7 +352,7 @@ fn stretch(scales: Point) -> Matrix {
     [[x, 0.0, 0.0, 0.0], [0.0, y, 0.0, 0.0], [0.0, 0.0, z, 0.0]]
 }
 
-/// The corners of a triangle where the matrix brings them. In a mirror image they run the other way.
+/// The corners of a triangle where the matrix brings them. In a mirror image they run the other way (MODEL-45).
 fn stretched(corners: &mut [Corner; 3], matrix: &Matrix) {
     let back = solid::undone(matrix);
     for corner in corners.iter_mut() {

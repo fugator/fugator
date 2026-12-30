@@ -25,6 +25,8 @@ pub(super) fn read(bytes: &[u8], lies: &dyn Lies) -> Built {
         target_axes: CoordinateAxes::right_handed_y_up(),
         target_unit_meters: 1.0,
         space_conversion: SpaceConversion::ModifyGeometry,
+        // A left-handed file does not arrive as its mirror image (MODEL-34).
+        handedness_conversion_axis: ufbx::MirrorAxis::X,
         // A node is in the file or it is not (MODEL-13).
         inherit_mode_handling: InheritModeHandling::CompensateNoFallback,
         ..Default::default()
