@@ -473,8 +473,9 @@ walk looks at. The row holds for as long as the lists have the same lengths and 
 kind. Where something is different, the walk computes the tick, and after a few such ticks a new list is made, a long
 one later than a short one. A longer list takes longer to make, all of it in one tick: about ten times as long as a
 tick of the walk. So bodies of elements, which the walk goes through once for all of them, are part of it only as far
-as all that is written out for them stays in bounds of the size of the program; the elements of a list in the elements
-of another are mostly the walk's. Where a body has none, or a number that is not finite would go to a cell, the engine
+as all that is written out for them, with the operators that they call, stays in bounds of the size of the program, and
+as little is written out in vain; the elements of a list in the elements of another are mostly the walk's. Where a body
+has none, or a number that is not finite would go to a cell, the engine
 tries again later, after more and more ticks. These steps do not count for the limits of a tick; the list has limits
 of its own, also for the rounds of its loops, and what goes beyond them the walk computes. Both ways give the same
 bits, and `Blocks::ahead` in `src/kernel.rs` turns it off, so that the two can be compared. The ticks that a start
