@@ -103,6 +103,7 @@ impl Builder<'_, '_, '_, '_> {
             match self.steps.get(step)? {
                 Step::Texel(_)
                 | Step::Read(_)
+                | Step::Words(..)
                 | Step::Place(..)
                 | Step::Loop(_)
                 | Step::State(..)
@@ -217,6 +218,9 @@ impl Builder<'_, '_, '_, '_> {
     /// `now`, `tick-dt`, `tick-rate` or `wall-clock`.
     pub(super) fn moment(&mut self, at: At, moment: Moment) -> Result<Held, &'static str> {
         let rests_on_the_length = !matches!(moment, Moment::Now | Moment::WallClock);
+        if moment == Moment::Now && self.has_times_in_words() {
+            return self.now_of_a_sample();
+        }
         let slower = match self.slower(at) {
             None => None,
             // Every element has its own.
