@@ -27,7 +27,7 @@ use super::raster::AT_ONCE;
 use super::{Task, Walk, add, both, operators};
 use crate::Value;
 use crate::check::{LARGE_TYPES, Typed};
-use crate::column::{Column, Data, Extent, Raster};
+use crate::column::{Column, Counts, Data, Extent, Raster};
 use crate::half::in_format;
 use crate::library::Head;
 use crate::op::Op;
@@ -366,7 +366,7 @@ fn are_the_same(a: &Column, b: &Column, left: &mut usize) -> Result<Vec<bool>, &
     let lanes = both(&a.active, &b.active);
     a.data.bring_in(&lanes)?;
     b.data.bring_in(&lanes)?;
-    Ok(like_lanes(&a.data, &b.data, &lanes, true, left))
+    Ok(like_lanes(&a.data, &b.data, &lanes, Counts::Bits, left))
 }
 
 impl Mixer {
