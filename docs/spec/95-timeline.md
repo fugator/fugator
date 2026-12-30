@@ -241,7 +241,7 @@ def or_a_source(before):
     """The scanner of texture or audio: of a Timeline, else as before."""
     def scan_either(node, scope, owner, facts):
         name, part = named_in(node)
-        if not (part or timeline_named(name, facts.top)) or resolve(Atom(name, node.line, node.items[1].path), scope, owner).binding is not None:
+        if not (part or timeline_named(name, facts.top)) or stands_for_a_value(Atom(name, node.line, node.items[1].path), scope, owner, facts):
             return before(node, scope, owner, facts)
         facts.note('timeline-files', node)
         scan_timeline_read(node, scope, owner, facts)

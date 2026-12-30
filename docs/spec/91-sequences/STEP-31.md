@@ -39,6 +39,10 @@ Fehlt der Wert mitten in einer Handlung, wartet sie als Ganze; nichts von ihr ge
   (sequence (do (send (if (< n 2) _ 1) -> p) (send 2 -> q)) (send 3 -> p)))
 ```
 
+```fuga clean effects=-,-,- unfinished=1
+(sequence (do (send 2 -> q) (let [x _] (send 1 -> p))))
+```
+
 Solange er vor ihr steht, hält sie nichts. Ein Swap, der das Loch füllt, darf darin auch den Typ einer Zelle ändern:
 
 ```fuga finding=W-HINWEIS-26@1,W-HINWEIS-26@3 effects=-,-,1.5->p,- unfinished=1

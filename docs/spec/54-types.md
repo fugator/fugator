@@ -255,6 +255,7 @@ class Typing:
     use_at: dict                                            # path -> the Use of the name there
     own: dict = field(default_factory=dict)                 # binding -> the type its expression or its place gives it
     wanted: dict = field(default_factory=dict)              # binding -> [(the type a use needs, the name there)]
+    met: list = field(default_factory=list)                 # the same of the uses that are done with (meet_in)
     schemes: dict = field(default_factory=dict)             # binding -> function(use) giving a fresh type of a defop at each use (Z4)
     signatures: dict = field(default_factory=dict)          # binding -> the Signature of a defop
     callers: dict = field(default_factory=dict)             # binding -> function(call, typing) typing a call of a defop, a record or a case
@@ -338,7 +339,7 @@ class Typing:
             for v, slot, old in self.trail[mark:]:
                 if slot != 'met' and not (v in knew and isinstance(v.to, Var)):     # one that knew as much learns nothing here
                     where, all_of_it = having.get(v, (node, False))
-                    v.by = code, where, v in given, all_of_it, isinstance(v.to, Con), beside
+                    bind(v, 'by', (code, where, v in given, all_of_it, isinstance(v.to, Con), beside), self.trail)
             if self.trail.met is not met:
                 self.sided(want, got, node, text, code)
             return True
@@ -692,7 +693,7 @@ def circled(b, t):
 
 def bound_twice_there(b, t):
     """Does the same let, for-each or pattern, or the same list of parameters, bind the name more than once?"""
-    if b in t.schemes:                                   # a definition on the top level, such as a case of an enum
+    if b is None or b in t.schemes:                      # nothing binds it, or a definition on the top level, such as a case of an enum
         return False
     return sum(o.name == b.name and o.place == b.place and o.index is not None for o in t.facts.bindings) > 1
 
@@ -1128,6 +1129,7 @@ def settle(t):
             unify(own, cell, t.trail)                     # first what is computed from the cell, then what is written into it
             waiting(t)
             fits_cell(own, written, node.items[1], t)
+            waiting(t)
     unused(t)
     whatever_there(under + alone, t)
     either_number(under + alone, t)
@@ -2027,6 +2029,7 @@ def meet_in(place, t):
     for b in list(t.own):
         if lies_in(b.place, place) and b in t.wanted:
             meet(b, t)
+            t.met += t.wanted[b]
             t.wanted[b] = []
     waiting(t, place)
 
@@ -2049,6 +2052,8 @@ def fixed_alone(typ, place, what, t, before):
     for fix in FAILING:
         fix(t, [typ], t.facts.notes.get('waits', [])[before:], free)
     numbers_are_int([v for n, v in t.literals if lies_in(n.path, place) and resolved(v) not in free], t, place)
+    t.give_up(*[v for v in spoiled_vars(t) if v not in free])            # a use that was wrong might have fixed it
+    waiting(t, place)
     for v in open_vars(typ):
         if not (has_function(typ) or v.texel or v in free):            # whether it is a raster, settle says
             t.report('E-TYP-01', left_open(v, t), f'{what} hat keinen ganzen Typ')

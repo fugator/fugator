@@ -48,6 +48,26 @@ Sein Typ ist der, den `audio` in derselben Island hat ([[FILE-19]]), im Sample-T
 ;; @ 0 gong (Sound :duration 1.5)
 ```
 
+Im Körper eines `for-each` zählt auch hier jedes Element für sich ([[FILE-96]]), ob das `audio` dort steht oder in einem `fn`, den er aufruft. Geht der erste von dreien, endet sein Ton, und die anderen spielen weiter:
+
+```pycon
+>>> foyer = '''(Sound summen :file "summen.wav")
+... (AudioOut boxen)
+... (Timeline stueck (Track ton (Clip summen 0:00)))
+... (let [n (+ (prev n -1) 1)
+...       t (+ (prev t (seconds 0.0)) tick-dt)
+...       klang (fn [b] (audio stueck.ton (+ t (seconds (* 0.5 (float b))))))]
+...   (output boxen (fold (silence)
+...                   (for-each [b (if (< n 3) [1 2 3] [2 3]) :key b] (klang b))
+...                   (fn [a b] (+ a b)))))
+... ;; @ 0 summen (Sound :duration 9.0)'''
+>>> voices_played(foyer, 'boxen', 5)[2:]
+[['summen spielt', 'summen spielt', 'summen spielt'], ['summen endet', 'summen spielt', 'summen spielt'], ['summen spielt', 'summen spielt']]
+>>> im_koerper = foyer.replace('(klang b)', '(audio stueck.ton (+ t (seconds (* 0.5 (float b)))))')
+>>> voices_played(im_koerper, 'boxen', 5) == voices_played(foyer, 'boxen', 5)
+True
+```
+
 Die Stelle ist auch hier eine `Duration` und keine Zahl ([[LINE-10]]), und was herauskommt, ist ein Ton:
 
 ```fuga finding=E-TYP-09@3,E-TYP-09@4
@@ -89,6 +109,6 @@ def eval_audio_of(node, env, run):
         if source is None:                                                                    # LINE-52
             sound = apply_operator('+', [sound, blended(from_a_clip(node, n, t, env, run), shares)])
         elif isinstance(sound, Audio) and content_of(run.island, source) is not None:
-            sound = Audio(sound.voices + (Voice(source, t, blended(1.0, shares), node.path + (n,)),))
+            sound = Audio(sound.voices + (Voice(source, t, blended(1.0, shares), in_element(node.path, run) + (n,)),))
     return sound
 ```

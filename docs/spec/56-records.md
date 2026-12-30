@@ -472,8 +472,8 @@ def type_with(node, t):
             name = word.text[1:]
             t.expect(fields[name], typ, a, f'das Feld {name} von {whole.name}')
         return got
-    if isinstance(seen(got, t), Var) and not seen(got, t).number:
-        t.known(got, check)
+    if isinstance(off_gpu(got, t), Var) and not off_gpu(got, t).number:      # nor is the type of a texel known everywhere yet
+        t.soon(check, lambda: not isinstance(off_gpu(got, t), Var))
         return got
     return check()
 ```
