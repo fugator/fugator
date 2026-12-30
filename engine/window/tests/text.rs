@@ -18,6 +18,7 @@ use fugator_window::areas::Areas;
 use fugator_window::desk::Desk;
 use fugator_window::performer::News;
 use fugator_window::text::{ALL, BOTH, KEEPS, Marked, ONE, TAKES, TORN, Text, UNSENT, WHOLE};
+use fugator_window::texts::{in_a_line, of_a_finding, of_a_node, plain};
 
 /// A folder with these files, that is gone again behind the test.
 struct Folder(PathBuf);
@@ -578,7 +579,10 @@ fn between_two_typed_places_all_stays() {
     };
     text.marks(Some(marked), true);
     field.rests();
-    let (note, line) = (field.beside("E-NAME-01").unwrap(), field.place("2.0"));
+    let (note, line) = (
+        field.beside(&in_a_line(&["E-NAME-01"])).unwrap(),
+        field.place("2.0"),
+    );
     assert!((note.top() - line.top()).abs() < 1.0, "{note} {line}");
     let is_lit = |of: &Rect| of.left_top().distance(line.left_top()) < 2.0;
     assert!(field.lit.iter().any(is_lit), "{line} {:?}", field.lit);
@@ -720,8 +724,11 @@ fn a_finding_stands_at_its_line() {
     other.file = "other.fuga".to_string();
     field.findings = vec![finding("E-NAME-01", 4), finding("W-HINWEIS-01", 4), other];
     let stands = |field: &Field| {
-        let (note, line) = (field.beside("E-NAME-01  W-HINWEIS-01"), field.place("(+ a"));
-        let note = note.unwrap();
+        // The codes stand before the words, so one sees them where the area ends, too (ADR-0191 sentence 3).
+        let codes = ["E-NAME-01", "W-HINWEIS-01"];
+        let words = codes.map(|of| plain(&of_a_finding(of).unwrap().says));
+        let says = format!("E-NAME-01, W-HINWEIS-01  {}", words.join("  "));
+        let (note, line) = (field.beside(&says).unwrap(), field.place("(+ a"));
         assert!((note.top() - line.top()).abs() < 1.0, "{note} {line}");
         assert!(note.left() > line.left());
         line.top()
@@ -987,6 +994,9 @@ fn a_word_is_taken_from_the_list() {
     let (marked, all) = field.list().expect("some words begin so");
     assert!(all.contains(&"smoothstep") && all.iter().all(|of| of.starts_with("smo")));
     let first = marked.to_string();
+    // What the marked one does stands below them.
+    let words = of_a_node(&first).unwrap();
+    assert!(field.says(&plain(&words.says)) && field.says(&plain(&words.more)));
     field.presses(Modifiers::NONE, Key::Tab);
     assert!(field.list().is_none());
     assert_eq!(

@@ -51,6 +51,7 @@ were rewritten, the vault would be the same (ADR-0055).
 | `docs/decisions/` | why: one decision record per file, proposals included | German |
 | `docs/product/` | what for: PRD, later the scenarios | German |
 | `docs/glossary/` | one term per file, with its name in code | German |
+| `docs/texts/` | what the engine shows to explain a finding or a node of the library (ADR-0191); explanation, never a rule | German |
 | `docs/_views/`, `docs/_templates/` | tables that fill themselves from properties; templates per type of note | names English |
 | `docs/brainstorming/`, `docs/research/` | history and unfinished thinking; never a decision. Under `docs/brainstorming/packages/<name>.md`, the documents of topic packages | German |
 | `model/` | `spec.py` (load, check, report), `mutation.py`, `selftest.py`, `mcp_server.py` (the answers of the model over MCP) | English |
