@@ -17,6 +17,9 @@ mod kernel;
 mod lanes;
 mod near;
 mod opened;
+mod parts;
+mod pass;
+mod trial;
 mod watch;
 mod wgsl;
 

@@ -23,7 +23,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use super::cells::Key;
-use super::held::{Held, What, number_of};
+use super::held::{Held, InPlace, What, number_of};
 use super::instances::{TOP, Types};
 use super::lifted::Texel;
 use super::literal::literal;
@@ -35,7 +35,6 @@ use super::port::{Reader, shows_events};
 use super::samples::Fed;
 use super::unrolled::Unrolled;
 use super::{Task, Walk, collections, operators, time};
-use crate::check::NON_FINITE;
 use crate::collection::Operation;
 use crate::column::{Column, Data, Function, Names, Of, Raster};
 use crate::kernel::{self, Kernel, Note, Read, Scalar, Step};
@@ -285,6 +284,8 @@ pub(super) struct Builder<'w, 't, 'a, 'r> {
     pub(super) outside: Vec<Scalar>,
     pub(super) rasters: Vec<Raster>,
     pub(super) images: Vec<Image>,
+    /// What it reads in the place of rasters, as some of their texels were not finite.
+    pub(super) in_place: Vec<InPlace>,
     /// What a name from outside gives: by the instance, the expression, the lane and the path to
     /// the field that is read.
     names: BTreeMap<(usize, usize, usize, &'t str), Held>,
@@ -504,6 +505,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             outside: Vec::new(),
             rasters: Vec::new(),
             images: Vec::new(),
+            in_place: Vec::new(),
             names: BTreeMap::new(),
             cells: BTreeMap::new(),
             fields: BTreeMap::new(),
@@ -1193,10 +1195,11 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 start: Some(start),
                 delay: None,
             } => match *target {
-                // The start value only where no value is held (PREV-06).
+                // The start value only where a value is missing.
                 Target::Name(used) => match self.cell_owner(body, used) {
                     (Around::Outside(instance, lane), name)
-                        if self.cell(instance, name, lane).is_some() =>
+                        if self.starts((instance, name), lane, self.path_behind(used))
+                            != Ok(true) =>
                     {
                         Vec::new()
                     }
@@ -1232,12 +1235,17 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         cell.filter(|cell| cell.active.get(lane) == Some(&true))
     }
 
-    /// The reason not to go on at a number that is not finite in a cell: no kernel computes with it, and a device stops the
-    /// engine there (#657).
-    pub(super) fn stops_at_other_numbers(&self) -> &'static str {
-        match self.for_a_device {
-            true => NON_FINITE,
-            false => NO_KERNEL,
+    /// Whether a `prev` that reads this cell behind this path needs its start value: where it holds nothing in this lane
+    /// (PREV-06), or a part of what is read was never finite in it (FINITE-13).
+    fn starts(&self, at: At, lane: usize, path: &str) -> Result<bool, &'static str> {
+        let (instance, name) = at;
+        match self.cell(instance, name, lane) {
+            None => Ok(true),
+            Some(_) if !self.walk.cells.partly.contains(&at) => Ok(false),
+            Some(cell) => {
+                let (held, lane) = self.walk.in_a_lane(&cell.data, lane, path)?;
+                self.waits(at, &held.pick(&[lane]))
+            }
         }
     }
 
@@ -1254,10 +1262,6 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         let Some(cell) = self.cell(instance, name, lane) else {
             return Ok(None);
         };
-        // A part that was never finite comes from the start value, which the walk computes.
-        if self.walk.waits_for_parts((instance, name), &cell.data) {
-            return Err(self.stops_at_other_numbers());
-        }
         let (data, lane) = self.walk.in_a_lane(&cell.data, lane, path)?;
         // It is there for every round that reads it later.
         let round = std::mem::take(&mut self.round);
@@ -1673,10 +1677,13 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                         if self.walk.waits_in((instance, name), lane, at.3) {
                             return Err(NO_KERNEL);
                         }
-                        match self.in_the_cell(at, self.type_of(node))? {
-                            Some(held) => held,
-                            None => {
-                                let start = self.given((body, *start));
+                        let waits = self.starts((instance, name), lane, at.3)?;
+                        let start = waits.then(|| self.given((body, *start)));
+                        match (self.in_the_cell(at, self.type_of(node))?, start) {
+                            (Some(held), Some(start)) => self.filled(&held, &start)?,
+                            (Some(held), None) => held,
+                            (None, start) => {
+                                let start = start.expect("else the cell holds a value");
                                 self.as_the_guard_has_it(&start)?
                             }
                         }
@@ -2127,7 +2134,10 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
     fn read(&mut self, body: usize, used: usize, path: &'t str) -> Result<Held, &'static str> {
         let expression = self.walk.expression(used);
         let (instance, lane) = match self.owner(body, expression) {
-            Around::Body(owner) => return self.field(self.given((owner, expression)), path),
+            Around::Body(owner) => {
+                let shown = self.shown((owner, expression))?;
+                return self.field(shown, path);
+            }
             Around::Outside(instance, lane) => (instance, lane),
         };
         if let Some(held) = self.names.get(&(instance, expression, lane, path)) {
