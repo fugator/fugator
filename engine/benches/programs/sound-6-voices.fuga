@@ -1,0 +1,11 @@
+;; Six voices, each of two oscillators and two filters, in the clock of samples: a tick of `main` holds 800 of them.
+(AudioOut speaker)
+(defop saw [(hz Float)] -> Float
+  (let [phase (fract (+ (prev phase 0.0) (/ hz 48000.0)))] (- (* 2.0 phase) 1.0)))
+(defop low [(x Float) (k Float)] -> Float
+  (let [y (+ (prev y 0.0) (* k (- x (prev y 0.0))))] y))
+(defop voice [(hz Float)] -> Float
+  (low (low (+ (saw hz) (saw (* hz 1.01))) 0.1) 0.1))
+(defisland sound :tick 48000 :block 256
+  (output speaker (* 0.1 (+ (voice 110.0) (voice 138.6) (voice 164.8) (voice 220.0) (voice 277.2) (voice 329.6)))))
+(let [n (+ (prev n 0) 1)] n)

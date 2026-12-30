@@ -1,0 +1,6 @@
+;; A picture in colour of 1920 by 1080 texels that reads its last one, as a trace that fades does.
+(let [t (fract (+ (prev t 0.0) 0.01))
+      dark (generate (pixels 1920 1080) (fn [p] (rgb 0.0 0.0 0.0)))
+      trace (generate (pixels 1920 1080)
+              (fn [p] (mix (rgb p.uv.x p.uv.y t) (texel (prev trace dark) p.px) 0.9)))]
+  trace)

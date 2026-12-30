@@ -135,6 +135,10 @@ PyPy. The tools write nothing to disk.
   program notice if the engine were wrong in one place? A run each night on `main` keeps an issue of
   what nothing notices; no pull request waits for it (ADR-0137, ADR-0151,
   `engine/mutation/README.md`).
+- `python engine/speed/run.py`, after `cargo build --release --locked` in `engine/`: how many instructions
+  and how much memory does the engine need for the programs of `engine/benches/programs/`? It needs
+  Valgrind. A run each night on `main` keeps an issue of what became slower; no pull request waits for
+  it (ADR-0194, `engine/speed/README.md`).
 
 15. Start a session with `check --no-drivers` and `queue` (ADR-0096).
 16. A change is done when `check` prints `Result: ok`, if model code changed,
@@ -146,7 +150,8 @@ PyPy. The tools write nothing to disk.
 18. The tools under `model/` are the judge. You MUST NOT change them to make a check pass. A
     change to what is checked is proposed like a decision (`area: tooling`), and every new check
     comes with a defect in `model/selftest.py` that it must report. The run of `engine/mutation/run.py`
-    has a crate of its own for that, at which it starts each time (ADR-0137).
+    has a crate of its own for that, at which it starts each time (ADR-0137), and that of
+    `engine/speed/run.py` three programs of its own (ADR-0194).
 
 ## Git
 
