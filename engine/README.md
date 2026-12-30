@@ -321,7 +321,8 @@ rounding (`src/draw/bound.rs`, `src/draw/tree.rs`); where they say nothing, each
 has probes of its own only once a shape covers a part of it. A target is painted in bands of rows, so that only the
 probes of a few bands lie in memory; where it is much work, the shapes cover several bands at once, on as many threads
 as the computer has processors for, with the same bits. Where there are many triangles, it is found once for all bands which
-of them reach its rows (`src/draw/rows.rs`). A slot is a function like others: `:order`, `:width`, `:color`, `:pose`
+of them reach its rows (`src/draw/rows.rs`). What several bands wait for is computed at once, too, and each band mixes the
+values into its probes and gives its texels for itself (`src/compute/painting.rs`). A slot is a function like others: `:order`, `:width`, `:color`, `:pose`
 and `:grow` compute for each instance, `:vertex` and `:offset` for each vertex or point, and `:fragment` for
 each texel that a shape covers (DRAW-29, DRAW-59). For 1024 values or more the blocks compute what it gives
 (`src/compute/slots.rs`, "Rasters in blocks"), and the walk in parts of 1024 where it has no kernel, such as one that gives a

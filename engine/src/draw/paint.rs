@@ -77,6 +77,11 @@ impl Touched {
         &self.texels
     }
 
+    /// Of how many texels.
+    pub(crate) fn of(&self) -> usize {
+        self.places.len()
+    }
+
     /// The place of a texel among them, if it has one.
     pub(crate) fn known(&self, texel: usize) -> Option<usize> {
         let place = self.places[texel];
@@ -612,10 +617,12 @@ impl Blend {
         value: &[f32],
         through: Option<f32>,
     ) {
+        // All sixteen at once take less time than one after the other.
+        let is_hit: [bool; MIDDLE] = std::array::from_fn(|probe| probes >> probe & 1 == 1);
         for (onto, &value) in onto.iter_mut().zip(value) {
-            for probe in each(probes & MANY) {
-                let onto = &mut onto[probe as usize];
-                *onto = self.mixed(*onto, value, through);
+            for (onto, is_hit) in onto.iter_mut().zip(is_hit) {
+                let mixed = self.mixed(*onto, value, through);
+                *onto = if is_hit { mixed } else { *onto };
             }
         }
     }

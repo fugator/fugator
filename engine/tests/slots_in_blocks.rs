@@ -74,6 +74,53 @@ fn blocks_give_what_the_slots_give() {
     }
 }
 
+/// DRAW-22, DRAW-29, DRAW-43, DRAW-44, DRAW-48, DRAW-91: a target is painted in bands, some of them at once where there are several
+/// threads. This one has three.
+#[test]
+fn bands_at_once_give_what_one_after_the_other_gives() {
+    let ways: [fn(&mut Dice) -> (String, [u32; 2]); 5] = [
+        Dice::scene,
+        Dice::colors,
+        Dice::crowd,
+        Dice::texts,
+        Dice::level,
+    ];
+    for of in ways {
+        for seed in 101..=106 {
+            let (text, _) = of(&mut Dice::new(seed));
+            let outcome = every_way(&text, Size::Of(220, 160), 1);
+            assert!(matches!(outcome, Outcome::Values { .. }), "{text}");
+        }
+    }
+}
+
+/// DRAW-29, DRAW-43, DRAW-47: so many shapes lie one above the other that the values of a band do not wait for all of them, and
+/// others end before it.
+#[test]
+fn a_band_with_many_layers_goes_on_later() {
+    let mesh = "(defrecord V (pos Vec3) (n Int)) (defrecord W (nr Int) (on Bool) (hue Color))
+         (let [n (+ (prev n 0) 1) t (* 0.1 (float n))
+               net (mesh (for-each [p [(vec3 -9.0 -9.0 0.0) (vec3 9.0 -9.0 0.0) (vec3 0.0 9.0 0.0)]] (V :pos p :n 3)))]";
+    let bend =
+        ":vertex (fn [v i] (with v :pos (+ v.pos (vec3 0.0 (* (float i) t) (* 0.1 (float i))))))";
+    for options in [
+        ":fragment (fn [f i] (* 0.3 (rgba f.pos.x (* 0.1 (float i)) f.pos.y 1.0)))",
+        ":fragment (fn [f i] (* 0.3 (rgba f.pos.x (* 0.1 (float i)) f.pos.y 1.0))) :blend :max",
+        ":fragment (fn [f i] (+ f.n i)) :blend :replace",
+        ":fragment (fn [f i] (W :nr (+ f.n i) :on (> f.pos.x 0.0) :hue (rgb f.pos.y 0.0 1.0))) :blend :replace",
+        ":fragment (fn [f i] (* (float i) f.pos.x))",
+        ":fragment (fn [f i] (rgb f.pos.x f.pos.y (* 0.1 (float i)))) :depth true",
+    ] {
+        let layers = "(for-each [k (range 9)] k)";
+        let text = format!("{mesh} (draw net :instances {layers} {bend} {options}))");
+        let outcome = every_way(&text, Size::Of(130, 260), 2);
+        assert!(
+            matches!(outcome, Outcome::Values { .. }),
+            "{outcome:?} {text}"
+        );
+    }
+}
+
 /// A mesh of so many triangles, small ones beside each other, which a slot moves.
 fn many(triangles: usize, outside: &str, options: &str) -> String {
     format!(
