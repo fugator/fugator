@@ -16,6 +16,7 @@ use std::any::Any;
 use std::cell::{RefCell, RefMut};
 use std::collections::BTreeMap;
 use std::fmt;
+use std::hash::{Hash, Hasher};
 use std::num::NonZero;
 use std::ops::Range;
 use std::rc::Rc;
@@ -36,8 +37,8 @@ pub use crate::reading::Edge;
 /// (AN-03). One that takes one number passes over the second.
 pub type Near = fn(Head, f32, f32) -> f32;
 
-/// One value that a kernel computes with.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// One value that a kernel computes with. Two are the same where their bits are, so 0.0 is not -0.0.
+#[derive(Clone, Copy, Debug)]
 pub enum Scalar {
     /// An `Int`.
     Int(i32),
@@ -47,8 +48,41 @@ pub enum Scalar {
     Bool(bool),
 }
 
+impl Scalar {
+    pub fn kind(self) -> Kind {
+        match self {
+            Scalar::Int(_) => Kind::Int,
+            Scalar::Float(_) => Kind::Float,
+            Scalar::Bool(_) => Kind::Bool,
+        }
+    }
+
+    /// Its bits, 1 or 0 for a `Bool`.
+    pub fn bits(self) -> u32 {
+        match self {
+            Scalar::Int(x) => x.cast_unsigned(),
+            Scalar::Float(x) => x.to_bits(),
+            Scalar::Bool(x) => x.into(),
+        }
+    }
+}
+
+impl PartialEq for Scalar {
+    fn eq(&self, other: &Scalar) -> bool {
+        (self.kind(), self.bits()) == (other.kind(), other.bits())
+    }
+}
+
+impl Eq for Scalar {}
+
+impl Hash for Scalar {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        (self.kind(), self.bits()).hash(state);
+    }
+}
+
 /// A field of the place `p` of a texel (RASTER-10, RASTER-11).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Field {
     /// `p.px`: which texel it is, counted from 0.
     Px,
@@ -82,7 +116,7 @@ impl Field {
 }
 
 /// What a step gives. A number of a step means one before it.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Step {
     /// A value written in the text.
     Literal(Scalar),
@@ -145,7 +179,7 @@ pub enum Step {
 /// What a kernel tells about a texel beside its values: first whether it needs this [`Step::Mark`], and
 /// then the values of these steps, where it does; elsewhere a 0 or a `false` stands for each. A note
 /// needs no step itself, so it stops nothing.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Note {
     pub mark: usize,
     pub gives: Vec<usize>,
@@ -252,7 +286,7 @@ impl Step {
 
 /// Which texel of a raster from outside is read (RASTER-42). A filter over several of them is several
 /// such steps, and others that mix what they give (RASTER-49).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Read {
     /// The number of the raster.
     pub raster: usize,
@@ -267,7 +301,7 @@ pub struct Read {
 
 /// Which one of several rasters from outside is meant, whose numbers follow each other: their texels are of one type, and
 /// each has its own size.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Chosen {
     /// The step of its place among them, an `Int` from 0 on.
     pub place: usize,
@@ -283,7 +317,7 @@ impl Chosen {
 }
 
 /// The steps of a kernel. The last one is its [`Step::Give`].
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Kernel {
     pub(crate) steps: Vec<Step>,
     pub(crate) wholes: Vec<Range<usize>>,
@@ -515,7 +549,7 @@ pub struct Raster<'a> {
 }
 
 /// The type of a texel, as a kernel reads and gives one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Kind {
     Int,
     Float,

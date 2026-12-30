@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use fugator::kernel::{Channel, Computed, Refusal, Slice, There};
 
@@ -225,12 +225,12 @@ impl Card {
             words: Rc::clone(&half.result),
             end: half.first + half.len,
         };
-        let text = SHADER.replace("WORKGROUP", &WORKGROUP.to_string());
+        static WIDENS: LazyLock<Shader> = LazyLock::new(|| {
+            let text = SHADER.replace("WORKGROUP", &WORKGROUP.to_string());
+            Shader::new(format!("{text}{HALVES}"), 1)
+        });
         let passed = self.run(Pass {
-            shader: Shader {
-                text: format!("{text}{HALVES}"),
-                own: 1,
-            },
+            shader: WIDENS.clone(),
             given: &[0, 0, word(half.len)?, word(half.first)?, bit],
             rasters: &[],
             own: &[Some(lying)],

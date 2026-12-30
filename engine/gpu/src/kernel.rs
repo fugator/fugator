@@ -3,10 +3,10 @@
 //! ([`fugator::kernel`]), and here each texel of its raster is a lane.
 
 use fugator::Op;
-use fugator::drawing::Fragment;
-use fugator::kernel::{self, Loop, Need, Note, Outside, Scalar};
+use fugator::drawing::Takes;
+use fugator::kernel::{self, Loop, Need, Note};
 
-use crate::lanes::{Kind, Lanes};
+use crate::lanes::Kind;
 use crate::own::Own;
 use crate::wgsl;
 
@@ -87,33 +87,36 @@ impl Kernel {
         Kernel::default()
     }
 
-    /// The kernel of a raster: step by step the one the part for the CPU gives, with what comes from
-    /// outside of these types. Its inputs are the rasters.
-    pub(crate) fn of_a_raster(kernel: &kernel::Kernel, outside: Outside<'_>, own: &Own) -> Kernel {
+    /// The kernel of a raster: step by step the one the part for the CPU gives, with values and rasters from outside of these
+    /// types. Its inputs are the rasters.
+    pub(crate) fn of_a_raster(kernel: &kernel::Kernel, kinds: [&[Kind]; 2], own: &Own) -> Kernel {
         let texel = |raster| What::Word(wgsl::texel_of_the_lane(raster, own));
-        Kernel::with_texels(kernel, outside, own, &texel)
+        Kernel::with_texels(kernel, kinds, own, &texel)
     }
 
     /// The kernel of `:fragment` in the shader that draws.
-    pub(crate) fn of_a_fragment(fragment: &Fragment<'_>, own: &Own) -> Kernel {
+    pub(crate) fn of_a_fragment(
+        kernel: &kernel::Kernel,
+        kinds: [&[Kind]; 2],
+        takes: &[Option<Takes>],
+        own: &Own,
+    ) -> Kernel {
         let texel = |raster: usize| {
-            let takes = fragment.takes[raster].expect("a step reads it");
+            let takes = takes[raster].expect("a step reads it");
             wgsl::taken(raster, takes)
         };
-        Kernel::with_texels(fragment.kernel, fragment.outside, own, &texel)
+        Kernel::with_texels(kernel, kinds, own, &texel)
     }
 
     /// The same, where this stands for the texel of a raster in a lane.
     fn with_texels(
         kernel: &kernel::Kernel,
-        outside: Outside<'_>,
+        [values, rasters]: [&[Kind]; 2],
         own: &Own,
         texel: &dyn Fn(usize) -> What,
     ) -> Kernel {
         let mut of = Kernel::new();
-        of.inputs = (outside.rasters.iter())
-            .map(|raster| raster.texels.kind())
-            .collect();
+        of.inputs = rasters.to_vec();
         for step in kernel.steps() {
             match step {
                 kernel::Step::Literal(value) => {
@@ -121,7 +124,7 @@ impl Kernel {
                     of.push(What::Computed(text), kind);
                 }
                 kernel::Step::Outside(k) => {
-                    of.push(What::Same(*k), kind(outside.values[*k]));
+                    of.push(What::Same(*k), values[*k]);
                 }
                 kernel::Step::Texel(k) => {
                     of.push(texel(*k), of.inputs[*k]);
@@ -287,22 +290,4 @@ impl Kernel {
         self.steps.push((what, kind));
         Step(self.steps.len() - 1)
     }
-}
-
-fn kind(value: Scalar) -> Kind {
-    match value {
-        Scalar::Int(_) => Kind::Int,
-        Scalar::Float(_) => Kind::Float,
-        Scalar::Bool(_) => Kind::Bool,
-    }
-}
-
-/// The 32 bits of a value, as those of a lane.
-pub(crate) fn bits(value: Scalar) -> u32 {
-    let one = match value {
-        Scalar::Int(x) => Lanes::Int(vec![x]),
-        Scalar::Float(x) => Lanes::Float(vec![x]),
-        Scalar::Bool(x) => Lanes::Bool(vec![x]),
-    };
-    one.bits()[0]
 }

@@ -17,9 +17,10 @@ use fugator::kernel::{self, Computed, Device, Given, Kept, Outside, Refusal, Sli
 use crate::brought::Pairs;
 use crate::card::{Card, OnTheCard, Travelled};
 use crate::corners;
-use crate::kernel::{Kernel, Word, bits};
+use crate::kernel::Kernel;
+use crate::known::{AllKnown, Known, OF_THE_TARGET, Sort};
 use crate::lanes::{Kind, Lanes};
-use crate::own::{Laid, Own, Put, laid_out, of_three};
+use crate::own::{Laid, Put, laid_out, of_three};
 use crate::pass::{OF_EACH, Pass, Plane, Results, refused, slice_of};
 use crate::trial::tried;
 use crate::wgsl::{self, LARGEST_SIDE, Shader, WORKGROUP, Widens};
@@ -37,6 +38,8 @@ pub struct Gpu {
     /// How many parts of shapes the lists of all tiles last had to name for so many triangles and a target of these sides, where
     /// the device makes these lists; none where the CPU had to draw.
     entries: HashMap<[usize; 3], Option<usize>>,
+    /// The kernels that it has met lately.
+    known: AllKnown,
 }
 
 /// Shaders that a thread compiles, one after the other.
@@ -44,10 +47,6 @@ struct Begun {
     shaders: Vec<Shader>,
     thread: JoinHandle<Result<Vec<wgpu::ComputePipeline>, Error>>,
 }
-
-/// How many buffers the shader of a drawing has for rasters beside those of its `:fragment`: one for what the target holds
-/// before, and one for the last picture.
-const OF_THE_TARGET: usize = 2;
 
 /// For how many sorts of drawings it knows that at most.
 const MOST_SORTS: usize = 256;
@@ -115,6 +114,7 @@ impl Gpu {
             widens: Widens::AtOnce,
             waits: false,
             entries: HashMap::new(),
+            known: AllKnown::default(),
         };
         tried(&mut gpu).map_err(Error::NoDevice)?;
         Ok(gpu)
@@ -145,6 +145,11 @@ impl Gpu {
     /// How many times it was given work so far.
     pub fn handed_over(&self) -> u64 {
         self.card.handed_over()
+    }
+
+    /// How many shaders of kernels it has written down so far, where it did not know them any more.
+    pub fn written(&self) -> u64 {
+        self.known.written
     }
 
     /// The name of the device and of its driver.
@@ -314,34 +319,29 @@ impl Gpu {
         if self.card.is_too_large((lanes as u64).saturating_mul(4)) {
             return Err(Refusal::TooLarge);
         }
-        let own = Own::of(kernel, (0, self.card.most_own()), |_| true);
-        let of = Kernel::of_a_raster(kernel, outside, &own);
+        let sort = Sort::of_a_raster(kernel, outside, self.widens);
+        let known = self.known.of(sort, self.card.most_own());
         let mut given = vec![0, 0];
         given.extend(of_three(sides));
-        given.extend(outside.values.iter().map(|&value| bits(value)));
+        given.extend(outside.values.iter().map(|value| value.bits()));
         let texels = outside.rasters.iter().map(|raster| raster.texels);
         let texels: Vec<Slice<'_>> = texels.collect();
-        let brought = self.card.brought(&texels, &own.pairs)?;
+        let brought = self.card.brought(&texels, &known.own.pairs)?;
         let mut rasters = outside.rasters.to_vec();
         for (place, texels) in &brought {
             rasters[*place].texels = slice_of(texels);
         }
-        let laid = laid_out(&rasters, &own, 0, &mut given)?;
-        let shader = wgsl::shader(&of, outside.values.len(), own.count(), self.widens);
-        let results = of.words().into_iter().map(|word| match word {
-            Word::One(_, kind) => Plane::Of(kind),
-            Word::Two(_) => Plane::Halves,
-        });
+        let laid = laid_out(&rasters, &known.own, 0, &mut given)?;
         let passed = self.card.run(Pass {
-            shader,
+            shader: known.shader.clone(),
             given: &given,
             rasters: &laid.rasters,
             own: &laid.own,
             groups: lanes.div_ceil(WORKGROUP),
             lanes,
-            results: &results.collect::<Vec<_>>(),
-            together: 1 + of.asks().len(),
-            asks: !stay || !of.asks().is_empty(),
+            results: &known.gives,
+            together: 1 + known.asks,
+            asks: !stay || known.asks > 0,
             stay,
         });
         let (results, said) = passed.map_err(refused)?;
@@ -354,16 +354,13 @@ impl Gpu {
     fn drawn(&mut self, drawing: &Drawing<'_>) -> Result<Vec<Computed>, Refusal> {
         let [width, height] = drawing.sides.map(|side| side as usize);
         let lanes = width.checked_mul(height).ok_or(Refusal::TooLarge)?;
+        let known = Sort::of_a_drawing(drawing, self.widens);
+        let known = self.known.of(known, self.card.most_own());
         // Nobody lays out what has no room there.
-        let planes = drawing.fields.iter().flat_map(|field| match field {
-            Mixes::AsAColor => vec![Plane::Halves; 2],
-            Mixes::AsNumbers(parts) | Mixes::Never(parts, _) => {
-                vec![Plane::Of(field.kind()); *parts]
-            }
-        });
-        let depths = drawing.has_depths().then_some(Plane::Of(Kind::Float));
-        let planes: Vec<Plane> = planes.chain(depths).collect();
-        if self.card.is_too_large((lanes * 4 * planes.len()) as u64) {
+        if self
+            .card
+            .is_too_large((lanes * 4 * known.gives.len()) as u64)
+        {
             return Err(Refusal::TooLarge);
         }
         let read = drawing.fragment.iter();
@@ -372,29 +369,22 @@ impl Gpu {
         if read.any(|&side| side > LARGEST_SIDE) {
             return Err(Refusal::TooLarge);
         }
-        let kernel = drawing.fragment.as_ref();
-        let own = kernel.map_or(Own::behind(OF_THE_TARGET), |of| {
-            let takes = |raster: usize| of.takes.get(raster).copied().flatten();
-            let buffers = (OF_THE_TARGET, self.card.most_own());
-            Own::of(of.kernel, buffers, |raster| takes(raster).is_none())
-        });
-        let kernel = kernel.map(|of| (Kernel::of_a_fragment(of, &own), of.takes));
-        let kernel = kernel.as_ref().map(|(kernel, takes)| (kernel, *takes));
         // What has none the CPU draws also once the shader is ready, and then it counts.
         let sheet = match drawing.corners {
             Some(_) => None,
             None => Some(drawing.sheet().ok_or(Refusal::TooLarge)?),
         };
-        let shader = wgsl::drawing(drawing, kernel, own.count(), self.widens);
-        let mut shaders = vec![shader.clone()];
-        shaders.extend(drawing.corners.iter().flat_map(|_| corners::shaders()));
+        let mut shaders = vec![known.shader.clone()];
+        if drawing.corners.is_some() {
+            shaders.extend_from_slice(corners::shaders());
+        }
         let is_ready = self.has_ready(&shaders, || drawing.is_light());
         if !is_ready.map_err(refused)? {
             return Err(Refusal::NotYet);
         }
         match (&drawing.corners, sheet) {
-            (None, Some(sheet)) => self.painted(drawing, (shader, &own), &planes, sheet, None),
-            (Some(corners), _) => self.with_corners(drawing, (shader, &own), &planes, corners),
+            (None, Some(sheet)) => self.painted(drawing, &known, sheet, None),
+            (Some(corners), _) => self.with_corners(drawing, &known, corners),
             (None, None) => unreachable!("there is one of both"),
         }
     }
@@ -404,8 +394,7 @@ impl Gpu {
     fn with_corners(
         &mut self,
         drawing: &Drawing<'_>,
-        (shader, own): (Shader, &Own),
-        planes: &[Plane],
+        known: &Known,
         corners: &Corners<'_>,
     ) -> Result<Vec<Computed>, Refusal> {
         let [width, height] = drawing.sides.map(|side| side as usize);
@@ -429,13 +418,7 @@ impl Gpu {
             let made = corners::made(&self.card, &sheet, corners)?;
             let painted = |gpu: &mut Gpu| {
                 let there = made.of(&gpu.card, &sheet);
-                gpu.painted(
-                    drawing,
-                    (shader.clone(), own),
-                    planes,
-                    sheet.clone(),
-                    Some(there),
-                )
+                gpu.painted(drawing, known, sheet.clone(), Some(there))
             };
             let mut texels = None;
             if may_be_too_much {
@@ -476,8 +459,7 @@ impl Gpu {
     fn painted(
         &mut self,
         drawing: &Drawing<'_>,
-        (shader, own): (Shader, &Own),
-        planes: &[Plane],
+        known: &Known,
         mut sheet: Sheet,
         made: Option<OnTheCard>,
     ) -> Result<Vec<Computed>, Refusal> {
@@ -538,29 +520,29 @@ impl Gpu {
         let outside = drawing.fragment.map(|of| of.outside);
         let (values, rasters) = outside.map_or(Default::default(), |of| (of.values, of.rasters));
         let texels: Vec<Slice<'_>> = rasters.iter().map(|raster| raster.texels).collect();
-        let brought = self.card.brought(&texels, &own.pairs)?;
+        let brought = self.card.brought(&texels, &known.own.pairs)?;
         let mut rasters = rasters.to_vec();
         for (place, texels) in &brought {
             rasters[*place].texels = slice_of(texels);
         }
-        let mut table: Vec<u32> = values.iter().map(|&value| bits(value)).collect();
+        let mut table: Vec<u32> = values.iter().map(|value| value.bits()).collect();
         let places = [end, end + table.len()];
         for (word, place) in sheet.words[FOR_THE_DEVICE..].iter_mut().zip(places) {
             *word = u32::try_from(place).map_err(|_| Refusal::TooLarge)?;
         }
-        let others = laid_out(&rasters, own, end, &mut table)?;
+        let others = laid_out(&rasters, &known.own, end, &mut table)?;
         let table: Vec<i32> = table.into_iter().map(u32::cast_signed).collect();
         laid.rasters.push((Put::One(Slice::Int(&table)), end));
         laid.rasters.extend(others.rasters);
         laid.own.extend(others.own);
         let passed = self.card.run(Pass {
-            shader,
+            shader: known.shader.clone(),
             given: &sheet.words,
             rasters: &laid.rasters,
             own: &laid.own,
             groups: sheet.tiles,
             lanes,
-            results: planes,
+            results: &known.gives,
             together: 1,
             // Where it says that the CPU has to draw, that comes now.
             asks: true,
@@ -623,6 +605,7 @@ impl Device for Gpu {
     }
 
     fn end_a_tick(&mut self) -> Result<(), String> {
+        self.known.end_a_tick();
         self.card.end_a_tick()
     }
 }
