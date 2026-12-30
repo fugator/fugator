@@ -122,7 +122,7 @@ the one of the file stands still.
   for 46 minutes. A file has at most 2 GB.
 - A recording holds the joints, motions, colours, `bind` and the sizes of the pictures of a figure, and not its triangles, as
   a program can do nothing with these but draw them. So `run` computes the same with it and shows no figure. The line of a long
-  motion is long: one of 18 seconds with 69 joints takes some 6 MB.
+  motion is long: one of 18 seconds with 69 joints takes some 10 MB.
 
 ## How long things stay
 
