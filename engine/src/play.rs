@@ -16,7 +16,8 @@
 //! each that came later, is the rehearsal of the same run; [`swap_line`] writes that line.
 //!
 //! No tick is left out, however late it is: what a program gives never depends on how long the engine
-//! takes. What `:on-overrun` and `:max-catchup` do instead (`68-lag`), this does not do yet (#1094).
+//! takes. What `:on-overrun` and `:max-catchup` do instead (`68-lag`), this does not do yet (#1094), and neither does it take
+//! a line that says something of the computer.
 
 use std::collections::BTreeMap;
 use std::ops::ControlFlow;
@@ -396,6 +397,9 @@ pub trait Host {
     /// order that stays.
     fn sees(&mut self, _seen: Seen) {}
 
+    /// When the tick begins that is given next, counted from the begin of the run, and when the one behind it does.
+    fn lies(&mut self, _at: Duration, _next: Duration) {}
+
     /// What `main` gives in a tick, as soon as it is computed. The run ends where the host breaks
     /// off.
     fn gives(&mut self, tick: Tick) -> ControlFlow<()>;
@@ -448,7 +452,7 @@ pub trait Host {
 
 /// How long after the begin of the run tick `k` of the island `show` begins (PORT-27).
 pub fn begins_at(k: u64) -> Duration {
-    lasts(Clock::SHOW.begins(k))
+    lasts(Clock::SHOW.due(k))
 }
 
 /// So many units of show time from the begin of the run on.
@@ -530,6 +534,10 @@ pub fn play(
         let line = Recording { inputs: vec![line] };
         let script = Script::of((&version.tree, version.modules), &version.scoped, &line)
             .map_err(|halt| halt.reason)?;
+        if !script.computer.is_empty() {
+            // How the computer keeps up nobody types (LAG-27).
+            return Err(NO_LINE);
+        }
         let happens = script.happens(version, show.clock(), |value, clock| {
             crate::value_beside(version, size, value, None, clock)
         });

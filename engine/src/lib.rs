@@ -91,6 +91,7 @@ mod nodes;
 mod noise;
 mod op;
 pub mod osc;
+mod pace;
 mod pan;
 mod part;
 pub mod picture;
@@ -685,47 +686,25 @@ fn run_by(
             let text = program.text;
             of_versions(&[text], &[], given, recording, |block, script, _| {
                 let version = &block.versions[0];
-                let script = script.happens(version, None, |value, clock| {
+                let happens = script.happens(version, None, |value, clock| {
                     value_beside(version, program.size, value, None, clock)
                 });
-                let ran = script.and_then(|script| {
+                let ran = happens.and_then(|happens| {
                     let (inputs, came) = (&mut recording.inputs().iter(), &mut Vec::new());
+                    let script = (happens, script.computer.clone());
                     session::run(block, inputs, script, by, came, each)
                 });
                 ran.map_err(|halt| in_a_script(text, recording, halt))
             })
         }
         Ok(Some(Versions { texts, stages })) => {
-            let inputs = recording.inputs().iter();
-            let lines = inputs.filter_map(|input| match input {
-                Input::Script { line, .. } => Some(source::of_the_computer(line)),
-                Input::Tick => None,
-            });
-            let lines: Vec<Option<&str>> = lines.collect();
-            match lines.first() {
-                // A script stands in no such block (ADR-0091), but for what it says of the computer (LAG-27, LAG-28,
-                // LAG-34, STORE-34).
-                Some(&first) => {
-                    let other = lines.iter().position(Option::is_none);
-                    let reason = first.filter(|_| other.is_none());
-                    let halt = Halt {
-                        reason: reason.unwrap_or(source::NO_LINE),
-                        line: other.or(Some(0)),
-                    };
-                    let halt = in_a_script(program.text, recording, halt);
-                    Err(stop(halt, Vec::new()))
-                }
-                None => {
-                    let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
-                    of_versions(&texts, &stages, given, recording, |block, _, _| {
-                        let versions = block.versions;
-                        let (inputs, script) = (&mut recording.inputs().iter(), Vec::new());
-                        let mut came = Vec::new();
-                        let ran = session::run(block, inputs, script, by, &mut came, each);
-                        ran.map_err(|halt| at_a_stage(versions, &stages, came.len(), halt.reason))
-                    })
-                }
-            }
+            let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
+            of_versions(&texts, &stages, given, recording, |block, script, _| {
+                let (versions, says) = (block.versions, script.computer.clone());
+                let (inputs, mut came) = (&mut recording.inputs().iter(), Vec::new());
+                let ran = session::run(block, inputs, (Vec::new(), says), by, &mut came, each);
+                ran.map_err(|halt| at_a_stage(versions, &stages, came.len(), halt.reason))
+            })
         }
     };
     result.unwrap_or_else(|outcome| outcome)
@@ -781,10 +760,17 @@ fn of_versions(
         let names = (texts.len() > 1).then_some(&mut names);
         let version = version(given.with(texts[*k]), read, program, names);
         let version = version.map_err(|of| stop(of, Vec::new()))?;
-        if texts.len() == 1 {
-            match Script::of((&version.tree, version.modules), &version.scoped, recording) {
+        if *k == 0 {
+            // Beside other versions a script stands only for what it says of the computer (ADR-0091, LAG-27, LAG-28).
+            let read = match stages {
+                [] => Ok(()),
+                _ => source::only_on_the_computer(recording),
+            };
+            let program = (&version.tree, version.modules);
+            let lines = read.and_then(|()| Script::of(program, &version.scoped, recording));
+            match lines {
                 Ok(lines) => script = lines,
-                Err(of) => unread = Some(in_a_script(texts[*k], recording, of)),
+                Err(of) => unread = Some(in_a_script(given.program.text, recording, of)),
             }
         }
         findings.extend(version.checked.findings.iter().cloned());
@@ -807,7 +793,8 @@ fn of_versions(
     }
     let are_readable = trees.iter().zip(0..).take_while(|((k, _), at)| k == at);
     let readable = &versions[..are_readable.count()];
-    let of_hints = hinted(readable, stages, &mut anew).map_err(|of| stop(of, Vec::new()))?;
+    let of_hints =
+        hinted(readable, stages, &mut anew, &script.computer).map_err(|of| stop(of, Vec::new()))?;
     findings.extend(of_hints);
     let findings = passed(&versions, findings)?;
     if let Some(of) = versions.iter().find(|of| of.scoped.leaves_a_lamp_open) {
@@ -1144,6 +1131,7 @@ fn hinted<'v>(
     versions: &[Version<'v>],
     stages: &[block::Stage],
     anew: Anew<'_, 'v>,
+    says: &[pace::Host],
 ) -> Result<Vec<Finding>, Stopped> {
     let runs = |of: &Version<'_>| {
         let is_open = of.checked.open.is_some() || of.scoped.leaves_a_lamp_open;
@@ -1188,7 +1176,8 @@ fn hinted<'v>(
             stages,
             anew,
         };
-        ran = session::run(block, inputs, Vec::new(), by, &mut running, go_on);
+        let script = (Vec::new(), says.to_vec());
+        ran = session::run(block, inputs, script, by, &mut running, go_on);
     }
     let mut out = Vec::new();
     for (k, is_open) in with_hints {

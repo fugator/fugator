@@ -776,6 +776,7 @@ impl Checker<'_, '_> {
             with_values: std::mem::take(&mut self.sequences.with_values),
             seen: None,
             hanging,
+            display: self.display,
         }
     }
 }
