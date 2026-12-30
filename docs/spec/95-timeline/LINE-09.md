@@ -112,7 +112,12 @@ TYPERS['track'] = track_typed(type_of_track_read)
 
 @form('track')
 def eval_track(node, env, run):
-    return track_value(track_read(node, run), evaluate(node.items[2], env, run).units, node, run)
+    k = evaluate(node.items[2], env, run).units
+    track = track_of(timeline_read(node, run), named_in(node)[1])
+    if fns_in(track):                                     # LINE-43
+        layers = [(shares, lambda n=n, t=t: from_a_clip(node, n, t, env, run)) for n, _, t, shares in clips_at(pieces_in(track, 'Clip'), k)]
+        return laid_in_turn(layers, evaluate(node.items[4], env, run), node, env, run)
+    return track_value(track_read(node, run), k, node, run)
 
 
 def key_value(key, node, run):

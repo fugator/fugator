@@ -29,6 +29,29 @@ N4 zu F1, Karte 1 ([[ADR-0073]]).
 (defop fb [] -> Float (let [p (P :x 0.25 :y 1.0)] p.y))
 ```
 
+Das gilt auch für ihre Fälle. Einer, der gegen [[REC-13]] klein heißt, hat nur diesen Befund, an jeder der beiden Definitionen:
+
+```fuga finding=E-NAME-04@7,E-NAME-04@10
+(module haupt)
+(use a :as x)
+(use b :as y)
+1
+;; ---
+(module a)
+(defenum S (Intro) (ende))
+;; ---
+(module b)
+(defenum S (Intro) (ende))
+```
+
+```fuga finding=E-NAME-04@5
+(use a)
+(match (ende) ((Intro) 1) ((ende) 2))
+;; ---
+(module a)
+(defenum S (Intro) (ende))
+```
+
 Ein Wert zeigt den Namen, wie das Programm ihn schreibt ([[ADR-0063]], T2), aus welchem Modul der Typ auch kommt:
 
 ```pycon

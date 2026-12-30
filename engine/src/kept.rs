@@ -63,6 +63,14 @@ pub struct File {
     last: u64,
 }
 
+in_bytes!(File {
+    path,
+    entries,
+    problem,
+    is_a_folder,
+    last
+});
+
 /// The numbers behind each `:saved` in a text that is no whole file.
 fn numbers_in(text: &str) -> impl Iterator<Item = u64> {
     let behind = text.split(":saved").skip(1);

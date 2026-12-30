@@ -240,7 +240,7 @@ impl Walk<'_, '_, '_> {
             Some(held) => {
                 let mut kept = Column::select(&held.active, Some(held), start, active);
                 if let Some(start) = start.filter(|_| is_partly) {
-                    kept.data = settled(self.filled_in(&kept.data, start)?);
+                    kept.data = settled(self.filled_in(&kept.data, start));
                 }
                 self.as_the_guard_has_it(&kept)
             }
@@ -288,7 +288,7 @@ impl Walk<'_, '_, '_> {
             older.push((place, lanes, goes));
         }
         if is_partly {
-            given.data = settled(self.filled_in(&given.data, &start)?);
+            given.data = settled(self.filled_in(&given.data, &start));
         }
         self.more_steps((1 + older.len()) * active.len())?;
         self.more_elements(places.saturating_mul(VALUE * active.len()))?;

@@ -415,6 +415,9 @@ impl<'t> Walk<'t, '_, '_> {
         if !are_all_there {
             self.hangs_on_what_lacks();
         }
+        if self.draws_another_way(at)? {
+            return Ok(true);
+        }
         let why = match self.loops.get(&at) {
             Some(Loop::Long(_)) => {
                 if are_all_there {
@@ -527,9 +530,8 @@ impl<'t> Walk<'t, '_, '_> {
         // At a call of the value of a name that name comes first, wherever it is bound.
         let is_applied = matches!(self.scoped.roles[at.1], Role::Apply(_));
         let from = usize::from(is_applied).min(needs.len());
-        // A formula says what it reads in the order of the text, and so does a function what it uses from outside.
-        let is_in_order = matches!(self.scoped.roles[at.1], Role::Fn { .. })
-            || self.known_formula(at.1, active.len()).is_some();
+        // A function says what it uses from outside in the order of the text.
+        let is_in_order = matches!(self.scoped.roles[at.1], Role::Fn { .. });
         if !is_in_order {
             needs[from..].sort_by_key(|task| task.at.1);
         }

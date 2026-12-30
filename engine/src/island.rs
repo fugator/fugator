@@ -167,6 +167,17 @@ impl Clock {
         self.time(k - k % self.block)
     }
 
+    /// Whether the ticks around tick `k` have all one length, to the unit.
+    pub(crate) fn is_even(&self, k: u64) -> bool {
+        let of = self.change_before(k);
+        of.step * SECOND % of.rate == 0
+    }
+
+    /// How long the time from tick `k` to the next one is.
+    pub(crate) fn lasts(&self, k: u64) -> i128 {
+        self.time(k + 1) - self.time(k)
+    }
+
     /// When tick `k` is due and the island knows it: of one behind a change of the display not before that (LAG-26).
     fn known(&self, k: u64) -> i128 {
         self.change_before(k).known.max(self.due(k))
@@ -592,6 +603,16 @@ impl Lapse {
     /// How much of it is a gap, in which ticks were left out.
     pub(crate) fn gap(&self) -> i128 {
         self.whole - self.beat
+    }
+
+    /// That of so many such ticks.
+    pub(crate) fn times(self, many: u64) -> Lapse {
+        let many = i128::from(many);
+        Lapse {
+            dt: many * self.dt,
+            whole: many * self.whole,
+            beat: many * self.beat,
+        }
     }
 
     /// The same for what begins to compute only in this tick: that has seen no gap (LAG-15).

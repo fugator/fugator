@@ -9,13 +9,14 @@
 //! The program may itself be a block of several modules. In the other files a line that would divide a
 //! block is the comment that it is for Fuga (READ-02).
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::block;
 use crate::edit::Splice;
+use crate::files::Around;
 use crate::keys::Keyboard;
 use crate::leaf::{self, Kind};
 use crate::lighting::Lighting;
@@ -24,6 +25,7 @@ use crate::mode::Mode;
 use crate::module::{self, InAFile, Named};
 use crate::read::is_space;
 use crate::refresh::Refresh;
+use crate::together::Together;
 use crate::touch::TouchScreen;
 use crate::typeface::Face;
 
@@ -43,6 +45,14 @@ pub struct File {
     pub text: String,
 }
 
+/// A file from a folder whose modules every program finds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Shelved {
+    pub file: File,
+    /// Why its text is not the one that stands in it, where that is so. It counts only for a program that reaches it.
+    pub problem: Option<String>,
+}
+
 /// A project after a gesture (`edit`).
 #[derive(Clone, Debug)]
 pub struct After {
@@ -51,7 +61,13 @@ pub struct After {
     pub file: usize,
     /// What is replaced in the text of that file.
     pub splices: Vec<Splice>,
+    /// Where each file stood in what is written behind the gesture alone, and where it begins now, if more has changed: a
+    /// `use` can bring other files and another order.
+    pub moved: Goes,
 }
+
+/// Pieces of a text, each with the place where it begins in another one.
+pub type Goes = Vec<(Range<usize>, usize)>;
 
 /// What reads the pictures, films, sounds and fonts of a project.
 #[derive(Clone, Debug)]
@@ -79,7 +95,10 @@ pub struct Project {
     touch_screen: Option<TouchScreen>,
     refresh: Option<Refresh>,
     lighting: Option<Lighting>,
+    together: Option<Together>,
     mode: Mode,
+    /// Where its files were looked for, and where more of them are.
+    around: Option<Arc<Around>>,
     /// Each file, the program first, with the line of the block in which it begins.
     files: Vec<(u32, File)>,
 }
@@ -93,6 +112,18 @@ impl Project {
     /// that cannot be read and writes `module` before that name, or else one that has this module first of all: so its error
     /// is found, and not only that the module is missing.
     pub fn new(program: File, others: Vec<File>) -> Result<Project, String> {
+        Project::with_shelves(program, others, Vec::new())
+    }
+
+    /// The program as in [`Project::new`], with what lies on these shelves for every program. A `use` looks there only for
+    /// a module that neither the others nor the library have, on one shelf after the other, and a file that is broken and
+    /// writes `module` before that name keeps the place of its module: while someone types in it, no other module of this
+    /// name comes instead.
+    pub fn with_shelves(
+        program: File,
+        others: Vec<File>,
+        shelves: Vec<Vec<Shelved>>,
+    ) -> Result<Project, String> {
         // Each module with the number of its file, those of the program first.
         let mut modules: Vec<(usize, Named)> = Vec::new();
         let root = module::named(&program.text);
@@ -100,13 +131,28 @@ impl Project {
         modules.extend(root.into_iter().flatten().map(|of| (0, of)));
         let mut files = vec![program];
         let (mut broken, mut beside) = (Vec::new(), Vec::new());
-        for file in others {
-            match module::in_a_file(&file.text) {
-                Some(of) if of.is_whole => modules.push((files.len(), of.named)),
-                Some(of) => beside.push((files.len(), of.named)),
-                None => broken.push(files.len()),
+        let mut problems = HashMap::new();
+        // Which files are those of the program, and which lie on each shelf.
+        let mut places = Vec::new();
+        let others = others.into_iter().map(|file| (file, None)).collect();
+        let shelves = shelves.into_iter().map(|shelf| {
+            let files = shelf.into_iter().map(|of| (of.file, of.problem));
+            files.collect::<Vec<_>>()
+        });
+        for of in [others].into_iter().chain(shelves) {
+            let first = files.len();
+            for (file, problem) in of {
+                match module::in_a_file(&file.text) {
+                    Some(of) if of.is_whole => modules.push((files.len(), of.named)),
+                    Some(of) => beside.push((files.len(), of.named)),
+                    None => broken.push(files.len()),
+                }
+                problems.extend(problem.map(|of| (files.len(), of)));
+                files.push(file);
             }
-            files.push(file);
+            // The program itself stands among its own.
+            let first = if places.is_empty() { 0 } else { first };
+            places.push(first..files.len());
         }
         let mut reached = vec![0];
         let mut seen = vec![false; modules.len()];
@@ -119,24 +165,42 @@ impl Project {
                 reached.push(*file);
             }
             for name in of.uses.clone() {
-                let is_it = |of: &(usize, Named)| of.1.name.as_ref() == Some(&name);
-                let before = next.len();
-                next.extend((0..modules.len()).filter(|&k| is_it(&modules[k])));
-                if next.len() > before || module::is_a_library(&name) {
-                    continue;
+                let mut is_there = module::is_a_library(&name);
+                for place in &places {
+                    let is_it = |of: &(usize, Named)| {
+                        place.contains(&of.0) && of.1.name.as_ref() == Some(&name)
+                    };
+                    let before = next.len();
+                    next.extend((0..modules.len()).filter(|&k| is_it(&modules[k])));
+                    is_there |= next.len() > before;
+                    if is_there {
+                        break;
+                    }
+                    let says_it =
+                        |file: &&usize| place.contains(*file) && says(&files[**file].text, &name);
+                    if let Some(&file) = broken.iter().find(says_it) {
+                        // It stands last: its brackets may reach into what is behind it.
+                        reached.push(file);
+                        break 'modules;
+                    }
+                    if let Some(at) = beside.iter().position(is_it) {
+                        next.push_back(modules.len());
+                        modules.push(beside.remove(at));
+                        seen.push(false);
+                        is_there = true;
+                        break;
+                    }
                 }
-                let says_it = |file: &&usize| says(&files[**file].text, &name);
-                if let Some(&file) = broken.iter().find(says_it) {
-                    // It stands last: its brackets may reach into what is behind it.
-                    reached.push(file);
-                    break 'modules;
-                }
-                if let Some(at) = beside.iter().position(is_it) {
-                    next.push_back(modules.len());
-                    modules.push(beside.remove(at));
-                    seen.push(false);
+                // It may be in a file of which nothing at all could be read.
+                let is_dark = |file: &usize| files[*file].text.is_empty();
+                let dark = problems.keys().copied().filter(is_dark).min();
+                if let Some(file) = dark.filter(|_| !is_there) {
+                    return Err(problems.remove(&file).unwrap_or_default());
                 }
             }
+        }
+        if let Some(problem) = reached.iter().find_map(|file| problems.remove(file)) {
+            return Err(problem);
         }
         if reached.len() > 1 && !matches!(block::versions(&files[0].text), Ok(None)) {
             return Err(format!(
@@ -155,7 +219,9 @@ impl Project {
             touch_screen: None,
             refresh: None,
             lighting: None,
+            together: None,
             mode: Mode::default(),
+            around: None,
             files: Vec::new(),
         };
         let mut files: Vec<Option<File>> = files.into_iter().map(Some).collect();
@@ -211,6 +277,11 @@ impl Project {
     /// The project after a gesture that replaces these pieces of what is [written](Project::written); none where they
     /// stand in several files or in none.
     pub fn after(&self, splices: &[Splice]) -> Option<After> {
+        self.after_with(splices, None)
+    }
+
+    /// The same, where a `use` in these pieces brings these modules to the program, which may have some of them already.
+    pub fn after_with(&self, splices: &[Splice], more: Option<&[File]>) -> Option<After> {
         let first = splices.first()?.range.start;
         let own: Vec<Range<usize>> = self.places().collect();
         let file = own.partition_point(|own| own.end + BETWEEN.len() <= first);
@@ -235,11 +306,77 @@ impl Project {
             false => of.clone(),
         });
         let project = self.of(files)?;
+        let (project, moved) = match more {
+            None => (project, Vec::new()),
+            Some(more) => project.with(more)?,
+        };
         Some(After {
             project,
+            moved,
             file,
             splices,
         })
+    }
+
+    /// The project with these modules beside its own, all in the order in which the `use`s reach them, and where each of its
+    /// own stood in what is [written](Project::written) and where it stands then. None where they do not go together.
+    fn with(&self, more: &[File]) -> Option<(Project, Goes)> {
+        let others = self.files().skip(1).chain(more).cloned().collect();
+        let all = Project::new(self.program().clone(), others).ok()?;
+        let all = self.of(all.files().cloned())?;
+        let moved = self.files().zip(self.places()).map(|(file, from)| {
+            let mut there = all.files().zip(all.places());
+            let (_, to) = there.find(|(of, _)| *of == file)?;
+            Some((from, to.start))
+        });
+        let moved = moved.collect::<Option<_>>()?;
+        Some((all, moved))
+    }
+
+    /// The same project, whose files were looked for there.
+    pub(crate) fn among(self, around: Around) -> Project {
+        let around = Some(Arc::new(around));
+        Project { around, ..self }
+    }
+
+    pub(crate) fn around(&self) -> Option<&Around> {
+        self.around.as_deref()
+    }
+
+    /// The modules that a `use` would bring to it from these files that it does not have yet: of two with one name that in
+    /// the nearer place, and none where nobody can say which it is.
+    pub(crate) fn usable(&self, others: Vec<File>, shelves: Vec<Vec<Shelved>>) -> Vec<File> {
+        let own = self.files().filter_map(|of| module::in_a_file(&of.text));
+        let mut taken: HashSet<String> = own.flat_map(|of| of.names).collect();
+        let others = others.into_iter().map(|file| Shelved {
+            file,
+            problem: None,
+        });
+        let mut found = Vec::new();
+        for (k, place) in [others.collect()].into_iter().chain(shelves).enumerate() {
+            let (mut modules, mut broken) = (BTreeMap::<_, Vec<File>>::new(), Vec::new());
+            for Shelved { file, problem } in place {
+                match module::in_a_file(&file.text) {
+                    Some(InAFile {
+                        named:
+                            Named {
+                                name: Some(name), ..
+                            },
+                        is_whole: true,
+                        ..
+                    }) if problem.is_none() => modules.entry(name).or_default().push(file),
+                    Some(of) => broken.extend(of.names),
+                    None => broken.extend(said(&file.text).map(str::to_string)),
+                }
+            }
+            for (name, mut files) in modules {
+                let is_hidden = k > 0 && module::is_a_library(&name) || !taken.insert(name);
+                let file = files.pop().filter(|_| !is_hidden && files.is_empty());
+                found.extend(file.and_then(|file| one_module(file).ok()));
+            }
+            taken.extend(broken);
+        }
+        found
     }
 
     /// The project with these files instead of its own.
@@ -330,6 +467,54 @@ impl Project {
         written.unwrap_or_else(|| of(text))
     }
 
+    /// The project with these files instead of its own, the program first, as it performs; none where they are no program.
+    pub(crate) fn with_files(&self, files: Vec<File>) -> Option<Project> {
+        let is_none = files.is_empty();
+        let mut project = Project {
+            text: String::new(),
+            files: Vec::new(),
+            ..self.clone()
+        };
+        for file in files {
+            project.has_one_more(file).ok()?;
+        }
+        (!is_none).then(|| project.performing())
+    }
+
+    /// A project without a program, which one of another computer takes the place of ([`crate::together`]).
+    pub fn empty() -> Project {
+        let nothing = File {
+            name: String::new(),
+            text: String::new(),
+        };
+        Project::new(nothing, Vec::new()).expect("a text alone is a program")
+    }
+
+    /// The same project, whose show performs on several computers.
+    pub fn with_together(self, together: Option<Together>) -> Project {
+        Project { together, ..self }
+    }
+
+    /// Whether it is that of a leader whose show has gone on without this computer, so that it is to be joined anew.
+    pub fn has_lost_the_leader(&self) -> bool {
+        matches!(&self.together, Some(Together::Follows(joined)) if joined.has_lost_it())
+    }
+
+    /// Whether one can write into its files here, or why not: those of another computer lie there.
+    pub fn can_change(&self) -> Result<(), String> {
+        match &self.together {
+            Some(Together::Follows(joined)) => Err(format!(
+                "this program comes from {}, and changes only there",
+                joined.address()
+            )),
+            _ => Ok(()),
+        }
+    }
+
+    pub(crate) fn together(&self) -> Option<&Together> {
+        self.together.as_ref()
+    }
+
     /// The project of this folder: from it on count the paths in the program (FILE-74).
     pub fn in_folder(self, folder: &Path) -> Project {
         let here = folder.as_os_str().is_empty();
@@ -407,7 +592,8 @@ impl Project {
         Project { mode, ..self }
     }
 
-    pub(crate) fn mode(&self) -> Mode {
+    /// In which mode it performs.
+    pub fn mode(&self) -> Mode {
         self.mode
     }
 

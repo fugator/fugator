@@ -62,7 +62,7 @@ def declared(facts):
     found = defined_in(facts)
     for tree in facts.top:
         head = tree.items[0].text if is_declaration(tree) else None
-        if head in found.records or head in found.cases or any(head in names for names in LIBRARY_VALUES):
+        if head in found.records or head in found.cases or head is not None and a_library_value(tree):
             leave_open(facts, 'library', f'die Deklaration {head} in Zeile {tree.line}')
 
 

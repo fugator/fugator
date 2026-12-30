@@ -28,13 +28,15 @@ use crate::behind::Behind;
 use crate::bytes::ENGINE;
 use crate::civil::{Setting, WallClock};
 use crate::content::reading::{Fails, value_in_file};
+use crate::cost::Gathered;
 use crate::desk;
 use crate::device::PICTURE;
 use crate::dmx::Levels;
 use crate::finite;
+use crate::glance::Looked;
 use crate::island::{Clock, SECOND};
 use crate::kept;
-use crate::kernel::{By, Device};
+use crate::kernel::{Blocks, By, Device};
 pub use crate::light::Falls;
 use crate::media::{Played, Samples, Stretch};
 use crate::medium::{Medium, Placed};
@@ -184,6 +186,28 @@ pub struct Computed {
 pub struct Seen {
     pub states: Vec<Held>,
     pub heads: Vec<Head>,
+    /// How each list of cues stands, in the order of the text.
+    pub cues: Vec<OnCue>,
+    /// What the expressions of the program give, in the order of the text: one before those that stand in it. It is taken
+    /// some ten times a second, and is empty where nobody wants to see it ([`Host::watches`]).
+    pub values: Arc<[Looked]>,
+    /// What they cost, as it was gathered last; none where nobody asks ([`Host::measures`]), and before something is known.
+    pub costs: Option<Arc<Gathered>>,
+}
+
+/// How a list of cues stands (`99-cues`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct OnCue {
+    /// The name of the list.
+    pub list: String,
+    /// The active cue, as it is called; none before the first `Go` (CUE-14). The program need not have it any more
+    /// (CUE-54).
+    pub cue: Option<String>,
+    /// The one that the next `Go` makes active; none where it does nothing (CUE-15, CUE-17, CUE-55).
+    pub next: Option<String>,
+    /// How many seconds of the time behind `:fade` are over since the last `Go`, and how long that is, until it is over
+    /// (CUE-24) or `Panic` lets everything stand (CUE-46).
+    pub on_its_way: Option<[f32; 2]>,
 }
 
 /// Where a `playhead` stands in one of the contexts in which it runs.
@@ -422,6 +446,17 @@ pub trait Host {
         false
     }
 
+    /// Whether someone who looks wants to see what the expressions give, too. In a show and in an installation
+    /// ([`Host::mode`]) that is only what a tick computes anyway: nothing is computed or kept for a look.
+    fn watches(&self) -> bool {
+        false
+    }
+
+    /// Whether someone who looks wants to see what the expressions cost. Only then the run measures it, in some of its ticks.
+    fn measures(&self) -> bool {
+        false
+    }
+
     /// What there is to see behind the ticks that are given next, of what runs in several contexts once for each, in an
     /// order that stays.
     fn sees(&mut self, _seen: Seen) {}
@@ -475,6 +510,13 @@ pub trait Host {
         false
     }
 
+    /// Whether that version, of which everything is read, takes its place before tick `k` of `show`, which begins with one
+    /// of `main`. If not, this is asked again with the next such tick. A show on several computers waits here until all
+    /// of them have it.
+    fn takes_its_place(&mut self, _k: u64) -> bool {
+        true
+    }
+
     /// What became of the version it gave last. This is said before the lines of its tick are judged.
     fn changed(&mut self, _change: Change<'_>, _findings: &[Finding]) {}
 }
@@ -497,6 +539,15 @@ pub fn play(
     device: Option<&mut (dyn Device + 'static)>,
     host: &mut dyn Host,
 ) -> Outcome {
+    plays(program, By::of(device), host)
+}
+
+/// The same without a device, with blocks as they are set: they change nothing in what the run gives.
+pub fn play_in_blocks(program: &Program<'_>, blocks: Blocks, host: &mut dyn Host) -> Outcome {
+    plays(program, By::Cpu(blocks), host)
+}
+
+fn plays(program: &Program<'_>, by: By<'_>, host: &mut dyn Host) -> Outcome {
     let (size, mode, faces) = (program.size, host.mode(), Faces::from(host.font()));
     let (texts, pairs, modules) = (Shelf::new(), Shelf::new(), Shelf::new());
     let mut names = Vec::new();
@@ -641,7 +692,6 @@ pub fn play(
         });
         Judged::Lines(lines.collect())
     };
-    let by = By::of(device);
     let ended = session::play(version, &mut findings, by, host, &mut load, &mut takes);
     match ended {
         Ok(()) => Outcome::Values {
@@ -759,7 +809,7 @@ fn value_of(
     let mut computes = |node: usize, of: &Declared| {
         let value = Written {
             // Its module reads the names once more.
-            text: tree.nodes()[node].written(),
+            text: tree.nodes()[node].written().into(),
             by: Readers::alone(version.modules.in_the_block(tree, node)),
         };
         match crate::value_beside(version, size, &value, Some(of), clock) {

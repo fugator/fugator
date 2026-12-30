@@ -78,6 +78,41 @@ Der Satz spricht von einer Zahl, die jemand hinschreibt. Was an einem Control so
 ;; @ 1 farbe [1 0]
 ```
 
+Ebenso ein Fall eines anderen Enums, auch in einem Programm aus mehreren Modulen ([[MOD-13]]):
+
+```fuga clean open=signatures
+(defenum A (An) (Aus))
+(defenum B (Zu))
+(Control k :default (An))
+(control k)
+;; @ 1 k (Zu)
+```
+
+```fuga clean open=signatures
+(module haupt)
+(use c :as x)
+(defenum A (An) (Aus))
+(Control k :default (An))
+(control k)
+;; @ 1 k (x/Zu)
+;; ---
+(module c)
+(defenum B (Zu))
+```
+
+Ein Fall desselben Enums passt:
+
+```fuga clean value=(An),(Aus)
+(module haupt)
+(use c :as x)
+(Control k :default (x/An))
+(control k)
+;; @ 1 k (x/Aus)
+;; ---
+(module c)
+(defenum A (An) (Aus))
+```
+
 An einem Control ohne `:default` geben ihm seine Leser den Typ ([[SRC-29]]), und dann gilt dasselbe:
 
 ```fuga clean value=120.0,90.0

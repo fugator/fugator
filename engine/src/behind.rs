@@ -1,8 +1,8 @@
 //! Which islands of a performance do not keep up with the time, and when there is something to say of them (LAG-31,
 //! LAG-32): ticks that are left out now and then are only counted.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
-use std::time::{Duration, Instant};
+use std::collections::{BTreeMap, VecDeque};
+use std::time::Duration;
 
 use crate::Place;
 use crate::island::{Clock, SECOND};
@@ -112,47 +112,6 @@ pub(crate) struct Took {
     pub(crate) time: Duration,
     /// The expression that took most of that, where that was measured.
     pub(crate) dearest: Option<(usize, Duration)>,
-}
-
-/// The time that each expression takes in a tick, without what it consists of.
-pub(crate) struct Costs {
-    since: Instant,
-    /// The expression that is computed now.
-    node: Option<usize>,
-    of: HashMap<usize, Duration>,
-}
-
-impl Costs {
-    pub(crate) fn begin() -> Costs {
-        Costs {
-            since: Instant::now(),
-            node: None,
-            of: HashMap::new(),
-        }
-    }
-
-    /// From now on this expression is computed.
-    pub(crate) fn goes_to(&mut self, node: usize) {
-        if self.node != Some(node) {
-            self.goes_on(Some(node));
-        }
-    }
-
-    fn goes_on(&mut self, node: Option<usize>) {
-        let now = Instant::now();
-        if let Some(before) = std::mem::replace(&mut self.node, node) {
-            *self.of.entry(before).or_default() += now - self.since;
-        }
-        self.since = now;
-    }
-
-    /// The one that took most.
-    pub(crate) fn dearest(mut self) -> Option<(usize, Duration)> {
-        self.goes_on(None);
-        self.of
-            .into_iter()
-            .max_by_key(|&(node, time)| (time, usize::MAX - node))
-    }
 }
 
 /// In so many seconds, one after the other, ticks are left out before there is something to say.
