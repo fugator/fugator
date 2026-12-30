@@ -127,10 +127,9 @@ impl Drawn<'_> {
     }
 
     fn of_a_stroke(&self, stroke: &Stroke, of_a_value: usize) -> f64 {
-        let view = &self.rays.view;
         let tubes = stroke.tubes.iter().map(|tube| {
             all_of([tube.columns(), tube.rows()], |texel| {
-                let of_a_probe = match tube.certain(view, self.rays.ray(texel, MIDDLE)) {
+                let of_a_probe = match tube.certain(self.rays.ray(texel, MIDDLE)) {
                     Some(Certain::Outside) => return [TEXEL_OF_A_TUBE, 0.0],
                     _ if self.has_depths => DEPTH_OF_A_TUBE,
                     Some(Certain::Inside) => 0.0,

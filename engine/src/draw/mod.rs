@@ -21,6 +21,7 @@ mod stroke;
 mod tree;
 mod triangle;
 mod tube;
+mod turns;
 mod vector;
 mod view;
 
@@ -45,6 +46,7 @@ pub use sheet::{Are, FOR_THE_DEVICE, Sheet, TILE};
 pub(crate) use sheet::{Drawn, Values};
 pub(crate) use stroke::{Passed, Stroke};
 pub(crate) use triangle::Triangle;
+pub(crate) use turns::each;
 pub(crate) use vector::{V3, plus, times};
 pub(crate) use view::{Camera, FAR, MIDDLE, NEAR, PROBES, Rays, View};
 

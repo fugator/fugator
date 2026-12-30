@@ -388,7 +388,7 @@ impl Band {
     ) {
         let view = &rays.view;
         let middle = rays.ray(texel, MIDDLE);
-        tubes.retain(|(_, tube)| tube.certain(view, middle) != Some(Certain::Outside));
+        tubes.retain(|(_, tube)| tube.certain(middle) != Some(Certain::Outside));
         for probe in each(self.wanted) {
             let ray = rays.ray(texel, probe as usize);
             let (mut last, mut least) = (None, f32::INFINITY);
@@ -508,7 +508,7 @@ fn last_parts(
         at_the_edge.clear();
         let mut met = 0;
         for (_, tube) in part {
-            match tube.certain(view, middle) {
+            match tube.certain(middle) {
                 Some(Certain::Outside) => {}
                 Some(Certain::Inside) => {
                     met = open;
@@ -808,7 +808,7 @@ mod tests {
             let tube = &stroke.tubes[0];
             for texel in (0..rays.width * rays.height).map(|n| [n % rays.width, n / rays.width]) {
                 let meets = |probe| tube.meets(&rays.view, rays.ray(texel, probe));
-                let certain = tube.certain(&rays.view, rays.ray(texel, MIDDLE));
+                let certain = tube.certain(rays.ray(texel, MIDDLE));
                 let is_in = tube.columns().contains(&texel[0]) && tube.rows().contains(&texel[1]);
                 match certain {
                     Some(Certain::Outside) => {
