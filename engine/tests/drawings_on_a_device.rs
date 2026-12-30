@@ -7,6 +7,8 @@ mod corners;
 mod device;
 #[path = "shared/drawings.rs"]
 mod drawings;
+#[path = "shared/figure.rs"]
+mod figure;
 #[path = "shared/scenes.rs"]
 mod scenes;
 
