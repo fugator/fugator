@@ -289,7 +289,11 @@ impl Card {
     /// is free as too much is.
     pub(crate) fn end_a_tick(self: &Arc<Card>) -> Result<(), String> {
         self.catch_up()?;
-        let old = self.standing().end_a_tick();
+        let old = {
+            let mut standing = self.standing();
+            let others = self.lent_beside(&standing);
+            standing.end_a_tick(others)
+        };
         let is_less = old.iter().any(|of| of.there.is_some());
         drop(old);
         let kept = self.standing().kept();
@@ -301,6 +305,11 @@ impl Card {
             return Ok(());
         }
         self.ask(|| self.leave_room(0)).map_err(why)
+    }
+
+    /// How many bytes those of its buffers have that someone has, without those that only stand.
+    fn lent_beside(&self, standing: &Standing) -> u64 {
+        self.counts().free.lent - standing.kept()
     }
 
     /// Whether its buffers have more bytes by more than these than they had when there was room beside them the last time.
@@ -445,7 +454,11 @@ impl Card {
     /// Lets go of every buffer that nobody has.
     pub(crate) fn let_go(&self) -> Result<(), Error> {
         self.hand_over();
-        let gone = self.standing().give_up();
+        let gone = {
+            let mut standing = self.standing();
+            let others = self.lent_beside(&standing);
+            standing.give_up(others)
+        };
         drop(gone);
         let gone = {
             let mut counts = self.counts();

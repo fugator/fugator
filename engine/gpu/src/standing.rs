@@ -18,9 +18,6 @@ const MOST_KNOWN: usize = 256;
 const LONG: u64 = 60;
 const A_WHILE: u64 = 8;
 
-/// For so many ticks less stays where memory has run out.
-const REST: u64 = 3600;
-
 /// Words that a buffer has from another one: so many, from which one on, and to which one. What a pass has given never
 /// changes, so what it says, of which each pass has its own, stands for it.
 #[derive(Clone, Debug)]
@@ -44,9 +41,10 @@ pub(crate) struct Filling {
 pub(crate) struct Standing {
     tick: u64,
     known: Vec<(u64, Filling)>,
-    /// How many bytes stay at most, and until which tick that is less than else.
+    /// How many bytes stay at most.
     most: u64,
-    until: u64,
+    /// In which tick memory has run out the last time, and how many bytes others had then.
+    ran_out: Option<(u64, u64)>,
 }
 
 impl Default for Standing {
@@ -55,7 +53,7 @@ impl Default for Standing {
             tick: 0,
             known: Vec::new(),
             most: MOST_KEPT,
-            until: 0,
+            ran_out: None,
         }
     }
 }
@@ -144,10 +142,19 @@ impl Standing {
         self.known.push((self.tick, filling));
     }
 
-    /// Whether one of so many bytes can stay beside those that a pass has read a while ago or later.
+    /// Whether one of so many bytes can stay beside those that a pass has read a while ago or later. In the tick in which
+    /// memory has run out none can, as it may take a while until what went is there again.
     pub(crate) fn has_room(&self, bytes: u64) -> bool {
+        if self.has_run_out() {
+            return false;
+        }
         let stay = self.known.iter().filter(|(last, _)| !self.is_old(*last));
         stay.map(|(_, of)| of.kept()).sum::<u64>() + bytes <= self.most
+    }
+
+    /// Whether memory has run out in this tick.
+    fn has_run_out(&self) -> bool {
+        self.ran_out.is_some_and(|(tick, _)| tick == self.tick)
     }
 
     fn is_old(&self, last: u64) -> bool {
@@ -159,11 +166,11 @@ impl Standing {
         self.known.iter().map(|(_, of)| of.kept()).sum()
     }
 
-    /// The next tick begins. Gives those that no pass has read for long: they are here no more.
-    pub(crate) fn end_a_tick(&mut self) -> Vec<Filling> {
+    /// The next tick begins, and others have so many bytes. Gives those that no pass has read for long: they are here no more.
+    pub(crate) fn end_a_tick(&mut self, others: u64) -> Vec<Filling> {
         self.tick += 1;
-        if self.tick == self.until {
-            self.most = MOST_KEPT;
+        if self.ran_out.is_some_and(|(_, had)| others < had / 2) {
+            (self.most, self.ran_out) = (MOST_KEPT, None);
         }
         let is_old = |(last, _): &mut (u64, Filling)| *last + LONG < self.tick;
         let old = self.known.extract_if(.., is_old);
@@ -175,10 +182,13 @@ impl Standing {
         self.known.drain(..).map(|(_, of)| of).collect()
     }
 
-    /// Gives all of them, as memory has run out. For some time half as much stays at most as did.
-    pub(crate) fn give_up(&mut self) -> Vec<Filling> {
-        self.most = self.kept() / 2;
-        self.until = self.tick + REST;
+    /// Gives all of them, as memory has run out where others have so many bytes. From now on half as much stays at most as did,
+    /// until these have less than half: to try it again and again would hold up a show each time.
+    pub(crate) fn give_up(&mut self, others: u64) -> Vec<Filling> {
+        if !self.has_run_out() {
+            self.most = self.kept() / 2;
+            self.ran_out = Some((self.tick, others));
+        }
         self.all()
     }
 }
@@ -190,7 +200,7 @@ mod tests {
 
     use fugator::{Outcome, Program, Recording, Size, run, run_on};
 
-    use super::{LONG, MOST_KEPT, REST};
+    use super::{LONG, MOST_KEPT};
     use crate::gpu::{Gpu, Then, finds_no_memory};
 
     /// A program that knows these rasters, each of a mebibyte.
@@ -272,7 +282,7 @@ mod tests {
         }
     }
 
-    /// Where memory runs out, all that stands goes, and less stays for some time.
+    /// Where memory runs out, all that stands goes, and less stays from then on.
     #[test]
     fn less_stays_where_memory_runs_out() {
         for gpu in Gpu::all() {
@@ -285,10 +295,13 @@ mod tests {
             assert_eq!(gpu.card.standing().kept(), 0);
             assert_eq!(copies(&mut gpu, &text), 2);
             assert_eq!(gpu.card.standing().kept(), kept / 2);
-            for _ in 0..REST {
-                gpu.card.standing().end_a_tick();
+            // Once others have let go of much, all that stands may stay again.
+            let mut standing = gpu.card.standing();
+            standing.give_up(8);
+            for (others, most) in [(9, kept / 4), (4, kept / 4), (3, MOST_KEPT)] {
+                standing.end_a_tick(others);
+                assert_eq!(standing.most, most);
             }
-            assert_eq!(gpu.card.standing().most, MOST_KEPT);
         }
     }
 
