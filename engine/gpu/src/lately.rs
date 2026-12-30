@@ -45,7 +45,7 @@ impl<K: Eq + Hash, V> Lately<K, V> {
             if self.all.len() >= MOST {
                 self.all.clear();
             }
-            self.full = FEW.max(2 * self.all.len());
+            self.full = (2 * self.all.len()).clamp(FEW, MOST);
         }
         self.all.insert(key, (value, self.tick));
     }

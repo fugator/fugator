@@ -36,6 +36,7 @@ use super::picked::Pick;
 use super::pooled::{Elements, State};
 use super::port::{Reader, shows_events};
 use super::resized::{How, Place};
+use super::stands::Notes;
 use super::{Task, Walk, collections, operators, time};
 use crate::collection::Operation;
 use crate::column::{Column, Data, Extent, Function, Names, Raster};
@@ -368,11 +369,17 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
             let places = vec![What::Place(directions).into(); self.params(of.base).len()];
             self.built(|builder| builder.one_value(of.clone(), places.clone()))
         };
+        // A build with assertions makes each one anew, too, and compares the two and what they note.
+        let before = cfg!(debug_assertions).then(|| self.opens.notes());
         if let Some(kernel) = self.kept_kernel(&of, directions) {
-            debug_assert_eq!(self.differs(&kernel, &anew), None, "it is the same one");
+            let other = before.and_then(|before| self.differs(&kernel, before, &anew));
+            debug_assert_eq!(other, None, "it is the same one");
             return Ok(Built::Kernel(Box::new(kernel)));
         }
+        let noted = before.map(|before| self.opens.exchange(before));
         let mut built = anew()?;
+        let is_noted = noted.is_none_or(|noted| self.opens.notes().cover(&noted));
+        debug_assert!(is_noted, "one that is not taken leaves nothing behind");
         if let Built::Kernel(kernel) = &mut built {
             #[cfg(test)]
             super::kept::tests::MADE.with(|made| made.set(made.get() + 1));
@@ -381,18 +388,21 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
         Ok(built)
     }
 
-    /// What is another in the kernel that this makes, if it is not the same one with the same values and rasters.
+    /// What is another in the kernel that this makes, if it is not the same one with the same values and rasters, or does
+    /// not note the same from there on.
     fn differs(
         &self,
         kernel: &OfATexel,
+        before: Notes,
         anew: &dyn Fn() -> Result<Built, &'static str>,
     ) -> Option<String> {
-        // What the other one notes would hide what this one forgets.
-        let (left, number) = (self.to_look_at.get(), self.opens.now());
-        self.opens.goes_on_in(0);
+        let left = self.to_look_at.get();
+        let noted = self.opens.exchange(before);
         let anew = anew();
-        self.opens.goes_on_in(number);
         self.to_look_at.set(left);
+        let notes_as_much = noted.cover(&self.opens.notes());
+        let notes_anew = self.opens.exchange(noted);
+        let notes_no_more = notes_anew.cover(&self.opens.notes());
         let anew = match anew {
             Ok(Built::Kernel(anew)) => anew,
             Ok(Built::Needs(_)) => return Some("it needs something".to_string()),
@@ -412,6 +422,8 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
             (a.made != b.made, "sizes"),
             (!b.missing.is_empty() || !b.readers.is_empty(), "missing"),
             (!kernel.value.is_like(&anew.value), "value"),
+            (!notes_as_much, "notes too little"),
+            (!notes_no_more, "notes too much"),
             (
                 a.rasters.len() != b.rasters.len() || !a.rasters.iter().zip(&b.rasters).all(is_one),
                 "rasters",

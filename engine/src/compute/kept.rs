@@ -28,6 +28,8 @@ use crate::scope::{Declared, Scoped};
 
 /// How many kernels stay for one delegate, such as for elements of a `for-each` that each make other rounds.
 const MOST: usize = 8;
+/// For how many ticks they are looked at while none of them is the one.
+const IN_VAIN: u64 = 8;
 /// How many numbers a list in a GPU body has at most that stays with its kernel.
 const MOST_FIXED: u128 = 1 << 12;
 
@@ -472,8 +474,8 @@ pub(super) struct Recorded {
     rasters: Vec<Comes>,
     /// The steps read no texel of the others.
     is_read: Vec<bool>,
-    /// By the numbers that the values and the images have among the answers: those values that must be the same ones,
-    /// the images whose size must be this one, and whether two images must be one.
+    /// By the numbers that the values and the images have among the answers, in the order in which they come: those values
+    /// that must be the same ones, the images whose size must be this one, and whether two images must be one.
     exact: Vec<(usize, Scalar)>,
     sizes: Vec<(usize, Extent)>,
     /// Which of the answers that no kernel computes with the builder has read.
@@ -528,6 +530,8 @@ impl Builder<'_, '_, '_, '_> {
             let two = [among(&asked.images, a)?, among(&asked.images, b)?];
             Some((two, are_one))
         });
+        let mut compared = compared.collect::<Option<Vec<_>>>()?;
+        compared.sort_by_key(|&([a, b], _)| a.max(b));
         Some(Recorded {
             questions: asked.questions.clone(),
             values: asked.values.clone(),
@@ -536,7 +540,7 @@ impl Builder<'_, '_, '_, '_> {
             exact: exact.collect(),
             sizes: sizes.collect::<Option<_>>()?,
             fixed: asked.fixed.iter().map(|of| of.is_read()).collect(),
-            compared: compared.collect::<Option<_>>()?,
+            compared,
             calls: asked.calls.clone(),
             moves: asked.moves.clone(),
             begins: asked.begins.clone(),
@@ -545,17 +549,17 @@ impl Builder<'_, '_, '_, '_> {
         })
     }
 
-    /// Asks these questions again, one after the other, for a delegate that stands there. None where an answer is not
-    /// like the one before, or not there yet.
+    /// Asks these questions again, one after the other, for a delegate that stands there. None where one is not there yet,
+    /// or where this says so of the answers up to one of them.
     fn asks_again(
         &mut self,
         recorded: &Recorded,
-        before: Option<&[Answer]>,
         begins: Place,
+        mut goes_on: impl FnMut(&Self, &Answer) -> bool,
     ) -> Option<Vec<Answer>> {
         self.asked.get_mut().calls.clone_from(&recorded.calls);
         let mut answers = Vec::with_capacity(recorded.questions.len());
-        for (k, &question) in recorded.questions.iter().enumerate() {
+        for &question in &recorded.questions {
             let begins = match question.from {
                 From::Here => begins,
                 From::Given(k) => *self.functions.get(k)?,
@@ -567,7 +571,7 @@ impl Builder<'_, '_, '_, '_> {
                 }
                 _ => Answer::Held(self.ask(question, begins).ok()?),
             };
-            if before.is_some_and(|before| !answer.is_like(&before[k])) {
+            if !goes_on(self, &answer) {
                 return None;
             }
             answers.push(answer);
@@ -577,18 +581,44 @@ impl Builder<'_, '_, '_, '_> {
 
     /// What the answers are made of.
     fn looks(&self) -> Looks {
-        let functions = self.functions.iter();
-        let functions = functions.map(|&(instance, _)| self.walk.walk.types_around(instance));
+        let around = |&(instance, _): &Place| self.walk.walk.types_around(instance);
         Looks {
             steps: self.steps.clone(),
             shapes: self.images.iter().map(|of| Rc::clone(&of.shape)).collect(),
             kinds: (0..self.rasters.len()).map(|k| self.look_of(k)).collect(),
             wholes: self.wholes.clone(),
             colors: self.colors.clone(),
-            functions: functions.collect(),
+            functions: self.functions.iter().map(around).collect(),
         }
     }
+
+    fn lengths(&self) -> Lengths {
+        [
+            self.steps.len(),
+            self.images.len(),
+            self.rasters.len(),
+            self.wholes.len(),
+            self.colors.len(),
+            self.functions.len(),
+        ]
+    }
+
+    /// Whether what has come after so much, up to now, looks as it does there.
+    fn goes_on_like(&self, all: &Looks, after: Lengths, now: Lengths) -> bool {
+        let part = |k: usize| after[k]..now[k];
+        let mut shapes = self.images[part(1)].iter().zip(&all.shapes[part(1)]);
+        let mut functions = self.functions[part(5)].iter().zip(&all.functions[part(5)]);
+        self.steps[part(0)] == all.steps[part(0)]
+            && part(2).all(|k| self.look_of(k) == all.kinds[k])
+            && self.wholes[part(3)] == all.wholes[part(3)]
+            && self.colors[part(4)] == all.colors[part(4)]
+            && shapes.all(|(image, shape)| image.shape.is_like(shape))
+            && functions.all(|(of, types)| self.walk.walk.types_around(of.0) == *types)
+    }
 }
+
+/// How many there are of each part of [`Looks`], in their order.
+type Lengths = [usize; 6];
 
 /// See [`Builder::looks`].
 struct Looks {
@@ -599,17 +629,6 @@ struct Looks {
     colors: Vec<[usize; 4]>,
     /// For each function what the type variables around it stand for.
     functions: Vec<Vec<Types>>,
-}
-
-impl Looks {
-    fn is_like(&self, other: &Looks) -> bool {
-        self.steps == other.steps
-            && self.kinds == other.kinds
-            && self.wholes == other.wholes
-            && self.colors == other.colors
-            && self.functions == other.functions
-            && are_all_like(&self.shapes, &other.shapes, |a, b| a.is_like(b))
-    }
 }
 
 fn are_all_like<T>(these: &[T], others: &[T], are_like: impl Fn(&T, &T) -> bool) -> bool {
@@ -709,7 +728,8 @@ struct Kept {
     /// whether it stands in the body of an `every-when`.
     types: [Vec<Types>; 2],
     is_slower: bool,
-    answers: Vec<Answer>,
+    /// Each with how much there was once it had come.
+    answers: Vec<(Answer, Lengths)>,
     looks: Looks,
     kernel: Rc<Kernel>,
     /// All its values from outside; those that are no answers are so in every tick.
@@ -720,17 +740,65 @@ struct Kept {
     parts: usize,
 }
 
+/// Takes those at the front of which this is so.
+fn taken<'s, T>(all: &mut &'s [T], is_so: impl Fn(&T) -> bool) -> &'s [T] {
+    let (front, rest) = all.split_at(all.partition_point(is_so));
+    *all = rest;
+    front
+}
+
 /// The kernels that stay, by the delegate and the directions of its raster. They are no state: without them the next tick
 /// makes the same ones anew.
 #[derive(Default)]
 pub(super) struct Kernels(RefCell<BTreeMap<(usize, usize), Variants>>);
 
-#[derive(Default)]
 struct Variants {
-    /// The one that was used last comes first.
-    all: Vec<Rc<Kept>>,
-    /// How many times in a row none of them was the one.
-    misses: usize,
+    all: Vec<Variant>,
+    /// The one that was used last.
+    last: usize,
+    /// The last tick in which one of them was the one.
+    found: u64,
+}
+
+struct Variant {
+    kept: Rc<Kept>,
+    /// The one that was used after this one the last time: a loop comes to them in the same order in each tick.
+    next: usize,
+    /// In which tick it was used the last time.
+    used: u64,
+}
+
+impl Variants {
+    fn since(tick: u64) -> Variants {
+        Variants {
+            all: Vec::new(),
+            last: 0,
+            found: tick,
+        }
+    }
+
+    /// For how many ticks none of them was the one.
+    fn in_vain(&self, tick: u64) -> u64 {
+        tick.saturating_sub(self.found)
+    }
+
+    /// The one with this number is used now.
+    fn uses(&mut self, k: usize, tick: u64) {
+        if let Some(last) = self.all.get_mut(self.last) {
+            last.next = k;
+        }
+        (self.last, self.all[k].used) = (k, tick);
+    }
+
+    /// Where there is room for another one: none that this tick or the one before has used goes for it, or a loop over
+    /// one more than there is room for would find none of them again.
+    fn room(&self, tick: u64) -> Option<usize> {
+        if self.all.len() < MOST {
+            return Some(self.all.len());
+        }
+        let oldest = (0..self.all.len()).min_by_key(|&k| self.all[k].used)?;
+        (self.all[oldest].used + 1 < tick).then_some(oldest)
+    }
 }
 
 impl Clone for Kernels {
@@ -763,44 +831,77 @@ impl Walk<'_, '_, '_> {
             unreachable!("a delegate stands outside")
         };
         let at = (of.base, directions);
-        let known = self.cells.kernels.0.borrow().get(&at)?.all.clone();
+        let (known, first) = {
+            let kernels = self.cells.kernels.0.borrow();
+            let variants = kernels.get(&at)?;
+            let known = variants.all.iter().map(|of| Rc::clone(&of.kept));
+            let last = variants.all.get(variants.last);
+            (known.collect::<Vec<_>>(), last.map_or(0, |last| last.next))
+        };
         let types = self.types_of(of, instance);
-        let found = known.iter().enumerate().find_map(|(k, kept)| {
+        let found = (first..known.len()).chain(0..first).find_map(|k| {
+            let kept = &known[k];
             let may_be = kept.types == types && kept.is_slower == of.slower.is_some();
             let kernel = may_be.then(|| self.as_of_now(kept, (instance, lane)))??;
             Some((k, kernel))
         });
+        let tick = self.cells.ticks;
         let mut kernels = self.cells.kernels.0.borrow_mut();
         let variants = kernels.get_mut(&at)?;
         let Some((k, kernel)) = found else {
-            variants.misses += 1;
             // Where each tick has another one, none of those that stay is worth a look.
-            if variants.misses > MOST {
+            if variants.in_vain(tick) > IN_VAIN {
                 variants.all.clear();
             }
             return None;
         };
-        variants.misses = 0;
-        variants.all[..=k].rotate_right(1);
+        variants.found = tick;
+        variants.uses(k, tick);
         Some(kernel)
     }
 
     /// This kernel with the values and the rasters of now; none where the builder would make another one.
+    ///
+    /// It ends at the first answer that is another one. Up to there the builder would ask the same, so that asking has not
+    /// noted anything, nor brought a picture, for which nobody asks in this tick.
     fn as_of_now(&self, kept: &Kept, begins: Place) -> Option<OfATexel> {
         let recorded = &kept.recorded;
-        let mut builder = Builder::new(self);
-        builder.asks_again(recorded, Some(&kept.answers), begins)?;
-        let is_that_one = |&(k, value): &(usize, Scalar)| builder.outside[k] == value;
-        let has_this_size = |&(k, size): &(usize, Extent)| builder.images[k].raster.size == size;
-        let are_as_before = |&(two, before): &([usize; 2], bool)| builder.are_one(two) == before;
         let takes_it = |(read, any): &(usize, Rc<Column>)| self.begins_with(*read, any).is_ok();
-        let is_the_same = builder.looks().is_like(&kept.looks)
-            && recorded.exact.iter().all(is_that_one)
-            && recorded.sizes.iter().all(has_this_size)
-            && recorded.compared.iter().all(are_as_before)
-            && recorded.begins.iter().all(takes_it)
-            && !(recorded.asks_for_strangers && !self.strangers().is_empty());
-        if !is_the_same || builder.more_parts(kept.parts).is_err() {
+        let knows_strangers = recorded.asks_for_strangers && !self.strangers().is_empty();
+        if knows_strangers || !recorded.begins.iter().all(takes_it) {
+            return None;
+        }
+        let (mut before, mut after) = (kept.answers.iter(), Lengths::default());
+        let (mut exact, mut sizes) = (&recorded.exact[..], &recorded.sizes[..]);
+        let mut compared = &recorded.compared[..];
+        let mut builder = Builder::new(self);
+        builder.asks_again(recorded, begins, |builder, answer| {
+            let (then, up_to) = before.next().expect("it asks the same questions");
+            if builder.lengths() != *up_to
+                || !answer.is_like(then)
+                || !builder.goes_on_like(&kept.looks, after, *up_to)
+            {
+                return false;
+            }
+            after = *up_to;
+            let (values, images) = (builder.outside.len(), builder.images.len());
+            let is_that_one = |&(k, value): &(usize, Scalar)| builder.outside[k] == value;
+            let has_this_size =
+                |&(k, size): &(usize, Extent)| builder.images[k].raster.size == size;
+            let are_as_before =
+                |&(two, before): &([usize; 2], bool)| builder.are_one(two) == before;
+            let are_there = |two: &[usize; 2]| two.iter().all(|&k| k < images);
+            taken(&mut exact, |(k, _)| *k < values)
+                .iter()
+                .all(is_that_one)
+                && taken(&mut sizes, |(k, _)| *k < images)
+                    .iter()
+                    .all(has_this_size)
+                && taken(&mut compared, |(two, _)| are_there(two))
+                    .iter()
+                    .all(are_as_before)
+        })?;
+        if builder.more_parts(kept.parts).is_err() {
             return None;
         }
         for &(node, is_slower) in &recorded.moves {
@@ -846,13 +947,23 @@ impl Walk<'_, '_, '_> {
             return;
         };
         let mut kernels = self.cells.kernels.0.borrow_mut();
-        let variants = kernels.entry((of.base, directions)).or_default();
+        let (at, tick) = ((of.base, directions), self.cells.ticks);
+        let variants = kernels.entry(at).or_insert_with(|| Variants::since(tick));
+        let Some(room) = variants.room(tick) else {
+            return;
+        };
         // One that is another in each tick is seldom worth it.
-        if variants.misses > MOST && !variants.misses.is_power_of_two() {
+        let in_vain = variants.in_vain(tick);
+        if in_vain > IN_VAIN && !in_vain.is_power_of_two() {
             return;
         }
         let mut builder = Builder::new(self);
-        let Some(answers) = builder.asks_again(&recorded, None, (instance, lane)) else {
+        let mut lengths = Vec::with_capacity(recorded.questions.len());
+        let answers = builder.asks_again(&recorded, (instance, lane), |builder, _| {
+            lengths.push(builder.lengths());
+            true
+        });
+        let Some(answers) = answers else {
             return;
         };
         let ready = &kernel.ready;
@@ -868,11 +979,10 @@ impl Walk<'_, '_, '_> {
                 of.read();
             }
         }
-        variants.all.truncate(MOST - 1);
         let kept = Kept {
             types: self.types_of(of, instance),
             is_slower: of.slower.is_some(),
-            answers,
+            answers: answers.into_iter().zip(lengths).collect(),
             looks: builder.looks(),
             kernel: Rc::clone(&ready.kernel),
             values: ready.values.clone(),
@@ -881,7 +991,16 @@ impl Walk<'_, '_, '_> {
             parts: recorded.parts.saturating_sub(builder.parts()),
             recorded: *recorded,
         };
-        variants.all.insert(0, Rc::new(kept));
+        let variant = Variant {
+            kept: Rc::new(kept),
+            next: 0,
+            used: 0,
+        };
+        match variants.all.get_mut(room) {
+            Some(oldest) => *oldest = variant,
+            None => variants.all.push(variant),
+        }
+        variants.uses(room, tick);
     }
 }
 
@@ -954,6 +1073,21 @@ pub(super) mod tests {
             1,
         ),
         ("[(plain h 0.5) (plain t 4)]", 2),
+        // Where there are more in turn than have room, the first of them stay.
+        (
+            "(for-each [x (range 8)] (let [q (range x)] (generate (pixels 4 3) (fn [p] (* h (float (sum q)))))))",
+            8,
+        ),
+        (
+            "(for-each [x (range 10)] (let [q (range x)] (generate (pixels 4 3) (fn [p] (* h (float (sum q)))))))",
+            8 + 2 * 12,
+        ),
+        // Those that nobody has needed for a tick make room.
+        (
+            "(for-each [x (range 8)] (let [q (range (+ x (if (> t 3) 8 0)))] \
+             (generate (pixels 4 3) (fn [p] (* h (float (sum q)))))))",
+            8 + 2 * 8,
+        ),
         (
             "(let [a (make h) b (make 0.25)] (generate (pixels 4 3) (fn [p] (+ (a p.uv.x) (b p.uv.y)))))",
             1,

@@ -161,6 +161,7 @@ enum Found {
 }
 
 /// What the walk reads at a place for an expression that may stand.
+#[derive(Clone)]
 struct Noted {
     at: Key,
     there: Rc<[bool]>,
@@ -168,6 +169,7 @@ struct Noted {
 }
 
 /// An expression that may stand, from the first look at it up to its value.
+#[derive(Clone)]
 struct Open {
     at: Key,
     number: usize,
@@ -192,6 +194,7 @@ struct Open {
     stands: bool,
 }
 
+#[derive(Clone)]
 enum Stage {
     /// So many of what it read are compared; it may stand in these lanes. Whether the next one was asked for.
     Compares(usize, Vec<bool>, bool),
@@ -222,6 +225,28 @@ pub(super) struct Opens {
     compared: RefCell<HashMap<[*const Column; 2], (Compared, bool)>>,
 }
 
+/// What is noted for the expressions that are begun, to compare it.
+pub(super) struct Notes(Vec<Open>);
+
+impl Notes {
+    /// Whether these hold whatever those of the same expressions hold.
+    pub(super) fn cover(&self, others: &Notes) -> bool {
+        let covers = |(of, other): (&Open, &Open)| {
+            let is_there = |(at, lanes): (&Key, &Vec<bool>)| {
+                let lanes_here = of.needed.get(at);
+                lanes_here.is_some_and(|here| within(lanes, here))
+            };
+            let hangs_on = |it: &OfTheTick| of.of_the_tick.iter().any(|of| of.is_of_the_same(it));
+            // One that moves notes nothing more.
+            of.moves
+                || !other.moves
+                    && other.needed.iter().all(is_there)
+                    && other.of_the_tick.iter().all(hangs_on)
+        };
+        self.0.iter().zip(&others.0).all(covers)
+    }
+}
+
 /// Two values that were compared. As long as they are held here, no other one can lie where they do.
 type Compared = [Rc<Column>; 2];
 
@@ -233,6 +258,15 @@ impl Opens {
 
     pub(super) fn now(&self) -> usize {
         self.now.get()
+    }
+
+    pub(super) fn notes(&self) -> Notes {
+        Notes(self.of.borrow().clone())
+    }
+
+    /// Puts these in the place of those of now, which it gives.
+    pub(super) fn exchange(&self, notes: Notes) -> Notes {
+        Notes(self.of.replace(notes.0))
     }
 
     /// Whether the first one is the second or lies in it.

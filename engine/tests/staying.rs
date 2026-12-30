@@ -699,11 +699,24 @@ fn a_raster_that_reads_nothing_new_is_computed_once() {
             "(generate (vox 3 2 1) (fn [p] (+ (seconds tick-dt) (seconds (seconds 0.5)))))",
             1,
         ),
-        ("(generate (vox 3 2 1) (fn [p] (random p.px)))", 1),
-        ("(generate (vox 3 2 1) (fn [p] (random p.px n)))", ticks),
+        ("(generate (vox 3 2 1) (fn [p] (random p.px)))", ticks),
+        ("(generate (vox 3 2 1) (fn [p] (hash-float p.px)))", 1),
+        // Two calls of one operator, of which one moves: its kernel is none for the other one.
+        ("[(shaken true) (shaken false)]", ticks + 1),
+        ("[(shaken false) (shaken true)]", ticks + 1),
+        (
+            "[(shaken (< n 3)) (shaken false) (shaken (= n 5))]",
+            3 + 1 + 3,
+        ),
     ] {
         let text = format!(
-            "(let [n (+ (prev n 0) 1) late (if (< n 4) 1.0 2.0) \
+            "(defisland i :tick 60 :out [(o (Option Float) :init (None))] 0)
+             (defop shaken [(is Bool)] -> (Volume Float)
+               (generate (vox 3 2 1) (fn [p]
+                 (match (port i o :init (if is (Some 0.5) (None)))
+                   ((Some x) (* x (seconds now)))
+                   ((None) p.uvw.y)))))
+             (let [n (+ (prev n 0) 1) late (if (< n 4) 1.0 2.0) \
              r (generate (vox 3 2 1) (fn [p] (float p.px.y)))] {of})"
         );
         let program = Program::new(&text);
