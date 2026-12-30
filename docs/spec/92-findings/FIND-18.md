@@ -80,6 +80,19 @@ Ein Ausgang für ein Bild entsteht nur in einer `Venue`, und der, den das Loch d
 (output q 0.5)
 ```
 
+Ein `OscOut` nimmt keinen Ton, wie er auch heißt, und einen Namen, den schon eine andere Deklaration hat, kann es nicht bekommen ([[PORT-49]]):
+
+```fuga finding=E-PORT-04@2 open=holes unfinished=1
+(OscOut _ :address "10.0.0.5" :port 53000)
+(output ton 0.5)
+```
+
+```fuga finding=E-PORT-04@3 open=holes unfinished=1
+(AudioOut _)
+(OscOut ton :address "10.0.0.5" :port 53000)
+(output ton 0.5)
+```
+
 Was hinter `:read` auch steht, es kommt ein `Int` heraus oder Ereignisse mit einem, nie ein `Bool`; und `bpm` ist mit jedem `:range` ein `Int` oder ein `Float`:
 
 ```fuga finding=E-TYP-09@2 unfinished=2
