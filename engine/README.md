@@ -518,20 +518,22 @@ never finite (FINITE-13); a keyword that comes in and
 does not stand in the text, where the kernel mixes keywords into a `hash`, as it holds their texts; and
 at a time that a loop chooses, that two of those it chooses between become equal or cease to be.
 
-A device may keep the texels of a raster where it computed them (`Device::keep`). Then a column holds what
-the device gave for them (`There` in `src/kernel.rs`) in the place of numbers, and so does a cell or a
-record, and the next kernel gets just that, in this tick or in a later one. So one raster is never taken for
-another by where it lies. The CPU asks for the texels once it needs them, all of that raster together
-and only once: for the value of `main`, for what is sent or an event carries, and in the body of a `for-each` for each
-element that it computes itself. Of a raster over which it needs an aggregate, and for a `texel` or a `sample` outside a GPU
-body, the device computes that (`src/compute/gathered.rs`), so also for a `readback` of one. `sum` and `mean` add neighbours
-in pairs, step by step (COLL-52): in one pass each lane takes sixteen texels that lie side by side, which is four of these
-steps, the next pass goes on with what they gave, and the last 256 at most come to the CPU, which takes the steps that are
-left. The other aggregates go the same way. A place that is read becomes a lane of a small kernel. Each time the CPU
-waits for the device, so from the ninth read of one raster on, in this tick or a later one, with more than 256 places at once
-or with places in several rasters, it takes all texels, and so it does with a raster of fewer than 65,536, where a pass costs
-more than it saves. A picture of a file or a camera that only a `texel` or a `sample` reads the CPU reads itself, as it has it. What nobody reads stays there and is gone with its last reader. Whether one of
-them is not finite the device says at once (`There::beyond`), so a cell asks for no texel to know that it takes all.
+A device may keep the texels of a raster where it computed them (`Device::keep`). Then a column holds what the
+device gave for them (`There` in `src/kernel.rs`) in the place of numbers, and so does a cell or a record, and
+the next kernel gets just that, in this tick or in a later one. So one raster is never taken for another by
+where it lies. The CPU asks for the texels once it needs them, all of that raster together and only once: for
+the value of `main`, for what is sent or an event carries, and in the body of a `for-each` for each element
+that it computes itself. Of a raster over which it needs an aggregate, and for a `texel` or a `sample` outside
+a GPU body, the device computes that (`src/compute/gathered.rs`), so also for a `readback` of one. `sum` and
+`mean` add neighbours in pairs, step by step (COLL-52): in one pass each lane takes sixteen texels that lie
+side by side, which is four of these steps, the next pass goes on with what they gave, and the last 256 at
+most come to the CPU, which takes the steps that are left. The other aggregates go the same way. A place that
+is read becomes a lane of a small kernel. Each time the CPU waits for the device, so from the ninth read of
+one raster on, in this tick or a later one, with more than 256 places at once or with places in several
+rasters, it takes all texels, and so it does with a raster of fewer than 65,536, where a pass costs more than
+it saves. A picture of a file or a camera that only a `texel` or a `sample` reads the CPU reads itself, as it
+has it. What nobody reads stays there and is gone with its last reader. Whether one of them is not finite the
+device says at once (`There::beyond`), so a cell asks for no texel to know that it takes all.
 What the body of a `for-each` over a pool gives comes back at once, since the CPU keeps the elements.
 
 The elements of a pool are the texels of a raster of one row, one for each filled place, and what the
