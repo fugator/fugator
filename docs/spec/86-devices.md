@@ -19,7 +19,7 @@ needs:
 ---
 # Geräte und Ausgänge
 
-Was Sensoren, Mikrofone, Tasten, Kameras und MIDI einem Programm liefern, wie es erfährt, dass eines fehlt, und wohin es Bild, Ton, Licht und Nachrichten gibt. Die Sätze stehen in [[ADR-0124]]; die Nummer einer Regel `DEVICE-n` ist die ihres Satzes Nn dort, darum fehlen in der Reihe Nummern: Diese Sätze stehen bei den Ports ([[61-ports]]) und beim Stift ([[72-sources]]). Womit Licht hinausgeht, sagen die Regeln `LIGHT-n` ([[ADR-0152]]), wie die Leute vor einer Kamera ins Programm kommen, die Regeln `TRACK-n` ([[ADR-0169]]), wie Bilder über NDI kommen und gehen, das Kapitel [[99-ndi]].
+Was Sensoren, Mikrofone, Tasten, Kameras und MIDI einem Programm liefern, wie es erfährt, dass eines fehlt, und wohin es Bild, Ton, Licht und Nachrichten gibt. Die Sätze stehen in [[ADR-0124]]; die Nummer einer Regel `DEVICE-n` ist die ihres Satzes Nn dort, darum fehlen in der Reihe Nummern: Diese Sätze stehen bei den Ports ([[61-ports]]) und beim Stift ([[72-sources]]). Womit Licht hinausgeht, sagen die Regeln `LIGHT-n` ([[ADR-0152]]), wie die Leute vor einer Kamera ins Programm kommen, die Regeln `TRACK-n` ([[ADR-0169]]), wie Bilder über NDI kommen und gehen, das Kapitel [[99-ndi]], und wie eine Show einem Timecode folgt, die Regeln `TC-n` ([[ADR-0202]]).
 
 Ein Programm liest ein Gerät wie eine Island, mit `(port g n)` oder einem Eingang `(n Typ :from g)` ([[SRC-01]], [[SRC-02]]). An einen Ausgang für Bild, Ton oder Licht gibt es mit `output` aus, an ein Gerät, das Nachrichten nimmt, sendet es mit `send`. Zwischen Kabel und Programm steht der Host. Was er aus einer Nachricht macht und was aus einem Wert am Kabel wird, zeigen Funktionen dieses Kapitels in Sitzungen; ein Drehbuch schreibt schon den fertigen Wert ([[ADR-0091]]). Was ein Host allein tut, etwa einen Port öffnen oder die Abtastrate umrechnen, rechnet das Modell nicht.
 
@@ -40,6 +40,7 @@ Welche Angaben eine Art kennt, was der Host braucht, um das Gerät zu öffnen, u
 | `Tracker` | `:api`, `:device`, `:filter` | keine; ohne `:api` der erste Sensor, den der Host findet | `:api`, `:device` |
 | `NdiIn` | `:device`, `:size` | keine; ohne `:device` die erste Quelle ([[NDI-04]]) | `:device` |
 | `Pen` | `:device`, `:api`, `:filter`, `:fit` ([[SRC-03]]) | keine | `:device` |
+| `Timecode` | `:source`, `:device`, `:channel` (sonst 1), `:freewheel` (sonst 2 Sekunden) | `:source` | `:source`, `:device`, `:channel` |
 | `AudioOut` | `:device`, `:channels` (sonst 2), `:rate` (sonst 48000) | keine | `:device` |
 | `DmxOut` | `:universe`, `:protocol` (sonst sACN, [[LIGHT-01]]), `:address`, `:in` | `:universe` | `:universe`, `:address` |
 | `OscOut` | `:address`, `:port` | beide | beide |
@@ -131,6 +132,8 @@ MORE_DEVICES = {
         pressed=('(Events TouchPoint)',), released=('(Events TouchPoint)',), held=('(List TouchPoint)', '(list TouchPoint)'))),
     'Camera': Kind((':device', ':size', ':fps', ':timeout'), delivers=lambda tree: outputs_named(image=(hidden(IMAGE), no_image(tree)))(tree)),
     'Tracker': Kind((':api', ':device', ':filter', ':timeout'), known_by=(':api', ':device'), delivers=outputs_named(bodies=('(List Body)', '(list Body)'))),
+    'Timecode': Kind((':source', ':device', ':channel', ':freewheel', ':timeout'), (':source',), (':source', ':device', ':channel'), {':channel': '1', ':freewheel': '2'},
+                     delivers=delivered_by(clock=('ClockReading', lambda tree: f'(ClockReading :at (seconds {BEFORE_SHOW}) :speed 0.0)'))),
     'NdiIn': Kind((':device', ':size', ':timeout'), left_out={':size': '[1920 1080]'}, delivers=lambda tree: outputs_named(image=(hidden(IMAGE), no_image(tree)))(tree)),
     'NdiOut': Kind((':name', ':size', ':fps'), known_by=(':name',), left_out={':size': '[1920 1080]', ':fps': '60'}, takes=takes('image')),
     'AudioOut': Kind((':device', ':channels', ':rate'), left_out={':channels': '2', ':rate': '48000'}, takes=takes('sound')),
@@ -153,7 +156,7 @@ ELSEWHERE = (':fallback', ':guard', ':arm')     # at a device or in one of its e
 def option_faults(tree):
     """What stands after an option of a device otherwise than this chapter reads it."""
     kind, pairs = tree.items[0].text, read_parts(tree, 1)[1]
-    for word in (':channels', ':timeout') + ((':fps',) if kind == 'NdiOut' else ()):
+    for word in (':channels', ':timeout', ':freewheel') + ((':fps',) if kind == 'NdiOut' else ()):
         if option(pairs, word) is not None and not is_number(option(pairs, word)):
             yield word
     if kind in OF_ONE_SIZE and image_size(tree) is None:
@@ -497,6 +500,62 @@ Ein `Tracker` verfolgt Menschen und liefert von jedem ein paar Punkte im Raum. `
 
 ![[TRACK-11]]
 
+### Timecode
+
+Ein Tonpult oder ein Rechner sendet, an welcher Stelle das Stück ist, und die Show folgt: `(position tc)` ist die Stelle, an der man eine `Timeline` ([[LINE-09]]), einen Film oder einen Ton liest. Die Zeit kommt als Ton (LTC) oder über MIDI. Die Regeln `TC-n` stehen in [[ADR-0202]]. Was der Host aus dem macht, was er liest, zeigen Sitzungen: `read_timecode` aus den Bildern des Timecodes ([[TC-02]]). Wie er ein Bild aus dem Ton oder aus acht Nachrichten von MIDI liest, sagen die Normen der beiden (SMPTE 12M, MIDI Time Code), und das Modell rechnet es nicht.
+
+![[TC-01]]
+
+![[TC-03]]
+
+![[TC-04]]
+
+![[TC-11]]
+
+![[TC-12]]
+
+![[TC-13]]
+
+![[TC-05]]
+
+![[TC-06]]
+
+![[TC-07]]
+
+![[TC-14]]
+
+![[TC-08]]
+
+![[TC-09]]
+
+![[TC-10]]
+
+#### Vom Bild zum Stand
+
+![[TC-15]]
+
+![[TC-16]]
+
+![[TC-02]]
+
+![[TC-21]]
+
+![[TC-20]]
+
+![[TC-18]]
+
+![[TC-19]]
+
+![[TC-17]]
+
+![[TC-22]]
+
+![[TC-23]]
+
+![[TC-24]]
+
+![[TC-25]]
+
 ### Vorher und danach
 
 ![[DEVICE-37]]
@@ -518,7 +577,7 @@ def scan_status(node, scope, owner, facts):
     facts.note('status-reads', node)
 
 
-for word in STATUS:
+for word in (*STATUS, 'position'):
     SCANNERS[word] = scan_status
 
 
@@ -536,7 +595,7 @@ def output_status(facts):
 
 AFTER.append(output_status)
 TYPERS['ok?'] = TYPERS['ready?'] = lambda node, t: BOOL
-TYPERS['age'] = lambda node, t: DURATION
+TYPERS['age'] = TYPERS['position'] = lambda node, t: DURATION
 
 
 def last_arrived(turn, device, port):
