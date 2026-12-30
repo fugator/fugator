@@ -10,7 +10,7 @@ decisions:
 
 > Im Drehbuch heißt `;; @ k :stands s`: Ab dem Tick k von `show` rechnet s Sekunden lang nichts; `;; @ k i :stands s` heißt dasselbe nur für die Island i.
 
-Satz D1 ([[ADR-0181]]). Ticks zu genau dieser Zeit sind schon betroffen; die am Ende der Zeit nicht mehr. Außerhalb davon rechnet im Modell weiter jeder Tick ohne Dauer. Die Zeile hier sagt es für die Ticks 2, 3 und 4 von `main`; bei ihrem Tick 5 rechnet der Rechner wieder:
+Satz D1 ([[ADR-0181]]). Ticks zu genau dieser Zeit sind schon betroffen; die am Ende der Zeit nicht mehr. Außerhalb davon rechnet im Modell weiter jeder Tick ohne Dauer, wenn das Drehbuch nichts anderes sagt ([[LAG-34]]). Die Zeile hier sagt es für die Ticks 2, 3 und 4 von `main`; bei ihrem Tick 5 rechnet der Rechner wieder:
 
 ```fuga clean value=0,1,5,6
 (round-int (* 60.0 (seconds now)))

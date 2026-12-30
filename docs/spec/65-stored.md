@@ -289,8 +289,8 @@ def first_from(clock, now):
 def begin(trees, kept, now=0, carried=None, text=None, before=None):
     """A run of the program from time now on, the Stored holding what kept says: each island without cells from its first
     tick that begins at now or later, except those that bring their cells and ticks along. With the text of the block,
-    the script it writes (72-sources). The computer and the display clock stay those of the islands before."""
-    islands = islands_of(trees, text=text, kept=kept, now=now, **({'host': before.host, 'display': before.display} if before else {}))
+    the script it writes (72-sources). The computer, the display clock and the ticks that compute for a while stay those of the islands before."""
+    islands = islands_of(trees, text=text, kept=kept, now=now, **({'host': before.host, 'display': before.display, 'busy': before.busy} if before else {}))
     islands.since = {g: now for g in islands.heads.devices}
     names = names_of(islands)
     done = {n: first_from(islands.clock(n), now) for n in names}
@@ -325,6 +325,8 @@ def know_the_next(s, rest, end):
             break
     s.islands.coming = {n: (end, first) for n, first in firsts.items()}
     s.islands.arrivals.clear()                           # a tick that is computed now after all reads, too
+    for read_on in SCRIPT_READ:                          # and may compute for a while
+        read_on(s.islands)
     return accepted
 
 
@@ -375,12 +377,14 @@ def runs_until(s, seen, ticks, end, until):
 def restart(s, trees, confirm):
     """The host starts anew: main and each island that does not resume begin as at the first start, with the first tick
     of their clock from then on (STORE-33), one that resumes computes on; the Stored hold what the run left; no message
-    of the run before arrives. A host that starts anew in a standstill would end it, and no line of the script says so (68-lag)."""
+    of the run before arrives. A host that starts anew in a standstill, or while a tick computes, would end it, and no line of the script says so (68-lag)."""
     for note in RESTARTED:
         note()
     now = s.islands.clock('main').due(s.done['main'])
     if any(begins < now < ends for _, begins, ends in s.islands.host.stands):
         raise ValueError('ein Neustart liegt nicht in einem Stillstand des Drehbuchs')
+    if any(due < now < ends for _, (_, due), ends in s.islands.busy.values()):
+        raise ValueError('ein Neustart liegt nicht in einem Tick, der nach dem Drehbuch noch rechnet')
     carried = {n: (s.cells[n], s.done[n]) for n, head in s.islands.heads.items() if resumes(head)}
     again = begin(s.islands.trees, left(s.islands), now, carried, before=s.islands)
     again.islands.last = {n: at for n, at in s.islands.last.items() if n in carried}
