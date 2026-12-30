@@ -774,6 +774,7 @@ impl Desk {
             | Told::Found { .. }
             | Told::Left { .. }
             | Told::Tick { .. }
+            | Told::Lasted { .. }
             | Told::Heard { .. } => {}
         }
     }

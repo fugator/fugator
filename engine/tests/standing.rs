@@ -82,6 +82,7 @@ fn both_ways_in(text: &str, size: Size) -> Outcome {
         samples: true,
         ahead: true,
         beside: Duration::ZERO,
+        apart: Duration::ZERO,
     };
     let as_ever = Blocks {
         stands: true,

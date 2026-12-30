@@ -23,6 +23,7 @@ fn on(threads: usize) -> Blocks {
         samples: true,
         ahead: true,
         beside: Duration::ZERO,
+        apart: Duration::ZERO,
     }
 }
 

@@ -16,6 +16,7 @@ const WALKED: Blocks = Blocks {
     samples: false,
     ahead: true,
     beside: Duration::ZERO,
+    apart: Duration::MAX,
 };
 
 const AT_ONCE: Blocks = Blocks {

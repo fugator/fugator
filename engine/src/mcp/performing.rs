@@ -159,6 +159,7 @@ impl Performing {
                         | Told::Found { .. }
                         | Told::Left { .. }
                         | Told::Heard { .. }
+                        | Told::Lasted { .. }
                         | Told::Moved { .. } => {}
                         Told::Swapped { .. } | Told::Kept { .. } => known.changed = Some(of),
                         Told::Tick { .. } => {

@@ -536,7 +536,8 @@ struct Letter {
     number: u64,
     sent: i128,
     leaves: Moment,
-    value: Value,
+    /// Also a tick has it that goes on beside the others ([`Post::for_a_tick`]).
+    value: Arc<Value>,
     size: usize,
 }
 
@@ -567,7 +568,7 @@ struct Opened {
     /// Since when it stands in the program (DEVICE-48).
     since: i128,
     /// What stood in the file of a source then.
-    loaded: Option<Value>,
+    loaded: Option<Arc<Value>>,
 }
 
 /// When a message was sent, and which one of its tick it is.
@@ -659,6 +660,40 @@ impl Post {
         })
     }
 
+    /// What there is to read for the next tick of this island, which goes on while others compute what comes behind it: of
+    /// each output the last message that a tick of it before has read, and those behind that. A picture it does not show
+    /// (box `island-rasters`), and it hears no microphone, as it does not compute in the clock of samples.
+    pub(crate) fn for_a_tick(&self, island: &Reads) -> Post {
+        let to_read = |letters: &VecDeque<Letter>, is_mixed: bool| {
+            let has_read = |letter: &Letter| island.has_behind(letter.times(), self.latest);
+            let read = match is_mixed {
+                true => 0,
+                false => letters.partition_point(has_read).saturating_sub(1),
+            };
+            letters.range(read..).cloned().collect()
+        };
+        let letters = self.letters.iter().enumerate();
+        let letters = letters.map(|(k, of)| to_read(of, self.mixed.contains(&k)));
+        let weights = self.weights.iter();
+        Post {
+            letters: letters.collect(),
+            weights: weights.map(|(&k, of)| (k, to_read(of, false))).collect(),
+            mixed: self.mixed.clone(),
+            opened: self.opened.clone(),
+            store: self.store.clone(),
+            clock: self.clock.clone(),
+            went: self.went.clone(),
+            latest: self.latest,
+            ..Post::default()
+        }
+    }
+
+    /// The sources that this tick has asked for something while nothing stood in them.
+    pub(crate) fn takes_back(&mut self, of: Post) {
+        let asked = of.asked.into_inner().unwrap();
+        self.asked.get_mut().unwrap().extend(asked);
+    }
+
     /// A tick of an island begins: it counts what it sends (ISLAND-08).
     pub(crate) fn next_tick(&mut self) {
         self.sent = 0;
@@ -679,7 +714,7 @@ impl Post {
             number: self.sent,
             sent,
             leaves,
-            value: value.clone(),
+            value: Arc::new(value.clone()),
             size,
         };
         let letters = &mut self.letters[output];
@@ -704,7 +739,7 @@ impl Post {
         weights: &Value,
     ) -> Result<(), &'static str> {
         let letters = self.weights.entry(output).or_default();
-        if letters.back().is_some_and(|last| last.value == *weights) {
+        if letters.back().is_some_and(|last| *last.value == *weights) {
             return Ok(());
         }
         let size = carried::load(weights);
@@ -713,7 +748,7 @@ impl Post {
             number: 0,
             sent,
             leaves,
-            value: weights.clone(),
+            value: Arc::new(weights.clone()),
             size,
         });
         Ok(())
@@ -721,7 +756,7 @@ impl Post {
 
     /// The picture that this message has brought to an output, if it is one; as it came for a device that reads it so.
     fn picture_of(&self, output: usize, letter: &Letter, as_it_came: bool) -> Option<Raster> {
-        let size = match &letter.value {
+        let size = match &*letter.value {
             Value::Raster { size, .. } => Extent::of(size),
             Value::Medium(picture) if picture.is_seen() => Extent::of(&picture.size()),
             _ => return None,
@@ -733,7 +768,7 @@ impl Post {
         {
             return Some(Raster::new(size, Arc::clone(texels)));
         }
-        let texels = match &letter.value {
+        let texels = match &*letter.value {
             Value::Raster { texels, .. } => Arc::new(Data::of_texels(texels, &[])),
             Value::Medium(picture) => picture.texels(as_it_came)?,
             _ => return None,
@@ -749,7 +784,7 @@ impl Post {
 
     /// What stands in the file of a source when the program begins; none where it is gone.
     pub(crate) fn begins_with_content(&mut self, device: usize, content: Option<Value>) {
-        self.opened[device].loaded = content;
+        self.opened[device].loaded = content.map(Arc::new);
     }
 
     /// Drops what no tick reads again: a message before one that every island has behind it,
@@ -896,7 +931,7 @@ fn may_wait_at_main(
         let Some(now) = now.filter(|_| is_the_same && is_read_there) else {
             return Ok(is_the_same);
         };
-        let values = letters.iter().map(|letter| &letter.value);
+        let values = letters.iter().map(|letter| &*letter.value);
         let others: Vec<&Value> = values
             .filter(|value| !now.is_type_of_any(value, types))
             .collect();
@@ -1164,7 +1199,7 @@ impl Post {
 
     /// The last message that a run holds of an output.
     pub(crate) fn last(&self, output: usize) -> Option<&Value> {
-        self.letters[output].back().map(|letter| &letter.value)
+        self.letters[output].back().map(|letter| &*letter.value)
     }
 }
 
@@ -1428,7 +1463,7 @@ impl Turn<'_> {
         let of = scoped.outside.sources.devices[device].there;
         let last = self.arrived(of, |_| false);
         last.map_or(self.post.opened[device].there, |letter| {
-            letter.value == Value::Bool(true)
+            *letter.value == Value::Bool(true)
         })
     }
 
@@ -1613,9 +1648,8 @@ impl Turn<'_> {
                 let rasters = Data::Raster(vec![raster; active.len()]);
                 Some(Column::new(rasters, active.to_vec()))
             }
-            Found::Message(Letter { value, .. }, None) | Found::Lasting(value) => {
-                Some(Column::of(value, active, &scoped.types))
-            }
+            Found::Message(letter, None) => Some(Column::of(&letter.value, active, &scoped.types)),
+            Found::Lasting(value) => Some(Column::of(value, active, &scoped.types)),
             Found::Events(events) => Some(as_events(events, active)),
         })
     }
@@ -1695,7 +1729,10 @@ impl Turn<'_> {
             number: letter.number,
         };
         Ok(Found::Events(Events {
-            values: here.clone().map(|letter| letter.value.clone()).collect(),
+            values: here
+                .clone()
+                .map(|letter| Value::clone(&letter.value))
+                .collect(),
             at: here.map(position).collect(),
         }))
     }
@@ -1717,7 +1754,7 @@ impl Turn<'_> {
             None => Known::Nothing,
         };
         self.post.book.notes(self.owner, asked, known, answer);
-        match &found?.value {
+        match &*found?.value {
             Value::List(weights) => Some(weights.clone()),
             _ => None,
         }
@@ -1839,7 +1876,7 @@ impl Turn<'_> {
         let now = self.clock.time(self.k);
         // What was there when the run began, or with the swap that brought it, the source has read then (FILE-70, FILE-71,
         // MEDIA-02).
-        let is_event = |letter: &Letter| matches!(letter.value, Value::Bool(true));
+        let is_event = |letter: &Letter| matches!(*letter.value, Value::Bool(true));
         let heard = self.arrived(of.heard, is_event);
         let heard = heard.map(|letter| now - letter.sent);
         let heard = heard.or(loaded.as_ref().map(|_| now - since));
@@ -1918,8 +1955,8 @@ impl Turn<'_> {
             tick.is_ok_and(|tick| tick <= self.k.into())
         };
         match letters.partition_point(arrived).checked_sub(1) {
-            Some(last) => Some(&letters[last].value),
-            None => self.post.opened[device].loaded.as_ref(),
+            Some(last) => Some(&*letters[last].value),
+            None => self.post.opened[device].loaded.as_deref(),
         }
     }
 

@@ -40,9 +40,6 @@ use crate::{Input, Lack, Place, Recording, Value, compute};
 /// The reason to stop at a line that ADR-0091 does not allow in a script.
 pub(crate) const NO_LINE: &str = "no line of a script";
 
-/// The reason to stop at a line that says how long an island computes (LAG-34).
-const HOW_LONG: &str = "a line of a script on how long an island computes";
-
 /// The reason to stop at a line that says what a `Stored` held before the run (STORE-34).
 const WHAT_WAS_STORED: &str = "a line of a script on what was stored";
 
@@ -571,15 +568,11 @@ fn word_of(text: &str) -> (&str, &str) {
     text.split_once(is_space).unwrap_or((text, ""))
 }
 
-/// The reason to stop at a line that says something the engine does not know yet: how long an island computes, or what a
-/// `Stored` held before the run (LAG-34, STORE-34).
+/// The reason to stop at a line that says something the engine does not know yet: what a `Stored` held before the run
+/// (STORE-34).
 fn lacks(line: &str) -> Option<&'static str> {
     let mut words = line.split(is_space).filter(|word| !word.is_empty()).skip(3);
-    match (words.next(), words.next()) {
-        (Some(":takes"), _) | (_, Some(":takes")) => Some(HOW_LONG),
-        (_, Some(":stored")) => Some(WHAT_WAS_STORED),
-        _ => None,
-    }
+    (words.nth(1) == Some(":stored")).then_some(WHAT_WAS_STORED)
 }
 
 /// The first line of the script in a recording that says something of the program, and not only of the computer; or else the
@@ -609,6 +602,8 @@ pub(crate) fn only_on_the_computer(recording: &Recording) -> Result<(), Halt> {
 pub(crate) struct Show {
     /// On its clock as the computer keeps up with it.
     pulse: Pulse,
+    /// Whether the program or a script lets it send something: without that nobody waits for it, and it for nobody.
+    is_there: bool,
     /// The first tick of the program, or of the version that a swap brought.
     first: u64,
     /// The tick in which the time lies until which [`Show::comes`].
@@ -767,7 +762,10 @@ impl Show {
                 sent: None,
             });
         }
+        let board = &scoped.outside.sources.board;
+        let is_there = !faders.is_empty() || board.has_a_desk;
         Ok(Show {
+            is_there,
             pulse: Pulse::new(pace, Clock::SHOW.first_from(now)),
             first: Clock::SHOW.first_from(now),
             seen: None,
@@ -787,6 +785,7 @@ impl Show {
         script: Vec<Happens>,
         version: &Version<'_>,
     ) -> Result<(), Halt> {
+        self.is_there |= !script.is_empty();
         script.into_iter().try_for_each(|of| {
             let line = Some(of.line);
             let placed = self.place(of, version);
@@ -1215,6 +1214,11 @@ impl Show {
     /// When the next tick begins that it computes.
     pub(crate) fn moment(&self) -> Moment {
         self.pulse.moment()
+    }
+
+    /// Whether it can send something in this version.
+    pub(crate) fn is_there(&self) -> bool {
+        self.is_there
     }
 
     /// Its clock as the computer keeps up with it from now on.

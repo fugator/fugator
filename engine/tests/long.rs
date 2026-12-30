@@ -32,6 +32,7 @@ fn both_ways(text: &str, ticks: usize, rounds: usize) -> Outcome {
                 samples: true,
                 ahead: true,
                 beside: Duration::ZERO,
+                apart: Duration::ZERO,
             };
             let with = run_in_blocks(&program, &recording, blocks);
             assert_eq!(shown(&with), shown(&without), "{text}");

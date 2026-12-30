@@ -216,7 +216,7 @@ line has set them stops for `wall-clock`, but only where it is computed. Which n
 say, as at `t.date` and at the text of a `WallTime` (TIME-23, TIME-43); so the names of a program with such a node are
 looked through twice.
 
-**The computer.** Two lines of a block say something of the computer and not of the program, and hold for all versions
+**The computer.** Three lines of a block say something of the computer and not of the program, and hold for all versions
 of the run (`src/pace.rs`). With `;; @ 4 :stands 0.5` nothing computes for half a second from tick 4 of `show` on, and
 with `;; @ 4 welt :stands 0.5` only this island does not (LAG-27). Which ticks are begun later then and which are left
 out, `src/island.rs` counts from the clock of the island: of the ticks that are due, one on the display computes the
@@ -226,7 +226,11 @@ to LAG-04, LAG-08). What was delivered to a tick that is left out waits for the 
 Where a swap comes in such a gap, the last tick due before it computes only if the next version brings none that is due by
 the time the island goes on (LAG-12). So the swaps to come are tried first, on a copy of what an island hands on
 (`src/session/gap.rs`); where one finds a place for everything only with or only without what waited, the engine stops, as
-the model does (NR-253, `lag-swaps`).
+the model does (NR-253, `lag-swaps`). In `play` the next version alone says that.
+With `;; @ 4 welt :takes 0.02` the next tick of this island that begins from tick 4 of `show` on, or `main` in its place,
+computes for 20 milliseconds (LAG-34). What it sends leaves when it ends (ISLAND-07), and until then the island begins no
+other one, while the other islands go on (LAG-10). Where an island goes on after a standstill while another one computes for
+so long and has more to catch up, the engine stops, as the model does (`lag-order`).
 Behind the gap all that the language counts itself stands where it would stand without one, and `random` gives what it
 would give (LAG-14, RAND-03). What a program counts with `prev`, once a tick, does not, and neither does what it
 computes with `tick-dt`, which `:max-dt` cuts off (LAG-09). With `;; @ 0 wand :shows 144` the screen of the output
@@ -465,8 +469,26 @@ island has none before it, so nobody knows yet how long it takes, and it counts 
 (`src/session/hands.rs`). What the ticks send goes out once all are done, in the order of the names of the islands, as if one
 had been computed after the other: a program gives the same bits, and it stops for the same reason. `main` stays on the thread
 that has the device: no other island makes a raster yet (box `island-rasters`). An island with a `:block` stays there, too, and
-computes when its turn has come: each of its ticks reads what the one before it has sent (ISLAND-22). An island whose tick
-begins later waits until all of these are done: no line of a recording says yet how long a tick takes (LAG-34, #1177).
+computes when its turn has come: each of its ticks reads what the one before it has sent (ISLAND-22).
+
+**Islands that take long.** In `play` the others do not wait for an island whose ticks take long (LAG-29). Once one of its
+ticks has taken two milliseconds, the next sixty go on beside all others, unless the computer has only one processor
+(`src/session/apart.rs`, `apart` of `Blocks`), each with a copy of the messages it reads. Once such a tick has ended, which
+is noticed with the next tick of `show` or of an island, it has computed until behind the last one that has begun since:
+that one did not see what it sends. So the recording holds a line `:takes` for it, and with that `run` gives the same
+(LAG-34). Where only `show` has computed since, there is no such line, for `show` reads nothing of an island; there is one
+all the same where something of the tick goes to a device, or where the next tick of the island was due before the last one
+of `show`. The first tick of an island that takes long still holds up all others, for nobody knew that before. And these
+stay with the others however long they take:
+
+- `main`, which computes with the device, so the picture itself has to be done in its time;
+- an island with a `:block` or in the clock of samples, one that sounds, one that goes on where the program stopped
+  (`:resume`), and one with more than 120 ticks a second;
+- the next tick of one that has just had a tick in the same tick of `show` for which there is no line: with its line `run`
+  would take that one;
+- a tick with which others would go on after a standstill while this island has more to catch up with (box `lag-order`).
+
+A swap and the end of the program wait until all of them have ended.
 
 **Long loops.** A long loop outside a raster the CPU computes from a kernel, too, also where a device computes
 the texels: a `fold`, an `iterate` or an `iterate-until` that can make 16 rounds or more for each lane it is
@@ -726,7 +748,6 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
 - `hint out of an element` (#1244): a `Moved` that names something in one element of a `for-each` and leads out of it, as
   from `[main for-each (key 2) m]` to `[main w]`, where in the new version a name in every element holds that value, too
   (SWAP-36, SWAP-51);
-- `a line of a script on how long an island computes` (#1177): `;; @ 3 main :takes 0.02` (LAG-34);
 - `a line of a script on what was stored` (#1122): `;; @ 0 x :stored 0.5`, which says what a `Stored` read at the start
   (STORE-34);
 - `time-values` (#1122): a swap or a restart at a tick at which not all islands have one; at a restart each begins with its next
@@ -835,11 +856,11 @@ cluster at Hangul in parts, at scripts such as those of India and at a joiner be
 ASCII that are not both pictures it knows. The engine has the newest Unicode, from the standard library of its
 Rust and from its own tables, and stops at the same places (ADR-0054 sentence 4).
 
-Four reasons have a name of their own here: `hint for a swap`, at a `Keep`, a `Moved` for a whole island or one for a step
+Five reasons have a name of their own here: `hint for a swap`, at a `Keep`, a `Moved` for a whole island or one for a step
 of a sequence, where the model stops for `hints`; `a program of several versions is only rehearsed`, where such a one is to
 play; `type at a port`, where a value comes to a reader that expects another type, or where nobody knows which
 one the reader expects, and the model stops for `signatures` or `shapes`; and `a restart while the computer stands
-still`, which a script cannot say (LAG-27) and the model refuses as well.
+still` or `while a tick computes`, which a script cannot say (LAG-27, LAG-34) and the model refuses as well.
 
 ### Limits of the engine
 
@@ -853,7 +874,7 @@ A short program can ask for more than any computer does, so there are limits (AD
 | `more steps than the engine counts` | more than 4 294 967 296 steps in a tick |
 | `larger sizes than the engine counts` | a size of reference with a side beyond 2^24, times a `Float`, a raster of more than 33 554 432 texels, or rasters of more than 134 217 728 in a tick, where one with more than the four numbers of a colour counts for as many as they fill |
 | `more messages than the engine keeps` | more than 1 048 576 messages on their way, or messages that hold more than 4 194 304 plain values together; twelve numbers of a picture count as one |
-| `more events than an Int counts`, `later events than the engine counts`, `longer times than the engine counts`, `faster clocks than the engine counts` | numbers of events, offsets, times and clocks beyond what the engine holds, and a line that says that the computer stands still until more than 420 days of the show |
+| `more events than an Int counts`, `later events than the engine counts`, `longer times than the engine counts`, `faster clocks than the engine counts` | numbers of events, offsets, times and clocks beyond what the engine holds, and a line that says that the computer stands still, or that a tick computes, until more than 420 days of the show |
 | `a slower display than the engine counts` | a `:rate`, or a line that says what a screen shows, of less than one picture in some four hours |
 | `larger types than the engine counts` | types that hold one another more than 64 deep, one that the text writes in a signature, a field or a case more than 8 deep, or the type of a cell that a swap compares more than 16 deep or of more than 256 parts; one of more than 16 deep where a value is shown, sent or compared that holds one of the GPU, or of more than 4096 characters where a hole expects it; more steps through the types of a program than 16 777 216 |
 | `names with two definitions in a large program` | something else is wrong beside such names, and the programs in which each of these definitions is the only one of its name have more than 1 048 576 nodes together (TYPE-36); what it finds on the names it says all the same |
@@ -1325,17 +1346,18 @@ cmd 7` for an input without `:from`.
   on the same GPU. In this way a film of an evening can be computed the day
   after with `--pictures`.
 - What can no longer be written ends no show. Where the disk of a recording is full, the recording ends with its last
-  whole line, and the command says so once (`lost`) and tries no more: with a hole in it `run` would give another
-  evening. Up to the tick that this line names it gives the same, as far as `run` takes the recording: one with several
-  versions and a line of a script it does not take yet (#810). Where standard output takes nothing any more, as its disk
-  is full, too, or its reader has gone, the ticks go nowhere from then on, and with `--json` what else there is to tell
-  goes to standard error as text. A reader that is there and does not read holds the show up. A picture that cannot be
-  written is missing, and the next tick tries again. At its end such a show says once more what is not whole, and the
-  command ends with 2. Only a recording that cannot even begin, as its folder is not there or a new file cannot be made,
-  ends the command at once.
+  whole line, and the command says so once (`lost`) and tries no more: with a hole in it `run` would give another evening.
+  Up to the tick that this line names it gives the same, as far as `run` takes the recording: one with several versions
+  and a line of a script it does not take yet (#810). A tick of an island that is still computing when the recording ends,
+  or when the computer goes down, has no line in it, so what comes behind the begin of that tick can differ. Where
+  standard output takes nothing any more, as its disk is full, too, or its reader has gone, the ticks go nowhere from then
+  on, and with `--json` what else there is to tell goes to standard error as text. A reader that is there and does not
+  read holds the show up. A picture that cannot be written is missing, and the next tick tries again. At its end such a
+  show says once more what is not whole, and the command ends with 2. Only a recording that cannot even begin, as its
+  folder is not there or a new file cannot be made, ends the command at once.
 - A tick is a line on standard output. Where a file takes them, they are more than 60 MB a day even for a single
   number, so `--quiet` leaves them out. A recording grows with what comes in: two sensors that say something 60 times a
-  second make some 340 MB a day.
+  second make some 340 MB a day, and an island that takes too long for each of its 60 ticks a second some 150 MB.
 - A program in which `wall-clock`, `wall-time`, `parse-wall-time` or `WallTime` stands gets the clock of the computer
   and the time zone that it is set to (TIME-22, TIME-23): a line `wall-clock 2026-12-24T18:29:50+01:00, …` with the
   first tick, and again once the two clocks lie more than 20 milliseconds apart, because someone has set that of the
@@ -1347,26 +1369,29 @@ cmd 7` for an input without `:from`.
   where it reads the clock, unless a line has set it before.
 - The lines `;; @` of the file itself are the comments that they are for Fuga: they belong to a
   rehearsal. A file of several versions, with lines `;; ===`, is only rehearsed.
-- A tick that was done only after the next was to begin says how `late` it was, and those after it follow without a
-  pause until they are on time again. Where that takes too long, each island leaves out ticks for itself, as its
-  `:on-overrun` and `:max-catchup` say (LAG-02, LAG-10), so the show stands where it would stand without the delay. It is
-  the same as behind a line `:stands` (above), and as such a line it stands in the recording (LAG-29), so `run` gives the
-  same again; `run` itself leaves out nothing (LAG-30). `fugator::command::perform` computes every tick, however late,
-  where `keeps_up` is `false`: what a test gives must not depend on the computer.
-- An island that left out ticks for three seconds in a row says so, then at most once a minute, and once when it has
-  left out none for a minute (LAG-31, LAG-32): `behind   regen computes 41 of 60 ticks a second, one takes 23.8 ms and has
+- A tick that was done only after the next was to begin says how `late` it was, and those after it follow without a pause
+  until they are on time again. Where that takes too long, each island leaves out ticks for itself, as its `:on-overrun`
+  and `:max-catchup` say (LAG-02, LAG-10), so the show stands where it would stand without the delay. It is the same as
+  behind a line `:stands` (above), and as such a line it stands in the recording (LAG-29), so `run` gives the same again;
+  `run` itself leaves out nothing (LAG-30). While the tick of an island goes on beside the others ("Islands that take
+  long"), it has not stood still, and there is such a line for each of the others. `fugator::command::perform` computes
+  every tick, however late, where `keeps_up` is `false`: what a test gives must not depend on the computer.
+- An island that left out ticks for three seconds in a row says so, then at most once a minute, and once when it has left
+  out none for a minute (LAG-31, LAG-32): `behind   regen computes 41 of 60 ticks a second, one takes 23.8 ms and has
   16.7, since swap 2`, and below it the expression of the program that takes longest. Only while an island is behind the
-  engine measures its expressions. Where several ticks begin at the same time, they compute beside each other,
-  but no tick begins while another one computes (#1177), so a slow island holds up the others: of one that leaves out ticks
-  although its own are short it says which island takes the time.
+  engine measures its expressions. Where another island holds one up that leaves out ticks although its own are short, it
+  says which one takes the time.
 - While the computer sleeps, the show stands still (LAG-20), and nothing is left out for that. The clock that the engine
   follows stands by itself then on Linux and macOS; on Windows a thread looks at it ten times a second and takes a gap of
   two seconds for a sleep (`src/asleep.rs`).
-- A recording with a swap to a program whose first output is another one holds a line `:shows` for that output, and `run`
-  takes only one of an output that the first version has (LAG-28): it does not compute such a recording yet, also not the
-  ticks before the swap (#810).
-- What a tick gives is told at once. Where the engine stops at a tick of an island before the next one of
-  `main`, that of `main` has been told already; `run` leaves it out.
+- A recording with a swap to a program whose first output is another one holds a line `:shows` for that output, and
+  `run` takes only one of an output that the first version has (LAG-28): it does not compute such a recording yet, also
+  not the ticks before the swap (#810). The same holds for a line `:takes` or `:stands` of an island that only a later
+  version has: after a swap that brings one whose ticks take long, the recording holds all that is needed, and `run`
+  stops with `no line of a script` (#1272).
+- What a tick gives is told at once. Where the engine stops at a tick of an island before the next one of `main`, that
+  of `main` has been told already; `run` leaves it out. And where it stops in a tick of an island that goes on beside
+  the others, those have gone on until that tick was over, while `run` stops at its begin.
 
 #### Messages in and out, and light
 
@@ -1491,8 +1516,9 @@ The engine opens each `OscIn`, each `OscOut`, each `DmxOut` and each `Serial` th
   smallest strength of MIDI, as one of 0 would be an end (DEVICE-93), and what has a number that MIDI does not have
   goes nowhere (MIDI-01).
   Every note that began there ends once an island that sends to the device has not come to a tick for a second, or has
-  lacked a value for it so long (FALLBACK-13), and when the program ends or no longer has the device; a program that the
-  system breaks off leaves its notes.
+  lacked a value for it so long (FALLBACK-13), also where the `NoteOff` stands in a sequence behind a step that only
+  something without a value could end (FALLBACK-21), and when the program ends or no longer has the device; a program that
+  the system breaks off leaves its notes.
 - **A camera** (`src/camera.rs`). Of what it has delivered since the last tick of `show` the newest picture counts, laid on
   a raster of `:size` that it fills (DEVICE-36). A recording does not hold these pictures: where one came in stands the
   line `kamera image (generate (pixels 640 480) (fn [p] (rgba 0.0 0.0 0.0 0.0)))`, a transparent one of the same size. So
@@ -1758,7 +1784,7 @@ fugator play --follow 192.168.0.10 pictures/
   moment.
 - **No tick is left out** on any of them (#1313), for else one would compute others than the next: what `68-lag` says of a
   computer that does not keep up holds for one alone. Where `main` takes too long, the show gets later on all until it
-  catches up. It has as many pictures a second as the `:rate` of its `Output` says, or 60, and not as many as a screen.
+  catches up, and all wait for an island whose tick takes long. It has as many pictures a second as the `:rate` of its `Output` says, or 60, and not as many as a screen.
 - **33 milliseconds.** With `--lead` what comes in counts four ticks of `show` later than without, for the leader,
   too, so that it is with the followers in time. Where the network is slower, a follower is late and catches up.
 - **Another version** takes its place in the same tick everywhere, once each follower has read it. Whoever takes
@@ -1869,6 +1895,7 @@ With `--json` each thing that is told is one line of data, in the order it happe
 {"refused", "reason"}
 {"device", "open" | "gone" | "closed"}
 {"heard", "at", "after"}
+{"lasted", "at", "after"}
 {"found", "file"}
 {"resumed"}
 {"left", "file"}
@@ -1885,28 +1912,28 @@ With `--json` each thing that is told is one line of data, in the order it happe
 ```
 
 `findings` stands first and once, with what a hint for a swap or a `Stored` with another name says of the program that a
-restart goes on from (STORE-29); where one is an error, nothing follows. `at` is the tick of `show`, 120 in
-a second, and `after` the number of the last tick of `main` before it, 0 before the first. `device` is the
-name of one, with what it is `open` as, why it is `gone`, or that the program no longer has it, `closed`.
-`heard` is a line that came from a device or from the computer, as `took` is one that was typed: what its clock shows,
-that a picture was not there in time, how long it stood still, and how many pictures its screen shows. `found` is the name of a `Stored` with the `file` in which a run before has
-left something for it, `left` one that the program does not have, `resumed` an island that goes on, and `missed` a message that nothing was taken of.
-`behind` is an island that leaves out ticks: it `computes` so many `of` those that it has `a_second`, `"ticks"`,
-`"pictures"` or `"blocks"`; one `takes` so many milliseconds and `has` so many; `where` is the place in the program that
-takes `longest` of them; `waits_for` is another island whose ticks hold it up, `which_takes` so many milliseconds of each
-second; and `since_swap` the number of the last swap before it began. `keeps_up` is one that leaves out none any more.
-`lost` is the file of the recording once nothing can be written into it any more, and `after` the last tick in it; that
-standard output is lost can only stand on standard error.
-`dropped` is an expression that had no value, or one that is not finite, when a cue, a control of the desk or a `Send`
-asked for it, so nothing came of it, and where it stands (CUE-65). `moved` is a Control whose fader a cue has moved
-since the last tick, and `to` where it stands now. `dark` stands at a tick only while `Panic` is on, whose picture is
-black then. `tick` is the number of the tick of `main`, counted from 1, and `late`
-stands there in milliseconds, only where the tick was late. `swapped` is the number of the first tick of a new version and `kept` the reason
-why the old one plays on; the findings beside them are those of the new one, and `where` is a place in it.
-Without `--json` the ticks are the lines that `run` prints, and what was refused, missed, lost, dropped, swapped, kept
-or late, how it is with a device, and why there is no picture, stands on standard error; what was heard does not, nor
-what a cue has moved. The
-same comes from `fugator::command::perform`, and without a clock from `fugator::play`.
+restart goes on from (STORE-29); where one is an error, nothing follows. `at` is the tick of `show`, 120 in a second, and
+`after` the number of the last tick of `main` before it, 0 before the first. `device` is the name of one, with what it is
+`open` as, why it is `gone`, or that the program no longer has it, `closed`. `heard` is a line that came from a device or
+from the computer, as `took` is one that was typed: what its clock shows, that a picture was not there in time, how long
+it stood still, and how many pictures its screen shows. `lasted` is the line that says for how long a tick of an island
+has computed while others went on; it comes once that has ended, and `at` and `after` say when it began. `found` is the
+name of a `Stored` with the `file` in which a run before has left something for it, `left` one that the program does not
+have, `resumed` an island that goes on, and `missed` a message that nothing was taken of. `behind` is an island that
+leaves out ticks: it `computes` so many `of` those that it has `a_second`, `"ticks"`, `"pictures"` or `"blocks"`; one
+`takes` so many milliseconds and `has` so many; `where` is the place in the program that takes `longest` of them;
+`waits_for` is another island whose ticks hold it up, `which_takes` so many milliseconds of each second; and `since_swap`
+the number of the last swap before it began. `keeps_up` is one that leaves out none any more. `lost` is the file of the
+recording once nothing can be written into it any more, and `after` the last tick in it; that standard output is lost can
+only stand on standard error. `dropped` is an expression that had no value, or one that is not finite, when a cue, a
+control of the desk or a `Send` asked for it, so nothing came of it, and where it stands (CUE-65). `moved` is a Control
+whose fader a cue has moved since the last tick, and `to` where it stands now. `dark` stands at a tick only while `Panic`
+is on, whose picture is black then. `tick` is the number of the tick of `main`, counted from 1, and `late` stands there in
+milliseconds, only where the tick was late. `swapped` is the number of the first tick of a new version and `kept` the
+reason why the old one plays on; the findings beside them are those of the new one, and `where` is a place in it. Without
+`--json` the ticks are the lines that `run` prints, and what was refused, missed, lost, dropped, swapped, kept or late,
+how it is with a device, and why there is no picture, stands on standard error; what was heard does not, nor what a cue
+has moved. The same comes from `fugator::command::perform`, and without a clock from `fugator::play`.
 
 ### For a language model
 

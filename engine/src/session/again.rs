@@ -93,7 +93,7 @@ impl Version<'_> {
             let mut from = self.reads(tick);
             let heading = Heading::takes(&mut from)?;
             if let Some(times) = heading.stood {
-                computer.stood(times);
+                computer.stood(None, times);
                 next = Clock::SHOW.first_from(times[1] + 1) - 1;
             }
             if let Some((now, screen)) = heading.shows {

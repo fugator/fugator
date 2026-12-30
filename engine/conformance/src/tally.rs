@@ -24,6 +24,7 @@ const IN_BLOCKS: Blocks = Blocks {
     samples: true,
     ahead: true,
     beside: Duration::ZERO,
+    apart: Duration::ZERO,
 };
 
 /// What the comparison counted.

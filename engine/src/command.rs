@@ -3,6 +3,7 @@
 
 mod together;
 
+use std::collections::VecDeque;
 use std::ops::ControlFlow;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
@@ -14,6 +15,7 @@ use crate::behind::{Behind, in_ms};
 use crate::camera::Cameras;
 use crate::disk::Disk;
 use crate::dmx::Levels;
+use crate::files::LASTS;
 use crate::json::Json;
 use crate::kept::File;
 use crate::kernel::Device;
@@ -523,6 +525,10 @@ pub enum Told {
     /// What a device delivered in this tick of `show`, that it went or came back, how the clock of the computer stood, or
     /// that a picture was not there yet when a tick read it, as [`Told::Took`] says it of a line.
     Heard { at: u64, after: usize, line: String },
+    /// For so long a tick of an island has computed that began with this tick of `show` or after it, before the next one,
+    /// while others went on beside it, as a line of a script says it (LAG-34). It is told once the tick has ended, so behind
+    /// what belongs to later ticks of `show`; the program had given so many ticks when it began.
+    Lasted { at: u64, after: usize, line: String },
     /// In each of the last three seconds this island has left out ticks, as the computer does not keep up with it; once
     /// more after a minute in which that goes on (LAG-32).
     Behind(Behind<At>),
@@ -687,6 +693,7 @@ pub fn perform_and_look(
         ahead: 0,
         sleeps: performance.keeps_up.then(Sleeps::begins).flatten(),
         ticks: 0,
+        since: VecDeque::new(),
         lies: [Duration::ZERO; 2],
         performs: project.clone(),
         coming: None,
@@ -871,6 +878,8 @@ struct Stage<'s, 'k, 'l, 'h> {
     /// Who says for how long the computer has slept, where its clock does not.
     sleeps: Option<Sleeps>,
     ticks: usize,
+    /// From which tick of `show` on there were so many of them, for each number of the last ten minutes.
+    since: VecDeque<(u64, usize)>,
     /// When the last one of them begins, counted from the begin of the run, and when the next one does.
     lies: [Duration; 2],
     performs: Project,
@@ -1180,6 +1189,13 @@ impl Host for Stage<'_, '_, '_, '_> {
         let _ = self.tell(Told::Heard { at, after, line });
     }
 
+    fn took(&mut self, k: u64, line: &str) {
+        let begun = self.since.partition_point(|of| of.0 <= k).checked_sub(1);
+        let after = begun.map_or(0, |last| self.since[last].1);
+        let (at, line) = (k, line.to_string());
+        let _ = self.tell(Told::Lasted { at, after, line });
+    }
+
     fn is_behind(&mut self, of: Behind) {
         let of = of.placed(|at| At::of(self.project, &at));
         let _ = self.tell(Told::Behind(of));
@@ -1195,6 +1211,12 @@ impl Host for Stage<'_, '_, '_, '_> {
         let is_over = |ticks| self.ticks >= ticks && begins_at(k) >= self.lies[1];
         if self.performance.ticks.is_some_and(is_over) || self.failed.is_some() {
             return None;
+        }
+        if self.since.back().is_none_or(|last| last.1 < self.ticks) {
+            self.since.push_back((k, self.ticks));
+        }
+        while self.since.get(1).is_some_and(|of| of.0 + LASTS < k) {
+            self.since.pop_front();
         }
         let begun = self.begun?;
         let lines = self.lines_until(begun + begins_at(k).saturating_sub(self.before))?;
@@ -1614,7 +1636,7 @@ impl Told {
     /// which it was, `found` with the name of a `Stored` and the `file` in which a run before has left it something,
     /// `resumed` with the name of an island that goes on where it was, `left` with the same where no `Stored` of the program has the name,
     /// `refused` with its `reason`, the name of a `device` with how it is `open`, with the reason why it
-    /// is `gone`, or `closed`, what was `heard` of one, as `took`, `behind` with the name of an island that leaves out ticks, how
+    /// is `gone`, or `closed`, what was `heard` of one, as `took`, how long a tick `lasted` that others did not wait for, `behind` with the name of an island that leaves out ticks, how
     /// many it `computes` `of` how many `a_second`, how many milliseconds one `takes` and `has`, `where` the program takes the
     /// `longest` and for how many of them, `waits_for` with the island that computes longest and how much of each second it
     /// takes, and `since_swap`, `keeps_up` with the name of one that leaves out none any more, `missed` with the message that nothing was taken of and the
@@ -1663,6 +1685,11 @@ impl Told {
             ],
             Told::Heard { at, after, line } => vec![
                 ("heard", line.as_str().into()),
+                ("at", number((*at).into())),
+                ("after", number(*after as u128)),
+            ],
+            Told::Lasted { at, after, line } => vec![
+                ("lasted", line.as_str().into()),
                 ("at", number((*at).into())),
                 ("after", number(*after as u128)),
             ],

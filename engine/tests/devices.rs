@@ -1754,14 +1754,15 @@ fn messages_go_out_over_the_network() {
 }
 
 /// ISLAND-04, ISLAND-22: islands whose ticks begin at one time send in the order of their names, each all of its block, also
-/// where they compute beside each other: each tick here takes long enough for a thread of its own.
+/// where they compute beside each other: each tick here takes long enough for a thread of its own. The others do not go on
+/// beside one with so many ticks a second, so none of these leaves before another one has ended (LAG-29).
 #[test]
 fn islands_beside_each_other_send_one_after_the_other() {
     let receiver = UdpSocket::bind("127.0.0.1:0").unwrap();
     let port = receiver.local_addr().unwrap().port();
     let wait = Duration::from_millis(100);
     receiver.set_read_timeout(Some(wait)).unwrap();
-    for (clock, block) in [("60", 1), ("240 :block 4", 4)] {
+    for (clock, block) in [("240", 1), ("240 :block 4", 4)] {
         let mut text = format!("(OscOut q :address \"127.0.0.1\" :port {port})\n");
         for name in ["c", "a", "b"] {
             text += &format!(
