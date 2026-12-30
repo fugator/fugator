@@ -5,6 +5,7 @@ title: "Eine Angabe, die die Art nicht kennt"
 status: decided
 decisions:
   - "[[ADR-0124]]"
+  - "[[ADR-0202]]"
 diagnostic: E-GERAET-01
 ---
 # DEVICE-57 Eine Angabe, die die Art nicht kennt
