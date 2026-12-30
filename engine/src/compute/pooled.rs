@@ -141,8 +141,12 @@ pub(super) enum Wrote {
     Sent(Goal, Held, usize),
     /// A definition that was called: a swap looks for its call, whether or not it holds state.
     Called,
+    /// An `(audio q :on e)`: the time since the last event has gone on.
+    Since,
     /// A read of events, by its number: a swap asks whether it has run.
     Heard(usize),
+    /// A read of a source in which nothing stands yet: someone is to open its file.
+    Asked(usize),
     /// A `for-each` over a list in the body: a swap looks for one that has elements. The note of this
     /// number says for which elements of the pool it has some.
     Elements(usize),
@@ -744,7 +748,9 @@ impl Walk<'_, '_, '_> {
                     self.cells.elements_of(of_the_list, now.collect(), &ran);
                 }
                 Wrote::Called => {}
-                Wrote::Heard(_) => unreachable!("only a sample says it"),
+                Wrote::Heard(_) | Wrote::Asked(_) | Wrote::Since => {
+                    unreachable!("only a sample says it")
+                }
                 Wrote::Sent(..) => unreachable!("no element acts"),
             }
         }
@@ -898,6 +904,9 @@ impl<'t> Builder<'_, 't, '_, '_> {
                         || scoped.outside.reads[*read].is_input && scoped.cell_of(node).is_some())
             }
             Role::Fired(read) => self.fed.is_some() && self.is_the_first_run(*read),
+            Role::Look { of, on, .. } => {
+                self.fed.is_some() && (on.is_some() || of.is_some_and(|of| self.asks_for(of)))
+            }
             Role::Body { bound, .. } => bound.iter().any(|&k| scoped.cell_of(k).is_some()),
             // The first `if` of a `cond` keeps the bits of all cases, for they lie side by side (COND-03).
             Role::If { .. } if self.walk.tree.goes_on(node) => false,
@@ -1408,6 +1417,14 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     cells.push((mark, at, Some(runs), (body, last)));
                 }
                 Role::If { .. } | Role::Pulse { .. } => ran.push((mark, at)),
+                Role::Look { of, on, .. } => {
+                    if on.is_some() {
+                        notes.add(mark, at, None, Vec::new(), Wrote::Since);
+                    }
+                    if let Some(of) = of.filter(|&of| self.asks_for(of)) {
+                        notes.add(mark, at, None, Vec::new(), Wrote::Asked(of));
+                    }
+                }
                 role @ (Role::Match { .. } | Role::Fade { .. }) => {
                     ran.push((mark, at));
                     let resets = matches!(role, Role::Fade { resets: true, .. });
