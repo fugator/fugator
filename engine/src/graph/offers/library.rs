@@ -259,7 +259,8 @@ pub(super) const LEFT_OUT: [(&str, &str); 7] = [
     ),
     (
         "a value that one writes",
-        "pi tau NoteEvent NoteOn NoteOff ControlChange TouchPoint Body Monday Tuesday Wednesday Thursday \
+        "pi tau NoteEvent NoteOn NoteOff ControlChange TouchPoint Body PenSample PenStroke PenEvent \
+         Committed Monday Tuesday Wednesday Thursday \
          Friday Saturday Sunday wall-time None Error raise",
     ),
     (

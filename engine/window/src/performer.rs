@@ -20,6 +20,7 @@ use fugator::keys::{Keyboard, Stroke};
 use fugator::lighting::Lighting;
 use fugator::media::Media;
 use fugator::mode::Mode;
+use fugator::pen::{Drawn, Mouse};
 use fugator::picture::Picture;
 use fugator::play::Seen;
 use fugator::project::Project;
@@ -97,6 +98,7 @@ pub struct Performer {
     changes: Sender<Changed>,
     keyboard: Keyboard,
     touch_screen: TouchScreen,
+    mouse: Mouse,
     news: Receiver<News>,
     latest: Arc<Mutex<Option<Latest>>>,
     wall: Arc<Mutex<Wall>>,
@@ -132,6 +134,7 @@ impl Performer {
         watched.tells(changes.clone(), call.confirm);
         let keyboard = Keyboard::default();
         let touch_screen = TouchScreen::default();
+        let mouse = Mouse::default();
         let stage = Stage {
             call: call.clone(),
             parts,
@@ -140,6 +143,7 @@ impl Performer {
             changes: changes_in,
             keyboard: keyboard.clone(),
             touch_screen: touch_screen.clone(),
+            mouse: mouse.clone(),
             news: news_out,
             latest: Arc::clone(&latest),
             wall: Arc::clone(&wall),
@@ -154,6 +158,7 @@ impl Performer {
             changes,
             keyboard,
             touch_screen,
+            mouse,
             news,
             latest,
             wall,
@@ -177,6 +182,11 @@ impl Performer {
     /// Lets a finger do this. Says whether a `Touch` of the program hears it.
     pub fn is_touched(&self, touched: Touched) -> bool {
         self.touch_screen.is_touched(touched)
+    }
+
+    /// Lets the mouse draw this. Says whether a `Pen` of the program hears it.
+    pub fn draws(&self, drawn: Drawn) -> bool {
+        self.mouse.draws(drawn)
     }
 
     /// The name of the output whose picture is to be seen; none before the first picture.
@@ -242,6 +252,7 @@ struct Stage {
     changes: Receiver<Changed>,
     keyboard: Keyboard,
     touch_screen: TouchScreen,
+    mouse: Mouse,
     news: Sender<News>,
     latest: Arc<Mutex<Option<Latest>>>,
     wall: Arc<Mutex<Wall>>,
@@ -263,6 +274,7 @@ impl Stage {
             self.tell(News::Begins(project.clone()));
             project = project.with_keyboard(Some(self.keyboard.clone()));
             project = project.with_touch_screen(Some(self.touch_screen.clone()));
+            project = project.with_mouse(Some(self.mouse.clone()));
             project = project.with_lighting(Some(self.lighting.clone()));
             // Whatever breaks down in the engine, the window stays, and the program can begin anew.
             let performance = AssertUnwindSafe(|| {

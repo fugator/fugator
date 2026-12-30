@@ -5,7 +5,7 @@ depends on egui, egui-winit and winit ([ADR-0154](../../docs/decisions/ADR-0154.
 ([ADR-0163](../../docs/decisions/ADR-0163.md)). It shows the picture of a program while it performs, and beside it the
 Controls, triggers and lists of cues with which one plays it, the graph of its text and the text itself. Its rasters a
 GPU computes ([../gpu/](../gpu/README.md)), and its pictures, films, sounds and fonts [../media/](../media/README.md)
-reads and plays, whose crates nothing here uses. Painting comes after that; so far there is none.
+reads and plays, whose crates nothing here uses. On the picture one draws with the mouse.
 
 It is a workspace of its own with its own `Cargo.lock`, so the engine in the folder above and the parts for the GPU
 and for pictures, films and sound build without it.
@@ -28,6 +28,7 @@ src/kept.rs         what it still knows of them after a restart
 src/performer.rs    the program that performs, on a thread of its own
 src/keys.rs         what happens to a key, as a `Keyboard` hears it, and how the desk calls it
 src/touch.rs        what a finger does on the picture, as a `Touch` hears it
+src/mouse.rs        what the mouse draws on the picture, as a `Pen` hears it
 src/paint.rs        the piece between egui and wgpu
 src/light.rs        the light of a picture, made into the numbers of a screen by the GPU
 src/fonts.rs        the fonts, which are those of the computer
@@ -249,6 +250,12 @@ on the picture counts until it is lifted, also where it has left the picture; on
 as a mouse is. A mouse is no finger. The window does not learn from the system whether there is a touch screen, so a
 `Touch` is there in every window, nor does it tell two screens apart; and macOS says nothing of fingers.
 
+**The mouse on the picture** draws for the `Pen` of the program, if it has one (SRC-30). A stroke begins where the
+left button goes down on the picture and ends when it goes up, also where the mouse has left the picture, or when another
+window comes to the front. What the program makes of it is all there is to see: the window itself draws no stroke and no
+brush. Every `Pen` hears the same strokes (SRC-32). A tablet draws only where the system lets it move the mouse, and then
+like one. On Windows a pen comes to the window as a finger, so it does not draw yet.
+
 **When a file is saved**, the program goes on as the new one, with what it holds, as `play` does it. Where the new one
 has an error or something would get lost, the one before plays on, and below stands why; for a loss there is a button
 that takes the new one all the same. Where the engine has stopped, or the first program had an error, the next one that
@@ -336,5 +343,5 @@ In the graph: deleting a node, and typing its values and any name. In the list o
 `output`, forms with branches or names of their own such as `match`, `cond` and `let`, a short sentence to each node
 of the library, a node into a wire through the edge of a region, and the first node of a file that has none. Of a
 program that the engine does not know as a whole the list holds everything, also for a wire. Beside the graph
-painting with mouse or pen, a window of its own for a projector or for an area on a second screen, and a view of a list
-of cues that says which one is active.
+painting with a pen that is pressed and tilted, a mark on the picture where it is, a window of its own for a projector or
+for an area on a second screen, and a view of a list of cues that says which one is active.

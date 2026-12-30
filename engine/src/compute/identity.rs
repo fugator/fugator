@@ -142,7 +142,7 @@ impl Walk<'_, '_, '_> {
             .map(|&k| self.computed((instance, k)).data.text());
         let text = text.fold(0, usize::saturating_add);
         match maker {
-            Maker::NewId | Maker::IdOf => self.more_elements(text)?,
+            Maker::NewId | Maker::IdOf | Maker::StrokeId => self.more_elements(text)?,
             _ => self.more_steps(text)?,
         }
         let args = nodes.iter().map(|&k| self.computed((instance, k)));
@@ -193,7 +193,9 @@ impl Walk<'_, '_, '_> {
                 let id = |lane: usize| Id::new(Some(made[lane].clone()), values(lane));
                 Data::Id(each(&active, id))
             }
-            Maker::IdOf => Data::Id(each(&active, |lane| Id::new(None, values(lane)))),
+            Maker::IdOf | Maker::StrokeId => {
+                Data::Id(each(&active, |lane| Id::new(None, values(lane))))
+            }
             Maker::Hash => Data::Int(each(&active, |lane| mixed(before, lane).int())),
             Maker::EventId => unreachable!("the checker stops at it"),
         };
@@ -251,7 +253,7 @@ impl Builder<'_, '_, '_, '_> {
         maker: Maker,
         args: &[Held],
     ) -> Result<Held, &'static str> {
-        if let Maker::NewId | Maker::IdOf | Maker::EventId = maker {
+        if let Maker::NewId | Maker::IdOf | Maker::EventId | Maker::StrokeId = maker {
             return Err(NO_KERNEL);
         }
         let mut hash = match before {

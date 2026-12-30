@@ -87,6 +87,7 @@ mod op;
 pub mod osc;
 mod pan;
 mod part;
+pub mod pen;
 pub mod picture;
 pub mod play;
 mod port;

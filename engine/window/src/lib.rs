@@ -11,6 +11,7 @@ pub mod kept;
 pub mod keys;
 pub mod light;
 mod listed;
+pub mod mouse;
 pub mod paint;
 pub mod performer;
 pub mod report;

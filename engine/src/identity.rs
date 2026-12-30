@@ -28,6 +28,8 @@ pub(crate) enum Maker {
     Hash,
     /// `(hash-float x…)` (RAND-05).
     HashFloat,
+    /// `(StrokeId n)`, which only a line of a script says (SRC-05).
+    StrokeId,
 }
 
 impl Maker {
@@ -39,6 +41,7 @@ impl Maker {
             "new-id" => Maker::NewId,
             "id-of" => Maker::IdOf,
             "event-id" => Maker::EventId,
+            "StrokeId" => Maker::StrokeId,
             "hash" => Maker::Hash,
             "hash-float" => Maker::HashFloat,
             _ => return None,
@@ -51,7 +54,7 @@ impl Maker {
         match self {
             Maker::Random | Maker::RandomVector(_) | Maker::NewId => true,
             Maker::IdOf | Maker::Hash | Maker::HashFloat => count >= 1,
-            Maker::EventId => count == 1,
+            Maker::EventId | Maker::StrokeId => count == 1,
         }
     }
 
@@ -62,6 +65,7 @@ impl Maker {
             Maker::RandomVector(count) => Declared::Vector(Vector::new(false, count)),
             Maker::NewId | Maker::IdOf | Maker::EventId => Declared::Id,
             Maker::Hash => Declared::Int,
+            Maker::StrokeId => Declared::StrokeId,
         }
     }
 
@@ -84,7 +88,7 @@ impl Maker {
     }
 }
 
-/// An `Id`: what it comes from. Two are equal only where all of that is (ID-03 to ID-05); it shows
+/// An `Id`, or a `StrokeId`: what it comes from. Two are equal only where all of that is (ID-03 to ID-05); it shows
 /// none of it.
 ///
 /// The session of ID-03 is the run, which a restart of the host ends. The island is the first name of
@@ -127,6 +131,11 @@ impl std::hash::Hash for Id {
 impl Id {
     pub(crate) fn new(made: Option<Made>, from: Vec<Value>) -> Id {
         Id(Arc::new(Parts { made, from }))
+    }
+
+    /// The `StrokeId` of this number.
+    pub(crate) fn of_a_stroke(number: i32) -> Id {
+        Id::new(None, vec![Value::Int(number)])
     }
 
     /// What it comes from: where and when it was made, and the arguments.

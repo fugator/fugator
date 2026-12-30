@@ -22,6 +22,7 @@ use crate::light::Falls;
 use crate::message::written;
 use crate::nodes::{ASKS, Nodes, Ports};
 use crate::osc::{self, Argument, Message};
+use crate::pen::{self, Drawn, Hand};
 use crate::play::{Incoming, Peripheral, Sent};
 use crate::project::Project;
 use crate::serial::{Opening, Port};
@@ -58,6 +59,10 @@ pub(crate) struct Network {
     ports: Ports,
     ears: Ears<Stroke>,
     skin: Ears<Touched>,
+    mouse: Ears<Drawn>,
+    /// The number of the next stroke of the mouse, which is the same for every `Pen` (SRC-05, SRC-32). Where the first one
+    /// begins is drawn by lot, so that a picture that a program has kept from another evening holds none of the same.
+    next_stroke: i32,
     /// The device and the address of the messages that no entry took or that did not go out; without one, a packet
     /// that was no message.
     missed: HashSet<(String, Option<String>)>,
@@ -104,6 +109,8 @@ struct Open {
     /// What opens it, or why nothing does.
     plan: Result<Plan, String>,
     link: Option<Link>,
+    /// What the mouse of the window draws for it, if it is a `Pen` (SRC-30): it stays closed meanwhile (SRC-35).
+    hand: Option<Hand>,
     /// When the next attempt is due.
     again: Duration,
     /// Whether the program takes it for open.
@@ -192,6 +199,11 @@ fn drawn() -> [u8; 16] {
     id
 }
 
+/// A number that is as good as drawn by lot.
+pub(crate) fn drawn_by_lot() -> i32 {
+    RandomState::new().hash_one(0) as i32
+}
+
 impl Default for Network {
     fn default() -> Network {
         Network {
@@ -205,6 +217,8 @@ impl Default for Network {
             },
             ears: Ears::default(),
             skin: Ears::default(),
+            mouse: Ears::default(),
+            next_stroke: pen::after(drawn_by_lot()),
             missed: HashSet::new(),
             gone: Vec::new(),
             light: Light::default(),
@@ -219,6 +233,7 @@ impl Network {
     pub(crate) fn begins(&mut self, project: &Project) {
         self.ears = Ears::of(project.keyboard().map(|of| of.0.clone()));
         self.skin = Ears::of(project.touch_screen().map(|of| of.0.clone()));
+        self.mouse = Ears::of(project.mouse().map(|of| of.0.clone()));
         self.missed.clear();
         self.gone.clear();
         self.performs = true;
@@ -232,6 +247,7 @@ impl Network {
     pub(crate) fn ends(&mut self) {
         self.ears = Ears::default();
         self.skin = Ears::default();
+        self.mouse = Ears::default();
         self.performs = false;
         self.untold.clear();
         let shines = |open: &Open| matches!(open.plan, Ok(Plan::Light(..)));
@@ -254,7 +270,11 @@ impl Network {
     /// unless it takes a while to open.
     pub(crate) fn opens(&mut self, devices: &[Peripheral]) -> Vec<Told> {
         // What a program does not say enough of it does not have to read as one that is missing (W-HINWEIS-23).
-        let is_in_a_window = [self.ears.are_there(), self.skin.are_there()];
+        let is_in_a_window = [
+            self.ears.are_there(),
+            self.skin.are_there(),
+            self.mouse.are_there(),
+        ];
         let planned = |of: &Peripheral| Plan::of(of, is_in_a_window).filter(|_| of.is_set_up);
         let mut before = std::mem::take(&mut self.devices);
         let names = before.iter().map(|open| &open.of.name);
@@ -266,6 +286,12 @@ impl Network {
         // What became of the devices until now stands before that.
         let mut told: Vec<_> = std::mem::take(&mut self.untold);
         told.extend(closed);
+        // The mouse goes on drawing where the program says something else of a `Pen`.
+        let hands = before
+            .iter_mut()
+            .filter(|open| !devices.contains(&open.of))
+            .filter_map(|open| Some((open.of.name.clone(), open.hand.take()?)));
+        let mut hands: HashMap<_, _> = hands.collect();
         before.retain(|open| devices.contains(&open.of));
         self.missed.clear();
         for of in devices {
@@ -286,10 +312,16 @@ impl Network {
             };
             // What one of this name showed before went elsewhere.
             self.light.levels.remove(&of.name);
+            let has_a_hand = of.kind == "Pen" && self.mouse.are_there();
+            let hand = has_a_hand.then(|| match hands.remove(&of.name) {
+                Some(hand) => hand.goes_on(of),
+                None => Hand::of(of),
+            });
             let mut open = Open {
                 of: of.clone(),
                 plan,
                 link: None,
+                hand,
                 again: Duration::ZERO,
                 // Where the one before went away with this tick, the program has heard that of this one.
                 is_there: !self.gone.contains(&of.name),
@@ -338,6 +370,9 @@ impl Network {
         let strokes = self.ears.hear(has_a_keyboard);
         let has_a_screen = links.any(|link| matches!(link, Link::Fingers(_)));
         let touched = self.skin.hear(has_a_screen);
+        let drawn = self
+            .mouse
+            .hear(self.devices.iter().any(|open| open.hand.is_some()));
         for open in &mut self.devices {
             while let Some(state) = open.is_opened() {
                 told.extend(open.tells(state));
@@ -387,7 +422,13 @@ impl Network {
                 None => told.extend(open.opens_again(now, &mut self.nodes, self.ports)),
             }
             incoming.extend(open.turns(&mut self.gone));
+            if let Some(hand) = &mut open.hand {
+                let pieces = hand.hears(&drawn, self.next_stroke, now).into_iter();
+                incoming.extend(pieces.map(|of| Incoming::Draws(open.of.name.clone(), of)));
+            }
         }
+        let begun = drawn.iter().filter(|of| matches!(of, Drawn::Down(_)));
+        self.next_stroke = begun.fold(self.next_stroke, |number, _| pen::after(number));
         (incoming, told)
     }
 
@@ -720,7 +761,7 @@ impl Plan {
     /// How the engine opens a device, or why it cannot; none where it opens no device of the kind.
     fn of(
         device: &Peripheral,
-        [has_keys, has_a_screen]: [bool; 2],
+        [has_keys, has_a_screen, has_a_mouse]: [bool; 3],
     ) -> Option<Result<Plan, String>> {
         let option = |word: &str| device.options.get(word).map(String::as_str);
         let number = |word: &str, from: u16, to: u16| {
@@ -744,6 +785,20 @@ impl Plan {
                 let is_there = Plan::is_of_the_window(device, "touch screen", has_a_screen);
                 Some(is_there.map(|()| Plan::Fingers(touch::output(device))))
             }
+            "Pen" => Some(Err(match has_a_mouse {
+                true if pen::is_misread(device) => format!(
+                    "the engine does not open a tablet yet: the mouse draws on the picture, as without `:fit`, since only \
+                     `(FitCurve :tolerance e)` with a number for `e` counts here and not `{}`",
+                    device.options[":fit"]
+                ),
+                true => "the engine does not open a tablet yet: the mouse draws on the picture"
+                    .to_string(),
+                false => format!(
+                    "the engine does not open a tablet yet, and the mouse draws only where the program performs in a \
+                     window: here lines `{} pen` say what it delivers",
+                    device.name
+                ),
+            })),
             // For the sensor of a `Tracker` it has nothing yet (TRACK-03 to TRACK-06).
             "Gpio" | "Tracker" => Some(Err(format!(
                 "the engine does not open a {} itself: the line `{} :back` says that it is there, and then \
@@ -982,7 +1037,7 @@ mod tests {
     /// than one.
     #[test]
     fn light_says_how_it_goes_out_and_to_whom() {
-        let plan = |more: &[(&str, &str)]| match Plan::of(&light(more), [false; 2]).unwrap() {
+        let plan = |more: &[(&str, &str)]| match Plan::of(&light(more), [false; 3]).unwrap() {
             Ok(Plan::Light(universe, to)) => Ok((universe.to_string(), to)),
             Ok(_) => panic!("light goes out as light"),
             Err(why) => Err(why),

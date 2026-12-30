@@ -155,6 +155,11 @@ impl<'a> Tree<'a> {
         self
     }
 
+    /// Whether this node stands in one of the values of a script.
+    pub(crate) fn is_in_a_value(&self, node: usize) -> bool {
+        self.values.first().is_some_and(|&first| node >= first)
+    }
+
     /// The values of a script.
     pub(crate) fn values(&self) -> &[usize] {
         &self.values

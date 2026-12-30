@@ -25,6 +25,7 @@ use fugator::mode::Mode;
 use crate::areas::Areas;
 use crate::desk::{Asked, Desk};
 use crate::kept::{Kept, on_this_computer};
+use crate::mouse::Brush;
 use crate::paint::{Painter, Target, is_lost};
 use crate::performer::{Call, News, Parts, Performer};
 use crate::start::{Start, is_program};
@@ -103,6 +104,7 @@ pub fn show(wish: Wish, parts: Parts) -> Result<(), String> {
         dropped: Vec::new(),
         modifiers: ModifiersState::empty(),
         held_before: HashSet::new(),
+        brush: Brush::default(),
         fonts,
         window: None,
         drawing: None,
@@ -151,6 +153,7 @@ struct Shell {
     modifiers: ModifiersState,
     /// The keys that were held already when the window came to the front, and are still.
     held_before: HashSet<PhysicalKey>,
+    brush: Brush,
     fonts: FontDefinitions,
     /// None before the system has given one.
     window: Option<Arc<Window>>,
@@ -631,6 +634,16 @@ impl Shell {
         }
     }
 
+    /// Lets the program hear what the mouse draws on its picture.
+    fn is_drawn_on(&mut self, event: &WindowEvent) {
+        let context = self.drawing.as_ref().map(|of| &of.context);
+        if let Some(Stage { desk, performer }) = &self.stage
+            && let Some(drawn) = self.brush.drawn(event, desk, context)
+        {
+            performer.draws(drawn);
+        }
+    }
+
     fn opens_a_gpu(&mut self, window: &Arc<Window>) -> Result<(), String> {
         let lost = self.lost.as_ref();
         let lost = lost.filter(|(_, since)| since.elapsed() < PATIENCE);
@@ -690,6 +703,7 @@ impl ApplicationHandler<()> for Shell {
         if let WindowEvent::Touch(touch) = &event {
             self.is_touched(touch);
         }
+        self.is_drawn_on(&event);
         let drawing = self.drawing.as_mut();
         let answer = drawing.map(|of| of.input.on_window_event(&window, &event));
         match event {

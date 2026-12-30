@@ -9,7 +9,7 @@ use std::sync::Arc;
 use super::defop::Reading;
 use super::interface::Common;
 use super::names::circles;
-use super::{Context, Declared, Role, Scoped, Walk};
+use super::{Context, Declared, Geometry, Role, Scoped, Walk};
 use crate::check::LARGE_TYPES;
 use crate::civil::WEEKDAYS;
 use crate::column::{Names, Of};
@@ -532,6 +532,23 @@ impl<'t, 'a> Walk<'t, 'a> {
                     let mut fields = vec![Declared::Vector(Vector::VEC3); 5];
                     fields[0] = Declared::Int;
                     Parts::Record(fields)
+                }
+                Input::PenSample => Parts::Record(vec![
+                    Declared::Vector(Vector::VEC2),
+                    Declared::Float,
+                    Declared::Vector(Vector::VEC2),
+                ]),
+                Input::PenStroke => {
+                    let vertex = Declared::Named(self.out.input(Input::PenSample));
+                    Parts::Record(vec![
+                        Declared::StrokeId,
+                        Declared::Geometry(Geometry::Curve, Arc::new(vertex)),
+                        Declared::Float,
+                    ])
+                }
+                Input::PenEvent => {
+                    let stroke = Declared::Named(self.out.input(Input::PenStroke));
+                    Parts::Enum(vec![vec![stroke]])
                 }
             };
             self.out

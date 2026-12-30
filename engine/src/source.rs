@@ -14,7 +14,7 @@ use crate::carried;
 use crate::check::Checked;
 use crate::civil::Setting;
 use crate::desk::{self, Around, Board, Desk, Does, Sent, Source, To};
-use crate::device::{self, Before, Declaration, HELD, NOTES, RELEASED, SAMPLES};
+use crate::device::{self, Before, Declaration, HELD, NOTES, PEN, RELEASED, SAMPLES};
 use crate::effect::SIGNATURES;
 use crate::finite;
 use crate::island::Clock;
@@ -803,8 +803,10 @@ impl Show {
             return Ok(());
         }
         let is_back = match says {
-            // What is not there delivers nothing.
-            Says::Delivers(_) if !device.is_there => return Err(NO_LINE),
+            // What is not there delivers nothing; only for a `Pen` the mouse then draws (SRC-35).
+            Says::Delivers(_) if !device.is_there && declared.brings(PEN).is_none() => {
+                return Err(NO_LINE);
+            }
             Says::Delivers(output) => {
                 if declared.brings(HELD) == Some(output) {
                     device.held = Some(value.clone());

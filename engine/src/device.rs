@@ -32,6 +32,8 @@ pub(crate) const HELD: &str = "held";
 pub(crate) const RELEASED: &str = "released";
 /// The output that brings the notes of an instrument, of which it lets go, too (DEVICE-42).
 pub(crate) const NOTES: &str = "notes";
+/// The output of a `Pen` (SRC-03).
+pub(crate) const PEN: &str = "pen";
 /// The output of a microphone that brings its samples (DEVICE-20).
 pub(crate) const SAMPLES: &str = "audio";
 /// The output of a camera that brings its picture (DEVICE-34).
@@ -74,8 +76,6 @@ pub(crate) struct Brought {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Carries {
-    /// The points of a pen, of which no text says how they stand in a script (SRC-03).
-    Strokes,
     Unit,
     Bool,
     Level,
@@ -107,11 +107,6 @@ const fn values(name: &'static str, carries: Carries) -> Brought {
 }
 
 impl Brought {
-    /// Whether a pen delivers there what it wrote.
-    pub(crate) fn is_of_a_pen(&self) -> bool {
-        self.carries == Carries::Strokes
-    }
-
     /// Whether it is a sound, with the channels that the device names.
     pub(crate) fn is_a_sound(&self) -> bool {
         self.carries == Carries::Samples
@@ -126,7 +121,6 @@ impl Brought {
     ) -> Option<Declared> {
         let named = |of: Input| Declared::Named(number(of));
         Some(match self.carries {
-            Carries::Strokes => return None,
             Carries::Unit => Declared::Unit,
             Carries::Bool => Declared::Bool,
             // DEVICE-20.
@@ -153,7 +147,7 @@ impl Brought {
             }
             Carries::Level | Carries::Samples => Value::Float(0.0),
             Carries::Strings | Carries::Each(_) => Value::List(Vec::new()),
-            Carries::Strokes | Carries::Unit | Carries::String | Carries::One(_) => return None,
+            Carries::Unit | Carries::String | Carries::One(_) => return None,
         };
         (!self.events).then_some(Before::Value(start))
     }
@@ -257,7 +251,7 @@ static KINDS: [Kind; 22] = [
         needed: &[],
         known_by: &[":device"],
         left_out: &[],
-        ports: Ports::Brings(&[events("pen", Carries::Strokes)]),
+        ports: Ports::Brings(&[events(PEN, Carries::One(Input::PenEvent))]),
     },
     Kind {
         name: "OscIn",

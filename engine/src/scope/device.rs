@@ -45,11 +45,13 @@ pub(super) const CALENDAR: [&str; 3] = ["WallTime", "Date", "TimeOfDay"];
 /// The enums of the library.
 const ENUMS: [&str; 2] = ["NoteEvent", "Weekday"];
 /// The other types with a name of their own, none of which a message fills.
-const OTHERS: [&str; 16] = [
+const OTHERS: [&str; 18] = [
     "Keyword",
     "Unit",
     "Id",
     "StrokeId",
+    "PenStroke",
+    "PenEvent",
     "ShowTime",
     "Duration",
     "Camera",
@@ -693,7 +695,8 @@ impl<'a> Walk<'_, 'a> {
             return all;
         }
         let mut of_one = OF_ONE_ARGUMENT.iter().chain(&CALENDAR);
-        if of_one.any(|one| *one == name) || Input::record(name).is_some() {
+        let is_a_record = Input::record(name).is_some_and(|of| of != Input::PenStroke);
+        if of_one.any(|one| *one == name) || is_a_record {
             return true;
         }
         let is_an_enum = self.definitions.types.contains_key(name) || ENUMS.contains(&name);
@@ -704,6 +707,14 @@ impl<'a> Walk<'_, 'a> {
     fn has_a_list_before_a_field(&self, of: usize, inside: &mut Vec<&'a str>) -> bool {
         if let Some(call) = self.made_of(of) {
             return self.has_a_list_before_a_field(call[call.len() - 1], inside);
+        }
+        // The curve of a stroke stands before its width (SRC-04), and a type that is made of another counts as a list.
+        let is_a_stroke = |name| {
+            let is_own = self.definitions.types.contains_key(name);
+            Input::record(name) == Some(Input::PenStroke) && !is_own
+        };
+        if self.leaf(of).is_some_and(is_a_stroke) {
+            return true;
         }
         let Some((name, fields)) = self.fields_beside(of, inside) else {
             return false;

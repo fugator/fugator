@@ -419,6 +419,86 @@ Zwei Records und ein Enum gibt die Bibliothek; das Modell liest sie wie Definiti
 
 ![[DEVICE-61]]
 
+### Der Stift
+
+Was ein `Pen` liefert, sagen die Regeln in [[72-sources]], von [[SRC-03]] an. Hier stehen seine Typen im Modell, denn erst nach [[77-draw]] gibt es die Kurve.
+
+Die Werte einer `StrokeId` kommen vom Stift; im Modell schreibt sie nur eine Zeile des Drehbuchs, `(StrokeId 1)` ([[SRC-05]]). In einem Programm gibt es ein solches Literal nicht, und das Modell hält daran an wie an jedem Operator, den es nicht kennt:
+
+```fuga clean open=library
+(let [a (StrokeId 1)] (= a a))
+```
+
+Was in einem solchen Literal steht und was mit ihm geschieht, prüft es trotzdem:
+
+```fuga finding=E-FORM-02@1 open=library
+(let [a (StrokeId (if 1 2))] (= a a))
+```
+
+```fuga finding=E-TYP-09@1 open=library
+(let [a (StrokeId 1)] (+ a 1))
+```
+
+Auch in einer Zeile des Drehbuchs steht darin genau eine Zahl:
+
+```pycon
+>>> island_values('(Pen stift)\n(count (port stift pen))\n;; @ 1 stift pen (Committed (PenStroke :id (StrokeId 1 2) :curve (curve (list PenSample)) :width 0.008))', 'main', 2)
+Traceback (most recent call last):
+    ...
+ValueError: Zeile 3: (Committed (PenStroke :id (StrokeId 1 2) :curve (curve (list PenSample)) :width 0.008)) hat den Befund E-AUFRUF-01 und ist kein Wert des Drehbuchs
+```
+
+Wie eine `Id` zeigt sie nicht, woher sie kommt ([[LIB-58]]):
+
+```fuga clean value=[],[Id],[]
+(Pen stift)
+(for-each [e (port stift pen)] (match e ((Committed s) s.id)))
+;; @ 1 stift pen (Committed (PenStroke :id (StrokeId 1) :curve (curve (list PenSample)) :width 0.008))
+```
+
+```python
+@dataclass(frozen=True)
+class StrokeId:
+    """The id a stroke of a pen has in all its pieces (SRC-05): only a line of the script writes one (72-sources), and like
+    an Id it shows nothing of it."""
+    number: int
+
+    def __str__(self):
+        return 'Id'
+
+
+@scanner('StrokeId')
+def scan_stroke_id(node, scope, owner, facts):
+    scan_arguments(node, scope, owner, facts)
+    leave_open(facts, LIBRARY, f'Operator StrokeId in Zeile {node.line}')
+
+
+@typer('StrokeId')
+def type_stroke_id(node, t):
+    return library_placed('StrokeId', node, t, 1, 1, [Con('Int')])
+
+
+@form('StrokeId')
+def eval_stroke_id(node, env, run):
+    return StrokeId(evaluate(node.items[1], env, run))
+
+
+ALWAYS['StrokeId'] = Con('StrokeId')
+HOLDS[CURVE] = lambda value, args, holds: isinstance(value, Curve) and every_of(holds(v, args[0]) for v in value.vertices)
+HOLDS['StrokeId'] = lambda value, args, holds: isinstance(value, StrokeId)
+ONLY_IN_SCRIPT.append('StrokeId')
+```
+
+Was der Stift liefert, schreibt [[SRC-04]] als zwei Records und ein Enum:
+
+```python
+of_the_library('input', '''
+(defrecord PenSample (pos Vec2) (pressure Float) (tilt Vec2))
+(defrecord PenStroke (id StrokeId) (curve (Curve PenSample)) (width Float))
+(defenum PenEvent (Committed (stroke PenStroke)))
+''')
+```
+
 ### Kamera
 
 ![[DEVICE-34]]

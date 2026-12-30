@@ -188,19 +188,14 @@ impl Checker<'_, '_> {
         let Role::Read(read) = self.scoped.roles[entry.name] else {
             return;
         };
-        let of = match entry.is_of_a_pen {
-            true => self.events_of(ANY),
-            false => {
-                let named = self.type_of_a_port(&entry.declared, entry.events, entry.is_unread);
-                let output = self.scoped.outside.reads[read].output;
-                let output = output.filter(|_| entry.from.is_some());
-                match output.is_none_or(|output| self.names_the_type_of(output, named, entry)) {
-                    true => named,
-                    false => ANY,
-                }
-            }
+        let named = self.type_of_a_port(&entry.declared, entry.events, entry.is_unread);
+        let output = self.scoped.outside.reads[read].output;
+        let output = output.filter(|_| entry.from.is_some());
+        let of = match output.is_none_or(|output| self.names_the_type_of(output, named, entry)) {
+            true => named,
+            false => ANY,
         };
-        if let Some(init) = entry.init.filter(|_| !entry.is_of_a_pen) {
+        if let Some(init) = entry.init {
             self.start_of_a_port(of, init);
         }
         let of = match entry.options.how {
@@ -239,7 +234,7 @@ impl Checker<'_, '_> {
                 None => return true,
             },
             (Some(declared), _) => self.type_of_a_port(declared, of.events, of.is_unread),
-            // What a pen delivers is of no type of the program (SRC-03).
+            // The entry of the device names a type that nobody can tell.
             (None, _) => {
                 let fits = named == ANY
                     || self.types.name(named) == Some(Name::Events) && {
@@ -285,7 +280,7 @@ impl Checker<'_, '_> {
         self.types.made(Name::Events, &[of])
     }
 
-    /// What a reader reads of `main`, a trigger or a pen, or of what does not exist: any type, or events of any.
+    /// What a reader reads of `main` or a trigger, or of what does not exist: any type, or events of any.
     fn of_no_island(&mut self, read: &Read) -> Type {
         let known = self.known.clone().zip(read.output);
         let of = known.as_ref();
