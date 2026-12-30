@@ -16,26 +16,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        how: [dev, release, test]
+        how: [a, b, c]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/checkout@v7
         with:
           ref: 51ae5b5b7fb2b7889001b7129920cf3e40e36248
           path: branch
-      - run: cd branch && git apply --ignore-whitespace ../probe/dump.patch
+      - run: cd branch && git apply --ignore-whitespace ../probe/${{ matrix.how }}.patch
       - run: cd branch/engine && rustup toolchain install
-      - if: matrix.how == 'dev'
-        run: cd branch/engine/gpu && CARGO_PROFILE_DEV_DEBUG=0 cargo build --locked --bin fugator-gpu
-      - if: matrix.how == 'release'
-        run: cd branch/engine/gpu && cargo build --release --locked --bin fugator-gpu
-      - if: matrix.how != 'test'
-        run: |
+      - run: cd branch/engine/gpu && cargo build --release --locked --bin fugator-gpu
+      - run: |
           set +e; cd probe
           exe=$(find ../branch/engine -name fugator-gpu.exe | head -n 1); echo "$exe"
-          for v in waits split pass late; do bash go.sh "$exe" $v; done
-      - if: matrix.how == 'test'
-        run: |
-          set +e; cd branch/engine/gpu
-          cargo test --release --locked --no-run --test drawings
-          for v in WAITS SPLIT PASS; do echo "-- $v"; env FUGATOR_$v=1 cargo test --release --locked --test drawings corners 2>&1 | grep "^test\|Drawn" | cut -c1-300; env FUGATOR_$v=1 cargo test --release --locked --test drawings a_thin -- --test-threads=1 2>&1 | grep "^test\|Drawn" | cut -c1-300; done
+          for v in waits late; do bash go.sh "$exe" $v; done

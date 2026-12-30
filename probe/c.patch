@@ -1,0 +1,122 @@
+diff --git a/engine/gpu/src/corners.wgsl b/engine/gpu/src/corners.wgsl
+index 238e6223f..ce77b9d13 100644
+--- a/engine/gpu/src/corners.wgsl
++++ b/engine/gpu/src/corners.wgsl
+@@ -305,15 +305,17 @@ fn spread(entry: u32) {
+   let last = min(first + vec2u(TILE), vec2u(given[2], given[3])) - vec2u(1u);
+   let begins = vec2f(place_in(first.x, 0u), place_in(given[2] + first.y, 0u));
+   let ends = vec2f(place_in(last.x, 3u), place_in(given[2] + last.y, 3u));
+-  var is_whole = true;
++  var inside = 0u;
+   var is_out = false;
+   let part = OF_A_PART * low;
+-  for (var n = 0u; n < result[part + 1u]; n++) {
++  let edges = result[part + 1u];
++  for (var n = 0u; n < edges; n++) {
+     let edge = part + 28u + 9u * n;
+     let sides = beside(edge, begins, ends);
+     is_out |= sides.y < 0.0;
+-    is_whole &= sides.x > 0.0;
++    inside += select(0u, 1u, sides.x > 0.0);
+   }
++  let is_whole = inside == edges;
+   result[of_all(KEYS) + entry] = select(tile, of_all(TILES), is_out);
+   result[of_all(VALUES) + entry] = (of_all(MADE) + part) | BEGINS | select(0u, WHOLE, is_whole);
+ }
+diff --git a/engine/gpu/src/gpu.rs b/engine/gpu/src/gpu.rs
+index 827bc7897..a53755d44 100644
+--- a/engine/gpu/src/gpu.rs
++++ b/engine/gpu/src/gpu.rs
+@@ -99,7 +99,7 @@ impl Gpu {
+             card: Card::new(device, queue),
+             info: adapter.get_info(),
+             begun: None,
+-            waits: false,
++            waits: std::env::var("FUGATOR_WAITS").is_ok(),
+             entries: HashMap::new(),
+         };
+         tried(&mut gpu).map_err(Error::NoDevice)?;
+diff --git a/engine/gpu/src/pass.rs b/engine/gpu/src/pass.rs
+index 3f626bae7..22b7971f3 100644
+--- a/engine/gpu/src/pass.rs
++++ b/engine/gpu/src/pass.rs
+@@ -42,6 +42,14 @@ pub(crate) struct Stage {
+     pub(crate) lanes: usize,
+ }
+ 
++thread_local! {
++    static KEPT: std::cell::RefCell<Option<(Rc<Words>, usize)>> = const { std::cell::RefCell::new(None) };
++}
++
++pub(crate) fn on(name: &str) -> bool {
++    std::env::var(format!("FUGATOR_{name}")).is_ok()
++}
++
+ /// How many lanes of such a shader make a workgroup.
+ pub(crate) const OF_A_STAGE: usize = 64;
+ 
+@@ -101,6 +109,23 @@ impl Card {
+             pass.dispatch_workgroups(across, down, 1);
+         })?;
+         self.is_filled(given.filled)?;
++        if on("LATE") && KEPT.with(|kept| kept.borrow().is_some()) {
++            let (made, words) = KEPT.with(|kept| kept.borrow_mut().take()).unwrap();
++            let many = given.bytes as usize / 4;
++            let from: [(&wgpu::Buffer, usize, usize); 2] = [(&given.there, 0, many), (&made.there, 0, words)];
++            self.answer(&from, |all| {
++                let path = std::env::var("FUGATOR_LATE").unwrap();
++                let (given, made) = all.split_at(many);
++                let n = (0..).find(|n| !std::path::Path::new(&format!("{path}-{n}-made.txt")).exists()).unwrap();
++                for (name, words) in [("given", given), ("made", made)] {
++                    let mut out = String::new();
++                    for &word in words {
++                        out += &format!("{:08x}\n", u32::from_le_bytes(word));
++                    }
++                    std::fs::write(format!("{path}-{n}-{name}.txt"), out).unwrap();
++                }
++            })?;
++        }
+         let of_all = || said.words.get().expect("the device has done it").clone();
+         if pass.stay {
+             if pass.asks {
+@@ -141,7 +166,10 @@ impl Card {
+         }
+         let mut from_here = rasters.iter();
+         let is_filled = from_here.any(|(of, _)| !matches!(of, Slice::There(_)));
+-        let usage = BufferUsages::STORAGE | BufferUsages::COPY_DST;
++        let mut usage = BufferUsages::STORAGE | BufferUsages::COPY_DST;
++        if on("LATE") {
++            usage |= BufferUsages::COPY_SRC;
++        }
+         let there = match is_filled {
+             true => self.lend_to_fill(usage, bytes)?,
+             false => self.lend(usage, bytes)?,
+@@ -239,6 +267,10 @@ impl Card {
+             given.copy(work);
+             let mut pass = work.begin_compute_pass(&Default::default());
+             for ((place, pipeline), &(across, down)) in places.iter().zip(&pipelines).zip(&groups) {
++                if on("PASS") {
++                    drop(pass);
++                    pass = work.begin_compute_pass(&Default::default());
++                }
+                 let given = match place {
+                     Some((begin, bytes)) => (&*own, *begin, *bytes),
+                     None => (&*given.there, 0, given.bytes),
+@@ -250,10 +282,15 @@ impl Card {
+             }
+         })?;
+         self.is_filled(given.filled + own.size())?;
+-        Ok(Rc::new(Words {
++        if on("SPLIT") {
++            self.hand_over();
++        }
++        let made = Rc::new(Words {
+             there: result,
+             said,
+-        }))
++        });
++        KEPT.with(|kept| *kept.borrow_mut() = Some((Rc::clone(&made), words)));
++        Ok(made)
+     }
+ 
+     /// The texels of those rasters that lie on another device or have come from outside, each with its place among these.
