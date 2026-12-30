@@ -185,9 +185,18 @@ either end of a loop, move by themselves. So does the beginning of a Clip, whose
 each time, as `:from` goes along. At its two upper corners one draws in how it comes and goes, `:fade-in` and
 `:fade-out`; back at the edge the word is gone again. While one holds something, a bright line and a number say where it would
 stand, and Escape lets it be. The text gets that once one lets go: only the numbers become others, and each stays
-written as it was, `4:30` as a time of the clock and `2.5` in seconds. How large the steps are goes by how large one
-sees the scale: the larger it is shown, the finer they are. A Key and a Clip stay between those beside them, and a loop
-between the others.
+written as it was, `4:30` as a time of the clock and `2.5` in seconds. A Key and a Clip stay between those beside them,
+and a loop between the others.
+
+What one moves snaps to what is near: within five points of the time of something else it gets that time, to the
+millionth of a second. That is a marker, either end of a loop, a Key, a Clip where it begins, has come, begins to go
+and ends, 0:00, and a playhead that stands still, but not one that runs. All of a Clip or a loop goes there with its
+beginning or its end, whichever is nearer, and a line that is wider and the name of a marker say so. Two Keys of one
+track do not snap to one another, and neither do two markers or the beginnings of two Clips of one track, as one of
+them would be hidden. What two clicks put in snaps, too, and so do both ends of a loop that one draws. Where nothing
+is near it goes in steps, and how large they are goes by how large one sees the scale: the larger it is shown, the
+finer they are. With Shift nothing snaps, and the button "snap" below the graph turns that around. There is no
+snapping to a beat, as a `Timeline` says none.
 
 Two clicks on the row of a track put a Key there, as high as one has clicked, or a Clip of the source of the one before
 it, also where that one goes on until the next one comes, and two clicks on the scale a marker. Along the scale one
