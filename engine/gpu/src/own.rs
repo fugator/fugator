@@ -140,7 +140,8 @@ impl<'r> Laid<'r> {
     }
 }
 
-/// Adds the table of these rasters to words that begin at this place, for a shader that has these buffers of its own. The others go behind it, one that is there twice only once.
+/// Adds the table of these rasters to words that begin at this place, for a shader that has these buffers of its own. What it
+/// does not find there goes behind the table, one that is there twice only once.
 pub(crate) fn laid_out<'r>(
     rasters: &[Raster<'r>],
     own: &Own,

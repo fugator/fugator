@@ -65,6 +65,21 @@ impl Picture for Parts {
     }
 }
 
+/// Texels of which a buffer of the software of Mesa holds all of one channel and not all of four.
+struct Many;
+
+impl Picture for Many {
+    fn size(&self) -> [u32; 2] {
+        [4099, 2161]
+    }
+
+    fn row(&self, y: u32, texels: &mut [[f32; 4]]) {
+        for (x, texel) in texels.iter_mut().enumerate() {
+            *texel = [x, y as usize, x + 1, x + y as usize].map(|part| (part % 64) as f32);
+        }
+    }
+}
+
 /// What stands in a file: these pictures.
 #[derive(Debug)]
 struct Shows(fn(usize) -> Box<dyn Picture>);
@@ -244,6 +259,28 @@ fn a_picture_goes_up_as_it_came_and_once() {
             "{}",
             compared.counted()
         );
+    }
+}
+
+/// RASTER-50, GPU-09: the channels of a picture that no buffer holds together go up each for itself.
+#[test]
+fn a_large_picture_goes_up_too() {
+    let photo = Medium::image(Many.size(), Arc::new(Shows(|_| Box::new(Many))));
+    let channel = |of: &str| format!("(texel c.{of} (ivec2 (* 9 p.px.x) (* 8 p.px.y)))");
+    let sum = ["r", "g", "b", "a"].map(channel).join(" ");
+    let text = format!(
+        "(Image x :file \"a.png\" :size :original)
+         (let [c (texture x)] (generate (pixels 450 270) (fn [p] (+ {sum}))))"
+    );
+    let without = played(&text, Some(photo.clone()), None);
+    for mut gpu in gpus() {
+        let begun = gpu.travelled();
+        let with = played(&text, Some(photo.clone()), Some(&mut gpu));
+        assert!(with == without, "{text}");
+        let up = gpu.travelled().up - begun.up;
+        let [width, height] = Many.size().map(u64::from);
+        assert_eq!(up / (width * height * 2), 4, "{up} bytes go up");
+        assert_eq!(gpu.copied(), 0);
     }
 }
 
