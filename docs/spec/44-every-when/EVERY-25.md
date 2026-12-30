@@ -5,7 +5,7 @@ title: "Eine weitergegebene Funktion ist Code des Körpers"
 status: proposed
 decisions:
   - "[[ADR-0168]]"
-implementation: "`code_at`, `is_taken` und `functions_at` in [[69-swap]]; welcher Aufruf einem Parameter die Funktion gibt, sagt `call_around`"
+implementation: "`code_at`, `is_taken` und `functions_at` in [[69-swap]], hinter einem `Some` mit `matched_there`; welcher Aufruf einem Parameter die Funktion gibt, sagt `call_around`"
 ---
 # EVERY-25 Eine weitergegebene Funktion ist Code des Körpers
 
@@ -858,4 +858,66 @@ Nennt der Körper sie nur in einer Bindung, ruft er sie nicht auf ([[EVERY-20]])
 (let [t (+ (prev t 0) 1)
       h (every-when (= t 1) (let [g summe] (+ 1 2)))]
   [h (summe 1 2)])
+```
+
+In einem `Some` lässt das Modell eine Funktion stehen (Kasten `function-inside` in [[50-fn]]). Nimmt ein Muster sie heraus und ruft der Körper sie dann auf, zählt sie ebenso:
+
+```fuga clean value=2,2,2,12,12
+(let [t (+ (prev t 0) 1)
+      f (fn [x] (* 2 x))
+      o (Some f)]
+  (every-when (= t 1) (match o ((Some g) (g t)) ((None) 0))))
+;; === swap 3
+(let [t (+ (prev t 0) 1)
+      f (fn [x] (* 3 x))
+      o (Some f)]
+  (every-when (= t 1) (match o ((Some g) (g t)) ((None) 0))))
+```
+
+Auch über einen Aufruf, der das `Some` gibt, ein `if`, das es weitergibt, und einen Parameter, der es bekommt; hier läuft `zweimal` durch zwei `Some`:
+
+```fuga clean value=4,4,4,24,24
+(defop doppelt [] -> (Option (Fn [Int] Int)) (Some (fn [x] (* 2 x))))
+(defop zweimal [(o (Option (Option (Fn [Int] Int)))) (n Int)] -> Int
+  (match o ((Some (Some g)) (+ (g n) (g n))) (_ 0)))
+(let [t (+ (prev t 0) 1)
+      o (if (< t 9) (doppelt) (None))]
+  (every-when (= t 1) (zweimal (Some o) t)))
+;; === swap 3
+(defop doppelt [] -> (Option (Fn [Int] Int)) (Some (fn [x] (* 3 x))))
+(defop zweimal [(o (Option (Option (Fn [Int] Int)))) (n Int)] -> Int
+  (match o ((Some (Some g)) (+ (g n) (g n))) (_ 0)))
+(let [t (+ (prev t 0) 1)
+      o (if (< t 9) (doppelt) (None))]
+  (every-when (= t 1) (zweimal (Some o) t)))
+```
+
+Hält der Körper sie nur, ruft er sie nicht auf, und das neue `doppelt` ändert nichts:
+
+```fuga clean value=1,1,1,1,1
+(defop doppelt [(x Int)] -> Int (* 2 x))
+(let [t (+ (prev t 0) 1)]
+  (every-when (= t 1) (let [o (Some doppelt)] t)))
+;; === swap 3
+(defop doppelt [(x Int)] -> Int (* 3 x))
+(let [t (+ (prev t 0) 1)]
+  (every-when (= t 1) (let [o (Some doppelt)] t)))
+```
+
+Ebenso, wenn sie nur in einem `Some` steht, auf das ein `match` blickt, und ein anderes die Funktion gibt, die er aufruft:
+
+```fuga clean value=1,1,1,1,1
+(defop doppelt [(x Int)] -> Int (* 2 x))
+(defop gleich [(x Int)] -> Int x)
+(let [t (+ (prev t 0) 1)
+      o (Some doppelt)
+      p (match o ((Some h) (Some gleich)) ((None) (None)))]
+  (every-when (= t 1) (match p ((Some g) (g t)) ((None) 0))))
+;; === swap 3
+(defop doppelt [(x Int)] -> Int (* 3 x))
+(defop gleich [(x Int)] -> Int x)
+(let [t (+ (prev t 0) 1)
+      o (Some doppelt)
+      p (match o ((Some h) (Some gleich)) ((None) (None)))]
+  (every-when (= t 1) (match p ((Some g) (g t)) ((None) 0))))
 ```

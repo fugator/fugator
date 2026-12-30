@@ -1039,9 +1039,11 @@ def pair_for(a, b, name):
 
 
 def handed_on(facts):
-    """The places whose value goes on without being called there: the end of each defop, fn and method, and each default."""
+    """The places whose value goes on without being called there: the end of each defop, fn and method, each default, and what a
+    Some holds."""
     defops = [node for node, own in facts.notes.get('defops', [])]
     forms = defops + [fn for fn, owner in facts.notes.get('fns', [])] + [m for find in METHOD_CALLS for call, methods in find(facts) for m in methods]
+    forms += [some for some in facts.notes.get('forms', []) if some.items[0].text == 'Some']
     return [f.items[-1].path for f in forms] + [p.items[3].path for d in defops for word, p in param_parts(defop_parts(d)[1])[1] if len(p.items) == 4]
 
 
@@ -1050,26 +1052,43 @@ def is_taken(path, facts):
     return let_binding(path, facts) is None and value_place(path, facts) == path and path not in handed_on(facts)
 
 
-def functions_at(p, side, seen=()):
-    """The code of the function that the expression at this place of the run gives, or nothing where it gives none."""
+def matched_there(b, side):
+    """What the match or the xfade looks at whose pattern binds this name, and behind how many Some the name stands there: each
+    is a step in the pattern. None for any other name."""
+    form = side.nodes.get(b.place[:-1])
+    if head_of(form) not in ('match', 'xfade') or not branch_label(form, b.place[-1]):
+        return None
+    pattern = form.items[b.place[-1]].items[0]
+    return form.items[1], next(len(n.path) - len(pattern.path) for n in pattern_names(pattern) if n.text == b.name)
+
+
+def functions_at(p, side, held=0, seen=()):
+    """The code of the function that the expression at this place of the run gives, or behind so many Some (held) holds; of each
+    that it may be, and nothing where it gives none."""
     facts, q, node = side.facts, written(p), side.nodes[written(p)]
-    here = beside_calls(p, side), told_apart(types_at(p, side.program), side.program)
+    here = beside_calls(p, side), told_apart(types_at(p, side.program), side.program), held
     if here in seen or comes_again(p, side):
         return []
-    at = lambda place: functions_at(place, side, (*seen, here))
+    at = lambda place, held=held: functions_at(place, side, held, (*seen, here))
     if is_call(node) and node.items[0].text == 'fn':
         return [p]
     if is_call(node) and node.items[0].text in ('let', 'do', '|>'):
         return at(place_beside(p, node.items[-1].path))
+    if held and built_in(node, facts):                             # an Option, which a form of the library makes or hands on
+        some = node.items[0].text == 'Some'
+        return [f for e in gives_on(node, facts) if some or has_function(final_type(e, typing(facts))) for f in at(place_beside(p, e.path), held - some)]
     if bound_expression(node, facts) is not None:
         return at(place_beside(p, bound_expression(node, facts).path))
     found = [p + (AT,) + defop.path for use, defop in bare_operator_names(facts) if use.path == q]
     found += [body for use, body in instances_taken(p, side.program) if use.path == q and not is_call(use)]
-    for form, inside in run_there(p, side, at):                    # what the call gives
+    for form, inside in run_there(p, side, lambda place: at(place, 0)):    # what the call gives
         found += at(inside + form.items[-1].path)
     for b in [u.binding for u in facts.uses if u.path == q and u.binding is not None]:
+        if matched_there(b, side):                                 # what a pattern takes out
+            value, deep = matched_there(b, side)
+            found += at(place_beside(p, value.path), held + deep)
         outer = call_around(p, b.place)                            # what the call around it gives its parameter
-        for form, inside in run_there(outer, side, at) if outer else ():
+        for form, inside in run_there(outer, side, lambda place: at(place, 0)) if outer else ():
             found += [f for x, given in params_given(side.nodes[written(outer)], form, facts) if x is b
                       for f in at(place_beside(outer if lies_in(given.path, written(outer)) else inside, given.path))]
     return found
@@ -1114,9 +1133,9 @@ def comes_again(p, side):
 
 
 def handing_on(facts):
-    """The places of the calls that have a function among their arguments, once for each that is one."""
+    """The places of the calls that have a function among their arguments, or an Option that holds one, once for each."""
     if 'handing-on' not in facts.notes:
-        facts.notes['handing-on'] = [call.path for call, head in facts.notes.get('calls', []) for e in call.items[1:] if is_function(final_type(e, typing(facts)))]
+        facts.notes['handing-on'] = [call.path for call, head in facts.notes.get('calls', []) for e in call.items[1:] if has_function(final_type(e, typing(facts)))]
     return facts.notes['handing-on']
 
 
