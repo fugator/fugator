@@ -51,10 +51,15 @@ fn a_program_says_what_one_can_move() {
             control("later", None, None),
         ],
         triggers: vec!["flash".to_string(), "bang".to_string()],
+        outputs: vec!["main".to_string()],
         ..Movable::default()
     };
     assert_eq!(movable(text), Some(expected));
-    assert_eq!(movable("1.0"), Some(Movable::default()));
+    let nothing = Movable {
+        outputs: vec!["main".to_string()],
+        ..Movable::default()
+    };
+    assert_eq!(movable("1.0"), Some(nothing));
     // Beside a vector that takes a pair apart (DATA-04).
     let of = |body: &str| movable(&format!("(Control speed :default 1.0)\n{body}"));
     let own = of("(control speed)");
@@ -63,6 +68,18 @@ fn a_program_says_what_one_can_move() {
         of("(let [[a b] (pair 1 2)] (+ (control speed) (float a)))"),
         own
     );
+}
+
+/// The outputs for a picture stand there as the `Venue` names them, and lamps and sound are none (DEVICE-72, DEVICE-73).
+#[test]
+fn a_program_says_which_outputs_it_has() {
+    let outputs = |text: &str| movable(text).unwrap().outputs;
+    let venue = "\
+(Venue halle (Output links :display 1) (Output rechts :display 2))
+(DmxOut licht :universe 1 :in [(front Float :at 1)])
+(output rechts (generate (pixels 2 2) (fn [p] 1.0)))";
+    assert_eq!(outputs(venue), ["links", "rechts"]);
+    assert_eq!(outputs("(generate (pixels 2 2) (fn [p] 1.0))"), ["main"]);
 }
 
 /// The lists of cues and the keys come with their names (CUE-02, CUE-41, CUE-42).

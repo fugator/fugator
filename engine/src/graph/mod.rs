@@ -35,6 +35,7 @@ mod same;
 pub mod score;
 mod settle;
 pub mod slide;
+pub mod snap;
 mod svg;
 pub mod timeline;
 mod touch;

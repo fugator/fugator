@@ -520,6 +520,16 @@ Legen zwei Definitionen dieselben Typen fest, ist nur das der Fehler ([[SIGN-03]
   (= x []))
 ```
 
+Auch eine leere Liste neben dem Aufruf bekommt dann keinen Befund, wie neben einem Loch ([[TYPE-33]]):
+
+```fuga finding=E-NAME-02@3
+(defrecord Meter (wert Float))
+(defop + [(a Meter) (b Meter)] -> Meter a)
+(defop + [(a Meter) (b Meter)] -> Float 1.0)
+(let [m (Meter :wert 1.0)]
+  [(+ m m) []])
+```
+
 Er nennt, was das Programm hat, oder die Zeile, die fehlt. Von mehr als zwei Argumenten nennt er den ersten Schritt, der nicht geht; was dieser ergäbe, weiß der Prüfer nicht ([[TYPE-31]]):
 
 ```pycon

@@ -143,12 +143,17 @@ impl<'a> Walk<'_, 'a> {
         };
         self.steps.push(Step::Declared(control, self.opened));
         let of = &self.out.outside.sources.controls[control];
+        let has_no_bounds = of.bounds.is_none();
         if !of.known {
             self.open_at(node, part::LIBRARY);
         }
         let mut read: Vec<usize> = Vec::new();
         let mut words = Vec::new();
         for (word, value) in tree.pairs(&children[2..]).unwrap_or_default() {
+            // Nobody looks for types in what does not give two bounds.
+            if word == ":range" && has_no_bounds {
+                self.untyped.push(value..self.out.ends[value]);
+            }
             if matches!(word, ":default" | ":range" | ":slew") && !words.contains(&word) {
                 words.push(word);
                 read.push(value);

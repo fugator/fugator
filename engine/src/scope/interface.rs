@@ -79,6 +79,31 @@ impl Interface {
         self.derived.contains_key(&of)
     }
 
+    /// For a type with an instance the operators of its methods. One in which a value on the GPU lies has that of the type
+    /// that it is in a GPU body (GPU-79).
+    pub(crate) fn methods_at(&self, of: &Declared) -> Option<&[Option<usize>]> {
+        if self.instances.is_empty() {
+            return None;
+        }
+        let methods = self.instances.get(of);
+        let methods = methods.or_else(|| self.instances.get(&of.in_a_body()));
+        methods.map(Vec::as_slice)
+    }
+
+    /// The form of the instance for a type, as [`Interface::methods_at`].
+    pub(crate) fn form_at(&self, of: &Declared) -> Option<&usize> {
+        let form = self.forms.get(of);
+        form.or_else(|| self.forms.get(&of.in_a_body()))
+    }
+
+    /// The `derive` that gives it to a record or an enum.
+    pub(crate) fn derive_of(&self, of: &Declared) -> Option<usize> {
+        match of {
+            Declared::Named(of) => self.derived.get(of).copied(),
+            _ => None,
+        }
+    }
+
     /// The leaf of the name of a method.
     pub(super) fn name_of(&self, method: usize) -> usize {
         self.methods[method].name
@@ -173,7 +198,7 @@ pub(crate) struct WrittenInterface<'a> {
     definition: usize,
     pub(super) name: usize,
     /// None where there is not one, which is a name (IFACE-34).
-    pub(super) parameter: Option<&'a str>,
+    pub(crate) parameter: Option<&'a str>,
     pub(crate) methods: Vec<WrittenMethod>,
 }
 
@@ -527,7 +552,8 @@ impl<'t, 'a> Walk<'t, 'a> {
                 second = match of {
                     // Of a type that nobody knows only the name says which one it is.
                     Declared::Untyped => {
-                        let name = self.leaf(written_type).filter(|name| !begins_small(name));
+                        let is_one = |name: &&str| leaf::begins_with_a_capital(name);
+                        let name = self.name(written_type).filter(is_one);
                         let name = name.filter(|name| !self.definitions.holes.contains_key(*name));
                         name.is_some_and(|name| !self.unknown.insert((interface, name)))
                     }
@@ -714,7 +740,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         let is_like_a_hole = leaves.any(|leaf| self.definitions.holes.contains_key(leaf));
         let text = self.tree.text(node);
         Said {
-            of_the_language: is_like_a_hole.then(|| module::unnumbered(&text)),
+            of_the_language: is_like_a_hole.then(|| module::unmarked(&text)),
             text,
         }
     }
@@ -881,21 +907,21 @@ impl Scoped {
         self.interfaces.len() - Common::ALL.len() + common as usize
     }
 
-    /// The operator that computes this method for a type (IFACE-11), and for a value on the GPU that of its texel
-    /// (GPU-79); none where the program has no instance for it.
+    /// The operator that computes this method for a type (IFACE-11), and none where the program has no instance for it.
     pub(crate) fn method_at(&self, method: usize, of: Option<&Declared>) -> Option<usize> {
         let (interface, number) = self.defops[method].method?;
-        let instances = &self.interfaces[interface].instances;
-        let of = of?;
-        let methods = (instances.get(of)).or_else(|| instances.get(of.off_the_gpu()));
-        methods?[number]
+        self.interfaces[interface].methods_at(of?)?[number]
     }
 
     /// The definition of the method that mixes two values of this type, where an `instance` of `Lerp` gives it
-    /// (IFACE-28).
+    /// (IFACE-28). Without one for the raster itself its texels are mixed (IFACE-37).
     pub(crate) fn own_lerp(&self, of: &Declared) -> Option<usize> {
         let lerp = &self.interfaces[self.common(Common::Lerp)];
-        let method = lerp.instances.get(of)?.first().copied().flatten()?;
+        let methods = match of {
+            Declared::Raster(..) => lerp.instances.get(of).map(Vec::as_slice),
+            _ => lerp.methods_at(of),
+        };
+        let method = methods?.first().copied().flatten()?;
         Some(self.defops[method].node)
     }
 
@@ -952,6 +978,26 @@ impl Scoped {
         is_there
             || interface.instances.contains_key(of)
             || !self.maybe_given.is_empty() && self.is_maybe_given(common.name(), &self.written(of))
+    }
+
+    /// Whether only the program says that a type has this interface, one of the library or one of its own: any type may have
+    /// one of its own; one of the library a record has, an enum, but for `=` (IFACE-01), and for `Lerp` all that the library
+    /// does not mix itself.
+    pub(crate) fn asks_the_program(&self, common: Option<Common>, of: &Declared) -> bool {
+        let is_a_variable = matches!(of, Declared::Variable(_));
+        let is_an_enum = matches!(of, Declared::Named(of) if self.types[*of].is_an_enum());
+        let is_a_record = matches!(of, Declared::Named(_)) && !is_an_enum;
+        let is_mixed = match of {
+            Declared::Float => true,
+            Declared::Vector(of) => !of.of_int,
+            _ => false,
+        };
+        match common {
+            None => !is_a_variable,
+            Some(Common::Lerp) => !is_mixed,
+            Some(Common::Eq) => is_a_record,
+            Some(_) => is_a_record || is_an_enum,
+        }
     }
 
     /// Whether a curve, a mesh, a text that is set or a record of the library lies in it, also in a list or in an enum:
@@ -1073,6 +1119,19 @@ impl Declared {
         match self {
             Declared::Named(of) => vec![*of],
             _ => self.args().iter().flat_map(Declared::named).collect(),
+        }
+    }
+
+    /// The type as a GPU body takes it: a value on the GPU counts there as its texel (GPU-79), as a part of another type,
+    /// too.
+    fn in_a_body(&self) -> Declared {
+        match self {
+            Declared::Raster(Dimensions::Zero, texel) => texel.in_a_body(),
+            Declared::Function(parts) => {
+                let params = parts.0.iter().map(Declared::in_a_body);
+                Declared::Function(Arc::new((params.collect(), parts.1.in_a_body())))
+            }
+            other => other.with_args(Declared::in_a_body),
         }
     }
 
