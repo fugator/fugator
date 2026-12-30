@@ -5,7 +5,7 @@ title: "Kein zweiter Befund an einem ersten"
 status: proposed
 decisions:
   - "[[ADR-0150]]"
-implementation: "`of_name`, `give_up` und `still_open` in [[54-types]]: Was einen Befund hat und wie ein Loch gilt, hat den Typ `ANY`, der zu jedem passt; `healed_by_a_name` in [[90-program]]: was an einem Namen mit zwei Definitionen hängt, zeigt jede Reparatur"
+implementation: "`of_name`, `give_up` und `still_open` in [[54-types]]: Was einen Befund hat und wie ein Loch gilt, hat den Typ `ANY`, der zu jedem passt; `healed_by_a_name` in [[90-program]]: was an einem Namen mit zwei Definitionen hängt, zeigt jede Reparatur, auch an einem, den zwei `use` bringen (`brought_by_one` in [[70-modules]])"
 ---
 # TYPE-36 Kein zweiter Befund an einem ersten
 
@@ -134,6 +134,40 @@ Ebenso bei drei Definitionen eines Namens. In zweien der drei `f` ist die `Seq` 
 (defop f [(xs (List Int))] -> (List Int) (append xs [2]))
 (defop f [(xs (List Int))] -> Int (count xs))
 (f (range 2))
+```
+
+Ebenso ein Name, den zwei `use` bringen ([[MOD-12]]). Welches der beiden `seil` hier gemeint ist, zeigt erst die Reparatur; was in seinem Argument steht, hängt nicht daran:
+
+```fuga finding=E-NAME-06@3,E-TYP-09@4
+(module haupt)
+(use a b)
+(sin (seil 1.0
+           (+ 1 true)))
+;; ---
+(module a)
+(defop seil [(x Float)] -> String "a")
+;; ---
+(module b)
+(defop seil [(x Float)] -> Float x)
+```
+
+Und ein Typ. Nur das `K` aus `c` hat ein Feld `x`, das `sin` nimmt:
+
+```fuga finding=E-NAME-06@3,E-NAME-06@5
+(module haupt)
+(use a b c)
+(defop f [(p K)] -> Float
+  (sin p.x))
+(f (K :x 1.0))
+;; ---
+(module a)
+(defrecord K (x String))
+;; ---
+(module b)
+(defrecord K (x Bool))
+;; ---
+(module c)
+(defrecord K (x Float))
 ```
 
 Bleibt nur eines der drei `a`, gibt nur eine Island an `boxen` ([[PORT-46]]):

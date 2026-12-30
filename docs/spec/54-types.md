@@ -128,8 +128,8 @@ def joined(a, b, trail, holes, by=None):
     if isinstance(b, Var) and (isinstance(a, Con) or b.texel and (one_alone(a) or resolved(b.texel) is a)):
         a, b = b, a                                       # the variable first; of two the one that a raster could be
     if isinstance(a, Var):
-        if isinstance(b, Var) and b.listed is not None and (a.number or a.added):
-            return False                                  # a number is no list
+        if occurs(a, b) or isinstance(b, Var) and b.listed is not None and (a.number or a.added):
+            return False                                  # no type contains itself, and a number is no list
         if isinstance(b, Var) and a.number:
             bind(b, 'number', True, trail)                # what a stands for may only be a number too (NUM-08)
         if a.texel and resolved(a.texel) is not b and not joined_texels(a, b, trail, holes, by):
@@ -138,7 +138,7 @@ def joined(a, b, trail, holes, by=None):
             bind(b, 'added', True, trail)                 # or only one of ADDED
         if a.listed and not joined_elements(a, b, trail, holes, by):
             return False
-        if occurs(a, b) or isinstance(b, Con) and (a.number and b not in (INT, FLOAT, ANY) or a.added and b not in ADDED or a.valued and b.name == 'Fn'):
+        if isinstance(b, Con) and (a.number and b not in (INT, FLOAT, ANY) or a.added and b not in ADDED or a.valued and b.name == 'Fn'):
             return False
         bind(a, 'to', b, trail)
         bind(a, 'by', a.by or by, trail)                  # what stands for the type now knows the place that fixed it too
@@ -548,6 +548,14 @@ Auch die Texel eines Rasters enthalten sich nicht. Beide Seiten von `=` könnten
 (let [f (fn [y] (= y (Some y)))] 1)
 ```
 
+Ebenso, was ein Körper auf der GPU gibt, denn auch dort steht ein Texel oder ein Raster aus solchen ([[GPU-79]]). `(b (b x))` gibt, was `x` ist, und in `(x w)` nähme `x` etwas, das ein `x` gibt:
+
+```fuga finding=E-TYP-09@1,E-GPU-04@2,E-TYP-09@3
+(let [x (fn [a] (or-else (generate (pixels 2 1) a) 1))
+      w (fn [b] (b (b x)))]
+  (x w))
+```
+
 Was nicht mehr auf einen Typ wartet, prüft der Prüfer, bevor die Gebräuche sich treffen. Hier steht der Befund an der `1`, denn sie ist keine Sammlung, und aus ihm folgt keiner an `(x x)` und keiner am `not` ([[TYPE-30]]):
 
 ```fuga finding=E-TYP-07@1
@@ -668,7 +676,7 @@ def like_a_hole(use, t):
 
 def of_no_use(use, t):
     """Is this the name of a definition that is like a hole (FIND-12), and not one that a let or a parameter gives?"""
-    return use.name in t.facts.notes.get('like-holes', ()) and (use.binding is None or use.binding.index is None or use.binding in t.schemes)
+    return not {use.name, use.path}.isdisjoint(t.facts.notes.get('like-holes', ())) and (use.binding is None or use.binding.index is None or use.binding in t.schemes)
 
 
 def incomplete(node, facts, but=()):
