@@ -1,2 +1,0 @@
-(let [is (generate (pixels 1 1) (fn [p] (vec2 0.1 0.2)))]
-  (draw (mesh [(vec2 -0.5 -0.5) (vec2 0.5 -0.4) (vec2 0.0 0.6)]) :instances is :vertex (fn [v i] (+ v i)) :fragment (fn [f i] (rgb 1.0 0.5 0.25))))

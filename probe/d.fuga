@@ -1,3 +1,0 @@
-(defrecord V (pos Vec3) (color Color))
-(let [is (generate (pixels 4 3) (fn [p] (* 2.0 (- p.uv 0.5))))]
-  (draw (mesh [(V :pos (vec3 -0.5 -0.5 0.3) :color (rgb 1.0 0.5 0.2)) (V :pos (vec3 0.5 -0.4 0.1) :color (rgb 0.0 0.5 0.2)) (V :pos (vec3 0.0 0.6 5.0) :color (rgb 0.3 0.5 0.9))]) :instances is :blend :add :vertex (fn [v i] (with v :pos (+ v.pos (vec3 i.x i.y 0.0))))))
