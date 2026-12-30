@@ -647,7 +647,7 @@ def computes_not_small(nodes, facts, gpu, seen=()):
 
 
 def stands_where(path, facts, seen=()):
-    """Can something stand where the part at this path computes? The answers of the ways the program comes there: True, False,
+    """Can something stand where the part at this path computes on the CPU? The answers of the ways the program comes there: True, False,
     or what the model would have to know. In the body of a defop, a method or a fn, where they are called (INCR-20); not where
     a form over a collection runs them (INCR-21); as written, where nothing names them."""
     for i in reversed(range(1, len(path))):
@@ -656,7 +656,7 @@ def stands_where(path, facts, seen=()):
             if around.path in seen:
                 return set()
             there = [stands_where(hole.path, facts, seen + (around.path,)) - {False} for hole in calling_holes(around, facts, seen)]      # a call that comes into it may stand there (FIND-17)
-            return calls_stand(named_at(around, facts), facts, seen + (around.path,)).union(*there)
+            return calls_stand(on_side(named_at(around, facts), facts, 'CPU'), facts, seen + (around.path,)).union(*there)
     return {True}
 
 
@@ -694,14 +694,14 @@ def called_bodies(use, facts):
 
 
 def stands_in(node, facts):
-    """Does something stand per element in the body of this for-each? Where a part that is like a hole computes in it,
+    """Does something stand per element in the body of this for-each? In a GPU body nothing does (INCR-21). Where a part that is like a hole computes in it,
     also in what it calls, nothing says that nothing does; what comes into a hole there may still bring something that does (FIND-17)."""
     bodies, holes = [b.path for b in each_parts(node)[2]], [hole.path for hole in facts.notes.get('holes', [])]
     if (incomplete(node, facts, [e.path for e in node.items if e.path not in bodies])
             or any(incomplete(node_at(facts.top, p), facts) for b in bodies for p in reach(b, facts, called_bodies))
             or holes and any(lies_in(hole, part) for b in bodies for part in reach(b, facts, called_bodies) for hole in holes)):
         return True
-    if not any(computes_not_small(computing(b), facts, side == 'GPU') for side in computes_on(node.path, facts) for b in each_parts(node)[2]):
+    if 'CPU' not in computes_on(node.path, facts) or not any(computes_not_small(computing(b), facts, False) for b in each_parts(node)[2]):
         return False
     answers = stands_where(node.path, facts)
     unknown = [a for a in answers if isinstance(a, str)]

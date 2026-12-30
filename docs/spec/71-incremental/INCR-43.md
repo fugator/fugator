@@ -230,52 +230,71 @@ def on_the_gpu(path, facts):
     return any(lies_in(path, body) for body in bodies_written(facts)) or lifts(path, facts)
 
 
-def runs_at(facts):
-    """For each defop, method and fn, by its place, the places where the program runs it: the calls that call it, also through a
-    parameter (functions_from in 66-gpu), where a form gets it that is no way to give it on, and what the library mixes with it; or 'GPU'
-    where it mixes texel by texel (FADE-52)."""
-    if 'runs-at' not in facts.notes:                      # once: every loop asks for it
-        runs = facts.notes['runs-at'] = {}
-        calls = [(call.path, head.path) for call, head in facts.notes.get('calls', [])]
-        calls += [(e.path, e.path) for n in calls_of(facts, lambda head: head not in ('fn', 'defop', 'let', 'do', '|>'))
-                  for e in n.items if is_function(final_type(e, typing(facts)))]
-        for place, worth in bodies_computed(facts):
-            begun = [(at, function[0]) for at, named in calls if lies_in(at, place) for function in functions_from(named, worth, facts)]
-            begun += [('GPU' if texels else use.path[:-1], form.path) for use in mixes(facts) if lies_in(use.path, place)
-                      for texels in (True, False) for form in ways_led(use, worth, facts, texels)]
-            for at, function in begun:
-                runs.setdefault(function, set()).add(at)
-    return facts.notes['runs-at']
+def runs_on(facts):
+    """For each defop, method and fn, by its place, the sides on which the program runs it: 'CPU', 'GPU' or both."""
+    if 'runs-on' not in facts.notes:                      # once: every loop asks for it
+        facts.notes['runs-on'] = {}
+        follow([(form.path, frozenset(), 'CPU') for form in facts.top], facts)
+        for function in functions(facts):
+            begin(function, facts)
+    return facts.notes['runs-on']
 
 
-def computes_on(path, facts, seen=()):
-    """The sides on which the part at this place computes: 'GPU', 'CPU' or both. A function computes where it runs (runs_at);
-    one that only a call runs of which a hole leaves open where it leads computes there (FIND-17), and one that nothing runs,
-    as it is written."""
+def follow(found, facts):
+    """Notes where these bodies compute, each given with what its names are worth and with its side, and those that they run: what is
+    called there, also through a parameter (functions_from in 66-gpu), what a form gets that is no way to give it on, and what the
+    library mixes with there, on the GPU where it mixes texel by texel (FADE-52)."""
+    given = [e for n in calls_of(facts, lambda head: head not in ('fn', 'defop', 'let', 'do', '|>')) for e in n.items if is_function(final_type(e, typing(facts)))]
+    for place, worth, side in found:                      # it grows while it is read
+        around = function_around(place, facts)
+        if around is not None:
+            facts.notes['runs-on'].setdefault(around.path, set()).add(side)
+        here = lambda path: lies_in(path, place) and function_around(path, facts) is around
+        run = [(on_the_gpu(call.path, facts), function, call) for call, head in facts.notes.get('calls', []) if here(call.path)
+               for function in functions_from(head.path, worth, facts)]
+        run += [(on_the_gpu(e.path, facts), function, None) for e in given if here(e.path) for function in functions_from(e.path, worth, facts)]
+        run += [(texels or on_the_gpu(use.path, facts), (form.path, frozenset(), None), None) for use in mixes(facts) if here(use.path)
+                for texels in (True, False) for form in ways_led(use, worth, facts, texels)]
+        begun = [(*body, 'GPU' if gpu else side) for gpu, function, call in run for body in bodies_of(function, facts, call, worth)]
+        found += [entry for entry in dict.fromkeys(begun) if entry not in found]
+
+
+def begin(function, facts):
+    """Follows a function that nothing runs: where a call stands of which a hole leaves open whether it leads there (FIND-17), else as
+    it is written."""
+    if function.path not in facts.notes['runs-on']:
+        facts.notes['runs-on'][function.path] = set()
+        calls = [u.path for u in facts.uses if left_open(u, facts) and any(m is function for m in led_to(u, facts))]
+        sides = set().union(*(computes_on(p, facts) for p in calls)) or computes_on(function.path, facts)
+        follow([(*body, side) for side in sorted(sides) for body in bodies_of((function.path, frozenset(), None), facts)], facts)
+
+
+def computes_on(path, facts):
+    """The sides on which the part at this place computes: as the text writes it, or where the function runs in whose body it stands."""
     if on_the_gpu(path, facts):
         return {'GPU'}
     around = function_around(path, facts)
     if around is None:
         return {'CPU'}
-    if around.path in seen:
-        return set()
-    places = runs_at(facts).get(around.path) or [u.path for u in facts.uses if left_open(u, facts) and any(m is around for m in led_to(u, facts))]
-    if not places and around.items[0].text == 'fn':
-        places = [around.path]
-    return set().union(*({p} if p == 'GPU' else computes_on(p, facts, (*seen, around.path)) for p in places)) or ({'CPU'} if not seen or not places else set())
+    runs = runs_on(facts)
+    begin(around, facts)
+    return runs[around.path]
 
 
 def function_around(path, facts):
     """The fn, the defop or the method whose body this place stands in, the innermost one."""
-    methods = [m for node in facts.notes.get('instance-forms', []) for m in node.items[3:]]
-    around = [node_at(facts.top, path[:i]) for i in reversed(range(1, len(path)))]
-    return next((n for n in around if is_call(n) and n.items[0].text in ('fn', 'defop') or any(n is m for m in methods)), None)
+    return max((f for f in functions(facts) if lies_in(path, f.path) and path != f.path), key=lambda f: len(f.path), default=None)
 
 
 def named_on(function, facts, side):
-    """Where a function is named, of these places those on this side; all of them where it computes only on the other, since
-    what is read there of its parameters comes from here."""
-    places = named_at(function, facts)
+    """Where a function is named on this side, also by a further name that a let binds to it (on_side)."""
+    places = [p for place in named_at(function, facts) for p in (place, *(u.path for u in uses_through(place, facts)))]
+    return on_side([p for p in places if let_binding(value_place(p, facts), facts) is None], facts, side)
+
+
+def on_side(places, facts, side):
+    """Of these places where a function is named those on this side; all of them where there is none, since what it reads there of its
+    parameters comes from here."""
     calls = {head.path: call.path for call, head in facts.notes.get('calls', [])}
-    return [p for p in places if side in computes_on(calls.get(p, p), facts)] if side in computes_on((*function.path, 0), facts) else places
+    return [p for p in places if side in computes_on(calls.get(p, p), facts)] or places
 ```
