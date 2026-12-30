@@ -261,6 +261,12 @@ impl Wall {
         self.output.as_deref()
     }
 
+    /// The name of the first output, whose chain stands before one was given something (FALLBACK-09). Only where such
+    /// chains count one knows it.
+    pub fn first(&self) -> Option<&str> {
+        self.outputs.first().map(|(name, _)| name.as_str())
+    }
+
     /// How large the picture is that is to be seen; none as long as nothing is but the black before the first one.
     pub fn sees(&self) -> Option<(u32, u32)> {
         match (&self.shows, &self.last) {

@@ -27,6 +27,8 @@ src/text/           a file of it: what is typed there and not sent yet, and how 
                     the list of words below the cursor, and the line that finds and replaces
 src/log.rs          what was told of the program, in its order; src/log/view.rs shows it and chooses among it
 src/listed.rs       how a node stands in a list, in the graph and in the text
+src/mapping.rs      the surfaces that one lays on the picture and on the wall
+src/thrown.rs       what the wall shows of them, or their test grid
 src/texts.rs        the sentences that explain findings and nodes, which stand in ../../docs/texts/ and not here
 src/areas.rs        its areas, and where one has put them
 src/kept.rs         what it still knows of them after a restart
@@ -41,6 +43,7 @@ tests/desk.rs       a mouse and keys at the desk, and the lines that come out
 tests/log.rs        what was told stands in the log, and one chooses among it
 tests/keys.rs       the names of the keys, and what is typed with them
 tests/sheet/        a mouse and a trackpad over the graph
+tests/mapping.rs    a mouse and the arrows on the surfaces, and their file
 tests/texts.rs      that something is explained about each finding and each node, and that its example performs
 tests/kept.rs       what is kept, and files that nobody can read
 tests/start.rs      the page on which one chooses a program
@@ -232,13 +235,13 @@ cannot be written, which the window tries again every two seconds. Whoever gives
 that node placed anew, and the others where they were; only where there is no room for its new name between them, what
 follows goes down or aside.
 
-**The graph, the text, the picture, the Controls and the log** are areas that one moves (ADR-0163). One takes an area by
+**The graph, the text, the picture, the mapping, the Controls and the log** are areas that one moves (ADR-0163). One takes an area by
 its tab, or all that lie over each other by the bar beside their tabs, and lets go at an edge of another area, so that
 it lies beside it, above or below, or in its middle or among its tabs, so that both lie over each other and a click
 brings each to the front. The line between two areas moves, too. No area can be closed. One that has nothing to show, as
 the Controls of a program without any, is not seen meanwhile and comes back where it was, in front if it was there. A
 window begins with the graph above the text in its left half and the picture above the Controls in the right one, and
-the log lies behind these; when the window becomes larger, each area grows with it.
+the mapping lies behind the picture and the log behind the Controls; when the window becomes larger, each area grows with it.
 
 Where the areas are belongs to the window and not to a program, so they stay when another one is opened, and also after
 a restart: as soon as one has let go of an area, that is kept in the file `fugator/areas.txt` where the system has the
@@ -246,16 +249,40 @@ settings of programs (`%APPDATA%` with Windows, `~/Library/Application Support` 
 `~/.config`). The button "areas as at first" in the lowest line, which is there once something was moved, brings back
 the beginning and removes the file. A file that this window does not understand counts as none and stays as it is until
 something is moved, as a later version may have written it. In one from before there was a graph, the graph comes to the
-left of what it says, where there was no text yet, that lies behind the graph, and where there was no log, that lies
-behind the Controls.
+left of what it says, where there was no text yet, that lies behind the graph, where there was no mapping, that lies behind the
+picture, and where there was no log, that lies behind the Controls.
 
 **F11** makes the picture fill the screen on which the window is, without the pointer, and F11 brings everything back to
-where it was; Escape does the latter too, unless the program takes that key.
+where it was; Escape does the latter too, unless the program takes that key. There the picture lies as the mapping says,
+and without one as a whole.
+
+**The mapping** is an area in which one lays the picture on what stands before the projector: the sides of a cube, a
+door, a column. It shows the picture as the program gives it, "the picture", and what the projector throws, "the wall".
+"+ surface" adds a surface. In the picture one says which part it shows, and on the wall one drags its corners to where
+they shall lie; a flat one is thrown as by a projector that stands at an angle, so that straight lines stay straight.
+The numbers behind "grid" divide a surface and give it more points to drag, so that it bends around a column, and "flat"
+takes the bends back. "turn" and "mirror" change which corner of the picture lies in which corner of the wall, and "to
+the front" brings a surface over the others. What one drags lands on a point of another surface when it comes near, but
+not while Alt is down; the arrows move by one texel, with Shift by ten; Escape takes back what one is dragging, and
+"undo" or Ctrl+Z the last step for the output that one sees. A program with a `Keyboard` has these keys, so there one has
+the mouse and the buttons.
+
+The projector shows at once what one drags here: "projector" below puts the picture on its screen, and everything no
+surface covers is black there. "test grid on the wall" shows lines and names in place of the picture there, to measure by.
+F11 shows the same on the screen on which the window itself is, but there nothing can be dragged. The tab of the mapping
+is always there, also for a program without a picture, which then has nothing to lay on a wall.
+
+The mapping is no part of the program (ADR-0196): `show` paints its picture as before, and no Cue and no Control moves a
+point. It stands in a file beside the program, `malen.mapping.json` for `malen.fuga` (`../src/mapping.rs`), for each
+output by its name, and is written as soon as one lets go. Where that fails, a red line below says why, and it is tried
+again every two seconds. What another window has written there for another output meanwhile stays. A program without
+that file throws its whole picture. A file that cannot be read is not written over: the area says what is wrong with it,
+and only "replace it" begins anew. A soft edge between two projectors is not in it.
 
 **"projector"** in the lowest line shows the picture on another screen, too, while the window with the graph and the
 Controls stays where it is. The list there has every other screen of the computer, each with its size and how many
 pictures a second it shows, and a window of its own that one puts where one likes. On a screen there is nothing but the
-picture, as large as it fits, over black and without the pointer; without a program, and before its first picture, it is
+picture, as large as it fits or as the mapping says, over black and without the pointer; without a program, and before its first picture, it is
 black (DEVICE-69). F11 there makes such a window fill the screen on which it is, or lets it go again, and so does Escape
 unless the program takes that key. The keys and fingers there are for the program, too. The list also takes the
 picture back.
@@ -280,8 +307,10 @@ is typed, but neither Enter nor what is pressed together with Control or the key
 down before the window came to the front counts from when it is pressed anew (PLUG-12, PLUG-13). The window hears all
 keyboards as one, so a `Keyboard` with a `:device` of its own is gone.
 
-**The fingers on the picture** are for the `Touch` of the program, if it has one (DEVICE-32, DEVICE-33). One that begins
-on the picture counts until it is lifted, also where it has left the picture; one that begins elsewhere is for the window,
+**The fingers on the picture** are for the `Touch` of the program, if it has one (DEVICE-32, DEVICE-33). On a projector,
+and while the picture is alone on the screen, a finger is at the place of the picture that the mapping shows there; one
+that goes where the mapping shows nothing stays where it was last until it comes back or is lifted. One that begins on
+the picture counts until it is lifted, also where it has left the picture; one that begins elsewhere is for the window,
 as a mouse is. A mouse is no finger. The window does not learn from the system whether there is a touch screen, so a
 `Touch` is there in every window, nor does it tell two screens apart; and macOS says nothing of fingers.
 

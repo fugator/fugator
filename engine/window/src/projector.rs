@@ -8,7 +8,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use egui::epaint::{ClippedPrimitive, Mesh, Primitive};
-use egui::{Color32, Pos2, Rect, Vec2};
+use egui::{Color32, Context, FontDefinitions, Pos2, RawInput, Rect, Vec2};
 use fugator::line::aside;
 use fugator::touch::Place;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
@@ -17,9 +17,10 @@ use winit::monitor::MonitorHandle;
 use winit::window::{Fullscreen, Window, WindowId};
 
 use crate::canvas::{Canvas, MOMENT, PAUSE, Search};
-use crate::desk::{fitted, place_on};
-use crate::paint::{PICTURE, Target};
+use crate::desk::fitted;
+use crate::paint::{PICTURE, Painter, Target};
 use crate::performer::View;
+use crate::thrown::Thrown;
 
 /// How large the window is while it does not fill a screen, in points.
 const SIZE: LogicalSize<f64> = LogicalSize::new(960.0, 540.0);
@@ -46,6 +47,16 @@ struct Rung {
     /// What there is to see, and how often that was that of another program.
     view: Option<View>,
     views: u64,
+    /// Where which part of its picture goes; none as long as that is not known.
+    thrown: Option<Thrown>,
+}
+
+/// What there is to see just now.
+struct Seen {
+    /// The number of the program, which says whether it is another one.
+    number: u64,
+    view: Option<View>,
+    thrown: Option<Thrown>,
 }
 
 impl Bell {
@@ -58,13 +69,24 @@ impl Bell {
     /// This is what there is to see from now on; without any program, black.
     pub fn has(&self, view: Option<View>) {
         let mut told = held(&self.told);
-        (told.view, told.views) = (view, told.views + 1);
+        (told.view, told.views, told.thrown) = (view, told.views + 1, None);
         drop(told);
         self.rings();
     }
 
-    /// Waits until it has rung since the last time, at most for so long, and gives what there is to see with its number.
-    fn waits(&self, heard: &mut u64, at_most: Option<Duration>) -> (u64, Option<View>) {
+    /// The picture goes onto the wall like this from now on. Before one knows it, no picture is to be seen: it would lie
+    /// beside what it is meant for.
+    pub fn throws(&self, thrown: Option<Thrown>) {
+        let mut told = held(&self.told);
+        if !is_as_before(&thrown, &told.thrown) {
+            told.thrown = thrown;
+            drop(told);
+            self.rings();
+        }
+    }
+
+    /// Waits until it has rung since the last time, at most for so long, and gives what there is to see.
+    fn waits(&self, heard: &mut u64, at_most: Option<Duration>) -> Seen {
         let told = held(&self.told);
         let is_quiet = |of: &mut Rung| of.times == *heard;
         let told = match at_most {
@@ -78,7 +100,18 @@ impl Bell {
             }
         };
         *heard = told.times;
-        (told.views, told.view.clone())
+        Seen {
+            number: told.views,
+            view: told.view.clone(),
+            thrown: told.thrown.clone(),
+        }
+    }
+}
+
+fn is_as_before(now: &Option<Thrown>, before: &Option<Thrown>) -> bool {
+    match (now, before) {
+        (Some(now), Some(before)) => now.is(before),
+        _ => now.is_none() && before.is_none(),
     }
 }
 
@@ -154,6 +187,7 @@ pub struct Projector {
     others: Vec<Screen>,
     bell: Arc<Bell>,
     hall: Arc<Hall>,
+    fonts: FontDefinitions,
     search: Search,
     wake: Arc<dyn Fn() + Send + Sync>,
     /// Hears the end of the thread that draws; none while there is none.
@@ -190,6 +224,7 @@ impl Projector {
         events: &ActiveEventLoop,
         title: &str,
         fills: Option<&MonitorHandle>,
+        fonts: &FontDefinitions,
         bell: Arc<Bell>,
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Result<Projector, String> {
@@ -222,6 +257,7 @@ impl Projector {
                 shown: AtomicUsize::new(0),
                 trouble: Mutex::new(None),
             }),
+            fonts: fonts.clone(),
             search: Search::default(),
             wake: Arc::new(wake),
             drawn: None,
@@ -334,10 +370,14 @@ impl Projector {
         held(&self.hall.trouble).take()
     }
 
-    /// Where a place of the window lies on a picture of this size, and whether that is on it.
-    pub fn on_the_picture(&self, at: Pos2, picture: [u32; 2]) -> (Place, bool) {
+    /// Where a place of the window lies on a picture of this size, and whether that is on it; none where the wall shows
+    /// nothing of it.
+    pub fn on_the_picture(&self, at: Pos2, picture: [u32; 2]) -> Option<(Place, bool)> {
         let stands = stands(picture, self.window.inner_size().into());
-        (place_on(stands, picture, at), stands.contains(at))
+        let thrown = held(&self.bell.told).thrown.clone()?;
+        let place = thrown.place_on(stands, picture, at)?;
+        // A surface can reach beyond the picture.
+        Some((place, !thrown.is_plain() || stands.contains(at)))
     }
 
     /// How many pictures it has shown within the last second.
@@ -384,14 +424,14 @@ impl Projector {
         self.hall.is_stale.store(true, Ordering::Relaxed);
         let (ends, drawn) = channel();
         let (bell, hall) = (Arc::clone(&self.bell), Arc::clone(&self.hall));
-        let wake = Arc::clone(&self.wake);
+        let (wake, slate) = (Arc::clone(&self.wake), Slate::new(self.fonts.clone()));
         std::thread::spawn(move || {
             let mut farewell = Farewell {
                 end: End::BrokeDown,
                 ends,
                 wake,
             };
-            farewell.end = draws(canvas, &bell, &hall, &*farewell.wake);
+            farewell.end = draws(canvas, &slate, &bell, &hall, &*farewell.wake);
         });
         self.drawn = Some(drawn);
         Ok(())
@@ -426,11 +466,12 @@ impl Drop for Farewell {
 }
 
 /// Draws until the window is closed or the GPU is lost.
-fn draws(mut canvas: Canvas, bell: &Bell, hall: &Hall, wake: &dyn Fn()) -> End {
+fn draws(mut canvas: Canvas, slate: &Slate, bell: &Bell, hall: &Hall, wake: &dyn Fn()) -> End {
     let mut size = [0; 2];
     let (mut heard, mut views, mut seen) = (0, 0, 0);
     // How large the picture is that stands there.
     let mut picture = None;
+    let mut lies = None;
     // The place for the next picture. It is asked for as soon as the last picture is on the screen, and that is what the
     // thread waits for the screen with. What it draws there afterwards is the newest that is ready.
     let mut frame: Option<wgpu::SurfaceTexture> = None;
@@ -449,7 +490,11 @@ fn draws(mut canvas: Canvas, bell: &Bell, hall: &Hall, wake: &dyn Fn()) -> End {
             return End::Lost(canvas.name().to_string());
         }
         let at_most = again.map_or(QUIET, |again| again.min(QUIET));
-        let (number, view) = bell.waits(&mut heard, Some(at_most));
+        let Seen {
+            number,
+            view,
+            thrown,
+        } = bell.waits(&mut heard, Some(at_most));
         if hall.is_over.load(Ordering::Relaxed) {
             return End::Over;
         }
@@ -484,6 +529,10 @@ fn draws(mut canvas: Canvas, bell: &Bell, hall: &Hall, wake: &dyn Fn()) -> End {
                 }
             };
         }
+        if !is_as_before(&thrown, &lies) {
+            lies = thrown;
+            hall.is_stale.store(true, Ordering::Relaxed);
+        }
         again = view.as_ref().and_then(View::shows_again);
         let is_stale = hall.is_stale.swap(false, Ordering::Relaxed);
         if !is_stale && drawn.elapsed() < QUIET {
@@ -496,9 +545,10 @@ fn draws(mut canvas: Canvas, bell: &Bell, hall: &Hall, wake: &dyn Fn()) -> End {
             size: [ready.texture.width(), ready.texture.height()],
             pixels_per_point: 1.0,
         };
-        canvas
-            .painter
-            .paint(target, &on_the_wall(picture, target.size));
+        match &lies {
+            Some(thrown) => slate.draws(&mut canvas.painter, target, picture, thrown),
+            None => canvas.painter.paint(target, &[]),
+        }
         canvas.painter.present(ready);
         drawn = Instant::now();
         if is_stale {
@@ -526,6 +576,44 @@ pub fn on_the_wall(picture: Option<[u32; 2]>, window: [u32; 2]) -> Vec<ClippedPr
         }
     });
     drawn.into_iter().collect()
+}
+
+/// What draws the surfaces of a mapping, and the lines and letters of its test grid.
+pub struct Slate {
+    context: Context,
+}
+
+impl Slate {
+    pub fn new(fonts: FontDefinitions) -> Slate {
+        let context = Context::default();
+        context.set_fonts(fonts);
+        Slate { context }
+    }
+
+    /// Draws the picture of this size that the painter holds as it is thrown, over black.
+    pub fn draws(
+        &self,
+        painter: &mut Painter,
+        target: Target<'_>,
+        picture: Option<[u32; 2]>,
+        thrown: &Thrown,
+    ) {
+        let Some(picture) = picture.filter(|_| !thrown.is_plain()) else {
+            return painter.paint(target, &on_the_wall(picture, target.size));
+        };
+        let sides = Vec2::from(target.size.map(|side| side as f32));
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, sides)),
+            ..RawInput::default()
+        };
+        let mut output = self.context.run_ui(input, |ui| {
+            thrown.paint(ui.painter(), stands(picture, target.size));
+        });
+        let primitives = self.context.tessellate(output.shapes, 1.0);
+        painter.take(&mut output.textures_delta);
+        painter.paint(target, &primitives);
+        painter.let_go(&mut output.textures_delta);
+    }
 }
 
 /// How many were counted within the last second before now.
@@ -616,10 +704,26 @@ mod tests {
         let bell = Bell::default();
         bell.rings();
         let mut heard = 0;
-        assert_eq!(bell.waits(&mut heard, None).0, 0);
+        assert_eq!(bell.waits(&mut heard, None).number, 0);
         // It has not rung since.
-        assert_eq!(bell.waits(&mut heard, Some(Duration::ZERO)).0, 0);
+        assert_eq!(bell.waits(&mut heard, Some(Duration::ZERO)).number, 0);
         bell.has(None);
-        assert_eq!(bell.waits(&mut heard, None).0, 1);
+        assert_eq!(bell.waits(&mut heard, None).number, 1);
+    }
+
+    /// The mapping of one program is never that of the next.
+    #[test]
+    fn another_program_has_no_mapping_yet() {
+        let (bell, mut heard) = (Bell::default(), 0);
+        let thrown = Thrown::default();
+        bell.throws(Some(thrown.clone()));
+        assert!(bell.waits(&mut heard, None).thrown.is_some());
+        // The same again is nothing new.
+        let before = heard;
+        bell.throws(Some(thrown));
+        bell.waits(&mut heard, Some(Duration::ZERO));
+        assert_eq!(heard, before);
+        bell.has(None);
+        assert!(bell.waits(&mut heard, None).thrown.is_none());
     }
 }

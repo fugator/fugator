@@ -13,15 +13,17 @@ pub enum Area {
     Graph,
     Text,
     Picture,
+    Mapping,
     Controls,
     Log,
 }
 
 impl Area {
-    pub const ALL: [Area; 5] = [
+    pub const ALL: [Area; 6] = [
         Area::Graph,
         Area::Text,
         Area::Picture,
+        Area::Mapping,
         Area::Controls,
         Area::Log,
     ];
@@ -32,6 +34,7 @@ impl Area {
             Area::Graph => "graph",
             Area::Text => "text",
             Area::Picture => "picture",
+            Area::Mapping => "mapping",
             Area::Controls => "controls",
             Area::Log => "log",
         }
@@ -54,8 +57,9 @@ pub struct Areas {
 
 impl Areas {
     /// The areas as this text says it, which `text` gave; none where it does not say it of each one. Only the graph, the
-    /// text of the program and the log may be missing, which a window before this one did not have: the graph comes beside
-    /// the others, the text under a tab behind the graph, and the log under one behind the Controls.
+    /// text of the program, the mapping and the log may be missing, which a window before this one did not have: the graph
+    /// comes beside the others, the text under a tab behind the graph, the mapping under one behind the picture, and the
+    /// log under one behind the Controls.
     pub fn read(text: &str) -> Option<Areas> {
         let text = text.replace('(', " ( ").replace(')', " ) ");
         let mut words = text.split_whitespace();
@@ -70,6 +74,9 @@ impl Areas {
         }
         if tiles.find_pane(&Area::Text).is_none() {
             behind(&mut tiles, Area::Graph, Area::Text);
+        }
+        if tiles.find_pane(&Area::Mapping).is_none() {
+            behind(&mut tiles, Area::Picture, Area::Mapping);
         }
         if tiles.find_pane(&Area::Log).is_none() {
             behind(&mut tiles, Area::Controls, Area::Log);
@@ -149,7 +156,7 @@ impl Areas {
 }
 
 /// As a window begins (ADR-0155 sentence 1): the graph with the text below it, and beside them the picture with the
-/// Controls, and the log behind these.
+/// Controls, the mapping under a tab behind the picture, and the log under one behind the Controls.
 fn at_first() -> Tree<Area> {
     let mut tiles = Tiles::default();
     let [left, right] = [[Area::Graph, Area::Text], [Area::Picture, Area::Controls]].map(|of| {
@@ -160,6 +167,7 @@ fn at_first() -> Tree<Area> {
         }
         tiles.insert_container(column)
     });
+    behind(&mut tiles, Area::Picture, Area::Mapping);
     let root = beside(&mut tiles, left, right);
     behind(&mut tiles, Area::Controls, Area::Log);
     Tree::new(id(), root, tiles)
