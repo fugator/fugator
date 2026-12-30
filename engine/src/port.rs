@@ -401,7 +401,7 @@ impl Outside {
     }
 
     /// The name by which others read what this one sends.
-    fn name_of(&self, owner: Owner) -> &str {
+    pub(crate) fn name_of(&self, owner: Owner) -> &str {
         match owner {
             Owner::Main => "main",
             Owner::Show => "show",

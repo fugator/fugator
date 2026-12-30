@@ -907,6 +907,44 @@ fn findings_of(program: &Program<'_>) -> Option<Vec<Finding>> {
     Some(found)
 }
 
+/// What hangs on the names of a program, beside what the checker finds in it.
+#[derive(Default)]
+struct Named {
+    findings: Vec<Finding>,
+    /// There may be an error that the engine cannot name.
+    is_open: bool,
+    /// Where the numbers of `random` come from ([`scope::identity::of_random`]).
+    places: Vec<String>,
+    /// In which order a tick reads what comes at once ([`scope::identity::of_senders`]).
+    senders: Vec<usize>,
+}
+
+/// Says this of a program of one version, without computing anything; none where the engine cannot say all of it.
+fn named(program: &Program<'_>) -> Option<Named> {
+    let tree = match read_as_far(program.text).ok()? {
+        Ok(tree) => tree,
+        Err(finding) => {
+            let findings = vec![finding];
+            return Some(Named {
+                findings,
+                ..Named::default()
+            });
+        }
+    };
+    let pairs = apart::Names::of(&tree);
+    let tree = tree.with_pairs_apart(&pairs);
+    let written = module::read(program.text, &tree, None).ok()?;
+    let version = version(Given::new(*program), &tree, &written, None).ok()?;
+    let places = scope::identity::of_random(&version.tree, &version.scoped);
+    let is_open = version.checked.open.is_some() || version.scoped.leaves_a_lamp_open;
+    Some(Named {
+        is_open,
+        places: places.into_iter().map(str::to_string).collect(),
+        senders: scope::identity::of_senders(&version.tree, &version.scoped),
+        findings: version.checked.findings,
+    })
+}
+
 /// Gives what the checker finds in such a program, and then writes what it knows of the expressions that stand at these
 /// bytes of the text, a hole or any other; none where the engine cannot say all of it.
 fn findings_and_types<'o>(
