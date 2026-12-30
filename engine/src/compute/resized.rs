@@ -9,6 +9,7 @@ use std::rc::Rc;
 use super::Walk;
 use super::blocks::middle;
 use super::cells::Key;
+use super::formula::number;
 use super::held::{Held, What};
 use super::instances::Lanes;
 use super::kernel::{Builder, NO_KERNEL, fields_of};
@@ -34,8 +35,37 @@ pub(super) struct Unread {
     pub(super) lane: usize,
     pub(super) raster: Identity,
     pub(super) sizes: Rc<Sizes>,
-    /// What it became when it was read last, in this size: it stays in its cell as long as nothing takes its place.
-    pub(super) anew: RefCell<Option<(Extent, How, Raster)>>,
+    /// What it became when it was read.
+    pub(super) anew: Anew,
+}
+
+/// What a raster that waits became in the sizes and ways in which it was read last. It can wait for long, as long as
+/// nothing takes its place in the cell, and be read in every tick.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Anew(RefCell<Vec<(Extent, How, Raster)>>);
+
+/// How many of them stay: as many as a body reads beside each other. A start value may have another size in each tick.
+const KEPT: usize = 4;
+
+impl Anew {
+    /// The one of this size and way, or what this makes.
+    fn of(
+        &self,
+        (size, how): (Extent, How),
+        converted: impl FnOnce() -> Result<Raster, &'static str>,
+    ) -> Result<Raster, &'static str> {
+        let is_it = |of: &&(Extent, How, Raster)| (of.0, of.1) == (size, how);
+        if let Some((_, _, known)) = self.0.borrow().iter().find(is_it) {
+            return Ok(known.as_another());
+        }
+        let anew = converted()?;
+        let mut all = self.0.borrow_mut();
+        if all.len() == KEPT {
+            all.remove(0);
+        }
+        all.push((size, how, anew.clone()));
+        Ok(anew)
+    }
 }
 
 /// The sizes that the start values had for a raster when it came into its cell.
@@ -426,21 +456,15 @@ impl Walk<'_, '_, '_> {
         }
     }
 
-    /// This raster, which waits so, in this size. It stays for as long as it waits.
+    /// This raster, which waits so, in this size.
     fn in_its_new_size(
         &self,
         waiting: &Unread,
         held: &Raster,
-        (size, how): (Extent, How),
+        anew: (Extent, How),
     ) -> Result<Raster, &'static str> {
-        if let Some((of, by, anew)) = &*waiting.anew.borrow()
-            && (*of, *by) == (size, how)
-        {
-            return Ok(anew.as_another());
-        }
-        let anew = self.converted(held, size, how)?;
-        *waiting.anew.borrow_mut() = Some((size, how, anew.clone()));
-        Ok(anew)
+        let (size, how) = anew;
+        waiting.anew.of(anew, || self.converted(held, size, how))
     }
 
     /// The raster in this size.
@@ -468,7 +492,10 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 self.walk
                     .gets_another_size(((instance, name), lane), path, size)
             }
-            What::Either(_, two) => two.iter().any(|start| self.converts(at, start)),
+            What::Either(step, two) => match self.known(*step) {
+                Some(Data::Bool(holds)) => self.converts(at, &two[usize::from(!holds[0])]),
+                _ => two.iter().any(|start| self.converts(at, start)),
+            },
             _ => false,
         }
     }
@@ -484,6 +511,13 @@ impl<'t> Builder<'_, 't, '_, '_> {
     ) -> Result<Held, &'static str> {
         let (instance, name, lane, path) = at;
         let place = (instance, name);
+        // Of two start values only the one counts that is chosen, as the other one may have any size.
+        let mut on_the_way = Vec::new();
+        let begun = &self.all_choose(begun, &mut on_the_way)?;
+        if !on_the_way.is_empty() {
+            let read = self.reads_after_a_swap(prev, at, of, (begun, how))?;
+            return self.with(read, on_the_way);
+        }
         let size = match &begun.what {
             What::Unknown => return Ok(What::Unknown.into()),
             What::Either(step, two) => {
@@ -506,12 +540,13 @@ impl<'t> Builder<'_, 't, '_, '_> {
         let held = match (&*data, size) {
             (Data::Raster(held), Some(size)) => match first.sizes.one {
                 _ if !self.converts(at, begun) => None,
-                None => return Err(GPU_STATE),
+                // The model does not know it either. But a texel needs it perhaps only where another one is chosen.
+                None => return Err(NO_KERNEL),
                 Some(_) => Some((&held[there], size)),
             },
             (Data::Raster(_), None) => return Err(NO_KERNEL),
             (Data::List(_), _) => None,
-            (held, _) if !self.is_as_large((held, there), begun)? => return Err(GPU_STATE),
+            (held, _) if !self.is_as_large((held, there), begun)? => return Err(NO_KERNEL),
             _ => None,
         };
         let Some((held, size)) = held else {
@@ -536,11 +571,42 @@ impl<'t> Builder<'_, 't, '_, '_> {
         };
         let reset = Data::Keyword(vec![":reset".into()]);
         let (_, reset) = self.scalar(&reset, 0).expect("a keyword has a number");
+        if let Some(word) = self.known(word) {
+            let read = match number(&word, 0) == Some(reset) {
+                true => self.as_the_guard_has_it(begun)?,
+                false => self.converted(at, of, (first, held), (size, How::Nearest), begun)?,
+            };
+            return self.with(read, how.step);
+        }
         let reset = self.push(Step::Literal(reset))?;
         let is_reset = self.push(Step::Call(Op::Equal, vec![word, reset]))?;
         let start = self.as_the_guard_has_it(begun)?;
         let nearest = self.converted(at, of, (first, held), (size, How::Nearest), begun)?;
         self.either(is_reset, &start, &nearest)
+    }
+
+    /// This value with the one of two at each place where they stand and all texels choose the same, and the steps that
+    /// choose.
+    fn all_choose(&mut self, of: &Held, by: &mut Vec<usize>) -> Result<Held, &'static str> {
+        self.more_parts(1)?;
+        Ok(match &of.what {
+            What::Either(step, two) => match self.known(*step) {
+                Some(Data::Bool(holds)) => {
+                    by.push(*step);
+                    let taken = self.all_choose(&two[usize::from(!holds[0])], by)?;
+                    self.with(taken, of.step)?
+                }
+                _ => of.clone(),
+            },
+            What::Record(record) => {
+                let fields = record.fields.iter().map(|field| self.all_choose(field, by));
+                Held {
+                    what: record.with(fields.collect::<Result<_, _>>()?),
+                    step: of.step,
+                }
+            }
+            _ => of.clone(),
+        })
     }
 
     /// This raster out of a cell in the size of its start value.
@@ -663,4 +729,44 @@ fn convert(raster: &Raster, size: Extent, how: How) -> Raster {
         });
     }
     Raster::held(size, one_of(parts))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// As long as a raster waits, each size and way in which it is read is made once, also where some are read in turn, and
+    /// of many only the last ones stay.
+    #[test]
+    fn what_was_converted_stays() {
+        let anew = Anew::default();
+        let mut made = 0;
+        let mut read = |side: u32, how: How| {
+            let size = Extent::of(&[side, 1]);
+            let raster = anew.of((size, how), || {
+                made += 1;
+                Ok(Raster::new(
+                    size,
+                    Rc::new(Data::Int(vec![made; side as usize].into())),
+                ))
+            });
+            let raster = raster.expect("it is made");
+            assert_eq!(raster.size, size);
+            let Data::Int(texels) = raster.texels() else {
+                unreachable!("it is of Ints")
+            };
+            texels[0]
+        };
+        let ways = [(3, How::Filtered), (3, How::Nearest), (5, How::Filtered)];
+        let first = ways.map(|(side, how)| read(side, how));
+        assert_eq!(first, [1, 2, 3]);
+        for _ in 0..3 {
+            assert_eq!(ways.map(|(side, how)| read(side, how)), first);
+        }
+        for side in 10..20 {
+            read(side, How::Filtered);
+        }
+        assert_eq!(read(3, How::Filtered), 14);
+        assert!(anew.0.borrow().len() <= KEPT);
+    }
 }

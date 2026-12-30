@@ -34,6 +34,16 @@ fn given(text: &str) -> String {
     without
 }
 
+/// Without a device and with one it does not know how to go on.
+fn stops(text: &str) {
+    for outcome in both(text) {
+        assert!(
+            matches!(outcome, Outcome::Stop { .. }),
+            "{outcome:?}, {text}"
+        );
+    }
+}
+
 /// The versions behind each other, each with the head.
 fn swapped(versions: &[String]) -> String {
     let versions = versions.iter().map(|of| format!("{HEAD}{of}"));
@@ -126,9 +136,7 @@ fn a_body_reads_the_raster_of_a_record_in_the_new_size() {
         text.replace("=== swap 3", "=== swap 3 confirm")
     };
     given(&confirmed(["(pixels 3 2)", "(pixels (+ 1 2) 2)"]));
-    let [without, with] = both(&confirmed(["(pixels 3 2)", "(pixels 5 4)"]));
-    assert!(matches!(without, Outcome::Stop { .. }), "{without:?}");
-    assert_eq!(format!("{with:?}"), format!("{without:?}"));
+    stops(&confirmed(["(pixels 3 2)", "(pixels 5 4)"]));
 }
 
 /// Two in one body read the same cell in two ways.
@@ -253,6 +261,110 @@ fn a_body_reads_its_cell_after_any_swap() {
                    r6 (generate {size} (fn [p] (texel (prev r6 r4) p.px)))] r6)"
         );
         given(&swapped(&[first.into(), second]));
+    }
+}
+
+/// SWAP-64: where the text did not show how large the start value was, nobody knows whether the swap gives it another size,
+/// so no kernel may read the raster as it lies.
+#[test]
+fn a_size_that_no_text_showed_stops() {
+    let version = |size: &str| {
+        format!(
+            "(let [r (generate {size} (fn [p] 0.5))
+                   s (+ r r)
+                   w (generate {size} (fn [p] (+ 0.5 (texel (prev w s) p.px))))]
+               w)"
+        )
+    };
+    stops(&swapped(&["(pixels 4 2)", "(pixels 5 4)"].map(version)));
+    given(&swapped(
+        &["(pixels 4 2)", "(rel 1.0)"].map(|size| version(size).replace("4 2", "3 2")),
+    ));
+}
+
+/// SWAP-64: a raster that has another size than its start value keeps it where the swap gives the start value no other one.
+#[test]
+fn a_raster_keeps_a_size_of_its_own() {
+    let version = |size: &str, [outside, inside]: [&str; 2]| {
+        format!(
+            "(let [r (generate {size} (fn [p] p.uv.x)) {outside}
+                   w (generate (pixels 5 4) (fn [p] (+ 0.5 (* p.uv.y (texel {inside} p.px)))))]
+               w)"
+        )
+    };
+    for sizes in [
+        ["(pixels 3 2)", "(rel 1.0)"],
+        ["(pixels 3 2)", "(pixels 2 3)"],
+    ] {
+        let [inside, outside] = [["", "(prev w r)"], ["v (prev w r)", "v"]]
+            .map(|reads| swapped(&sizes.map(|size| version(size, reads))));
+        assert_eq!(given(&inside), given(&outside), "{inside}");
+    }
+}
+
+/// Of two start values the one counts that is chosen (SWAP-64): in a tick for all texels, or for each texel by itself. The
+/// other one may have another size, or one that nobody knows.
+#[test]
+fn the_start_value_that_is_chosen_says_the_size() {
+    let version = |sizes: [&str; 2], [outside, inside]: [&str; 2]| {
+        let [r, s] = sizes;
+        format!(
+            "(let [t (+ (prev t 0) 1)
+                   r (generate {r} (fn [p] (rgba p.uv.x 0.5 0.25 1.0)))
+                   s (generate {s} (fn [p] (rgba p.uv.y 0.0 0.75 1.0)))
+                   {outside}
+                   w (generate {r} (fn [p] (+ (rgba 0.25 0.0 0.0 0.0) (* 0.5 {inside}))))]
+               w)"
+        )
+    };
+    // Before the swap the text shows how large the start value is.
+    let [before, after] = [
+        ["(pixels 3 2)", "(pixels 3 2)"],
+        ["(pixels 5 4)", "(pixels 2 6)"],
+    ];
+    let starts = [
+        // The same one for all texels, in the tick of the swap the first or the second.
+        ("(if (< t 5) r s)", ""),
+        ("(if (> t 4) r s)", ""),
+        ("(if (< t 5) s r)", ":resize (if (< t 5) :nearest :reset)"),
+        ("(if (< t 5) s r)", ":resize (if (> t 4) :nearest :reset)"),
+    ];
+    for (start, resize) in starts {
+        let prev = format!("(prev w {start} {resize})");
+        let inside = version(after, ["", &format!("(texel {prev} p.px)")]);
+        let outside = version(after, [&format!("v {prev}"), "(texel v p.px)"]);
+        let [inside, outside] = [inside, outside]
+            .map(|after| swapped(&[version(before, ["", "(texel (prev w r) p.px)"]), after]));
+        assert_eq!(given(&inside), given(&outside), "{inside}");
+    }
+    // Each texel says which one. Of two `prev` with two start values the checker says so (PREV-04).
+    let ways = [
+        ["", "(texel (prev w (if (< p.px.x 2) r s)) p.px)"],
+        [
+            "a (prev w r) b (prev w s)",
+            "(texel (if (< p.px.x 2) a b) p.px)",
+        ],
+    ];
+    let [inside, outside] = ways.map(|reads| {
+        let before = version(before, ["", "(texel (prev w r) p.px)"]);
+        let text = swapped(&[before, version(after, reads)]);
+        given(&text);
+        let [Outcome::Values { ticks, .. }, _] = both(&text) else {
+            unreachable!("it gives values")
+        };
+        format!("{ticks:?}")
+    });
+    assert_eq!(inside, outside);
+    // How large the start value was the text does not show; but the one that is chosen has the size of the raster.
+    let unknown = [
+        ["(pixels 4 2)", "(pixels 2 2)"],
+        ["(pixels 4 2)", "(pixels 5 2)"],
+    ];
+    for chosen in ["(if (< t 99) r s)", "(if (> t 99) s r)"] {
+        let inside = format!("(texel (prev w {chosen}) p.px)");
+        given(&swapped(
+            &unknown.map(|sizes| version(sizes, ["", &inside])),
+        ));
     }
 }
 

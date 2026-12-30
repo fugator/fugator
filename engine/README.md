@@ -278,10 +278,11 @@ into a step that a sequence comes to only later, as that begins anew (STEP-37). 
 anew (SWAP-63), and so does a pool that goes to the CPU (SWAP-65). A `readback` takes along what it still waits for.
 Where the new version writes another size for a raster in a start value, a `prev` reads the one in the cell in that
 size, converted when it reads it (SWAP-64; `src/compute/resized.rs`). In a GPU body it does the same: the CPU converts
-the raster once, in the tick in which a body first asks for it, and the kernel takes the new one. Only the raster that
-lay there at the swap: one that is computed later is another, also where it has the same texels, but one that is
-passed on is the same (SWAP-69). Where a pool in a cell changes from the CPU to the GPU or back without a swap, the
-engine stops as the model does (NR-247; `src/compute/sides.rs`).
+the raster in the tick in which a body first asks for it, and the kernel takes the new one, which stays while the old
+one lies in the cell, up to four of other sizes or ways, and goes to the device in each tick like every raster that
+the CPU has made. Only the raster that lay there at the swap: one that is computed later is another, also where it has
+the same texels, but one that is passed on is the same (SWAP-69). Where a pool in a cell changes from the CPU to the
+GPU or back without a swap, the engine stops as the model does (NR-247; `src/compute/sides.rs`).
 
 A `(Moved [old] [new])` in the new version tells a swap what a place of the old one is now (SWAP-35 to SWAP-52). That goes
 before all of this: what it names goes there with all that stands in it, also into an operator and out of it, in each
@@ -567,8 +568,9 @@ needs it:
   at two lists with gaps, which a `filter` in the body leaves, beside each other, and at `:wrap` where a later
   list has gaps;
   at a list in a cell with a part that was never finite, where the start value beside it is computed in the body or one
-  of the two comes of a pool; where a swap gives a raster in a cell another size, at a start value that has a list or a
-  case in which a raster can lie;
+  of the two comes of a pool; where a swap gives a raster in a cell another size, at a `prev` of which the model does not
+  know in which size it reads, as the text did not show how large the start value was, or a record holds the raster, also
+  where no texel comes to it, and at a start value that has a list or a case in which a raster can lie;
   in the body of a `for-each` over a pool at a `changed?` over a time or a list from outside, and at a swap
   that asks more of a second `for-each` than whether it had elements: where its body has an `if`, to which
   branches they came, and where the pool goes over to the CPU, which ones they were; and at a reading with an

@@ -1675,6 +1675,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 delay: None,
             } => {
                 let how = self.walk.resize_of(node);
+                let runs = how.is_some_and(|how| self.walk.scoped.eager[how]);
                 let how = how.and_then(|how| self.held((body, how)));
                 let read = match *target {
                     Target::Name(used) => match self.cell_owner(body, used) {
@@ -1710,7 +1711,8 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                         self.with(last, of.step)?
                     }
                 };
-                self.with(read, how.and_then(|how| how.step))?
+                let also = how.filter(|_| runs).and_then(|how| how.step);
+                self.with(read, also)?
             }
             Role::EveryWhen {
                 condition,

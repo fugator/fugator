@@ -72,7 +72,7 @@ enum Read {
 }
 
 /// The value in this lane, if it is a single number or a `Bool`.
-fn number(data: &Data, lane: usize) -> Option<Scalar> {
+pub(super) fn number(data: &Data, lane: usize) -> Option<Scalar> {
     match data {
         Data::Int(of) => Some(Scalar::Int(of[lane])),
         Data::Float(of) => Some(Scalar::Float(of[lane])),

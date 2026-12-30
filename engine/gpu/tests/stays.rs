@@ -329,6 +329,40 @@ fn only_what_the_cpu_needs_travels() {
     }
 }
 
+/// SWAP-64, GPU-09: a swap that gives a raster in a cell another size brings it back once, as the CPU converts it; one that
+/// leaves the size as it is brings nothing back.
+#[test]
+fn only_what_gets_another_size_comes_back_at_a_swap() {
+    let version = |size: &str, by: &str| {
+        format!(
+            "(let [r (generate {size} (fn [p] p.uv.x))
+                   s (generate {size} (fn [p] (+ {by} (texel (prev s r) p.px))))]
+               (count [s]))"
+        )
+    };
+    let texels = 96 * 64 * 4;
+    for (size, back) in [("(pixels 96 64)", 0), ("(pixels 80 90)", texels)] {
+        let [before, after] = [version("(pixels 96 64)", "0.5"), version(size, "0.25")];
+        let text = format!("{before}\n;; === swap 3\n{after}");
+        for mut gpu in gpus() {
+            let [.., all, one_more] = [2, 3, 4, 5].map(|ticks| {
+                let begun = gpu.travelled().down;
+                let recording = Recording::of_block(&text, ticks);
+                let outcome = run_on(&Program::new(&text), &recording, &mut gpu);
+                let ends = matches!(outcome, Outcome::Values { .. });
+                assert!(ends, "{text}: {outcome:?}");
+                gpu.travelled().down - begun
+            });
+            let rest = all.checked_sub(back);
+            assert!(
+                rest.is_some_and(|rest| rest < 1024),
+                "{size}: {all} bytes come back"
+            );
+            assert!(one_more - all < 1024, "{size}: again {one_more}");
+        }
+    }
+}
+
 /// GPU-09, NUM-22: a number that is not finite in a raster stops nothing, whether the CPU reads that raster or not, and what
 /// a cell takes of it (FINITE-08) it takes on the GPU: nothing comes back for it.
 #[test]
