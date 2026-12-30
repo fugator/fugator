@@ -29,7 +29,7 @@ pub const STANDS: Duration = Duration::from_secs(3);
 pub const NOW: &str = "now";
 pub const GOES: &str = "go back to it";
 
-/// What stands beside that picture.
+/// What stands below that picture as long as there is no other one.
 const SAYS: &str =
     "A version that has performed for a few seconds comes here once another one takes its place.";
 /// And in the place of a picture that a version does not have.
@@ -63,8 +63,8 @@ enum Job {
 
 /// What has come of it.
 enum Done {
-    /// These are kept, the one that began first first.
-    All(Vec<Version>),
+    /// These are kept, the one that began first first, and today is this day.
+    All(Vec<Version>, String),
     /// What performs has this sum.
     Performs(String),
     Looked(Version, Option<Small>),
@@ -141,7 +141,11 @@ struct Works {
 impl Works {
     fn all(&self) -> Done {
         match self.versions.all() {
-            Ok(all) => Done::All(all),
+            Ok(all) => {
+                let now = self.clocks.show(SystemTime::now());
+                let today = now.split_once(' ').map_or("", |of| of.0);
+                Done::All(all, today.to_string())
+            }
             Err(why) => Done::Kept(Err(why)),
         }
     }
@@ -207,6 +211,8 @@ enum Card {
 struct Chosen {
     version: Version,
     others: Option<Result<Vec<(String, Other)>, String>>,
+    /// Whether it was brought into sight.
+    is_in_sight: bool,
 }
 
 /// The versions of a program, as one sees them in the window.
@@ -216,6 +222,7 @@ pub struct Versions {
     keeper: Option<Keeper>,
     stands: Duration,
     all: Vec<Version>,
+    today: String,
     now: Option<Now>,
     /// Whether another version has performed before.
     has_changed: bool,
@@ -324,7 +331,7 @@ impl Versions {
         }
         for done in all {
             match done {
-                Done::All(all) => self.all = all,
+                Done::All(all, today) => (self.all, self.today) = (all, today),
                 Done::Performs(sum) => self.sum = Some(sum),
                 Done::Looked(version, small) => {
                     let texture = small.map(|of| {
@@ -376,48 +383,50 @@ impl Versions {
 
     fn shows_all(&mut self, picture: Option<[u32; 2]>, ui: &mut Ui) {
         ui.spacing_mut().item_spacing = Vec2::splat(8.0);
-        let is_now = |of: &&Version| self.sum.as_deref() == Some(of.sum());
-        let is_kept = self.all.iter().any(|of| is_now(&of));
-        if !is_kept && self.now.is_some() {
-            ui.horizontal(|ui| {
+        let is_now = |of: &Version| self.sum.as_deref() == Some(of.sum());
+        let is_kept = self.all.iter().any(is_now);
+        let (mut clicked, mut goes, mut wants) = (None, false, Vec::new());
+        ui.horizontal_wrapped(|ui| {
+            if !is_kept && self.now.is_some() {
                 let picture = picture.map(|size| (PICTURE, size));
                 shows(picture, NOTHING, NOW, [false, true], ui);
-                ui.add(egui::Label::new(RichText::new(SAYS).weak()).wrap());
-            });
-        }
-        let (mut chosen, mut goes, mut wants) = (None, false, Vec::new());
-        let newest: Vec<&Version> = self.all.iter().rev().collect();
-        for day in newest.chunk_by(|a, b| a.when().0 == b.when().0) {
-            ui.weak(day[0].when().0);
-            ui.horizontal_wrapped(|ui| {
-                for version in day {
-                    let card = self.cards.get(*version);
-                    let (picture, says) = match card {
-                        Some(Card::There(Some(of))) => {
-                            let size = of.resolution().map(|side| side as u32);
-                            (Some((of.id(), size)), "")
-                        }
-                        Some(Card::There(None)) => (None, NOTHING),
-                        Some(Card::Asked) | None => (None, ""),
-                    };
-                    let is_chosen = self.chosen.as_ref().map(|of| &of.version) == Some(*version);
-                    let of = [is_chosen, is_now(version)];
-                    let time = version.when().1;
-                    let words = if of[1] {
-                        format!("{time}  {NOW}")
-                    } else {
-                        time
-                    };
-                    let hand = shows(picture, says, &words, of, ui);
-                    if ui.is_rect_visible(hand.rect) && card.is_none() {
-                        wants.push((*version).clone());
+            }
+            for version in self.all.iter().rev() {
+                let card = self.cards.get(version);
+                let (picture, says) = match card {
+                    Some(Card::There(Some(of))) => {
+                        let size = of.resolution().map(|side| side as u32);
+                        (Some((of.id(), size)), "")
                     }
-                    if hand.clicked() {
-                        chosen = Some((*version).clone());
-                    }
-                    goes |= hand.double_clicked();
+                    Some(Card::There(None)) => (None, NOTHING),
+                    Some(Card::Asked) | None => (None, ""),
+                };
+                let (day, mut words) = version.when();
+                if day != self.today {
+                    words = format!("{day} {words}");
                 }
-            });
+                if is_now(version) {
+                    words = format!("{words} {NOW}");
+                }
+                let chosen = self.chosen.as_mut().filter(|of| of.version == *version);
+                let of = [chosen.is_some(), is_now(version)];
+                let hand = shows(picture, says, &words, of, ui);
+                if let Some(chosen) = chosen.filter(|of| of.others.is_some() && !of.is_in_sight) {
+                    // What stands below them takes a part of their room.
+                    hand.scroll_to_me(None);
+                    chosen.is_in_sight = true;
+                }
+                if ui.is_rect_visible(hand.rect) && card.is_none() {
+                    wants.push(version.clone());
+                }
+                if hand.clicked() {
+                    clicked = Some(version.clone());
+                }
+                goes |= hand.double_clicked();
+            }
+        });
+        if self.all.is_empty() {
+            ui.add(egui::Label::new(RichText::new(SAYS).weak()).wrap());
         }
         if self.cards.len() > MOST {
             self.cards.clear();
@@ -426,7 +435,7 @@ impl Versions {
             self.cards.insert(version.clone(), Card::Asked);
             self.sends(Job::Looks(version));
         }
-        if let Some(version) = chosen {
+        if let Some(version) = clicked {
             let is_it = |of: &Chosen| of.version == version;
             // A second click lets it go; of two that follow each other fast the second one goes back to it.
             if self.chosen.as_ref().is_some_and(is_it) && !goes {
@@ -435,6 +444,7 @@ impl Versions {
                 self.chosen = Some(Chosen {
                     version,
                     others: None,
+                    is_in_sight: false,
                 });
                 self.refused = None;
                 self.compares();
