@@ -20,6 +20,8 @@ Eine Zahl heißt nicht „jeder so vielte Tick“; das schreibt man `(every 2 �
   1)
 ```
 
+Ein Raster als Bedingung hat seinen eigenen Code, `E-LIFT-01` ([[RASTER-41]]).
+
 Mit einem `Bool` rechnet die Form. `t > 2` ist ab Tick 3 wahr, und bis dahin hält sie den Wert aus Tick 1:
 
 ```fuga clean value=1,1,3,4

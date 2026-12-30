@@ -28,7 +28,9 @@ Mit einem `Bool` rechnet die Form. `t = 3` ist in Tick 3 wahr, und die Zählung 
     (let [n (+ (prev n 0) 1)] n)))
 ```
 
-Events sind kein `Bool`, auch wenn sie nach einem Cue klingen. Sie stehen da wie eine Liste, also ist es `E-TYP-06` ([[COLL-03]]):
+Ein Raster als Bedingung hat seinen eigenen Code, `E-LIFT-01` ([[RASTER-41]]).
+
+Events sind kein `Bool`, auch wenn sie nach einem Cue klingen. Sie sind eine Sammlung, also ist es `E-TYP-06` ([[COLL-03]]):
 
 ```fuga finding=E-TYP-06@3
 (defisland takt :tick 60 :out [(e (Events Int))]

@@ -185,21 +185,13 @@ def eval_every(node, env, run):
 
 ![[EVERY-22]]
 
+![[EVERY-27]]
+
 Auf oberster Ebene läuft der Kontext in jedem Tick; `(every 2 t)` läuft in den Ticks 1, 3 und 5 und hält dazwischen:
 
 ```fuga clean value=1,1,3,3,5,5
 (let [t (+ (prev t 0) 1)]
   (every 2 t))
-```
-
-Beide Zellen, der Lauf-Zustand des `every-when` und die Zählung des Schlags, stehen für den Prüfer in der Zeile, in der das `every` beginnt, auch wenn `n` in einer anderen steht ([[PURE-34]], [[ADR-0070]]: „zweimal in derselben Zeile“):
-
-```fuga finding=E-REIN-06@2,E-REIN-06@2
-(defop f [] -> Int :pure
-  (every
-    2
-    7))
-(f)
 ```
 
 Eine Bindung namens `pulse-every`, auch eine spätere im selben `let`, ändert das `every` nicht ([[REWRITE-01]]):

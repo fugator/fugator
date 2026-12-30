@@ -1725,7 +1725,7 @@ Auch die Teile einer Form, die falsch geschrieben ist, bekommen ihre Typen, wenn
 (entered? (+ 1 true))
 ```
 
-Die Bedingung von `reset-when` und `every-when` ist ein `Bool` ([[RESET-07]], [[EVERY-26]]); der Befund steht an ihr:
+Die Bedingung von `reset-when` und `every-when` ist ein `Bool` ([[RESET-07]], [[EVERY-26]]); der Befund steht an ihr, nur ein Raster als Bedingung ist `E-LIFT-01` am Kopf der Form ([[RASTER-41]]):
 
 ```fuga finding=E-TYP-09@1
 (reset-when 1
