@@ -497,9 +497,16 @@ sound goes on (LAG-10). That begins once a tick of `main` has taken eight millis
 for one that takes less. Until the next tick of `show` begins the run waits for the picture (`has_time` of `Host`), so it is to
 be seen as soon as it is there. Nobody reads what `main` only shows. So a tick of it that sends nothing else and saves nothing
 has computed until behind the last tick of `show`, and not until behind what the others have computed ahead of that, and the
-next picture begins at once. A swap comes with a tick of `main` behind which nobody has begun one (LAG-12), and where `main` is
-always behind the others there is none. So once a version that is ready has missed one, the next picture holds up the others,
-and then it comes. The first picture of the new version holds them up, too: what it needs says whether the swap can be.
+next picture begins at once.
+
+**A change while pictures take long.** A swap comes with a tick of `main` behind which nobody has begun one (LAG-12), and where
+`main` is always behind the others there is none. So a picture that is done while another version waits ends with the tick of
+`main` that is due next, and with that the version comes. Before that its first ticks are computed once for nothing, on the
+thread of the pictures and with the device, while the version before plays on (`src/session/trial.rs`): only they say whether the
+engine can go on with it, and on a GPU they compile its shaders. One at which it stops does not come. Where a version has passed
+its trial, nobody waits for its first picture either. There is none where no tick of `main` goes on beside the others, as with
+one processor, and none for a version with a microphone, for only its own ticks say what they hear. Then all wait for that
+picture, and so they do for the last one before it where that sends something to a device that takes messages.
 
 **Long loops.** A long loop outside a raster the CPU computes from a kernel, too, also where a device computes
 the texels: a `fold`, an `iterate` or an `iterate-until` that can make 16 rounds or more for each lane it is

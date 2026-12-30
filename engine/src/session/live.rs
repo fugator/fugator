@@ -14,6 +14,7 @@ use super::hands::Hands;
 use super::leaves::Leaves;
 use super::left::{GoesOn, UNKEPT};
 use super::together::{Lent, Together};
+use super::trial::{HasBeenTried, Trial, Tries};
 use super::{Given, Out, Running, Session, Ticked, Told, Version};
 use super::{again, swap};
 use crate::behind::{Says, Watch};
@@ -118,7 +119,7 @@ impl From<NotLoaded> for Outcome {
 }
 
 /// Judges what has come in for this tick of `show` and lets the island take it.
-pub(crate) type Takes<'t> = &'t mut dyn FnMut(&Version<'_>, &mut Show, u64, &Incoming) -> Judged;
+pub(crate) type Takes<'t> = &'t (dyn Fn(&Version<'_>, &mut Show, u64, &Incoming) -> Judged + Sync);
 
 /// What became of something that has come in.
 pub(crate) enum Judged {
@@ -140,20 +141,27 @@ const SLOWEST: Clock = Clock::raster(1);
 
 /// A version that has passed the checker and waits for the next tick of `main` after its files have been read.
 struct Waiting<'v> {
-    version: Box<Version<'v>>,
+    version: Arc<Version<'v>>,
     findings: Vec<Finding>,
     confirm: bool,
     /// What the swap to it finds in the texts.
     ahead: Ahead<'v>,
     /// The sources that it reads anew, and what stands in their files, once that has been read.
     sources: Vec<Peripheral>,
-    loaded: Option<Vec<Incoming>>,
+    loaded: Option<Arc<Vec<Incoming>>>,
+    /// The last line since then that says how the wall clock stands: to the version before that name can mean something else.
+    clock: Option<Incoming>,
+    /// How far it is with its trial, and the islands that have had one.
+    tries: Tries,
+    tried: Vec<HasBeenTried>,
 }
 
 impl Waiting<'_> {
     /// Whether everything is there that it reads from files.
     fn is_loaded(&mut self, host: &mut dyn Host) -> bool {
-        self.loaded = self.loaded.take().or_else(|| host.loaded(false));
+        if self.loaded.is_none() {
+            self.loaded = host.loaded(false).map(Arc::new);
+        }
         self.loaded.is_some()
     }
 }
@@ -195,6 +203,7 @@ impl Onlooker {
 }
 
 /// What goes out to the devices of the host.
+#[derive(Default)]
 struct GoesOut {
     heard: Vec<(String, Played)>,
     sampled: Vec<(String, Samples)>,
@@ -203,6 +212,46 @@ struct GoesOut {
 }
 
 impl GoesOut {
+    /// This goes out behind it, each message in its place (ISLAND-04).
+    fn joins(&mut self, later: GoesOut) {
+        let are_two = !self.sent.is_empty();
+        self.heard.extend(later.heard);
+        self.sampled.extend(later.sampled);
+        self.sent.extend(later.sent);
+        self.computed.extend(later.computed);
+        if are_two {
+            self.sent.sort_by_key(|of| of.at);
+        }
+    }
+
+    /// Tells the host all of it, for the first time or not, and nothing is left.
+    fn leaves(&mut self, is_the_first_time: bool, host: &mut dyn Host) {
+        self.leaves_before(Duration::MAX, is_the_first_time, host);
+    }
+
+    /// Tells the host all of it but the messages that leave from this time on. An island that has not kept up can have
+    /// computed one for later, and what the others send until then comes before it (ISLAND-04).
+    fn leaves_before(&mut self, time: Duration, is_the_first_time: bool, host: &mut dyn Host) {
+        let mut all = std::mem::take(self);
+        let before = all.sent.partition_point(|of| of.at < time);
+        self.sent = all.sent.split_off(before);
+        if is_the_first_time || !all.sent.is_empty() {
+            host.stands(is_the_first_time);
+        }
+        all.tell(host);
+    }
+
+    /// Tells the host of the messages to these devices.
+    fn leaves_to(&mut self, devices: &[String], host: &mut dyn Host) {
+        let all = std::mem::take(&mut self.sent).into_iter();
+        let (sent, rest) = all.partition::<Vec<_>, _>(|of| devices.contains(&of.device));
+        self.sent = rest;
+        if !sent.is_empty() {
+            host.stands(false);
+            host.sends(sent);
+        }
+    }
+
     fn tell(self, host: &mut dyn Host) {
         for (output, tick) in self.heard {
             host.sounds(&output, tick);
@@ -399,8 +448,8 @@ pub(crate) fn play<'v>(
 }
 
 /// Why the program stops, and what its ticks have given before that.
-struct Halts {
-    reason: &'static str,
+pub(super) struct Halts {
+    pub(super) reason: &'static str,
     given: Box<Given>,
 }
 
@@ -411,22 +460,45 @@ impl Halts {
     }
 }
 
+/// Gives what is to be tried, once there is something.
+type ToTry<'h, 's> = &'h mut (dyn FnMut(&Session) -> Option<Trial<'s>> + 'h);
+
 /// What computes the islands of this version beside each other, and what goes on with their ticks beside the others where
 /// one may take long.
-struct Around<'h, 's, 'e> {
+pub(super) struct Around<'h, 's, 'e> {
     version: &'h Arc<Version<'s>>,
     hands: &'h mut Hands<'s, 'e>,
     apart: Option<&'h mut Apart<'s, 'e>>,
+    /// What is to be tried with the next tick of `main` that goes on beside the others.
+    tries: Option<ToTry<'h, 's>>,
 }
 
 /// Which ticks are computed before anything else happens.
 #[derive(Clone, Copy)]
-enum Until {
+pub(super) enum Until {
     /// Those that are due before this time, whenever they begin: they belong to the version that runs until then (LAG-12).
     Due(i128),
     /// Those that begin before this time. One that is due before it can wait until behind it for the one before to end, and
     /// then it sees what others have sent by then.
     Begins(i128),
+}
+
+/// Whoever goes beside the others with a tick of `main` can try the version that waits.
+fn to_try<'v: 's, 's>(
+    session: &Session,
+    version: &Version<'v>,
+    waiting: &mut Option<Box<Waiting<'v>>>,
+    whom: (&Kept, Takes<'s>),
+) -> Option<Trial<'s>> {
+    let new = waiting.as_mut()?;
+    // What only this version needs, such as the time of day, has come in with the first tick of `show` behind that.
+    if new.loaded.is_none() || !matches!(new.tries, Tries::NotYet(1..)) {
+        return None;
+    }
+    let trial = session.trial(version, new, whom);
+    // Where there is none, it says why when it is to come.
+    new.tries = trial.as_ref().map_or(Tries::IsNotSure, |_| Tries::Runs);
+    trial
 }
 
 /// Another thread that reads and checks a version.
@@ -437,7 +509,7 @@ fn plays<'s, 'e, 'v: 's, 'l: 's>(
     mut by: By<'s>,
     host: &mut dyn Host,
     (mut loads, mut hands, mut apart): (Loader<'s, 'e, 'l, 'v>, Hands<'s, 'e>, Apart<'s, 'e>),
-    takes: Takes<'_>,
+    takes: Takes<'s>,
 ) -> Result<(), Stopped> {
     let at_once = |text: String, after: After<'_, 'v>| loads.here(|loads| loads(text, after));
     let mut kept = Kept::of(host.kept());
@@ -564,12 +636,19 @@ fn plays<'s, 'e, 'v: 's, 'l: 's>(
     // The tick of `main` with which the last version has come.
     let mut came_with = None;
     let (mut watch, mut screens) = (Watch::default(), Screens::default());
+    // What those have sent that others have waited for before a change. An island that has not kept up beside them can still
+    // send something that leaves before that.
+    let mut held = GoesOut::default();
     loop {
-        // Another version comes with a tick of `main` behind which nobody has begun one yet. Where `main` is so far behind that
-        // this is not true of its next one, all wait for that, and then it is true of the one after it. They wait for the first
-        // tick of the new version, too.
-        let is_waiting = waiting.as_mut().is_some_and(|new| new.is_loaded(host));
-        session.lets_main_go(host.waits_for_no_tick() && !is_waiting);
+        // Another version comes with a tick of `main` behind which nobody has begun one yet. Where a picture takes long this is
+        // not true of the next one, so the picture ends with one of which it is ([`Session::welcomes`]). Where it cannot, all
+        // wait for the next one, and then it is true of the one after it. They wait for the first tick of the new version, too.
+        let is_ready = waiting.as_mut().is_some_and(|new| new.is_loaded(host));
+        let is_done = |waiting: &Option<Box<Waiting<'v>>>| {
+            let tries = waiting.as_ref().map(|new| new.tries);
+            is_ready && tries.is_some_and(Tries::is_done)
+        };
+        session.lets_main_go(host.waits_for_no_tick(), is_done(&waiting));
         // The next tick of `show` does not wait for a picture that still computes, but until it begins there is time for that:
         // so a picture is seen as soon as it is there, and the one behind it begins.
         let mut goes_on = ControlFlow::Continue(());
@@ -579,10 +658,12 @@ fn plays<'s, 'e, 'v: 's, 'l: 's>(
                 .has_time(k)
                 .is_some_and(|left| apart.has_main_within(left))
         {
+            let mut tries = |of: &Session| to_try(of, &version, &mut waiting, (&kept, takes));
             let together = Around {
                 version: &version,
                 hands: &mut hands,
                 apart: Some(&mut apart),
+                tries: Some(&mut tries),
             };
             let until = Until::Begins(Clock::SHOW.due(from + k));
             let given = session.computed(&version, until, &mut by, Some(together));
@@ -590,27 +671,50 @@ fn plays<'s, 'e, 'v: 's, 'l: 's>(
             let given =
                 given.map_err(|of| session.stops(&version, (&mut apart, &mut by), of, whom))?;
             let times = [begins, Clock::SHOW.time(from + k)];
-            let whom = (&mut *host, &mut kept, &mut watch);
+            let whom = (&mut *host, &mut kept, &mut watch, &mut held);
             goes_on = session.tells_between(&version, given, (from, times), whom);
+            held.leaves_before(lasts(times[1] - begins), false, host);
         }
         if goes_on.is_break() {
             break;
         }
+        // Where the engine cannot go on with it, it does not come, and nobody has waited for that.
+        if let Some(tried) = apart.tried()
+            && let Some(mut new) = waiting.take()
+        {
+            match tried.unwrap_or_else(|fault| std::panic::resume_unwind(fault)) {
+                Ok(islands) => {
+                    (new.tries, new.tried) = (Tries::IsSure, islands);
+                    waiting = Some(new);
+                }
+                Err(reason) => {
+                    let at = new.version.stopped(reason).at;
+                    let at = at.as_ref();
+                    host.changed(Change::Kept { reason, at }, &new.findings);
+                }
+            }
+        }
+        let is_waiting = is_done(&waiting);
         // Another version comes with a tick of `main`, and on a display of its own rate that lies where it lies.
         //
         // The clock of another screen can put it before what the others have computed already: then the next one it is. And
         // where the last version shows so few pictures a second that its first one is still to come, that comes first, for no
-        // recording can say that two versions come with one tick (ADR-0076).
-        let is_free = |session: &Session, k: u64| {
+        // recording can say that two versions come with one tick (ADR-0076). While a picture computes it is none, for all would
+        // wait for that: it makes way, as said above.
+        let is_free = |session: &Session, apart: &mut Apart<'_, '_>, k: u64| {
             let has_begun_none = session.has_begun_none_from(session.now());
-            is_waiting && k > 0 && has_begun_none && came_with != Some(session.ticks_of_main())
+            is_waiting
+                && k > 0
+                && has_begun_none
+                && came_with != Some(session.ticks_of_main())
+                && (!session.is_main_away() || apart.has_main_within(Duration::ZERO))
         };
         // A tick that goes on beside the others belongs to the version before, too. Until when an island is busy with one says
         // which of its ticks are still to compute. For how long all wait for that shows in how late it is then.
-        let comes = is_free(&session, k) && host.takes_its_place(k);
+        let comes = is_free(&session, &mut apart, k) && host.takes_its_place(k);
         if comes {
             let times = [begins, Clock::SHOW.time(from + k)];
-            let whom = (&mut *host, &mut kept, &mut watch);
+            let whom = (&mut *host, &mut kept, &mut watch, &mut held);
             let beside = (&mut apart, &mut by);
             if (session.takes_all_back(&version, beside, (from, times), whom)?).is_break() {
                 break;
@@ -635,7 +739,13 @@ fn plays<'s, 'e, 'v: 's, 'l: 's>(
             break;
         };
         session.is_looked_into(k, host, by.again());
-        let mut incoming = with_loaded(std::mem::take(&mut loaded), come);
+        let is_clock = |of: &&Incoming| matches!(of, Incoming::Clock(_));
+        if let Some(new) = &mut waiting
+            && let Some(clock) = come.iter().rfind(is_clock)
+        {
+            new.clock = Some(clock.clone());
+        }
+        let mut incoming = with_loaded(&std::mem::take(&mut loaded), come);
         if let Some(display) = &version.checked.display
             && let Some((rate, line)) = screens.asks(&display.output, host)
         {
@@ -648,17 +758,18 @@ fn plays<'s, 'e, 'v: 's, 'l: 's>(
         let times = [begins, Clock::SHOW.time(from + k)];
         let mut given = None;
         // A screen that shows more or fewer pictures from now on puts it elsewhere.
-        let comes = session.now() < end && is_free(&session, k) && host.takes_its_place(k);
+        let is_due = |session: &Session| session.now() < end;
+        let comes = is_due(&session) && is_free(&session, &mut apart, k) && host.takes_its_place(k);
         if comes {
-            let whom = (&mut *host, &mut kept, &mut watch);
+            let whom = (&mut *host, &mut kept, &mut watch, &mut held);
             let beside = (&mut apart, &mut by);
             if (session.takes_all_back(&version, beside, (from, times), whom)?).is_break() {
                 break;
             }
         }
-        // So does a tick of `main` that has ended only now: the ones that were due while it computed are left out.
+        // So does a picture that has made way only now: what was due until then is left out.
         let now = session.now();
-        let comes = comes && now < end;
+        let comes = comes && is_due(&session);
         let mut waits = |new: &mut Waiting<'v>| {
             let versions = [&*version, &*new.version];
             session.ends_in_a_gap(versions, new.confirm, &mut new.ahead, now)
@@ -680,18 +791,22 @@ fn plays<'s, 'e, 'v: 's, 'l: 's>(
                     version: &version,
                     hands: &mut hands,
                     apart: None,
+                    tries: None,
                 };
                 let computed = session.computed(&version, Until::Due(now), &mut by, Some(together));
-                let whom = (from, begins, &mut *host);
-                let beside = (&mut apart, &mut by);
                 // Without a tick of `main` there is nothing to look at.
-                let given = computed.map_err(|of| session.stops(&version, beside, of, whom))?;
+                let given = computed.map_err(|of| {
+                    held.leaves(false, host);
+                    let whom = (from, begins, &mut *host);
+                    session.stops(&version, (&mut apart, &mut by), of, whom)
+                })?;
                 let dropped = session.show.dropped(&version);
                 if !dropped.is_empty() {
                     host.drops(dropped);
                 }
-                let whom = (&mut *host, &mut kept, &mut watch);
+                let whom = (&mut *host, &mut kept, &mut watch, &mut held);
                 let _ = session.tells_between(&version, given, (from, times), whom);
+                held.leaves_before(lasts(now - begins), false, host);
             }
             session.leaves_out(now);
             // What still came of the file that a source of this name read before is none of its content, and what still
@@ -726,7 +841,7 @@ fn plays<'s, 'e, 'v: 's, 'l: 's>(
                 .filter(|of| !is_of_the_one_before(of))
                 .cloned();
             let come: Vec<Incoming> = come.collect();
-            let loaded = new.loaded.unwrap_or_default();
+            let loaded = new.loaded.as_deref().map_or(&[][..], Vec::as_slice);
             // It begins with the first tick of `show` that is its own, and what stands in its files is there from then on, also
             // where the computer has stood still since. What else has come in comes later then.
             let first_of_show = Clock::SHOW.first_from(now);
@@ -755,6 +870,8 @@ fn plays<'s, 'e, 'v: 's, 'l: 's>(
             let microphones = new.version.microphones().map(|(_, of)| of.name.as_str());
             let anew = microphones.filter(|name| is_opened_anew(name));
             let anew: HashSet<String> = anew.map(str::to_string).collect();
+            let of_before = version.peripherals().into_iter().map(|of| of.name);
+            let closed: Vec<String> = of_before.filter(|name| is_opened_anew(name)).collect();
             let swapped = session.swapped([&version, &new.version], new.confirm, &mut new.ahead);
             // Whether the engine can compute it, only its ticks say, and until then the old one could
             // go on.
@@ -762,12 +879,16 @@ fn plays<'s, 'e, 'v: 's, 'l: 's>(
                 let Some(mut after) = swapped else {
                     return Ok(None);
                 };
-                after.lights.fall_as(&mut new.version)?;
+                let of_its_own = "its trial is over";
+                after
+                    .lights
+                    .fall_as(Arc::get_mut(&mut new.version).expect(of_its_own))?;
                 // A run stops only where something reads that picture; a show would do so at any time.
                 if after.post.shows_another_size(&new.version.scoped.outside) {
                     return Err(CAMERA_FILL);
                 }
-                let found = begins_with(&kept, &mut after, &mut new.version, host)?;
+                let its = Arc::get_mut(&mut new.version).expect(of_its_own);
+                let found = begins_with(&kept, &mut after, its, host)?;
                 let found = match session.ticks_of_main() == first {
                     // As if the show had begun with it.
                     true => what_lies(&kept, &after.post.store, &new.version),
@@ -789,12 +910,29 @@ fn plays<'s, 'e, 'v: 's, 'l: 's>(
                 }
                 after.listens(&new.version, [begins, end], &anew, host);
                 after.onlooker = session.onlooker.of_another_version();
-                let given = after.computed(&new.version, Until::Begins(end), &mut by, None);
-                let given = given.map_err(|of| of.reason)?;
+                // In a gap a line of a recording for one of its first ticks would mean one of the version before, too, and leave
+                // open for whom the others wait (LAG-11).
+                let is_sure = new.tries == Tries::IsSure && !after.computer.has_stood_since(now);
+                let around = is_sure.then(|| {
+                    after.has_been_tried(&new.version, &new.tried);
+                    Around {
+                        version: &new.version,
+                        hands: &mut hands,
+                        apart: Some(&mut apart),
+                        tries: None,
+                    }
+                });
+                let given = after.computed(&new.version, Until::Begins(end), &mut by, around);
+                let given = given.map_err(|of| {
+                    apart.lets_go(&after, &mut by);
+                    of.reason
+                })?;
                 Ok(Some((after, judged, given, found)))
             });
             match swapped {
                 Ok(Some((after, judged, computed, found))) => {
+                    // Nothing waits for a device that is no longer there.
+                    held.leaves_to(&closed, host);
                     let with = session.ticks_of_main();
                     came_with = Some(with);
                     let change = Change::Swapped {
@@ -809,7 +947,7 @@ fn plays<'s, 'e, 'v: 's, 'l: 's>(
                         tells_of_what_came(k, &come, judged, host);
                     }
                     (session, given) = (after, Some(computed));
-                    let before = std::mem::replace(&mut version, Arc::from(new.version));
+                    let before = std::mem::replace(&mut version, new.version);
                     gone = Some((before, new.ahead));
                     if host.waits_for_no_tick() {
                         session.waits_for_none(&version);
@@ -837,15 +975,20 @@ fn plays<'s, 'e, 'v: 's, 'l: 's>(
                 let judged = session.takes_in(&version, from + k, &incoming, takes);
                 tells_of_what_came(k, &incoming, judged, host);
                 session.listens(&version, [begins, end], &HashSet::new(), host);
+                let mut tries = |of: &Session| to_try(of, &version, &mut waiting, (&kept, takes));
                 let together = Around {
                     version: &version,
                     hands: &mut hands,
                     apart: Some(&mut apart),
+                    tries: Some(&mut tries),
                 };
                 let computed =
                     session.computed(&version, Until::Begins(end), &mut by, Some(together));
-                let whom = (from, begins, &mut *host);
-                computed.map_err(|of| session.stops(&version, (&mut apart, &mut by), of, whom))?
+                computed.map_err(|of| {
+                    held.leaves(false, host);
+                    let whom = (from, begins, &mut *host);
+                    session.stops(&version, (&mut apart, &mut by), of, whom)
+                })?
             }
         };
         session.tells_how_long(from, host);
@@ -875,19 +1018,18 @@ fn plays<'s, 'e, 'v: 's, 'l: 's>(
         let mut out = out.unwrap_or_default();
         session.took(&version, &mut out, &mut watch);
         let at = Clock::SHOW.time(from + k);
-        let out = version.goes_out(out, begins, at);
+        held.joins(version.goes_out(out, begins, at));
         // What a run says at first the next one says, too, until something of it stands there.
-        let is_the_first_time = k == 0 && !went_on;
-        if is_the_first_time || !out.sent.is_empty() {
-            host.stands(is_the_first_time);
-        }
-        out.tell(host);
+        held.leaves_before(lasts(end - begins), k == 0 && !went_on, host);
         let goes_on = ticks.try_for_each(|of| {
             host.waits(lasts(of.1[0] - begins));
             gives(of, begins, host)
         });
         if goes_on.is_break() {
             break;
+        }
+        if let Some(new) = waiting.as_mut().filter(|_| is_ready) {
+            new.tries = new.tries.goes_on();
         }
         if waiting.is_none()
             && !loads.is_busy()
@@ -908,16 +1050,26 @@ fn plays<'s, 'e, 'v: 's, 'l: 's>(
                 Ok(Box::new(Waiting {
                     sources: next.sources(Some(&before)),
                     ahead: swap::ahead([&before, &next]),
-                    version: Box::new(next),
+                    version: Arc::new(next),
                     findings,
                     confirm: new.confirm,
                     loaded: None,
+                    clock: None,
+                    tries: Tries::IsNotSure,
+                    tried: Vec::new(),
                 }))
             });
         }
         match loads.done(!host.goes_on_beside()) {
             None => {}
-            Some(Ok(Ok(next))) => {
+            Some(Ok(Ok(mut next))) => {
+                // With one processor nothing goes on beside the others, and with a microphone only its own ticks say what they
+                // hear.
+                let has_one = by.on_the_cpu().threads < 2;
+                let hears = next.version.microphones().next().is_some();
+                if host.waits_for_no_tick() && !has_one && !hears {
+                    next.tries = Tries::NotYet(0);
+                }
                 host.loads(&next.sources);
                 waiting = Some(next);
             }
@@ -936,9 +1088,10 @@ fn plays<'s, 'e, 'v: 's, 'l: 's>(
         k += 1;
     }
     // What goes on beside the others has begun before the end, and with it what it saves.
-    let whom = (&mut *host, &mut kept, &mut watch);
+    let whom = (&mut *host, &mut kept, &mut watch, &mut held);
     let times = [begins, Clock::SHOW.time(done)];
     let _ = session.takes_all_back(&version, (&mut apart, &mut by), (from, times), whom)?;
+    held.leaves(false, host);
     if host.keeps_snapshots() && done > from {
         leaves.ends(host, (&mut session, &version), &kept, done);
     }
@@ -999,11 +1152,11 @@ fn second_of(time: i128) -> u64 {
 
 /// What comes in with a tick in the order in which it is judged: a file can show times that the zone of the wall clock
 /// makes points of, so that the line that says how this stands goes ahead of what has been loaded.
-fn with_loaded(loaded: Vec<Incoming>, come: Vec<Incoming>) -> Vec<Incoming> {
+pub(super) fn with_loaded(loaded: &[Incoming], come: Vec<Incoming>) -> Vec<Incoming> {
     let (clock, come): (Vec<_>, Vec<_>) = come
         .into_iter()
         .partition(|of| matches!(of, Incoming::Clock(_)));
-    [clock, loaded, come].concat()
+    [&clock, loaded, &come].concat()
 }
 
 /// Tells the host what became of what has come in with this tick of `show`.
@@ -1084,6 +1237,35 @@ impl Session {
         }
     }
 
+    /// How it would go on with this version now, for the trial of that; none where it would not. What an island holds of which
+    /// a tick still computes nobody knows, so that has none.
+    fn trial<'v: 's, 's>(
+        &self,
+        version: &Version<'v>,
+        new: &mut Waiting<'v>,
+        (kept, takes): (&Kept, Takes<'s>),
+    ) -> Option<Trial<'s>> {
+        let swapped = self.swapped([version, &new.version], new.confirm, &mut new.ahead);
+        let mut session = swapped.ok().flatten()?;
+        if (session.post).shows_another_size(&new.version.scoped.outside) {
+            return None;
+        }
+        let store = &mut session.post.store;
+        kept.fills(store, &new.version).ok()?;
+        let is_away = |name: &str| {
+            let mut islands = self.running.iter();
+            islands.any(|of| of.name == name && of.away.is_some())
+        };
+        session.running.retain(|of| !is_away(&of.name));
+        Some(Trial {
+            session,
+            version: Arc::clone(&new.version),
+            clock: new.clock.clone(),
+            loaded: new.loaded.clone().unwrap_or_default(),
+            takes,
+        })
+    }
+
     /// The program stops here for this reason. What goes on beside the others has begun before that and nobody has seen what
     /// it sends, so a rehearsal is told of that, too, before it comes to where it stops.
     fn stops<'s>(
@@ -1096,7 +1278,7 @@ impl Session {
         let stopped = version.stopped(reason);
         while self.is_any_away() {
             // Where one more stops, that is not the first one.
-            let _ = self.welcomes(version, apart, &mut Given::default(), true, by);
+            let _ = self.welcomes(version, apart, &mut Given::default(), None, by);
         }
         self.tells_how_long(from, host);
         // Whoever has pressed it for the tick of `show` before which that is, is not left with the last picture either.
@@ -1137,7 +1319,7 @@ impl Session {
     }
 
     /// Judges what has come in for this tick of `show` and lets the island take it.
-    fn takes_in(
+    pub(super) fn takes_in(
         &mut self,
         version: &Version<'_>,
         k: u64,
@@ -1686,7 +1868,7 @@ impl Session {
     }
 
     /// Computes all these ticks, and gives those of `main` and what they all send to devices.
-    fn computed<'s>(
+    pub(super) fn computed<'s>(
         &mut self,
         version: &Version<'_>,
         until: Until,
@@ -1694,20 +1876,29 @@ impl Session {
         mut together: Option<Around<'_, 's, '_>>,
     ) -> Result<Given, Halts> {
         let mut given = Given::to_go_out();
+        let (Until::Due(end) | Until::Begins(end)) = until;
         loop {
             let apart = together.as_mut().and_then(|around| around.apart.as_mut());
             if let Some(apart) = apart
-                && let Err(reason) = self.welcomes(version, apart, &mut given, false, by)
+                && let Err(reason) = self.welcomes(version, apart, &mut given, Some(end), by)
             {
                 return Err(Halts::new(reason, given));
             }
             let next = match until {
-                Until::Due(end) => self.next_before(Some(end)),
-                Until::Begins(end) => self.next_before(None).filter(|of| of.begins < end),
+                Until::Due(_) => self.next_before(Some(end)),
+                Until::Begins(_) => self.next_before(None).filter(|of| of.begins < end),
             };
             let Some(now) = next else {
                 return Ok(given);
             };
+            if let Some(around) = together.as_mut()
+                && let (Some(apart), Some(tries)) = (&mut around.apart, &mut around.tries)
+                && self.could_let_main_go(now)
+                && let Some(trial) = tries(self)
+            {
+                self.has_main_go();
+                apart.tries(trial);
+            }
             let together = together.as_mut().map(|around| Together {
                 hands: around.hands,
                 version: Lent::Shared(Arc::clone(around.version)),
@@ -1728,19 +1919,19 @@ impl Session {
         version: &Version<'_>,
         (apart, by): (&mut Apart<'s, '_>, &mut By<'s>),
         (from, times): (u64, [i128; 2]),
-        (host, kept, watch): (&mut (dyn Host + '_), &mut Kept, &mut Watch),
+        (host, kept, watch, held): (&mut (dyn Host + '_), &mut Kept, &mut Watch, &mut GoesOut),
     ) -> Result<ControlFlow<()>, Stopped> {
         if !self.is_any_away() {
             return Ok(ControlFlow::Continue(()));
         }
         let mut given = Given::to_go_out();
         while self.is_any_away() {
-            if let Err(reason) = self.welcomes(version, apart, &mut given, true, by) {
+            if let Err(reason) = self.welcomes(version, apart, &mut given, None, by) {
                 let halts = Halts::new(reason, given);
                 return Err(self.stops(version, (apart, by), halts, (from, times[0], host)));
             }
         }
-        Ok(self.tells_between(version, given, (from, times), (host, kept, watch)))
+        Ok(self.tells_between(version, given, (from, times), (host, kept, watch, held)))
     }
 
     /// Gives the host these ticks of `main`, in a run that has begun at this time.
@@ -1758,14 +1949,14 @@ impl Session {
         ticks.try_for_each(|of| gives(of, begins, host))
     }
 
-    /// Tells what ticks have given, sent and saved that no tick of `show` waits for, before the second of these times in a run
-    /// that has begun at the first one, with this tick of `show`.
+    /// Tells what ticks have given and saved that no tick of `show` waits for, before the second of these times in a run that
+    /// has begun at the first one, with this tick of `show`. What they have sent is held, to go out with what comes behind it.
     fn tells_between(
         &mut self,
         version: &Version<'_>,
         mut given: Given,
         (from, [begins, at]): (u64, [i128; 2]),
-        (host, kept, watch): (&mut (dyn Host + '_), &mut Kept, &mut Watch),
+        (host, kept, watch, held): (&mut (dyn Host + '_), &mut Kept, &mut Watch, &mut GoesOut),
     ) -> ControlFlow<()> {
         self.tells_how_long(from, host);
         let files = kept.takes(&version.scoped.outside.stored, &mut self.post.store);
@@ -1777,11 +1968,7 @@ impl Session {
         let goes_on = self.gives(version, given, begins, host);
         self.tells_of_media(version, from, host);
         self.took(version, &mut out, watch);
-        let out = version.goes_out(out, begins, at);
-        if !out.sent.is_empty() {
-            host.stands(false);
-        }
-        out.tell(host);
+        held.joins(version.goes_out(out, begins, at));
         goes_on
     }
 }
