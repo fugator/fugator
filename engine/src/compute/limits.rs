@@ -45,6 +45,14 @@ pub(super) struct Aside {
     elements: usize,
 }
 
+/// What counted before something that is computed only for a look.
+pub(super) struct ForALook {
+    before: Aside,
+    instances: usize,
+    places: usize,
+    texels: usize,
+}
+
 impl Walk<'_, '_, '_> {
     /// From now on nothing counts, until [`Walk::counts_again`].
     pub(super) fn counts_not(&mut self) -> Aside {
@@ -70,5 +78,37 @@ impl Walk<'_, '_, '_> {
             ..limits
         };
         self.elements = elements;
+    }
+
+    /// What is computed from now on is there only for whoever looks into the program, and counts not, until
+    /// [`Walk::ends_for_a_look`].
+    pub(super) fn begins_for_a_look(&mut self) -> ForALook {
+        ForALook {
+            before: self.counts_not(),
+            instances: self.frames.len(),
+            places: self.places,
+            // What has no limit of its own here begins anew: it was computed in one tick before.
+            texels: self.texels.replace(0),
+        }
+    }
+
+    /// As much is left as before. What came since then may still be there, so the limits lie higher by that.
+    pub(super) fn ends_for_a_look(&mut self, of: ForALook) {
+        let since = |now: usize, before: usize| now.saturating_sub(before);
+        let Limits {
+            steps,
+            parts,
+            elements,
+            instances,
+            places,
+        } = of.before.limits;
+        self.most = Limits {
+            steps: steps.saturating_add(self.steps - of.before.steps),
+            parts: parts.saturating_add(self.parts - of.before.parts),
+            elements: elements.saturating_add(since(self.elements, of.before.elements)),
+            instances: instances.saturating_add(since(self.frames.len(), of.instances)),
+            places: places.saturating_add(since(self.places, of.places)),
+        };
+        self.texels.set(of.texels);
     }
 }

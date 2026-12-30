@@ -3,7 +3,8 @@
     python engine/package/pack.py OUT [--target x86_64-pc-windows-msvc]
 
 writes OUT/Fugator/ and OUT/Fugator-windows-x64.zip; OUT must not hold them yet. In it lie the window, the commands,
-programs to open, a text on how to start it, and the licences of all that others wrote and that is in the programs.
+programs to open, the nodes that come with Fugator as files of Fuga, a folder for one's own, the sentences with which the
+window explains, a text on how to start it, and the licences of all that others wrote and that is in the programs.
 Python 3.11 or newer, standard library only. It runs where Cargo can build for the target.
 """
 import argparse
@@ -31,6 +32,8 @@ LICENCE = re.compile(r'(un)?licen[cs]e|copying|copyright|notice', re.I)
 # allow Apache-2.0, whose text names nobody, and what more has to stand beside a program lies in licences/<name>.txt.
 BARE = {'accesskit', 'dasp_sample', 'ecolor', 'egui', 'egui-winit', 'egui_tiles', 'emath', 'epaint',
         'nokhwa-bindings-linux', 'nokhwa-bindings-macos', 'nokhwa-bindings-windows', 'nokhwa-core', 'profiling', 'spirv'}
+# The crates that carry no text of their licence either, but whose repository has it: that text lies in licences/<name>.txt.
+ELSEWHERE = {'ufbx'}
 APACHE = re.compile(r'Apache License\s+Version 2\.0, January 2004.*END OF TERMS AND CONDITIONS', re.S)
 
 
@@ -50,7 +53,10 @@ def main():
         built = build(ENGINE / workspace, program, args.target, commit)
         shutil.copyfile(built, folder / f'{name}.exe')
         crates |= crates_of(ENGINE / workspace, args.target)
-    shutil.copytree(HERE / 'beispiele', folder / 'beispiele')
+    for name in ('beispiele', 'beispiele-nodes', 'nodes', 'my-nodes'):
+        shutil.copytree(HERE / name, folder / name)
+    # What the window explains is in the program, too. These copies go before that, so that one can change a sentence.
+    shutil.copytree(ENGINE.parent / 'docs' / 'texts', folder / 'texte')
     text = (HERE / 'LIESMICH.txt').read_text(encoding='utf-8').replace('COMMIT', commit)
     (folder / 'LIESMICH.txt').write_text(text, encoding='utf-8', newline='\r\n')
     (folder / 'LIZENZEN.txt').write_text(licences(crates, args.target), encoding='utf-8', newline='\r\n')
@@ -64,7 +70,7 @@ def state():
     """The commit it is built from, with its day; a + where something was changed since."""
     def git(*what):
         return subprocess.run(['git', *what], cwd=ENGINE, check=True, capture_output=True, text=True).stdout.strip()
-    changed = '+' if git('status', '--porcelain', '--untracked-files=no', '.') else ''
+    changed = '+' if git('status', '--porcelain', '--untracked-files=no', '.', '../docs/texts') else ''
     return git('log', '-1', '--format=%h') + changed + git('log', '-1', '--format=, %cs')
 
 
@@ -109,7 +115,7 @@ def licences(crates, target):
                        if file.is_file() and LICENCE.match(file.name) and 'GPL' not in file.name)
         for file in files:
             holds(file.read_text(encoding='utf-8'), f'{name} {version}')
-        if not files:
+        if not files and name not in ELSEWHERE:
             if name not in BARE or 'Apache-2.0' not in (crate['license'] or '').split(' OR '):
                 sys.exit(f'{name} {version} ({crate["license"]}) carries no licence; read it, then see BARE')
             apache.append(f'{name} {version}')

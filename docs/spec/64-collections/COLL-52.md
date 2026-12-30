@@ -37,9 +37,8 @@ Eine Zahl neben einem Vektor nähme `+` zu jeder Komponente ([[LIB-33]]), aber e
 
 Weiß der Prüfer von den Elementen nicht, welchen Typ sie haben, sagt nichts, welche Null es ist, und das Modell hält an (Kasten `signatures` in [[20-expressions]]):
 
-```fuga clean open=signatures
-(Pen stift)
-(sum (port stift pen))
+```fuga clean open=signatures unfinished=1
+(sum (for-each [x (take [1] 0)] _))
 ```
 
 ## Modell

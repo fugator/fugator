@@ -1,0 +1,32 @@
+; Zeigt sim.near: Punkte ziehen umher, und je mehr Nachbarn einer hat, desto größer und heller leuchtet er
+(use sim.near sim.view)
+(Control weite  :default 0.25 :range [0.05 0.4])
+(Control tempo  :default 0.15 :range [0.0 1.0] :slew 0.3)
+(Control farbe  :default 0.55 :range [0.0 1.0] :slew 0.3)
+
+(let [n      1200
+      phase  (+ (prev phase 0.0) (* (control tempo) (seconds tick-dt)))
+      weite  (control weite)
+      ; jeder Punkt kreist auf einer eigenen Bahn
+      orte   (generate (pixels 256 (rows n))
+               (fn [p]
+                 (let [i (number p.px)
+                       a (unit-circle (+ (hash-float i 1) (* phase (- (hash-float i 2) 0.5))))
+                       b (unit-circle (+ (hash-float i 3) (* phase (- (hash-float i 4) 0.5))))]
+                   (vec3 (* 1.5 (- (+ a.x (* 0.4 b.x)) (* 0.2 a.y))) (* 0.6 (+ b.y (* 0.6 a.y))) 0.0))))
+      nah    (near orte n weite)
+      ; wie viele Nachbarn jeder hat: alle liegen in der Ebene z = 0, also genügen die ersten 9 Fächer
+      zahl   (generate (pixels 256 (rows n))
+               (fn [p]
+                 (let [q (texel orte p.px)]
+                   (iterate 0.0 9
+                     (fn [summe i]
+                       (let [fach (cell-near nah q i) erster (bucket-start nah fach)]
+                         (iterate summe 32
+                           (fn [summe k]
+                             (let [j (in-bucket nah fach (+ erster k))]
+                               (if (or (< j 0) (> (distance q (texel orte (place j))) weite)) summe (+ summe 1.0)))))))))))
+      groesse (generate (pixels 256 (rows n)) (fn [p] (+ 0.004 (* 0.0005 (min 40.0 (texel zahl p.px))))))
+      licht   (generate (pixels 256 (rows n))
+                (fn [p] (* (min 1.0 (* 0.03 (texel zahl p.px))) (shift-hue (rgb 1.0 0.2 0.1) (+ (control farbe) (* 0.006 (texel zahl p.px)))))))]
+  (sparks orte groesse licht n (front) 0.024))

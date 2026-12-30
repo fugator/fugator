@@ -8,6 +8,7 @@ use std::sync::{Mutex, PoisonError};
 use super::bound::Certain;
 use super::edge::Polygon;
 use super::letters::{Letters, Seen};
+use super::rows::ByRows;
 use super::stroke::{Passed, Stroke};
 use super::triangle::{Plane, Triangle};
 use super::tube::Tube;
@@ -140,6 +141,8 @@ pub(crate) struct Band {
     /// How many columns the target has.
     pub(crate) width: usize,
     pub(crate) rows: Range<usize>,
+    /// The columns that strokes cover; elsewhere nothing changes, if these are not all.
+    pub(crate) columns: Range<usize>,
     /// The probes that some field or the depth uses, a bit for each.
     pub(crate) wanted: u32,
     /// The depths so far, where the target has some.
@@ -157,11 +160,35 @@ pub(crate) struct Band {
 /// So many texels wait for their values before these are computed.
 const HITS: usize = 1 << 16;
 
+/// How many texels are painted at once, as far as a row has not more: each has seventeen probes.
+const IN_A_BAND: usize = 1 << 14;
+
+/// How many rows of so many texels are painted at once.
+pub(crate) fn rows_of_a_band(width: usize) -> usize {
+    (IN_A_BAND / width).max(1)
+}
+
+/// How much work it is to cover a target by the signs of a text, each in the bands that it reaches, in steps of the engine.
+pub(crate) fn work_of_the_signs(rays: &Rays, text: &Letters, wanted: u32) -> usize {
+    let at_once = rows_of_a_band(rays.width);
+    let signs = text.seen.iter().map(|seen| {
+        let [_, rows] = seen.reach(rays);
+        let bands = rows.start / at_once..rows.end.div_ceil(at_once);
+        let work = bands.map(|band| {
+            let rows = band * at_once..rays.height.min((band + 1) * at_once);
+            Band::new(rays.width, rows, wanted, None).work_of_a_sign(rays, seen)
+        });
+        work.fold(0, usize::saturating_add)
+    });
+    signs.fold(0, usize::saturating_add)
+}
+
 /// Lets the next shapes cover those of these bands whose hits do not wait yet, on so many threads: a band has nothing to do
-/// with another. None makes more steps than are left by more than one shape.
+/// with another. None makes more steps than are left by more than one shape. Where it is known which shapes reach which rows,
+/// a band looks at no other one.
 pub(crate) fn cover(
     bands: Vec<&mut Band>,
-    (rays, shapes): (&Rays, &[Shape]),
+    (rays, shapes, by_rows): (&Rays, &[Shape], Option<&ByRows>),
     left: usize,
     threads: usize,
 ) {
@@ -175,7 +202,7 @@ pub(crate) fn cover(
     };
     let work = || {
         while let Some(band) = next() {
-            band.go_on(rays, shapes, left);
+            band.go_on(rays, shapes, by_rows, left);
         }
     };
     if threads < 2 {
@@ -201,6 +228,7 @@ impl Band {
         Band {
             width,
             rows,
+            columns: 0..width,
             wanted,
             depths,
             shapes: 0,
@@ -211,12 +239,26 @@ impl Band {
     }
 
     /// Lets the next shapes cover it until enough texels wait for their values.
-    fn go_on(&mut self, rays: &Rays, shapes: &[Shape], left: usize) {
+    fn go_on(&mut self, rays: &Rays, shapes: &[Shape], by_rows: Option<&ByRows>, left: usize) {
         if self.covered.is_some() {
             return;
         }
+        let those = by_rows.and_then(|of| of.of_the_band(&self.rows));
+        let mut those = those.map(|those| {
+            let first = those.partition_point(|&number| (number as usize) < self.shapes);
+            those[first..].iter()
+        });
         let mut steps: usize = 0;
         while self.shapes < shapes.len() && self.hits.len() < HITS && steps <= left {
+            if let Some(those) = &mut those {
+                // Each that reaches nothing here counts as one step.
+                let next = those.next().map_or(shapes.len(), |&number| number as usize);
+                steps = steps.saturating_add(next - self.shapes);
+                self.shapes = next;
+                if next == shapes.len() {
+                    break;
+                }
+            }
             let shape = &shapes[self.shapes];
             steps = steps.saturating_add(self.work(rays, shape));
             if steps <= left {
@@ -292,25 +334,8 @@ impl Band {
     }
 
     fn cover_by_letters(&mut self, rays: &Rays, shape: u32, letters: &Letters) {
-        let [across, down] = self.reached(rays, letters);
-        let mut there = vec![0; across.len() * down.len()];
-        for seen in &letters.seen {
-            let seen = match seen {
-                Seen::Box(seen) => seen,
-                Seen::Picture(seen) => {
-                    seen.cover(rays, [&across, &down], self.wanted, &mut there);
-                    continue;
-                }
-            };
-            let [columns, rows] = seen.reach(rays);
-            for row in shared(&rows, &down) {
-                for column in columns.clone() {
-                    let place = (row - down.start) * across.len() + column - across.start;
-                    let probes = &mut there[place];
-                    *probes |= covered(seen, rays, [column, row], self.wanted & !*probes);
-                }
-            }
-        }
+        let [across, down] = letters.reach(rays, &self.rows);
+        let there = letters.cover(rays, [&across, &down], self.wanted);
         for (place, probes) in there.into_iter().enumerate().filter(|(_, of)| *of != 0) {
             let texel = [
                 across.start + place % across.len(),
@@ -320,24 +345,14 @@ impl Band {
         }
     }
 
-    /// The columns and the rows of the band in which all signs of a text lie.
-    fn reached(&self, rays: &Rays, letters: &Letters) -> [Range<usize>; 2] {
-        let here = letters.seen.iter().map(|seen| {
-            let [columns, rows] = seen.reach(rays);
-            [columns, shared(&rows, &self.rows)]
-        });
-        let here = here.filter(|sides| sides.iter().all(|side| !side.is_empty()));
-        let both = |a: Range<usize>, b: Range<usize>| a.start.min(b.start)..a.end.max(b.end);
-        let all = here.reduce(|[a, b], [c, d]| [both(a, c), both(b, d)]);
-        all.unwrap_or([0..0, 0..0])
-    }
-
     fn cover_by_strokes(&mut self, rays: &Rays, shape: u32, strokes: &[Stroke]) {
         let parts = strokes.iter().zip(0u32..);
         let tubes =
             parts.flat_map(|(stroke, part)| stroke.tubes.iter().map(move |tube| (part, tube)));
+        let within = self.columns.clone();
+        let columns_of = |tube: &Tube| shared(&tube.columns(), &within);
         let reach = |tube: &Tube| !shared(&tube.rows(), &self.rows).is_empty();
-        let in_band = tubes.filter(|(_, tube)| reach(tube) && !tube.columns().is_empty());
+        let in_band = tubes.filter(|(_, tube)| reach(tube) && !columns_of(tube).is_empty());
         let in_band: Vec<(u32, &Tube)> = in_band.collect();
         let mut found: Vec<(u32, u32)> = Vec::new();
         for row in self.rows.clone() {
@@ -346,21 +361,20 @@ impl Band {
                 .filter(|(_, tube)| tube.rows().contains(&row));
             let in_row: Vec<(u32, &Tube)> = in_row.copied().collect();
             let mut next: Vec<usize> = (0..in_row.len()).collect();
-            next.sort_by_key(|&tube| in_row[tube].1.columns().start);
+            let columns = |tube: usize| columns_of(in_row[tube].1);
+            next.sort_by_key(|&tube| columns(tube).start);
             let mut next = next.into_iter().peekable();
             // The tubes that a ray through this column can meet, in their order.
             let mut here: Vec<usize> = Vec::new();
             let mut near: Vec<(u32, &Tube)> = Vec::new();
             let mut column = 0;
             loop {
-                here.retain(|&tube| column < in_row[tube].1.columns().end);
+                here.retain(|&tube| column < columns(tube).end);
                 if here.is_empty() {
                     let Some(&tube) = next.peek() else { break };
-                    column = column.max(in_row[tube].1.columns().start);
+                    column = column.max(columns(tube).start);
                 }
-                while let Some(tube) =
-                    next.next_if(|&tube| in_row[tube].1.columns().start <= column)
-                {
+                while let Some(tube) = next.next_if(|&tube| columns(tube).start <= column) {
                     here.insert(here.partition_point(|&other| other < tube), tube);
                 }
                 near.clear();
@@ -394,7 +408,7 @@ impl Band {
     ) {
         let view = &rays.view;
         let middle = rays.ray(texel, MIDDLE);
-        tubes.retain(|(_, tube)| tube.certain(view, middle) != Some(Certain::Outside));
+        tubes.retain(|(_, tube)| tube.certain(middle) != Some(Certain::Outside));
         for probe in each(self.wanted) {
             let ray = rays.ray(texel, probe as usize);
             let (mut last, mut least) = (None, f32::INFINITY);
@@ -417,38 +431,48 @@ impl Band {
     /// that it can reach ask for.
     fn work(&self, rays: &Rays, shape: &Shape) -> usize {
         let probes = self.wanted.count_ones() as usize;
-        let of_a_polygon = |seen: &Polygon| {
-            let [columns, rows] = seen.reach(rays);
-            let (columns, rows) = (columns.len(), shared(&rows, &self.rows).len());
-            let each_probe = if self.depths.is_some() {
-                columns * rows
-            } else {
-                2 * (columns + rows)
-            };
-            1 + 2 * columns * rows + STEPS_OF_AN_EDGE * probes * each_probe
-        };
         match shape {
-            Shape::Triangle(triangle) => of_a_polygon(&triangle.seen),
+            Shape::Triangle(triangle) => self.work_of_a_polygon(rays, &triangle.seen),
             Shape::Letters(letters) => {
-                let [across, down] = self.reached(rays, letters);
+                let [across, down] = letters.reach(rays, &self.rows);
                 let texels = 1 + across.len() * down.len();
-                let work = letters.seen.iter().map(|seen| match seen {
-                    Seen::Box(seen) => of_a_polygon(seen),
-                    Seen::Picture(seen) => {
-                        let [columns, rows] = seen.reach(rays);
-                        let rows = shared(&rows, &self.rows).len();
-                        1 + 2 * columns.len() * rows + STEPS_OF_AN_EDGE * seen.passes(rays, rows)
-                    }
-                });
+                let work = letters
+                    .seen
+                    .iter()
+                    .map(|seen| self.work_of_a_sign(rays, seen));
                 work.fold(texels, usize::saturating_add)
             }
             Shape::Strokes(strokes) => {
                 let tubes = strokes.iter().flat_map(|stroke| &stroke.tubes);
                 let work = tubes.map(|tube| {
                     let rows = shared(&tube.rows(), &self.rows).len();
-                    self.rows.len() + STEPS_OF_A_TUBE * probes * rows * tube.columns().len()
+                    let columns = shared(&tube.columns(), &self.columns).len();
+                    self.rows.len() + STEPS_OF_A_TUBE * probes * rows * columns
                 });
                 work.fold(1, usize::saturating_add)
+            }
+        }
+    }
+
+    fn work_of_a_polygon(&self, rays: &Rays, seen: &Polygon) -> usize {
+        let probes = self.wanted.count_ones() as usize;
+        let [columns, rows] = seen.reach(rays);
+        let (columns, rows) = (columns.len(), shared(&rows, &self.rows).len());
+        let each_probe = if self.depths.is_some() {
+            columns * rows
+        } else {
+            2 * (columns + rows)
+        };
+        1 + 2 * columns * rows + STEPS_OF_AN_EDGE * probes * each_probe
+    }
+
+    fn work_of_a_sign(&self, rays: &Rays, seen: &Seen) -> usize {
+        match seen {
+            Seen::Box(seen) => self.work_of_a_polygon(rays, seen),
+            Seen::Picture(seen) => {
+                let [columns, rows] = seen.reach(rays);
+                let rows = shared(&rows, &self.rows).len();
+                1 + 2 * columns.len() * rows + STEPS_OF_AN_EDGE * seen.passes(rays, rows)
             }
         }
     }
@@ -479,7 +503,7 @@ impl Band {
 }
 
 /// Which of these probes of a texel lie on what is seen of a shape.
-fn covered(seen: &Polygon, rays: &Rays, texel: [usize; 2], probes: u32) -> u32 {
+pub(super) fn covered(seen: &Polygon, rays: &Rays, texel: [usize; 2], probes: u32) -> u32 {
     match seen.covers_all(rays.texel(texel)) {
         Some(true) => probes,
         Some(false) => 0,
@@ -505,7 +529,7 @@ fn last_parts(
         at_the_edge.clear();
         let mut met = 0;
         for (_, tube) in part {
-            match tube.certain(view, middle) {
+            match tube.certain(middle) {
                 Some(Certain::Outside) => {}
                 Some(Certain::Inside) => {
                     met = open;
@@ -588,10 +612,12 @@ impl Blend {
         value: &[f32],
         through: Option<f32>,
     ) {
+        // All sixteen at once take less time than one after the other.
+        let is_hit: [bool; MIDDLE] = std::array::from_fn(|probe| probes >> probe & 1 == 1);
         for (onto, &value) in onto.iter_mut().zip(value) {
-            for probe in each(probes & MANY) {
-                let onto = &mut onto[probe as usize];
-                *onto = self.mixed(*onto, value, through);
+            for (onto, is_hit) in onto.iter_mut().zip(is_hit) {
+                let mixed = self.mixed(*onto, value, through);
+                *onto = if is_hit { mixed } else { *onto };
             }
         }
     }
@@ -805,7 +831,7 @@ mod tests {
             let tube = &stroke.tubes[0];
             for texel in (0..rays.width * rays.height).map(|n| [n % rays.width, n / rays.width]) {
                 let meets = |probe| tube.meets(&rays.view, rays.ray(texel, probe));
-                let certain = tube.certain(&rays.view, rays.ray(texel, MIDDLE));
+                let certain = tube.certain(rays.ray(texel, MIDDLE));
                 let is_in = tube.columns().contains(&texel[0]) && tube.rows().contains(&texel[1]);
                 match certain {
                     Some(Certain::Outside) => {
@@ -858,7 +884,7 @@ mod tests {
                 let mut bands: Vec<Band> = bands.collect();
                 cover(
                     bands.iter_mut().collect(),
-                    (&rays, &shapes),
+                    (&rays, &shapes, None),
                     usize::MAX,
                     threads,
                 );
@@ -874,8 +900,67 @@ mod tests {
         let rays = Rays::new(View::CANVAS, 300, 40);
         let shapes = [Shape::Strokes(vec![chance.stroke(&rays)])];
         let mut band = Band::new(300, 0..40, MANY, None);
-        cover(vec![&mut band], (&rays, &shapes), 0, 1);
+        cover(vec![&mut band], (&rays, &shapes, None), 0, 1);
         assert!(band.shapes == 0 && band.covered.is_some_and(|steps| steps > 0));
+    }
+
+    /// DRAW-41, DRAW-47: a band that looks only at the triangles that reach its rows gets what it gets from all of them, also
+    /// where it goes on in a later round.
+    #[test]
+    fn a_band_needs_only_the_triangles_that_reach_it() {
+        let mut chance = Chance(31);
+        let (width, height) = (400, 400);
+        let rows = rows_of_a_band(width);
+        for round in 0..12 {
+            let rays = Rays::new(View::CANVAS, width, height);
+            // In some rounds more than what a band covers at once, and in each some that lie behind others.
+            let size = [0.02, 0.3, 0.6][round % 3];
+            let mut triangle = || {
+                let at = chance.place(1.2);
+                let corners = [(); 3].map(|()| {
+                    let beside = chance.place(size);
+                    std::array::from_fn(|n| at[n] + beside[n])
+                });
+                Shape::Triangle(Triangle::new(corners, &rays))
+            };
+            let shapes: Vec<Shape> = (0..[5000, 600, 200][round % 3])
+                .map(|_| triangle())
+                .collect();
+            let by_rows = ByRows::of(&shapes, &rays, 1 + round % 4);
+            let by_rows = by_rows.expect("they are many, and small");
+            for start in (0..height).step_by(rows) {
+                let rows = start..height.min(start + rows);
+                let depths = || Depths::new(Row::all(f32::INFINITY, width * rows.len()));
+                let band = || {
+                    let depths = (round % 2 == 0).then(depths);
+                    Band::new(width, rows.clone(), MANY | ONE, depths)
+                };
+                let (mut one, mut other) = (band(), band());
+                while one.shapes < shapes.len() {
+                    cover(vec![&mut one], (&rays, &shapes, None), usize::MAX, 1);
+                    cover(
+                        vec![&mut other],
+                        (&rays, &shapes, Some(&by_rows)),
+                        usize::MAX,
+                        1,
+                    );
+                    let hits = [&mut one, &mut other].map(Band::take_hits);
+                    assert_eq!(hits[0], hits[1]);
+                    assert_eq!(one.shapes, other.shapes);
+                }
+                assert_eq!(
+                    one.depths.map(Depths::least),
+                    other.depths.map(Depths::least)
+                );
+            }
+        }
+        // Such rows are of two bands, and nobody knows which triangles reach them.
+        let rays = Rays::new(View::CANVAS, width, height);
+        let small = |n: usize| [0.0, 0.1, 0.2].map(|x| [x, 0.01 * n as f32 - x * x, 0.0]);
+        let shapes = (0..200).map(|n| Shape::Triangle(Triangle::new(small(n), &rays)));
+        let by_rows = ByRows::of(&shapes.collect::<Vec<_>>(), &rays, 1).expect("they are small");
+        assert!(by_rows.of_the_band(&(rows - 1..rows + 1)).is_none());
+        assert!(by_rows.of_the_band(&(rows..rows + 1)).is_some());
     }
 
     /// How many strokes a test tries.

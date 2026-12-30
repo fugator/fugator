@@ -138,18 +138,30 @@ impl Region {
                     if turns == 0 {
                         continue;
                     }
-                    let mut column = pass.1 as usize;
-                    while column < end {
-                        let texel = column / each;
-                        let last = end.min((texel + 1) * each);
-                        let of_the_row =
-                            (1 << (last - texel * each)) - (1 << (column - texel * each));
-                        let covered = match is_middle {
-                            true => ONE,
-                            false => of_the_row << (probe * each),
-                        };
-                        there[texel - across.start] |= covered & wanted;
-                        column = last;
+                    let begin = pass.1 as usize;
+                    if begin == end {
+                        continue;
+                    }
+                    // Of the first texel and of the last one maybe only some of its columns, of those between them all.
+                    let some = |columns: Range<usize>| match is_middle {
+                        true => ONE & wanted,
+                        false => {
+                            let of_the_row = (1 << columns.end) - (1 << columns.start);
+                            (of_the_row << (probe * each)) & wanted
+                        }
+                    };
+                    let [first, last] = [begin, end].map(|column| column / each - across.start);
+                    let [from, to] = [begin % each, end % each];
+                    if first == last {
+                        there[first] |= some(from..to);
+                        continue;
+                    }
+                    there[first] |= some(from..each);
+                    let whole = some(0..each);
+                    let between = &mut there[first + 1..last];
+                    between.iter_mut().for_each(|probes| *probes |= whole);
+                    if to > 0 {
+                        there[last] |= some(0..to);
                     }
                 }
             }

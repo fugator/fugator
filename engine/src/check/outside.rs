@@ -150,7 +150,7 @@ impl Checker<'_, '_> {
             self.walk_these([bound]);
             self.expect(of, self.typ(bound), bound, MISFIT);
         }
-        self.meet_since(before.names);
+        self.meet_since(before.names, control.node);
         if self.types.has_function(of) {
             self.leave_open_at(control.node, SIGNATURES);
             return ANY;
@@ -234,7 +234,7 @@ impl Checker<'_, '_> {
             }
             _ if of.is_double => return true,
             (_, Owner::Show) if of.events => self.events_of(UNIT), // SRC-22
-            (_, Owner::Show) => match self.control_of(output).and_then(|k| self.controls[k]) {
+            (_, Owner::Show) => match self.type_of_the_control(output) {
                 Some(of) => of,
                 None => return true,
             },
@@ -454,14 +454,38 @@ impl Checker<'_, '_> {
     }
 
     /// `(merge a b)` gives any type, as what a reader reads of `main`: the model does not ask whether these are events
-    /// (box `signatures`). It says so once more with the type of the first one that it knows ([`Known::merged`]).
+    /// (box `signatures`). It says so once more with the one type that they all have ([`Known::merged`]).
     pub(super) fn merge(&mut self, node: usize, args: &[usize]) -> Type {
         let args: Vec<Type> = args.iter().map(|&arg| self.typ(arg)).collect();
-        let known = args.iter().find(|&&of| !self.types.has_any(of));
-        let says = known.or(args.first()).copied();
-        self.soon(Later::Merged { args, node });
-        let knows = self.known.as_ref().is_some_and(|known| known.merged);
-        says.filter(|_| knows).unwrap_or(ANY)
+        self.soon(Later::Merged {
+            args: args.clone(),
+            node,
+        });
+        match self.known.as_ref().is_some_and(|known| known.merged) {
+            true => self.of_one_type(&args, node),
+            false => ANY,
+        }
+    }
+
+    /// The type of the first of these, all of them being of one type, as with one signature. What the checker does not know
+    /// of one of them another may say, but it says nothing about the others.
+    fn of_one_type(&mut self, args: &[Type], node: usize) -> Type {
+        let line = self.line(node);
+        let mut fresh = Vec::new();
+        let args = args
+            .iter()
+            .map(|&of| self.types.opened(of, line, &mut fresh));
+        let args: Vec<Type> = args.collect();
+        self.at_end.extend(fresh.into_iter().map(Later::GivenUp));
+        let Some((&first, others)) = args.split_first() else {
+            return ANY;
+        };
+        for &other in others {
+            if !self.types.unify(first, other) {
+                self.give_up(&args);
+            }
+        }
+        first
     }
 
     /// Of arguments of two types only the signature of `merge` could say what it gives, which the model does not know.

@@ -4,6 +4,8 @@
 use std::ops::ControlFlow;
 use std::sync::Arc;
 
+use fugator::drawing::Drawing;
+use fugator::kernel::{Computed, Device, Given, Kernel, Outside, Refusal};
 use fugator::lettering::{Layout, Sign};
 use fugator::typeface::{Contour, Face, Faces, Joined, Measures, Outline, Part, Run, Typeface};
 use fugator::{Outcome, Program, Recording, Size, Texels, Value, run, run_each};
@@ -469,4 +471,43 @@ fn a_font_with_very_many_corners_ends_no_show() {
     assert!(smooth.iter().any(|&light| light > 0.0));
     let differ = rough.iter().zip(&smooth).map(|(a, b)| (a - b).abs());
     assert!(differ.fold(0.0, f32::max) < 0.2);
+}
+
+/// A device that is gone at the first drawing. It keeps whether the CPU would draw that fast.
+#[derive(Default)]
+struct Weighs(Option<bool>);
+
+impl Device for Weighs {
+    fn texels(&mut self, _: &Kernel, _: &[u32], _: Outside<'_>) -> Result<Given, Refusal> {
+        Err(Refusal::Lost(String::new()))
+    }
+
+    fn draw(&mut self, drawing: &Drawing<'_>) -> Result<Vec<Computed>, Refusal> {
+        self.0 = Some(drawing.is_light());
+        Err(Refusal::Lost(String::new()))
+    }
+}
+
+/// GPU-09: a text in the signs of a font is heavy, too, where there are many large ones. A texel that many of them cover has
+/// its colour only once.
+#[test]
+fn only_a_light_text_the_cpu_draws_for_a_device() {
+    let font = face(made(1));
+    for (signs, is_light) in [(1, true), (200, true), (2000, false)] {
+        // Each of them covers the whole picture.
+        let text = format!("(text \"{}\" :size 9.0 :line 0.0)", "a\\n".repeat(signs));
+        let program = Program {
+            text: &text,
+            size: Size::Of(1920, 1080),
+        };
+        let mut device = Weighs::default();
+        run_each(
+            &program,
+            &Faces::from(Some(font.clone())),
+            &Recording::ticks(1),
+            Some(&mut device),
+            &mut |_| ControlFlow::Continue(()),
+        );
+        assert_eq!(device.0, Some(is_light), "{signs}");
+    }
 }

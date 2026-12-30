@@ -9,12 +9,12 @@ use std::sync::Arc;
 use super::defop::Reading;
 use super::interface::Common;
 use super::names::circles;
-use super::{Context, Declared, Role, Scoped, Walk};
+use super::{Context, Declared, Dimensions, Geometry, Role, Scoped, Walk};
 use crate::check::LARGE_TYPES;
 use crate::civil::WEEKDAYS;
 use crate::column::{Names, Of};
 use crate::leaf::{self, Initial};
-use crate::library::{self, BuiltIn, Input, Spatial, Vector};
+use crate::library::{self, BuiltIn, Figured, Input, Spatial, Vector};
 use crate::module::{self, Modules};
 use crate::part::FAULT;
 use crate::read::Tree;
@@ -98,6 +98,11 @@ impl Scoped {
     /// The number of this type of the module `input`.
     pub(crate) fn input(&self, of: Input) -> usize {
         self.error + 1 + Spatial::ALL.len() + of as usize
+    }
+
+    /// The number of this record of a model file.
+    pub(crate) fn figured(&self, of: Figured) -> usize {
+        self.input(Input::ALL[0]) + Input::ALL.len() + of as usize
     }
 
     /// Finds out which types have `=`, once every `derive` is read: an enum where every part of
@@ -292,37 +297,11 @@ impl Tree<'_> {
 }
 
 /// How a type is written, with the definitions of all that it names, by which two versions of a program have the
-/// same one (SWAP-11, DEVICE-55).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Spelled {
-    /// As the model reads it, which tells the modules apart by their numbers in the block.
-    by_number: Spelling,
-    /// With the name of each module instead.
-    by_module: Arc<Spelling>,
-}
-
-/// The text of a type and those of the definitions.
+/// same one (SWAP-11, DEVICE-55). A module goes by its name, so that it means the same in every run.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Spelling {
     pub(crate) text: String,
     pub(crate) definitions: BTreeSet<String>,
-}
-
-impl Spelled {
-    /// Whether both are one type; the reason to stop where a module has another place in the block or another
-    /// name, so that the two readings say something else.
-    pub(crate) fn is(&self, other: &Spelled) -> Result<bool, &'static str> {
-        let is_same = self.by_number == other.by_number;
-        match is_same == (self.by_module == other.by_module) {
-            true => Ok(is_same),
-            false => Err(FAULT),
-        }
-    }
-
-    /// How it is written where a module goes by its name: that means the same in every run.
-    pub(crate) fn by_module(&self) -> &Arc<Spelling> {
-        &self.by_module
-    }
 }
 
 impl Scoped {
@@ -331,37 +310,35 @@ impl Scoped {
         &self,
         tree: &Tree<'_>,
         modules: &Modules,
-        text: String,
+        text: &str,
         named: &[usize],
-    ) -> Spelled {
+    ) -> Spelling {
+        self.spelled_as(tree, |word| modules.told(word), text, named)
+    }
+
+    /// The same with this for each name.
+    pub(crate) fn spelled_as(
+        &self,
+        tree: &Tree<'_>,
+        told: impl for<'w> Fn(&'w str) -> Cow<'w, str>,
+        text: &str,
+        named: &[usize],
+    ) -> Spelling {
         // A type variable is none of the names that a module defines.
-        fn told<'w>(modules: &Modules, word: &'w str) -> Cow<'w, str> {
-            match leaf::initial(word) {
-                Initial::Small => module::without_a_number(word),
-                _ => modules.told(word),
-            }
-        }
-        let (mut by_number, mut by_module) = (BTreeSet::new(), BTreeSet::new());
-        for node in self.definitions(tree, named) {
-            by_number.insert(tree.text(node));
-            by_module.insert(tree.text_as(node, |_, word| told(modules, word)));
-        }
+        let told = |word| match leaf::initial(word) {
+            Initial::Small => module::without_a_mark(word),
+            _ => told(word),
+        };
+        let definitions = self.definitions(tree, named).into_iter();
+        let definitions = definitions.map(|node| tree.text_as(node, |_, word| told(word)));
         let is_between = |c: char| "()[] ".contains(c);
         let words = text.split_inclusive(is_between).map(|part| {
             let word = part.trim_end_matches(is_between);
-            format!("{}{}", told(modules, word), &part[word.len()..])
+            format!("{}{}", told(word), &part[word.len()..])
         });
-        let by_module = Spelling {
+        Spelling {
             text: words.collect(),
-            definitions: by_module,
-        };
-        let by_number = Spelling {
-            text,
-            definitions: by_number,
-        };
-        Spelled {
-            by_number,
-            by_module: Arc::new(by_module),
+            definitions: definitions.collect(),
         }
     }
 
@@ -537,6 +514,39 @@ impl<'t, 'a> Walk<'t, 'a> {
             self.out
                 .types
                 .push(of_the_library(Arc::new(of.names()), parts));
+        }
+        for of in Figured::ALL {
+            let named = |of| Declared::Named(self.out.figured(of));
+            let list = |of| Declared::List(Arc::new(of));
+            let pose = || Declared::Named(self.out.spatial(Spatial::Pose));
+            let fields = match of {
+                Figured::Model => {
+                    let color = Arc::new(Declared::Vector(Vector::COLOR));
+                    vec![
+                        list(named(Figured::Joint)),
+                        list(named(Figured::Motion)),
+                        list(named(Figured::Part)),
+                        list(Declared::Raster(Dimensions::Two, color)),
+                    ]
+                }
+                Figured::Joint => vec![Declared::String, Declared::Int, pose()],
+                Figured::Motion => vec![Declared::String, Declared::Duration, list(list(pose()))],
+                Figured::Part => vec![
+                    Declared::Geometry(Geometry::Mesh, Arc::new(named(Figured::Corner))),
+                    list(pose()),
+                    Declared::Vector(Vector::COLOR),
+                    Declared::Int,
+                ],
+                Figured::Corner => {
+                    let mut fields = vec![Declared::Vector(Vector::VEC3); 2];
+                    fields.push(Declared::Vector(Vector::VEC2));
+                    fields.extend(vec![Declared::Int; 4]);
+                    fields.extend(vec![Declared::Float; 4]);
+                    fields
+                }
+            };
+            let of = of_the_library(Arc::new(of.names()), Parts::Record(fields));
+            self.out.types.push(of);
         }
         self.depth_of_types();
     }
@@ -757,6 +767,8 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// The number of the record of the library that has this name.
     pub(super) fn record_of_the_library(&self, name: &str) -> Option<usize> {
         let of_input = Input::record(name).map(|of| self.out.input(of));
+        let of_a_figure = || Figured::named(name).map(|of| self.out.figured(of));
+        let of_input = of_input.or_else(of_a_figure);
         of_input.or_else(|| Some(self.out.spatial(Spatial::named(name)?)))
     }
 

@@ -136,3 +136,71 @@ fn each_island_has_its_own_time() {
         assert_eq!(island(&zero), island("c"), "{clock}");
     }
 }
+
+/// The lines with this hint, with an operator `half` and what else the program needs in one line in front.
+fn hinted(code: &str, body: &str) -> Vec<u32> {
+    let text = format!(
+        "(Control tempo :default 1.0 :range [0 4]) (defop half [(x Float)] -> Float (/ x 2.0))\n{body}"
+    );
+    let Outcome::Values { findings, .. } = run(&Program::new(&text), &Recording::ticks(1)) else {
+        panic!("{text}");
+    };
+    let lines = findings.iter().filter(|of| of.code == code);
+    lines.map(|of| of.line).collect()
+}
+
+/// STATE-52, STATE-53: each wave over the seconds of the show has its hint, on whatever way they come to it, and over a time
+/// that begins anew none has one.
+#[test]
+fn a_wave_of_the_whole_show_has_a_hint() {
+    let of = |body: &str| hinted("W-HINWEIS-37", body);
+    for wave in ["sin", "cos", "tan", "fract"] {
+        let straight = of(&format!("(+ 0.0\n ({wave} (seconds now)))"));
+        assert_eq!(straight.len(), 1, "{wave}");
+        for way in [
+            "(let [s (seconds now)] (+ 0.0\n (WAVE s)))",
+            "(let [t now s (half (seconds t))] (+ 0.0\n (WAVE (* 3.0 s))))",
+            "(let [f (fn [x] (+ x 1.0))] (+ 0.0\n (WAVE (f (seconds now)))))",
+            "(let [f (fn [x] (+ 0.0\n (WAVE x)))] (f (seconds now)))",
+            "(+ 0.0\n (WAVE (- (/ (seconds (time-scaled 2.0)) 4.0))))",
+        ] {
+            let text = way.replace("WAVE", wave);
+            assert_eq!(of(&text), straight, "{text}");
+        }
+        for time in [
+            "(seconds (since-enter))",
+            "(cycle now (seconds 4.0))",
+            "(/ 1.0 (seconds now))",
+            // What another call gets does not come out of this one.
+            "(let [x (half (seconds now))] (half 1.0))",
+        ] {
+            let text = format!("({wave} {time})");
+            assert_eq!(of(&text), [], "{text}");
+        }
+    }
+}
+
+/// STATE-52, STATE-54: the seconds of the show times what changes while it runs have a hint, whichever of the two stands
+/// first and wherever they are multiplied; times what stands in the text they have none.
+#[test]
+fn a_tempo_that_is_multiplied_has_a_hint() {
+    let of = |body: &str| hinted("W-HINWEIS-38", body);
+    let straight = of("(+ 0.0\n (* (control tempo) (seconds now)))");
+    assert_eq!(straight.len(), 1);
+    for way in [
+        "(+ 0.0\n (* (seconds now) (control tempo)))",
+        "(let [k (half (control tempo)) s (seconds now)] (+ 0.0\n (* 2.0 s k)))",
+        "(let [f (fn [x y] (+ 0.0\n (* x y)))] (f (seconds now) (control tempo)))",
+        "(let [f (fn [x] (control tempo))] (+ 0.0\n (* (f 1.0) (seconds now))))",
+    ] {
+        assert_eq!(of(way), straight, "{way}");
+    }
+    for way in [
+        "(* 2.0 (seconds now))",
+        "(+ (control tempo) (seconds now))",
+        "(* (control tempo) (seconds (since-enter)))",
+        "(seconds (time-scaled (control tempo)))",
+    ] {
+        assert_eq!(of(way), [], "{way}");
+    }
+}
