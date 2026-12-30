@@ -24,7 +24,7 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 use std::rc::Rc;
 
-use super::cells::{Element, ElementKey, Key, is_new};
+use super::cells::{Cells, Element, ElementKey, Key, is_new};
 use super::collections::MOST_ELEMENTS;
 use super::composed::Steps;
 use super::each::{Arranged, Each};
@@ -39,12 +39,16 @@ use super::stateful::covered;
 use super::taken::is_finite;
 use super::{Task, Walk, both, raster};
 use crate::column::{Column, Data, Extent};
+use crate::effect::Goal;
 use crate::kernel::{Note, Scalar, Step};
 use crate::library::Head;
 use crate::op::Op;
 use crate::scope::{Role, Target};
 use crate::stateful::Stateful;
 use crate::time::Moment;
+
+/// The context of what stands on the top level of an island ([`super::renew::OUTERMOST`]).
+pub(super) const OUTSIDE_ALL: At = (usize::MAX, usize::MAX);
 
 /// What the body of a `for-each` becomes for the elements in one lane around it.
 enum Built {
@@ -109,17 +113,17 @@ impl OfElements {
 
 /// What the CPU writes down once the kernel has given it, as if it had computed the node itself. Several
 /// may belong to one note: each takes the texels behind those of the one before it.
-struct After {
+pub(super) struct After {
     /// The node, or the name whose cell it is, and the body in which it stands.
-    at: At,
+    pub(super) at: At,
     /// The note, by its number: it is written down only for the elements that need the mark there.
-    note: usize,
+    pub(super) note: usize,
     /// Whether the note gives first a `Bool` that has to hold for that as well.
-    under: bool,
-    what: Wrote,
+    pub(super) under: bool,
+    pub(super) what: Wrote,
 }
 
-enum Wrote {
+pub(super) enum Wrote {
     /// The cell holds this value, whose parts so many texels give.
     Cell(Held, usize),
     /// A `reset-when`, or a branch under `:inactive :reset`, whose state is taken away.
@@ -133,8 +137,20 @@ enum Wrote {
     Every(At, Option<Slower>),
     /// A `pulse-every`.
     Pulse,
+    /// A `send` of a sample: where it goes, and this, whose parts so many steps give.
+    Sent(Goal, Held, usize),
+    /// What an expression of `main` gives, whose parts so many steps give ([`super::ahead`]).
+    Given(Held, usize),
     /// A definition that was called: a swap looks for its call, whether or not it holds state.
     Called,
+    /// An `(audio q :on e)`: the time since the last event has gone on.
+    Since,
+    /// What these steps give in a sample that a kernel can compute; the walk computes any other.
+    Expects(Vec<Scalar>),
+    /// A read of events, by its number: a swap asks whether it has run.
+    Heard(usize),
+    /// A read of a source in which nothing stands yet: someone is to open its file.
+    Asked(usize),
     /// A `for-each` over a list in the body: a swap looks for one that has elements. The note of this
     /// number says for which elements of the pool it has some.
     Elements(usize),
@@ -157,7 +173,7 @@ pub(super) struct Elements<'w> {
     /// was due.
     every: BTreeMap<At, [usize; 2]>,
     /// The marks of the nodes that write something down, and at the first node of a body that of the body.
-    marks: BTreeMap<At, usize>,
+    pub(super) marks: BTreeMap<At, usize>,
     /// Of each `for-each` in a body the mark that each of its elements needs.
     filled: BTreeMap<At, usize>,
     /// Of each `xfade` with a `:time` what the elements keep.
@@ -166,17 +182,41 @@ pub(super) struct Elements<'w> {
 
 /// The notes of a kernel, and what comes of them.
 #[derive(Default)]
-struct Notes {
+pub(super) struct Notes {
     /// The number of the note at each mark.
     at: BTreeMap<usize, usize>,
-    notes: Vec<Note>,
-    after: Vec<After>,
+    pub(super) notes: Vec<Note>,
+    pub(super) after: Vec<After>,
+}
+
+impl<'w> Elements<'w> {
+    /// The one of an island in the clock of samples: its state is that of one element that is not new.
+    pub(super) fn one() -> Elements<'w> {
+        Elements {
+            lanes: &[0],
+            in_order: false,
+            new: &[false],
+            cells: BTreeMap::new(),
+            entering: BTreeMap::new(),
+            every: BTreeMap::new(),
+            marks: BTreeMap::new(),
+            filled: BTreeMap::new(),
+            weights: BTreeMap::new(),
+        }
+    }
 }
 
 impl Notes {
     /// One more thing to write down where this mark is needed, and the steps that say it, the first of
     /// them the condition, if it has one.
-    fn add(&mut self, mark: usize, at: At, under: Option<usize>, says: Vec<usize>, what: Wrote) {
+    pub(super) fn add(
+        &mut self,
+        mark: usize,
+        at: At,
+        under: Option<usize>,
+        says: Vec<usize>,
+        what: Wrote,
+    ) {
         let note = self.of(mark);
         self.notes[note].gives.extend(under.into_iter().chain(says));
         self.after.push(After {
@@ -188,7 +228,7 @@ impl Notes {
     }
 
     /// The number of the note at this mark.
-    fn of(&mut self, mark: usize) -> usize {
+    pub(super) fn of(&mut self, mark: usize) -> usize {
         let next = self.notes.len();
         let note = *self.at.entry(mark).or_insert(next);
         if note == next {
@@ -204,8 +244,26 @@ impl Notes {
 pub(super) struct State {
     /// The number of its instance, if it has one by now.
     pub(super) instance: Option<usize>,
-    /// The call that calls it; none for the body of the `for-each`.
-    call: Option<At>,
+    /// The call that calls it; none for the body of the `for-each`. In the kernel of a sample the `for-each`, too.
+    pub(super) call: Option<At>,
+    /// In the kernel of a sample its lane in that, if the cells have its element by now.
+    pub(super) lane: usize,
+    pub(super) is_there: bool,
+    /// Which element of its `for-each` it is there.
+    pub(super) number: usize,
+}
+
+impl State {
+    /// That of the body of the `for-each` or the island with this instance.
+    pub(super) fn of(instance: Option<usize>) -> State {
+        State {
+            instance,
+            call: None,
+            lane: 0,
+            is_there: true,
+            number: 0,
+        }
+    }
 }
 
 /// What a device computes of a `for-each`, or the blocks ([`super::blocks`]).
@@ -389,6 +447,7 @@ impl Walk<'_, '_, '_> {
             return Ok(Some(blocked.otherwise));
         }
         self.came_as_a_kernel(at, true);
+        self.is_computed_in_one_go(at);
         let in_order = blocked.otherwise.is_in_order();
         let mut first = 0;
         for (of, &length) in blocked.given.drain(..).zip(&*each.lengths) {
@@ -505,10 +564,7 @@ impl Walk<'_, '_, '_> {
         let body = builder.body(of, given)?;
         // In a `fn` there is none, and the CPU writes nothing down (FN-02).
         if !self.frames[&instance].is_stateless() {
-            builder.bodies[body].state = Some(State {
-                instance: self.cells.called_at((instance, id)),
-                call: None,
-            });
+            builder.bodies[body].state = Some(State::of(self.cells.called_at((instance, id))));
         }
         let result = builder.result_of(body);
         let built = builder.walk_through(result);
@@ -655,7 +711,9 @@ impl Walk<'_, '_, '_> {
             if some.is_none() {
                 continue;
             }
-            let instance = self.instance_of_a_body(at, body, &of.calls, &mut instances);
+            let instance = self
+                .cells
+                .instance_of_a_body(at, body, &of.calls, &mut instances);
             let here = (instance, node);
             match what {
                 Wrote::Cell(..) => {
@@ -677,7 +735,9 @@ impl Walk<'_, '_, '_> {
                 Wrote::Every((context, branch), slower) => {
                     let mut runs = holds.clone();
                     self.cells.run_after_a_swap(here, &mut runs, &ran);
-                    let context = self.instance_of_a_body(at, context, &of.calls, &mut instances);
+                    let context =
+                        self.cells
+                            .instance_of_a_body(at, context, &of.calls, &mut instances);
                     let context = Some(((context, branch), None));
                     self.cells.run(here, context, &runs);
                     let around = match slower {
@@ -687,7 +747,8 @@ impl Walk<'_, '_, '_> {
                         }
                         Some(Slower::Inside((body, every))) => {
                             let around =
-                                self.instance_of_a_body(at, body, &of.calls, &mut instances);
+                                self.cells
+                                    .instance_of_a_body(at, body, &of.calls, &mut instances);
                             let around = self.lengths.get(&(around, every));
                             around.cloned().unwrap_or_else(|| vec![0; many])
                         }
@@ -712,14 +773,21 @@ impl Walk<'_, '_, '_> {
                     self.cells.elements_of(of_the_list, now.collect(), &ran);
                 }
                 Wrote::Called => {}
+                Wrote::Heard(_) | Wrote::Asked(_) | Wrote::Since => {
+                    unreachable!("only a sample says it")
+                }
+                Wrote::Sent(..) | Wrote::Expects(_) => unreachable!("only a sample says it"),
+                Wrote::Given(..) => unreachable!("that is one of `main`"),
             }
         }
         Ok(value)
     }
+}
 
+impl Cells {
     /// The number of the instance of this body, a new one for a body that had none; those that are
     /// known by now.
-    fn instance_of_a_body(
+    pub(super) fn instance_of_a_body(
         &mut self,
         each: Key,
         body: usize,
@@ -738,14 +806,14 @@ impl Walk<'_, '_, '_> {
                     around = caller;
                 }
                 None => {
-                    let instance = self.cells.instance(each);
+                    let instance = self.instance(each);
                     known.insert(around, instance);
                     break instance;
                 }
             }
         };
         for (body, call) in inside.into_iter().rev() {
-            instance = self.cells.instance((instance, call));
+            instance = self.instance((instance, call));
             known.insert(body, instance);
         }
         instance
@@ -755,12 +823,19 @@ impl Walk<'_, '_, '_> {
 impl<'t> Builder<'_, 't, '_, '_> {
     /// What each element has in a column with a lane for each of them.
     pub(super) fn of_each_element(&mut self, data: &Data) -> Result<Held, &'static str> {
+        if self.fed.is_some() {
+            return Err(NO_KERNEL);
+        }
         let shape = self.shape_of(data, Type::Unknown)?;
         self.at_the_place(&shape)
     }
 
     /// The step of a `Bool` from outside for each element.
     pub(super) fn flag(&mut self, of_lane: impl Fn(usize) -> bool) -> Result<usize, &'static str> {
+        // What a cell says to the first of many samples it does not say to the next one.
+        if self.fed.is_some() {
+            return Err(NO_KERNEL);
+        }
         let elements = self.elements.as_ref().expect("it has some");
         let flags = elements.lanes.iter().map(|&lane| of_lane(lane)).collect();
         self.flags(Data::Bool(flags))
@@ -795,18 +870,20 @@ impl<'t> Builder<'_, 't, '_, '_> {
         Some(State {
             instance: instance.and_then(|of| self.walk.cells.called_at((of, call))),
             call: Some((body, call)),
+            number: 0,
+            ..of
         })
     }
 
     /// The nodes around this one in the body where it stands, from the inside out, each with the one in
     /// it that leads here; then those around the call of that body, up to the body of the `for-each`.
-    fn around(&self, at: At) -> impl Iterator<Item = (At, usize)> {
+    pub(super) fn around(&self, at: At) -> impl Iterator<Item = (At, usize)> {
         let mut here = Some(at);
         std::iter::from_fn(move || {
             loop {
                 let (body, node) = here?;
                 let around = self.walk.tree.around(node);
-                match around.filter(|&around| around > self.bodies[body].code.start) {
+                match around.filter(|&around| self.bodies[body].holds(around)) {
                     Some(around) => {
                         here = Some((body, around));
                         return Some(((body, around), node));
@@ -818,7 +895,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
     }
 
     /// Whether a name of these parameters or binders has a cell.
-    fn has_cells(&self, base: usize) -> bool {
+    pub(super) fn has_cells(&self, base: usize) -> bool {
         let params = self.walk.params(base);
         params
             .iter()
@@ -850,6 +927,16 @@ impl<'t> Builder<'_, 't, '_, '_> {
             | Role::Stateful { .. } => true,
             Role::Fade { time: Some(_), .. } => true,
             Role::Prev { target, .. } => !matches!(target, Target::Name(_)),
+            // The cell of an input runs in every tick (PREV-03).
+            Role::Read(read) => {
+                self.fed.is_some()
+                    && (self.is_the_first_run(*read)
+                        || scoped.outside.reads[*read].is_input && scoped.cell_of(node).is_some())
+            }
+            Role::Fired(read) => self.fed.is_some() && self.is_the_first_run(*read),
+            Role::Look { of, on, .. } => {
+                self.fed.is_some() && (on.is_some() || of.is_some_and(|of| self.asks_for(of)))
+            }
             Role::Body { bound, .. } => bound.iter().any(|&k| scoped.cell_of(k).is_some()),
             // The first `if` of a `cond` keeps the bits of all cases, for they lie side by side (COND-03).
             Role::If { .. } if self.walk.tree.goes_on(node) => false,
@@ -866,7 +953,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 let callee = self.bodies[body].called.get(&node);
                 keeps || callee.is_some_and(|&of| self.has_cells(self.bodies[of].code.start))
             }
-            Role::ForEach { .. } => keeps,
+            Role::ForEach { .. } => keeps && self.fed.is_none(),
             _ => false,
         };
         if !writes {
@@ -945,7 +1032,9 @@ impl<'t> Builder<'_, 't, '_, '_> {
         for ((body, around), node) in around {
             match self.walk.scoped.roles[around] {
                 Role::ResetWhen { condition, .. } if node != condition => {
-                    resets.push(self.number(&self.given((body, condition)))?);
+                    // A tick may look at something in it, and not at the form itself.
+                    let condition = self.held((body, condition)).ok_or(NO_KERNEL)?;
+                    resets.push(self.number(&condition)?);
                 }
                 Role::Branch { pattern, .. } if node != pattern => {
                     let form = self.walk.tree.around(around).expect("it is in a match");
@@ -986,6 +1075,12 @@ impl<'t> Builder<'_, 't, '_, '_> {
         let elements = self.elements.as_ref().ok_or(NO_KERNEL)?;
         if let Some(cell) = elements.cells.get(&(at, path)) {
             return Ok(cell.clone());
+        }
+        if self.fed.is_some() {
+            let cell = self.cell_of_a_sample(at, path, like)?;
+            let elements = self.elements.as_mut().expect("it has some");
+            elements.cells.insert((at, path), cell.clone());
+            return Ok(cell);
         }
         let (body, node) = at;
         // One for each element of a list in the body has no place in the cells of a `for-each`.
@@ -1092,6 +1187,12 @@ impl<'t> Builder<'_, 't, '_, '_> {
         let counts = state
             .instance
             .and_then(|of| walk.cells.counts.get(&(of, node)));
+        if self.fed.is_some() {
+            let count = counts.and_then(|counts| counts.get(state.lane));
+            let now = count.unwrap_or(&0) % every as u64 == first as u64;
+            let beats = self.beats_of_a_sample(at, (every, first), now)?;
+            return self.unless_reset(at, beats, first == 0).map(Held::of_step);
+        }
         let beats = self.flag(|lane| {
             let count = counts.and_then(|counts| counts.get(lane)).unwrap_or(&0);
             count % every as u64 == first as u64
@@ -1207,6 +1308,9 @@ impl<'t> Builder<'_, 't, '_, '_> {
         let Some((body, node)) = reader else {
             return Ok(Held::of_step(entering));
         };
+        if self.fed.is_some() {
+            return Err(NO_KERNEL);
+        }
         // Whether the context was entered since the last run (ENTER-08).
         let state = self.bodies[body].state.ok_or(NO_KERNEL)?;
         let around = self.bodies[context.0]
@@ -1240,13 +1344,25 @@ impl<'t> Builder<'_, 't, '_, '_> {
         let (body, node) = context;
         let of = &self.bodies[body];
         let state = of.state.ok_or(NO_KERNEL)?;
-        let is_the_body = matches!(&self.walk.scoped.roles[of.code.start],
+        let is_the_body = !of.is_main
+            && matches!(&self.walk.scoped.roles[of.code.start],
             Role::ForEach { body, .. } if body[0] == node);
         let new = elements.new;
         let walk = self.walk;
         let round = std::mem::take(&mut self.round);
         let entering = match is_the_body {
+            // The walk computes the first sample of an element.
+            true if self.fed.is_some() => self.push(Step::Literal(Scalar::Bool(false)))?,
             true => self.flag(|lane| new[lane])?,
+            false if self.fed.is_some() => {
+                let bits = state
+                    .instance
+                    .and_then(|of| walk.cells.branches.get(&(of, node)));
+                let bit = bits.and_then(|bits| bits.get(state.lane));
+                let now = bit.is_none_or(|bit| !bit.was);
+                let entering = self.enters_in_a_sample(context, now)?;
+                self.unless_reset(context, entering, true)?
+            }
             false => {
                 let bits = state
                     .instance
@@ -1266,7 +1382,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
 
     /// All that the bodies write down, in the order in which the CPU does: first where state is taken
     /// away, then what ran, then the cells.
-    fn what_it_writes(&mut self) -> Result<Notes, &'static str> {
+    pub(super) fn what_it_writes(&mut self) -> Result<Notes, &'static str> {
         let mut notes = Notes::default();
         let elements = self.elements.as_ref().expect("it has some");
         let marks = elements.marks.clone();
@@ -1283,7 +1399,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     Some((mark, (callee, name), None, (callee, k)))
                 })
             };
-            if node == self.bodies[body].code.start {
+            if !self.bodies[body].holds(node) {
                 cells.extend(with_a_body(body));
                 continue;
             }
@@ -1310,6 +1426,16 @@ impl<'t> Builder<'_, 't, '_, '_> {
                         Some((mark, (body, name), None, (body, k)))
                     }));
                 }
+                Role::Read(read) | Role::Fired(read) => {
+                    if self.is_the_first_run(*read) {
+                        notes.add(mark, at, None, Vec::new(), Wrote::Heard(*read));
+                    }
+                    if scoped.outside.reads[*read].is_input
+                        && let Some(name) = scoped.cell_of(node)
+                    {
+                        cells.push((mark, (body, name), None, (body, node)));
+                    }
+                }
                 Role::Prev {
                     target: Target::Expression(of) | Target::Unsaid(of),
                     ..
@@ -1333,6 +1459,14 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     cells.push((mark, at, Some(runs), (body, last)));
                 }
                 Role::If { .. } | Role::Pulse { .. } => ran.push((mark, at)),
+                Role::Look { of, on, .. } => {
+                    if on.is_some() {
+                        notes.add(mark, at, None, Vec::new(), Wrote::Since);
+                    }
+                    if let Some(of) = of.filter(|&of| self.asks_for(of)) {
+                        notes.add(mark, at, None, Vec::new(), Wrote::Asked(of));
+                    }
+                }
                 role @ (Role::Match { .. } | Role::Fade { .. }) => {
                     ran.push((mark, at));
                     let resets = matches!(role, Role::Fade { resets: true, .. });
@@ -1389,6 +1523,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     Some(branch) => (self.owner_of(body, *branch)?, *branch),
                     None => match self.bodies[body].entered {
                         Entered::In(context, _) => context,
+                        Entered::Outside([None, _]) if self.fed.is_some() => OUTSIDE_ALL,
                         _ => return Err(NO_KERNEL),
                     },
                 };
