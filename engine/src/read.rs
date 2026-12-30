@@ -374,6 +374,13 @@ impl<'a> Tree<'a> {
         }
     }
 
+    /// The leaves of the program with this word, and whether each stands behind the prefix of its module.
+    pub(crate) fn named<'w>(&'w self, word: &'w str) -> impl Iterator<Item = (usize, bool)> + 'w {
+        let nodes = self.nodes.iter().enumerate();
+        let named = nodes.filter(move |&(node, _)| self.leaf(node) == Some(word));
+        named.map(|(node, of)| (node, of.prefix().is_some()))
+    }
+
     /// The name in such a word that stood behind a prefix.
     pub(crate) fn name_in_code(word: &str) -> Option<&str> {
         word.strip_prefix(';')
