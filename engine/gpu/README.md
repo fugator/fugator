@@ -131,7 +131,10 @@ opacities. Which rasters of a kernel are the channels of one colour its engine s
 numbers with one look into its buffer, and the CPU sends and gets two in a word, too. A channel that a kernel reads as a
 raster of its own, such as `c.g`, is an ordinary raster of `Float` there: the card makes words of it once, for all kernels
 that read it so, and keeps them as long as the colour, 4 more bytes for each texel (`src/brought.rs`). A body that reads
-`(texel c p.px)` and takes `.g` of that needs none of this. Everything else has a word for each number.
+`(texel c p.px)` and takes `.g` of that needs none of this. Everything else has a word for each number. With a driver in
+software and four cores, at 1920 × 1080, a tick takes as long as with 16 bytes for a colour or a little less: a chain of six
+blurs 102 to 107 ms where it was 109 to 114, a film 52 to 53 where it was 54 to 59, a feedback 37 to 39 as before. Such a chain
+needs 389 MB of memory where it was 608. No card was measured.
 
 A picture of a file, a film or a camera goes up as it came, in the two bytes of binary16 for a number, and only those of
 its channels that a pass reads, red with green and blue with opacity. It goes up once, however many passes read it, in
@@ -149,8 +152,8 @@ what has to lie behind the numbers from outside, in one buffer for all of them: 
 numbers first, the rasters between which each texel chooses, and one whose numbers do not lie side by side, as no single pass
 has given them all. What the CPU sends goes there, too. Of a picture of a file or a camera only the pairs of channels go up that a
 kernel reads; where a later one reads others with one of these, the card copies that one to the others, once for all kernels
-that come behind it. With a driver in software and four cores, at 1920 × 1080, a chain of six blurs takes 119 ms a tick, where
-the copies made it 145, and a feedback 41 where it was 51. No card was measured.
+that come behind it. With a driver in software and four cores, at 1920 × 1080 and with 16 bytes for a colour, a chain of six
+blurs took 119 ms a tick, where the copies made it 145, and a feedback 41 where it was 51. No card was measured.
 
 What stands of these, such as all pictures of a folder from which each texel chooses one, need not be copied in each tick. Where a
 pass reads 1 MiB or more of what lies on the card, and at least half of it was what a pass before it read at the same places,
