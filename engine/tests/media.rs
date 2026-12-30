@@ -732,11 +732,11 @@ fn a_recording_has_every_number_of_a_figure() {
     let told = folder.performed(text, 2);
     is_as_recorded(text, &told);
     // A line that someone has touched is read as every value of a script, and says the same.
-    let lines = told.iter().filter_map(|of| match of {
+    let mut lines = told.iter().filter_map(|of| match of {
         Told::Heard { at, line, .. } => script_line(*at, line),
         _ => None,
     });
-    let line = lines.last().unwrap();
+    let line = lines.next_back().unwrap();
     let touched = line.replace("(mesh (list Corner))", "(mesh  (list Corner))");
     assert_ne!(line, touched);
     for reads in [text, OF_A_FIGURE] {
