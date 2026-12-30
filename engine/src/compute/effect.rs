@@ -242,7 +242,12 @@ impl Walk<'_, '_, '_> {
         given.data.bring_in(&active)?;
         let target = target_of(self.tree, id).unwrap_or_default();
         let sinks = &self.scoped.outside.sinks;
-        let is_shown = matches!(goal, Goal::Shown(sink) if sinks[sink].shows == Shows::Picture);
+        let shows = match goal {
+            Goal::Shown(sink) => Some(sinks[sink].shows),
+            _ => None,
+        };
+        let is_shown = shows.is_some_and(Shows::is_a_picture);
+        let is_sent_out = matches!(shows, Some(Shows::Sent(_)));
         let places = self.places(at, active.len()).into_iter().enumerate();
         let acts = places.filter(|&(lane, _)| active[lane]);
         let acts = acts.map(|(lane, place)| {
@@ -254,6 +259,7 @@ impl Walk<'_, '_, '_> {
                     target: target.to_string(),
                     value: self.as_it_lies(value, given.value(lane))?,
                     is_shown,
+                    is_sent_out,
                 },
             })
         });

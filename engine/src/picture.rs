@@ -101,6 +101,43 @@ impl Picture {
         self.numbers(greys, on_screen)
     }
 
+    /// What goes to another program that lays it over something: row by row red, green and blue in sRGB as they are without
+    /// their opacity, and that, each of 8 bits (NDI-13, NDI-14). It lies as a whole on a raster of this size, and what it
+    /// leaves free is transparent (NDI-15). So many threads compute it.
+    pub fn straight(&self, size: [u32; 2], threads: usize) -> Vec<u8> {
+        if size != <[u32; 2]>::from(self.size()) {
+            let onto = Onto {
+                size,
+                fit: Fit::Contain,
+            };
+            let laid = Picture::from(&Placed::of(&Whole(self), onto, threads));
+            return laid.straight(size, threads);
+        }
+        let width = self.width as usize;
+        let mut numbers = vec![0; 4 * width * self.height as usize];
+        let rows = (self.height as usize).div_ceil(threads.max(1));
+        std::thread::scope(|scope| {
+            for (k, part) in numbers.chunks_mut(4 * width * rows).enumerate() {
+                let first = k * rows * width;
+                scope.spawn(move || {
+                    for (k, texel) in part.as_chunks_mut().0.iter_mut().enumerate() {
+                        *texel = match self.channels.as_slice() {
+                            [red, green, blue, opacity] => {
+                                let k = first + k;
+                                colour([red[k], green[k], blue[k], opacity[k]])
+                            }
+                            channels => {
+                                let grey = grey(channels[0][first + k]);
+                                [grey, grey, grey, 255]
+                            }
+                        };
+                    }
+                });
+            }
+        });
+        numbers
+    }
+
     /// The file: a PNG with 8 bits for each channel.
     pub fn png(&self) -> Vec<u8> {
         let numbers = in_file(self);
@@ -159,6 +196,36 @@ impl medium::Picture for Picture {
         let from = y as usize * self.width as usize;
         for (k, texel) in texels.iter_mut().enumerate() {
             *texel = self.seen(from + k);
+        }
+    }
+}
+
+/// A picture with its opacity. Each of its texels is as bright as it can be shown at most, before it is mixed with others.
+struct Whole<'p>(&'p Picture);
+
+impl medium::Picture for Whole<'_> {
+    fn size(&self) -> [u32; 2] {
+        self.0.size().into()
+    }
+
+    fn row(&self, y: u32, texels: &mut [[f32; 4]]) {
+        let from = y as usize * self.0.width as usize;
+        for (k, texel) in texels.iter_mut().enumerate() {
+            let [red, green, blue, opacity] = match self.0.channels.as_slice() {
+                [red, green, blue, opacity] => [red, green, blue, opacity].map(|of| of[from + k]),
+                _ => {
+                    *texel = self.0.seen(from + k);
+                    continue;
+                }
+            };
+            *texel = match [red, green, blue, opacity].iter().all(|of| of.is_finite()) {
+                true => {
+                    let opacity = opacity.clamp(0.0, 1.0);
+                    let [red, green, blue] = [red, green, blue].map(|of| of.clamp(0.0, opacity));
+                    [red, green, blue, opacity]
+                }
+                false => [0.0, 0.0, 0.0, 1.0],
+            };
         }
     }
 }
@@ -242,11 +309,36 @@ fn grey(light: f32) -> u8 {
     curved(f64::from(light))
 }
 
+/// The first grey of each part into which the light from [`DARK`] to 1 is cut, 256 of them each time that it doubles, and
+/// where the next grey begins. That is never twice in a part.
+static NEAR: LazyLock<Vec<(u8, f64)>> = LazyLock::new(|| {
+    let near = |part: u64| {
+        let begin = f64::from_bits(part << PART);
+        let grey = BEGINS.partition_point(|&of| of <= begin);
+        let next = BEGINS.get(grey).copied();
+        (grey as u8, next.unwrap_or(f64::INFINITY))
+    };
+    let parts = (DARK.to_bits() >> PART)..(1f64.to_bits() >> PART);
+    parts.map(near).collect()
+});
+/// All light below this is black.
+const DARK: f64 = 1.0 / 8192.0;
+/// How many bits of a number do not say in which part it lies.
+const PART: u32 = 44;
+
+/// How many greys begin with at most this much light. That is asked for each texel of a picture, so nothing is
+/// searched.
 fn curved(light: f64) -> u8 {
-    match light.is_finite() {
-        true => BEGINS.partition_point(|&begin| begin <= light) as u8,
-        false => 0,
+    if !light.is_finite() || light < DARK {
+        return 0;
     }
+    if light >= 1.0 {
+        return u8::MAX;
+    }
+    let part = (light.to_bits() - DARK.to_bits()) >> PART;
+    let (grey, next) = NEAR[part as usize];
+    // Without a branch, as nobody can foresee which way it takes.
+    grey + u8::from(next <= light)
 }
 
 /// The numbers of the texels of a picture in its file, one for a grey and four for a colour.
@@ -401,6 +493,44 @@ mod tests {
             [f32::NAN, f32::INFINITY, f32::NEG_INFINITY].map(grey),
             [0; 3]
         );
+    }
+
+    /// The table of [`curved`] changes nothing: at each border of a grey and beside it, and in between.
+    #[test]
+    fn a_grey_is_the_nearest_one() {
+        let searched = |light: f64| BEGINS.partition_point(|&begin| begin <= light) as u8;
+        let borders = BEGINS
+            .iter()
+            .flat_map(|&at| [at.next_down(), at, at.next_up()]);
+        let between = (0..200_000).map(|k| f64::from(k) / 190_000.0);
+        let dark = [-1.0, -0.0, DARK.next_down(), DARK, 1f64.next_down(), 1e300];
+        for light in borders.chain(between).chain(dark) {
+            assert_eq!(curved(light), searched(light), "{light}");
+        }
+    }
+
+    /// NDI-13 to NDI-15: what goes out is what stands in a file, however many threads compute it, and on a raster of another
+    /// size it is transparent beside the picture.
+    #[test]
+    fn what_goes_to_another_program_keeps_its_opacity() {
+        let light = [0.0, 0.25, 0.1, f32::NAN, 0.5, 0.2];
+        let channels = [light, [0.1; 6], [0.0; 6], [0.5, 0.25, 0.0, 1.0, 0.5, 1.0]];
+        let channels = channels.map(|of| Texels::Float(of.to_vec()));
+        let picture = Picture::of(&raster(&[2, 3], Texels::Vector(channels.to_vec()))).unwrap();
+        let grey = Picture::of(&raster(&[2, 3], Texels::Float(light.to_vec()))).unwrap();
+        for threads in [0, 1, 2, 3, 8] {
+            assert_eq!(picture.straight([2, 3], threads), in_file(&picture));
+            assert_eq!(grey.straight([2, 3], threads), grey.rgba());
+            let wide = picture.straight([4, 3], threads);
+            for (wide, narrow) in wide.chunks(16).zip(in_file(&picture).chunks(8)) {
+                assert_eq!([&wide[..4], &wide[12..]], [[0; 4]; 2]);
+                assert_eq!(&wide[4..12], narrow);
+            }
+        }
+        // As large as can be, a grey covers what lies below it, and the rest of the raster stays free.
+        let high = grey.straight([2, 5], 2);
+        assert_eq!([&high[..8], &high[32..]], [[0; 8]; 2]);
+        assert_eq!(high[8..32], grey.rgba());
     }
 
     /// LIB-42: what is seen through is as bright in the file as the same colour that covers all.

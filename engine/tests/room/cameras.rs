@@ -28,7 +28,7 @@ const GREEN: [f32; 4] = [0.0, 1.0, 0.0, 1.0];
 
 impl Room {
     /// The camera sees this colour from now on.
-    fn shows(&self, colour: [f32; 4], size: [u32; 2]) {
+    pub(super) fn shows(&self, colour: [f32; 4], size: [u32; 2]) {
         let onto = Onto {
             size,
             fit: Fit::Cover,

@@ -854,6 +854,7 @@ src/serial/           a serial port: lines of text come in and go out; how each 
 src/beside.rs         the devices of one kind that are open beside a program, and when each is tried again
 src/midi.rs           what is played on a `MidiIn`, what the controls of a desk say, and what a `MidiOut` plays
 src/camera.rs         the pictures of a `Camera`
+src/ndi.rs            the pictures that come in and go out over NDI
 src/inlet.rs          what happens at a window waits here for the program that performs
 src/keys.rs           what a `Keyboard` hears of the keys of a window
 src/touch.rs          what a `Touch` hears of the fingers on its picture
@@ -1300,6 +1301,13 @@ The engine opens each `OscIn`, each `OscOut`, each `DmxOut` and each `Serial` th
   line `kamera image (generate (pixels 640 480) (fn [p] (rgba 0.0 0.0 0.0 0.0)))`, a transparent one of the same size. So
   `run` gives each tick with the same `ready?`, but not what a program computes from the picture (PLUG-17). Where a
   program gives `generate`, `pixels` or `rgba` a meaning of its own, no line can stand there, and no picture comes in.
+- **NDI** (`src/ndi.rs`). An `NdiIn` and an `NdiOut` are there where the command reaches NDI, as `fugator-media` does
+  ([media/](media/README.md), "NDI"). What a source sends comes in as from a camera, but with its opacity (NDI-07), and a
+  recording has a transparent picture in its place (NDI-08). What the program gives an `NdiOut` goes out as it is,
+  transparent where it is transparent, also where nobody looks at the pictures of `play`. It is no screen of the show: a
+  window shows it only as long as nothing else is there to be seen, neither the value nor another output (NDI-09). Under
+  `Panic` (NDI-17) and before the first picture (NDI-16) it is transparent, and in every mode the last picture stays. The
+  engine stops at `:fallback` there (`fallback`). NDI® is a registered trademark of Vizrt NDI AB, <https://ndi.video>.
 - A `Gpio` the engine does not open itself (#802), nor the sensor of a `Tracker` (TRACK-03 to TRACK-06). So each is gone
   in the beginning, as is a `Keyboard` or a `Touch` without a window or an instrument at a command that knows none, and
   the command says so. The line `knopf :back` says that it is there, and then lines say what it delivers, such as
@@ -1463,8 +1471,8 @@ something sets it.
 
 `fugator` itself reads no picture, no film and no sound: `play` says so of each source, and the program goes on as
 without the file. `fugator-media`, built in [media/](media/README.md), takes the same commands and reads them,
-plays what the program gives to an `AudioOut`, hears what an `AudioIn` does, and opens the instruments for MIDI and the
-cameras. What the engine does with them is the same for whoever reads them:
+plays what the program gives to an `AudioOut`, hears what an `AudioIn` does, opens the instruments for MIDI and the
+cameras, and reaches NDI. What the engine does with them is the same for whoever reads them:
 
 - `Image`, `Images`, `Video` and `Sound` are read before the first tick, those with `:preload :on-use` or `:on-cue`
   as soon as the program reads them (FILE-40), and again when they change, like a `File` above. A line of a script
@@ -1525,7 +1533,7 @@ cameras. What the engine does with them is the same for whoever reads them:
   camera, and `run` gives of it what the program makes of silence. With `:read :all` it brings no events, there as here,
   as nobody sends a sample (PORT-03).
 - `play` says of each source whether it is open, how large and how long it is, or why it cannot be read, and of
-  each output for sound, microphone, instrument and camera, which device it is and how it goes.
+  each output for sound, microphone, instrument, camera and device for NDI, which one it is and how it goes.
 
 #### In which mode
 

@@ -85,6 +85,7 @@ pub mod movable;
 mod moved;
 pub mod named;
 mod native;
+mod ndi;
 mod network;
 mod nodes;
 mod noise;
@@ -509,6 +510,8 @@ pub struct Effect {
     pub value: Value,
     /// It is a picture that an output shows from now on (DEVICE-62), and no message.
     pub is_shown: bool,
+    /// Such a picture goes out to other programs, and no screen of this computer is there for it (NDI-09).
+    pub is_sent_out: bool,
 }
 
 /// Why an expression has no value in a tick.

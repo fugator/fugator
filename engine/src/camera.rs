@@ -10,8 +10,8 @@ use crate::play::{Incoming, Peripheral};
 /// Each `Camera` of the program that plays.
 pub(crate) type Cameras = Devices<Box<dyn Camera>>;
 
-/// How large the pictures are for the program (DEVICE-35). The checker saw two numbers there.
-fn size(of: &Peripheral) -> [u32; 2] {
+/// How large the pictures of a device are for the program (DEVICE-35, NDI-02, NDI-11). The checker saw two numbers there.
+pub(crate) fn size(of: &Peripheral) -> [u32; 2] {
     let Some(written) = of.options.get(":size") else {
         return OF_A_PICTURE;
     };
