@@ -445,6 +445,16 @@ Steht der `for-each` in einer Methode, gilt dasselbe für die Aufrufe, die zu ih
 (fold 0 [1 2] (fn [a x] (+ a (+ (je 0.5) (je x)))))
 ```
 
+Rechnet der `for-each` auf beiden Seiten, zählt nur die CPU: In GPU-Körpern bleibt nichts stehen ([[INCR-21]]), und hier läuft er auf der CPU nur in den Durchläufen eines `fold`:
+
+```fuga finding=W-HINWEIS-01@3 value=gpu<35.0|35.0>
+(let [xs [1 2]
+      ps (pool Float :capacity 2 :init (fn [i] 1.5))
+      f (fn [k] (sum (for-each [x xs :key x] (iterate (+ x k) 3 (fn [a i] (+ a i))))))
+      a (fold 0 xs (fn [s x] (+ s (f x))))]
+  (for-each [q ps] (float (+ a (f 1)))))
+```
+
 Eine Instanz von `Lerp` läuft, wo gemischt wird. Ruft `main` das `mix` auf, bleibt die Liste je Element stehen, in den Durchläufen eines `fold` nicht:
 
 ```fuga clean value=2
@@ -656,7 +666,7 @@ def stands_where(path, facts, seen=()):
             if around.path in seen:
                 return set()
             there = [stands_where(hole.path, facts, seen + (around.path,)) - {False} for hole in calling_holes(around, facts, seen)]      # a call that comes into it may stand there (FIND-17)
-            return calls_stand(on_side(named_at(around, facts), facts, 'CPU'), facts, seen + (around.path,)).union(*there)
+            return calls_stand(named_on(around, facts, 'CPU'), facts, seen + (around.path,)).union(*there)
     return {True}
 
 

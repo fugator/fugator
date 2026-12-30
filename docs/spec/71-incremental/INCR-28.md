@@ -305,6 +305,24 @@ Ein Operator, den nur er selbst aufruft, rechnet so, wie er dasteht, also außer
 1
 ```
 
+Auch was er aufruft, rechnet dann dort, hier `kette` auf beiden Seiten:
+
+```fuga finding=W-KOSTEN-02@1,W-KOSTEN-02@2,W-KOSTEN-02@2 size=2x1 value=2x1[0.0;0.0]
+(defop kette [(x Float)] -> Float (iterate x 3 (fn [y i] (* y (seconds now)))))
+(defop g [(n Int)] -> Float (if (< n 1) (kette 1.0) (g (- n 1))))
+(generate (rel 1.0) (fn [p] (kette p.uv.x)))
+```
+
+Liest die GPU, was nur die CPU schreibt, gelten die Raten, die der Operator dort bekommt:
+
+```fuga finding=E-GPU-06@5,W-KOSTEN-02@5,W-KOSTEN-02@5
+(Stored a :type Float :else 0.0)
+(defop merke [(x Float)] -> Unit (Save a x))
+(defop tief [(x Float)] -> Float (if (> x 1.0) x (tief 2.0)))
+(let [ps (pool Float :capacity 2 :init (fn [i] 1.5))]
+  (do (merke (seconds now)) (for-each [q ps] (+ q (tief (stored a))))))
+```
+
 Was auf beiden Seiten nicht klein ist und auf der CPU in jedem Tick läuft, wird einmal genannt, hier in Zeile 1 die Liste und ihre Summe; auf der GPU ist die Liste ohnehin ein Fehler ([[GPU-29]]):
 
 ```fuga finding=W-KOSTEN-02@1,W-KOSTEN-02@1,E-GPU-04@3,W-KOSTEN-02@3 size=2x1

@@ -163,7 +163,7 @@ Ebenso ein `fn` und was die Bibliothek mit einer Instanz mischt:
   (generate (rel 1.0) (fn [p] (+ a (f p.uv.x)))))
 ```
 
-```fuga finding=W-KOSTEN-02@3 open=rates size=2x1 value=2x1[0.0]
+```fuga finding=W-KOSTEN-02@3 open=rates size=2x1 value=2x1[0.15625;0.21875]
 (defrecord W (x Float))
 (instance Lerp W (lerp [a b t] (W :x (iterate a.x 3 (fn [y i] (* y 0.5))))))
 (let [w (lerp (W :x 1.0) (W :x 2.0) (seconds now))]
@@ -216,7 +216,7 @@ def fixed_work(node, facts, gpu, seen=()):
     if any(a.path in t.types and final_type(a, t) == ANY and a.path not in faulty for a in (*node.items, *over)):
         return True                                       # what gets its value from a hole never runs (FAIL-03)
     if head == 'generate' and len(node.items) > 2 or head == 'filter' and len(node.items) > 2 and over_gpu_pool(node, facts):
-        gpu = gpu or head == 'generate'
+        gpu = head == 'generate'
         computed = delegate_body(node.items[2], facts, gpu)
     elif head == 'for-each' and over_gpu_pool(node, facts) and not has_state(node, facts):
         computed = each_parts(node)[2]

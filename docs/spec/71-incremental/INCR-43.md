@@ -129,13 +129,40 @@ Rechnet ein Operator an einer Stelle auf der GPU und an einer anderen auf der CP
   (generate (rel 1.0) (fn [p] (+ a (kette p.uv.x 3 (seconds now))))))
 ```
 
-Eine Funktion, die an einen Parameter geht, rechnet dort, wo der Operator sie aufruft, nicht dort, wo sie steht. Diese hier läuft nur je Texel:
+Eine Funktion, die an einen Parameter geht, rechnet dort, wo der Operator sie aufruft, nicht dort, wo sie steht. Diese hier läuft nur je Texel. Ob der Aufruf von `malt` klein ist, weiß das Modell nicht, denn das hängt an der Funktion, die `f` nennt (Kasten `small-instances`):
 
 ```fuga clean open=small-instances size=2x1
 (defop malt [(f (Fn [Float] Float))] -> (Texture Float)
   (generate (rel 1.0) (fn [p] (f p.uv.x))))
 (let [t (seconds now)]
   (malt (fn [x] (fold x (range 3) (fn [y i] (* y (+ t 0.5)))))))
+```
+
+Ein `let`, das die Funktion nur weitergibt, führt sie nicht aus:
+
+```fuga clean size=2x1 value=2x1[0.03125;0.09375]
+(defop malt [(f (Fn [Float] Float))] -> (Texture Float)
+  (generate (rel 1.0) (fn [p] (f p.uv.x))))
+(every-when true (malt (let [t (seconds now)] (fn [x] (fold x (range 3) (fn [y i] (* y (+ t 0.5))))))))
+```
+
+Ruft ein Operator auf beiden Seiten auf, was sein Parameter nennt, zählt für jede Funktion nur die Seite des Aufrufs, der sie gibt, hier für `kette` die GPU:
+
+```fuga clean value=gpu<2.0|2.0>
+(defop anw [(f (Fn [Float] Float)) (x Float)] -> Float (f x))
+(let [ps (pool Float :capacity 2 :init (fn [i] 1.5))
+      a (anw (fn [x] (+ x 1.0)) 1.0)
+      kette (fn [x] (iterate x 3 (fn [y i] (* y (seconds now)))))]
+  (every-when true (for-each [q ps] (+ a (anw kette q)))))
+```
+
+Ebenso zählt, wo ein weiterer Name eines Operators steht, und nicht, wo ein `let` ihn vergibt:
+
+```fuga clean size=2x1 value=2x1[3.40625;3.46875]
+(defop kette [(x Float) (t Float)] -> Float (iterate x 3 (fn [y i] (* y (+ t 0.5)))))
+(let [h kette
+      a (kette 1.0 1.0)]
+  (generate (rel 1.0) (fn [p] (+ a (h p.uv.x (seconds now))))))
 ```
 
 Lässt ein Loch offen, ob ein Aufruf in einem GPU-Körper diese Methode nimmt, ändert das nichts an dem, was die CPU sicher rechnet:
@@ -244,7 +271,7 @@ def follow(found, facts):
     """Notes where these bodies compute, each given with what its names are worth and with its side, and those that they run: what is
     called there, also through a parameter (functions_from in 66-gpu), what a form gets that is no way to give it on, and what the
     library mixes with there, on the GPU where it mixes texel by texel (FADE-52)."""
-    given = [e for n in calls_of(facts, lambda head: head not in ('fn', 'defop', 'let', 'do', '|>')) for e in n.items if is_function(final_type(e, typing(facts)))]
+    given = [e for n in calls_of(facts, lambda head: head not in ('fn', 'defop', 'let')) for e in n.items if is_function(final_type(e, typing(facts)))]
     for place, worth, side in found:                      # it grows while it is read
         around = function_around(place, facts)
         if around is not None:
@@ -287,14 +314,9 @@ def function_around(path, facts):
 
 
 def named_on(function, facts, side):
-    """Where a function is named on this side, also by a further name that a let binds to it (on_side)."""
-    places = [p for place in named_at(function, facts) for p in (place, *(u.path for u in uses_through(place, facts)))]
-    return on_side([p for p in places if let_binding(value_place(p, facts), facts) is None], facts, side)
-
-
-def on_side(places, facts, side):
-    """Of these places where a function is named those on this side; all of them where there is none, since what it reads there of its
-    parameters comes from here."""
-    calls = {head.path: call.path for call, head in facts.notes.get('calls', [])}
-    return [p for p in places if side in computes_on(calls.get(p, p), facts)] or places
+    """Of the places where a function is named (named_at) those on this side, one that gives it a further name where that name stands; all
+    of them where there is none, since what it reads there of its parameters comes from here."""
+    places, calls = named_at(function, facts), {head.path: call.path for call, head in facts.notes.get('calls', [])}
+    stands = {p: [u.path for u in uses_through(p, facts)] or [p] for p in places}
+    return [p for p in places if any(side in computes_on(calls.get(at, at), facts) for at in stands[p])] or places
 ```
