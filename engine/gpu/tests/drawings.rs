@@ -7,13 +7,16 @@ mod gpus;
 #[path = "../../tests/shared/scenes.rs"]
 mod scenes;
 
+use std::ops::ControlFlow;
+use std::sync::Arc;
 use std::thread::sleep;
 use std::time::Duration;
 
 use fugator::command::Opened;
 use fugator::drawing::Drawing;
 use fugator::kernel::{Computed, Device, Given, Kept, Kernel, Outside, Refusal};
-use fugator::{Outcome, Program, Recording, Size, run, run_on};
+use fugator::typeface::{Contour, Face, Faces, Joined, Measures, Outline, Part, Run, Typeface};
+use fugator::{Outcome, Program, Recording, Size, run, run_each, run_on};
 use fugator_gpu::{Compared, open_telling};
 use gpus::gpus;
 use scenes::Dice;
@@ -25,6 +28,16 @@ const WITH_A_SLOT: u64 = 48;
 /// Draws all of these on every GPU; the GPU leaves none to the CPU and gives no texel another colour that nothing explains,
 /// and one made of software none with another last digit, but where `:fragment` takes a sine (AN-03).
 fn compared(count: u64, scenes: impl Fn(u64) -> (String, [u32; 2])) -> Vec<Compared> {
+    compared_with(None, count, scenes)
+}
+
+/// The same with this font, or with the test font.
+fn compared_with(
+    font: Option<Face>,
+    count: u64,
+    scenes: impl Fn(u64) -> (String, [u32; 2]),
+) -> Vec<Compared> {
+    let faces = Faces::from(font);
     let gpus = gpus().into_iter().map(|gpu| {
         let is_software = gpu.is_software();
         let mut compared = Compared::on(gpu);
@@ -35,7 +48,10 @@ fn compared(count: u64, scenes: impl Fn(u64) -> (String, [u32; 2])) -> Vec<Compa
                 size: Size::Of(width, height),
             };
             let rounded = compared.drawn.rounded;
-            let outcome = run_on(&program, &Recording::ticks(1), &mut compared);
+            let (recording, device) = (Recording::ticks(1), Some(&mut compared as _));
+            let outcome = run_each(&program, &faces, &recording, device, &mut |_| {
+                ControlFlow::Continue(())
+            });
             let is_drawn = matches!(outcome, Outcome::Values { .. });
             assert!(is_drawn, "{seed}: {outcome:?}\n{text}");
             // Some draw twice.
@@ -84,6 +100,86 @@ fn a_gpu_draws_what_is_nearest() {
 fn a_probe_at_the_edge_of_a_stroke_lies_on_the_same_side() {
     for Compared { drawn, .. } in compared(SCENES, |seed| Dice::new(seed).rims()) {
         assert_eq!(drawn.near_an_edge, 0, "{drawn:?}");
+    }
+}
+
+/// A font each of whose signs is a ring, wider than its field where the letter lies far behind in the alphabet.
+#[derive(Debug)]
+struct Rings;
+
+/// A ring of four curves around the middle of its field, once around with its outer line and once back with its inner one.
+fn ring(wide: f32) -> Outline {
+    let around = |far: f32, is_back: bool| {
+        let [x, y] = [50.0 * wide, 40.0];
+        let mut corners = [[1.0, 0.0], [0.0, 1.0], [-1.0, 0.0], [0.0, -1.0]];
+        if is_back {
+            corners.reverse();
+        }
+        let at = |[a, b]: [f32; 2]| [x + a * far * wide, y + b * far];
+        let parts = (0..4).map(|n| {
+            let [from, to] = [corners[n], corners[(n + 1) % 4]];
+            let between = [from[0] + to[0], from[1] + to[1]];
+            Part::Quadratic([at(between), at(to)])
+        });
+        Contour {
+            begin: at(corners[0]),
+            parts: parts.collect(),
+        }
+    };
+    Outline::new(vec![around(45.0, false), around(25.0, true)])
+}
+
+impl Typeface for Rings {
+    fn number(&self) -> u64 {
+        1
+    }
+
+    fn measures(&self) -> Measures {
+        Measures {
+            units: 100,
+            above: 80,
+            below: 20,
+            next: 100,
+        }
+    }
+
+    fn has(&self, _: &str) -> bool {
+        true
+    }
+
+    fn joined(&self, run: &Run<'_>) -> Vec<Joined> {
+        let signs = run.signs.iter().enumerate();
+        let joined = signs.map(|(sign, text)| Joined {
+            picture: text.chars().next().map_or(0, u32::from),
+            sign,
+            advance: 70,
+            offset: [0; 2],
+        });
+        joined.collect()
+    }
+
+    fn missing(&self) -> (u32, i32) {
+        (0, 70)
+    }
+
+    fn outline(&self, picture: u32) -> Arc<Outline> {
+        let of = char::from_u32(picture).filter(|sign| !sign.is_whitespace());
+        Arc::new(of.map_or_else(Outline::default, |_| {
+            ring(0.6 + (picture % 32) as f32 / 40.0)
+        }))
+    }
+}
+
+/// LETTER-34 to LETTER-38, LETTER-42, LETTER-43, DRAW-47: a text has the same probes, the same depth and the same colour, with
+/// the boxes of the test font and with the curves of another one.
+#[test]
+fn a_gpu_draws_texts() {
+    for font in [None, Some(Face(Arc::new(Rings)))] {
+        for Compared { drawn, .. } in
+            compared_with(font.clone(), SCENES, |seed| Dice::new(seed).texts())
+        {
+            assert!(drawn.near_an_edge * 1000 < drawn.texels, "{drawn:?}");
+        }
     }
 }
 
@@ -173,16 +269,33 @@ fn what_has_no_number_there_the_cpu_draws() {
             [1e-9, 1.0, 0.0],
         ],
     ];
-    for [corners @ .., [near, far, _]] in triangles {
+    let camera = |near: f64, far: f64| {
+        format!(
+            "(camera :eye (vec3 0.0 0.0 0.0) :target (vec3 0.0 0.0 -1.0) :up (vec3 0.0 1.0 0.0)
+                     :fov 60.0 :near {near:.12} :far {far:.12})"
+        )
+    };
+    let triangles = triangles.map(|[corners @ .., [near, far, _]]| {
         let corners = corners.map(|[x, y, z]| {
             format!("(V :pos (vec3 {x:.12} {y:.12} {z:.12}) :color (rgba 0.5 0.25 1.0 0.5))")
         });
-        let text = format!(
+        format!(
             "(defrecord V (pos Vec3) (color Color))
-             (draw (mesh [{}]) :camera (camera :eye (vec3 0.0 0.0 0.0) :target (vec3 0.0 0.0 -1.0) :up (vec3 0.0 1.0 0.0)
-                                               :fov 60.0 :near {near:.12} :far {far:.12}))",
-            corners.join(" ")
-        );
+             (draw (mesh [{}]) :camera {})",
+            corners.join(" "),
+            camera(near, far)
+        )
+    });
+    let texts = [
+        "(text \"ab\" :color (rgba (exp 100.0) 0.0 0.0 0.5))".to_string(),
+        // Its plane is as small as the last triangle.
+        format!(
+            "(let [b (draw-text [\"ab\"] :text (fn [s] (layout s :size 1.0)) :pose (fn [s] (pose :scale {tiny:.12})) :at (fn [s] (vec3 0.0 0.0 -1.0))
+                               :depth true :camera {})] b.color)",
+            camera(1e-9, 1.0)
+        ),
+    ];
+    for text in triangles.into_iter().chain(texts) {
         let program = Program {
             text: &text,
             size: Size::Of(65, 65),
@@ -190,7 +303,10 @@ fn what_has_no_number_there_the_cpu_draws() {
         for gpu in gpus() {
             let mut compared = Compared::on(gpu);
             let outcome = run_on(&program, &Recording::ticks(1), &mut compared);
-            assert!(matches!(outcome, Outcome::Values { .. }), "{outcome:?}");
+            assert!(
+                matches!(outcome, Outcome::Values { .. }),
+                "{text}: {outcome:?}"
+            );
             assert_eq!(compared.drawn.drawings, 0, "{text}");
             assert_eq!(compared.drawn.refused, 1, "{text}");
         }

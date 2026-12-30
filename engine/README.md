@@ -327,26 +327,29 @@ the way, such as the vertices of all instances and the points of all strokes, as
 so one that is too much stops at one of these two limits, with about a million points of strokes in one
 drawing. There is no pen yet.
 
-Where a device computes the rasters, in the window and in `fugator-gpu`, it also draws triangles and strokes
-(ADR-0184). The CPU still computes where they are, with all slots but `:fragment`, and cuts curves into pieces; then
+Where a device computes the rasters, in the window and in `fugator-gpu`, it also draws triangles, strokes and
+texts (ADR-0184). The CPU still computes where they are, with all slots but `:fragment`, and cuts curves into pieces; then
 it says for each tile of 8 × 8 texels which triangles and which pieces can cover something there, by the bounds above,
 and which cover all of it (`src/draw/sheet.rs`). The device asks only for probes near an edge, and mixes, into each
-field of the target. `:fragment` is a kernel there like the body of a `generate`, and each texel that a shape covers
+field of the target. Of a text it gets the probes that this covers in a tile, as a sign can have hundreds of edges,
+and the CPU goes along them. `:fragment` is a kernel there like the body of a `generate`, and each texel that a shape covers
 is a lane of it (`src/compute/fragment.rs`): what it learns of the vertex or of the point of the stroke, the device
 computes. There a probe may lie on the other side of an edge than on the CPU (GPU-90), but two triangles at one edge
 never leave a gap (GPU-94). How far away a shape is under `:depth true`, which probes a stroke covers and to which
 point of its curve a texel belongs, the device computes with the steps that the CPU takes; one that rounds each to the
 nearest number gets the same digits, so that of two shapes the same one is in front. A colour may have another last
 digit on a graphics card (AN-03). What the picture is drawn into and the picture stay on the device. To cover a texel
-there counts no steps, so with a device a picture can come out where the CPU alone stops at its steps. What a device
-gets has an end of its own, eight million words of lists for the tiles, where one for a piece of a stroke counts as
-sixteen with `:depth true` and as three where its colour changes; what needs more, the CPU draws. All other drawings
-the CPU draws, too: texts, those whose `:fragment` is nothing for a device, such as one with a `readback`, what is too
-large for the device or for a number of binary32, or too small for all its digits, and any that comes for the first
-time, until the device has its shader ready, if all such drawings of a tick take the CPU less than about a second, which
-it guesses before (`src/draw/light.rs`). Then what is drawn into comes from the device before that, and so does a raster
-that a slot reads, and the picture goes to the device where a kernel reads it. That way costs time for each picture;
-[gpu/README.md](gpu/README.md) says how much.
+there counts no steps, so with a device a picture can come out where the CPU alone stops at its steps. What the CPU
+does to see what the texts of a tick cover counts apart, up to as many steps as a tick may make; the texts beyond that
+the CPU draws, and stops where it does without a device. What a device gets has an end of its own, eight million words
+of lists for the tiles, where one for a piece of a stroke counts as sixteen with `:depth true` and as three where its
+colour changes, and a tile that a text covers only in part takes 64; what needs more, the CPU draws.
+All other drawings the CPU draws, too: those whose `:fragment` is nothing for a device, such as one with a `readback`,
+what is too large for the device or for a number of binary32, or too small for all its digits, and any that comes for
+the first time, until the device has its shader ready, if all such drawings of a tick take the CPU less than about a
+second, which it guesses before (`src/draw/light.rs`). Then what is drawn into comes from the device before that, and
+so does a raster that a slot reads, and the picture goes to the device where a kernel reads it. That way costs time
+for each picture; [gpu/README.md](gpu/README.md) says how much.
 
 **Text in a picture.** `layout` sets a text (`96-lettering`): it cuts it into signs as Unicode does, ends its lines
 at `:width`, orders the signs of each line from left to right (LETTER-25), and gives each its box, with every place
