@@ -290,6 +290,7 @@ fn a_cell_takes_the_same_in_blocks() {
         rounds: 0,
         stands: threads == 1,
         samples: threads == 1,
+        ahead: threads == 1,
     });
     for body in bodies {
         let text = format!("(let [t (+ (prev t 0) 1)] {body})");

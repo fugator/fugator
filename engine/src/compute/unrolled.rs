@@ -1,6 +1,7 @@
 //! Lists in the kernel of a sample ([`super::samples`]). Where the kernel of a texel goes over a list in a loop
 //! ([`super::loops`]), this one is written out for each of its elements: so each voice of a `for-each` has a place
-//! of its own for its state in the row of numbers that goes from sample to sample.
+//! of its own for its state in the row of numbers that goes from sample to sample. Only a long `range` is gone over in a
+//! loop here, too.
 //!
 //! How many elements a list has, which of them a `filter` keeps and which keys they have, the kernel takes from
 //! what the numbers say as it is made. Where that hangs on a number that a sample computes, the kernel says so
@@ -10,7 +11,7 @@
 use std::rc::Rc;
 
 use super::cells::{Cells, Element, ElementKey};
-use super::collections::empty_lists;
+use super::collections::MOST_ELEMENTS;
 use super::each::keys_of;
 use super::held::{Agree, Held, What};
 use super::kernel::{At, Builder, NO_KERNEL};
@@ -18,7 +19,7 @@ use super::loops::function_of;
 use super::pooled::State;
 use super::samples::{Lies, NOT_NOW};
 use crate::collection::Operation;
-use crate::column::{Column, Data};
+use crate::column::Data;
 use crate::kernel::{Scalar, Step};
 use crate::library::Head;
 use crate::op::Op;
@@ -26,6 +27,8 @@ use crate::reading::Edge;
 
 /// How many elements a list has at most that is written out.
 pub(super) const MOST_ITEMS: usize = 64;
+/// The same in a tick of `main` for one whose elements the program writes down itself: no block computes them.
+const MOST_WRITTEN: usize = 1 << 12;
 
 /// A list of which each element is there by itself.
 pub(super) struct Items {
@@ -116,13 +119,33 @@ fn items_of(held: &Held) -> Result<Option<Rc<Items>>, &'static str> {
     }
 }
 
+/// The same of a list over whose elements something goes that is written out for each of them.
+fn short_items_of(held: &Held) -> Result<Option<Rc<Items>>, &'static str> {
+    match items_of(held)? {
+        Some(items) if items.elements.len() > MOST_ITEMS => Err(NO_KERNEL),
+        items => Ok(items),
+    }
+}
+
 impl<'t> Builder<'_, 't, '_, '_> {
     /// A list of these elements. Whoever goes over it needs all that they compute, as on the CPU.
     pub(super) fn items(&mut self, elements: Vec<Held>) -> Result<Held, &'static str> {
-        self.more_parts(1 + elements.len())?;
         if elements.len() > MOST_ITEMS {
             return Err(NO_KERNEL);
         }
+        self.list_of(elements)
+    }
+
+    /// The same where the program writes each of them down.
+    pub(super) fn written_items(&mut self, elements: Vec<Held>) -> Result<Held, &'static str> {
+        if elements.len() > MOST_WRITTEN || !self.is_of_a_tick() {
+            return self.items(elements);
+        }
+        self.list_of(elements)
+    }
+
+    fn list_of(&mut self, elements: Vec<Held>) -> Result<Held, &'static str> {
+        self.more_parts(1 + elements.len())?;
         let steps: Vec<usize> = elements.iter().filter_map(|of| of.step).collect();
         self.with(What::Items(Rc::new(Items { elements })).into(), steps)
     }
@@ -141,7 +164,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         let now = steps.iter().map(|&step| self.now(step));
         let now = now.collect::<Result<_, _>>()?;
         let mark = self.mark()?;
-        self.expects(mark, steps.clone(), now);
+        self.expects(mark, steps.clone(), now)?;
         // What a note gives is not needed by that alone.
         self.push(Step::With(mark, steps)).map(Some)
     }
@@ -150,7 +173,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
     fn never(&mut self) -> Result<usize, &'static str> {
         let step = self.push(Step::Literal(Scalar::Bool(false)))?;
         let mark = self.mark()?;
-        self.expects(mark, vec![step], vec![Scalar::Bool(true)]);
+        self.expects(mark, vec![step], vec![Scalar::Bool(true)])?;
         Ok(mark)
     }
 
@@ -195,9 +218,18 @@ impl<'t> Builder<'_, 't, '_, '_> {
         lists: &[Held],
         in_a_circle: bool,
     ) -> Result<Option<Held>, &'static str> {
+        if lists.iter().any(|of| matches!(of.what, What::List(_))) {
+            // Each round of a loop goes over another element, and no state is there for each of them.
+            if self.has_state_in_elements(at) || self.has_cells(at.1) {
+                return Err(NO_KERNEL);
+            }
+            let held = self.each_of(at, lists, in_a_circle)?;
+            let also: Vec<usize> = lists.iter().filter_map(|list| list.step).collect();
+            return self.with(held, also).map(Some);
+        }
         let mut all = Vec::new();
         for list in lists {
-            match items_of(list)? {
+            match short_items_of(list)? {
                 Some(list) => all.push(list),
                 None => return Ok(Some(What::Unknown.into())),
             }
@@ -229,6 +261,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         };
         // A key holds no state.
         let mut waits = Vec::new();
+        self.writes_out(at, at.1, given.len())?;
         for given in &given {
             let body = self.body_of_each(at, given.clone())?;
             waits.push((body, key));
@@ -300,7 +333,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             {
                 // The elements after it are others (EACH-14, EACH-15).
                 let mark = self.mark()?;
-                self.expects(mark, vec![resets], vec![Scalar::Bool(false)]);
+                self.expects(mark, vec![resets], vec![Scalar::Bool(false)])?;
                 also.extend([resets, mark]);
             }
             let of = all.iter().cloned();
@@ -323,6 +356,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         }
         let mark = also.last().copied();
         let mut waits = Vec::new();
+        self.writes_out(at, node, given.len())?;
         for (number, (given, lies)) in given.into_iter().zip(lies).enumerate() {
             let of = self.body_of_each(at, given)?;
             self.bodies[of].state = around.map(|around| {
@@ -406,6 +440,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         let Some(function) = function_of(step)? else {
             return Ok(Some(What::Unknown.into()));
         };
+        self.writes_out(at, function.base, rest.len() + 1)?;
         let body = self.body(function, vec![so_far, element])?;
         let waits = vec![self.result_of(body)];
         let then = Then::Fold(rest, step.clone());
@@ -425,8 +460,18 @@ impl<'t> Builder<'_, 't, '_, '_> {
         if all.into_iter().any(|of| matches!(of.what, What::Unknown)) {
             return Ok(Some(What::Unknown.into()));
         }
+        // What goes over a long `range` is a loop here, too.
+        let is_long = |of: &Held| matches!(of.what, What::List(_));
+        if args.iter().any(is_long) {
+            self.is_no_longer_than_the_walk_takes(of, args)?;
+            return self.operation(at, of, args, option);
+        }
         match (of, args) {
+            (Operation::Iterate | Operation::IterateUntil, _) => {
+                self.operation(at, of, args, option)
+            }
             (Operation::Range, [n]) => {
+                let given = n;
                 let mut n = self.number(n)?;
                 if let Some(most) = &option {
                     let most = self.number(most)?;
@@ -434,7 +479,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 }
                 let many = usize::try_from(self.int_now(n)?).unwrap_or(0);
                 if many > MOST_ITEMS {
-                    return Err(NO_KERNEL);
+                    return self.operation(at, of, std::slice::from_ref(given), option);
                 }
                 let mark = self.as_now(&[n])?;
                 let places = (0..many).map(|k| self.int(k).map(Held::of_step));
@@ -462,9 +507,10 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 self.items(all).map(Some)
             }
             (Operation::Filter, [list, keep]) => {
-                let list = items_of(list)?.ok_or(NO_KERNEL)?;
+                let list = short_items_of(list)?.ok_or(NO_KERNEL)?;
                 let keep = function_of(keep)?.ok_or(NO_KERNEL)?;
                 let mut waits = Vec::new();
+                self.writes_out(at, keep.base, list.elements.len())?;
                 for element in &list.elements {
                     let body = self.body(keep.clone(), vec![element.clone()])?;
                     waits.push(self.result_of(body));
@@ -474,7 +520,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 Ok(None)
             }
             (Operation::Fold, [first, list, step]) => {
-                let list = items_of(list)?.ok_or(NO_KERNEL)?;
+                let list = short_items_of(list)?.ok_or(NO_KERNEL)?;
                 let rest = list.elements.iter().rev().cloned().collect();
                 self.fold_over(at, first.clone(), rest, step)
             }
@@ -486,6 +532,35 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 self.aggregate_in_a_sample(at, of, &list, option).map(Some)
             }
             _ => Err(NO_KERNEL),
+        }
+    }
+
+    /// The walk stops at a list with too many elements. A loop over all of them comes to its own end before that; what
+    /// does not look at each has to know that there are fewer.
+    fn is_no_longer_than_the_walk_takes(
+        &self,
+        of: Operation,
+        args: &[Held],
+    ) -> Result<(), &'static str> {
+        let goes_over_all = matches!(
+            of,
+            Operation::Fold
+                | Operation::Sum
+                | Operation::Mean
+                | Operation::MinOf
+                | Operation::MaxOf
+        );
+        let lists = args.iter().filter_map(|of| match &of.what {
+            What::List(list) => Some(list.lengths()),
+            _ => None,
+        });
+        let is_short = |&length: &usize| match self.steps[length] {
+            Step::Literal(Scalar::Int(n)) => n <= MOST_ELEMENTS as i32,
+            _ => goes_over_all,
+        };
+        match lists.flatten().all(is_short) {
+            true => Ok(()),
+            false => Err(NO_KERNEL),
         }
     }
 
@@ -623,7 +698,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         at: &Held,
         edge: Option<Edge>,
     ) -> Result<Option<(Held, usize)>, &'static str> {
-        let list = items_of(list)?.ok_or(NO_KERNEL)?;
+        let list = short_items_of(list)?.ok_or(NO_KERNEL)?;
         let Some((last, others)) = list.elements.split_last() else {
             return Ok(None);
         };
@@ -674,7 +749,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
 
     /// Whether an element of the list equals this value (DATA-34).
     pub(super) fn is_an_item(&mut self, list: &Held, wanted: &Held) -> Result<Held, &'static str> {
-        let list = items_of(list)?.ok_or(NO_KERNEL)?;
+        let list = short_items_of(list)?.ok_or(NO_KERNEL)?;
         let mut any = self.push(Step::Literal(Scalar::Bool(false)))?;
         for element in &list.elements {
             let is_it = self.agree(element, wanted, Agree::Equal)?;
@@ -683,18 +758,4 @@ impl<'t> Builder<'_, 't, '_, '_> {
         }
         Ok(Held::of_step(any))
     }
-}
-
-/// The list of these values, each a column of one lane.
-pub(super) fn list_of_these(elements: &[Data]) -> Data {
-    if elements.is_empty() {
-        let Column { data, .. } = empty_lists([true].into());
-        return data;
-    }
-    let pieces: Vec<_> = elements.iter().map(|of| (of, 0, 1)).collect();
-    let many = elements.len();
-    Data::List(crate::column::Lists::of_lengths(
-        [many],
-        Data::joined(&pieces),
-    ))
 }

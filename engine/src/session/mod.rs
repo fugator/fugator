@@ -539,8 +539,10 @@ fn turn(
     island.ticks += 1;
     let cells = &mut island.cells;
     let typed = &checked.typed;
-    let (value, sent, unsent) =
-        compute::tick(tree, scoped, typed, &island.roots, cells, &mut turn)?;
+    let (value, sent, unsent) = {
+        let state = (cells, Some(&mut island.ways));
+        compute::tick(tree, scoped, typed, &island.roots, state, &mut turn)?
+    };
     if let Some((sounds, out)) = &mut out {
         match turn.samples {
             true => {
