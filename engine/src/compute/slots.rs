@@ -2,6 +2,7 @@
 //! (`blocks/`) compute it for all of them, on several threads; where they cannot say what it gives, the walk computes it in
 //! parts. For the vertices of a mesh a device may do so (`corners.rs`).
 
+use super::habit::ELEMENTS;
 use super::kernel::Built;
 use super::raster::{InBlocks, MOST_TEXELS};
 use super::{Task, Walk};
@@ -23,9 +24,11 @@ impl Walk<'_, '_, '_> {
     /// The blocks begin with a slot for so many lanes; none where they are not worth it or have no kernel for it.
     pub(super) fn begin_at_once(&self, slot: usize, lanes: usize) -> Option<AtOnce> {
         let blocks = self.turn.by.on_the_cpu();
+        // For fewer the walk is quicker, as for the elements of a `for-each`.
+        let from = blocks.from.saturating_mul(ELEMENTS);
         let without = self.without_a_kernel.get(&slot);
         let is_new = without.is_none_or(|&without| without < lanes as u128);
-        let comes = is_new && lanes > 0 && lanes >= blocks.from && lanes <= MOST_TEXELS;
+        let comes = is_new && lanes > 0 && lanes >= from && lanes <= MOST_TEXELS;
         comes.then(|| AtOnce {
             // Else to make the kernel takes longer than what it computes.
             to_look_at: lanes.checked_div(blocks.for_a_part).unwrap_or(usize::MAX),

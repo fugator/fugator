@@ -323,7 +323,7 @@ probes of a few bands lie in memory; where it is much work, the shapes cover sev
 as the computer has processors for, with the same bits. Where there are many triangles, it is found once for all bands which
 of them reach its rows (`src/draw/rows.rs`). A slot is a function like others: `:order`, `:width`, `:color`, `:pose`
 and `:grow` compute for each instance, `:vertex` and `:offset` for each vertex or point, and `:fragment` for
-each texel that a shape covers (DRAW-29, DRAW-59). For 256 values or more the blocks compute what it gives
+each texel that a shape covers (DRAW-29, DRAW-59). For 1024 values or more the blocks compute what it gives
 (`src/compute/slots.rs`, "Rasters in blocks"), and the walk in parts of 1024 where it has no kernel, such as one that gives a
 text, or where something outside it lacks a value that not each element may need, such as the start value of a port (IF-02).
 `curve`, `mesh` and `fit-curve` give values of the CPU,
