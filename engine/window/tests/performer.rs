@@ -1,14 +1,19 @@
 //! A program that performs beside a window. What it gives is not stated here (AGENTS.md rule 30): it is held against a
 //! rehearsal of the recording (ZS-10).
 
+#[path = "../../tests/shared/device.rs"]
+mod device;
+
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::net::UdpSocket;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
+use device::StepByStep;
 use fugator::command::{self, Opened, Opens, State, Told, in_short};
 use fugator::files::Watched;
 use fugator::kernel::{Device, Given, Kernel, Outside, Refusal};
@@ -17,11 +22,13 @@ use fugator::lighting::Lighting;
 use fugator::media::Media;
 use fugator::mode::Mode;
 use fugator::picture::Picture;
+use fugator::refresh::Refresh;
+use fugator::together::{Follower, Leader};
 use fugator::touch::{Place, Touched};
 use fugator::{Outcome, Program, Recording, run};
 use fugator::{Size, Value};
 use fugator_media::Files;
-use fugator_window::performer::{Call, Latest, News, Parts, Performer};
+use fugator_window::performer::{Call, Latest, News, Parts, Performer, View};
 
 const SIZE: Size = Size::Of(4, 2);
 const PROGRAM: &str = "\
@@ -44,9 +51,12 @@ struct Performance {
     call: Call,
     /// As the window has it.
     lighting: Lighting,
+    refresh: Refresh,
     performer: Performer,
     woken: Receiver<()>,
     news: Vec<News>,
+    /// The ticks that did something beside their picture, which are not among the news here.
+    ticked: Vec<News>,
 }
 
 impl Performance {
@@ -74,17 +84,31 @@ impl Performance {
         has_files: bool,
         parts: Parts,
     ) -> Performance {
+        Performance::called(name, program, has_files, parts, |call| call.mode = mode)
+    }
+
+    /// The same where something in the call is otherwise.
+    fn called(
+        name: &str,
+        program: &str,
+        has_files: bool,
+        parts: Parts,
+        changes: impl FnOnce(&mut Call),
+    ) -> Performance {
         let folder = format!("fugator-window-{}-{name}", std::process::id());
         let folder = std::env::temp_dir().join(folder);
         std::fs::create_dir(&folder).unwrap();
-        let call = Call {
+        let mut call = Call {
             program: folder.join("a.fuga"),
             others: Vec::new(),
             size: SIZE,
             record: Some(folder.join("record.fuga")),
             confirm: false,
-            mode,
+            mode: Mode::Develop,
+            lead: None,
+            follow: None,
         };
+        changes(&mut call);
         std::fs::write(&call.program, program).unwrap();
         if has_files {
             // Those that the part for pictures, films and sounds has for its tests, and a picture of the engine itself.
@@ -96,8 +120,8 @@ impl Performance {
             std::fs::write(folder.join("foto.png"), photo.unwrap().png()).unwrap();
         }
         let (wake, woken) = channel();
-        let lighting = Lighting::default();
-        let performer = Performer::of(&call, parts, &lighting, move || {
+        let (lighting, refresh) = (Lighting::default(), Refresh::default());
+        let performer = Performer::of(&call, parts, &lighting, &refresh, move || {
             let _ = wake.send(());
         });
         let performer = performer.unwrap();
@@ -105,9 +129,11 @@ impl Performance {
             folder,
             call,
             lighting,
+            refresh,
             performer,
             woken,
             news: Vec::new(),
+            ticked: Vec::new(),
         }
     }
 
@@ -115,7 +141,11 @@ impl Performance {
     fn until(&mut self, holds: impl Fn(&[News], Option<&Latest>) -> bool) -> Option<Latest> {
         let ends = Instant::now() + PATIENCE;
         loop {
-            self.news.extend(self.performer.news());
+            // Any tick can be late, and what one waits for is then no longer the last thing that was told.
+            let is_a_tick = |of: &News| matches!(of, News::Ticked { .. });
+            let (ticked, news): (Vec<News>, Vec<News>) = self.performer.news().partition(is_a_tick);
+            self.ticked.extend(ticked);
+            self.news.extend(news);
             let latest = self.performer.latest();
             if holds(&self.news, latest.as_ref()) {
                 return latest;
@@ -355,6 +385,7 @@ fn played(call: &Call, count: usize) -> Vec<Picture> {
     let (_lines, lines) = channel();
     let performance = command::Performance {
         size: call.size,
+        keeps_up: false,
         ticks: None,
         lines: &lines,
         writes: false,
@@ -410,6 +441,7 @@ fn films_photos_and_sounds_are_there_in_every_performance() {
         let parts = Parts {
             device,
             media: Some(files),
+            ..Parts::default()
         };
         let mut performance = Performance::with(name, &stops, true, parts);
         let shows_it = |performance: &mut Performance| {
@@ -450,9 +482,17 @@ fn what_cannot_begin_says_why() {
         record: None,
         confirm: false,
         mode: Mode::Develop,
+        lead: None,
+        follow: None,
     };
     let problem = |call: &Call| {
-        let performer = Performer::of(call, Parts::default(), &Lighting::default(), || {});
+        let performer = Performer::of(
+            call,
+            Parts::default(),
+            &Lighting::default(),
+            &Refresh::default(),
+            || {},
+        );
         performer.err().unwrap()
     };
     assert!(problem(&call).contains("a.fuga"));
@@ -461,6 +501,25 @@ fn what_cannot_begin_says_why() {
     call.record = Some(folder.join("b"));
     assert!(problem(&call).contains("there is a file already"));
     std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// What a program sends is told of each tick, in their order, also where the window takes only the last one that is ready.
+#[test]
+fn what_is_sent_is_told_of_each_tick() {
+    let mut performance = Performance::of("sent", "(send 1.5 -> somewhere)");
+    while performance.ticked.len() < 30 {
+        performance.until(|_, latest| latest.is_some());
+    }
+    let ticks = performance.ticked.iter().map(|of| match of {
+        News::Ticked {
+            number, effects, ..
+        } => (*number, effects.len()),
+        _ => unreachable!(),
+    });
+    let ticks: Vec<(usize, usize)> = ticks.collect();
+    let each: Vec<(usize, usize)> = (1..=ticks.len()).map(|number| (number, 1)).collect();
+    assert_eq!(ticks, each);
+    performance.closed();
 }
 
 /// DEVICE-28, DEVICE-52: the program hears the keys of the window as long as it has a `Keyboard`, also as another
@@ -627,6 +686,207 @@ fn a_wall_without_new_pictures_falls_back() {
     performance.closed();
 }
 
+/// Whether the device of [`held`] is to compute on, and whether it waits for that.
+static HOLDS: AtomicBool = AtomicBool::new(false);
+static WAITS: AtomicBool = AtomicBool::new(false);
+
+/// A device that takes a while for each picture, and longer when it is held.
+struct Held;
+
+impl Device for Held {
+    fn texels(
+        &mut self,
+        kernel: &Kernel,
+        sides: &[u32],
+        outside: Outside<'_>,
+    ) -> Result<Given, Refusal> {
+        std::thread::sleep(Duration::from_millis(20));
+        while HOLDS.load(Ordering::Relaxed) {
+            WAITS.store(true, Ordering::Relaxed);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        WAITS.store(false, Ordering::Relaxed);
+        StepByStep::default().texels(kernel, sides, outside)
+    }
+}
+
+/// Lets the device go on, also where the test fails: else nobody could wait for the end of the performance.
+struct LetsGo;
+
+impl Drop for LetsGo {
+    fn drop(&mut self) {
+        HOLDS.store(false, Ordering::Relaxed);
+    }
+}
+
+/// CUE-49: whoever presses Panic while a picture computes for long does not wait for it. The walls are black at once, and
+/// behind that they show the picture again that they had.
+#[test]
+fn panic_does_not_wait_for_a_picture() {
+    // With one processor everyone waits for the picture.
+    if std::thread::available_parallelism().is_ok_and(|of| of.get() < 2) {
+        return;
+    }
+    let mut performance = Performance::on("panic", PROGRAM, Some(|| Ok(Box::new(Held))));
+    performance.until(|_, latest| latest.is_some_and(|of| of.number > 3));
+    // One tick more, which nobody has looked at yet.
+    let (view, mut seen) = (performance.performer.view("main"), 0);
+    let ends = Instant::now() + PATIENCE;
+    for _ in 0..2 {
+        while view.shows(&mut seen).is_none() {
+            assert!(Instant::now() < ends, "no picture came");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+    let held = LetsGo;
+    HOLDS.store(true, Ordering::Relaxed);
+    while !WAITS.load(Ordering::Relaxed) {
+        assert!(Instant::now() < ends, "it computes nothing");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    // Time for the window to take the picture before that.
+    std::thread::sleep(Duration::from_millis(50));
+    let performer = &performance.performer;
+    let before = performer.view("main").shows(&mut 0).unwrap().rgba();
+    let black = rehearsed("(generate (rel 1.0) (fn [p] 0.0))", 1).remove(0);
+    let black = black.unwrap().rgba();
+    assert_ne!(before, black);
+    performer.shows();
+    for seen in [&black, &before] {
+        performer.send("(Panic)".to_string());
+        assert_eq!(shown_until(performer, seen).len(), 1);
+    }
+    assert!(WAITS.load(Ordering::Relaxed), "it still computes");
+    let is_put_out = |news: &News| match news {
+        News::Told(Told::PutOut { is_dark }) => Some(*is_dark),
+        _ => None,
+    };
+    let told: Vec<bool> = performer.news().filter_map(|of| is_put_out(&of)).collect();
+    assert_eq!(told, [true, false]);
+    // The desk says why the picture is black, also with the tick before that and with the next one.
+    performer.send("(Panic)".to_string());
+    while performer.news().all(|of| is_put_out(&of).is_none()) {
+        assert!(Instant::now() < ends, "nobody has heard of it");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(performer.latest().unwrap().shown.is_dark);
+    drop(held);
+    let latest = performance.until(|_, latest| latest.is_some());
+    assert!(latest.unwrap().shown.is_dark);
+    performance.closed();
+}
+
+/// Two windows show the same performance, each at the pace of its own screen: a slow one leaves pictures out and sees the
+/// newest that is there, and neither the other nor the program waits for it.
+#[test]
+fn a_slow_screen_holds_up_neither_the_other_nor_the_program() {
+    let performance = Performance::of("screens", PROGRAM);
+    let performer = &performance.performer;
+    // In each tick of this program every texel is brighter.
+    let light = |of: Picture| of.light()[0][0];
+    let next = |view: &View, seen: &mut u64| {
+        let ends = Instant::now() + PATIENCE;
+        loop {
+            if let Some(picture) = view.shows(seen) {
+                return light(picture);
+            }
+            assert!(Instant::now() < ends, "no picture came");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
+    let (fast, mut seen_fast) = (performer.view("main"), 0);
+    let (slow, mut seen_slow) = (performer.view("main"), 0);
+    let mut before = 0.0;
+    for _ in 0..3 {
+        // The slow one looks at nothing meanwhile.
+        let shown: Vec<f32> = (0..10).map(|_| next(&fast, &mut seen_fast)).collect();
+        // The slow one may have been the first to see it.
+        assert!(shown[0] >= before && shown.is_sorted_by(|a, b| a < b));
+        let newest = next(&slow, &mut seen_slow);
+        assert!(newest >= shown[9], "{newest} after {shown:?}");
+        before = newest;
+    }
+    // One that opens later sees at once what is there, though it is nothing new to the others.
+    assert!(performer.view("main").shows(&mut 0).is_some());
+    performance.closed();
+}
+
+/// DEVICE-63, DEVICE-73: each output of a `Venue` has a picture of its own, which stays where the program gives only the
+/// others something, and the desk turns from one to the other.
+#[test]
+fn each_output_has_its_own_picture() {
+    let venue = "(Venue halle (Output links :display 1) (Output rechts :display 2))";
+    let program = format!(
+        "{venue}
+(let [n (+ (prev n 0) 1)]
+  (do (output links (generate (rel 1.0) (fn [p] (* 0.0001 (float n)))))
+      (when (= n 1) (output rechts {PHOTO}))))"
+    );
+    let mut performance = Performance::of("outputs", &program);
+    performance.until(|_, latest| latest.is_some_and(|of| of.number > 5));
+    let performer = &performance.performer;
+    let once = rehearsed(PHOTO, 1).remove(0).unwrap().rgba();
+    // Also for someone who looks for the first time only now.
+    let seen = performer.view("rechts").shows(&mut 0).unwrap();
+    assert_eq!(seen.rgba(), once);
+    let (links, mut looked) = (performer.view("links"), 0);
+    let first = links.shows(&mut looked).unwrap();
+    assert_ne!(first.rgba(), once);
+
+    assert_eq!(performer.output().as_deref(), Some("links"));
+    performer.turns_to(Some("rechts"));
+    shown_until(performer, &once);
+    assert_eq!(performer.output().as_deref(), Some("rechts"));
+    assert!(performer.shows().is_none(), "its picture stands still");
+    performer.turns_to(None);
+    let ends = Instant::now() + PATIENCE;
+    let light = |of: &Picture| of.light()[0][0];
+    while performer
+        .shows()
+        .is_none_or(|of| light(&of) <= light(&first))
+    {
+        assert!(Instant::now() < ends, "the program does not go on");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+
+    // A version whose value is its picture shows that, at the desk and at a projector.
+    // It goes on with the `n` that the one before has counted, so it takes over without being asked.
+    let bright = "(let [n (+ (prev n 0) 1)] (generate (rel 1.0) (fn [p] (if (> n 0) 1.0 0.0))))";
+    performance.saves(bright);
+    let bright = rehearsed(bright, 1).remove(0).unwrap().rgba();
+    shown_until(&performance.performer, &bright);
+    let seen = performance.performer.view("main").shows(&mut 0).unwrap();
+    assert_eq!(seen.rgba(), bright);
+    performance.closed();
+}
+
+/// FALLBACK-01, FALLBACK-07: each output falls back to what stands behind its own `:fallback`, also one that was never given
+/// anything.
+#[test]
+fn each_output_falls_back_by_itself() {
+    let program = "\
+(Venue saal (Output wand :display 1)
+            (Output seite :display 2 :fallback [:last-frame 0.1 (still \"foto.png\")]))
+(output wand (generate (rel 1.0) (fn [p] 1.0)))";
+    let parts = Parts {
+        media: Some(files),
+        ..Parts::default()
+    };
+    let performance = Performance::in_mode(Mode::Show, "beside", program, true, parts);
+    let performer = &performance.performer;
+    let shown = |of: &str| rehearsed(of, 1).remove(0).unwrap().rgba();
+    let white = shown("(generate (rel 1.0) (fn [p] 1.0))");
+    for (output, expected) in [("seite", shown(PHOTO)), ("wand", white)] {
+        let (view, mut seen) = (performer.view(output), 0);
+        let ends = Instant::now() + PATIENCE;
+        while view.shows(&mut seen).is_none_or(|of| of.rgba() != expected) {
+            assert!(Instant::now() < ends, "{output}");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+    performance.closed();
+}
+
 /// FILE-66: while someone rehearses, the picture of a file that the wall falls back to is read anew when it changes, also
 /// where the program has ended.
 #[test]
@@ -686,4 +946,104 @@ fn the_light_goes_on_without_the_program() {
     next(|level, is_last| level == 4 && !is_last);
     drop(lighting);
     next(|_, is_last| is_last);
+}
+
+/// A window that follows another one shows the same pictures in the same ticks, also behind a line, for another version and
+/// for another program. As long as there is none it waits, and says so.
+#[test]
+fn a_window_follows_another() {
+    const STEPS: usize = 5;
+    const LONG: Duration = Duration::from_secs(60);
+    let leader = Leader::at(0).unwrap();
+    let address = format!("127.0.0.1:{}", leader.port());
+    let mut follows = Performance::called("follows", "", false, Parts::default(), |call| {
+        // What the leader says of that counts.
+        (call.size, call.record) = (Size::Of(1, 1), None);
+        call.follow = Some(Follower::of(&address));
+    });
+    let waits = |news: &News| matches!(news, News::Ended(Some(why)) if why.contains("waits for"));
+    follows.until(|news, _| news.iter().any(waits));
+
+    let leads = |name: &str, program: &str| {
+        Performance::called(name, program, false, Parts::default(), |call| {
+            (call.mode, call.lead) = (Mode::Show, Some(leader.clone()));
+        })
+    };
+    let show_the_same = |leads: &mut Performance, follows: &mut Performance| {
+        let mut shown = [BTreeMap::new(), BTreeMap::new()];
+        let begun = Instant::now();
+        let both = |shown: &[BTreeMap<usize, Picture>; 2]| {
+            let there = shown[0].keys();
+            there.filter(|tick| shown[1].contains_key(tick)).count()
+        };
+        while both(&shown) < STEPS {
+            assert!(begun.elapsed() < LONG, "they show other ticks");
+            for (of, shown) in [&mut *leads, &mut *follows].into_iter().zip(&mut shown) {
+                let latest = of.until(|_, latest| latest.is_some()).unwrap();
+                shown.insert(latest.number, latest.picture.expect("a picture"));
+            }
+        }
+        for (number, picture) in &shown[0] {
+            if let Some(there) = shown[1].get(number) {
+                assert_eq!(picture, there, "tick {number}");
+                assert_eq!(picture.size(), (4, 2));
+            }
+        }
+    };
+    let mut first = leads("leads", PROGRAM);
+    let is_told = |of: &News| matches!(of, News::Follows(_, Mode::Show));
+    follows.until(|news, _| news.iter().any(is_told));
+    follows.until(|news, _| news.iter().any(|of| begins(of, PROGRAM)));
+    show_the_same(&mut first, &mut follows);
+    follows.performer.send("light 0.75".to_string());
+    first.until(|news, _| is_taken(news));
+    follows.until(|news, _| is_taken(news));
+    show_the_same(&mut first, &mut follows);
+    let other = PROGRAM.replace("0.0001", "0.0002");
+    // In a show the text of a program is read anew, too.
+    first.saves(&other);
+    let is_swapped = |of: &News| matches!(of, News::Told(Told::Swapped { .. }));
+    first.until(|news, _| news.iter().any(is_swapped));
+    follows.until(|news, _| news.iter().any(is_swapped));
+    show_the_same(&mut first, &mut follows);
+
+    let project = follows.news.iter().rev().find_map(|of| match of {
+        News::Told(Told::Swapped { project, .. }) => Some(project.clone()),
+        _ => None,
+    });
+    let project = project.unwrap();
+    assert_eq!((project.text(), project.mode()), (&*other, Mode::Show));
+    assert!(project.can_change().unwrap_err().contains(&address));
+
+    // The next program of the leader is another show.
+    first.closed();
+    follows.until(|news, _| matches!(news.last(), Some(News::Ended(_))));
+    let mut second = leads("leads-again", PHOTO);
+    follows.until(|news, _| news.iter().any(|of| begins(of, PHOTO)));
+    show_the_same(&mut second, &mut follows);
+    second.closed();
+    // Also where it waits it closes at once.
+    let begun = Instant::now();
+    follows.closed();
+    assert!(begun.elapsed() < PATIENCE / 2);
+}
+
+/// LAG-21, LAG-26, LAG-29: `main` computes as many pictures as the window says that its screen shows, also where that
+/// changes, and the recording says it, too.
+#[test]
+fn the_window_says_how_many_pictures_a_second_there_are() {
+    let program = "(Venue F (Output wall :display 1))
+(output wall (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
+(round-int (/ 1.0 (seconds tick-dt)))";
+    let mut performance = Performance::of("refresh", program);
+    for rate in [240, 24] {
+        performance.refresh.is(Some(1000 * rate), Vec::new());
+        let rate = rate.to_string();
+        performance
+            .until(|_, latest| latest.is_some_and(|of| of.shown.value.as_deref() == Some(&*rate)));
+    }
+    let record = performance.closed();
+    let lines = record.lines().filter_map(|line| line.split_once(":shows "));
+    let lines: Vec<&str> = lines.map(|(_, rate)| rate).collect();
+    assert_eq!(lines, ["240", "24"], "{record}");
 }

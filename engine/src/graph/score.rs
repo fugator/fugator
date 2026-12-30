@@ -8,6 +8,7 @@ use super::layout::{Point, Rect};
 use super::look::{self, SMALL};
 use super::put::New;
 use super::slide::{Goal, Part, exact, exactly, step, written};
+use super::snap::{Meets, Row, Sight};
 use super::timeline::{Clip, Ease, Goes, Marker, Stretch, Timeline, Track};
 
 /// How long the scale is, whatever time it takes.
@@ -380,19 +381,25 @@ impl Score {
         }
     }
 
-    /// Where a part comes to stand that a hand has moved from one place to another, on a sheet of which it sees nothing that
-    /// is smaller than `fine`.
-    pub fn goal(
+    /// Where a part comes to stand that a hand has moved from one place to another: where something else stands that is near,
+    /// if it snaps, or else in whole steps.
+    pub fn goal<'s>(
         &self,
         timeline: &Timeline,
         part: Part,
         (from, to): (Point, Point),
-        fine: f64,
+        sight: impl Into<Sight<'s>>,
     ) -> Option<Goal> {
+        let sight = sight.into();
+        let fine = sight.fine;
         let still = |by: f64| if by.abs() < SHAKES * fine { 0.0 } else { by };
         let (along, up) = (still(to.x - from.x), still(from.y - to.y));
+        let by = along / self.second;
+        let near = sight.near(self.second);
+        let snaps = sight.snaps.filter(|_| by != 0.0);
+        let snapped = snaps.and_then(|heads| timeline.snapped(part, by, near, heads));
         let step = step(STEP * fine / self.second);
-        let time = timeline.moved(part, along / self.second, step)?;
+        let time = snapped.or_else(|| timeline.moved(part, by, step))?;
         let value = match part {
             Part::Key(track, k) => timeline.tracks[track].keys[k].number.map(|was| {
                 let up = up * self.a_point_is(timeline, track);
@@ -417,18 +424,29 @@ impl Score {
         (0.0..=SMALL_LINE).contains(&at.y) && (-BESIDE..right).contains(&at.x)
     }
 
-    /// The time at this place of the scale in whole steps, where one sees nothing that is smaller than `fine`.
-    fn time_at(&self, x: f64, fine: f64) -> f64 {
-        let step = step(STEP * fine / self.second);
+    /// The time at this place of the scale for what begins there anew in this row: that of something else that is near, if it
+    /// snaps, or else one in whole steps.
+    fn time_at(&self, timeline: &Timeline, x: f64, row: Option<Row>, sight: Sight) -> f64 {
         let time = self.begin + (x - self.from).clamp(0.0, LONG) / self.second;
-        exact((time / step).round() * step)
+        let near = sight.near(self.second);
+        let snapped = sight
+            .snaps
+            .and_then(|heads| timeline.near(time, near, row, heads));
+        let step = step(STEP * sight.fine / self.second);
+        snapped.unwrap_or_else(|| exact((time / step).round() * step))
     }
 
     /// What two clicks put here: a Key or a Clip into the track on whose row the place lies, or a marker on the scale.
-    pub fn free_at(&self, timeline: &Timeline, at: Point, fine: f64) -> Option<New> {
-        let time = self.time_at(at.x, fine);
+    pub fn free_at<'s>(
+        &self,
+        timeline: &Timeline,
+        at: Point,
+        sight: impl Into<Sight<'s>>,
+    ) -> Option<New> {
+        let sight = sight.into();
+        let time = |row: Row| self.time_at(timeline, at.x, Some(row), sight);
         if self.is_on_the_scale(at) {
-            return Some(New::Marker(time));
+            return Some(New::Marker(time(Row::Markers)));
         }
         let is_there = |row: &Rect| {
             let is_in_it = at.y >= row.y && at.y <= row.bottom();
@@ -436,6 +454,7 @@ impl Score {
         };
         let track = self.rows.iter().position(is_there)?;
         let of = &timeline.tracks[track];
+        let time = time(Row::Track(track));
         if !of.clips.is_empty() {
             return Some(New::Clip(track, time));
         }
@@ -443,29 +462,31 @@ impl Score {
         let like = keys.find_map(|(key, at)| Some((key.number?, at)));
         let value = like.map(|(number, of)| {
             let value = number + (of.y - at.y) * self.a_point_is(timeline, track);
-            self.in_steps(timeline, track, value, fine)
+            self.in_steps(timeline, track, value, sight.fine)
         });
         (!of.keys.is_empty()).then_some(New::Key(track, Goal { time, value }))
     }
 
     /// The loop that a hand draws from one place on the scale to another one. It ends where another one stands (LINE-25).
-    pub fn spans(
+    pub fn spans<'s>(
         &self,
         timeline: &Timeline,
         (from, to): (Point, Point),
-        fine: f64,
+        sight: impl Into<Sight<'s>>,
     ) -> Option<Stretch> {
-        let [a, b] = [from, to].map(|at| self.time_at(at.x, fine));
+        let sight = sight.into();
+        let [a, b] = [from, to].map(|at| self.time_at(timeline, at.x, None, sight));
         let others = || timeline.loops.iter();
-        let is_in = |of: &Stretch| of.from < a && a < of.to;
+        // Another one can end more exactly than this one can begin.
+        let is_in = |of: &Stretch| exact(of.from) < a && a < exact(of.to);
         if a == b || others().any(is_in) {
             return None;
         }
         let lone = || timeline.lone_times.iter().copied();
         let ends = others().map(|of| of.to).chain(lone());
-        let ends = ends.filter(|to| *to <= a);
+        let ends = ends.filter(|to| exact(*to) <= a);
         let begins = others().map(|of| of.from).chain(lone());
-        let begins = begins.filter(|from| *from >= a);
+        let begins = begins.filter(|from| exact(*from) >= a);
         let least = written(ends.fold(f64::NEG_INFINITY, f64::max), f64::ceil);
         let most = written(begins.fold(f64::INFINITY, f64::min), f64::floor);
         let (from, to) = (a.min(b).max(least), a.max(b).min(most));
@@ -525,18 +546,30 @@ impl Score {
         marks.collect()
     }
 
-    /// The loop that a hand draws, with its times.
-    pub(super) fn span_held(&self, of: Stretch) -> Vec<Mark> {
+    /// The loop that a hand draws, with its times and what stands there, too, these heads among that.
+    pub(super) fn span_held(&self, timeline: &Timeline, of: Stretch, heads: &[f64]) -> Vec<Mark> {
         let ink = look::of_what_is_held();
         let bar = self.stretch(of.from, of.to, 1.0, SMALL_LINE - 2.0);
         let bottom = self.bottom - BETWEEN;
         let mut out = vec![Mark::Plate(bar, 3.0, ink)];
+        let times = [of.from, of.to];
+        let met = times.map(|time| timeline.stands_at(time, None, heads));
+        self.meets(&mut out, met.iter().flatten());
         for x in [bar.x, bar.right()] {
             out.push(Mark::Line(down(x, self.line, bottom), ink));
         }
-        let text = [of.from, of.to].map(told_exactly).join(" to ");
+        let [begin, end] = times.map(told_exactly);
+        let [first, last] = met.map(with_its_name);
+        let text = format!("{begin}{first} to {end}{last}");
         self.tells(&mut out, bar.right(), text);
         out
+    }
+
+    /// A line that is wider where something else stands at the same time.
+    fn meets<'m>(&self, out: &mut Vec<Mark>, met: impl Iterator<Item = &'m Meets<'m>>) {
+        let bottom = self.bottom - BETWEEN;
+        let lines = met.map(|of| down(self.x_of(of.time), self.line, bottom));
+        out.extend(lines.map(|line| Mark::Line(line, look::of_what_it_meets())));
     }
 
     /// Words beside a place of the scale, over what stands there.
@@ -561,8 +594,9 @@ impl Score {
         }));
     }
 
-    /// A part where a hand holds it, over the score as the text has it.
-    pub fn held(&self, timeline: &Timeline, part: Part, goal: Goal) -> Vec<Mark> {
+    /// A part where a hand holds it, over the score as the text has it, and what stands at the same time, these heads among
+    /// that.
+    pub fn held(&self, timeline: &Timeline, part: Part, goal: Goal, heads: &[f64]) -> Vec<Mark> {
         let x = self.x_of(goal.time);
         let bottom = self.bottom - BETWEEN;
         let ink = look::of_what_is_held();
@@ -627,10 +661,15 @@ impl Score {
             }
             Part::Marker(_) | Part::Track(_) => {}
         }
+        let [begin, end] = timeline.meets(part, goal, heads);
+        self.meets(&mut out, begin.iter().chain(&end));
         out.push(Mark::Line(down(x, self.line, bottom), ink));
         let takes = timeline.fades(part, goal.time);
         let takes = takes.map(|takes| format!("{} s", exactly(takes)));
-        let mut text = takes.unwrap_or_else(|| told_exactly(goal.time));
+        let mut text = takes.unwrap_or_else(|| told_exactly(goal.time)) + &with_its_name(begin);
+        if let Some(end) = end {
+            text += &format!(" to {}{}", told_exactly(end.time), with_its_name(Some(end)));
+        }
         if let Some(value) = goal.value {
             text += &format!("  {}", short(&format!("{}", exactly(value)), LONGEST));
         }
@@ -867,6 +906,12 @@ fn down(x: f64, from: f64, to: f64) -> Way {
 /// A time as it is written at the scale: `m:ss`, from an hour on `h:mm:ss`, with a part of a second where it has one.
 pub fn told(time: f64) -> String {
     told_to(time, 1)
+}
+
+/// The name of the marker there, behind a time.
+fn with_its_name(met: Option<Meets>) -> String {
+    let name = met.and_then(|of| of.name);
+    name.map_or(String::new(), |name| format!("  {name}"))
 }
 
 /// The same with thousandths, for somebody who moves it.

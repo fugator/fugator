@@ -12,7 +12,6 @@ use super::types::{ANY, Name, STRING, Shape, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT};
 
-use crate::part::FAULT;
 use crate::scope::{Dimensions, Holder, Role};
 
 /// How deep a type may be of which one use in a GPU body takes each part from either side.
@@ -108,8 +107,7 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// Whether this holds values of the type. What hangs on a type with two definitions has no finding of its own (TYPE-36),
-    /// but the model takes what one of them says for it.
+    /// Whether this holds values of the type.
     pub(super) fn is_held(&mut self, by: Holder, of: Type) -> bool {
         let written = self.types.written(of);
         // A type that the program does not name yet may be held everywhere (TYPE-35).
@@ -117,11 +115,7 @@ impl Checker<'_, '_> {
         if is_open {
             return true;
         }
-        let is_held = written.map_or(Some(false), |of| self.scoped.is_held(by, &of));
-        if is_held.is_none() {
-            self.unstated.get_or_insert(FAULT);
-        }
-        is_held != Some(false)
+        written.is_some_and(|of| self.scoped.is_held(by, &of))
     }
 
     /// What stands as the texels of a raster at this node has a texel type (GPU-84). What the delegate of a
@@ -176,6 +170,29 @@ impl Checker<'_, '_> {
         }
     }
 
+    /// No other use has said what this one in a GPU body takes of the name: the name does; or what stands in a hole says it,
+    /// and then it is one value (TYPE-35).
+    pub(super) fn no_other_says_it(&mut self, want: Type, either: Type, node: usize) {
+        if self.hangs_on_a_hole(want) {
+            self.soon(Later::OneSays { want, either, node });
+        } else if self.types.has_open(want) {
+            self.expect(either, want, node, MISFIT);
+        }
+    }
+
+    /// Something has said it now, for the use or for the name. What the name of a parameter is that nobody gives anything may
+    /// lie on either side (GPU-79).
+    pub(super) fn one_says_it(&mut self, want: Type, either: Type, node: usize) {
+        let mut uses = self.scoped.uses.iter();
+        let binding = uses.find(|of| of.node == node).map(|of| of.binding);
+        let is_alone = binding.is_some_and(|binding| self.only_unused()[binding]);
+        let want = match self.types.root(want).is_none() && is_alone {
+            true => self.on_either_side(want, node),
+            false => want,
+        };
+        self.expect(either, want, node, MISFIT);
+    }
+
     /// What nothing has shown to be a raster is one value of the CPU, first in the names in use: their uses say what they are
     /// (TYPE-02). A parameter of a `fn` that nobody uses stays either: no call says what it is, and nothing more follows
     /// from it. What a wrong use left open, nothing else fixes (TYPE-20).
@@ -192,43 +209,16 @@ impl Checker<'_, '_> {
         let spoiled: Vec<u32> = spoiled.collect();
         let texels = spoiled.iter().map(|&v| self.types.open_texel(Type::Var(v)));
         let texels: Vec<Option<Type>> = texels.collect();
-        let is_spoiled: HashSet<u32> = spoiled.iter().copied().collect();
-        let is_alone = self.only_unused();
-        let mut in_use = Vec::new();
-        for (binding, own) in self.own.iter().enumerate() {
-            if let (Some(own), false) = (*own, is_alone[binding]) {
-                in_use.extend(self.types.open(own));
-            }
-        }
-        in_use.retain(|v| !is_spoiled.contains(v));
+        self.spoiled = spoiled.iter().copied().map(Type::Var).collect();
+        let in_use = self.said_in_use();
+        self.spoiled.clear();
         self.are_values(&in_use);
-        let scoped = self.scoped;
-        let is_exempt = |&(_, owner): &(usize, usize)| self.wanted[owner].is_none();
-        let exempt = scoped.functions.iter().filter(|of| is_exempt(of));
-        let exempt = exempt
-            .map(|&(form, _)| form)
-            .chain(scoped.functions_of_nobody.iter().copied());
-        let exempt: HashSet<usize> = exempt.collect();
-        if !exempt.is_empty() {
+        if !self.of_nobody().is_empty() {
             // What stays open there takes no number from them (NUM-08).
             let numbers: Vec<Type> = in_use.into_iter().map(Type::Var).collect();
-            self.are_ints(&numbers);
+            self.are_ints(&numbers, None);
         }
-        let mut either = Vec::new();
-        for binding in 0..self.own.len() {
-            let form = scoped.bindings[binding].form();
-            if let Some(own) = self.own[binding]
-                && self.is_unused(form)
-            {
-                let mut open = self.types.open_rasters(own);
-                open.retain(|&v| {
-                    let texel = self.types.open_texel(Type::Var(v));
-                    exempt.contains(&form) || texel.is_some_and(|of| self.types.is_open(of))
-                });
-                either.extend(open);
-            }
-        }
-        for v in either {
+        for v in self.never_said() {
             self.types.bind(v, ANY);
         }
         self.run_waiting();
@@ -241,6 +231,55 @@ impl Checker<'_, '_> {
         }
         let open = self.open_rasters_seen();
         self.are_values(&open);
+    }
+
+    /// Every type that a name or a field has at all its uses, with the binding of that name.
+    fn own_types(&self) -> Vec<(usize, Type)> {
+        let own = self.own.iter().enumerate();
+        let own = own.filter_map(|(binding, own)| Some((binding, (*own)?)));
+        let of_fields = self.own_of_fields.iter().map(|of| (of.binding, of.own));
+        own.chain(of_fields).collect()
+    }
+
+    /// What the names in use leave open, but for what lies in the type of a name that already has a finding.
+    pub(super) fn said_in_use(&mut self) -> Vec<u32> {
+        let spoiled = self.open_in(&self.spoiled.clone());
+        let is_alone = self.only_unused();
+        let mut in_use = Vec::new();
+        for (binding, own) in self.own_types() {
+            if !is_alone[binding] {
+                in_use.extend(self.types.open(own));
+            }
+        }
+        in_use.retain(|v| !spoiled.contains(v));
+        in_use
+    }
+
+    /// The forms `fn` that nobody uses (FN-08).
+    pub(super) fn of_nobody(&self) -> HashSet<usize> {
+        let is_exempt = |&(_, owner): &(usize, usize)| self.wanted[owner].is_none();
+        let exempt = self.scoped.functions.iter().filter(|of| is_exempt(of));
+        let exempt = exempt.map(|&(form, _)| form);
+        let of_nobody = self.scoped.functions_of_nobody.iter().copied();
+        exempt.chain(of_nobody).collect()
+    }
+
+    /// What the parameters of a `fn` that nobody uses leave open, and what else in it has no type for its texel.
+    pub(super) fn never_said(&mut self) -> Vec<u32> {
+        let exempt = self.of_nobody();
+        let mut either = Vec::new();
+        for (binding, own) in self.own_types() {
+            let form = self.scoped.bindings[binding].form();
+            if self.is_unused(form) {
+                let mut open = self.types.open_rasters(own);
+                open.retain(|&v| {
+                    let texel = self.types.open_texel(Type::Var(v));
+                    exempt.contains(&form) || texel.is_some_and(|of| self.types.is_open(of))
+                });
+                either.extend(open);
+            }
+        }
+        either
     }
 
     fn open_rasters_seen(&mut self) -> Vec<u32> {

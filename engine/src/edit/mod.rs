@@ -17,18 +17,29 @@
 //!
 //! It knows one module: [`change`] refuses a text of several modules or versions, with lines `;; ---`
 //! or `;; ===`, and [`change_at`] changes the module that a place of such a text stands in. Where a
-//! definition is used in another module, that one is not changed with it.
-//! Neither a definition nor a declaration can be deleted here, and a declaration, such as a
-//! `Control`, and a port of an island not renamed.
+//! definition is used in another module, that one is not changed with it, and a declaration, such as
+//! a `Control`, and a port of an island are not renamed: [`everywhere`] does both.
+//! A gesture deletes neither a definition nor a declaration: [`without`] does, where nothing reads it.
 
+mod clip;
 mod draft;
+mod everywhere;
 mod gestures;
+mod series;
 mod ways;
+mod without;
 
 use std::fmt;
 use std::ops::Range;
 
 use crate::block;
+
+pub use clip::Clip;
+pub use everywhere::{Beside, Renamed, everywhere, places};
+pub(crate) use gestures::declared;
+pub(crate) use gestures::{Called, called, can_have_a_name, read_by_these};
+pub use without::without;
+pub(crate) use without::{declared_by_a_chain, new_error};
 
 /// The place of a node in the tree of the text.
 pub type Place = Vec<usize>;
@@ -128,7 +139,7 @@ pub enum Gesture {
         hole: usize,
     },
     /// Deletes a node, an effect or a value. What was nested in it stays, as nodes that nobody
-    /// reads, but what stands in a body of its own, such as a branch or a `let`, goes with it.
+    /// reads, but what stands in a body of its own, such as a branch, a `let` or a `fn`, goes with it.
     /// The first input of a stage of `|>` is what the chain gives before it, and a chain is its
     /// last stage.
     Delete {
@@ -148,6 +159,17 @@ pub enum Gesture {
     /// Takes the name off a node that is read in one place, and nests it there.
     Unname {
         /// The node, or its name where it is bound.
+        node: Place,
+    },
+    /// Takes away a name that only stands for another one: who read it reads the other one.
+    Pass {
+        /// The name where it is bound, or what stands behind it.
+        node: Place,
+    },
+    /// Gives a node that stands in another one a name that the tool chooses, so that it stands beside that one. A node with
+    /// a name stays as it is.
+    Apart {
+        /// The node.
         node: Place,
     },
     /// Puts a copy of a node beside it, under a name of its own; an effect happens twice then.
@@ -246,6 +268,8 @@ pub struct Change {
     /// Where in the new text the names are bound that the tool chose itself (ADR-0157), in the order
     /// in which it needed them.
     pub named: Vec<Range<usize>>,
+    /// Where in the new text the words of a [`Clip`] stand that was put in, each with its number there.
+    pub put: Vec<(usize, Range<usize>)>,
 }
 
 /// Why a gesture is not written.
@@ -282,6 +306,18 @@ pub enum Refusal {
     Results(Vec<String>),
     /// The selection reads this name from outside, and no type is given for it.
     Type(String),
+    /// The selection looks back at this name, which is computed in other ticks than it, as it stands around a branch.
+    Before(String),
+    /// Nobody knows the type of what the selection gives.
+    Gives,
+    /// The selected nodes do not stand in the same body, so no definition can hold them all.
+    Bodies,
+    /// A value of the first type would stand where the definition gives or takes one of the second.
+    Becomes(String, String),
+    /// The checker would find this error then.
+    Finds(String),
+    /// The engine would stop at the program then, for this reason.
+    Stops(String),
     /// The place is in a chain of `|>`, where the gesture cannot be written.
     Chain,
     /// The arguments of the call do not fit the parameters of the definition.
@@ -295,6 +331,14 @@ pub enum Refusal {
     Beside,
     /// The program reads it under this name.
     Read(String),
+    /// Something outside of the program knows it by this name, such as who sends a message.
+    Outside(String),
+    /// Nobody can say who would miss a form with this head, or what another one of it would do.
+    Stays(String),
+    /// It belongs to a step of a `sequence` and is something else outside of it.
+    Step,
+    /// An `xfade` follows the fade of a cue only where the Control stands in it itself (CUE-29).
+    Fades,
 }
 
 impl fmt::Display for Refusal {
@@ -316,12 +360,55 @@ impl fmt::Display for Refusal {
                 write!(f, "the selection has several results: {}", names.join(", "))
             }
             Refusal::Type(name) => write!(f, "the type of this name is not given: {name}"),
+            Refusal::Before(name) => write!(
+                f,
+                "a tick before is another one there than where this is computed: {name}"
+            ),
+            Refusal::Gives => write!(f, "the type of what it gives is not known"),
+            Refusal::Bodies => write!(f, "these do not all stand in the same body"),
+            Refusal::Becomes(is, needs) => {
+                write!(
+                    f,
+                    "a value of type {is} would stand there in place of a {needs}"
+                )
+            }
+            Refusal::Finds(code) => write!(f, "the program would have an error by it: {code}"),
+            Refusal::Stops(reason) => {
+                write!(
+                    f,
+                    "the engine could not go on with the program then: {reason}"
+                )
+            }
             Refusal::Chain => write!(f, "this cannot be written into a chain"),
             Refusal::Arguments => write!(f, "the arguments do not fit the definition"),
             Refusal::Divides => write!(f, "a comment there would divide the text"),
             Refusal::Last => write!(f, "it is the only one there, and one has to stay"),
             Refusal::Beside => write!(f, "what stands beside it would not fit any more"),
             Refusal::Read(name) => write!(f, "the program still reads it: {name}"),
+            Refusal::Outside(name) => {
+                write!(
+                    f,
+                    "something outside of the program knows it by this name: {name}"
+                )
+            }
+            Refusal::Stays(head) => {
+                write!(
+                    f,
+                    "this goes only in the text, as others may need it: {head}"
+                )
+            }
+            Refusal::Step => {
+                write!(
+                    f,
+                    "it belongs to a step of a sequence and cannot stand outside of it"
+                )
+            }
+            Refusal::Fades => {
+                write!(
+                    f,
+                    "the xfade follows the fade of a cue only where the Control stands in it"
+                )
+            }
         }
     }
 }
@@ -337,6 +424,15 @@ pub fn change(text: &str, gesture: &Gesture) -> Result<Change, Refusal> {
 /// places of the gesture count in the tree of that module alone, and what comes back is of the whole
 /// text.
 pub fn change_at(text: &str, at: usize, gesture: &Gesture) -> Result<Change, Refusal> {
+    in_its_module(text, at, |module| change(module, gesture))
+}
+
+/// A change of the module in which this byte of a text stands, as one of the whole text.
+fn in_its_module(
+    text: &str,
+    at: usize,
+    changes: impl FnOnce(&str) -> Result<Change, Refusal>,
+) -> Result<Change, Refusal> {
     let module = module_at(text, at)?;
     let Change {
         text: written,
@@ -344,13 +440,15 @@ pub fn change_at(text: &str, at: usize, gesture: &Gesture) -> Result<Change, Ref
         mut kept,
         mut moved,
         mut named,
-    } = change(&text[module.clone()], gesture)?;
+        mut put,
+    } = changes(&text[module.clone()])?;
     let by = module.start;
     let shift = |range: &mut Range<usize>| *range = range.start + by..range.end + by;
     splices.iter_mut().for_each(|of| shift(&mut of.range));
     let sides = moved.iter_mut().flat_map(|of| [&mut of.from, &mut of.to]);
     sides.flatten().for_each(shift);
     named.iter_mut().for_each(shift);
+    put.iter_mut().for_each(|(_, of)| shift(of));
     for of in &mut kept {
         shift(&mut of.from);
         of.to += by;
@@ -366,6 +464,7 @@ pub fn change_at(text: &str, at: usize, gesture: &Gesture) -> Result<Change, Ref
         kept,
         moved,
         named,
+        put,
     })
 }
 
@@ -378,6 +477,7 @@ impl Change {
             kept: Vec::new(),
             moved: Vec::new(),
             named: Vec::new(),
+            put: Vec::new(),
         };
         let mut at = 0;
         let keeps = |change: &mut Change, from: Range<usize>| {
@@ -394,6 +494,96 @@ impl Change {
         }
         keeps(&mut change, at..text.len());
         Change { splices, ..change }
+    }
+
+    /// The same with one more piece put into the old text, that lies in none of the others. None where it lies in one, or
+    /// where it takes the place of something.
+    pub(crate) fn and(mut self, piece: Splice) -> Option<Change> {
+        // Of two at one place this one stands first.
+        let first = self
+            .splices
+            .partition_point(|of| of.range.start < piece.range.start);
+        let (before, behind) = self.splices.split_at(first);
+        let is_free = before.iter().all(|of| of.range.end <= piece.range.start)
+            && behind.iter().all(|of| piece.range.end <= of.range.start);
+        if !is_free || !piece.range.is_empty() {
+            return None;
+        }
+        let new = before.iter().map(|of| of.text.len()).sum::<usize>();
+        let old = before.iter().map(|of| of.range.len()).sum::<usize>();
+        self.puts_in(piece.range.start + new - old, &piece.text);
+        self.splices.insert(first, piece);
+        Some(self)
+    }
+
+    /// The new text is this one from now on, which holds these pieces of it, each from this place on: as where its files
+    /// stand in another order, with new ones among them. What lies in none of them is not kept.
+    pub fn goes_into(&mut self, text: String, pieces: &[(Range<usize>, usize)]) {
+        let goes = |of: &Range<usize>| {
+            let is_in = |(piece, _): &&(Range<usize>, usize)| {
+                piece.start <= of.start && of.end <= piece.end
+            };
+            let (piece, to) = pieces.iter().find(is_in)?;
+            Some(to + of.start - piece.start..to + of.end - piece.start)
+        };
+        let mut kept = Vec::new();
+        for of in &self.kept {
+            for (piece, _) in pieces {
+                let start = piece.start.max(of.to);
+                let end = piece.end.min(of.to + of.from.len());
+                if let Some(to) = Some(start..end)
+                    .filter(|of| start < of.end)
+                    .and_then(|of| goes(&of))
+                {
+                    let from = of.from.start + start - of.to..of.from.start + end - of.to;
+                    kept.push(Kept { from, to: to.start });
+                }
+            }
+        }
+        kept.sort_by_key(|of| of.to);
+        self.kept = kept;
+        self.moved.retain_mut(|of| {
+            let to: Option<Vec<_>> = of.to.iter().map(goes).collect();
+            let is_there = to.is_some();
+            of.to = to.unwrap_or_default();
+            is_there
+        });
+        self.named = self.named.iter().filter_map(goes).collect();
+        self.put
+            .retain_mut(|(_, of)| goes(of).map(|to| *of = to).is_some());
+        self.text = text;
+    }
+
+    /// The new text gets this at this place.
+    fn puts_in(&mut self, at: usize, text: &str) {
+        self.text.insert_str(at, text);
+        let kept = std::mem::take(&mut self.kept).into_iter();
+        self.kept = kept
+            .flat_map(|of| {
+                let first = at.saturating_sub(of.to).min(of.from.len());
+                let middle = of.from.start + first;
+                let behind = Kept {
+                    from: middle..of.from.end,
+                    to: of.to + first + text.len(),
+                };
+                let before = Kept {
+                    from: of.from.start..middle,
+                    to: of.to,
+                };
+                [before, behind]
+            })
+            .filter(|of| !of.from.is_empty())
+            .collect();
+        let ranges = self.moved.iter_mut().flat_map(|of| &mut of.to);
+        let put = self.put.iter_mut().map(|(_, of)| of);
+        for range in ranges.chain(&mut self.named).chain(put) {
+            if range.start >= at {
+                range.start += text.len();
+            }
+            if range.end > at {
+                range.end += text.len();
+            }
+        }
     }
 
     /// Where an expression of the old text stands in the new one, if that holds its first letter and its last.

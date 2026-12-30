@@ -317,6 +317,71 @@ fn a_wrong_number_is_as_wrong_out_of_a_definition() {
     }
 }
 
+/// SRC-12, SRC-13, FALLBACK-15, FIND-02: whether a number of a Control or of a lamp is wrong hangs on what computes it alone:
+/// an error in another definition, also in an instance for another type, changes nothing.
+#[test]
+fn what_a_number_does_not_compute_hides_no_finding() {
+    let codes = |text: &str| match run(&Program::new(text), &Recording::ticks(1)) {
+        Outcome::Error { findings } => findings.into_iter().map(|of| of.code).collect::<Vec<_>>(),
+        other => panic!("{text}: {other:?}"),
+    };
+    let before = "(definterface Mass [t] (mass [(x t)] -> Float)) (instance Mass Float (mass [x] (* x 9.0))) \
+                  (defop same [(x Float)] -> Float x) ";
+    for number in [
+        "(Control c :default (mass 1.0) :range [0.0 (same 1.0)])",
+        "(Control c :default 0.5 :range [(mass 1.0) (same 1.0)])",
+        "(DmxOut o :universe 1 :in [(n Float :at 1 :fallback [:hold (value (/ (mass 1.0) (same 0.0)))])])",
+    ] {
+        let alone = codes(&format!("{before}{number}"));
+        assert!(!alone.is_empty(), "{number}");
+        for beside in [
+            "(instance Mass Bool (mass [x] true))",
+            "(defop other [(x Float)] -> Float (+ x true))",
+            "(defop other [(x Float)] -> Float (same true))",
+            "(Control d :default (same true))",
+            "(+ 1 true)",
+        ] {
+            let own = codes(&format!("{before}{beside}"));
+            let both = codes(&format!("{before}{number} {beside}"));
+            for code in &alone {
+                let count = |of: &[String]| of.iter().filter(|of| *of == code).count();
+                assert_eq!(
+                    count(&both),
+                    count(&alone) + count(&own),
+                    "{number} {beside}"
+                );
+            }
+        }
+    }
+}
+
+/// FIND-12, FIND-15: a number that takes something with an error in it is not found to be wrong itself, whichever way it
+/// takes it: from an operator, from what this one calls, from an instance or from a default.
+#[test]
+fn a_number_out_of_something_wrong_has_no_finding() {
+    let codes = |text: &str| match run(&Program::new(text), &Recording::ticks(1)) {
+        Outcome::Error { findings } => findings.into_iter().map(|of| of.code).collect::<Vec<_>>(),
+        Outcome::Values { .. } => Vec::new(),
+        other => panic!("{text}: {other:?}"),
+    };
+    let control = " (Control c :default (f 7.0) :range [0.0 1.0])";
+    for program in [
+        "(defop f [(x Float)] -> Float (let [y WRONG] x))",
+        "(defop f [(x Float)] -> Float (g x)) (defop g [(x Float)] -> Float (let [y WRONG] x))",
+        "(defop f [(x Float) :k (k Int :default WRONG)] -> Float x)",
+        "(definterface F [t] (f [(x t)] -> Float)) (instance F Float (f [x] (let [y WRONG] x)))",
+        "(defop f [(x Float)] -> Float (m x)) (definterface M [t] (m [(x t)] -> Float)) \
+         (instance M Float (m [x] (let [y WRONG] x)))",
+    ] {
+        let adds_one = |inside: &str| {
+            let without = program.replace("WRONG", inside);
+            codes(&format!("{without}{control}")) != codes(&without)
+        };
+        assert!(adds_one("1"), "{program}");
+        assert!(!adds_one("(+ 1 true)"), "{program}");
+    }
+}
+
 /// SRC-08: an input without `:from` reads what the script sends to it, as a Control reads its fader.
 #[test]
 fn an_open_input_reads_what_is_sent_to_it() {
@@ -430,4 +495,60 @@ fn no_broken_form_in_a_control_aborts_the_engine() {
             }
         }
     }
+}
+
+/// PLUG-20: a `NoteOff` for a note that is not held changes nothing for whoever reads the notes, also where the instrument
+/// was gone in between, which ends each (DEVICE-42).
+#[test]
+fn what_ends_no_note_does_not_arrive() {
+    let reads = [
+        "(count (port tasten notes))",
+        "(for-each [e (port tasten notes)] (match e ((NoteOn n s) n) ((NoteOff n) (- 0 n))))",
+        "(+ (prev n 0) (fold 0 (for-each [e (port tasten notes)] (match e ((NoteOn _ _) 1) ((NoteOff _) -1))) +))",
+    ];
+    let mut chance = 7_u32;
+    let mut next = |most: u32| {
+        chance = chance.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        (chance >> 16) % most
+    };
+    let mut dropped = 0;
+    for _ in 0..200 {
+        let (mut all, mut heard) = (String::new(), String::new());
+        let (mut held, mut is_there) = ([0_u32; 3], true);
+        for k in 0..12 {
+            let note = next(3);
+            let line = match next(8) {
+                0..3 if is_there => {
+                    held[note as usize] += 1;
+                    format!("notes (NoteOn {note} 0.5)")
+                }
+                3..7 if is_there => {
+                    let line = format!("notes (NoteOff {note})");
+                    match held[note as usize] {
+                        0 => {
+                            all += &format!("\n;; @ {k} tasten {line}");
+                            dropped += 1;
+                            continue;
+                        }
+                        _ => held[note as usize] -= 1,
+                    }
+                    line
+                }
+                7 => {
+                    held = [0; 3];
+                    is_there = !is_there;
+                    [":gone", ":back"][usize::from(is_there)].to_string()
+                }
+                _ => continue,
+            };
+            let line = format!("\n;; @ {k} tasten {line}");
+            all += &line;
+            heard += &line;
+        }
+        for read in reads {
+            let program = format!("(MidiIn tasten)\n(let [n {read}] n)");
+            assert_eq!(ticks(&(program.clone() + &all)), ticks(&(program + &heard)));
+        }
+    }
+    assert!(dropped > 100);
 }

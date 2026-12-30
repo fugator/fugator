@@ -433,6 +433,7 @@ impl<'x, 'a> Program<'x, 'a> {
             ways: Vec::new(),
         };
         let binding = |of: usize| count + of;
+        let loose = out.first_operators(tree);
         let (tick, instance) = (rates.cell(), rates.cell());
         rates.cells[tick] = TICK;
         rates.cells[instance] = if joined { INSTANCE } else { 0 };
@@ -578,6 +579,9 @@ impl<'x, 'a> Program<'x, 'a> {
             }
             if ticks(self.small, node) {
                 read(tick, None, false);
+            }
+            if let Some(&defop) = loose.get(&node) {
+                read(out.defops[defop].node, None, false);
             }
             match role {
                 Role::Call { defop: index, .. } | Role::Bare { defop: index, .. } => {
@@ -745,14 +749,8 @@ impl<'x, 'a> Program<'x, 'a> {
     }
 }
 
-/// Whether a call with this head has a rate that no name in it shows: what it reads may be another value in
-/// every tick (INCR-13), a port (INCR-36) or a `Stored` (INCR-37).
-pub(super) fn has_its_own_rate(head: Option<&str>) -> bool {
-    is_rated(head) || matches!(head, Some("port" | "stored"))
-}
-
 /// Whether this word gives another value in every tick by itself (INCR-13).
-pub(super) fn is_rated(word: Option<&str>) -> bool {
+fn is_rated(word: Option<&str>) -> bool {
     word.is_some_and(|word| RATED.contains(&word))
 }
 
@@ -782,6 +780,8 @@ fn ticks(small: &Small<'_, '_>, node: usize) -> bool {
             of: Hole::Anything | Hole::Method,
             ..
         } if tree.leaf(node).is_some() => is_rated(tree.leaf(node)),
+        // Its uses want different numbers of arguments, or it would be a call by now (LIB-63).
+        Role::BareOperator => is_rated(tree.leaf(node)),
         _ => false,
     }
 }

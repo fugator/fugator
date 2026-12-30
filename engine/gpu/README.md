@@ -46,6 +46,7 @@ src/coarse.rs       a test in which the GPU divides as inexactly as a graphics c
 src/bin/compare.rs  the programs of the comparison with the model, their rasters compared
 tests/operators.rs  the same computations on the GPU and on the CPU, compared bit by bit
 tests/rasters.rs    the same for whole programs with rasters
+tests/near.rs       the search for neighbours that the simulations in ../package/nodes rest on, against a look at every pair
 tests/drawings.rs   random drawings on the GPU and on the CPU, and what stays on the GPU of them
 tests/pools.rs      the same for bodies over the elements of a pool, with their state and with swaps
 tests/command.rs    the command fugator-gpu
@@ -70,8 +71,9 @@ builds and starts it. It takes a graphics card before the graphics of the proces
 software only where no other gives a device (`Gpu::best`). Each first computes a small program with NaN and the
 infinities, and one that gives something else than the CPU is passed over too (below). On standard error it says `no use` for
 each GPU that it passes over for that, with the reason, and then `device` with the name of the one it takes.
-The first tick compiles the shaders of the kernels, so it can be late, and so can the first one of a program that was
-changed while it plays: only a shader that was there before is not compiled again. That of a drawing is larger, and the
+The first tick compiles the shaders of the kernels, so it can be late. Those of a program that was changed while it plays
+compile before it comes, while the one before plays on: only a picture of that is late (`../README.md`), and a shader that was
+there before is not compiled again. That of a drawing is larger, and the
 compiler of Direct3D 12 takes up to a second for one with triangles, two for strokes of one colour, and ten where these
 have depths and a colour that changes. So a thread compiles it beside the ticks, one after the other, and until then the
 CPU draws, with what may be other last digits and other probes at an edge (GPU-90). What it makes for that counts toward no
@@ -123,6 +125,10 @@ of the rectangle around it; the others sort these places by their tiles, four bi
 order in which the triangles are drawn. How many there are shows only then. So the GPU gets the room that they took in the last
 tick and a quarter more, and where that was too little it makes the lists a second time. Of a thin triangle from corner to corner the
 rectangle is the whole target: of some thousand such ones there are too many places, and then the CPU draws.
+
+While someone asks what the expressions of a program cost (`../README.md`), each pass of a tick that is measured writes
+down when it began and ended, where the GPU can do so (`TIMESTAMP_QUERY`). What it says comes with the next answer for
+which the CPU waits anyway. In all other ticks nothing is written and nothing asked.
 
 A picture of a file, a film or a camera goes up as it came, in the two bytes of binary16 for a number, and only those of
 its four channels that a pass reads; a shader makes words of them there. It goes up once, however many passes read it, in

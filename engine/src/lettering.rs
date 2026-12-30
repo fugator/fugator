@@ -90,10 +90,6 @@ impl Layout {
     }
 }
 
-/// The reason to stop where no rule says how a text is set whose size or whose way from line to line is infinite, or
-/// whose way from line to line is NaN (NR-227).
-pub(crate) const ENDLESS: &str = "infinite text";
-
 /// The keywords behind an option of `layout`; the first holds where the option does not stand.
 pub(crate) type Choice = [&'static str];
 
@@ -332,18 +328,15 @@ fn without_controls(text: &str) -> String {
 /// The text as `layout` sets it in these fonts, or the reason to stop.
 pub(crate) fn set(text: &str, setting: Setting, fonts: &Fonts) -> Result<Layout, &'static str> {
     let size = setting.size;
-    // LETTER-28, LETTER-29; NaN is not greater than 0 either (NUM-18).
-    if size.is_nan() || size <= 0.0 {
-        return Ok(Layout::without_signs(size));
-    }
     // LETTER-64.
     let line = if setting.line < 0.0 {
         0.0
     } else {
         setting.line
     };
-    if !size.is_finite() || !line.is_finite() {
-        return Err(ENDLESS);
+    // LETTER-28, LETTER-29, LETTER-66; NaN is not greater than 0 either (NUM-18).
+    if !size.is_finite() || size <= 0.0 || !line.is_finite() {
+        return Ok(Layout::without_signs(size));
     }
     // A place in the middle of a line has halves of the parts.
     let exact = Exact::new(size, line, 2 * fonts.parts());

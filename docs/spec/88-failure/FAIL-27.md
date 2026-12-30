@@ -102,6 +102,22 @@ Es geht auch durch einen Port, und ein Wert aus dem Drehbuch, der den Typ nicht 
 ;; @ 1 a r (Ok "x")
 ```
 
+Auch dort steht `(Result Int)` für `(Result Int Error)`:
+
+```fuga clean value=0,7,-1,-1
+(defisland a :tick 60 :in [(r (Result Int) :init (Ok 7))] :out [(n Int :init 0)]
+  (send (match r ((Ok v) v) ((Err e) (if e.unfinished -2 -1))) -> n))
+(port a n)
+;; @ 1 a r (if true (Err (Error :text "leer" :unfinished false)) (Ok 1))
+```
+
+```fuga clean open=signatures ticks=2
+(defisland a :tick 60 :in [(r (Result Int) :init (Ok 7))] :out [(n Int :init 0)]
+  (send (match r ((Ok v) v) ((Err _) -1)) -> n))
+(port a n)
+;; @ 1 a r (if true (Err "leer") (Ok 1))
+```
+
 Jeder der beiden Fälle hat genau einen Teil, nach Position ([[ENUM-05]]):
 
 ```fuga finding=E-AUFRUF-02@1,E-AUFRUF-02@2,E-AUFRUF-02@3
@@ -203,7 +219,7 @@ for case in ('Ok', 'Err'):
     LIBRARY_CASES[case] = result_pattern
 LIBRARY_PAYLOADS.update({'Ok': ('der Wert',), 'Err': ('der Fehler',)})
 CASES.append(of_result)
-HOLDS[RESULT] = lambda value, args, holds: isinstance(value, Case) and value.name in ('Ok', 'Err') and holds(value.payload[0], args[value.name == 'Err'])
+HOLDS[RESULT] = lambda value, args, holds: isinstance(value, Case) and value.name in ('Ok', 'Err') and holds(value.payload[0], (*args, Atom(ERROR.name, None))[value.name == 'Err'])
 KEYS.append(lambda typ, t: every_of(is_key(resolved(a), t) for a in typ.args) if of_result(typ, t) else None)
 KEY_PARTS.append(lambda typ, t: typ.args if of_result(typ, t) else None)
 

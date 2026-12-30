@@ -2,14 +2,15 @@
 type: rule
 id: SWAP-70
 title: "Ein Typ, der in ein anderes Modul wandert"
-status: interpretation
-source: "Auslegung von P15 des Pakets „Speichern und Laden“ ([[ADR-0074]]): „Sein Code ist unverändert, solange seine Namen dasselbe meinen“, mit [[SWAP-11]] und [[MOD-04]]"
+status: decided
+decisions:
+  - "[[ADR-0183]]"
 ---
 # SWAP-70 Ein Typ, der in ein anderes Modul wandert
 
 > Wandert ein Record, ein Enum oder ein Interface unverändert in ein anderes Modul, ist es für den Swap dasselbe.
 
-Eine Auslegung. „Wandert ein `defop` unverändert in ein anderes Modul, behält jede Instanz ihre Zellen“, und „Sein Code ist unverändert, solange seine Namen dasselbe meinen“ (Dokument des Pakets, P15; [[ADR-0074]]). Hält eine Zelle des Operators einen Record, der mit ihm wandert, geht das nur, wenn der Record derselbe bleibt ([[SWAP-04]]). Für die Zelle eines `let` in `main` sagt es kein Satz; [[SWAP-11]] verlangt einen verträglichen Typ, und nach [[MOD-04]] sind zwei gleiche Records in zwei Modulen zwei Typen. Hier wandert `Stand` allein, und `k` zählt weiter:
+Satz aus [[ADR-0183]], so wie er bis dahin als Auslegung hier stand. „Wandert ein `defop` unverändert in ein anderes Modul, behält jede Instanz ihre Zellen“, und „Sein Code ist unverändert, solange seine Namen dasselbe meinen“ (Dokument des Pakets, P15; [[ADR-0074]]). Hält eine Zelle des Operators einen Record, der mit ihm wandert, geht das nur, wenn der Record derselbe bleibt ([[SWAP-04]]). Für die Zelle eines `let` in `main` sagte es kein Satz; [[SWAP-11]] verlangt einen verträglichen Typ, und nach [[MOD-04]] sind zwei gleiche Records in zwei Modulen zwei Typen. Hier wandert `Stand` allein, und `k` zählt weiter:
 
 ```fuga clean value=1,2,3,40,50
 (defrecord Stand (n Int))
@@ -153,6 +154,30 @@ Ein Interface nimmt seine Methoden mit. `zaehler` verlangt danach dasselbe `Zahl
 (instance Zahl Int (zahl [x] x))
 (defop zaehler [(s a)] -> Int :where [(Zahl a)]
   (let [n (+ (prev n 0) (zahl s))] n))
+```
+
+Steht dort, wo es war, jetzt ein Operator mit dem Namen einer seiner Methoden, ist er trotzdem ein neuer. `(x/zahl t)` rechnet weiter wie zuvor, und der Operator in `a` beginnt:
+
+```fuga clean value=[3|1],[6|2],[9|6],[12|14]
+(module haupt)
+(use a :as x)
+(let [t (+ (prev t 0) 1)] [(x/zahl t) t])
+;; ---
+(module a)
+(definterface Zahl [t] (zahl [(x t)] -> Int))
+(instance Zahl Int (zahl [x] (* 3 x)))
+;; === swap 2
+(module haupt)
+(use b :as x)
+(use a :as y)
+(let [t (+ (prev t 0) 1)] [(x/zahl t) (y/zahl t)])
+;; ---
+(module b)
+(definterface Zahl [t] (zahl [(x t)] -> Int))
+(instance Zahl Int (zahl [x] (* 3 x)))
+;; ---
+(module a)
+(defop zahl [(x Int)] -> Int (let [n (+ (prev n 0) (* 2 x))] n))
 ```
 
 Hat Fassung B den Typ noch in seinem Modul und dazu einen gleichen in einem anderen, ist er nicht gewandert, und der andere ist ein anderer Typ ([[MOD-04]]). Was dann mit der Zelle geschieht, sagt E17 (Kasten `shapes` in [[69-swap]]):
@@ -307,20 +332,21 @@ def renamed_words(trees, names):
     def over(node):
         if isinstance(node, Atom):
             first, dot, rest = node.text.partition('.')
-            return type(node)(names.get(first, first) + dot + rest, node.line, node.path)
+            return replace(node, text=names.get(first, first) + dot + rest)
         return Seq(node.open, tuple(map(over, node.items)), node.line, node.path)
     return written_anew(trees, tuple(map(over, trees)))
 
 
 def typed_as_before(trees, s):
     """The new version with the names that the values of the session carry for its types and interfaces: one that is in both
-    versions, or that wandered, keeps its name, and no other gets it. And these names, by the one in the text."""
+    versions, or that wandered, keeps its name, and no other gets it, an operator neither. And these names, by the one in the text."""
     def free(name, used):
         while name in used:
             name = name.replace('}', "'}")
         return name
     used = [*s.types.values()]
-    names = {name: s.types.get(name) or free(name, used) for t in type_forms(trees).values() for name in names_given(t)}
+    operators = [t for t in trees if is_call(t) and t.items[0].text in ('defop', 'defnative')]
+    names = {name: s.types.get(name) or free(name, used) for t in (*type_forms(trees).values(), *operators) for name in names_given(t)}
     old, new = type_forms(s.islands.trees), type_forms(renamed_words(trees, names))
     same = same_code(old, new)
     gone, kept = [(x, y) for x, y in same if (x, x) not in same and (y, y) not in same], {}

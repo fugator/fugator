@@ -1233,7 +1233,7 @@ DEFECTS = [
     ('a line ;; === with a word spec.py does not know', stage_word_unknown, ['CRASH'], False),
     ('a line ;; @ of a script that names nothing of the program', script_word_unknown, ['CRASH'], False),
     ('a line ;; @ of a script with a source that its Bindings do not have', script_source_unknown, ['CRASH'], False),
-    ('small.py runs a block with versions as one program', versions_run_as_one, ['does not hold:'], 'small.py'),
+    ('small.py runs a block with versions as one program', versions_run_as_one, ['FOUND    guarantee ZS-27: '], 'small.py'),
     ('a rule that finds an error in every program', error_everywhere, ['a program of the corpus gets an error'], True),
     ('a rule that gives an error case of the corpus another code', other_code, ['an error case of the corpus expects'], True),
     ('the model crashes on a file of the corpus', corpus_crashes, ['crashes on a file of the corpus'], True),

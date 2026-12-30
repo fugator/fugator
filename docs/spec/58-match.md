@@ -169,15 +169,16 @@ def pattern_type(pattern, got, place, names, t):
         if enum is None and case in LIBRARY_CASES:
             whole, payload = LIBRARY_CASES[case](pattern, t)  # a case of an enum the library gives (chapter 73)
         elif enum is None:
-            if is_field_path(pattern.items[0]) or case in {n.text for n, *_ in type_names_of(t.facts)}:
+            kinds = {kind for n, kind, *_ in type_names_of(t.facts) if n.text == case}
+            if is_field_path(pattern.items[0]) or kinds and 'case' not in kinds:
                 t.report('E-MUSTER-02', pattern.line, f'{case} ist kein Fall')    # MATCH-12
-            else:                                         # a case of the library the model does not know (Ok, Err, Z1.4), or none
+            elif not kinds:                               # a case of the library the model does not know (Ok, Err, Z1.4), or none
                 leave_open(t.facts, 'library', f'der Fall {case} in Zeile {pattern.line}')
-            for p in pattern.items[1:]:
-                pattern_type(p, t.hole(p), place, names, t)
+            for p in pattern.items[1:]:                   # which of two cases of the name it is shows only the repair (TYPE-33)
+                pattern_type(p, ANY if 'case' in kinds else t.hole(p), place, names, t)
             return
         else:
-            whole, payload = Con(enum), t.facts.notes['payloads'][case]
+            whole, payload = Con(enum), t.facts.notes['payloads'][enum][case]
         if not t.expect(got, whole, pattern, f'der Fall {case}', 'E-MUSTER-02'):
             payload = [ANY] * len(payload)
         if len(pattern.items) - 1 != len(payload):
@@ -194,7 +195,7 @@ CASES = []                # functions(type, typing) -> {case: the types of its p
 def cases_of(typ, t):
     """The cases of an enum and the types of their payloads; None for a type that is no enum."""
     if is_enum(typ, t):
-        return {case: t.facts.notes['payloads'][case] for case in defined_in(t.facts).enums[typ.name][1]}
+        return t.facts.notes['payloads'][typ.name]
     return next((found for found in (f(typ, t) for f in CASES) if found is not None), None)
 
 

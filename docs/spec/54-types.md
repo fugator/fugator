@@ -255,6 +255,7 @@ class Typing:
     use_at: dict                                            # path -> the Use of the name there
     own: dict = field(default_factory=dict)                 # binding -> the type its expression or its place gives it
     wanted: dict = field(default_factory=dict)              # binding -> [(the type a use needs, the name there)]
+    met: list = field(default_factory=list)                 # the same of the uses that are done with (meet_in)
     schemes: dict = field(default_factory=dict)             # binding -> function(use) giving a fresh type of a defop at each use (Z4)
     signatures: dict = field(default_factory=dict)          # binding -> the Signature of a defop
     callers: dict = field(default_factory=dict)             # binding -> function(call, typing) typing a call of a defop, a record or a case
@@ -338,7 +339,7 @@ class Typing:
             for v, slot, old in self.trail[mark:]:
                 if slot != 'met' and not (v in knew and isinstance(v.to, Var)):     # one that knew as much learns nothing here
                     where, all_of_it = having.get(v, (node, False))
-                    v.by = code, where, v in given, all_of_it, isinstance(v.to, Con), beside
+                    bind(v, 'by', (code, where, v in given, all_of_it, isinstance(v.to, Con), beside), self.trail)
             if self.trail.met is not met:
                 self.sided(want, got, node, text, code)
             return True
@@ -692,7 +693,7 @@ def circled(b, t):
 
 def bound_twice_there(b, t):
     """Does the same let, for-each or pattern, or the same list of parameters, bind the name more than once?"""
-    if b in t.schemes:                                   # a definition on the top level, such as a case of an enum
+    if b is None or b in t.schemes:                      # nothing binds it, or a definition on the top level, such as a case of an enum
         return False
     return sum(o.name == b.name and o.place == b.place and o.index is not None for o in t.facts.bindings) > 1
 
@@ -1128,10 +1129,11 @@ def settle(t):
             unify(own, cell, t.trail)                     # first what is computed from the cell, then what is written into it
             waiting(t)
             fits_cell(own, written, node.items[1], t)
+            waiting(t)
+    unused(t)
     whatever_there(under + alone, t)
     either_number(under + alone, t)
     floats_there(around + alone, t)
-    unused(t)
     on_both_sides(under + alone, t)
     waits, other = {path: seen(typ, t) for path, typ in t.types.items() if isinstance(seen(typ, t), Var)}, set()
     given_up = lambda: {path for path in waits if seen(t.types[path], t) == ANY}
@@ -1168,15 +1170,17 @@ def beside(types, t):
     found, more = [], types
     while more:
         found, there = found + more, {id(v) for typ in found + more for v in open_vars(typ)}
-        more = [typ for call in waiting_calls(t) if any(id(v) in there for a in call for v in open_vars(a)) for typ in call if any(id(v) not in there for v in open_vars(typ))]
+        more = [typ for by, others in waiting_calls(t) if any(id(v) in there for a in by for v in open_vars(a)) for typ in others if any(id(v) not in there for v in open_vars(typ))]
         more += [out for got, out, *_ in t.facts.notes.get('field-of', []) if {id(of) for v in open_vars(got) for of in (v, *copied_from(v))} & there and {*map(id, open_vars(out))} - there]
         more += [cell for node, own, cell, written in t.cells if {*map(id, open_vars(own))} & there and {*map(id, open_vars(cell))} - there]
     return found
 
 
 def waiting_calls(t):
-    """The types of each call that waits for one of them: those of its arguments and its own."""
-    return [(*args, out) for key in ('waits', 'own-waits', 'follows') for args, out in t.facts.notes.get(key, [])]
+    """Of each call that waits for a type, those types of which one may fix others, and the others: all of the call with its
+    own; but where all follows from the first, no other fixes anything."""
+    return ([((*args, out),) * 2 for key in ('waits', 'own-waits') for args, out in t.facts.notes.get(key, [])]
+            + [(args[:1], (*args[1:], out)) for args, out in t.facts.notes.get('follows', [])])
 
 
 def beside_any(t):
@@ -1189,12 +1193,12 @@ def beside_any(t):
 def leave(types, t):
     """What the checker does not know there may fix these types (FIND-04, FIND-13), with them what comes of them, and then
     what else is open in a call that waits for one of those."""
-    calls = [{v for typ in call for v in open_vars(typ)} for call in waiting_calls(t)]
+    calls = [[{v for typ in part for v in open_vars(typ)} for part in call] for call in waiting_calls(t)]
     while types:
         t.give_up(*types)
         waiting(t)
-        found = [call for call in calls if any(resolved(v) == ANY for v in call)]
-        calls, types = [call for call in calls if call not in found], [v for call in found for v in call]
+        found = [call for call in calls if any(resolved(v) == ANY for v in call[0])]
+        calls, types = [call for call in calls if call not in found], [v for _, call in found for v in call]
 
 
 def open_numbers(types):
@@ -1345,7 +1349,8 @@ def whatever_there(given_up, t):
     later = findings_now(t)
     undo(t.trail, start)
     holes = [(path, typ) for path, typ in t.types.items() if is_blank(node_at(t.facts, path)) or path in t.ways]
-    fields = [(b.at, typ) for b, typ in t.own.items() if '.' in b.name and {*open_vars(typ)} & {v for g in given_up for v in open_vars(g)}]
+    idle = only_unused(t)                                 # what its fields are no call says, with a hole or without one (N1)
+    fields = [(b.at, typ) for b, typ in t.own.items() if '.' in b.name and not idle(b) and {*open_vars(typ)} & {v for g in given_up for v in open_vars(g)}]
     for v, path in [(v, path) for path, typ in holes + fields for v in open_vars(typ)]:
         found = []
         around = {('E-TYP', p[:-1]) for p, typ in t.types.items() if v in open_vars(typ)}
@@ -1470,6 +1475,12 @@ def meet(b, t):
 IN_GPU_BODY = []          # functions(node, facts) -> does the node stand in a GPU body, as the text writes it? (chapter 66)
 
 
+def hangs_on_a_hole(typ, t):
+    """May what stands in a hole still fix this type?"""
+    there = {id(v) for hole in beside(t.holes, t) for v in open_vars(hole)}
+    return any(id(v) in there for v in open_vars(typ))
+
+
 def on_either_side(want, node, t):
     """The type a use in a GPU body wants of a name: there a T is a (GpuValue T) too, and what another use on the top
     level or a call may still fix is which of the two it is. Where the type of the use is open, it is not known yet
@@ -1482,8 +1493,15 @@ def on_either_side(want, node, t):
 
         def known():
             return resolved(either) == ANY or any(shape(typ) in ('Texture', 'Volume') for typ in (whole, either))
+
+        def at_the_end():                                 # no other use says it
+            if hangs_on_a_hole(whole, t):                 # what stands there does, and then it is one value (one_value)
+                t.later = [(lambda: not all(isinstance(resolved(typ), Var) for typ in (whole, either)),
+                            lambda: t.expect(either, whole if isinstance(resolved(whole), Var) or not only_unused(t)(t.use_at[node.path].binding) else on_either_side(whole, node, t), node, text_of(node)), node.path), *t.later]
+            elif open_vars(whole):
+                t.expect(either, whole, node, text_of(node))
         t.later = [(known, lambda: t.expect(either, whole, node, text_of(node)), node.path), *t.later]
-        t.at_end.append(lambda: open_vars(whole) and t.expect(either, whole, node, text_of(node)))    # no other use says it
+        t.at_end.append(at_the_end)
         return either
     if whole.args and shape(whole) == '':
         return Con(whole.name, tuple(on_either_side(a, node, t) for a in whole.args))
@@ -2011,6 +2029,7 @@ def meet_in(place, t):
     for b in list(t.own):
         if lies_in(b.place, place) and b in t.wanted:
             meet(b, t)
+            t.met += t.wanted[b]
             t.wanted[b] = []
     waiting(t, place)
 
@@ -2033,6 +2052,8 @@ def fixed_alone(typ, place, what, t, before):
     for fix in FAILING:
         fix(t, [typ], t.facts.notes.get('waits', [])[before:], free)
     numbers_are_int([v for n, v in t.literals if lies_in(n.path, place) and resolved(v) not in free], t, place)
+    t.give_up(*[v for v in spoiled_vars(t) if v not in free])            # a use that was wrong might have fixed it
+    waiting(t, place)
     for v in open_vars(typ):
         if not (has_function(typ) or v.texel or v in free):            # whether it is a raster, settle says
             t.report('E-TYP-01', left_open(v, t), f'{what} hat keinen ganzen Typ')
@@ -2229,9 +2250,9 @@ def types_held(typ, t, met=(), functions=False):
     return [typ] + [inner for part in parts for inner in types_held(part, t, (*met, typ), functions)]
 
 
-def unfixed(typ, t, met=(), kinds=('List', 'Pool', 'Events', 'Fn', 'Map', 'Curve', 'Mesh', 'Layout', 'Anim')):
-    """A part of the type without a fixed size: a collection, a function, a curve, a mesh, a text that is set or an
-    animation (DRAW-01, DRAW-16, LETTER-08, ANIM-01), also in a field, in a payload or behind Some; None if there is none. A type that holds itself has its finding
+def unfixed(typ, t, met=(), kinds=('List', 'Pool', 'Events', 'Fn', 'Map', 'Curve', 'Mesh', 'Layout', 'Anim', 'Score')):
+    """A part of the type without a fixed size: a collection, a function, a curve, a mesh, a text that is set, an
+    animation or a score (DRAW-01, DRAW-16, LETTER-08, ANIM-01, SCORE-01), also in a field, in a payload or behind Some; None if there is none. A type that holds itself has its finding
     already (TYPE-11)."""
     typ = resolved(typ)
     if not isinstance(typ, Con) or typ in met:

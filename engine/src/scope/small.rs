@@ -8,17 +8,17 @@ use std::collections::{HashMap, HashSet};
 use super::collections::is_of_collections;
 use super::matching::{branches_of_a_match, fading_of};
 use super::names::circles;
-use super::rates::something_ticks;
+use super::unknown;
 use super::{GpuBody, Hole, MANY_FINDINGS, Role, Scoped};
 use crate::check::Ways;
 use crate::collection::Operation;
 use crate::leaf::{self, Kind};
 use crate::library::Generic;
+use crate::meant::Meant;
 use crate::medium::Look;
 use crate::read::{Bracket, Item, Tree};
 use crate::stateful::Stateful;
 use crate::text::goes_over_a_text;
-use crate::time::Moment;
 use crate::{module, part};
 
 /// The box of the model where only a call knows which function a value names (INCR-18).
@@ -37,6 +37,8 @@ pub(crate) struct Small<'x, 'a> {
     pub(super) out: &'x Scoped,
     /// Where the names of methods lead.
     ways: &'x Ways,
+    /// Which functions a call runs, and which holes may name one.
+    meant: &'x Meant,
     /// Those that compute on the GPU.
     bodies: &'x [GpuBody],
     /// Whether the collection here is a pool on the GPU, or why nobody knows.
@@ -74,16 +76,20 @@ const NO: Stands = 2;
 /// Only an instance knows it.
 const UNKNOWN: Stands = 4;
 
-/// Whether the text describes what a call with this head computes, also where it is not written as it must be (FIND-09). It
-/// does not of a type, of a declaration and of a name that has a value.
+/// Whether the text describes what a call with this head computes, also where it is not written as it must be (FIND-09): of
+/// a declaration, that it computes nothing. It does not of a type and of a name that has a value.
 fn is_of_an_expression(head: &str) -> bool {
     let is_none = matches!(
         head,
         "frame" | "now" | "tick-dt" | "tick-rate" | "wall-clock"
     );
-    module::is_given(head)
-        && !is_none
-        && (matches!(head, "Some" | "None") || !leaf::begins_with_a_capital(head))
+    let computes = matches!(head, "Some" | "None") || !leaf::begins_with_a_capital(head);
+    is_declared(head) || module::is_given(head) && !is_none && computes
+}
+
+/// Whether a call with this head is a declaration, wherever it stands.
+fn is_declared(head: &str) -> bool {
+    matches!(head, "Pen" | "Stored" | "Timeline") || unknown::is_declared(head)
 }
 
 /// Where each function is named: a `defop` by its name, the `fn` that a `let` binds by the bound name, any other
@@ -284,6 +290,7 @@ impl<'x, 'a> Small<'x, 'a> {
         tree: &'x Tree<'a>,
         out: &'x Scoped,
         ways: &'x Ways,
+        meant: &'x Meant,
         bodies: &'x [GpuBody],
         is_on_the_gpu: &'x dyn Fn(usize) -> Result<bool, &'static str>,
         is_from_a_hole: &'x dyn Fn(usize) -> bool,
@@ -292,6 +299,7 @@ impl<'x, 'a> Small<'x, 'a> {
             tree,
             out,
             ways,
+            meant,
             bodies,
             is_on_the_gpu,
             is_from_a_hole,
@@ -317,13 +325,7 @@ impl<'x, 'a> Small<'x, 'a> {
     /// The holes whose content may call this function from outside (FIND-17). One in a function through which that call
     /// would go on calls none of them first.
     pub(super) fn calling_holes(&self, function: usize, through: &[usize]) -> Vec<usize> {
-        let ends = &self.out.ends;
-        let is_within = |hole: usize, of: usize| (of..ends[of]).contains(&hole);
-        let holes = self.out.naming_holes(function);
-        holes
-            .filter(|&hole| !is_within(hole, function))
-            .filter(|&hole| !through.iter().any(|&of| is_within(hole, of)))
-            .collect()
+        self.meant.calling_holes(self.out, function, through)
     }
 
     /// Whether a hole computes in this body, also in what it calls: what comes there may bring something that stands
@@ -337,13 +339,10 @@ impl<'x, 'a> Small<'x, 'a> {
         let mut seen: HashSet<usize> = todo.iter().copied().collect();
         while let Some(place) = todo.pop() {
             let here = place..out.ends[place];
-            if out.blanks.range(here.clone()).next().is_some() {
+            if out.blanks.range(here).next().is_some() {
                 return true;
             }
-            let used = 0..out.uses.len();
-            let used = used.filter(|&used| here.contains(&out.uses[used].node));
-            let named = used.map(|used| out.behind_a_use(used));
-            let named = named.filter(|&of| matches!(out.roles[of], Role::Fn { .. }));
+            let named = self.called_by_names(place);
             let next: Vec<usize> = self.leads_from(place).chain(named).collect();
             todo.extend(next.into_iter().filter(|&next| seen.insert(next)));
         }
@@ -381,6 +380,7 @@ impl<'x, 'a> Small<'x, 'a> {
         while let Some(place) = todo.pop() {
             if seen.insert(place) {
                 todo.extend(self.leads_from(place));
+                todo.extend(self.called_by_names(place));
             }
         }
         let is_in_the_body = |at: usize| {
@@ -425,6 +425,26 @@ impl<'x, 'a> Small<'x, 'a> {
     fn leads_from(&self, place: usize) -> impl Iterator<Item = usize> + '_ {
         let nodes = place..self.out.ends[place];
         nodes.flat_map(|at| self.ways.leads(self.out, at))
+    }
+
+    /// What the names of a `let` that stand here call, also through a further name: a `fn`, an operator or the methods.
+    fn called_by_names(&self, place: usize) -> Vec<usize> {
+        let here = place..self.out.ends[place];
+        let used = self.out.uses.iter().enumerate();
+        let used = used.filter(|(_, used)| here.contains(&used.node));
+        let mut found = Vec::new();
+        for (used, _) in used {
+            let mut of = self.out.behind_a_use(used);
+            while let Role::Body { body, .. } = &self.out.roles[of] {
+                of = *body.last().expect("it is not empty");
+            }
+            match self.out.roles[of] {
+                Role::Fn { .. } => found.push(of),
+                Role::Bare { .. } => found.extend(self.ways.leads(self.out, of)),
+                _ => {}
+            }
+        }
+        found
     }
 
     /// Each `fn` that is the value of a name which stands here.
@@ -500,6 +520,7 @@ impl<'x, 'a> Small<'x, 'a> {
                 }
             };
             let is_a_form = self.is_a_loop(id);
+            within.misses |= self.comes_back_by_a_value(id)?;
             let (of, computed) = match self.size_of(id)? {
                 Size::Small => continue,
                 Size::NotSmall => return Ok(true),
@@ -591,6 +612,9 @@ impl<'x, 'a> Small<'x, 'a> {
             }
             _ if self.out.mixes(self.tree, id) => return self.size_of_a_method(id),
             Role::Call { .. } | Role::Apply(_) => self.function_named(id)?,
+            Role::Hole { .. } if self.tree.head(id).is_some_and(is_declared) => {
+                return Ok(Size::Small);
+            }
             // Which function it is that is wrong, nobody says.
             Role::Hole { of, .. }
                 if !matches!(of, Hole::Builder | Hole::Case) && self.tree.leaf(id).is_none() =>
@@ -613,7 +637,10 @@ impl<'x, 'a> Small<'x, 'a> {
         };
         Ok(match &self.out.roles[function] {
             Role::Fn { body, .. } => Size::OfTheBody(function, body),
-            Role::Defop(defop) if !self.is_recursive(function)? => {
+            Role::Defop(defop)
+                if matches!(self.out.roles[id], Role::Apply(_))
+                    || !self.is_recursive(function)? =>
+            {
                 Size::OfTheBody(function, &self.out.defops[*defop].body)
             }
             Role::Hole { .. } => self.size_of_an_unread(function)?,
@@ -749,90 +776,6 @@ impl<'x, 'a> Small<'x, 'a> {
             true => Err(INSTANCES),
             false => Ok(is_one),
         }
-    }
-
-    /// Whether it matters that the model follows a name that two definitions define to the first `defop` of that name, or
-    /// to the methods of that name in all instances: no rule says to which one it leads (TYPE-33). So it does where a
-    /// GPU body may run it, where it sends something or writes it into a `Stored`, and where a call of it is not small and
-    /// something asks that: what runs in every tick (INCR-28), or what stands for an element (COLL-56). It may where the
-    /// program has something of which a finding says from where it is reached ([`Small::is_looked_for`]), for the engine
-    /// looks there only as the rules say.
-    pub(crate) fn follows_one_of_two(&self) -> bool {
-        let is_keyed = |role: &Role| matches!(role, Role::ForEach { key: Some(_), .. });
-        let asks = something_ticks(self) || self.out.roles.iter().any(is_keyed);
-        let is_looked_for = self.is_looked_for();
-        let is_in = |body: usize, node: usize| node <= body && body < self.out.ends[node];
-        let takes_a_native = self.takes_a_native();
-        let sends = |form: usize| {
-            let mut roles = self.out.roles[form..self.out.ends[form]].iter();
-            roles.any(|role| matches!(role, Role::Save { .. } | Role::Send { .. }))
-        };
-        let matters = |form: usize| sends(form) || asks && self.is_large(form) != Ok(false);
-        let is_met = |node: usize| {
-            let followed = self.out.followed_by_the_model(node).iter();
-            let mut followed = followed.map(|&of| self.out.defops[of].node);
-            if followed.len() == 0 {
-                return false;
-            }
-            if self.out.has_two_definitions(node) {
-                let is_there = is_looked_for || !self.bodies.is_empty() || takes_a_native;
-                return is_there || self.defined_as(node).any(matters);
-            }
-            // A second definition stands in the first one: a body there gets what the call hands over.
-            let is_there = |form: usize| {
-                let mut bodies = self.bodies.iter().map(|body| body.node);
-                bodies.any(|body| is_in(node, body) || is_in(body, form))
-            };
-            is_looked_for || followed.any(|form| matters(form) || is_there(form))
-        };
-        (0..self.out.roles.len()).any(is_met)
-    }
-
-    /// Whether the program has a native operator, and a pool on the GPU that may compute with it for each of its places or
-    /// elements beside the GPU bodies: behind its `:init` (GPU-88), or in a `filter` (GPU-35).
-    fn takes_a_native(&self) -> bool {
-        let mut roles = self.out.roles.iter();
-        if !roles.any(|role| matches!(role, Role::Native(_))) {
-            return false;
-        }
-        let may_be_there = |pool: usize| (self.is_on_the_gpu)(pool) != Ok(false);
-        let mut inits = self.out.inits.iter();
-        let mut filters = self.out.roles.iter().filter_map(|role| match role {
-            Role::Operation { of, args, .. } if *of == Operation::Filter => args.first(),
-            _ => None,
-        });
-        inits.any(|&init| self.tree.parent(init).is_some_and(may_be_there))
-            || filters.any(|&pool| may_be_there(pool))
-    }
-
-    /// The operators and methods with the name that stands here.
-    fn defined_as(&self, node: usize) -> impl Iterator<Item = usize> {
-        let tree = self.tree;
-        let word = tree.children(node).first().copied().unwrap_or(node);
-        let name = tree.leaf(word).map(module::without_fields);
-        let forms = self.out.defops.iter().map(|of| of.node);
-        forms.filter(move |&form| {
-            let word = tree
-                .children(form)
-                .get(usize::from(tree.head(form) == Some("defop")));
-            word.and_then(|&word| tree.leaf(word)) == name
-        })
-    }
-
-    /// Whether something stands in the program that has a finding only where something reaches it: what needs a size of
-    /// reference (E-GROESSE-02), a native operator beside a GPU body (E-GPU-07), what reads where it stands (FN-18 to
-    /// FN-20), and a function that a call may hand on.
-    fn is_looked_for(&self) -> bool {
-        let mut roles = self.out.roles.iter();
-        !self.out.unmeasured.is_empty()
-            || roles.any(|role| match role {
-                Role::Entered { .. } | Role::ResetWhen { .. } | Role::EveryWhen { .. } => true,
-                Role::Moment(of) => matches!(of, Moment::TickDt | Moment::TickRate),
-                Role::Make(maker) => maker.reads_its_place(),
-                Role::Native(_) => !self.bodies.is_empty(),
-                Role::Fn { .. } => true,
-                _ => false,
-            })
     }
 
     /// Whether a call of this operator or method is not small.
@@ -978,14 +921,30 @@ impl<'x, 'a> Small<'x, 'a> {
             _ if is_in_a_body() => return Err(GPU_WORK),
             _ => return Ok(None),
         };
-        if let Role::Bare { .. } | Role::Name(_) = &self.out.roles[delegate] {
-            // Nor is an operator that comes back to itself (INCR-18).
-            let function = self.function_named(delegate)?;
-            if self.is_recursive(function)? {
-                return Ok(None);
-            }
-        }
         self.computed_by(delegate).map(Some)
+    }
+
+    /// Whether an operator that comes back to itself is called here as the value of a name, or by a form that gets it. That is
+    /// not small (INCR-18), but the model finds it only where the body of the operator shows it, not by a default ([`Within::misses`]).
+    fn comes_back_by_a_value(&self, id: usize) -> Result<bool, &'static str> {
+        let named = match &self.out.roles[id] {
+            Role::Apply(_) => id,
+            Role::Generate { delegate, .. } => *delegate,
+            Role::Operation { args, .. } => match args.last() {
+                Some(&delegate) => delegate,
+                None => return Ok(false),
+            },
+            _ => return Ok(false),
+        };
+        let is_a_value = matches!(
+            self.out.roles[named],
+            Role::Apply(_) | Role::Bare { .. } | Role::Name(_)
+        );
+        let function = is_a_value.then(|| self.function_named(named));
+        match function {
+            Some(Ok(function)) => self.is_recursive(function),
+            _ => Ok(false),
+        }
     }
 
     /// Whether something that is not small stands in this function, which native code calls for each element (INCR-31).
