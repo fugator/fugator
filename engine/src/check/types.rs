@@ -1290,6 +1290,9 @@ impl Types {
             todo.extend(pairs.map(|(&a, &b)| Join::Both(a, b, None)));
             return true;
         };
+        if self.occurs(a, b) {
+            return false; // No type contains itself, also where the texels of the two would meet first.
+        }
         if let Type::Var(w) = b
             && self.vars[w as usize].listed.is_some()
             && (self.vars[v as usize].number || self.vars[v as usize].added)
@@ -1396,7 +1399,7 @@ impl Types {
                     || of.valued && self.is_function(to)
             }
         };
-        if is_refused || self.occurs(Type::Var(v), to) {
+        if is_refused {
             return false;
         }
         self.bind(v, to);

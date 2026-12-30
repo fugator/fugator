@@ -371,3 +371,37 @@ fn a_size_behind_a_long_way_reaches_a_limit() {
         large.spawn_scoped(scope, check).expect("a thread");
     });
 }
+
+/// TYPE-11, GPU-79: no type contains itself, also not through the texels of a raster that a body on the GPU makes. Functions
+/// that take themselves and each other never end the engine, whatever it says of them.
+#[test]
+fn functions_that_take_themselves_do_not_end_the_engine() {
+    let of_a = [
+        "a",
+        "(a a)",
+        "(generate (rel 1.0) a)",
+        "(generate (rel 1.0) (fn [p] (a p)))",
+    ];
+    let of_b = ["(b x)", "(b (b x))", "(x (b x))", "(fn [c] (b (b x)))"];
+    let last = ["(x w)", "(ap x w)", "(w x)", "(ap w (ap x w))"];
+    let ap = "(defop ap [(f (Fn [t] u)) (x t)] -> u (f x))";
+    for a in of_a {
+        for x in [
+            a.to_string(),
+            format!("(or-else {a} 1)"),
+            format!("(fn [b] (ap {a} b))"),
+        ] {
+            for w in of_b {
+                for use_of_both in last {
+                    let text = format!("{ap}\n(let [x (fn [a] {x}) w (fn [b] {w})] {use_of_both})");
+                    let program = Program {
+                        size: Size::Of(2, 1),
+                        ..Program::new(&text)
+                    };
+                    let said = || format!("{:?}", run(&program, &Recording::ticks(1)));
+                    assert_eq!(said(), said(), "{text}");
+                }
+            }
+        }
+    }
+}
