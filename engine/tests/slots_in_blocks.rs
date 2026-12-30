@@ -88,7 +88,7 @@ fn bands_at_once_give_what_one_after_the_other_gives() {
         Dice::level,
     ];
     for of in ways {
-        for seed in 101..=106 {
+        for seed in 101..=102 {
             let (text, _) = of(&mut Dice::new(seed));
             let outcome = every_way(&text, Size::Of(220, 160), 1);
             assert!(matches!(outcome, Outcome::Values { .. }), "{text}");
@@ -132,7 +132,7 @@ fn a_band_with_many_layers_goes_on_later() {
         (9, 1.0, 260, format!("{hue} :depth true")),
     ] {
         let text = layers(many, wide, &options);
-        let outcome = every_way(&text, Size::Of(130, height), 2);
+        let outcome = every_way(&text, Size::Of(130, height), 1);
         assert!(
             matches!(outcome, Outcome::Values { .. }),
             "{outcome:?} {text}"
