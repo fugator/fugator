@@ -633,6 +633,9 @@ pub const END: &str = ";; end";
 /// Why a version is not taken that was on its way when the program ended.
 pub const ENDED: &str = "the program has ended before it could take its place";
 
+/// Why a program is not taken in which a name stands that nothing binds.
+pub use crate::part::UNKNOWN;
+
 /// Why a version is not taken that would lose something.
 pub const LOSS: &str = "something that the program holds would get lost";
 

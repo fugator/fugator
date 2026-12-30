@@ -29,7 +29,7 @@ use crate::paint::{Painter, Target, is_lost};
 use crate::performer::{Call, News, Parts, Performer};
 use crate::start::{Start, is_program};
 use crate::text::Text;
-use crate::{fonts, keys, report, touch};
+use crate::{fonts, keys, report, texts, touch};
 
 /// How large the window is at first, in points.
 const SIZE: LogicalSize<f64> = LogicalSize::new(1280.0, 720.0);
@@ -81,6 +81,7 @@ impl Wish {
 /// closed.
 pub fn show(wish: Wish, parts: Parts) -> Result<(), String> {
     let fonts = fonts::of_this_computer()?;
+    texts::read();
     let events = EventLoop::with_user_event().build();
     let events = events.map_err(|e| format!("no window opens here: {e}"))?;
     let itself = std::env::current_exe().ok();

@@ -28,6 +28,7 @@ docs/                  der Vault: Obsidian öffnet diesen Ordner
   decisions/           warum so: eine Entscheidung je Datei
   spec/                was gilt: Kapitel und, je Kapitel ein Ordner, seine Notizen
   glossary/            ein Begriff je Datei
+  texts/               was Fugator zu einem Befund oder einem Knoten der Bibliothek erklärt
   brainstorming/       die Arbeitsdateien bis hierher; Quelle des Wortlauts, solange der Übergang läuft
     packages/          die Dokumente der Themenpakete; keine Quelle des Wortlauts
   research/            was wir über andere herausgefunden haben
@@ -59,6 +60,7 @@ Einstellungen in Obsidian: Wikilinks an, neue Verweise mit kürzestem Pfad, Verw
 | ein Vorschlag oder eine Entscheidung | `decisions/` | `decision` |
 | Zweck, Nutzer, Ziele, Nicht-Ziele, Szenarien | `product/` | `page` |
 | ein Wort und sein Name im Code | `glossary/` | `term` |
+| ein Satz, der einen Befund oder einen Knoten der Bibliothek erklärt | `texts/` | `page`: `findings.md` und `nodes.md`, je Code und je Knoten eine Überschrift; er ist keine Regel ([[ADR-0191]]) |
 | ein Beispiel für eine Regel | in ihrer Notiz | Block `fuga` oder `pycon` |
 | Code, der den Regeln zuträgt | im Kapitel | Block `python` (Gerüst) |
 | eine Prüfung über viele Programme oder Abläufe | `model/drivers/` | Python |
