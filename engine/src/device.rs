@@ -33,7 +33,7 @@ pub(crate) const RELEASED: &str = "released";
 pub(crate) const NOTES: &str = "notes";
 /// The output of a microphone that brings its samples (DEVICE-20).
 pub(crate) const SAMPLES: &str = "audio";
-/// The output of a camera that brings its picture (DEVICE-34).
+/// The output of a camera or an `NdiIn` that brings its picture (DEVICE-34, NDI-01).
 pub(crate) const PICTURE: &str = "image";
 /// How large that is where the declaration does not say it (DEVICE-35).
 pub(crate) const OF_A_PICTURE: [u32; 2] = [1920, 1080];
@@ -41,6 +41,10 @@ pub(crate) const OF_A_PICTURE: [u32; 2] = [1920, 1080];
 /// The box of the model at the picture of a camera that is not as large as `:size` says (DEVICE-36): from which texels its
 /// own come, and what it shows after a swap that changes its size.
 pub(crate) const CAMERA_FILL: &str = "camera-fill";
+
+/// The kind that sends its pictures to other programs, and the option behind which stands how those see it (NDI-10).
+pub(crate) const NDI_OUT: &str = "NdiOut";
+pub(crate) const NAME: &str = ":name";
 
 /// The options that a swap may change without the host opening the device again (DEVICE-54).
 const KEEPS_OPEN: [&str; 3] = [":out", ":in", ":timeout"];
@@ -170,7 +174,7 @@ pub(crate) enum Before {
     NoPicture([u32; 2]),
 }
 
-/// How large the picture of a camera with these options is (DEVICE-35); none where no width and height stand there.
+/// How large the picture of a camera or an `NdiIn` with these options is, and that of an `NdiOut` (DEVICE-35, NDI-02, NDI-11); none where no width and height stand there.
 pub(crate) fn size_of_the_picture(tree: &Tree<'_>, written: Option<usize>) -> Option<[u32; 2]> {
     let Some(written) = written else {
         return Some(OF_A_PICTURE);
@@ -208,6 +212,8 @@ pub(crate) enum Ports {
     Lamps,
     /// It takes sound, which `output` gives it (DEVICE-76).
     Sound,
+    /// It takes pictures, which `output` gives it, and sends them to other programs (NDI-09).
+    Pictures,
     /// What stands in a file or a folder: a program reads it by the name of the source.
     Content,
     /// It takes messages, one line of a file for each (FILE-77).
@@ -240,7 +246,7 @@ impl Ports {
     }
 }
 
-static KINDS: [Kind; 22] = [
+static KINDS: [Kind; 24] = [
     Kind {
         name: "Pen",
         options: &[":device", ":api", ":filter", ":fit", ":timeout"],
@@ -333,6 +339,14 @@ static KINDS: [Kind; 22] = [
         ports: Ports::Brings(&[values(PICTURE, Carries::Picture)]),
     },
     Kind {
+        name: "NdiIn",
+        options: &[":device", ":size", ":timeout"],
+        needed: &[],
+        known_by: &[":device"],
+        left_out: &[],
+        ports: Ports::Brings(&[values(PICTURE, Carries::Picture)]),
+    },
+    Kind {
         name: "Tracker",
         options: &[":api", ":device", ":filter", ":timeout"],
         needed: &[],
@@ -355,6 +369,14 @@ static KINDS: [Kind; 22] = [
         known_by: &[":device"],
         left_out: &[(":channels", "2"), (":rate", "48000")],
         ports: Ports::Sound,
+    },
+    Kind {
+        name: NDI_OUT,
+        options: &[NAME, ":size", ":fps"],
+        needed: &[],
+        known_by: &[NAME],
+        left_out: &[],
+        ports: Ports::Pictures,
     },
     Kind {
         name: "OscOut",
@@ -435,7 +457,12 @@ impl Kind {
     pub(crate) fn delivers(&self) -> bool {
         !matches!(
             self.ports,
-            Ports::Lamps | Ports::Sound | Ports::Lines | Ports::Osc | Ports::Midi
+            Ports::Lamps
+                | Ports::Sound
+                | Ports::Pictures
+                | Ports::Lines
+                | Ports::Osc
+                | Ports::Midi
         )
     }
 
@@ -592,6 +619,9 @@ impl Declaration {
         let left_out = [(":device", ":default")].iter().chain(self.kind.left_out);
         let left_out = left_out.map(|(word, holds)| (word.to_string(), holds.to_string()));
         let mut opening: BTreeMap<_, _> = left_out.collect();
+        if self.kind.name == NDI_OUT {
+            opening.insert(NAME.to_string(), self.is_seen_as());
+        }
         opening.extend(options.filter(|(word, _)| !KEEPS_OPEN.contains(&word.as_str())));
         opening
     }
@@ -620,9 +650,15 @@ impl Declaration {
             let written = options.find(|of| of.0 == word).map(|of| tree.text(of.1));
             let mut left_out = [(":device", ":default")].iter().chain(self.kind.left_out);
             let left_out = left_out.find(|of| of.0 == word).map(|of| of.1.to_string());
-            written.or(left_out)
+            let is_seen_as = || (word == NAME).then(|| self.is_seen_as());
+            written.or(left_out).or_else(is_seen_as)
         });
         identity.collect()
+    }
+
+    /// How others see an `NdiOut` that says no name (NDI-10), as that would be written.
+    fn is_seen_as(&self) -> String {
+        format!("\"{}\"", self.name)
     }
 
     /// How long a message may be old while it is `ok?` (DEVICE-45), in units of time.
@@ -700,6 +736,8 @@ pub(crate) struct Sink {
 pub(crate) enum Shows {
     /// A picture (DEVICE-67).
     Picture,
+    /// This device sends a picture to other programs (NDI-09).
+    Sent(usize),
     /// This entry of this one of [`Sources::devices`](crate::source::Sources) shines (DEVICE-82).
     Light { device: usize, entry: usize },
     /// This device plays a sound (DEVICE-76).
@@ -722,6 +760,11 @@ pub(crate) struct Sounding {
 }
 
 impl Shows {
+    /// Whether it is an output for a picture, on a screen or to other programs (DEVICE-67, NDI-09).
+    pub(crate) fn is_a_picture(self) -> bool {
+        matches!(self, Shows::Picture | Shows::Sent(_))
+    }
+
     /// Whether `output` gives something there, a picture, sound or light.
     pub(crate) fn is_an_output(self) -> bool {
         !matches!(self, Shows::Messages(_))

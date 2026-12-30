@@ -18,6 +18,7 @@ use crate::media::{Played, Samples, Stretch};
 use crate::message::words;
 use crate::midi::{Desks, Keys, Synths};
 use crate::mode::Mode;
+use crate::ndi::{Given, Outlets, Sources};
 use crate::osc::Message;
 use crate::picture::{NO_RASTER, NO_VALUE, Picture};
 use crate::play::{
@@ -220,6 +221,7 @@ pub fn rehearse(
             show,
             (&mut keep, &mut None),
             &mut screen,
+            &mut Vec::new(),
         ) {
             (tick, Ok(())) => ticks.push(tick),
             (_, Err(problem)) => failed = Some(problem),
@@ -272,25 +274,47 @@ struct Screen {
     is_of_a_version_before: bool,
     /// Whether the version that performs has no such output.
     is_gone: bool,
+    /// Whether it goes out to other programs, and no screen of this computer is there for it (NDI-09).
+    is_sent_out: bool,
 }
+
+/// What a tick gives the outputs that send their pictures to other programs, by their names (NDI-09).
+type SentOut = Vec<(String, Picture)>;
 
 impl Screen {
     /// Takes what a tick gives it, and says whether that is something. Whoever has a screen for every output gets all of
     /// them.
-    fn is_given(&mut self, effects: Vec<Effect>, gives: &mut Option<Gives<'_>>) -> bool {
+    fn is_given(
+        &mut self,
+        effects: Vec<Effect>,
+        gives: &mut Option<Gives<'_>>,
+        sent: &mut SentOut,
+    ) -> bool {
         let mut is_given = false;
-        for Effect { target, value, .. } in effects.into_iter().filter(|of| of.is_shown) {
+        for of in effects.into_iter().filter(|of| of.is_shown) {
+            let Effect {
+                target,
+                value,
+                is_sent_out,
+                ..
+            } = of;
             let is_of_it = self.shows.as_ref().is_none_or(|(name, _)| *name == target);
             let is_of_it = is_of_it || self.is_of_a_version_before;
-            if !is_of_it && gives.is_none() {
+            // What goes to other programs is to be seen here only as long as nothing else is (NDI-09).
+            let is_of_it = is_of_it || self.is_sent_out && !is_sent_out;
+            if !is_of_it && !is_sent_out && gives.is_none() {
                 continue;
             }
             let picture = value.try_into();
+            if let (true, Ok(picture)) = (is_sent_out, &picture) {
+                sent.push((target.clone(), Picture::clone(picture)));
+            }
             if let (Some(gives), Ok(picture)) = (gives.as_mut(), &picture) {
                 gives(&target, Picture::clone(picture));
             }
             if is_of_it {
                 self.shows = Some((target, picture));
+                self.is_sent_out = is_sent_out;
                 (self.is_of_a_version_before, self.is_gone) = (false, false);
                 is_given = true;
             }
@@ -330,6 +354,7 @@ fn shown(
     show: fn(&Value) -> String,
     (keep, gives): (&mut Option<Keep<'_>>, &mut Option<Gives<'_>>),
     screen: &mut Screen,
+    sent: &mut SentOut,
 ) -> (Shown, Result<(), String>) {
     let Tick {
         value,
@@ -354,7 +379,7 @@ fn shown(
     };
     let mut kept = Ok(());
     if let Some(keep) = keep {
-        let is_new = screen.is_given(effects, gives);
+        let is_new = screen.is_given(effects, gives, sent);
         let value = screen.is_worth(value);
         let output = screen.shows.as_ref().map(|(name, _)| name.clone());
         let is_new = is_new || output.is_none();
@@ -372,6 +397,11 @@ fn shown(
             }
             Err(why) => shown.no_picture = Some(why),
         }
+    } else {
+        // Nobody looks at the pictures here, and those for other programs go out all the same.
+        let effects = effects.into_iter().filter(|of| of.is_sent_out);
+        let pictures = effects.filter_map(|of| Some((of.target, of.value.try_into().ok()?)));
+        sent.extend(pictures);
     }
     (shown, kept)
 }
@@ -642,6 +672,9 @@ pub fn perform_and_look(
         speakers: Speakers::of(project.media().cloned()),
         microphones: Microphones::of(project.media().cloned()),
         cameras: Cameras::of(project.media().cloned()),
+        sources: Sources::of(project.media().cloned()),
+        outlets: Outlets::of(project.media().cloned()),
+        sent_out: Given::default(),
         keys: Keys::of(project.media().cloned()),
         desks: Desks::of(project.media().cloned()),
         synths: Synths::of(project.media().cloned()),
@@ -817,6 +850,9 @@ struct Stage<'s, 'k, 'l, 'h> {
     speakers: Speakers,
     microphones: Microphones,
     cameras: Cameras,
+    sources: Sources,
+    outlets: Outlets,
+    sent_out: Given,
     keys: Keys,
     desks: Desks,
     synths: Synths,
@@ -1043,6 +1079,12 @@ impl Host for Stage<'_, '_, '_, '_> {
         self.tell_all(told);
         let told = self.cameras.opens(devices);
         self.tell_all(told);
+        self.sent_out.goes_on(devices);
+        let told = self.outlets.opens(devices);
+        self.tell_all(told);
+        // Behind them, as what the program sends itself is no source for it (NDI-05).
+        let told = self.sources.opens(devices);
+        self.tell_all(told);
         let told = self.keys.opens(devices);
         self.tell_all(told);
         let told = self.desks.opens(devices);
@@ -1102,6 +1144,8 @@ impl Host for Stage<'_, '_, '_, '_> {
             self.speakers.comes_in(),
             self.microphones.comes_in(),
             self.cameras.comes_in(),
+            self.sources.comes_in(),
+            self.sent_out.comes_in(&mut self.outlets),
             self.keys.comes_in(),
             self.desks.comes_in(),
             self.synths.comes_in(),
@@ -1257,7 +1301,10 @@ impl Host for Stage<'_, '_, '_, '_> {
         let k = OF_SHOW * self.ticks as u64;
         self.ticks += 1;
         let takes = (&mut self.keep, &mut self.gives);
-        let (mut shown, kept) = shown(self.ticks, tick, self.show, takes, &mut self.screen);
+        let (is_dark, mut sent) = (tick.is_dark, SentOut::new());
+        let (mut shown, kept) =
+            shown(self.ticks, tick, self.show, takes, &mut self.screen, &mut sent);
+        self.sent_out.takes(&mut self.outlets, sent, is_dark);
         if let Err(problem) = kept {
             // The show goes on without it, and the next tick tries again.
             (shown.given, shown.no_picture) = (None, Some(problem));
@@ -1617,10 +1664,11 @@ mod tests {
                 texels: crate::Texels::Float(vec![grey]),
             },
             is_shown,
+            is_sent_out: false,
         };
         let mut screen = Screen::default();
         let mut then = |effects: Vec<Effect>| {
-            screen.is_given(effects, &mut None);
+            screen.is_given(effects, &mut None, &mut Vec::new());
             let light = |of: &Result<Picture, String>| of.as_ref().unwrap().light()[0][0];
             let shows = screen.shows.as_ref();
             shows.map(|(name, picture)| (name.clone(), light(picture)))
@@ -1635,7 +1683,7 @@ mod tests {
         let outputs = |of: &[&str]| of.iter().map(ToString::to_string).collect::<Vec<_>>();
         screen.goes_on(&outputs(&["a", "b"]));
         let mut then = |effects: Vec<Effect>| {
-            screen.is_given(effects, &mut None);
+            screen.is_given(effects, &mut None, &mut Vec::new());
             screen.shows.as_ref().unwrap().0.clone()
         };
         assert_eq!(then(Vec::new()), "a");

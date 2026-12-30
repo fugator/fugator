@@ -744,7 +744,7 @@ impl Version<'_> {
 
     fn picture_outputs(&self) -> Vec<String> {
         let sinks = self.scoped.outside.sinks.iter();
-        let pictures = sinks.filter(|of| of.shows == Shows::Picture);
+        let pictures = sinks.filter(|of| of.shows.is_a_picture());
         pictures.map(|of| of.name.clone()).collect()
     }
 

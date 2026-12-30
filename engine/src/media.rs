@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use crate::medium::{Fit, Medium, Placed};
 use crate::named::Named;
 use crate::pan;
+use crate::picture::Picture;
 use crate::typeface::Face;
 
 /// How many units of show time a second has.
@@ -41,6 +42,17 @@ pub trait Media: Debug + Send + Sync {
 
     /// Opens a camera, or says why that is not possible.
     fn looks(&self, of: &Sight<'_>) -> Result<Box<dyn Camera>, String>;
+
+    /// Receives the pictures of a source of NDI: of the first one that this means, in the order of their names and without
+    /// what this program sends itself (NDI-04 to NDI-06). Or it says why that is not possible.
+    fn receives(&self, _of: &Sight<'_>) -> Result<Box<dyn Camera>, String> {
+        Err(NO_NDI.to_string())
+    }
+
+    /// Begins to send pictures over NDI, or says why that is not possible.
+    fn transmits(&self, _of: &Sending<'_>) -> Result<Box<dyn Outlet>, String> {
+        Err(NO_NDI.to_string())
+    }
 
     /// Opens the instruments for MIDI that this means, or all of them, or says why that is not possible.
     fn is_played_on(&self, device: Option<&Named>) -> Result<Box<dyn Instruments>, String>;
@@ -131,6 +143,9 @@ pub struct Opened {
     /// The files of a folder that no one can read, each with the reason (FILE-32).
     pub unreadable: Vec<(String, String)>,
 }
+
+/// Why an `NdiIn` or an `NdiOut` is not there where nothing reaches NDI.
+const NO_NDI: &str = "nothing here reaches NDI";
 
 /// Why a device is not there that neither opens nor says why.
 pub const NO_ANSWER: &str = "it does not answer";
@@ -230,6 +245,33 @@ pub trait Camera: Send {
     fn sees(&mut self) -> Option<Arc<Placed>>;
 
     /// Why it sees nothing any more, if so.
+    fn problem(&mut self) -> Option<String>;
+}
+
+/// An `NdiOut` as the program declares it.
+#[derive(Clone, Copy, Debug)]
+pub struct Sending<'s> {
+    /// How other programs see it (NDI-10).
+    pub name: &'s str,
+    /// How large the pictures are that go out (NDI-11).
+    pub size: [u32; 2],
+    /// How many go out in a second, more than none (NDI-12).
+    pub rate: f64,
+}
+
+/// An `NdiOut` that is open. It sends the picture that it shows again and again, also where nothing new comes; before the
+/// first one and while `Panic` is on that is a transparent one (NDI-12, NDI-16, NDI-17).
+pub trait Outlet: Send {
+    /// What it is, for a person.
+    fn says(&self) -> String;
+
+    /// It shows this picture from now on, whatever its size. That does not wait until it is out.
+    fn shows(&mut self, picture: Picture);
+
+    /// `Panic` is on, or no longer.
+    fn is_put_out(&mut self, is_dark: bool);
+
+    /// Why it does not send any more, if so.
     fn problem(&mut self) -> Option<String>;
 }
 
