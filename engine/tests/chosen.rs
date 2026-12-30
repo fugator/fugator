@@ -371,7 +371,9 @@ fn no_other_node_goes() {
                     says()
                 );
             }
-            for node in calls.filter(|node| nodes.contains(node)) {
+            // A `let` that is written wrong is such a call, too, and the gesture writes one itself for what gets a name.
+            let is_gone = |k: &usize| nodes.contains(k) && graph.nodes[*k].title != "let";
+            for node in calls.filter(is_gone) {
                 let head = graph.nodes[node].title.as_str();
                 assert!(after.get(head) < before.get(head), "{head} {}", says());
             }
