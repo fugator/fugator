@@ -76,7 +76,7 @@ impl Walk<'_, '_, '_> {
         };
         let is_stateless = self.frames[&instance].is_stateless();
         if let Some(name) = self.scoped.cell_of(param).filter(|_| !is_stateless) {
-            let column = self.shows(at, column.clone().into())?;
+            let column = self.shows(at, column.clone().into());
             self.write((instance, name), column);
         }
         Ok(column)

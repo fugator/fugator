@@ -757,10 +757,7 @@ impl<'t> Walk<'t, '_, '_> {
             None => None,
         };
         let rasters = fragment.as_ref().map(|of| of.rasters()).unwrap_or_default();
-        let kernel = match fragment.as_ref().map(|of| of.for_a_device(&rasters)) {
-            Some(None) => return Ok(OnADevice::Not),
-            of => of.flatten(),
-        };
+        let kernel = fragment.as_ref().map(|of| of.for_a_device(&rasters));
         let content = target.content();
         let before: Vec<_> = content.before.iter().map(Holds::one).collect();
         let last = content
@@ -832,7 +829,7 @@ impl<'t> Walk<'t, '_, '_> {
         self.for_the_sheets += steps.for_the_sheet.get();
         let parts = match drawn {
             Ok(parts) => parts,
-            Err(Refusal::TooLarge | Refusal::NotFinite(_)) => return Ok(OnADevice::Not),
+            Err(Refusal::TooLarge | Refusal::NotFinite) => return Ok(OnADevice::Not),
             Err(Refusal::NotYet) => return Ok(OnADevice::NotYet(steps.takes.get())),
             Err(Refusal::Lost(_)) => return Err(LOST),
         };

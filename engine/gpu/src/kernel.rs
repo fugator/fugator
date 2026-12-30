@@ -56,8 +56,6 @@ pub(crate) enum What {
     Same(usize),
     /// WGSL over the steps before.
     Computed(String),
-    /// WGSL over the steps before, for a `Float` that is rounded: it can leave the finite numbers.
-    Rounded(String),
     /// Begins a loop with the first value of each state. This and the next two give no value.
     Loop(Vec<usize>),
     /// Ends the loop that begins at the first step where the second one does not hold.
@@ -149,7 +147,7 @@ impl Kernel {
                     );
                 }
                 kernel::Step::Half(value) => {
-                    of.push(What::Rounded(wgsl::half(*value)), Kind::Float);
+                    of.push(What::Computed(wgsl::half(*value)), Kind::Float);
                 }
                 kernel::Step::If(condition, then, otherwise) => {
                     let [condition, a, b] = [condition, then, otherwise].map(|&k| wgsl::name(k));
