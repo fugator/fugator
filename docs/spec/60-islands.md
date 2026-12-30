@@ -226,6 +226,7 @@ class Clock:
     stands: tuple = ()     # (from, to) for each time in which the island computes nothing (LAG-27)
     catchup: int = 0       # how far back a tick that waited may be due and is still computed (LAG-02)
     screen: bool = False   # is this the display clock, whose ticks send when they begin (ISLAND-24)?
+    swap: tuple = field(default=(math.inf, math.inf), repr=False)     # (when the next version begins, when the first tick of the island in it is due, inf for none) (LAG-12)
 
     def part(self, k):
         """(tick, its time, rate and step after it, since when it is known) for the last change before tick k."""
@@ -260,9 +261,14 @@ class Clock:
     def next_run(self, k):
         """The first tick from k on that the island computes. It leaves out one that was due longer ago than it catches up,
         unless it is the last one due (LAG-02, LAG-08)."""
-        while self.begins(k) - self.due(k) > self.catchup and self.known(k - k % self.block + self.block) <= self.begins(k):
+        while self.begins(k) - self.due(k) > self.catchup and self.follows(k) <= self.begins(k):
             k += self.block - k % self.block
         return k
+
+    def follows(self, k):
+        """When the tick after it, or after its block, is due and known: behind the last one before a swap that of the next version."""
+        after = k - k % self.block + self.block
+        return self.swap[1] if self.known(k) < self.swap[0] <= self.known(after) else self.known(after)
 
     def left_out(self, k):
         """The first of the ticks right before tick k that the island leaves out; k where there is none."""

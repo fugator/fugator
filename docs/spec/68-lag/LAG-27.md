@@ -48,6 +48,21 @@ Auch von Anfang an darf etwas stehen. `welt` rechnet hier schon, während `main`
 ['0 ist keine Zahl über 0', '-1.0 ist keine Zahl über 0', '0.5 0.5 ist keine Zahl über 0', 'lange ist keine Zahl über 0', '( ist keine Zahl über 0', 'nichts ist keine Zahl über 0']
 ```
 
+Vor ihrem Tick ändert die Zeile nichts. Dieses Programm gibt dasselbe wie ohne sie, auch wo der Schirm wechselt und ein Swap kommt; sie gilt erst in der zweiten Sekunde:
+
+```fuga clean value=0,33,67,100,133,167
+(Venue Foyer (Output wand :display 1))
+(output wand (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
+(round-int (* 1000.0 (seconds now)))
+;; @ 0 wand :shows 30
+;; @ 7 wand :shows 120
+;; @ 120 main :stands 0.01
+;; === swap 3
+(Venue Foyer (Output wand :display 1 :rate 30))
+(output wand (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
+(round-int (* 1000.0 (seconds now)))
+```
+
 Ein Swap ändert daran nichts: Die Zeile gilt über alle Fassungen ([[LAG-12]]). Ein Neustart, der in einen Stillstand fiele, wäre dessen Ende; so ist das Beispiel falsch geschrieben. An seinem Rand darf er liegen:
 
 ```pycon
