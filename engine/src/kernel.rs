@@ -547,7 +547,13 @@ pub trait There: fmt::Debug {
     /// Brings them to the CPU, or says why the device is gone.
     fn read(&self) -> Result<Texels, String>;
 
-    /// Which numbers among them are not finite.
+    /// The same for all of these, of which it is one. A device can bring them in one go.
+    fn read_all(&self, all: &[&Rc<dyn There>]) -> Result<Vec<Texels>, String> {
+        all.iter().map(|of| of.read()).collect()
+    }
+
+    /// Which numbers among them are not finite. The CPU waits for that where the device has not computed them yet. Texels that
+    /// are gone it takes for [`Beyond::Never`], so that whoever asks looks at them and hears that.
     fn beyond(&self) -> Beyond;
 
     /// These parts, of which these texels are the numbers of one, with others in the place of those that go; or why the
@@ -729,6 +735,12 @@ pub trait Device {
     /// gets a `Float` for each texel.
     fn takes_channels(&self) -> bool {
         false
+    }
+
+    /// The tick has ended. A device may do its work only when something of it is asked for: now it does the rest, or says why
+    /// it is gone.
+    fn end_a_tick(&mut self) -> Result<(), String> {
+        Ok(())
     }
 }
 

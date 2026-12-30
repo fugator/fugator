@@ -349,6 +349,10 @@ impl Device for Compared {
     fn takes_channels(&self) -> bool {
         self.gpu.takes_channels()
     }
+
+    fn end_a_tick(&mut self) -> Result<(), String> {
+        self.gpu.end_a_tick()
+    }
 }
 
 impl Drawn {
