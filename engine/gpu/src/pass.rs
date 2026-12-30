@@ -139,7 +139,8 @@ impl Card {
         if self.is_too_large(bytes) {
             return Err(Error::TooLarge);
         }
-        let mut from_here = rasters.iter();
+        // Of a raster that no step reads nothing comes.
+        let mut from_here = rasters.iter().filter(|(of, _)| !of.is_empty());
         let is_filled = from_here.any(|(of, _)| !matches!(of, Slice::There(_)));
         let usage = BufferUsages::STORAGE | BufferUsages::COPY_DST;
         let there = match is_filled {

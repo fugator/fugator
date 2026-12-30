@@ -112,6 +112,7 @@ mod operators;
 mod ordered;
 mod outside;
 mod painting;
+mod picked;
 mod pooled;
 mod port;
 mod raster;
@@ -358,6 +359,9 @@ struct Walk<'t, 'a, 'r> {
     without_a_kernel: BTreeMap<usize, u128>,
     /// How many texels its rasters have together, with those that are gone by now.
     texels: Cell<usize>,
+    /// The folders of which a kernel has every picture there, with how many texels those have together
+    /// ([`medium`]).
+    folders: RefCell<BTreeMap<usize, u128>>,
     /// What the aggregates gave over the rasters of this tick, by where their texels lie, with the
     /// texels: a delegate asks it for each of its texels.
     aggregates: RefCell<Aggregates>,
@@ -571,6 +575,7 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
             to_look_at: Cell::new(usize::MAX),
             without_a_kernel: BTreeMap::new(),
             texels: Cell::new(0),
+            folders: RefCell::default(),
             aggregates: RefCell::default(),
             strangers: RefCell::default(),
             makers: RefCell::default(),

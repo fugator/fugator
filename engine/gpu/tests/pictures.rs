@@ -247,6 +247,54 @@ fn a_picture_goes_up_as_it_came_and_once() {
     }
 }
 
+/// FILE-34, GPU-09: each texel, each element of a pool and each instance of a drawing reads of another picture of a folder
+/// what the CPU reads there. Every picture goes up once, only with the channels that are read.
+#[test]
+fn each_one_chooses_its_picture_of_a_folder() {
+    const MANY: usize = 5;
+    let names: Vec<String> = (0..MANY).map(|k| format!("{k}.png")).collect();
+    let folder = Medium::images(&names, &[], SIZE, Arc::new(EVERY));
+    let channel = u64::from(SIZE[0] * SIZE[1] * 2);
+    for gpu in gpus() {
+        let mut gpu = gpu.that_waits();
+        for (body, channels) in [
+            (
+                "(generate (rel 1.0) (fn [p] (let [c (texel (texture x (- (+ p.px.x (* 3 p.px.y)) 40)) p.px)] c.g)))",
+                1,
+            ),
+            (
+                "(generate (rel 1.0) (fn [p] (sample (texture x (+ n (floor-int (* 7.0 p.uv.x)))) (vec2 p.uv.y p.uv.x))))",
+                4,
+            ),
+            (
+                "(for-each [k (pool Int :capacity 9 :domain :gpu :init (fn [k] (- k 3)))]
+                   (let [c (texel (texture x (+ k n)) (ivec2 (* 20 (+ k 3)) 77))] c.b))",
+                1,
+            ),
+            (
+                "(draw (mesh [(V :pos (vec2 -0.313 -0.807)) (V :pos (vec2 0.297 -0.793)) (V :pos (vec2 0.011 0.913))])
+                   :instances [-1 0 1 2] :vertex (fn [v k] (with v :pos (+ v.pos (vec2 (* 0.4 (- (float k) 0.5)) 0.0))))
+                   :fragment (fn [f k] (sample (texture x (+ k n)) (vec2 (+ 0.5 f.pos.x) f.pos.y))))",
+                4,
+            ),
+        ] {
+            let text = format!(
+                "(Images x :folder \"x/\" :size :original)\n(defrecord V (pos Vec2))\n(let [n (+ (prev n 0) 1)] {body})"
+            );
+            let without = played(&text, Some(folder.clone()), None);
+            let begun = gpu.travelled();
+            let with = played(&text, Some(folder.clone()), Some(&mut gpu));
+            let up = gpu.travelled().up - begun.up;
+            let [with, without] = [with, without].map(|ticks| format!("{ticks:?}"));
+            assert!(with == without, "{text}");
+            // Beside the pictures only what says what is computed or drawn goes up: less than two channels in all ticks.
+            let pictures = MANY as u64 * channels;
+            let is_once = (pictures..pictures + 2).contains(&(up / channel));
+            assert!(is_once, "{text}: {up} bytes go up");
+        }
+    }
+}
+
 /// LINE-19, LINE-34: a fade of a `Timeline` the CPU computes, also out of a picture that is there for a GPU, and what
 /// reads the track gets the same.
 #[test]
