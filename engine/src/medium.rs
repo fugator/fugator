@@ -9,9 +9,11 @@ use std::any::Any;
 use std::collections::VecDeque;
 use std::fmt::{self, Debug, Formatter};
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use crate::Value;
+use crate::blocks::InBlocks;
 use crate::bytes::in_bytes;
 use crate::column::{Away, Data, Extent, Raster};
 use crate::half::{floats, from_bits, nearest};
@@ -158,11 +160,29 @@ pub trait Picture: Sync {
 }
 
 /// The texels of a picture on a raster, whose channels are binary16, as those of every raster of colours (RASTER-50).
-#[derive(PartialEq)]
 pub struct Placed {
     size: [u32; 2],
-    channels: [Vec<u16>; 4],
+    /// There from the begin on, or, of a picture in blocks, once someone needs them.
+    channels: OnceLock<[Vec<u16>; 4]>,
+    packed: Option<Packed>,
+    /// Whether someone has read them here.
+    is_read: AtomicBool,
 }
+
+/// A picture in blocks that is to lie on a raster.
+#[derive(Debug)]
+pub struct Packed {
+    pub blocks: InBlocks,
+    /// Which columns of the picture each column of the raster shows, and which rows each row, with their shares: those that
+    /// follow each other. The rows of the picture count from its upper edge on.
+    pub across: Shares,
+    pub down: Shares,
+    onto: Onto,
+    threads: usize,
+}
+
+/// For each texel of a raster in one direction the texels of a picture that it shows, each with its share.
+pub type Shares = Vec<Vec<(usize, f32)>>;
 
 impl Debug for Placed {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
@@ -171,52 +191,88 @@ impl Debug for Placed {
     }
 }
 
+impl PartialEq for Placed {
+    fn eq(&self, other: &Placed) -> bool {
+        self.size == other.size && self.read() == other.read()
+    }
+}
+
 impl Placed {
+    fn new(size: [u32; 2], channels: [Vec<u16>; 4]) -> Placed {
+        Placed {
+            size,
+            channels: OnceLock::from(channels),
+            packed: None,
+            is_read: AtomicBool::new(false),
+        }
+    }
+
+    /// The same as [`Placed::of`] gives for a picture in blocks. A device can unpack it itself ([`Placed::packed`]), so
+    /// that is done here only once someone reads its texels, or with [`Placed::unpacks`].
+    pub fn in_blocks(blocks: InBlocks, onto: Onto, threads: usize) -> Placed {
+        let [across, down] = shares(blocks.size(), onto);
+        Placed {
+            size: onto.size,
+            channels: OnceLock::new(),
+            packed: Some(Packed {
+                blocks,
+                across,
+                down,
+                onto,
+                threads,
+            }),
+            is_read: AtomicBool::new(false),
+        }
+    }
+
+    /// Its blocks, where it came in some.
+    pub fn packed(&self) -> Option<&Packed> {
+        self.packed.as_ref()
+    }
+
+    /// Unpacks it for whoever will read its texels here.
+    pub fn unpacks(&self) {
+        self.unpacked();
+    }
+
+    /// Whether its texels are here, so that no one who reads them has to wait.
+    pub fn is_unpacked(&self) -> bool {
+        self.channels.get().is_some()
+    }
+
+    /// Whether someone has read its texels here, and not on a device.
+    pub fn is_read(&self) -> bool {
+        self.is_read.load(Ordering::Relaxed)
+    }
+
+    fn unpacked(&self) -> &[Vec<u16>; 4] {
+        self.channels.get_or_init(|| {
+            let packed = self.packed.as_ref().expect("else they are there");
+            let Packed { onto, threads, .. } = *packed;
+            laid(&packed.blocks.unpacked(threads), onto, threads)
+        })
+    }
+
+    fn read(&self) -> &[Vec<u16>; 4] {
+        self.is_read.store(true, Ordering::Relaxed);
+        self.unpacked()
+    }
+
     /// Each texel of the raster from those of the picture around its centre ([`parts`]), computed by so many threads.
     pub fn of(picture: &dyn Picture, onto: Onto, threads: usize) -> Placed {
-        let [width, height] = onto.size.map(|side| side as usize);
-        let mut channels = [(); 4].map(|()| vec![0; width * height]);
-        let [left, top, w, h] = onto.fit.lies(picture.size(), onto.size);
-        let across = Across::of(parts(picture.size()[0], left, w, onto.size[0]));
-        let down = parts(picture.size()[1], top, h, onto.size[1]);
-        let rows = height.div_ceil(threads.max(1)).max(1);
-        std::thread::scope(|scope| {
-            let mut left = channels.each_mut().map(|channel| channel.as_mut_slice());
-            let mut parts = down.chunks(rows).peekable();
-            while let Some(down) = parts.next() {
-                let count = down.len() * width;
-                let here = left.each_mut().map(|channel| {
-                    let (here, rest) = std::mem::take(channel).split_at_mut(count);
-                    *channel = rest;
-                    here
-                });
-                let across = &across;
-                match parts.peek() {
-                    Some(_) => {
-                        scope.spawn(move || lays(picture, across, down, here));
-                    }
-                    // The last ones this thread computes itself.
-                    None => lays(picture, across, down, here),
-                }
-            }
-        });
-        let size = onto.size;
-        Placed { size, channels }
+        Placed::new(onto.size, laid(picture, onto, threads))
     }
 
     /// Transparent texels alone.
     fn transparent(size: [u32; 2]) -> Placed {
         let texels = size.map(|side| side as usize).iter().product();
-        let channels = [(); 4].map(|()| vec![0; texels]);
-        Placed { size, channels }
+        Placed::new(size, [(); 4].map(|()| vec![0; texels]))
     }
 
     /// The texel at this place, counted from the upper left one on.
     pub fn texel(&self, x: u32, y: u32) -> [f32; 4] {
         let at = y as usize * self.size[0] as usize + x as usize;
-        self.channels
-            .each_ref()
-            .map(|channel| from_bits(channel[at]))
+        self.read().each_ref().map(|channel| from_bits(channel[at]))
     }
 
     /// How large the raster is.
@@ -226,12 +282,12 @@ impl Placed {
 
     /// The bits of one of its channels, row by row: the reds, the greens, the blues or the opacities. All are finite.
     pub(crate) fn halves(&self, number: usize) -> &[u16] {
-        &self.channels[number]
+        &self.read()[number]
     }
 
     /// The numbers of all four.
     pub(crate) fn channels(&self) -> [Row<f32>; 4] {
-        floats(self.channels.each_ref().map(Vec::as_slice))
+        floats(self.read().each_ref().map(Vec::as_slice))
     }
 
     /// The numbers of one of them.
@@ -263,8 +319,9 @@ impl Placed {
             };
             (0..across * down).map(|k| channel[place(k)]).collect()
         };
-        let channels = self.channels.map(turned);
-        Placed { size, channels }
+        self.unpacked();
+        let channels = self.channels.into_inner();
+        Placed::new(size, channels.expect("they are there now").map(turned))
     }
 
     /// Its texels; as they came for a device that reads them so.
@@ -284,15 +341,54 @@ fn texels(size: [u32; 2], channels: [Data; 4]) -> Data {
     Data::record(&Vector::COLOR.names(), channels.into(), width * height)
 }
 
+/// The channels of a picture on a raster: see [`Placed::of`].
+fn laid(picture: &dyn Picture, onto: Onto, threads: usize) -> [Vec<u16>; 4] {
+    let [width, height] = onto.size.map(|side| side as usize);
+    let mut channels = [(); 4].map(|()| vec![0; width * height]);
+    let [across, down] = shares(picture.size(), onto);
+    let across = Across::of(across);
+    let rows = height.div_ceil(threads.max(1)).max(1);
+    std::thread::scope(|scope| {
+        let mut left = channels.each_mut().map(|channel| channel.as_mut_slice());
+        let mut parts = down.chunks(rows).peekable();
+        while let Some(down) = parts.next() {
+            let count = down.len() * width;
+            let here = left.each_mut().map(|channel| {
+                let (here, rest) = std::mem::take(channel).split_at_mut(count);
+                *channel = rest;
+                here
+            });
+            let across = &across;
+            match parts.peek() {
+                Some(_) => {
+                    scope.spawn(move || lays(picture, across, down, here));
+                }
+                // The last ones this thread computes itself.
+                None => lays(picture, across, down, here),
+            }
+        }
+    });
+    channels
+}
+
+/// Which columns of a picture of this size each column of a raster shows, and which rows each row.
+fn shares(size: [u32; 2], onto: Onto) -> [Shares; 2] {
+    let [left, top, width, height] = onto.fit.lies(size, onto.size);
+    [
+        parts(size[0], left, width, onto.size[0]),
+        parts(size[1], top, height, onto.size[1]),
+    ]
+}
+
 /// Which texels of a row of a picture each column of a raster shows.
 enum Across {
     /// The first column shows this one, and each the next one.
     One(usize),
-    Parts(Vec<Vec<(usize, f32)>>),
+    Parts(Shares),
 }
 
 impl Across {
-    fn of(parts: Vec<Vec<(usize, f32)>>) -> Across {
+    fn of(parts: Shares) -> Across {
         let first = parts.first().and_then(|parts| parts.first()).map(|of| of.0);
         let is_the_next = |(x, parts): (usize, &Vec<(usize, f32)>)| {
             first.is_some_and(|first| parts[..] == [(first + x, 1.0)])
@@ -387,7 +483,7 @@ fn add(sum: &mut [f32; 4], texel: [f32; 4], share: f32) {
 /// A share falls in a straight line with the distance from the centre: to nothing at the next texel of the picture, or,
 /// where the picture is the larger one, at the centre of the next texel of the raster. How a host makes a picture larger
 /// or smaller, no rule says.
-fn parts(count: u32, begin: f64, length: f64, side: u32) -> Vec<Vec<(usize, f32)>> {
+fn parts(count: u32, begin: f64, length: f64, side: u32) -> Shares {
     let step = f64::from(count) / length;
     // How far a texel looks: at least to the next one of the picture.
     let reach = step.max(1.0);
@@ -415,7 +511,7 @@ fn parts(count: u32, begin: f64, length: f64, side: u32) -> Vec<Vec<(usize, f32)
 
 /// What stands in a file, for one that plays a program: its pictures, or its sound, which only what plays it knows.
 pub trait Inside: Any + Debug + Send + Sync {
-    /// The number of the picture that stands where this one is asked for: this one, as soon as it is unpacked, and until
+    /// The number of the picture that stands where this one is asked for: this one, as soon as it is ready, and until
     /// then the one of a film that was shown last before this tick of `show` (FILE-06, MEDIA-06); none before the first.
     /// What it gives stays there until the next tick of `show` begins. Whoever asks for a picture is about to show it, so
     /// what follows it can be made ready for this raster. `every`: how many ticks of `show` begin from one tick of the
@@ -1070,12 +1166,18 @@ impl Medium {
     /// The sample at this time since its beginning, for an island with so many ticks in a second: of two samples the
     /// earlier one (FILE-07). None before the beginning and after the end (FILE-13), and where nobody has unpacked it.
     pub(crate) fn sample_at(&self, time: i128, loops: bool, rate: u32) -> Option<[f32; 2]> {
-        let whole = i128::from(self.duration);
-        let place = match loops {
-            true => time.checked_rem_euclid(whole)?,
-            false => Some(time).filter(|time| (0..whole).contains(time))?,
+        let whole = self.duration;
+        // Far fewer than 128 bits hold nearly every time, and with them this is much shorter.
+        let place = match (loops, i64::try_from(time)) {
+            (true, Ok(time)) => time.checked_rem_euclid(whole)?,
+            (true, Err(_)) => time.checked_rem_euclid(whole.into())? as i64,
+            (false, time) => time.ok().filter(|time| (0..whole).contains(time))?,
         };
-        let number = place * i128::from(rate) / SECOND;
+        let sample = SECOND as i64 / i64::from(rate);
+        let number = match sample * i64::from(rate) == SECOND as i64 {
+            true => place / sample,
+            false => (i128::from(place) * i128::from(rate) / SECOND) as i64,
+        };
         let inside = self.inside.as_ref()?;
         let sample = inside.sample(number as u64, rate, loops)?;
         // A file can also hold what is no number.
@@ -1217,7 +1319,7 @@ mod tests {
     }
 
     fn on(of: &Whole, size: [u32; 2], fit: Fit) -> [Vec<f32>; 4] {
-        let channels = |threads| Placed::of(of, Onto { size, fit }, threads).channels;
+        let channels = |threads| laid(of, Onto { size, fit }, threads);
         assert_eq!(channels(1), channels(3));
         channels(1).map(|channel| channel.into_iter().map(from_bits).collect())
     }
@@ -1241,6 +1343,36 @@ mod tests {
         assert_eq!(numbers(2), [[5.0, 4.0, 3.0], [2.0, 1.0, 0.0]]);
         assert_eq!(numbers(3), [[2.0, 5.0], [1.0, 4.0], [0.0, 3.0]]);
         assert_eq!(numbers(4), numbers(0));
+    }
+
+    /// The sample of this number is this number.
+    #[derive(Debug)]
+    struct Numbered;
+
+    impl Inside for Numbered {
+        fn sample(&self, number: u64, _rate: u32, _loops: bool) -> Option<[f32; 2]> {
+            Some([number as f32; 2])
+        }
+    }
+
+    /// FILE-07, FILE-13: the sample of a time is the last one that has begun by then, in a loop also for a time before
+    /// the beginning and for one that 64 bits do not hold.
+    #[test]
+    fn a_sample_is_the_last_one_that_has_begun() {
+        let of = Medium::sound(3_000_000_007, Arc::new(Numbered));
+        let whole = i128::from(of.duration);
+        for rate in [1, 11, 6_000, 44_100, 48_000, 7_000_001] {
+            for time in [0, 1, 5_292_000, 5_291_999, whole - 1] {
+                let number = time * i128::from(rate) / SECOND;
+                let sample = Some([number as f32; 2]);
+                for around in [0, 1, -1, 5, i128::from(i64::MAX), -(1 << 90)] {
+                    let time = time + around * whole;
+                    assert_eq!(of.sample_at(time, true, rate), sample);
+                    let once = sample.filter(|_| around == 0);
+                    assert_eq!(of.sample_at(time, false, rate), once);
+                }
+            }
+        }
     }
 
     /// FILE-26: on a raster as large as it is, a picture is the same.

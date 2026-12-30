@@ -433,6 +433,7 @@ fn films_photos_and_sounds_are_there_in_every_performance() {
         let parts = Parts {
             device,
             media: Some(files),
+            ..Parts::default()
         };
         let mut performance = Performance::with(name, &stops, true, parts);
         let shows_it = |performance: &mut Performance| {

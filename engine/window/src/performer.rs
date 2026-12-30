@@ -19,16 +19,20 @@ use fugator::command::{
 use fugator::files::{Record, Watched};
 use fugator::keys::{Keyboard, Stroke};
 use fugator::lighting::Lighting;
+use fugator::line::aside;
 use fugator::media::Media;
 use fugator::mode::Mode;
 use fugator::picture::Picture;
 use fugator::play::Seen;
 use fugator::project::Project;
+use fugator::sight::Sight;
+use fugator::sight::beside::Offer;
 use fugator::together::{Follower, Leader, Together};
 use fugator::touch::{TouchScreen, Touched};
 use fugator::wall::{Outputs, Wall};
 
 use crate::report;
+use crate::sheet::Over;
 
 /// How the window was called.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -59,6 +63,9 @@ pub struct Parts {
     /// Reads the pictures, films and sounds of a program and plays its sound; without it such a file is as one that no
     /// one can read.
     pub media: Option<fn() -> Arc<dyn Media>>,
+    /// The folder in which stands how other processes on this computer see what the expressions of the program give and cost
+    /// ([`Offer`]); without one they cannot.
+    pub beside: Option<fn() -> Option<PathBuf>>,
 }
 
 /// What the performance tells the window, in its order. The ticks stand in [`Latest`].
@@ -120,6 +127,9 @@ pub struct Performer {
     seen: Cell<u64>,
     begins_anew: Arc<AtomicBool>,
     follows: bool,
+    /// What there is to see of the expressions of the program, here and from beside.
+    sight: Arc<Sight>,
+    _offer: Option<Offer>,
     is_over: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
@@ -255,6 +265,13 @@ impl Performer {
             at: Mutex::default(),
         });
         let begins_anew = Arc::new(AtomicBool::new(false));
+        let sight = Arc::new(Sight::default());
+        let offer = parts.beside.and_then(|beside| beside()).and_then(|folder| {
+            let offer = Offer::of(Arc::clone(&sight), &folder);
+            // The show does not hang on it.
+            let trouble = |e| aside(&format!("{}: {e}\n", folder.display()));
+            offer.map_err(trouble).ok()
+        });
         let is_over = Arc::new(AtomicBool::new(false));
         if let Some(watched) = watched {
             watched.tells(changes.clone(), call.confirm);
@@ -273,6 +290,7 @@ impl Performer {
             latest: Arc::clone(&latest),
             walls: Arc::clone(&walls),
             begins_anew: Arc::clone(&begins_anew),
+            sight: Arc::clone(&sight),
             is_over: Arc::clone(&is_over),
             wake: Arc::new(wake),
             versions: Cell::new(0),
@@ -291,9 +309,16 @@ impl Performer {
             seen: Cell::new(0),
             begins_anew,
             follows: call.follow.is_some(),
+            sight,
+            _offer: offer,
             is_over,
             thread: Some(thread),
         })
+    }
+
+    /// Whether one sees what the expressions of the program give, or what they cost: only then the engine says it.
+    pub fn is_watched(&self, over: Over) {
+        self.sight.shows(over == Over::Values, over == Over::Times);
     }
 
     /// Lets a line come in, such as `speed 1.5`.
@@ -400,6 +425,7 @@ struct Stage {
     latest: Arc<Mutex<Option<Latest>>>,
     walls: Arc<Walls>,
     begins_anew: Arc<AtomicBool>,
+    sight: Arc<Sight>,
     is_over: Arc<AtomicBool>,
     wake: Arc<dyn Fn() + Send + Sync>,
     /// How many versions of a program have performed.
@@ -446,6 +472,7 @@ impl Stage {
             if self.is_over() {
                 return;
             }
+            self.sight.has(None);
             self.tell(News::Ended(ended.err()));
             if self.call.follow.is_some() {
                 // What performs there now, it joins from its beginning.
@@ -507,7 +534,10 @@ impl Stage {
             given.borrow_mut().push((output.to_string(), picture));
         };
         let looked = RefCell::new(Arc::<Seen>::default());
-        let mut look = |seen: Seen| drop(looked.replace(Arc::new(seen)));
+        let mut look = |seen: Seen| {
+            self.sight.sees(&seen);
+            looked.replace(Arc::new(seen));
+        };
         let mut lateness = 0;
         let mut hear = |of: Told| {
             let lost = record.as_mut().map(|record| record.hear(&of));
@@ -569,6 +599,7 @@ impl Stage {
                     };
                     self.tell(News::Told(told));
                     if let Some(version) = version {
+                        self.sight.has(Some(&version));
                         self.has(&version);
                     }
                 }
@@ -586,6 +617,10 @@ impl Stage {
             keep: Some(&mut keep),
             gives: Some(&mut gives),
             look: Some(&mut look),
+            values: Some(self.sight.values()),
+            costs: Some(self.sight.costs()),
+            // Beside them it shows which cue is on, and how the machines stand.
+            rests: false,
         };
         perform_and_look(project, &performance, device, in_short, watches, &mut hear)
     }

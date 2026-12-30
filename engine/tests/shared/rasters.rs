@@ -863,7 +863,7 @@ pub fn all_programs() -> impl Iterator<Item = String> {
     let whole = WHOLE.iter().map(|text| text.to_string());
     let delegates = programs().chain(reading()).chain(loops());
     let whole = delegates.chain(heard()).chain(whole);
-    whole.chain(lifted()).chain(others())
+    whole.chain(lifted()).chain(others()).chain(picked())
 }
 
 /// The bodies that read random numbers and what comes from outside the island, each in one `generate`,
@@ -890,6 +890,94 @@ pub fn loops() -> impl Iterator<Item = String> {
         let outside = format!("{OUTSIDE} {READ} {LISTS}");
         format!("{DEFOPS}(let [{outside}] (generate (vox 5 3 2) (fn [p] {body})))")
     })
+}
+
+/// What the bodies of [`PICKED`] choose from: rasters of several sizes, in lists of several lengths, one of them empty in
+/// every second tick, and rasters of whole numbers, of a colour and of records.
+const PICKS: &str = "c (generate (vox 1 1 1) (fn [p] h)) d (generate (vox 2 5 3) (fn [p] (- p.uvw.y p.uvw.z)))
+     rs [a b c d] some (if even [d a c] (list (Volume Float))) js [i (* 2 i) (generate (vox 3 3 1) (fn [p] p.px.y))]
+     ms [m (not m)] warm (generate (pixels 3 2) (fn [p] (rgb p.uv.x h 0.5))) cold (generate (pixels 2 4) (fn [p] (rgba 0.0 p.uv.y 2.0 h)))
+     hues [warm cold] w (generate (vox 3 2 1) (fn [p] (W :x p.uvw.x :n p.px.y))) ws [w (generate (vox 2 2 2) (fn [p] (W :x h :n p.px.z)))]
+     k (- (+ p.px.x (* 2 p.px.y)) 1)";
+
+/// Bodies of a delegate in which each texel chooses the raster that it reads, by the number `k` of its place in a list,
+/// or one of its fields, and the same in each round of a loop (GPU-41, RASTER-42 to RASTER-49).
+const PICKED: &[&str] = &[
+    "(match (at rs k) ((Some r) (texel r p.px)) ((None) -1.0))",
+    "(texel (or-else (at rs k) b) (ivec3 (- (* 3 p.px.x) 7) (- p.px.y 1) (- 1 p.px.z)) :edge :zero)",
+    "(texel (or-else (at rs k) b) (ivec3 (- (* 3 p.px.x) 7) (- p.px.y 1) (- 1 p.px.z)) :edge :wrap)",
+    "(texel (or-else (at rs k) b) (ivec3 (- (* 3 p.px.x) 7) (- p.px.y 1) (- 1 p.px.z)) :edge :mirror)",
+    "(sample (or-else (at rs (mod k 4)) b) (vec3 (- (* p.uvw.x 3.0) 1.0) p.uvw.y h))",
+    "(sample (or-else (at rs k) b) (vec3 (- (* p.uvw.x 3.0) 1.0) p.uvw.y h) :edge :mirror)",
+    "(sample (or-else (at rs k) b) (vec3 (- (* p.uvw.x 3.0) 1.0) p.uvw.y h) :filter :nearest :edge :wrap)",
+    "(sample (or-else (at (bounded some 3) k) c) p.uvw :edge :zero)",
+    "(texel (or-else (at js k) i) p.px :edge :wrap)",
+    "(texel (or-else (at ms p.px.z) m) p.px :edge :zero)",
+    "(let [hue (sample (or-else (at hues (mod k 2)) warm) (vec2 p.uvw.x p.uvw.z))] (- hue.r (* hue.b hue.a)))",
+    "(let [q (texel (or-else (at ws k) w) p.px :edge :wrap)] (+ q.x (float q.n)))",
+    "(let [r (or-else (at rs k) b)] (- (sample r p.uvw) (mean r :else 0.0)))",
+    "(sample (if (< p.px.x 2) (or-else (at rs k) b) (or-else (at (bounded some 3) p.px.y) d)) p.uvw)",
+    "(fold 0.0 (range 5) (fn [s i] (+ (* 0.5 s) (sample (or-else (at rs (mod (+ i k) 4)) c) p.uvw))))",
+    "(fold 0.0 (bounded some 3) (fn [s r] (+ (* 0.5 s) (sample r p.uvw))))",
+    "(sample (iterate a 3 (fn [r i] (if (< i p.px.x) (or-else (at rs (+ i p.px.y)) r) r))) p.uvw)",
+];
+
+/// The same with the pictures of a folder, which come and change while the program runs (FILE-24, FILE-27, FILE-34,
+/// FILE-36): in a circle, large or small, and with what stands behind `:else`.
+const PICTURES: &[&str] = &[
+    "(let [c (sample (texture bilder k) p.uv :edge :zero)] (+ c.r (* 0.1 c.a)))",
+    "(let [c (sample (texture bilder k :else warm) p.uv)] (+ c.r (* 0.1 c.g)))",
+    "(let [c (sample (texture bilder k :else (if (< p.px.x 2) warm cold)) p.uv :edge :wrap)] (- c.r (* 0.1 c.b)))",
+    "(fold 0.0 (range 3) (fn [s i] (let [c (texel (texture bilder (+ i k) :else cold) p.px)] (+ (* 0.5 s) c.r))))",
+    "(if (< p.px.y 1) 0.5 (let [c (sample (texture bilder (floor-int (* 5.0 p.uv.x)) :else cold) p.uv)] c.g))",
+    "(let [r (iterate warm 3 (fn [r i] (if (< i p.px.x) (texture bilder (+ i k) :else cold) r))) c (sample r p.uv)] (+ c.r c.b))",
+];
+
+/// The same beside a picture and a film, which are the same in all texels.
+const BESIDE: &[&str] = &[
+    "(let [c (sample (texture logo) p.uv) e (sample (texture film) p.uv)] (+ c.r (* 0.1 e.g)))",
+    "(let [c (sample (texture bilder k :else (texture logo)) p.uv) e (sample (texture film (seconds 1)) p.uv)] (+ c.r (* 0.1 e.g)))",
+    "(let [c (sample (if (< p.px.x 2) (texture film) (texture bilder k)) p.uv) e (sample (texture logo) p.uv)] (+ c.r (* 0.1 e.g)))",
+];
+
+/// What comes into the folder: nothing at first, then pictures, more of them, and none.
+const FOLDERS: &[&str] = &[
+    "",
+    "\n;; @ 0 bilder (Images :size 4 2 :names \"a.png\" \"b.png\" \"c.png\")",
+    "\n;; @ 1 bilder (Images :size 2 3 :names \"a.png\")\n;; @ 3 bilder (Images :size 3 5 :names \"b.png\" \"a.png\")",
+    "\n;; @ 0 bilder (Images :size 1 1 :names)\n;; @ 2 bilder (Images :size 4 2 :names \"d.png\" \"e.png\")",
+];
+
+/// The bodies that choose a raster, each in one `generate`, and those that choose a picture with what comes in.
+pub fn picked() -> impl Iterator<Item = String> {
+    let chosen = PICKED.iter().map(|body| {
+        let (picks, place) = PICKS.rsplit_once("k (").expect("it ends with the place");
+        format!(
+            "(defrecord W (x Float) (n Int))(let [{OUTSIDE} {READ} {picks}] (generate (vox 5 4 2) (fn [p] (let [k ({place}] {body}))))"
+        )
+    });
+    let sizes = [" :size :original", ""].into_iter();
+    let pictures = sizes.flat_map(|size| {
+        PICTURES.iter().flat_map(move |body| {
+            FOLDERS.iter().map(move |folders| {
+                format!(
+                    "(Images bilder :folder \"bilder/\"{size})
+                     (let [warm (generate (pixels 3 2) (fn [p] (rgb p.uv.x 0.25 0.5))) cold (generate (pixels 2 4) (fn [p] (rgba 0.0 p.uv.y 2.0 1.0)))]
+                       (generate (pixels 5 4) (fn [p] (let [k (- (+ p.px.x (* 3 p.px.y)) 4)] {body})))){folders}"
+                )
+            })
+        })
+    });
+    let beside = BESIDE.iter().flat_map(|body| {
+        FOLDERS.iter().map(move |folders| {
+            format!(
+                "(Images bilder :folder \"bilder/\") (Image logo :file \"logo.png\" :size :original) (Video film :file \"film.mp4\" :size :original)
+                 (generate (pixels 5 4) (fn [p] (let [k (- (+ p.px.x (* 3 p.px.y)) 4)] {body})))
+;; @ 0 logo (Image :size 3 2)\n;; @ 0 film (Video :fps 25 :duration 4.0 :size 4 3){folders}"
+            )
+        })
+    });
+    chosen.chain(pictures).chain(beside)
 }
 
 /// The expressions over rasters in those sizes, each with the rasters that it names.

@@ -5,6 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use egui::containers::menu::{MenuButton, MenuConfig};
 use egui::{
@@ -13,6 +14,7 @@ use egui::{
 };
 use fugator::command::{At, LOSS, Placed, Reason, Shown, State, Told};
 use fugator::mapping::Beam;
+use fugator::mode::Mode;
 use fugator::movable::{Control, Movable};
 use fugator::picture::Picture;
 use fugator::project::Project;
@@ -22,11 +24,13 @@ use fugator::typeface::Faces;
 use fugator::{Program, Size, Value};
 
 use crate::areas::{Area, Areas};
+use crate::cues::{Cues, Runs};
 use crate::log::Log;
 use crate::mapping::{MEASURES, Mapper, Wall};
 use crate::paint::PICTURE;
 use crate::performer::{Latest, News};
-use crate::sheet::Sheet;
+use crate::press::Hold;
+use crate::sheet::{Over, Sheet};
 use crate::text::{Text, called};
 use crate::texts::{self, Words, plain, written};
 use crate::thrown::Thrown;
@@ -36,6 +40,25 @@ pub const ALONE: Key = Key::F11;
 
 /// What stands there as long as the picture is black by `Panic` (CUE-49).
 pub const DARK: &str = "Panic is on: the picture is black, and the program goes on";
+
+/// What stands on the buttons that lead to the view for the show and back.
+pub const SHOW: &str = "lock for a show";
+pub const UNLOCK: &str = "hold to unlock";
+
+/// What stands before that which a locked desk does not let happen.
+pub const LOCKED: &str = "locked";
+
+/// What a locked desk says when the window is to close.
+const CLOSES: &str = "closing the window, which ends the show. Close it once more to do so";
+
+/// How long the desk says that something is locked.
+const SAID: Duration = Duration::from_secs(6);
+
+/// Who wants to close the window twice within this time is in a hurry, or holds a key, and has not read it yet.
+const HURRY: Duration = Duration::from_secs(1);
+
+/// How wide the cues are at first in the view for the show, in points.
+const CUES: f32 = 400.0;
 
 /// The part of the height that a long list of findings and effects takes at most.
 const LIST: f32 = 0.25;
@@ -144,7 +167,7 @@ pub struct Desk {
     versions: usize,
     faders: Vec<Fader>,
     triggers: Vec<String>,
-    lists: Vec<String>,
+    cues: Cues,
     /// The keys that the program takes, each with the line it stands for.
     keys: BTreeMap<String, String>,
     /// The lines that are not judged yet, in their order.
@@ -176,6 +199,12 @@ pub struct Desk {
     stands: Option<(Rect, LayerId)>,
     /// Whether nothing is seen but the picture.
     is_alone: bool,
+    mode: Mode,
+    /// Whether one plays the show and nothing can be changed.
+    is_locked: bool,
+    unlocks: Hold,
+    /// What is locked, and when someone wanted it last.
+    refuses: Option<(&'static str, Instant)>,
     elsewhere: Elsewhere,
     rate: Rate,
 }
@@ -360,7 +389,7 @@ impl Desk {
             versions: 0,
             faders: Vec::new(),
             triggers: Vec::new(),
-            lists: Vec::new(),
+            cues: Cues::default(),
             keys: BTreeMap::new(),
             sent: VecDeque::new(),
             findings: Vec::new(),
@@ -378,6 +407,10 @@ impl Desk {
             picture: None,
             stands: None,
             is_alone: false,
+            mode: Mode::default(),
+            is_locked: false,
+            unlocks: Hold::default(),
+            refuses: None,
             elsewhere: Elsewhere::default(),
             rate: Rate::default(),
         }
@@ -391,6 +424,25 @@ impl Desk {
     /// What the program is called.
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    /// The program performs in this mode. In a show and in an installation nobody works on it, so the desk begins locked.
+    pub fn is_in(&mut self, mode: Mode) {
+        self.mode = mode;
+        self.is_locked = matches!(mode, Mode::Show | Mode::Installation);
+    }
+
+    /// Whether one sees the view for the show, in which nothing can be changed.
+    pub fn is_locked(&self) -> bool {
+        self.is_locked
+    }
+
+    /// Whether this may happen, which would change or end the show. Where it is locked, the desk says so.
+    pub fn allows(&mut self, what: &'static str) -> bool {
+        if self.is_locked {
+            self.refuses = Some((what, Instant::now()));
+        }
+        !self.is_locked
     }
 
     /// Where one puts the nodes of its graph is kept in this file.
@@ -507,11 +559,23 @@ impl Desk {
         self.text.unsent()
     }
 
-    /// Whether the window can close. Where something is typed and not sent, it says so where one sees it.
-    pub fn lets_go(&mut self) -> bool {
-        let lets_go = self.text.lets_go();
-        self.is_alone &= lets_go;
-        lets_go
+    /// Whether the window can close, as someone wants it now. Where something is typed and not sent, or the desk is locked, it
+    /// says so where one sees it, and closes when one wants that once more.
+    pub fn lets_go(&mut self, now: Instant) -> bool {
+        if !self.is_locked {
+            let lets_go = self.text.lets_go();
+            self.is_alone &= lets_go;
+            return lets_go;
+        }
+        let before = self.refuses.filter(|of| of.0 == CLOSES);
+        let before = before.map(|of| now.saturating_duration_since(of.1));
+        let lets_go = before.is_some_and(|of| (HURRY..SAID).contains(&of));
+        if !lets_go {
+            // The picture stays alone where it is so: whoever sees it is not to see the desk.
+            self.refuses = Some((CLOSES, now));
+        }
+        // What is typed and not sent is said with it.
+        self.text.lets_go() && lets_go
     }
 
     /// Whether nothing is to be seen but the picture, on the whole screen (ADR-0155 sentence 2).
@@ -530,13 +594,23 @@ impl Desk {
         // That of a version of which it has not heard yet says nothing of the graph that one sees.
         if latest.version == self.versions {
             self.sheet.runs(latest.seen.clone());
+            self.cues.stand(&latest.seen.cues);
         }
+        self.cues.sees(latest.number);
         self.latest = Some(Seen {
             number: latest.number,
             late: latest.late,
             shown: latest.shown.clone(),
         });
         self.picture = latest.sees.map(Into::into);
+    }
+
+    /// What one sees of the expressions of the program while it runs, so that the engine is to say it.
+    pub fn watches(&self) -> Over {
+        match self.is_alone {
+            true => Over::Nothing,
+            false => self.sheet.watches(),
+        }
     }
 
     /// The output for the picture shows this, which need not be from the last tick.
@@ -596,6 +670,7 @@ impl Desk {
                 self.has_ended = false;
                 self.log.begins(&self.name);
                 self.sheet.begins(project.clone());
+                self.cues.begins();
                 self.mapper.begins();
                 self.has(&project);
             }
@@ -628,8 +703,9 @@ impl Desk {
     fn is_told(&mut self, told: Told) {
         match told {
             Told::Findings(findings) => self.findings = findings,
-            Told::Took { line, .. } => {
+            Told::Took { line, after, .. } => {
                 self.is_judged(&line);
+                self.cues.took(&line, after);
                 self.refused = None;
                 // What the engine has counts, also where the line was sent before the program was another one.
                 for fader in &mut self.faders {
@@ -644,6 +720,7 @@ impl Desk {
             }
             Told::Refused { line, reason } => {
                 self.is_judged(&line);
+                self.cues.refused(&line);
                 self.refused = Some(format!("refused  {line}: {reason}"));
             }
             Told::Swapped {
@@ -725,7 +802,7 @@ impl Desk {
         });
         self.faders = faders.collect();
         self.triggers = movable.triggers;
-        self.lists = movable.lists;
+        self.cues.has(movable.lists);
         self.keys = movable.keys;
     }
 
@@ -744,7 +821,9 @@ impl Desk {
 
     /// Shows the desk with its areas where they are, and gives what is asked for at it.
     pub fn show(&mut self, areas: &mut Areas, ui: &mut Ui) -> Vec<Asked> {
-        if is_pressed(ALONE, ui) || (self.is_alone && is_pressed(Key::Escape, ui)) {
+        // Whoever plays a show gets back with the one key only.
+        let is_left = self.is_alone && is_pressed(Key::Escape, ui) && !self.is_locked;
+        if is_pressed(ALONE, ui) || is_left {
             self.is_alone = !self.is_alone;
         }
         self.sheet.hides();
@@ -759,11 +838,22 @@ impl Desk {
             ui.ctx().set_cursor_icon(CursorIcon::None);
             return asked;
         }
+        if self.is_locked {
+            // It takes the whole height, so that nothing that is said below moves a button away under the finger.
+            let of_cues = egui::Panel::right("cues").default_size(CUES);
+            of_cues.show(ui, |ui| self.goes(ui, &mut asked));
+        }
         egui::Panel::bottom("says").show(ui, |ui| self.says(areas, ui, &mut asked));
-        let presses_nothing = self.triggers.is_empty() && self.lists.is_empty();
+        if self.is_locked {
+            self.plays(ui, &mut asked);
+            self.mapper.keep(ui);
+            return asked;
+        }
+        let presses_nothing = self.triggers.is_empty() && self.cues.is_empty();
         let moves_nothing = self.faders.is_empty() && presses_nothing;
         let mut seen = Area::ALL.to_vec();
         seen.retain(|area| *area != Area::Controls || !moves_nothing);
+        seen.retain(|area| *area != Area::Cues || !self.cues.is_empty());
         let filled = Frame::NONE.fill(ui.visuals().panel_fill);
         let mut goes = None;
         let central = egui::CentralPanel::default().frame(filled);
@@ -798,6 +888,7 @@ impl Desk {
                     }
                 }
                 Area::Controls => self.moves(ui, &mut asked),
+                Area::Cues => self.goes(ui, &mut asked),
                 Area::Log => goes = self.log.show(ui),
             });
         });
@@ -848,12 +939,36 @@ impl Desk {
         }
     }
 
+    /// The view for the show beside the cues and `Panic`: the picture with the Controls below it. There is nothing in it with
+    /// which one changes the program.
+    fn plays(&mut self, ui: &mut Ui, asked: &mut Vec<Asked>) {
+        if !(self.faders.is_empty() && self.triggers.is_empty()) {
+            let height = 0.35 * ui.available_height();
+            let of_controls = egui::Panel::bottom("controls").default_size(height);
+            let of_controls = of_controls.resizable(true).frame(Frame::NONE);
+            of_controls.show(ui, |ui| self.moves(ui, asked));
+        }
+        let central = egui::CentralPanel::default().frame(Frame::NONE);
+        central.show(ui, |ui| self.sees(ui));
+    }
+
+    /// The lists of cues, and `Panic`.
+    fn goes(&mut self, ui: &mut Ui, asked: &mut Vec<Asked>) {
+        let runs = Runs {
+            is_dark: self.is_dark(),
+            has_ended: self.has_ended,
+        };
+        let lines = self.cues.show(runs, ui);
+        self.sends(lines, asked);
+    }
+
     /// The triggers, the lists of cues and the Controls of the program, one below the other.
     fn moves(&mut self, ui: &mut Ui, asked: &mut Vec<Asked>) {
         let mut lines = Vec::new();
         let (faders, sent) = (&mut self.faders, &self.sent);
         let triggers = self.triggers.iter().cloned();
-        let lists = self.lists.iter().map(|list| format!("(Go {list})"));
+        // In the view for the show they stand beside this.
+        let lists = self.cues.lines().filter(|_| !self.is_locked);
         let buttons = triggers.chain(lists);
         Frame::central_panel(ui.style()).show(ui, |ui| {
             let all = egui::ScrollArea::vertical().auto_shrink(false);
@@ -875,6 +990,10 @@ impl Desk {
                 }
             });
         });
+        self.sends(lines, asked);
+    }
+
+    fn sends(&mut self, lines: Vec<String>, asked: &mut Vec<Asked>) {
         // Where nothing performs, nobody would judge a line.
         if self.has_ended {
             return;
@@ -895,8 +1014,20 @@ impl Desk {
         if let Some(problem) = self.mapper.problem() {
             ui.colored_label(red, format!("the mapping is not kept yet: {problem}"));
         }
-        if self.is_dark() {
+        // In the view for the show the button for it says so, and that is not to move away under the finger.
+        if self.is_dark() && !self.is_locked {
             ui.colored_label(red, DARK);
+        }
+        if let Some((what, at)) = self.refuses {
+            match SAID.checked_sub(at.elapsed()).filter(|_| self.is_locked) {
+                Some(left) => {
+                    ui.colored_label(yellow, format!("{LOCKED}: {what}"));
+                    let unsent = self.text.warns().filter(|_| what == CLOSES);
+                    unsent.map(|of| ui.colored_label(yellow, of));
+                    ui.ctx().request_repaint_after(left);
+                }
+                None => self.refuses = None,
+            }
         }
         if self.thrown().has_a_grid() {
             ui.colored_label(yellow, MEASURES);
@@ -912,7 +1043,8 @@ impl Desk {
                 } else {
                     ui.colored_label(yellow, says);
                 }
-                if reason.says == LOSS && ui.button("take the new one all the same").clicked() {
+                let is_a_loss = reason.says == LOSS && !self.is_locked;
+                if is_a_loss && ui.button("take the new one all the same").clicked() {
                     asked.push(Asked::Confirm);
                 }
             });
@@ -938,7 +1070,9 @@ impl Desk {
         let list = egui::ScrollArea::vertical().max_height(most);
         list.auto_shrink([false, true]).show(ui, |ui| {
             let mut before = BTreeSet::new();
-            for of in &self.findings {
+            // Whoever plays needs to know what is broken or gone, but no hint and not all that is as it should be.
+            let is_seen = |of: &&Placed| of.error || !self.is_locked;
+            for of in self.findings.iter().filter(is_seen) {
                 let colour = if of.error { red } else { yellow };
                 let words = texts::of_a_finding(&of.code);
                 if finding(of, words, colour, ui) {
@@ -950,24 +1084,25 @@ impl Desk {
                     explains(&words.more, ui);
                 }
             }
-            if !self.resumed.is_empty() {
+            if !self.resumed.is_empty() && !self.is_locked {
                 let islands = self.resumed.join(", ");
                 ui.weak(format!("on from the run before: {islands}"));
             }
             for (name, state) in &self.devices {
                 match state {
                     State::Gone(why) => ui.colored_label(yellow, format!("{name} is gone: {why}")),
-                    State::Open(how) => ui.weak(format!("{name}: {how}")),
-                    State::Closed => continue,
+                    State::Open(how) if !self.is_locked => ui.weak(format!("{name}: {how}")),
+                    State::Open(_) | State::Closed => continue,
                 };
             }
-            if let Some(latest) = &self.latest {
+            if let Some(latest) = self.latest.as_ref().filter(|_| !self.is_locked) {
                 for (value, target) in &latest.shown.effects {
                     ui.monospace(format!("{value} -> {target}"));
                 }
             }
         });
-        if let Some((file, line)) = goes {
+        // The areas stay as they are while nobody sees them.
+        if let Some((file, line)) = goes.filter(|_| !self.is_locked) {
             self.text.goes_to(file, line);
             areas.brings(Area::Text);
         }
@@ -975,6 +1110,7 @@ impl Desk {
         let per_second = self.rate.at(now, self.latest.as_ref().map(|of| of.number));
         ui.horizontal(|ui| {
             ui.strong(&self.name);
+            ui.weak(self.mode.word());
             if let Some(latest) = &self.latest {
                 ui.weak(format!(
                     "tick {}   {per_second} pictures a second   {} late",
@@ -982,6 +1118,21 @@ impl Desk {
                 ));
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if self.is_locked {
+                    if self.unlocks.show(egui::Button::new(UNLOCK), ui) {
+                        self.is_locked = false;
+                        ui.ctx().request_repaint();
+                    }
+                    if !self.elsewhere.projectors.is_empty() {
+                        ui.weak(self.elsewhere.says());
+                    }
+                    ui.weak(format!("{}: only the picture", ALONE.name()));
+                    return;
+                }
+                if ui.button(SHOW).clicked() {
+                    self.is_locked = true;
+                    ui.ctx().request_repaint();
+                }
                 if ui.button("programs").clicked() {
                     asked.push(Asked::Programs);
                 }

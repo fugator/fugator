@@ -120,6 +120,7 @@ impl Builder<'_, '_, '_, '_> {
             };
             at.push(self.push(Step::Read(Read {
                 raster,
+                chosen: None,
                 edge: Edge::Clamp,
                 at: vec![(along, false), (first, false)],
             }))?);

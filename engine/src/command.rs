@@ -4,6 +4,7 @@
 mod together;
 
 use std::ops::ControlFlow;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
@@ -610,6 +611,12 @@ pub struct Watches<'w> {
     /// The pictures of all outputs, where there is a `keep`, too.
     pub gives: Option<Gives<'w>>,
     pub look: Option<Look<'w>>,
+    /// Whether who looks wants to see what the expressions give, too, as long as this says so ([`Host::watches`]).
+    pub values: Option<&'w AtomicBool>,
+    /// And whether what they cost ([`Host::measures`]).
+    pub costs: Option<&'w AtomicBool>,
+    /// Whether who looks sees nothing at all while it wants neither.
+    pub rests: bool,
 }
 
 /// [`perform`], and someone looks into the program meanwhile.
@@ -641,7 +648,14 @@ pub fn perform_and_look(
         }
         _ => performance,
     };
-    let Watches { keep, gives, look } = watches;
+    let Watches {
+        keep,
+        gives,
+        look,
+        values,
+        costs,
+        rests,
+    } = watches;
     let mut stage = Stage {
         project,
         performance,
@@ -649,6 +663,9 @@ pub fn perform_and_look(
         keep,
         gives,
         look,
+        values,
+        costs,
+        rests,
         hear,
         begun: None,
         before: Duration::ZERO,
@@ -828,6 +845,9 @@ struct Stage<'s, 'k, 'l, 'h> {
     keep: Option<Keep<'k>>,
     gives: Option<Gives<'l>>,
     look: Option<Look<'l>>,
+    values: Option<&'l AtomicBool>,
+    costs: Option<&'l AtomicBool>,
+    rests: bool,
     hear: Hear<'h>,
     begun: Option<Instant>,
     /// What time the show had then: another one than 0 where it is that of another computer.
@@ -1271,7 +1291,16 @@ impl Host for Stage<'_, '_, '_, '_> {
     }
 
     fn looks(&self) -> bool {
-        self.look.is_some()
+        self.look.is_some() && (!self.rests || self.watches() || self.measures())
+    }
+
+    fn watches(&self) -> bool {
+        let wants = |of: &AtomicBool| of.load(Ordering::Relaxed);
+        self.values.is_some_and(wants)
+    }
+
+    fn measures(&self) -> bool {
+        self.costs.is_some_and(|of| of.load(Ordering::Relaxed))
     }
 
     fn sees(&mut self, seen: Seen) {
