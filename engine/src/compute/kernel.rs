@@ -700,6 +700,9 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         if args.iter().any(|arg| matches!(arg.what, What::Unknown)) {
             return Ok(What::Unknown.into());
         }
+        if let Some(held) = self.over_words(op, args)? {
+            return Ok(held);
+        }
         if args.iter().any(Held::is_the_same) {
             return self.computed_before(args, &mut |_, args| {
                 let args = args.iter().map(|&arg| Column::new(arg.clone(), [true]));
@@ -1604,7 +1607,12 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             Role::Timed(timed) => {
                 let args = walk.arguments(node).iter();
                 let args: Vec<Held> = args.map(|&arg| self.given((body, arg))).collect();
-                self.computed_before(&args, &mut |_, args| Ok(time::apply(*timed, args, &[true])))?
+                match self.hang_on_a_sample(&args) {
+                    true => self.timed_in_words(*timed, &args)?,
+                    false => self.computed_before(&args, &mut |_, args| {
+                        Ok(time::apply(*timed, args, &[true]))
+                    })?,
+                }
             }
             Role::Moment(moment) => self.moment(at, *moment)?,
             Role::Status { of, status } => {
