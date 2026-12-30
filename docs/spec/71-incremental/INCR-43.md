@@ -129,6 +129,14 @@ Rechnet ein Operator an einer Stelle auf der GPU und an einer anderen auf der CP
   (generate (rel 1.0) (fn [p] (+ a (kette p.uv.x 3 (seconds now))))))
 ```
 
+Ein Operator, den nichts aufruft, rechnet auf der CPU, und mit ihm, was er aufruft:
+
+```fuga finding=W-KOSTEN-02@1,W-KOSTEN-02@2 size=2x1 value=2x1[0.25;0.75]
+(defop kette [] -> Float (iterate 1.0 3 (fn [y i] (* y (seconds now)))))
+(defop g [] -> Float (kette))
+(generate (rel 1.0) (fn [p] (+ p.uv.x (kette))))
+```
+
 Eine Funktion, die an einen Parameter geht, rechnet dort, wo der Operator sie aufruft, nicht dort, wo sie steht. Diese hier läuft nur je Texel. Ob der Aufruf von `malt` klein ist, weiß das Modell nicht, denn das hängt an der Funktion, die `f` nennt (Kasten `small-instances`):
 
 ```fuga clean open=small-instances size=2x1

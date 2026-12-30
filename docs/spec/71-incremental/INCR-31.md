@@ -50,6 +50,19 @@ Welche Funktion ein Parameter ist, weiß das Modell nicht:
 (zeile ["a"] (fn [s] (layout s)))
 ```
 
+Auch nicht, welche Instanz ein Name dort nimmt, wenn eine klein ist und eine andere nicht:
+
+```fuga open=small-instances size=4x2
+(definterface Rang [t] (rang [(x t)] -> Int))
+(instance Rang Int (rang [x] (fold x (range 3) (fn [a i] (+ a i)))))
+(instance Rang Float (rang [x] 1))
+(defop zeile [(xs (List s))] -> (Texture Color) :where [(Rang s)]
+  (draw-text xs :text (layout "a") :order rang))
+(let [a (zeile [1 2])
+      b (zeile [1.0])]
+  1)
+```
+
 ## Modell
 
 ```python
