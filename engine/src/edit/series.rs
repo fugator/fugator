@@ -28,12 +28,16 @@ impl Change {
         }
         let named = self.named.iter().filter_map(|of| next.place_of(of));
         let named = named.chain(next.named.iter().cloned()).collect();
+        let put = self.put.iter();
+        let put = put.filter_map(|(number, of)| Some((*number, next.place_of(of)?)));
+        let put = put.chain(next.put.iter().cloned()).collect();
         Change {
             splices: self.splices_with(&next),
             text: next.text,
             kept,
             moved: Vec::new(),
             named,
+            put,
         }
     }
 

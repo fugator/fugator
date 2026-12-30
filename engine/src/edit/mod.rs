@@ -21,6 +21,7 @@
 //! a `Control`, and a port of an island are not renamed: [`everywhere`] does both.
 //! A gesture deletes neither a definition nor a declaration: [`without`] does, where nothing reads it.
 
+mod clip;
 mod draft;
 mod everywhere;
 mod gestures;
@@ -33,6 +34,7 @@ use std::ops::Range;
 
 use crate::block;
 
+pub use clip::Clip;
 pub use everywhere::{Beside, Renamed, everywhere, places};
 pub(crate) use gestures::declared;
 pub(crate) use without::declared_by_a_chain;
@@ -259,6 +261,8 @@ pub struct Change {
     /// Where in the new text the names are bound that the tool chose itself (ADR-0157), in the order
     /// in which it needed them.
     pub named: Vec<Range<usize>>,
+    /// Where in the new text the words of a [`Clip`] stand that was put in, each with its number there.
+    pub put: Vec<(usize, Range<usize>)>,
 }
 
 /// Why a gesture is not written.
@@ -297,6 +301,8 @@ pub enum Refusal {
     Type(String),
     /// The checker would find this error then.
     Finds(String),
+    /// The engine would stop at the program then, for this reason.
+    Stops(String),
     /// The place is in a chain of `|>`, where the gesture cannot be written.
     Chain,
     /// The arguments of the call do not fit the parameters of the definition.
@@ -312,8 +318,10 @@ pub enum Refusal {
     Read(String),
     /// Something outside of the program knows it by this name, such as who sends a message.
     Outside(String),
-    /// Nobody can say who would miss a form with this head.
+    /// Nobody can say who would miss a form with this head, or what another one of it would do.
     Stays(String),
+    /// It belongs to a step of a `sequence` and is something else outside of it.
+    Step,
 }
 
 impl fmt::Display for Refusal {
@@ -336,6 +344,12 @@ impl fmt::Display for Refusal {
             }
             Refusal::Type(name) => write!(f, "the type of this name is not given: {name}"),
             Refusal::Finds(code) => write!(f, "the program would have an error by it: {code}"),
+            Refusal::Stops(reason) => {
+                write!(
+                    f,
+                    "the engine could not go on with the program then: {reason}"
+                )
+            }
             Refusal::Chain => write!(f, "this cannot be written into a chain"),
             Refusal::Arguments => write!(f, "the arguments do not fit the definition"),
             Refusal::Divides => write!(f, "a comment there would divide the text"),
@@ -354,6 +368,12 @@ impl fmt::Display for Refusal {
                     "this goes only in the text, as others may need it: {head}"
                 )
             }
+            Refusal::Step => {
+                write!(
+                    f,
+                    "it belongs to a step of a sequence and cannot stand outside of it"
+                )
+            }
         }
     }
 }
@@ -369,6 +389,15 @@ pub fn change(text: &str, gesture: &Gesture) -> Result<Change, Refusal> {
 /// places of the gesture count in the tree of that module alone, and what comes back is of the whole
 /// text.
 pub fn change_at(text: &str, at: usize, gesture: &Gesture) -> Result<Change, Refusal> {
+    in_its_module(text, at, |module| change(module, gesture))
+}
+
+/// A change of the module in which this byte of a text stands, as one of the whole text.
+fn in_its_module(
+    text: &str,
+    at: usize,
+    changes: impl FnOnce(&str) -> Result<Change, Refusal>,
+) -> Result<Change, Refusal> {
     let module = module_at(text, at)?;
     let Change {
         text: written,
@@ -376,13 +405,15 @@ pub fn change_at(text: &str, at: usize, gesture: &Gesture) -> Result<Change, Ref
         mut kept,
         mut moved,
         mut named,
-    } = change(&text[module.clone()], gesture)?;
+        mut put,
+    } = changes(&text[module.clone()])?;
     let by = module.start;
     let shift = |range: &mut Range<usize>| *range = range.start + by..range.end + by;
     splices.iter_mut().for_each(|of| shift(&mut of.range));
     let sides = moved.iter_mut().flat_map(|of| [&mut of.from, &mut of.to]);
     sides.flatten().for_each(shift);
     named.iter_mut().for_each(shift);
+    put.iter_mut().for_each(|(_, of)| shift(of));
     for of in &mut kept {
         shift(&mut of.from);
         of.to += by;
@@ -398,6 +429,7 @@ pub fn change_at(text: &str, at: usize, gesture: &Gesture) -> Result<Change, Ref
         kept,
         moved,
         named,
+        put,
     })
 }
 
@@ -410,6 +442,7 @@ impl Change {
             kept: Vec::new(),
             moved: Vec::new(),
             named: Vec::new(),
+            put: Vec::new(),
         };
         let mut at = 0;
         let keeps = |change: &mut Change, from: Range<usize>| {
