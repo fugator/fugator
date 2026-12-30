@@ -36,14 +36,10 @@ pub(super) struct Aggregates {
 struct Aggregated {
     holder: Rc<Data>,
     by: Vec<(Operation, *const Data, Data)>,
-    /// How often the CPU has asked for some of the texels.
-    asked: usize,
 }
 
 /// What a raster of one texel weighs beside its texel, about.
 const RASTER: usize = 32;
-/// So often in a tick the CPU asks the device for some texels of a raster; then it takes all.
-const ASKED: usize = 8;
 /// How much of texels that no one else has any more may lie there.
 const LEFT: usize = 1 << 20;
 
@@ -58,17 +54,6 @@ impl Aggregates {
     }
 
     fn keep(&mut self, of: Operation, raster: &Raster, data: Data) {
-        self.over(raster).by.push((of, raster.texels(), data));
-    }
-
-    /// Whether the CPU still asks for some texels of this raster alone, as it does now.
-    pub(super) fn asks(&mut self, raster: &Raster) -> bool {
-        let asked = &mut self.over(raster).asked;
-        *asked += 1;
-        *asked <= ASKED
-    }
-
-    fn over(&mut self, raster: &Raster) -> &mut Aggregated {
         let weight = |texels: &Data| texels.len().saturating_mul(texels.size()) + RASTER;
         // A raster that arises for a single texel is gone with that.
         if self.holds > self.held + LEFT {
@@ -78,14 +63,14 @@ impl Aggregates {
             self.held = self.holds;
         }
         let holder = raster.holder();
-        self.given.entry(Rc::as_ptr(holder)).or_insert_with(|| {
+        let given = self.given.entry(Rc::as_ptr(holder)).or_insert_with(|| {
             self.holds += weight(holder);
             Aggregated {
                 holder: Rc::clone(holder),
                 by: Vec::new(),
-                asked: 0,
             }
-        })
+        });
+        given.by.push((of, raster.texels(), data));
     }
 }
 
@@ -209,7 +194,7 @@ impl Walk<'_, '_, '_> {
             return Ok(given.clone());
         }
         let texels = raster.texels();
-        let given = match self.gathered(of, texels)? {
+        let given = match self.gathered(of, raster)? {
             Some(few) => {
                 let rest = match of {
                     Operation::Mean => Operation::Sum,

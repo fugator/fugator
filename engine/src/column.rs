@@ -15,7 +15,7 @@
 mod bytes;
 
 use std::borrow::Cow;
-use std::cell::{OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash;
@@ -104,7 +104,12 @@ pub(crate) struct Away {
     /// The names of the enum, where they are the numbers of its cases.
     pub(crate) cases: Option<Arc<Names>>,
     here: OnceCell<Data>,
+    /// How often the CPU has asked the device for some of them alone, in all ticks.
+    asked: Cell<usize>,
 }
+
+/// So often the CPU asks a device for some texels of a raster alone, as each time it waits; then it takes all, which stay.
+const ASKED: usize = 8;
 
 impl Away {
     pub(crate) fn new(there: Rc<dyn There>) -> Away {
@@ -112,6 +117,7 @@ impl Away {
             there,
             cases: None,
             here: OnceCell::new(),
+            asked: Cell::new(0),
         }
     }
 
@@ -2278,11 +2284,23 @@ impl Data {
         Away::bring(&away)
     }
 
-    /// Whether these texels are numbers of which the CPU has none yet.
+    /// Whether these texels are numbers of which the CPU has none yet, or only as they came from a file or a camera.
     pub(crate) fn is_away(&self) -> bool {
         match self {
             Data::Away(of) => of.here.get().is_none(),
             Data::Record(of) => !of.fields.is_empty() && of.fields.iter().all(Data::is_away),
+            _ => false,
+        }
+    }
+
+    /// Whether the CPU asks the device that computed these texels for some of them alone, as it does now, and not for all.
+    pub(crate) fn gives_some(&self) -> bool {
+        match self {
+            Data::Away(of) if of.here.get().is_none() && !of.there.as_any().is::<Channel>() => {
+                of.asked.set(of.asked.get() + 1);
+                of.asked.get() <= ASKED
+            }
+            Data::Record(of) => !of.fields.is_empty() && of.fields.iter().all(Data::gives_some),
             _ => false,
         }
     }

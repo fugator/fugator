@@ -475,15 +475,20 @@ impl<'t> Builder<'_, 't, '_, '_> {
     /// The element of this shape at this place, which a list has or not.
     pub(super) fn element_at(&mut self, of: &Shape, place: usize) -> Result<Held, &'static str> {
         let row = self.push(Step::Literal(Scalar::Int(0)))?;
+        self.element_in(of, &[place, row])
+    }
+
+    /// The same for one that lies in several rows, at this place in each direction.
+    pub(super) fn element_in(&mut self, of: &Shape, at: &[usize]) -> Result<Held, &'static str> {
         self.read_by(of, &mut |builder, raster| {
-            builder.push(in_a_row(raster, place, row))
+            builder.push(at_a_place(raster, at))
         })
     }
 
     /// The number that stands at this place in a raster of one row.
     pub(super) fn number_at(&mut self, raster: usize, place: usize) -> Result<usize, &'static str> {
         let row = self.push(Step::Literal(Scalar::Int(0)))?;
-        self.push(in_a_row(raster, place, row))
+        self.push(at_a_place(raster, &[place, row]))
     }
 
     /// The element of this shape at the place of the texel.
@@ -833,12 +838,12 @@ pub(super) fn numbers_of(cases: &[usize]) -> Data {
     Data::Int(numbers.collect())
 }
 
-fn in_a_row(raster: usize, place: usize, row: usize) -> Step {
+fn at_a_place(raster: usize, at: &[usize]) -> Step {
     Step::Read(Read {
         raster,
         chosen: None,
         edge: Edge::Zero,
-        at: [place, row].map(|step| (step, false)).to_vec(),
+        at: at.iter().map(|&step| (step, false)).collect(),
     })
 }
 

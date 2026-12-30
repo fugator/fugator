@@ -26,24 +26,29 @@ const FEW: usize = 256;
 /// From so many texels on it is worth to ask the device for less than all: each pass has a price of its own, about that of
 /// these texels.
 const MUCH: usize = 1 << 16;
+/// A device takes no longer row.
+const LONGEST: usize = 1 << 23;
 
 impl Walk<'_, '_, '_> {
-    /// Fewer values over which this aggregate gives the same as over all of these texels, which lie on a device, or the sum of
-    /// which is theirs; none where the CPU takes all.
+    /// Fewer values over which this aggregate gives the same as over all texels of this raster, which lie on a device, or the
+    /// sum of which is theirs; none where the CPU takes all.
     pub(super) fn gathered(
         &self,
         of: Operation,
-        texels: &Data,
+        raster: &Raster,
     ) -> Result<Option<Data>, &'static str> {
+        let texels = raster.texels();
         if of == Operation::Count || !self.is_gathered(texels) {
             return Ok(None);
         }
         // As a list they stand in one row (RASTER-55).
-        let Ok(row) = u32::try_from(texels.len()) else {
-            return Ok(None);
+        let row = match u32::try_from(texels.len()) {
+            Ok(row) if texels.len() <= LONGEST => {
+                Raster::new(Extent::of(&[row, 1]), Rc::new(texels.clone()))
+            }
+            _ => raster.clone(),
         };
-        let row = Raster::new(Extent::of(&[row, 1]), Rc::new(texels.clone()));
-        let mut left = self.fewer(of, texels.len(), |builder| {
+        let mut left = self.fewer(of, row.size, |builder| {
             let image = builder.image(row.clone())?;
             Ok(Rc::clone(&builder.image_of(image).shape))
         })?;
@@ -53,7 +58,8 @@ impl Walk<'_, '_, '_> {
             // They are no texels any more: a sum of colours is not in the format of a raster (RASTER-51).
             let shape =
                 |builder: &mut Builder<'_, '_, '_, '_>| builder.shape_of_a_whole(all).map(Rc::new);
-            let Some(fewer) = self.fewer(of, all.len(), shape)? else {
+            let row = u32::try_from(all.len()).expect("a device has given them in one row");
+            let Some(fewer) = self.fewer(of, Extent::of(&[row, 1]), shape)? else {
                 break;
             };
             left = Some(fewer);
@@ -66,20 +72,22 @@ impl Walk<'_, '_, '_> {
 
     /// Whether the device takes the texels of this raster together, and not the CPU.
     pub(super) fn is_gathered(&self, texels: &Data) -> bool {
-        texels.len() >= MUCH && self.lies_there(texels)
+        texels.len() >= MUCH && self.turn.by.is_a_device() && texels.is_away()
     }
 
-    /// What each lane of a pass gives for those of so many values of this shape that it takes; none where the device cannot.
+    /// What each lane of a pass gives for those that it takes of the values of this shape, which lie in this size; none where
+    /// the device cannot.
     fn fewer(
         &self,
         of: Operation,
-        all: usize,
+        size: Extent,
         shape: impl Fn(&mut Builder<'_, '_, '_, '_>) -> Result<Rc<Shape>, &'static str>,
     ) -> Result<Option<Data>, &'static str> {
-        let Ok(count) = i32::try_from(all) else {
+        let Ok(count) = i32::try_from(size.texels()) else {
             return Ok(None);
         };
-        let given = self.given_there(all.div_ceil(TOGETHER), true, |builder| {
+        let lanes = (count as usize).div_ceil(TOGETHER);
+        self.given_there(lanes, true, |builder| {
             let shape = shape(builder)?;
             let count = builder.outside(Scalar::Int(count))?;
             let count = builder.number(&count)?;
@@ -91,7 +99,8 @@ impl Walk<'_, '_, '_> {
                 let k = builder.int(k)?;
                 let place = builder.push(Step::Call(Op::Add, vec![first, k]))?;
                 let is_there = builder.push(Step::Call(Op::Less, vec![place, count]))?;
-                values.push((builder.element_at(&shape, place)?, is_there));
+                let at = builder.sides_of(place, &size)?;
+                values.push((builder.element_in(&shape, &at)?, is_there));
             }
             while values.len() > 1 {
                 let pairs = values.chunks(2).map(|pair| {
@@ -103,8 +112,7 @@ impl Walk<'_, '_, '_> {
                 values = pairs.collect::<Result<_, _>>()?;
             }
             Ok(values.remove(0).0)
-        })?;
-        Ok(given)
+        })
     }
 
     /// What a `texel` or a `sample` reads of a raster on a device at some places, in each lane of these; none where the CPU
@@ -117,11 +125,7 @@ impl Walk<'_, '_, '_> {
     ) -> Result<Option<Data>, &'static str> {
         let lanes = place[0].len();
         let is_worth_it = raster.texels().len() >= MUCH && lanes <= FEW;
-        if !is_worth_it || !self.lies_there(raster.texels()) {
-            return Ok(None);
-        }
-        // Each time the CPU waits for the device.
-        if !self.aggregates.borrow_mut().asks(raster) {
+        if !is_worth_it || !self.turn.by.is_a_device() || !raster.texels().gives_some() {
             return Ok(None);
         }
         self.given_there(lanes, false, |builder| {
@@ -134,11 +138,6 @@ impl Walk<'_, '_, '_> {
             let place = place.collect::<Result<Vec<_>, _>>()?;
             builder.read_at(&shape, None, &place, how)
         })
-    }
-
-    /// Whether a device has these texels and the CPU not.
-    fn lies_there(&self, texels: &Data) -> bool {
-        self.turn.by.is_a_device() && texels.is_away()
     }
 
     /// What this gives in so many lanes on the device, where that stays or comes at once; none where the device cannot.
@@ -174,6 +173,27 @@ impl Builder<'_, '_, '_, '_> {
     fn int(&mut self, of: usize) -> Result<usize, &'static str> {
         let of = i32::try_from(of).expect("it is small");
         self.push(Step::Literal(Scalar::Int(of)))
+    }
+
+    /// Where the texel lies in a raster of this size that is the one at this place in a row of all, row by row.
+    fn sides_of(&mut self, place: usize, size: &Extent) -> Result<Vec<usize>, &'static str> {
+        let sides = size.sides();
+        let (_, before) = sides.split_last().expect("it has some");
+        let (mut at, mut rest) = (Vec::new(), place);
+        // In one row there is nothing to divide.
+        if sides[1..].iter().all(|&side| side == 1) {
+            at.push(rest);
+            rest = self.int(0)?;
+            at.resize(sides.len(), rest);
+            return Ok(at);
+        }
+        for &side in before {
+            let side = self.int(side as usize)?;
+            at.push(self.push(Step::Call(Op::Modulo, vec![rest, side]))?);
+            rest = self.push(Step::Call(Op::Divide, vec![rest, side]))?;
+        }
+        at.push(rest);
+        Ok(at)
     }
 
     /// What an aggregate makes of two neighbours, component by component (COLL-71), or the first one where there is no second.

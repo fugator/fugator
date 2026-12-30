@@ -9,14 +9,14 @@ use fugator_gpu::Gpu;
 use gpus::gpus;
 
 /// Rasters of this size, and `n`, how many texels they have. Their numbers are of many sizes, so that another order of the
-/// steps gives another sum; `w` has texels that are not finite, another one in each tick, and `o` one alone at its end.
+/// steps gives another sum; `w` has texels that are not finite, another one in each tick; `y` has zeros of both signs, and `m`
+/// only -0.0; `b` and `a` lie below and above zero; `o` holds at the last texel alone; `l` are records.
 fn rasters(size: &str, texels: usize) -> String {
-    let index = match size.starts_with("(vox") {
-        true => "(+ p.px.x (* 41 (+ p.px.y (* 41 p.px.z))))",
-        false => "(+ p.px.x (* (size-of-x) p.px.y))",
+    let sides: Vec<&str> = size.trim_end_matches(')').split(' ').skip(1).collect();
+    let index = match sides[..] {
+        [w, h, _] => format!("(+ p.px.x (* {w} (+ p.px.y (* {h} p.px.z))))"),
+        _ => format!("(+ p.px.x (* {} p.px.y))", sides[0]),
     };
-    let across = size.split(' ').nth(1).expect("its first side");
-    let index = index.replace("(size-of-x)", across);
     format!(
         "t (+ (prev t 0) 1) h (float t) n {texels}
          i (generate {size} (fn [p] (let [k {index}] (- (mod (* 7919 (+ k t)) 10007) 5000))))
@@ -26,10 +26,20 @@ fn rasters(size: &str, texels: usize) -> String {
              (if (= (mod k 101) 0) (/ 1.0 0.0) (if (= (mod k 103) 1) (/ 0.0 0.0) (texel f p.px))))))
          z (generate {size} (fn [p] (/ (float (texel i p.px)) 0.0)))
          y (generate {size} (fn [p] (* 0.0 (texel f p.px))))
+         m (generate {size} (fn [p] (* -0.0 (+ 1.0 (abs (texel f p.px))))))
+         b (generate {size} (fn [p] (- -1.0 (abs (texel f p.px)))))
+         a (generate {size} (fn [p] (+ 1.0 (abs (texel f p.px)))))
          o (generate {size} (fn [p] (= {index} (- n 1))))
          v (generate {size} (fn [p] (vec3 (texel f p.px) h (* 0.3 (float (texel i p.px))))))
-         c (generate {size} (fn [p] (rgba (* 0.001 (texel f p.px)) 0.3 (* 0.0001 (float (texel i p.px))) 1.0)))"
+         c (generate {size} (fn [p] (rgba (* 0.001 (texel f p.px)) 0.3 (* 0.0001 (float (texel i p.px))) 1.0)))
+         l (generate {size} (fn [p] (L :color (texel c p.px) :far (texel f p.px) :many (texel i p.px))))"
     )
+}
+
+/// The program with this value and these rasters.
+fn program_of(size: &str, texels: usize, gives: &str) -> String {
+    let let_them = rasters(size, texels);
+    format!("(defrecord L (color Color) (far Float) (many Int))\n(let [{let_them}] {gives})")
 }
 
 /// RASTER-33, RASTER-55, COLL-52, COLL-77: what an aggregate gives over a raster on the GPU has the bits of the CPU, however many
@@ -50,7 +60,10 @@ fn an_aggregate_is_the_same_on_the_gpu() {
         "(mean f :else 0.0)",
         "(min-of f :else 0.0)",
         "(max-of f :else 0.0)",
+        "(max-of b :else 0.0)",
+        "(min-of a :else 0.0)",
         "(sum i)",
+        "(sum (* 1000003 i))",
         "(mean i :else 0)",
         "(min-of i :else 0)",
         "(max-of i :else 0)",
@@ -62,35 +75,91 @@ fn an_aggregate_is_the_same_on_the_gpu() {
         "(min-of y :else 1.0)",
         "(max-of y :else 1.0)",
         "(sum y)",
+        "(sum m)",
+        "(mean m :else 1.0)",
         "(any o)",
+        "(any (< f -9000000.0))",
         "(all o)",
         "(all (not o))",
+        "(all (< b 0.0))",
         "(sum v)",
         "(mean v :else (vec3 0.0 0.0 0.0))",
         "(mean v.z :else 0.0)",
         "(sum c)",
         "(mean c :else (rgba 0.0 0.0 0.0 0.0))",
         "(max-of c.b :else 0.0)",
+        "(+ (sum l.color) (rgba 1.0 (max-of l.far :else 0.0) (float (sum l.many)) 0.0))",
+        "(let [d (draw (mesh [(V :pos (vec2 -1.5 -0.8) :color (rgba 0.9 0.3 0.1 0.5)) (V :pos (vec2 1.2 0.1) :color (rgb 0.1 0.8 0.2))
+             (V :pos (vec2 0.1 0.9) :color (rgb 0.3 0.4 0.9))]) :into c)] (+ (sum d) (texel d (ivec2 0 9))))",
         "(generate (pixels 5 3) (fn [p] (+ p.uv.x (mean f :else 0.0) (max-of f :else 0.0))))",
         "(+ (* 0.5 f) (mean f :else 0.0))",
-        "(let [m (sum c)] (+ (* 0.001 m) c))",
+        "(let [s (sum c)] (+ (* 0.001 s) c))",
     ];
     for mut gpu in gpus().into_iter().filter(Gpu::is_software) {
         for (size, texels) in sizes {
             for gives in gives {
-                let text = format!("(let [{}] {gives})", rasters(size, texels));
-                let program = Program {
-                    text: &text,
-                    size: Size::Of(7, 5),
-                };
-                let recording = Recording::ticks(3);
-                let with = run_on(&program, &recording, &mut gpu);
-                let without = run(&program, &recording);
-                assert!(matches!(with, Outcome::Values { .. }), "{text}: {with:?}");
-                // By what is shown, so that 0.0 and -0.0 are two.
-                assert_eq!(format!("{with:?}"), format!("{without:?}"), "{text}");
+                // Drawings have two directions.
+                if gives.contains("(draw ") && size.starts_with("(vox") {
+                    continue;
+                }
+                let text = program_of(size, texels, gives);
+                is_the_same(&mut gpu, &text, 3);
             }
         }
+    }
+}
+
+fn is_the_same(gpu: &mut Gpu, text: &str, ticks: usize) {
+    let text = &format!("(defrecord V (pos Vec2) (color Color))\n{text}");
+    let program = Program {
+        text,
+        size: Size::Of(7, 5),
+    };
+    let recording = Recording::ticks(ticks);
+    let with = run_on(&program, &recording, gpu);
+    let without = run(&program, &recording);
+    assert!(matches!(with, Outcome::Values { .. }), "{text}: {with:?}");
+    // By what is shown, so that 0.0 and -0.0 are two.
+    assert_eq!(format!("{with:?}"), format!("{without:?}"), "{text}");
+}
+
+/// RASTER-55, COLL-52: no row of the GPU is so long as these rasters have texels, and still only the value comes back.
+#[test]
+fn a_raster_with_more_texels_than_a_row_may_have_is_the_same() {
+    for mut gpu in gpus().into_iter().filter(Gpu::is_software) {
+        for (size, index) in [
+            ("(pixels 4101 2099)", "(+ p.px.x (* 4101 p.px.y))"),
+            (
+                "(vox 257 130 259)",
+                "(+ p.px.x (* 257 (+ p.px.y (* 130 p.px.z))))",
+            ),
+        ] {
+            let text = format!(
+                "(let [f (generate {size} (fn [p] (/ (float (mod (* 7919 {index}) 10007)) 4096.0)))]
+                   [(sum f) (max-of f :else 0.0)])"
+            );
+            let begun = gpu.travelled().down;
+            is_the_same(&mut gpu, &text, 1);
+            let down = gpu.travelled().down - begun;
+            assert!(down < 4096, "{text}: {down} bytes come back");
+        }
+    }
+}
+
+/// GPU-09: where a program reads some texels of a raster in each tick, the CPU soon has them all if the raster stands, and
+/// waits for the GPU no more.
+#[test]
+fn of_a_raster_that_stands_all_texels_come_soon() {
+    for mut gpu in gpus() {
+        let text =
+            "(let [t (+ (prev t 0) 1) r (generate (pixels 300 220) (fn [p] (* p.uv.x p.uv.y)))]
+                      (texel r (ivec2 t 3)))";
+        let mut in_ticks = |ticks| {
+            let begun = gpu.handed_over();
+            is_the_same(&mut gpu, text, ticks);
+            gpu.handed_over() - begun
+        };
+        assert_eq!(in_ticks(12), in_ticks(30), "{text}");
     }
 }
 
@@ -119,18 +188,15 @@ fn only_what_is_asked_for_comes_back() {
     let size = "(pixels 640 110)";
     for mut gpu in gpus() {
         for (body, back) in &bodies {
-            let text = format!("(let [{}] {body})", rasters(size, 640 * 110));
-            let program = Program {
-                text: &text,
-                size: Size::Of(7, 5),
-            };
+            let text = program_of(size, 640 * 110, body);
             let begun = gpu.travelled().down;
             let ticks = 4;
-            let with = run_on(&program, &Recording::ticks(ticks), &mut gpu);
-            assert!(matches!(with, Outcome::Values { .. }), "{text}: {with:?}");
             if gpu.is_software() {
-                let without = run(&program, &Recording::ticks(ticks));
-                assert_eq!(format!("{with:?}"), format!("{without:?}"), "{text}");
+                is_the_same(&mut gpu, &text, ticks);
+            } else {
+                let program = Program::new(&text);
+                let with = run_on(&program, &Recording::ticks(ticks), &mut gpu);
+                assert!(matches!(with, Outcome::Values { .. }), "{text}: {with:?}");
             }
             let down = (gpu.travelled().down - begun) / ticks as u64;
             let texels = back * 640 * 110 * 4;

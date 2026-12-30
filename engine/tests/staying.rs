@@ -368,7 +368,7 @@ fn what_the_cpu_needs_of_many_texels_is_computed_there() {
         ),
         ("(float (count r))", 0),
         (
-            "[(any (> r 0.9)) (all (> r -1.0)) (any (> r 2000.0))]",
+            "[(any (> r 0.9)) (all (> r -1000000.0)) (any (> r 1000000.0))]",
             3 * 256,
         ),
         ("(sum i)", 256),
