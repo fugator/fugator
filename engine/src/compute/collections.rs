@@ -24,6 +24,7 @@ use crate::column::{
     Column, Data, Function, Lists, Mask, Of, Piece, Place, Pools, one_after_the_other,
 };
 use crate::effect::SIGNATURES;
+use crate::kernel::Kind;
 use crate::library::Vector;
 use crate::part::HOLES;
 use crate::port::Position;
@@ -993,23 +994,45 @@ impl Walk<'_, '_, '_> {
         over: (&[(usize, usize)], &Data),
         active: &[bool],
     ) -> Result<Data, &'static str> {
+        let kinds = self.kinds_of(id, of, over.1)?;
+        Ok(over_lists(of, over, active, kinds))
+    }
+
+    /// Whether it is one over `Float`s, and over which vectors, where it is over these elements.
+    pub(super) fn kinds_of(
+        &self,
+        id: usize,
+        of: Operation,
+        elements: &Data,
+    ) -> Result<(bool, Option<Vector>), &'static str> {
         let mut float = self.typed.floats[id];
         let mut vector = self.typed.vectors.get(&id).copied();
         // How many elements there are does not hang on what they are.
         if of != Operation::Count && self.typed.open_aggregates.contains(&id) {
-            match over.1.here() {
-                Data::Float(_) => float = true,
-                Data::Record(of) if of.names().of == Of::Vector => {
+            match (elements, elements.kind()) {
+                (_, Some(Kind::Float)) => float = true,
+                (_, Some(Kind::Int)) => {}
+                (Data::Record(of), _) if of.names().of == Of::Vector => {
                     vector = Vector::named(&of.names().name);
                 }
-                Data::Int(_) => {}
                 _ => return Err(HOLES),
             }
         }
-        Ok(match vector {
-            Some(vector) => aggregate_of_vectors(of, over, active, vector),
-            None => aggregate(of, over, active, float),
-        })
+        Ok((float, vector))
+    }
+}
+
+/// An aggregate over the list of each lane, as [`aggregate`] and [`aggregate_of_vectors`] give it: of `Float`s or not, or of
+/// these vectors.
+pub(super) fn over_lists(
+    of: Operation,
+    over: (&[(usize, usize)], &Data),
+    active: &[bool],
+    (float, vector): (bool, Option<Vector>),
+) -> Data {
+    match vector {
+        Some(vector) => aggregate_of_vectors(of, over, active, vector),
+        None => aggregate(of, over, active, float),
     }
 }
 

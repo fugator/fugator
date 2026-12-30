@@ -30,8 +30,9 @@ struct Keeps {
 struct Counts {
     /// How many rasters it has kept.
     kept: Cell<usize>,
-    /// How many of them someone has read.
+    /// How many of them someone has read, and how often someone has asked for some.
     read: Cell<usize>,
+    asked: Cell<usize>,
     /// How many texels that were.
     texels: Cell<usize>,
     /// Whether it computes nothing in a single row.
@@ -77,6 +78,11 @@ impl There for Mine {
         self.counts.read.set(read + 1);
         self.counts.texels.update(|texels| texels + self.len());
         Ok(self.texels.clone())
+    }
+
+    fn read_all(&self, all: &[&Rc<dyn There>]) -> Result<Vec<Texels>, String> {
+        self.counts.asked.update(|asked| asked + 1);
+        all.iter().map(|of| of.read()).collect()
     }
 
     fn beyond(&self) -> Beyond {
@@ -386,7 +392,7 @@ fn what_the_cpu_needs_of_many_texels_is_computed_there() {
             "(for-each [k (range 300)] (texel r (ivec2 k k) :edge :wrap))",
             many,
         ),
-        (&format!("(+{nine})"), many),
+        (&format!("(+{nine})"), 8 + many),
         ("(for-each [x [r w r]] (texel x (ivec2 7 t)))", 2 * many),
         (
             "(for-each [k (range 9)] (select (< k 4) (texel r (ivec2 k t)) 0.5))",
@@ -437,6 +443,84 @@ fn what_the_cpu_needs_of_many_texels_is_computed_there() {
             shown(&without),
             "{text}"
         );
+    }
+}
+
+/// GPU-53, GPU-09: each time the CPU asks a device it waits for it. So what only a `readback` holds comes when the CPU asks anyway,
+/// for the value of `main` or as the tick ends, and what several expressions need comes in one go.
+#[test]
+fn a_readback_lets_nobody_wait() {
+    // How often the CPU asks in a tick.
+    let bodies = [
+        ("(readback (mean r :else 0.0) 0.5)", 1),
+        ("(* r (readback (mean r :else 0.0) 0.5))", 1),
+        ("(* r (readback (max-of w :else 0.0) 0.5 :delay 3))", 1),
+        (
+            "(let [q (mean c :else (rgba 0.0 0.0 0.0 0.0))] (* r (readback q.g 0.5)))",
+            1,
+        ),
+        (
+            "(let [q (sum c) u q] (let [z (readback u (rgba 0.1 0.2 0.3 0.4))] (* r z.g)))",
+            1,
+        ),
+        (
+            "(* r (+ (readback (sum r) 0.5) (readback (sum r) 0.5 :delay 2) (float (readback (sum i) 1))))",
+            1,
+        ),
+        ("(* r (readback (texel r (ivec2 t 3)) 0.5))", 1),
+        (
+            "(let [z (readback (sample c (vec2 0.2 0.3)) (rgba 0.1 0.2 0.3 0.4))] (* r z.b))",
+            1,
+        ),
+        ("(* r (if (readback (any (> w 3.0)) false) 0.5 2.0))", 1),
+        ("(* r (bright c))", 1),
+        ("(* r (readback (let [q (mean r :else 0.0)] q) 0.5))", 1),
+        // A cell with a guard asks for what it takes when the tick ends (FINITE-08).
+        ("(* r (readback (mean w :else 0.0) 0.5))", 1),
+        // They come together, as soon as one of them is needed.
+        (
+            "(let [z (sum c)] (+ (sum r) (max-of r :else 0.0) (texel r (ivec2 3 t)) z.g))",
+            1,
+        ),
+        ("(* r (+ (sum r) (readback (mean r :else 0.0) 0.5)))", 2),
+        // The name shows what its cell takes (FINITE-16).
+        (
+            "(let [q (mean r :else 0.0)] (* r (prev q (mean n :else 0.0)) (readback q 0.5)))",
+            2,
+        ),
+        // What stands was computed once.
+        ("(readback (mean n :else 0.0) 0.5)", 0),
+    ];
+    for (of, most) in bodies {
+        let text = format!(
+            "(defop bright [(of (Texture Color))] -> Float (let [z (readback (mean of :else (rgba 0.0 0.0 0.0 0.0)) (rgba 0.1 0.2 0.3 0.4))] z.r))
+             (let [t (+ (prev t 0) 1) h (* 0.3 (float t))
+                   i (generate (pixels 300 220) (fn [p] (- (mod (* 7919 (+ t p.px.x (* 300 p.px.y))) 10007) 5000)))
+                   n (generate (pixels 300 220) (fn [p] (* p.uv.x p.uv.y)))
+                   r (generate (pixels 300 220) (fn [p] (* h p.uv.x (float (texel i p.px)))))
+                   w (generate (pixels 300 220) (fn [p] (/ (float (texel i p.px)) (if (< t 2) (float (- p.px.x p.px.y)) 7.0))))
+                   c (generate (pixels 300 220) (fn [p] (rgba (* 0.01 (texel r p.px)) 0.3 (texel r p.px) 1.0)))] {of})"
+        );
+        let program = Program::new(&text);
+        let asked = |ticks| {
+            let recording = Recording::ticks(ticks);
+            let without = run(&program, &recording);
+            let is_well = matches!(without, Outcome::Values { .. });
+            assert!(is_well, "{text}: {without:?}");
+            let mut device = Keeps::default();
+            let with = run_on(&program, &recording, &mut device);
+            assert_eq!(shown(&with), shown(&without), "{text}");
+            device.counts.asked.get()
+        };
+        assert_eq!(asked(4) - asked(3), most, "{of}");
+        for after in [0, 2] {
+            let mut device = Keeps::default();
+            device.counts.goes_after.set(Some(after));
+            match run_on(&program, &Recording::ticks(3), &mut device) {
+                Outcome::Stop { reason, .. } => assert_eq!(reason, "lost GPU", "{text}"),
+                _ => assert!(most == 0, "{of}: it went after {after}"),
+            }
+        }
     }
 }
 

@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use super::Walk;
-use super::collections::mean_of;
+use super::late::{Late, Then};
 use super::lifted::Texel;
 use crate::collection::Operation;
 use crate::column::{Column, Data, Mask, Raster};
@@ -35,7 +35,14 @@ pub(super) struct Aggregates {
 /// over those of a field, which lie there too.
 struct Aggregated {
     holder: Rc<Data>,
-    by: Vec<(Operation, *const Data, Data)>,
+    by: Vec<(Operation, *const Data, Given)>,
+}
+
+/// What an aggregate gave in one lane.
+#[derive(Clone)]
+enum Given {
+    Now(Data),
+    Late(Rc<Late>),
 }
 
 /// What a raster of one texel weighs beside its texel, about.
@@ -44,7 +51,7 @@ const RASTER: usize = 32;
 const LEFT: usize = 1 << 20;
 
 impl Aggregates {
-    fn of(&self, of: Operation, raster: &Raster) -> Option<&Data> {
+    fn of(&self, of: Operation, raster: &Raster) -> Option<&Given> {
         let given = self.given.get(&Rc::as_ptr(raster.holder()))?;
         let texels: *const Data = raster.texels();
         let mut given = given.by.iter();
@@ -53,7 +60,7 @@ impl Aggregates {
             .map(|(_, _, data)| data)
     }
 
-    fn keep(&mut self, of: Operation, raster: &Raster, data: Data) {
+    fn keep(&mut self, of: Operation, raster: &Raster, data: Given) {
         let weight = |texels: &Data| texels.len().saturating_mul(texels.size()) + RASTER;
         // A raster that arises for a single texel is gone with that.
         if self.holds > self.held + LEFT {
@@ -119,10 +126,17 @@ impl Walk<'_, '_, '_> {
         let lanes = active.iter().enumerate();
         let of_lanes = lanes.map(|(lane, &a)| &rasters[if a { lane } else { first }]);
         let of_lanes: Vec<&Raster> = of_lanes.collect();
-        if let Some(raster) = the_same(&of_lanes)
-            && let Some(data) = self.some_texels(raster, place, how)?
-        {
-            return Ok(Column::new(in_format(data, &active), active));
+        if let Some(raster) = the_same(&of_lanes) {
+            // Numbers can lie there until someone needs them.
+            let is_late = active.len() == 1 && raster.texels().is_of_numbers();
+            match self.some_texels(raster, place, how, is_late)? {
+                Some(few) if is_late => {
+                    let late = self.late.late(few, Then::Nothing);
+                    return Ok(self.comes_late(late));
+                }
+                Some(data) => return Ok(Column::new(in_format(data, &active), active)),
+                None => {}
+            }
         }
         for raster in &of_lanes {
             raster.texels().bring()?;
@@ -165,6 +179,12 @@ impl Walk<'_, '_, '_> {
         rasters: &[Raster],
         active: Mask,
     ) -> Result<Column, &'static str> {
+        if let [raster] = rasters
+            && self.is_gathered(raster.texels())
+            && let Given::Late(late) = self.aggregated(id, of, raster)?
+        {
+            return Ok(self.comes_late(late));
+        }
         let mut values: Vec<Option<Data>> = vec![None; active.len()];
         for lane in (0..active.len()).filter(|&lane| active[lane]) {
             let raster = &rasters[lane];
@@ -190,33 +210,50 @@ impl Walk<'_, '_, '_> {
         of: Operation,
         raster: &Raster,
     ) -> Result<Data, &'static str> {
+        match self.aggregated(id, of, raster)? {
+            Given::Now(data) => Ok(data),
+            Given::Late(late) => late.data().cloned(),
+        }
+    }
+
+    /// The same, which a device may have.
+    fn aggregated(&self, id: usize, of: Operation, raster: &Raster) -> Result<Given, &'static str> {
         if let Some(given) = self.aggregates.borrow().of(of, raster) {
             return Ok(given.clone());
         }
         let texels = raster.texels();
         let given = match self.gathered(of, raster)? {
             Some(few) => {
-                let rest = match of {
-                    Operation::Mean => Operation::Sum,
-                    _ => of,
+                let (rest, many) = match of {
+                    Operation::Mean => (Operation::Sum, Some(texels.len())),
+                    _ => (of, None),
                 };
-                let given = self.aggregate(id, rest, (&[(0, few.len())], &few), &[true])?;
-                match of {
-                    Operation::Mean => mean_of(given, |_| texels.len()),
-                    _ => given,
-                }
+                let (float, vector) = self.kinds_of(id, rest, &few)?;
+                let then = Then::Aggregate {
+                    of: rest,
+                    float,
+                    vector,
+                    many,
+                };
+                Given::Late(self.late.late(few, then))
             }
             None => {
                 // How many there are does not hang on what they are.
                 if of != Operation::Count {
                     texels.bring()?;
                 }
-                self.aggregate(id, of, (&[(0, texels.len())], texels), &[true])?
+                let given = self.aggregate(id, of, (&[(0, texels.len())], texels), &[true])?;
+                Given::Now(in_format(given, &[true]))
             }
         };
-        let given = in_format(given, &[true]);
         self.aggregates.borrow_mut().keep(of, raster, given.clone());
         Ok(given)
+    }
+
+    /// The value of the expression that computes now comes late: this column stands for it.
+    fn comes_late(&mut self, late: Rc<Late>) -> Column {
+        self.is_late = Some(late);
+        Column::new(Data::Unit(vec![()]), [true])
     }
 }
 

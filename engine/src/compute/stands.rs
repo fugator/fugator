@@ -191,6 +191,8 @@ pub(super) struct Opens {
     /// What was compared in this tick, the value before and that of now, by where the two lie, and whether they are the
     /// same in all lanes: many can read one value.
     compared: RefCell<HashMap<[*const Column; 2], (Compared, bool)>>,
+    /// Those whose value comes late, with the steps that they took.
+    late: Vec<(Key, Open, u64)>,
 }
 
 /// Two values that were compared. As long as they are held here, no other one can lie where they do.
@@ -531,7 +533,7 @@ impl Walk<'_, '_, '_> {
             let value = Rc::clone(&stood.value);
             self.weigh(at, &value)?;
             let frame = self.frames.get_mut(&instance).expect("it computes");
-            if frame.column(id).is_none() && value.active[..] == *stands {
+            if frame.computed(id).is_none() && value.active[..] == *stands {
                 frame.share(id, value);
             } else {
                 let mut value = Column::clone(&value);
@@ -569,6 +571,21 @@ impl Walk<'_, '_, '_> {
             return;
         }
         let steps = self.steps + self.looks - open.before;
+        let (instance, id) = at;
+        match self.frames[&instance].late(id) {
+            Some(_) => self.opens.late.push((at, open, steps)),
+            None => self.stands_with(at, open, steps),
+        }
+    }
+
+    /// What comes late has come: it stands from now on.
+    pub(super) fn stand_with_what_came(&mut self) {
+        for (at, open, steps) in std::mem::take(&mut self.opens.late) {
+            self.stands_with(at, open, steps);
+        }
+    }
+
+    fn stands_with(&mut self, at: Key, open: Open, steps: u64) {
         let stood = self.cells.stood.remove(&at);
         // To compute it in some lanes can take as long as in all of them, as each step goes over all.
         let in_all = stood.as_ref().map_or(0, |stood| stood.steps);

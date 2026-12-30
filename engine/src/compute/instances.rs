@@ -25,6 +25,7 @@ use super::cells::{Element, Key};
 use super::collections::EXPRESSION;
 use super::function::Applied;
 use super::lacking::Lacks;
+use super::late::Late;
 use super::literal::literal;
 use super::{Task, Walk, either};
 use crate::column::{Column, Data, Mask};
@@ -87,6 +88,8 @@ pub(super) struct Frame {
     outward: usize,
     /// A column for each node of its code that has been computed.
     columns: Vec<Option<Rc<Column>>>,
+    /// For a node without one whose value a device computes that.
+    late: Notes<Rc<Late>>,
     /// For a node that is computed and has no value in some lanes, why (FAIL-01).
     lacks: Notes<Lacks>,
     /// For each call of a `defop` in it and each `for-each` that has begun, the instance it computes in.
@@ -165,6 +168,7 @@ impl Frame {
             around: None,
             outward: 0,
             columns: Vec::new(),
+            late: Notes::default(),
             lacks: Notes::default(),
             called: Notes::default(),
             begun: Notes::default(),
@@ -182,6 +186,7 @@ impl Frame {
     fn becomes(&mut self, frame: Frame, nodes: usize) {
         *self = Frame {
             columns: std::mem::take(&mut self.columns),
+            late: std::mem::take(&mut self.late),
             lacks: std::mem::take(&mut self.lacks),
             called: std::mem::take(&mut self.called),
             begun: std::mem::take(&mut self.begun),
@@ -197,6 +202,7 @@ impl Frame {
     /// Nothing is left of it but its memory.
     fn empty(&mut self) {
         self.columns.clear();
+        self.late.0.clear();
         self.lacks.0.clear();
         self.called.0.clear();
         self.begun.0.clear();
@@ -295,8 +301,30 @@ impl Frame {
         self.call
     }
 
+    /// The column of a node of its code, if it has been computed in any lane. For one that comes late the CPU waits.
     pub(super) fn column(&self, node: usize) -> Option<&Column> {
-        self.columns[node - self.base].as_deref()
+        match &self.columns[node - self.base] {
+            Some(column) => Some(column),
+            None => self.late.get(node).map(|late| &**late.column()),
+        }
+    }
+
+    /// The lanes in which a node of its code has been computed, if there are any.
+    pub(super) fn computed(&self, node: usize) -> Option<&[bool]> {
+        match &self.columns[node - self.base] {
+            Some(column) => Some(&column.active),
+            None => self.late.get(node).map(|_| &[true][..]),
+        }
+    }
+
+    /// The value of a node of its code for which the CPU would have to wait.
+    pub(super) fn late(&self, node: usize) -> Option<&Rc<Late>> {
+        self.late.get(node).filter(|late| late.waits())
+    }
+
+    /// This value of a node of its code comes late. It has one lane.
+    pub(super) fn comes_late(&mut self, node: usize, late: Rc<Late>) {
+        self.late.insert(node, late);
     }
 
     /// So many lanes, of which the new ones have computed nothing and see nothing yet.
@@ -311,6 +339,9 @@ impl Frame {
         grow(&mut self.branch, lanes);
         grow(&mut self.reader, lanes);
         grow(&mut self.slower, lanes);
+        for (node, late) in std::mem::take(&mut self.late).0 {
+            self.columns[node - self.base] = Some(Rc::clone(late.column()));
+        }
         for column in self.columns.iter_mut().flatten() {
             Rc::make_mut(column).grow(lanes);
         }
@@ -339,7 +370,8 @@ impl Frame {
 
     /// The column that a node of its code shares with another one.
     pub(super) fn shared(&self, node: usize) -> Option<&Rc<Column>> {
-        self.columns[node - self.base].as_ref()
+        let column = self.columns[node - self.base].as_ref();
+        column.or_else(|| self.late.get(node).map(|late| late.column()))
     }
 
     /// A node that has not been computed takes the column of another one.

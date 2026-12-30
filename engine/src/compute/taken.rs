@@ -856,6 +856,11 @@ impl Cells {
 }
 
 impl Walk<'_, '_, '_> {
+    /// Whether the name of this expression shows what a cell holds, as a `prev` looks back at it (FINITE-16).
+    pub(super) fn shows_a_cell(&self, (_, node): Key) -> bool {
+        self.is_guarded && self.scoped.shown_cell_of(node).is_some()
+    }
+
     /// What the name of this expression shows in this tick, where a `prev` looks back at it: not what the expression
     /// gives, but what its cell holds after the tick (FINITE-16).
     pub(super) fn shows(&mut self, at @ (instance, node): Key, column: Rc<Column>) -> Rc<Column> {
