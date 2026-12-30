@@ -22,6 +22,7 @@ use super::alone;
 use super::cells::{Key, Quick};
 use super::instances::TOP;
 use super::kernel::{At, Ready};
+use super::samples::MOST_IN_LOOPS;
 use super::small::{Code, Small};
 use crate::column::Data;
 use crate::cost::{Chains, OfAnIsland, Spent};
@@ -769,10 +770,13 @@ pub(super) fn of_small<T>(
     let Some(costs) = costs else {
         return computes(row);
     };
-    let before = has_loops.then(|| row.clone());
-    let shares = |_: &T| {
-        let times = before.map(|mut row| alone::counted(steps, &mut row, read));
+    let computes = move || (computes(row), row);
+    // Loops are counted from where these steps have left the row: with what the last sample was given they go as they went.
+    let shares = |(_, row): &(T, &mut Vec<u32>)| {
+        let mut row = has_loops.then(|| Vec::clone(row));
+        let times = row.as_mut();
+        let times = times.map(|row| alone::counted(steps, row, MOST_IN_LOOPS, read));
         of.shares(steps, times.as_deref())
     };
-    costs.kernel(Base::Island, by, || computes(row), shares)
+    costs.kernel(Base::Island, by, computes, shares).0
 }
