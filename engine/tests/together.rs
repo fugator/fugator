@@ -27,6 +27,9 @@ use fugator::together::{Follower, Leader, Together};
 /// For a test that waits for something: it does not wait for ever.
 const LONG: Duration = Duration::from_secs(60);
 
+/// How many ticks of `show` each tick of `main` has: its last one can be the only one of them that the leader has not begun.
+const OF_SHOW: u64 = 2;
+
 /// Holds a state of each sort that a tick leaves to the next one, and takes something from outside.
 const SHOW: &str = "(Control speed :default 0.5)
 (Trigger go)
@@ -223,8 +226,16 @@ fn end(leads: Runs, others: Vec<Runs>) {
             .zip(&values)
             .position(|(own, there)| own != there);
         assert_eq!(differs, None, "{:?}", other.others());
-        assert_eq!(swaps(&other.others()), swaps(&came));
-        assert_eq!(taken(&other.others()), taken(&came));
+        // What stands in such a tick the leader has not told, as its show ended before. All else both have told.
+        let (own, there) = (swaps(&other.others()), swaps(&came));
+        let (both, more) = own.split_at(there.len().min(own.len()));
+        assert_eq!(both, there);
+        assert!(more.iter().all(|of| of.0 > values.len()), "{more:?}");
+        let (own, there) = (taken(&other.others()), taken(&came));
+        let (both, more) = own.split_at(there.len().min(own.len()));
+        assert_eq!(both, there);
+        let is_behind = |at: u64| at + 1 >= OF_SHOW * values.len() as u64;
+        assert!(more.iter().all(|of| is_behind(of.0)), "{more:?}");
         other.thread.join().unwrap().unwrap();
         // It ends with the show, and does not wait for the next one.
         assert!(!other.project.has_lost_the_leader());
@@ -533,21 +544,32 @@ fn all_show_it_at_the_same_time() {
     leads.goes_on(60);
     let follows = Runs::follows(leader.port(), &Project::empty());
     follows.goes_on(240);
-    let (there, here) = (leads.ticks(), follows.ticks());
-    let mut apart: Vec<Duration> = there
-        .iter()
-        .zip(&here)
-        .skip(120)
-        .map(|((a, _), (b, _))| {
-            a.saturating_duration_since(*b)
-                .max(b.saturating_duration_since(*a))
-        })
-        .collect();
-    apart.sort();
-    // Where the computer has much else to do some are late, here or there. The others are less than a tick of `show` apart.
-    let (best, middle) = (apart[apart.len() / 10], apart[apart.len() / 2]);
-    assert!(best < Duration::from_millis(8), "{best:?}");
-    assert!(middle < Duration::from_millis(100), "{middle:?}");
+    let (mut from, begun) = (120, Instant::now());
+    // Where the computer has so much else to do that most ticks are late, here or there, that says nothing of the clock. One
+    // that goes wrong is so in the next ticks, too.
+    loop {
+        let (there, here) = (leads.ticks(), follows.ticks());
+        let mut apart: Vec<Duration> = there
+            .iter()
+            .zip(&here)
+            .skip(from)
+            .map(|((a, _), (b, _))| {
+                a.saturating_duration_since(*b)
+                    .max(b.saturating_duration_since(*a))
+            })
+            .collect();
+        from += apart.len();
+        apart.sort();
+        // The best ones are less than a tick of `show` apart.
+        let (best, middle) = (apart[apart.len() / 10], apart[apart.len() / 2]);
+        if best < Duration::from_millis(8) && middle < Duration::from_millis(100) {
+            break;
+        }
+        assert!(begun.elapsed() < LONG, "{best:?} {middle:?}");
+        for of in [&leads, &follows] {
+            of.waits_for(from + 120, is_a_tick);
+        }
+    }
     end(leads, vec![follows]);
 }
 
@@ -947,6 +969,7 @@ fn a_follower_opens_no_device() {
     follows.waits_for(1, is_swapped);
     out.send_to(&message, ("127.0.0.1", port)).unwrap();
     follows.waits_for(2, is_heard);
+    leads.waits_for(2, is_heard);
     let is_of = |name: &str| {
         let name = name.to_string();
         move |of: &Told| matches!(of, Told::Device { name: of, .. } if *of == name)

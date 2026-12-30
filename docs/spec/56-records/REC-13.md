@@ -85,6 +85,14 @@ Ebenso im Kopf und in den Methoden eines Interfaces:
 (hell 1)
 ```
 
+Dort steht `y` für jeden Typ, und von dem ist kein Feld bekannt:
+
+```fuga finding=E-NAME-04@1,E-TYP-11@3
+(defrecord t (a Int))
+(definterface Hell [a] (hell [(x a) (y t)] -> Int))
+(instance Hell Int (hell [x y] y.a))
+```
+
 Groß geschrieben ist beides gültig; der Wert ist 1.0:
 
 ```fuga clean value=1.0

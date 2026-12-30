@@ -99,6 +99,12 @@ Ein Loch macht nichts teuer: Was seinen Wert daraus bekommt, rechnet nie ([[FAIL
 (for-each [x _] (* x (seconds now)))
 ```
 
+Ebenso über einen Namen:
+
+```fuga clean value=_ unfinished=1
+(let [x _] (iterate x 3 (fn [y i] (* y (seconds now)))))
+```
+
 Steht statt des Delegates etwas, das keine Funktion ist, sagt das nur [[TYPE-04]]:
 
 ```fuga finding=E-TYP-09@2
@@ -238,8 +244,6 @@ def over_gpu_pool(call, facts):
 
 def delegate_body(delegate, facts, gpu):
     """What a delegate computes: the body of the fn written there, or of the functions its name or another expression gives (INCR-20, FN-29)."""
-    if is_call(delegate) and delegate.items[0].text == 'fn' and fn_parts(delegate) is not None:
-        return fn_parts(delegate)[1]
     use = next((u for u in facts.uses if u.path == delegate.path and u.binding is not None), None)
     if use is not None:
         return body_called(use, facts, gpu, ())
