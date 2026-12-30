@@ -194,6 +194,11 @@ impl Wall {
         }
     }
 
+    /// The programs from now on perform so, with a picture of this size.
+    pub fn is_for(&mut self, mode: Mode, size: Size) {
+        (self.mode, self.size) = (mode, size);
+    }
+
     /// The wall in front of this output, for the same program, that was given nothing yet.
     pub fn beside(&self, output: &str) -> Wall {
         Wall {

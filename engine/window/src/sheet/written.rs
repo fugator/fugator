@@ -110,6 +110,7 @@ impl Written {
         files: Option<&[File]>,
     ) -> Result<Before, String> {
         let project = self.shown.as_ref().ok_or("there is no program")?;
+        project.can_change()?;
         let after = project.after_with(&change.splices, files);
         let after = after.ok_or("this would change several files at once")?;
         let file = project.files().nth(after.file).expect("it is one of them");
