@@ -4,6 +4,9 @@
 //! drawn: the last picture is the one that would come out. What the CPU has drawn only because a device was not ready yet is
 //! not kept, so that the device draws it once it is.
 //!
+//! Where only some of the strokes are others, only the tiles around these are drawn, and all else stays as in the last
+//! picture ([`crate::draw::Changes`]).
+//!
 //! To keep a picture and all points costs time, too. So where the pictures come out as others again and again, none is kept
 //! for some ticks ([`Restless`]).
 //!
@@ -16,7 +19,7 @@ use std::rc::Rc;
 
 use super::cells::Key;
 use super::stands::Restless;
-use super::strokes::{Stroked, Strokes};
+use super::strokes::{Partly, Stroked, Strokes};
 use super::target::{Began, Target};
 use crate::column::Data;
 use crate::draw::Rays;
@@ -30,13 +33,20 @@ pub(super) struct Of {
     strokes: Stroked,
     view: [u32; 15],
     target: Began,
+    /// Whether a device draws it. Two that draw may give the same shapes in single texels otherwise (GPU-90, GPU-92), so of one
+    /// picture no tile comes from the device and another one from the CPU.
+    by_a_device: bool,
     /// How many plain values it takes, and its picture.
     holds: usize,
 }
 
 impl Of {
     /// None where the target keeps more than what is drawn into, and where there is room for fewer plain values.
-    fn new((strokes, rays, target): (&Strokes, &Rays, &Target), room: usize) -> Option<Of> {
+    fn new(
+        (strokes, rays, target): (&Strokes, &Rays, &Target),
+        by_a_device: bool,
+        room: usize,
+    ) -> Option<Of> {
         let holds = target.values().saturating_add(strokes.size());
         if holds > room {
             return None;
@@ -45,14 +55,38 @@ impl Of {
             target: target.began()?,
             view: rays.bits_of_the_view(),
             strokes: strokes.stroked(),
+            by_a_device,
             holds,
         })
     }
 
-    fn is(&self, strokes: &Strokes, rays: &Rays, target: &Target) -> bool {
-        self.view == rays.bits_of_the_view()
-            && self.target.is_that_of(target)
-            && self.strokes.is_of(strokes)
+    /// Which of the strokes make another picture; none where most of them do, or something else.
+    fn beside(&self, strokes: &Strokes, rays: &Rays, target: &Target) -> Option<Partly> {
+        let is_the_same = self.view == rays.bits_of_the_view() && self.target.is_that_of(target);
+        is_the_same.then(|| self.strokes.beside(strokes)).flatten()
+    }
+
+    /// The CPU draws it, as the device does not.
+    pub(super) fn is_by_the_cpu(&mut self) {
+        self.by_a_device = false;
+    }
+
+    /// The strokes, once they are built.
+    pub(super) fn strokes(&mut self) -> &mut Stroked {
+        &mut self.strokes
+    }
+}
+
+/// The last picture at its place, of which only the tiles around some strokes come out as others.
+pub(super) struct Beside {
+    of: Rc<Of>,
+    pub(super) partly: Partly,
+    pub(super) picture: Data,
+}
+
+impl Beside {
+    pub(super) fn strokes(&self) -> &Stroked {
+        &self.of.strokes
     }
 }
 
@@ -83,8 +117,8 @@ pub(super) struct Pictures {
 pub(super) enum Found {
     /// The last picture at its place, as another one with the same texels: it comes out as that one.
     Again(Data),
-    /// It comes out as another one, which hangs on this.
-    Another(Of),
+    /// It comes out as another one, which hangs on this, and may keep a part of the last one.
+    Another(Of, Option<Box<Beside>>),
     /// Its own is not to be kept.
     Alone,
 }
@@ -94,27 +128,42 @@ impl Pictures {
         &mut self,
         at: (Key, usize),
         drawn: (&Strokes, &Rays, &Target),
+        by_a_device: bool,
         tick: u64,
     ) -> Found {
         let last = self.last.entry(at).or_default();
         last.asked = tick;
-        if let Some(kept) = &last.kept {
-            if kept.of.is(drawn.0, drawn.1, drawn.2)
-                && let Some(picture) = kept.picture.as_others()
-            {
+        let mut beside = None;
+        if let Some(kept) = last.kept.take() {
+            let partly = kept.of.beside(drawn.0, drawn.1, drawn.2);
+            let is_again = partly.as_ref().is_some_and(Partly::is_empty);
+            if is_again && let Some(picture) = kept.picture.as_others() {
+                last.kept = Some(kept);
                 last.restless = Restless::default();
                 return Found::Again(picture);
             }
             self.holds -= kept.of.holds;
-            last.kept = None;
-            if last.restless.has_changed(tick) {
-                return Found::Alone;
+            let may_stay = kept.of.by_a_device == by_a_device && drawn.2.may_keep_tiles();
+            match partly.filter(|_| may_stay) {
+                Some(partly) => {
+                    last.restless = Restless::default();
+                    beside = Some(Box::new(Beside {
+                        of: kept.of,
+                        partly,
+                        picture: kept.picture,
+                    }));
+                }
+                None if last.restless.has_changed(tick) => return Found::Alone,
+                None => {}
             }
         }
         if last.restless.rests(tick) {
             return Found::Alone;
         }
-        Of::new(drawn, MOST - self.holds).map_or(Found::Alone, Found::Another)
+        match Of::new(drawn, by_a_device, MOST - self.holds) {
+            Some(of) => Found::Another(of, beside),
+            None => Found::Alone,
+        }
     }
 
     /// Keeps the picture of a drawing that has just been asked for, if there is still room.

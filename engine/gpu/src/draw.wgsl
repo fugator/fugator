@@ -10,6 +10,7 @@ const IN_THE_MIDDLE = 0x10000u;
 const BEGINS = 0x80000000u;
 const WHOLE = 0x40000000u;
 const PLACE = 0x3fffffffu;
+const STAYS = 0x80000000u;
 // How many places a texel has to each side, with its middle, and how many words each takes.
 const PLACES = 5u;
 const RAYS = 15u;
@@ -289,9 +290,12 @@ fn mean(field: u32) -> vec4f {
   return sum * 0.0625;
 }
 
+// Behind the parts of what the target holds before lie those of the last picture: so many further looks a tile that keeps it.
+var<private> further: u32;
+
 // The bits that the target has in this texel, of this of all its parts.
 fn before(part: u32, lane: u32) -> u32 {
-  let at = given[12] + 2u * part;
+  let at = given[12] + 2u * (part + further);
   return given[given[at] + lane * given[at + 1u]];
 }
 
@@ -395,10 +399,12 @@ fn compute(
   let lanes = sides.x * sides.y;
   let lane = texel.y * sides.x + texel.x;
   let middle = ray(texel, vec2u(4u, 4u));
+  let begin = given[given[11] + tile];
+  further = select(0u, PARTS, (begin & STAYS) != 0u);
   look_at_the_target(lane);
   is_one = true;
-  var next = given[given[11] + tile];
-  let end = given[given[11] + tile + 1u];
+  var next = begin & ~STAYS;
+  let end = given[given[11] + tile + 1u] & ~STAYS;
   if HAS_DEPTHS {
     let before = number_before(PARTS, lane);
     for (var n = 0u; n < PROBES; n++) { depths[n] = before; }

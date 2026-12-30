@@ -37,6 +37,14 @@ const FOR_A_THREAD: usize = 256;
 /// So many pieces of a stroke one thread builds at once: all of most strokes.
 const AT_ONCE: usize = 1024;
 
+/// The colour of all these points, if they have only one.
+pub(crate) fn one_color(points: &[Point]) -> Option<[f32; 4]> {
+    let first = points.first()?.color;
+    let mut others = points.iter().map(|point| point.color.map(f32::to_bits));
+    let is_one = others.all(|other| other == first.map(f32::to_bits));
+    (is_one && vector::is_finite(first)).then_some(first)
+}
+
 impl Stroke {
     /// The stroke through these points, on a curve as long as this.
     #[cfg(test)]
@@ -131,13 +139,7 @@ impl Stroke {
 
     /// Its colour, if it has only one.
     pub(super) fn one_color(&self) -> Option<[f32; 4]> {
-        let first = self.points.first()?.color;
-        let mut others = self
-            .points
-            .iter()
-            .map(|point| point.color.map(f32::to_bits));
-        let is_one = others.all(|other| other == first.map(f32::to_bits));
-        (is_one && vector::is_finite(first)).then_some(first)
+        one_color(&self.points)
     }
 
     /// For each of its points the colour there and the length of the way to it; none where one is not finite.
@@ -224,6 +226,8 @@ mod tests {
                 before: &[Some(0); 4],
                 has_depths: false,
                 asks_the_middle: false,
+                changes: None,
+                has_colors: false,
             };
             let sheet = drawn.sheet(threads).expect("it is not too much");
             // The words before those of the device say where the lists begin and end: they are so long that several
