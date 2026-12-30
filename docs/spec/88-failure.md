@@ -142,11 +142,11 @@ def caught(path, part, facts):
 
 def run_by(node, facts, seen=()):
     """The parts a call runs that gets the value of this expression: the fn it is, the one a let binds to the name, the
-    defop or the methods it names; none where the names lead in a circle (E-KAUSAL-01)."""
+    defop or the methods it names, in groups (alternatives); none where the names lead in a circle (E-KAUSAL-01)."""
     if is_call(node) and node.items[0].text == 'fn':
-        return [node.path]
+        return [[[node.path]]]
     e = None if node.path in seen else bound_expression(node, facts)
-    return ([form.path for use in facts.uses if use.path == node.path for form in led_to(use, facts)]
+    return ([[[] if form is None else [form.path] for form in group] for use in facts.uses if use.path == node.path for group in alternatives(use, facts)]
             + ([] if e is None else run_by(e, facts, (*seen, node.path))))
 
 
@@ -156,28 +156,32 @@ def defaults_run(call, defop):
 
 
 def computed_at(use, facts):
-    """The parts of the defop or of the methods this name leads to, also a second name, that are computed where it is used: a call leaves out the
-    defaults of what it gives."""
+    """Of the defop and of each method this name leads to, also a second name, the parts that are computed where it is used, in
+    groups (alternatives): a call leaves out the defaults of what it gives."""
     call = next((call for call, head in facts.notes.get('calls', []) if head is use), None)
-    return [e.path for form in led_to(uses_behind(use, facts)[-1], facts)
-            for e in ([form] if call is None or form.items[0].text != 'defop' else [*form.items[BODY_FROM['defop']:], *defaults_run(call, form)])]
+    return [[[] if form is None else [form.path] if call is None or form.items[0].text != 'defop' else
+             [e.path for e in (*form.items[BODY_FROM['defop']:], *defaults_run(call, form))] for form in group]
+            for group in alternatives(uses_behind(use, facts)[-1], facts)]
 
 
 def failing(facts):
-    """Where a call can fail (FAIL-34): {its place: (the call, what fails in it)}."""
+    """Where a call can fail (FAIL-34): {its place: (the call, what fails in it)}. Where a hole leaves open what it runs, it
+    can only if it can with each of them (FIND-17)."""
     found = {n.path: (n, f'{n.items[0].text} in Zeile {n.line}') for n in facts.notes.get('forms', [])
              if n.items[0].text == 'raise' or n.items[0].text.endswith('!')}
     heads = {u.path[:-1]: u for u in facts.notes.get('called', []) + mixes(facts)}
     calls = [n for n in [call for call, head in facts.notes.get('calls', [])] + facts.notes.get('forms', []) if n.path in heads or n.items[0].text not in KERN_FORMS]
+    groups = [(call, (computed_at(heads[call.path], facts) if call.path in heads else []) + [g for a in call.items[1:] for g in run_by(a, facts)]) for call in calls]
+
+    def why(parts):
+        return next((what for q, (n, what) in found.items() for p in parts if lies_in(q, p) and not caught(q, p, facts)), None)
     more = bool(found)
     while more:
         more = False
-        for call in calls:
-            parts = computed_at(heads[call.path], facts) if call.path in heads else []
-            parts += [p for a in call.items[1:] for p in run_by(a, facts)]
-            why = next((what for q, (n, what) in found.items() for p in parts if lies_in(q, p) and not caught(q, p, facts)), None)
-            if call.path not in found and why is not None:
-                found[call.path], more = (call, f'{call.items[0].text}, darin {why}'), True
+        for call, group in groups:
+            whys = [[why(parts) for parts in one] for one in group] if call.path not in found else []
+            if reasons := [w[0] for w in whys if w and all(w)]:
+                found[call.path], more = (call, f'{call.items[0].text}, darin {reasons[0]}'), True
     return found
 ```
 
@@ -200,10 +204,12 @@ def size_shown(node, facts, given=None, seen=(), fields=(), whole=False):
     def shown(first, *parts):
         return first, *((f,) for f in fields), *parts
 
-    def one_of(found, otherwise):
-        return otherwise() if unlike(found) else functools.reduce(either, found)
+    def one_of(found, otherwise):                         # what a part of it may be is not said twice, or a chain of them never ends
+        said = otherwise(*(None if isinstance(size, frozenset) else size for size in found))
+        same = said if unlike(found) else functools.reduce(either, found)
+        return same if same is said or all(map(no_hole, found)) else frozenset({*may_be(same), said})
     own, reading = of_their_own(facts)
-    if is_blank(node) or is_call(node) and is_blank(node.items[0]) or any(use.path in (node.path, node.path + (0,)) for use in loose_uses(facts)):
+    if not_chosen(node.path, facts) or whole and not_known(node.path, facts):
         return None                                       # also of an operator that is not chosen yet, the text says nothing
     if node.path in seen:
         return shown(node.path, *map(value, args))
@@ -228,7 +234,7 @@ def size_shown(node, facts, given=None, seen=(), fields=(), whole=False):
     if head in ('if', 'match'):
         found = [more(e if head == 'if' else e.items[1]) for e in args[1:]]
         patterns = [(text_of(e.items[0]),) for e in args[1:] if head == 'match']
-        return one_of(found, lambda: (head, value(args[0]), *patterns, *found))
+        return one_of(found, lambda *found: (head, value(args[0]), *patterns, *found))
     behind = {text_of(k): e for k, e in zip(args, args[1:])}
     if fields and ':' + fields[0] in behind and (head == 'with' or text_of(node.items[0]) in typing(facts).facts.notes['fields']):
         return more(behind[':' + fields[0]], fields=fields[1:])
@@ -237,18 +243,19 @@ def size_shown(node, facts, given=None, seen=(), fields=(), whole=False):
     if head == 'size-of' and args:
         return more(args[0], fields=(), whole=False)
     if head == 'prev' and len(args) > 1:                  # the cell keeps the size it began with (RASTER-76)
-        size, b, back = None if whole else more(args[1]), binding_at(args[0], facts), bound_expression(args[0], facts)
-        cell = place_in(node.path, given) if b is None else (*place_in(b.place, given), text_of(args[0]))
-        if back is not None and not isinstance(back, Seq) and not is_name(back):
-            cell = str(cell)                              # it looks back on a number, which stays (settled, RASTER-58)
+        size, b = None if whole else more(args[1]), binding_at(args[0], facts)
+        met = [(x, name) for x in facts.bindings if x.index is not None and lies_in(node.path, x.place) for name in (x.name, None)] if is_blank(args[0]) else [] if b is None else [(b, text_of(args[0]))]
+        cells = frozenset(cell_of(x, name, given, facts) for x, name in met) or {place_in(node.path, given)}
+        cell = cells if len(cells) > 1 else next(iter(cells))      # of a hole that of each name around it, and of a field of it (FIND-17)
         return size if not whole and settled(size) else shown(cell, *map(value, args[1:]))
     if not whole:
         if head in ('generate', 'fill') and args:
             return value(args[0])
-        found = [more(form.items[-1], given | given_to(node, form, given, facts, seen)) for form in forms_run(node, facts)]
+        found = [frozenset(size for part in sizes for size in may_be(part)) if sizes[1:] else sizes[0] for group in groups_run(node, facts)
+                 for sizes in [[more(form.items[-1], given | given_to(node, form, given, facts, seen)) for form in group]]]
         rasters = [a for n, items in typing(facts).lifts if n.path == node.path for a in items if shows_raster(a, facts)]
         if found or rasters:
-            return one_of(found, lambda: shown(place_in(node.path, given))) if found else more(rasters[0])
+            return one_of(found, lambda *found: shown(place_in(node.path, given))) if found else more(rasters[0])
     if node.path in own:
         return shown(place_in(node.path, given))
     kept = image_kept(node, facts) if head == 'port' and not whole else None
@@ -314,21 +321,60 @@ def unlike(sizes):
     return any(not may_agree(a, b) for a in sizes for b in sizes)
 
 
+def cell_of(b, name, given, facts):
+    """The cell of this name, or of a field of it, as size_shown gives it; as one text where it looks back on a number, which stays (settled, RASTER-58)."""
+    cell, back = (*place_in(b.place, given), name), let_parts(node_at(facts, b.place))[1][b.index] if bound_by_let(b, facts) else None
+    return cell if back is None or isinstance(back, Seq) or is_name(back) else str(cell)
+
+
+class Given(tuple):
+    """What a parameter gets that only a call in a hole will show (givens), as the place of its operator and its name: any size,
+    but none with this one in it, and none of what the operator itself keeps."""
+
+
+def has_part(size, part):
+    """Is this one size, or a part of it, the other?"""
+    return size == part or isinstance(size, tuple) and any(has_part(x, part) for x in size)
+
+
+def made_in(size, place):
+    """Is something at this place, such as a state there, a part of this size (place_in)?"""
+    return isinstance(size, tuple) and type(size) is not Given and (lies_in(size, place) if isinstance(size[0], int) else any(made_in(x, place) for x in size))
+
+
+def may_be(size):
+    """What this size may be: where parts of an if or a match are the same only once a hole in them is filled so, each of the two."""
+    return size if isinstance(size, frozenset) else [size]
+
+
+def no_hole(size):
+    """Does no hole say anything of this size, as size_shown gives it?"""
+    return all(map(no_hole, size)) if type(size) is tuple else size is not None and not isinstance(size, (frozenset, Given))
+
+
 def may_agree(a, b):
     """Are these two sizes, as size_shown gives them, the same, or may they be once the holes are filled?"""
     if None in (a, b) or a == b:
         return True
+    if frozenset in (type(a), type(b)):
+        return any(may_agree(x, y) for x in may_be(a) for y in may_be(b))
+    if Given in (type(a), type(b)):
+        return not has_part(a, b) and not has_part(b, a) and not any(type(x) is Given and made_in(y, x[0]) for x, y in ((a, b), (b, a)))
     return isinstance(a, tuple) and isinstance(b, tuple) and len(a) == len(b) and all(map(may_agree, a, b))
 
 
 def either(a, b):
     """What at least one of these two sizes says, which may be the same (may_agree)."""
-    return a if b is None or a == b else b if a is None else tuple(map(either, a, b))
+    if frozenset in (type(a), type(b)):
+        return frozenset(either(x, y) for x in may_be(a) for y in may_be(b) if may_agree(x, y))
+    return a if b is None or a == b or type(b) is Given else b if a is None or type(a) is Given else tuple(map(either, a, b))
 
 
 def settled(size):
     """Does the text alone say this size, as size_shown gives it, so that it is the same in every tick, or may it?"""
-    return size is None or isinstance(size, tuple) and isinstance(size[0], str) and all(map(settled, size[1:]))
+    if isinstance(size, frozenset):
+        return any(map(settled, size))
+    return size is None or type(size) is Given or isinstance(size, tuple) and any(isinstance(x, str) for x in may_be(size[0])) and all(map(settled, size[1:]))
 
 
 def given_to(call, form, given, facts, seen=()):
@@ -337,15 +383,25 @@ def given_to(call, form, given, facts, seen=()):
     own = {} if form.items[0].text == 'fn' else {form.path: place_in(call.path, given)}
     return own | {'known': {}} | {
         b: functools.cache(lambda fields, whole, a=a: size_shown(a, facts, given, seen, fields, whole))
-        for a in call.items[1:] for b in parameters_given(a.path, facts)[1] if b.place == form.path}
+        for a in call.items[1:] for b in parameters_given(a.path, facts)[1] or left_parameters(a.path, facts) if b.place == form.path}
+
+
+def groups_run(call, facts):
+    """The bodies this call may run (forms_run), in groups (alternatives)."""
+    left = [head for c, head in facts.notes.get('calls', []) if c is call and not_known(call.path, facts)]
+    return alternatives(uses_behind(left[0], facts)[-1], facts) if left else [[form] for form in forms_run(call, facts)]
 
 
 def givens(path, facts, seen=()):
-    """What is given at this place, once for each way of calls that leads to it."""
+    """What is given at this place, once for each way of calls that leads to it. Where nothing names a defop or a method yet,
+    but a hole may, the text says nothing of what it gets (FIND-17)."""
     around = [form for form in functions(facts) if lies_in(path, form.path) and path != form.path and form.path not in seen]
     if not around:
         return [{'known': {}}]
     form = max(around, key=lambda f: len(f.path))
+    if form.items[0].text != 'fn' and not uses_leading_to(form, facts) and called_by_holes(form, facts, seen):
+        return [outer | {b: lambda *asked, b=b: Given((b.place, b.name, repr(asked))) for b in facts.bindings if b.place == form.path}
+                for outer in givens(form.path, facts, seen)]
     calls = calls_into(form, facts)
     if form.items[0].text == 'fn' and any(c not in [call.path for call in calls] for c, args in calls_of_fn(form, facts) or [(None, [])]):
         calls = []                                        # it goes to a call that does not say what it gives
