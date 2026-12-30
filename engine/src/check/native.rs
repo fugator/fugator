@@ -5,7 +5,7 @@
 use std::collections::{HashSet, VecDeque};
 
 use super::Checker;
-use super::types::{Name, Type, Types};
+use super::types::{Name, Type};
 use crate::calls::LARGE;
 use crate::island::Island;
 use crate::native::Native;
@@ -86,15 +86,9 @@ impl Checker<'_, '_> {
         });
         let (mut by_the_rules, mut by_the_model) = (0, 0);
         for (number, defop) in defops.collect::<Vec<_>>() {
-            let [is_wrong, to_the_model] = match self.is_a_wrong_signature(defop, of) {
-                Ok(is_wrong) => is_wrong,
-                Err(reason) => {
-                    self.unstated.get_or_insert(reason);
-                    return;
-                }
-            };
+            let is_wrong = self.is_a_wrong_signature(defop, of);
             by_the_rules += usize::from(is_wrong && self.is_the_code_of(code, number));
-            by_the_model += usize::from(to_the_model);
+            by_the_model += usize::from(is_wrong);
         }
         if by_the_rules != by_the_model {
             self.unstated.get_or_insert(FAULT);
@@ -103,24 +97,15 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// Whether this is no signature of an operator with such code, by the rules and to the model.
-    fn is_a_wrong_signature(
-        &mut self,
-        defop: &Defop,
-        of: Native,
-    ) -> Result<[bool; 2], &'static str> {
+    /// Whether this is no signature of an operator with such code.
+    fn is_a_wrong_signature(&mut self, defop: &Defop, of: Native) -> bool {
         let result = self.declared(&defop.result);
         if of.on_the_gpu {
-            let lies = self.lies_on_the_cpu(result);
-            return Ok([lies, lies && self.seems_to_lie_on_the_cpu(result)?]);
+            return self.lies_on_the_cpu(result);
         }
         let types = defop.types.iter().map(|of| self.declared(of));
         let types: Vec<Type> = types.chain([result]).collect();
-        let is_a_raster = |types: &Types, of: Type| matches!(types.name(of), Some(Name::Raster(_)));
-        // The model does not see one that a function in it takes or gives (#876).
-        let each = types.into_iter();
-        let each = each.map(|of| [self.holds_a_raster(of), self.carries(of, is_a_raster)]);
-        Ok(each.fold([false; 2], |all, of| [all[0] || of[0], all[1] || of[1]]))
+        types.into_iter().any(|of| self.holds_a_raster(of))
     }
 
     /// Whether something that a value of this type holds lies on the CPU: the value itself where it has no parts, or one of
@@ -138,28 +123,6 @@ impl Checker<'_, '_> {
             }
         }
         false
-    }
-
-    /// Whether the model finds one, too. It does not look into a type that lies in one of the same name, such as a list of
-    /// lists (#876). Or the reason to stop: more ways into the type than the engine follows.
-    fn seems_to_lie_on_the_cpu(&mut self, of: Type) -> Result<bool, &'static str> {
-        let mut todo = VecDeque::from([(of, Vec::new())]);
-        let mut left = MOST_ENTERED;
-        while let Some((of, around)) = todo.pop_front() {
-            left = left.checked_sub(1).ok_or(LARGE)?;
-            let Some(name) = self.types.name(of).filter(|name| !around.contains(name)) else {
-                continue;
-            };
-            let Some(parts) = self.parts_on_a_side(of) else {
-                continue;
-            };
-            if parts.is_empty() {
-                return Ok(true);
-            }
-            let around: Vec<Name> = around.into_iter().chain([name]).collect();
-            todo.extend(parts.into_iter().map(|of| (of, around.clone())));
-        }
-        Ok(false)
     }
 
     /// The types of the parts of such a value; none where nothing of it lies on the CPU for sure.
@@ -208,17 +171,13 @@ impl Checker<'_, '_> {
 
     /// Whether the call or the bare name here computes the body of one of these operators, itself or through others: of a
     /// method that of the instance which the type takes there (IFACE-11), and where the library mixes those of `Lerp`
-    /// (IFACE-28). Or the reason to stop: more ways than the engine follows, or one on which the model takes another
-    /// instance too (#784).
+    /// (IFACE-28). Or the reason to stop: more ways than the engine follows.
     fn leads_to_one(&self, node: usize, wanted: &[usize]) -> Result<bool, &'static str> {
         let scoped = self.scoped;
         // Each operator with those on the way to it and with the calls that give its types, from the inside out.
         let mut todo = VecDeque::from([(node, Vec::new(), Vec::new())]);
         let mut met: HashSet<(usize, Vec<usize>)> = HashSet::new();
         while let Some((node, way, calls)) = todo.pop_front() {
-            if self.ways.leads_elsewhere(node) {
-                return Err(FAULT);
-            }
             for form in self.ways.leads_from(scoped, node, &calls) {
                 if wanted.contains(&form) {
                     return Ok(true);

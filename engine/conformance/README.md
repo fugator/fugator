@@ -83,8 +83,8 @@ That a program has holes and that a `match` lacks cases is no finding (HOLE-02),
 itself: for each program of the sources `kept`, `examples`, `small`, `korpus` and `damaged` in which a `_`, a `match` or an
 `xfade` stands, `model.py` asks what `check` lists there (`unfinished_text`), and the engine must list the same, with the
 same lines, the same types and the same cases. Each entry of the list stands for a tick whose value is its text;
-`src/unfinished.rs` writes what the engine says in the words of the model. The model does not say of what part of a
-declaration a hole stands, such as behind `:port`, and takes any type for it (#876): there only the line is compared.
+`src/unfinished.rs` writes what the engine says in the words of the model. Of a hole in a part of a declaration such as
+behind `:port` the model says that it does not know the type, and so does the engine.
 
 To hunt with other copies, and more of them:
 

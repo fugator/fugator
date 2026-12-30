@@ -176,6 +176,44 @@ Unter einem anderen Namen kann der Operator dasselbe:
   (try (g 1) :else 0))
 ```
 
+Welchen Operator der Name nennt, den zwei definieren, zeigt erst die Reparatur ([[TYPE-33]]), und ebenso, was der Port einer Island ist, deren Name zweimal dasteht oder deren Kopf falsch ist. Der Wert kann dann fehlen:
+
+```fuga finding=E-NAME-02@2
+(defop f [] -> Int 1)
+(defop f [] -> Int 2)
+(catch (f))
+```
+
+```fuga finding=E-NAME-02@2
+(defisland a :tick 60 :out [(n Int :init 0)] (send 1 -> n))
+(defisland a :tick 60 :out [(n Int :init 0)] (send 2 -> n))
+(try (port a n) :else 0)
+```
+
+```fuga finding=E-FORM-03@1
+(defisland a :tick x :out [(n Int :init 0)] (send 1 -> n))
+(try (port a n) :else 0)
+```
+
+```fuga finding=E-PORT-03@1
+(try (port main q) :else 0)
+```
+
+Ist die Island in Ordnung, hat ihr Port immer einen Wert, und in diesem `try` kann nichts scheitern:
+
+```fuga finding=W-HINWEIS-31@2 value=1
+(defisland a :tick 60 :out [(n Int :init 0)] (send 1 -> n))
+(try (port a n :init 1) :else 0)
+```
+
+Einen Wert, den ein `let` an denselben Namen bindet, betrifft die doppelte Definition nicht:
+
+```fuga finding=E-NAME-02@2,W-HINWEIS-31@3
+(defop f [] -> Int 1)
+(defop f [] -> Int 2)
+(let [f 3] (try (+ f 1) :else 0))
+```
+
 ## Modell
 
 ```python
@@ -216,10 +254,10 @@ def may_lack(e, facts):
     """Is there something in this expression, or behind a name in it, whose value can lack?"""
     lacking = [n.path for n in facts.notes.get('forms', []) if n.items[0].text == 'raise' or n.items[0].text.endswith('!')
                or any(text_of(a) in SEEN_LATE and not is_keyword(b) for a, b in zip(n.items, n.items[1:]))]
-    lacking += [n.path for n in facts.notes.get('holes', []) + loose_sizes(facts)] + [*facts.notes.get('missing-cases', {}), *facts.notes.get('apart', {})]
+    lacking += [n.path for n in facts.notes.get('holes', []) + loose_sizes(facts) + loose_uses(facts) + loose_ports(facts)] + [*facts.notes.get('missing-cases', {}), *facts.notes.get('apart', {})]
     lacking += [n.path for n in facts.notes.get('native-codes', []) if ':total' not in map(text_of, n.items)]    # NATIVE-29
     uses = facts.uses + mixes(facts)
-    leads, first = [(u, p) for u in uses for p in computed_at(u, facts)], first_values(facts)
+    leads, first = [(u, p) for u in uses for group in computed_at(u, facts) for parts in group for p in parts], first_values(facts)
     parts = [e.path]
     for p in parts:                                       # it grows
         here = lambda q: lies_in(q, p) and (p == e.path or not caught(q, p, facts))

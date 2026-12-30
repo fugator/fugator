@@ -6,7 +6,7 @@ use egui::Context;
 use fugator_window::areas::Areas;
 use fugator_window::kept::{Kept, on_this_computer};
 
-const MOVED: &str = "(above 0.6 (tabs 1 picture) 0.4 (tabs 1 controls graph text))";
+const MOVED: &str = "(above 0.6 (tabs 1 picture mapping) 0.4 (tabs 1 controls graph text log))";
 
 fn folder(name: &str) -> PathBuf {
     let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
@@ -29,6 +29,22 @@ fn the_next_window_finds_the_areas() {
     assert_eq!(next.areas().text().as_deref(), Some(MOVED));
     next.keep(&Areas::default(), &context);
     assert!(!file.exists());
+}
+
+/// A window before this one had no mapping: that comes under a tab behind the picture, wherever one has put this.
+#[test]
+fn the_mapping_comes_behind_the_picture() {
+    let before = MOVED.replace(" mapping", "");
+    let areas = Areas::read(&before).unwrap();
+    assert_eq!(areas.text().as_deref(), Some(MOVED));
+}
+
+/// A window before this one had no log. It lies behind the Controls then, and all else where it was.
+#[test]
+fn the_log_comes_behind_the_controls() {
+    let before = MOVED.replace(" log", "");
+    let read = Areas::read(&before).unwrap().text();
+    assert_eq!(read.as_deref(), Some(MOVED));
 }
 
 /// A file that nobody can read, and a computer without a place for it, give the areas as at first.

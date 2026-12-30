@@ -257,6 +257,11 @@ pub(super) fn of_what_is_held() -> Ink {
     Ink::line(CHOSEN, 1.6, None)
 }
 
+/// The line at a time at which something else stands, too.
+pub(super) fn of_what_it_meets() -> Ink {
+    Ink::line(CHOSEN, 4.0, None)
+}
+
 /// The ground alone, so that a word can be read where others stand.
 pub(super) fn of_the_ground() -> Ink {
     Ink::fill(GROUND)

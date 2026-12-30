@@ -12,7 +12,7 @@ decisions:
 
 S18 des Pakets ([[ADR-0134]], Karte 6). Ein Schritt hat einen Anfang und ein Ende, wie ein Element, das verschwindet und wiederkommt ([[EACH-16]]). Jeder Blitz klingt von vorn aus:
 
-```fuga clean value=1.0,0.800000011920929,0.64000004529953,0.0,0.0,0.0,1.0,0.800000011920929,0.64000004529953,0.0
+```fuga finding=W-HINWEIS-39@2 value=1.0,0.800000011920929,0.64000004529953,0.0,0.0,0.0,1.0,0.800000011920929,0.64000004529953,0.0
 (defop ausklang [] -> Float
   (let [h (* 0.8 (prev h 1.25))] h))
 (sequence

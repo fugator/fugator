@@ -123,7 +123,7 @@ Haben beide keinen, ist es der Fehler des Startwerts, der im Text zuerst steht (
 
 Ein Nachbild wird kleiner und leuchtet weiter nach. Die Größe steht hier an einem Namen, wie bei einem Startwert, den mehrere brauchen:
 
-```fuga clean value=2x1[1.0;1.0],2x1[1.5;1.5],1x1[1.75] size=2x1
+```fuga finding=W-HINWEIS-39@2,W-HINWEIS-39@6 value=2x1[1.0;1.0],2x1[1.5;1.5],1x1[1.75] size=2x1
 (let [leer (fill (rel 1.0) 0.0)
       s (+ (* 0.5 (prev s leer)) (fill (size-of leer) 1.0))]
   s)
@@ -316,7 +316,7 @@ Und hier fehlt im zweiten Tick das Element 1 und kommt im dritten als neues wied
 
 Nimmt der nächste Swap die Größe zurück, wird wieder umgerechnet, auch wenn er schon einen Tick später kommt:
 
-```fuga clean value=2x1[1.0;1.0],2x1[1.5;1.5],1x1[1.75],2x1[1.875;1.875] size=2x1
+```fuga finding=W-HINWEIS-39@2,W-HINWEIS-39@6,W-HINWEIS-39@10 value=2x1[1.0;1.0],2x1[1.5;1.5],1x1[1.75],2x1[1.875;1.875] size=2x1
 (let [leer (fill (rel 1.0) 0.0)
       s (+ (* 0.5 (prev s leer)) (fill (size-of leer) 1.0))]
   s)

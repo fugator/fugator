@@ -5,7 +5,7 @@ title: "tick-dt im ersten Tick"
 status: decided
 decisions:
   - "[[ADR-0056]]"
-implementation: "`period` in [[ISLAND-27]]: im ersten Tick die Zeit bis zum zweiten; den Bildtakt rechnet das Modell mit festem Takt 60 ([[ISLAND-23]])"
+implementation: "`period` in [[ISLAND-27]]: im ersten Tick die Periode, die dann gilt; im Bildtakt die des Bildschirms ([[LAG-21]]), ohne einen 1/60 ([[ISLAND-23]])"
 ---
 # ISLAND-29 `tick-dt` im ersten Tick
 

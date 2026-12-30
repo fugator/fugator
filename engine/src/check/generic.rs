@@ -145,7 +145,6 @@ impl Checker<'_, '_> {
                 self.types.unify(of, error);
             }
         }
-        self.run_waiting();
     }
 
     /// `(Ok v)` and `(Err e)`: what the other case holds, something else says (FAIL-27).

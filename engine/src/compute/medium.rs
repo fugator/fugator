@@ -82,7 +82,7 @@ pub(super) fn of_the_film(
     }
 }
 
-fn duration(content: Option<&Arc<Medium>>) -> i64 {
+pub(super) fn duration(content: Option<&Arc<Medium>>) -> i64 {
     content.map_or(0, |content| content.duration())
 }
 
@@ -136,6 +136,11 @@ impl<'t> Walk<'t, '_, '_> {
         self.turn.samples.then(|| stereo(active, silent))
     }
 
+    /// Whether this source begins again at its end.
+    pub(super) fn loops(&self, of: usize) -> bool {
+        self.scoped.outside.sources.devices[of].says(self.tree, ":loop", "true")
+    }
+
     /// The sample at this time since the beginning of a source that has this content, for an island on the sample clock
     /// (FILE-07). To the model that is always silent, and so it is wherever nobody has the file.
     pub(super) fn sample(&self, of: usize, content: Option<&Arc<Medium>>, time: i128) -> [f32; 2] {
@@ -184,7 +189,7 @@ impl<'t> Walk<'t, '_, '_> {
         let loops = declared.says(self.tree, ":loop", "true");
         let content = match active.contains(&true) {
             true => self.content_of(of),
-            false => self.turn.content(self.scoped, of),
+            false => self.turn.reads_content(self.scoped, of),
         };
         let content = content.as_ref();
         let lanes = active.len();
@@ -238,7 +243,7 @@ impl<'t> Walk<'t, '_, '_> {
 
     /// What stands in the file of this source. Where nothing does yet, someone is to open it.
     pub(super) fn content_of(&self, of: usize) -> Option<Arc<Medium>> {
-        let content = self.turn.content(self.scoped, of);
+        let content = self.turn.reads_content(self.scoped, of);
         if content.is_none() {
             self.turn.post.asked.borrow_mut().insert(of);
         }
@@ -392,13 +397,13 @@ impl<'t> Walk<'t, '_, '_> {
         })
     }
 
-    /// The size of reference (FILE-26).
+    /// The size of reference (FILE-26); one texel where there is none, for a picture that is not there and would have its own
+    /// (MEDIA-08).
     pub(super) fn size_of_reference(&self) -> Result<[u32; 2], &'static str> {
         match self.scoped.size {
             Size::Of(width, height) => Ok([width, height]),
             Size::Unknown => Err(OUTPUT_SIZE),
-            // The model gives a value on the GPU there, or fails.
-            Size::Without => Err(FAULT),
+            Size::Without => Ok([1, 1]),
         }
     }
 
@@ -495,12 +500,15 @@ impl Builder<'_, '_, '_, '_> {
     pub(super) fn looked_at(&mut self, (body, node): At) -> Result<Held, &'static str> {
         let reads = self.walk.look(node);
         let walk = self.walk;
+        if self.fed.is_some() {
+            return self.looked_at_in_a_sample((body, node), reads);
+        }
         // It counts the time since an event, and so has state.
         if reads.on.is_some() || matches!(reads.look, Look::Audio | Look::File) {
             return Err(NO_KERNEL);
         }
         let of = reads.of.expect("the checker saw the source");
-        let content = walk.turn.content(walk.scoped, of);
+        let content = walk.turn.reads_content(walk.scoped, of);
         if content.is_none() {
             walk.turn.post.asked.borrow_mut().insert(of);
         }

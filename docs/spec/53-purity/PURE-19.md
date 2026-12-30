@@ -18,7 +18,7 @@ Der zweite Punkt der Liste zu P1 ([[ADR-0042]]): ein Code für die Stelle, gleic
 
 F56 aus der Probe ohne seine Kopfzeilen: Der Satz verlangt E-REIN-06 in Zeile 3.
 
-```fuga finding=E-REIN-06@3 size=2x1
+```fuga finding=E-REIN-06@3,W-HINWEIS-39@3 size=2x1
 (defop traege [(x Float)] -> Float
   :pure
   (let [y (+ (* (prev y 0.0) 0.9) (* x 0.1))]
@@ -29,7 +29,7 @@ F56 aus der Probe ohne seine Kopfzeilen: Der Satz verlangt E-REIN-06 in Zeile 3.
 
 Mit dem Aufruf auf oberster Ebene statt in `output` ist es ein Urteil:
 
-```fuga finding=E-REIN-06@3
+```fuga finding=E-REIN-06@3,W-HINWEIS-39@3
 (defop traege [(x Float)] -> Float
   :pure
   (let [y (+ (* (prev y 0.0) 0.9) (* x 0.1))]

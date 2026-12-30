@@ -392,10 +392,21 @@ pub(super) enum Later<'a> {
         limited: Limited,
         out: Type,
     },
-    /// What uses the answer of this step, at the end of the round (STEP-57).
+    /// What uses the answer of this step, at the end of the round (STEP-57); and what it waits for, where that is the
+    /// answer, too.
     Answered {
         step: usize,
         out: Type,
+        waited: Option<Type>,
+    },
+    /// This sequence gives values, and it may end (STEP-20): at the end of the round, and once their type is known.
+    MayEnd {
+        of: Type,
+        node: usize,
+    },
+    Ends {
+        of: Type,
+        node: usize,
     },
     /// A step gives nothing that somebody takes (STEP-40).
     Unheard {
@@ -448,10 +459,13 @@ pub(super) struct Trial {
     heard: usize,
     computed: usize,
     interfaces_met: usize,
+    asked: usize,
     found: BTreeSet<(u32, &'static str)>,
     found_in: HashMap<(u32, &'static str), Option<usize>>,
     open: Option<&'static str>,
     place: Option<(&'static str, usize)>,
+    placeless: Option<&'static str>,
+    stops: usize,
 }
 
 /// What a trial found, each with the form in which it did.
@@ -489,6 +503,7 @@ impl Later<'_> {
                 | Later::Texel { .. }
                 | Later::TexelOf { .. }
                 | Later::Answer { .. }
+                | Later::Ends { .. }
                 | Later::Unheard { .. }
                 | Later::Vertex { .. }
                 | Later::Instance { .. }
@@ -557,6 +572,7 @@ impl<'a> Checker<'_, 'a> {
             | Later::Texel { of, .. }
             | Later::TexelOf { got: of, .. }
             | Later::Answer { of, .. }
+            | Later::Ends { of, .. }
             | Later::Unheard { got: of, .. }
             | Later::Vertex { of, .. }
             | Later::Instance { got: of, .. }
@@ -658,6 +674,7 @@ impl<'a> Checker<'_, 'a> {
             Later::Cell { .. }
             | Later::NamedInTheEnd { .. }
             | Later::Answered { .. }
+            | Later::MayEnd { .. }
             | Later::Listed(..)
             | Later::GivenUp(_)
             | Later::AsTheName { .. }
@@ -674,6 +691,14 @@ impl<'a> Checker<'_, 'a> {
 
     /// A check runs now where the types that it needs are known, else once they are.
     pub(super) fn soon(&mut self, check: Later<'a>) {
+        if let Later::Needs {
+            interface,
+            of,
+            node,
+        } = check
+        {
+            self.asked.push((node, interface, of));
+        }
         let waits = self.waits_for(&check);
         if waits.is_empty() {
             self.run(check);
@@ -767,10 +792,13 @@ impl<'a> Checker<'_, 'a> {
             heard: self.heard.len(),
             computed: self.computed.len(),
             interfaces_met: self.interfaces_met.len(),
+            asked: self.asked.len(),
             found: std::mem::take(&mut self.found),
             found_in: std::mem::take(&mut self.found_in),
             open: self.open,
             place: self.place,
+            placeless: self.placeless,
+            stops: self.stops.len(),
         }
     }
 
@@ -863,6 +891,7 @@ impl<'a> Checker<'_, 'a> {
         self.heard.truncate(trial.heard);
         self.computed.truncate(trial.computed);
         self.interfaces_met.truncate(trial.interfaces_met);
+        self.asked.truncate(trial.asked);
         for node in tried.mixed {
             self.mixed.remove(&node);
         }
@@ -876,6 +905,8 @@ impl<'a> Checker<'_, 'a> {
             self.lacking.remove(&form);
         }
         (self.open, self.place) = (trial.open, trial.place);
+        self.placeless = trial.placeless;
+        self.stops.truncate(trial.stops);
         let found = std::mem::replace(&mut self.found, trial.found);
         let found_in = std::mem::replace(&mut self.found_in, trial.found_in);
         let found = found.into_iter();
@@ -894,7 +925,13 @@ impl<'a> Checker<'_, 'a> {
     /// Runs the checks that wait until none of them gets further: over and over from the first to the
     /// last, those too that came meanwhile.
     pub(super) fn run_waiting(&mut self) {
+        self.run_waiting_in(None);
+    }
+
+    /// The same, but only for the checks that this place waits for, or something in it.
+    pub(super) fn run_waiting_in(&mut self, whole: Option<usize>) {
         let here = self.here;
+        let mut elsewhere = Vec::new();
         let mut from = i64::MIN;
         loop {
             self.note_changes();
@@ -906,6 +943,13 @@ impl<'a> Checker<'_, 'a> {
                 continue;
             };
             self.waiting.changed.remove(&number);
+            if let (Some(whole), Some((_, place))) = (whole, self.waiting.checks.get(&number))
+                && !place.is_some_and(|place| self.lies_in(place, whole))
+            {
+                elsewhere.push(number);
+                from = number + 1;
+                continue;
+            }
             if let Some(tried) = &mut self.waiting.tried {
                 tried.looked_at.push(number);
             }
@@ -926,6 +970,7 @@ impl<'a> Checker<'_, 'a> {
                 self.wait(number, waits);
             }
         }
+        self.waiting.changed.extend(elsewhere);
         self.here = here;
     }
 
@@ -1134,7 +1179,9 @@ impl<'a> Checker<'_, 'a> {
                 limited,
                 out,
             } => self.answer(of, until, limited, out),
-            Later::Answered { step, out } => self.is_answered(step, out),
+            Later::Answered { step, out, waited } => self.is_answered(step, out, waited),
+            Later::MayEnd { of, node } => self.soon(Later::Ends { of, node }),
+            Later::Ends { of, node } => self.gives_values_and_ends(of, node),
             Later::Unheard { got, node } => {
                 self.expect(UNIT, got, node, "E-TYP-08");
             }
