@@ -104,7 +104,11 @@ impl Written {
     /// Writes a gesture into the file in which it changes something, and gives what one has back with it. Where that
     /// cannot be, all stays as it is, and the error says why. These files come into the program with it, and then the change
     /// counts in the text that has them.
-    pub fn changes(&mut self, change: &mut Change, files: Option<&[File]>) -> Result<Before, String> {
+    pub fn changes(
+        &mut self,
+        change: &mut Change,
+        files: Option<&[File]>,
+    ) -> Result<Before, String> {
         let project = self.shown.as_ref().ok_or("there is no program")?;
         let after = project.after_with(&change.splices, files);
         let after = after.ok_or("this would change several files at once")?;

@@ -61,8 +61,11 @@ pub struct After {
     pub splices: Vec<Splice>,
     /// Where each file stood in what is written behind the gesture alone, and where it begins now, if more has changed: a
     /// `use` can bring other files and another order.
-    pub moved: Vec<(Range<usize>, usize)>,
+    pub moved: Goes,
 }
+
+/// Pieces of a text, each with the place where it begins in another one.
+pub type Goes = Vec<(Range<usize>, usize)>;
 
 /// What reads the pictures, films, sounds and fonts of a project.
 #[derive(Clone, Debug)]
@@ -311,7 +314,7 @@ impl Project {
 
     /// The project with these modules beside its own, all in the order in which the `use`s reach them, and where each of its
     /// own stood in what is [written](Project::written) and where it stands then. None where they do not go together.
-    fn with(&self, more: &[File]) -> Option<(Project, Vec<(Range<usize>, usize)>)> {
+    fn with(&self, more: &[File]) -> Option<(Project, Goes)> {
         let others = self.files().skip(1).chain(more).cloned().collect();
         let all = Project::new(self.program().clone(), others).ok()?;
         let all = self.of(all.files().cloned())?;
