@@ -1,0 +1,18 @@
+; Zeigt fx.warp: ein Karo, durch jede Verzerrung nacheinander geschickt
+(use fx.warp fx.pattern)
+(Control wellen     :default 0.5 :range [0.0 3.0] :slew 0.2)
+(Control wirbel     :default 0.2 :range [-1.0 1.0] :slew 0.2)
+(Control schmelzen  :default 0.2 :range [0.0 1.0] :slew 0.2)
+(Control zoom       :default 1.3 :range [0.2 4.0] :slew 0.2)
+(Control stuecke    :default 0 :range [0 12])
+(Control spiegel    :default 0 :range [0 1])
+(Control punkte     :default 0 :range [0 160])
+
+(let [bild (|> (checker (rgb 0.02 0.03 0.1) (rgb 1.0 0.6 0.2) 8.0)
+               (move :zoom (control zoom) :turn 0.03)
+               (ripple (control wellen))
+               (swirl (control wirbel))
+               (melt (control schmelzen)))
+      teil (if (> (control stuecke) 0) (kaleidoscope bild (control stuecke)) bild)
+      ganz (if (= (control spiegel) 1) (mirror teil) teil)]
+  (if (> (control punkte) 0) (mosaic ganz (control punkte)) ganz))

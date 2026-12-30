@@ -10,6 +10,7 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
+use super::beside::Brings;
 use super::{Item, Offer, Spot, library};
 use crate::check::TypeAt;
 use crate::edit::{Change, Refusal};
@@ -107,12 +108,14 @@ fn written(of: Expected) -> Option<String> {
     }
 }
 
-/// The nodes that fit there, in the order of the list. `put` writes a node there whose hole of this number gets the wire.
+/// The nodes that fit there, in the order of the list: the own ones of the program, those of modules beside it, and those
+/// of the library. `put` writes a node there whose hole of this number gets the wire.
 pub(super) fn fitting(
     program: &Program<'_>,
     mut own: Vec<Item>,
+    beside: Vec<Item>,
     spot: Spot,
-    put: impl Fn(&str, Option<usize>) -> Result<Change, Refusal> + Sync,
+    put: impl Fn(&str, Option<usize>, Option<&Brings>) -> Result<Change, Refusal> + Sync,
     is_wanted: impl Fn() -> bool + Sync,
 ) -> Result<Vec<Offer>, Refusal> {
     let mut name = PROBE.to_string();
@@ -121,11 +124,16 @@ pub(super) fn fitting(
     }
     let size = program.size;
     find_types(&mut own, size, &name, |node| {
-        Some(put(node, None).ok()?.text)
+        Some(put(node, None, None).ok()?.text)
     });
     let of_the_library = library().iter();
     let of_the_library = of_the_library.filter(|of| own.iter().all(|own| own.name != of.name));
-    let items: Vec<Item> = own.iter().chain(of_the_library).cloned().collect();
+    let items: Vec<Item> = own
+        .iter()
+        .chain(&beside)
+        .chain(of_the_library)
+        .cloned()
+        .collect();
     of_these(program, &items, spot, &name, put, is_wanted)
 }
 
@@ -135,7 +143,7 @@ fn of_these(
     items: &[Item],
     spot: Spot,
     name: &str,
-    put: impl Fn(&str, Option<usize>) -> Result<Change, Refusal> + Sync,
+    put: impl Fn(&str, Option<usize>, Option<&Brings>) -> Result<Change, Refusal> + Sync,
     is_wanted: impl Fn() -> bool + Sync,
 ) -> Result<Vec<Offer>, Refusal> {
     let size = program.size;
@@ -150,7 +158,7 @@ fn of_these(
     };
     let before = counted(&before.errors);
     let is_right = |offer: &Offer| {
-        let change = put(&offer.node, offer.hole).ok()?;
+        let change = put(&offer.node, offer.hole, offer.brings.as_deref()).ok()?;
         let text = &change.text;
         let then = judged(&Program { text, size })?;
         let in_it = InIt::of(offer, &change, &then.expressions);
@@ -188,11 +196,11 @@ impl Place {
         program: &Program<'_>,
         spot: Spot,
         name: &str,
-        put: impl Fn(&str, Option<usize>) -> Result<Change, Refusal>,
+        put: impl Fn(&str, Option<usize>, Option<&Brings>) -> Result<Change, Refusal>,
     ) -> Result<Place, Refusal> {
         if matches!(spot, Spot::Free(_)) {
             // In some regions no node can stand, whatever it is.
-            put("(let [] _)", None)?;
+            put("(let [] _)", None, None)?;
             return Ok(Place {
                 has_a_wire: false,
                 gives_way: true,
@@ -203,7 +211,7 @@ impl Place {
         }
         let front = format!("(let [{name} ");
         let back = format!("] \"{name}\")");
-        let text = put(&format!("{front}_{back}"), Some(0))?.text;
+        let text = put(&format!("{front}_{back}"), Some(0), None)?.text;
         let begin = text.find(&front).ok_or(Refusal::Place)? + front.len();
         let end = begin + text[begin..].find(&back).ok_or(Refusal::Place)?;
         // Behind a comment stands a line break.
@@ -601,7 +609,9 @@ mod tests {
                     of.more.iter_mut().for_each(|more| more.0.of = None);
                 };
                 items.iter_mut().for_each(without);
-                let put = |node: &str, hole: Option<usize>| graph.put(text, spot, node, hole);
+                let put = |node: &str, hole: Option<usize>, _: Option<&super::Brings>| {
+                    graph.put(text, spot, node, hole)
+                };
                 let all = of_these(&program, &items, spot, PROBE, put, || true).unwrap();
                 let names = |of: &[super::Offer]| -> Vec<(String, Option<usize>)> {
                     of.iter().map(|of| (of.name.clone(), of.wire)).collect()

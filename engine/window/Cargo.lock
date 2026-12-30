@@ -914,6 +914,7 @@ dependencies = [
  "rust_h264",
  "skrifa",
  "symphonia",
+ "ufbx",
 ]
 
 [[package]]
@@ -2925,6 +2926,15 @@ name = "tracing-core"
 version = "0.1.37"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "35ce68ad442924d0ecb5b35745e9f6c4acff2825ebb76cfccafacef9eed5315f"
+
+[[package]]
+name = "ufbx"
+version = "0.11.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "57c3d27f38be3c988016adb527b782f326ec92aa528fbc1c730412cf64ea21db"
+dependencies = [
+ "cc",
+]
 
 [[package]]
 name = "unicode-general-category"

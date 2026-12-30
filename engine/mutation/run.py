@@ -27,7 +27,7 @@ import tempfile
 import time
 import tomllib
 
-from together import MEMORY, NOTICED, SLOWER, TIME, Stop, Together
+from together import MEMORY, NOTICED, SLOWER, TIME, Stop, Together, with_docs
 
 HERE = pathlib.Path(__file__).resolve().parent
 ENGINE = HERE.parent
@@ -39,6 +39,7 @@ IN_CODE = re.compile(r'\bmutants\s*::')      # an attribute of cargo-mutants, su
 LEAST = 60                            # seconds the tests of a stage may run in any case: --jobs faults run at once
 UNNOTICED = '  UNNOTICED '
 COMPLETE = 'Result: complete'
+BUILDING = 6_000_000_000              # bytes for one build of the engine: two compilers at once, each with more than 2
 
 
 def cargo_mutants(folder, *args, **more):
@@ -72,7 +73,7 @@ def mutants(folder, out, chosen, everything, *args, **variables):
     if done.returncode not in (0, 2, 3):      # 2: some are missed, 3: some ran out of time
         raise Stop(f'cargo mutants ended with {done.returncode}')
     found = {}
-    # In every other case, such as a compiler that was killed, nothing was found out about the fault.
+    # In every other case, such as a Cargo that was killed, nothing was found out about the fault.
     known = {'CaughtMutant', 'MissedMutant', 'Timeout', 'Unviable'}
     for outcome in outcomes(out):
         if outcome['scenario'] == 'Baseline':
@@ -80,6 +81,10 @@ def mutants(folder, out, chosen, everything, *args, **variables):
         fault = outcome['scenario']['Mutant']
         if outcome['summary'] not in known:
             raise Stop(f'cargo mutants says {outcome["summary"]} to {fault["name"]}')
+        # To cargo-mutants a compiler that was killed is one that refused the fault.
+        log = (out / 'mutants.out' / outcome['log_path']).read_text(encoding='utf-8', errors='replace')
+        if outcome['summary'] == 'Unviable' and 'signal: 9, SIGKILL' in log:
+            raise Stop(f'something ended the compiler, perhaps for lack of memory, at {fault["name"]}')
         found[fault['name']] = (fault['package'], outcome['summary'])
     if set(found) != set(chosen):
         raise Stop(f'cargo mutants ran on {len(found)} faults, not on the {len(chosen)} chosen')
@@ -178,16 +183,16 @@ def stages_of(file, out):
 
 
 class Unchanged:
-    """A copy of the engine without a fault, outside the repository, where cargo-mutants puts its copies too."""
+    """A copy of the engine without a fault, outside the repository, in the folder of cargo-mutants' copies."""
 
-    def __init__(self, out, settings):
-        self.folder, self.settings = out / 'unchanged' / 'engine', settings
+    def __init__(self, copies):
+        self.folder = copies / 'engine'
         shutil.copytree(ENGINE, self.folder, ignore=shutil.ignore_patterns('target', '__pycache__'))
 
     def cargo_test(self, stage, *args):
-        tests, answers = stage
+        tests, variables = stage
         return subprocess.run(['cargo', 'test', '--quiet', '--locked', '--workspace', *tests, *args],
-                              cwd=self.folder, env=os.environ | self.settings | answers, stdout=sys.stderr).returncode
+                              cwd=self.folder, env=os.environ | variables, stdout=sys.stderr).returncode
 
     def seconds(self, stage):
         """Builds it anew and runs the tests, which must pass; gives how long they took."""
@@ -202,9 +207,9 @@ class Unchanged:
     def notices(self, stage, out):
         """The comparison must fail at a report that is not the engine's: only so it notices a fault."""
         other = out / 'other.report'
-        tests, answers = stage
-        other.write_text(pathlib.Path(answers['REPORT']).read_text(encoding='utf-8') + '\n', encoding='utf-8')
-        if not self.cargo_test((tests, answers | {'REPORT': str(other)})):
+        tests, variables = stage
+        other.write_text(pathlib.Path(variables['REPORT']).read_text(encoding='utf-8') + '\n', encoding='utf-8')
+        if not self.cargo_test((tests, variables | {'REPORT': str(other)})):
             raise Stop('the comparison passes with another report')
 
 
@@ -242,21 +247,28 @@ def one_by_one(chosen, everything, stages, out, jobs):
     """The same for the others: cargo-mutants builds the engine anew for each."""
     # LTO also joins the parts of one crate anew after every change: most of the computing time of a build.
     settings = {'CARGO_PROFILE_DEV_OPT_LEVEL': '1', 'CARGO_PROFILE_DEV_LTO': 'off', 'CARGO_PROFILE_DEV_DEBUG': '0'}
+    # cargo-mutants puts its copies of the engine there, and all tests of a stage their files.
+    copies = with_docs(out / 'copies')
+    settings['TMPDIR'] = str(copies)
     if shutil.which('prlimit'):
         host = subprocess.run(['rustc', '-vV'], cwd=ENGINE, text=True, stdout=subprocess.PIPE).stdout
         host = re.search(r'^host: (.*)$', host, re.M)[1].upper().replace('-', '_')
         settings[f'CARGO_TARGET_{host}_RUNNER'] = f'prlimit --as={MEMORY}'
-    unchanged = Unchanged(out, settings)
+    # The last stage runs every program for few faults: there a better build costs less than it saves.
+    stages = [(tests, settings | answers | ({'CARGO_PROFILE_DEV_OPT_LEVEL': '3'} if k == len(stages) else {}))
+              for k, (tests, answers) in enumerate(stages, 1)]
+    jobs = min(jobs, max(1, os.sysconf('SC_PAGE_SIZE') * os.sysconf('SC_PHYS_PAGES') // BUILDING))
+    unchanged = Unchanged(copies)
     unchanged.notices(stages[0], out)
     faults = {}
     for stage in stages:
-        tests, answers = stage
+        tests, variables = stage
         limit = max(LEAST, math.ceil(SLOWER * unchanged.seconds(stage)))
         # The tests of the whole workspace, also for a fault in one crate of it: the comparison finds what the
         # engine does wrong. --cargo-arg, not `--`: so it holds for building the tests too, not only for running.
         found = mutants(ENGINE, out / 'engine', chosen, everything, '--workspace', '--test-workspace', 'true',
                         '--baseline', 'skip', '--jobs', str(jobs), '--timeout', str(limit),
-                        *(f'--cargo-arg={test}' for test in tests), **settings, **answers)
+                        *(f'--cargo-arg={test}' for test in tests), **variables)
         # Only the second stage builds everything, the program `fugator` too: a fault can turn out there as one that
         # cannot be built. What it could build, the third must build as well.
         if stage is stages[-1] and any(summary == 'Unviable' for _, summary in found.values()):

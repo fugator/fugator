@@ -71,7 +71,8 @@ out, as the model writes such a number out.
 That a voice waits, goes on or jumps in a tick, and where in its sound (FILE-08 to FILE-12, FILE-96), no value of a
 program shows. So the source `voices` compares it by itself: `voices.py` draws ninety programs with several voices whose
 times go on, stand still and jump, and which come and go; thirty of them take sounds from a `Timeline`, whose clips each
-give a voice of their own (LINE-36). Most of them another version replaces while they play, also one that has other files
+give a voice of their own (LINE-36). In sixty more each element of a list has its sound, often from a function that stands
+outside of the list. Most of all these programs another version replaces while they play, also one that has other files
 under the same names (MEDIA-01, MEDIA-02) or other clips, and lines of the script say that pictures of a film and of a
 folder were not there in time (MEDIA-05). `model.py` asks `voices_played` for each tick, and beside the voices for the
 value of `main`; the engine plays the same program while the lines of its script come in. What is heard of it, no one
@@ -83,8 +84,8 @@ That a program has holes and that a `match` lacks cases is no finding (HOLE-02),
 itself: for each program of the sources `kept`, `examples`, `small`, `korpus` and `damaged` in which a `_`, a `match` or an
 `xfade` stands, `model.py` asks what `check` lists there (`unfinished_text`), and the engine must list the same, with the
 same lines, the same types and the same cases. Each entry of the list stands for a tick whose value is its text;
-`src/unfinished.rs` writes what the engine says in the words of the model. The model does not say of what part of a
-declaration a hole stands, such as behind `:port`, and takes any type for it (#876): there only the line is compared.
+`src/unfinished.rs` writes what the engine says in the words of the model. Of a hole in a part of a declaration such as
+behind `:port` the model says that it does not know the type, and so does the engine.
 
 To hunt with other copies, and more of them:
 

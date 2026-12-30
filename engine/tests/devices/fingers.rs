@@ -1,6 +1,5 @@
 //! `Touch`: the fingers on the picture of a window come in (DEVICE-32, DEVICE-33, DEVICE-42).
 
-use fugator::play::script_line;
 use fugator::touch::{Place, TouchScreen, Touched};
 
 use super::*;
@@ -70,11 +69,7 @@ fn delivers<'t>(told: &'t [Told], output: &str) -> Vec<&'t str> {
 
 /// ZS-10: the recording gives the same evening.
 fn is_as_recorded(text: &str, told: &[Told], ticks: usize) {
-    let lines = told.iter().filter_map(|of| match of {
-        Told::Heard { at, line, .. } => Some(script_line(*at, line)? + "\n"),
-        _ => None,
-    });
-    let recorded = project(&format!("{text}\n{}", lines.collect::<String>()));
+    let recorded = project(&format!("{text}\n{}", script_of(told)));
     let rehearsal = Rehearsal {
         ticks,
         size: Size::Unknown,
@@ -116,7 +111,7 @@ fn a_finger_is_where_it_lies() {
     is_as_recorded(&text, &told, 12);
 }
 
-/// DEVICE-33: with an `:output` only the fingers on its picture count, however its name is written.
+/// DEVICE-33: with an `:output` only the fingers on its picture count.
 #[test]
 fn only_what_touches_the_output_counts() {
     let on = |finger, output: &str| Touched::Down {
@@ -128,7 +123,8 @@ fn only_what_touches_the_output_counts() {
         },
     };
     let count = |option: &str| {
-        let text = format!("(Touch t {option})\n{COUNTS}");
+        let walls = "(Venue v (Output wand :display 1) (Output boden :display 2) (Output decke :display 3))";
+        let text = format!("{walls}\n(Touch t {option})\n{COUNTS}");
         let all = vec![
             (2, on(1, "wand")),
             (2, on(2, "boden")),
@@ -140,7 +136,6 @@ fn only_what_touches_the_output_counts() {
     };
     assert_eq!(count(""), [2, 2]);
     assert_eq!(count(":output wand"), [1, 1]);
-    assert_eq!(count(":output \"wand\""), [1, 1]);
     assert_eq!(count(":output decke"), [0, 0]);
 }
 

@@ -47,3 +47,20 @@ Ohne Record hat auch das Ganze keinen Typ ([[TYPE-30]]), und als Anweisung vor d
 (do (with 1 :x 2.0)
     1)
 ```
+
+Das Texel eines Rasters, das eine Schleife weiterreicht, ist ein Record, auch wenn der Prüfer das erst nach der Schleife weiß:
+
+```fuga clean value=gpu[8.0]
+(defrecord A (x Float))
+(let [s (generate (pixels 2 2) (fn [p] (A :x 1.0)))
+      t (iterate s 2 (fn [t k] (generate (pixels 2 2) (fn [p] (with (texel t p.px) :x 2.0)))))]
+  (sum t.x))
+```
+
+Sind die Texel Zahlen, bleibt es der Fehler:
+
+```fuga finding=E-TYP-09@2
+(let [s (generate (pixels 2 2) (fn [p] 1.0))
+      t (iterate s 2 (fn [t k] (generate (pixels 2 2) (fn [p] (with (texel t p.px) :x 2.0)))))]
+  (sum t))
+```

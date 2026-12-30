@@ -586,6 +586,56 @@ Eine Zahl, an deren Typ das Loch nichts ändern kann, bleibt, was sie ohne es w�
   (f 1)))
 ```
 
+Was ein Aufruf gibt, sagt auch nicht, was er nimmt. Das Loch hat hier den Typ dessen, was `size-of` oder `or-else` gibt, und eine Zahl nimmt keines von beiden ([[RASTER-86]], [[FAIL-31]]):
+
+```fuga finding=E-TYP-09@2 unfinished=1
+(readback _
+  (size-of 1))
+```
+
+```fuga finding=E-TYP-09@2 unfinished=1
+(if true _
+  (size-of 1))
+```
+
+```fuga finding=E-TYP-09@2 unfinished=1
+(readback _
+  (or-else 1 2))
+```
+
+Hier kann das Loch nur sagen, welchen Typ das zweite `y` hat, nicht den des ersten ([[LET-06]]):
+
+```fuga finding=E-TYP-01@1,E-TYP-09@1 unfinished=2
+(size-of (fn [y] (fn [y]
+  _)))
+```
+
+Auch dass nichts festlegt, was `min-of` hier nimmt ([[TYPE-29]]), bleibt falsch, und dass `mean` ([[RASTER-54]]) mit `Bool` rechnen soll:
+
+```fuga finding=E-TYP-01@1 unfinished=2
+(min-of (raise "x") :else
+  _)
+```
+
+```fuga finding=E-TYP-07@1 unfinished=2
+(mean (not (raise "x")) :else
+  _)
+```
+
+Erst wenn feststeht, was das erste Argument von `or-else` ist, sagt das zweite etwas. Hier legt es nichts fest, also ist die Zahl ein `Int` ([[NUM-08]]), wo immer das Loch steht:
+
+```fuga finding=E-TYP-01@1,E-TYP-09@3 unfinished=2
+(+ (or-else (raise "x")
+     _)
+   3000000000)
+```
+
+```fuga finding=E-TYP-01@2,E-TYP-09@3 unfinished=1
+(readback _
+  (or-else (raise "x")
+    3000000000))
+```
+
 Den Typ einer Zelle legt ihr Startwert allein fest ([[PREV-07]]), auch wenn das `prev` über einem Loch steht. Ist der Startwert selbst eines, sagt es der Ausdruck dort:
 
 ```fuga finding=E-TYP-09@3 unfinished=2
@@ -1013,6 +1063,14 @@ Eine Zahl ist auch ein neuer Record nicht:
   (pair a.farbe (mod a 2)))
 ```
 
+Ebenso ist ein Eckpunkt nie die Zahl, die `range` braucht, auch keiner von einem neuen Typ:
+
+```fuga finding=E-ZEICHNEN-01@2 unfinished=1
+(let [v _
+      c (curve [v])]
+  (range v))
+```
+
 Eine Liste hat keine Instanz von `Lerp`, was auch immer in ihr liegt. Auch hier steht nur ein Befund, denn mit `[(vec2 1.0 2.0)]` für `a` wäre die Kurve richtig:
 
 ```fuga finding=E-TYP-12@3 unfinished=1
@@ -1050,6 +1108,62 @@ Welchen Typ das Feld hat, ist dann offen, aber es ist einer:
 (let [p _
       ps [p (Punkt :x 1.0)]]
   (not p.x))
+```
+
+Was die Felder eines Parameters sind, sagt niemand, solange niemand den `fn` ruft, ob ein Loch darin steht oder nicht:
+
+```fuga clean value=3 unfinished=1
+(let [f (fn [p] (if (= (count p.x) _) (+ p.x 1) 2))] 3)
+```
+
+```fuga clean value=3
+(let [f (fn [p] (if (= (count p.x) 1) (+ p.x 1) 2))] 3)
+```
+
+```fuga finding=E-TYP-09@1 unfinished=1,1
+(let [f (fn [p] (if (= (count p.x) _) (+ p.x 1) 2))] (f _))
+```
+
+Ebenso kann `q` hier noch auf der CPU oder auf der GPU liegen ([[GPU-79]]). Der Körper sagt nur, dass es dort ein `Float` ist, und auch das erst mit der Größe. Eine Sammlung wird aber auf keiner der beiden Seiten daraus:
+
+```fuga clean value=1.0 unfinished=1
+(let [z (fn [q] (let [a (generate _ (fn [p] (if true q p.uv.x)))] q.x))] 1.0)
+```
+
+```fuga clean value=1.0
+(let [z (fn [q] (let [a (generate (pixels 2 2) (fn [p] (if true q p.uv.x)))] q.x))] 1.0)
+```
+
+```fuga finding=E-TYP-07@1 unfinished=1
+(let [z (fn [q] (let [a (generate _ (fn [p] (if true q p.uv.x)))] (fold 0 q (fn [a x] a))))] 1.0)
+```
+
+Ein `Float` auf der GPU passt, ein `Int` nicht:
+
+```fuga clean value=1.0 unfinished=2
+(defop w [(g (GpuValue Float))] -> Int 1)
+(let [z (fn [q] (let [a (generate _ (fn [p] (if true q p.uv.x)))] (w q)))] 1.0)
+```
+
+```fuga finding=E-TYP-09@2 unfinished=2
+(defop w [(g (GpuValue Int))] -> Int 1)
+(let [z (fn [q] (let [a (generate _ (fn [p] (if true q p.uv.x)))] (w q)))] 1.0)
+```
+
+Ruft jemand den `fn`, ist `q` das, was der Aufruf gibt, und ein `Float` hat kein Feld:
+
+```fuga finding=E-TYP-11@1 unfinished=1,1
+(let [z (fn [q] (let [a (generate _ (fn [p] (if true q p.uv.x)))] q.x))] (z _))
+```
+
+`count` gibt eine Zahl, auf der CPU oder auf der GPU, und nie ein Bild:
+
+```fuga finding=E-TYP-09@1 unfinished=1
+(texel (count _) (ivec2 0 0))
+```
+
+```fuga finding=E-TYP-09@1 unfinished=1
+(let [n (count _)] (texel n (ivec2 0 0)))
 ```
 
 Was an einer Stelle herauskommt, die der Prüfer nicht kennt, gilt ihm wie ein Loch ([[FIND-03]], [[FIND-12]]):

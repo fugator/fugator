@@ -49,20 +49,23 @@ pub(crate) fn is_one(tree: &Tree<'_>, top: usize) -> bool {
     tree.head(top) == Some(MOVED)
 }
 
-/// The hint at which a swap stops, where that is clear: the first that names an element by its key, or the only one.
+/// The hint at which a swap stops, where that is clear: the first that names a whole island, or the only one.
 pub(crate) fn at_which_it_stops(tree: &Tree<'_>) -> Option<usize> {
-    let hints: Vec<usize> = (tree.tops().iter().copied())
+    let tops = tree.tops();
+    let hints: Vec<usize> = (tops.iter().copied())
         .filter(|&top| is_one(tree, top))
         .collect();
-    let names_a_key = |place: &usize| {
-        let named = named(tree, *place);
-        let mut segments = named.into_iter().flat_map(|of| of.segments);
-        segments.any(|of| matches!(of, Segment::Key(_)))
+    let is_an_island = |name: &str| {
+        let mut islands = (tops.iter()).filter(|&&top| tree.head(top) == Some("defisland"));
+        name == "main" || islands.any(|&top| tree.name(tree.children(top)[1]) == Some(name))
     };
-    let of_a_key = hints
+    let names_a_whole_one = |&place: &usize| {
+        named(tree, place).is_some_and(|of| of.segments.is_empty() && is_an_island(of.start))
+    };
+    let of_an_island = hints
         .iter()
-        .find(|&&hint| tree.children(hint)[1..].iter().any(names_a_key));
-    match (of_a_key, &hints[..]) {
+        .find(|&&hint| tree.children(hint)[1..].iter().any(names_a_whole_one));
+    match (of_an_island, &hints[..]) {
         (Some(&hint), _) | (None, &[hint]) => Some(hint),
         _ => None,
     }

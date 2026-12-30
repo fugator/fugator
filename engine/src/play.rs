@@ -16,34 +16,38 @@
 //! each that came later, is the rehearsal of the same run; [`swap_line`] writes that line.
 //!
 //! No tick is left out, however late it is: what a program gives never depends on how long the engine
-//! takes. What `:on-overrun` and `:max-catchup` do instead no rule says yet (box `overrun` of
-//! `60-islands`).
+//! takes. What `:on-overrun` and `:max-catchup` do instead (`68-lag`), this does not do yet (#1094), and neither does it take
+//! a line that says something of the computer.
 
 use std::collections::BTreeMap;
 use std::ops::ControlFlow;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::behind::Behind;
 use crate::bytes::ENGINE;
 use crate::civil::{Setting, WallClock};
 use crate::content::reading::{Fails, value_in_file};
+use crate::cost::Gathered;
 use crate::desk;
 use crate::device::PICTURE;
 use crate::dmx::Levels;
 use crate::finite;
+use crate::glance::Looked;
 use crate::island::{Clock, SECOND};
 use crate::kept;
-use crate::kernel::{By, Device};
+use crate::kernel::{Blocks, By, Device};
 pub use crate::light::Falls;
 use crate::media::{Played, Samples, Stretch};
 use crate::medium::{Medium, Placed};
 use crate::message::Heard;
 use crate::mode::Mode;
+use crate::module::{Called, Readers};
 use crate::osc::Message;
 use crate::port::Load;
 use crate::read::apart;
 use crate::scope::Declared;
-use crate::session::{Judged, Loaded, Version};
+use crate::session::{After, Judged, Loaded, Version};
 use crate::shelf::Shelf;
 use crate::source::{self, Happens, NO_LINE, Script, Show, Written};
 use crate::typeface::{Face, Faces};
@@ -182,6 +186,28 @@ pub struct Computed {
 pub struct Seen {
     pub states: Vec<Held>,
     pub heads: Vec<Head>,
+    /// How each list of cues stands, in the order of the text.
+    pub cues: Vec<OnCue>,
+    /// What the expressions of the program give, in the order of the text: one before those that stand in it. It is taken
+    /// some ten times a second, and is empty where nobody wants to see it ([`Host::watches`]).
+    pub values: Arc<[Looked]>,
+    /// What they cost, as it was gathered last; none where nobody asks ([`Host::measures`]), and before something is known.
+    pub costs: Option<Arc<Gathered>>,
+}
+
+/// How a list of cues stands (`99-cues`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct OnCue {
+    /// The name of the list.
+    pub list: String,
+    /// The active cue, as it is called; none before the first `Go` (CUE-14). The program need not have it any more
+    /// (CUE-54).
+    pub cue: Option<String>,
+    /// The one that the next `Go` makes active; none where it does nothing (CUE-15, CUE-17, CUE-55).
+    pub next: Option<String>,
+    /// How many seconds of the time behind `:fade` are over since the last `Go`, and how long that is, until it is over
+    /// (CUE-24) or `Panic` lets everything stand (CUE-46).
+    pub on_its_way: Option<[f32; 2]>,
 }
 
 /// Where a `playhead` stands in one of the contexts in which it runs.
@@ -233,6 +259,8 @@ pub struct Snapshot {
     pub text: Arc<str>,
     /// How they stand. Only the engine that has written it can read it.
     pub state: Vec<u8>,
+    /// What each tick of the island `show` since then has said of theirs, in its order ([`Host::notes`]).
+    pub journal: Vec<Vec<u8>>,
 }
 
 impl Snapshot {
@@ -264,8 +292,9 @@ pub trait Host {
     }
 
     /// This `Stored` of the program that begins, or of the version that has taken the place of another one, holds what lay in
-    /// this file.
-    fn finds(&mut self, _stored: &str, _file: &str) {}
+    /// this file. For a program that begins a line of a script says so, so that a rehearsal begins with the same (STORE-34):
+    /// it belongs into the text of the module with this number. There is none for what no line can say.
+    fn finds(&mut self, _stored: &str, _file: &str, _line: Option<(usize, &str)>) {}
 
     /// In this file lies something for a `Stored` of this name, and none of the program that begins reads it: perhaps it has
     /// another name now, and `:was` is missing (STORE-17).
@@ -307,6 +336,15 @@ pub trait Host {
     /// change it, for a large one only now and then, and at the end of the run.
     fn snaps(&mut self, _snapshot: Option<Snapshot>) {}
 
+    /// With this the next start computes once more what the islands have computed in this tick of `show`. It goes behind all
+    /// that was said so since the last snapshot, which is too large to be written down behind each tick.
+    fn notes(&mut self, _tick: Vec<u8>) {}
+
+    /// Now messages go out that no start is to send once more: a host that keeps what the program leaves waits, for as long
+    /// as a tick has time for it, until what it was told last stands where the next start finds it. Where nothing of this run
+    /// does yet, before the first messages, it waits for longer, and the show begins that much later.
+    fn stands(&mut self, _is_the_first_time: bool) {}
+
     /// These files are to stand in the data folder from now on, so that the program finds there what was saved last. It is
     /// said behind the ticks that save something.
     fn keeps(&mut self, _files: Vec<kept::File>) {}
@@ -316,8 +354,13 @@ pub trait Host {
     /// is gone, but for those that the version before had the same: they are as they were.
     fn opens(&mut self, _devices: &[Peripheral]) {}
 
+    /// The names of the outputs for a picture that the program has which begins, or the version that has taken the place of
+    /// another one (DEVICE-72, DEVICE-73).
+    fn shows_at(&mut self, _outputs: &[String]) {}
+
     /// The version that is to come reads the files of these sources or, in the beginning, the program. A source that
-    /// goes on from the version before is none of them.
+    /// goes on from the version before is none of them. In the beginning that can be said for the version that has broken
+    /// off and then for the program: a source that is there only the first time goes on as it was read for that one.
     fn loads(&mut self, _sources: &[Peripheral]) {}
 
     /// What stands in these files: it comes in with the first tick. None while that is still being read, unless the
@@ -334,6 +377,52 @@ pub trait Host {
     /// this line says so (MEDIA-05), and which one stood in its place. It is said once for each picture and each such
     /// `k`, behind those ticks.
     fn lacks(&mut self, _k: u64, _line: &str) {}
+
+    /// How much later than it is to begin (see [`begins_at`]) tick `k` of `show` can begin now, before it is asked for with
+    /// [`Host::comes_in`]. Where that is so late that an island leaves out ticks (LAG-02, LAG-08), none of them computes
+    /// what is too old, and the run goes on with the tick of `show` that is to begin now. A host that does not say it has a
+    /// computer that always keeps up, as in a rehearsal (LAG-30).
+    fn is_late(&mut self, _k: u64) -> Duration {
+        Duration::ZERO
+    }
+
+    /// How many pictures a second the screen shows on which this output is seen, as a line of a script says it (LAG-28);
+    /// none without a screen. That can change.
+    fn shows(&mut self, _output: &str) -> Option<String> {
+        None
+    }
+
+    /// The time of the run at which the tick of `main` begins that is given next, where that is later than the tick of
+    /// `show` with which it was computed: who shows it waits until then.
+    fn waits(&mut self, _until: Duration) {}
+
+    /// This line of a script says how the computer runs from tick `k` of `show` on, so that a rehearsal computes the same
+    /// ticks: for how long it has stood still (LAG-27), or how many pictures a second a screen shows (LAG-28).
+    fn runs_like(&mut self, _k: u64, _line: &str) {}
+
+    /// This line of a script says for how long a tick of an island has computed that has begun with tick `k` of `show` or
+    /// after it, before the next one: others have gone on beside it, and with the line a rehearsal does the same (LAG-34).
+    /// It is known only once the tick has ended, so it comes behind lines that belong to later ticks of `show`, but each
+    /// before what comes with another version.
+    fn took(&mut self, _k: u64, _line: &str) {}
+
+    /// In each of the last seconds this island has left out ticks (LAG-32).
+    fn is_behind(&mut self, _of: Behind) {}
+
+    /// For a minute the island of this name, which was behind, has left out none.
+    fn is_behind_no_more(&mut self, _island: &str) {}
+
+    /// Panic is on from the last tick of `show` on, or is off again: as long as it is on, each output for a picture shows
+    /// black (CUE-49). It is said before the next tick of `main` is given, which can still compute for long, and what is said
+    /// last holds for what that gives, too. In the beginning it is off.
+    fn puts_out(&mut self, _is_dark: bool) {}
+
+    /// How long it still is until tick `k` of `show` is to begin, before it is asked for with [`Host::is_late`]: for so long
+    /// the run waits for a tick of `main` that goes on beside the others, and what that gives is given at once. None where it
+    /// is not to wait, as in a rehearsal.
+    fn has_time(&mut self, _k: u64) -> Option<Duration> {
+        None
+    }
 
     /// What has come in for tick `k` of `show`, in its order, once that tick is to begin (see
     /// [`begins_at`]); none ends the run before that tick.
@@ -376,9 +465,23 @@ pub trait Host {
         false
     }
 
+    /// Whether someone who looks wants to see what the expressions give, too. In a show and in an installation
+    /// ([`Host::mode`]) that is only what a tick computes anyway: nothing is computed or kept for a look.
+    fn watches(&self) -> bool {
+        false
+    }
+
+    /// Whether someone who looks wants to see what the expressions cost. Only then the run measures it, in some of its ticks.
+    fn measures(&self) -> bool {
+        false
+    }
+
     /// What there is to see behind the ticks that are given next, of what runs in several contexts once for each, in an
     /// order that stays.
     fn sees(&mut self, _seen: Seen) {}
+
+    /// When the tick begins that is given next, counted from the begin of the run, and when the one behind it does.
+    fn lies(&mut self, _at: Duration, _next: Duration) {}
 
     /// What `main` gives in a tick, as soon as it is computed. The run ends where the host breaks
     /// off.
@@ -426,13 +529,27 @@ pub trait Host {
         false
     }
 
+    /// Whether the others go on, too, while an island computes a tick that takes long, or `main` a picture, so that they see
+    /// later what that sends ([`Host::took`]). Of a show on several computers each would see it at another time, so there they
+    /// wait.
+    fn waits_for_no_tick(&self) -> bool {
+        self.goes_on_beside()
+    }
+
+    /// Whether that version, of which everything is read, takes its place before tick `k` of `show`, which begins with one
+    /// of `main`. If not, this is asked again with the next such tick. A show on several computers waits here until all
+    /// of them have it.
+    fn takes_its_place(&mut self, _k: u64) -> bool {
+        true
+    }
+
     /// What became of the version it gave last. This is said before the lines of its tick are judged.
     fn changed(&mut self, _change: Change<'_>, _findings: &[Finding]) {}
 }
 
 /// How long after the begin of the run tick `k` of the island `show` begins (PORT-27).
 pub fn begins_at(k: u64) -> Duration {
-    lasts(Clock::SHOW.begins(k))
+    lasts(Clock::SHOW.due(k))
 }
 
 /// So many units of show time from the begin of the run on.
@@ -448,11 +565,20 @@ pub fn play(
     device: Option<&mut (dyn Device + 'static)>,
     host: &mut dyn Host,
 ) -> Outcome {
+    plays(program, By::of(device), host)
+}
+
+/// The same without a device, with blocks as they are set: they change nothing in what the run gives.
+pub fn play_in_blocks(program: &Program<'_>, blocks: Blocks, host: &mut dyn Host) -> Outcome {
+    plays(program, By::Cpu(blocks), host)
+}
+
+fn plays(program: &Program<'_>, by: By<'_>, host: &mut dyn Host) -> Outcome {
     let (size, mode, faces) = (program.size, host.mode(), Faces::from(host.font()));
     let (texts, pairs, modules) = (Shelf::new(), Shelf::new(), Shelf::new());
     let mut names = Vec::new();
     // The program, or the version that comes after another one, with its findings.
-    let mut load = |text: String, before: Option<&Version<'_>>| -> Loaded<'_> {
+    let mut load = |text: String, after: After<'_, '_>| -> Loaded<'_> {
         let nothing = |reason: &'static str| crate::stop(reason, Vec::new());
         let text: &str = texts.keep(text);
         if !matches!(block::versions(text), Ok(None)) {
@@ -467,7 +593,18 @@ pub fn play(
         };
         let pairs = pairs.keep(apart::Names::of(&read));
         let read = read.with_pairs_apart(pairs);
-        let program = modules.keep(module::read(text, &read, None).map_err(nothing)?);
+        let mut program = module::read(text, &read, None).map_err(nothing)?;
+        let before = match after {
+            After::Run(called) => {
+                program.call(&read, called);
+                None
+            }
+            After::Version(before) => {
+                before.calls(&read, &mut program);
+                Some(before)
+            }
+        };
+        let program = modules.keep(program);
         let given = Given {
             program: Program { text, size },
             faces: Some(&faces),
@@ -476,7 +613,7 @@ pub fn play(
         let mut version = version.map_err(|of| crate::stop(of, Vec::new()))?;
         let mut findings = version.checked.findings.clone();
         if let Some(before) = before {
-            findings.extend(crate::renamed([before, &version]).map_err(nothing)?);
+            findings.extend(crate::renamed([before, &version]));
         }
         let mut findings = crate::passed(std::slice::from_ref(&version), findings)?;
         if let Some(before) = before {
@@ -490,18 +627,23 @@ pub fn play(
         }
         Ok((version, findings))
     };
-    let (version, mut findings) = match load(program.text.to_string(), None) {
-        Ok(loaded) => loaded,
-        Err(of) => return of.into(),
-    };
+    let (version, mut findings) =
+        match load(program.text.to_string(), After::Run(Called::default())) {
+            Ok(loaded) => loaded,
+            Err(of) => return of.into(),
+        };
     let judged = |version: &Version<'_>, show: &mut Show, k: u64, line: &str| {
         let line = Input::Script {
             line: script_line(k, line).ok_or(NO_LINE)?,
             module: block::last_module(version.text),
         };
         let line = Recording { inputs: vec![line] };
-        let script =
-            Script::of(&version.tree, &version.scoped, &line).map_err(|halt| halt.reason)?;
+        let script = Script::of((&version.tree, version.modules), &version.scoped, &line)
+            .map_err(|halt| halt.reason)?;
+        if !script.computer.is_empty() {
+            // How the computer keeps up nobody types (LAG-27).
+            return Err(NO_LINE);
+        }
         let happens = script.happens(version, show.clock(), |value, clock| {
             crate::value_beside(version, size, value, None, clock)
         });
@@ -509,7 +651,7 @@ pub fn play(
         let mut happens = happens.into_iter();
         happens.try_for_each(|of| show.take(of, version))
     };
-    let mut takes = |version: &Version<'_>, show: &mut Show, k: u64, incoming: &Incoming| {
+    let takes = |version: &Version<'_>, show: &mut Show, k: u64, incoming: &Incoming| {
         let mut one = |line: String| {
             let judged = judged(version, show, k, &line);
             Judged::Lines(vec![(line, judged)])
@@ -576,8 +718,7 @@ pub fn play(
         });
         Judged::Lines(lines.collect())
     };
-    let by = By::of(device);
-    let ended = session::play(version, &mut findings, by, host, &mut load, &mut takes);
+    let ended = session::play(version, &mut findings, by, host, &mut load, &takes);
     match ended {
         Ok(()) => Outcome::Values {
             findings,
@@ -617,7 +758,12 @@ impl Source<'_> {
         let value = value_of(self.version, self.size, (&path, &of.declared), clock, bytes);
         Some(value.is_ok_and(|value| {
             let can_come = Load::can_come(carried::load(&value), source::BESIDE_CONTENT);
-            let line = message::written_as(&value, &of.declared, self.version, Some(&UTC));
+            let line = message::written_as(
+                &value,
+                (device.node, &of.declared),
+                self.version,
+                Some(&UTC),
+            );
             can_come && line.is_ok()
         }))
     }
@@ -689,8 +835,8 @@ fn value_of(
     let mut computes = |node: usize, of: &Declared| {
         let value = Written {
             // Its module reads the names once more.
-            text: tree.nodes()[node].written(),
-            module: version.modules.in_the_block(tree, node),
+            text: tree.nodes()[node].written().into(),
+            by: Readers::alone(version.modules.in_the_block(tree, node)),
         };
         match crate::value_beside(version, size, &value, Some(of), clock) {
             Ok(value) if !finite::is_finite(&value) => Err(NO_ELSE),
@@ -725,7 +871,9 @@ fn stands(
     let mut take = |value: Result<Option<Value>, &'static str>| {
         let line = value.and_then(|value| {
             let says = match &value {
-                Some(value) => message::written_as(value, &of.declared, version, zone)?,
+                Some(value) => {
+                    message::written_as(value, (device.node, &of.declared), version, zone)?
+                }
                 None => ":unreadable".to_string(),
             };
             Ok((says, value))
@@ -838,4 +986,18 @@ pub fn recorded(text: &str) -> Option<String> {
         without.push('\n');
     }
     Some(without)
+}
+
+/// The beginning of a recording with one line more of what was there when the run began, in the text of the module with this
+/// number, behind what stands there.
+pub fn recorded_with(text: &str, module: usize, line: &str) -> String {
+    let line = script_line(0, line).unwrap_or_default();
+    let mut lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let line = format!("{line}\n");
+    let cuts = block::separators(text);
+    let at = cuts
+        .get(module)
+        .map_or(lines.len(), |&cut| cut as usize - 1);
+    lines.insert(at, &line);
+    lines.concat()
 }

@@ -1,10 +1,10 @@
 # engine/media
 
-The part of the engine that reads the pictures, films, sounds and fonts of a program that plays, that plays its sound
+The part of the engine that reads the pictures, films, sounds, fonts and models of a program that plays, that plays its sound
 (`87-files`), and that opens its microphones, instruments for MIDI and cameras (`86-devices`). It is the only one that
 depends on the crates image, moxcms, rust_h264, symphonia and cpal ([ADR-0160](../../docs/decisions/ADR-0160.md)), on
 midir and nokhwa ([ADR-0173](../../docs/decisions/ADR-0173.md)), and on harfrust and skrifa
-([ADR-0179](../../docs/decisions/ADR-0179.md)), and a workspace of its own with its own `Cargo.lock`, so the engine in the
+([ADR-0179](../../docs/decisions/ADR-0179.md)), and on ufbx ([ADR-0201](../../docs/decisions/ADR-0201.md)), and a workspace of its own with its own `Cargo.lock`, so the engine in the
 folder above builds and runs without a crate from outside.
 
 What a program computes, the engine alone says. It asks this part for what stands in a file or comes from a device and
@@ -12,13 +12,15 @@ gives it the voices and messages of each tick (`fugator::media`, `fugator::mediu
 value, but which picture of a film stands until the next one is unpacked (FILE-06).
 
 ```
-Cargo.toml          the nine crates; no other one without a decision (ADR-0059 sentence 2)
+Cargo.toml          the ten crates; no other one without a decision (ADR-0059 sentence 2)
 src/lib.rs          Files: what the engine and the window are given, and what is done where a crate breaks off
 src/main.rs         the command fugator-media
 src/still.rs        a picture out of a file, upright (FILE-39)
 src/colours.rs      its colours as light with the primaries of sRGB (FILE-38), also those of a film
 src/pictures.rs     an Image, and Images with the neighbours of the picture that stands (FILE-37)
 src/font.rs         a Font, and Inter: which pictures stand for a text, and what they look like
+src/figure/         a Model: mod.rs makes the figure, the same for both formats; gltf.rs with json.rs reads glTF, fbx.rs
+                    FBX; solid.rs computes how things stand in space
 src/film.rs         a Video: threads that unpack ahead of the program, also backwards
 src/plan.rs         which picture of a film stands when
 src/container.rs    what MP4 and MOV say of what stands in them
@@ -65,6 +67,7 @@ It computes on the CPU, and it has no window: `--pictures` writes what the progr
 | `Video` | MP4 and MOV with H.264 (4:2:0 and 4:2:2, 8 and 10 bits), MOV with HAP, HAP Alpha, HAP Q or HAP Q Alpha | HEVC, AV1, ProRes, DNxHD, HAP R, H.264 in 4:4:4 or with HDR (PQ, HLG), fragmented files, films put together from several parts by their list of edits |
 | `Sound`, and beside a film | WAV, FLAC, MP3, Ogg with Vorbis, AAC in MP4, M4A and ADTS; one or two channels | Opus, AC-3, ALAC, more than two channels |
 | `Font` | TrueType and OpenType, one font in each file, with outlines as TrueType or PostScript have them | collections (`.ttc`), WOFF; pictures of points or with colours of their own, which count as none (LETTER-05) |
+| `Model` | FBX (as binary and as text) and glTF 2.0 as `.glb` and `.gltf`, with pictures as PNG, JPEG and WebP in the file or beside it | USD, OBJ and others; glTF packed with Draco or meshopt |
 
 What is not read counts as a file that no one can read, and `play` says why. A film whose sound is not read is
 shown without it, and `play` says so. Where a picture in the middle of a film or a stretch of a sound is broken,
@@ -103,6 +106,26 @@ space, and one sees nothing there. That a box stands there, no one says; `play` 
 - Signs from two fonts do not join, and neither do those of two scripts.
 - Nothing is fitted to the texels (hinting): a small text looks as a large one that is far away.
 - A recording holds only that a `Font` was there. `run` takes the one that stands in its file now, and Inter where none does.
+
+## Models
+
+A `Model` gives joints, motions, parts and pictures (`870-models`). What else stands in such a file does not arrive: lights,
+cameras, how rough or shiny a material is, and shapes that melt into one another (morph targets, blend shapes), of which
+the one of the file stands still.
+
+- `play` says what does not arrive as it stands in the file: a picture that is missing or cannot be read, and a joint with
+  another size along each axis on which something hangs (MODEL-19).
+- glTF is read here, in Rust alone. FBX is read by ufbx, which is written in C, so the building needs a compiler for C.
+- A picture that an FBX names lies where the file says, or beside it. One in another folder of the computer on which it was
+  made is looked for by its name beside the model.
+- A figure has at most 2.8 million triangles, and its motions together 4.2 million postures of a joint, such as 100 joints
+  for 11 minutes. Parts times joints are at most 8.4 million, as each part has a `bind` for every joint. A file has at most
+  2 GB. What has more is no figure (MODEL-04), and `play` says what there is too much of.
+- Textures of an FBX that name the same file have one picture. Where an FBX itself holds different pictures under one such
+  name, all of them show the first, as ufbx joins them.
+- A recording holds the joints, motions, colours, `bind` and the sizes of the pictures of a figure, and not its triangles, as
+  a program can do nothing with these but draw them. So `run` computes the same with it and shows no figure. The line of a long
+  motion is long: one of 18 seconds with 69 joints takes some 10 MB.
 
 ## How long things stay
 
@@ -167,7 +190,7 @@ How long a jump in a film takes, during which the last picture stands (FILE-06),
   of a second before it at the least are unpacked beside the ticks, less of a file with more samples in a second than
   48 000. Nothing waits for them: where a program goes to a place far away, it is silent there for some milliseconds, and
   also where it reads at more than some twenty places at once, and at some ten of a file with 192 000 samples a second.
-- An `AudioOut` opens the device with the name behind `:device`, or the one of the system. Where it cannot have the
+- An `AudioOut` opens the device that is meant behind `:device` (see "Which device"), or the one of the system. Where it cannot have the
   `:rate`, it plays at its own. The program hears of a device that is not there or goes as of every other one
   (DEVICE-52), and it is tried again every second.
 - The samples that an island computes for an `AudioOut` (DEVICE-76) come as they are, if the device has the rate of the
@@ -187,9 +210,9 @@ How long a jump in a film takes, during which the last picture stands (FILE-06),
 
 ## What it hears
 
-- An `AudioIn` opens the device with the name behind `:device`, or the one of the system, in the same way. With
-  `:channels 1` it hears the first channel of a device that has more, with `:channels 2` the first two. One from which
-  nothing has come for three seconds, not even silence, is gone, also where the system does not say so (#823).
+- An `AudioIn` opens the device that is meant behind `:device`, or the one of the system, in the same way. With
+  `:channels 1` it hears the first channel of a device that has more, with `:channels 2` the first two (PLUG-14). One from which
+  nothing has come for three seconds, not even silence, is gone, also where the system does not say so (PLUG-15).
 - An island in the clock of samples gets each sample of the device once and in its order, as it is where the rate of the
   device is that of the island, and otherwise what lies between them, computed as for a file (DEVICE-20). What is no
   number is silence. For an island with fewer samples in a second what is too high for it is taken out, down to one in
@@ -209,13 +232,21 @@ How long a jump in a film takes, during which the last picture stands (FILE-06),
   heard before nothing comes again. An island whose block lasts longer than that notices only a longer pause, as what it
   hears is later, and goes over a shorter one without a fade.
 
+## Which device
+
+- A text behind `:device` means the devices that the system calls just so, and where there is none, those in whose name it
+  stands (PLUG-01): `"Keystation"` is a `Keystation 49 MK3`. A number counts all devices of the kind, from 0, in the order
+  in which the system names them (PLUG-04). A `MidiIn` stands for all that are meant, everything else for the first of
+  them that can be opened, and it stays with that one as long as it is there (PLUG-02). Where there is none, `play` says
+  which there are.
+- Linux writes `K3:K3 MIDI 1 24:0` for an instrument: the name of the box, that of its port, and numbers that may be others
+  when it is plugged in again. So no such name is just `K3`, and `"K3"` means a `K3 Mini` as well; `"K3:"` does not. The
+  first instrument there, number 0, is most often `Midi Through`, on which nobody plays.
+
 ## Instruments and cameras
 
-- **MIDI.** A `:device` is the name that the system gives the instrument, whole; where it finds none of this one, `play`
-  says which there are (#912). Linux writes the name of the box and that of its port with a `:` between, and
-  numbers behind both that may change when it is plugged in again: there the name counts without the numbers, and also
-  that of the box alone. The engine does not hear its own `MidiOut`, but another program that gives notes counts as an
-  instrument.
+- **MIDI.** Without a `:device` a `MidiIn` hears every instrument but `Midi Through` and the `MidiOut` of the engine
+  itself. Another program that gives notes counts as an instrument.
 - A thread looks ten times a second what has come and gone, as one that comes back can look as if it had never been away.
   `play` says it again when a `MidiIn` stands for others than before, and of one that cannot be opened why. A `MidiIn`
   without a `:device` and a `Bindings` open one instrument after the other: one whose driver does not answer holds up the
@@ -223,13 +254,14 @@ How long a jump in a film takes, during which the last picture stands (FILE-06),
 - With Windows a device for MIDI belongs to one program. In it an instrument is open once for all that listen to it, such
   as a `MidiIn` and a `Bindings`; a second `MidiOut` to one device is told that it cannot be opened. On macOS an
   instrument that is plugged in while the program plays may stay unseen until the next start.
-- **A camera.** A `:device` is its name, whole; of several with this name, or without a `:device`, the first that can be
-  opened counts, in the order of the system. A camera delivers in some ways, each with a size, a rate and a format. The
-  one that is taken has pictures at least as large as `:size` if there is one, then as many in a second as `:fps` says, or
-  30, then as few texels as possible. So `:fps` is a wish: `play` says which size and rate it has become.
+- **A camera.** Without a `:device` the first that can be opened counts, in the order of the system. On Linux a camera has
+  a second device that gives no pictures; what `udev` knows says which it is, and no number counts it. Where nobody says
+  that, as in a container, it counts. A camera delivers in some ways, each with a size, a rate and a format. The one that is
+  taken has pictures at least as large as `:size` if there is one, then as many in a second as `:fps` says, or 30, then as
+  few texels as possible. So `:fps` is a wish: `play` says which size and rate it has become.
 - Its pictures come in YUYV, NV12 or as JPEG (MJPEG); a camera that has none of these, such as one with H.264 alone, is
   gone, and `play` says why. Their numbers count as those of a film with the differences of BT.601 and the primaries of
-  sRGB, as a camera for a computer has them where it says nothing (#912). What a system says otherwise is not read.
+  sRGB, as a camera for a computer has them where it says nothing (PLUG-05). What a system says otherwise is not read.
 - One thread takes the pictures and another one lays the newest on the raster, so that none waits for one before it. For
   one of 1920 x 1080 texels that took 30 to 50 ms on four processors that had other work as well; a camera that is faster
   than that has pictures left out.

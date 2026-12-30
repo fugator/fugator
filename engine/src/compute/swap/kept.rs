@@ -2,19 +2,21 @@
 //! at it. None of them is lost in whose expression it stands. And the inputs of a call that only one of the two places of
 //! a hint leads through: they are one cell with the name that is handed to them (SWAP-56).
 
+use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
 use super::body::{Body, Part, Spot};
+use super::content::{Into as Leads, stands_in};
 use super::fleeting::{Lying, Of};
 use super::guide::{NONE, What, Where};
 use super::hints::{Into, Start};
 use super::pools::{Cell, In};
 use super::{Key, NEW, NO_CALL, OLD, Pair, Side, Swap, Whose, active, guide};
-use crate::column::{Column, Data};
+use crate::column::{Column, Counts, Data};
 use crate::compute::cells::Cells as State;
 use crate::compute::instances::TOP;
-use crate::part::HINTS;
-use crate::scope::{Role, Target};
+use crate::part::{FAULT, HINTS};
+use crate::scope::{Binding, Role, Target};
 
 /// A cell that holds the value of an expression.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -28,8 +30,15 @@ pub(super) enum Kept {
 /// Such a cell in the calls around it, by their number in [`super::Ways`].
 type At = (usize, Kept);
 
-/// Cells of the new version, each with whether what a hint names stands in it.
-type Hits = Vec<(At, bool)>;
+/// A cell of the new version that holds what a hint names there.
+#[derive(Clone, Copy, Debug)]
+struct Hit {
+    at: At,
+    /// What the hint names stands in it.
+    is_around: bool,
+    /// See [`Holding::is_there`].
+    is_there: bool,
+}
 
 /// Where a value is computed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -39,12 +48,28 @@ struct End {
     name: Option<usize>,
 }
 
+/// The places of those that are cells. To the model a name around a `for-each` lies in its elements, too, and one in them
+/// outside of them, and each is a cell there that nothing reads: what goes to such a one alone is lost without a word.
+fn that_are_there(hits: &[Hit]) -> Result<Vec<At>, &'static str> {
+    let there: Vec<At> = hits
+        .iter()
+        .filter(|of| of.is_there)
+        .map(|of| of.at)
+        .collect();
+    match there.is_empty() && !hits.is_empty() {
+        true => Err(FAULT),
+        false => Ok(there),
+    }
+}
+
 /// A cell that holds just the value of an expression.
 pub(super) struct Holding {
     pub(super) calls: usize,
     pub(super) cell: Kept,
     /// The expression stands in what the cell holds.
     pub(super) is_around: bool,
+    /// The cell has a value in just the elements in which the expression is computed.
+    is_there: bool,
 }
 
 /// A cell of the old version that hints lead to others.
@@ -80,13 +105,26 @@ pub(super) struct Cells {
     /// The cells of the old version whose place hints say, and those among them that find it by themselves, too.
     done: HashSet<Key>,
     first: HashSet<Key>,
-    /// The cells of the new version that hints give a value.
-    taken: HashSet<At>,
+    /// The cells of the new version that hints give a value, each with those of the old one that go there.
+    taken: HashMap<At, Vec<Key>>,
     /// The cells of the old version that are not lost, since an input takes their value, each with whether that is so in
     /// all lanes.
     handed: HashMap<Key, bool>,
-    /// Where something was brought to, each with whether a cell is there that is just this one.
-    brought: HashMap<Key, bool>,
+    /// Where something was brought to, and from which cell in each lane.
+    brought: HashMap<Key, Vec<Option<Brought>>>,
+}
+
+/// What says which of the cells counts that a swap brings to one: the greater one, first the one that was computed last
+/// (SWAP-67), and of those of one tick the one for which a hint names just this place, then the one whose expression stands
+/// last in the old version (SWAP-72).
+type Rank = (u64, bool, usize);
+
+/// A cell of the old version that was brought to one of the new version.
+#[derive(Clone, Copy, Debug)]
+struct Brought {
+    cell: At,
+    /// Whether it goes there before it goes to any other one.
+    is_first: bool,
 }
 
 /// Up to so many steps the values are compared that two cells bring to one, and up to so many for each texel where they are
@@ -110,7 +148,7 @@ fn are_same(columns: [&Column; 2], lanes: [usize; 2]) -> Result<bool, &'static s
         let only: Vec<bool> = (0..data.len()).map(|k| k == lane).collect();
         data.bring_in(&only)?;
     }
-    let are_same = one.same(other, &[lanes], true, &mut left);
+    let are_same = one.same(other, &[lanes], Counts::Bits, &mut left);
     Ok(left > 0 && are_same == [true])
 }
 
@@ -252,7 +290,10 @@ impl<'v> Swap<'v, '_> {
     pub(super) fn end_of(&mut self, side: usize, of: guide::Seen) -> (In, Option<usize>) {
         let named = self.guides.named(side, of).clone();
         let way = self.guides.left(side, of).to_vec();
-        let calls = self.calls_on(side, NO_CALL, &way);
+        let way = way.iter().filter(|step| step.into == Into::Call);
+        let calls = way.fold(NO_CALL, |calls, step| {
+            self.ways[side].calls.within(calls, step.node)
+        });
         let end = match (named.node, named.binding) {
             (Some(node), _) => self.end(side, (node, calls)),
             (None, Some(binding)) => {
@@ -289,7 +330,7 @@ impl<'v> Swap<'v, '_> {
     /// The numbers of these calls and of all around them, from outside in.
     fn calls_around(&self, side: usize, mut calls: usize) -> Vec<usize> {
         let mut out = vec![calls];
-        while let Some((_, around)) = self.ways[side].calls.innermost(calls) {
+        while let Some((_, _, around)) = self.ways[side].calls.last(calls) {
             out.push(around);
             calls = around;
         }
@@ -297,17 +338,19 @@ impl<'v> Swap<'v, '_> {
         out
     }
 
-    /// Whether what stands at a node in some calls stands in this expression in these.
-    fn stands_in(&self, side: usize, (node, calls): In, (whole, around): In) -> bool {
-        let mut inside = node;
-        let mut calls = calls;
+    /// Where what stands at a node in some calls lies in the body that these compute, which are around them.
+    fn seen_from(&self, side: usize, (mut node, mut calls): In, around: usize) -> Option<usize> {
         while calls != around {
-            match self.ways[side].calls.innermost(calls) {
-                Some(of) => (inside, calls) = of,
-                None => return false,
-            }
+            (node, _, calls) = self.ways[side].calls.last(calls)?;
         }
-        (whole..self.versions[side].side.scoped.ends[whole]).contains(&inside)
+        Some(node)
+    }
+
+    /// Whether what stands at a node in some calls stands in this expression in these.
+    fn stands_in(&self, side: usize, at: In, (whole, around): In) -> bool {
+        let inside = self.seen_from(side, at, around);
+        let whole = whole..self.versions[side].side.scoped.ends[whole];
+        inside.is_some_and(|inside| whole.contains(&inside))
     }
 
     /// Where the text of the body stands that these calls compute, the outermost of which are in this one.
@@ -319,9 +362,38 @@ impl<'v> Swap<'v, '_> {
         })
     }
 
+    /// These calls without the innermost elements in which this node does not stand.
+    fn elements_around(&self, side: usize, mut calls: usize, node: usize) -> usize {
+        let loops = stands_in(self.versions[side].side, node);
+        while let Some((alone, Some(_), around)) = self.ways[side].calls.last(calls)
+            && !loops.contains(&(alone, Leads::Element))
+        {
+            calls = around;
+        }
+        calls
+    }
+
+    /// The `for-each` in the elements of which this node stands, also with the calls around it.
+    fn elements_of(&self, side: usize, (mut node, mut calls): In) -> Vec<usize> {
+        let mut out = Vec::new();
+        loop {
+            let around = stands_in(self.versions[side].side, node);
+            let loops = around
+                .iter()
+                .rev()
+                .filter(|(_, into)| *into == Leads::Element);
+            out.extend(loops.map(|(form, _)| *form));
+            let Some((form, _, outside)) = self.ways[side].calls.last(calls) else {
+                return out;
+            };
+            (node, calls) = (form, outside);
+        }
+    }
+
     /// The cells that hold just the value of this expression, seen from the body in which the outermost of its calls stand.
     pub(super) fn holding(&mut self, side: usize, home: Start, at: In) -> Vec<Holding> {
         let end = self.end(side, at);
+        let elements = self.elements_of(side, at);
         let mut out = Vec::new();
         for calls in self.calls_around(side, end.at.1) {
             let home = self.home_in(side, home, calls);
@@ -329,10 +401,12 @@ impl<'v> Swap<'v, '_> {
             let kept = kept.filter(|(.., of)| *of == home);
             for (cell, value, _) in kept.copied().collect::<Vec<_>>() {
                 if self.end(side, (value, calls)) == end {
+                    let stands_at = cell.stands_at(self.versions[side].side);
                     out.push(Holding {
                         calls,
                         cell,
                         is_around: self.stands_in(side, at, (value, calls)),
+                        is_there: self.elements_of(side, (stands_at, calls)) == elements,
                     });
                 }
             }
@@ -350,9 +424,9 @@ impl<'v> Swap<'v, '_> {
     }
 
     /// Whether what a hint names stands in this cell of the old version and gives its value, and the cells of the new one
-    /// that hold what it names there, each with whether that stands in it.
-    fn held_by_a_hint(&mut self, (calls, cell): At) -> Result<(bool, Hits), &'static str> {
-        let mut hits: [Hits; 2] = Default::default();
+    /// that hold what it names there.
+    fn held_by_a_hint(&mut self, (calls, cell): At) -> Result<(bool, Vec<Hit>), &'static str> {
+        let mut hits: [Vec<Hit>; 2] = Default::default();
         let mut is_around = false;
         let Some(value) = self.value_kept(cell) else {
             return Ok((false, Vec::new()));
@@ -360,12 +434,17 @@ impl<'v> Swap<'v, '_> {
         let whole = (value, calls);
         let end = self.end(OLD, whole);
         for around in self.calls_around(OLD, end.at.1) {
+            let last = self.ways[OLD].calls.last(around);
+            // No hint begins in an element.
+            if matches!(last, Some((_, Some(_), _))) {
+                continue;
+            }
             let begin = self.home_in(OLD, self.guides.island[OLD], around);
             let hints = std::rc::Rc::clone(&self.guides.hints);
             if !hints.moves.iter().any(|of| of.starts[OLD] == begin) {
                 continue;
             }
-            let Some((call, outside)) = self.ways[OLD].calls.innermost(around) else {
+            let Some((call, _, outside)) = last else {
                 self.hits(
                     guide::WHOLE,
                     (around, end),
@@ -376,7 +455,7 @@ impl<'v> Swap<'v, '_> {
                 continue;
             };
             let body = self.part_at(call, outside)?;
-            let body = self.below(body, call)?;
+            let body = self.below(body, (call, None))?;
             self.hits(body, (around, end), whole, &mut hits, &mut is_around)?;
         }
         let [beside, inside] = hits;
@@ -389,7 +468,7 @@ impl<'v> Swap<'v, '_> {
         body: usize,
         (around, end): (usize, End),
         whole: In,
-        hits: &mut [Hits; 2],
+        hits: &mut [Vec<Hit>; 2],
         is_around: &mut bool,
     ) -> Result<(), &'static str> {
         let part = std::rc::Rc::clone(&self.guides.parts[body]);
@@ -397,25 +476,32 @@ impl<'v> Swap<'v, '_> {
         if part.context == NONE {
             return Ok(());
         }
+        let elements = self.elements_of(OLD, whole);
         for guide in part.guides.iter().filter(|guide| guide.begins_there()) {
             let [old, new] = &hints.moves[guide.of].named;
             let (Some(old_node), Some(new_node)) = (old.node, new.node) else {
                 continue;
             };
-            let calls = self.calls_on(OLD, around, &old.way);
-            let is_on_the_way = self.calls_around(OLD, end.at.1).contains(&calls);
+            let Some((keys, calls)) = self.keys_on(OLD, [around, end.at.1], &old.way) else {
+                continue;
+            };
             let at = (old_node, calls);
-            if !is_on_the_way || self.end(OLD, at) != end {
+            // What computes a value in the elements holds none of what is computed outside of them, nor the other way round.
+            if self.end(OLD, at) != end || self.elements_of(OLD, at) != elements {
                 continue;
             }
             let side = usize::from(self.stands_in(OLD, at, whole));
             *is_around |= side == 1;
-            let there = (new_node, self.calls_behind(guide));
+            let there = (new_node, self.calls_on(NEW, guide.calls, (&new.way, &keys)));
             for held in self.holding(NEW, self.guides.island[NEW], there) {
                 let at = (held.calls, held.cell);
-                match hits[side].iter_mut().find(|(known, _)| *known == at) {
-                    Some((_, is_around)) => *is_around |= held.is_around,
-                    None => hits[side].push((at, held.is_around)),
+                match hits[side].iter_mut().find(|known| known.at == at) {
+                    Some(known) => known.is_around |= held.is_around,
+                    None => hits[side].push(Hit {
+                        at,
+                        is_around: held.is_around,
+                        is_there: held.is_there,
+                    }),
                 }
             }
         }
@@ -434,7 +520,7 @@ impl<'v> Swap<'v, '_> {
     fn name_of(&self, side: usize, cell: Kept) -> Option<&str> {
         let of = self.versions[side].side;
         match cell {
-            Kept::Name(k) => Some(of.local(of.scoped.bindings[k].name, self.reading.by_module)),
+            Kept::Name(k) => Some(of.local(of.scoped.bindings[k].name)),
             Kept::Prev(_) => None,
         }
     }
@@ -480,25 +566,28 @@ impl<'v> Swap<'v, '_> {
             },
             body: guide::WHOLE,
         }];
-        let mut k = 0;
-        while let Some(visit) = out.get(k) {
+        let mut next = 0;
+        while let Some(visit) = out.get(next) {
             let (lying, body) = (visit.lying, visit.body);
-            k += 1;
+            next += 1;
             for (call, instance) in self.from.calls(lying.instance).collect::<Vec<_>>() {
                 if self.is_of_a_method(call) {
                     continue;
                 }
+                let into = self.leads_into(call, lying.instance);
                 let mut lying = Lying { instance, ..lying };
-                let body = match self.leads_into(call, out[k - 1].lying.instance) {
-                    super::content::Into::Step => self.step_below(body, call)?,
-                    super::content::Into::Element => {
+                let body = match into {
+                    Leads::Step => self.step_below(body, call)?,
+                    Leads::Element => {
                         let loops = &self.versions[OLD].side.checked.lies_there.loops;
                         lying.there |= loops.contains(&call);
-                        self.below(body, call)?
+                        lying.calls = self.calls_in(lying.calls, call, instance);
+                        let k = self.from.is_alone(instance).map(|(k, _)| k);
+                        self.below(body, (call, k))?
                     }
-                    super::content::Into::Operator => {
+                    Leads::Operator => {
                         lying.calls = self.ways[OLD].calls.within(lying.calls, call);
-                        self.below(body, call)?
+                        self.below(body, (call, None))?
                     }
                 };
                 out.push(Visit { lying, body });
@@ -533,29 +622,26 @@ impl<'v> Swap<'v, '_> {
                 held.push((visit, cell));
             }
         }
+        let mut first = Vec::new();
         for &(visit, cell) in &held {
             let key = (visit.lying.instance, cell.node(side));
             let at = (visit.lying.calls, cell);
             let (is_around, there) = self.held_by_a_hint(at)?;
             // Also where the name that has its value now holds none over a tick, the hint alone says where it goes (SWAP-36).
             let is_hinted = is_around || !there.is_empty();
-            let there = there.into_iter().filter(|(at, _)| self.is_kept(*at));
-            let there: Hits = there.collect();
+            let there: Vec<Hit> = there.into_iter().filter(|of| self.is_kept(of.at)).collect();
             let (node, what) = cell.asked(side);
             if (is_around || !there.is_empty()) && side.is_in_a_sequence(node) {
                 return Err(HINTS);
             }
-            let has_its_name = |swap: &Self, (at, _): &(At, bool)| {
-                swap.name_of(NEW, at.1) == swap.name_of(OLD, cell)
-            };
+            let has_its_name =
+                |swap: &Self, of: &Hit| swap.name_of(NEW, of.at.1) == swap.name_of(OLD, cell);
             let named = there.iter().filter(|of| has_its_name(self, of));
-            let mut to: Vec<At> = named.map(|&(at, _)| at).collect();
-            if is_around {
-                let others = there
-                    .iter()
-                    .filter(|(at, is_around)| *is_around && !to.contains(at));
-                let others: Vec<At> = others.map(|&(at, _)| at).collect();
-                to.extend(others);
+            let mut named: Vec<Hit> = named.copied().collect();
+            let to = if is_around {
+                let others = there.iter().filter(|of| of.is_around);
+                named.extend(others.filter(|of| !has_its_name(self, of)));
+                that_are_there(&named)?
             } else {
                 let led = self.leads(visit.body, node, what)?.0;
                 let own = match led {
@@ -567,19 +653,20 @@ impl<'v> Swap<'v, '_> {
                     Where::Part(_) => self.own_place(at)?,
                 };
                 match (own, led) {
-                    // It finds that as any other does.
                     (Some(own), Where::Part(_)) => {
-                        self.guides.cells.first.insert(key);
-                        self.guides.cells.taken.insert(own);
+                        self.guides.cells.taken.entry(own).or_default().push(key);
+                        first.push((visit.lying, cell, own));
                         continue;
                     }
-                    (Some(own), _) => to = vec![own],
-                    (None, _) => {}
+                    (Some(own), _) => vec![own],
+                    (None, _) => that_are_there(&named)?,
                 }
-            }
+            };
             let cells = &mut self.guides.cells;
             if is_hinted {
-                cells.taken.extend(&to);
+                for &there in &to {
+                    cells.taken.entry(there).or_default().push(key);
+                }
             }
             cells.done.insert(key);
             cells.led.push(Led {
@@ -588,6 +675,27 @@ impl<'v> Swap<'v, '_> {
                 is_hinted,
                 to,
             });
+        }
+        let cells = &mut self.guides.cells;
+        let mut brought: HashMap<At, usize> = HashMap::new();
+        let all = cells.led.iter().flat_map(|of| &of.to);
+        for &there in all.chain(first.iter().map(|(_, _, own)| own)) {
+            *brought.entry(there).or_default() += 1;
+        }
+        for (lying, cell, own) in first {
+            let key = (lying.instance, cell.node(side));
+            // It finds that as any other does, but where others are brought there, too, only one of them counts.
+            if brought[&own] > 1 {
+                cells.done.insert(key);
+                cells.led.push(Led {
+                    lying,
+                    cell,
+                    is_hinted: true,
+                    to: vec![own],
+                });
+            } else {
+                cells.first.insert(key);
+            }
         }
         let held: Vec<(Lying, Kept)> = held
             .into_iter()
@@ -600,7 +708,7 @@ impl<'v> Swap<'v, '_> {
     fn homes(&mut self, at: At) -> Result<Vec<At>, &'static str> {
         let (is_around, there) = self.held_by_a_hint(at)?;
         if is_around {
-            return Ok(there.into_iter().map(|(at, _)| at).collect());
+            return that_are_there(&there);
         }
         let own = self.own_place(at)?.filter(|&at| self.is_kept(at));
         Ok(match own {
@@ -626,7 +734,7 @@ impl<'v> Swap<'v, '_> {
             return Ok(None);
         }
         let found = self.found(of.codes, part);
-        let name = side.local(side.scoped.bindings[k].name, self.reading.by_module);
+        let name = side.local(side.scoped.bindings[k].name);
         let wires = [OLD, NEW].map(|side| self.wires(side, &found.bodies[side], name));
         let [old, new] = &wires;
         let Some(&(spot, _)) = old.iter().find(|&&(_, of)| of == k) else {
@@ -662,7 +770,7 @@ impl<'v> Swap<'v, '_> {
                 continue;
             }
             for &k in version.forms.get(&place.node).into_iter().flatten() {
-                let its = of.local(of.scoped.bindings[k].name, self.reading.by_module);
+                let its = of.local(of.scoped.bindings[k].name);
                 if its == name && !body.led().names.contains(&k) {
                     out.push((place.spot(its), k));
                 }
@@ -684,7 +792,7 @@ impl<'v> Swap<'v, '_> {
             // Which hints begin in its body and in those around it, and whose way leads to it.
             let mut bodies = Vec::new();
             for (of, _, into) in self.way_from_outside(visit.lying.instance) {
-                if into == super::content::Into::Operator {
+                if into == Leads::Operator {
                     bodies.push(of);
                 }
             }
@@ -701,25 +809,26 @@ impl<'v> Swap<'v, '_> {
                     {
                         continue;
                     }
-                    if seen.contains(&(instance, guide.of))
-                        || !self.leads_through(ways[OLD], [instance, visit.lying.instance])
-                    {
+                    let through = [instance, visit.lying.instance];
+                    let Some(keys) = self.leads_through(ways[OLD], through) else {
+                        continue;
+                    };
+                    if !seen.insert((instance, guide.of, keys.clone())) {
                         continue;
                     }
-                    seen.insert((instance, guide.of));
-                    let begins = part.calls;
                     let crossed = [OLD, NEW].map(|side| {
-                        let mut calls = begins[side];
-                        let steps = ways[side].iter().filter(|step| step.into == Into::Call);
-                        let steps = steps.map(|step| {
-                            calls = self.ways[side].calls.within(calls, step.node);
+                        let calls = ways[side].iter().enumerate();
+                        let calls = calls.filter(|(_, step)| step.into == Into::Call);
+                        let calls = calls.map(|(k, step)| {
+                            let way = &ways[side][..=k];
+                            let calls = self.calls_on(side, part.calls[side], (way, &keys));
                             let defop = self.versions[side].side.operator_at(step.node);
                             (
                                 calls,
                                 defop.expect("a way leads through calls of operators"),
                             )
                         });
-                        steps.collect::<Vec<_>>()
+                        calls.collect::<Vec<_>>()
                     });
                     self.hands_over(crossed, visit.lying.instance, held)?;
                 }
@@ -728,16 +837,30 @@ impl<'v> Swap<'v, '_> {
         Ok(())
     }
 
-    /// Whether this way leads from the one instance of the old version to the other one, or to one around that.
-    fn leads_through(&mut self, way: &[super::hints::Step], [from, to]: [usize; 2]) -> bool {
+    /// The number of the key of each element that this way leaves open, where it leads from the one instance of the old
+    /// version to the other one, or to one around that.
+    fn leads_through(
+        &mut self,
+        way: &[super::hints::Step],
+        [from, to]: [usize; 2],
+    ) -> Option<Vec<Option<usize>>> {
         let mut inside = self.way_from_outside(to).into_iter();
         if from != TOP {
             inside.by_ref().find(|&(instance, ..)| instance == from);
         }
-        let nodes = inside.filter(|&(_, _, into)| into != super::content::Into::Step);
-        let nodes: Vec<usize> = nodes.map(|(_, call, _)| call).collect();
-        let way: Vec<usize> = way.iter().map(|step| step.node).collect();
-        nodes.starts_with(&way)
+        let mut inside = inside.filter(|&(_, _, into)| into != Leads::Step);
+        let mut keys = Vec::new();
+        for step in way {
+            let (instance, node, _) = inside.next()?;
+            let k = self.from.is_alone(instance).map(|(k, _)| k);
+            match &step.into {
+                _ if step.node != node => return None,
+                Into::Element(key) if self.guides.number_of(key) != k => return None,
+                Into::EachElement => keys.push(k),
+                Into::Element(_) | Into::Call => {}
+            }
+        }
+        Some(keys)
     }
 
     /// The inputs of those of these calls, each with its operator, that only one of the two ways of a hint leads through,
@@ -749,21 +872,16 @@ impl<'v> Swap<'v, '_> {
         held: &[(Lying, Kept)],
     ) -> Result<(), &'static str> {
         let sides = self.versions.each_ref().map(|of| of.side);
-        let by_module = self.reading.by_module;
-        let same = &self.guides.hints.same;
-        let name = |side: usize, defop: usize| {
-            let node = sides[side]
-                .tree
-                .children(sides[side].scoped.defops[defop].node)[1];
-            sides[side].local(node, by_module)
-        };
+        let hints = &self.guides.hints;
+        let name =
+            |side: usize, defop: usize| sides[side].called(sides[side].scoped.defops[defop].node);
         let names = [OLD, NEW].map(|side| {
-            let names = crossed[side].iter().map(|&(_, defop)| {
-                match same.iter().find(|of| side == OLD && of[OLD] == defop) {
-                    Some(&[_, new]) => name(NEW, new),
+            let names = crossed[side]
+                .iter()
+                .map(|&(_, defop)| match hints.goes_by(side, defop) {
+                    Some(new) => name(NEW, new),
                     None => name(side, defop),
-                }
-            });
+                });
             names.collect::<Vec<_>>()
         });
         for side in [OLD, NEW] {
@@ -808,9 +926,26 @@ impl<'v> Swap<'v, '_> {
     fn hands(
         &mut self,
         (lying, cell): (Lying, Kept),
-        (calls, there): At,
+        to: At,
         through: usize,
     ) -> Result<(), &'static str> {
+        if let Some((input, all)) = self.goes_from((lying, cell), to, through)? {
+            let from = (lying.instance, cell.node(self.versions[OLD].side));
+            let cells = &mut self.guides.cells;
+            *cells.handed.entry(from).or_default() |= all;
+            cells.inputs.push(input);
+        }
+        Ok(())
+    }
+
+    /// From which lanes this cell of the old version goes there, by the elements around the instance `through`, and whether none
+    /// of them is lost; none where nothing goes.
+    fn goes_from(
+        &mut self,
+        (lying, cell): (Lying, Kept),
+        (calls, there): At,
+        through: usize,
+    ) -> Result<Option<(Input, bool)>, &'static str> {
         let from = (lying.instance, cell.node(self.versions[OLD].side));
         let node = there.stands_at(self.versions[NEW].side);
         let deep = self.loops_there((calls, node));
@@ -842,7 +977,7 @@ impl<'v> Swap<'v, '_> {
             });
         }
         if taken.is_empty() {
-            return Ok(());
+            return Ok(None);
         }
         // Of several that go to one, none is lost.
         let all = !left.contains(&true);
@@ -853,16 +988,14 @@ impl<'v> Swap<'v, '_> {
             false => Some(taken),
         };
         loops.truncate(deep);
-        let cells = &mut self.guides.cells;
-        *cells.handed.entry(from).or_default() |= all;
-        cells.inputs.push(Input {
+        let input = Input {
             lying,
             cell,
             to: (calls, there),
             loops,
             lanes,
-        });
-        Ok(())
+        };
+        Ok(Some((input, all)))
     }
 
     /// The lanes of this instance of the old version in which something has state: in it or in what is called from there.
@@ -875,15 +1008,17 @@ impl<'v> Swap<'v, '_> {
         let inside = self.from.in_use(instance, &is_no_cell);
         let came = self.from.came.get(&instance);
         let is_in_use = |lane: usize| inside.get(lane) == Some(&true);
-        match self.from.elements.get(&instance) {
+        let elements = self.from.elements.get(&instance);
+        let elements = elements.map(|of| of.iter().map(Option::is_some).collect());
+        let alone = self.from.is_alone(instance).map(|(_, of)| of.to_vec());
+        match elements.or(alone) {
             // An element has a bit, unless it only came with a swap.
             Some(elements) => {
-                let elements = elements.iter().enumerate();
-                let there = elements.filter(|(lane, of)| {
-                    let came = came.is_some_and(|came| came.get(*lane) == Some(&true));
-                    of.is_some() && (!came || is_in_use(*lane))
+                let there = (0..elements.len()).filter(|&lane| {
+                    let came = came.is_some_and(|came| came.get(lane) == Some(&true));
+                    elements[lane] && (!came || is_in_use(lane))
                 });
-                there.map(|(lane, _)| lane).collect()
+                there.collect()
             }
             None => (0..inside.len()).filter(|&lane| is_in_use(lane)).collect(),
         }
@@ -892,7 +1027,7 @@ impl<'v> Swap<'v, '_> {
     /// Of two lanes of a cell of the old version the one that was computed last (SWAP-67).
     fn later(&self, at: Key, lanes: [usize; 2]) -> Result<usize, &'static str> {
         let ticks = self.from.computed.get(&at);
-        let ticks = lanes.map(|lane| ticks.map_or(Some(0), |of| *of.get(lane)?));
+        let ticks = lanes.map(|lane| ticks?.of(lane));
         let [one, other] = lanes;
         match ticks {
             [Some(a), Some(b)] if a != b => Ok(if a < b { other } else { one }),
@@ -922,7 +1057,9 @@ impl<'v> Swap<'v, '_> {
                 return None;
             }
             version.side.tree.name(given)?;
-            (calls, binding) = (around, version.origins.binding(given)?);
+            binding = version.origins.binding(given)?;
+            let stands_at = Kept::Name(binding).stands_at(version.side);
+            calls = self.elements_around(side, around, stands_at);
         }
         Some((calls, binding))
     }
@@ -932,22 +1069,52 @@ impl<'v> Swap<'v, '_> {
         self.guides.cells.done.contains(&key)
     }
 
-    /// Whether a cell of the old version that finds this one by itself may go there: not where a hint gives it to another
-    /// one (SWAP-36).
-    pub(super) fn is_free(&self, pair: &Pair, key: Key, cell: Kept) -> Result<bool, &'static str> {
+    /// The lanes in which a cell of the old version that finds this one by itself may not go there: where a hint gives it to
+    /// another one (SWAP-36), which one element can have and the next one not.
+    fn taken_lanes(&self, pair: &Pair, key: Key, there: Kept) -> Vec<bool> {
         let cells = &self.guides.cells;
-        if cells.first.contains(&key) || !cells.taken.contains(&(pair.calls[NEW], cell)) {
-            return Ok(true);
+        let taken = cells.taken.get(&(pair.calls[NEW], there));
+        let Some(taken) = taken.filter(|_| !cells.first.contains(&key)) else {
+            return Vec::new();
+        };
+        let mut lanes = Vec::new();
+        for &of in taken {
+            // An element keeps its lane in the new version, also where it comes from another `for-each`.
+            let theirs = self.from.lanes_at(of);
+            lanes.resize(lanes.len().max(theirs.len()), false);
+            for (lane, is_there) in lanes.iter_mut().zip(theirs) {
+                *lane |= is_there;
+            }
         }
-        // An element of the one may be there where there is none of the other one.
-        let around = self.to.around();
-        let mut instances = std::iter::successors(Some(pair.instances[NEW]), |instance| {
-            around.get(instance).map(|&(instance, _)| instance)
-        });
-        match instances.any(|instance| self.to.has_any(instance)) {
-            true => Err(HINTS),
-            false => Ok(false),
+        lanes
+    }
+
+    /// What this cell of the old version holds goes to that one, which it finds by itself, in the lanes in which it may; what
+    /// stays behind, if anything does.
+    pub(super) fn goes_by_itself(
+        &mut self,
+        pair: &Pair,
+        key: Key,
+        [cell, there]: [Kept; 2],
+    ) -> Result<Option<State>, &'static str> {
+        let goes_on = |swap: &mut Self, cells: &State| match (cell, there) {
+            (Kept::Name(a), Kept::Name(b)) => swap.takes_a_name(pair, [a, b], cells),
+            (Kept::Prev(a), Kept::Prev(b)) => swap.takes_a_form(pair, [a, b], cells, None),
+            _ => unreachable!("a name goes to a name by itself, and a form to a form"),
+        };
+        let taken = self.taken_lanes(pair, key, there);
+        let from = self.from;
+        if !taken.contains(&true) {
+            let goes_on = goes_on(self, from)?;
+            return Ok((!goes_on).then(|| from.only_at(key)));
         }
+        let [mut goes, mut stays] = [from.only_at(key), from.only_at(key)];
+        goes.leave_at(key, &taken);
+        let lanes = goes.lanes_at(key);
+        if lanes.contains(&true) && goes_on(self, &goes)? {
+            stays.leave_at(key, &lanes);
+        }
+        Ok(Some(stays))
     }
 
     /// The node of a cell that holds the value of an expression.
@@ -1014,14 +1181,21 @@ impl<'v> Swap<'v, '_> {
         Ok(())
     }
 
-    /// Brings what this cell of the old version holds to that one of the new version; `is_it` where that is just this one.
+    /// Brings what this cell of the old version holds to that one of the new version; `is_first` where that is the one that it
+    /// is, and no other one that holds the same value (SWAP-51).
     fn brings(
         &mut self,
         (lying, cell): (Lying, Kept),
         to: At,
-        is_it: bool,
+        is_first: bool,
     ) -> Result<bool, &'static str> {
         let loops = self.loops_from_outside(lying.instance);
+        let node = to.1.stands_at(self.versions[NEW].side);
+        // The elements that no hint names come together in one that a hint names.
+        if self.loops_there((to.0, node)) < loops.len() {
+            let input = self.goes_from((lying, cell), to, lying.instance)?;
+            return input.map_or(Ok(true), |(input, _)| self.brings_to(&input, is_first));
+        }
         let input = Input {
             lying,
             cell,
@@ -1029,12 +1203,38 @@ impl<'v> Swap<'v, '_> {
             loops,
             lanes: None,
         };
-        self.brings_to(&input, is_it)
+        self.brings_to(&input, is_first)
     }
 
-    /// Brings what a cell holds to another one, but for the lanes in which one is there that is just that. Of several others
-    /// that one stays that was computed last (SWAP-67).
-    fn brings_to(&mut self, input: &Input, is_it: bool) -> Result<bool, &'static str> {
+    /// The expression whose value this cell of the old version holds, or where it lies if it holds that of none.
+    fn stands_at(&self, cell: Kept) -> usize {
+        let side = self.versions[OLD].side;
+        match cell {
+            Kept::Name(k) => {
+                let of = &side.scoped.bindings[k];
+                let is_the_same = |other: &&Binding| {
+                    other.form() == of.form()
+                        && side.tree.name(other.name) == side.tree.name(of.name)
+                };
+                let same = side.scoped.bindings.iter().filter(is_the_same);
+                let last = same.map(|of| of.expression).max();
+                last.unwrap_or(of.expression)
+            }
+            Kept::Prev(node) => side.tree.children(node)[1],
+        }
+    }
+
+    /// How much this cell counts among those that go to that one, computed in this tick.
+    fn rank(&mut self, of: Brought, tick: Option<u64>, to: At) -> Result<Rank, &'static str> {
+        let stands_at = self.stands_at(of.cell.1);
+        let is_its_own = self.own_place(of.cell)? == Some(to);
+        // A value is there, so there is a tick that has computed it.
+        Ok((tick.ok_or(FAULT)?, is_its_own, stands_at))
+    }
+
+    /// Brings what a cell holds to another one. Of several that go to one, only the one with the greatest [`Rank`] stays in
+    /// each lane.
+    fn brings_to(&mut self, input: &Input, is_first: bool) -> Result<bool, &'static str> {
         let &Input {
             lying,
             cell,
@@ -1044,7 +1244,11 @@ impl<'v> Swap<'v, '_> {
         } = input;
         let sides = self.versions.each_ref().map(|of| of.side);
         let node = there.stands_at(sides[NEW]);
-        let to = self.instance_of(loops, lying.there, (calls, node));
+        let lanes_there = match lanes {
+            Some(lanes) => lanes.iter().map(Option::is_some).collect(),
+            None => self.lanes_of(lying.instance),
+        };
+        let to = self.instance_of((loops, &lanes_there), lying.there, (calls, node));
         let to = to.map_err(|reason| match reason {
             super::GPU_STATE => HINTS,
             reason => reason,
@@ -1061,6 +1265,10 @@ impl<'v> Swap<'v, '_> {
         pair.varied = self.are_varied(calls);
         let from = (lying.instance, cell.node(sides[OLD]));
         let to = (instance, there.node(sides[NEW]));
+        let mine = Brought {
+            cell: (lying.calls, cell),
+            is_first,
+        };
         let mut before = self.to.only_at(to);
         let mut held = match lanes {
             Some(_) if lying.there || is_in_a_loop => return Err(HINTS),
@@ -1068,36 +1276,40 @@ impl<'v> Swap<'v, '_> {
             None => self.from.only_at(from),
         };
         let mut taken = before.lanes_at(to);
-        if self
-            .guides
-            .cells
-            .brought
-            .get(&to)
-            .is_some_and(|&is_one| is_it || !is_one)
-        {
-            let mut later = vec![false; taken.len()];
-            for lane in active(&held.values[&from]) {
-                if taken.get(lane) != Some(&true)
-                    || are_same([&held.values[&from], &before.values[&to]], [lane; 2])?
-                {
-                    continue;
-                }
-                let tick = |of: &State, at: Key| {
-                    let tick = of.computed.get(&at).and_then(|of| *of.get(lane)?);
-                    tick.filter(|&tick| tick > 0)
-                };
-                match [tick(&held, from), tick(&before, to)] {
-                    [Some(mine), Some(theirs)] if !is_it && mine != theirs => {
-                        later[lane] = mine > theirs;
-                    }
-                    _ => return Err(HINTS),
-                }
+        let mut brought = self.guides.cells.brought.remove(&to).unwrap_or_default();
+        let mut counts = vec![false; taken.len()];
+        for lane in active(&held.values[&from]) {
+            let theirs = brought.get(lane).copied().flatten();
+            let Some(theirs) = theirs.filter(|_| taken.get(lane) == Some(&true)) else {
+                continue;
+            };
+            let tick = |of: &State, at: Key| of.computed.get(&at)?.of(lane);
+            let ticks = [tick(&held, from), tick(&before, to)];
+            if are_same([&held.values[&from], &before.values[&to]], [lane; 2])? {
+                // Which one it is shows only where another swap asks for the tick.
+                counts[lane] = ticks[0] > ticks[1];
+                continue;
             }
-            before.leave_at(to, &later);
-            taken = before.lanes_at(to);
+            let ranks = [
+                self.rank(mine, ticks[0], input.to)?,
+                self.rank(theirs, ticks[1], input.to)?,
+            ];
+            counts[lane] = match ranks[0].cmp(&ranks[1]) {
+                // Of two of one expression no sentence says which one it is.
+                Ordering::Equal => return Err(HINTS),
+                // The model goes by that first.
+                order if is_first != theirs.is_first && order.is_gt() != is_first => {
+                    return Err(FAULT);
+                }
+                order => order.is_gt(),
+            };
         }
+        before.leave_at(to, &counts);
+        taken = before.lanes_at(to);
         held.leave_at(from, &taken);
-        if !held.lanes_at(from).contains(&true) {
+        let comes = held.lanes_at(from);
+        if !comes.contains(&true) {
+            self.guides.cells.brought.insert(to, brought);
             return Ok(true);
         }
         let went = self.went.get(&from).cloned();
@@ -1115,8 +1327,13 @@ impl<'v> Swap<'v, '_> {
                 None => _ = self.to.computed.remove(&to),
             }
             self.to.join_at(to, &before);
-            *self.guides.cells.brought.entry(to).or_default() |= is_it;
+            brought.resize(brought.len().max(comes.len()), None);
+            let lanes = brought.iter_mut().zip(&comes);
+            lanes
+                .filter(|(_, comes)| **comes)
+                .for_each(|(of, _)| *of = Some(mine));
         }
+        self.guides.cells.brought.insert(to, brought);
         Ok(goes_on)
     }
 

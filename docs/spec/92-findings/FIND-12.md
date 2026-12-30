@@ -196,6 +196,26 @@ Hier meint `zeichne` nicht die falsch geschriebene Definition, sondern das `fn` 
   (zeichne (fn [x] (if x (count ps) 0))))
 ```
 
+Ob ein `xfade` mit dem `lerp` des Programms mischt, das scheitern kann ([[FAIL-37]]), und ob ein `pulse-every` in einem `fn` steht, weiß der Prüfer auch erst, wenn sie richtig geschrieben sind:
+
+```fuga finding=E-FORM-03@3
+(defenum S (A) (B))
+(instance Lerp Int (lerp [a b t] (first! [a])))
+(send (xfade (A) :zeit 0.1 ((A) 1) ((B) 2)) -> p)
+```
+
+```fuga finding=E-FORM-03@1
+(let [f (fn [] (pulse-every 0))] (f))
+```
+
+```fuga finding=E-FORM-03@1
+(let [f (fn [] (pulse-every 2 :phase -1))] (f))
+```
+
+```fuga finding=E-FORM-03@1
+(let [f (fn [] (pulse-every "jeden zweiten"))] (f))
+```
+
 Auch was für eine Sammlung sie ist, sagt eine falsch geschriebene Form nicht ([[COLL-65]], [[COLL-13]]):
 
 ```fuga finding=E-FORM-02@1

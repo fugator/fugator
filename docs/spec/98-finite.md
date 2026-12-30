@@ -22,9 +22,11 @@ needs:
   - "[[77-draw]]"
   - "[[81-animation]]"
   - "[[83-state-operators]]"
+  - "[[86-devices]]"
   - "[[89-native]]"
   - "[[91-sequences]]"
   - "[[93-library-over-rasters]]"
+  - "[[95-timeline]]"
 ---
 # NaN und Unendlich
 
@@ -59,6 +61,8 @@ Eine Zelle ist, was etwas in den nächsten Tick trägt: ein Name, auf den ein `p
 ![[FINITE-09]]
 
 ![[FINITE-10]]
+
+![[NR-254]]
 
 ![[FINITE-11]]
 

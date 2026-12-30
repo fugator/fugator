@@ -3,8 +3,8 @@
 //! What that is, is not stated here (AGENTS.md rule 30).
 
 use std::any::Any;
-use std::cell::Cell;
-use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 use fugator::drawing::Drawing;
 use fugator::kernel::{
@@ -19,7 +19,7 @@ use super::scenes::Dice;
 #[derive(Debug)]
 struct Mine {
     texels: Texels,
-    read: Rc<Cell<usize>>,
+    read: Arc<AtomicUsize>,
 }
 
 fn slice(texels: &Texels) -> Slice<'_> {
@@ -41,7 +41,7 @@ impl There for Mine {
     }
 
     fn read(&self) -> Result<Texels, String> {
-        self.read.update(|read| read + 1);
+        self.read.fetch_add(1, Relaxed);
         Ok(self.texels.clone())
     }
 
@@ -73,7 +73,7 @@ struct Keeps {
     given: usize,
     /// How many vertices each kernel over the vertices of several instances may give at most.
     most: usize,
-    read: Rc<Cell<usize>>,
+    read: Arc<AtomicUsize>,
     /// How many drawings it was asked for with corners that it has, and how many with none.
     with_corners: usize,
     without: usize,
@@ -85,7 +85,7 @@ impl Keeps {
             does,
             given: 0,
             most: usize::MAX,
-            read: Rc::default(),
+            read: Arc::default(),
             with_corners: 0,
             without: 0,
         }
@@ -133,9 +133,9 @@ impl Device for Keeps {
         outside: Outside<'_>,
     ) -> Result<Kept, Refusal> {
         let Given { texels, needed } = self.texels(kernel, sides, outside)?;
-        let mine = |texels| -> Rc<dyn There> {
-            let read = Rc::clone(&self.read);
-            Rc::new(Mine { texels, read })
+        let mine = |texels| -> Arc<dyn There> {
+            let read = Arc::clone(&self.read);
+            Arc::new(Mine { texels, read })
         };
         Ok(Kept {
             texels: texels.into_iter().map(mine).map(Computed::There).collect(),
@@ -258,7 +258,7 @@ fn nothing_comes_to_the_cpu() {
     let outcome = run_on(&program, &Recording::ticks(3), &mut device);
     assert!(matches!(outcome, Outcome::Values { .. }), "{outcome:?}");
     assert_eq!((device.with_corners, device.without), (3, 0));
-    assert_eq!(device.read.get(), 0);
+    assert_eq!(device.read.load(Relaxed), 0);
 }
 
 /// DRAW-26, DRAW-29, DRAW-34, ADR-0119: a device also computes the corners of a mesh that has very many of them, whatever its
@@ -353,7 +353,7 @@ fn what_lies_there_comes_here_for_the_corners() {
         let mut device = Keeps::new(Does::Draws);
         assert_the_same((&text, SIZE), 3, &mut device);
         assert_eq!(device.with_corners, 0, "{text}");
-        assert!(device.read.get() > 0, "{text}");
+        assert!(device.read.load(Relaxed) > 0, "{text}");
     }
 }
 

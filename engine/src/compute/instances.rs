@@ -19,7 +19,7 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::ops::Range;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::cells::{Element, Key};
 use super::collections::EXPRESSION;
@@ -28,6 +28,7 @@ use super::lacking::Lacks;
 use super::literal::literal;
 use super::{Task, Walk, either};
 use crate::column::{Column, Data, Mask};
+use crate::island::Lapse;
 use crate::part::FAULT;
 use crate::read::Item;
 use crate::scope::{Declared, Role};
@@ -36,7 +37,7 @@ use crate::scope::{Declared, Role};
 pub(super) const TOP: usize = 0;
 
 /// The first number of an instance without state.
-const STATELESS: usize = usize::MAX / 2 + 1;
+pub(super) const STATELESS: usize = usize::MAX / 2 + 1;
 
 /// Whether an instance has its number for longer than a tick.
 pub(super) fn lasts(instance: usize) -> bool {
@@ -44,7 +45,7 @@ pub(super) fn lasts(instance: usize) -> bool {
 }
 
 /// For each lane of an instance, the lane of another one that it reads.
-pub(super) type Lanes = Rc<[usize]>;
+pub(super) type Lanes = Arc<[usize]>;
 
 /// A context of `(entered?)` or of `tick-dt`: a branch or an `every-when` with its instance, and the
 /// lanes there.
@@ -86,7 +87,9 @@ pub(super) struct Frame {
     /// How many instances lie around it in this way.
     outward: usize,
     /// A column for each node of its code that has been computed.
-    columns: Vec<Option<Rc<Column>>>,
+    columns: Vec<Option<Arc<Column>>>,
+    /// The places of those, some of them more than once: a program has far more nodes than most ticks compute.
+    filled: Vec<usize>,
     /// For a node that is computed and has no value in some lanes, why (FAIL-01).
     lacks: Notes<Lacks>,
     /// For each call of a `defop` in it and each `for-each` that has begun, the instance it computes in.
@@ -105,10 +108,34 @@ pub(super) struct Frame {
     /// The call of an operator that computes it; none for the top level, a `fn` and the elements of
     /// a `for-each`.
     call: Option<Key>,
+    /// The call of a function that computes it.
+    from: Option<Key>,
+    /// The bare name of an operator that it computes, which stands in the instance around.
+    name: Option<usize>,
+    /// Its parameters that its call gives no value and whose defaults it computes itself, before its body.
+    owed: Vec<usize>,
     /// For a step of a `sequence`, the node of that, and how many steps it has come to before in this tick.
     step: Option<(usize, usize)>,
     /// For the elements of a `for-each` without state which one each lane is, where a `new-id` asks for it.
     pub(super) for_ids: Vec<Element>,
+}
+
+impl Frame {
+    /// Whether this node belongs to its code. The node of its code itself stands around it, but a step is that node.
+    pub(super) fn holds(&self, node: usize) -> bool {
+        let first = self.base + usize::from(self.step.is_none());
+        node >= first && node - self.base < self.columns.len()
+    }
+
+    /// Where its code or its call stands, as a place of another instance with the lane there for each lane here: that of a
+    /// `fn`, the elements of a `for-each` and a step in the code around it, that of an operator in the branch around its
+    /// call, and none where no branch is there.
+    pub(super) fn stands_at(&self) -> Option<(Key, &Lanes)> {
+        match &self.around {
+            Some((around, lanes)) => Some(((*around, self.name.unwrap_or(self.base)), lanes)),
+            None => self.branch.as_ref().map(|(branch, lanes)| (*branch, lanes)),
+        }
+    }
 }
 
 /// Something at some of the nodes of an instance, in their order.
@@ -165,6 +192,7 @@ impl Frame {
             around: None,
             outward: 0,
             columns: Vec::new(),
+            filled: Vec::new(),
             lacks: Notes::default(),
             called: Notes::default(),
             begun: Notes::default(),
@@ -173,6 +201,9 @@ impl Frame {
             reader: None,
             slower: None,
             call: None,
+            from: None,
+            name: None,
+            owed: Vec::new(),
             step: None,
             for_ids: Vec::new(),
         }
@@ -182,6 +213,7 @@ impl Frame {
     fn becomes(&mut self, frame: Frame, nodes: usize) {
         *self = Frame {
             columns: std::mem::take(&mut self.columns),
+            filled: std::mem::take(&mut self.filled),
             lacks: std::mem::take(&mut self.lacks),
             called: std::mem::take(&mut self.called),
             begun: std::mem::take(&mut self.begun),
@@ -196,12 +228,15 @@ impl Frame {
 
     /// Nothing is left of it but its memory.
     fn empty(&mut self) {
-        self.columns.clear();
+        for place in self.filled.drain(..) {
+            self.columns[place] = None;
+        }
         self.lacks.0.clear();
         self.called.0.clear();
         self.begun.0.clear();
         self.for_ids.clear();
         (self.around, self.branch, self.reader, self.slower) = (None, None, None, None);
+        self.owed.clear();
         self.types.of.clear();
     }
 
@@ -244,6 +279,11 @@ impl Frame {
         self.step
     }
 
+    /// Where the function is called that it computes, if it computes one.
+    pub(super) fn from(&self) -> Option<Key> {
+        self.from
+    }
+
     pub(super) fn base(&self) -> usize {
         self.base
     }
@@ -263,6 +303,31 @@ impl Frame {
     /// Whether something can stand in it by itself (INCR-19, INCR-21).
     pub(super) fn lets_stand(&self) -> bool {
         !self.stateless && self.deep == 0
+    }
+
+    /// Whether it computes on the GPU, as for each texel (GPU-01).
+    pub(super) fn computes_on_the_gpu(&self) -> bool {
+        self.on_the_gpu
+    }
+
+    /// The nodes of its code.
+    pub(super) fn nodes(&self) -> Range<usize> {
+        self.base..self.base + self.columns.len()
+    }
+
+    /// Each node of its code that has a value in some lane, or none and why.
+    pub(super) fn all_computed(
+        &self,
+    ) -> impl Iterator<Item = (usize, Option<&Arc<Column>>, Option<&Lacks>)> {
+        let columns = self.columns.iter().enumerate();
+        columns.filter_map(|(k, column)| {
+            let node = self.base + k;
+            let lacks = match self.lacks.0.is_empty() {
+                true => None,
+                false => self.lacks.get(node),
+            };
+            (column.is_some() || lacks.is_some()).then_some((node, column.as_ref(), lacks))
+        })
     }
 
     pub(super) fn made_for(&self) -> usize {
@@ -285,6 +350,11 @@ impl Frame {
         &self.types
     }
 
+    /// The parameters whose defaults it computes itself.
+    pub(super) fn owed(&self) -> &[usize] {
+        &self.owed
+    }
+
     /// The instance that its code stands in, if it stands in one.
     pub(super) fn around(&self) -> Option<&(usize, Lanes)> {
         self.around.as_ref()
@@ -295,8 +365,18 @@ impl Frame {
         self.call
     }
 
+    /// The bare name of an operator that it computes for a call of the value of that name.
+    pub(super) fn name(&self) -> Option<usize> {
+        self.name
+    }
+
     pub(super) fn column(&self, node: usize) -> Option<&Column> {
         self.columns[node - self.base].as_deref()
+    }
+
+    /// Nothing is computed any more for these nodes.
+    pub(super) fn forget(&mut self, nodes: Range<usize>) {
+        self.columns[nodes.start - self.base..nodes.end - self.base].fill(None);
     }
 
     /// So many lanes, of which the new ones have computed nothing and see nothing yet.
@@ -312,7 +392,7 @@ impl Frame {
         grow(&mut self.reader, lanes);
         grow(&mut self.slower, lanes);
         for column in self.columns.iter_mut().flatten() {
-            Rc::make_mut(column).grow(lanes);
+            Arc::make_mut(column).grow(lanes);
         }
         for (_, lacks) in &mut self.lacks.0 {
             lacks.resize(lanes, None);
@@ -325,26 +405,30 @@ impl Frame {
     }
 
     /// The column takes over the lanes in which this one is computed.
-    pub(super) fn set(&mut self, node: usize, column: impl Into<Rc<Column>>) {
+    pub(super) fn set(&mut self, node: usize, column: impl Into<Arc<Column>>) {
         let column = column.into();
         match &mut self.columns[node - self.base] {
-            place @ None => *place = Some(column),
+            place @ None => {
+                *place = Some(column);
+                self.filled.push(node - self.base);
+            }
             place => {
-                let mut old = place.take().map(Rc::unwrap_or_clone);
-                Column::keep(&mut old, Rc::unwrap_or_clone(column));
-                *place = old.map(Rc::new);
+                let mut old = place.take().map(Arc::unwrap_or_clone);
+                Column::keep(&mut old, Arc::unwrap_or_clone(column));
+                *place = old.map(Arc::new);
             }
         }
     }
 
     /// The column that a node of its code shares with another one.
-    pub(super) fn shared(&self, node: usize) -> Option<&Rc<Column>> {
+    pub(super) fn shared(&self, node: usize) -> Option<&Arc<Column>> {
         self.columns[node - self.base].as_ref()
     }
 
     /// A node that has not been computed takes the column of another one.
-    pub(super) fn share(&mut self, node: usize, column: Rc<Column>) {
+    pub(super) fn share(&mut self, node: usize, column: Arc<Column>) {
         self.columns[node - self.base] = Some(column);
+        self.filled.push(node - self.base);
     }
 
     /// Why this node has no value, in each lane in which it is computed and has none.
@@ -378,7 +462,7 @@ impl Frame {
             let (Some((_, seen)), Some((_, more))) = (seen, more) else {
                 return;
             };
-            let seen = Rc::make_mut(seen);
+            let seen = Arc::make_mut(seen);
             for (lane, _) in active.iter().enumerate().filter(|&(_, &a)| a) {
                 seen[lane] = more[lane];
             }
@@ -450,6 +534,18 @@ impl Frames {
     /// Whether this tick has made the instance.
     pub(super) fn has(&self, instance: usize) -> bool {
         self.place(instance).is_some()
+    }
+
+    /// All that this tick has made and somebody may still read.
+    pub(super) fn all(&self) -> impl Iterator<Item = (usize, &Frame)> {
+        let numbers = self.places.iter().zip([0, STATELESS]);
+        let numbers = numbers.flat_map(|(of, first)| {
+            of.iter()
+                .enumerate()
+                .map(move |(k, &place)| (first + k, place))
+        });
+        let made = numbers.filter(|&(_, place)| place != NOWHERE);
+        made.map(|(instance, place)| (instance, &self.all[place]))
     }
 
     pub(super) fn get_mut(&mut self, instance: &usize) -> Option<&mut Frame> {
@@ -538,6 +634,10 @@ pub(super) struct Callee {
     pub(super) branch: Option<Context>,
     pub(super) reader: Option<Context>,
     pub(super) slower: Option<Context>,
+    /// The bare name of the operator that it computes: the call of that stands there (RAND-11).
+    pub(super) name: Option<usize>,
+    /// The parameters whose defaults it computes ([`Walk::owed_by`]).
+    pub(super) owed: Vec<usize>,
 }
 
 /// How much of the memory of a tick these columns take, sixteen lanes as much as a place.
@@ -552,14 +652,12 @@ impl<'t> Walk<'t, '_, '_> {
         let mut seen: Option<Lanes> = None;
         loop {
             let frame = &self.frames[&instance];
-            // The node of its code itself stands around it, but a step is that node.
-            let first = frame.base + usize::from(frame.step.is_none());
-            let inside = node >= first && node - frame.base < frame.columns.len();
+            let inside = frame.holds(node);
             match &frame.around {
                 Some((around, _)) if !inside && frame.step.is_some() => instance = *around,
                 Some((around, lanes)) if !inside => {
                     seen = Some(match seen {
-                        None => Rc::clone(lanes),
+                        None => lanes.clone(),
                         Some(seen) => seen.iter().map(|&lane| lanes[lane]).collect(),
                     });
                     instance = *around;
@@ -598,7 +696,7 @@ impl<'t> Walk<'t, '_, '_> {
     }
 
     /// The values of these arguments of a call, in its lanes.
-    pub(super) fn given(&self, instance: usize, args: &[usize], active: &Mask) -> Vec<Rc<Column>> {
+    pub(super) fn given(&self, instance: usize, args: &[usize], active: &Mask) -> Vec<Arc<Column>> {
         let given = args.iter().map(|&arg| match self.default(arg, active) {
             Some(default) => default.into(),
             None => match self.frames[&instance].shared(arg) {
@@ -606,7 +704,7 @@ impl<'t> Walk<'t, '_, '_> {
                 // That of a parameter `_` needs no value.
                 None => {
                     let nothing = Data::Unit(vec![(); active.len()]);
-                    Column::new(nothing, Rc::clone(active)).into()
+                    Column::new(nothing, active.clone()).into()
                 }
             },
         });
@@ -619,7 +717,7 @@ impl<'t> Walk<'t, '_, '_> {
         &mut self,
         at: Key,
         of: Callee,
-        given: Vec<impl Into<Rc<Column>>>,
+        given: Vec<impl Into<Arc<Column>>>,
         active: &[bool],
     ) -> Result<usize, &'static str> {
         let callee = match self.called(at) {
@@ -662,21 +760,22 @@ impl<'t> Walk<'t, '_, '_> {
     pub(super) fn give(
         &mut self,
         callee: usize,
-        given: Vec<impl Into<Rc<Column>>>,
+        given: Vec<impl Into<Arc<Column>>>,
     ) -> Result<(), &'static str> {
         let params = self.params(self.frames[&callee].base).into_owned();
         let is_stateless = self.frames[&callee].stateless;
         for (column, param) in given.into_iter().zip(params) {
-            // Nobody reads that of a `_`.
-            if self.lacks_any && !self.is_named(param) {
+            // Nobody reads that of a `_`, and it computes a default itself.
+            if self.lacks_any && !self.is_named(param) || self.frames[&callee].owed.contains(&param)
+            {
                 continue;
             }
-            let mut column: Rc<Column> = column.into();
+            let mut column: Arc<Column> = column.into();
             // The cell of a parameter belongs to the instance and runs with it (DEFOP-03), that of
             // a binder of a `for-each` to the element (EACH-13).
             if let Some(name) = self.scoped.cell_of(param).filter(|_| !is_stateless) {
                 column = self.shows((callee, param), column);
-                self.write((callee, name), Rc::clone(&column));
+                self.write((callee, name), Arc::clone(&column));
             }
             let frame = self.frames.get_mut(&callee).expect("it computes");
             frame.set(param, column);
@@ -684,15 +783,50 @@ impl<'t> Walk<'t, '_, '_> {
         Ok(())
     }
 
-    /// The value of a default, which stands in no instance and is a literal (DEFOP-30); none for any
-    /// other argument.
+    /// The value of a default (DEFOP-33), which stands in no instance; none for any other argument. One that is no
+    /// literal has its value in the instance of the call, and nobody reads this one.
     pub(super) fn default(&self, arg: usize, active: &[bool]) -> Option<Column> {
-        match self.tree.nodes()[arg].item {
-            Item::Leaf(text) if self.scoped.is_default(arg) => {
-                Some(literal(text, self.typed.floats[arg], active.into()))
+        let is_default = self.scoped.is_default(arg);
+        is_default.then(|| match self.tree.nodes()[arg].item {
+            Item::Leaf(text) if self.is_a_literal(arg) => {
+                literal(text, self.typed.floats[arg], active.into())
             }
-            _ => None,
+            _ => Column::new(Data::Unit(vec![(); active.len()]), active),
+        })
+    }
+
+    fn is_a_literal(&self, node: usize) -> bool {
+        matches!(self.scoped.roles[node], Role::Literal)
+    }
+
+    /// The parameters of the operator at this node for which a call has only a default that computes something: each
+    /// call computes it anew, with the operator and before its body.
+    pub(super) fn owed_by(&self, base: usize, args: &[usize]) -> Vec<usize> {
+        let owed = args
+            .iter()
+            .filter(|&&arg| self.scoped.is_default(arg) && !self.is_a_literal(arg));
+        let mut owed = owed.peekable();
+        if owed.peek().is_none() {
+            return Vec::new();
         }
+        let owed: Vec<usize> = owed.copied().collect();
+        let params = self.params(base);
+        let is_owed = |&&param: &&usize| {
+            let default = self.scoped.default_of(param);
+            default.is_some_and(|default| owed.contains(&default))
+        };
+        params.iter().filter(is_owed).copied().collect()
+    }
+
+    /// Whether an instance has no value yet in some of these lanes for a parameter whose default it computes.
+    pub(super) fn owes(&self, callee: usize, active: &[bool]) -> bool {
+        let mut owed = self.frames[&callee].owed.iter();
+        owed.any(|&param| !self.has((callee, param), active))
+    }
+
+    /// Whether this node is such a parameter in this instance.
+    pub(super) fn is_owed(&self, (instance, node): Key) -> bool {
+        self.frames[&instance].owed.contains(&node)
     }
 
     /// Forgets the instances that the call at this place has in this tick, with all that is called
@@ -711,6 +845,7 @@ impl<'t> Walk<'t, '_, '_> {
         inside.extend(self.applied.remove(&at).into_iter().flat_map(callees));
         let mut elements = 0;
         while let Some(instance) = inside.pop() {
+            self.looks_at(instance);
             if let Some(frame) = self.frames.get_mut(&instance) {
                 self.places -= weight(frame.columns.len(), frame.lanes);
                 elements += frame.elements;
@@ -730,7 +865,7 @@ impl<'t> Walk<'t, '_, '_> {
             clear(&mut self.lost, instance);
             clear(&mut self.entering, instance);
             clear(&mut self.since, instance);
-            clear(&mut self.lengths, instance);
+            clear(&mut self.lapses, instance);
             clear(&mut self.drawn, instance);
         }
         elements
@@ -775,8 +910,8 @@ impl<'t> Walk<'t, '_, '_> {
             for mask in self.taken.range_mut(range.clone()).flat_map(|(_, t)| t) {
                 mask.1.resize(lanes, false);
             }
-            for lengths in self.lengths.range_mut(range.clone()) {
-                lengths.1.resize(lanes, 0);
+            for lapses in self.lapses.range_mut(range.clone()) {
+                lapses.1.resize(lanes, Lapse::default());
             }
             for part in self.applied.range_mut(range.clone()).flat_map(|(_, p)| p) {
                 part.lanes.resize(lanes, false);
@@ -814,24 +949,23 @@ impl<'t> Walk<'t, '_, '_> {
         let frame = &self.frames[&of.around.as_ref().map_or(at.0, |(around, _)| *around)];
         let counts = self.is_recursive(base);
         let deep = frame.deep + usize::from(counts);
-        if counts && self.takes_other_types(at.0, base, &of.types) {
-            return Err(FAULT);
-        }
         let on_the_gpu = self.is_on_the_gpu(at);
         let stateless = frame.stateless || of.stateless;
         let outward = of.around.as_ref().map_or(0, |_| frame.outward + 1);
         let nodes = scoped.ends[base] - base;
         self.more_steps(4 * EXPRESSION + 16 * nodes)?;
-        self.places += weight(nodes, lanes);
-        if self.frames.len() >= self.most.instances || self.places > self.most.places {
+        if self.frames.len() >= self.most.instances || !self.has_room_for(base, lanes) {
             return Err(INSTANCES);
         }
+        self.places += weight(nodes, lanes);
         if deep > MOST_DEEP {
             if self.typed.counted.is_unsaid() {
                 return Err(FAULT);
             }
             self.reaches_the_limit = true;
         }
+        let is_called = of.name.is_none() && matches!(scoped.roles[base], Role::Defop(_));
+        let is_function = of.name.is_some() || matches!(scoped.roles[base], Role::Fn { .. });
         let callee = if stateless {
             self.stateless += 1;
             STATELESS + self.stateless
@@ -851,10 +985,14 @@ impl<'t> Walk<'t, '_, '_> {
             branch: of.branch,
             reader: of.reader,
             slower: of.slower,
-            call: matches!(scoped.roles[base], Role::Defop(_)).then_some(at),
+            call: is_called.then_some(at),
+            from: is_function.then_some(at),
+            name: of.name,
+            owed: of.owed,
             ..Frame::top()
         };
         self.frames.insert(callee, frame, nodes);
+        self.is_made_for(callee, base, at);
         Ok(callee)
     }
 
@@ -866,33 +1004,14 @@ impl<'t> Walk<'t, '_, '_> {
         }
     }
 
-    /// Whether a call of this operator lies in one that gave another type to a type variable of which its `:where` asks
-    /// something: the model takes the method for the types of the outermost call at every depth (IFACE-11, #794).
-    fn takes_other_types(&self, mut instance: usize, base: usize, types: &Types) -> bool {
-        let variables = &self.scoped.variables[types.first..][..types.of.len()];
-        if variables.iter().all(|of| of.needs.is_empty()) {
-            return false;
+    /// What this instance computes for its call in these lanes: its body, and before that each default that it needs.
+    /// Where one has no value, the body does not run.
+    fn nodes_of(&self, callee: usize, active: &[bool]) -> &[usize] {
+        let frame = &self.frames[&callee];
+        match self.owes(callee, active) {
+            true => &frame.owed,
+            false => self.code_of(frame.base),
         }
-        let mut outermost = None;
-        loop {
-            let frame = &self.frames[&instance];
-            instance = match (frame.call, &frame.around) {
-                (Some((caller, _)), _) => {
-                    if frame.base == base {
-                        outermost = Some(&frame.types);
-                    }
-                    caller
-                }
-                (None, Some((around, _))) => *around,
-                (None, None) => break,
-            };
-        }
-        outermost.is_some_and(|outermost| outermost.of != types.of)
-    }
-
-    /// The body that this instance computes for its call.
-    pub(super) fn body_of(&self, callee: usize) -> &'t [usize] {
-        self.code_of(self.frames[&callee].base)
     }
 
     /// The expressions of the body of the `fn`, `defop` or `for-each` at this node.
@@ -906,7 +1025,11 @@ impl<'t> Walk<'t, '_, '_> {
 
     /// What this instance has to compute for its call in these lanes.
     pub(super) fn tasks_of(&self, callee: usize, active: &Mask) -> Vec<Task> {
-        Task::each(callee, self.body_of(callee).iter().copied(), active)
+        Task::each(
+            callee,
+            self.nodes_of(callee, active).iter().copied(),
+            active,
+        )
     }
 
     /// The last expression of the body that this instance computes for its call.

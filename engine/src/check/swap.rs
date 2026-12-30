@@ -44,8 +44,10 @@ pub(crate) struct LiesThere {
     pub(crate) pools: HashSet<usize>,
     /// Every pool that the program makes lies there.
     pub(crate) all_pools: bool,
-    /// The program makes pools there and on the CPU.
-    pub(crate) on_both_sides: bool,
+    /// The program makes pools there and on the CPU, or one of which a hole leaves open where it lies.
+    pub(crate) are_apart: bool,
+    /// Each `pool` of which a hole says where it lies, and each other expression whose pool only a hole can bring.
+    pub(crate) unsure: HashSet<usize>,
     /// The forms and expressions whose type is a type variable, with its number: what the call puts there says it.
     pub(crate) varied: HashMap<usize, usize>,
     /// The forms and expressions that give a pool of which the text here does not show where it lies.
@@ -180,7 +182,7 @@ impl Checker<'_, '_> {
         // What a `readback` looks back at, where that is no name (SWAP-58).
         let looked_at = self.scoped.roles.iter().filter_map(|role| match *role {
             Role::Prev {
-                target: Target::Expression(node),
+                target: Target::Expression(node) | Target::Unsaid(node),
                 delay: Some(_),
                 ..
             } => Some(node),
@@ -211,7 +213,7 @@ impl Checker<'_, '_> {
         let (sides, of_all) = (self.sides_of_pools(), self.side_of_all_pools());
         let mut out = LiesThere {
             all_pools: of_all == Some(Kinds::GPU_POOL),
-            on_both_sides: of_all.is_none() && self.makes_a_pool(),
+            are_apart: of_all.and_then(Kinds::lies_there).is_none() && self.makes_a_pool(),
             ..LiesThere::default()
         };
         for (node, role) in self.scoped.roles.iter().enumerate() {
@@ -223,6 +225,15 @@ impl Checker<'_, '_> {
                 if pairs.iter().any(is_there) {
                     out.loops.insert(node);
                 }
+            }
+            let is_unsure = match role {
+                Role::Pool { .. } => sides.at(node).lies_there().is_none(),
+                // Its type need not say that it is one.
+                Role::Hole { .. } | Role::Apart(_) => self.is_brought_by_a_hole(node),
+                _ => self.is_a_pool(node) && self.is_brought_by_a_hole(node),
+            };
+            if is_unsure {
+                out.unsure.insert(node);
             }
             let is_a_form = matches!(role, Role::Prev { .. } | Role::EveryWhen { .. });
             if is_a_form || role.cells() > 0 {
@@ -244,6 +255,9 @@ impl Checker<'_, '_> {
                 out.rasters.insert(node);
             }
             Some(Name::Pool) => match sides.at(node) {
+                _ if sides.may_be_of_a_hole(node) => {
+                    out.open.insert(node);
+                }
                 Kinds::GPU_POOL => {
                     out.pools.insert(node);
                 }
@@ -263,9 +277,13 @@ impl Checker<'_, '_> {
 
     /// Where the pool here lies, if the type says that it is one and every pool of the program lies there.
     fn side_of(&self, node: usize, of_all: Option<Kinds>) -> Option<Kinds> {
+        of_all.filter(|_| self.is_a_pool(node))
+    }
+
+    /// Whether the type here says that it is a pool.
+    fn is_a_pool(&self, node: usize) -> bool {
         let of = self.typ(node);
-        let is_a_pool = !self.types.is_any(of) && self.types.name(of) == Some(Name::Pool);
-        of_all.filter(|_| is_a_pool)
+        !self.types.is_any(of) && self.types.name(of) == Some(Name::Pool)
     }
 
     /// The type of the first `prev` that reads each name whole, by the binding of the name.

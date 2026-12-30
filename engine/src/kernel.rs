@@ -17,9 +17,9 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::num::NonZero;
 use std::ops::Range;
-use std::rc::Rc;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::thread::available_parallelism;
+use std::time::Duration;
 
 use crate::Texels;
 use crate::drawing::Drawing;
@@ -111,6 +111,8 @@ pub enum Step {
     /// The `Float` of the step rounded to binary16, as a raster holds a channel of a colour (RASTER-50); no
     /// finite number where it is beyond that.
     Half(usize),
+    /// What this gives of numbers that are words of times.
+    Words(Words, Vec<usize>),
     /// An `if`: the second step where the first one holds, else the third. The one that is not
     /// taken has no effect on the run (IF-02).
     If(usize, usize, usize),
@@ -138,6 +140,29 @@ pub enum Step {
     /// together it says of each of these marks whether one of them needs it. It is the last step, and
     /// gives no value itself.
     Give(Vec<usize>, Vec<Note>, Vec<usize>),
+}
+
+/// What a step computes with times, each in words of 32 bits, the lowest first: a `ShowTime` has four of them and a
+/// `Duration` two (TIME-02). Only the kernel of a sample of sound has such steps, and that the CPU computes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Words {
+    /// 1 where the sum of two words and of a third one, which is 0 or 1, is more than a word holds, else 0.
+    Carry,
+    /// 1 where the first word is less than the second one and a third one, which is 0 or 1, else 0.
+    Borrow,
+    /// The same of the highest words of two times, as a `Bool`: these can be below zero.
+    Below,
+    /// What stands above the highest word of a time: -1 where that is below zero, else 0.
+    Sign,
+    /// Of so many seconds, an `Int` or a `Float`, the word of this number (TIME-09).
+    OfSeconds(usize),
+    /// The seconds of a time in four words (TIME-10).
+    Seconds,
+    /// The share of a period, in two words, that a time in four words has reached (TIME-12).
+    Cycle,
+    /// What the source of this number has at the time in four words, on the left side or, with a 1, on the right one
+    /// (FILE-07).
+    Sound(usize, usize),
 }
 
 /// What a kernel tells about a texel beside its values: first whether it needs this [`Step::Mark`], and
@@ -186,7 +211,11 @@ impl Step {
                 let all = at.chain(read.chosen.map(|of| of.place));
                 all.map(|of| (of, None)).collect()
             }
-            Step::Call(_, of) | Step::Loop(of) | Step::Next(_, of) | Step::Give(of, ..) => all(of),
+            Step::Call(_, of)
+            | Step::Words(_, of)
+            | Step::Loop(of)
+            | Step::Next(_, of)
+            | Step::Give(of, ..) => all(of),
             Step::Hash(a, b) | Step::Same(a, b) => all(&[*a, *b]),
             Step::Noise(at, seed) => all(&[&at[..], &[*seed]].concat()),
             Step::HashFloat(of) | Step::Half(of) | Step::While(_, of) => all(&[*of]),
@@ -223,7 +252,9 @@ impl Step {
                     .iter_mut()
                     .for_each(|chosen| of(&mut chosen.place));
             }
-            Step::Call(_, steps) | Step::Loop(steps) => steps.iter_mut().for_each(of),
+            Step::Call(_, steps) | Step::Words(_, steps) | Step::Loop(steps) => {
+                steps.iter_mut().for_each(of);
+            }
             Step::Give(steps, notes, asked) => {
                 steps.iter_mut().for_each(of);
                 asked.iter_mut().for_each(of);
@@ -511,7 +542,7 @@ pub enum Slice<'a> {
     Bool(&'a [bool]),
     /// Those that a device has computed and kept ([`Device::keep`]), or a [`Channel`] of a picture that came from
     /// outside.
-    There(&'a Rc<dyn There>),
+    There(&'a Arc<dyn There>),
 }
 
 impl Slice<'_> {
@@ -540,7 +571,7 @@ impl Slice<'_> {
 
 /// Texels that lie where a device computed them, or as they came from outside ([`Channel`]), as long as someone has this.
 /// Whoever reads them later has them by this alone, so that no others can be taken for them.
-pub trait There: fmt::Debug {
+pub trait There: fmt::Debug + Send + Sync {
     fn kind(&self) -> Kind;
 
     /// How many they are.
@@ -554,7 +585,7 @@ pub trait There: fmt::Debug {
     fn read(&self) -> Result<Texels, String>;
 
     /// The same for all of these, of which it is one. A device can bring them in one go.
-    fn read_all(&self, all: &[&Rc<dyn There>]) -> Result<Vec<Texels>, String> {
+    fn read_all(&self, all: &[&Arc<dyn There>]) -> Result<Vec<Texels>, String> {
         all.iter().map(|of| of.read()).collect()
     }
 
@@ -564,7 +595,7 @@ pub trait There: fmt::Debug {
 
     /// These parts, of which these texels are the numbers of one, with others in the place of those that go; or why the
     /// device is gone. None where the CPU has to do it, for which it reads them.
-    fn settled(&self, _: Parts<'_>) -> Option<Result<Vec<Rc<dyn There>>, String>> {
+    fn settled(&self, _: Parts<'_>) -> Option<Result<Vec<Arc<dyn There>>, String>> {
         None
     }
 
@@ -689,7 +720,7 @@ pub enum Computed {
     /// On the CPU.
     Here(Texels),
     /// Where they were computed.
-    There(Rc<dyn There>),
+    There(Arc<dyn There>),
 }
 
 /// Why there are no texels.
@@ -711,7 +742,9 @@ pub enum Refusal {
 ///
 /// NaN and infinity are numbers for it like others (NUM-22), and where it gives the bits of a NaN, they are those of
 /// `f32::NAN` (NUM-24).
-pub trait Device {
+///
+/// It goes with the ticks of `main`, which compute on another thread where they take long and a program plays.
+pub trait Device: Send {
     /// The texels of a raster with these two or three sides, each by the kernel with this from outside.
     fn texels(
         &mut self,
@@ -737,6 +770,25 @@ pub trait Device {
         Err(Refusal::TooLarge)
     }
 
+    /// The passes from now on count for this number, until the next call of this: [`Device::timed`] says how long they took.
+    fn times(&mut self, _: Option<u64>) {}
+
+    /// Of which numbers it is known by now, and was not before, how long the device computed for them. It does not wait for
+    /// that.
+    fn timed(&mut self) -> Vec<Timed> {
+        Vec::new()
+    }
+
+    /// Whether it can say that at all.
+    fn tells_time(&self) -> bool {
+        false
+    }
+
+    /// What it has done so far.
+    fn meter(&self) -> Meter {
+        Meter::default()
+    }
+
     /// Whether it reads the pictures of files and cameras as they came, each channel as a [`Channel`]. One that does not
     /// gets a `Float` for each texel.
     fn takes_channels(&self) -> bool {
@@ -747,6 +799,32 @@ pub trait Device {
     /// it is gone.
     fn end_a_tick(&mut self) -> Result<(), String> {
         Ok(())
+    }
+}
+
+/// How long a device computed for a number that it was given ([`Device::times`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Timed {
+    pub number: u64,
+    pub took: Duration,
+}
+
+/// How long the CPU has waited for a device since its beginning, and how many bytes went there and came back.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Meter {
+    pub waited: Duration,
+    pub up: u64,
+    pub down: u64,
+}
+
+impl Meter {
+    /// What has come since this one.
+    pub(crate) fn since(&self, before: &Meter) -> Meter {
+        Meter {
+            waited: self.waited.saturating_sub(before.waited),
+            up: self.up.saturating_sub(before.up),
+            down: self.down.saturating_sub(before.down),
+        }
     }
 }
 
@@ -769,6 +847,18 @@ pub struct Blocks {
     /// Whether an expression that is not small stands as long as nothing changes that it reads, in place of being
     /// computed in every tick (INCR-06). On a device it always does.
     pub stands: bool,
+    /// Whether the ticks of an island in the clock of samples are computed as a kernel, many one after the other.
+    pub samples: bool,
+    /// Whether a tick of `main` and of any other island computes the numbers in it ahead, all of them as one list of steps.
+    /// Beside a device it always does.
+    pub ahead: bool,
+    /// From how long a tick of an island on it is worth a thread of its own beside another one that begins at the same
+    /// time (ISLAND-04).
+    pub beside: Duration,
+    /// From how long a tick of an island on it goes on while the others compute what comes behind it, where a program plays:
+    /// then the show does not wait for it, and a recording says how long it took (LAG-29, LAG-34). One of `main` does so from
+    /// four times as long: that is about a tick of `show`, and nobody is late for a picture that takes less.
+    pub apart: Duration,
 }
 
 impl Blocks {
@@ -779,6 +869,10 @@ impl Blocks {
         for_a_part: 0,
         rounds: usize::MAX,
         stands: false,
+        samples: false,
+        ahead: false,
+        beside: Duration::MAX,
+        apart: Duration::MAX,
     };
 }
 
@@ -793,6 +887,10 @@ impl Default for Blocks {
             for_a_part: 1,
             rounds: 16,
             stands: true,
+            samples: true,
+            ahead: true,
+            beside: Duration::from_micros(200),
+            apart: Duration::from_millis(2),
         }
     }
 }
@@ -819,6 +917,29 @@ impl<'d> By<'d> {
         match self {
             By::Cpu(blocks) => By::Cpu(*blocks),
             By::Device(device) => By::Device(*device),
+        }
+    }
+
+    /// What a device has said of the time that it needed ([`Device::timed`]).
+    pub(crate) fn timed(&mut self) -> Vec<Timed> {
+        match self {
+            By::Cpu(_) => Vec::new(),
+            By::Device(device) => device.timed(),
+        }
+    }
+
+    /// Whether there is a device that says so.
+    pub(crate) fn tells_time(&self) -> bool {
+        match self {
+            By::Cpu(_) => false,
+            By::Device(device) => device.tells_time(),
+        }
+    }
+
+    pub(crate) fn meter(&self) -> Meter {
+        match self {
+            By::Cpu(_) => Meter::default(),
+            By::Device(device) => device.meter(),
         }
     }
 
