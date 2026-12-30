@@ -1,9 +1,0 @@
-(defrecord E (pos Vec2) (color Color))
-(let [n (+ (prev n 0) 1)
-      t (* 0.02 (float n))
-      c (rgba 1.0 0.5 0.2 0.5)
-      grund (generate (rel 1.0) (fn [p] (rgb (* 0.2 p.uv.x) (* 0.3 p.uv.y) (fract t))))
-] (draw (mesh (flatten (for-each [k (range 250)]
-   (let [x (- (* 0.14 (float (mod k 25))) 1.7) y (- (* 0.19 (float (/ k 25))) 0.95) h (* 0.05 (sin (+ t (float k))))]
-     [(E :pos (vec2 x y) :color c) (E :pos (vec2 (+ x 0.12) y) :color c) (E :pos (vec2 x (+ y 0.17 h)) :color c) (E :pos (vec2 (+ x 0.12) y) :color c) (E :pos (vec2 (+ x 0.12) (+ y 0.17)) :color c) (E :pos (vec2 x (+ y 0.17 h)) :color c)]))))
-  :into grund))

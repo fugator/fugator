@@ -1,4 +1,0 @@
-; 64x36
-(defrecord P (pos Vec2) (color Color))
-(defrecord S (curve (Curve P)) (width Float))
-(draw-strokes [(S :width 0.8 :curve (curve [(P :pos (vec2 0.3 -0.1) :color (rgb 1.0 0.0 0.0)) (P :pos (vec2 0.3 -0.1) :color (rgb 1.0 0.0 0.0)) (P :pos (vec2 0.2 0.1) :color (rgb 1.0 0.0 0.0)) (P :pos (vec2 0.2 0.1) :color (rgb 1.0 0.0 0.0)) (P :pos (vec2 0.2 0.1) :color (rgb 0.0 0.0 1.0)) (P :pos (vec2 0.2 0.1) :color (rgb 0.0 0.0 1.0)) (P :pos (vec2 0.2 0.1) :color (rgb 0.0 0.0 1.0))]))])

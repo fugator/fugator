@@ -25,5 +25,14 @@ jobs:
       - run: |
           cd probe && mkdir w
           exe=$(find ../branch/engine -name fugator-gpu.exe | head -n 1); echo "$exe"
-          for p in a b c d; do FUGATOR_DUMP=w/w-$p "$exe" run --size 64x40 --ticks 1 --pictures w/$p $p.fuga | cut -c1-200; cmp w/$p/000001.png pl-$p.png || true; done
-          python cmp.py . w
+          run() { p=$1; shift
+            "$exe" run "$@" --pictures w/n$p $p.fuga | tail -n +2 | cut -c1-120
+            FUGATOR_DUMP=w/w-$p "$exe" run "$@" --pictures w/d$p $p.fuga | tail -n +2 | cut -c1-120
+            for x in pl-$p-*.png; do n=${x#pl-$p-}; [ -f "$x" ] && { cmp $x w/n$p/$n || true; cmp $x w/d$p/$n || true; }; done; }
+          run e --size 64x64 --ticks 1
+          run h --size 53x6 --ticks 1
+          run f --size 64x64 --ticks 1
+          run k --size 64x64 --ticks 1
+          run m --size 64x64 --ticks 1
+          run g --size 320x200 --ticks 4
+          python cmp.py
