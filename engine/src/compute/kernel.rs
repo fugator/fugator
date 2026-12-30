@@ -23,6 +23,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use super::cells::Key;
+use super::costs::{Origin, Origins};
 use super::held::{Held, InPlace, What, number_of};
 use super::instances::{TOP, Types};
 use super::lifted::Texel;
@@ -105,6 +106,8 @@ pub(super) struct Ready {
     pub(super) missing: Vec<Missing>,
     /// How many steps a texel makes at most.
     pub(super) made: u64,
+    /// Which nodes its steps come from, for whoever asks what each of them costs.
+    pub(super) origins: Origins,
 }
 
 /// An expression outside the delegate that is not computed yet, where the CPU makes the kernel for
@@ -241,6 +244,8 @@ pub(super) struct Body {
     branches: BTreeMap<usize, Vec<Branch>>,
     /// The round of a loop that computes it.
     pub(super) round: usize,
+    /// The node at which it was called; none for the first one.
+    from: Option<At>,
     /// For how many elements one like it is written out.
     pub(super) times: usize,
 }
@@ -274,6 +279,7 @@ impl Body {
             called: BTreeMap::new(),
             branches: BTreeMap::new(),
             round: 0,
+            from: None,
             times: 1,
         }
     }
@@ -295,6 +301,10 @@ pub(super) struct Builder<'w, 't, 'a, 'r> {
     /// All steps in the order in which they were made. Each has its number in it, until the kernel
     /// is there; where they stand in that, the rounds say.
     pub(super) steps: Vec<Step>,
+    /// The node for which each of them was made, and how often a texel makes it at most.
+    origins: Vec<Origin>,
+    /// The one that it walks through now.
+    node: Option<At>,
     /// What is known of the value of each step.
     pub(super) facts: Vec<Fact>,
     /// The kernel and the rounds of its loops, first those of the kernel itself. What a round needs
@@ -487,6 +497,7 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
                 called: BTreeMap::new(),
                 branches: BTreeMap::new(),
                 round: 0,
+                from: None,
                 times: 1,
             });
             builder.one_given_at((0, node), false)
@@ -533,6 +544,8 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             walk,
             bodies: Vec::new(),
             steps: Vec::new(),
+            origins: Vec::new(),
+            node: None,
             facts: Vec::new(),
             rounds: vec![Round {
                 order: Vec::new(),
@@ -666,6 +679,10 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         for (k, &step) in order.iter().enumerate() {
             place[step] = k;
         }
+        let origins = Origins {
+            of: order.iter().map(|&step| self.origins[step]).collect(),
+            called: self.bodies.iter().map(|body| body.from).collect(),
+        };
         let mut steps = Vec::with_capacity(order.len());
         for step in order {
             let mut step = std::mem::replace(&mut self.steps[step], Step::Outside(0));
@@ -721,6 +738,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             readers,
             missing,
             made: self.made,
+            origins,
         })
     }
 
@@ -1138,7 +1156,9 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
     /// program makes it recurse (ADR-0053 sentence 5).
     pub(super) fn walk_through(&mut self, last: At) -> Result<(), &'static str> {
         let mut todo = vec![last];
+        let around = self.node;
         let walked = self.goes_through(&mut todo);
+        self.node = around;
         if walked.is_err()
             && let Some(&at) = todo.last()
         {
@@ -1154,6 +1174,9 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 continue;
             }
             self.round = self.bodies[at.0].round;
+            // One that stands for all elements of a list costs what the node does that gives the list.
+            let nodes = self.walk.tree.nodes().len();
+            self.node = Some((at.0, at.1.checked_sub(nodes).unwrap_or(at.1)));
             self.times = self.bodies[at.0].times;
             self.begins_in_a_tick(at);
             let mut before = self.before(at);
@@ -2219,6 +2242,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             called: BTreeMap::new(),
             branches: BTreeMap::new(),
             round: self.round,
+            from: self.node,
             times: self.times,
         });
         Ok(self.bodies.len() - 1)
@@ -2339,9 +2363,10 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
     /// One more step, and its number.
     pub(super) fn push(&mut self, step: Step) -> Result<usize, &'static str> {
         let round = &mut self.rounds[self.round];
+        let times = round.times;
         match self.is_spare {
-            true => self.spare.push((self.steps.len(), round.times)),
-            false => self.made = self.made.saturating_add(round.times),
+            true => self.spare.push((self.steps.len(), times)),
+            false => self.made = self.made.saturating_add(times),
         }
         if self.steps.len() - self.spare.len() >= self.most || self.made > MOST_MADE {
             return Err(self.too_large());
@@ -2353,6 +2378,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             self.facts[begin].counts |= fact.counts;
         }
         self.facts.push(fact);
+        self.origins.push(Origin::of(self.node, times));
         self.steps.push(step);
         Ok(self.steps.len() - 1)
     }

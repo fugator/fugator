@@ -87,7 +87,7 @@ impl Card {
         let given = self.filled(pass.given, pass.rasters)?;
         let result = self.lend(BufferUsages::STORAGE | BufferUsages::COPY_SRC, bytes)?;
         let pipeline = self.pipeline(&pass.shader);
-        let said = self.add_a_pass(pass.together, |work, said| {
+        let said = self.add_a_pass(pass.together, |work, said, how| {
             given.copy(work);
             // The shader counts its lanes by how much it gets.
             let group = self.bound([
@@ -95,7 +95,7 @@ impl Card {
                 (&result, 0, bytes),
                 (said, 0, 4 * pass.together as u64),
             ]);
-            let mut pass = work.begin_compute_pass(&Default::default());
+            let mut pass = work.begin_compute_pass(how);
             pass.set_pipeline(&pipeline);
             pass.set_bind_group(0, &group, &[]);
             pass.dispatch_workgroups(across, down, 1);
@@ -236,9 +236,9 @@ impl Card {
         let result = self.lend(BufferUsages::STORAGE | BufferUsages::COPY_SRC, bytes)?;
         let pipelines = stages.iter().map(|stage| self.pipeline(&stage.shader));
         let pipelines: Vec<_> = pipelines.collect();
-        let said = self.add_a_pass(SAYS, |work, said| {
+        let said = self.add_a_pass(SAYS, |work, said, how| {
             given.copy(work);
-            let mut pass = work.begin_compute_pass(&Default::default());
+            let mut pass = work.begin_compute_pass(how);
             for ((place, pipeline), &(across, down)) in places.iter().zip(&pipelines).zip(&groups) {
                 let given = match place {
                     Some((begin, bytes)) => (&*own, *begin, *bytes),

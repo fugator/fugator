@@ -13,6 +13,7 @@ use fugator::Size;
 use fugator::lighting::sends_the_last_light;
 use fugator::media::Media;
 use fugator::mode::Mode;
+use fugator::sight::beside::windows;
 use fugator_media::Files;
 use fugator_window::{Parts, Wish, report, show};
 
@@ -45,6 +46,7 @@ fn main() -> ExitCode {
         let parts = Parts {
             device: Some(|| fugator_gpu::open_telling(report::tell)),
             media: Some(|| Arc::new(Files::default()) as Arc<dyn Media>),
+            beside: Some(windows),
         };
         let shown = catch_unwind(|| show(wish, parts));
         shown.unwrap_or_else(|_| Err(format!("Fugator broke down: {}", report::last_panic())))
