@@ -399,9 +399,9 @@ def may_hold_a_fn(typ):
 def only_run(q, facts):
     """The call of an operator of the library that gets a fn at this place and only runs it, for what it gives holds none;
     None where the fn goes on from there."""
-    call = node_at(facts, q[:-1]) if len(q) > 1 else None
-    known = facts.notes.get('forms', []) + [n for n, head in facts.notes.get('calls', []) if head.binding is None]
-    return call.path if any(call is n for n in known) and not may_hold_a_fn(final_type(call, typing(facts))) else None
+    call = node_at(facts, q[:-1]) if q[:-1] else None
+    of_the_library = any(call is form for form in facts.notes.get('forms', []))
+    return call.path if of_the_library and not may_hold_a_fn(final_type(call, typing(facts))) else None
 
 
 def belonging(places, facts):
@@ -943,6 +943,38 @@ Hier liest die Bedingung über `f` den Parameter `x`, und was er bekommt, wenn e
   (match (Some (fn [x] (= x 2)))
     ((Some f) (reset-when (f 1) 1))
     ((None) 0)))
+```
+
+Ebenso, wo eine Funktion auch als Argument des Aufrufs eines Parameters weitergeht; was `b` hinter `k` bekommt, weiß es nicht:
+
+```fuga open=fn-flow
+(defop ap [(k (Fn [(Fn [Int] Bool)] Int))] -> Int
+  (every-when true
+    (let [f (fn [b] (= b 2))]
+      (reset-when (f 1) (k f)))))
+(ap (fn [h] (if (h 2) 1 0)))
+```
+
+Und wo sie der Wert von `main` ist:
+
+```fuga finding=E-FUNKTION-02@6 open=fn-flow
+(defop mk [] -> (Fn [Int] Bool)
+  (let [f (fn [b] (= b 2))
+        n (reset-when (f 1) 1)]
+    f))
+(defop schlag [] -> Bool (every-when true (let [g (mk)] (g 2))))
+(mk)
+```
+
+Bekommt sie dort ein Operator der Bibliothek, der sie nur aufruft, rechnet es:
+
+```fuga clean value=3,3,3,3
+(defop mk [] -> (Fn [Int Int] Int)
+  (let [f (fn [a b] (+ a b))
+        n (reset-when (= (f 1 2) 3) 1)]
+    f))
+(defop schlag [] -> Int (every-when true (let [g (mk)] (g 1 2))))
+(fold 0 [1 2] (mk))
 ```
 
 Bei einer Funktion, die ein Operator der Bibliothek aufruft und zu der ein Cue gehört, hält das Modell auch an, wo sich die Antwort denken ließe:
