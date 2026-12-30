@@ -51,6 +51,25 @@ Steht dort etwas anderes als eine positive Zahl, oder steht `:rate` an einem and
 (output boden (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
 ```
 
+Mit `:fit` am ersten `output` ([[RASTER-27]]) ist es ebenso; `:rate` gehört dann weiter an `wand` und nicht an `boden`:
+
+```fuga finding=E-GERAET-02@3
+(Venue Foyer
+  (Output wand :display 1)
+  (Output boden :display 2 :rate 30))
+(output wand (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))) :fit :cover)
+(output boden (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
+```
+
+```fuga clean value=0,1,2
+(Venue Foyer
+  (Output wand :display 1 :rate 30)
+  (Output boden :display 2))
+(output wand (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))) :fit :cover)
+(output boden (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
+(round-int (* 30.0 (seconds now)))
+```
+
 Schreibt `main` noch an gar keinen, ist nichts falsch: Wer mit der `Venue` beginnt, hat das `output` noch vor sich. Bis dahin rechnet `main` mit 60 ([[LAG-21]]):
 
 ```fuga clean value=0,1,2
@@ -103,6 +122,52 @@ Ebenso, wenn ein Name noch fehlt; dort hält der Prüfer ohnehin an:
 (output wand (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
 ```
 
+Eine falsch geschriebene Form gilt wie ein Loch, und jeder Gebrauch des Namens, den sie nennt, auch ([[FIND-12]]). Auch hier ist noch offen, welcher Ausgang der erste wird, und keines der beiden `:rate` ist schon falsch: neben einem `output`, das nicht fertig dasteht, neben einem `let` ohne Wert und neben einem `defop`, dem der Typ des Ergebnisses fehlt, ob `main` ihn aufruft oder nur seinen Namen nennt:
+
+```fuga clean open=signatures
+(Venue Foyer
+  (Output wand :display 1 :rate 30)
+  (Output boden :display 2 :rate 30))
+(output wand)
+(output boden (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
+```
+
+```fuga finding=E-FORM-03@4
+(Venue Foyer
+  (Output wand :display 1 :rate 30)
+  (Output boden :display 2 :rate 30))
+(let [a] (output wand (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0)))))
+(output boden (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
+```
+
+```fuga finding=E-FORM-03@4
+(Venue Foyer
+  (Output wand :display 1 :rate 30)
+  (Output boden :display 2 :rate 30))
+(defop zeige [] (output wand (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0)))))
+(zeige)
+(output boden (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
+```
+
+```fuga finding=E-FORM-03@4
+(Venue Foyer
+  (Output wand :display 1 :rate 30)
+  (Output boden :display 2 :rate 30))
+(defop zeige [] (output wand (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0)))))
+zeige
+(output boden (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
+```
+
+Ein Aufruf mit falschen Argumenten ist keine falsch geschriebene Form. Aus ihm wird kein `output`, und der Befund steht:
+
+```fuga finding=E-GERAET-02@2,E-AUFRUF-01@4
+(Venue Foyer
+  (Output wand :display 1 :rate 30)
+  (Output boden :display 2 :rate 30))
+(sum)
+(output boden (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
+```
+
 Ein Operator, den niemand aufruft, zählt ohne ein Loch nicht:
 
 ```fuga finding=E-GERAET-02@3
@@ -138,6 +203,24 @@ _
 (let [a (generate (pixels 1 1) (fn [p] (_ 1.0)))] (output wand (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0)))))
 ```
 
+```fuga finding=E-GERAET-02@3,E-FORM-03@5
+(Venue Foyer
+  (Output wand :display 1)
+  (Output boden :display 2 :rate 30))
+(output wand (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
+(let [a] (output boden (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0)))))
+```
+
+Eine eigene Funktion namens `output` schreibt an keinen Ausgang ([[LET-08]]), auch wenn ihrem Aufruf noch etwas fehlt:
+
+```fuga finding=E-GERAET-02@3 unfinished=5
+(Venue Foyer
+  (Output wand :display 1)
+  (Output boden :display 2 :rate 30))
+(output wand (generate (pixels 1 1) (fn [p]
+  (let [output (fn [a b] (+ a b))] (output _ 0.5)))))
+```
+
 ## Modell
 
 ```python
@@ -151,27 +234,27 @@ def is_rate(written):
     return is_number(written) and number_of(written) > 0
 
 
-def computed_by_main(nodes, facts):
-    """Those of these places that main computes, itself or in an operator it calls. What stands in a declaration it does not."""
-    reach = main_reach(facts)
-    return [n for n in nodes if not is_declaration(facts.top[n.path[0]]) and any(lies_in(n.path, place) for place in reach)]
+def not_settled(facts):
+    """The places where the text does not say yet what main computes: the holes, and what is like one (FIND-12), a form that
+    is not written as it must be, an output that is not, and each call and each reading of the name of a definition that is not."""
+    apart, calls = facts.notes.get('apart', {}), {id(head): call for call, head in facts.notes.get('calls', [])}
+    used = [calls.get(id(u)) or node_at(facts, u.path) for u in facts.uses if u.binding is not None and u.binding.at is None and u.binding.place in apart]
+    return facts.notes.get('holes', []) + facts.notes.get('unread-outputs', []) + [node_at(facts, path) for path in apart] + used
 
 
 def may_write_first(facts):
-    """May main still write to another output before the one it writes to first (FIND-17): with one that comes into a hole
-    there or whose name does, or with a call that comes into any hole of an operator that writes before it?"""
-    first, outputs = first_output(facts.top), facts.notes.get('outputs', [])
+    """May main still write to another output before the one it writes to first (FIND-17): with one that comes into a place
+    that is not settled there, or with a call that comes into any such place of an operator that writes before it?"""
+    first, outputs = first_output(facts), facts.notes.get('outputs', [])
     written = computed_by_main(outputs, facts)
     begins = min((n.path for n in written if text_of(n.items[1]) == first), default=(math.inf,))
-    holes = [hole.path for hole in computed_by_main(facts.notes.get('holes', []), facts) if may_act(hole, facts)]
-    unfinished = [n for tree in facts.top for n in inside(tree) if is_call(n) and text_of(n.items[0]) == 'output' and any(map(is_blank, n.items))]
-    others = [n.path for n in computed_by_main(unfinished, facts)] + [n.path for n in outputs if holes and n not in written]
-    return min(holes + others, default=begins) < begins
+    places = [n.path for n in computed_by_main(not_settled(facts), facts) if may_act(n, facts)]
+    return min(places + [n.path for n in outputs if places and n not in written], default=begins) < begins
 
 
 @rule('LAG-22')
 def rate_of_the_first(facts):
-    first = first_output(facts.top)
+    first = first_output(facts)
     for node in facts.notes.get('venues', []):
         name = text_of(node.items[1])
         written = rate_written(name, facts.top) if node.items[0].text == 'Output' else None

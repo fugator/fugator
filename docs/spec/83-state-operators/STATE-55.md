@@ -229,7 +229,7 @@ def rate_may_come(first, facts):
 
 @rule('STATE-55')
 def fades_with_each_picture(facts):
-    first = first_output(facts.top)
+    first = first_output(facts)
     if first is not None and rate_written(first, facts.top) is not None or rate_may_come(first, facts):
         return
     found = {}
