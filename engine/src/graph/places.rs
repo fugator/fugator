@@ -79,7 +79,7 @@ impl Places {
     /// Keeps the places in a file. Where there are none, there is none.
     pub fn keep(&self, file: &Path) -> Result<(), String> {
         let kept = match self.is_empty() {
-            false => writes_whole(file, &self.text()),
+            false => writes_whole(file, self.text()),
             true => std::fs::remove_file(file),
         };
         match kept {
