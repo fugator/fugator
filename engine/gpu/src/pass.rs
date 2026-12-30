@@ -149,7 +149,7 @@ impl Card {
             return Err(Error::TooLarge);
         }
         // Of a raster that no step reads nothing comes.
-        let mut from_here = rasters.iter().filter(|(of, _)| of.len() > 0);
+        let mut from_here = rasters.iter().filter(|(of, _)| !of.is_empty());
         let is_filled = from_here.any(|(of, _)| !matches!(of, Slice::There(_)));
         let (mut lies, mut from) = (Vec::new(), Vec::new());
         for &(of, first) in rasters {
