@@ -1342,7 +1342,7 @@ def version_after(s, trees, confirm):
         more = [(cell, there) for cell in hinted for there in takers(cell, top) if takes_over(cell, there, top, state)]
         inputs = handed_over(state, top)
         when = s.islands.computed.get(name, {})
-        pairs = goes_over(more + inputs, when, top) | goes_over([(cell, there) for cell, there in cells_of_b.items() if there], when, top)
+        pairs = goes_over([(cell, there) for cell, there in cells_of_b.items() if there] + more + inputs, when, top)
         new.islands.computed[name] = {there: when[cell] for there, cell in pairs.items() if cell in when}
         lost = lost or any(is_loss(cell, a, name) for cell in {c for c, there in cells_of_b.items() if not there} - {c for c, there in inputs} - light)
         for there, cell in pairs.items():
