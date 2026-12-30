@@ -4,8 +4,8 @@
 //! part of the engine (ADR-0203): grafton-ndi looks for it when a program needs it first.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex};
+use std::sync::mpsc::{Receiver, channel};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use fugator::media::{Camera, Outlet, Sending, Sight};
@@ -283,18 +283,49 @@ impl medium::Picture for Straight<'_> {
 }
 
 /// What an outlet sends when its next picture is due.
+#[derive(Default)]
 struct Next {
-    /// The picture that it shows. None before the first one.
+    /// The newest picture of the program that nobody has made bytes of yet.
+    given: Option<picture::Picture>,
+    /// The one that it shows. None before the first one.
     frame: Option<Arc<VideoFrame>>,
+    /// Whether that went out. Until then nobody makes bytes of a newer one, as they would be made for nothing where the
+    /// program gives more pictures than go out.
+    is_sent: bool,
     is_dark: bool,
+    is_over: bool,
+}
+
+/// It, and who waits until something changes there.
+#[derive(Default)]
+struct Shared(Mutex<Next>, Condvar);
+
+impl Shared {
+    fn changes(&self, does: impl FnOnce(&mut Next)) {
+        does(&mut locked(&self.0));
+        self.1.notify_all();
+    }
+
+    /// Waits for a picture of which bytes are to be made. None comes any more once the outlet is closed.
+    fn waits(&self) -> Option<picture::Picture> {
+        let is_idle = |next: &mut Next| {
+            let is_wanted = next.is_sent || next.frame.is_none();
+            !next.is_over && !(is_wanted && next.given.is_some())
+        };
+        let next = self.1.wait_while(locked(&self.0), is_idle);
+        let mut next = next.unwrap_or_else(PoisonError::into_inner);
+        match next.is_over {
+            true => None,
+            false => next.given.take(),
+        }
+    }
 }
 
 /// An `NdiOut` that is open. One thread makes bytes of the newest picture that the program gave, and another one sends what
 /// is there when a picture is due, so that no picture waits for one before it.
 struct Transmits {
     says: String,
-    gives: Sender<picture::Picture>,
-    next: Arc<Mutex<Next>>,
+    next: Arc<Shared>,
     problem: Problem,
     ends: Arc<AtomicBool>,
     held: Held,
@@ -310,10 +341,7 @@ struct Known {
 /// Begins to send.
 pub(crate) fn transmits(of: &Sending<'_>) -> Result<Box<dyn Outlet>, String> {
     let (name, size, rate) = (of.name.to_string(), of.size, of.rate);
-    let next = Arc::new(Mutex::new(Next {
-        frame: None,
-        is_dark: false,
-    }));
+    let next = Arc::new(Shared::default());
     let [width, height] = size.map(|side| side as usize);
     let dark = frame(size, rate, vec![0; 4 * width * height])?;
     let (problem, ends) = (Problem::default(), Arc::new(AtomicBool::new(false)));
@@ -322,23 +350,22 @@ pub(crate) fn transmits(of: &Sending<'_>) -> Result<Box<dyn Outlet>, String> {
     let goes_on = move |of: Known| {
         let mut due = Due::from(Instant::now(), rate);
         while due.waits(&is_over) {
-            let newest = {
-                let next = locked(&sent);
-                next.frame.clone().filter(|_| !next.is_dark)
-            };
+            let mut newest = None;
+            sent.changes(|next| {
+                next.is_sent = true;
+                newest = next.frame.clone().filter(|_| !next.is_dark);
+            });
             let sent = of.sends.send_video(newest.as_deref().unwrap_or(&dark));
             sent.map_err(says)?;
         }
         Ok(())
     };
     let (held, name) = Held::opens(opens, goes_on, &problem)?;
-    let (gives, given) = channel();
     let made = Arc::clone(&next);
-    std::thread::spawn(move || bytes(&given, size, rate, &made));
+    std::thread::spawn(move || bytes(size, rate, &made));
     let says = format!("{name}, {width} x {height}, {rate} pictures in a second");
     Ok(Box::new(Transmits {
         says,
-        gives,
         next,
         problem,
         ends,
@@ -381,11 +408,11 @@ impl Outlet for Transmits {
     }
 
     fn shows(&mut self, picture: picture::Picture) {
-        let _ = self.gives.send(picture);
+        self.next.changes(|next| next.given = Some(picture));
     }
 
     fn is_put_out(&mut self, is_dark: bool) {
-        locked(&self.next).is_dark = is_dark;
+        self.next.changes(|next| next.is_dark = is_dark);
     }
 
     fn problem(&mut self) -> Option<String> {
@@ -395,22 +422,29 @@ impl Outlet for Transmits {
 
 impl Drop for Transmits {
     fn drop(&mut self) {
+        self.next.changes(|next| next.is_over = true);
         self.ends.store(true, Ordering::Relaxed);
         self.held.waits();
     }
 }
 
 /// Makes bytes of the newest picture until none comes any more.
-fn bytes(given: &Receiver<picture::Picture>, size: [u32; 2], rate: f64, next: &Mutex<Next>) {
-    while let Ok(picture) = given.recv() {
-        let picture = given.try_iter().last().unwrap_or(picture);
+fn bytes(size: [u32; 2], rate: f64, next: &Shared) {
+    while let Some(picture) = next.waits() {
         if let Ok(made) = guarded(|| frame(size, rate, picture.straight(size, threads()))) {
-            locked(next).frame = Some(Arc::new(made));
+            next.changes(|next| (next.frame, next.is_sent) = (Some(Arc::new(made)), false));
         }
     }
 }
 
 fn frame(size: [u32; 2], rate: f64, bytes: Vec<u8>) -> Result<VideoFrame, String> {
+    // NDI holds two texels beside each other together.
+    if size[0] % 2 == 1 {
+        return Err(format!(
+            "NDI sends no picture with an odd width, as {} is",
+            size[0]
+        ));
+    }
     let (whole, part) = ratio(rate);
     VideoFrame::builder()
         .resolution(size[0], size[1])
@@ -557,6 +591,43 @@ mod tests {
         assert_eq!([next(0), next(0), next(25), next(50)], [0, 20, 15, 10]);
         // The one of 80 is a little late, and those until 180 are gone.
         assert_eq!([next(85), next(190), next(190)], [0, 0, 10]);
+    }
+
+    /// A program that gives more pictures than go out has bytes made only of those that do.
+    #[test]
+    fn bytes_are_made_of_what_goes_out() {
+        let next = Arc::new(Shared::default());
+        let picture = |side| {
+            let texels = fugator::Texels::Float(vec![0.5; side as usize]);
+            let size = vec![side, 1];
+            picture::Picture::of(&fugator::Value::Raster { size, texels }).unwrap()
+        };
+        let (tells, told) = channel();
+        let shared = Arc::clone(&next);
+        let waits = std::thread::spawn(move || {
+            while let Some(picture) = shared.waits() {
+                tells.send(picture.size().0).unwrap();
+                let made = frame([2, 1], 60.0, vec![0; 8]).unwrap();
+                shared.changes(|next| (next.frame, next.is_sent) = (Some(Arc::new(made)), false));
+            }
+        });
+        let gives = |side| next.changes(|next| next.given = Some(picture(side)));
+        gives(1);
+        assert_eq!(told.recv(), Ok(1));
+        gives(2);
+        gives(3);
+        assert!(told.recv_timeout(WAIT).is_err());
+        next.changes(|next| next.is_sent = true);
+        assert_eq!(told.recv(), Ok(3));
+        next.changes(|next| (next.given, next.is_over) = (Some(picture(4)), true));
+        waits.join().unwrap();
+        assert!(told.recv().is_err());
+    }
+
+    #[test]
+    fn a_picture_of_an_odd_width_is_told() {
+        let problem = frame([3, 1], 60.0, vec![0; 12]).map(|_| ()).unwrap_err();
+        assert!(problem.contains("odd width"), "{problem}");
     }
 
     #[test]

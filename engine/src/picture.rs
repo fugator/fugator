@@ -309,20 +309,25 @@ fn grey(light: f32) -> u8 {
     curved(f64::from(light))
 }
 
-/// The first grey of each part into which the light from [`DARK`] to 1 is cut: 256 of them each time that it doubles.
-static NEAR: LazyLock<Vec<u8>> = LazyLock::new(|| {
-    let begin = |part: u64| f64::from_bits(part << PART);
+/// The first grey of each part into which the light from [`DARK`] to 1 is cut, 256 of them each time that it doubles, and
+/// where the next grey begins. That is never twice in a part.
+static NEAR: LazyLock<Vec<(u8, f64)>> = LazyLock::new(|| {
+    let near = |part: u64| {
+        let begin = f64::from_bits(part << PART);
+        let grey = BEGINS.partition_point(|&of| of <= begin);
+        let next = BEGINS.get(grey).copied();
+        (grey as u8, next.unwrap_or(f64::INFINITY))
+    };
     let parts = (DARK.to_bits() >> PART)..(1f64.to_bits() >> PART);
-    let grey = |part| BEGINS.partition_point(|&of| of <= begin(part)) as u8;
-    parts.map(grey).collect()
+    parts.map(near).collect()
 });
 /// All light below this is black.
 const DARK: f64 = 1.0 / 8192.0;
 /// How many bits of a number do not say in which part it lies.
 const PART: u32 = 44;
 
-/// How many greys begin with at most this much light. That is asked for each texel of a picture, so it begins at the first
-/// grey of its part, and there are few in each.
+/// How many greys begin with at most this much light. That is asked for each texel of a picture, so nothing is
+/// searched.
 fn curved(light: f64) -> u8 {
     if !light.is_finite() || light < DARK {
         return 0;
@@ -331,11 +336,9 @@ fn curved(light: f64) -> u8 {
         return u8::MAX;
     }
     let part = (light.to_bits() - DARK.to_bits()) >> PART;
-    let mut grey = usize::from(NEAR[part as usize]);
-    while BEGINS.get(grey).is_some_and(|&begin| begin <= light) {
-        grey += 1;
-    }
-    grey as u8
+    let (grey, next) = NEAR[part as usize];
+    // Without a branch, as nobody can foresee which way it takes.
+    grey + u8::from(next <= light)
 }
 
 /// The numbers of the texels of a picture in its file, one for a grey and four for a colour.

@@ -254,8 +254,9 @@ NDI® is a registered trademark of Vizrt NDI AB, <https://ndi.video>.
 - A source counts as gone when it is not reached any more for five seconds, or gives no first picture in that time. One
   that is there and sends nothing new is not gone: its last picture stands.
 - **An `NdiOut`.** One thread makes bytes of the newest picture that the program gave, and another one sends what is there
-  each time that a picture is due (NDI-12). So a tick waits for neither, and where they do not keep up, pictures are left
-  out. A picture of another size than `:size` lies on it as a whole, and is transparent beside it (NDI-15).
+  each time that a picture is due (NDI-12). So a tick waits for neither. Where they do not keep up, or the program
+  gives more pictures than `:fps` says, pictures are left
+  out. NDI takes no picture with an odd width: with one the `NdiOut` is gone, and `play` says so. A picture of another size than `:size` lies on it as a whole, and is transparent beside it (NDI-15).
 - Whoever opens a second `NdiOut` with the same name leaves it to NDI how the two are told apart; `play` says the name
   under which each is seen.
 
