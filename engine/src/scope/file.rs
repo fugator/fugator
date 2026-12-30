@@ -84,9 +84,8 @@ impl<'a> Walk<'_, 'a> {
                 return Some(());
             }
             Look::Count if is_bound || kind.is_none() => return None,
-            Look::Count if name.is_some_and(|name| self.tree.nodes()[name].is_of_the_library()) => {
-                return None;
-            }
+            // What stands behind a prefix is no folder.
+            Look::Count if name.is_some_and(|name| self.has_a_prefix(name)) => return None,
             _ => {}
         }
         let written = written.filter(|(args, options)| {

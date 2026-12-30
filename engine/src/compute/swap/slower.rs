@@ -8,40 +8,35 @@ use crate::compute::mixing;
 use crate::scope::{Declared, Role, Scoped};
 
 pub(super) struct Slower {
-    /// Of each node, how many before it act or have a cell, also through an operator that they call or name; and the
-    /// same where a `prev` over a hole has one, too.
-    acting: [Vec<usize>; 2],
+    /// Of each node, how many before it act or have a cell, also through an operator that they call or name.
+    acting: Vec<usize>,
 }
 
 impl Slower {
     pub(super) fn of(side: Side<'_>) -> Slower {
         let scoped = side.scoped;
-        let acting = [false, true].map(|of_holes| {
-            let acts = |role: &Role| {
-                let sends = matches!(role, Role::Send { .. } | Role::Save { .. } | Role::Act);
-                sends || has_a_cell(role, of_holes)
+        let acts = |role: &Role| {
+            let sends = matches!(role, Role::Send { .. } | Role::Save { .. } | Role::Act);
+            sends || has_a_cell(role)
+        };
+        let through = reaching(scoped, acts);
+        let mut acting = vec![0];
+        for (at, role) in scoped.roles.iter().enumerate() {
+            let here = match role {
+                Role::Call { defop, .. } | Role::Bare { defop, .. } => through[*defop],
+                role => acts(role),
             };
-            let through = reaching(scoped, acts);
-            let mut acting = vec![0];
-            for (at, role) in scoped.roles.iter().enumerate() {
-                let here = match role {
-                    Role::Call { defop, .. } | Role::Bare { defop, .. } => through[*defop],
-                    role => acts(role),
-                };
-                acting.push(acting[at] + usize::from(here));
-            }
-            acting
-        });
+            acting.push(acting[at] + usize::from(here));
+        }
         Slower { acting }
     }
 }
 
 impl Version<'_> {
     /// Whether anything in the body of this `every-when` acts or has state, also in an operator that it calls or
-    /// names (EVERY-18); with `of_holes` as if a `prev` over a hole had some. A `fn` that stands outside reads the
-    /// context there, which is none of the body.
-    pub(super) fn acts(&self, every: usize, of_holes: bool) -> bool {
-        let acting = &self.run.acting[usize::from(of_holes)];
+    /// names (EVERY-18). A `fn` that stands outside reads the context there, which is none of the body.
+    pub(super) fn acts(&self, every: usize) -> bool {
+        let acting = &self.run.acting;
         let ends = &self.side.scoped.ends;
         let mut body = self.body_of(every).iter();
         body.any(|&node| acting[node] < acting[ends[node]])
@@ -75,10 +70,7 @@ impl Version<'_> {
 pub(super) fn told_apart(scoped: &Scoped, types: &Types) -> Result<Vec<Vec<usize>>, &'static str> {
     let of_one = |of: &Declared| {
         let own = scoped.interfaces.iter().filter_map(|i| {
-            let methods = i
-                .instances
-                .get(of)
-                .or_else(|| i.instances.get(of.off_the_gpu()));
+            let methods = i.methods_at(of);
             methods.map(|methods| methods.iter().copied().flatten())
         });
         let mut methods: Vec<usize> = own.flatten().collect();

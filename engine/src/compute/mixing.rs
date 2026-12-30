@@ -825,6 +825,7 @@ impl Walk<'_, '_, '_> {
                 branch: None,
                 reader: None,
                 slower: None,
+                name: None,
             };
             let callee = self.make(at, callee, lanes.len())?;
             let given = [a, b, &now.share.data].map(|of| Column::new(of.clone(), lanes.to_vec()));

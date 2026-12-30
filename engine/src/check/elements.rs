@@ -6,6 +6,7 @@
 //! default of a parameter where the call gives nothing for it.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::rc::Rc;
 
 use super::Checker;
 use super::types::Type;
@@ -13,6 +14,7 @@ use super::ways::Counted;
 use crate::calls::LARGE;
 use crate::hints::gives_its_last;
 use crate::meant;
+use crate::part::FAULT;
 use crate::scope::{GpuBody, Role};
 
 /// How many places, each once for what the names are worth there, the engine looks at before it stops, and how deep one
@@ -59,6 +61,14 @@ enum At {
 /// A part of the program that computes: its place, and what the names are worth there.
 type Body = (usize, usize);
 
+/// A body that computes per element, or one that such a body reaches, once for each of the types that the type variables of
+/// the operator around it stand for there.
+#[derive(Clone)]
+pub(super) struct Computed {
+    pub(super) body: GpuBody,
+    pub(super) types: Rc<HashMap<usize, Type>>,
+}
+
 struct Elements<'c, 't, 'a> {
     checker: &'c mut Checker<'t, 'a>,
     /// The binding of each leaf that binds a name, and of each leaf that is a use of one.
@@ -75,27 +85,116 @@ struct Elements<'c, 't, 'a> {
     known: HashMap<Body, BTreeSet<usize>>,
     /// The names that stand in a `fn`, and those behind them.
     behind: HashMap<usize, BTreeSet<usize>>,
+    /// The bodies that compute per element without a hole, in themselves and in all that they reach.
+    whole: HashSet<Body>,
     deep: usize,
     looked_at: usize,
     is_large: bool,
+    /// Whether it keeps a function that holds itself apart from what it holds, as the model does where the types do not fit.
+    apart: bool,
+    /// Whether a function that holds itself came to a parameter, as far as that is asked.
+    holds_itself: Option<bool>,
 }
 
 impl Checker<'_, '_> {
-    /// The bodies that compute per element, and those they reach: of the function that comes to each of these nodes,
-    /// whoever gives it, or the node itself where it is a body. For each of the lists of nodes; to the first one belongs
-    /// what computes texel by texel because a call is lifted or because the library mixes so. None where there is more to
-    /// follow than the engine does.
-    pub(super) fn per_element(&mut self, nodes: [&[usize]; 2]) -> [Vec<GpuBody>; 2] {
+    /// The bodies that compute per element, and those they reach: of the function that comes to each of these nodes, whoever
+    /// gives it, or the node itself where it is a body; and where they are asked for, those that compute texel by texel because
+    /// a call is lifted or because the library mixes so. None where there is more to follow than the engine does.
+    pub(super) fn per_element(&mut self, nodes: &[usize], with_the_lifted: bool) -> Vec<Computed> {
+        let is_on_a_circle = self.scoped.on_circle.contains(&true);
+        let is_wrong = is_on_a_circle || !self.found.is_empty();
         let mut elements = Elements::new(self);
-        let computed = elements.computed();
-        let lifted = elements.lifted(&computed);
-        let found = nodes.map(|nodes| elements.bodies_at(nodes, &computed));
-        let [first, second] = found;
-        let first = lifted.into_iter().chain(first).collect();
-        let found = [first, second].map(|bodies| elements.with_reached(bodies));
+        elements.holds_itself = is_wrong.then_some(false);
+        let found = elements.all_there(nodes, with_the_lifted);
         if elements.is_large {
             self.unstated.get_or_insert(LARGE);
-            return Default::default();
+            return Vec::new();
+        }
+        if elements.holds_itself == Some(true) {
+            let mut elements = Elements::new(self);
+            elements.apart = true;
+            let by_the_model = elements.all_there(nodes, with_the_lifted);
+            let bodies = |of: &[Computed]| of.iter().map(|of| of.body).collect::<HashSet<_>>();
+            if elements.is_large || bodies(&by_the_model) != bodies(&found) {
+                self.unstated.get_or_insert(FAULT);
+            }
+        }
+        found
+    }
+
+    /// For each of these delegates the expressions whose values it gives: one of each function that comes there, whoever gives
+    /// it. None where there is more to follow than the engine does.
+    pub(super) fn values_given_by(&mut self, delegates: &[usize]) -> Vec<Vec<usize>> {
+        let mut elements = Elements::new(self);
+        let computed = elements.computed();
+        let values = delegates.iter().map(|&delegate| {
+            let mut values = Vec::new();
+            for worth in elements.worths_around(delegate, &computed) {
+                for function in elements.from(delegate, worth) {
+                    let bodies = elements.run_by(function, None, None);
+                    values.extend(bodies.first().map(|&(value, _)| value));
+                }
+            }
+            let mut seen = HashSet::new();
+            values.retain(|&value| seen.insert(value));
+            values
+        });
+        let values = values.collect();
+        if elements.is_large {
+            self.unstated.get_or_insert(LARGE);
+        }
+        values
+    }
+
+    /// The calls with a body that computes per element, and the functions, in which a hole stands or a case is missing, or
+    /// which reach one (GPU-20). Behind each whether that is so whatever the type variables around it stand for.
+    pub(super) fn with_a_hole(
+        &mut self,
+        written: &[(usize, usize)],
+        lifted: &[usize],
+    ) -> HashMap<usize, bool> {
+        let (tree, scoped) = (self.tree, self.scoped);
+        let mut elements = Elements::new(self);
+        let computed = elements.computed();
+        let mut found = HashMap::new();
+        for &(call, body) in written {
+            elements.note_a_hole(&mut found, call, &computed, |elements, worth| {
+                let mut bodies = Vec::new();
+                for function in elements.from(body, worth) {
+                    bodies.extend(elements.run_by(function, None, None));
+                }
+                if bodies.is_empty() {
+                    bodies.push((body, worth));
+                }
+                bodies
+            });
+        }
+        for &call in lifted {
+            elements.note_a_hole(&mut found, call, &computed, |elements, worth| {
+                let called = elements.called_at(call, worth).into_iter();
+                let bodies = called.map(|function| elements.run_by(function, Some(call), None));
+                bodies.flatten().collect()
+            });
+        }
+        for node in 0..scoped.roles.len() {
+            if scoped.mixes(tree, node) {
+                elements.note_a_hole(&mut found, node, &computed, |elements, worth| {
+                    let mixing = elements.mixing_at(node, worth, true).into_iter();
+                    let bodies = mixing.map(|function| elements.run_by(function, None, None));
+                    bodies.flatten().collect()
+                });
+            }
+            if matches!(scoped.roles[node], Role::Fn { .. } | Role::Defop(_)) {
+                elements.note_a_hole(&mut found, node, &computed, |elements, worth| {
+                    let line = None;
+                    let form = node;
+                    let function = elements.number_of(Function { form, worth, line });
+                    elements.run_by(function, None, None)
+                });
+            }
+        }
+        if elements.is_large {
+            self.unstated.get_or_insert(LARGE);
         }
         found
     }
@@ -117,9 +216,12 @@ impl<'c, 't, 'a> Elements<'c, 't, 'a> {
             numbers_of_worths: HashMap::from([(Worth::default(), NOTHING)]),
             known: HashMap::new(),
             behind: HashMap::new(),
+            whole: HashSet::new(),
             deep: 0,
             looked_at: 0,
             is_large: false,
+            apart: false,
+            holds_itself: None,
         }
     }
 
@@ -186,9 +288,9 @@ impl<'c, 't, 'a> Elements<'c, 't, 'a> {
             Role::Call { .. } | Role::Apply(_) => {
                 let mut found = BTreeSet::new();
                 for function in self.called_at(place, worth) {
-                    let (body, _) = self.run_by(function, Some(place), Some(worth));
-                    if let Some((body, there)) = body {
-                        found.extend(self.from(body, there));
+                    let bodies = self.run_by(function, Some(place), Some(worth));
+                    if let Some(&(value, there)) = bodies.first() {
+                        found.extend(self.from(value, there));
                     }
                 }
                 found
@@ -240,13 +342,28 @@ impl<'c, 't, 'a> Elements<'c, 't, 'a> {
     fn named(&mut self, node: usize, worth: usize) -> BTreeSet<usize> {
         let types = self.types_in(worth);
         let fresh = self.checker.instantiated.get(&node).cloned();
+        let fresh: Vec<(usize, Type)> = fresh.into_iter().flatten().collect();
+        // Of a method only the type variable of its interface chooses where it leads (IFACE-11).
+        let chooses = match self.checker.scoped.roles[node] {
+            Role::Call { defop, .. } | Role::Bare { defop, .. } => {
+                let of = &self.checker.scoped.defops[defop];
+                of.method.map(|_| of.variables.start)
+            }
+            _ => None,
+        };
+        // What goes through a call twice is not followed: a type could grow for ever.
+        let mut once = Vec::new();
+        for &(variable, own) in &fresh {
+            if chooses.is_none_or(|of| of == variable) {
+                let at_calls = self.checker.at_calls(own, node).into_iter();
+                once.extend(at_calls.map(|(of, _)| of).chain([own]));
+            }
+        }
         let mut there = Worth::default();
-        for (variable, own) in fresh.into_iter().flatten() {
+        for (variable, own) in fresh {
             let of = self.checker.types.substituted(own, &types);
-            // What goes through a call twice is not followed: a type could grow for ever.
-            let at_calls = self.checker.at_calls(own, node).into_iter();
-            let mut once = at_calls.map(|(of, _)| of).chain([own]);
-            if once.any(|known| self.checker.types.are_same(known, of)) {
+            let is_known = |&known: &Type| self.checker.types.are_same(known, of);
+            if once.iter().any(is_known) {
                 there.types.insert(variable, self.number_of_type(of));
             }
         }
@@ -296,6 +413,13 @@ impl<'c, 't, 'a> Elements<'c, 't, 'a> {
         found
     }
 
+    /// Whether this function holds itself, whatever the names are worth there.
+    fn is_within_itself(&self, function: usize) -> bool {
+        let Function { form, worth, .. } = self.functions[function];
+        let mut within = self.within(worth).into_iter();
+        within.any(|of| self.functions[of].form == form)
+    }
+
     /// These for an operator that may call itself: one that holds functions from here comes beside them instead of around
     /// them. Otherwise each call could put one more around the others, for ever.
     fn unwound(&mut self, functions: BTreeSet<usize>, worth: usize) -> BTreeSet<usize> {
@@ -318,14 +442,9 @@ impl<'c, 't, 'a> Elements<'c, 't, 'a> {
     }
 
     /// What such a function computes when this call calls it where the names are worth that, or, without a call, the
-    /// library: its body, and each default that the call leaves in place. Without what the names are worth the functions
-    /// that the call gives count already where they stand.
-    fn run_by(
-        &mut self,
-        function: usize,
-        call: Option<usize>,
-        worth: Option<usize>,
-    ) -> (Option<Body>, Vec<Body>) {
+    /// library: its value first, then what else stands in its body, and each default that the call leaves in place. Without
+    /// what the names are worth the functions that the call gives count already where they stand.
+    fn run_by(&mut self, function: usize, call: Option<usize>, worth: Option<usize>) -> Vec<Body> {
         let (tree, scoped) = (self.checker.tree, self.checker.scoped);
         let Function {
             form, worth: own, ..
@@ -337,6 +456,12 @@ impl<'c, 't, 'a> Elements<'c, 't, 'a> {
         };
         let in_a_circle = defop.is_some_and(|defop| self.counted.holds(defop));
         let (mut there, mut defaults) = (self.worths[own].clone(), Vec::new());
+        let functions = BTreeMap::new();
+        let of_types = there.types.clone();
+        let of_types = self.number_of_worth(Worth {
+            functions,
+            types: of_types,
+        });
         for (number, param) in scoped.params_of(form).iter().enumerate() {
             let mut numbers = 0..args.len();
             let given =
@@ -345,12 +470,17 @@ impl<'c, 't, 'a> Elements<'c, 't, 'a> {
             let mut functions = match (given, default, worth) {
                 (Some(given), _, Some(worth)) => self.from(args[given], worth),
                 (None, Some(default), _) => {
-                    defaults.push((default, NOTHING));
-                    self.from(default, NOTHING)
+                    defaults.push((default, of_types));
+                    self.from(default, of_types)
                 }
                 _ => continue,
             };
-            if in_a_circle {
+            let is_asked = self.apart || self.holds_itself == Some(false);
+            let holds_itself = is_asked && functions.iter().any(|&of| self.is_within_itself(of));
+            if holds_itself {
+                self.holds_itself = Some(true);
+            }
+            if in_a_circle || self.apart && holds_itself {
                 functions = self.unwound(functions, worth.unwrap_or(NOTHING));
             }
             if let Some(&binding) = self.bindings.get(param)
@@ -360,8 +490,8 @@ impl<'c, 't, 'a> Elements<'c, 't, 'a> {
             }
         }
         let there = self.number_of_worth(there);
-        let body = tree.children(form).last();
-        (body.map(|&body| (body, there)), defaults)
+        let body = scoped.body_of(form).iter().rev();
+        body.map(|&part| (part, there)).chain(defaults).collect()
     }
 
     /// The bodies that what stands at this place computes: of the functions called there, of those named there without a
@@ -390,27 +520,89 @@ impl<'c, 't, 'a> Elements<'c, 't, 'a> {
                 _ if !by_texel && self.used.contains_key(&node) && !is_a_head() => {
                     (self.behind_a_name(self.used[&node], worth), None)
                 }
-                _ if scoped.mixes(tree, node) => {
-                    let types = self.types_in(worth);
-                    let forms = self.checker.leads_where(node, &types, by_texel).into_iter();
-                    let forms = forms.map(|form| {
-                        self.number_of(Function {
-                            form,
-                            worth: NOTHING,
-                            line: None,
-                        })
-                    });
-                    (forms.collect(), None)
-                }
+                _ if scoped.mixes(tree, node) => (self.mixing_at(node, worth, by_texel), None),
                 _ => continue,
             };
             let line = self.checker.line(node);
             for function in functions {
-                let (body, defaults) = self.run_by(function, call, given);
-                found.extend(body.into_iter().chain(defaults).map(|body| (body, line)));
+                let bodies = self.run_by(function, call, given).into_iter();
+                found.extend(bodies.map(|body| (body, line)));
             }
         }
         found
+    }
+
+    /// The methods with which the library mixes at this node; or only those with which it does so texel by texel.
+    fn mixing_at(&mut self, node: usize, worth: usize, by_texel: bool) -> BTreeSet<usize> {
+        let types = self.types_in(worth);
+        let forms = self.checker.leads_where(node, &types, by_texel).into_iter();
+        let forms = forms.map(|form| {
+            self.number_of(Function {
+                form,
+                worth: NOTHING,
+                line: None,
+            })
+        });
+        forms.collect()
+    }
+
+    /// Notes this place if a hole stands in the bodies that this gives for it: once for each of the types that the type
+    /// variables around it stand for.
+    fn note_a_hole(
+        &mut self,
+        found: &mut HashMap<usize, bool>,
+        place: usize,
+        computed: &[Body],
+        bodies: impl Fn(&mut Self, usize) -> Vec<Body>,
+    ) {
+        let tree = self.checker.tree;
+        let belongs = |body: usize| {
+            self.checker.is_in(place, body) || tree.parent(body).is_some_and(|form| form == place)
+        };
+        let around = computed.iter().filter(|&&(body, _)| belongs(body));
+        let types = around.map(|&(_, worth)| self.worths[worth].types.clone());
+        let mut types: Vec<BTreeMap<usize, usize>> = types.filter(|of| !of.is_empty()).collect();
+        types.sort_unstable();
+        types.dedup();
+        if types.is_empty() {
+            types.push(BTreeMap::new());
+        }
+        let mut met = BTreeSet::new();
+        for types in types {
+            let functions = BTreeMap::new();
+            let worth = self.number_of_worth(Worth { functions, types });
+            let bodies = bodies(self, worth);
+            met.insert(self.meets_a_hole(bodies));
+        }
+        if met.contains(&true) {
+            // Of the slots of a `draw` one is enough.
+            *found.entry(place).or_insert(false) |= met.len() == 1;
+        }
+    }
+
+    /// Whether a hole stands in one of these bodies, which compute per element, or in one that they reach.
+    fn meets_a_hole(&mut self, bodies: Vec<Body>) -> bool {
+        let mut seen: HashSet<Body> = bodies.iter().copied().collect();
+        let mut todo = bodies;
+        while let Some(body) = todo.pop() {
+            if self.whole.contains(&body) {
+                continue;
+            }
+            if self.checker.is_unfinished(body.0) {
+                return true;
+            }
+            for (body, _) in self.begun(body, At::There, false) {
+                if seen.insert(body) {
+                    todo.push(body);
+                }
+            }
+            self.is_large |= seen.len() > MOST_KNOWN;
+            if self.is_large {
+                return false;
+            }
+        }
+        self.whole.extend(seen);
+        false
     }
 
     /// These bodies and those they reach, each with its line or with that of the first call. On the CPU it follows the
@@ -450,13 +642,23 @@ impl<'c, 't, 'a> Elements<'c, 't, 'a> {
                 worth: NOTHING,
                 line: None,
             });
-            let (body, defaults) = self.run_by(function, None, None);
             let followed = found.len();
-            let more = body.into_iter().chain(defaults);
-            found.extend(more.map(|body| (body, At::Cpu)));
+            let bodies = self.run_by(function, None, None).into_iter();
+            found.extend(bodies.map(|body| (body, At::Cpu)));
             self.reached(&mut found, followed);
         }
         found.into_iter().map(|(body, _)| body).collect()
+    }
+
+    /// What [`Checker::per_element`] finds.
+    fn all_there(&mut self, nodes: &[usize], with_the_lifted: bool) -> Vec<Computed> {
+        let computed = self.computed();
+        let mut found = match with_the_lifted {
+            true => self.lifted(&computed),
+            false => Vec::new(),
+        };
+        found.extend(self.bodies_at(nodes, &computed));
+        self.with_reached(found)
     }
 
     /// The bodies that compute texel by texel because a call is lifted, or because the library mixes so.
@@ -469,20 +671,24 @@ impl<'c, 't, 'a> Elements<'c, 't, 'a> {
         found
     }
 
+    /// What the names are worth in the bodies in which this node stands, each once.
+    fn worths_around(&self, node: usize, computed: &[Body]) -> BTreeSet<usize> {
+        let there = computed.iter();
+        let there = there.filter(|&&(place, _)| self.checker.is_in(node, place));
+        there.map(|&(_, worth)| worth).collect()
+    }
+
     /// The bodies of the functions that come to these nodes, or the nodes themselves where they are bodies.
     fn bodies_at(&mut self, nodes: &[usize], computed: &[Body]) -> Vec<(Body, At)> {
-        let scoped = self.checker.scoped;
         let mut found = Vec::new();
         for &node in nodes {
-            let there = computed.iter();
-            let there = there.filter(|&&(place, _)| place <= node && node < scoped.ends[place]);
-            let there: BTreeSet<usize> = there.map(|&(_, worth)| worth).collect();
+            let there = self.worths_around(node, computed);
             let before = found.len();
             for &worth in &there {
                 for function in self.from(node, worth) {
                     let at = self.functions[function].line.map_or(At::There, At::By);
-                    let (body, defaults) = self.run_by(function, None, None);
-                    found.extend(body.into_iter().chain(defaults).map(|body| (body, at)));
+                    let bodies = self.run_by(function, None, None).into_iter();
+                    found.extend(bodies.map(|body| (body, at)));
                 }
             }
             if found.len() == before {
@@ -492,17 +698,29 @@ impl<'c, 't, 'a> Elements<'c, 't, 'a> {
         found
     }
 
-    fn with_reached(&mut self, mut found: Vec<(Body, At)>) -> Vec<GpuBody> {
+    /// These and those they reach, each once for its line and for its types.
+    fn with_reached(&mut self, mut found: Vec<(Body, At)>) -> Vec<Computed> {
         let mut seen = HashSet::new();
         found.retain(|&body| seen.insert(body));
         self.reached(&mut found, 0);
-        let bodies = found.into_iter().map(|((node, _), at)| GpuBody {
-            node,
-            line: match at {
+        let (mut seen, mut types) = (HashSet::new(), HashMap::new());
+        let mut bodies = Vec::new();
+        for ((node, worth), at) in found {
+            let line = match at {
                 At::By(line) => Some(line),
                 _ => None,
-            },
-        });
-        bodies.collect()
+            };
+            let body = GpuBody { node, line };
+            let of = &self.worths[worth].types;
+            if !seen.insert((body, of.clone())) {
+                continue;
+            }
+            let there = types.entry(of.clone());
+            let types = there
+                .or_insert_with(|| Rc::new(self.types_in(worth)))
+                .clone();
+            bodies.push(Computed { body, types });
+        }
+        bodies
     }
 }

@@ -14,6 +14,7 @@ use crate::device::Ports;
 use crate::effect::{BUILT_IN, SIGNATURES, TARGETS};
 use crate::island::Island;
 use crate::leaf::{self, Kind};
+use crate::module;
 use crate::part::{self, FAULT};
 use crate::port::{Entry, How, Options, Output, Outside, Owner, Read, to_input};
 use crate::read::Tree;
@@ -163,7 +164,8 @@ impl<'a> Walk<'_, 'a> {
         let mut read: Vec<&str> = read.collect();
         for entry in self.out.outside.islands.iter().flat_map(|of| &of.inputs) {
             let is_of_main = entry.from.and_then(|from| tree.leaf(from)) == Some("main");
-            read.extend(tree.name(entry.name).filter(|_| is_of_main));
+            let name = tree.name(entry.name).map(module::written);
+            read.extend(name.filter(|_| is_of_main));
         }
         let outside = &mut self.out.outside;
         for name in read {
@@ -353,7 +355,7 @@ impl<'a> Walk<'_, 'a> {
         Some(Entry {
             node,
             name,
-            word: word.to_string(),
+            word: module::written(word).to_string(),
             of: one.unwrap_or(of),
             declared: Declared::Untyped,
             events,
@@ -561,6 +563,8 @@ impl<'a> Walk<'_, 'a> {
             return self.open_at(at, FAULT);
         }
         let [source, port] = [named, called].map(|node| self.leaf(node).unwrap_or_default());
+        // An input is written like every name that something binds.
+        let port = module::written(port);
         let outside = &self.out.outside;
         let mut devices = outside.sources.devices.iter();
         let is_a_device = outside.sources.device(source).is_some();
@@ -581,7 +585,9 @@ impl<'a> Walk<'_, 'a> {
             has_none
                 && match source {
                     "main" => true,
-                    // What a use may bring, that a program may have (MOD-52).
+                    // What a use may bring, that a program may have (MOD-52). An input binds the name, whatever the
+                    // module sees.
+                    "show" if is_input => !self.is_unsure(called),
                     "show" => !self.may_be_brought(called),
                     _ => is_an_island,
                 },

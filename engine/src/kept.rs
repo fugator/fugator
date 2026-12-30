@@ -11,7 +11,7 @@
 //! No word in a value means something of the program, so that it can be read whatever the program defines, and a list
 //! takes no longer to read than it is long.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
 use std::slice::from_ref;
 use std::sync::Arc;
@@ -22,7 +22,7 @@ use crate::finite::is_finite;
 use crate::identity::{Id, Made};
 use crate::library::{Generic, Vector};
 use crate::message::written;
-use crate::module::without_a_number;
+use crate::module::without_a_mark;
 use crate::scope::{Declared, Geometry, Parts, Scoped, Spelling};
 use crate::session::Version;
 use crate::shown::shown_value;
@@ -258,14 +258,8 @@ impl Kept {
             for name in [&stored.name].into_iter().chain(&stored.was) {
                 if let Some(held) = store.held(name) {
                     let path = self.last(name, &own).map_or(own.as_str(), |last| last.0);
-                    let is_so = held.of.is(&stored.spelled).map_err(|reason| {
-                        let why = format!(
-                            "a module of the type of {name} has another place in the program or another name"
-                        );
-                        unfit(reason, path, why)
-                    })?;
-                    if !is_so {
-                        let why = of_another_type(name, held.of.by_module(), stored);
+                    if held.of != stored.spelled {
+                        let why = of_another_type(name, &held.of, &stored.spelled);
                         return Err(unfit(ANOTHER_TYPE, path, why));
                     }
                     let path = come.get(name);
@@ -276,8 +270,8 @@ impl Kept {
                 let Some((path, entry)) = self.last(name, &own) else {
                     continue;
                 };
-                if entry.of != *stored.spelled.by_module() {
-                    let why = of_another_type(name, &entry.of, stored);
+                if entry.of != stored.on_disk {
+                    let why = of_another_type(name, &entry.of, &stored.on_disk);
                     return Err(unfit(ANOTHER_TYPE, path, why));
                 }
                 // No `Save` leaves a number that is not finite (STORE-32); in a message the model finds none (#1097).
@@ -323,9 +317,23 @@ impl Kept {
     /// two can be written, and nothing goes that someone has laid there.
     pub(crate) fn takes(&mut self, stored: &Declarations, store: &mut Store) -> Vec<File> {
         let mut changed = BTreeSet::new();
-        for (name, held) in store.news() {
-            let Some(of) = stored.of(name) else { continue };
-            let (path, of) = (stored.all[of].path(), held.of.by_module());
+        let saved: HashSet<String> = store.news().map(|(name, _)| name.to_string()).collect();
+        // After a swap the text can call the type of what lies here otherwise (SWAP-70).
+        let has_come_over = std::mem::take(&mut store.has_come_over);
+        let lies_here = |of: &&Stored| self.lies.get(&of.name) == Some(&of.path());
+        let others = stored.all.iter().filter(|_| has_come_over);
+        let others = others.filter(lies_here).map(|of| of.name.clone());
+        let others: Vec<String> = others.filter(|name| !saved.contains(name)).collect();
+        for name in saved.iter().chain(&others) {
+            let (Some(of), Some(held)) = (stored.of(name), store.held(name)) else {
+                continue;
+            };
+            let stored = &stored.all[of];
+            let path = stored.path();
+            let of = match held.of == stored.spelled {
+                true => &stored.on_disk,
+                false => &held.of,
+            };
             let lies = self.lies.get(name).filter(|lies| **lies == path);
             let last = lies.map(|path| &self.files[path].entries[name]);
             if last.is_some_and(|last| last.of == *of && carried::same(&last.value, &held.value)) {
@@ -348,9 +356,9 @@ impl Kept {
     }
 }
 
-/// Why this `Stored` cannot take what was saved under this name.
-fn of_another_type(name: &str, was: &Spelling, stored: &Stored) -> String {
-    match was.text == stored.spelled.by_module().text {
+/// Why a `Stored` of this type cannot take what was saved under this name.
+fn of_another_type(name: &str, was: &Spelling, is: &Spelling) -> String {
+    match was.text == is.text {
         true => format!(
             "{name} was saved with another definition of its type {}",
             was.text
@@ -1031,7 +1039,7 @@ fn fitted(value: &Value, of: &Declared, scoped: &Scoped) -> Option<Value> {
             let Parts::Record(held) = &of.parts else {
                 return None;
             };
-            let is_named_so = without_a_number(&of.names.name) == without_a_number(name)
+            let is_named_so = without_a_mark(&of.names.name) == without_a_mark(name)
                 && fields.iter().map(|(field, _)| field).eq(&of.names.parts);
             let values: Vec<Value> = fields.iter().map(|(_, value)| value.clone()).collect();
             let values = each(&values, held).filter(|_| is_named_so)?;
@@ -1046,7 +1054,7 @@ fn fitted(value: &Value, of: &Declared, scoped: &Scoped) -> Option<Value> {
                 return None;
             };
             let mut names = of.names.parts.iter();
-            let number = names.position(|case| without_a_number(case) == without_a_number(name))?;
+            let number = names.position(|case| without_a_mark(case) == without_a_mark(name))?;
             case(&of.names.parts[number], each(payload, &cases[number])?)
         }
         (Declared::StrokeId, Value::Id(_)) => value.clone(),

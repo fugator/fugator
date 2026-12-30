@@ -4,7 +4,7 @@
 use super::types::{ANY, BOOL, DURATION, FLOAT, INT, Left, Name, Shape, Type, Types};
 use super::waiting::Later;
 use super::{Checker, MISFIT};
-use crate::scope::Common;
+use crate::scope::{Common, Kinds};
 use crate::stateful::Stateful;
 
 impl Checker<'_, '_> {
@@ -176,24 +176,27 @@ impl Checker<'_, '_> {
                 self.scoped.roles[id].stateful(),
                 Some(Stateful::Changed | Stateful::Debounce)
             );
-            if self.over(first).is_some() || compares && self.holds_one_on_the_gpu(first, id) {
+            if self.over(first).is_some() || compares && self.holds_one_on_the_gpu(first) {
                 self.found_there("E-LIFT-02", self.line(id));
             }
         }
     }
 
     /// Whether what stands here is a pool on the GPU, or holds one or a raster (STATE-41). Where a pool in it lies its type
-    /// does not say: it is where all pools of the program lie, and where these lie apart, the model stops.
-    fn holds_one_on_the_gpu(&mut self, node: usize, id: usize) -> bool {
+    /// does not say: it is where all pools of the program lie, and where these lie apart, the model stops. Where a hole may
+    /// bring it, nobody knows (FIND-17).
+    fn holds_one_on_the_gpu(&mut self, node: usize) -> bool {
         let of = self.typ(node);
         if self.types.name(of) == Some(Name::Pool) {
-            return self.is_on_the_gpu(node);
+            return self.kind_of_the_pool(node) == Some(Kinds::GPU_POOL);
         }
         let is_a_raster = |types: &Types, of| matches!(types.shape(of), Shape::Raster(_));
         if self.any_within(of, |_| true, is_a_raster) {
             return true;
         }
         let is_a_pool = |types: &Types, of| types.name(of) == Some(Name::Pool);
-        self.any_within(of, |_| true, is_a_pool) && self.are_all_pools_on_the_gpu(id)
+        self.any_within(of, |_| true, is_a_pool)
+            && !(self.makes_a_pool() && self.arriving_at(node).is_from_a_hole())
+            && self.are_all_pools_on_the_gpu(node)
     }
 }

@@ -392,10 +392,21 @@ pub(super) enum Later<'a> {
         limited: Limited,
         out: Type,
     },
-    /// What uses the answer of this step, at the end of the round (STEP-57).
+    /// What uses the answer of this step, at the end of the round (STEP-57); and what it waits for, where that is the
+    /// answer, too.
     Answered {
         step: usize,
         out: Type,
+        waited: Option<Type>,
+    },
+    /// This sequence gives values, and it may end (STEP-20): at the end of the round, and once their type is known.
+    MayEnd {
+        of: Type,
+        node: usize,
+    },
+    Ends {
+        of: Type,
+        node: usize,
     },
     /// A step gives nothing that somebody takes (STEP-40).
     Unheard {
@@ -489,6 +500,7 @@ impl Later<'_> {
                 | Later::Texel { .. }
                 | Later::TexelOf { .. }
                 | Later::Answer { .. }
+                | Later::Ends { .. }
                 | Later::Unheard { .. }
                 | Later::Vertex { .. }
                 | Later::Instance { .. }
@@ -557,6 +569,7 @@ impl<'a> Checker<'_, 'a> {
             | Later::Texel { of, .. }
             | Later::TexelOf { got: of, .. }
             | Later::Answer { of, .. }
+            | Later::Ends { of, .. }
             | Later::Unheard { got: of, .. }
             | Later::Vertex { of, .. }
             | Later::Instance { got: of, .. }
@@ -658,6 +671,7 @@ impl<'a> Checker<'_, 'a> {
             Later::Cell { .. }
             | Later::NamedInTheEnd { .. }
             | Later::Answered { .. }
+            | Later::MayEnd { .. }
             | Later::Listed(..)
             | Later::GivenUp(_)
             | Later::AsTheName { .. }
@@ -894,7 +908,13 @@ impl<'a> Checker<'_, 'a> {
     /// Runs the checks that wait until none of them gets further: over and over from the first to the
     /// last, those too that came meanwhile.
     pub(super) fn run_waiting(&mut self) {
+        self.run_waiting_in(None);
+    }
+
+    /// The same, but only for the checks that this place waits for, or something in it.
+    pub(super) fn run_waiting_in(&mut self, whole: Option<usize>) {
         let here = self.here;
+        let mut elsewhere = Vec::new();
         let mut from = i64::MIN;
         loop {
             self.note_changes();
@@ -906,6 +926,13 @@ impl<'a> Checker<'_, 'a> {
                 continue;
             };
             self.waiting.changed.remove(&number);
+            if let (Some(whole), Some((_, place))) = (whole, self.waiting.checks.get(&number))
+                && !place.is_some_and(|place| self.lies_in(place, whole))
+            {
+                elsewhere.push(number);
+                from = number + 1;
+                continue;
+            }
             if let Some(tried) = &mut self.waiting.tried {
                 tried.looked_at.push(number);
             }
@@ -926,6 +953,7 @@ impl<'a> Checker<'_, 'a> {
                 self.wait(number, waits);
             }
         }
+        self.waiting.changed.extend(elsewhere);
         self.here = here;
     }
 
@@ -1134,7 +1162,9 @@ impl<'a> Checker<'_, 'a> {
                 limited,
                 out,
             } => self.answer(of, until, limited, out),
-            Later::Answered { step, out } => self.is_answered(step, out),
+            Later::Answered { step, out, waited } => self.is_answered(step, out, waited),
+            Later::MayEnd { of, node } => self.soon(Later::Ends { of, node }),
+            Later::Ends { of, node } => self.gives_values_and_ends(of, node),
             Later::Unheard { got, node } => {
                 self.expect(UNIT, got, node, "E-TYP-08");
             }
