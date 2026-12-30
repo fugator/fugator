@@ -424,7 +424,7 @@ impl<'x, 'a> Program<'x, 'a> {
 
     /// The rates of the nodes. `joined`, a parameter has those that its arguments have at any call; else it has
     /// none, nor has what only a call decides. `is_misread`, the bit of a context hangs on what the model takes for that
-    /// ([`Program::deciding_in_the_model`]).
+    /// ([`Program::deciding_in_the_model`]), and a name with two definitions reads what the model follows it to (TYPE-33).
     fn rates(&self, joined: bool, is_misread: bool) -> Vec<Rate> {
         let (tree, out) = (self.small.tree, self.small.out);
         let count = out.roles.len();
@@ -610,6 +610,11 @@ impl<'x, 'a> Program<'x, 'a> {
                 role if role.cells() > 0 => read(renewing[node], None, true),
                 _ => {}
             }
+            if is_misread {
+                for &of in out.followed_by_the_model(node) {
+                    read(out.defops[of].node, None, false);
+                }
+            }
         }
 
         // What gives each name its value.
@@ -745,14 +750,8 @@ impl<'x, 'a> Program<'x, 'a> {
     }
 }
 
-/// Whether a call with this head has a rate that no name in it shows: what it reads may be another value in
-/// every tick (INCR-13), a port (INCR-36) or a `Stored` (INCR-37).
-pub(super) fn has_its_own_rate(head: Option<&str>) -> bool {
-    is_rated(head) || matches!(head, Some("port" | "stored"))
-}
-
 /// Whether this word gives another value in every tick by itself (INCR-13).
-pub(super) fn is_rated(word: Option<&str>) -> bool {
+fn is_rated(word: Option<&str>) -> bool {
     word.is_some_and(|word| RATED.contains(&word))
 }
 
@@ -836,7 +835,8 @@ pub(crate) fn every_tick(small: &Small<'_, '_>) -> EveryTick {
     }
     let (joined, alone) = (program.rates(true, false), program.rates(false, false));
     let has_a_cond = (0..out.roles.len()).any(|node| tree.goes_on(node));
-    let misread = has_a_cond.then(|| program.rates(true, true));
+    let may_differ = has_a_cond || out.is_one_followed_by_the_model();
+    let misread = may_differ.then(|| program.rates(true, true));
     let runs = program.runs();
     let is_a_function = |role: &&Role| matches!(role, Role::Fn { .. } | Role::Defop(_));
     let most = MOST_WAYS + out.roles.iter().filter(is_a_function).count();
@@ -898,6 +898,11 @@ pub(crate) fn every_tick(small: &Small<'_, '_>) -> EveryTick {
         }
         match small.is_one_not_small(node) {
             Ok(true) => {}
+            // What a name with two definitions gives is like a hole to the rules, and beside one it is small.
+            Ok(false) if small.is_beside_one_of_two(node) => {
+                _ = found.misread.get_or_insert(node);
+                continue;
+            }
             Ok(false) => continue,
             Err(reason) => {
                 found.open.push((node, reason));

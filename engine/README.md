@@ -638,9 +638,12 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
     the model takes what the program has by that name (#734);
   - where a function that can fail or that holds a hole comes into a GPU body in another value (GPU-18, GPU-20, #876); where
     a whole number beside a hole becomes a `Float` only after the checks that wait for its type (TYPE-39), where a
-    `pulse-every` with a wrong number stands where no state may (EVERY-14, FIND-12), and where the uses of a bare name
-    in the start value of a `prev`, in a Control or in the keys of a `Track` do not fit together (LIB-63; all #1097); and
-    where a raster has its size from an operator that is written wrong (RASTER-24, FIND-12, #1001);
+    `pulse-every` with a wrong number stands where no state may (EVERY-14, FIND-12), where the uses of a bare name
+    in the start value of a `prev`, in a Control or in the keys of a `Track` do not fit together (LIB-63), where a
+    definition has the name that a `texture` or a `count` reads as a source, or a `texture` or an `audio` as a
+    `Timeline` (ADR-0133), and where an island or a `Timeline` has the name of a Control and a number that this
+    computes, or that a cue or a preset sets, does not fit (FIND-02; all #1097); and where a raster has its size from an
+    operator that is written wrong (RASTER-24, FIND-12, #1001);
   - where a hole leaves open on which side a value lies, and the model finds an error that is one on this side alone
     (FIND-17); where a name is used with two types on the top level and a body that nobody calls fixed the first (GPU-82);
     in the body of a `for-each` that computes on the GPU, or may, and that the model takes for one on the CPU: the name of
@@ -650,12 +653,12 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
     sends something and a hole of the program keeps the model from finding that (GPU-36); where something calls from outside
     a circle that goes through a form on the GPU, as the model takes that for small (INCR-15); and where the fade of a cue
     gives no value (CUE-24; all #1016);
-  - at a name with two definitions, where the model takes one of them for what is meant (TYPE-33, TYPE-36): at a case that
-    only the second of two enums has (MATCH-12); at a type in a file, a GPU body, a texel, a target of a `draw` or a
-    `pool`; at a native operator, an instance and a hint on what can fail; at a case of a `states` whose name a case of
-    another enum has, too (STATES-23, STATES-35); and at the head of the second of two islands (FINITE-19, FAIL-37,
-    ISLAND-43). And at an enum or an interface whose own name has a prefix that begins with a capital
-    (MOD-24; all #1066);
+  - at a name with two definitions, where the model takes one of them for what is meant (TYPE-33, TYPE-36): at a case
+    that only the second of two enums has (MATCH-12); at a type in a file, a GPU body, a texel, a target of a `draw` or
+    a `pool`; at a native operator, an instance and a hint on what can fail or what it costs; at a case of a `states`
+    whose name a case of another enum has, too (STATES-23, STATES-35); and at the head of the second of two islands
+    (FINITE-19, FAIL-37, ISLAND-43). And at an enum or an interface whose own name has a prefix that begins with a
+    capital (MOD-24; all #1066);
   - where the start value of an output of samples is `(silence)` and an island without samples needs it, and where a
     reader of a microphone has a start value of its own that is not silent (FILE-19, PORT-09, #1026).
 

@@ -11,7 +11,7 @@
 use std::collections::HashSet;
 use std::ops::Range;
 
-use super::{CORE_FORMS, Context, Hole, KERN_FORMS, Role, Step, Walk, rates};
+use super::{CORE_FORMS, Context, Hole, KERN_FORMS, Role, Step, Walk};
 use crate::bare::{self, Bare};
 use crate::effect::SIGNATURES;
 use crate::module;
@@ -329,17 +329,8 @@ impl Walk<'_, '_> {
             "Stored" => self.stored_form(node, children, context),
             "Timeline" => self.timeline_form(node, context),
             moved::MOVED => self.hint_form(node),
-            // What it saves there, no rule says (TICK-05), and so neither in which ticks that is another value.
-            "Save" if children.len() == 3 => {
-                let inside = children[2]..self.out.ends[children[2]];
-                if inside
-                    .clone()
-                    .any(|k| rates::has_its_own_rate(self.tree.head(k)))
-                {
-                    self.unstated_at(node, part::LIBRARY);
-                }
-                self.hole(node, part::LIBRARY);
-            }
+            // What it saves there, no rule says (TICK-05).
+            "Save" if children.len() == 3 => self.hole(node, part::LIBRARY),
             "Save" => self.nobody_knows(node, SIGNATURES),
             // What the declaration of a case means, no rule says (REC-15), nor what that of a record of the library does.
             "Some" | "None" | "Ok" | "Err" | "Error" => self.nobody_knows(node, part::LIBRARY),
