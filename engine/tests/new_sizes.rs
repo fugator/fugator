@@ -249,6 +249,26 @@ fn a_texel_says_how_it_reads_the_new_size() {
     assert_eq!(given(&inside), given(&outside), "{inside}");
 }
 
+/// SWAP-64 in three dimensions.
+#[test]
+fn a_body_reads_a_volume_in_the_new_size() {
+    for resize in ["", ":resize :nearest", ":resize :reset"] {
+        let version = |size: &str, [outside, inside]: [&str; 2]| {
+            format!(
+                "(let [r (generate {size} (fn [p] (+ p.uvw.x (* 0.5 p.uvw.y p.uvw.z)))) {outside}
+                       w (generate {size} (fn [p] (+ 0.25 (* 0.5 (texel {inside} p.px)))))]
+                   w)"
+            )
+        };
+        let sizes = ["(vox 3 2 2)", "(vox 2 3 5)", "(vox 4 1 3)"];
+        let prev = format!("(prev w r {resize})");
+        let outside = format!("v {prev}");
+        let [inside, outside] = [["", &*prev], [&*outside, "v"]]
+            .map(|reads| swapped(&sizes.map(|size| version(size, reads))));
+        assert_eq!(given(&inside), given(&outside), "{inside}");
+    }
+}
+
 /// The two programs of #1325: where the text of the start value no longer shows its size, and where it has another one.
 #[test]
 fn a_body_reads_its_cell_after_any_swap() {
