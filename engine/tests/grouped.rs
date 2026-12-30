@@ -17,6 +17,18 @@ mod specs;
 /// Of how many programs of the specification one is tried.
 const EACH: usize = 12;
 
+/// Of how many of those that say what an operator does one is tried for the calls that it has itself, as they are few.
+const EACH_WITH_CALLS: usize = 3;
+
+/// Programs that are always tried beside these, as nobody knows what the chosen ones hold: a new example moves the choice.
+/// In the first, a number that others hold is not finite in the second tick; in the second, a value is missing that only a
+/// branch would need that is not taken; in the third, it could be.
+const ALWAYS: [&str; 3] = [
+    "(let [n (+ 1.0 (prev n 0.0)) a (/ 1.0 (- 2.0 n)) b (+ a (prev a 0.0))] (+ a b))",
+    "(let [n 1 a (raise \"no\")] (if (= n 1) 0 a))",
+    "(let [n 1 a (first! [1])] (if (= n 1) 0 a))",
+];
+
 /// The text without the signs around what is chosen in it, and the nodes between them.
 fn marked(text: &str) -> (String, Vec<usize>) {
     let mut out = String::new();
@@ -491,30 +503,45 @@ struct Tried {
     wrong: Vec<String>,
 }
 
+/// Whether a program goes on to give this, or it is said what is another thing by the change. The numbers of `random` hang
+/// on the names around it, which the change says.
+fn is_same(before: &[Tick], new: &str, beside: &[Beside]) -> bool {
+    // One call more in an operator that calls itself can be one too many, which nobody sees in the text.
+    let is_right = |after: Vec<Tick>| is_too_deep(&after) || is_alike(before, &after);
+    !beside.is_empty() || computed(new).map_or_else(|| stops_in_a_tick(new), is_right)
+}
+
+/// What is tried with a program.
+type Tries = fn(&mut Tried, &str);
+
 impl Tried {
+    /// Dissolves each call that a program has itself.
+    fn dissolves(&mut self, text: &str) {
+        let Ok(graph) = of_text(text) else { return };
+        let calls = 0..graph.nodes.len();
+        let calls: Vec<usize> = calls.filter(|&of| graph.calls_a_definition(of)).collect();
+        let before = computed(text).filter(|of| !calls.is_empty() && !is_too_deep(of));
+        let Some(before) = before else { return };
+        for call in calls {
+            let Ok((change, beside)) = graph.dissolve(&Program::new(text), call) else {
+                self.kept += 1;
+                continue;
+            };
+            self.own += 1;
+            if !is_same(&before, &change.text, &beside) {
+                self.wrong.push(format!("{text}\nbecomes\n{}", change.text));
+            }
+        }
+    }
+
     /// Groups each node of a program, some with the one behind them, and dissolves the call again.
-    fn tries(&mut self, text: &str) {
+    fn groups(&mut self, text: &str) {
         let Ok(graph) = of_text(text) else { return };
         let Some(before) = computed(text).filter(|of| !is_too_deep(of)) else {
             return;
         };
         let program = Program::new(text);
-        // The numbers of `random` hang on the names around it, which the change says.
-        let is_same = |new: &str, beside: &[Beside]| {
-            // One call more in an operator that calls itself can be one too many, which nobody sees in the text.
-            let is_right = |after: Vec<Tick>| is_too_deep(&after) || is_alike(&before, &after);
-            !beside.is_empty() || computed(new).map_or_else(|| stops_in_a_tick(new), is_right)
-        };
-        for call in (0..graph.nodes.len()).filter(|&node| graph.calls_a_definition(node)) {
-            let Ok((change, beside)) = graph.dissolve(&program, call) else {
-                self.kept += 1;
-                continue;
-            };
-            self.own += 1;
-            if !is_same(&change.text, &beside) {
-                self.wrong.push(format!("{text}\nbecomes\n{}", change.text));
-            }
-        }
+        let is_same = |new: &str, beside: &[Beside]| is_same(&before, new, beside);
         for (k, node) in graph.nodes.iter().enumerate() {
             let next = node.parent.and_then(|region| {
                 let inner = &graph.nodes[region].inner;
@@ -561,12 +588,21 @@ impl Tried {
 #[test]
 fn a_program_gives_the_same_afterwards() {
     let programs = programs();
-    let programs: Vec<&String> = programs.iter().step_by(EACH).collect();
+    let texts = |each: usize, word: &'static str| {
+        let of = programs.iter().filter(move |(k, _)| k % each == 0);
+        of.map(|(_, text)| &**text)
+            .filter(move |of| of.contains(word))
+    };
+    let groups = ALWAYS.into_iter().chain(texts(EACH, ""));
+    let dissolves = texts(EACH_WITH_CALLS, "(defop");
+    let mut all: Vec<(Tries, &str)> = Vec::new();
+    all.extend(groups.map(|of| (Tried::groups as Tries, of)));
+    all.extend(dissolves.map(|of| (Tried::dissolves as Tries, of)));
     let next = AtomicUsize::new(0);
     let tries = || {
         let mut tried = Tried::default();
-        while let Some(text) = programs.get(next.fetch_add(1, Ordering::Relaxed)) {
-            tried.tries(text);
+        while let Some((tries, text)) = all.get(next.fetch_add(1, Ordering::Relaxed)) {
+            tries(&mut tried, text);
         }
         tried
     };
@@ -590,7 +626,7 @@ fn a_program_gives_the_same_afterwards() {
     let (own, kept) = (count(|of| of.own), count(|of| of.kept));
     let says = format!("{grouped} {dissolved} {own} {kept} {told:?} {others:?}");
     assert!(grouped > 1000 && dissolved > 1000, "{says}");
-    assert!(own > 50, "{says}");
-    assert!(told.iter().all(|&of| of > 0), "{says}");
+    assert!(own > 200, "{says}");
+    assert!(told.iter().chain(&others).all(|&of| of > 0), "{says}");
     println!("SAYS {says}");
 }
