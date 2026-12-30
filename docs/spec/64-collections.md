@@ -545,8 +545,9 @@ def built_in(node, facts):
 
 
 def nobody_knows(node, facts):
-    """Is this a hole, a form that is like one (FIND-12), or a name that nothing binds?"""
-    return is_blank(node) or unchecked(node, facts) or is_name(node) and any(u.path == node.path and u.binding is None for u in facts.uses)
+    """Is this a hole or a leaf that is wrong wherever a collection stands, a form that is like a hole (FIND-12), or a name
+    that nothing binds?"""
+    return isinstance(node, Atom) and not is_other_leaf(node) or unchecked(node, facts) or is_name(node) and any(u.path == node.path and u.binding is None for u in facts.uses)
 
 
 POOLS = {'pool', 'gpu-pool', 'either-pool'}
