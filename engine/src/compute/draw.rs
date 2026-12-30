@@ -8,7 +8,7 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 
 use super::cells::Key;
-use super::collections::ELEMENTS;
+use super::collections::{ELEMENTS, MOST_STEPS};
 use super::fragment::{Fragment, Hits, Learns, Made};
 use super::lifted::one_of;
 use super::limits::Aside;
@@ -307,11 +307,7 @@ impl<'t> Walk<'t, '_, '_> {
                     self.drawn.insert(at, drawings);
                     return Ok(false);
                 }
-                if let Some(aside) = current.aside.take() {
-                    self.counts_again(aside);
-                    current.elements = current.lasting;
-                }
-                self.elements -= current.elements;
+                self.no_longer_counts(&mut current);
                 if current.why.is_some() {
                     let mut why = vec![None; active.len()];
                     why[current.lane] = current.why;
@@ -443,7 +439,7 @@ impl<'t> Walk<'t, '_, '_> {
                 break;
             }
         }
-        self.elements -= current.elements;
+        self.no_longer_counts(&mut current);
         Ok(current.target.done())
     }
 
@@ -555,6 +551,15 @@ impl<'t> Walk<'t, '_, '_> {
             current.slots += usize::from(is_over);
         }
         Ok(true)
+    }
+
+    /// Nothing of a drawing that is done counts any more but what it gives.
+    fn no_longer_counts(&mut self, current: &mut Current) {
+        if let Some(aside) = current.aside.take() {
+            self.counts_again(aside);
+            current.elements = current.lasting;
+        }
+        self.elements -= current.elements;
     }
 
     /// Counts what a drawing makes and holds while it goes on, before it makes it.
@@ -669,7 +674,7 @@ impl<'t> Walk<'t, '_, '_> {
                 reads_the_color: fragment.reads_the_color(),
                 reads_the_place: fragment.reads_the_place(),
             },
-            (Scene::Texts(_), _) => return Ok(OnADevice::Not),
+            (Scene::Texts(of), _) => Values::OfTheTexts(of.colors_of_all()),
         };
         let drawn = Drawn {
             rays,
@@ -685,6 +690,8 @@ impl<'t> Walk<'t, '_, '_> {
             numbers: current.scene.of_a_hit(),
             most: self.steps_left_on_the_device(),
             made: Cell::new(0),
+            most_for_the_sheet: MOST_STEPS.saturating_sub(self.for_the_sheets),
+            for_the_sheet: Cell::new(0),
             left: self.in_its_place,
             takes: Cell::new(0.0),
         };
@@ -707,7 +714,9 @@ impl<'t> Walk<'t, '_, '_> {
         let By::Device(device) = &mut self.turn.by else {
             unreachable!("a device draws it")
         };
-        let parts = match device.draw(&drawing) {
+        let drawn = device.draw(&drawing);
+        self.for_the_sheets += steps.for_the_sheet.get();
+        let parts = match drawn {
             Ok(parts) => parts,
             Err(Refusal::TooLarge | Refusal::NotFinite(_)) => return Ok(OnADevice::Not),
             Err(Refusal::NotYet) => {

@@ -157,6 +157,29 @@ pub(crate) struct Band {
 /// So many texels wait for their values before these are computed.
 const HITS: usize = 1 << 16;
 
+/// How many texels are painted at once, as far as a row has not more: each has seventeen probes.
+const IN_A_BAND: usize = 1 << 14;
+
+/// How many rows of so many texels are painted at once.
+pub(crate) fn rows_of_a_band(width: usize) -> usize {
+    (IN_A_BAND / width).max(1)
+}
+
+/// How much work it is to cover a target by the signs of a text, each in the bands that it reaches, in steps of the engine.
+pub(crate) fn work_of_the_signs(rays: &Rays, text: &Letters, wanted: u32) -> usize {
+    let at_once = rows_of_a_band(rays.width);
+    let signs = text.seen.iter().map(|seen| {
+        let [_, rows] = seen.reach(rays);
+        let bands = rows.start / at_once..rows.end.div_ceil(at_once);
+        let work = bands.map(|band| {
+            let rows = band * at_once..rays.height.min((band + 1) * at_once);
+            Band::new(rays.width, rows, wanted, None).work_of_a_sign(rays, seen)
+        });
+        work.fold(0, usize::saturating_add)
+    });
+    signs.fold(0, usize::saturating_add)
+}
+
 /// Lets the next shapes cover those of these bands whose hits do not wait yet, on so many threads: a band has nothing to do
 /// with another. None makes more steps than are left by more than one shape.
 pub(crate) fn cover(
@@ -292,25 +315,8 @@ impl Band {
     }
 
     fn cover_by_letters(&mut self, rays: &Rays, shape: u32, letters: &Letters) {
-        let [across, down] = self.reached(rays, letters);
-        let mut there = vec![0; across.len() * down.len()];
-        for seen in &letters.seen {
-            let seen = match seen {
-                Seen::Box(seen) => seen,
-                Seen::Picture(seen) => {
-                    seen.cover(rays, [&across, &down], self.wanted, &mut there);
-                    continue;
-                }
-            };
-            let [columns, rows] = seen.reach(rays);
-            for row in shared(&rows, &down) {
-                for column in columns.clone() {
-                    let place = (row - down.start) * across.len() + column - across.start;
-                    let probes = &mut there[place];
-                    *probes |= covered(seen, rays, [column, row], self.wanted & !*probes);
-                }
-            }
-        }
+        let [across, down] = letters.reach(rays, &self.rows);
+        let there = letters.cover(rays, [&across, &down], self.wanted);
         for (place, probes) in there.into_iter().enumerate().filter(|(_, of)| *of != 0) {
             let texel = [
                 across.start + place % across.len(),
@@ -318,18 +324,6 @@ impl Band {
             ];
             self.hit(rays, shape, &letters.plane, texel, probes);
         }
-    }
-
-    /// The columns and the rows of the band in which all signs of a text lie.
-    fn reached(&self, rays: &Rays, letters: &Letters) -> [Range<usize>; 2] {
-        let here = letters.seen.iter().map(|seen| {
-            let [columns, rows] = seen.reach(rays);
-            [columns, shared(&rows, &self.rows)]
-        });
-        let here = here.filter(|sides| sides.iter().all(|side| !side.is_empty()));
-        let both = |a: Range<usize>, b: Range<usize>| a.start.min(b.start)..a.end.max(b.end);
-        let all = here.reduce(|[a, b], [c, d]| [both(a, c), both(b, d)]);
-        all.unwrap_or([0..0, 0..0])
     }
 
     fn cover_by_strokes(&mut self, rays: &Rays, shape: u32, strokes: &[Stroke]) {
@@ -417,29 +411,15 @@ impl Band {
     /// that it can reach ask for.
     fn work(&self, rays: &Rays, shape: &Shape) -> usize {
         let probes = self.wanted.count_ones() as usize;
-        let of_a_polygon = |seen: &Polygon| {
-            let [columns, rows] = seen.reach(rays);
-            let (columns, rows) = (columns.len(), shared(&rows, &self.rows).len());
-            let each_probe = if self.depths.is_some() {
-                columns * rows
-            } else {
-                2 * (columns + rows)
-            };
-            1 + 2 * columns * rows + STEPS_OF_AN_EDGE * probes * each_probe
-        };
         match shape {
-            Shape::Triangle(triangle) => of_a_polygon(&triangle.seen),
+            Shape::Triangle(triangle) => self.work_of_a_polygon(rays, &triangle.seen),
             Shape::Letters(letters) => {
-                let [across, down] = self.reached(rays, letters);
+                let [across, down] = letters.reach(rays, &self.rows);
                 let texels = 1 + across.len() * down.len();
-                let work = letters.seen.iter().map(|seen| match seen {
-                    Seen::Box(seen) => of_a_polygon(seen),
-                    Seen::Picture(seen) => {
-                        let [columns, rows] = seen.reach(rays);
-                        let rows = shared(&rows, &self.rows).len();
-                        1 + 2 * columns.len() * rows + STEPS_OF_AN_EDGE * seen.passes(rays, rows)
-                    }
-                });
+                let work = letters
+                    .seen
+                    .iter()
+                    .map(|seen| self.work_of_a_sign(rays, seen));
                 work.fold(texels, usize::saturating_add)
             }
             Shape::Strokes(strokes) => {
@@ -449,6 +429,29 @@ impl Band {
                     self.rows.len() + STEPS_OF_A_TUBE * probes * rows * tube.columns().len()
                 });
                 work.fold(1, usize::saturating_add)
+            }
+        }
+    }
+
+    fn work_of_a_polygon(&self, rays: &Rays, seen: &Polygon) -> usize {
+        let probes = self.wanted.count_ones() as usize;
+        let [columns, rows] = seen.reach(rays);
+        let (columns, rows) = (columns.len(), shared(&rows, &self.rows).len());
+        let each_probe = if self.depths.is_some() {
+            columns * rows
+        } else {
+            2 * (columns + rows)
+        };
+        1 + 2 * columns * rows + STEPS_OF_AN_EDGE * probes * each_probe
+    }
+
+    fn work_of_a_sign(&self, rays: &Rays, seen: &Seen) -> usize {
+        match seen {
+            Seen::Box(seen) => self.work_of_a_polygon(rays, seen),
+            Seen::Picture(seen) => {
+                let [columns, rows] = seen.reach(rays);
+                let rows = shared(&rows, &self.rows).len();
+                1 + 2 * columns.len() * rows + STEPS_OF_AN_EDGE * seen.passes(rays, rows)
             }
         }
     }
@@ -479,7 +482,7 @@ impl Band {
 }
 
 /// Which of these probes of a texel lie on what is seen of a shape.
-fn covered(seen: &Polygon, rays: &Rays, texel: [usize; 2], probes: u32) -> u32 {
+pub(super) fn covered(seen: &Polygon, rays: &Rays, texel: [usize; 2], probes: u32) -> u32 {
     match seen.covers_all(rays.texel(texel)) {
         Some(true) => probes,
         Some(false) => 0,

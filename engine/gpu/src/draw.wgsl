@@ -69,11 +69,29 @@ fn by_a_triangle(part: u32, texel: vec2u) -> u32 {
   return probes;
 }
 
+// What the list of a tile says of a part: where its pieces are named, up to where, and where it lies itself.
+struct Entry {
+  pieces: u32,
+  end: u32,
+  part: u32,
+}
+
+fn entry_at(at: u32) -> Entry {
+  return Entry(at + 2u, at + 2u + given[at + 1u], given[at] & PLACE);
+}
+
+// The probes that a triangle or a text covers, of which the list has this word. What a text covers in a tile the CPU says.
+fn by_a_plane(word: u32, entry: Entry, texel: vec2u) -> u32 {
+  if (word & WHOLE) != 0u { return ALL; }
+  if OF_TEXTS { return given[given[entry.pieces] + TILE * (texel.y % TILE) + texel.x % TILE]; }
+  return by_a_triangle(entry.part, texel);
+}
+
 // With a normal as short as this, of a triangle with sides of some 10⁻⁷, products get lost that count for its colour and its
 // depth.
 const LEAST_SQUARE = 8.0779357e-28;
 
-// How deep a ray meets the plane of a triangle (DRAW-47).
+// How deep a ray meets the plane of a triangle or a text (DRAW-47).
 fn depth_in(part: u32, ray: vec3f) -> f32 {
   is_lost |= number(part + 6u) < LEAST_SQUARE;
   return ratio(number(part + 2u), product(three(part + 3u), ray));
@@ -136,17 +154,6 @@ fn by_a_piece(at: u32, texel: vec2u, middle: vec3f, open: u32) -> u32 {
     if is_met(piece, ray(texel, in_texel(n))) { probes |= 1u << n; }
   }
   return probes;
-}
-
-// What the list of a tile says of a part: where its pieces are named, up to where, and where it lies itself.
-struct Entry {
-  pieces: u32,
-  end: u32,
-  part: u32,
-}
-
-fn entry_at(at: u32) -> Entry {
-  return Entry(at + 2u, at + 2u + given[at + 1u], given[at] & PLACE);
 }
 
 // The point of a stroke (DRAW-65).
@@ -220,7 +227,7 @@ fn point_of(entry: Entry, middle: vec3f) -> Point {
 fn any_point_of(entry: Entry, middle: vec3f) -> Point {
   if NEEDS_PLACES && given[entry.part] == 2u { return point_of(entry, middle); }
   var point: Point;
-  point.color = color_at(entry.part + 1u);
+  point.color = color_at(entry.part + select(1u, 7u, OF_TEXTS));
   return point;
 }
 
@@ -322,9 +329,8 @@ fn nearer_shape(first: u32, end: u32, texel: vec2u, middle: vec3f) -> u32 {
   loop {
     let entry = entry_at(at);
     var probes = 0u;
-    if OF_TRIANGLES {
-      probes = ALL;
-      if (given[at] & WHOLE) == 0u { probes = by_a_triangle(entry.part, texel); }
+    if IN_PLANES {
+      probes = by_a_plane(given[at], entry, texel);
       for (var n = 0u; n < PROBES; n++) {
         if (probes & (1u << n)) != 0u {
           least[n] = depth_in(entry.part, ray(texel, in_texel(n)));
@@ -415,8 +421,8 @@ fn compute(
     var probes = 0u;
     if (head & WHOLE) != 0u {
       probes = open;
-    } else if OF_TRIANGLES {
-      probes = by_a_triangle(entry.part, texel);
+    } else if IN_PLANES {
+      probes = by_a_plane(head, entry, texel);
     } else {
       for (var piece = entry.pieces; piece < entry.end && probes != open; piece++) {
         probes |= by_a_piece(given[piece], texel, middle, open & ~probes);
