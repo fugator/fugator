@@ -18,7 +18,8 @@ pub enum Field {
     Value(Range<usize>),
     /// The name of a node.
     Name(Range<usize>),
-    /// That of a definition, an island or a declaration, which every module of the program can read.
+    /// That of a definition, an island or a declaration, which every module of the program can read, where it is said or at
+    /// the head of a call.
     Everywhere(Range<usize>),
 }
 
@@ -185,6 +186,12 @@ impl Graph {
                 nodes.find(is_it).map(|(node, _)| (node, None))
             }
             Field::Everywhere(_) => {
+                // At the head of a call it stands there, and else at what it names.
+                let is_called =
+                    |of: &Node| of.parent.is_some() && of.range.start + 1 == range.start;
+                if let Some(node) = self.nodes.iter().position(is_called) {
+                    return Some((node, None));
+                }
                 let holds = |(_, of): &(usize, &Node)| {
                     let own = &of.range;
                     // What stands in `main` can have definitions between it.

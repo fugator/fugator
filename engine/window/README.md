@@ -173,6 +173,18 @@ in, as a step of a `sequence` by itself, what a program can hold only once, or a
 does not have. The clipboard of the computer gets the same words, for the text area or another program. Once that holds
 something else, Ctrl+V over the graph says so and puts nothing in.
 
+Ctrl+G, or the button "group", puts the nodes that are chosen into a definition of their own, `(defop group1 …)`, and a
+call of it where the last of them lay, with a field in which one types a better name at once. What they read from
+outside becomes the parameters, with the types that the checker knows; what stands in one of them and is not chosen gets
+a name and goes in as one, too. They need one result: where two of them are read elsewhere, nothing is written, and the
+line below says which. Ctrl+Shift+G, or the button "dissolve", puts what a definition does in place of the call that
+is chosen; the definition stays for other calls. Both leave what the program gives as it is, but in four things, and
+then the line below says so: the numbers of `random` hang on the names around it; what a tick sends or saves comes in
+the order of the text, which can be another one then; a name that a `prev` looks back at holds its last value in place
+of a number that is not finite; and a definition rests as a whole in a tick in which a value is missing that goes into
+it, also where it would not need it. Of one thing it says nothing: an operator that calls itself very often comes to
+the limit of that sooner, as the new definition is one call more.
+
 Two clicks on a value in a node, on an open input `_`, or on a node that is itself a value open a field over it, in which
 one types something else: a number, a name, or a whole expression. It goes into the text with Enter, or as soon as one
 presses something else, and Escape leaves it as it was; a field that one leaves empty gives a hole. What is no
