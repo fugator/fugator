@@ -143,6 +143,8 @@ pub(super) enum Wrote {
     Called,
     /// An `(audio q :on e)`: the time since the last event has gone on.
     Since,
+    /// What these steps give in a sample that a kernel can compute; the walk computes any other.
+    Expects(Vec<Scalar>),
     /// A read of events, by its number: a swap asks whether it has run.
     Heard(usize),
     /// A read of a source in which nothing stands yet: someone is to open its file.
@@ -240,8 +242,26 @@ impl Notes {
 pub(super) struct State {
     /// The number of its instance, if it has one by now.
     pub(super) instance: Option<usize>,
-    /// The call that calls it; none for the body of the `for-each`.
+    /// The call that calls it; none for the body of the `for-each`. In the kernel of a sample the `for-each`, too.
     pub(super) call: Option<At>,
+    /// In the kernel of a sample its lane in that, if the cells have its element by now.
+    pub(super) lane: usize,
+    pub(super) is_there: bool,
+    /// Which element of its `for-each` it is there.
+    pub(super) number: usize,
+}
+
+impl State {
+    /// That of the body of the `for-each` or the island with this instance.
+    pub(super) fn of(instance: Option<usize>) -> State {
+        State {
+            instance,
+            call: None,
+            lane: 0,
+            is_there: true,
+            number: 0,
+        }
+    }
 }
 
 /// What a device computes of a `for-each`, or the blocks ([`super::blocks`]).
@@ -541,10 +561,7 @@ impl Walk<'_, '_, '_> {
         let body = builder.body(of, given)?;
         // In a `fn` there is none, and the CPU writes nothing down (FN-02).
         if !self.frames[&instance].is_stateless() {
-            builder.bodies[body].state = Some(State {
-                instance: self.cells.called_at((instance, id)),
-                call: None,
-            });
+            builder.bodies[body].state = Some(State::of(self.cells.called_at((instance, id))));
         }
         let result = builder.result_of(body);
         let built = builder.walk_through(result);
@@ -751,7 +768,7 @@ impl Walk<'_, '_, '_> {
                 Wrote::Heard(_) | Wrote::Asked(_) | Wrote::Since => {
                     unreachable!("only a sample says it")
                 }
-                Wrote::Sent(..) => unreachable!("no element acts"),
+                Wrote::Sent(..) | Wrote::Expects(_) => unreachable!("only a sample says it"),
             }
         }
         Ok(value)
@@ -842,6 +859,8 @@ impl<'t> Builder<'_, 't, '_, '_> {
         Some(State {
             instance: instance.and_then(|of| self.walk.cells.called_at((of, call))),
             call: Some((body, call)),
+            number: 0,
+            ..of
         })
     }
 
@@ -865,7 +884,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
     }
 
     /// Whether a name of these parameters or binders has a cell.
-    fn has_cells(&self, base: usize) -> bool {
+    pub(super) fn has_cells(&self, base: usize) -> bool {
         let params = self.walk.params(base);
         params
             .iter()
@@ -923,7 +942,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 let callee = self.bodies[body].called.get(&node);
                 keeps || callee.is_some_and(|&of| self.has_cells(self.bodies[of].code.start))
             }
-            Role::ForEach { .. } => keeps,
+            Role::ForEach { .. } => keeps && self.fed.is_none(),
             _ => false,
         };
         if !writes {
@@ -1156,7 +1175,9 @@ impl<'t> Builder<'_, 't, '_, '_> {
             .instance
             .and_then(|of| walk.cells.counts.get(&(of, node)));
         if self.fed.is_some() {
-            let beats = self.beats_of_a_sample(at, every, first)?;
+            let count = counts.and_then(|counts| counts.get(state.lane));
+            let now = count.unwrap_or(&0) % every as u64 == first as u64;
+            let beats = self.beats_of_a_sample(at, (every, first), now)?;
             return self.unless_reset(at, beats, first == 0).map(Held::of_step);
         }
         let beats = self.flag(|lane| {
@@ -1316,9 +1337,16 @@ impl<'t> Builder<'_, 't, '_, '_> {
         let walk = self.walk;
         let round = std::mem::take(&mut self.round);
         let entering = match is_the_body {
+            // The walk computes the first sample of an element.
+            true if self.fed.is_some() => self.push(Step::Literal(Scalar::Bool(false)))?,
             true => self.flag(|lane| new[lane])?,
             false if self.fed.is_some() => {
-                let entering = self.enters_in_a_sample(context)?;
+                let bits = state
+                    .instance
+                    .and_then(|of| walk.cells.branches.get(&(of, node)));
+                let bit = bits.and_then(|bits| bits.get(state.lane));
+                let now = bit.is_none_or(|bit| !bit.was);
+                let entering = self.enters_in_a_sample(context, now)?;
                 self.unless_reset(context, entering, true)?
             }
             false => {
