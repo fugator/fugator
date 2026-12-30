@@ -123,6 +123,11 @@ impl Gpu {
         self.card.travelled()
     }
 
+    /// How many bytes the device copied so far, so that a kernel can read several rasters in one buffer.
+    pub fn copied(&self) -> u64 {
+        self.card.copied()
+    }
+
     /// How many times it was given work so far.
     pub fn handed_over(&self) -> u64 {
         self.card.handed_over()

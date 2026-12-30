@@ -21,6 +21,7 @@ mod near;
 mod opened;
 mod parts;
 mod pass;
+mod standing;
 mod trial;
 mod watch;
 mod wgsl;

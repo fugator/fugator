@@ -1,0 +1,73 @@
+//! What a kernel reads and what stands is copied into its buffer once, and not in every tick. What a program gives is not
+//! stated here (AGENTS.md rule 30): the CPU gives the same.
+
+#[path = "shared/gpus.rs"]
+mod gpus;
+
+use fugator::{Outcome, Program, Recording, Size, run, run_on};
+use gpus::gpus;
+
+/// Three rasters that stand, and one that is another one in each tick, each of a mebibyte.
+const BEGINS: &str = "(let [t (+ (prev t 0) 1) h (float t) even (= (mod t 2) 0)
+    a (generate (pixels 512 512) (fn [p] (+ (float p.px.x) (* 3.0 (float p.px.y)))))
+    b (generate (pixels 512 512) (fn [p] (- (* 5.0 (float p.px.x)) (float p.px.y))))
+    c (generate (pixels 512 512) (fn [p] (* 0.5 (float (+ p.px.x p.px.y)))))
+    m (generate (pixels 512 512) (fn [p] (+ h (float p.px.x))))]";
+
+/// GPU-09: a kernel gives the same whether its rasters stand, some of them move, or they change places, and once the first
+/// ticks are over, only those are copied that are other ones than before.
+#[test]
+fn what_stands_is_copied_once() {
+    let reads = |rasters: &[&str]| {
+        let reads = rasters.iter().enumerate().map(|(k, raster)| {
+            format!(
+                " (texel {raster} (ivec2 (* {0} p.px.x) (+ t (* {0} p.px.y))) :edge :wrap)",
+                k + 7
+            )
+        });
+        let reads: String = reads.collect();
+        format!("(generate (pixels 16 8) (fn [p] (+ 0.25{reads})))")
+    };
+    // How many of them each of the last ticks copies.
+    let bodies = [
+        (reads(&["a", "b", "c"]), 0),
+        (reads(&["a", "m", "c"]), 1),
+        (reads(&["m", "b"]), 1),
+        // Less than half of it stands.
+        (reads(&["m", "b", "(prev m m)"]), 3),
+        // The same two in turn, for each of which a buffer stands.
+        (reads(&["(if even a b)", "(if even b a)"]), 0),
+        // Two kernels that read the same, and one that reads something else as large.
+        (
+            format!(
+                "[{} {} {}]",
+                reads(&["a", "b"]),
+                reads(&["a", "b"]).replace("0.25", "0.5"),
+                reads(&["b", "c"])
+            ),
+            0,
+        ),
+        // Of these the kernel knows only two at a time.
+        (reads(&["a", "(if (< (mod t 8) 4) b c)"]), 0),
+    ];
+    for mut gpu in gpus() {
+        for (body, moves) in &bodies {
+            let text = format!("{BEGINS} {body})");
+            let program = Program {
+                text: &text,
+                size: Size::Of(7, 5),
+            };
+            let mut copied = |ticks: usize| {
+                let begun = gpu.copied();
+                let recording = Recording::ticks(ticks);
+                let with = run_on(&program, &recording, &mut gpu);
+                assert!(matches!(with, Outcome::Values { .. }), "{text}: {with:?}");
+                let without = run(&program, &recording);
+                assert_eq!(format!("{with:?}"), format!("{without:?}"), "{text}");
+                gpu.copied() - begun
+            };
+            let more = copied(15) - copied(12);
+            assert_eq!(more, 3 * moves * 4 * 512 * 512, "{text}");
+        }
+    }
+}

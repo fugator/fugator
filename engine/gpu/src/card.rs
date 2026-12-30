@@ -15,6 +15,7 @@ use wgpu::BufferUsages;
 
 use crate::gpu::{Error, wait};
 use crate::lanes::{Kind, Lanes};
+use crate::standing::Standing;
 
 /// Who asks the device for work, and every raster that lies there, share this.
 pub(crate) struct Card {
@@ -27,6 +28,7 @@ pub(crate) struct Card {
     pub(crate) layout: wgpu::BindGroupLayout,
     made: Mutex<Made>,
     waiting: Mutex<Waiting>,
+    standing: Mutex<Standing>,
 }
 
 /// What the device was asked for and has not been given yet: all passes of a tick go there together, as the CPU loses time with
@@ -97,6 +99,8 @@ struct Counts {
     /// How many times work went there.
     handed_over: u64,
     travelled: Travelled,
+    /// How many bytes the device copied so that a pass can read them beside others.
+    copied: u64,
     free: Free,
 }
 
@@ -190,6 +194,7 @@ impl Card {
             layout,
             made: Mutex::default(),
             waiting: Mutex::default(),
+            standing: Mutex::default(),
         })
     }
 
@@ -282,6 +287,20 @@ impl Card {
         self.counts().travelled
     }
 
+    pub(crate) fn copied(&self) -> u64 {
+        self.counts().copied
+    }
+
+    pub(crate) fn has_copied(&self, bytes: u64) {
+        self.counts().copied += bytes;
+    }
+
+    /// The buffers of passes that stand.
+    pub(crate) fn standing(&self) -> MutexGuard<'_, Standing> {
+        // Where a panic comes in between, all of it is forgotten.
+        self.standing.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// How many times work went to the device.
     pub(crate) fn handed_over(&self) -> u64 {
         self.counts().handed_over
@@ -372,6 +391,7 @@ impl Card {
     /// Lets go of every buffer that nobody has.
     fn let_go(&self) -> Result<(), Error> {
         self.hand_over();
+        self.nothing_stands();
         let gone = self.counts().free.all();
         drop(gone);
         // Their memory is free once wgpu has seen that no work uses them.
@@ -488,6 +508,8 @@ impl Card {
 
     /// Gives the device the work that waits, if there is any, and does not wait for it.
     pub(crate) fn hand_over(&self) {
+        let old = self.standing().forget();
+        drop(old);
         let mut waiting = self.waiting();
         let Some(work) = waiting.work.take() else {
             return;
@@ -573,8 +595,17 @@ impl Card {
         self.waiting().said.len()
     }
 
+    /// Lets go of the buffers that stand.
+    fn nothing_stands(&self) {
+        let gone = std::mem::take(&mut *self.standing());
+        self.standing.clear_poison();
+        drop(gone);
+    }
+
     /// Forgets the work that waits. Whoever asks what one of its passes says hears that it is gone.
     fn forget(&self) {
+        // Some of it was to fill these.
+        self.nothing_stands();
         let gone = std::mem::take(&mut *self.waiting());
         self.waiting.clear_poison();
         drop(gone);

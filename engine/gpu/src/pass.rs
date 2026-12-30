@@ -12,6 +12,7 @@ use crate::came;
 use crate::card::{Card, Lent, OnTheCard, Words, lanes_of, texels_of};
 use crate::gpu::{Error, slice};
 use crate::lanes::{Kind, Lanes};
+use crate::standing::{Filling, Lies};
 
 /// What one pass computes.
 pub(crate) struct Pass<'a> {
@@ -47,7 +48,7 @@ pub(crate) const OF_A_STAGE: usize = 64;
 
 /// A buffer that a shader is given, before the device has copied into it what lies there already.
 struct Filled<'a> {
-    there: Lent,
+    there: Arc<Lent>,
     bytes: u64,
     /// The first words, and how many.
     head: Lent,
@@ -56,14 +57,22 @@ struct Filled<'a> {
     copies: Vec<(&'a wgpu::Buffer, usize, usize, usize)>,
     /// How many bytes the CPU sends.
     filled: u64,
+    /// What lies in it then, where all of it was on the device.
+    filling: Option<Filling>,
 }
 
-impl Filled<'_> {
-    fn copy(&self, work: &mut wgpu::CommandEncoder) {
-        let head = (&*self.head, 0, 0, self.words);
-        for &(of, from, to, words) in std::iter::once(&head).chain(&self.copies) {
+impl Card {
+    /// Lets the device copy it before a pass reads it. From then on another pass can find it again.
+    fn copy(&self, filled: &mut Filled<'_>, work: &mut wgpu::CommandEncoder) {
+        let head = (&*filled.head, 0, 0, filled.words);
+        for &(of, from, to, words) in std::iter::once(&head).chain(&filled.copies) {
             let [from, to, bytes] = [from, to, words].map(|words| 4 * words as u64);
-            work.copy_buffer_to_buffer(of, from, &self.there, to, bytes);
+            work.copy_buffer_to_buffer(of, from, &filled.there, to, bytes);
+        }
+        let words = filled.copies.iter().map(|&(.., words)| words);
+        self.has_copied(4 * words.sum::<usize>() as u64);
+        if let Some(filling) = filled.filling.take() {
+            self.standing().put(filling);
         }
     }
 }
@@ -84,11 +93,11 @@ impl Card {
         let bytes = 4 * (lanes as u64).saturating_mul(results.len() as u64);
         let groups = groups(&self.device, pass.groups).filter(|_| !self.is_too_large(bytes));
         let (across, down) = groups.ok_or(Error::TooLarge)?;
-        let given = self.filled(pass.given, pass.rasters)?;
+        let mut given = self.filled(pass.given, pass.rasters)?;
         let result = self.lend(BufferUsages::STORAGE | BufferUsages::COPY_SRC, bytes)?;
         let pipeline = self.pipeline(&pass.shader);
         let said = self.add_a_pass(pass.together, |work, said| {
-            given.copy(work);
+            self.copy(&mut given, work);
             // The shader counts its lanes by how much it gets.
             let group = self.bound([
                 (&given.there, 0, given.bytes),
@@ -141,25 +150,59 @@ impl Card {
         }
         let mut from_here = rasters.iter();
         let is_filled = from_here.any(|(of, _)| !matches!(of, Slice::There(_)));
+        let (mut lies, mut from) = (Vec::new(), Vec::new());
+        for &(of, first) in rasters {
+            let Slice::There(of) = of else {
+                continue;
+            };
+            let of = of.as_any().downcast_ref::<OnTheCard>();
+            let of = of.expect("others were read before");
+            from.push(of.result.buffer()?);
+            lies.push(Lies {
+                of: Arc::downgrade(&of.result.said),
+                from: of.first,
+                to: first,
+                words: of.len,
+            });
+        }
+        let known = match is_filled {
+            true => None,
+            false => self.standing().take(bytes, &lies),
+        };
+        // It is kept only from the second time on, as in most programs that change nothing stands.
+        let is_known = known.is_some();
         let usage = BufferUsages::STORAGE | BufferUsages::COPY_DST;
-        let there = match is_filled {
-            true => self.lend_to_fill(usage, bytes)?,
-            false => self.lend(usage, bytes)?,
+        let lent = || match is_filled {
+            true => self.lend_to_fill(usage, bytes),
+            false => self.lend(usage, bytes),
+        };
+        let (there, before) = match known {
+            Some(Filling {
+                there: Some(there),
+                lies,
+                ..
+            }) => (there, lies),
+            _ => (Arc::new(lent()?), Vec::new()),
         };
         // The first words come by a buffer of their own, so that this large one can be the one of the pass before.
         let head = BufferUsages::COPY_SRC | BufferUsages::COPY_DST;
         let head = self.lend_to_fill(head, 4 * given.len() as u64)?;
         self.write_words(&head, given);
-        let mut copies = Vec::new();
         for &(of, first) in rasters {
-            let Slice::There(of) = of else {
+            if !matches!(of, Slice::There(_)) {
                 self.write(&there, first, of);
-                continue;
-            };
-            let of = of.as_any().downcast_ref::<OnTheCard>();
-            let of = of.expect("others were read before");
-            copies.push((of.result.buffer()?, of.first, first, of.len));
+            }
         }
+        let is_there = |k: usize, of: &Lies| before.get(k).is_some_and(|before| before.is(of));
+        let copies = lies.iter().zip(from).enumerate();
+        let copies = copies.filter(|&(k, (of, _))| !is_there(k, of));
+        let copies = copies.map(|(_, (of, buffer))| (buffer, of.from, of.to, of.words));
+        let copies = copies.collect();
+        let filling = (!is_filled).then(|| Filling {
+            bytes,
+            lies,
+            there: is_known.then(|| Arc::clone(&there)),
+        });
         let filled = head.size() + if is_filled { there.size() } else { 0 };
         Ok(Filled {
             there,
@@ -168,6 +211,7 @@ impl Card {
             words: given.len(),
             copies,
             filled,
+            filling,
         })
     }
 
@@ -217,7 +261,7 @@ impl Card {
             groups.ok_or(Error::TooLarge)
         });
         let groups = groups.collect::<Result<Vec<_>, _>>()?;
-        let given = self.filled(given, rasters)?;
+        let mut given = self.filled(given, rasters)?;
         // What single stages are given lies in one buffer, where each may begin.
         let step = self.device.limits().min_storage_buffer_offset_alignment as usize / 4;
         let mut alone = Vec::new();
@@ -236,12 +280,12 @@ impl Card {
         let pipelines = stages.iter().map(|stage| self.pipeline(&stage.shader));
         let pipelines: Vec<_> = pipelines.collect();
         let said = self.add_a_pass(SAYS, |work, said| {
-            given.copy(work);
+            self.copy(&mut given, work);
             let mut pass = work.begin_compute_pass(&Default::default());
             for ((place, pipeline), &(across, down)) in places.iter().zip(&pipelines).zip(&groups) {
                 let given = match place {
                     Some((begin, bytes)) => (&*own, *begin, *bytes),
-                    None => (&*given.there, 0, given.bytes),
+                    None => (&**given.there, 0, given.bytes),
                 };
                 let group = self.bound([given, (&result, 0, bytes), (said, 0, 4 * SAYS as u64)]);
                 pass.set_pipeline(pipeline);
