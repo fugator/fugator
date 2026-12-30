@@ -3,11 +3,11 @@
 (module szenario.cues-und-takt.zeigen)
 (use core show szenario.cues-und-takt)
 
-(let [;; Takt aus der Show-Zeit: kein Zustand, also weder Reset noch Pause
-      phase  (* (seconds now) (/ (control bpm) 60.0))
-      index  (floor-int phase)
+(let [;; Takt aus einer Zeit im Tempo: dreht jemand an bpm, läuft er weiter, wo er steht (ADR-0180)
+      takt   (time-scaled (/ (control bpm) 60.0))
+      index  (floor-int (* 4.0 (cycle takt (seconds 4.0))))   ; der Schlag im Viererkreis, 0 bis 3
       schlag (or (entered?) (changed? index))          ; beim Eintritt zählt auch Schlag 1
-      eins   (and schlag (= (mod index 4) 0))
+      eins   (and schlag (= index 0))
 
       ;; "Farben neu" gilt ab der nächsten Eins: Merker von Hand
       wartet (if (fired? farben-neu) true (if eins false (prev wartet false)))

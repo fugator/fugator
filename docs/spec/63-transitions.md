@@ -102,7 +102,7 @@ def scan_xfade(node, scope, owner, facts):
         names = pattern_names(pattern)
         if is_name(pattern):
             facts.note('xfade-names', pattern)            # E-MUSTER-04 (FADE-49)
-        frame = Frame([Binding(n.text, n.line, pair.path, i) for i, n in enumerate(names)], len(names))
+        frame = Frame([bound_as(n, pair.path, i) for i, n in enumerate(names)], len(names))
         facts.bindings.extend(frame.bindings)
         note_literals(pattern, facts)
         note_twice(names, facts)
@@ -430,11 +430,6 @@ def value_places(b, inside, facts):
         return [pairs[b.index][1].path] if b.index < len(pairs) else []
     later = matched_later(b, facts)
     return [node_at(facts, b.place[:-1]).items[1].path] if later is None else later    # of a match or an xfade: the value it matches
-
-
-def names_definition(b, facts):
-    """Is this the name of a defop, a record, a case or a method? Such a name reads nothing."""
-    return b.index is None or text_of(node_at(facts, b.place).items[0]) in ('defenum', 'definterface')
 
 
 def read_by(places, inside, facts):

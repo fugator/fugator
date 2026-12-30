@@ -93,9 +93,17 @@ Das `:else` steht an seiner eigenen Deklaration und hat deren Typ:
 (stored n)
 ```
 
+Der Typ steht auch dort für ein Loch ([[HOLE-02]]) und für die Fälle eines `match` fest ([[MATCH-06]]):
+
+```fuga clean value=1 unfinished=2
+(Stored a :type (Option Int) :else (None))
+(defop b [] -> Int (match (stored a) ((Some k) k)))
+1
+```
+
 ## Modell
 
-`declare_stored` liest vor dem Rest des Programms den Typ jedes `Stored` aus seinem `:type`; einen Funktionstyp meldet es nach [[STORE-08]], `Events` und was auf der GPU liegt nach [[STORE-07]], und an beiden Stellen gilt danach jeder Typ, damit kein zweiter Befund folgt.
+`declare_stored` liest vor dem Rest des Programms den Typ jedes `Stored` aus seinem `:type`; einen Funktionstyp meldet es nach [[STORE-08]], `Events`, was auf der GPU liegt und was ohne eine Datei nichts wert ist nach [[STORE-07]], und an beiden Stellen gilt danach jeder Typ, damit kein zweiter Befund folgt.
 
 ```python
 def declare_stored(t):
@@ -113,7 +121,7 @@ def declare_stored(t):
             t.report('E-FUNKTION-02', node.line, f'der Typ des Stored {name} ist ein Funktionstyp')
             typ = ANY
         elif not_stored(typ, t):
-            t.report('E-SPEICHER-01', node.line, f'ein Stored hält nur Werte auf der CPU und keine Events, nicht {show_type(not_stored(typ, t))}')
+            t.report('E-SPEICHER-01', node.line, f'{show_type(not_stored(typ, t))} hält ein Stored nicht: nur Werte auf der CPU, keine Events und nichts, was ohne eine Datei nichts wert ist')
             typ = ANY
         kinds.setdefault(name, typ)
         kinds[node.path] = typ                            # its own, also where another has its name (STORE-12)

@@ -23,6 +23,6 @@ Satz N61 zu P19 ([[ADR-0088]]). [[ISLAND-27]] nennt `tick-dt` „die Show-Zeit s
 ## Modell
 
 ```python
-NAMES['tick-dt'] = lambda node, run: Duration(tick_dt(node.path, run))
+NAMES['tick-dt'] = lambda node, run: time_counted(Duration, tick_dt(node.path, run))       # TIME-49
 GIVEN['tick-dt'] = DURATION
 ```

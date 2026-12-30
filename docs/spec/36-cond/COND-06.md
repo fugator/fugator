@@ -76,3 +76,19 @@ Ein `cond` gibt keine Funktion, wie `if` und `match` ([[FN-29]]):
               :else  (fn [x] 0))]
   1)
 ```
+
+Auch neben einem Loch vergleicht der Prüfer sie der Reihe nach, ob der letzte Fall eine Zahl ist oder ein `prev`. Der zweite Fall ist hier ein `Bool`, und die beiden danach sind keiner:
+
+```fuga finding=E-TYP-09@3,E-TYP-09@4 unfinished=1,2,3
+(not (cond (true  _)
+           (false (not _))
+           (true  (+ 1 _))
+           :else  2))
+```
+
+```fuga finding=E-TYP-09@3,E-TYP-09@4,W-ZUSTAND-03@4 unfinished=1,2,3
+(not (cond (true  _)
+           (false (not _))
+           (true  (+ 1 _))
+           :else  (prev 1 2)))
+```

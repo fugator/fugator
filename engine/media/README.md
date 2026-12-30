@@ -149,7 +149,7 @@ How long a jump in a film takes, during which the last picture stands (FILE-06),
   of a second before it at the least are unpacked beside the ticks, less of a file with more samples in a second than
   48 000. Nothing waits for them: where a program goes to a place far away, it is silent there for some milliseconds, and
   also where it reads at more than some twenty places at once, and at some ten of a file with 192 000 samples a second.
-- An `AudioOut` opens the device with the name behind `:device`, or the one of the system. Where it cannot have the
+- An `AudioOut` opens the device that is meant behind `:device` (see "Which device"), or the one of the system. Where it cannot have the
   `:rate`, it plays at its own. The program hears of a device that is not there or goes as of every other one
   (DEVICE-52), and it is tried again every second.
 - The samples that an island computes for an `AudioOut` (DEVICE-76) come as they are, if the device has the rate of the
@@ -169,9 +169,9 @@ How long a jump in a film takes, during which the last picture stands (FILE-06),
 
 ## What it hears
 
-- An `AudioIn` opens the device with the name behind `:device`, or the one of the system, in the same way. With
-  `:channels 1` it hears the first channel of a device that has more, with `:channels 2` the first two. One from which
-  nothing has come for three seconds, not even silence, is gone, also where the system does not say so (#823).
+- An `AudioIn` opens the device that is meant behind `:device`, or the one of the system, in the same way. With
+  `:channels 1` it hears the first channel of a device that has more, with `:channels 2` the first two (PLUG-14). One from which
+  nothing has come for three seconds, not even silence, is gone, also where the system does not say so (PLUG-15).
 - An island in the clock of samples gets each sample of the device once and in its order, as it is where the rate of the
   device is that of the island, and otherwise what lies between them, computed as for a file (DEVICE-20). What is no
   number is silence. For an island with fewer samples in a second what is too high for it is taken out, down to one in
@@ -191,13 +191,21 @@ How long a jump in a film takes, during which the last picture stands (FILE-06),
   heard before nothing comes again. An island whose block lasts longer than that notices only a longer pause, as what it
   hears is later, and goes over a shorter one without a fade.
 
+## Which device
+
+- A text behind `:device` means the devices that the system calls just so, and where there is none, those in whose name it
+  stands (PLUG-01): `"Keystation"` is a `Keystation 49 MK3`. A number counts all devices of the kind, from 0, in the order
+  in which the system names them (PLUG-04). A `MidiIn` stands for all that are meant, everything else for the first of
+  them that can be opened, and it stays with that one as long as it is there (PLUG-02). Where there is none, `play` says
+  which there are.
+- Linux writes `K3:K3 MIDI 1 24:0` for an instrument: the name of the box, that of its port, and numbers that may be others
+  when it is plugged in again. So no such name is just `K3`, and `"K3"` means a `K3 Mini` as well; `"K3:"` does not. The
+  first instrument there, number 0, is most often `Midi Through`, on which nobody plays.
+
 ## Instruments and cameras
 
-- **MIDI.** A `:device` is the name that the system gives the instrument, whole; where it finds none of this one, `play`
-  says which there are (#912). Linux writes the name of the box and that of its port with a `:` between, and
-  numbers behind both that may change when it is plugged in again: there the name counts without the numbers, and also
-  that of the box alone. The engine does not hear its own `MidiOut`, but another program that gives notes counts as an
-  instrument.
+- **MIDI.** Without a `:device` a `MidiIn` hears every instrument but `Midi Through` and the `MidiOut` of the engine
+  itself. Another program that gives notes counts as an instrument.
 - A thread looks ten times a second what has come and gone, as one that comes back can look as if it had never been away.
   `play` says it again when a `MidiIn` stands for others than before, and of one that cannot be opened why. A `MidiIn`
   without a `:device` and a `Bindings` open one instrument after the other: one whose driver does not answer holds up the
@@ -205,13 +213,14 @@ How long a jump in a film takes, during which the last picture stands (FILE-06),
 - With Windows a device for MIDI belongs to one program. In it an instrument is open once for all that listen to it, such
   as a `MidiIn` and a `Bindings`; a second `MidiOut` to one device is told that it cannot be opened. On macOS an
   instrument that is plugged in while the program plays may stay unseen until the next start.
-- **A camera.** A `:device` is its name, whole; of several with this name, or without a `:device`, the first that can be
-  opened counts, in the order of the system. A camera delivers in some ways, each with a size, a rate and a format. The
-  one that is taken has pictures at least as large as `:size` if there is one, then as many in a second as `:fps` says, or
-  30, then as few texels as possible. So `:fps` is a wish: `play` says which size and rate it has become.
+- **A camera.** Without a `:device` the first that can be opened counts, in the order of the system. On Linux a camera has
+  a second device that gives no pictures; what `udev` knows says which it is, and no number counts it. Where nobody says
+  that, as in a container, it counts. A camera delivers in some ways, each with a size, a rate and a format. The one that is
+  taken has pictures at least as large as `:size` if there is one, then as many in a second as `:fps` says, or 30, then as
+  few texels as possible. So `:fps` is a wish: `play` says which size and rate it has become.
 - Its pictures come in YUYV, NV12 or as JPEG (MJPEG); a camera that has none of these, such as one with H.264 alone, is
   gone, and `play` says why. Their numbers count as those of a film with the differences of BT.601 and the primaries of
-  sRGB, as a camera for a computer has them where it says nothing (#912). What a system says otherwise is not read.
+  sRGB, as a camera for a computer has them where it says nothing (PLUG-05). What a system says otherwise is not read.
 - One thread takes the pictures and another one lays the newest on the raster, so that none waits for one before it. For
   one of 1920 x 1080 texels that took 30 to 50 ms on four processors that had other work as well; a camera that is faster
   than that has pictures left out.

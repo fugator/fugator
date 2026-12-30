@@ -38,6 +38,14 @@ Ebenso, wo der bloße Name des Operators im GPU-Körper steht; er steht für den
     (g p.uv.x))))
 ```
 
+Ebenso, wo der Weg zurück nur über einen bloßen Namen führt; hier ruft `dunkel` über `fold` wieder `hell` auf:
+
+```fuga finding=E-GPU-06@3 size=2x1
+(defop hell [(a Float) (n Int)] -> Float (if (= n 0) a (dunkel a (- n 1))))
+(defop dunkel [(a Float) (n Int)] -> Float (fold a (range 3) hell))
+(generate (rel 1.0) (fn [p] (hell p.uv.x 3)))
+```
+
 Ebenso eine Methode, die sich selbst aufruft, auch über einen Operator:
 
 ```fuga finding=E-GPU-06@3 size=2x1
@@ -87,17 +95,17 @@ Ein Operator oder eine Methode ruft sich selbst auf, auch über andere, wenn von
 
 ```python
 def returns(body, facts):
-    """Does a call in this body lead back to it, also through others?"""
+    """Does a call in this body lead back to what it is the body of, also through others?"""
     reached, todo = [], [body]
     while todo:
         new = [callee for callee, line in called_from(todo.pop(), facts) if callee not in reached]
         reached += new
         todo += new
-    return body in reached
+    return any(lies_in(body, callee) for callee in reached)
 
 
 @rule('GPU-37')
 def recursion_on_the_gpu(facts):
-    for line in sorted({line for body, line in gpu_bodies(facts) if line is not None and node_at(facts, body).items[0].text != 'fn' and returns(body, facts)}):
+    for line in sorted({line for body, line in gpu_bodies(facts) if line is not None and node_at(facts, body[:-1]).items[0].text != 'fn' and returns(body, facts)}):
         yield Finding('E-GPU-06', line, 'Rekursion im GPU-Körper; der Ausweg ist iterate')
 ```

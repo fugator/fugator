@@ -6,6 +6,8 @@ use std::process::Child;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 
+use crate::named::Named;
+
 #[cfg(not(windows))]
 mod file;
 #[cfg(any(windows, test))]
@@ -41,6 +43,8 @@ type Lines = (Vec<String>, Option<&'static str>);
 
 /// A port that is open, or whatever else a test puts in its place.
 pub(crate) struct Port<F = system::Cable> {
+    /// As the system calls it.
+    pub(crate) name: String,
     cable: F,
     /// The lines that came in while it was opened, and why one of them does not count.
     first: Lines,
@@ -61,16 +65,17 @@ pub(crate) struct Opening {
 }
 
 impl Opening {
-    /// Opens the port of this name at so many bits a second, again and again until it can. That takes a while, so it is
-    /// done beside the program.
-    pub(crate) fn begin(name: &str, baud: u32) -> Opening {
+    /// Opens the first port that this means and that can be opened (PLUG-02) at so many bits a second, again and again
+    /// until there is one. That takes a while, so it is done beside the program.
+    pub(crate) fn begin(named: &Named, baud: u32) -> Opening {
         let (send, hear) = channel();
         let (asks, is_asked) = channel();
-        let name = name.to_string();
+        let named = named.clone();
         std::thread::spawn(move || {
             let mut says = |why| send.send(Err(why)).is_ok();
             loop {
-                let port = system::open(&name, baud, &mut says).map(Port::over);
+                let port = system::open(&named, baud, &mut says);
+                let port = port.map(|(name, cable)| Port::over(name, cable));
                 match port.and_then(|port| port.settled(SETTLES)) {
                     Ok(port) => {
                         // If nobody hears it, it closes with this thread.
@@ -130,8 +135,9 @@ fn ends_well(command: &mut Child, patience: Duration) -> io::Result<()> {
 }
 
 impl<F: Read + Write> Port<F> {
-    fn over(cable: F) -> Port<F> {
+    fn over(name: String, cable: F) -> Port<F> {
         Port {
+            name,
             cable,
             first: Lines::default(),
             is_a_rest: false,
@@ -269,11 +275,12 @@ mod tests {
     }
 
     fn port(comes: Vec<Vec<u8>>) -> Port<Fake> {
-        Port::over(Fake {
+        let cable = Fake {
             comes,
             is_busy: 0,
             got: Vec::new(),
-        })
+        };
+        Port::over("COM3".to_string(), cable)
     }
 
     #[test]

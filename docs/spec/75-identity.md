@@ -51,7 +51,7 @@ RESUMED.append(resumed_first)
 def counted_on(s, new):
     """A swap begins no run: an island counts its ticks on, also at another rate; one that is gone does not come back,
     and a later one of its name begins at 0 (RAND-03, SWAP-03)."""
-    starts = new.islands.starts = s.islands.starts
+    starts = new.islands.starts = dict(s.islands.starts)       # the version before may still have a tick to compute (65-stored)
     for name, first in list(starts):
         if name in new.done:
             starts[(name, first)] += new.done[name] - s.done[name]
@@ -153,6 +153,8 @@ library_calls('random', 'random2', 'random3')
 
 ![[RAND-10]]
 
+![[RAND-11]]
+
 ![[RAND-09]]
 
 ![[RAND-03]]
@@ -211,13 +213,13 @@ def site_where_it_stands(part, facts, pure, seen=()):
 
 @rule('FN-20')
 def hint_for_sites(facts):
-    fns = facts.notes.get('fns', [])
-    pure = {id(call) for call, cell, read in derived(facts) if cell is None} if fns else set()
+    fns, names = facts.notes.get('fns', []), bare_operator_names(facts)
+    pure = {id(call) for call, cell, read in derived(facts) if cell is None} if fns or names else set()
     elsewhere = (lambda part: bit_it_reads(part, facts), contexts_between), (lambda part: time_where_it_stands(part, facts, pure), bodies_between)
-    there = {call for way in elsewhere for call, *_ in hints_at_calls(facts, *way)}     # where a hint stands already (FN-17, FN-19)
-    for fn, owner in fns:
-        what = site_where_it_stands(fn, facts, pure)
-        for call in calls_through(fn.path, facts) if what is not None else ():
+    there = {call for way in elsewhere for hints in (hints_at_calls, hints_at_names) for call, *_ in hints(facts, *way)}    # where a hint stands already (FN-17, FN-19)
+    for at, part in [(fn, fn) for fn, owner in fns] + names:                      # the bare name of a defop stands for a fn (FN-16)
+        what = site_where_it_stands(part, facts, pure)
+        for call in calls_through(at.path, facts) if what is not None else ():
             if call.path not in there:
-                yield hint(call, fn, what)
+                yield hint(call, at, what, 'der fn' if at is part else f'der Name {at.name}')
 ```

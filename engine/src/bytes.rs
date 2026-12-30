@@ -5,7 +5,7 @@
 //! `build.rs` says which one that is ([`ENGINE`]).
 
 use std::any::{Any, TypeId};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -38,11 +38,13 @@ pub(crate) trait InBytes: Sized {
 }
 
 /// What is written.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(crate) struct Out {
     pub(crate) bytes: Vec<u8>,
     /// The number of each thing that several may have, by what it is and its place in memory.
     shared: HashMap<(TypeId, *const ()), usize>,
+    /// The first of each kind of mask that was written, for all that are like it.
+    masks: HashSet<Rc<[bool]>>,
     depth: usize,
 }
 
@@ -53,6 +55,23 @@ impl Out {
             bytes,
             ..Out::default()
         }
+    }
+
+    /// What comes now is read by itself: what was written before may be gone, and something else may lie at its place in
+    /// memory.
+    pub(crate) fn begins_anew(&mut self) {
+        self.shared.clear();
+        self.masks.clear();
+    }
+
+    /// The first mask with these lanes: whether two cells have one and the same or each its own says only which way the
+    /// ticks have computed them, and what is written says what they hold.
+    fn the_same_mask(&mut self, mask: &Rc<[bool]>) -> *const [bool] {
+        if let Some(first) = self.masks.get(mask) {
+            return Rc::as_ptr(first);
+        }
+        self.masks.insert(Rc::clone(mask));
+        Rc::as_ptr(mask)
     }
 
     /// A `T` at this place in memory, which others may have, too: as a whole for the first time, then its number.
@@ -111,6 +130,11 @@ impl<'b> In<'b> {
             shared: Vec::new(),
             depth: 0,
         }
+    }
+
+    /// What comes now is read by itself, as [`Out::begins_anew`] says.
+    pub(crate) fn begins_anew(&mut self) {
+        self.shared.clear();
     }
 
     /// What is left, which was written by itself.
@@ -276,7 +300,13 @@ impl<T: InBytes> InBytes for Vec<T> {
 /// Several can have the same one.
 impl<T: InBytes + 'static> InBytes for Rc<[T]> {
     fn puts(&self, out: &mut Out) -> Puts {
-        out.once(Rc::as_ptr(self), |out| puts_all(self, out))
+        match (self as &dyn Any).downcast_ref() {
+            Some(mask) => {
+                let first = out.the_same_mask(mask);
+                out.once(first, |out| puts_all(self, out))
+            }
+            None => out.once(Rc::as_ptr(self), |out| puts_all(self, out)),
+        }
     }
 
     fn takes(from: &mut In<'_>) -> Option<Rc<[T]>> {

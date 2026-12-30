@@ -215,7 +215,7 @@ def reading_a_source(before):
     def scan_read_of_a_source(node, scope, owner, facts):
         head, (args, options) = node.items[0].text, call_parts(node) or (node.items[1:], None)
         named = bool(args) and is_name(args[0])
-        kind = kind_of(args[0].text, facts) if named else None
+        kind = kind_of(args[0].text, facts) if named and not isinstance(args[0], Prefixed) else None
         well = named and options is not None and reads_well(head, kind, args, options)
         if before is not None and (not named or resolve(args[0], scope, owner).binding is not None
                                    or head == 'count' and kind is None):
@@ -353,7 +353,7 @@ def behind_option(word, node, got, t):
         t.known(got, check)
 ```
 
-```fuga finding=E-TYP-09@2
+```fuga finding=E-TYP-09@2 size=1x1
 (Video film :file "wal.mp4")
 (texture film 2.0)
 ```
@@ -389,12 +389,12 @@ def behind_option(word, node, got, t):
 (count bilder 1)
 ```
 
-```fuga finding=E-TYP-09@2
+```fuga finding=E-TYP-09@2 size=1x1
 (Images bilder :folder "fotos/" :watch true)
 (texture bilder 2.0)
 ```
 
-```fuga finding=E-TYP-09@2
+```fuga finding=E-TYP-09@2 size=1x1
 (Video film :file "wal.mp4")
 (texture film :else 0.5)
 ```
@@ -521,10 +521,9 @@ def eval_texture(node, env, run):
 
 
 def size_of_island(node, run):
-    """The size of reference of the island, for a picture without its own (FILE-26, LINE-31)."""
-    if reference_size(node, run) == ():
-        raise Unspecified('NR-246', f'{text_of(node)} in Zeile {node.line} in einer Island ohne Bezugsgröße')
-    return run.size
+    """The size of reference of the island, for a picture without its own (FILE-26, LINE-31); one texel where it has none,
+    for the source of a file that is not there (MEDIA-08)."""
+    return reference_size(node, run) or (1, 1)
 
 
 def picture_of(name, which, node, run, otherwise=None, own_size=True):
@@ -560,7 +559,7 @@ def pictures(text, ticks, size=(1, 1)):
 
 Der Text zeigt, dass `(texture …)` ein Raster mit zwei Dimensionen ist ([[66-gpu]]):
 
-```fuga finding=E-GROESSE-01@2
+```fuga finding=E-GROESSE-01@2 size=1x1
 (Image logo :file "logo.png")
 (+ (texture logo) (generate (vox 2 2 2) (fn [p] 1.0)))
 ```
@@ -590,6 +589,10 @@ Der Text zeigt, dass `(texture …)` ein Raster mit zwei Dimensionen ist ([[66-g
 ![[FILE-26]]
 
 ![[FILE-27]]
+
+![[MEDIA-07]]
+
+![[MEDIA-08]]
 
 ![[NR-246]]
 
@@ -641,12 +644,14 @@ def eval_audio(node, env, run):
         return SILENT                                                                         # FILE-19
     if t is None or content_of(run.island, args[0].text) is None:
         return Audio()                                                                        # FILE-18, FILE-25
-    return Audio((Voice(args[0].text, t, 1.0, node.path),))
+    return Audio((Voice(args[0].text, t, 1.0, in_element(node.path, run)),))
 ```
 
 ![[FILE-07]]
 
 ![[FILE-19]]
+
+![[MEDIA-10]]
 
 ![[FILE-20]]
 
@@ -658,6 +663,8 @@ def eval_audio(node, env, run):
 
 ![[FILE-10]]
 
+![[MEDIA-11]]
+
 ![[FILE-08]]
 
 ![[FILE-09]]
@@ -667,6 +674,8 @@ def eval_audio(node, env, run):
 ![[FILE-12]]
 
 ![[FILE-96]]
+
+![[MEDIA-09]]
 
 ![[MEDIA-01]]
 

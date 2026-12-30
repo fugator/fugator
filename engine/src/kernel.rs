@@ -720,6 +720,11 @@ pub struct Blocks {
     /// Whether an expression that is not small stands as long as nothing changes that it reads, in place of being
     /// computed in every tick (INCR-06). On a device it always does.
     pub stands: bool,
+    /// Whether the ticks of an island in the clock of samples are computed as a kernel, many one after the other.
+    pub samples: bool,
+    /// Whether a tick of `main` and of any other island computes the numbers in it ahead, all of them as one list of steps.
+    /// Beside a device it always does.
+    pub ahead: bool,
 }
 
 impl Blocks {
@@ -730,6 +735,8 @@ impl Blocks {
         for_a_part: 0,
         rounds: usize::MAX,
         stands: false,
+        samples: false,
+        ahead: false,
     };
 }
 
@@ -744,6 +751,8 @@ impl Default for Blocks {
             for_a_part: 1,
             rounds: 16,
             stands: true,
+            samples: true,
+            ahead: true,
         }
     }
 }

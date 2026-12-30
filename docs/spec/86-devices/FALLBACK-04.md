@@ -14,7 +14,7 @@ implementation: "`step_now` in [[FALLBACK-03]] zählt ab dem letzten, was ankam"
 Satz S14d zu P14 ([[ADR-0125]]); 6.3 Punkt 1 sagt: „Eine Regel für jede Ursache.“ Hier fehlt dem `output` ab dem dritten Tick der Wert. Er bleibt aus ([[EFFECT-12]]), und zwei Sekunden nach dem letzten Wert geht der Nebel aus. Gibt das Programm von sich aus nichts mehr aus, zählt es ebenso, und kommt wieder ein Wert, gilt er sofort:
 
 ```pycon
->>> geraet = '(DmxOut buehne :universe 0 :in [(nebel Float :at 1 :fallback [:hold 2.0 (value 0.0)])])\n'
+>>> geraet = '(DmxOut buehne :universe 1 :in [(nebel Float :at 1 :fallback [:hold 2.0 (value 0.0)])])\n'
 >>> for programm in ('(let [n (+ (prev n 0) 1)] (output buehne.nebel (if (< n 3) 1.0 (raise "kaputt"))))',
 ...                  '(let [n (+ (prev n 0) 1)] (when (< n 3) (output buehne.nebel 1.0)))'):
 ...     islands = run_until(geraet + programm, 5)

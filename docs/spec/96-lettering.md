@@ -25,9 +25,13 @@ Das Modell öffnet keine Schriftdatei ([[ADR-0161]], T1). Es rechnet jede Schrif
 
 ![[LETTER-03]]
 
+![[LETTER-67]]
+
 ![[LETTER-04]]
 
 ![[LETTER-05]]
+
+![[LETTER-68]]
 
 ![[LETTER-06]]
 
@@ -135,6 +139,8 @@ LOOPS.extend(('layout', 'draw-text', 'text', 'hud'))
 ![[LETTER-63]]
 
 ![[NR-227]]
+
+![[LETTER-66]]
 
 ## Zeichnen
 

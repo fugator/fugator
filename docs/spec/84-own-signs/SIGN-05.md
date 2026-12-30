@@ -520,6 +520,16 @@ Legen zwei Definitionen dieselben Typen fest, ist nur das der Fehler ([[SIGN-03]
   (= x []))
 ```
 
+Auch eine leere Liste neben dem Aufruf bekommt dann keinen Befund, wie neben einem Loch ([[TYPE-33]]):
+
+```fuga finding=E-NAME-02@3
+(defrecord Meter (wert Float))
+(defop + [(a Meter) (b Meter)] -> Meter a)
+(defop + [(a Meter) (b Meter)] -> Float 1.0)
+(let [m (Meter :wert 1.0)]
+  [(+ m m) []])
+```
+
 Er nennt, was das Programm hat, oder die Zeile, die fehlt. Von mehr als zwei Argumenten nennt er den ersten Schritt, der nicht geht; was dieser ergäbe, weiß der Prüfer nicht ([[TYPE-31]]):
 
 ```pycon
@@ -532,6 +542,21 @@ Er nennt, was das Programm hat, oder die Zeile, die fehlt. Von mehr als zwei Arg
 >>> text = '(defrecord Meter (wert Float))\n(let [m (Meter :wert 1.0)]\n  (+ m\n     1.0\n     m))'
 >>> [(f.line, f.text.partition(';')[0]) for f in typing(gather(read(text))).found.values()]
 [(3, '+ mit Meter und Float gibt es nicht')]
+```
+
+Der bloße Name des Zeichens steht für den `fn`, der es an seinem Ort aufruft ([[FN-05]]); dort legen die Typen der Argumente fest, welches `defop` gilt:
+
+```fuga clean value=6.0
+(defrecord Meter (wert Float))
+(defop + [(a Meter) (b Meter)] -> Meter (Meter :wert (+ a.wert b.wert)))
+(let [m (fold (Meter :wert 1.0) [(Meter :wert 2.0) (Meter :wert 3.0)] +)]
+  m.wert)
+```
+
+```fuga clean value=6
+(defrecord Meter (wert Float))
+(defop + [(a Meter) (b Meter)] -> Meter (Meter :wert (+ a.wert b.wert)))
+(let [f +] (f 1 2 3))
 ```
 
 ## Modell

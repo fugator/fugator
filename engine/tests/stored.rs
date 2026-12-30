@@ -32,13 +32,20 @@ impl Folder {
 
     /// Its files, each with what stands in it.
     fn files(&self) -> Vec<(String, String)> {
+        self.files_but(|_| false)
+    }
+
+    /// Its files that are all there, also while others are being written beside them.
+    fn whole_files(&self) -> Vec<(String, String)> {
+        self.files_but(|name| name.ends_with(".part"))
+    }
+
+    fn files_but(&self, is_left_out: impl Fn(&str) -> bool) -> Vec<(String, String)> {
         let entries = fs::read_dir(self.data()).into_iter().flatten().flatten();
         let mut files: Vec<(String, String)> = entries
-            .filter(|entry| entry.path().is_file())
-            .map(|entry| {
-                let name = entry.file_name().into_string().unwrap();
-                (name, fs::read_to_string(entry.path()).unwrap())
-            })
+            .map(|entry| (entry.file_name().into_string().unwrap(), entry.path()))
+            .filter(|(name, path)| !is_left_out(name) && path.is_file())
+            .map(|(name, path)| (name, fs::read_to_string(path).unwrap()))
             .collect();
         files.sort();
         files
@@ -641,6 +648,40 @@ fn a_swap_finds_what_lies_there() {
     assert_eq!(found(behind)[0].len(), 1);
 }
 
+/// SWAP-70, STORE-21: a type that goes to another module while the program plays takes along what lies in the data folder: the
+/// next start finds it with the new text, also where nothing is saved any more.
+#[test]
+fn what_is_saved_wanders_with_its_type() {
+    let of = |module: &str| {
+        format!(
+            "(module haupt)\n(use {module})\n(Stored lage :type Lage :else (Aus))\n\
+             (let [n (+ (prev n 0) 1) _ (when (= n 1) (Save lage (An (Werk :n 7))))]\n\
+             \u{20} (match (stored lage) ((Aus) 0) ((An w) w.n)))\n;; ---\n\
+             (module {module})\n(defrecord Werk (n Int))\n(defenum Lage (Aus) (An Werk))"
+        )
+    };
+    let folder = Folder::new("wanders");
+    let program = project(&of("eins")).in_folder(&folder.0);
+    let mut is_sent = false;
+    let told = performed(&program, 60, true, |told, change| {
+        if told.iter().filter_map(value).count() == 5 && !is_sent {
+            is_sent = true;
+            let version = Changed::Version {
+                project: Ok(project(&of("zwei")).in_folder(&folder.0)),
+                confirm: false,
+            };
+            change.send(version).unwrap();
+        }
+    });
+    let is_there = |of: &Told| matches!(of, Told::Swapped { .. });
+    assert!(told.iter().any(is_there), "{told:?}");
+    let last = told.iter().filter_map(value).next_back();
+    let next = of("zwei").replace("(= n 1)", "false");
+    let told = folder.performed(&next, 3);
+    let values: Vec<String> = told.iter().filter_map(value).collect();
+    assert_eq!(values.first(), last.as_ref(), "{told:?}");
+}
+
 /// A version with another type for a `Stored` of which this run has saved something does not come: the old one plays on, and
 /// no later tick ends the show.
 #[test]
@@ -787,7 +828,7 @@ fn what_is_saved_all_the_time_is_written_now_and_then() {
     let begun = Instant::now();
     let mut seen: Vec<Vec<(String, String)>> = Vec::new();
     performed(&project, 150, true, |_, _| {
-        let files = folder.files();
+        let files = folder.whole_files();
         if seen.last() != Some(&files) {
             seen.push(files);
         }

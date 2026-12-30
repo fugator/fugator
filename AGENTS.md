@@ -51,6 +51,7 @@ were rewritten, the vault would be the same (ADR-0055).
 | `docs/decisions/` | why: one decision record per file, proposals included | German |
 | `docs/product/` | what for: PRD, later the scenarios | German |
 | `docs/glossary/` | one term per file, with its name in code | German |
+| `docs/texts/` | what the engine shows to explain a finding or a node of the library (ADR-0191); explanation, never a rule | German |
 | `docs/_views/`, `docs/_templates/` | tables that fill themselves from properties; templates per type of note | names English |
 | `docs/brainstorming/`, `docs/research/` | history and unfinished thinking; never a decision. Under `docs/brainstorming/packages/<name>.md`, the documents of topic packages | German |
 | `model/` | `spec.py` (load, check, report), `mutation.py`, `selftest.py`, `mcp_server.py` (the answers of the model over MCP) | English |
@@ -98,7 +99,8 @@ PyPy. The tools write nothing to disk.
   at GitHub four computers work those out before it, each with `spec.py share K/4`, and
   `check --share` reads their files. That is the full `check` too (ADR-0142).
 - `python model/spec.py check --no-drivers`: the same without the drivers and the cases of the
-  guarantees they count. Seconds.
+  guarantees they count. Minutes, almost all of them for the examples; with `--examples-in NOTE`,
+  once for each note, only the examples of these notes, in seconds (ADR-0185).
 - `python model/spec.py queue`: what waits for Johannes. `python model/spec.py gaps`: what the
   specification still lacks; issues are cut from it.
 - `python model/spec.py run PROGRAM`: what checker and model say to one program. A program that speaks
@@ -134,6 +136,10 @@ PyPy. The tools write nothing to disk.
   program notice if the engine were wrong in one place? A run each night on `main` keeps an issue of
   what nothing notices; no pull request waits for it (ADR-0137, ADR-0151,
   `engine/mutation/README.md`).
+- `python engine/speed/run.py`, after `cargo build --release --locked` in `engine/`: how many instructions
+  and how much memory does the engine need for the programs of `engine/benches/programs/`? It needs
+  Valgrind. A run each night on `main` keeps an issue of what became slower; no pull request waits for
+  it (ADR-0194, `engine/speed/README.md`).
 
 15. Start a session with `check --no-drivers` and `queue` (ADR-0096).
 16. A change is done when `check` prints `Result: ok`, if model code changed,
@@ -145,7 +151,8 @@ PyPy. The tools write nothing to disk.
 18. The tools under `model/` are the judge. You MUST NOT change them to make a check pass. A
     change to what is checked is proposed like a decision (`area: tooling`), and every new check
     comes with a defect in `model/selftest.py` that it must report. The run of `engine/mutation/run.py`
-    has a crate of its own for that, at which it starts each time (ADR-0137).
+    has a crate of its own for that, at which it starts each time (ADR-0137), and that of
+    `engine/speed/run.py` three programs of its own (ADR-0194).
 
 ## Git
 
@@ -251,17 +258,19 @@ and each seal costs time and tokens. These rules keep that to once where once is
 ## Checking while you work
 
 These rules say when a run without the drivers is enough and when the full `check` runs
-(ADR-0096, ADR-0101, ADR-0102).
+(ADR-0096, ADR-0101, ADR-0102, ADR-0185).
 
-35. While you work, check with `check --no-drivers` and `run PROGRAM`. Run the full `check` once,
+35. While you work, check with `check --no-drivers`, with `--examples-in` for the notes you change
+    where that is enough (ADR-0185), and with `run PROGRAM`. Run the full `check` once,
     before the pull request and after everything that can still change what it brings,
     `mutation.py` and `selftest.py` included.
 36. When your work needs what only the drivers show, such as for a new form, a guarantee or a
     driver, you MAY run the full `check` earlier; after a change under `model/`, also check with
     `selftest.py --only WORD` while you work.
-37. The `Result: ok` of `check --no-drivers`, of `check --no-examples`, of `selftest.py --only WORD`
-    or of one `selftest.py --part K/N` does not show that a change is done; report such a run with
-    its switch, never as `check` or `selftest.py` (ADR-0102 sentence 5). The one exception: where
+37. The `Result: ok` of `check --no-drivers`, of `check --no-examples`, of `check --examples-in NOTE`,
+    of `selftest.py --only WORD` or of one `selftest.py --part K/N` does not show that a change is
+    done; report such a run with its switch, never as `check` or `selftest.py` (ADR-0102 sentence 5,
+    ADR-0185 sentence 1). The one exception: where
     `unchanged --base origin/main` says the same, `check --no-drivers` with `Result: ok` is the
     full `check` of rules 35 and 38 (ADR-0101 sentence 5).
 38. When an open pull request changes, such as after a review or when it brings in `main`,

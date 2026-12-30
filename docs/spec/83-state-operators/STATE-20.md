@@ -57,8 +57,8 @@ NO_TIME = Duration(0)
 
 
 def longer(span, node, run):
-    """The span plus the tick-dt of this place."""
-    return paired('+', span, Duration(tick_dt(node.path, run)))
+    """The span plus all the time that passed at this place (LAG-14, TIME-49)."""
+    return time_counted(Duration, span.units + lapse(node.path, run).whole)
 
 
 @state_operator(Signature('time-true', [BOOL], {}, DURATION, {}), 'hält die Zeit, seit der die Bedingung gilt',

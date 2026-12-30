@@ -255,24 +255,23 @@ class Together:
                                     stdout=subprocess.PIPE, check=True).stdout
             for line in listed.splitlines():
                 if line.endswith(': test'):
-                    name, file = line.removesuffix(': test'), pathlib.Path(self.out, f'reached-{len(tests)}')
-                    file.touch()
-                    tests.append((program, name, file))
+                    name = line.removesuffix(': test')
+                    tests.append((program, name))
                     # To write down what it reaches takes a test longer than a fault does.
-                    runs += [(program, name, {'REACHED': str(file)}), (program, name, {'FAULT': str(SILENT)})]
+                    runs += [(program, name, 'REACHED'), (program, name, 'FAULT')]
 
         def one(run):
-            program, name, variables = run
-            kind, _, seconds = self.said(program, [*ALONE, name], 3600, **variables)
-            if kind:
-                raise Stop(f'the test {name} fails without a fault')
-            return seconds
+            program, name, variable = run
+            with tempfile.TemporaryDirectory(dir=self.out) as folder:
+                value = folder if variable == 'REACHED' else str(SILENT)
+                kind, _, seconds = self.said(program, [*ALONE, name], 3600, **{variable: value})
+                if kind:
+                    raise Stop(f'the test {name} fails without a fault')
+                return seconds, {int(n) for n in os.listdir(folder)}
         with concurrent.futures.ThreadPoolExecutor(self.jobs) as pool:
-            seconds = list(pool.map(one, runs))[1::2]
-        self.tests = []
-        for (program, name, file), took in zip(tests, seconds):
-            self.tests.append(Test(program, name, took, {int(n) for n in file.read_text().split()}))
-            file.unlink()
+            said = list(pool.map(one, runs))
+        self.tests = [Test(program, name, seconds, reached)
+                      for (program, name), (_, reached), (seconds, _) in zip(tests, said[::2], said[1::2])]
         self.tests.sort(key=lambda test: test.seconds)
 
     def test(self):

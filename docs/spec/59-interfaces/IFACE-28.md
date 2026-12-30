@@ -110,11 +110,13 @@ def interpolated(typ, a, b, w, node, env, run):
     """(lerp a b w) at a type: as an instance the program writes computes it; a record with (derive Lerp …) field by
     field, a pair part by part (DATA-07), a raster in a field texel by texel; anything else as the library mixes it (FADE-18)."""
     trees = env.values[PROGRAM]
-    inst = instances_in(trees)[1].get(('Lerp', show_type(typ)))
+    table = instances_in(trees)[1]
+    inst = table.get(('Lerp', show_type(typ))) if shape(typ) else instance_for('Lerp', typ, table)    # one for the raster itself, or below for its texels
     if inst is not None:
         own = Env({}, {})
         for define in DEFINED:
             define(trees, own)
+        bind_holes(run, own)
         method = instance_parts(inst)[2][0][0]
         return Bound(method, own, trees).__call__([a, b, w], run, node)    # .__call__: calling the object counts three times in Python 3.13, too often on Windows for 1000 calls
     if shape(typ):                                        # IFACE-37

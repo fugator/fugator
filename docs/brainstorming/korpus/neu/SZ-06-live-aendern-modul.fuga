@@ -18,7 +18,8 @@
   (let [ringe  5
         mitte  (/ ringe 2)                                   ; der hervorgehobene Ring: 2
         pegel  (glatt (port mic level) 0.5)
-        phase  (* (smooth (control tempo) 0.1) (seconds now))
-        spur   (+ (* (prev spur (fill (rel 1.0) (rgb 0.0 0.0 0.0))) 0.96)
+        phase  (seconds (time-scaled (smooth (control tempo) 0.1)))
+        rest   (pow 0.96 (* 60.0 (seconds tick-dt)))          ; mit der Zeit, auf jedem Schirm gleich lang (ADR-0181)
+        spur   (+ (* (prev spur (fill (rel 1.0) (rgb 0.0 0.0 0.0))) rest)
                   (draw-rings ringe :highlight mitte :phase phase))]
     (* spur (+ 0.5 pegel))))

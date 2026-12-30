@@ -43,7 +43,7 @@ Neben einem Loch ist noch nichts falsch:
 (ok? licht)
 ```
 
-Von einer Zahl, die es nicht gibt, wie `:universe 0` mit sACN oder `:port 70000` an einem `OscIn`, spricht der Satz nicht; danach fragt [[NR-243]].
+Von einer Zahl, die es nicht gibt, wie `:universe 0` mit sACN oder `:port 70000` an einem `OscIn`, spricht der Satz nicht; das sagen [[LIGHT-08]] und [[PLUG-03]].
 
 ## Modell
 

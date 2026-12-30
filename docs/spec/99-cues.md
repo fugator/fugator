@@ -136,7 +136,7 @@ def cues_of(tree):
 
 def source_of(node):
     """('midi-cc', n) or ('key', ':t'), what a Bind listens to; None where it is written otherwise."""
-    if is_form(node, 'midi-cc') and len(node.items) == 2 and text_of(node.items[1]).isdecimal() and int(node.items[1].text) < 128:
+    if is_form(node, 'midi-cc') and len(node.items) == 2 and of_digits(text_of(node.items[1])) and int(node.items[1].text) < 128:
         return 'midi-cc', int(node.items[1].text)
     return ('key', node.items[1].text) if is_form(node, 'key') and len(node.items) == 2 and is_keyword(node.items[1]) else None
 
@@ -252,6 +252,23 @@ Hier heißen ein Preset, ein Cue und ein Eingang wie ein Operator des Moduls, un
 (Bindings Desk (Bind (key :space) (Go M :cue einlass)))
 (defisland welt :tick 120 :in [(cmd (Events Int)) (zahl (Events Int))] :out [(n Int :init 0)]
   (let [n (+ (prev n 0) (fold 0 zahl (fn [a b] (+ a b))))] (send n -> n)))
+```
+
+Auch `Preset`, `Cue` und `Bind` bleiben die Wörter der Show, wo ein Typ oder ein Fall des Moduls so heißt:
+
+```fuga clean value=0.0,0.0,1.0,1.0
+(module haupt)
+(use pult)
+(control w)
+;; @ 2 Desk (key :space)
+;; ---
+(module pult)
+(defrecord Preset (nummer Int))
+(defenum Art (Cue) (Bind))
+(Control w :default 0.0 :range [0 1])
+(Presets Looks (Preset hell {w 1.0}))
+(Cues M (Cue 1 :recall hell))
+(Bindings Desk (Bind (key :space) (Go M)))
 ```
 
 ```python
@@ -395,7 +412,7 @@ def desk_sends(islands, k):
         return lines_sent(islands, k)
     blends_on(islands, k)
     stands_anew(islands, k)
-    sent = [s for line in islands.script if line.k == k for s in ON_A_LINE.get(line.kind, by_a_line)(islands, line, k)]
+    sent = [s for line in lines_for(islands, k) for s in ON_A_LINE.get(line.kind, by_a_line)(islands, line, k)]
     return weights_sent(islands) + sent + sent_after(islands, k)
 
 
@@ -677,7 +694,7 @@ ON_A_LINE = {'(Go': lambda islands, line, k: go_to(islands, *line.value, k), '(P
 
 ## Swap
 
-Was `show` sich merkt, geht über einen Swap mit; in jedem Tick vergleicht es den Stand jeder Liste mit dem, was im Programm steht, und nach einem Swap kann das etwas anderes sein. Was ein Neustart des Hosts mit dem aktiven Cue, den Fadern und Panic tut, sagt [[ADR-0170]] nicht; das Modell rechnet kein Beispiel, in dem beides vorkommt. Ein Beispiel mit Trennzeilen schreibt kein Drehbuch ([[72-sources]]). Für die Regeln hier rechnet `over_swaps` eine Sitzung, in der das Drehbuch der ersten Fassung weitergeht.
+Was `show` sich merkt, geht über einen Swap mit; in jedem Tick vergleicht es den Stand jeder Liste mit dem, was im Programm steht, und nach einem Swap kann das etwas anderes sein. Was ein Neustart des Hosts mit dem aktiven Cue, den Fadern und Panic tut, sagt [[ADR-0170]] nicht; das Modell rechnet kein Beispiel, in dem beides vorkommt. In einem Beispiel mit Trennzeilen steht vom Drehbuch nur, was der Rechner und die Bildschirme tun ([[72-sources]]). Für die Regeln hier rechnet `over_swaps` eine Sitzung, in der das Drehbuch der ersten Fassung weitergeht.
 
 ```python
 def desk_after_swap(s, new):
@@ -700,8 +717,9 @@ def over_swaps(text, ticks, *later):
     """What main gives in its first ticks, where the program is swapped for others: later says after which tick for which text, and so on."""
     s, seen = begin(read(text), {}, text=text), []
     for until, following in zip(later[::2] + (ticks,), later[1::2] + (None,)):
-        while next_time(s.islands, s.done) < DISPLAY.begins(until):
-            for name, value, effects in next_instant(s.islands, s.cells, s.done, None):
+        end = s.islands.clock('main').due(until)
+        while next_moment(s.islands, s.done, end) is not None:
+            for name, value, effects in next_instant(s.islands, s.cells, s.done, None, end):
                 seen += [value] if name == 'main' else []
         s = s if following is None else SWAPS[0](s, read(following), True)
     return seen

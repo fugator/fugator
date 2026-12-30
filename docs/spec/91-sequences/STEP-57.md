@@ -74,6 +74,61 @@ Ist `c` selbst ein Loch, sagt der Gebrauch der Antwort, ob sie ein `Bool` oder e
       ((None) (send 0 -> p)))))
 ```
 
+Auch `or-else` und `and-then` sagen es: Sie nehmen eine `Option` oder ein `Result` ([[FAIL-31]], [[FAIL-32]]), und ein `Result` ist die Antwort nie ([[STEP-14]]):
+
+```fuga clean effects=-,3->p,- unfinished=2
+(sequence
+  (let [e (wait-for _ :timeout 0.02)]
+    (send (or-else e 3) -> p)))
+```
+
+```fuga clean effects=-,(None)->p,- unfinished=2
+(sequence
+  (let [e (wait-for _ :timeout 0.02)]
+    (send (and-then e (fn [x] (Some 2))) -> p)))
+```
+
+Ebenso sagt es ein `prev`, das mit der Antwort beginnt, denn seine Zelle hat ihren Typ ([[PREV-07]]):
+
+```fuga clean effects=-,3->p,- unfinished=2
+(sequence
+  (let [e (wait-for _ :timeout 0.02)]
+    (send (or-else (prev e e) 3) -> p)))
+```
+
+```fuga clean effects=-,0->p,- unfinished=2
+(sequence
+  (let [e (wait-for _ :timeout 0.02)]
+    (match (prev e e)
+      ((Some x) (send x -> p))
+      ((None) (send 0 -> p)))))
+```
+
+```fuga clean effects=-,(None)->p,- unfinished=2
+(sequence
+  (let [e (wait-for _ :timeout 0.02)]
+    (send (if true (prev e e) (Some 1)) -> p)))
+```
+
+Und mit Frist hat die Antwort den Typ von `c`, also sagt es auch, was `c` sonst noch nimmt:
+
+```fuga clean effects=-,(None)->p,- unfinished=1
+(let [c _
+      d (or-else c 1)]
+  (sequence
+    (let [x (wait-for c :timeout 0.02)]
+      (send x -> p))))
+```
+
+Eine Zahl ist sie nie, und der Fehler steht, wo er mit einem passenden `c` stünde ([[TYPE-35]]):
+
+```fuga finding=E-TYP-09@4 unfinished=2
+(sequence
+  (let [x (wait-for _ :timeout 0.02)]
+    (do (send x -> p)
+        (send 1 -> p))))
+```
+
 Nimmt niemand die Antwort, ist das ein Fehler, was auch im Loch steht, denn `Unit` ist sie nie ([[TYPE-35]]):
 
 ```fuga finding=E-TYP-08@1 unfinished=1

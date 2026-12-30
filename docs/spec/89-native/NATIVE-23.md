@@ -47,6 +47,24 @@ Auch ein Feld darf so heißen:
 (let [t (Teil :defnative 1)] t.defnative)
 ```
 
+Ebenso der Ausgang einer Island und was ein `for-each` bindet; dort ist die Klammer kein `defnative`, sondern ein Eintrag oder ein Aufruf:
+
+```fuga clean value=0,1,1
+(defisland i :tick 60 :out [(defnative Int :init 0)] (send 1 -> defnative))
+(port i defnative)
+```
+
+```fuga finding=E-TYP-09@1
+(for-each [defnative [1 2]] (defnative 1))
+```
+
+Eine Methode heißt nicht so, denn ihr Name beginnt mit `def` ([[IFACE-10]]):
+
+```fuga finding=E-NAME-04@1
+(definterface I [t] (defnative [(x t)] -> Int))
+1
+```
+
 **Die Parameter** sind positionell oder benannt, mit Vorgabewert oder ohne ([[DEFOP-22]] bis [[DEFOP-27]]):
 
 ```fuga clean open=native-code
@@ -66,6 +84,13 @@ Auch ein Feld darf so heißen:
 ```fuga finding=E-FORM-04@2
 (let [a 1]
   (defnative f [(x Float)] -> Float :crate "a" :symbol "f"))
+```
+
+Auch dort, wo ein Muster fälschlich `fn` heißt ([[LET-10]]), ist es ein `defnative`:
+
+```fuga finding=E-NAME-04@2,E-FORM-04@2 open=rates
+(match 1
+  (fn [now (defnative f [(x Float)] -> Float :crate "a" :symbol "f")]))
 ```
 
 Er gehört nicht zu den Ausdrücken von `main` ([[TICK-03]]), und ein anderes Modul bringt ihn mit `use` ins Programm ([[MOD-01]]):

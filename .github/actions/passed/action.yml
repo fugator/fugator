@@ -1,0 +1,65 @@
+# Has a workflow already passed on this tree? For a shared pull request of ADR-0116, whose tree a pull request may have
+# carried through the checks before Johannes was asked (ADR-0189).
+#
+# A run counts when it passed, was computed against main, and its head and the head here have the same tree and both
+# contain the last commit of main: then what each of them is checked as, its head merged with main, is that same tree.
+# With `risk` it must also have compared with that very commit, and what it said is given back, to be said again.
+# Any answer that is missing leaves the outputs empty, and then everything runs.
+#
+# The workflow asked about must carry the base in the name of its runs, as spec.yml does: `against main: <title>`.
+name: Has this tree passed before
+description: Names a run of a workflow that passed on the tree of this pull request against the same main (ADR-0189)
+inputs:
+  workflow:
+    description: The file of the workflow, such as spec.yml
+    required: true
+  risk:
+    description: The name of the job whose words on the risk are needed as well, or nothing
+    default: ''
+outputs:
+  run:
+    description: The address of the run that passed, or nothing
+    value: ${{ steps.passed.outputs.run }}
+  risk:
+    description: What `spec.py risk` said there
+    value: ${{ steps.passed.outputs.risk }}
+runs:
+  using: composite
+  steps:
+    - id: passed
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REPO: ${{ github.repository }}
+        HEAD: ${{ github.event.pull_request.head.sha }}
+        BASE: ${{ github.base_ref }}
+        WORKFLOW: ${{ inputs.workflow }}
+        RISK: ${{ inputs.risk }}
+      run: |
+        say() { echo "$1" | tee -a "$GITHUB_STEP_SUMMARY"; }
+        if [ "$BASE" != main ]; then say "The base is $BASE, not main: everything runs."; exit 0; fi
+        main=$(gh api "repos/$REPO/git/ref/heads/main" --jq .object.sha)
+        contains_main() { [ "$(gh api "repos/$REPO/compare/$main...$1" --jq .behind_by)" = 0 ]; }
+        if ! contains_main "$HEAD"; then say "The head does not contain the last commit of main: everything runs."; exit 0; fi
+        tree=$(gh api "repos/$REPO/git/commits/$HEAD" --jq .tree.sha)
+        gh api "repos/$REPO/actions/workflows/$WORKFLOW/runs?event=pull_request&status=success&per_page=100" \
+          --jq '.workflow_runs[] | select(.display_title | startswith("against main: "))
+                | "\(.head_commit.tree_id) \(.head_sha) \(.id) \(.html_url)"' > "$RUNNER_TEMP/runs.txt"
+        said="$RUNNER_TEMP/said.txt"
+        while read -r its head id url; do
+          if [ "$its" != "$tree" ] || ! contains_main "$head"; then continue; fi
+          if [ -n "$RISK" ]; then
+            job=$(gh api "repos/$REPO/actions/runs/$id/jobs?per_page=100" \
+              --jq "[.jobs[] | select(.name == \"$RISK\" and .conclusion == \"success\")][0].id // empty")
+            if [ -z "$job" ]; then continue; fi
+            # Not with gh: it gives out no answer with colours in it, or only with a switch that an older one does not know.
+            curl -sSfL -H "Authorization: Bearer $GH_TOKEN" "$GITHUB_API_URL/repos/$REPO/actions/jobs/$job/logs" \
+              | sed 's/\r$//; s/^[^ ]*Z //' | sed -n '/^Risk against /,/^Class: /p' > "$said"
+            if ! head -n 1 "$said" | grep -qF "(${main:0:10})" || ! tail -n 1 "$said" | grep -q '^Class: '; then continue; fi
+            { echo "risk<<END_OF_RISK"; cat "$said"; echo "END_OF_RISK"; } >> "$GITHUB_OUTPUT"
+          fi
+          say "The same tree passed in $url: nothing runs again."
+          echo "run=$url" >> "$GITHUB_OUTPUT"
+          exit 0
+        done < "$RUNNER_TEMP/runs.txt"
+        say "This tree has not passed $WORKFLOW against this main: everything runs."

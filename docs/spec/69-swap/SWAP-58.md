@@ -247,7 +247,7 @@ Auch, was sich dort ein Operator merkt, bleibt. Für keines der Elemente ist es 
 
 Ein Zuordnungshinweis gilt auch für ein Bild ([[SWAP-35]]). Hier heißt das Nachbild anders und klingt jetzt aus, und es beginnt dort, wo es war:
 
-```fuga clean value=2x1[1.0;1.0],2x1[2.0;2.0],2x1[3.0;3.0],2x1[2.5;2.5],2x1[2.25;2.25] size=2x1
+```fuga finding=W-HINWEIS-39@5 value=2x1[1.0;1.0],2x1[2.0;2.0],2x1[3.0;3.0],2x1[2.5;2.5],2x1[2.25;2.25] size=2x1
 (let [s (+ (prev s (fill (rel 1.0) 0.0)) 1.0)]
   s)
 ;; === swap 3
@@ -419,6 +419,14 @@ Im Wert eines `fill` liegt ein `GpuValue` ebenso auf der GPU wie daneben:
 (fill (rel 1.0) (let [m (+ (prev m (mean (fill (rel 1.0) 0.0) :else 0.0)) 1.0)] m))
 ;; === swap 2
 (fill (rel 1.0) 9.0)
+```
+
+Ebenso, wo schon seine Bedingung scheitert:
+
+```fuga finding=W-HINWEIS-30@1 value=_,_,2x1[1.0;1.0] size=2x1
+(every-when (raise "c") (generate (rel 1.0) (fn [p] 1.0)))
+;; === swap 2
+(generate (rel 1.0) (fn [p] 1.0))
 ```
 
 Steht der flüchtige Zustand in einem Zweig, darf der Swap auch den löschen: Außer ihm fragt dort niemand, ob der Zweig lief ([[SWAP-34]]). Das gilt für eine Rückkopplung, ein `every-when`, ein `smooth` über ein Bild, ein `readback` und den Zustand eines Elements:

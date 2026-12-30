@@ -116,6 +116,32 @@ Ebenso als `:default` eines Parameters, wo ein Aufruf nichts anderes gibt oder k
 1
 ```
 
+Ruft vielleicht erst ein Loch den Operator, kann dort ein anderer Delegate stehen ([[FIND-17]]); ein Loch, in dem eine Zahl im Text stehen muss, und eines im Operator selbst rufen ihn nicht:
+
+```fuga clean open=native-code unfinished=5
+(defnative hell [(x Float)] -> Bool
+  :crate "fugator-test" :symbol "hell")
+(defop sieb [(n Int) :f (f (Fn [Float] Bool) :default hell)] -> Int
+  (let [ps (filter (pool Float :capacity 2) f)] n))
+(+ 1 _)
+```
+
+```fuga finding=E-GPU-07@3 open=native-code unfinished=5
+(defnative hell [(x Float)] -> Bool
+  :crate "fugator-test" :symbol "hell")
+(defop sieb [(n Int) :f (f (Fn [Float] Bool) :default hell)] -> Int
+  (let [ps (filter (pool Float :capacity 2) f)] n))
+(history 1 :depth _)
+```
+
+```fuga finding=E-GPU-07@3 open=native-code unfinished=4
+(defnative hell [(x Float)] -> Bool
+  :crate "fugator-test" :symbol "hell")
+(defop sieb [(n Int) :f (f (Fn [Float] Bool) :default hell)] -> Int
+  (let [ps (filter (pool Float :capacity 2) f)] (+ n _)))
+1
+```
+
 ```fuga finding=E-GPU-07@5 open=native-code
 (defnative hell [(x Float)] -> Bool
   :crate "fugator-test" :symbol "hell")
@@ -124,6 +150,17 @@ Ebenso als `:default` eines Parameters, wo ein Aufruf nichts anderes gibt oder k
 (defop hellste [:f (f (Fn [Float] Bool) :default hell)] -> Float
   (sieb f))
 1
+```
+
+Ruft ihn auch das Programm selbst, ändert das Loch daran nichts, auch wo der Name zwei Definitionen hat ([[TYPE-36]]):
+
+```fuga finding=E-GPU-07@3,E-NAME-02@5 open=native-code unfinished=6
+(defnative hell [(x Float)] -> Bool
+  :crate "fugator-test" :symbol "hell")
+(defop sieb [(n Int) :f (f (Fn [Float] Bool) :default hell)] -> Int
+  (let [ps (filter (pool Float :capacity 2) f)] n))
+(defop sieb [(n Int) (k Int)] -> Int k)
+(+ (sieb 2) _)
 ```
 
 Dasselbe gilt in einem Körper auf der GPU. Hier läuft `hell` nie, denn der Aufruf gibt etwas anderes:
@@ -331,6 +368,61 @@ Was neben der Funktion steht, rechnet einmal und nicht je Element. Hier läuft `
   (delay ps 0.05))
 ```
 
+Welches `wuerfle` gemeint ist, zeigt erst die Reparatur ([[TYPE-33]]):
+
+```fuga finding=E-NAME-02@3 open=native-code
+(defnative wuerfle [(i Int)] -> Float
+  :crate "fugator-test" :symbol "wuerfle")
+(defop wuerfle
+  [(i Int)] -> Float 0.5)
+(pool Float :capacity 2 :init wuerfle)
+```
+
+Welches `nur` gemeint ist, zeigt erst die Reparatur ([[TYPE-33]]); keines der beiden gibt hier `hell` zurück:
+
+```fuga finding=E-NAME-02@5 open=native-code
+(defnative hell [(x Float)] -> Bool
+  :crate "fugator-test" :symbol "hell")
+(defop klein [(x Float)] -> Bool (< x 1.0))
+(defop nur [(f (Fn [Float] Bool)) (g (Fn [Float] Bool))] -> (Fn [Float] Bool) f)
+(defop nur [(f (Fn [Float] Bool)) (g (Fn [Float] Bool))] -> (Fn [Float] Bool) (fn [x] (f x)))
+(let [ps (filter (pool Float :capacity 2) (nur klein hell))] 1)
+```
+
+Ebenso, ob der Aufruf in Zeile 7 die Vorgabe von `f` ersetzt:
+
+```fuga finding=E-NAME-02@6 open=native-code
+(defnative hell [(x Float)] -> Bool
+  :crate "fugator-test" :symbol "hell")
+(defop sieb [(n Int) :f (f (Fn [Float] Bool) :default hell)] -> Int
+  (let [ps (filter (pool Float :capacity 2) f)]
+    n))
+(defop sieb [(n Int) (k Int)] -> Int k)
+(sieb 2 :f (fn [x] true))
+```
+
+Nennt der Aufruf `:f` nicht, bleibt die Vorgabe bei jeder Reparatur, die diesen Operator behält:
+
+```fuga finding=E-GPU-07@3,E-NAME-02@6 open=native-code
+(defnative hell [(x Float)] -> Bool
+  :crate "fugator-test" :symbol "hell")
+(defop sieb [(n Int) :f (f (Fn [Float] Bool) :default hell)] -> Int
+  (let [ps (filter (pool Float :capacity 2) f)]
+    n))
+(defop sieb [(n Int) (k Int)] -> Int k)
+(sieb 2)
+```
+
+```fuga finding=E-GPU-07@3,E-NAME-02@6 open=native-code
+(defnative hell [(x Float)] -> Bool
+  :crate "fugator-test" :symbol "hell")
+(defop sieb [(n Int) :f (f (Fn [Float] Bool) :default hell)] -> Int
+  (let [ps (filter (pool Float :capacity 2) f)]
+    n))
+(defop sieb [(n Int) (k Int)] -> Int k)
+(+ (sieb 2) (sieb 2 :f (fn [x] true)))
+```
+
 ## Modell
 
 ```python
@@ -345,7 +437,7 @@ def filtering(facts):
 @rule('GPU-35')
 def native_per_element(facts):
     natives = [node for places in NATIVE for node in places(facts)]
-    bodies = bodies_per_element([node for hook in GPU_BODIES for node in hook(facts)] + filtering(facts), facts, bodies_lifted(facts)) if natives else []
+    bodies = gpu_bodies(facts) + [(place, line) for place, worth, line in computed_per_element(filtering(facts), facts)] if natives else []
     for line in sorted({line for node in natives for line in reported(node, bodies)}):
         yield Finding('E-GPU-07', line, 'ein nativer Operator je Element auf der GPU; nimm einen über die ganze Sammlung')
 ```

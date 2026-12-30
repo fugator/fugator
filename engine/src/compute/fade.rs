@@ -130,8 +130,8 @@ impl Walk<'_, '_, '_> {
             return None;
         };
         let read = &self.scoped.outside.reads[read];
-        let weights = self.turn.weights(self.scoped, read)?.iter();
-        let weights = weights.map(|of| match of {
+        let weights = self.turn.weights(self.scoped, read)?.into_iter();
+        let weights = weights.map(|of| match &of {
             Value::Pair(of) => match &**of {
                 [value, Value::Float(weight)] => (value.clone(), *weight),
                 _ => unreachable!("a weight is a Float"),

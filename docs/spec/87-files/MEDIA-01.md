@@ -2,15 +2,16 @@
 type: rule
 id: MEDIA-01
 title: "Ein Ton über einen Swap"
-status: proposed
+status: decided
 decisions:
   - "[[ADR-0165]]"
+  - "[[ADR-0183]]"
 ---
 # MEDIA-01 Ein Ton über einen Swap
 
-> Ändert ein Swap das Programm, führt im ersten Tick danach im Ton eines Ausgangs das n-te Vorkommen einer Quelle das n-te weiter, das dieselbe Quelle dort im Tick davor hatte.
+> Ändert ein Swap das Programm, führt im ersten Tick danach im Ton eines Ausgangs das n-te Vorkommen einer Quelle das n-te weiter, das dieselbe Quelle dort im Tick davor hatte; in einem `for-each` zählen zuerst die mit demselben Schlüssel für sich, danach alle übrigen zusammen.
 
-Satz 1 von [[ADR-0165]]. Wer während der Show speichert, unterbricht die Musik nicht. Ob es dieselbe Quelle ist, sagt [[DEVICE-53]]; die Stelle im Programm zählt nicht, denn sie ist in der neuen Fassung oft eine andere. Hier wird die Musik nach drei Ticks halb so laut. Ihre Stimme spielt weiter, und der Faktor gleitet in diesem einen Tick von 1.0 auf 0.5, wie von jedem Tick zum nächsten ([[FILE-23]]):
+Der Wortlaut steht so in [[ADR-0183]] und sagt als ganzer Satz, was hier vorher stand: „Ändert ein Swap das Programm, führt im ersten Tick danach im Ton eines Ausgangs das n-te Vorkommen einer Quelle das n-te weiter, das dieselbe Quelle dort im Tick davor hatte.“, Satz 1 von [[ADR-0165]]. Wer während der Show speichert, unterbricht die Musik nicht. Ob es dieselbe Quelle ist, sagt [[DEVICE-53]]; die Stelle im Programm zählt nicht, denn sie ist in der neuen Fassung oft eine andere. Hier wird die Musik nach drei Ticks halb so laut. Ihre Stimme spielt weiter, und der Faktor gleitet in diesem einen Tick von 1.0 auf 0.5, wie von jedem Tick zum nächsten ([[FILE-23]]):
 
 ```pycon
 >>> musik = '''(Sound musik :file "musik.wav")
@@ -70,6 +71,25 @@ Gibt die alte Fassung eine Quelle zweimal und die neue einmal, geht das erste Vo
 [['musik wartet'], ['musik spielt'], ['musik spielt', 'musik wartet'], ['musik spielt', 'musik spielt']]
 ```
 
+Klingt in einem `for-each` jedes Element für sich ([[FILE-96]]), findet der Swap zuerst die Stimme mit demselben Schlüssel. Hier nimmt er den ersten von drei Besuchern aus dem Text und macht die anderen leiser; ihre Klänge spielen weiter. Bekommt dabei einer einen neuen Schlüssel, führt er die Stimme fort, die übrig ist, und so auch, wenn der `for-each` ganz wegfällt:
+
+```pycon
+>>> foyer = '''(Sound summen :file "summen.wav")
+... (AudioOut boxen)
+... (let [t (+ (prev t (seconds 0.0)) tick-dt)]
+...   (output boxen (fold (silence)
+...                   (for-each [b [1 2 3] :key b] (audio summen (+ t (seconds (* 0.5 (float b))))))
+...                   (fn [a b] (+ a b)))))
+... ;; @ 0 summen (Sound :duration 9.0)'''
+>>> leiser = foyer.replace('[1 2 3]', '[2 3]').replace('(audio summen', '(* 0.5 (audio summen').replace('))))))\n', ')))))))\n')
+>>> voices_played(foyer, 'boxen', 5, [(3, leiser)])[2:]
+[['summen spielt', 'summen spielt', 'summen spielt'], ['summen endet', 'summen spielt', 'summen spielt'], ['summen spielt', 'summen spielt']]
+>>> voices_played(foyer, 'boxen', 4, [(3, foyer.replace('[1 2 3]', '[3 4 2]'))])[3]
+['summen spielt', 'summen springt', 'summen spielt']
+>>> voices_played(foyer, 'boxen', 4, [(3, foyer.replace('(fold (silence)', '(+ (audio summen (+ t (seconds 0.5)))').replace('(for-each [b [1 2 3] :key b] (audio summen (+ t (seconds (* 0.5 (float b))))))', '(audio summen (+ t (seconds 1.0)))').replace('(fn [a b] (+ a b))', '(silence)'))])[3]
+['summen endet', 'summen spielt', 'summen spielt']
+```
+
 Ist die neue Fassung dieselbe oder nur anders geschrieben, ändert der Swap nichts ([[ZS-26]]), und jede Stimme geht weiter wie von jedem Tick zum nächsten ([[FILE-96]]). Hier beginnt die zweite Stelle im ersten Tick nach dem Swap, während die erste endet; sie führt sie nicht weiter:
 
 ```pycon
@@ -90,17 +110,24 @@ True
 ```python
 def same_program(before, after):
     """Did nothing happen between two ticks, or a swap to a version that says the same (ZS-26)?"""
-    return [text_of(t) for t in before.islands.trees] == [text_of(t) for t in after.islands.trees]
+    return [as_code(t) for t in before.islands.trees] == [as_code(t) for t in after.islands.trees]
+
+
+def keys_of(place):
+    """The keys of the elements a voice lies in, from the outside in."""
+    return [step[1] for step in place[0] if isinstance(step, tuple) and step[0] == EACH]
 
 
 def over_a_swap(runs, voices, kept):
     """The voices of the tick before a swap by the places of the first tick behind it: the n-th that a source gives goes
-    on with the n-th that it gave before, and those that are left end. kept: the sources that are the same."""
-    left, out = list(runs.values()), {}
-    for place, voice in voices.items():
-        run = next((run for run in left if run[0] == voice.name and voice.name in kept), None)
-        if run is not None:
-            left.remove(run)
-            out[place] = run
-    return out | {('ends', n): run for n, run in enumerate(left)}
+    on with the n-th that it gave before, first by the keys of the elements they lie in, then of all that are left; those
+    that are left then end. kept: the sources that are the same."""
+    left, out = dict(runs), {}
+    for by_key in (True, False):
+        for place, voice in voices.items():
+            before = [p for p, run in left.items() if run[0] == voice.name and voice.name in kept
+                      and (not by_key or keys_of(p) == keys_of(place) != [])]
+            if place not in out and before:
+                out[place] = left.pop(before[0])
+    return out | {('ends', n): run for n, run in enumerate(left.values())}
 ```

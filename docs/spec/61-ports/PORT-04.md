@@ -90,27 +90,32 @@ def in_order_letters(letters):
     return sorted(letters, key=lambda l: order.index(l.message))
 
 
+UNFIT = []                # functions(islands, sender, port, value): the model stops where the host makes something of a value that no sentence says (86-devices)
+
+
 def read_port(turn, sender, port, every, offset, start, reader):
     """What a tick reads from a port: every message delivered to it as events, or the last one delivered to it or an
     earlier tick; before the first, the start value of the reader."""
     if offset is not None:
         turn.islands.offsets.setdefault((turn.name, sender, port), set()).add(offset)
     there = list(arrived(turn, sender, port, offset))
+    read = ([l for k, l in reversed(there) if k == turn.k] if every is not None
+            else [max(there, key=lambda found: found[0])[1]] if there else [])      # of those of one tick the last sent, which stands first
+    for l in read:
+        for stop in UNFIT:
+            stop(turn.islands, sender, port, l.value)
     if every is not None:
-        read = [l for k, l in reversed(there) if k == turn.k]
         return events_at(every, [l.value for l in read], [tick_order(l.message) for l in read])
-    if there:
-        return max(there, key=lambda found: found[0])[1].value      # of those of one tick the last sent, which stands first
-    return start()                              # computed at every read (PORT-40)
+    return read[0].value if read else start()   # computed at every read (PORT-40)
 
 
 def arrived(turn, sender, port, offset):
     """The letters of a port that have arrived by this tick, the last sent first, each with the tick that reads it. The
-    search ends where none before was read later than one that an earlier tick read: a letter leaves at its send time or
-    before (ISLAND-22), so whatever was sent before that one left has left before it too."""
+    search ends where none before was read later than one that an earlier tick read: a tick is due at its send time or
+    before (ISLAND-22), so whatever was sent until that one was due has left before it (ISLAND-32)."""
     past = None
     for l in reversed(turn.islands.letters.get((sender, port), [])):
-        if past and l.message.sent <= past.leaves:
+        if past and l.message.sent <= past.leaves[1]:
             return
         k = turn.islands.arrival(l, turn, offset)
         if k < turn.k:

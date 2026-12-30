@@ -13,7 +13,7 @@ diagnostic: W-HINWEIS-26
 
 S23 des Pakets ([[ADR-0134]], Karte 3), mit der Nummer aus Nachtrag 1; „eine solche Bindung“ ist eine nach [[STEP-22]]. Der Ausklang wird einmal gerechnet und steht drei Bilder lang still:
 
-```fuga finding=W-HINWEIS-26@4 value=1.0,1.0,1.0,0.0
+```fuga finding=W-HINWEIS-39@2,W-HINWEIS-26@4 value=1.0,1.0,1.0,0.0
 (defop ausklang [] -> Float
   (let [h (* 0.8 (prev h 1.25))] h))
 (sequence
@@ -22,7 +22,7 @@ S23 des Pakets ([[ADR-0134]], Karte 3), mit der Nummer aus Nachtrag 1; „eine s
 
 Richtig steht das `let` im `stay`; was darin steht, ist lebendig ([[STEP-16]]):
 
-```fuga clean value=1.0,0.800000011920929,0.64000004529953,0.0
+```fuga finding=W-HINWEIS-39@2 value=1.0,0.800000011920929,0.64000004529953,0.0
 (defop ausklang [] -> Float
   (let [h (* 0.8 (prev h 1.25))] h))
 (sequence
