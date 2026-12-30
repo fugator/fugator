@@ -79,10 +79,12 @@ fn both_ways_in(text: &str, size: Size) -> Outcome {
         rounds: 0,
         stands: true,
         samples: true,
+        ahead: true,
     };
     let as_ever = Blocks {
         stands: true,
         samples: true,
+        ahead: true,
         ..Blocks::NONE
     };
     for stands in [as_ever, as_kernels] {

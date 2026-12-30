@@ -298,7 +298,8 @@ impl Walk<'_, '_, '_> {
         }
     }
 
-    /// Notes that something has no value on which what the walk computes now hangs: that does not stand.
+    /// Notes that what the walk computes now hangs on something that has no value, or that moves and was computed ahead:
+    /// that does not stand.
     pub(super) fn hangs_on_what_lacks(&self) {
         self.hangs_on(self.opens.now(), None);
     }
@@ -662,9 +663,6 @@ impl Walk<'_, '_, '_> {
         if self.typed.stays.of[id] == Stay::Moves {
             self.note_what_moves(id, self.slower(instance, id).is_some());
             return;
-        }
-        for node in self.looks_back(id, active.len()) {
-            self.note_what_moves(node, false);
         }
         let mut needs = Vec::new();
         self.needs(at, active, &mut needs);

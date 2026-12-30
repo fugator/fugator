@@ -24,7 +24,7 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 use std::rc::Rc;
 
-use super::cells::{Element, ElementKey, Key, is_new};
+use super::cells::{Cells, Element, ElementKey, Key, is_new};
 use super::collections::MOST_ELEMENTS;
 use super::composed::Steps;
 use super::each::{Arranged, Each};
@@ -139,6 +139,8 @@ pub(super) enum Wrote {
     Pulse,
     /// A `send` of a sample: where it goes, and this, whose parts so many steps give.
     Sent(Goal, Held, usize),
+    /// What an expression of `main` gives, whose parts so many steps give ([`super::ahead`]).
+    Given(Held, usize),
     /// A definition that was called: a swap looks for its call, whether or not it holds state.
     Called,
     /// An `(audio q :on e)`: the time since the last event has gone on.
@@ -708,7 +710,9 @@ impl Walk<'_, '_, '_> {
             if some.is_none() {
                 continue;
             }
-            let instance = self.instance_of_a_body(at, body, &of.calls, &mut instances);
+            let instance = self
+                .cells
+                .instance_of_a_body(at, body, &of.calls, &mut instances);
             let here = (instance, node);
             match what {
                 Wrote::Cell(..) => {
@@ -730,7 +734,9 @@ impl Walk<'_, '_, '_> {
                 Wrote::Every((context, branch), slower) => {
                     let mut runs = holds.clone();
                     self.cells.run_after_a_swap(here, &mut runs, &ran);
-                    let context = self.instance_of_a_body(at, context, &of.calls, &mut instances);
+                    let context =
+                        self.cells
+                            .instance_of_a_body(at, context, &of.calls, &mut instances);
                     let context = Some(((context, branch), None));
                     self.cells.run(here, context, &runs);
                     let around = match slower {
@@ -740,7 +746,8 @@ impl Walk<'_, '_, '_> {
                         }
                         Some(Slower::Inside((body, every))) => {
                             let around =
-                                self.instance_of_a_body(at, body, &of.calls, &mut instances);
+                                self.cells
+                                    .instance_of_a_body(at, body, &of.calls, &mut instances);
                             let around = self.lengths.get(&(around, every));
                             around.cloned().unwrap_or_else(|| vec![0; many])
                         }
@@ -769,11 +776,14 @@ impl Walk<'_, '_, '_> {
                     unreachable!("only a sample says it")
                 }
                 Wrote::Sent(..) | Wrote::Expects(_) => unreachable!("only a sample says it"),
+                Wrote::Given(..) => unreachable!("that is one of `main`"),
             }
         }
         Ok(value)
     }
+}
 
+impl Cells {
     /// The number of the instance of this body, a new one for a body that had none; those that are
     /// known by now.
     pub(super) fn instance_of_a_body(
@@ -795,14 +805,14 @@ impl Walk<'_, '_, '_> {
                     around = caller;
                 }
                 None => {
-                    let instance = self.cells.instance(each);
+                    let instance = self.instance(each);
                     known.insert(around, instance);
                     break instance;
                 }
             }
         };
         for (body, call) in inside.into_iter().rev() {
-            instance = self.cells.instance((instance, call));
+            instance = self.instance((instance, call));
             known.insert(body, instance);
         }
         instance
@@ -866,13 +876,13 @@ impl<'t> Builder<'_, 't, '_, '_> {
 
     /// The nodes around this one in the body where it stands, from the inside out, each with the one in
     /// it that leads here; then those around the call of that body, up to the body of the `for-each`.
-    fn around(&self, at: At) -> impl Iterator<Item = (At, usize)> {
+    pub(super) fn around(&self, at: At) -> impl Iterator<Item = (At, usize)> {
         let mut here = Some(at);
         std::iter::from_fn(move || {
             loop {
                 let (body, node) = here?;
                 let around = self.walk.tree.around(node);
-                match around.filter(|&around| around > self.bodies[body].code.start) {
+                match around.filter(|&around| self.bodies[body].holds(around)) {
                     Some(around) => {
                         here = Some((body, around));
                         return Some(((body, around), node));
@@ -1021,7 +1031,9 @@ impl<'t> Builder<'_, 't, '_, '_> {
         for ((body, around), node) in around {
             match self.walk.scoped.roles[around] {
                 Role::ResetWhen { condition, .. } if node != condition => {
-                    resets.push(self.number(&self.given((body, condition)))?);
+                    // A tick may look at something in it, and not at the form itself.
+                    let condition = self.held((body, condition)).ok_or(NO_KERNEL)?;
+                    resets.push(self.number(&condition)?);
                 }
                 Role::Branch { pattern, .. } if node != pattern => {
                     let form = self.walk.tree.around(around).expect("it is in a match");
@@ -1331,7 +1343,8 @@ impl<'t> Builder<'_, 't, '_, '_> {
         let (body, node) = context;
         let of = &self.bodies[body];
         let state = of.state.ok_or(NO_KERNEL)?;
-        let is_the_body = matches!(&self.walk.scoped.roles[of.code.start],
+        let is_the_body = !of.is_main
+            && matches!(&self.walk.scoped.roles[of.code.start],
             Role::ForEach { body, .. } if body[0] == node);
         let new = elements.new;
         let walk = self.walk;
@@ -1385,7 +1398,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     Some((mark, (callee, name), None, (callee, k)))
                 })
             };
-            if node == self.bodies[body].code.start {
+            if !self.bodies[body].holds(node) {
                 cells.extend(with_a_body(body));
                 continue;
             }
