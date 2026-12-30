@@ -36,5 +36,7 @@ def type_catch(node, t):
 @form('catch')
 def eval_catch(node, env, run):
     value = tried(evaluate, node.items[1], env, run)
+    if isinstance(value, NoValue) and value.unfinished and HOLES in run.types:    # what stands in the hole will say whether e has a value (FIND-17)
+        raise Missing(value)
     return Case('Err', (error_of(value),)) if isinstance(value, NoValue) else Case('Ok', (value,))
 ```

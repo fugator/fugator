@@ -90,6 +90,14 @@ Ein Wert, der scheitert, fehlt nur an den Stellen, die ihn brauchen ([[FAIL-02]]
 ['hier kann etwas scheitern (raise in Zeile 1); dann bleibt ohne neuen Wert: die Wirkung an p']
 ```
 
+Rechnet der Prüfer eine Stelle, wie für eine Lampe ([[FALLBACK-15]]), gilt am `Key` ein falsch geschriebener Operator wie ein Loch ([[FIND-12]]):
+
+```fuga finding=E-FORM-03@1
+(defop halb [x] -> Float (* 0.5 x))
+(Timeline stueck (Track licht (Key 0:00 (halb 1.0))))
+(DmxOut buehne :universe 1 :in [(nebel Float :at 40 :fallback [(value (track stueck.licht (seconds 0.0)))])])
+```
+
 ## Modell
 
 ```python
@@ -116,5 +124,5 @@ def key_value(key, node, run):
     """What stands at a Key, with the definitions of the program; it hangs on nothing else (LINE-08)."""
     islands = run.island and run.island.islands           # none where main runs alone (TICK-01) or no island computes (STORE-16)
     trees = islands.trees if islands else run.types[('Timeline', named_in(node)[0])][1]
-    return evaluate(key.args[1], defined_env(trees), Run({}, {}, types=run.types, island=run.island, size=run.size))
+    return evaluate(key.args[1], bind_holes(run, defined_env(trees)), Run({}, {}, types=run.types, island=run.island, size=run.size))
 ```

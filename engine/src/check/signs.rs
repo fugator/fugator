@@ -101,8 +101,8 @@ impl<'t> Checker<'t, '_> {
     /// where no argument has such a type.
     pub(super) fn own_call(&mut self, call: &Call) -> Option<Type> {
         let op = op_of(call)?;
-        let is_own =
-            |&(of, _): &(Type, usize)| matches!(self.types.name(of), Some(Name::Defined(_)));
+        // The poses of the library are none, and those that devices deliver are.
+        let is_own = |&(of, _): &(Type, usize)| matches!(self.types.name(of), Some(Name::Defined(of)) if !self.scoped.is_spatial(of));
         if !call.args.iter().any(is_own) {
             return None;
         }

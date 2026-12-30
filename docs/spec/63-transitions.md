@@ -436,11 +436,6 @@ def value_places(b, inside, facts):
     return [node_at(facts, b.place[:-1]).items[1].path] if later is None else later    # of a match or an xfade: the value it matches
 
 
-def names_definition(b, facts):
-    """Is this the name of a defop, a record, a case or a method? Such a name reads nothing."""
-    return b.index is None or text_of(node_at(facts, b.place).items[0]) in ('defenum', 'definterface')
-
-
 def read_by(places, inside, facts):
     """What an expression at these places reads: the places whose values it reads, itself or through names bound in these
     parts, and the uses there of names bound elsewhere."""

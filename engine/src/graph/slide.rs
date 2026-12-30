@@ -8,9 +8,11 @@ use std::ops::{Range, RangeInclusive};
 use super::drawing::Mark;
 use super::put::{New, without};
 use super::score::Score;
+use super::snap::Sight;
 use super::timeline::{Clip, Ease, Goes, Stretch, Timeline, time_of};
 use super::{Graph, Inside, Layout, Point};
 use crate::edit::{Change, Refusal, Splice, module_at};
+use crate::play::Head;
 use crate::read;
 
 /// What one takes hold of in a score, by the number of its track and by its own among those that lie there.
@@ -212,9 +214,11 @@ impl Timeline {
             Part::FadeIn(..) | Part::FadeOut(..) | Part::Track(_) => return None,
             Part::Loop(k) => {
                 let (least, most) = is_beside(k);
+                let own = &self.loops[k];
+                let most = written(most, f64::floor);
                 (
                     least,
-                    written(most, f64::floor) - (self.loops[k].to - self.loops[k].from),
+                    written_from(most, most - (own.to - own.from), f64::floor),
                 )
             }
             Part::LoopBegin(k) => (is_beside(k).0, time.max(self.loops[k].to - step)),
@@ -224,6 +228,31 @@ impl Timeline {
         // Beside what is out of order already it can stay where it stands.
         let least = least.max(0.0).min(time);
         Some(least..=most.max(time))
+    }
+
+    /// The same for a time as it is written, and for how a Clip comes and goes, which takes no longer than that; none where
+    /// there is no time between them.
+    fn room(&self, part: Part, step: f64) -> Option<RangeInclusive<f64>> {
+        if let Part::FadeIn(track, k) | Part::FadeOut(track, k) = part {
+            let clip = self.clip(track, k)?;
+            let until = clip.until.unwrap_or(f64::INFINITY);
+            let most = written_from(until, until - clip.from, f64::floor);
+            return Some(match part {
+                Part::FadeIn(..) => clip.from..=clip.from + most,
+                _ => until - most..=until,
+            });
+        }
+        let reach = self.reach(part, step)?;
+        // A time beside it can be written more exactly than this one will be, and it is not to pass that.
+        let least = written(*reach.start(), f64::ceil);
+        let most = written(*reach.end(), f64::floor);
+        (least <= most).then_some(least..=most)
+    }
+
+    /// The same where a hand needs no steps, as it gets the time of something else.
+    pub(super) fn finest_room(&self, part: Part) -> Option<RangeInclusive<f64>> {
+        let room = self.room(part, STEPS[0])?;
+        Some(exact(*room.start())..=exact(*room.end()))
     }
 
     /// Where a part comes to stand that a hand moves by so many seconds, in whole steps on the scale.
@@ -238,20 +267,15 @@ impl Timeline {
             let is_in = matches!(part, Part::FadeIn(..));
             let sign = if is_in { 1.0 } else { -1.0 };
             let clip = self.clip(track, k)?;
-            let long = clip.until.map_or(f64::INFINITY, |until| until - clip.from);
-            let most = written(long, f64::floor).max(was).max(0.0);
+            let until = clip.until.unwrap_or(f64::INFINITY);
+            let long = written_from(until, until - clip.from, f64::floor);
+            let most = long.max(was).max(0.0);
             let takes = ((was + sign * by) / step).round() * step;
             return Some(time + sign * (takes.clamp(0.0, most) - was));
         }
-        let reach = self.reach(part, step)?;
         let goal = ((time + by) / step).round() * step;
-        // A time beside it can be written more exactly than this one will be, and it is not to pass that.
-        let least = written(*reach.start(), f64::ceil);
-        let most = written(*reach.end(), f64::floor);
-        Some(match least <= most {
-            true => goal.clamp(least, most),
-            false => time,
-        })
+        let room = self.room(part, step);
+        Some(room.map_or(time, |room| goal.clamp(*room.start(), *room.end())))
     }
 
     /// The next way to this Key, behind the last the first; none where no way leads to it, as to the first one of a track, or
@@ -320,22 +344,33 @@ impl Graph {
     }
 
     /// Where a part of an open score comes to stand that a hand has moved on the sheet from one place to another one, where
-    /// it sees nothing that is smaller than `fine`.
+    /// it sees nothing that is smaller than `fine`. It snaps to what stands near it, and to those of these heads that are on
+    /// this score; where there are none, it does not snap at all.
     pub fn slides_to(
         &self,
         layout: &Layout,
         (node, part): (usize, Part),
         way: (Point, Point),
-        fine: f64,
+        (fine, heads): (f64, Option<&[Head]>),
     ) -> Option<Goal> {
         let (_, score, timeline) = self.open_score(layout, node)?;
-        score.goal(timeline, part, way, fine)
+        let snaps = heads.map(|of| self.heads_on(node, of));
+        let snaps = snaps.as_deref();
+        score.goal(timeline, part, way, Sight { fine, snaps })
     }
 
-    /// What two clicks put into an open score at this place of the sheet, with the node that has it.
-    pub fn free_at(&self, layout: &Layout, at: Point, fine: f64) -> Option<(usize, New)> {
+    /// What two clicks put into an open score at this place of the sheet, with the node that has it. It snaps as a part in
+    /// the hand does.
+    pub fn free_at(
+        &self,
+        layout: &Layout,
+        at: Point,
+        (fine, heads): (f64, Option<&[Head]>),
+    ) -> Option<(usize, New)> {
         let (node, (_, score, timeline), at) = self.score_at(layout, at)?;
-        Some((node, score.free_at(timeline, at, fine)?))
+        let snaps = heads.map(|of| self.heads_on(node, of));
+        let snaps = snaps.as_deref();
+        Some((node, score.free_at(timeline, at, Sight { fine, snaps })?))
     }
 
     /// The node in whose open score a click here on the sheet puts a new track.
@@ -350,42 +385,56 @@ impl Graph {
         score.is_on_the_scale(at).then_some(node)
     }
 
-    /// The loop that a hand draws from one place on the scale of this node to another place; none where there is no room.
+    /// The loop that a hand draws from one place on the scale of this node to another place; none where there is no room. Both
+    /// its ends snap as a part in the hand does.
     pub fn spans(
         &self,
         layout: &Layout,
         node: usize,
         (from, to): (Point, Point),
-        fine: f64,
+        (fine, heads): (f64, Option<&[Head]>),
     ) -> Option<Stretch> {
         let (corner, score, timeline) = self.open_score(layout, node)?;
         let there = |at: Point| Point {
             x: at.x - corner.x,
             y: at.y - corner.y,
         };
-        score.spans(timeline, (there(from), there(to)), fine)
+        let snaps = heads.map(|of| self.heads_on(node, of));
+        let snaps = snaps.as_deref();
+        let way = (there(from), there(to));
+        score.spans(timeline, way, Sight { fine, snaps })
     }
 
-    /// How that loop looks while a hand draws it.
-    pub fn span_held(&self, layout: &Layout, node: usize, of: Stretch) -> Vec<Mark> {
-        let Some((corner, score)) = layout.score(node) else {
+    /// How that loop looks while a hand draws it, and with what it begins and ends, these heads among that.
+    pub fn span_held(
+        &self,
+        layout: &Layout,
+        node: usize,
+        of: Stretch,
+        heads: &[Head],
+    ) -> Vec<Mark> {
+        let Some((corner, score, timeline)) = self.open_score(layout, node) else {
             return Vec::new();
         };
-        let marks = score.span_held(of).into_iter();
+        let heads = self.heads_on(node, heads);
+        let marks = score.span_held(timeline, of, &heads).into_iter();
         marks.map(|mark| mark.moved(corner)).collect()
     }
 
-    /// How a part of an open score stands out, where it stands or where a hand holds it.
+    /// How a part of an open score stands out, where it stands or where a hand holds it, and what stands at the same time,
+    /// these heads among that.
     pub fn part_held(
         &self,
         layout: &Layout,
         (node, part): (usize, Part),
         goal: Option<Goal>,
+        heads: &[Head],
     ) -> Vec<Mark> {
+        let heads = self.heads_on(node, heads);
         let marks = |(corner, score, timeline): Open| {
             let marks = match (part, goal.or_else(|| timeline.stands(part))) {
                 (Part::Track(track), _) => score.track_held(track),
-                (_, goal) => score.held(timeline, part, goal?),
+                (_, goal) => score.held(timeline, part, goal?, &heads),
             };
             let marks = marks.into_iter().map(|mark| mark.moved(corner));
             Some(marks.collect())
@@ -577,10 +626,18 @@ pub(super) fn exact(time: f64) -> f64 {
 
 /// The time nearest to this one, on this side of it, that is written as it is.
 pub(super) fn written(time: f64, side: fn(f64) -> f64) -> f64 {
+    written_from(time, time, side)
+}
+
+/// The same for one that lies between two others, of which the later one is this: where both of them are written as they are
+/// it is, too, but it is computed only as exactly as they can be told apart.
+fn written_from(later: f64, time: f64, side: fn(f64) -> f64) -> f64 {
+    if time.is_infinite() {
+        return time;
+    }
     let near = exact(time);
-    let is_it = (near - time).abs() <= 4.0 * f64::EPSILON * time.abs();
-    match is_it || time.is_infinite() {
-        true => time,
+    match (near - time).abs() <= 4.0 * f64::EPSILON * later.abs() {
+        true => near,
         false => side(time * EXACT) / EXACT,
     }
 }

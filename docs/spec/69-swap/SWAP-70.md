@@ -2,14 +2,15 @@
 type: rule
 id: SWAP-70
 title: "Ein Typ, der in ein anderes Modul wandert"
-status: interpretation
-source: "Auslegung von P15 des Pakets „Speichern und Laden“ ([[ADR-0074]]): „Sein Code ist unverändert, solange seine Namen dasselbe meinen“, mit [[SWAP-11]] und [[MOD-04]]"
+status: decided
+decisions:
+  - "[[ADR-0183]]"
 ---
 # SWAP-70 Ein Typ, der in ein anderes Modul wandert
 
 > Wandert ein Record, ein Enum oder ein Interface unverändert in ein anderes Modul, ist es für den Swap dasselbe.
 
-Eine Auslegung. „Wandert ein `defop` unverändert in ein anderes Modul, behält jede Instanz ihre Zellen“, und „Sein Code ist unverändert, solange seine Namen dasselbe meinen“ (Dokument des Pakets, P15; [[ADR-0074]]). Hält eine Zelle des Operators einen Record, der mit ihm wandert, geht das nur, wenn der Record derselbe bleibt ([[SWAP-04]]). Für die Zelle eines `let` in `main` sagt es kein Satz; [[SWAP-11]] verlangt einen verträglichen Typ, und nach [[MOD-04]] sind zwei gleiche Records in zwei Modulen zwei Typen. Hier wandert `Stand` allein, und `k` zählt weiter:
+Satz aus [[ADR-0183]], so wie er bis dahin als Auslegung hier stand. „Wandert ein `defop` unverändert in ein anderes Modul, behält jede Instanz ihre Zellen“, und „Sein Code ist unverändert, solange seine Namen dasselbe meinen“ (Dokument des Pakets, P15; [[ADR-0074]]). Hält eine Zelle des Operators einen Record, der mit ihm wandert, geht das nur, wenn der Record derselbe bleibt ([[SWAP-04]]). Für die Zelle eines `let` in `main` sagte es kein Satz; [[SWAP-11]] verlangt einen verträglichen Typ, und nach [[MOD-04]] sind zwei gleiche Records in zwei Modulen zwei Typen. Hier wandert `Stand` allein, und `k` zählt weiter:
 
 ```fuga clean value=1,2,3,40,50
 (defrecord Stand (n Int))

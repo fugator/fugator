@@ -2,6 +2,7 @@
 //! space of the target, and the rays from the eye through its probes.
 
 use super::angle::double_tangent;
+use super::bound::Sight;
 use super::outline::Along;
 use super::vector::{self, V3};
 
@@ -128,6 +129,8 @@ pub(crate) struct Rays {
     pub(super) height: usize,
     /// Width by height.
     pub(super) aspect: f32,
+    /// What the bounds of tubes need of all that.
+    pub(super) sight: Sight,
     /// For each column of probes its place, and what every ray through it has in common.
     across: Vec<(f32, V3)>,
     /// For each row of probes its place, and what is added there.
@@ -145,6 +148,7 @@ impl Rays {
             width,
             height,
             aspect,
+            sight: Sight::new(&view, [width, height], aspect),
             across,
             down,
         }
@@ -152,6 +156,26 @@ impl Rays {
 
     pub(crate) fn aspect(&self) -> f32 {
         self.aspect
+    }
+
+    /// The bits of all that the view says.
+    pub(crate) fn bits_of_the_view(&self) -> [u32; 15] {
+        let View {
+            eye,
+            forward,
+            right,
+            up,
+            k,
+            near,
+            far,
+        } = self.view;
+        let mut all = [eye, forward, right, up].into_iter().flatten();
+        std::array::from_fn(|n| match n {
+            12 => k.to_bits(),
+            13 => near.to_bits(),
+            14 => far.to_bits(),
+            _ => all.next().expect("twelve come first").to_bits(),
+        })
     }
 
     /// How many texels of the target one unit is wide that lies in a plane from one of these points to the other, where it

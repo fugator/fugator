@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use crate::medium::{Fit, Medium, Placed};
+use crate::named::Named;
 use crate::pan;
 use crate::typeface::Face;
 
@@ -41,11 +42,11 @@ pub trait Media: Debug + Send + Sync {
     /// Opens a camera, or says why that is not possible.
     fn looks(&self, of: &Sight<'_>) -> Result<Box<dyn Camera>, String>;
 
-    /// Opens the instrument for MIDI of this name, or all of them, or says why that is not possible.
-    fn is_played_on(&self, device: Option<&str>) -> Result<Box<dyn Instruments>, String>;
+    /// Opens the instruments for MIDI that this means, or all of them, or says why that is not possible.
+    fn is_played_on(&self, device: Option<&Named>) -> Result<Box<dyn Instruments>, String>;
 
-    /// Opens the device of this name that takes MIDI, or says why that is not possible.
-    fn plays_on(&self, device: &str) -> Result<Box<dyn Synth>, String>;
+    /// Opens the first device that takes MIDI of those that this means, or says why that is not possible.
+    fn plays_on(&self, device: &Named) -> Result<Box<dyn Synth>, String>;
 }
 
 /// A source that is to be read.
@@ -137,8 +138,8 @@ pub const NO_ANSWER: &str = "it does not answer";
 /// An `AudioOut` as the program declares it.
 #[derive(Clone, Copy, Debug)]
 pub struct Output<'o> {
-    /// The name behind `:device`; none for the one that the system takes.
-    pub device: Option<&'o str>,
+    /// What stands behind `:device`; none for the one that the system takes.
+    pub device: Option<&'o Named>,
     /// One or two.
     pub channels: u16,
     /// Samples in a second.
@@ -164,8 +165,8 @@ pub trait Speaker: Send {
 /// An `AudioIn` as the program declares it.
 #[derive(Clone, Copy, Debug)]
 pub struct Input<'i> {
-    /// The name behind `:device`; none for the one that the system takes.
-    pub device: Option<&'i str>,
+    /// What stands behind `:device`; none for the one that the system takes.
+    pub device: Option<&'i Named>,
     /// One or two.
     pub channels: u16,
     /// Samples in a second.
@@ -211,8 +212,8 @@ pub struct Stretch {
 /// A `Camera` as the program declares it.
 #[derive(Clone, Copy, Debug)]
 pub struct Sight<'s> {
-    /// The name behind `:device`; none for the one that the system takes.
-    pub device: Option<&'s str>,
+    /// What stands behind `:device`; none for the one that the system takes.
+    pub device: Option<&'s Named>,
     /// How large its pictures are for the program (DEVICE-35).
     pub size: [u32; 2],
     /// How many pictures it is to deliver in a second, if the program says so.

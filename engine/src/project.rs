@@ -224,26 +224,51 @@ impl Project {
             })
         });
         let splices = splices.collect::<Option<Vec<_>>>()?;
-        let mut project = Project {
-            text: String::new(),
-            files: Vec::new(),
-            ..self.clone()
-        };
-        for (k, of) in self.files().enumerate() {
-            let mut of = of.clone();
-            if k == file {
-                of.text = replaced(&of.text, &splices);
-            }
-            project.has_one_more(of).ok()?;
-        }
-        if self.text.len() > self.written {
-            project = project.performing();
-        }
+        let files = self.files().enumerate().map(|(k, of)| match k == file {
+            true => File {
+                name: of.name.clone(),
+                text: replaced(&of.text, &splices),
+            },
+            false => of.clone(),
+        });
+        let project = self.of(files)?;
         Some(After {
             project,
             file,
             splices,
         })
+    }
+
+    /// The project with these files instead of its own.
+    fn of(&self, files: impl Iterator<Item = File>) -> Option<Project> {
+        let mut project = Project {
+            text: String::new(),
+            files: Vec::new(),
+            ..self.clone()
+        };
+        for file in files {
+            project.has_one_more(file).ok()?;
+        }
+        let performs = self.text.len() > self.written;
+        Some(if performs {
+            project.performing()
+        } else {
+            project
+        })
+    }
+
+    /// The project with other texts in its files, by their names, such as those that somebody types; which files it has stays
+    /// as it is. None where a text can be in no program with others.
+    pub fn with_texts<'t>(&self, text: impl Fn(&str) -> Option<&'t str>) -> Option<Project> {
+        let files = self.files().enumerate().map(|(k, of)| {
+            let file = File {
+                name: of.name.clone(),
+                text: text(&of.name).unwrap_or(&of.text).to_string(),
+            };
+            if k == 0 { Ok(file) } else { one_module(file) }
+        });
+        let files: Result<Vec<File>, String> = files.collect();
+        self.of(files.ok()?.into_iter())
     }
 
     /// The project as it performs. What comes in is read by the last module of a text, behind which it stands in a
