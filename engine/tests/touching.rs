@@ -2,8 +2,10 @@
 //! goes to which a wire leads there, and what becomes of a place whose node is called something else. What a graph looks
 //! like is not stated here: it is held against its own layout, or against what it was before.
 
+use fugator::edit::{Gesture, change};
 use fugator::graph::offers::Spot;
-use fugator::graph::{End, Graph, Layout, Opened, Places, Point, of_text, rename, same};
+use fugator::graph::{End, Graph, Layout, Opened, Places, Point, of_text, same};
+use fugator::read::read;
 
 /// Regions beside one another, and regions in regions.
 const TEXTS: [&str; 3] = [
@@ -123,11 +125,18 @@ fn another_name_leaves_no_place_behind() {
     };
     let to = |graph: &Graph, places: &Places, [old, new]: [&str; 2], text: &str| {
         let node = &graph.nodes[named(graph, old)];
-        let change = rename(text, &node.named_at[0], new).expect("a name");
+        let tree = read(text).expect("a text");
+        let mut binder = tree.nodes().iter();
+        let binder = binder.rposition(|of| of.range() == node.named_at[0]);
+        let gesture = Gesture::Name {
+            node: tree.place(binder.expect("a binder")),
+            name: new.to_string(),
+        };
+        let change = change(text, &gesture).expect("a name");
         let now = of_text(&change.text).expect("a text");
         let same = same(graph, &now, &change);
         let seen = Opened::of(graph, places);
-        let places = places.follow((graph, &seen), &now, &same, None);
+        let places = places.follow((graph, &seen), &now, &same, &[]);
         (now, places, change.text)
     };
     for name in ["ziel", "bild"] {
