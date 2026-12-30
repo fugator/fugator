@@ -407,7 +407,8 @@ go ahead of the rest, on all threads (`src/compute/blocks/queue.rs`).
 
 **Long loops.** A long loop outside a raster the CPU computes from a kernel, too, also where a device computes
 the texels: a `fold`, an `iterate` or an `iterate-until` that can make 16 rounds or more for each lane it is
-computed in is there the kernel of one value for each lane, in 32 lanes at most (`src/compute/long.rs`). A
+computed in is there a kernel for each lane, in 32 lanes at most (`src/compute/long.rs`). It becomes a list of small
+steps that goes over one value, with jumps for its rounds and over what a value does not need (`src/compute/alone.rs`). A
 shorter one goes round by round and node by node, and so does one in more lanes, which the walk computes side
 by side, and one that has no kernel, such as one that keeps a list, a function or a raster from round to round
 or whose delegate makes a list or a time, or one whose rounds make more than four million steps. It is the same
@@ -435,14 +436,50 @@ then after 4 and so on up to 64. The steps they make for elements have a limit o
 the walk still has all of its own if it goes on after them. What the paragraphs before say of the bits, of what no
 element needs and of the engine's stops holds here, too.
 
-**Little beside the arithmetic.** Under few lanes most of the time goes into what lies around a value, not into the
-value. So the walk computes operators over single numbers that lie in one another, such as `(mod (+ n by) 1000)`, in
-one go under up to 64 lanes, with the names and the cells of a `prev` that they read (`src/compute/formula.rs`); where
-a value is no single number, it computes them node by node, with the same bits. A literal it reads from the text once.
-A name, a cell and an argument give their column on without a copy, and nodes under the same lanes share these. What
-an instance computed in serves the next tick as memory (`Frames` in `src/compute/instances.rs`). For the limits a
-tick costs at most what it costs node by node. All that such a formula reads is computed before its first operator:
-where a tick has two reasons to stop, the engine can so name the other one.
+**Samples at once.** An island in the clock of samples computes 48 000 ticks a second, say. So its body becomes a
+kernel, as that of a `for-each` does for one element with state, and a list of small steps made from it goes from
+sample to sample to the end of the block, with all its numbers in one row (`src/compute/samples.rs`). What the cells
+hold comes in at the first sample and goes back to them behind the last, so each block can take the other way than
+the one before. A number that a port gives comes in anew where a message arrives, and what a microphone or a file gives
+for each sample; where a port gives something else, or another file comes in, a kernel is made for it. The walk computes
+the first tick of such an island, a sample that reads an event, one in which a number that is not finite would go to a
+cell that takes none or out of the island, and all samples of a body that has no kernel: one with the time in it, one whose loops make more than four million steps, one that plays a file at a time which it computes (`(audio q t)`), one that reads an output of its own, one with a
+`smooth` or an `(audio q :on e)` or the like in an `every-when`, one with a list of more than 64 elements or of
+something else than numbers, records and lists of these, or one beside voices. Where no kernel can be made, the engine
+tries again after 2 blocks, then after 4 and so on up to 64. What the paragraphs before say of the bits holds here, too.
+
+In such a kernel a list is written out, each element by itself, and so is each body of a `for-each`: each voice has its
+state in the same row (`src/compute/unrolled.rs`). How many elements there are, which of them a `filter` keeps and which
+keys they have is what the numbers say when the kernel is made. The first sample in which it is something else, such as
+one in which a voice comes, goes or changes its place, computes the walk, and then a kernel is made for the elements
+there are now. To make a kernel takes about as long as the walk needs for 16 samples and more, by how large it is. Where
+a kernel ends before that many samples, the walk computes as many before the next one, then twice as many and so on, up
+to eight times as many; so a cloud of grains in which one comes every few samples takes little longer than by the walk.
+
+**A tick at once.** What a tick of `main` or of any other island computes of numbers, `Bool`, records of them and
+lists of at most 64 of these becomes such a list of small steps, too, with the calls, the short loops and the cells in
+it (`src/compute/ahead.rs`). It is made in the second tick, and before the walk begins, each later tick goes over it
+once; the walk then finds the values and goes on with all that is no part of it, such as pictures, long lists, texts
+and effects. What the cells hold stays in the row from tick to tick and goes back to them only when something asks for
+it: a tick by the walk, a swap, what is kept for a restart. What stands ("What stands", below) is part of it only
+where computing it anew takes at most two thousand steps, for all of them together sixteen thousand; the others the
+walk looks at. The row holds for as long as the lists have the same lengths and the ports give values of the same
+kind. Where something is different, the walk computes the tick, and after a few such ticks a new list is made, a long
+one later than a short one. A longer list takes longer to make, all of it in one tick: about ten times as long as a
+tick of the walk. So bodies of elements, which the walk goes through once for all of them, are part of it only as far
+as all that is written out for them, with the operators that they call, stays in bounds of the size of the program, and
+as little is written out in vain; the elements of a list in the elements of another are mostly the walk's. Where a body
+has none, or a number that is not finite would go to a cell, the engine
+tries again later, after more and more ticks. These steps do not count for the limits of a tick; the list has limits
+of its own, also for the rounds of its loops, and what goes beyond them the walk computes. Both ways give the same
+bits, and `Blocks::ahead` in `src/kernel.rs` turns it off, so that the two can be compared. The ticks that a start
+computes once more ("What goes on after a restart") go by the walk alone: to make such a list asks for more than they
+asked for then.
+
+**Little beside the arithmetic.** Under few lanes most of the time of the walk goes into what lies around a value, not into
+the value. A literal it reads from the text once. A name, a cell and an argument give their column on without a copy, and
+nodes under the same lanes share these. What an instance computed in serves the next tick as memory (`Frames` in
+`src/compute/instances.rs`).
 
 **Memory that serves the next tick.** The numbers and bits of a column lie in a `Row` (`src/row.rs`), a column for
 each field of a record. The system gives memory page by page, each of them cleared, and with long lists and
@@ -811,7 +848,8 @@ src/column.rs         columns of values with their masks
 src/row.rs            the numbers and bits of a column, in memory that a later one takes over
 src/compute/          one tick: a column for each expression, the instances of the calls and their
                       cells; and in kernel.rs, held.rs, loops.rs, outside.rs, pooled.rs and same.rs
-                      what computes on the GPU as a kernel
+                      what computes on the GPU as a kernel, in samples.rs what computes a block of samples and in
+                      unrolled.rs the lists there
 src/kernel.rs         a kernel, and what a device has to do that computes one and may keep what comes of it
 src/draw/             drawing as computing with numbers: the camera, triangles, curves, tubes, the probes
                       they cover, how values mix there, and fit-curve; in sheet.rs the same for a device that draws
@@ -970,7 +1008,8 @@ Beside them:
   INCR-21), and `scope/rates.rs` how often what an expression reads may change (INCR-13, INCR-28).
 - `check/types.rs` holds the types, `check/waiting.rs` the checks that wait for a type, `check/swap.rs` the
   types that a swap compares, and `check/result.rs` what the engine takes from all this.
-- `compute/formula.rs` computes operators in one another in one go, and `compute/mod.rs` each by itself.
+- `compute/mod.rs` goes over the nodes, one after the other, and `compute/ahead.rs` computes before that what it can of a
+  tick at once.
 - `check/starts.rs` finds a start value that the text gives as an infinite number (FINITE-19).
 - `compute/instances.rs` holds the instances of the calls and of the steps of a `sequence`, `compute/cells.rs`
   the state between two ticks, `compute/taken.rs` what a cell takes of a value that is not finite, and
@@ -987,8 +1026,11 @@ Beside them:
 - `compute/kernel.rs` builds kernels, with loops and lists in `compute/loops.rs`, what comes from outside in
   `compute/outside.rs`, the elements of a pool and their state in `compute/pooled.rs` and what all texels share
   in `compute/same.rs`, and what orders records and enums in `compute/ordered.rs`; `compute/held.rs` says what a
-  node gives there, `compute/blocks/` computes a kernel on the CPU, `compute/long.rs` long loops with it, and
-  `compute/trace.rs` one step by step, to compare with.
+  node gives there, `compute/blocks/` computes a kernel on the CPU for many values, `compute/alone.rs` for one,
+  `compute/long.rs` long loops with that, and `compute/trace.rs` one step by step, to compare with.
+- `compute/small.rs` is the machine for the small steps of samples, ticks and blocks: `compute/samples.rs` and
+  `compute/ahead.rs` write them down from the kernel of a body, `compute/unrolled.rs` writes its lists out, and
+  `compute/alone.rs` those of a kernel for one value.
 
 Every tick comes through a recording of what came in (`Recording`), beside the clock what a script
 says happens at the Controls, triggers and open inputs, so that a run can be computed again from it
@@ -1016,6 +1058,24 @@ stand that it chose itself. `src/edit/mod.rs` lists the gestures and why one is 
   vector has no name that a wire could take: such a wire is refused.
 - It takes one module at a time, `edit::change_at` that of a text of several in which a place stands. It
   deletes no definition and no declaration, and renames no declaration and no port.
+- `edit::without` takes definitions, islands and declarations out of a program, all at once, where nothing that stays in
+  any of its modules reads a name of them. What only types know, as which `defop` of `+` a call takes, it asks the
+  checker: each call that stays has to take the one that it took (`Named::signs`), and no error may come that was not
+  there. Where an error, a hole or something that the engine does not know could hide that, a word that stays and has such
+  a name is enough to refuse. It refuses a `module`, a `use` and an `instance`, and `Graph::delete` a declaration that is
+  written as a chain, of which nothing says who needs them. The comments in a form go with it, and so do those in the
+  lines directly above, unless the file begins with them.
+- `Graph::delete` takes out several nodes at once (`src/graph/chosen.rs`): the last in the text first, one gesture after
+  the other, and `src/edit/series.rs` makes one change of them.
+- `edit::Clip` holds what one has copied, several nodes of any modules, also definitions and declarations, and writes it
+  into a program, as often as one wants (`src/edit/clip.rs`). The copies read each other as the nodes did, under names
+  that are free there, those of definitions and declarations among them, also of the cases of an enum and of methods. What they read
+  besides goes by its name where one of that name is seen, which can be another node there, else a hole stands there. It
+  does not go in where the checker finds an error by a code that was not there before, as of what can stand only once, nor
+  where the engine would stop at the program then, as at a call of a definition that is not there. A step of a `sequence`
+  is not copied by itself, nor `use`, `module`, `instance` and what a chain declares, and what does something in a step
+  goes into no body outside of a `sequence`, where it would do that in each tick. `Graph::copy`
+  and `Graph::paste` do it with the nodes and regions of a graph; `tests/clip.rs` tries it in the programs of `docs/spec`.
 - `edit::everywhere` gives any name another one in all modules at once: a definition, a declaration, a port, a cue, a
   module. It takes the places from `src/module/links.rs`, and afterwards every word has to lead to where it led and the
   checker to find what it found; else it writes nothing. So it refuses what only types know, as a field that `b.x` reads,
@@ -1025,7 +1085,22 @@ stand that it chose itself. `src/edit/mod.rs` lists the gestures and why one is 
   names. Where the engine does not know all of the program, it says that instead.
 - It does not know types: who puts nodes into a `defop` says those of its parameters and its
   result, and who dissolves one has to look at where its signature made a `Float` of an `Int`,
-  because the copy does not.
+  because the copy does not. `Graph::group` and `Graph::dissolve` do both (`src/graph/grouped.rs`): they ask the
+  checker for the types, write a `(float _)` where an `Int` would come to stand for a `Float`, and refuse what would
+  give the program another value, an error that it did not have, or a reason for the engine to stop: also where a
+  number without a point, such as that of `(let [n 7] (f n))`, is a `Float` only as the signature needs one. Four
+  things they do and say so (`Beside`): `random` gives other numbers, what a tick sends or saves comes in another
+  order (EFFECT-14, EFFECT-15), and in a tick with a number that is not finite, or in which a value is missing, the
+  program can give something else. They do not see what the engine finds only as it computes a tick: that an operator
+  which calls itself comes to the limit of the depth sooner, as a definition is one call more (PURE-59), or stops
+  there, and that the engine stops at a port whose `:init` is of another type. `tests/grouped.rs` groups nodes in the
+  programs of `docs/spec` and dissolves the calls again, and those that they have, and each program has to give the
+  same afterwards.
+- A name goes where what it stands for is the same: for a step of a `sequence` (STEP-05, STEP-37), a later condition
+  of a `cond` (COND-04) and what a `prev` with a `:reset` holds (PREV-15) into a `let` around that, if it keeps a
+  value, reads `(entered?)` or has an effect, or if the `let` around it is one of the same `sequence`, which computes
+  its names once (STEP-22); else into the `let` around all of it. A Control in an `xfade` gets none, as that reads its
+  weights only there (CUE-29, `Refusal::Fades`).
 
 `tests/edit.rs` holds the texts that gestures are to give, 31 of them first written by hand, and
 random gestures one after another.
@@ -1738,6 +1813,18 @@ wires and places as data. Without it the page goes to standard output.
   the state in a bright line with its time, the arrow of the line that was taken bright for a moment, and a line
   over all tracks for each head. A `states` that is closed says its state in its node, and an open one does so where
   no box of its diagram stands for it, as with a goal that is computed.
+- Such a host can also ask what the expressions give (`Host::watches`). Ten times in a second of the show, or less often
+  in a large program, it then gets a short form of each value that the text has (`src/glance.rs`): a number, the fields
+  of a record, the first elements of a list, how large a raster is, or why there is no value. What several calls or
+  elements compute is one entry with how many there are and the smallest and the largest number. Between two looks it
+  notes events, a `Bool` that was true, and what is computed so seldom that the looks do not meet it. Looking changes
+  nothing of what the program gives, to the bit, and keeps no state (`src/compute/glances.rs`). While someone works on
+  the program, a tick that is looked at computes each expression by itself and not several as one formula. What stands
+  is computed once more if no look knows what lies in it: at most 262 144 steps in a tick, nothing that a kernel
+  computes or that has texels, and it counts towards no limit. In a show and an installation nothing is computed for a
+  look, so there one sees less. Where some places of an expression are not known, the entry says that there may be more.
+  Of an island that ticks more than 1000 times in a second nothing is told, nor of what runs on the GPU.
+  `src/graph/values.rs` makes a word beside the output of each node of it, and the lines that say more of one.
 - A word of the library is the same one behind the prefix of its module, `m/Timeline` behind `(use media :as m)`
   (`src/graph/prefixes.rs`): what it is and which wires it has is the same, and only its node is called as the text
   writes it. Where a module of the program has the name of that of the library, or the text gives the name alone to
@@ -1746,7 +1833,8 @@ wires and places as data. Without it the page goes to standard output.
   (PURE-51), and each effect has its number in the order of its definition or island (EFFECT-14). Of an
   operator that is called by a name from a `let` or a parameter it says none of this.
 - It says what a hand can do there, for whoever shows it, such as the window: which end of a wire lies at a point
-  and where one can let go of it (`src/graph/touch.rs`), what of the text that changes (`src/graph/hand.rs`), and
+  and where one can let go of it (`src/graph/touch.rs`), what of the text that changes (`src/graph/hand.rs`), which value or
+  name one can type anew at a point, and where the field for it stands (`src/graph/typed.rs`), and
   which node of the graph after a gesture is which of the one before (`src/graph/same.rs`), so that each stays where
   someone has put it. A wire goes in where its value is seen, in the region where it is computed or one within
   that. It goes in nowhere at the names that a `states`, or a node that stands as its text, reads in several places.

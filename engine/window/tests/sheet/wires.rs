@@ -30,7 +30,7 @@ impl Desk {
         Desk::of(file, &[])
     }
 
-    fn of(file: PathBuf, others: &[PathBuf]) -> Desk {
+    pub fn of(file: PathBuf, others: &[PathBuf]) -> Desk {
         Desk::with_shelves(file, others, &[])
     }
 
@@ -93,7 +93,7 @@ impl Desk {
     }
 
     /// A place where nothing lies.
-    fn beside(&self) -> Pos2 {
+    pub fn beside(&self) -> Pos2 {
         self.table.sheet.place().unwrap().left_bottom() + Vec2::new(12.0, -12.0)
     }
 

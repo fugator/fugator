@@ -1,7 +1,7 @@
 //! Long loops outside a GPU body (`64-collections`): a `fold`, an `iterate` or an `iterate-until` that makes
 //! many rounds in few lanes. The walk makes a column for each node in each round, and most of its time goes
-//! there. So the CPU computes such a loop as the kernel of one value for each lane, in blocks of one
-//! ([`super::blocks`]), if its delegate has a kernel. Where that is not so, or it does not come to a value,
+//! there. So the CPU computes such a loop as a kernel for each lane, whose steps make a list
+//! ([`super::alone`]), if its delegate has a kernel. Where that is not so, or it does not come to a value,
 //! the walk makes the rounds and says why the engine stops, if it does.
 
 use super::cells::Key;
@@ -9,7 +9,7 @@ use super::collections::Loop;
 use super::kernel::Built;
 use super::raster::InBlocks;
 use super::{Task, Walk};
-use crate::column::{Column, Data, Extent, Piece};
+use crate::column::{Column, Data, Piece};
 
 /// How many parts of the program the making of the kernels of a loop looks at for each round at most: it goes
 /// through all of a delegate, also what no round needs.
@@ -19,7 +19,7 @@ const FOR_A_ROUND: usize = 8;
 /// only keep it from never ending.
 const MOST_ROUNDS: usize = 128;
 
-/// How many steps of the blocks the walk counts for each of these parts, as it takes that long to look at one.
+/// How many of the steps of the blocks the walk counts for each of these parts, as it takes that long to look at one.
 const FOR_A_PART: u64 = 1 << 11;
 
 /// For how many parts a kernel counts beside those that its making looks at.
@@ -69,7 +69,6 @@ impl Walk<'_, '_, '_> {
         {
             return None;
         }
-        let one = Extent::of(&[1, 1]);
         // Whether it may take longer than the walk.
         let at_any_price = blocks.for_a_part == 0;
         let mut long = match begun {
@@ -113,7 +112,7 @@ impl Walk<'_, '_, '_> {
                     return None;
                 }
             };
-            match self.texels_in_blocks(&kernel, one, at_any_price) {
+            match self.alone(&kernel, at_any_price) {
                 InBlocks::Computed(value) => long.values[lane] = Some(value),
                 InBlocks::Needs(tasks) => long.needs.extend(tasks),
                 InBlocks::Never => return None,

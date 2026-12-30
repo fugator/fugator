@@ -1,0 +1,8 @@
+;; Loops outside a GPU body that every tick computes: 20 000 rounds in all.
+(let [n (+ (prev n 0) 1)
+      start (fract (* (float n) 0.317))
+      swing (iterate (vec2 start 1.0) 5000 (fn [v i] (vec2 (+ v.x (* 0.01 v.y)) (- v.y (* 0.01 v.x)))))
+      steps (fold n (range 5000) (fn [so-far i] (mod (+ (* so-far 5) i) 1001)))
+      grows (iterate-until (+ start 1.0) (fn [x i] (* x 1.0001)) (fn [x] (> x 100.0)) :max 5000)
+      waves (sum (for-each [k (range 5000)] (* start (float (mod k 7)))))]
+  [swing.x (float steps) grows waves])

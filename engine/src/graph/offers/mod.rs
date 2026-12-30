@@ -388,7 +388,7 @@ impl Graph {
 
     /// The bytes of an expression whose body is that of a region; none where it has none of its own, as an `if` beside its
     /// branches or a call beside the `fn` in it.
-    fn inside(&self, region: usize) -> Option<Range<usize>> {
+    pub(in crate::graph) fn inside(&self, region: usize) -> Option<Range<usize>> {
         let of = &self.nodes[region];
         use Kind::{Branch, Card, Definition, Divider, Function, Island, Main};
         // In an expression without a result only what gives no value stands in a body.
