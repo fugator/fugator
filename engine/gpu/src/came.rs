@@ -58,7 +58,9 @@ pub(crate) fn brought(
         .packed()
         .map(|picture| blocks::unpacked(card, picture))
     {
-        Some(Ok(words)) => Ok([0, 1].map(|n| Some(two_in(card, &words, n, channel.len())))),
+        Some(Ok(words)) => {
+            Ok([0, 1].map(|n| Some(two_in(card, &words, n, channel.len(), there[n].as_ref()))))
+        }
         // Then the CPU unpacks it.
         None | Some(Err(Error::TooLarge)) => match together(card, channel, read, &there) {
             // Then each two come alone.
@@ -79,10 +81,20 @@ pub(crate) fn brought(
     Ok(two)
 }
 
-/// The two of these numbers in the words of a picture.
-fn two_in(card: &Arc<Card>, words: &Rc<Words>, number: usize, len: usize) -> Two {
-    Lay::HALVES.map(|lay| {
-        let of = OnTheCard::new(card, words, number * len, len, (Kind::Float, lay));
+/// The two of these numbers in the words of a picture. Of those that came before stays what the card has made of them.
+fn two_in(
+    card: &Arc<Card>,
+    words: &Rc<Words>,
+    number: usize,
+    len: usize,
+    before: Option<&Two>,
+) -> Two {
+    [0, 1].map(|k| {
+        let lies = (Kind::Float, Lay::HALVES[k]);
+        let of = OnTheCard::new(card, words, number * len, len, lies);
+        if let Some(whole) = before.and_then(|two| two[k].whole.get()) {
+            let _ = of.whole.set(Rc::clone(whole));
+        }
         Rc::new(of)
     })
 }
@@ -132,7 +144,7 @@ fn together(
         read[n].then(|| {
             place += 1;
             let first = place - 1;
-            two_in(card, &words, first, len)
+            two_in(card, &words, first, len, there[n].as_ref())
         })
     }))
 }

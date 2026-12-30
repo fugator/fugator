@@ -157,29 +157,41 @@ fn a_colour_is_the_same_wherever_it_lies() {
         "(texel s p.px)".to_string(),
         "(let [q (texel s p.px)] (+ q.r q.a))".to_string(),
     ];
-    let rasters = "t (+ (prev t 0) 1) h (float t)
-        c (generate (rel 1.0) (fn [p] (rgba (/ 1.0 (- (float p.px.x) h)) (* h p.uv.x -0.3) (- p.uv.y (* 0.1 h)) (* 0.00001 p.uv.x))))
-        d (+ (prev d c) (* 0.25 c))
+    // One of the four is not finite for some texels, another one in each program.
+    let channels = [
+        "(/ 1.0 (- (float p.px.x) h))",
+        "(* h p.uv.x -0.3)",
+        "(- p.uv.y (* 0.1 h))",
+        "(* 0.00001 p.uv.x)",
+    ];
+    let rasters = "d (+ (prev d c) (* 0.25 c))
         e (fill (rel 1.0) (rgba 0.1 0.2 h 0.7))
         s (+ (* 0.5 (prev s e)) c)
         r (generate (rel 1.0) (fn [p] (L :of (texel d p.px) :at p.uv :n p.px.x)))
         all [c d e] some [c.r c.g d.b]";
-    let program = |body: &String| {
-        let begins = "(defrecord L (of Color) (at Vec2) (n Int))";
-        format!("{begins}\n(let [{rasters}] (generate (rel 1.0) (fn [p] {body})))")
+    let program = |(turn, body): (usize, &String)| {
+        let [r, g, b, a] = [0, 1, 2, 3].map(|k| channels[(k + turn) % 4]);
+        format!(
+            "(defrecord L (of Color) (at Vec2) (n Int))
+             (let [t (+ (prev t 0) 1) h (float t) c (generate (rel 1.0) (fn [p] (rgba {r} {g} {b} {a}))) {rasters}]
+               (generate (rel 1.0) (fn [p] {body})))"
+        )
     };
+    let programs: Vec<String> = bodies.iter().enumerate().map(program).collect();
+    let cells = bodies.iter().rev().take(2);
+    let cells = cells.flat_map(|body| (0..4).map(move |turn| (turn, body)));
+    let programs = [programs, cells.map(program).collect()].concat();
     for gpu in gpus() {
         let mut compared = Compared::on(gpu);
-        for text in bodies.iter().map(program) {
-            let (program, recording) = (rasters::program(&text), Recording::ticks(6));
+        for text in &programs {
+            let (program, recording) = (rasters::program(text), Recording::ticks(6));
             assert_the_same(&program, &recording, &mut compared);
         }
         assert!(compared.not_finite > 0, "{}", compared.counted());
     }
     for mut gpu in gpus().into_iter().filter(is_exact) {
-        for body in &bodies {
-            let text = program(body);
-            let (program, recording) = (rasters::program(&text), Recording::ticks(6));
+        for text in &programs {
+            let (program, recording) = (rasters::program(text), Recording::ticks(6));
             let with = run_on(&program, &recording, &mut gpu);
             let without = run(&program, &recording);
             assert!(matches!(with, Outcome::Values { .. }), "{text}: {with:?}");

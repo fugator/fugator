@@ -130,7 +130,8 @@ A colour takes 8 bytes for each texel, in a raster as in the field of a record: 
 opacities. Which rasters of a kernel are the channels of one colour its engine says (`Kernel::colors`), so a shader finds both
 numbers with one look into its buffer, and the CPU sends and gets two in a word, too. A channel that a kernel reads as a
 raster of its own, such as `c.g`, is an ordinary raster of `Float` there: the card makes words of it once, for all kernels
-that read it so (`src/brought.rs`). Everything else has a word for each number.
+that read it so, and keeps them as long as the colour, 4 more bytes for each texel (`src/brought.rs`). A body that reads
+`(texel c p.px)` and takes `.g` of that needs none of this. Everything else has a word for each number.
 
 A picture of a file, a film or a camera goes up as it came, in the two bytes of binary16 for a number, and only those of
 its channels that a pass reads, red with green and blue with opacity. It goes up once, however many passes read it, in
@@ -165,7 +166,7 @@ pictures of 640 x 360 took 35 and takes 26. No card was measured.
 A picture of a film in HAP goes up in the blocks of four by four texels in which it stands in its file, all four channels at
 once: 1 to 3 MB for one of 1920 × 1080 texels. A shader finds in them the bits that the CPU would find, and lays them on the
 raster in the same steps. It takes no compressed texture for that, as each card has its own way to round between the colours
-of a block. On the card it takes 8 bytes for each texel of the raster, also where the program reads one channel alone. The
+of a block. On the card it takes 8 bytes for each texel of the raster, also where the program reads only one of its channels. The
 CPU still does it where it reads the texels itself, where the film is turned by its file, where a texel of the raster shows
 more than 4096 of the picture, where more than two textures make a picture, and where the blocks or the four channels find no
 room in one buffer.

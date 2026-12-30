@@ -378,6 +378,11 @@ fn compute(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) gr
                 "(vec3 p.uv.x 0.25 p.uv.y)".to_string(),
                 vec![(Whole, 0), (Whole, 1), (Whole, 2)],
             ),
+            // The same one twice.
+            (
+                format!("(let [c {color}] (E :a c :b c))"),
+                (0..4).flat_map(|k| [(Low, k), (High, k)]).collect(),
+            ),
             (
                 format!("(D :at p.uv :of {color} :n p.px.x)"),
                 vec![
@@ -395,7 +400,7 @@ fn compute(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) gr
             for (body, due) in &bodies {
                 let gpu = Gpu::all().remove(at).unwrap();
                 let text = format!(
-                    "(defrecord D (at Vec2) (of Color) (n Int))\n(generate (rel 1.0) (fn [p] {body}))"
+                    "(defrecord D (at Vec2) (of Color) (n Int)) (defrecord E (a Color) (b Color))\n(generate (rel 1.0) (fn [p] {body}))"
                 );
                 let (texels, card) = there(gpu, &text);
                 let lie = texels.iter().map(on_the_card);

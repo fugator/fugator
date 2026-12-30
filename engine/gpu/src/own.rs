@@ -248,10 +248,11 @@ pub(crate) fn laid_out<'r>(
             begins[part] = Some(first);
         }
     }
-    // The shader looks for both of a pair where the first one begins, also where it reads only the other one.
-    for pair in own.pairs.all() {
-        let [first, second] = pair.map(|raster| begins[raster]);
-        begins[pair[0]] = first.or(second);
+    // The shader looks for both of a pair where the first one begins, also where it reads only the other one. The one that it
+    // does not read lies there, too, and does not have to come.
+    for &[first, second] in own.pairs.all() {
+        begins[first] = begins[first].or(begins[second]);
+        begins[second] = begins[first];
     }
     let mut end = place + words.len() + IN_THE_TABLE * rasters.len();
     for ((raster, begins), of) in rasters.iter().zip(begins).zip(lies) {

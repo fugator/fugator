@@ -65,12 +65,12 @@ impl Picture for Parts {
     }
 }
 
-/// Texels of which a buffer of the software of Mesa holds all of one channel and not all of four.
+/// Texels of which a buffer of the software of Mesa holds two channels, which share their words, and not all of four.
 struct Many;
 
 impl Picture for Many {
     fn size(&self) -> [u32; 2] {
-        [4099, 2161]
+        [5003, 4001]
     }
 
     fn row(&self, y: u32, texels: &mut [[f32; 4]]) {
@@ -264,20 +264,18 @@ fn a_picture_goes_up_as_it_came_and_once() {
     }
 }
 
-/// RASTER-50, GPU-09: the channels of a picture that no buffer holds together go up each for itself.
+/// RASTER-50, GPU-09: the channels of a picture that no buffer holds together go up two by two, also where a kernel reads all
+/// of them.
 #[test]
 fn a_large_picture_goes_up_too() {
     let photo = Medium::image(Many.size(), Arc::new(Shows(|_| Box::new(Many))));
-    let channel = |of: &str| format!("(texel c.{of} (ivec2 (* 9 p.px.x) (* 8 p.px.y)))");
-    let sum = ["r", "g", "b", "a"].map(channel).join(" ");
-    let text = format!(
-        "(Image x :file \"a.png\" :size :original)
-         (let [c (texture x)] (generate (pixels 450 270) (fn [p] (+ {sum}))))"
-    );
-    let without = played(&text, Some(photo.clone()), None);
+    let text = "(Image x :file \"a.png\" :size :original)
+         (let [c (texture x) d (texture x)] (generate (pixels 500 400) (fn [p]
+           (let [at (* 10 p.px) q (texel c at) r (texel d at)] (rgba q.g r.a r.b q.r)))))";
+    let without = played(text, Some(photo.clone()), None);
     for mut gpu in gpus() {
         let begun = gpu.travelled();
-        let with = played(&text, Some(photo.clone()), Some(&mut gpu));
+        let with = played(text, Some(photo.clone()), Some(&mut gpu));
         assert!(with == without, "{text}");
         let up = gpu.travelled().up - begun.up;
         let [width, height] = Many.size().map(u64::from);
