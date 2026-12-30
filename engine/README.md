@@ -1192,6 +1192,14 @@ A version that cannot take the place of the one that plays changes nothing of th
 - Where a `use` names a module that no file is, the errors of such a file are reported in the place of
   the missing module: of one that cannot be read and writes `module` before that name, or else of one
   whose first module is that one.
+- A module that neither the files named nor the library have can lie in one of two folders, which every program finds:
+  `my-nodes` for one's own, and behind it `nodes` for those that come with Fugator. They lie beside the program
+  `fugator` or `fugator-window` itself, or beside its folder where only there is one of them. The nearest file counts,
+  so a module of the same name in the folder of the show hides the one in `my-nodes`, and that hides the one in `nodes`,
+  also while it is broken: then its errors are reported, and no other module comes instead. A file there that no `use`
+  reaches stops no program, whatever is in it. When one of them is saved, a program that plays goes on as the new version,
+  as with its other files. Where a file of the program is gone or empty, as while it is saved, the version that plays goes
+  on for a second, before another module of its name may come instead.
 - `--size` is the size of reference of `main` (RASTER-16). Without it a program is computed as one of
   which nobody names a size.
 - The picture of a tick is what the output shows to which the program gives one with `output`, `main` or one
@@ -1795,7 +1803,8 @@ output, and call the same things by the same names.
 - A `program` is the text itself. A `file` and the `others` are named in the folder that the command was
   given, and so is the new file of a `record`; what lies outside of it, also behind a link, is neither
   read nor written. That is asked each time before a file is opened, also for a film or a sound that plays.
-  Without a folder there are no files.
+  Without a folder there are no files. Only the modules that every program finds, in `my-nodes` and `nodes` beside
+  Fugator, are read for a `use` wherever they lie: who put them there means them for every program.
 - `run` computes up to 600 ticks, and after twenty seconds it begins no other one of `main`: the answer
   then has those that are done, and `stops` says that the time was over. A `size` has up to 4 194 304
   texels, as 2048x2048 has, and a picture with more of them is not given.
