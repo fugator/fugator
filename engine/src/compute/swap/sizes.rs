@@ -3,6 +3,7 @@
 //! these are, and whether one of them loses something: a smaller one is a loss, if it is held for the logic (SWAP-59),
 //! and so is one that begins anew with `:resize :reset`.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
@@ -240,7 +241,7 @@ impl<'v> Swap<'v, '_> {
                 lane: of.lane,
                 raster: of.raster.identity(),
                 sizes: Rc::clone(sizes),
-                anew: None,
+                anew: RefCell::default(),
             };
             self.to.unread.entry(at).or_default().push(unread);
         }

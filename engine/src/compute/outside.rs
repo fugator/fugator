@@ -61,7 +61,7 @@ pub(super) enum Type<'t> {
 type Payload<'t> = (usize, Vec<Data>, &'t [Declared]);
 
 impl<'t> Type<'t> {
-    fn one_of(these: &'t [Declared], k: usize) -> Type<'t> {
+    pub(super) fn one_of(these: &'t [Declared], k: usize) -> Type<'t> {
         these.get(k).map_or(Type::Unknown, Type::Of)
     }
 
@@ -576,7 +576,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
     }
 
     /// The types of the fields of a record or a pair of this type.
-    fn types_of_fields(&self, of: Type<'t>) -> &'t [Declared] {
+    pub(super) fn types_of_fields(&self, of: Type<'t>) -> &'t [Declared] {
         match of {
             Type::Of(&Declared::Named(of)) => match &self.walk.scoped.types[of].parts {
                 Parts::Record(fields) => fields,

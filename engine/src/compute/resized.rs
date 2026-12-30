@@ -3,20 +3,25 @@
 //! `:resize` names it (RASTER-71, RASTER-72). An operator with state that goes on from such a raster goes on in the size
 //! of what it is given. What a tick of the new version computes keeps its size.
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use super::Walk;
 use super::blocks::middle;
 use super::cells::Key;
+use super::held::{Held, What};
 use super::instances::Lanes;
-use super::kernel::fields_of;
+use super::kernel::{Builder, NO_KERNEL, fields_of};
 use super::lifted::one_of;
+use super::outside::Type;
 use super::raster::AT_ONCE;
 use super::reading::{Corner, each_float, filtered};
 use super::stateful::delayed;
 use super::swap::{GPU_STATE, Lasting};
 use super::taken::{as_the_first, lies_never};
 use crate::column::{Column, Data, Extent, Identity, Lists, Piece, Raster};
+use crate::kernel::Step;
+use crate::op::Op;
 use crate::reading::{Edge, between, texel, under};
 use crate::scope::{Role, Target};
 use crate::stateful::Stateful;
@@ -30,7 +35,7 @@ pub(super) struct Unread {
     pub(super) raster: Identity,
     pub(super) sizes: Rc<Sizes>,
     /// What it became when it was read last, in this size: it stays in its cell as long as nothing takes its place.
-    pub(super) anew: Option<(Extent, How, Raster)>,
+    pub(super) anew: RefCell<Option<(Extent, How, Raster)>>,
 }
 
 /// The sizes that the start values had for a raster when it came into its cell.
@@ -199,17 +204,36 @@ impl Walk<'_, '_, '_> {
         else {
             return false;
         };
-        let (_, lying) = self.cells.values[&at].data.way_behind(fields_of(path));
-        let mut waiting = self.cells.waiting((at, there), path);
-        let before = waiting.find(|of| of.lies_in((lying, there)));
-        let before = before.and_then(|of| of.sizes.one);
-        match (lying, &start.data) {
-            (Data::Raster(held), Data::Raster(start)) => {
-                let size = start[lane].size;
-                held[there].size != size && before != Some(size)
-            }
+        match &start.data {
+            Data::Raster(start) => self.gets_another_size((at, there), path, start[lane].size),
             _ => false,
         }
+    }
+
+    /// Whether the raster that waits there is read in another size than its own, where the start value has this one.
+    fn gets_another_size(&self, (at, lane): (Key, usize), path: &str, size: Extent) -> bool {
+        let (_, lying) = self.cells.values[&at].data.way_behind(fields_of(path));
+        let first = self.waiting_first((at, lane), path, (lying, lane));
+        let before = first.and_then(|of| of.sizes.one);
+        matches!(lying, Data::Raster(held) if held[lane].size != size) && before != Some(size)
+    }
+
+    /// What is known of the raster that lies there and has waited since a swap.
+    fn waiting_first<'c>(
+        &'c self,
+        of: (Key, usize),
+        path: &'c str,
+        lying: (&Data, usize),
+    ) -> Option<&'c Unread> {
+        let mut waiting = self.cells.waiting(of, path);
+        waiting.find(|of| of.lies_in(lying))
+    }
+
+    /// What the text says behind the `:resize` of a `prev`, where that is no expression.
+    fn written(&self, prev: usize) -> How {
+        let how = self.scoped.resizes.get(&prev);
+        let written = how.and_then(|&how| self.keyword_at(how));
+        written.map_or(How::Filtered, How::of)
     }
 
     fn keyword_at(&self, node: usize) -> Option<&str> {
@@ -235,12 +259,7 @@ impl Walk<'_, '_, '_> {
         let words = self
             .resize_of(prev)
             .and_then(|how| Some(self.column((instance, how))?.data.clone()));
-        let written = self
-            .scoped
-            .resizes
-            .get(&prev)
-            .and_then(|&how| self.keyword_at(how));
-        let written = written.map_or(How::Filtered, How::of);
+        let written = self.written(prev);
         let whole = Rc::clone(&self.cells.values[at]);
         let (_, lying) = whole.data.way_behind(fields_of(path));
         let mut others = vec![None; active.len()];
@@ -363,19 +382,17 @@ impl Walk<'_, '_, '_> {
     /// What is read of this value of a cell instead; none where it is read as it is. A field path that leads into the texels
     /// of a raster gives a part of the one that lies in the cell.
     fn after_a_swap(
-        &mut self,
+        &self,
         (at, lane): (Key, usize),
         path: &str,
         (held, k): (&Data, usize),
         lying: (&Data, usize),
         begun: Begun<'_>,
     ) -> Result<Option<Data>, &'static str> {
-        let mut waiting = self.cells.waiting((at, lane), path);
-        let Some(first) = waiting.find(|of| of.lies_in(lying)) else {
+        let Some(first) = self.waiting_first((at, lane), path, lying) else {
             return Ok(None);
         };
-        let (before, kept) = (first.sizes.one, first.anew.clone());
-        drop(waiting);
+        let before = first.sizes.one;
         if is_listed(begun.value, begun.lane) {
             return Err(GPU_STATE);
         }
@@ -390,15 +407,7 @@ impl Walk<'_, '_, '_> {
                 } else if begun.how == How::Reset {
                     start.clone()
                 } else {
-                    let (size, how) = (start.size, begun.how);
-                    match kept {
-                        Some((of, by, anew)) if (of, by) == (size, how) => anew.as_another(),
-                        _ => {
-                            let anew = self.converted(&held, size, how)?;
-                            self.keeps((at, lane), path, lying, (size, how, anew.clone()));
-                            anew
-                        }
-                    }
+                    self.in_its_new_size(first, &held, (start.size, begun.how))?
                 };
                 Ok(Some(Data::Raster(vec![read])))
             }
@@ -416,33 +425,192 @@ impl Walk<'_, '_, '_> {
         }
     }
 
-    /// Keeps what a raster that waits in this lane became, for as long as it waits there.
-    fn keeps(
-        &mut self,
-        (at, lane): (Key, usize),
-        path: &str,
-        lying: (&Data, usize),
-        anew: (Extent, How, Raster),
-    ) {
-        let mut all = self.cells.unread.get_mut(&at).into_iter().flatten();
-        let is_it = |of: &&mut Unread| of.lane == lane && *of.fields == *path && of.lies_in(lying);
-        if let Some(of) = all.find(is_it) {
-            of.anew = Some(anew);
+    /// This raster, which waits so, in this size. It stays for as long as it waits.
+    fn in_its_new_size(
+        &self,
+        waiting: &Unread,
+        held: &Raster,
+        (size, how): (Extent, How),
+    ) -> Result<Raster, &'static str> {
+        if let Some((of, by, anew)) = &*waiting.anew.borrow()
+            && (*of, *by) == (size, how)
+        {
+            return Ok(anew.as_another());
         }
+        let anew = self.converted(held, size, how)?;
+        *waiting.anew.borrow_mut() = Some((size, how, anew.clone()));
+        Ok(anew)
     }
 
     /// The raster in this size.
-    fn converted(
-        &mut self,
-        raster: &Raster,
-        size: Extent,
-        how: How,
-    ) -> Result<Raster, &'static str> {
+    fn converted(&self, raster: &Raster, size: Extent, how: How) -> Result<Raster, &'static str> {
         self.count(size)?;
         let old = raster.texels();
         old.bring()?;
         self.more_texels(old.size(), size.texels() as usize)?;
         Ok(in_a_cell(raster, size, how))
+    }
+}
+
+/// A place of a cell that stands outside a delegate: its instance and node, the lane, and the field path behind which it
+/// is read.
+pub(super) type Place<'t> = (usize, usize, usize, &'t str);
+
+impl<'t> Builder<'_, 't, '_, '_> {
+    /// Whether a `prev` with this start value converts the raster that waits there: then it asks what stands behind its
+    /// `:resize`.
+    pub(super) fn converts(&self, at: Place<'t>, start: &Held) -> bool {
+        match &start.what {
+            What::Raster(image) => {
+                let (instance, name, lane, path) = at;
+                let size = self.image_of(*image).raster.size;
+                self.walk
+                    .gets_another_size(((instance, name), lane), path, size)
+            }
+            What::Either(_, two) => two.iter().any(|start| self.converts(at, start)),
+            _ => false,
+        }
+    }
+
+    /// What this `prev` reads there, where a raster has waited since a swap. What stands behind its `:resize` is there
+    /// where it asks for it.
+    pub(super) fn reads_after_a_swap(
+        &mut self,
+        prev: usize,
+        at: Place<'t>,
+        of: Type<'t>,
+        (begun, how): (&Held, Option<&Held>),
+    ) -> Result<Held, &'static str> {
+        let (instance, name, lane, path) = at;
+        let place = (instance, name);
+        let size = match &begun.what {
+            What::Unknown => return Ok(What::Unknown.into()),
+            What::Either(step, two) => {
+                let mut read = |k: usize| self.reads_after_a_swap(prev, at, of, (&two[k], how));
+                let two = [read(0)?, read(1)?];
+                return self.either(*step, &two[0], &two[1]);
+            }
+            What::Raster(image) => Some(self.image_of(*image).raster.size),
+            _ => None,
+        };
+        let cell = self.cell(instance, name, lane).expect("one waits there");
+        let (_, lying) = cell.data.way_behind(fields_of(path));
+        let walk = self.walk;
+        let first = walk.waiting_first((place, lane), path, (lying, lane));
+        let first = first.expect("one waits there");
+        let (data, there) = walk.in_a_lane(&cell.data, lane, path)?;
+        if self.may_list_one(begun, of) {
+            return Err(NO_KERNEL);
+        }
+        let held = match (&*data, size) {
+            (Data::Raster(held), Some(size)) => match first.sizes.one {
+                _ if !self.converts(at, begun) => None,
+                None => return Err(GPU_STATE),
+                Some(_) => Some((&held[there], size)),
+            },
+            (Data::Raster(_), None) => return Err(NO_KERNEL),
+            (Data::List(_), _) => None,
+            (held, _) if !self.is_as_large((held, there), begun)? => return Err(GPU_STATE),
+            _ => None,
+        };
+        let Some((held, size)) = held else {
+            let waits = self.starts(place, lane, path)?;
+            let held = self.in_the_cell(at, of)?.expect("one waits there");
+            return match waits {
+                true => self.filled(&held, begun),
+                false => Ok(held),
+            };
+        };
+        let written = walk.written(prev);
+        let Some(how) = how else {
+            return match written {
+                How::Reset => self.as_the_guard_has_it(begun),
+                how => self.converted(at, of, (first, held), (size, how), begun),
+            };
+        };
+        let word = match (&how.what, how.step) {
+            (What::Unknown, _) => return Ok(What::Unknown.into()),
+            (What::Keyword, Some(word)) => word,
+            _ => return Err(NO_KERNEL),
+        };
+        let reset = Data::Keyword(vec![":reset".into()]);
+        let (_, reset) = self.scalar(&reset, 0).expect("a keyword has a number");
+        let reset = self.push(Step::Literal(reset))?;
+        let is_reset = self.push(Step::Call(Op::Equal, vec![word, reset]))?;
+        let start = self.as_the_guard_has_it(begun)?;
+        let nearest = self.converted(at, of, (first, held), (size, How::Nearest), begun)?;
+        self.either(is_reset, &start, &nearest)
+    }
+
+    /// This raster out of a cell in the size of its start value.
+    fn converted(
+        &mut self,
+        at @ (instance, name, ..): Place<'t>,
+        of: Type<'t>,
+        (waiting, held): (&Unread, &Raster),
+        anew: (Extent, How),
+        start: &Held,
+    ) -> Result<Held, &'static str> {
+        let known = self.anew.iter().find(|of| (of.0, of.1) == (at, anew));
+        let (held, waits) = match known {
+            Some((_, _, held, waits)) => (held.clone(), *waits),
+            None => {
+                let raster = self.walk.in_its_new_size(waiting, held, anew)?;
+                let data = self.walk.anew(Data::Raster(vec![raster]));
+                let waits = self.waits((instance, name), &data)?;
+                // It is there for every round that reads it later.
+                let round = std::mem::take(&mut self.round);
+                let held = self.held_outside(&data, 0, of)?;
+                self.round = round;
+                self.anew.push((at, anew, held.clone(), waits));
+                (held, waits)
+            }
+        };
+        match waits {
+            true => self.filled(&held, start),
+            false => Ok(held),
+        }
+    }
+
+    /// Whether a raster may stand in this value where no field names it, as in a list.
+    fn may_list_one(&self, held: &Held, of: Type<'t>) -> bool {
+        match &held.what {
+            What::Record(record) => {
+                let types = self.types_of_fields(of);
+                let mut fields = record.fields.iter().enumerate();
+                fields.any(|(k, field)| self.may_list_one(field, Type::one_of(types, k)))
+            }
+            What::Either(_, two) => two.iter().any(|held| self.may_list_one(held, of)),
+            What::List(_) | What::Case(_) | What::OneOf(..) | What::Other => match of {
+                Type::Of(of) => of.can_hold_a_raster(&self.walk.scoped.types),
+                Type::Vector(_) | Type::Vectors(_) => false,
+                Type::Unknown => true,
+            },
+            _ => false,
+        }
+    }
+
+    /// Whether the rasters that the fields of these two name have the same sizes.
+    fn is_as_large(&self, held: (&Data, usize), begun: &Held) -> Result<bool, &'static str> {
+        let (data, lane) = held;
+        Ok(match (data, &begun.what) {
+            (_, What::Either(_, two)) => {
+                self.is_as_large(held, &two[0])? && self.is_as_large(held, &two[1])?
+            }
+            (Data::Raster(held), What::Raster(image)) => {
+                held[lane].size == self.image_of(*image).raster.size
+            }
+            (Data::Record(_), What::Record(of)) => {
+                for (field, begun) in data.fields().iter().zip(&of.fields) {
+                    if !self.is_as_large((field, lane), begun)? {
+                        return Ok(false);
+                    }
+                }
+                true
+            }
+            (Data::Raster(_), _) => return Err(NO_KERNEL),
+            _ => true,
+        })
     }
 }
 
