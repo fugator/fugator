@@ -10,7 +10,7 @@ use super::guide::{NONE, What, Where};
 use super::hints::{Into, Start};
 use super::pools::{Cell, In};
 use super::{Key, NEW, NO_CALL, OLD, Pair, Side, Swap, Whose, active, guide};
-use crate::column::{Column, Data};
+use crate::column::{Column, Counts, Data};
 use crate::compute::cells::Cells as State;
 use crate::compute::instances::TOP;
 use crate::part::HINTS;
@@ -110,7 +110,7 @@ fn are_same(columns: [&Column; 2], lanes: [usize; 2]) -> Result<bool, &'static s
         let only: Vec<bool> = (0..data.len()).map(|k| k == lane).collect();
         data.bring_in(&only)?;
     }
-    let are_same = one.same(other, &[lanes], true, &mut left);
+    let are_same = one.same(other, &[lanes], Counts::Bits, &mut left);
     Ok(left > 0 && are_same == [true])
 }
 
@@ -434,7 +434,7 @@ impl<'v> Swap<'v, '_> {
     fn name_of(&self, side: usize, cell: Kept) -> Option<&str> {
         let of = self.versions[side].side;
         match cell {
-            Kept::Name(k) => Some(of.local(of.scoped.bindings[k].name, self.reading.by_module)),
+            Kept::Name(k) => Some(of.local(of.scoped.bindings[k].name)),
             Kept::Prev(_) => None,
         }
     }
@@ -626,7 +626,7 @@ impl<'v> Swap<'v, '_> {
             return Ok(None);
         }
         let found = self.found(of.codes, part);
-        let name = side.local(side.scoped.bindings[k].name, self.reading.by_module);
+        let name = side.local(side.scoped.bindings[k].name);
         let wires = [OLD, NEW].map(|side| self.wires(side, &found.bodies[side], name));
         let [old, new] = &wires;
         let Some(&(spot, _)) = old.iter().find(|&&(_, of)| of == k) else {
@@ -662,7 +662,7 @@ impl<'v> Swap<'v, '_> {
                 continue;
             }
             for &k in version.forms.get(&place.node).into_iter().flatten() {
-                let its = of.local(of.scoped.bindings[k].name, self.reading.by_module);
+                let its = of.local(of.scoped.bindings[k].name);
                 if its == name && !body.led().names.contains(&k) {
                     out.push((place.spot(its), k));
                 }
@@ -749,21 +749,16 @@ impl<'v> Swap<'v, '_> {
         held: &[(Lying, Kept)],
     ) -> Result<(), &'static str> {
         let sides = self.versions.each_ref().map(|of| of.side);
-        let by_module = self.reading.by_module;
-        let same = &self.guides.hints.same;
-        let name = |side: usize, defop: usize| {
-            let node = sides[side]
-                .tree
-                .children(sides[side].scoped.defops[defop].node)[1];
-            sides[side].local(node, by_module)
-        };
+        let hints = &self.guides.hints;
+        let name =
+            |side: usize, defop: usize| sides[side].called(sides[side].scoped.defops[defop].node);
         let names = [OLD, NEW].map(|side| {
-            let names = crossed[side].iter().map(|&(_, defop)| {
-                match same.iter().find(|of| side == OLD && of[OLD] == defop) {
-                    Some(&[_, new]) => name(NEW, new),
+            let names = crossed[side]
+                .iter()
+                .map(|&(_, defop)| match hints.goes_by(side, defop) {
+                    Some(new) => name(NEW, new),
                     None => name(side, defop),
-                }
-            });
+                });
             names.collect::<Vec<_>>()
         });
         for side in [OLD, NEW] {

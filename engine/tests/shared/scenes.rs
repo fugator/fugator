@@ -1,5 +1,5 @@
-//! Random programs that draw triangles or strokes, each with its own colours or other values, for the tests that let a device
-//! draw them.
+//! Random programs that draw triangles, strokes or texts, each with its own colours or other values, for the tests that let a
+//! device draw them.
 
 use std::fmt::Write;
 
@@ -131,8 +131,19 @@ impl Dice {
     fn strokes(&mut self, axes: usize) -> String {
         let ids = self.one_of(&[1, 3, 100]);
         let has_colors = self.one_in(2);
+        let count = 1 + self.below(5);
+        self.so_many_strokes(axes, count, (ids, has_colors))
+    }
+
+    /// The numbers of these many are no more than so many, or each has its own if these are 100.
+    fn so_many_strokes(
+        &mut self,
+        axes: usize,
+        count: usize,
+        (ids, has_colors): (usize, bool),
+    ) -> String {
         let mut strokes = String::from("[");
-        for number in 0..1 + self.below(5) {
+        for number in 0..count {
             let handles = 1 + 3 * (1 + self.below(3));
             let mut points: Vec<_> = (0..handles).map(|_| self.point(axes)).collect();
             // A straight one, or one that stands in one place.
@@ -536,6 +547,62 @@ impl Dice {
         self.drawn(axes, None)
     }
 
+    /// Strokes for several ticks, of which few are others in each than in the last one: onto nothing, or onto a picture that
+    /// stands; or, if it `is_anew`, onto another picture with the same texels in each tick. With the size that it is for.
+    pub fn moving(&mut self, is_anew: bool) -> (String, [u32; 2]) {
+        let axes = 2 + self.below(2);
+        let (count, has_colors) = (4 + self.below(9), self.one_in(2));
+        let ids = self.one_of(&[100, 100, 4]);
+        let strokes = self.so_many_strokes(axes, count, (ids, has_colors));
+        let (one, other) = (self.below(count), 1 + self.below(count));
+        let of_two = |then: &str, or: &str| {
+            format!("(fn [s] (if (or (= s.id {one}) (= s.id (mod n {other}))) {then} {or}))")
+        };
+        let moves = match self.below(6) {
+            0 => format!(" :grow {}", of_two("(* 0.15 (float n))", "1.0")),
+            1 => format!(" :width {}", of_two("(* 0.05 (float n))", "s.width")),
+            2 => format!(
+                " :color {}",
+                of_two("(rgba 0.2 0.9 (* 0.1 (float n)) 0.5)", "s.color")
+            ),
+            // Only in a plane a curve has a side to go to.
+            3 if axes == 2 => {
+                format!(" :offset (fn [s p u] (if (= s.id {one}) (* 0.03 (float n)) 0.0))")
+            }
+            3 | 4 => format!(
+                " :order {}",
+                of_two("(+ 0.5 (float s.id))", "(float (- 0 s.id))")
+            ),
+            _ => String::new(),
+        };
+        // Without a slot the last one comes and goes.
+        let strokes = match moves.is_empty() {
+            true => format!("(take {strokes} (- {count} (mod n 2)))"),
+            false => strokes,
+        };
+        let blend = self.one_of(&["", " :blend :add", " :blend :max", " :blend :replace"]);
+        let mut more = moves + blend;
+        if self.one_in(3) {
+            let _ = write!(more, " :camera {}", self.camera());
+        }
+        let zero = if is_anew { "(* 0.0 (float n))" } else { "0.0" };
+        let has_ground = self.one_in(2);
+        // Where there is none, it is what has no colour and lets all through.
+        let ground = match has_ground {
+            true => format!("p.uv.x p.uv.y {zero} 0.75"),
+            false => format!("0.0 0.0 0.0 {zero}"),
+        };
+        if has_ground || is_anew {
+            let _ = write!(more, " :into (generate (rel 1.0) (fn [p] (rgba {ground})))");
+        }
+        let text = format!("(let [n (+ (prev n 0) 1)] (draw-strokes {strokes}{more}))");
+        let sides = match self.below(3) {
+            0 => [1 + self.below(300), 1 + self.below(12)],
+            _ => [1 + self.below(70), 1 + self.below(40)],
+        };
+        (program(axes, &text), sides.map(|side| side as u32))
+    }
+
     /// One that draws also with `:fragment`, and onto other fields than colours.
     pub fn scene(&mut self) -> (String, [u32; 2]) {
         let axes = 2 + self.below(2);
@@ -608,6 +675,89 @@ impl Dice {
             _ => [1 + self.below(90), 1 + self.below(60)],
         };
         (text, sides.map(|side| side as u32))
+    }
+}
+
+impl Dice {
+    /// One text or several, seen from anywhere, onto nothing or onto another picture, and sometimes over that a line of a
+    /// `hud`.
+    /// With the size that it is for.
+    pub fn texts(&mut self) -> (String, [u32; 2]) {
+        let is_alone = self.one_in(3);
+        let mut text = match is_alone {
+            true => {
+                let (layout, at) = (self.layout(), self.at_a_place());
+                let opacity = self.one_of(&["0.0", "0.4", "1.0"]);
+                let (pose, color) = (self.pose(), self.color());
+                format!("text {layout} :at {at} :pose {pose} :color {color} :opacity {opacity}")
+            }
+            false => {
+                let signs = (0..1 + self.below(9)).map(|_| {
+                    let (layout, at) = (self.layout(), self.at_a_place());
+                    let (pose, color) = (self.pose(), self.color());
+                    format!("(Schild :text (layout {layout}) :at {at} :pose {pose} :color {color})")
+                });
+                format!("draw-text [{}]", signs.collect::<Vec<_>>().join(" "))
+            }
+        };
+        if self.one_in(2) {
+            let _ = write!(text, " :camera {}", self.camera());
+        }
+        text += self.one_of(&["", " :blend :add", " :blend :max", " :blend :replace"]);
+        let before = "(generate (rel 1.0) (fn [p] (rgba p.uv.x p.uv.y 0.5 0.75)))";
+        // A `text` has no depths.
+        text = match self.below(if is_alone { 3 } else { 5 }) {
+            0 | 1 => format!("({text})"),
+            2 => format!("({text} :into {before})"),
+            3 => format!("(let [b ({text} :depth true)] b.color)"),
+            // A net goes through the texts.
+            _ => {
+                let net = self.net(3, [3.0, 2.0]);
+                let net = format!("(draw {} :depth true)", mesh(&net));
+                format!("(let [b ({text} :depth true :into {net})] b.color)")
+            }
+        };
+        if self.one_in(3) {
+            text = format!("(hud {text} \"fps 60\\nms 16\")");
+        }
+        let sides = [1 + self.below(120), 1 + self.below(80)].map(|side| side as u32);
+        let schild = "(defrecord Schild (text Layout) (at Vec3) (pose Pose) (color Color))";
+        (format!("{schild}\n{}", program(3, &text)), sides)
+    }
+
+    /// The signs of a text and how it is set.
+    fn layout(&mut self) -> String {
+        let of = self.one_of(&[
+            "a",
+            "ab c",
+            "wo ist es\\nhier",
+            "",
+            " ",
+            "lange Zeile mit Text",
+        ]);
+        let size = match self.below(6) {
+            0 => self.between(0.001, 0.05),
+            1 => self.between(2.0, 30.0),
+            _ => self.between(0.05, 1.5),
+        };
+        let align = self.one_of(&[":left", ":center", ":right"]);
+        format!("\"{of}\" :size {size:.6} :align {align}")
+    }
+
+    fn at_a_place(&mut self) -> String {
+        let point = self.point(3);
+        vector(&point)
+    }
+
+    /// Often one that changes nothing, and otherwise one that turns what lies in it, too.
+    fn pose(&mut self) -> String {
+        if self.one_in(2) {
+            return "(pose)".to_string();
+        }
+        let axis: Vec<f64> = (0..3).map(|_| self.between(0.1, 1.0)).collect();
+        let (angle, scale) = (self.between(-3.0, 3.0), self.between(0.2, 2.0));
+        let (pos, axis) = (self.at_a_place(), vector(&axis));
+        format!("(pose :pos {pos} :rot (turn {axis} {angle:.6}) :scale {scale:.6})")
     }
 }
 

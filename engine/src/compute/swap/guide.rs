@@ -60,6 +60,8 @@ pub(super) struct Part {
     pub(super) codes: [Whose; 2],
     /// The calls of operators around it, by their numbers in [`super::Ways`].
     pub(super) calls: [usize; 2],
+    /// The part from which the way leads here; none for the body of the island.
+    pub(super) around: Option<usize>,
     pub(super) context: usize,
     /// The hints that may lead away from it, the first one that does counts.
     pub(super) guides: Vec<Guide>,
@@ -114,6 +116,13 @@ pub(super) struct Reads<'v> {
     pub(super) apart: Rc<[Vec<usize>; 2]>,
 }
 
+/// How the names in a body are read of which this part is the innermost one around it.
+pub(super) struct Level<'v> {
+    /// The calls around the part, the outermost first.
+    pub(super) calls: [Vec<usize>; 2],
+    pub(super) reads: Reads<'v>,
+}
+
 impl Guide {
     /// Whether what it names in the old version lies in the body that it is seen from.
     pub(super) fn is_there(&self, hints: &Hints) -> bool {
@@ -165,6 +174,7 @@ impl Guides<'_> {
         out.add(Part {
             codes: [Whose::Island; 2],
             calls: [super::NO_CALL; 2],
+            around: None,
             context,
             guides,
         });
@@ -376,6 +386,7 @@ impl<'v> Swap<'v, '_> {
         let number = self.guides.add(Part {
             codes: [Whose::Named(guide_of.of); 2],
             calls,
+            around: Some(part),
             context,
             guides: self.guides.guides(&begun, calls[NEW], context),
         });
@@ -457,6 +468,7 @@ impl<'v> Swap<'v, '_> {
         let number = self.guides.add(Part {
             codes,
             calls,
+            around: Some(part),
             context,
             guides,
         });
@@ -494,6 +506,7 @@ impl<'v> Swap<'v, '_> {
         let number = self.guides.add(Part {
             codes,
             calls: around.calls,
+            around: Some(part),
             context: around.context,
             guides,
         });
@@ -518,6 +531,22 @@ impl<'v> Swap<'v, '_> {
             }
         }
         Ok(part)
+    }
+
+    /// This part and those around it, from inside out.
+    pub(super) fn levels(&mut self, part: usize) -> Vec<Level<'v>> {
+        let mut out = Vec::new();
+        let mut next = Some(part);
+        while let Some(part) = next {
+            let of = Rc::clone(&self.guides.parts[part]);
+            out.push(Level {
+                calls: [OLD, NEW]
+                    .map(|side| self.ways[side].calls.seen_from_outside(of.calls[side])),
+                reads: self.read_in(part),
+            });
+            next = of.around;
+        }
+        out
     }
 
     /// Whether what is asked for at this node lies in this part of the body.

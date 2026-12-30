@@ -33,7 +33,7 @@ Satz N4, die Antwort „A: Ja, Bildpunkt für Bildpunkt“ auf Karte K2 ([[ADR-0
 
 Das Nachleuchten der Show in `projekt/lib/fx.fuga`, bei 1 × 1 mit `halt` 0.5, erst ein weißes Bild und danach schwarze; gezeigt ist das Rot:
 
-```fuga clean value=1x1[1.0],1x1[0.5],1x1[0.25] size=1x1 ticks=3
+```fuga finding=W-HINWEIS-39@4 value=1x1[1.0],1x1[0.5],1x1[0.25] size=1x1 ticks=3
 (defop nachleuchten [(src (Texture Color)) (halt Float)] -> (Texture Color)
   (let [x (max src (* halt (prev x (fill (size-of src) (rgb 0 0 0)))))] x))
 (let [t (+ (prev t 0) 1)
@@ -43,7 +43,7 @@ Das Nachleuchten der Show in `projekt/lib/fx.fuga`, bei 1 × 1 mit `halt` 0.5, e
 
 Mit `halt` 0.9 zeigt sich, dass das Bild in 16 Bit liegt ([[RASTER-51]]):
 
-```fuga clean value=1x1[1.0],1x1[0.89990234375],1x1[0.81005859375],1x1[0.72900390625] size=1x1 ticks=4
+```fuga finding=W-HINWEIS-39@4 value=1x1[1.0],1x1[0.89990234375],1x1[0.81005859375],1x1[0.72900390625] size=1x1 ticks=4
 (defop nachleuchten [(src (Texture Color)) (halt Float)] -> (Texture Color)
   (let [x (max src (* halt (prev x (fill (size-of src) (rgb 0 0 0)))))] x))
 (let [t (+ (prev t 0) 1)
