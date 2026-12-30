@@ -111,8 +111,8 @@ impl Kernel {
                 kernel::Step::Texel(k) => {
                     of.push(texel(*k), of.inputs[*k]);
                 }
-                kernel::Step::Side(k, direction) => {
-                    let side = format!("f32({})", wgsl::side(*k, *direction));
+                kernel::Step::Side(k, direction, chosen) => {
+                    let side = format!("f32({})", wgsl::side(*k, *chosen, *direction));
                     of.push(What::Computed(side), Kind::Float);
                 }
                 kernel::Step::Read(read) => {

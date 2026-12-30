@@ -447,7 +447,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             let here = self.is_the_case(number, k)?;
             held = self.either(here, one, &held)?;
         }
-        Ok(held)
+        Ok(self.as_a_pick(held, number, of))
     }
 
     /// The value with its rasters, and the parts that no kernel computes with, as one of those between
@@ -663,7 +663,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     Step::Literal(_)
                         | Step::Outside(_)
                         | Step::Texel(_)
-                        | Step::Side(..)
+                        | Step::Side(_, _, None)
                         | Step::Place(..)
                         | Step::State(..)
                 )

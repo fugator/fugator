@@ -107,6 +107,7 @@ mod operators;
 mod ordered;
 mod outside;
 mod painting;
+mod picked;
 mod pooled;
 mod port;
 mod raster;

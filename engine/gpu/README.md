@@ -215,9 +215,9 @@ A raster with a side of more than 2^23 texels stops for `larger sizes than the e
 shader finds the middle of a texel as the quotient of two `Float`, which are exact only up to there,
 and the index of a texel that is read likewise. So does one that no buffer of the device holds, and so
 do the rasters that one kernel gets, where they do not fit into one buffer together: they go up in one,
-each of them once. At 3840 × 2160 one of `Float` has 32 MiB, and the software of Mesa takes 128 MiB, so
-`(+ a b c d e)` over five of them stops, and `(+ a (+ b (+ c (+ d e))))`, which gives each operator
-only two, computes.
+each of them once, and so do all pictures of a folder where each texel chooses one of them. At 3840 × 2160
+one of `Float` has 32 MiB, and the software of Mesa takes 128 MiB, so `(+ a b c d e)` over five of them
+stops, and `(+ a (+ b (+ c (+ d e))))`, which gives each operator only two, computes.
 
 ## One step after the other
 

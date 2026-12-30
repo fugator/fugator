@@ -7,7 +7,7 @@ use crate::arithmetic;
 use crate::exact;
 use crate::half::half;
 use crate::identity::{Hash, bits, word_of};
-use crate::kernel::{Field, Kind, Read, Scalar, Step};
+use crate::kernel::{Chosen, Field, Kind, Read, Scalar, Step};
 use crate::library::Head;
 use crate::noise::noise;
 use crate::op::Op;
@@ -77,9 +77,16 @@ impl<const N: usize> Registers<N> {
             // It lies in the register of the value.
             Step::With(..) => {}
             Step::Mark => self.fill(to, Scalar::Bool(true)),
-            Step::Side(raster, direction) => {
+            Step::Side(raster, direction, None) => {
                 let side = outside.rasters[*raster].sides[*direction];
                 self.fill(to, Scalar::Float(side as f32));
+            }
+            Step::Side(first, direction, Some(chosen)) => {
+                let side = |place| outside.rasters[first + chosen.behind(place)].sides[*direction];
+                let places = &self.ints[of(chosen.place)];
+                each(&mut self.floats[to.number], places, |place| {
+                    side(place) as f32
+                });
             }
             Step::Texel(raster) => {
                 let texels = block.first..block.first + block.lanes;
@@ -89,7 +96,20 @@ impl<const N: usize> Registers<N> {
                     Here::Bool(all) => put(&mut self.bools[to.number], &all[texels]),
                 }
             }
-            Step::Read(read) => self.read(plan, read, to.number, block),
+            Step::Read(read) => match read.chosen {
+                None => self.read(plan, read, read.raster, to.number, block),
+                Some(chosen) => {
+                    let places = &self.ints[of(chosen.place)][..block.lanes];
+                    let first = places[0];
+                    match places.iter().all(|&place| place == first) {
+                        true => {
+                            let raster = read.raster + chosen.behind(first);
+                            self.read(plan, read, raster, to.number, block);
+                        }
+                        false => self.read_one_by_one(plan, read, chosen, to.number, block),
+                    }
+                }
+            },
             Step::Place(Field::Px, k) => {
                 block.along(*k, &mut self.ints[to.number], |first, to| match k {
                     0 => to
@@ -308,9 +328,46 @@ impl<const N: usize> Registers<N> {
         }
     }
 
-    /// Which texel each lane reads, as [`reading::texel`] finds it, and what stands there.
-    fn read(&mut self, plan: &Plan<'_>, read: &Read, to: usize, block: &Block<'_, N>) {
-        let raster = &block.outside.rasters[read.raster];
+    /// What each lane reads of the raster that it chooses, where they do not all choose the same one.
+    fn read_one_by_one(
+        &mut self,
+        plan: &Plan<'_>,
+        read: &Read,
+        chosen: Chosen,
+        to: usize,
+        block: &Block<'_, N>,
+    ) {
+        let place = plan.registers[chosen.place].number;
+        for lane in 0..block.lanes {
+            let behind = chosen.behind(self.ints[place][lane]);
+            let raster = &block.outside.rasters[read.raster + behind];
+            let index = read.at.iter().map(|&(step, next)| {
+                let from = plan.registers[step];
+                let index = match from.kind {
+                    Kind::Int => self.ints[from.number][lane].into(),
+                    _ => reading::index(self.floats[from.number][lane]),
+                };
+                index + i64::from(next)
+            });
+            let texel = reading::texel(index, raster.sides, read.edge);
+            match raster.texels {
+                Here::Int(of) => self.ints[to][lane] = texel.map_or(0, |texel| of[texel]),
+                Here::Float(of) => self.floats[to][lane] = texel.map_or(0.0, |texel| of[texel]),
+                Here::Bool(of) => self.bools[to][lane] = texel.is_some_and(|texel| of[texel]),
+            }
+        }
+    }
+
+    /// Which texel of this raster each lane reads, as [`reading::texel`] finds it, and what stands there.
+    fn read(
+        &mut self,
+        plan: &Plan<'_>,
+        read: &Read,
+        raster: usize,
+        to: usize,
+        block: &Block<'_, N>,
+    ) {
+        let raster = &block.outside.rasters[raster];
         let mut at = [0_i32; N];
         let mut inside = [true; N];
         let mut row = 1;

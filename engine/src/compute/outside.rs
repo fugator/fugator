@@ -815,6 +815,7 @@ pub(super) fn numbers_of(cases: &[usize]) -> Data {
 fn in_a_row(raster: usize, place: usize, row: usize) -> Step {
     Step::Read(Read {
         raster,
+        chosen: None,
         edge: Edge::Zero,
         at: [place, row].map(|step| (step, false)).to_vec(),
     })

@@ -16,6 +16,7 @@ use std::any::Any;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::num::NonZero;
+use std::ops::Range;
 use std::rc::Rc;
 use std::sync::OnceLock;
 use std::thread::available_parallelism;
@@ -89,7 +90,7 @@ pub enum Step {
     /// size of the one that is computed.
     Texel(usize),
     /// The side of a raster from outside in a direction, as a `Float`: how many texels there are.
-    Side(usize, usize),
+    Side(usize, usize, Option<Chosen>),
     /// A texel of a raster from outside.
     Read(Read),
     /// A field of the place, and its direction: 0 for `x`, 1 for `y`, 2 for `z`.
@@ -175,12 +176,16 @@ impl Step {
             Step::Literal(_)
             | Step::Outside(_)
             | Step::Texel(_)
-            | Step::Side(..)
             | Step::Place(..)
             | Step::State(..)
             | Step::After(..)
             | Step::Mark => Vec::new(),
-            Step::Read(read) => read.at.iter().map(|&(of, _)| (of, None)).collect(),
+            Step::Side(_, _, chosen) => chosen.iter().map(|of| (of.place, None)).collect(),
+            Step::Read(read) => {
+                let at = read.at.iter().map(|&(of, _)| of);
+                let all = at.chain(read.chosen.map(|of| of.place));
+                all.map(|of| (of, None)).collect()
+            }
             Step::Call(_, of) | Step::Loop(of) | Step::Next(_, of) | Step::Give(of, ..) => all(of),
             Step::Hash(a, b) | Step::Same(a, b) => all(&[*a, *b]),
             Step::Noise(at, seed) => all(&[&at[..], &[*seed]].concat()),
@@ -194,17 +199,30 @@ impl Step {
         }
     }
 
+    /// The rasters from outside that it needs: their texels or their sizes.
+    pub(crate) fn reads(&self) -> Range<usize> {
+        let (first, chosen) = match self {
+            Step::Texel(raster) => (*raster, None),
+            Step::Side(raster, _, chosen) => (*raster, *chosen),
+            Step::Read(read) => (read.raster, read.chosen),
+            _ => return 0..0,
+        };
+        first..first + chosen.map_or(1, |chosen| chosen.count)
+    }
+
     /// Puts for the number of each step that this one names the one that stands here at it.
     pub(crate) fn renumber(&mut self, place: &[usize]) {
         let of = |step: &mut usize| *step = place[*step];
         match self {
-            Step::Literal(_)
-            | Step::Outside(_)
-            | Step::Texel(_)
-            | Step::Side(..)
-            | Step::Place(..)
-            | Step::Mark => {}
-            Step::Read(read) => read.at.iter_mut().for_each(|(step, _)| of(step)),
+            Step::Literal(_) | Step::Outside(_) | Step::Texel(_) | Step::Place(..) | Step::Mark => {
+            }
+            Step::Side(_, _, chosen) => chosen.iter_mut().for_each(|chosen| of(&mut chosen.place)),
+            Step::Read(read) => {
+                read.at.iter_mut().for_each(|(step, _)| of(step));
+                read.chosen
+                    .iter_mut()
+                    .for_each(|chosen| of(&mut chosen.place));
+            }
             Step::Call(_, steps) | Step::Loop(steps) => steps.iter_mut().for_each(of),
             Step::Give(steps, notes, asked) => {
                 steps.iter_mut().for_each(of);
@@ -236,11 +254,30 @@ impl Step {
 pub struct Read {
     /// The number of the raster.
     pub raster: usize,
+    /// Where it is one of several, that is the first of them.
+    pub chosen: Option<Chosen>,
     /// The rule outside the raster.
     pub edge: Edge,
     /// In each direction of the raster the step of the index, an `Int` or a `Float` without a
     /// fraction, and whether the texel after it is meant.
     pub at: Vec<(usize, bool)>,
+}
+
+/// Which one of several rasters from outside is meant, whose numbers follow each other: their texels are of one type, and
+/// each has its own size.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Chosen {
+    /// The step of its place among them, an `Int` from 0 on.
+    pub place: usize,
+    /// How many there are.
+    pub count: usize,
+}
+
+impl Chosen {
+    /// How far behind the first one the raster of this place stands. A lane that does not need it can hold any number.
+    pub(crate) fn behind(self, place: i32) -> usize {
+        usize::try_from(place).map_or(0, |place| place.min(self.count - 1))
+    }
 }
 
 /// The steps of a kernel. The last one is its [`Step::Give`].

@@ -606,6 +606,41 @@ fn a_kernel_has_limits() {
     }
 }
 
+/// FILE-34, GPU-09: a kernel for texels that choose among the pictures of a folder has as many steps for many of them as for
+/// few, and it stops where there are too many.
+#[test]
+fn a_kernel_does_not_grow_with_the_pictures() {
+    let recording = |text: &str| Recording::of_block(text, 2);
+    let text = |many: usize| {
+        let names = (0..many).map(|k| format!(" \"{k:03}.png\""));
+        let names: String = names.collect();
+        format!(
+            "(Images bilder :folder \"bilder/\" :size :original)
+             (let [n (+ (prev n 0) 1)]
+               (generate (pixels 40 9) (fn [p] (sample (texture bilder (+ n (* p.px.x p.px.y))) p.uv))))
+             ;; @ 0 bilder (Images :size 3 2 :names{names})"
+        )
+    };
+    let steps = [2, 9, 256].map(|many| {
+        let text = text(many);
+        let program = rasters::program(&text);
+        let mut device = StepByStep::default();
+        let with = run_on(&program, &recording(&text), &mut device);
+        assert!(matches!(with, Outcome::Values { .. }), "{with:?}");
+        assert_eq!(shown(&with), shown(&run(&program, &recording(&text))));
+        let steps = device.kernels.iter().map(|kernel| kernel.steps().len());
+        steps.collect::<Vec<_>>()
+    });
+    assert!(!steps[0].is_empty());
+    assert!(steps.iter().all(|of| *of == steps[0]), "{steps:?}");
+    let text = text(257);
+    let program = rasters::program(&text);
+    let without = run(&program, &recording(&text));
+    assert!(matches!(without, Outcome::Values { .. }), "{without:?}");
+    let with = run_on(&program, &recording(&text), &mut StepByStep::default());
+    assert!(matches!(with, Outcome::Stop { .. }), "{with:?}");
+}
+
 /// GPU-09: what has no kernel stops with a reason, and the CPU does not compute it instead. The
 /// checker says the same with and without a device.
 #[test]
