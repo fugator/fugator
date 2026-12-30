@@ -276,7 +276,7 @@ def loops(node, facts):
     return node.items[0].text in ('iterate', 'iterate-until') or any(map(is_list, (node, *node.items[1:])))
 
 
-def on_the_gpu(path, facts):
+def written_on_the_gpu(path, facts):
     """Does what stands at this place compute in a GPU body, as the text writes it, or per texel, since the call there is lifted (GPU-05)?"""
     return any(lies_in(path, body) for body in bodies_written(facts)) or lifts(path, facts)
 
@@ -287,7 +287,7 @@ def runs_on(facts):
         facts.notes['runs-on'] = {}
         follow([(None, frozenset(), 'CPU')], facts)
         for function in functions(facts):
-            begin(function, facts)
+            begin_with(function, facts)
     return facts.notes['runs-on']
 
 
@@ -299,16 +299,16 @@ def follow(found, facts):
     for around, worth, side in found:                     # it grows while it is read
         facts.notes['runs-on'].setdefault(around, set()).add(side)
         here = lambda path: getattr(function_around(path, facts), 'path', None) == around
-        run = [(on_the_gpu(call.path, facts), function, call) for call, head in facts.notes.get('calls', []) if here(call.path)
+        run = [(written_on_the_gpu(call.path, facts), function, call) for call, head in facts.notes.get('calls', []) if here(call.path)
                for function in functions_from(head.path, worth, facts)]
-        run += [(on_the_gpu(e.path, facts), function, None) for e in given if here(e.path) for function in functions_from(e.path, worth, facts)]
-        run += [(texels or on_the_gpu(use.path, facts), (form.path, frozenset(), None), None) for use in mixes(facts) if here(use.path)
+        run += [(written_on_the_gpu(e.path, facts), function, None) for e in given if here(e.path) for function in functions_from(e.path, worth, facts)]
+        run += [(texels or written_on_the_gpu(use.path, facts), (form.path, frozenset(), None), None) for use in mixes(facts) if here(use.path)
                 for texels in (True, False) for form in ways_led(use, worth, facts, texels)]
         begun = [(function[0], known, 'GPU' if gpu else side) for gpu, function, call in run for place, known in bodies_of(function, facts, call, worth)]
         found += [entry for entry in dict.fromkeys(begun) if entry not in found]
 
 
-def begin(function, facts):
+def begin_with(function, facts):
     """Follows a function that nothing runs: where a call stands of which a hole leaves open whether it leads there (FIND-17), else as
     it is written."""
     if function.path not in facts.notes['runs-on']:
@@ -320,12 +320,12 @@ def begin(function, facts):
 
 def computes_on(path, facts):
     """The sides on which the part at this place computes: as the text writes it, or where the function runs in whose body it stands."""
-    if on_the_gpu(path, facts):
+    if written_on_the_gpu(path, facts):
         return {'GPU'}
     around, runs = function_around(path, facts), runs_on(facts)
     if around is None:
         return {'CPU'}
-    begin(around, facts)
+    begin_with(around, facts)
     return runs[around.path]
 
 

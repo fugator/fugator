@@ -192,7 +192,7 @@ class Report:
     def per_element(self, path):
         """Does this place of the run compute in a GPU body: does it, or a call or an element on the way there, stand in one?"""
         ways = [written(way[:i]) for way in (*self.contexts, path) for i, step in enumerate((*way, AT)) if step == AT]
-        return any(on_the_gpu(tuple(k for k in way if not isinstance(k, tuple)), facts_of(self.trees)) for way in ways)
+        return any(written_on_the_gpu(tuple(k for k in way if not isinstance(k, tuple)), facts_of(self.trees)) for way in ways)
 
     def runs(self, call):
         """Is this a form that runs a function, not a call of a function that hides its name?"""

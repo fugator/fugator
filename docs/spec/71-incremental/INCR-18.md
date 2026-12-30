@@ -646,7 +646,7 @@ def body_called(use, facts, gpu, seen):
 def computes_not_small(nodes, facts, gpu, seen=()):
     """Does something that is not small compute where these nodes compute, also in the bodies they call?"""
     for n in nodes:
-        there = gpu or on_the_gpu(n.path, facts)
+        there = gpu or written_on_the_gpu(n.path, facts)
         if not_small(n, facts, there, seen):
             return True
         use = next((u for u in facts.uses if is_call(n) and u.path == n.items[0].path and u.binding is not None), None)
