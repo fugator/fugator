@@ -10,13 +10,17 @@ defaults:
     shell: bash
 jobs:
   tests:
-    name: gpu on Windows
+    name: programs on Windows
     runs-on: windows-latest
     timeout-minutes: 50
     steps:
+      - uses: actions/checkout@v7
       - uses: actions/checkout@v7
         with:
           ref: 5916df6080e833e4f7202ed4d940280c5ca1b45d
           path: branch
       - run: cd branch/engine && rustup toolchain install
-      - run: cd branch/engine/gpu && cargo test --release --locked --no-fail-fast
+      - run: cd branch/engine/gpu && cargo build --release --locked --bin compare
+      - run: |
+          set +e; cd probe; gunzip *.gz; exe=$(find ../branch/engine -name compare.exe | head -n 1)
+          for f in loops conf; do echo "-- $f"; "$exe" $f.jsonl 2>&1 | cut -c1-1500; done
