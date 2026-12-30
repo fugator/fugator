@@ -204,13 +204,15 @@ def declare_types(t):
     found = defined_in(t.facts)
     t.facts.notes['fields'] = {name: {f.text: type_from(typ, t) for f, typ, options in fields} | written_twice(fields)
                                for name, (node, fields) in found.records.items()}
-    t.facts.notes['payloads'] = {case: [type_from(typ, t) for typ in found.enums[enum][1][case]]
-                                 for case, enum in found.cases.items()}
-    enums = [node for node in t.facts.notes.get('type-definitions', []) if node.items[0].text == 'defenum' and node.path not in t.facts.notes.get('apart', {})]
-    for case, payload in [entry for node in enums for entry in enum_parts(node)[1]]:       # also of two enums or cases of one name
-        for node in payload:                              # a payload is no field (ENUM-01): E-FUNKTION-02 (FN-27)
-            if has_function(type_from(node, t)):
-                t.report('E-FUNKTION-02', node.line, f'der Payload von {case.text} hat einen Funktionstyp')
+    t.facts.notes['payloads'] = {name: {case: [type_from(typ, t) for typ in payload] for case, payload in cases.items()}
+                                 for name, (node, cases) in found.enums.items()}
+    for node in [n for n in t.facts.notes.get('type-definitions', []) if n.path not in t.facts.notes.get('apart', {})]:    # also two of one name
+        for f, typ, options in record_parts(node)[2] if node.items[0].text == 'defrecord' and node is not found.records.get(node.items[1].text, (None,))[0] else ():
+            type_from(typ, t)
+        for case, payload in enum_parts(node)[1] if node.items[0].text == 'defenum' else ():
+            for typ in payload:                           # a payload is no field (ENUM-01): E-FUNKTION-02 (FN-27)
+                if has_function(type_from(typ, t)):
+                    t.report('E-FUNKTION-02', typ.line, f'der Payload von {case.text} hat einen Funktionstyp')
     for b in t.facts.bindings:
         node = node_at(t.facts, b.place)
         if node is None or not is_call(node) or node.items[0].text not in ('defrecord', 'defenum'):
@@ -288,7 +290,8 @@ def build_record(name, call, t):
 
 def build_case(case, call, t):
     """The payload of a case is positional (Z1.24), each part with its type (TYPE-05); otherwise E-AUFRUF-02."""
-    payload, parts = t.facts.notes['payloads'][case], call.items[1:]
+    enum, parts = defined_in(t.facts).cases[case], call.items[1:]
+    payload = t.facts.notes['payloads'][enum][case]
     args = [type_of(a, t) for a in parts]
     if len(args) != len(payload):
         t.report('E-AUFRUF-02', call.line, f'{case} hat {len(payload)} Teile im Payload, nach Position')
@@ -296,7 +299,7 @@ def build_case(case, call, t):
     else:
         for want, got, a in zip(payload, args, parts):
             t.expect(want, got, a, f'der Payload von {case}')
-    return Con(defined_in(t.facts).cases[case])
+    return Con(enum)
 
 
 def is_record(typ, t):
@@ -326,7 +329,7 @@ def field_type(whole, name, node, t):
 
 def enum_payloads(typ, t):
     """The types of the payloads of all cases of an enum."""
-    return [p for case, enum in defined_in(t.facts).cases.items() if enum == typ.name for p in t.facts.notes['payloads'][case]]
+    return [p for payload in t.facts.notes['payloads'][typ.name].values() for p in payload]
 
 
 def enum_key(whole, t):

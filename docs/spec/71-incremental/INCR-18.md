@@ -689,8 +689,7 @@ def calls_stand(places, facts, seen):
 
 def called_bodies(use, facts):
     """The defops, the methods or the fn whose bodies compute where this name is called."""
-    named = bound_expression(node_at(facts.top, use.path), facts)
-    return leads(use, facts) + ([named] if is_call(named) and named.items[0].text == 'fn' else [])
+    return [form for u in uses_behind(use, facts) for form in leads(u, facts)] + [form for form in [meant_by(use, facts)] if form is not None]
 
 
 def stands_in(node, facts):
@@ -698,7 +697,7 @@ def stands_in(node, facts):
     also in what it calls, nothing says that nothing does; what comes into a hole there may still bring something that does (FIND-17)."""
     bodies, holes = [b.path for b in each_parts(node)[2]], [hole.path for hole in facts.notes.get('holes', [])]
     if (incomplete(node, facts, [e.path for e in node.items if e.path not in bodies])
-            or any(incomplete(node_at(facts.top, p), facts) for b in bodies for p in reach(b, facts))
+            or any(incomplete(node_at(facts.top, p), facts) for b in bodies for p in reach(b, facts, called_bodies))
             or holes and any(lies_in(hole, part) for b in bodies for part in reach(b, facts, called_bodies) for hole in holes)):
         return True
     if not any(computes_not_small(computing(b), facts) for b in each_parts(node)[2]):

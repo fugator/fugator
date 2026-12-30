@@ -2,6 +2,7 @@
 //! the window always shows the last tick that is ready.
 
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use fugator::Size;
 use fugator::command::{
-    Changed, ENDED, Opened, Opens, Performance, Shown, Taken, Told, computes, in_short,
+    Changed, ENDED, Opened, Opens, Performance, Shown, Taken, Told, Watches, computes, in_short,
     perform_and_look,
 };
 use fugator::files::{Record, Watched};
@@ -60,6 +61,13 @@ pub enum News {
     /// A performance of this program begins. What the engine finds in it comes behind it.
     Begins(Project),
     Told(Told),
+    /// What the tick with this number did beside its picture: each value that it sent, with the name of where it went, and
+    /// how much too late it was. It comes for each tick, also where the window leaves out its picture.
+    Ticked {
+        number: usize,
+        effects: Vec<(String, String)>,
+        late: Option<Duration>,
+    },
     /// The performance has ended, by an error or a stop that was told before, or by this problem. The next version of
     /// the program begins anew, and so does [`Performer::again`].
     Ended(Option<String>),
@@ -99,10 +107,110 @@ pub struct Performer {
     touch_screen: TouchScreen,
     news: Receiver<News>,
     latest: Arc<Mutex<Option<Latest>>>,
-    wall: Arc<Mutex<Wall>>,
+    walls: Arc<Walls>,
+    /// How far the window that has this looked at the output that it shows.
+    seen: Cell<u64>,
     begins_anew: Arc<AtomicBool>,
     is_over: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
+}
+
+/// What the output for the picture shows, for each window that looks at it. None of them waits for the screen of
+/// another one: each looks when its own takes a picture, and sees the newest.
+#[derive(Clone)]
+pub struct View {
+    wall: Arc<Mutex<Wall>>,
+    front: Arc<Mutex<Front>>,
+}
+
+/// What each output for a picture shows. All of them hear the same of the program, whether someone looks at one or not.
+struct Walls {
+    /// That of the output that is given something first.
+    first: View,
+    /// Those of the outputs by their names: of each one that was given something, or that someone has asked for.
+    each: Mutex<BTreeMap<String, View>>,
+    /// The output that the desk shows; none for the first.
+    at: Mutex<Option<String>>,
+}
+
+impl Walls {
+    /// That of the output of this name.
+    fn of(&self, output: &str) -> View {
+        let mut each = held(&self.each);
+        if let Some(view) = each.get(output) {
+            return view.clone();
+        }
+        let wall = held(&self.first.wall).beside(output);
+        let view = View::of(Arc::new(Mutex::new(wall)));
+        each.insert(output.to_string(), view.clone());
+        view
+    }
+
+    /// What the desk shows.
+    fn desk(&self) -> View {
+        let at = held(&self.at).clone();
+        at.map_or_else(|| self.first.clone(), |at| self.of(&at))
+    }
+
+    /// Tells this to every wall, and gives what the first one says. No other one comes to stand beside them meanwhile.
+    fn hear<T>(&self, hears: impl Fn(&mut Wall) -> T) -> T {
+        let each = held(&self.each);
+        let first = hears(&mut held(&self.first.wall));
+        for view in each.values() {
+            hears(&mut held(&view.wall));
+        }
+        first
+    }
+}
+
+/// What was seen last on the wall, and as the how manieth.
+#[derive(Default)]
+struct Front {
+    number: u64,
+    picture: Option<Picture>,
+}
+
+impl View {
+    /// What this wall shows.
+    pub fn of(wall: Arc<Mutex<Wall>>) -> View {
+        let front = Arc::default();
+        View { wall, front }
+    }
+
+    /// What the output shows now, if that is something else than what this window has seen: a picture of the program, or
+    /// what stands behind its `:fallback`, also where the program hangs or has ended. A window keeps in `seen` how far
+    /// it has looked, from 0 on.
+    pub fn shows(&self, seen: &mut u64) -> Option<Picture> {
+        // Another window that looks just now waits for this picture and does not make it a second time. The program has
+        // nothing to do with this lock.
+        let mut front = held(&self.front);
+        let look = held(&self.wall).looks(Instant::now());
+        if let Some(look) = look {
+            // The program goes on meanwhile.
+            let picture = look.picture();
+            held(&self.wall).is_seen(picture.clone());
+            front.number += 1;
+            front.picture = Some(picture);
+        }
+        if *seen == front.number {
+            return None;
+        }
+        *seen = front.number;
+        front.picture.clone()
+    }
+
+    /// How large the picture is that was seen last in any window, in texels.
+    pub fn size(&self) -> Option<[u32; 2]> {
+        held(&self.front)
+            .picture
+            .as_ref()
+            .map(|of| of.size().into())
+    }
+
+    /// After how long that is something else, though the program gives nothing new.
+    pub fn shows_again(&self) -> Option<Duration> {
+        held(&self.wall).next(Instant::now())
+    }
 }
 
 impl Performer {
@@ -126,7 +234,11 @@ impl Performer {
         let (news_out, news) = channel();
         let latest = Arc::new(Mutex::new(None));
         let wall = Wall::new(call.mode, call.size, Instant::now());
-        let wall = Arc::new(Mutex::new(wall));
+        let walls = Arc::new(Walls {
+            first: View::of(Arc::new(Mutex::new(wall))),
+            each: Mutex::default(),
+            at: Mutex::default(),
+        });
         let begins_anew = Arc::new(AtomicBool::new(false));
         let is_over = Arc::new(AtomicBool::new(false));
         watched.tells(changes.clone(), call.confirm);
@@ -142,7 +254,7 @@ impl Performer {
             touch_screen: touch_screen.clone(),
             news: news_out,
             latest: Arc::clone(&latest),
-            wall: Arc::clone(&wall),
+            walls: Arc::clone(&walls),
             begins_anew: Arc::clone(&begins_anew),
             is_over: Arc::clone(&is_over),
             wake: Arc::new(wake),
@@ -156,7 +268,8 @@ impl Performer {
             touch_screen,
             news,
             latest,
-            wall,
+            walls,
+            seen: Cell::new(0),
             begins_anew,
             is_over,
             thread: Some(thread),
@@ -181,7 +294,21 @@ impl Performer {
 
     /// The name of the output whose picture is to be seen; none before the first picture.
     pub fn output(&self) -> Option<String> {
-        held(&self.wall).output().map(str::to_string)
+        held(&self.walls.desk().wall).output().map(str::to_string)
+    }
+
+    /// The name of the output whose `:fallback` is to be seen before the first picture, where there is one.
+    pub fn first(&self) -> Option<String> {
+        held(&self.walls.desk().wall).first().map(str::to_string)
+    }
+
+    /// Shows this output from now on, or the one that is given something first.
+    pub fn turns_to(&self, output: Option<&str>) {
+        let mut at = held(&self.walls.at);
+        if at.as_deref() != output {
+            *at = output.map(str::to_string);
+            self.seen.set(0);
+        }
     }
 
     /// Lets the version come that waits because something would get lost.
@@ -204,19 +331,22 @@ impl Performer {
         held(&self.latest).take()
     }
 
-    /// What the output for the picture shows now, if that is something else than the last time: a picture of the program,
-    /// or what stands behind its `:fallback`, also where the program hangs or has ended.
+    /// What the output for the picture shows now, if that is something else than the last time.
     pub fn shows(&self) -> Option<Picture> {
-        let look = held(&self.wall).looks(Instant::now())?;
-        // The program goes on meanwhile.
-        let picture = look.picture();
-        held(&self.wall).is_seen(picture.clone());
-        Some(picture)
+        let mut seen = self.seen.get();
+        let picture = self.walls.desk().shows(&mut seen);
+        self.seen.set(seen);
+        picture
     }
 
     /// After how long that is something else, though the program gives nothing new.
     pub fn shows_again(&self) -> Option<Duration> {
-        held(&self.wall).next(Instant::now())
+        self.walls.desk().shows_again()
+    }
+
+    /// What this output shows, for another window. Its picture stays there, whatever the others are given (DEVICE-63).
+    pub fn view(&self, output: &str) -> View {
+        self.walls.of(output)
     }
 }
 
@@ -244,7 +374,7 @@ struct Stage {
     touch_screen: TouchScreen,
     news: Sender<News>,
     latest: Arc<Mutex<Option<Latest>>>,
-    wall: Arc<Mutex<Wall>>,
+    walls: Arc<Walls>,
     begins_anew: Arc<AtomicBool>,
     is_over: Arc<AtomicBool>,
     wake: Arc<dyn Fn() + Send + Sync>,
@@ -304,6 +434,10 @@ impl Stage {
             taken.replace(Some(picture.given()));
             Ok(None)
         };
+        let given = RefCell::new(Vec::new());
+        let mut gives = |output: &str, picture| {
+            given.borrow_mut().push((output.to_string(), picture));
+        };
         let looked = RefCell::new(Arc::<Seen>::default());
         let mut look = |seen: Seen| drop(looked.replace(Arc::new(seen)));
         let mut lateness = 0;
@@ -317,18 +451,28 @@ impl Stage {
                     late,
                 } => {
                     lateness += usize::from(late.is_some());
+                    // The window wakes with the tick itself.
+                    let _ = self.news.send(News::Ticked {
+                        number,
+                        effects: shown.effects.clone(),
+                        late,
+                    });
                     let picture = taken.take();
-                    let mut wall = held(&self.wall);
-                    wall.is_put_out(shown.is_dark);
+                    let now = Instant::now();
+                    self.walls.hear(|wall| wall.is_put_out(shown.is_dark));
                     if let Some((output, picture)) = shown.given.as_ref().zip(picture.clone()) {
-                        wall.takes(output, picture, Instant::now());
+                        held(&self.walls.first.wall).takes(output, picture, now);
+                    }
+                    for (output, picture) in given.take() {
+                        held(&self.walls.of(&output).wall).takes(&output, picture, now);
                     }
                     // Whoever works on a program sees its value also where the version before was a picture.
                     let is_a_value = self.call.mode == Mode::Develop
                         && picture.is_none()
+                        && held(&self.walls.at).is_none()
                         && shown.value.as_ref().is_some_and(|value| value != "()");
-                    let sees = wall.sees().filter(|_| !is_a_value);
-                    drop(wall);
+                    let sees = held(&self.walls.desk().wall).sees();
+                    let sees = sees.filter(|_| !is_a_value);
                     let latest = Latest {
                         number,
                         shown,
@@ -348,7 +492,8 @@ impl Stage {
                     }
                     let version = match &told {
                         Told::Begins => {
-                            held(&self.wall).begins(Instant::now());
+                            let now = Instant::now();
+                            self.walls.hear(|wall| wall.begins(now));
                             Some(project.clone())
                         }
                         Told::Swapped { project, .. } => Some(project.clone()),
@@ -369,42 +514,39 @@ impl Stage {
             }
         };
         let device = computes(device);
-        perform_and_look(
-            project,
-            &performance,
-            device,
-            in_short,
-            Some(&mut keep),
-            Some(&mut look),
-            &mut hear,
-        )
+        let watches = Watches {
+            keep: Some(&mut keep),
+            gives: Some(&mut gives),
+            look: Some(&mut look),
+        };
+        perform_and_look(project, &performance, device, in_short, watches, &mut hear)
     }
 
     /// This program performs from now on, or this version of it. What its outputs fall back to is read beside its ticks, and
     /// anew where one of the files changes (FILE-66).
     fn has(&self, project: &Project) {
-        let Some(version) = held(&self.wall).is_for_another() else {
+        let Some(version) = self.walls.hear(Wall::is_for_another) else {
             return;
         };
         let project = project
             .clone()
             .with_media(self.parts.media.map(|media| media()));
         let size = self.call.size;
-        let (wall, wake) = (Arc::clone(&self.wall), Arc::clone(&self.wake));
+        let (walls, wake) = (Arc::clone(&self.walls), Arc::clone(&self.wake));
         let is_over = Arc::clone(&self.is_over);
         std::thread::spawn(move || {
             let Some(mut outputs) = Outputs::of(&project, size) else {
                 return;
             };
-            held(&wall).has(version, &outputs);
+            walls.hear(|wall| wall.has(version, &outputs));
             wake();
             while outputs.may_change() && !is_over.load(Ordering::Relaxed) {
                 std::thread::sleep(PATIENCE);
-                if !held(&wall).is_at(version) {
+                if !held(&walls.first.wall).is_at(version) {
                     return;
                 }
                 if outputs.change() {
-                    held(&wall).has(version, &outputs);
+                    walls.hear(|wall| wall.has(version, &outputs));
                     wake();
                 }
             }

@@ -298,6 +298,22 @@ pub(crate) struct Pools {
     pub(crate) spans: Vec<(usize, usize)>,
     pub(crate) places: Rc<Vec<Place>>,
     pub(crate) kinds: Vec<PoolKind>,
+    pub(crate) pasts: Vec<Past>,
+}
+
+/// What makes two values the same ([`Data::same`]), and what counts of two pools beside what INCR-41 names.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Counts {
+    /// Every bit: the two zeros of a `Float` are two values.
+    Bits,
+    /// The same, and how often the places were filled that the pools have lost with a swap.
+    BitsAndLost,
+    /// The same as for the bits, and in which order the places were filled each time.
+    BitsAndPast,
+    /// What an equality compares: the two zeros are one.
+    Value,
+    /// The same, and in which order the places were filled each time.
+    ValueAndPast,
 }
 
 /// A place of a pool.
@@ -311,6 +327,47 @@ pub(crate) struct Place {
     /// A swap has brought it, and the next `prev` that reads the pool puts there what its start value has
     /// there (SWAP-32). Until then it is not filled.
     pub(crate) awaits: bool,
+}
+
+/// What has come into a pool, those with it that are gone since.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Past {
+    /// How many elements.
+    come: u64,
+    /// Into which places, in their order: a number that two others do not have in common.
+    order: u64,
+    /// How often the places behind its last one were filled, which a swap has taken away, up to the last that was filled
+    /// at all: with these numbers they come back, and no element of them does (COLL-24, SWAP-31).
+    lost: Option<Rc<Vec<u32>>>,
+}
+
+impl Past {
+    /// An element comes into this place, which has this number.
+    pub(crate) fn fill(&mut self, place: &mut Place, number: usize) {
+        *place = Place {
+            filled: true,
+            generation: place.generation + 1,
+            since: self.come,
+            awaits: false,
+        };
+        self.come += 1;
+        let order = (self.order ^ (number as u64 + 1)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        self.order = order ^ order >> 32;
+    }
+
+    /// Of a pool with these places so many stay, or so many are there now: how often each of those that come was filled.
+    pub(crate) fn resize(&mut self, places: &[Place], length: usize) -> Vec<u32> {
+        let lost = self.lost.take();
+        let lost = lost.iter().flat_map(|lost| lost.iter().copied());
+        let gone = places.iter().skip(length).map(|place| place.generation);
+        let mut lost: Vec<u32> = gone.chain(lost).collect();
+        let more = length.saturating_sub(places.len());
+        let mut come: Vec<u32> = lost.drain(..more.min(lost.len())).collect();
+        come.resize(more, 0);
+        lost.truncate(lost.iter().rposition(|&n| n > 0).map_or(0, |last| last + 1));
+        self.lost = (!lost.is_empty()).then(|| Rc::new(lost));
+        come
+    }
 }
 
 impl Pools {
@@ -362,6 +419,9 @@ impl Pools {
         let kinds = pieces
             .iter()
             .map(|&(pools, begin, length)| &pools.kinds[begin..begin + length]);
+        let pasts = pieces
+            .iter()
+            .map(|&(pools, begin, length)| &pools.pasts[begin..begin + length]);
         let values = pieces
             .iter()
             .map(|&(pools, begin, length)| (&pools.values, begin, length));
@@ -370,6 +430,7 @@ impl Pools {
             spans,
             places,
             kinds: kinds.flatten().copied().collect(),
+            pasts: pasts.flatten().cloned().collect(),
         }
     }
 
@@ -783,6 +844,7 @@ impl Data {
                 spans: pick(&v.spans, lanes),
                 places: Rc::clone(&v.places),
                 kinds: pick(&v.kinds, lanes),
+                pasts: pick(&v.pasts, lanes),
             }),
             Data::Size(v) => Data::Size(pick(v, lanes)),
             Data::TexelPlace(v) => Data::TexelPlace(pick(v, lanes)),
@@ -831,6 +893,7 @@ impl Data {
                 grow(&mut v.values.spans, lanes);
                 grow(&mut v.spans, lanes);
                 grow(&mut v.kinds, lanes);
+                grow(&mut v.pasts, lanes);
             }
             Data::Size(v) => grow(v, lanes),
             Data::TexelPlace(v) => grow(v, lanes),
@@ -1338,6 +1401,7 @@ impl Data {
                     spans: vec![(0, places.len()); lanes],
                     places: Rc::new(places.iter().map(place).collect()),
                     kinds: vec![kind; lanes],
+                    pasts: vec![Past::default(); lanes],
                 })
             }
             Value::Size(sides) => Data::Size(vec![Extent::of(sides); lanes]),
@@ -1893,11 +1957,25 @@ impl Data {
         }
     }
 
+    /// Whether a pool in it, in whichever lane, has lost places with a swap that were filled.
+    pub(crate) fn has_lost_places(&self) -> bool {
+        match self.here() {
+            Data::Pool(of) => of.pasts.iter().any(|past| past.lost.is_some()),
+            Data::List(of) => of.of.has_lost_places(),
+            Data::Record(of) => of.fields.iter().any(Data::has_lost_places),
+            Data::Case(of) => {
+                let mut parts = of.payloads.iter().flat_map(|(_, parts)| parts);
+                parts.any(Data::has_lost_places)
+            }
+            _ => false,
+        }
+    }
+
     /// For each entry whether the value in this lane is that of the other one, in the lane beside it, bit for bit
-    /// (INCR-10, STATE-06): the two zeros of a `Float` are two values. Two pools are the same where their places
-    /// show the same, and with `also_hidden` only where those were also filled as often and in the same order, and
-    /// both have one `:overflow`. Two rasters are where all their texels are, which whoever compares them brings
-    /// ([`Data::bring_in`]). Every kind of value has a line here.
+    /// (INCR-10, STATE-06), or as [`Counts`] says otherwise. Two pools are the same where their places show the same and
+    /// were filled as often, their elements came in the same order, and both have one `:overflow` (INCR-41). Two rasters
+    /// are where all their texels are, which whoever compares them brings ([`Data::bring_in`]). Every kind of value has a
+    /// line here.
     ///
     /// What lies in a value for each of its lanes can be far more than what it holds. So elements and texels are
     /// compared in parts, and in each part once what several lanes share, where it lies alike in both values. It may
@@ -1906,7 +1984,7 @@ impl Data {
         &self,
         other: &Data,
         lanes: &[[usize; 2]],
-        also_hidden: bool,
+        what: Counts,
         left: &mut usize,
     ) -> Vec<bool> {
         fn each<T: PartialEq>(a: &[T], b: &[T], lanes: &[[usize; 2]]) -> Vec<bool> {
@@ -1929,13 +2007,13 @@ impl Data {
             same: &mut [bool],
             (a, b): (&[Data], &[Data]),
             lanes: &[[usize; 2]],
-            also_hidden: bool,
+            what: Counts,
             left: &mut usize,
         ) {
             let on: Vec<usize> = (0..same.len()).filter(|&k| same[k]).collect();
             let there: Vec<[usize; 2]> = on.iter().map(|&k| lanes[k]).collect();
             for (a, b) in a.iter().zip(b) {
-                for (&k, one) in on.iter().zip(a.same(b, &there, also_hidden, left)) {
+                for (&k, one) in on.iter().zip(a.same(b, &there, what, left)) {
                     same[k] &= one;
                 }
             }
@@ -1944,7 +2022,7 @@ impl Data {
             same: &mut [bool],
             (a, b): (&Lists, &Lists),
             lanes: &[[usize; 2]],
-            also_hidden: bool,
+            what: Counts,
             left: &mut usize,
         ) {
             *left = left.saturating_sub(COMPARED_LIST.saturating_mul(lanes.len()));
@@ -1966,7 +2044,7 @@ impl Data {
             // Compares these elements, and answers for the lists that need no other one. The next one has all those
             // that were compared from its first on, and there none differs: so no list behind it needs them either.
             let mut compare = |elements: &mut Vec<[usize; 2]>| {
-                let answers = a.of.same(&b.of, elements, also_hidden, left);
+                let answers = a.of.same(&b.of, elements, what, left);
                 let at = |&[n, other]: &[usize; 2]| [other.wrapping_sub(n), n];
                 let last = elements.last().map(at);
                 let answers = elements.drain(..).zip(answers);
@@ -2012,7 +2090,9 @@ impl Data {
         match (self.here(), other.here()) {
             (Data::Int(a), Data::Int(b)) => return each(a, b, lanes),
             (Data::Float(a), Data::Float(b)) => {
-                let is_same = |&[k, l]: &[usize; 2]| bits(a[k]) == bits(b[l]);
+                let is_a_value = matches!(what, Counts::Value | Counts::ValueAndPast);
+                let is_same =
+                    |&[k, l]: &[usize; 2]| bits(a[k]) == bits(b[l]) || is_a_value && a[k] == b[l];
                 return lanes.iter().map(is_same).collect();
             }
             (Data::Bool(a), Data::Bool(b)) => return each(a, b, lanes),
@@ -2031,7 +2111,7 @@ impl Data {
             (Data::Civil(_, a), Data::Civil(_, b)) => return each(a, b, lanes),
             (Data::Size(a), Data::Size(b)) => return each(a, b, lanes),
             (Data::Record(a), Data::Record(b)) => {
-                all(&mut same, (&a.fields, &b.fields), lanes, also_hidden, left)
+                all(&mut same, (&a.fields, &b.fields), lanes, what, left)
             }
             (Data::Case(a), Data::Case(b)) => {
                 same = each(&a.case, &b.case, lanes);
@@ -2043,27 +2123,32 @@ impl Data {
                     };
                     let there: Vec<[usize; 2]> = on.iter().map(|&k| lanes[k]).collect();
                     let mut of_it = vec![true; on.len()];
-                    all(&mut of_it, (x, y), &there, also_hidden, left);
+                    all(&mut of_it, (x, y), &there, what, left);
                     for (k, one) in on.into_iter().zip(of_it) {
                         same[k] = one;
                     }
                 }
             }
-            (Data::List(a), Data::List(b)) => in_lists(&mut same, (a, b), lanes, also_hidden, left),
+            (Data::List(a), Data::List(b)) => in_lists(&mut same, (a, b), lanes, what, left),
             (Data::Pool(a), Data::Pool(b)) => {
-                let kinds = |[i, j]: [usize; 2]| !also_hidden || a.kinds[i] == b.kinds[j];
+                let kinds = |[i, j]: [usize; 2]| a.kinds[i] == b.kinds[j];
+                let pasts = |[i, j]: [usize; 2]| match what {
+                    Counts::Bits | Counts::Value => true,
+                    Counts::BitsAndLost => a.pasts[i].lost == b.pasts[j].lost,
+                    Counts::BitsAndPast | Counts::ValueAndPast => a.pasts[i] == b.pasts[j],
+                };
                 let spans = |[i, j]: [usize; 2]| [a.spans[i], b.spans[j]];
                 same = once(lanes, spans, |[i, j]| {
                     let places = [a.places(i), b.places(j)];
                     let steps = COMPARED.saturating_mul(16 + places[0].len() + places[1].len());
                     *left = left.saturating_sub(steps);
                     let [x, y] = places.map(|of| of.iter().map(|place| place.filled));
-                    *left == 0 || x.eq(y) && (!also_hidden || a.order(i) == b.order(j))
+                    *left == 0 || x.eq(y) && a.order(i) == b.order(j)
                 });
                 for (same, &lane) in same.iter_mut().zip(lanes) {
-                    *same &= kinds(lane);
+                    *same &= kinds(lane) && pasts(lane);
                 }
-                in_lists(&mut same, (&a.values, &b.values), lanes, also_hidden, left);
+                in_lists(&mut same, (&a.values, &b.values), lanes, what, left);
             }
             (Data::Raster(a), Data::Raster(b)) => {
                 let sizes = |[i, j]: [usize; 2]| a[i].size == b[j].size;
@@ -2079,7 +2164,7 @@ impl Data {
                             }
                             let part = first..a.len().min(first + AT_ONCE);
                             let part: Vec<[usize; 2]> = part.map(|k| [k, k]).collect();
-                            !a.same(b, &part, also_hidden, left).contains(&false)
+                            !a.same(b, &part, what, left).contains(&false)
                         })
                 });
             }
@@ -2212,7 +2297,7 @@ fn values_of(parts: &[Data], lane: usize) -> Vec<Value> {
 }
 
 /// The value with these names whose parts have these values.
-fn named_as(names: &Names, values: Vec<Value>) -> Value {
+pub(crate) fn named_as(names: &Names, values: Vec<Value>) -> Value {
     let named = |values: Vec<Value>| names.parts.iter().cloned().zip(values).collect();
     match names.of {
         Of::Vector => {
@@ -2344,6 +2429,37 @@ impl Data {
             Data::List(of) => of.of.holds_rasters(),
             Data::Pool(of) => of.values.of.holds_rasters(),
             _ => false,
+        }
+    }
+
+    /// Whether the value in this lane is of so few parts that it can be taken and compared in every tick: no raster,
+    /// no pool, no events and none that is kept as a whole, and of its elements no more than `left`, which are counted down.
+    pub(crate) fn is_of_few(&self, lane: usize, left: &mut usize) -> bool {
+        match self {
+            Data::Raster(_)
+            | Data::Away(_)
+            | Data::Pool(_)
+            | Data::Audio(_)
+            | Data::Layout(_)
+            | Data::ToWrite(_)
+            | Data::OscMessage(_) => false,
+            // Those of one tick are not there in the next.
+            Data::Events(of) => of[lane].values.is_empty(),
+            Data::Record(of) => of.fields.iter().all(|part| part.is_of_few(lane, left)),
+            Data::Case(of) => {
+                let mut payloads = of.payloads.iter();
+                let payload = payloads.find(|(number, _)| *number == of.case[lane]);
+                payload.is_none_or(|(_, of)| of.iter().all(|part| part.is_of_few(lane, left)))
+            }
+            Data::List(of) => {
+                let (begin, length) = of.spans[lane];
+                let Some(rest) = left.checked_sub(length) else {
+                    return false;
+                };
+                *left = rest;
+                (begin..begin + length).all(|lane| of.of.is_of_few(lane, left))
+            }
+            _ => true,
         }
     }
 

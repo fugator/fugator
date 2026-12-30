@@ -644,12 +644,14 @@ def eval_audio(node, env, run):
         return SILENT                                                                         # FILE-19
     if t is None or content_of(run.island, args[0].text) is None:
         return Audio()                                                                        # FILE-18, FILE-25
-    return Audio((Voice(args[0].text, t, 1.0, node.path),))
+    return Audio((Voice(args[0].text, t, 1.0, in_element(node.path, run)),))
 ```
 
 ![[FILE-07]]
 
 ![[FILE-19]]
+
+![[MEDIA-10]]
 
 ![[FILE-20]]
 
@@ -661,6 +663,8 @@ def eval_audio(node, env, run):
 
 ![[FILE-10]]
 
+![[MEDIA-11]]
+
 ![[FILE-08]]
 
 ![[FILE-09]]
@@ -670,6 +674,8 @@ def eval_audio(node, env, run):
 ![[FILE-12]]
 
 ![[FILE-96]]
+
+![[MEDIA-09]]
 
 ![[MEDIA-01]]
 

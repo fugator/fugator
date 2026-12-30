@@ -37,7 +37,7 @@ Steht der Kopf auf der Marke, ist es nur einmal wahr:
 @form('passed?')
 def eval_passed(node, env, run):
     cell, k, marked = (node.path, PASSED), evaluate(node.items[2], env, run).units, marker_of(timeline_read(node, run), named_in(node)[1])
-    passed = came_from(run.cells.get(cell), k, tick_dt(node.path, run)) < marked <= k
+    passed = came_from(run.cells.get(cell), k, lapse(node.path, run)) < marked <= k
     run.fresh[cell] = k
     return passed
 ```
