@@ -1053,6 +1053,11 @@ impl Show {
         self.clock.as_ref()
     }
 
+    /// The wall clock goes on as in the run before.
+    pub(crate) fn has_the_clock(&mut self, setting: Option<Setting>) {
+        self.clock = setting;
+    }
+
     /// When its next tick begins.
     pub(crate) fn begins(&self) -> i128 {
         Clock::SHOW.begins(self.begun)

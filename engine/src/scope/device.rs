@@ -67,7 +67,7 @@ const OTHERS: [&str; 16] = [
 ];
 
 /// A status of a device (DEVICE-44, DEVICE-46, DEVICE-47).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Status {
     Ok,
     Ready,
