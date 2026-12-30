@@ -267,6 +267,18 @@ impl Card {
         })
     }
 
+    /// A tick ends: what stood for the passes of others before it goes, and with it as much of what is free as too much is.
+    pub(crate) fn end_a_tick(&self) {
+        let old = self.standing().end_a_tick();
+        if old.iter().all(|of| of.there.is_none()) {
+            return;
+        }
+        drop(old);
+        let kept = self.standing().kept();
+        let gone = self.counts().free.too_many(0, kept);
+        drop(gone);
+    }
+
     /// Waits until all work is done, or says why the device is gone.
     pub(crate) fn catch_up(self: &Arc<Card>) -> Result<(), String> {
         let is_done = {
@@ -295,7 +307,7 @@ impl Card {
         self.counts().copied += bytes;
     }
 
-    /// The buffers of passes that stand.
+    /// The buffers of passes that stand. Who has this may ask for the counts, but not the other way round.
     pub(crate) fn standing(&self) -> MutexGuard<'_, Standing> {
         // Where a panic comes in between, all of it is forgotten.
         self.standing.lock().unwrap_or_else(PoisonError::into_inner)
@@ -337,6 +349,7 @@ impl Card {
         let part = (bytes.next_power_of_two() / 8).max(256);
         let size = bytes.next_multiple_of(part);
         let size = size.min(self.device.limits().max_buffer_size).max(bytes);
+        let kept = self.standing().kept();
         let (known, gone) = {
             let mut counts = self.counts();
             let now = counts.handed_over;
@@ -351,7 +364,7 @@ impl Card {
             free.bytes -= known.as_ref().map_or(0, wgpu::Buffer::size);
             let gone = match known {
                 Some(_) => VecDeque::new(),
-                None => free.too_many(size),
+                None => free.too_many(size, kept),
             };
             (known, gone)
         };
@@ -389,9 +402,9 @@ impl Card {
     }
 
     /// Lets go of every buffer that nobody has.
-    fn let_go(&self) -> Result<(), Error> {
+    pub(crate) fn let_go(&self) -> Result<(), Error> {
         self.hand_over();
-        self.nothing_stands();
+        self.give_up_what_stands();
         let gone = self.counts().free.all();
         drop(gone);
         // Their memory is free once wgpu has seen that no work uses them.
@@ -399,25 +412,51 @@ impl Card {
         seen.map(|_| ()).map_err(|e| Error::Lost(e.to_string()))
     }
 
+    /// Where the CPU writes so many bytes, which the queue brings there, from this one on, before the next work begins. Where
+    /// memory runs out for them, all that nobody uses goes first.
+    fn on_its_way(
+        &self,
+        to: &wgpu::Buffer,
+        first: u64,
+        bytes: wgpu::BufferSize,
+    ) -> Result<wgpu::QueueWriteBufferView, Error> {
+        let make = || {
+            let scope = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+            let there = self.queue.write_buffer_with(to, first, bytes);
+            match (there, wait(scope.pop())) {
+                (_, Some(error)) => Err(Error::Lost(error.to_string())),
+                (there, None) => Ok(there.expect("the buffer takes them")),
+            }
+        };
+        make().or_else(|_| {
+            self.let_go()?;
+            make()
+        })
+    }
+
     /// Writes these words there, from its beginning on, before the next work begins.
-    pub(crate) fn write_words(&self, to: &wgpu::Buffer, words: &[u32]) {
-        let bytes: Vec<u8> = words.iter().copied().flat_map(u32::to_le_bytes).collect();
-        self.queue.write_buffer(to, 0, &bytes);
-        self.has_travelled(bytes.len() as u64, 0);
+    pub(crate) fn write_words(&self, to: &wgpu::Buffer, words: &[u32]) -> Result<(), Error> {
+        let bytes = 4 * words.len() as u64;
+        let Some(size) = wgpu::BufferSize::new(bytes) else {
+            return Ok(());
+        };
+        let mut there = self.on_its_way(to, 0, size)?;
+        copy(words, u32::to_le_bytes, there.slice(..));
+        self.has_travelled(bytes, 0);
+        Ok(())
     }
 
     /// Writes these numbers of binary16 there, two to a word, from its beginning on, before the next work begins.
-    pub(crate) fn write_halves(&self, to: &wgpu::Buffer, numbers: &[u16]) {
+    pub(crate) fn write_halves(&self, to: &wgpu::Buffer, numbers: &[u16]) -> Result<(), Error> {
         let (pairs, last) = numbers.as_chunks();
         let last = last.first().map(|&last| [last, 0]);
         let of = |[one, other]: [u16; 2]| u32::from(one) | u32::from(other) << 16;
         let bytes = 4 * pairs.len();
         let all = bytes + 4 * last.iter().len();
         let Some(size) = wgpu::BufferSize::new(all as u64) else {
-            return;
+            return Ok(());
         };
-        let there = self.queue.write_buffer_with(to, 0, size);
-        let mut there = there.expect("the buffer takes them");
+        let mut there = self.on_its_way(to, 0, size)?;
         copy(pairs, |pair| of(pair).to_le_bytes(), there.slice(..bytes));
         copy(
             last.as_slice(),
@@ -425,16 +464,21 @@ impl Card {
             there.slice(bytes..),
         );
         self.has_travelled(all as u64, 0);
+        Ok(())
     }
 
     /// Writes these texels there, from this word on, before the next work begins.
-    pub(crate) fn write(&self, to: &wgpu::Buffer, first: usize, texels: Slice<'_>) {
+    pub(crate) fn write(
+        &self,
+        to: &wgpu::Buffer,
+        first: usize,
+        texels: Slice<'_>,
+    ) -> Result<(), Error> {
         let bytes = 4 * texels.len() as u64;
         let Some(size) = wgpu::BufferSize::new(bytes) else {
-            return;
+            return Ok(());
         };
-        let there = self.queue.write_buffer_with(to, 4 * first as u64, size);
-        let mut there = there.expect("the buffer takes them");
+        let mut there = self.on_its_way(to, 4 * first as u64, size)?;
         let there = there.slice(..);
         match texels {
             Slice::Int(of) => copy(of, |x| x.to_le_bytes(), there),
@@ -443,6 +487,7 @@ impl Card {
             Slice::There(_) => unreachable!("what lies there needs no way"),
         }
         self.has_travelled(bytes, 0);
+        Ok(())
     }
 
     fn has_travelled(&self, up: u64, down: u64) {
@@ -508,8 +553,6 @@ impl Card {
 
     /// Gives the device the work that waits, if there is any, and does not wait for it.
     pub(crate) fn hand_over(&self) {
-        let old = self.standing().forget();
-        drop(old);
         let mut waiting = self.waiting();
         let Some(work) = waiting.work.take() else {
             return;
@@ -536,7 +579,10 @@ impl Card {
             *answers
         };
         let own = self.lend_to_fill(BufferUsages::COPY_SRC | BufferUsages::COPY_DST, 4)?;
-        self.queue.write_buffer(&own, 0, &number.to_le_bytes());
+        let size = wgpu::BufferSize::new(4).expect("it is not 0");
+        let mut there = self.on_its_way(&own, 0, size)?;
+        there.copy_from_slice(&number.to_le_bytes());
+        drop(there);
         let told = std::mem::take(&mut self.waiting().said);
         // What passes say comes back beside the words, so that these may be as many as a buffer holds.
         let beside = told.iter().map(|told| (&*told.there, 0, told.said.count));
@@ -589,6 +635,13 @@ impl Card {
         Ok(taken)
     }
 
+    /// How many bytes all of its buffers have.
+    #[cfg(test)]
+    pub(crate) fn holds(&self) -> u64 {
+        let free = &self.counts().free;
+        free.bytes + free.lent
+    }
+
     /// How many passes have said something that nobody has heard yet.
     #[cfg(test)]
     pub(crate) fn unheard(&self) -> usize {
@@ -596,8 +649,8 @@ impl Card {
     }
 
     /// Lets go of the buffers that stand.
-    fn nothing_stands(&self) {
-        let gone = std::mem::take(&mut *self.standing());
+    fn give_up_what_stands(&self) {
+        let gone = self.standing().give_up();
         self.standing.clear_poison();
         drop(gone);
     }
@@ -605,7 +658,7 @@ impl Card {
     /// Forgets the work that waits. Whoever asks what one of its passes says hears that it is gone.
     fn forget(&self) {
         // Some of it was to fill these.
-        self.nothing_stands();
+        self.give_up_what_stands();
         let gone = std::mem::take(&mut *self.waiting());
         self.waiting.clear_poison();
         drop(gone);
@@ -673,10 +726,11 @@ impl Card {
 }
 
 impl Free {
-    /// Those that have to go where one more of this size is made: then no more bytes are free than are used.
-    fn too_many(&mut self, more: u64) -> VecDeque<(u64, wgpu::Buffer)> {
+    /// Those that have to go where one more of this size is made: then no more bytes are free than are used, but for those that
+    /// are only kept.
+    fn too_many(&mut self, more: u64, kept: u64) -> VecDeque<(u64, wgpu::Buffer)> {
         let mut gone = VecDeque::new();
-        while self.bytes > self.lent + more {
+        while self.bytes + kept > self.lent + more {
             let Some(oldest) = self.buffers.pop_front() else {
                 break;
             };

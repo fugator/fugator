@@ -13,10 +13,11 @@ const BEGINS: &str = "(let [t (+ (prev t 0) 1) h (float t) even (= (mod t 2) 0)
     b (generate (pixels 512 512) (fn [p] (- (* 5.0 (float p.px.x)) (float p.px.y))))
     c (generate (pixels 512 512) (fn [p] (* 0.5 (float (+ p.px.x p.px.y)))))
     v (generate (pixels 512 512) (fn [p] (vec3 (float p.px.x) (float p.px.y) 7.0)))
-    m (generate (pixels 512 512) (fn [p] (+ h (float p.px.x))))]";
+    m (generate (pixels 512 512) (fn [p] (+ h (float p.px.x))))
+    n (* 2.0 m) f (fill (pixels 9 9) h)]";
 
 /// GPU-09: a kernel gives the same whether its rasters stand, some of them move, or they change places, and once the first
-/// ticks are over, only those are copied that are other ones than before.
+/// ticks are over, only those are copied that are other ones than before, whatever else other kernels read.
 #[test]
 fn what_stands_is_copied_once() {
     let reads = |rasters: &[&str]| {
@@ -28,6 +29,10 @@ fn what_stands_is_copied_once() {
         });
         let reads: String = reads.collect();
         format!("(generate (pixels 16 8) (fn [p] (+ 0.25{reads})))")
+    };
+    let all = |kernels: &[&[&str]]| {
+        let kernels: String = kernels.iter().map(|rasters| reads(rasters)).collect();
+        format!("[{kernels}]")
     };
     // How many of them each of the last ticks copies.
     let bodies = [
@@ -55,6 +60,25 @@ fn what_stands_is_copied_once() {
         ),
         // Of these the kernel knows only two at a time.
         (reads(&["a", "(if (< (mod t 8) 4) b c)"]), 0),
+        // Another one of its numbers in each tick, from the same buffer.
+        (reads(&["(if even v.x v.y)"]), 0),
+        // Beside what the CPU sends.
+        (reads(&["a", "f", "b"]), 0),
+        (reads(&["f", "a", "m", "c"]), 1),
+        // Kernels that read one of them in common, with others that stand and that move.
+        (all(&[&["a", "b"], &["a", "c"]]), 0),
+        (all(&[&["b", "a"], &["b", "c"], &["b", "v.x"]]), 0),
+        (all(&[&["a", "b"], &["a", "m"]]), 1),
+        (all(&[&["a", "m"], &["a", "b"]]), 1),
+        // What makes `n` reads `m`, too.
+        (all(&[&["a", "m"], &["a", "n"], &["c", "a"]]), 3),
+        // Kernels one after the other, each over what the one before it gives.
+        (
+            "(fold m (range 5) (fn [r i] (generate (pixels 512 512) (fn [p]
+                (+ (* 0.5 (texel r p.px)) (texel a (ivec2 p.px.y (+ i p.px.x)) :edge :wrap))))))"
+                .to_string(),
+            5,
+        ),
     ];
     for mut gpu in gpus() {
         for (body, moves) in &bodies {

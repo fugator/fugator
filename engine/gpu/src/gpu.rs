@@ -24,7 +24,7 @@ use crate::wgsl::{self, IN_THE_TABLE, LARGEST_SIDE, WORKGROUP};
 
 /// A GPU that is ready to compute.
 pub struct Gpu {
-    card: Arc<Card>,
+    pub(crate) card: Arc<Card>,
     info: wgpu::AdapterInfo,
     /// The one that a thread compiles for a drawing, beside the work.
     begun: Option<Begun>,
@@ -538,6 +538,7 @@ impl Device for Gpu {
     }
 
     fn end_a_tick(&mut self) -> Result<(), String> {
+        self.card.end_a_tick();
         self.card.catch_up()
     }
 }
