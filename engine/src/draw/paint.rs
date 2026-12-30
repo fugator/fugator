@@ -77,11 +77,6 @@ impl Touched {
         &self.texels
     }
 
-    /// Of how many texels.
-    pub(crate) fn of(&self) -> usize {
-        self.places.len()
-    }
-
     /// The place of a texel among them, if it has one.
     pub(crate) fn known(&self, texel: usize) -> Option<usize> {
         let place = self.places[texel];

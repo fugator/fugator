@@ -424,11 +424,7 @@ impl Target {
 
     /// How many plain values all its texels hold.
     pub(super) fn values(&self) -> usize {
-        let fields = self.fields.iter().map(|field| match field.kind {
-            Kind::Vector(of) => of.count,
-            _ => 1,
-        });
-        let of_a_texel = fields.sum::<usize>() + usize::from(self.depths.is_some());
+        let of_a_texel = self.of_a_value() + usize::from(self.depths.is_some());
         of_a_texel.saturating_mul(self.width * self.height)
     }
 
@@ -622,6 +618,15 @@ impl Target {
             gives,
             last: None,
         }
+    }
+
+    /// How many plain values one value has that mixes into all its fields.
+    pub(super) fn of_a_value(&self) -> usize {
+        let fields = self.fields.iter().map(|field| match field.kind {
+            Kind::Vector(of) => of.count,
+            _ => 1,
+        });
+        fields.sum()
     }
 
     /// How many plain values the probes of a band hold.

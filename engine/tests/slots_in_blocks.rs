@@ -8,6 +8,9 @@ use fugator::kernel::Blocks;
 use fugator::{Outcome, Program, Recording, Size, run_in_blocks};
 use scenes::Dice;
 
+/// A random program with the size of its target.
+type Scene = fn(&mut Dice) -> (String, [u32; 2]);
+
 /// All in blocks that can be, or, with the last, what is worth it.
 const WAYS: [Blocks; 3] = [
     Blocks {
@@ -50,7 +53,6 @@ fn every_way(text: &str, size: Size, ticks: usize) -> Outcome {
 /// some of its slots.
 #[test]
 fn blocks_give_what_the_slots_give() {
-    type Scene = fn(&mut Dice) -> (String, [u32; 2]);
     let ways: [(Scene, u64); 12] = [
         (Dice::scene, 36),
         (Dice::colors, 8),
@@ -78,7 +80,7 @@ fn blocks_give_what_the_slots_give() {
 /// threads. This one has three.
 #[test]
 fn bands_at_once_give_what_one_after_the_other_gives() {
-    let ways: [fn(&mut Dice) -> (String, [u32; 2]); 5] = [
+    let ways: [Scene; 5] = [
         Dice::scene,
         Dice::colors,
         Dice::crowd,
@@ -94,30 +96,76 @@ fn bands_at_once_give_what_one_after_the_other_gives() {
     }
 }
 
-/// DRAW-29, DRAW-43, DRAW-47: so many shapes lie one above the other that the values of a band do not wait for all of them, and
-/// others end before it.
+/// So many layers of a triangle, each with this in its texels, that cover all of a target or a part of it.
+fn layers(layers: usize, wide: f32, options: &str) -> String {
+    format!(
+        "(defrecord V (pos Vec3) (n Int)) (defrecord W (nr Int) (on Bool) (hue Color))
+         (let [n (+ (prev n 0) 1) t (* 0.1 (float n))
+               ground (generate (rel 1.0) (fn [p] (rgba p.uv.x p.uv.y (* p.uv.x p.uv.y) 1.0)))
+               net (mesh (for-each [p [(vec3 -9.0 -9.0 0.0) (vec3 9.0 -9.0 0.0) (vec3 0.0 9.0 0.0)]]
+                     (V :pos (* {wide:?} p) :n 3)))]
+           (draw net :instances (range {layers})
+             :vertex (fn [v i] (with v :pos (+ v.pos (vec3 0.0 (* (float i) t) (* 0.1 (float i))))))
+             {options}))"
+    )
+}
+
+/// DRAW-29, DRAW-43, DRAW-47, DRAW-50: so many shapes lie one above the other that the values of a band do not wait for all of them,
+/// and others end before it or wait longer.
 #[test]
 fn a_band_with_many_layers_goes_on_later() {
-    let mesh = "(defrecord V (pos Vec3) (n Int)) (defrecord W (nr Int) (on Bool) (hue Color))
-         (let [n (+ (prev n 0) 1) t (* 0.1 (float n))
-               net (mesh (for-each [p [(vec3 -9.0 -9.0 0.0) (vec3 9.0 -9.0 0.0) (vec3 0.0 9.0 0.0)]] (V :pos p :n 3)))]";
-    let bend =
-        ":vertex (fn [v i] (with v :pos (+ v.pos (vec3 0.0 (* (float i) t) (* 0.1 (float i))))))";
-    for options in [
-        ":fragment (fn [f i] (* 0.3 (rgba f.pos.x (* 0.1 (float i)) f.pos.y 1.0)))",
-        ":fragment (fn [f i] (* 0.3 (rgba f.pos.x (* 0.1 (float i)) f.pos.y 1.0))) :blend :max",
-        ":fragment (fn [f i] (+ f.n i)) :blend :replace",
-        ":fragment (fn [f i] (W :nr (+ f.n i) :on (> f.pos.x 0.0) :hue (rgb f.pos.y 0.0 1.0))) :blend :replace",
-        ":fragment (fn [f i] (* (float i) f.pos.x))",
-        ":fragment (fn [f i] (rgb f.pos.x f.pos.y (* 0.1 (float i)))) :depth true",
+    let hue = ":fragment (fn [f i] (* 0.3 (rgba f.pos.x (* 0.1 (float i)) f.pos.y 1.0)))";
+    for (many, wide, height, options) in [
+        (9, 1.0, 520, hue.to_string()),
+        (9, 1.0, 260, format!("{hue} :blend :max")),
+        (9, 1.0, 260, format!("{hue} :into ground")),
+        (7, 0.05, 260, format!("{hue} :into ground")),
+        (9, 1.0, 260, ":fragment (fn [f i] (+ f.n i)) :blend :replace".to_string()),
+        (
+            9,
+            1.0,
+            260,
+            ":fragment (fn [f i] (W :nr (+ f.n i) :on (> f.pos.x 0.0) :hue (rgb f.pos.y 0.0 1.0))) :blend :replace"
+                .to_string(),
+        ),
+        (9, 0.1, 260, ":fragment (fn [f i] (* (float i) f.pos.x))".to_string()),
+        (9, 1.0, 260, format!("{hue} :depth true")),
     ] {
-        let layers = "(for-each [k (range 9)] k)";
-        let text = format!("{mesh} (draw net :instances {layers} {bend} {options}))");
-        let outcome = every_way(&text, Size::Of(130, 260), 2);
+        let text = layers(many, wide, &options);
+        let outcome = every_way(&text, Size::Of(130, height), 2);
         assert!(
             matches!(outcome, Outcome::Values { .. }),
             "{outcome:?} {text}"
         );
+    }
+}
+
+/// Bands go at once only where there is room for all that their texels get and give: a drawing beside a long list has values,
+/// however many threads there are.
+#[test]
+fn bands_at_once_leave_room_for_a_long_list() {
+    let sixteen = |of: &dyn Fn(usize) -> String| (0..16).map(of).collect::<String>();
+    let record = sixteen(&|k| format!(" (f{k} IVec3)"));
+    let numbers = sixteen(&|k| format!(" :f{k} (ivec3 i f.n i)"));
+    let text = layers(
+        4,
+        1.0,
+        &format!(":fragment (fn [f i] (Many{numbers})) :blend :replace"),
+    );
+    let lists = [1, 2, 3, 4]
+        .map(|k| format!("list{k} (for-each [k (range 500000)] (vec3 (float k) 0.0 0.0))"));
+    let long = format!(
+        "(defrecord Many{record}) (let [{} many (+ (count list1) (count list2) (count list3) (count list4)) n (+ (prev n 0) 1)",
+        lists.join(" ")
+    );
+    let text = text
+        .replace("(let [n (+ (prev n 0) 1)", &long)
+        .replace("(range 4)", "(range (min 4 many))");
+    // Without the blocks the lists take more room.
+    for blocks in WAYS {
+        let size = Size::Of(130, 520);
+        let outcome = run_in_blocks(&Program { text: &text, size }, &Recording::ticks(1), blocks);
+        assert!(matches!(outcome, Outcome::Values { .. }), "{blocks:?}");
     }
 }
 

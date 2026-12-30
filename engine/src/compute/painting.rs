@@ -10,9 +10,8 @@ use crate::draw::{self, Band, Blend, Hit, Kind, MANY, MIDDLE, ONE, Touched};
 use crate::half::{half, is_half};
 use crate::library::Vector;
 
-/// So many hits are worth a thread, or so many times as many texels that keep what they had.
+/// So many hits are worth a thread.
 const HITS_OF_A_THREAD: usize = 1 << 12;
-const TEXELS_OF_A_HIT: usize = 16;
 
 /// Some rows of the target while the shapes cover them.
 pub(super) struct Painting {
@@ -84,9 +83,7 @@ pub(super) fn mix(
     (shapes, threads): (usize, usize),
 ) {
     let hits = paintings.iter().map(|of| of.band.hits.len()).sum::<usize>();
-    let texels = paintings.iter().map(|of| of.touched.of());
-    let work = hits + texels.sum::<usize>() / TEXELS_OF_A_HIT;
-    let threads = worth(work, threads);
+    let threads = worth(hits, threads);
     // Without a hit they say nothing of their type.
     let values = values.filter(|_| hits > 0);
     if let Some(values) = values {
@@ -153,6 +150,9 @@ pub(super) fn mix(
     for painting in paintings {
         painting.band.take_hits();
         painting.is_done = painting.band.shapes == shapes;
+        if painting.is_done {
+            painting.needs_no_probes();
+        }
     }
 }
 
@@ -195,6 +195,16 @@ impl Painting {
             mixed,
             onto,
             is_done: false,
+        }
+    }
+
+    /// Its texels are there, but others may come into the target before them.
+    fn needs_no_probes(&mut self) {
+        [self.touched, self.mixed] = [(); 2].map(|()| Touched::new(0));
+        for onto in &mut self.onto {
+            if let Onto::Many(probes) = onto {
+                *probes = Probes::default();
+            }
         }
     }
 }

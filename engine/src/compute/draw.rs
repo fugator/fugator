@@ -45,6 +45,12 @@ const MOST_BANDS: usize = 32;
 /// How many hits the bands have together at most whose values are computed at once, if they are more than one.
 const MOST_HITS: usize = 1 << 18;
 
+/// How many plain values the probes of the bands hold together at most that mix at once, if they are more than one.
+const MOST_PROBES: usize = 1 << 24;
+
+/// From so many hits in a band on several threads are worth the next bands, also where these are covered quickly.
+const HITS_OF_A_BAND: usize = 1 << 11;
+
 /// So many corners at least of the triangles of a mesh a device computes also where neither the mesh nor its instances lie
 /// there: for fewer the CPU takes less time than the way there.
 const CORNERS_FOR_A_DEVICE: usize = 1 << 12;
@@ -72,8 +78,9 @@ struct Current {
     shapes: Vec<Shape>,
     /// The bands that are painted, once there are shapes: the first one now, the others after it.
     bands: VecDeque<Painting>,
-    /// How many of the first bands get the values of their hits at once.
+    /// How many of the first bands get the values of their hits at once, and whether the last ones had many.
     together: usize,
+    is_dense: bool,
     /// How many threads there are for them, how many of these are worth the shapes, and which shapes reach which band.
     threads: usize,
     covering: usize,
@@ -219,15 +226,16 @@ impl Scene {
         target.bring()?;
         let mut row = 0;
         while let Some(mut painting) = target.paint_from(row) {
-            while painting.band.shapes < shapes.len() {
+            while !painting.is_done {
                 let band = vec![&mut painting.band];
                 draw::cover(band, (rays, shapes, None), usize::MAX, 1);
                 let values = match fragment {
-                    Some(of) => of.on_the_cpu(&self.hits(&painting.band, shapes, rays))?,
-                    None => self.colors(&[&painting.band], shapes, rays, 1),
+                    _ if painting.band.hits.is_empty() => None,
+                    Some(of) => Some(of.on_the_cpu(&self.hits(&painting.band, shapes, rays))?),
+                    None => Some(self.colors(&[&painting.band], shapes, rays, 1)),
                 };
                 let bands = std::slice::from_mut(&mut painting);
-                target.mix(bands, Some(&values), (shapes.len(), 1));
+                target.mix(bands, values.as_ref(), (shapes.len(), 1));
             }
             row = painting.band.rows.end;
             target.take(painting);
@@ -313,10 +321,15 @@ impl Current {
         true
     }
 
-    /// Adds the bands behind the first one that go with it where there are several threads.
+    /// Adds the bands behind the first one that go with it, where several threads are worth it.
     fn look_ahead(&mut self) {
-        let many = if self.threads > 1 {
-            (BANDS_OF_A_THREAD * self.threads).min(MOST_BANDS)
+        let threads = if self.is_dense {
+            self.threads
+        } else {
+            self.covering
+        };
+        let many = if threads > 1 {
+            (BANDS_OF_A_THREAD * threads).min(MOST_BANDS)
         } else {
             1
         };
@@ -348,6 +361,7 @@ impl Current {
             (hits > 0).then(colors)
         });
         let together = std::mem::take(&mut self.together);
+        self.is_dense = hits > together * HITS_OF_A_BAND;
         let bands = &mut self.bands.make_contiguous()[..together];
         let how = (self.shapes.len(), self.threads);
         self.target.mix(bands, values.as_ref(), how);
@@ -534,6 +548,7 @@ impl<'t> Walk<'t, '_, '_> {
             shapes: Vec::new(),
             bands: VecDeque::new(),
             together: 0,
+            is_dense: false,
             threads: 1,
             covering: 1,
             by_rows: None,
@@ -580,6 +595,7 @@ impl<'t> Walk<'t, '_, '_> {
             shapes: Vec::new(),
             bands: VecDeque::new(),
             together: 0,
+            is_dense: false,
             threads: 1,
             covering: 1,
             by_rows: None,
@@ -945,8 +961,10 @@ impl<'t> Walk<'t, '_, '_> {
             draw::cover(bands.collect(), what, self.steps_left(), current.covering);
         }
         let of_a_hit = current.scene.of_a_hit();
+        let with_its_value = of_a_hit + current.target.of_a_value();
+        let with_probes = (MOST_PROBES / current.target.probes()).max(1);
         let mut hits = 0;
-        for painting in &current.bands {
+        for painting in current.bands.iter().take(with_probes) {
             let steps = match painting.band.covered {
                 Some(steps) => steps,
                 None if painting.is_done => 0,
@@ -954,7 +972,7 @@ impl<'t> Walk<'t, '_, '_> {
             };
             let with_these = hits + painting.band.hits.len();
             let is_little = with_these <= MOST_HITS
-                && with_these.saturating_mul(of_a_hit) <= self.elements_left() / 4;
+                && with_these.saturating_mul(with_its_value) <= self.elements_left() / 4;
             if current.together > 0 && !is_little {
                 break;
             }
