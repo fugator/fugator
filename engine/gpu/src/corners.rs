@@ -87,9 +87,7 @@ pub(crate) fn made(
     given[FOR_THE_DEVICE] = word(own)?;
     let begin = own + 14 + corners.view.len();
     let columns = corners.places.iter().chain(&corners.colors).enumerate();
-    let rasters: Vec<_> = columns
-        .map(|(k, &of)| (of, begin + k * vertices))
-        .collect();
+    let rasters: Vec<_> = columns.map(|(k, &of)| (of, begin + k * vertices)).collect();
     let colors = match corners.colors.is_empty() {
         true => 0,
         false => begin + corners.places.len() * vertices,
@@ -106,7 +104,14 @@ pub(crate) fn made(
     ] {
         given.push(word(of)?);
     }
-    given.extend([counts, boxes, entries[0], entries[1], word(room)?, word(own)?]);
+    given.extend([
+        counts,
+        boxes,
+        entries[0],
+        entries[1],
+        word(room)?,
+        word(own)?,
+    ]);
     given.extend(&corners.view);
 
     let of_all = |name, lanes| Stage {
@@ -124,7 +129,16 @@ pub(crate) fn made(
         let [these, many] = sums_of;
         let given = [
             [0, 0, all, room_for, shift, keys, values, to_keys],
-            [to_values, digits, many_blocks, sums, these, many, of_tiles, all_tiles],
+            [
+                to_values,
+                digits,
+                many_blocks,
+                sums,
+                these,
+                many,
+                of_tiles,
+                all_tiles,
+            ],
         ];
         let mut given = given.concat();
         given.extend([lists, lists_there]);

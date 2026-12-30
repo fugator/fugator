@@ -24,6 +24,8 @@ use scenes::Dice;
 /// How many random programs each test draws; and how many with a `:fragment`, which has a shader of its own each time.
 const SCENES: u64 = 250;
 const WITH_A_SLOT: u64 = 48;
+/// Each has a shader for its corners and one for its colours, which a GPU compiles.
+const CROWDS: u64 = 100;
 
 /// Draws all of these on every GPU; the GPU leaves none to the CPU and gives no texel another colour that nothing explains,
 /// and one made of software none with another last digit, but where `:fragment` takes a sine (AN-03).
@@ -94,7 +96,7 @@ fn a_gpu_draws_the_corners_that_it_computes() {
     for gpu in gpus() {
         let is_software = gpu.is_software();
         let mut compared = Compared::on(gpu);
-        for seed in 1..=SCENES {
+        for seed in 1..=CROWDS {
             let (text, [width, height]) = Dice::new(seed).crowd();
             let program = Program {
                 text: &text,
@@ -104,15 +106,103 @@ fn a_gpu_draws_the_corners_that_it_computes() {
             let outcome = run_on(&program, &Recording::ticks(1), &mut compared);
             let is_drawn = matches!(outcome, Outcome::Values { .. });
             assert!(is_drawn, "{seed}: {outcome:?}\n{text}");
-            assert_eq!((compared.other, compared.drawn.other), (0, 0), "{seed}, {width}x{height}: {text}");
+            assert_eq!(
+                (compared.other, compared.drawn.other),
+                (0, 0),
+                "{seed}, {width}x{height}: {text}"
+            );
             let is_exact = is_software && !text.contains("(sin ");
             let rounded = compared.drawn.rounded - before.rounded;
-            assert!(!is_exact || rounded == 0, "{seed}, {width}x{height}: {text}");
+            assert!(
+                !is_exact || rounded == 0,
+                "{seed}, {width}x{height}: {text}"
+            );
         }
         println!("{}", compared.counted());
         let drawn = compared.drawn;
         assert!(drawn.near_an_edge * 1000 < drawn.texels, "{drawn:?}");
-        assert!(drawn.with_corners as u64 > SCENES * 9 / 10, "{drawn:?}");
+        assert!(drawn.with_corners as u64 > CROWDS * 9 / 10, "{drawn:?}");
+    }
+}
+
+/// Triangles in one colour, one for each texel of a raster of these sides, with a `:vertex` that gives `pos` this.
+fn of_a_raster(sides: [u32; 2], pos: &str) -> String {
+    let [columns, rows] = sides;
+    let corners = ["-1.0 -1.0", "1.0 -1.0", "0.0 1.0"];
+    let corners = corners.map(|at| format!("(V :pos (vec2 {at}) :color (rgba 0.5 0.25 0.0 0.5))"));
+    format!(
+        "(defrecord V (pos Vec2) (color Color))
+         (let [n (+ (prev n 0.0) 1.0)
+               at (generate (pixels {columns} {rows}) (fn [p] (vec2 (- p.uv.x 0.5) (- p.uv.y 0.5))))]
+           (draw (mesh [{}]) :instances at :vertex (fn [v i] (with v :pos {pos}))))",
+        corners.join(" ")
+    )
+}
+
+/// ADR-0119, DRAW-34: how many tiles the triangles lie in, whose corners the GPU has, shows only while it draws. It draws them
+/// also where these are far more than in the tick before, and leaves them to the CPU where they are too many or where a corner
+/// lies too far away.
+#[test]
+fn the_lists_of_the_tiles_get_the_room_that_they_need() {
+    // The raster stands, also once the CPU has asked for its texels.
+    let grows = "(+ i (* (* 0.02 (* n (* n n))) v.pos))";
+    let thin = "(vec2 (+ i.x (* 4.0 v.pos.x)) (+ i.y (+ (* 4.0 v.pos.x) (* 0.001 v.pos.y))))";
+    let far = "(+ i (* 3000.0 v.pos))";
+    // Only in the first two ticks.
+    let comes = "(+ i (* (if (< n 3.0) 3000.0 0.1) v.pos))";
+    let none = "(/ v.pos (float (mod (int (* i.x 24.0)) 3)))";
+    for (pos, [width, height], ticks, there) in [
+        (grows, [320, 200], 4, 4),
+        // Thin ones from corner to corner, for whose tiles there is no room.
+        (thin, [1024, 640], 1, 0),
+        (far, [64, 40], 1, 0),
+        (comes, [64, 40], 5, 3),
+        // Nothing is seen of a triangle with a corner that is not finite.
+        (none, [64, 40], 1, 1),
+    ] {
+        let text = of_a_raster([24, 24], pos);
+        let program = Program {
+            text: &text,
+            size: Size::Of(width, height),
+        };
+        for gpu in gpus() {
+            let mut compared = Compared::on(gpu);
+            let outcome = run_on(&program, &Recording::ticks(ticks), &mut compared);
+            assert!(matches!(outcome, Outcome::Values { .. }), "{outcome:?}");
+            let drawn = compared.drawn;
+            assert_eq!(
+                (drawn.with_corners, drawn.other),
+                (there, 0),
+                "{pos}: {drawn:?}"
+            );
+            assert_eq!(drawn.refused > 0, there < ticks, "{pos}: {drawn:?}");
+        }
+    }
+}
+
+/// ADR-0184 sentence 3: neither the instances nor the corners of their triangles come to the CPU, nor do they go up again: how many
+/// they are makes no difference.
+#[test]
+fn what_travels_does_not_hang_on_the_number_of_triangles() {
+    for gpu in gpus() {
+        let mut gpu = gpu.that_waits();
+        let few_and_many = [[8, 8], [160, 120]].map(|sides| {
+            let text = of_a_raster(sides, "(+ i (* 0.05 v.pos))");
+            let program = Program {
+                text: &text,
+                size: Size::Of(64, 40),
+            };
+            let before = gpu.travelled();
+            let outcome = run_on(&program, &Recording::ticks(3), &mut gpu);
+            assert!(matches!(outcome, Outcome::Values { .. }), "{outcome:?}");
+            let after = gpu.travelled();
+            (after.up - before.up, after.down - before.down)
+        });
+        let [few, many] = few_and_many;
+        assert!(
+            many.0 < few.0 + 1024 && many.1 < few.1 + 1024,
+            "{few:?} {many:?}"
+        );
     }
 }
 
@@ -546,22 +636,31 @@ fn a_picture_of_which_a_part_is_drawn_is_the_whole_one() {
 /// GPU-09: while the shader of a drawing is not compiled yet, the CPU draws the same, and no tick waits for it.
 #[test]
 fn until_the_shader_is_there_the_cpu_draws() {
-    let program = Program {
-        text: "(defrecord S (curve (Curve Vec2)) (width Float) (color Color))
+    let strokes = "(defrecord S (curve (Curve Vec2)) (width Float) (color Color))
                (draw-strokes [(S :curve (curve [(vec2 -3.0 -0.5) (vec2 -3.0 -0.5) (vec2 3.0 -0.5) (vec2 3.0 -0.5)]) :width 1.0
-                                 :color (rgba 0.5 0.25 0.0 0.5))])",
-        size: Size::Of(8, 4),
-    };
+                                 :color (rgba 0.5 0.25 0.0 0.5))])";
+    // It brings the corners of its triangles from the GPU for that.
+    let crowd = of_a_raster([1, 1], "(+ i (* 9.0 v.pos))");
     let tick = Recording::ticks(1);
-    let without = run(&program, &tick);
-    assert!(matches!(without, Outcome::Values { .. }), "{without:?}");
-    let mut counted = Counted::opened(false);
-    while counted.drawings == 0 {
-        let with = run_on(&program, &tick, &mut counted);
-        assert_eq!(with, without);
-        sleep(Duration::from_millis(5));
+    for text in [strokes, &crowd] {
+        let program = Program {
+            text,
+            size: Size::Of(8, 4),
+        };
+        let without = run(&program, &tick);
+        assert!(matches!(without, Outcome::Values { .. }), "{without:?}");
+        let mut counted = Counted::opened(false);
+        while counted.drawings == 0 {
+            let with = run_on(&program, &tick, &mut counted);
+            assert_eq!(with, without);
+            sleep(Duration::from_millis(5));
+        }
+        assert!(counted.not_yet > 0);
+        // A device that goes meanwhile ends its work first.
+        let mut other = Counted::opened(false);
+        assert_eq!(run_on(&program, &tick, &mut other), without);
+        assert!(other.not_yet > 0 && other.drawings == 0);
     }
-    assert!(counted.not_yet > 0);
     // What takes the CPU too long, waits for the shader.
     let long = Program {
         text: "(defrecord V (pos Vec2) (color Color))
@@ -574,8 +673,4 @@ fn until_the_shader_is_there_the_cpu_draws() {
     let outcome = run_on(&long, &tick, &mut other);
     assert!(matches!(outcome, Outcome::Values { .. }), "{outcome:?}");
     assert_eq!((other.not_yet, other.drawings), (0, 1));
-    // A device that goes meanwhile ends its work first.
-    let mut other = Counted::opened(false);
-    assert_eq!(run_on(&program, &tick, &mut other), without);
-    assert_eq!((other.not_yet, other.drawings), (1, 0));
 }

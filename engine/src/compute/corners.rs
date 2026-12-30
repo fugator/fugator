@@ -13,7 +13,6 @@ use super::{Task, Walk};
 use crate::column::{Data, Extent, Function, LOST};
 use crate::kernel::{Field, Refusal, Step};
 
-
 /// What becomes of the slot.
 pub(super) enum Corners {
     /// What it gives for the vertices of the first instance, then for those of the next, on the device.

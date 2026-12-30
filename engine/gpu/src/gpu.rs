@@ -31,8 +31,8 @@ pub struct Gpu {
     /// Whether a drawing waits for its shader.
     waits: bool,
     /// How many parts of shapes the lists of all tiles last had to name for so many triangles and a target of these sides, where
-    /// the device makes these lists.
-    entries: HashMap<[usize; 3], usize>,
+    /// the device makes these lists; none where the CPU had to draw.
+    entries: HashMap<[usize; 3], Option<usize>>,
 }
 
 /// Shaders that a thread compiles, one after the other.
@@ -369,9 +369,11 @@ impl Gpu {
         let sort = [corners.triangles(), width, height];
         let tiles = width.div_ceil(TILE) * height.div_ceil(TILE);
         let most = drawing.most_entries();
-        let mut last = self.entries.get(&sort).copied();
+        let last = self.entries.get(&sort).copied();
+        // Where the CPU had to draw the last time, the shader that draws waits until one knows.
+        let mut may_draw = last != Some(None);
         // Of one that moves the next picture needs a little more or less.
-        let mut room = match last {
+        let mut room = match last.flatten() {
             Some(last) => last + last / 4 + tiles,
             None => 4 * (sort[0] + tiles),
         };
@@ -381,37 +383,35 @@ impl Gpu {
             let has_room_for = sheet.entries;
             let made = corners::made(&self.card, &sheet, corners)?;
             let there = made.of(&self.card, &sheet);
-            // Where there was too much the last time, it is not drawn before one knows.
-            let texels = match last.is_some_and(|last| last > most) {
-                true => self.card.ask(|| self.card.answer(&[], |_| ())).map(|()| None),
-                false => Ok(Some(())),
-            };
-            let texels = match texels.map_err(refused)? {
-                None => None,
-                Some(()) => Some(self.painted(drawing, shader.clone(), kinds, sheet, Some(there))),
+            let texels = if may_draw {
+                Some(self.painted(drawing, shader.clone(), kinds, sheet, Some(there)))
+            } else {
+                let waited = self.card.ask(|| self.card.answer(&[], |_| ()));
+                waited.map_err(refused)?;
+                None
             };
             let Some((is_lost, needed)) = made.says() else {
                 // Then why there is no picture says the reason.
                 return Err(texels.and_then(Result::err).unwrap_or(Refusal::TooLarge));
             };
-            if is_lost {
-                return Err(Refusal::NotFinite);
-            }
             if self.entries.len() >= MOST_SORTS {
                 self.entries.clear();
             }
-            self.entries.insert(sort, needed);
-            last = Some(needed);
-            if needed > most {
-                return Err(Refusal::TooLarge);
+            let is_done = !is_lost && needed <= most;
+            self.entries.insert(sort, is_done.then_some(needed));
+            if !is_done {
+                return Err(match is_lost {
+                    true => Refusal::NotFinite,
+                    false => Refusal::TooLarge,
+                });
             }
-            match texels {
-                Some(texels) if needed <= has_room_for => {
-                    drawing.makes(needed);
-                    return texels;
-                }
-                _ => room = needed,
+            if let Some(texels) = texels
+                && needed <= has_room_for
+            {
+                drawing.makes(needed);
+                return texels;
             }
+            (room, may_draw) = (needed, true);
         }
     }
 

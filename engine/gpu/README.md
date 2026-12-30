@@ -24,6 +24,10 @@ src/kernel.rs       a kernel: the steps every lane goes through, each with its t
 src/wgsl.rs         a kernel as WGSL
 src/draw.wgsl       the shader that draws
 src/exact.wgsl      its steps to an edge, a depth, a place on a stroke and a colour, each rounded as on the CPU
+src/steps.wgsl      the single ones of these, with places and directions, which the next two take as well
+src/corners.rs      triangles whose corners lie on the GPU: the shaders that make of them what the one that draws reads
+src/corners.wgsl    what a texel needs to know of each of these triangles, and in which tiles it can cover something
+src/order.wgsl      these in the order of the tiles, as one list for each
 src/watch.rs        where the shader looks what a texel needs that is not there
 src/pass.rs         one pass of a shader over its lanes, and what comes of it
 src/parts.rs        what a cell takes of texels that lie on the device
@@ -89,7 +93,7 @@ open one again by itself, and what holds then of such a cell, no rule says yet (
 A raster stays on the GPU after its pass, and a later one reads it there, also in a later tick by `prev`: a
 pass copies each raster that it reads from the buffer of the one that gave it, on the card, into the one that
 its shader gets. Up go only the numbers from outside, a `sum` among them, the lists, the elements of a pool
-with their state, the shapes of a drawing, the probes that a text covers, and a raster that the CPU has computed, which
+with their state, the shapes of a drawing whose instances do not lie there, the probes that a text covers, and a raster that the CPU has computed, which
 only a `fill`, what the CPU draws and the clips of a `Timeline` that fade or lie over each other are, and the places of the
 noise that a `paper-grain` makes for the columns and the rows of its picture: whole, for each pass that reads it. Back come
 the few words that the shader says for all lanes together, what it gives for a
@@ -107,6 +111,13 @@ lie ready to go up for them, they go over without a wait, so that the next ones 
 4096 have said something that nobody has heard yet does the CPU wait for that. That the GPU went shows only when the CPU
 waits, still in the same tick; so does it where there was no memory for a pass, but for what a cell takes in the tick that
 reads the cell.
+
+The triangles of a mesh with a raster as its `:instances` never come to the CPU where this raster lies on the GPU: a kernel
+gives the vertices of all instances, and eight small shaders make of them what the shader that draws reads. One cuts each
+triangle to what the camera can see and says in which tiles of 8 × 8 texels it can cover something; the others sort these
+places by their tiles, four bits at a time, and those of one tile stay in the order in which the triangles are drawn. How long
+the lists get shows only then. So the GPU gets the room that they took in the last tick and a quarter more, and where that was
+too little it makes them a second time.
 
 A picture of a file, a film or a camera goes up as it came, in the two bytes of binary16 for a number, and only those of
 its four channels that a pass reads; a shader makes words of them there. It goes up once, however many passes read it, in
@@ -217,7 +228,7 @@ in two ways, since Mesa sees through two that are alike in the branches of an `i
 `(float 0)` in `(if c (float 0) -1.0)`. What that costs on a graphics card is not measured.
 
 The shader that draws hides the steps that say on which side of an edge a probe lies, which colour a triangle has in a
-texel, and how colours mix (`src/exact.wgsl`, and `height_over` and `mixed` in `src/draw.wgsl`). It also divides as the CPU
+texel, and how colours mix (`src/steps.wgsl`, `src/exact.wgsl`, and `height_over` and `mixed` in `src/draw.wgsl`). It also divides as the CPU
 does, which WGSL lets be off by some last digits. So a colour gets the bits of the CPU, and a probe at the edge of a stroke
 lies on the same side as there; `src/coarse.rs` draws with quotients and roots that are off. Where one of these steps has
 no number, or loses digits because it is too small, the CPU draws the picture: so do the depths of strokes in a scene whose

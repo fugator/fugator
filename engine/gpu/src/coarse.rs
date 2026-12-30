@@ -49,6 +49,7 @@ fn a_quotient_that_is_off_turns_no_probe() {
         Dice::level,
         Dice::groups,
         Dice::tiny,
+        Dice::crowd,
         Dice::texts,
     ];
     let scenes = some
@@ -88,6 +89,7 @@ fn a_quotient_that_is_off_turns_no_probe() {
     };
     let refused = draw(&mut compared);
     assert!(refused <= 12, "{refused}");
+    assert!(compared.drawn.with_corners > 0);
     for by in BY {
         let gpu = compared.gpu_mut();
         gpu.takes_instead(|shader| off_by(by, shader));
