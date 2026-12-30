@@ -28,15 +28,10 @@ pub(super) struct Picked {
 }
 
 impl Builder<'_, '_, '_, '_> {
-    /// `held`, which is the one of these that has the number of this step. Where they are rasters alone, nothing else is
-    /// computed on the way to it.
-    pub(super) fn as_a_pick(&mut self, mut held: Held, place: usize, of: &[Held]) -> Held {
-        let image = |one: &Held| match one.what {
-            What::Raster(image) if one.step.is_none() => Some(image),
-            _ => None,
-        };
-        let images: Option<Rc<[usize]>> = of.iter().map(image).collect();
-        if let (What::Either(_, two), Some(images)) = (&held.what, images) {
+    /// `held`, which is the one of the rasters of these images that has the number of this step: nothing else is computed
+    /// on the way to it.
+    pub(super) fn as_a_pick(&mut self, mut held: Held, place: usize, images: Rc<[usize]>) -> Held {
+        if let What::Either(_, two) = &held.what {
             self.picks.push(Pick {
                 two: Rc::clone(two),
                 place,
@@ -108,6 +103,15 @@ impl Builder<'_, '_, '_, '_> {
         let shape = with_these(&shapes[0], &mut begins.into_iter()).ok_or(NO_KERNEL)?;
         Ok(Some(Rc::new(shape)))
     }
+}
+
+/// The numbers of their images where all of these are rasters alone.
+pub(super) fn images_of(of: &[Held]) -> Option<Rc<[usize]>> {
+    let image = |one: &Held| match one.what {
+        What::Raster(image) if one.step.is_none() => Some(image),
+        _ => None,
+    };
+    of.iter().map(image).collect()
 }
 
 /// Adds the rasters that a texel of this shape is made of; false where that says too little of it.

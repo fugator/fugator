@@ -933,6 +933,13 @@ const PICTURES: &[&str] = &[
     "(let [r (iterate warm 3 (fn [r i] (if (< i p.px.x) (texture bilder (+ i k) :else cold) r))) c (sample r p.uv)] (+ c.r c.b))",
 ];
 
+/// The same beside a picture and a film, which are the same in all texels.
+const BESIDE: &[&str] = &[
+    "(let [c (sample (texture logo) p.uv) e (sample (texture film) p.uv)] (+ c.r (* 0.1 e.g)))",
+    "(let [c (sample (texture bilder k :else (texture logo)) p.uv) e (sample (texture film (seconds 1)) p.uv)] (+ c.r (* 0.1 e.g)))",
+    "(let [c (sample (if (< p.px.x 2) (texture film) (texture bilder k)) p.uv) e (sample (texture logo) p.uv)] (+ c.r (* 0.1 e.g)))",
+];
+
 /// What comes into the folder: nothing at first, then pictures, more of them, and none.
 const FOLDERS: &[&str] = &[
     "",
@@ -961,7 +968,16 @@ pub fn picked() -> impl Iterator<Item = String> {
             })
         })
     });
-    chosen.chain(pictures)
+    let beside = BESIDE.iter().flat_map(|body| {
+        FOLDERS.iter().map(move |folders| {
+            format!(
+                "(Images bilder :folder \"bilder/\") (Image logo :file \"logo.png\" :size :original) (Video film :file \"film.mp4\" :size :original)
+                 (generate (pixels 5 4) (fn [p] (let [k (- (+ p.px.x (* 3 p.px.y)) 4)] {body})))
+;; @ 0 logo (Image :size 3 2)\n;; @ 0 film (Video :fps 25 :duration 4.0 :size 4 3){folders}"
+            )
+        })
+    });
+    chosen.chain(pictures).chain(beside)
 }
 
 /// The expressions over rasters in those sizes, each with the rasters that it names.

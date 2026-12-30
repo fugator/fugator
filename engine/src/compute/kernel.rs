@@ -301,6 +301,10 @@ pub(super) struct Builder<'w, 't, 'a, 'r> {
     seen: Vec<(Task, Range<usize>, Range<usize>)>,
     /// How many parts it has looked at ([`MOST_PARTS`]).
     parts: usize,
+    /// Whether nothing may take the steps that it makes now, those of which that is so, and how often a texel makes each:
+    /// they count only at the end.
+    pub(super) is_spare: bool,
+    spare: Vec<(usize, u64)>,
     /// In how many lists without an element it stands with what it looks at ([`super::outside`]).
     pub(super) empty: usize,
     /// Where its texels are the elements of a pool: which ones, and what of their state it reads.
@@ -498,6 +502,8 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             missing: Vec::new(),
             seen: Vec::new(),
             parts: 0,
+            is_spare: false,
+            spare: Vec::new(),
             empty: 0,
             elements: None,
             within: 0,
@@ -594,6 +600,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         // From here on a step has the number of its place.
         let mut order = std::mem::take(&mut self.rounds[0].order);
         self.keep_what_counts(&mut order);
+        self.count_the_spare(&order)?;
         let mut place = vec![usize::MAX; self.steps.len()];
         for (k, &step) in order.iter().enumerate() {
             place[step] = k;
@@ -660,8 +667,9 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
     /// channels of a colour of which only one counts. A loop stays, and so does a mark, which others know by its number.
     fn keep_what_counts(&mut self, order: &mut Vec<usize>) {
         // What only stands beside a value says nothing where it hangs on no mark. But which steps every texel needs says
-        // also which values from outside do (`seen`).
-        if self.seen.is_empty() {
+        // also which values from outside do (`seen`), except on a device, which has all of them and wants the same kernel
+        // in every tick.
+        if self.for_a_device || self.seen.is_empty() {
             let is_mark = |&step: &usize| matches!(self.steps[step], Step::Mark);
             let has_marks = order.iter().any(is_mark);
             let mut hangs = vec![false; self.steps.len()];
@@ -694,6 +702,18 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             }
         }
         order.retain(|&step| counts[step]);
+    }
+
+    /// Counts those of the spare steps that something takes: only now it is known how large the kernel is.
+    fn count_the_spare(&mut self, order: &[usize]) -> Result<(), &'static str> {
+        let mut is_taken = vec![false; self.steps.len()];
+        order.iter().for_each(|&step| is_taken[step] = true);
+        let taken = self.spare.iter().filter(|(step, _)| is_taken[*step]);
+        self.made = taken.fold(self.made, |made, (_, times)| made.saturating_add(*times));
+        match order.len() > MOST || self.made > MOST_MADE {
+            true => Err(self.too_large()),
+            false => Ok(()),
+        }
     }
 
     /// What the column has in this lane for each texel: a raster its texel at the same place, and
@@ -2110,8 +2130,11 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
     /// One more step, and its number.
     pub(super) fn push(&mut self, step: Step) -> Result<usize, &'static str> {
         let round = &mut self.rounds[self.round];
-        self.made = self.made.saturating_add(round.times);
-        if self.steps.len() >= MOST || self.made > MOST_MADE {
+        match self.is_spare {
+            true => self.spare.push((self.steps.len(), round.times)),
+            false => self.made = self.made.saturating_add(round.times),
+        }
+        if self.steps.len() - self.spare.len() >= MOST || self.made > MOST_MADE {
             return Err(self.too_large());
         }
         round.order.push(self.steps.len());

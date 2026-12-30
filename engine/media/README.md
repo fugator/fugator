@@ -108,7 +108,8 @@ space, and one sees nothing there. That a box stands there, no one says; `play` 
 
 An `Image` keeps its file and what it is on up to four rasters. Of a folder the pictures stay that the program shows
 and those beside them; half a second after no one reads them any more they go, but for those that the program read
-last. For a film 3 to 12 pictures are ready ahead of each place at which the program shows it, beside the one that
+last. Where each texel of a body asks for another picture of a folder, all of them count as read, also without a GPU
+([../README.md](../README.md), "Pictures, films and sound"). For a film 3 to 12 pictures are ready ahead of each place at which the program shows it, beside the one that
 stands there and the one before it: all these take up to 256 MB, or more where that is not enough for three ahead at
 each place, such as 330 MB for four places in a film of 1920 x 1080 texels. What a picture in HAP takes in blocks counts,
 too. They go when no one has read the film for a

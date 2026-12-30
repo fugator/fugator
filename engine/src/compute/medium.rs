@@ -8,7 +8,7 @@ use std::sync::Arc;
 use super::cells::Key;
 use super::held::{Held, What};
 use super::kernel::{At, Builder, NO_KERNEL};
-use super::raster::LARGE;
+use super::raster::{LARGE, MOST_TEXELS};
 use super::{Task, Walk};
 use crate::column::{Column, Data, Extent, Mask, Raster};
 use crate::kernel::{Scalar, Step};
@@ -20,10 +20,11 @@ use crate::row::Row;
 use crate::scope::{OUTPUT_SIZE, Role};
 use crate::{Size, Value, Voice};
 
-/// Between how many pictures of a folder the texels of a kernel choose at most, and how many texels these have together:
-/// all of them have to be there at once. Where they are more, the CPU loads those that a texel shows.
+/// Between how many pictures of a folder the texels of a kernel choose at most, and how many texels the pictures of all
+/// such folders of a tick have together: all of them have to be there at once. Where they are more, the CPU loads those
+/// that a texel shows.
 const MOST_PICTURES: i32 = 1 << 8;
-const MOST_TEXELS: u128 = 1 << 26;
+const MOST_TO_CHOOSE_FROM: u128 = 1 << 26;
 
 /// A read of a source, as its role has it.
 #[derive(Clone, Copy)]
@@ -412,6 +413,16 @@ impl<'t> Walk<'t, '_, '_> {
     /// The picture on its raster, or a transparent one. The one that a tick shows is there for the next, which most
     /// often shows the same.
     pub(super) fn picture(&self, of: usize, shown: ToShow) -> Result<Raster, &'static str> {
+        self.counted_picture(of, shown, |size| self.count(size))
+    }
+
+    /// The same, where this counts the texels of one that was not there.
+    fn counted_picture(
+        &self,
+        of: usize,
+        shown: ToShow,
+        count: impl Fn(Extent) -> Result<(), &'static str>,
+    ) -> Result<Raster, &'static str> {
         let onto = shown.onto?;
         let picture = OnARaster {
             of: shown.picture,
@@ -422,7 +433,7 @@ impl<'t> Walk<'t, '_, '_> {
         if let Some(raster) = pictures.shown(of, &picture, now) {
             return Ok(raster);
         }
-        self.count(Extent::of(&onto.size))?;
+        count(Extent::of(&onto.size))?;
         let raster = picture.raster(self.turn.by.takes_channels());
         pictures.shows(of, picture, now, &raster);
         Ok(raster)
@@ -532,13 +543,12 @@ impl Builder<'_, '_, '_, '_> {
             });
         }
         // While something else has to be computed first, no step is known, and this is asked again.
-        if let ("Images", What::Value) = (declared.kind.name, &args[0].what)
+        if let ("Images", [place]) = (declared.kind.name, &args[..])
+            && matches!(place.what, What::Value)
             && self.needs.is_empty()
-            && args[0]
-                .step
-                .is_some_and(|place| self.known(place).is_none())
+            && place.step.is_some_and(|place| self.known(place).is_none())
         {
-            let shown = self.one_of_the_folder(of, content, &args[0], otherwise.as_ref())?;
+            let shown = self.one_of_the_folder(of, content, place, otherwise.as_ref())?;
             return self.with(shown, otherwise.and_then(|otherwise| otherwise.step));
         }
         let shown = self.found_before(&args, &mut |builder, args, known| {
@@ -606,7 +616,15 @@ impl Builder<'_, '_, '_, '_> {
                 .size_of_reference()
                 .map_or(0, |size| Extent::of(&size).texels()),
         };
-        if which.iter().map(texels).sum::<u128>() > MOST_TEXELS {
+        let texels: Vec<u128> = which.iter().map(texels).collect();
+        if texels.iter().any(|&texels| texels > MOST_TEXELS as u128) {
+            return Err(LARGE);
+        }
+        // They do not count for the rasters of the tick: a body that has no kernel in the end needs only some of them.
+        let mut folders = walk.folders.borrow_mut();
+        folders.insert(of, texels.iter().sum());
+        if folders.values().sum::<u128>() > MOST_TO_CHOOSE_FROM {
+            folders.remove(&of);
             return Err(NO_KERNEL);
         }
         // One raster stands for a picture that is not there; what a texel chooses itself does not.
@@ -624,7 +642,8 @@ impl Builder<'_, '_, '_, '_> {
                 Some(image) => *image,
                 None => {
                     shown.onto.map_err(|_| NO_KERNEL)?;
-                    let image = self.image(walk.picture(of, shown)?)?;
+                    let picture = walk.counted_picture(of, shown, |_| Ok(()))?;
+                    let image = self.image(picture)?;
                     self.pictures.insert((of, k), image);
                     image
                 }

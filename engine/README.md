@@ -1459,10 +1459,12 @@ cameras. What the engine does with them is the same for whoever reads them:
   computes the texels, as it is the same in all of them. It does so for each branch of the body, so a film with
   `:preload :on-use` is also read where no texel takes its branch yet. Where each texel, each round of a loop or each
   element of a pool asks for another picture of a folder, as in `(texture bilder p.px.x)`, all pictures of the folder are
-  loaded, and each texel reads only the one that it asks for. That holds for up to 256 pictures that have 67,108,864
-  texels in all. With more of them, and where each texel asks for another name or another time of a film, the body has no
-  kernel: the CPU computes it texel by texel, and a GPU stops (`GPU body without a kernel`, #564), so a program in the
-  window ends there.
+  loaded, and each texel reads only the one that it asks for. That holds for a folder with up to 256 pictures, or 32 where
+  a loop keeps such a picture from round to round, and as long as those of all such folders of a tick have up to
+  67,108,864 texels together, which is 32 pictures on rasters of 1920 x 1080. With more of them, and where each texel asks
+  for another name or another time of a film, the body has no kernel: the CPU computes it texel by texel and loads what it
+  shows, and a GPU stops (`GPU body without a kernel`, #564, or at a loop `larger kernels than the engine counts`), so a
+  program in the window ends there.
 - A voice at an `AudioOut` is what one `audio` of the program gives, the n-th time for the n-th voice (FILE-12,
   FILE-96). Over a swap it goes on where the new version gives the same sound to the same output, each in its order
   (MEDIA-01). Where the name now stands for another file, the voice ends and a new one begins.
