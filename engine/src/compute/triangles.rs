@@ -21,7 +21,9 @@ pub(super) struct Triangles {
     /// The vertices of the mesh, and after `:vertex` those of one instance after the other.
     vertices: Data,
     of_each: usize,
-    /// Whether the instances lie on a device, and after `:vertex` the vertices, too: then these triangles have no shapes.
+    /// Those of the mesh on the CPU, where a device has them, too.
+    mesh: Option<Data>,
+    /// Whether a device has the corners, or shall compute them: then these triangles have no shapes.
     are_there: bool,
 }
 
@@ -32,16 +34,22 @@ impl Triangles {
             count,
             vertices,
             of_each,
+            mesh: None,
             are_there: false,
         }
     }
 
-    /// The same for instances that lie on a device.
-    pub(super) fn there(instances: Data, vertices: Data) -> Triangles {
-        let (count, of_each) = (instances.len(), vertices.len());
+    /// The same for a device that computes their corners. It may have the vertices of the mesh.
+    pub(super) fn there(self, vertices: Option<Data>) -> Triangles {
+        let (vertices, mesh) = match vertices {
+            Some(there) => (there, Some(self.vertices)),
+            None => (self.vertices, None),
+        };
         Triangles {
+            vertices,
+            mesh,
             are_there: true,
-            ..Triangles::new(instances, count, vertices, of_each)
+            ..self
         }
     }
 
@@ -57,7 +65,8 @@ impl Triangles {
     /// How many plain values there are of what lies on a device, and how many the shapes take beside them.
     pub(super) fn values_there(&self) -> [usize; 2] {
         // The vertices of the mesh itself lie here.
-        let of = [&self.instances, &self.vertices].map(|of| match of.lies_there() {
+        let vertices = self.mesh.as_ref().unwrap_or(&self.vertices);
+        let of = [&self.instances, vertices].map(|of| match of.lies_there() {
             true => of.len().saturating_mul(of.size()),
             false => 0,
         });
@@ -67,6 +76,9 @@ impl Triangles {
 
     /// Brings what lies on a device to the CPU.
     pub(super) fn come_here(&mut self) -> Result<(), &'static str> {
+        if let Some(mesh) = self.mesh.take() {
+            self.vertices = mesh;
+        }
         for of in [&mut self.instances, &mut self.vertices] {
             if of.lies_there() {
                 of.bring()?;
@@ -122,13 +134,22 @@ impl Triangles {
     pub(super) fn asks(&self, says: Says) -> (Vec<Data>, usize) {
         match says {
             Says::Order => (vec![self.instances.clone()], self.count),
-            Says::Vertex => {
-                let instances = (0..self.count).flat_map(|instance| vec![instance; self.of_each]);
-                let instances = self.instances.pick(&instances.collect::<Vec<_>>());
-                (vec![self.of_all_instances(), instances], self.vertices())
-            }
+            // Only the walk needs them once for each lane ([`Self::one_by_one`]).
+            Says::Vertex => (Vec::new(), self.vertices()),
             _ => unreachable!("draw has no other slot"),
         }
+    }
+
+    /// What `:vertex` gets, in a lane for each vertex of each instance: that vertex and the instance.
+    pub(super) fn one_by_one(&self) -> Vec<Data> {
+        let instances = (0..self.count).flat_map(|instance| vec![instance; self.of_each]);
+        let instances = self.instances.pick(&instances.collect::<Vec<_>>());
+        vec![self.of_all_instances(), instances]
+    }
+
+    /// How many vertices the mesh has and how many instances there are.
+    pub(super) fn sides(&self) -> [usize; 2] {
+        [self.of_each, self.count]
     }
 
     /// The vertices of the mesh once for each instance.
@@ -150,9 +171,12 @@ impl Triangles {
             (Says::Order, Some(numbers)) => {
                 self.instances = self.instances.pick(&super::draw::ascending(&numbers));
             }
-            (Says::Vertex, vertices) => {
-                self.vertices = vertices.unwrap_or_else(|| self.of_all_instances());
+            (Says::Vertex, Some(vertices)) => {
+                self.vertices = vertices;
+                self.mesh = None;
             }
+            // Of one instance they are those of the mesh.
+            (Says::Vertex, None) if self.count != 1 => self.vertices = self.of_all_instances(),
             _ => {}
         }
     }
