@@ -1,7 +1,7 @@
 //! The types of the operators with state (`83-state-operators`) and of `delay` (NATIVE-06), and what is wrong with one over a
 //! raster.
 
-use super::types::{ANY, BOOL, DURATION, FLOAT, INT, Left, Name, Shape, Type, Types};
+use super::types::{ANY, BOOL, DURATION, FLOAT, INT, Left, Name, SHOW_TIME, Shape, Type, Types};
 use super::waiting::Later;
 use super::{Checker, MISFIT};
 use crate::scope::{Common, Kinds};
@@ -24,6 +24,10 @@ impl Checker<'_, '_> {
                     DURATION
                 }
             },
+            Stateful::TimeScaled => {
+                self.are(&[FLOAT], &given);
+                SHOW_TIME
+            }
             Stateful::First => BOOL,
             Stateful::SinceEnter => DURATION,
             Stateful::Changed => {
@@ -62,6 +66,7 @@ impl Checker<'_, '_> {
             | Stateful::First
             | Stateful::PulseRate => BOOL,
             Stateful::TimeTrue | Stateful::SinceEnter => DURATION,
+            Stateful::TimeScaled => SHOW_TIME,
             Stateful::Smooth | Stateful::Debounce | Stateful::Delay => ANY,
             Stateful::History | Stateful::Gather | Stateful::Added | Stateful::Removed => {
                 self.types.list(ANY)

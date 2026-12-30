@@ -1614,10 +1614,8 @@ impl Turn<'_> {
                 Value::Bool(is_there && !of.timeout(tree).is_some_and(is_late))
             }
             Status::Ready => Value::Bool(heard.is_some()),
-            Status::Age => {
-                let age = i64::try_from(heard.unwrap_or(now - since));
-                Value::Duration(age.map_err(|_| time::LONG)?)
-            }
+            // TIME-49.
+            Status::Age => Value::Duration(time::bounded(heard.unwrap_or(now - since))),
         })
     }
 

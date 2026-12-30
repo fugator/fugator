@@ -503,3 +503,79 @@ fn turn(
         is_dark,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Session, Version, turn};
+    use crate::kernel::By;
+    use crate::{Given, Program, Recording, Tick, Value, of_versions};
+
+    /// The first ticks of the only island of a program, however far they lie apart.
+    fn ticks_of_the_island(text: &str, ticks: usize) -> Vec<Tick> {
+        let mut computed = Vec::new();
+        let given = Given::new(Program::new(text));
+        let mut of = |versions: &[Version<'_>]| {
+            let mut session = Session::begin(&versions[0], 0, 0, false)?;
+            let Session {
+                running,
+                post,
+                lights,
+                ..
+            } = &mut session;
+            let mut islands = running.iter_mut();
+            let island = islands.find(|island| island.name != "main");
+            let island = island.expect("it has one");
+            for _ in 0..ticks {
+                let around = (&mut *post, &mut *lights, None);
+                let tick = turn(&versions[0], 0, island, around, By::of(None), false)?;
+                computed.push(tick);
+            }
+            Ok(())
+        };
+        let outcome = of_versions(&[text], &[], given, &Recording::ticks(1), |of_all, _, _| {
+            of(of_all)
+        });
+        assert!(outcome.is_ok(), "{text}\n{outcome:?}");
+        computed
+    }
+
+    /// TIME-49, STATE-34, STATE-48: a tick begins every 36 310 200 seconds, so what counts a time lies one tick later just
+    /// below the longest `Duration`, and from the next on it stands there. What an operator counts for itself goes on.
+    #[test]
+    fn a_counted_time_stays_at_its_bound() {
+        let text = "(OscIn pult :port 9000 :out [(x Float :init 0.0)])
+            (Timeline stueck (Marker m 0:01))
+            (defenum Z (A) (B))
+            (defisland langsam :tick (block 363102000 :of 10) :replicate :exact
+              :out [(holds (List Bool) :init (list Bool))]
+              (let [longest (seconds 1000000000000.0)
+                    z (states (A) ((A) (to (B) :when false)))
+                    y (states (A) ((A) (to (B) :when (= (state-time) longest))))
+                    k (+ (prev k -1) 1)
+                    counted (if (= k 0) (seconds 0.0) (if (= k 1) tick-dt longest))
+                    beats (+ (prev beats 0) (if (pulse-rate 0.00000001) 1 0))
+                    late (if (< k 3) 0 1)]
+                (send [(= tick-dt (seconds 36310200.0))
+                       (= (time-true true) counted) (= (since-enter) counted) (= (state-time z) counted)
+                       (= (playhead stueck) counted) (= (age pult) counted)
+                       (= (time-scaled 1.0) now) (= (seconds (time-scaled -2.0)) (* -2.0 (seconds now)))
+                       (= (is y B) (> k 1))
+                       (= beats (+ 1 (floor-int (* 0.00000001 (seconds now)))))
+                       (= (debounce late 100000000.0) (if (< k 6) 0 1))
+                       (= (delay k 72620400.0 :max 200000000.0) (if (< k 2) 0 (- k 2)))] -> holds)))
+            1";
+        let ticks = ticks_of_the_island(text, 9);
+        for (k, tick) in ticks.iter().enumerate() {
+            let [holds] = &tick.effects[..] else {
+                panic!("{:?}", tick.effects);
+            };
+            let Value::List(holds) = &holds.value else {
+                panic!("{holds:?}");
+            };
+            assert!(!holds.is_empty());
+            for (which, holds) in holds.iter().enumerate() {
+                assert_eq!(*holds, Value::Bool(true), "{which} in tick {k}");
+            }
+        }
+    }
+}
