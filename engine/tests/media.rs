@@ -836,12 +836,13 @@ fn a_wall_of_pictures_goes_on_over_a_swap() {
     assert_eq!(of_each.len(), versions.len(), "{told:?}");
     let script = "\n;; @ 0 x (Images :size 4 2 :names \"a.png\" \"b.png\" \"c.png\")";
     for (version, values) in versions.iter().zip(&of_each) {
-        let script = if version.contains("Images") { script } else { "" };
+        let script = script.repeat(version.matches("(Images").count());
         let as_scripted = rehearsed(&format!("{version}{script}"), values.len());
         assert_eq!(*values, as_scripted, "{version}");
     }
-    let first: Vec<_> = of_each.iter().map(|of| of.first()).collect();
-    assert!(first[..4].windows(2).all(|two| two[0] != two[1]), "{first:?}");
+    let mut first: Vec<_> = of_each.iter().map(|of| of[0]).collect();
+    first.dedup();
+    assert_eq!(first.len(), versions.len(), "{first:?}");
 }
 
 /// MEDIA-01: over a swap a voice goes on as long as its file is the same one, and another one under the same name ends it.
