@@ -14,6 +14,7 @@
 //! wire lies in one region, and a region can be laid out by itself (`layout`).
 
 mod build;
+mod chosen;
 mod command;
 mod costs;
 mod data;

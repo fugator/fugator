@@ -215,4 +215,18 @@ impl Module<'_> {
     pub(super) fn place(&self, at: &Range<usize>) -> Result<Place, Refusal> {
         Ok(self.tree.place(self.node(at)?))
     }
+
+    /// The number among the children of the node at the first bytes of the one in which that at the others stands. What a
+    /// stage of a chain gets from the one before it counts as its first.
+    pub(super) fn input_of(&self, node: &Range<usize>, input: &Range<usize>) -> Option<usize> {
+        let (node, mut inner) = (self.node(node).ok()?, self.node(input).ok()?);
+        while let Some(around) = self.tree.around(inner) {
+            if around == node {
+                return Some(self.tree.number(inner));
+            }
+            inner = around;
+        }
+        let chain = self.tree.around(node)?;
+        (self.tree.head(chain) == Some("|>")).then_some(1)
+    }
 }
