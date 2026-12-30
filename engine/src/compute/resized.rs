@@ -240,7 +240,8 @@ impl Walk<'_, '_, '_> {
         self.tree.leaf(node).filter(|text| text.starts_with(':'))
     }
 
-    /// What this `prev` reads of what its cell holds, where a raster in it has waited since a swap.
+    /// What this `prev` reads of what its cell holds, where a raster in it has waited since a swap, and whether there is
+    /// one.
     pub(super) fn read_after_a_swap(
         &mut self,
         (instance, prev): Key,
@@ -249,10 +250,10 @@ impl Walk<'_, '_, '_> {
         path: &str,
         held: &mut Column,
         active: &[bool],
-    ) -> Result<(), &'static str> {
+    ) -> Result<bool, &'static str> {
         let waits = self.waits_for_a_size(cell, path, active);
         if !waits.contains(&true) {
-            return Ok(());
+            return Ok(false);
         }
         let (at, lanes) = cell;
         let begun = self.computed((instance, start)).data.clone();
@@ -278,7 +279,7 @@ impl Walk<'_, '_, '_> {
             others[lane] = self.after_a_swap((*at, there), path, held, (lying, there), begun)?;
         }
         held.data = self.anew(with_these(&held.data, &others));
-        Ok(())
+        Ok(true)
     }
 
     /// An operator with state goes on from what its cell holds, in the size of what it is given.

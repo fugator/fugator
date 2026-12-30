@@ -158,27 +158,34 @@ fn one_body_reads_a_cell_in_two_ways() {
 }
 
 /// FINITE-13, FINITE-14: a part that was never finite in the cell is that of the start value also in the new size, and
-/// zero where that has none.
+/// zero where that has none, also where `:resize :reset` takes the start value and the cell was finite.
 #[test]
 fn a_part_that_was_never_finite_is_that_of_the_start_value() {
-    let first = "(let [r (fill (pixels 3 2) 0.25)
-                       w (generate (pixels 3 2) (fn [p] (if (= p.px.x 0) (/ 1.0 0.0) (+ 0.5 (texel (prev w r) p.px)))))]
-                   w)";
-    for begins in ["(+ 3.0 p.uv.x)", "(/ (float (- p.px.x 1)) 0.0)"] {
-        for resize in ["", ":resize :nearest", ":resize :reset"] {
-            for size in ["(pixels 5 4)", "(pixels 1 1)", "(rel 1.0)"] {
-                let version = |[outside, inside]: [&str; 2]| {
-                    format!(
-                        "(let [r (generate {size} (fn [p] {begins})) {outside}
-                               w (generate {size} (fn [p] (+ 0.5 (texel {inside} p.px))))]
-                           w)"
-                    )
-                };
-                let prev = format!("(prev w r {resize})");
-                let outside = format!("v {prev}");
-                let [inside, outside] = [["", &*prev], [&*outside, "v"]]
-                    .map(|reads| swapped(&[first.into(), version(reads)]));
-                assert_eq!(given(&inside), given(&outside), "{inside}");
+    let first = |x: &str| {
+        format!(
+            "(let [r (fill (pixels 3 2) 0.25)
+                   w (generate (pixels 3 2) (fn [p] (if (= p.px.x 0) {x} (+ 0.5 (texel (prev w r) p.px)))))]
+               w)"
+        )
+    };
+    for first in [first("(/ 1.0 0.0)"), first("7.0")] {
+        for begins in ["(+ 3.0 p.uv.x)", "(/ (float (- p.px.x 1)) 0.0)"] {
+            for resize in ["", ":resize :nearest", ":resize :reset", ":resize art"] {
+                for size in ["(pixels 5 4)", "(pixels 1 1)", "(rel 1.0)"] {
+                    let version = |[outside, inside]: [&str; 2]| {
+                        format!(
+                            "(let [t (+ (prev t 0) 1) art (if (= (mod t 2) 0) :reset :nearest)
+                                   r (generate {size} (fn [p] {begins})) {outside}
+                                   w (generate {size} (fn [p] (+ 0.5 (texel {inside} p.px))))]
+                               w)"
+                        )
+                    };
+                    let prev = format!("(prev w r {resize})");
+                    let outside = format!("v {prev}");
+                    let [inside, outside] = [["", &*prev], [&*outside, "v"]]
+                        .map(|reads| swapped(&[first.clone(), version(reads)]));
+                    assert_eq!(given(&inside), given(&outside), "{inside}");
+                }
             }
         }
     }

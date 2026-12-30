@@ -217,9 +217,10 @@ impl Walk<'_, '_, '_> {
             let start = self.column((instance, begin)).expect("computed before");
             return Ok(self.as_the_guard_has_it(start));
         };
+        let mut is_anew = false;
         if let Some(place) = resized {
             let path = self.path_behind(target).to_string();
-            self.read_after_a_swap(at, begin, &place, &path, &mut cell, active)?;
+            is_anew = self.read_after_a_swap(at, begin, &place, &path, &mut cell, active)?;
         }
         if let Some(others) = is_of_texels.then(|| cell.data.as_others()).flatten() {
             // Each read of a field gives it anew (RASTER-08).
@@ -243,7 +244,9 @@ impl Walk<'_, '_, '_> {
         let begun = start.filter(|_| begins.contains(&true));
         let begun = begun.map(|start| self.as_the_guard_has_it(start));
         let mut read = Column::select(&cell.active, Some(&cell), begun.as_ref().or(start), active);
-        let is_partly = !self.cells.partly.is_empty() && has_never(&read.data, active);
+        // A start value that a raster gives way to may have such parts, too (RASTER-72).
+        let may_be_partly = is_anew || !self.cells.partly.is_empty();
+        let is_partly = may_be_partly && has_never(&read.data, active);
         if let Some(start) = start.filter(|_| is_partly) {
             read.data = settled(self.filled_in(&read.data, start));
         }
