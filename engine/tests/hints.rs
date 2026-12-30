@@ -216,6 +216,46 @@ fn a_hint_for_one_element_is_for_that_one_only() {
     }
 }
 
+/// SWAP-42, SWAP-36: a hint that leads out of one element takes the state of that one only. The place that it names goes on
+/// with it, that element begins anew, and the others go on.
+#[test]
+fn a_hint_out_of_one_element_leaves_the_others() {
+    let program = |number: u32| {
+        format!(
+            "(let [w (+ (prev w 100) 1)]\n\
+             \u{20} (append [{number} w] (for-each [x [3 1 2] :key x] (let [m (+ (prev m 0) x)] m))))"
+        )
+    };
+    let shown = |text: &str| -> Vec<Vec<i32>> {
+        let of = ticks(text).into_iter().map(|tick| match tick.value {
+            Some(Value::List(of)) => of.to_vec(),
+            other => panic!("{other:?}"),
+        });
+        let number = |of: Value| match of {
+            Value::Int(n) => n,
+            other => panic!("{other:?}"),
+        };
+        of.map(|of| of.into_iter().map(number).collect()).collect()
+    };
+    let none = shown(&program(1));
+    for k in 1..TICKS {
+        for (at, key) in [3, 1, 2].iter().enumerate() {
+            let taken = shown(&format!(
+                "{}\n;; === swap {k} confirm\n(Moved [main for-each (key {key}) m] [main w])\n{}",
+                program(0),
+                program(1)
+            ));
+            let at = at + 2;
+            for tick in k..TICKS {
+                let mut expected = none[tick].clone();
+                expected[1] += none[k - 1][at] - none[k - 1][1];
+                expected[at] = none[tick - k][at];
+                assert_eq!(taken[tick], expected, "{k} {key} {tick}");
+            }
+        }
+    }
+}
+
 /// SWAP-53: a `hold-when` keeps its value when another one that lets everything through comes to stand around it, or goes.
 #[test]
 fn a_hold_when_is_found_whatever_stands_around_it() {

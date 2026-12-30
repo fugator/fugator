@@ -1,6 +1,5 @@
 fault of the model #796
 what a compared value holds #694
 hint for a swap #1281
-hint out of an element #1244
 side of a pool beside a hole #1053
 a repeat that never waits #1226
