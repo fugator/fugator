@@ -37,7 +37,7 @@ def check(trees, size=None):
 
 def check_text(text, size=None):
     if len(versions(text)) > 1:
-        written_script(text, first_read(text))            # in a block with lines ;; === a script says only what the computer does (68-lag)
+        written_script(text, first_read(text))            # in a block with lines ;; === a script says only what the computer does (68-lag) and what a Stored held before (STORE-34)
         return check_versions(text, size)
     try:
         trees = read(text)
