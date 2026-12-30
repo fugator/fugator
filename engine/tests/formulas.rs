@@ -6,10 +6,12 @@ use fugator::{Outcome, Program, Recording, Size, run_in_blocks};
 
 const TICKS: usize = 6;
 
-/// An operator whose body is over numbers at one call and over other values at another, and two with cells.
+/// An operator whose body is over numbers at one call and over other values at another, one that calls itself and finds out
+/// in the innermost call that its values are no numbers, and two with cells.
 const DEFINED: &str = "
     (defop same? [(a s) (b s)] -> Bool :where [(Eq s)] (and (= a b) (not (not= b a))))
     (defop adds [(x Int)] -> Int (let [h (mod (+ (prev h x) (* 2 x) 1) 1000)] h))
+    (defop lasts [(x Int)] -> Duration (if (< x 1) (seconds 0.0) (let [h (lasts (- x 1))] (+ h tick-dt))))
     (defop falls [(x Float)] -> Float (let [h (+ (* 0.5 (prev h x)) (- x 0.25))] h))";
 
 /// The value of one element, from its number `x` and the tick `n`.
@@ -24,6 +26,8 @@ const BODIES: &[&str] = &[
     "(- (+ (vec3 (float x) 1.0 (float n)) (vec3 0.5 (float x) 2.0)) (* 2.0 (vec3 1.0 (float n) 0.0)))",
     "[(same? x n) (same? [x] [n]) (same? (< x n) true) (same? (Some x) (Some n)) (same? \"a\" \"a\")]",
     "(+ (seconds (- now now)) (* (float x) (seconds (+ tick-dt tick-dt))))",
+    // In an inner call it turns out that these are none, when the outer ones have begun already.
+    "(seconds (lasts x))",
     "(+ (rgba 0.5 0.25 (float x) 1.0) (* 2.0 (rgba 0.1 0.2 0.3 0.4)))",
     // Cells: held from the tick before, begun now, taken away, read twice, and read in some of the lanes.
     "(adds (+ x n))",
