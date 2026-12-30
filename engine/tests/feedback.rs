@@ -592,3 +592,21 @@ fn a_readback_in_an_element_has_a_start_of_its_own() {
         }
     }
 }
+
+/// STEP-18, GPU-53, GPU-59: a step that begins anew in the tick in which it has ended waits for its `readback` as long
+/// as it did the first time, however many ticks that looks back.
+#[test]
+fn a_readback_in_a_step_begins_anew_with_it() {
+    for ticks in 2..6 {
+        let read =
+            format!("(readback (sum (generate (vox 2 1 1) (fn [p] 0.5))) 0.0 :delay {ticks})");
+        let text = format!("(sequence (repeat (wait-for (< 0.5 {read})) (send 1 -> p)))");
+        let outcome = answer_after(&text, 4 * ticks + 1);
+        let Outcome::Values { ticks: all, .. } = outcome else {
+            panic!("{text}: {outcome:?}");
+        };
+        let sent = (0..all.len()).filter(|&k| !all[k].effects.is_empty());
+        let expected = (1..=4).map(|pass| pass * ticks);
+        assert!(sent.eq(expected), "{text}: {all:?}");
+    }
+}

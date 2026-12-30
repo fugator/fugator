@@ -360,7 +360,7 @@ pub enum Does {
 mod tests {
     use super::*;
 
-    /// FILE-02, STORE-24: a show has a time once it has begun, for all that have it, and goes on with the one it had.
+    /// FILE-02, STORE-23: a show has a time once it has begun, for all that have it, and goes on with the one it had.
     #[test]
     fn a_show_has_a_time_once_it_has_begun() {
         let (show, second) = (Show::default(), Duration::from_secs(1));

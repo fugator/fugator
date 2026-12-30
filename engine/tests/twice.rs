@@ -21,7 +21,7 @@ fn version([sender, reader, offset]: Clocks<'_>) -> String {
     )
 }
 
-/// ISLAND-05, ISLAND-33, SWAP-02: each event comes to one tick of the reader, whichever version it was sent in and
+/// ISLAND-05, ISLAND-33, ZS-25: each event comes to one tick of the reader, whichever version it was sent in and
 /// whichever reads it.
 #[test]
 fn each_event_comes_once_over_two_swaps() {

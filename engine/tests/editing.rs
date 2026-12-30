@@ -30,7 +30,7 @@ fn given(text: &str) -> Result<Vec<Option<Value>>, Vec<String>> {
     }
 }
 
-/// DEFOP-01, LET-06: what a definition gives comes in the place of its call, and none of its names hides one that stands
+/// LET-06: what a definition gives comes in the place of its call, and none of its names hides one that stands
 /// beside it, also of what the library has.
 #[test]
 fn a_definition_that_is_dissolved_hides_no_name() {
@@ -78,8 +78,8 @@ fn another_name_goes_into_the_module() {
     assert!(given(&reads).is_err(), "it is private");
 }
 
-/// ADR-0157: where another name comes into a node, what a change says of the calls in it leads each of them to itself,
-/// whatever stands around them.
+/// Where another name comes into a node, what a change says of the calls in it (`Change::moved`) leads each of them to
+/// itself, whatever stands around them.
 #[test]
 fn a_call_behind_another_name_is_found() {
     const WEICH: &str =

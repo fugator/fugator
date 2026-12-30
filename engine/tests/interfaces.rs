@@ -384,7 +384,7 @@ fn a_method_that_its_interface_does_not_have_is_wrong_under_each_name() {
             other => panic!("{name}: {other:?}"),
         }
     }
-    // The model has a fault where the interface has a method of such a name, so the engine finds nothing wrong there.
+    // The model has a fault where the interface has a method of such a name (#752), so the engine finds nothing wrong there.
     for name in ["defrecord", "defenum"] {
         let one = answer(&format!(
             "(definterface I [t] ({name} [(x t)] -> Int))\n(instance I Int ({name} [x] x))\n1"

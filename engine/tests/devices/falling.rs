@@ -518,7 +518,7 @@ fn the_light_ends_with_the_window() {
 }
 
 /// FALLBACK-05: where nothing has come yet, it counts from the begin of the show, also while its first tick is still on its
-/// way.
+/// way. Each step stands here for longer than a machine that has much to do may be late.
 #[test]
 fn a_lamp_falls_back_before_the_first_tick_is_there() {
     let mut told = None;
@@ -536,12 +536,14 @@ fn a_lamp_falls_back_before_the_first_tick_is_there() {
         let mut hear = |of: Told| {
             // What came in is told before anything that the first tick gives.
             if told.is_none() && matches!(of, Told::Took { .. } | Told::Refused { .. }) {
-                std::thread::sleep(Duration::from_millis(900));
+                std::thread::sleep(Duration::from_millis(1700));
                 told = Some(Instant::now());
             }
             Ok(())
         };
-        let project = project(&format!("{LAMPS}1"));
+        let slower = LAMPS.replace("hold 0.3", "hold 0.7");
+        let slower = slower.replace("(value 5) 0.2", "(value 5) 0.5");
+        let project = project(&format!("{slower}1"));
         perform(&project, &performance, None, in_short, None, &mut hear).unwrap();
     });
     let told = told.expect("the line is told");

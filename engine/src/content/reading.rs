@@ -604,7 +604,7 @@ mod tests {
         }
     }
 
-    /// FILE-55: whoever reads why a file does not fit finds in it what stands there.
+    /// FILE-45: whoever reads why a file does not fit finds in it what stands there.
     #[test]
     fn a_fault_names_what_stands_there() {
         let text = |of: &str| of.to_string();

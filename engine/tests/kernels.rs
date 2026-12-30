@@ -26,7 +26,7 @@ fn kernels(text: &str) -> usize {
 }
 
 /// GPU-13: a keyword that stands anywhere in the text brings no new kernel when a `Control` gets it, and one that does
-/// not stand there brings one, for its hash comes into the kernel (RAND-01).
+/// not stand there brings one, for its hash comes into the kernel (RAND-05).
 #[test]
 fn a_keyword_of_the_text_brings_no_kernel() {
     const TEXT: &str = "(Control w :default :red)

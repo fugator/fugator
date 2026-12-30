@@ -352,8 +352,7 @@ mod tests {
         assert!(known.ended.as_ref().unwrap().is_err());
     }
 
-    /// DEVICE-52: of each device it says once how it is now, where it stood before, and of one that the program has no more
-    /// nothing.
+    /// Of each device it says once how it is now, where it stood before, and of one that the program has no more nothing.
     #[test]
     fn a_device_is_as_it_was_told_last() {
         let mut known = Known::default();

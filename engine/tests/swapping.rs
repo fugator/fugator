@@ -35,10 +35,11 @@ fn counted(first: &str, swaps: &[(&str, &str)]) -> Option<Vec<Vec<Value>>> {
     values(&text)
 }
 
-/// EVERY-14, SWAP-60: `(every n k)` counts with a `(pulse-every n)`. So it goes on in an `every-when` that has one with
-/// the same number, wherever that stands, and not in one with another number.
+/// EVERY-14, REWRITE-02, SWAP-19, SWAP-20: `(every n k)` is an `every-when` that counts with a `(pulse-every n)`. So
+/// its count goes on in the form that reads the same, where another one stands before it now, also if one of the two is
+/// written out.
 #[test]
-fn an_every_goes_on_in_the_beat_of_its_number() {
+fn an_every_goes_on_where_it_is_written_out() {
     let (every, when) = ("(every 3 t)", "(every-when (pulse-every 3) t)");
     for [one, other] in [[every, when], [when, every], [every, every]] {
         let before = format!("[{one} 0]");
