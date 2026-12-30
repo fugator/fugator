@@ -14,8 +14,8 @@ implementation: "`joints_of` in [[MODEL-13]]"
 Satz N16 ([[ADR-0200]]).
 
 ```pycon
->>> [parent for name, parent in joints_of([Knot('figur', (Knot('arm', (Knot('hand'),)), Knot('bein'))), Knot('licht')])]
-[-1, 0, 1, 0, -1]
+>>> [parent for name, parent in joints_of([Knot('figur', (Knot('arm', (Knot('hand'),)), Knot('bein', (Knot('fuß'),)))), Knot('licht')])]
+[-1, 0, 1, 0, 3, -1]
 ```
 
 Im Programm gibt `at` an −1 `(None)`, und so findet eine Kette ihren Anfang ohne Sonderfall:

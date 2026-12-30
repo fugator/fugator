@@ -8,7 +8,7 @@ decisions:
 ---
 # MODEL-13 Die Folge der Gelenke
 
-> `joints` hat ein Gelenk je Knoten der Szene, die die Datei als Vorgabe nennt, sonst ihrer ersten, erst einen Knoten und dann seine Unterknoten, in der Folge der Datei.
+> `joints` hat ein Gelenk je Knoten der Szene, die die Datei als Vorgabe nennt, sonst ihrer ersten, und ohne Szene keines, erst einen Knoten und dann seine Unterknoten, in der Folge der Datei.
 
 Satz N13 ([[ADR-0200]]). So steht ein Gelenk immer hinter dem, an dem es hängt, und ein einziges `fold` rechnet alle Lagen ([[MODEL-36]]). An der Figur hängen Arm und Bein, am Arm die Hand:
 
@@ -20,7 +20,7 @@ Satz N13 ([[ADR-0200]]). So steht ein Gelenk immer hinter dem, an dem es hängt,
 (['links', 'a', 'rechts'], [])
 ```
 
-Von mehreren Szenen zählt eine:
+Von mehreren Szenen zählt eine, und eine Datei darf auch ohne sein:
 
 ```pycon
 >>> scene_read(['probe', 'show'], 1), scene_read(['probe', 'show'], None), scene_read([], None)

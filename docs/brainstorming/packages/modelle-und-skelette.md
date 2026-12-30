@@ -341,3 +341,61 @@ N29 nennt die Grundfarbe. In glTF gilt ihre Deckkraft nur bei `BLEND`; ohne den 
 **N42.** Ein Dreieck mit zweimal derselben Ecke hat an allen dreien (0, 0, 1).
 
 **N43.** Ein Material mit der Deckkraft 0.5 hat in `color` 0.5, wenn die Datei `BLEND` sagt, und 1.0, wenn sie nichts sagt.
+
+## Nachtrag, 30.12.2026, 01:15 UTC
+
+Eine Durchsicht des ganzen Pull Requests hat Stellen gezeigt, an denen ein Satz mehr oder weniger sagt, als gemeint war. Hier steht der neue Wortlaut; unter derselben Nummer gilt er statt des alten. Zwei Sätze kommen dazu, N44 und N45. Keiner davon bekommt eine Karte, und die Karte K1 ist noch offen.
+
+**Zahlen.** In FBX stehen Zahlen mit doppelter Genauigkeit; 10^39 ist dort endlich und als `Float` nicht.
+
+> N6. Eine Modelldatei, aus der eine Zahl in die Figur käme, die als `Float` nicht endlich ist, lässt sich nicht lesen.
+
+**Gelenke und Namen.** Eine Datei in glTF darf ohne Szene sein. N15 meinte auch die Namen der Bewegungen.
+
+> N13. `joints` hat ein Gelenk je Knoten der Szene, die die Datei als Vorgabe nennt, sonst ihrer ersten, und ohne Szene keines, erst einen Knoten und dann seine Unterknoten, in der Folge der Datei.
+
+> N15. `name` an einem `Joint` und an einer `Motion` ist der Name in der Datei, auch wenn er mehrmals vorkommt, und ohne einen der leere Text.
+
+**Größen je Achse.** Drei gleiche Größen stehen in einer Datei oft als 1 und 1.0000001. Ein Teil mit Haut hört auf seine Gelenke und nicht auf seinen eigenen Knoten, also ändert dessen Größe an seinen Ecken nichts. Und hängt an so einem Knoten eine Haut, muss die Größe irgendwo bleiben; das ist `bind`.
+
+> N18. Hat ein Knoten ohne Unterknoten eine Größe, die negativ ist oder sich je Achse um mehr als ein Hunderttausendstel der größten unterscheidet, und ändert keine Bewegung sie, steckt sie in den Ecken seiner Teile ohne Haut und in jedem `bind` für ihn, und sein `scale` ist 1.
+
+> N44. Kommt eine Ecke in der Datei mit einer Größe je Achse in den Raum eines Gelenks, ist `scale` in `bind` die dritte Wurzel aus dem Betrag des Produkts der drei Größen.
+
+> N45. Von der Vorderseite eines Dreiecks gesehen laufen seine Ecken in `mesh` gegen die Uhr, auch in einem Spiegelbild.
+
+**Bewegungen.** Ort, Drehung und Größe haben in beiden Formaten eigene Schlüssel.
+
+> N23. Ort, Drehung und Größe eines Gelenks haben je ihre eigenen Schlüssel: Vor dem ersten gilt dieser, nach dem letzten der letzte, und was in der Bewegung keinen Schlüssel hat, bleibt wie in `rest`.
+
+Zu P3: N26 richtet die Vorzeichen der Drehungen innerhalb einer Bewegung. Wer zwei verschiedene Bewegungen mischt, muss sie noch einmal vergleichen; der offene Baustein tut es.
+
+**Teile und Bilder.** Nennt eine Datei dasselbe Bild an zwei Stellen ihrer Liste, sind es zwei. Manche Dateien in glTF halten ein Bild am Rand fest oder spiegeln es dort, und das kommt nicht an. Und die durchsichtigen Stellen eines Bildes bleiben durchsichtig, auch wo ein Programm für 3D die Figur voll zeigte (glTF mit `OPAQUE`) oder hart abschnitte (`MASK`).
+
+> N27. Ein Teil sind die Dreiecke des Netzes an einem Knoten, die dasselbe Material haben, in der Folge der Datei, und die Teile eines Netzes stehen in der Folge ihrer ersten Dreiecke.
+
+> N37. `(sample bild e.uv :edge :wrap)` ist die Farbe, die das Bild des Teils nach der Datei an der Ecke e hat, wobei sich jedes Bild außerhalb von 0 bis 1 wiederholt, auch wenn die Datei es anders sagt; fehlen die Stellen in der Datei, ist `uv` (0, 0).
+
+> N40. In `images` steht jeder Eintrag aus der Liste der Bilder in der Datei, den wenigstens ein Teil zur Grundfarbe hat und dessen Bild nicht fehlt, einmal, und kein anderer.
+
+> N42. Hat die Normale einer Ecke in der Datei keine Länge, oder nennt die Datei keine und das Dreieck hat keine Fläche, ist `normal` (0, 0, 1).
+
+> N43. Die Deckkraft in `color` ist die des Materials, wenn eine Datei in glTF `BLEND` sagt, und sonst 1; das Bild behält in jedem Fall seine eigene.
+
+**Wo oben, vorn und rechts ist.** FBX darf seinen Raum auch linkshändig nennen.
+
+> N34. Im Raum des Modells zeigt y nach oben, und seine Achsen sind rechtshändig; aus einem linkshändigen Raum kommt die Figur an, wie sie dort steht, und nicht als ihr Spiegelbild.
+
+**Berichtigt.** Die Zeile des Drehbuchs unter „Das Drehbuch“ hat an einem `Joint` ein `:bind`; das gibt es dort nicht (N9), `bind` steht am Teil (N11). Und dass der Host einen Knoten oder ein fehlendes Bild meldet (P6, N18, N30), steht in keinem Satz und wird keine Regel: Wie er so etwas zeigt, ist Sache des Hosts.
+
+### Beispiele
+
+**N6.** 3·10^38 geht, 10^39 nicht.
+
+**N18, N45.** Ein Würfel auf (1, 1, 1.000001) gestreckt behält seine Größe am Gelenk. Ein Dreieck a, b, c kommt aus einem Knoten mit (−1, 1, 1) als a, c, b an.
+
+**N23.** Ein Gelenk mit Schlüsseln für den Ort bei 0,5 s und 1,0 s und für die Drehung bei 0 s und 0,6 s, gefragt bei 0,75 s: Der Ort ist der von 0,75 s, die Drehung die von 0,6 s, die Größe die aus `rest`.
+
+**N34, N35.** Nennt eine Datei x als oben und z als vorn, kommt (1.8, 0, 0) bei (0, 1.8, 0) an. Nennt sie z als oben und +y als vorn, kommt (0, 1, 0) bei (0, 0, 1) an und (1, 0, 0) bei (−1, 0, 0). In einem linkshändigen Raum mit y oben und −z vorn bleibt die rechte Hand bei (−1, 0, 0), und die Nase bei (0, 0, −1) kommt bei (0, 0, 1) an.
+
+**N44.** Mit (2, 1, −4) ist `scale` 2.

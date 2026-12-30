@@ -17,7 +17,7 @@ Eine Figur aus Blender oder von einer Seite im Netz soll auf der Bühne stehen, 
 
 Das Kapitel heißt 870, weil es nach [[87-files]] kommt und bis 99 keine Zahl mehr frei ist; geladen wird es nach seinem Namen, vor [[88-failure]].
 
-Das Modell öffnet keine Datei ([[ADR-0133]], T1). Was in einer steht, schreibt das Drehbuch als `(Model …)`, wie [[MODEL-12]] es baut; ein Feld, das fehlt, ist eine leere Liste. In `:images` stehen Bilder mit ihrer Größe wie an einem `Image` ([[87-files]]); das k-te, von 0 an, ist ein Grau vom Wert k. Was der Host aus einer Datei macht, bevor es ankommt, rechnen kleine Funktionen in den Regeln, an Zahlen, wie sie in einer Datei stehen.
+Das Modell öffnet keine Datei ([[ADR-0133]], T1). Was in einer steht, schreibt das Drehbuch als `(Model …)`, wie [[MODEL-12]] es baut; ein Feld, das fehlt, ist eine leere Liste. In `:images` stehen Bilder mit ihrer Größe wie an einem `Image` ([[87-files]]); das k-te, von 0 an, ist ein Grau vom Wert k. Was der Host aus einer Datei macht, bevor es ankommt, rechnen kleine Funktionen in den Regeln, an Zahlen, wie sie in einer Datei stehen. Eine Ecke heißt hier, was `Corner` ist, also ein Eckpunkt ([[DRAW-17]]), der weiß, welche Gelenke an ihm ziehen.
 
 ```python
 def model_kind():
@@ -120,6 +120,8 @@ SCANNERS['model'] = reading_a_source(None)
 
 ![[MODEL-28]]
 
+![[MODEL-44]]
+
 ![[MODEL-29]]
 
 ![[MODEL-43]]
@@ -145,6 +147,8 @@ SCANNERS['model'] = reading_a_source(None)
 ![[MODEL-42]]
 
 ![[MODEL-38]]
+
+![[MODEL-45]]
 
 ## In welchem Modul die Namen liegen
 

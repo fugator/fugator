@@ -10,7 +10,7 @@ decisions:
 
 > Eine Haltung ist eine Liste mit einer `Pose` je Gelenk in der Folge von `joints`, seiner Lage in seinem `parent`.
 
-Satz N24 ([[ADR-0200]]). Damit ist jede Haltung für sich genug, um die Figur hinzustellen, und zwei Haltungen lassen sich Gelenk für Gelenk mischen, auch aus verschiedenen Bewegungen derselben Datei. Die Bewegung dreht nur Gelenk 1 von dreien:
+Satz N24 ([[ADR-0200]]). Damit ist jede Haltung für sich genug, um die Figur hinzustellen, und zwei Haltungen lassen sich Gelenk für Gelenk mischen. Kommen sie aus verschiedenen Bewegungen, vergleicht das Programm vorher die Vorzeichen der Drehungen, denn [[MODEL-26]] richtet sie nur innerhalb einer Bewegung. Die Bewegung bewegt nur Gelenk 1 von dreien:
 
 ```pycon
 >>> posture(['r0', 'r1', 'r2'], {1: 'gebeugt'})

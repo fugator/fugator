@@ -8,9 +8,9 @@ decisions:
 ---
 # MODEL-42 Eine Normale ohne Länge
 
-> Hat das Dreieck keine Fläche oder eine Normale in der Datei keine Länge, ist `normal` (0, 0, 1).
+> Hat die Normale einer Ecke in der Datei keine Länge, oder nennt die Datei keine und das Dreieck hat keine Fläche, ist `normal` (0, 0, 1).
 
-Satz N42 ([[ADR-0200]]). Ein Dreieck mit zweimal derselben Ecke, und eine Normale, die in der Datei aus drei Nullen besteht. Eine mit einer Länge bekommt die Länge 1 ([[MODEL-38]]):
+Satz N42 ([[ADR-0200]]). Ein Dreieck mit zweimal derselben Ecke, für das die Datei keine Normale nennt, und eine Normale, die in der Datei aus drei Nullen besteht. Eine mit einer Länge bekommt die Länge 1 ([[MODEL-38]]):
 
 ```pycon
 >>> face_normal((0.0, 0.0, 0.0), (0.0, 0.0, 0.0), (0.0, 2.0, 0.0)), of_length_one((0.0, 0.0, 0.0)), of_length_one((0.0, 3.0, 0.0))
