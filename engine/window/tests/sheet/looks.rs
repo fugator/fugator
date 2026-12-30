@@ -170,7 +170,7 @@ fn a_node_says_what_it_costs() {
     table.sheet.runs(costs());
     table.frame(Vec::new());
     assert!(
-        says(&table, "of 17 ms") && says(&table, "· 120 kB"),
+        says(&table, "of 16.7 ms") && says(&table, "· 120 kB"),
         "{:?}",
         table.words
     );
@@ -186,5 +186,5 @@ fn a_node_says_what_it_costs() {
     );
     table.clicks(button);
     assert_eq!(table.sheet.watches(), Over::Nothing);
-    assert!(!says(&table, "of 17 ms"));
+    assert!(!says(&table, "of 16.7 ms"));
 }
