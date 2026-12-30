@@ -226,25 +226,19 @@ mod tests {
         for [from, to] in others.iter().flat_map(|of| [[&first, of], [of, &first]]) {
             let texts = [&**from, &**to];
             let given = Given::new(Program::new(texts[0]));
-            let outcome = of_versions(
-                &texts,
-                &[],
-                given,
-                &Recording::ticks(1),
-                |versions, _, _| {
-                    let versions = [&versions[0], &versions[1]];
-                    let mut session = Session::begin(versions[0], 0, 0, true)?;
-                    let before = computed(&mut session, versions[0], 20);
-                    assert_eq!(before.len(), 20);
-                    let [known, alone] = [ahead(versions), Ahead::default()].map(|mut ahead| {
-                        let after = session.swapped(versions, true, &mut ahead).unwrap();
-                        computed(&mut after.unwrap(), versions[1], 40)
-                    });
-                    assert_eq!(known.len(), 20);
-                    assert_eq!(known, alone, "{from}\n{to}");
-                    Ok(())
-                },
-            );
+            let outcome = of_versions(&texts, &[], given, &Recording::ticks(1), |block, _, _| {
+                let versions = [&block.versions[0], &block.versions[1]];
+                let mut session = Session::begin(versions[0], 0, 0, true)?;
+                let before = computed(&mut session, versions[0], 20);
+                assert_eq!(before.len(), 20);
+                let [known, alone] = [ahead(versions), Ahead::default()].map(|mut ahead| {
+                    let after = session.swapped(versions, true, &mut ahead).unwrap();
+                    computed(&mut after.unwrap(), versions[1], 40)
+                });
+                assert_eq!(known.len(), 20);
+                assert_eq!(known, alone, "{from}\n{to}");
+                Ok(())
+            });
             assert!(outcome.is_ok(), "{outcome:?}");
         }
     }

@@ -507,11 +507,6 @@ impl Called {
     }
 }
 
-/// The names of the types and their cases that are the same in the version before a program and in this one though the run
-/// calls them otherwise: of several with the same code no name tells which one is which (SWAP-70). For each name of either
-/// version one that stands for all of these.
-pub(crate) type Twins = [BTreeMap<String, String>; 2];
-
 /// What the rest of the engine asks about the modules of a program.
 #[derive(Debug, Default)]
 pub(crate) struct Modules {
@@ -536,7 +531,6 @@ pub(crate) struct Modules {
     /// The names of the cells of its `hold-when` and `try`.
     pub(crate) names_of_cells: read::Cells,
     pub(crate) called: Called,
-    pub(crate) twins: Twins,
 }
 
 impl Modules {
@@ -562,7 +556,6 @@ impl Modules {
             modules: self.modules.clone(),
             are_many: self.are_many,
             called: self.called.clone(),
-            twins: self.twins.clone(),
             ..Modules::default()
         }
     }
@@ -576,7 +569,6 @@ impl Modules {
             modules: self.modules.clone(),
             are_many: self.are_many,
             called: self.called.clone(),
-            twins: self.twins.clone(),
             ..Modules::default()
         }
     }
@@ -596,19 +588,6 @@ impl Modules {
         match self.called.others.get(name) {
             Some(name) => format!("{name}{fields}").into(),
             None => told(word),
-        }
-    }
-
-    /// The same as [`Self::told`], and of twins the name that stands for all.
-    pub(crate) fn told_with<'w>(
-        &self,
-        twins: &BTreeMap<String, String>,
-        word: &'w str,
-    ) -> Cow<'w, str> {
-        let (name, fields) = before_its_fields(word);
-        match twins.get(name) {
-            Some(name) => format!("{name}{fields}").into(),
-            None => self.told(word),
         }
     }
 

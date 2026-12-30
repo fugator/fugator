@@ -444,6 +444,73 @@ fn what_wanders_to_another_module_stays_what_it_was() {
     }
 }
 
+/// SWAP-70, EVERY-20: two interfaces that change places are the ones that they were, so an `every-when` that calls a method
+/// of one does not run again; it does where the word that stands there means the method of the other one now.
+#[test]
+fn two_interfaces_can_change_places() {
+    let interface = |by: &str, of: &str| {
+        format!(
+            "(definterface Zahl [t] (zahl [({of} t)] -> Int))\n\
+             (instance Zahl Int (zahl [n] (* {by} n)))"
+        )
+    };
+    let [one, two] = [interface("1", "x"), interface("2", "y")];
+    let program = |uses: [&str; 2], [a, b]: [&str; 2]| {
+        let root = format!(
+            "(module haupt)\n(use {} :as x)\n(use {} :as y)\n\
+             (let [t (+ (prev t 0) 1)]\n\
+             \u{20} [t (every-when (= t 1) (* 10 (x/zahl t))) (every-when (= t 1) (y/zahl t))])",
+            uses[0], uses[1]
+        );
+        block(&[
+            &root,
+            &format!("(module a)\n{a}"),
+            &format!("(module b)\n{b}"),
+        ])
+    };
+    let first = program(["a", "b"], [&one, &two]);
+    let went = program(["b", "a"], [&two, &one]);
+    let third = |second: &str| format!("{first}\n;; === swap 2\n{second}\n;; === swap 4\n{first}");
+    assert_eq!(ticks(&third(&went)), ticks(&first), "{went}");
+    let other = program(["a", "b"], [&two, &one]);
+    assert_ne!(ticks(&third(&other)), ticks(&first), "{other}");
+}
+
+/// SWAP-12, SWAP-70: an operator goes with the interface whose method it calls. So where two modules change what they hold,
+/// its call goes on behind the name of the other module, and behind that of the same one the swap would lose its cell.
+#[test]
+fn an_operator_goes_with_the_interface_that_it_calls() {
+    let module = |by: &str, more: &str| {
+        format!(
+            "(definterface Zahl [t] (zahl [(x t)] -> Int){more})\n\
+             (instance Zahl Int (zahl [n] (* {by} n)){})\n\
+             (defop summe [(s Int)] -> Int (let [n (+ (prev n 0) (zahl s))] n))",
+            match more {
+                "" => "",
+                _ => " (halb [n] n)",
+            }
+        )
+    };
+    let [one, two] = [module("1", ""), module("2", " (halb [(x t)] -> Int)")];
+    let program = |of: &str, [a, b]: [&str; 2]| {
+        let root = format!(
+            "(module haupt)\n(use a :as x)\n(use b :as y)\n\
+             (let [t (+ (prev t 0) 1)] [t ({of}/summe t)])"
+        );
+        block(&[
+            &root,
+            &format!("(module a)\n{a}"),
+            &format!("(module b)\n{b}"),
+        ])
+    };
+    let first = program("x", [&one, &two]);
+    for of in ["y", "x"] {
+        let second = program(of, [&two, &one]);
+        let both = format!("{first}\n;; === swap 2\n{second}");
+        assert_eq!(ticks(&both), ticks(&first), "{second}");
+    }
+}
+
 /// MOD-21, SWAP-04, SWAP-05, SWAP-70: a call finds its state again whether the name of the operator stands behind a prefix or
 /// not, also where no binding tells which call it is, and also where the operator has just gone into a module of its own.
 #[test]
