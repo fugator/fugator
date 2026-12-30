@@ -27,7 +27,8 @@ pub struct Drawing<'a> {
     /// The fields of the target into which a value mixes.
     pub fields: Vec<Mixes>,
     /// The texels of the target before: a raster for each part of each field, and then one for their depths where it has
-    /// some. Those of which all texels have the same stand in the [`Sheet`] in place of here.
+    /// some. Those of which all texels have the same stand in the [`Sheet`] in place of here. Where some tiles keep the last
+    /// picture, all parts of that follow.
     pub before: Vec<Slice<'a>>,
     /// What gives the value of a shape in a texel, where the program says it.
     pub fragment: Option<Fragment<'a>>,

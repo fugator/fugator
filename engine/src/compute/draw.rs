@@ -7,7 +7,7 @@ use std::cell::Cell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 
-use super::again::{Found, Of};
+use super::again::{Beside, Found, Of};
 use super::cells::Key;
 use super::collections::{ELEMENTS, MOST_STEPS};
 use super::fragment::{Fragment, Hits, Learns, Made};
@@ -20,7 +20,7 @@ use super::texts::{self, Texts};
 use super::triangles::{self, Triangles};
 use super::{Task, Walk};
 use crate::column::{Column, Data, LOST, Mask, Piece};
-use crate::draw::{self, BESIDE, Band, Camera, Drawn, Rays, Room, Shape, V3, Values, View};
+use crate::draw::{self, BESIDE, Band, Camera, Drawn, Rays, Reach, Room, Shape, V3, Values, View};
 use crate::drawing::{Drawing, Mixes, Steps};
 use crate::kernel::{Blocks, By, Refusal};
 use crate::part::FAULT;
@@ -74,6 +74,8 @@ struct Current {
     /// What its picture hangs on, if that is to be kept for the next tick, and the last picture where it comes out as that.
     of: Option<Of>,
     again: Option<Data>,
+    /// The last picture where only a part of it comes out as another.
+    beside: Option<Box<Beside>>,
     /// What counted before the CPU began to draw it in the place of a device that is not ready yet.
     aside: Option<Aside>,
 }
@@ -85,8 +87,8 @@ enum OnADevice {
     Needs(Vec<Task>),
     /// The CPU draws it.
     Not,
-    /// The CPU draws it until the device is ready.
-    NotYet,
+    /// The CPU draws it until the device is ready, and that takes it so many seconds.
+    NotYet(f64),
 }
 
 enum Scene {
@@ -235,6 +237,46 @@ impl Current {
         }
     }
 
+    /// The strokes, built on so many threads: all, or beside the last picture those that can cover something where it changes.
+    fn strokes(&mut self, threads: usize) -> Vec<Shape> {
+        let Scene::Strokes(strokes) = &mut self.scene else {
+            unreachable!("it draws strokes")
+        };
+        let (shapes, reach) = match self.beside.take() {
+            Some(beside) => {
+                let last = (beside.strokes(), &beside.partly);
+                let (shapes, changes, reach) = strokes.shapes_beside(last, (&self.rays, threads));
+                if changes.is_empty() {
+                    let again = beside.picture.as_others();
+                    self.again = Some(again.expect("it is a raster (`Target::may_keep_tiles`)"));
+                    self.is_drawn = true;
+                } else {
+                    self.target.keeps_but(&beside.picture, changes);
+                }
+                (shapes, reach)
+            }
+            None => {
+                let shapes = strokes.shapes(&self.rays, threads);
+                let reach = self.of.iter().flat_map(|_| shapes.iter().map(Reach::of));
+                let reach = reach.collect();
+                (shapes, reach)
+            }
+        };
+        if let Some(of) = &mut self.of {
+            of.strokes().reach(reach);
+        }
+        shapes
+    }
+
+    /// Lets all of it be drawn where only a part was to be, with all strokes, built on so many threads. Whether that is new.
+    fn draws_all(&mut self, threads: usize) -> bool {
+        let Some(of) = self.of.as_mut().filter(|_| self.target.keeps_nothing()) else {
+            return false;
+        };
+        self.shapes = of.strokes().all(&self.rays, threads);
+        true
+    }
+
     /// Adds the bands behind the first one that several threads cover with it.
     fn look_ahead(&mut self) {
         let many = if self.threads > 1 {
@@ -333,10 +375,10 @@ impl<'t> Walk<'t, '_, '_> {
 
     /// What a drawing gives that is done.
     fn picture_of(&mut self, at: Key, current: Current) -> Data {
-        if let Some(picture) = current.again {
-            return picture;
-        }
-        let picture = current.target.done();
+        let picture = match current.again {
+            Some(picture) => picture,
+            None => current.target.done(),
+        };
         if let Some(of) = current.of {
             self.cells.pictures.keep((at, current.lane), of, &picture);
         }
@@ -356,12 +398,14 @@ impl<'t> Walk<'t, '_, '_> {
             (at, current.lane),
             (strokes, &current.rays, &current.target),
         );
-        match self.cells.pictures.find(at, drawn, self.cells.ticks) {
+        let by_a_device = self.turn.by.is_a_device();
+        let pictures = &mut self.cells.pictures;
+        match pictures.find(at, drawn, by_a_device, self.cells.ticks) {
             Found::Again(picture) => {
                 current.again = Some(picture);
                 current.is_drawn = true;
             }
-            Found::Another(of) => current.of = Some(of),
+            Found::Another(of, beside) => (current.of, current.beside) = (Some(of), beside),
             Found::Alone => {}
         }
         current.is_drawn
@@ -439,6 +483,7 @@ impl<'t> Walk<'t, '_, '_> {
             is_drawn: false,
             of: None,
             again: None,
+            beside: None,
             aside: None,
         };
         if view.is_none() {
@@ -475,6 +520,7 @@ impl<'t> Walk<'t, '_, '_> {
             is_drawn: false,
             of: None,
             again: None,
+            beside: None,
             aside: None,
         };
         loop {
@@ -639,11 +685,20 @@ impl<'t> Walk<'t, '_, '_> {
                 let threads = self.threads();
                 current.shapes = match &mut current.scene {
                     Scene::Mesh(of) => of.shapes(&current.rays, threads),
-                    Scene::Strokes(of) => of.shapes(&current.rays, threads),
+                    Scene::Strokes(_) => current.strokes(threads),
                     Scene::Texts(of) => of.shapes(&current.rays),
                 };
+                if current.is_drawn {
+                    return Ok(true);
+                }
             }
-            match self.drawn_by_a_device(current, slot)? {
+            let mut drawn = self.drawn_by_a_device(current, slot)?;
+            // It may have no room for the last picture beside this one. And the CPU never draws a part of what is the device's.
+            let is_refused = matches!(drawn, OnADevice::Not | OnADevice::NotYet(_));
+            if is_refused && self.turn.by.is_a_device() && current.draws_all(self.threads()) {
+                drawn = self.drawn_by_a_device(current, slot)?;
+            }
+            match drawn {
                 OnADevice::IsDrawn => {
                     current.is_drawn = true;
                     return Ok(true);
@@ -652,11 +707,12 @@ impl<'t> Walk<'t, '_, '_> {
                     current.outside = tasks;
                     return Ok(false);
                 }
-                OnADevice::NotYet => {
+                OnADevice::NotYet(takes) => {
+                    self.in_its_place -= takes;
                     current.aside = Some(self.counts_not());
                     current.of = None;
                 }
-                OnADevice::Not => {}
+                OnADevice::Not => current.of.iter_mut().for_each(Of::is_by_the_cpu),
             }
             current.target.bring()?;
             current.bands.extend(current.target.paint_from(0));
@@ -707,7 +763,11 @@ impl<'t> Walk<'t, '_, '_> {
         };
         let content = target.content();
         let before: Vec<_> = content.before.iter().map(Holds::one).collect();
-        let rasters_before = content.before.iter().filter_map(Holds::each);
+        let last = content
+            .last
+            .iter()
+            .flat_map(|(parts, _)| parts.iter().copied());
+        let rasters_before = content.before.iter().filter_map(Holds::each).chain(last);
         let is_a_color = matches!(content.fields[..], [Mixes::AsAColor]);
         let of_the_corners = match &current.scene {
             Scene::Mesh(of) if fragment.is_none() && !shapes.is_empty() => {
@@ -736,6 +796,8 @@ impl<'t> Walk<'t, '_, '_> {
             before: &before,
             has_depths: content.has_depths,
             asks_the_middle: (content.fields.iter()).any(|field| matches!(field, Mixes::Never(..))),
+            changes: content.last.as_ref().map(|&(_, changes)| changes),
+            has_colors: matches!(&current.scene, Scene::Strokes(of) if of.has_colors()),
         };
         let steps = Steps {
             of_a_hit: fragment.as_ref().map_or(0, |of| of.made()),
@@ -771,10 +833,7 @@ impl<'t> Walk<'t, '_, '_> {
         let parts = match drawn {
             Ok(parts) => parts,
             Err(Refusal::TooLarge | Refusal::NotFinite(_)) => return Ok(OnADevice::Not),
-            Err(Refusal::NotYet) => {
-                self.in_its_place -= steps.takes.get();
-                return Ok(OnADevice::NotYet);
-            }
+            Err(Refusal::NotYet) => return Ok(OnADevice::NotYet(steps.takes.get())),
             Err(Refusal::Lost(_)) => return Err(LOST),
         };
         self.on_the_device = self.on_the_device.saturating_add(steps.made.get());

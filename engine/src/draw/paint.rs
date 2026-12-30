@@ -140,6 +140,8 @@ pub(crate) struct Band {
     /// How many columns the target has.
     pub(crate) width: usize,
     pub(crate) rows: Range<usize>,
+    /// The columns that strokes cover; elsewhere nothing changes, if these are not all.
+    pub(crate) columns: Range<usize>,
     /// The probes that some field or the depth uses, a bit for each.
     pub(crate) wanted: u32,
     /// The depths so far, where the target has some.
@@ -224,6 +226,7 @@ impl Band {
         Band {
             width,
             rows,
+            columns: 0..width,
             wanted,
             depths,
             shapes: 0,
@@ -330,8 +333,10 @@ impl Band {
         let parts = strokes.iter().zip(0u32..);
         let tubes =
             parts.flat_map(|(stroke, part)| stroke.tubes.iter().map(move |tube| (part, tube)));
+        let within = self.columns.clone();
+        let columns_of = |tube: &Tube| shared(&tube.columns(), &within);
         let reach = |tube: &Tube| !shared(&tube.rows(), &self.rows).is_empty();
-        let in_band = tubes.filter(|(_, tube)| reach(tube) && !tube.columns().is_empty());
+        let in_band = tubes.filter(|(_, tube)| reach(tube) && !columns_of(tube).is_empty());
         let in_band: Vec<(u32, &Tube)> = in_band.collect();
         let mut found: Vec<(u32, u32)> = Vec::new();
         for row in self.rows.clone() {
@@ -340,21 +345,20 @@ impl Band {
                 .filter(|(_, tube)| tube.rows().contains(&row));
             let in_row: Vec<(u32, &Tube)> = in_row.copied().collect();
             let mut next: Vec<usize> = (0..in_row.len()).collect();
-            next.sort_by_key(|&tube| in_row[tube].1.columns().start);
+            let columns = |tube: usize| columns_of(in_row[tube].1);
+            next.sort_by_key(|&tube| columns(tube).start);
             let mut next = next.into_iter().peekable();
             // The tubes that a ray through this column can meet, in their order.
             let mut here: Vec<usize> = Vec::new();
             let mut near: Vec<(u32, &Tube)> = Vec::new();
             let mut column = 0;
             loop {
-                here.retain(|&tube| column < in_row[tube].1.columns().end);
+                here.retain(|&tube| column < columns(tube).end);
                 if here.is_empty() {
                     let Some(&tube) = next.peek() else { break };
-                    column = column.max(in_row[tube].1.columns().start);
+                    column = column.max(columns(tube).start);
                 }
-                while let Some(tube) =
-                    next.next_if(|&tube| in_row[tube].1.columns().start <= column)
-                {
+                while let Some(tube) = next.next_if(|&tube| columns(tube).start <= column) {
                     here.insert(here.partition_point(|&other| other < tube), tube);
                 }
                 near.clear();
@@ -426,7 +430,8 @@ impl Band {
                 let tubes = strokes.iter().flat_map(|stroke| &stroke.tubes);
                 let work = tubes.map(|tube| {
                     let rows = shared(&tube.rows(), &self.rows).len();
-                    self.rows.len() + STEPS_OF_A_TUBE * probes * rows * tube.columns().len()
+                    let columns = shared(&tube.columns(), &self.columns).len();
+                    self.rows.len() + STEPS_OF_A_TUBE * probes * rows * columns
                 });
                 work.fold(1, usize::saturating_add)
             }

@@ -64,10 +64,11 @@ const BODIES: &[&str] = &[
 const SCRIPT: &str = "\n;; @ 2 c 3\n;; @ 4 c 3\n;; @ 6 c 1";
 
 fn both_ways(text: &str) -> Outcome {
-    let program = Program {
-        text,
-        size: Size::Of(4, 3),
-    };
+    both_ways_in(text, Size::Of(4, 3))
+}
+
+fn both_ways_in(text: &str, size: Size) -> Outcome {
+    let program = Program { text, size };
     let recording = Recording::of_block(text, TICKS);
     let anew = run_in_blocks(&program, &recording, Blocks::NONE);
     // Also where the CPU computes rasters and long loops as kernels: what a kernel reads is an input, too.
@@ -198,7 +199,7 @@ fn it_stops_where_it_would_have_stopped() {
 fn strokes_that_come_out_as_before() {
     let defined = "(defrecord S (id Int) (curve (Curve Vec2)) (width Float) (color Color))
         (defop line [(k Int) (y Float)] -> S
-          (S :id k :curve (curve [(vec2 -1.5 y) (vec2 0.1 (- y)) (vec2 1.5 (* 0.5 y))]) :width 0.6
+          (S :id k :curve (curve [(vec2 -1.5 y) (vec2 -0.5 (- y)) (vec2 0.5 y) (vec2 1.5 (* 0.5 y))]) :width 0.6
              :color (rgba 0.9 (/ 1.0 (float k)) 0.2 0.5)))";
     let names = "n (+ (prev n 0) 1) t (float n) odd (= (mod n 2) 1) late (if (< n 5) 0.3 0.6)
         two [(line 1 0.4) (line 2 -0.7)] ground (fill (rel 1.0) (rgb 0.1 0.2 0.3))";
@@ -229,6 +230,64 @@ fn strokes_that_come_out_as_before() {
             matches!(outcome, Outcome::Values { .. }),
             "{text}: {outcome:?}"
         );
+    }
+}
+
+/// INCR-06: where only some strokes come out as others, the picture around them is drawn, and all else stays: that is the
+/// picture that would be drawn, over others and under them, with those that come and go, and in another order.
+#[test]
+fn some_strokes_among_others_that_stand() {
+    let defined = "(defrecord S (id Int) (curve (Curve Vec2)) (width Float) (color Color))
+        (defop at [(k Int) (t Float)] -> S
+          (let [a (* 0.7 (float k)) x (* 1.3 (sin (* a 1.7))) y (* 0.7 (cos (* a 2.3))) h (* 0.05 t)]
+            (S :id k :curve (curve [(vec2 x y) (vec2 (+ x 0.2 h) (- y 0.3)) (vec2 (+ x 0.4) (+ y h)) (vec2 (- x h) (+ y 0.1))])
+               :width (+ 0.03 (* 0.01 (float (mod k 5)))) :color (rgba 0.9 (/ 1.0 (float (+ k 1))) (* 0.1 (float (mod k 7))) 0.6))))";
+    let names = "n (+ (prev n 0) 1) t (float n) odd (= (mod n 2) 1) ground (fill (rel 1.0) (rgb 0.1 0.2 0.3))
+        all (for-each [k (range 24)] (at k 0.0))
+        one (for-each [k (range 24)] (at k (if (= k 5) t 0.0)))
+        two (for-each [k (range 24)] (at k (if (or (= k 3) (= k 20)) t 0.0)))";
+    for body in [
+        "(draw-strokes one)",
+        "(draw-strokes two)",
+        "(draw-strokes all :grow (fn [s] (if (= s.id 23) (/ (float (mod n 6)) 5.0) 1.0)))",
+        "(draw-strokes all :color (fn [s] (if (= s.id (mod n 24)) (rgb 1.0 1.0 1.0) s.color)))",
+        "(draw-strokes one :into ground)",
+        "(draw-strokes one :into (generate (rel 1.0) (fn [p] (rgb p.uv.x p.uv.y 0.5))))",
+        "(draw-strokes two :blend :add)",
+        "(draw-strokes two :blend :max :into ground)",
+        "(draw-strokes two :depth true)",
+        "(draw-strokes one :camera (camera :eye (vec3 0.5 0.3 4.0) :target (vec3 0.0 0.0 0.0) :up (vec3 0.0 1.0 0.0) :fov 50.0))",
+        // They come and go, at the end and at the beginning.
+        "(draw-strokes (take all (+ 12 n)))",
+        "(draw-strokes (take all (- 24 n)))",
+        "(draw-strokes (if odd all (take all 20)))",
+        "(draw-strokes (append (take all 18) [(at (+ 30 n) 1.0)]))",
+        "(draw-strokes (reverse (take all (+ 12 n))))",
+        // One that nobody sees, and one that comes to where no point can lie.
+        "(draw-strokes all :offset (fn [s p u] (if (= s.id 7) (* t 100.0) 0.0)))",
+        "(draw-strokes all :offset (fn [s p u] (if (= s.id 7) (/ 1.0 (float (- (mod n 3) 1))) 0.0)))",
+        "(draw-strokes all :width (fn [s] (if (= s.id 7) (* s.width (float (mod n 3))) s.width)))",
+        // Two others change their places.
+        "(draw-strokes all :order (fn [s] (if (and odd (= s.id 4)) 9.5 (float s.id))))",
+        // Some are one stroke, and which they are changes.
+        "(draw-strokes one :id (fn [s] (int (* 0.34 (float s.id)))))",
+        "(draw-strokes all :id (fn [s] (if (< s.id (mod n 4)) 0 s.id)))",
+        // What stands for a while and then moves again.
+        "(draw-strokes all :grow (fn [s] (if (and (= s.id 11) (> n 4) (< n 9)) (* 0.1 t) 1.0)))",
+        // Each element has its own.
+        "(for-each [k [1 2]] (draw-strokes (append (take all 10) [(at (+ 30 (* k n)) 1.0)])))",
+        // Onto the picture before.
+        "(let [trace (draw-strokes one :into (prev trace ground))] trace)",
+    ] {
+        let text = format!("{defined}\n(let [{names}] {body})");
+        // The last tiles are no whole ones, and a band has other rows than a tile.
+        for size in [Size::Of(52, 31), Size::Of(131, 9)] {
+            let outcome = both_ways_in(&text, size);
+            assert!(
+                matches!(outcome, Outcome::Values { .. }),
+                "{text}: {outcome:?}"
+            );
+        }
     }
 }
 
