@@ -181,11 +181,11 @@ Dasselbe sagt der Bericht: Von einem Operator, einem `fn` und einer Instanz, die
 
 ```pycon
 >>> report('''(defop kette [(x Float)] -> Float (iterate x 3 (fn [y i] (* y 0.5))))
-... (let [ps (pool Float :capacity 2 :init (fn [i] 1.5)) a (kette 1.0)]
-...   (for-each [q ps] (+ a (kette q))))''', ticks=2)
+... (let [a (kette 1.0) ps (pool Float :capacity 2 :init (fn [i] a))]
+...   (for-each [q ps] (kette q)))''', ticks=2)
 L S  (iterate x 3 (fn [y i] (* y 0.5)))  (im Aufruf (kette 1.0))
-L S  (pool Float :capacity 2 :init (fn [i] 1.5))
 L S  (kette 1.0)
+L S  (pool Float :capacity 2 :init (fn [i] a))
 >>> report('''(let [f (fn [x] (iterate x 3 (fn [y i] (* y 0.5)))) ps (pool Float :capacity 2 :init (fn [i] 1.5)) a (f 1.0)]
 ...   (for-each [q ps] (+ a (f q))))''', ticks=2)
 L S  (iterate x 3 (fn [y i] (* y 0.5)))  (im Aufruf (f 1.0))
