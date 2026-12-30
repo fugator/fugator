@@ -525,3 +525,49 @@ fn a_history_keeps_its_values_with_another_depth() {
         }
     }
 }
+
+/// Pools with one or two places over the ticks. Mostly they show the same in some of them, but came there otherwise.
+const POOLS: &[&str] = &[
+    "(append leer [1 2])",
+    "(prev p (append leer [1 2]))",
+    "(append (prev p ring) [1])",
+    "(append (prev p ring) (if (< (mod t 4) 2) [1 1] []))",
+    "(append (filter (prev p leer) (fn [x] (< 1 x))) [1 2])",
+    "(append (filter (append leer [1 2]) (fn [x] (< t 4))) [1 2])",
+    "(filter (append leer [1 2]) (fn [x] (= x (mod t 3))))",
+    "(if (< (mod t 4) 2) (append leer [1 2]) (append ring [1 2]))",
+    "(append (filter (append leer (if (< t 5) [1 2] [2 1])) (fn [x] false)) [1 2])",
+];
+
+/// INCR-41, EACH-14: where a pool is the value from the tick before, each of its elements goes on.
+#[test]
+fn a_pool_that_does_not_change_keeps_its_elements() {
+    let (mut kept, mut others) = (0, 0);
+    for pool in POOLS {
+        let over = |body: &str| {
+            let empty = "leer (pool Int :capacity 2 :domain :cpu)";
+            let ring = "ring (pool Int :capacity 2 :domain :cpu :overflow :ring)";
+            over_ticks(&format!("(let [{empty} {ring} p {pool}] {body})"))
+        };
+        let changed = values(&over("(changed? p)"));
+        let places = shown(&values(&over("p")));
+        // How long each element is there, and how long it will have been in the next tick if it goes on.
+        let ages = shown(&values(&over(
+            "(for-each [x p] (let [n (+ (prev n 0) 1)] n))",
+        )));
+        let next = shown(&values(&over(
+            "(for-each [x p] (let [n (+ (prev n 0) 1)] (+ n 1)))",
+        )));
+        for k in 1..TICKS {
+            match changed[k] {
+                Value::Bool(false) => {
+                    assert_eq!(places[k], places[k - 1], "{pool}: tick {k}");
+                    assert_eq!(ages[k], next[k - 1], "{pool}: tick {k}");
+                    kept += 1;
+                }
+                _ => others += usize::from(places[k] == places[k - 1]),
+            }
+        }
+    }
+    assert!(kept > 0 && others > 0, "{kept} and {others}");
+}
