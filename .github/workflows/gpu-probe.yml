@@ -23,11 +23,11 @@ jobs:
       - run: cd branch/engine && rustup toolchain install
       - run: cd branch/engine/gpu && CARGO_PROFILE_DEV_DEBUG=0 cargo build --locked --bin fugator-gpu
       - run: |
-          cd probe && mkdir w
+          set +e; cd probe && mkdir w
           exe=$(find ../branch/engine -name fugator-gpu.exe | head -n 1); echo "$exe"
           run() { p=$1; shift
-            "$exe" run "$@" --pictures w/n$p $p.fuga | tail -n +2 | cut -c1-120
-            FUGATOR_DUMP=w/w-$p "$exe" run "$@" --pictures w/d$p $p.fuga | tail -n +2 | cut -c1-120
+            "$exe" run "$@" --pictures w/n$p $p.fuga 2>&1 | grep -v '^device' | cut -c1-120
+            FUGATOR_DUMP=w/w-$p "$exe" run "$@" --pictures w/d$p $p.fuga 2>&1 | grep -v '^device' | cut -c1-120
             for x in pl-$p-*.png; do n=${x#pl-$p-}; [ -f "$x" ] && { cmp $x w/n$p/$n || true; cmp $x w/d$p/$n || true; }; done; }
           run e --size 64x64 --ticks 1
           run h --size 53x6 --ticks 1
