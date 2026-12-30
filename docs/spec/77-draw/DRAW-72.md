@@ -46,7 +46,7 @@ Deckung und Tiefe kommen aus derselben Rechnung (P21 in [[ADR-0094]]): Ein gerad
 True
 ```
 
-Ist `near` NaN, deckt ein Strich nichts ([[DRAW-53]]), und so hat er auch keine Tiefe; jeder Texel zeigt die von `far` ([[DRAW-49]]):
+Ist `near` NaN, deckt ein Strich nichts ([[DRAW-53]]), und so hat er auch keine Tiefe; jeder Texel zeigt `far` ([[DRAW-47]]):
 
 ```fuga clean value=2x2[1000.0;1000.0|1000.0;1000.0] size=2x2
 (defrecord Spur (curve (Curve Vec3)) (width Float) (color Color))

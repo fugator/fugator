@@ -113,6 +113,24 @@ Und neben einem Loch: Mit jedem Ausdruck an seiner Stelle wäre es ein `Bool` od
   (sequence (is-nan (is-nan _))))
 ```
 
+`finite` gibt neben einem Loch, was das andere Argument ist; stehen dort zwei Löcher, kann es jeder der Typen sein, die `x` haben darf, und nur die:
+
+```fuga clean value=_ unfinished=1
+[(finite _ (vec2 1.0 2.0)) (vec2 1.0 2.0)]
+```
+
+```fuga clean value=_ unfinished=1,1
+[(finite _ _) (vec2 1.0 2.0)]
+```
+
+```fuga clean value=_ unfinished=1,1
+(luma (finite _ _))
+```
+
+```fuga finding=E-TYP-09@1 unfinished=1,1
+(defop f [] -> Int (finite _ _))
+```
+
 Ein Argument mit einem Befund bekommt keinen zweiten:
 
 ```fuga finding=E-TYP-09@1
@@ -136,9 +154,9 @@ def open_number(typ):
 
 
 def type_of_floats(head, a, node, t):
-    """The type of x, once it is known."""
+    """The type of x, once it is known; what may be anything stays so (TYPE-35)."""
     typ = seen(a, t)
-    if of_floats(typ):
+    if of_floats(typ) or typ == ANY:
         return a
     if from_library(typ):
         return mismatched(head, typ, argument(node, 0), t)
@@ -154,10 +172,16 @@ def type_asked(node, t):
 
 @typer('finite')
 def type_finite(node, t):
+    """x and what stands in for it have one type from the start: so a hole at one of them is what the other is (TYPE-35)."""
+    def takes(k, typ):
+        return of_floats(typ) or open_number(typ)
+
     def typed(args):
-        x, instead = args
-        return type_of_floats('finite', x, node, t) if alike(args, node, t) else ANY
-    return library_typed('finite', node, t, 2, 2, lambda args: waiting_type(node, t, args, lambda: typed(args), lambda k, typ: of_floats(typ) or open_number(typ)))
+        if any(plain(seen(a, t)) for a in args) and wrong_ones(args, node, t, takes) or not alike(args, node, t):
+            t.give_up(*args)
+            return ANY
+        return waiting_type(node, t, args, lambda: type_of_floats('finite', args[0], node, t), takes)
+    return library_typed('finite', node, t, 2, 2, typed)
 
 
 for name in ('is-nan', 'finite?', 'finite'):              # over rasters texel by texel, like the names of LIB-59
