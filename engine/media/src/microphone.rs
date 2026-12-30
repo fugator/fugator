@@ -49,16 +49,16 @@ struct Heard {
 pub(crate) fn listens(of: &Input<'_>) -> Result<Box<dyn Microphone>, String> {
     // Of a device that has two channels a program with one is to hear the first, not what the system makes of both.
     let both = [0, u16::from(of.channels != 1)];
-    let open = opens(of.device, of.channels, of.rate, both)?;
+    let open = opens(of.device, of.channels, Some(of.rate), both)?;
     let later = Later::of(open.rate);
     Ok(Box::new(Heard { open, later }))
 }
 
-/// Opens a device that has so many channels, if there is one, and hears these two of them.
+/// Opens a device that has so many channels, if there is one, with this rate or its own, and hears these two of them.
 pub(crate) fn opens(
     named: Option<&Named>,
     channels: u16,
-    rate: u32,
+    rate: Option<u32>,
     both: [u16; 2],
 ) -> Result<Open, String> {
     let named = named.cloned();

@@ -81,6 +81,7 @@ impl Reader {
                 began: if of.is_back { came } else { came - lasted },
                 came,
                 lasts: numbers.of_a_picture(),
+                every: 1,
             })
         });
         pictures.collect()
@@ -196,7 +197,8 @@ fn label(bits: u128) -> Option<(Label, bool)> {
 /// How many numbers a second has: LTC itself does not say it.
 #[derive(Default)]
 struct Counts {
-    last: Option<Label>,
+    /// The last picture, and at which sample it ended.
+    last: Option<(Label, f64)>,
     /// So many, as the last one of a second has shown.
     shown: Option<u8>,
 }
@@ -208,7 +210,10 @@ impl Counts {
             return Numbers::Dropped;
         }
         let label = of.label;
-        if let Some(last) = self.last.replace(label) {
+        // Only one right behind it shows it: another one may have been lost.
+        let last = self.last.replace((label, of.ends));
+        let half = (of.ends - of.begins) / 2.0;
+        if let Some((last, _)) = last.filter(|(_, ended)| of.begins - ended < half) {
             // One that runs backwards shows it, too.
             for (before, after) in [(last, label), (label, last)] {
                 let is_next = after.picture == 0 && (before.seconds + 1) % 60 == after.seconds;

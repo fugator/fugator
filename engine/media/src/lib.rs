@@ -95,7 +95,11 @@ impl Media for Files {
     }
 
     fn is_played_on(&self, device: Option<&Named>) -> Result<Box<dyn Instruments>, String> {
-        midi::is_played_on(device)
+        midi::is_played_on(device, false)
+    }
+
+    fn names_times(&self, device: Option<&Named>) -> Result<Box<dyn Instruments>, String> {
+        midi::is_played_on(device, true)
     }
 
     fn plays_on(&self, device: &Named) -> Result<Box<dyn Synth>, String> {

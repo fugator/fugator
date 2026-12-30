@@ -1307,7 +1307,12 @@ The engine opens each `OscIn`, each `OscOut`, each `DmxOut` and each `Serial` th
   - LTC does not say how many pictures a second has. The engine sees it at the end of the first second and takes it from
     the speed until then. So a tape that runs much too slowly may be some hundredths of a second off for the first two or
     three seconds (TC-17).
-  - The recording holds each `ClockReading`, 24 to 30 lines in a second, and so `run` gives the same places (ZS-10).
+  - MIDI names a time only for every second picture, and so all that is said of three pictures holds for six there. A
+    message for a whole time counts at once (TC-24).
+  - LTC that repeats a picture is noticed only once that has been read again. The show is then more than two pictures ahead
+    and goes back to it (TC-19), by some hundredths of a second. Most devices are silent in a pause.
+  - Where a `Timecode` is opened again, it goes on from what the program was told last (TC-18).
+  - The recording holds each `ClockReading`, 24 to 30 lines in a second with LTC and half as many with MIDI, and so `run` gives the same places (ZS-10).
 - **A camera** (`src/camera.rs`). Of what it has delivered since the last tick of `show` the newest picture counts, laid on
   a raster of `:size` that it fills (DEVICE-36). A recording does not hold these pictures: where one came in stands the
   line `kamera image (generate (pixels 640 480) (fn [p] (rgba 0.0 0.0 0.0 0.0)))`, a transparent one of the same size. So

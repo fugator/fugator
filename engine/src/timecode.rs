@@ -9,10 +9,12 @@ mod mtc;
 #[cfg(test)]
 mod tests;
 
+use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Instant;
 
 use crate::Value;
-use crate::beside::{Beside, Devices, named, number};
+use crate::beside::{Beside, Devices, named};
 use crate::command::Told;
 use crate::device::CLOCK;
 use crate::island::SECOND;
@@ -52,8 +54,15 @@ pub(crate) fn place(of: &Value, units: i128) -> i64 {
     time::bounded(time::later(at.into(), units, speed))
 }
 
+/// How much later than it was heard sound comes at most, in units of time.
+const LATE: i128 = SECOND / 10;
+
 /// Each `Timecode` of the program that plays.
-pub(crate) type Timecodes = Devices<Followed>;
+pub(crate) struct Timecodes {
+    devices: Devices<Followed>,
+    /// What the program was told last by the one of this name, and when.
+    told: HashMap<String, (Instant, Reading)>,
+}
 
 /// A timecode that comes in, and what is made of it.
 pub(crate) struct Followed {
@@ -91,12 +100,14 @@ impl Beside for Followed {
         let device = named(of)?;
         let from = match of.options.get(":source").map(String::as_str) {
             Some(":mtc") => From::Midi(
-                media.is_played_on(device.as_ref())?,
+                media.names_times(device.as_ref())?,
                 Senders::of(device.as_ref()),
             ),
             _ => {
-                let channel = number(of, ":channel").and_then(|n| n.checked_sub(1));
-                let line = media.follows(device.as_ref(), channel.unwrap_or(0))?;
+                let channel = of.options.get(":channel").map_or("1", String::as_str);
+                let counted = channel.parse::<u32>().ok().and_then(|n| n.checked_sub(1));
+                let counted = counted.ok_or_else(|| format!("there is no channel {channel}"))?;
+                let line = media.follows(device.as_ref(), counted)?;
                 let reader = ltc::Reader::of(line.rate());
                 From::Sound(line, reader)
             }
@@ -151,8 +162,9 @@ impl Followed {
                 heard.filter_map(|midi| senders.hears(midi, at)).collect()
             }
         };
-        // Until then all has been heard: sound comes in blocks.
+        // Until then all has been heard: sound comes in blocks, or it does not come any more.
         let (now, heard) = (at(now), at(self.heard.unwrap_or(now)));
+        let heard = heard.max(now - LATE);
         let mut readings = Vec::new();
         for read in read {
             match read {
@@ -225,12 +237,33 @@ impl Senders {
 }
 
 impl Timecodes {
+    pub(crate) fn of(media: Option<Arc<dyn Media>>) -> Timecodes {
+        Timecodes {
+            devices: Devices::of(media),
+            told: HashMap::new(),
+        }
+    }
+
+    /// Opens those of a program or of its next version ([`Devices::opens`]).
+    pub(crate) fn opens(&mut self, devices: &[Peripheral]) -> Vec<Told> {
+        self.devices.opens(devices)
+    }
+
     /// What has happened to the timecodes since the last tick of `show`, and what each delivers in the one that lies at
     /// this instant (TC-02).
     pub(crate) fn comes_in(&mut self, tick: Instant) -> (Vec<Incoming>, Vec<Told>) {
-        let (mut incoming, told) = self.turns();
-        for (name, followed) in self.open() {
-            let readings = followed.reads(tick).into_iter();
+        let (mut incoming, told) = self.devices.turns();
+        for (name, followed) in self.devices.open() {
+            // One that was opened again goes on from what the program has.
+            if let Some((when, last)) = self.told.get(name) {
+                let when = units_between(followed.since, *when);
+                followed.follower.goes_on_from(when, *last);
+            }
+            let readings = followed.reads(tick);
+            if let Some(last) = readings.last() {
+                self.told.insert(name.to_string(), (tick, *last));
+            }
+            let readings = readings.into_iter();
             incoming.extend(readings.map(|of| Incoming::Says(name.to_string(), line(of))));
         }
         (incoming, told)

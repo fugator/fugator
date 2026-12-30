@@ -323,13 +323,16 @@ fn all_hear(ears: &Ears, message: &[u8]) {
 static OPEN: Common<MidiInputConnection<()>> = Common(Mutex::new(Vec::new()));
 
 /// The devices of this computer.
-struct Computer(MidiInput);
+struct Computer {
+    input: MidiInput,
+    with_times: bool,
+}
 
 impl Computer {
-    fn new() -> Result<Computer, String> {
+    fn new(with_times: bool) -> Result<Computer, String> {
         is_there()?;
         let input = MidiInput::new(OURS).map_err(|problem| problem.to_string())?;
-        Ok(Computer(input))
+        Ok(Computer { input, with_times })
     }
 }
 
@@ -337,21 +340,30 @@ impl Desk for Computer {
     type Link = Listener<MidiInputConnection<()>>;
 
     fn there(&self) -> Result<Vec<Port>, String> {
-        let ports = self.0.ports().into_iter().filter_map(|port| {
+        let ports = self.input.ports().into_iter().filter_map(|port| {
             Some(Port {
                 id: port.id(),
-                name: self.0.port_name(&port).ok()?,
+                name: self.input.port_name(&port).ok()?,
             })
         });
         Ok(ports.collect())
     }
 
     fn listens(&self, to: &Port, from: u32, hears: Sender<Midi>) -> Result<Self::Link, String> {
-        OPEN.listens(&to.id, Ear { from, hears }, |ears| {
+        // A whole time is a message of any length, and where such a one breaks off, nothing more comes on Linux until the end
+        // of the next. So there who needs none listens for himself, and elsewhere a device may be open only once.
+        let ignores = match cfg!(target_os = "linux") && !self.with_times {
+            true => Ignore::All,
+            false => Ignore::ActiveSense,
+        };
+        let id = match ignores {
+            Ignore::All => format!("{} without times", to.id),
+            _ => to.id.clone(),
+        };
+        OPEN.listens(&id, Ear { from, hears }, |ears| {
             // One of them has one device.
             let mut input = MidiInput::new(OURS).map_err(|problem| problem.to_string())?;
-            // A timecode is among what the system leaves out otherwise.
-            input.ignore(Ignore::ActiveSense);
+            input.ignore(ignores);
             let port = input.find_port_by_id(&to.id).ok_or("it is gone")?;
             let hears = move |_: u64, message: &[u8], (): &mut ()| all_hear(&ears, message);
             let link = input.connect(&port, OURS, hears, ());
@@ -389,15 +401,18 @@ struct Played {
     held: Held,
 }
 
-/// Opens the instruments that a program means, or all.
-pub(crate) fn is_played_on(named: Option<&Named>) -> Result<Box<dyn Instruments>, String> {
+/// Opens the instruments that a program means, or all, for one that listens for a timecode or not.
+pub(crate) fn is_played_on(
+    named: Option<&Named>,
+    with_times: bool,
+) -> Result<Box<dyn Instruments>, String> {
     let named = named.cloned();
     let (hears, heard) = channel();
     let (closes, over) = channel::<()>();
     let (problem, says) = (Problem::default(), Arc::<Mutex<String>>::default());
     let [first, now] = [(); 2].map(|()| Arc::clone(&says));
     let opens = move || {
-        let mut open = Open::of(Computer::new()?, named, hears);
+        let mut open = Open::of(Computer::new(with_times)?, named, hears);
         open.looks(true)?;
         let says = open.says();
         locked(&first).clone_from(&says);

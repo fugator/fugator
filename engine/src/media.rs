@@ -50,6 +50,11 @@ pub trait Media: Debug + Send + Sync {
     /// Opens the instruments for MIDI that this means, or all of them, or says why that is not possible.
     fn is_played_on(&self, device: Option<&Named>) -> Result<Box<dyn Instruments>, String>;
 
+    /// Opens the same for a timecode: of these, [`Midi::Whole`] may come only here.
+    fn names_times(&self, device: Option<&Named>) -> Result<Box<dyn Instruments>, String> {
+        self.is_played_on(device)
+    }
+
     /// Opens the first device that takes MIDI of those that this means, or says why that is not possible.
     fn plays_on(&self, device: &Named) -> Result<Box<dyn Synth>, String>;
 }

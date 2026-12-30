@@ -195,12 +195,17 @@ How long a jump in a film takes, during which the last picture stands (FILE-06),
 ## A timecode
 
 - LTC comes on one channel of an input for sound, which is opened as for an `AudioIn`, beside it if both mean the same one.
-  A device with fewer channels than `:channel` says is told, and the next one that is meant is tried. Whether a device can
+  It goes at the rate that it has, as on macOS another one would hold for all that is open on it. If it has fewer channels
+  than `:channel` says, `play` says so, and the next one that is meant is tried; but on Linux the input that the system
+  takes, without a `:device`, may say yes to any number of channels and mix them itself. So a `:channel` needs a `:device`
+  there. Whether a device can
   be open twice is up to the system: Windows and macOS allow it, on Linux PipeWire and PulseAudio do.
 - The system hands samples on in blocks, now a little earlier and now a little later. Their number says when each was
-  heard: as if all had come as fast as the fastest of the last one to two seconds.
+  heard: as if all had come as fast as the fastest of the last one to two seconds. Where some were lost, that is noticed
+  with the second block after them.
 - MIDI timecode comes beside the notes of an instrument. Of the messages of the system only those that name a time are
-  handed on: that for a quarter of a picture, and that for a whole time at once.
+  handed on: that for a quarter of a picture, and that for a whole time at once. On Linux an instrument is opened once
+  more for that, as the crate gives nothing more of one that breaks off in a long message.
 - None of this has been tried with a desk, a cable or an interface yet, only with sound and messages that the tests make.
 
 ## Which device

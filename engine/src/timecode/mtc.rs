@@ -57,6 +57,7 @@ impl Reader {
             began: self.began,
             came,
             lasts: numbers.of_a_picture(),
+            every: 2,
         })
     }
 }

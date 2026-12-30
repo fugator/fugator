@@ -18,8 +18,9 @@ pub(super) struct Picture {
     pub(super) names: i128,
     pub(super) began: i128,
     pub(super) came: i128,
-    /// How long one lasts by its names.
+    /// How long one lasts by its names, and of how many one is named.
     pub(super) lasts: i128,
+    pub(super) every: i128,
 }
 
 /// Where the timecode is, and how many seconds it goes on in one of the show (TC-04).
@@ -35,8 +36,8 @@ pub(super) struct Follower {
     run: VecDeque<Picture>,
     /// One that does not count yet (TC-20, TC-21).
     odd: Option<Picture>,
-    /// When the last one came, whether it counts or not, and how long one lasts.
-    last: Option<(i128, i128)>,
+    /// Until when the next one has to come after the last, whether that counts or not.
+    until: Option<i128>,
     /// What was delivered last, and when.
     told: Option<(i128, Reading)>,
 }
@@ -72,15 +73,12 @@ fn moved(speed: f32, units: i128) -> i128 {
 impl Follower {
     /// What the device delivers now for this picture, if it counts.
     pub(super) fn sees(&mut self, picture: Picture, now: i128) -> Option<Reading> {
-        if self
-            .last
-            .is_some_and(|(last, lasts)| picture.came - last > 3 * lasts)
-        {
+        if self.until.is_some_and(|until| picture.came > until) {
             // TC-23: it begins anew.
             self.run.clear();
             self.odd = None;
         }
-        self.last = Some((picture.came, picture.lasts));
+        self.until = Some(picture.came + 3 * picture.every * picture.lasts);
         let before = self.run.back();
         if before.is_none_or(|before| !goes_on(before, &picture, pace(&self.run))) {
             let odd = self.odd.replace(picture);
@@ -124,6 +122,11 @@ impl Follower {
         Some(at + moved(speed, now - when))
     }
 
+    /// This is what the program was told last, before the device was opened.
+    pub(super) fn goes_on_from(&mut self, when: i128, reading: Reading) {
+        self.told.get_or_insert((when, reading));
+    }
+
     fn tells(&mut self, now: i128, reading: Reading) -> Reading {
         self.told = Some((now, reading));
         reading
@@ -131,10 +134,7 @@ impl Follower {
 
     /// What it delivers now where three pictures have stayed away until this time (TC-23).
     pub(super) fn waits(&mut self, now: i128, until: i128) -> Option<Reading> {
-        let (last, lasts) = self.last?;
-        if until - last <= 3 * lasts {
-            return None;
-        }
+        self.until.filter(|last| until > *last)?;
         self.stays_away(now)
     }
 
@@ -154,7 +154,7 @@ impl Follower {
     pub(super) fn goes_to(&mut self, names: i128, now: i128) -> Reading {
         self.run.clear();
         self.odd = None;
-        self.last = None;
+        self.until = None;
         let there = Reading {
             at: names,
             speed: 0.0,

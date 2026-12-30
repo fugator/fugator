@@ -219,7 +219,18 @@ fn shown(mut of: Followed, seconds: f64, mut plays: impl FnMut(f64)) -> Shown {
 }
 
 /// Hears the tape as sound, this loud, beside noise and from this offset.
-fn through_sound(tape: Tape, kind: Kind, seconds: f64, [level, noise, offset]: [f32; 3]) -> Shown {
+fn through_sound(tape: Tape, kind: Kind, seconds: f64, sound: [f32; 3]) -> Shown {
+    through_input(tape, kind, seconds, sound, &|_| true)
+}
+
+/// The same with an input of which only those blocks come that end at such a time.
+fn through_input(
+    tape: Tape,
+    kind: Kind,
+    seconds: f64,
+    [level, noise, offset]: [f32; 3],
+    comes: &dyn Fn(f64) -> bool,
+) -> Shown {
     let (came, since) = (Came::new(), Instant::now());
     let reader = ltc::Reader::of(RATE);
     let device = followed(From::Sound(Box::new(came.clone()), reader), since);
@@ -234,7 +245,9 @@ fn through_sound(tape: Tape, kind: Kind, seconds: f64, [level, noise, offset]: [
             let samples = samples.collect();
             count += BLOCK;
             let ended = after(since, at(count));
-            came.comes(Heard { samples, ended });
+            if comes(at(count)) {
+                came.comes(Heard { samples, ended });
+            }
         }
     })
 }
@@ -243,6 +256,11 @@ const CLEAN: [f32; 3] = [0.5, 0.0, 0.0];
 
 /// Hears the tape over MIDI, each message up to a millisecond late.
 fn through_midi(tape: Tape, kind: Kind, seconds: f64) -> Shown {
+    through_cable(tape, kind, seconds, 0.001)
+}
+
+/// The same, each message up to so many seconds late.
+fn through_cable(tape: Tape, kind: Kind, seconds: f64, latest: f64) -> Shown {
     let (came, since) = (Came::new(), Instant::now());
     let on = Box::new(came.clone());
     let device = followed(From::Midi(on, Senders::of(None)), since);
@@ -260,7 +278,7 @@ fn through_midi(tape: Tape, kind: Kind, seconds: f64) -> Shown {
             if quarter != before {
                 // Backwards one begins at its other end.
                 let quarter = quarter + i64::from(quarter < before);
-                let late = chance(count as usize) / 1000.0;
+                let late = chance(count as usize) * latest;
                 came.comes(Midi::Quarter {
                     from: 0,
                     says: says(kind, quarter),
@@ -299,7 +317,7 @@ impl Shown {
         off.fold(0.0, f64::max)
     }
 
-    fn goes_back(&self) -> bool {
+    fn never_goes_back(&self) -> bool {
         self.places.is_sorted_by(|(_, a), (_, b)| a <= b)
     }
 }
@@ -313,12 +331,12 @@ fn a_show_is_where_the_tape_is() {
         let tape = |now: f64| Some(begins + now * kind.real);
         for sound in [CLEAN, [-0.02, 0.001, 0.3], [0.8, 0.06, 0.0]] {
             let shown = through_sound(&tape, kind, 8.0, sound);
-            assert!(shown.goes_back(), "{kind:?} {sound:?}");
+            assert!(shown.never_goes_back(), "{kind:?} {sound:?}");
             let off = shown.off(&tape, kind, 1.2);
             assert!(off < 0.002, "{kind:?} {sound:?}: {off}");
         }
         let shown = through_midi(&tape, kind, 8.0);
-        assert!(shown.goes_back(), "{kind:?}");
+        assert!(shown.never_goes_back(), "{kind:?}");
         let off = shown.off(&tape, kind, 1.2);
         assert!(off < 0.002, "{kind:?}: {off}");
     }
@@ -327,7 +345,7 @@ fn a_show_is_where_the_tape_is() {
 /// TC-04, TC-17: so it is with a tape that runs too fast, too slowly or backwards.
 #[test]
 fn a_tape_may_run_as_it_likes() {
-    for speed in [1.06, 0.9, -1.0] {
+    for speed in [1.06, 0.9, 0.5, -1.0] {
         let tape = |now: f64| Some(3000.2 + now * 25.0 * speed);
         for shown in [
             through_sound(&tape, FILM, 6.0, CLEAN),
@@ -382,6 +400,51 @@ fn a_show_goes_on_for_a_while() {
         let stands = until(5.3, 7.0).places;
         assert!(stands.iter().all(|(_, place)| *place == stands[0].1));
         assert!(shown.off(&tape, FILM, 7.3) < 0.002);
+    }
+}
+
+/// TC-07, TC-23: an input that says nothing of it, but gives nothing more, is like one that is silent. When it is known to
+/// be gone, the show does not go on once more.
+#[test]
+fn a_show_stands_where_an_input_stalls() {
+    let tape = |now: f64| Some(1000.2 + now * 25.0);
+    let mut stalls = through_input(&tape, FILM, 7.0, CLEAN, &|at| at < 3.0);
+    let stands = |of: &(f64, f64)| of.0 > 5.3;
+    let last = stalls.places.pop().unwrap();
+    assert!(
+        stalls
+            .places
+            .iter()
+            .filter(|of| stands(of))
+            .all(|of| of.1 == last.1)
+    );
+    stalls.places.retain(|(now, _)| *now < 5.0);
+    assert!(stalls.off(&tape, FILM, 1.2) < 0.002);
+    let after = stalls.readings.iter().filter(|(now, _)| *now > 3.0);
+    assert_eq!(after.count(), 1);
+}
+
+/// TC-15, TC-20: a picture that a click takes away changes nothing, also the last one of a second, after which one could
+/// take the tape for one with fewer pictures.
+#[test]
+fn a_lost_picture_changes_nothing() {
+    for lost in [1080.0, 1099.0, 1100.0] {
+        let tape = |now: f64| Some(1000.2 + now * 25.0);
+        let clicks = |now: f64| tape(now).filter(|at| !(lost + 0.4..lost + 0.5).contains(at));
+        let shown = through_sound(&clicks, FILM, 7.0, CLEAN);
+        assert!(shown.off(&tape, FILM, 1.2) < 0.002, "{lost}");
+        assert!(shown.never_goes_back());
+    }
+}
+
+/// TC-17: over a slow cable the show is as far off as the messages are late, but never goes back.
+#[test]
+fn a_slow_cable_moves_no_show_back() {
+    for kind in KINDS {
+        let tape = |now: f64| Some(1000.2 + now * kind.real);
+        let shown = through_cable(&tape, kind, 8.0, 0.009);
+        assert!(shown.never_goes_back(), "{kind:?}");
+        assert!(shown.off(&tape, kind, 1.2) < 0.012, "{kind:?}");
     }
 }
 
