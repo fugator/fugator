@@ -99,6 +99,14 @@ Ebenso im Körper eines `for-each` über einen Pool auf der GPU und in einem Ope
   (generate (rel 1.0) (fn [p] (let [w (texel b p.px)] w.x))))
 ```
 
+```fuga clean value=gpu<0.125|0.125>
+(defrecord W (x Float))
+(instance Lerp W (lerp [a b t] (W :x (iterate a.x 3 (fn [y i] (* y (+ t 0.5)))))))
+(let [ps (pool Float :capacity 2 :init (fn [i] 1.0))
+      ws (for-each [q ps] (lerp (W :x q) (W :x 2.0) (min 1.0 (seconds now))))]
+  (for-each [w ws] w.x))
+```
+
 ```fuga clean value=2x1[0.53125;0.59375] size=2x1
 (definterface Hell [t] (hell [(x t)] -> t))
 (instance Hell Float (hell [x] (+ 0.5 (fold x (range 3) (fn [y i] (* y 0.5))))))
@@ -230,7 +238,7 @@ def runs_at(facts):
         runs = facts.notes['runs-at'] = {}
         calls = [(call.path, head.path) for call, head in facts.notes.get('calls', [])]
         calls += [(e.path, e.path) for n in calls_of(facts, lambda head: head not in ('fn', 'defop', 'let', 'do', '|>'))
-                  for e in n.items[1:] if is_function(final_type(e, typing(facts)))]
+                  for e in n.items if is_function(final_type(e, typing(facts)))]
         for place, worth in bodies_computed(facts):
             begun = [(at, function[0]) for at, named in calls if lies_in(at, place) for function in functions_from(named, worth, facts)]
             begun += [('GPU' if texels else use.path[:-1], form.path) for use in mixes(facts) if lies_in(use.path, place)
