@@ -812,6 +812,38 @@ fn what_a_version_brings_is_there_in_its_first_tick() {
     }
 }
 
+/// FILE-34: a wall of which each texel chooses its picture of a folder shows the same after a swap as in a program that
+/// begins so, whether the version before had all pictures there, one of them or none.
+#[test]
+fn a_wall_of_pictures_goes_on_over_a_swap() {
+    let folder = Folder::new("wall");
+    for name in ["a.png", "b.png", "c.png"] {
+        folder.write(&format!("fotos/{name}"), "Image 4 2");
+    }
+    let wall = |place: &str| {
+        format!(
+            "(Images x :folder \"fotos/\" :size :original)
+             [(mean (generate (pixels 24 16) (fn [p] (let [c (sample (texture x {place}) p.uv)] (* c.r p.uv.y)))) :else 0.0)]"
+        )
+    };
+    let places = ["p.px.x", "(+ 1 (/ p.px.y 6))", "2", "(* p.px.x p.px.y)"];
+    let mut versions = places.map(wall).to_vec();
+    versions.push("[1]".to_string());
+    versions.push(wall("p.px.x"));
+    let told = performed_over(&folder, &versions);
+    let is_a_swap = |of: &Told| matches!(of, Told::Swapped { .. });
+    let of_each: Vec<Vec<&str>> = told.split(is_a_swap).map(values).collect();
+    assert_eq!(of_each.len(), versions.len(), "{told:?}");
+    let script = "\n;; @ 0 x (Images :size 4 2 :names \"a.png\" \"b.png\" \"c.png\")";
+    for (version, values) in versions.iter().zip(&of_each) {
+        let script = if version.contains("Images") { script } else { "" };
+        let as_scripted = rehearsed(&format!("{version}{script}"), values.len());
+        assert_eq!(*values, as_scripted, "{version}");
+    }
+    let first: Vec<_> = of_each.iter().map(|of| of.first()).collect();
+    assert!(first[..4].windows(2).all(|two| two[0] != two[1]), "{first:?}");
+}
+
 /// MEDIA-01: over a swap a voice goes on as long as its file is the same one, and another one under the same name ends it.
 #[test]
 fn a_voice_ends_with_its_file() {
