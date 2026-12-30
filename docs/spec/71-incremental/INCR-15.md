@@ -99,6 +99,12 @@ Ein Loch macht nichts teuer: Was seinen Wert daraus bekommt, rechnet nie ([[FAIL
 (for-each [x _] (* x (seconds now)))
 ```
 
+Ebenso über einen Namen:
+
+```fuga clean value=_ unfinished=1
+(let [x _] (iterate x 3 (fn [y i] (* y (seconds now)))))
+```
+
 Steht statt des Delegates etwas, das keine Funktion ist, sagt das nur [[TYPE-04]]:
 
 ```fuga finding=E-TYP-09@2
