@@ -1263,4 +1263,16 @@ mod tests {
             assert_eq!(at(time, true), at(time + SECOND * 7, true));
         }
     }
+
+    /// FILE-28, FILE-29: `:fit` has three words, and each means something else.
+    #[test]
+    fn each_word_for_a_fit_means_another_one() {
+        let of = picture(4, 2);
+        let on = |word: &str| on(&of, [3, 3], Fit::of(word).expect("it is one of the three"));
+        let [contain, cover, stretch] = [":contain", ":cover", ":stretch"].map(on);
+        assert!(contain != cover && cover != stretch && stretch != contain);
+        for word in ["", "contain", ":Contain", ":original", ":fill"] {
+            assert_eq!(Fit::of(word), None, "{word}");
+        }
+    }
 }

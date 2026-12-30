@@ -414,3 +414,91 @@ pub(crate) fn set(text: &str, setting: Setting, fonts: &Fonts) -> Result<Layout,
     }
     Ok(set)
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::typeface::{Joined, Measures, Outline, Run, Typeface};
+
+    /// A font that has nothing but its number.
+    #[derive(Debug)]
+    struct Numbered(u64);
+
+    impl Typeface for Numbered {
+        fn number(&self) -> u64 {
+            self.0
+        }
+
+        fn measures(&self) -> Measures {
+            Measures {
+                units: 1,
+                above: 1,
+                below: 0,
+                next: 1,
+            }
+        }
+
+        fn has(&self, _: &str) -> bool {
+            false
+        }
+
+        fn joined(&self, _: &Run<'_>) -> Vec<Joined> {
+            Vec::new()
+        }
+
+        fn missing(&self) -> (u32, i32) {
+            (0, 1)
+        }
+
+        fn outline(&self, _: u32) -> Arc<Outline> {
+            Arc::default()
+        }
+    }
+
+    /// INCR-10: two texts that are set are one value where every number of them is, to the bit.
+    #[test]
+    fn a_text_is_the_same_only_to_the_bit() {
+        let sign = |text: &str| Sign {
+            text: text.to_string(),
+            across: [0.0, 1.0],
+            up: [0.0, 1.0],
+            is_filled: true,
+        };
+        let picture = Picture {
+            of: Face(Arc::new(Numbered(1))),
+            number: 1,
+            at: [0.0, 0.0],
+        };
+        let layout = Layout {
+            size: 0.0,
+            signs: vec![sign("a"), sign("b")],
+            pictures: vec![picture.clone(), picture],
+            extent: [2.0, 0.0],
+        };
+        let changed = |change: fn(&mut Layout)| {
+            let mut other = layout.clone();
+            change(&mut other);
+            other
+        };
+        let others = [
+            changed(|of| of.size = -0.0),
+            changed(|of| of.extent[1] = -0.0),
+            changed(|of| of.signs.truncate(1)),
+            changed(|of| of.pictures.truncate(1)),
+            changed(|of| of.signs[1].text.push('c')),
+            changed(|of| of.signs[1].across[0] = -0.0),
+            changed(|of| of.signs[1].up[0] = -0.0),
+            changed(|of| of.signs[1].is_filled = false),
+            changed(|of| of.pictures[1].of = Face(Arc::new(Numbered(2)))),
+            changed(|of| of.pictures[1].number = 2),
+            changed(|of| of.pictures[1].at[1] = -0.0),
+        ];
+        assert!(layout.is_the_same(&layout.clone()));
+        for other in &others {
+            assert!(!layout.is_the_same(other) && !other.is_the_same(&layout));
+            assert!(other.is_the_same(other), "{other:?}");
+        }
+    }
+}

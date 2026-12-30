@@ -293,7 +293,7 @@ impl Known {
 
 #[cfg(test)]
 mod tests {
-    use super::{Arc, Ending, Performing, Project, Shared, Size};
+    use super::{Arc, Ending, Known, Performing, Project, Shared, Size, State, Told};
     use crate::project::File;
 
     #[test]
@@ -317,5 +317,28 @@ mod tests {
         drop(Ending(Arc::clone(&shared)));
         let known = shared.wait(|known| known.tick.is_some());
         assert!(known.ended.as_ref().unwrap().is_err());
+    }
+
+    /// DEVICE-52: of each device it says once how it is now, where it stood before, and of one that the program has no more
+    /// nothing.
+    #[test]
+    fn a_device_is_as_it_was_told_last() {
+        let mut known = Known::default();
+        let mut is = |name: &str, state: State| {
+            known.is_with_a_device(name.to_string(), state);
+            let told = known.devices.iter().map(|of| match of {
+                Told::Device { name, state } => (name.clone(), state.clone()),
+                _ => panic!("{of:?}"),
+            });
+            told.collect::<Vec<_>>()
+        };
+        let open = || State::Open("it is there".to_string());
+        let gone = || State::Gone("it is gone".to_string());
+        let of = |name: &str, state: State| (name.to_string(), state);
+        assert_eq!(is("a", open()), [of("a", open())]);
+        assert_eq!(is("b", gone()), [of("a", open()), of("b", gone())]);
+        assert_eq!(is("a", gone()), [of("a", gone()), of("b", gone())]);
+        assert_eq!(is("a", State::Closed), [of("b", gone())]);
+        assert_eq!(is("b", State::Closed), []);
     }
 }
