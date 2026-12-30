@@ -18,6 +18,7 @@ use fugator::command::{
 };
 use fugator::files::{Record, Watched};
 use fugator::keys::{Keyboard, Stroke};
+use fugator::learn::{Ear, Heard};
 use fugator::lighting::Lighting;
 use fugator::line::aside;
 use fugator::media::Media;
@@ -83,6 +84,8 @@ pub enum News {
         effects: Vec<(String, String)>,
         late: Option<Duration>,
     },
+    /// What there is to hear of the MIDI devices, while someone wants to know which control is turned.
+    Learns(Heard),
     /// The performance has ended, by an error or a stop that was told before, or by this problem. The next version of
     /// the program begins anew, and so does [`Performer::again`].
     Ended(Option<String>),
@@ -131,6 +134,10 @@ pub struct Performer {
     sight: Arc<Sight>,
     _offer: Option<Offer>,
     is_over: Arc<AtomicBool>,
+    media: Option<fn() -> Arc<dyn Media>>,
+    wake: Arc<dyn Fn() + Send + Sync>,
+    /// What listens to the MIDI devices for the window, if something does.
+    ear: RefCell<Option<Ear>>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -278,6 +285,7 @@ impl Performer {
         }
         let keyboard = Keyboard::default();
         let touch_screen = TouchScreen::default();
+        let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(wake);
         let stage = Stage {
             call: call.clone(),
             parts,
@@ -292,7 +300,7 @@ impl Performer {
             begins_anew: Arc::clone(&begins_anew),
             sight: Arc::clone(&sight),
             is_over: Arc::clone(&is_over),
-            wake: Arc::new(wake),
+            wake: Arc::clone(&wake),
             versions: Cell::new(0),
             size: Cell::new(call.size),
             mode: Cell::new(call.mode),
@@ -312,6 +320,9 @@ impl Performer {
             sight,
             _offer: offer,
             is_over,
+            media: parts.media,
+            wake,
+            ear: RefCell::default(),
             thread: Some(thread),
         })
     }
@@ -366,9 +377,21 @@ impl Performer {
         self.begins_anew.store(true, Ordering::Relaxed);
     }
 
+    /// Whether someone wants to know which control of a MIDI device is turned: only then it listens to them.
+    pub fn is_learning(&self, wants: bool) {
+        let mut ear = self.ear.borrow_mut();
+        if wants != ear.is_some() {
+            let wake = Arc::clone(&self.wake);
+            *ear = wants.then(|| Ear::listens(self.media.map(|media| media()), move || wake()));
+        }
+    }
+
     /// What was told since the last time.
     pub fn news(&self) -> impl Iterator<Item = News> {
-        self.news.try_iter()
+        let heard: Vec<Heard> = self.ear.borrow().iter().flat_map(Ear::hears).collect();
+        self.news
+            .try_iter()
+            .chain(heard.into_iter().map(News::Learns))
     }
 
     /// The last tick, if there is one since the last time.

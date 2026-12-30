@@ -21,6 +21,7 @@ src/canvas.rs       the GPU that draws into a window, and how another one takes 
 src/start.rs        the page on which one chooses a program
 src/desk.rs         what stands in it and what one does there
 src/cues.rs         the lists of cues, and the button for `Panic`
+src/learning.rs     which control of a MIDI device moves a Control, and how one says that with a click and a turn
 src/press.rs        a button that acts as soon as it is pressed, and one that only acts when it is held
 src/sheet.rs        the graph of the program, laid on a sheet that one moves and enlarges
 src/sheet/          the wires that one draws in it, the list of new nodes, the parts of a score that one moves, and the
@@ -44,6 +45,7 @@ src/light.rs        the light of a picture, made into the numbers of a screen by
 src/fonts.rs        the fonts, which are those of the computer
 src/report.rs       what went wrong, told where nobody reads standard error
 tests/desk.rs       a mouse and keys at the desk, and the lines that come out
+tests/learning.rs   a click beside a Control and a turn at a device, and the line for it in the file
 tests/log.rs        what was told stands in the log, and one chooses among it
 tests/keys.rs       the names of the keys, and what is typed with them
 tests/sheet/        a mouse and a trackpad over the graph
@@ -147,8 +149,17 @@ below. A Control shows where its fader stands, also while a cue moves it, not wh
 the next picture (CUE-41). It is called as browsers call it, in lower case, whatever Shift does to it, and one that is held
 counts once. The window then does nothing else with it: Escape is `Panic` where the program says so and does not leave the
 whole screen, which F11 always does. While one types a text or a number, a key is a letter of that. As long as `Panic` is
-on, the picture is black, and a line below says why, or in the view for the show a button (CUE-49). A control of a MIDI device that a `Bind` names moves its
-fader, too (CUE-39).
+on, the picture is black, and a line below says why, or in the view for the show a button (CUE-49).
+
+**A control of a MIDI device** that a `Bind` names moves its fader, too (CUE-39). Beside each Control for which that can be,
+a `Float` with a `:range` (CUE-44), stands which one that is, such as `MIDI 7`, or only `MIDI`. One clicks there and turns a
+control of any device: the line `(Bind (midi-cc 7) speed)` then stands in the text of the program, as a gesture in the graph
+would write it, and `undo` there takes it back. The two belong only to each other from then on. What the control has moved
+before it moves no more, and the desk says so. `×` takes it off. As long as it waits, the line below says which devices it
+hears, or why there is none; a control counts as turned once it has gone two steps, so that one that trembles by itself is
+not taken. It waits until one clicks there once more, presses Escape, or no longer sees it, and only for so long it listens
+(`../src/learn.rs`). In the view for the show and at a window that follows another one there is nothing of it, as it changes
+the program.
 
 **The graph** is that of the text that performs, as `fugator graph` draws it (`../README.md`, "The graph of a program").
 Until one moves it, all of it is seen, or its upper part where the words would be too small else. The mouse drags the

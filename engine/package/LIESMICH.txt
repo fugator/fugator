@@ -18,6 +18,11 @@ SPIELEN
   lässt sich an seinem Reiter an eine andere Stelle ziehen.
   „programs“ unten rechts führt zur ersten Seite zurück.
 
+EIN MIDI-PULT
+  Neben jedem Regler, der von einer Zahl zu einer anderen geht, steht „MIDI“. Dort klicken und am Pult einen Regler
+  drehen: Von da an gehören die beiden zusammen, und daneben steht seine Nummer. Fugator schreibt das als eine Zeile in
+  das Programm. „×“ daneben nimmt es wieder weg.
+
 AUF EINEN KÖRPER PROJIZIEREN
   Hinter dem Bild liegt der Reiter „mapping“. „+ surface“ legt eine Fläche an. In „the picture“ sagt man, welchen Teil
   des Bildes sie zeigt, in „the wall“ zieht man ihre Ecken dorthin, wo sie liegen soll. Unten bei

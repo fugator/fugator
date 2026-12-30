@@ -929,6 +929,7 @@ src/bytes.rs          values as bytes, for what an island leaves to the next sta
                       `compute/bytes.rs` have the columns and the cells, `session/left.rs` puts it together
 src/project.rs        a program out of several files, and in which of them a line of it stands
 src/picture.rs        a value as a picture, and that as a PNG
+src/learn.rs          which control of a MIDI device someone turns, for a window in which one says what it moves
 src/movable.rs        the Controls, triggers, lists of cues and keys of a program, for whoever shows them
 src/play.rs           a program that runs on while values and new versions come in, and its recording
 src/command.rs        what one can ask the engine for: data in, data out
@@ -1100,6 +1101,10 @@ stand that it chose itself. `src/edit/mod.rs` lists the gestures and why one is 
   a name is enough to refuse. It refuses a `module`, a `use` and an `instance`, and `Graph::delete` a declaration that is
   written as a chain, of which nothing says who needs them. The comments in a form go with it, and so do those in the
   lines directly above, unless the file begins with them.
+- `edit::turned_by` writes which control of MIDI moves a Control (CUE-39), or that none does. The two then belong only to
+  each other: another `Bind` with one of them goes. The one that names the Control gets the number, or the one with the
+  number the name, or else a new one stands behind the last in a `Bindings`: in one of the module of the Control first,
+  then in one of another module that sees the Control, and where there is none, in a new `Bindings` behind its Controls.
 - `Graph::delete` takes out several nodes at once (`src/graph/chosen.rs`): the last in the text first, one gesture after
   the other, and `src/edit/series.rs` makes one change of them.
 - `edit::Clip` holds what one has copied, several nodes of any modules, also definitions and declarations, and writes it

@@ -16,11 +16,15 @@ fn movable(text: &str) -> Option<Movable> {
 
 fn control(name: &str, default: Option<Value>, range: Option<[Value; 2]>) -> Control {
     let name = name.to_string();
+    // A `Float` with `:range` is one that a control of MIDI can move (CUE-44).
+    let can_be_turned = matches!(range, Some([Value::Float(_), Value::Float(_)]));
+    let turned_by = can_be_turned.then(Vec::new);
     Control {
         name,
         default,
         range,
         choices: Vec::new(),
+        turned_by,
     }
 }
 

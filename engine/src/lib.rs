@@ -67,6 +67,7 @@ pub mod keys;
 mod last;
 mod late;
 pub mod leaf;
+pub mod learn;
 pub mod lettering;
 mod level;
 pub mod lexed;
