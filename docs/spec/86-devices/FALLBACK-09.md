@@ -23,7 +23,7 @@ Satz S14i zu P14 ([[ADR-0125]]), nach `ne-abschluss.md` 6.3 Punkt 2 und 3: In `:
 [':last-frame', ':black']
 ```
 
-Auch `main` ist ein Bild-Ausgang ([[DEVICE-72]]):
+Ein `NdiOut` ist kein `Output` und hält sein letztes Bild in jedem Modus ([[NDI-09]]). Auch `main` ist ein Bild-Ausgang ([[DEVICE-72]]):
 
 ```pycon
 >>> [shown_after('1', 'main', 60.0, mode) for mode in (':show', ':installation')]
@@ -42,5 +42,5 @@ def chain_in(mode, sink):
     if sink.what == 'light':
         return held_first(chain_of(sink.entry.get(':fallback'), 'DmxOut'), ':hold') or [(hidden(':hold'), None)]
     written = held_first(chain_of(option(read_parts(sink.node, 1)[1], ':fallback'), 'Output'), ':last-frame') if sink.node is not None else None
-    return LAST_FRAME if mode == ':develop' else written or (IN_AN_INSTALLATION if mode == ':installation' else LAST_FRAME)
+    return LAST_FRAME if mode == ':develop' or is_device(sink.node) else written or (IN_AN_INSTALLATION if mode == ':installation' else LAST_FRAME)
 ```

@@ -20,6 +20,8 @@ Zu #912, Punkt 7 ([[ADR-0176]]). Ein Schreibfehler fiele sonst erst auf, wenn an
 (count (port tisch held))
 ```
 
+Auf einem `NdiOut` kommt keiner an ([[NDI-19]]).
+
 ```fuga clean value=0
 (Venue Foyer
   (Output wand :display 1))
@@ -83,6 +85,6 @@ def no_such_picture(facts):
         where = option(read_parts(d, 1)[1], ':output') if d.items[0].text == 'Touch' else None
         sink = None if where is None else heads_in(facts).sinks.get(text_of(where))
         may_come = sink is None and is_name(where) and venue_unfinished(facts)
-        if where is not None and not is_blank(where) and not may_come and (sink is None or sink.what != 'image'):
+        if where is not None and not is_blank(where) and not may_come and (sink is None or sink.what != 'image' or is_device(sink.node)):
             yield Finding('E-GERAET-02', where.line, f'{text_of(where)} ist kein Bild-Ausgang des Programms')
 ```

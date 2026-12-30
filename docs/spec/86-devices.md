@@ -19,7 +19,7 @@ needs:
 ---
 # Geräte und Ausgänge
 
-Was Sensoren, Mikrofone, Tasten, Kameras und MIDI einem Programm liefern, wie es erfährt, dass eines fehlt, und wohin es Bild, Ton, Licht und Nachrichten gibt. Die Sätze stehen in [[ADR-0124]]; die Nummer einer Regel `DEVICE-n` ist die ihres Satzes Nn dort, darum fehlen in der Reihe Nummern: Diese Sätze stehen bei den Ports ([[61-ports]]) und beim Stift ([[72-sources]]). Womit Licht hinausgeht, sagen die Regeln `LIGHT-n` ([[ADR-0152]]), wie die Leute vor einer Kamera ins Programm kommen, die Regeln `TRACK-n` ([[ADR-0169]]).
+Was Sensoren, Mikrofone, Tasten, Kameras und MIDI einem Programm liefern, wie es erfährt, dass eines fehlt, und wohin es Bild, Ton, Licht und Nachrichten gibt. Die Sätze stehen in [[ADR-0124]]; die Nummer einer Regel `DEVICE-n` ist die ihres Satzes Nn dort, darum fehlen in der Reihe Nummern: Diese Sätze stehen bei den Ports ([[61-ports]]) und beim Stift ([[72-sources]]). Womit Licht hinausgeht, sagen die Regeln `LIGHT-n` ([[ADR-0152]]), wie die Leute vor einer Kamera ins Programm kommen, die Regeln `TRACK-n` ([[ADR-0169]]), wie Bilder über NDI kommen und gehen, das Kapitel [[99-ndi]].
 
 Ein Programm liest ein Gerät wie eine Island, mit `(port g n)` oder einem Eingang `(n Typ :from g)` ([[SRC-01]], [[SRC-02]]). An einen Ausgang für Bild, Ton oder Licht gibt es mit `output` aus, an ein Gerät, das Nachrichten nimmt, sendet es mit `send`. Zwischen Kabel und Programm steht der Host. Was er aus einer Nachricht macht und was aus einem Wert am Kabel wird, zeigen Funktionen dieses Kapitels in Sitzungen; ein Drehbuch schreibt schon den fertigen Wert ([[ADR-0091]]). Was ein Host allein tut, etwa einen Port öffnen oder die Abtastrate umrechnen, rechnet das Modell nicht.
 
@@ -38,11 +38,13 @@ Welche Angaben eine Art kennt, was der Host braucht, um das Gerät zu öffnen, u
 | `Touch` | `:device`, `:output` | keine; ohne `:output` jedes Bild ([[PLUG-07]]) | `:device` |
 | `Camera` | `:device`, `:size`, `:fps` | keine; ohne `:device` das Standardgerät | `:device` |
 | `Tracker` | `:api`, `:device`, `:filter` | keine; ohne `:api` der erste Sensor, den der Host findet | `:api`, `:device` |
+| `NdiIn` | `:device`, `:size` | keine; ohne `:device` die erste Quelle ([[NDI-04]]) | `:device` |
 | `Pen` | `:device`, `:api`, `:filter`, `:fit` ([[SRC-03]]) | keine | `:device` |
 | `AudioOut` | `:device`, `:channels` (sonst 2), `:rate` (sonst 48000) | keine | `:device` |
 | `DmxOut` | `:universe`, `:protocol` (sonst sACN, [[LIGHT-01]]), `:address`, `:in` | `:universe` | `:universe`, `:address` |
 | `OscOut` | `:address`, `:port` | beide | beide |
 | `MidiOut` | `:device`, `:channel` (sonst 1) | `:device` | `:device`, `:channel` |
+| `NdiOut` | `:name` (sonst der Name der Deklaration), `:size`, `:fps` (sonst 60) | keine | `:name` |
 
 Kein `:device` und `:device :default` sind dasselbe. Ein Text dahinter ist der Name eines Geräts oder ein Teil davon ([[PLUG-01]], [[PLUG-02]]), eine Zahl zählt die Geräte der Art ([[PLUG-04]]). Ein DMX-Kanal hält seinen letzten Wert ([[DEVICE-63]]). Hängt daran etwas, was gefährlich ist, wenn es stehen bleibt, etwa Nebel, gehört ein `:fallback` an den Eintrag ([[FALLBACK-01]]).
 
@@ -71,7 +73,7 @@ def is_whole(node):
 
 
 def image_size(tree):
-    """The size of the image of a Camera (DEVICE-35); None where :size is not [w h]."""
+    """The size of the image of a Camera (DEVICE-35) or an NdiIn and of an NdiOut; None where :size is not [w h]."""
     size = option(read_parts(tree, 1)[1], ':size')
     if size is None:
         return 1920, 1080
@@ -129,6 +131,8 @@ MORE_DEVICES = {
         pressed=('(Events TouchPoint)',), released=('(Events TouchPoint)',), held=('(List TouchPoint)', '(list TouchPoint)'))),
     'Camera': Kind((':device', ':size', ':fps', ':timeout'), delivers=lambda tree: outputs_named(image=(hidden(IMAGE), no_image(tree)))(tree)),
     'Tracker': Kind((':api', ':device', ':filter', ':timeout'), known_by=(':api', ':device'), delivers=outputs_named(bodies=('(List Body)', '(list Body)'))),
+    'NdiIn': Kind((':device', ':size', ':timeout'), delivers=lambda tree: outputs_named(image=(hidden(IMAGE), no_image(tree)))(tree)),
+    'NdiOut': Kind((':name', ':size', ':fps'), known_by=(':name',), takes=takes('image')),
     'AudioOut': Kind((':device', ':channels', ':rate'), left_out={':channels': '2', ':rate': '48000'}, takes=takes('sound')),
     'DmxOut': Kind((':universe', ':protocol', ':address', ':in'), (':universe',), (':universe', ':address'), {}, ':in', (':at', ':count', ':fallback'), takes=lamps),
     'OscOut': Kind((':address', ':port'), (':address', ':port'), (':address', ':port'), takes=takes('messages')),
@@ -139,20 +143,23 @@ for name in MORE_DEVICES:
     SCANNERS[name] = scan_device
 ```
 
-Wo eine Angabe nicht so dasteht, wie das Kapitel sie liest, hält das Modell an: eine Zahl von Kanälen, die keine ist, ein `:size`, das nicht `[breite höhe]` mit zwei positiven Zahlen ist, ein `:timeout`, das keine Zahl ist, und an einem Eintrag ein `:at`, das weder Text noch ganze Zahl ist, ein `:count`, das keine positive ganze Zahl ist, und eine Angabe, die zweimal dasteht, auch an einem `Output`. Ein Eintrag, der nicht als `(name Typ angaben…)` dasteht, ist `E-FORM-03` ([[FORM-01]]) wie unter `:out` einer Island.
+Wo eine Angabe nicht so dasteht, wie das Kapitel sie liest, hält das Modell an: eine Zahl von Kanälen, die keine ist, ein `:size`, das nicht `[breite höhe]` mit zwei positiven Zahlen ist, ein `:timeout`, das keine Zahl ist, an einem `NdiOut` ein `:fps`, das keine Zahl, und ein `:name`, der kein Text ist, und an einem Eintrag ein `:at`, das weder Text noch ganze Zahl ist, ein `:count`, das keine positive ganze Zahl ist, und eine Angabe, die zweimal dasteht, auch an einem `Output`. Ein Eintrag, der nicht als `(name Typ angaben…)` dasteht, ist `E-FORM-03` ([[FORM-01]]) wie unter `:out` einer Island.
 
 ```python
+OF_ONE_SIZE = ('Camera', 'NdiIn', 'NdiOut')        # the kinds whose picture is as large as :size says
 ELSEWHERE = (':fallback', ':guard', ':arm')     # at a device or in one of its entries, what another package brings
 
 
 def option_faults(tree):
     """What stands after an option of a device otherwise than this chapter reads it."""
     kind, pairs = tree.items[0].text, read_parts(tree, 1)[1]
-    for word in (':channels', ':timeout'):
+    for word in (':channels', ':timeout') + ((':fps',) if kind == 'NdiOut' else ()):
         if option(pairs, word) is not None and not is_number(option(pairs, word)):
             yield word
-    if kind == 'Camera' and image_size(tree) is None:
+    if kind in OF_ONE_SIZE and image_size(tree) is None:
         yield ':size'
+    if kind == 'NdiOut' and option(pairs, ':name') is not None and not is_string(option(pairs, ':name')):
+        yield ':name'
     for e in own_entries(tree) or ():
         words = [key.text for key, value in e.options]
         at = e.get(':at')
@@ -428,7 +435,7 @@ Zwei Records und ein Enum gibt die Bibliothek; das Modell liest sie wie Definiti
 ![[DEVICE-36]]
 
 > [!missing] camera-fill
-> Aus welchen Texeln der Host einen Texel von `image` mischt, wenn die Kamera ein Bild anderer Größe liefert ([[DEVICE-36]]), und was `image` nach einem Swap zeigt, der `:size` ändert, bis das nächste Bild kommt. Das Modell hält an, wo jemand ein solches Bild liest, auch wo er nur nach seiner Größe fragt, die [[DEVICE-35]] nennt: Ein Raster, von dem es nur die Größe weiß, hat es nicht.
+> Aus welchen Texeln der Host einen Texel von `image` mischt, wenn eine Kamera oder die Quelle eines `NdiIn` ein Bild anderer Größe liefert ([[DEVICE-36]], [[NDI-03]]), und was `image` nach einem Swap zeigt, der `:size` ändert, bis das nächste Bild kommt. Das Modell hält an, wo jemand ein solches Bild liest, auch wo er nur nach seiner Größe fragt, die [[DEVICE-35]] nennt: Ein Raster, von dem es nur die Größe weiß, hat es nicht.
 
 ```fuga clean open=camera-fill ticks=2
 (Camera k :size [2 2])
@@ -447,7 +454,7 @@ Liefert sie die Größe, die `:size` sagt, ist es ihr Bild:
 ```python
 def fills(islands, device, port, value):
     tree = islands.heads.devices.get(device)
-    if tree is not None and tree.items[0].text == 'Camera' and value.size != image_size(tree):
+    if tree is not None and tree.items[0].text in OF_ONE_SIZE and value.size != image_size(tree):
         not_modelled('camera-fill', f'das Bild von {device} in einer anderen Größe als sein :size')
 
 
@@ -516,9 +523,9 @@ for word in STATUS:
 
 
 def is_shown_on(name, facts):
-    """Is this an output for a picture?"""
+    """Is this an output for a picture that a screen shows? A device that sends one is there or not (NDI-09)."""
     sink = heads_in(facts).sinks.get(name)
-    return sink is not None and sink.what == 'image'
+    return sink is not None and sink.what == 'image' and not is_device(sink.node)
 
 
 def output_status(facts):

@@ -57,7 +57,7 @@ Eine Quelle aus einer Datei erkennt der Host an nichts wieder ([[87-files]]); zw
 def options_of(tree):
     """The options of a device by their word; one left out and what stands for it are the same."""
     written = {key.text: text_of(value) for key, value in read_parts(tree, 1)[1]}
-    return {':device': ':default', **DEVICES[tree.items[0].text].left_out, **written}
+    return {':device': ':default', ':name': f'"{given_name(tree)}"', **DEVICES[tree.items[0].text].left_out, **written}
 
 
 def identity(tree):

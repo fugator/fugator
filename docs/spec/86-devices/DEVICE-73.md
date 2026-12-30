@@ -11,7 +11,7 @@ implementation: "`for_pictures` in [[DEVICE-72]]"
 
 > Die Bild-Ausgänge eines Programms mit einer `Venue` sind die `Output`, die sie nennt.
 
-Satz N73 zu F5 ([[ADR-0124]]).
+Satz N73 zu F5 ([[ADR-0124]]). Ein `NdiOut` kommt dazu ([[NDI-09]]).
 
 ```fuga clean value=() effects=1x1[1.0]->wand size=1x1
 (Venue Foyer (Output wand :display 1) (Output boden :display 2))

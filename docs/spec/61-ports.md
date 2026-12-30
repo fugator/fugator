@@ -923,6 +923,11 @@ DEVICES = {}              # name of a kind of device -> Kind (72-sources, 86-dev
 SOURCES = []              # functions(trees) -> {target: Sink} for what no device takes: the outputs for a picture (86-devices)
 
 
+def is_device(node):
+    """Does this declaration bring a device, not an Output of a Venue?"""
+    return node is not None and node.items[0].text in DEVICES
+
+
 def own_entries(tree):
     """The entries a declaration of a device names itself, under :out or :in; () for a kind that leaves none to it, None
     where they are missing (W5 in ADR-0124) or one is not written as an entry."""
