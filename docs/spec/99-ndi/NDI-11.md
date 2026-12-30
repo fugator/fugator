@@ -25,6 +25,8 @@ Hat das Bild eine andere Größe, gilt `:fit` am `output` und ohne `:fit` `:cont
 (0.0, 0.0, 1280.0, 720.0)
 ```
 
+NDI fasst je zwei Punkte nebeneinander zusammen und nimmt kein Bild mit einer ungeraden Breite. Mit einer solchen lässt sich der `NdiOut` nicht öffnen und ist nicht da ([[DEVICE-52]]).
+
 Schreibt `main` zuerst an ihn, ist seine Größe die Bezugsgröße ([[RASTER-16]]); wer `(output sende …)` im Text über `(output main …)` setzt, ändert damit jedes `(rel k)`. Das Modell zeigt es nicht, denn in ihm nennt das Attribut `size=` die Bezugsgröße.
 
 Steht dort etwas anderes als zwei Zahlen, hält das Modell an (Kasten `signatures` in [[20-expressions]]):
