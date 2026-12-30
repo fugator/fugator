@@ -419,6 +419,32 @@ impl<'t> Builder<'_, 't, '_, '_> {
         })
     }
 
+    /// The same for values of which a kernel may read only some parts: those of a record are not copied.
+    pub(super) fn shape_of_all(&mut self, values: &Data) -> Result<Shape, &'static str> {
+        let Data::Record(_) = values else {
+            return self.shape_of(values, Type::Unknown);
+        };
+        is_not_too_deep(values)?;
+        let row = Extent::of(&[u32::try_from(values.len()).map_err(|_| STEPS)?, 1]);
+        self.shape_of_parts(&Raster::new(row, Rc::new(values.clone())))
+    }
+
+    fn shape_of_parts(&mut self, of: &Raster) -> Result<Shape, &'static str> {
+        self.more_parts(1)?;
+        Ok(match of.texels() {
+            Data::Int(_) | Data::Float(_) | Data::Bool(_) => Shape::Value(self.raster(of.clone())),
+            Data::Record(record) => {
+                let fields = 0..of.texels().fields().len();
+                let fields = fields.map(|k| self.shape_of_parts(&of.part(k)));
+                Shape::Record(
+                    Arc::clone(record.names()),
+                    fields.collect::<Result<_, _>>()?,
+                )
+            }
+            other => self.shape_of(other, Type::Unknown)?,
+        })
+    }
+
     /// The raster of one row with these texels.
     pub(super) fn row(&mut self, texels: Data) -> Result<usize, &'static str> {
         let sides = [u32::try_from(texels.len()).map_err(|_| STEPS)?, 1];

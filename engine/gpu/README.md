@@ -112,7 +112,8 @@ lie ready to go up for them, they go over without a wait, so that the next ones 
 waits, still in the same tick; so does it where there was no memory for a pass, but for what a cell takes in the tick that
 reads the cell.
 
-Where the instances of a mesh are a raster on the GPU, their triangles need not come to the CPU; `../README.md` says when they
+Where the instances of a mesh are a raster on the GPU, or where a mesh has very many corners, its triangles need not come from
+the CPU or go to it; `../README.md` says when they
 do. A kernel gives the vertices of all instances, and eight small shaders make of them what the shader that draws reads. One
 cuts each triangle to what the camera can see and says in which tiles of 8 × 8 texels it can cover something, which are those
 of the rectangle around it; the others sort these places by their tiles, four bits at a time, and those of one tile stay in the

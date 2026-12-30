@@ -8,6 +8,7 @@ use std::sync::{Mutex, PoisonError};
 use super::bound::Certain;
 use super::edge::Polygon;
 use super::letters::{Letters, Seen};
+use super::rows::ByRows;
 use super::stroke::{Passed, Stroke};
 use super::triangle::{Plane, Triangle};
 use super::tube::Tube;
@@ -183,10 +184,11 @@ pub(crate) fn work_of_the_signs(rays: &Rays, text: &Letters, wanted: u32) -> usi
 }
 
 /// Lets the next shapes cover those of these bands whose hits do not wait yet, on so many threads: a band has nothing to do
-/// with another. None makes more steps than are left by more than one shape.
+/// with another. None makes more steps than are left by more than one shape. Where it is known which shapes reach which rows,
+/// a band looks at no other one.
 pub(crate) fn cover(
     bands: Vec<&mut Band>,
-    (rays, shapes): (&Rays, &[Shape]),
+    (rays, shapes, by_rows): (&Rays, &[Shape], Option<&ByRows>),
     left: usize,
     threads: usize,
 ) {
@@ -200,7 +202,7 @@ pub(crate) fn cover(
     };
     let work = || {
         while let Some(band) = next() {
-            band.go_on(rays, shapes, left);
+            band.go_on(rays, shapes, by_rows, left);
         }
     };
     if threads < 2 {
@@ -237,12 +239,26 @@ impl Band {
     }
 
     /// Lets the next shapes cover it until enough texels wait for their values.
-    fn go_on(&mut self, rays: &Rays, shapes: &[Shape], left: usize) {
+    fn go_on(&mut self, rays: &Rays, shapes: &[Shape], by_rows: Option<&ByRows>, left: usize) {
         if self.covered.is_some() {
             return;
         }
+        let those = by_rows.and_then(|of| of.of_the_band(&self.rows));
+        let mut those = those.map(|those| {
+            let first = those.partition_point(|&number| (number as usize) < self.shapes);
+            those[first..].iter()
+        });
         let mut steps: usize = 0;
         while self.shapes < shapes.len() && self.hits.len() < HITS && steps <= left {
+            if let Some(those) = &mut those {
+                // Each that reaches nothing here counts as one step, as where it is looked at.
+                let next = those.next().map_or(shapes.len(), |&number| number as usize);
+                steps = steps.saturating_add(next - self.shapes);
+                self.shapes = next;
+                if next == shapes.len() {
+                    break;
+                }
+            }
             let shape = &shapes[self.shapes];
             steps = steps.saturating_add(self.work(rays, shape));
             if steps <= left {
@@ -866,7 +882,7 @@ mod tests {
                 let mut bands: Vec<Band> = bands.collect();
                 cover(
                     bands.iter_mut().collect(),
-                    (&rays, &shapes),
+                    (&rays, &shapes, None),
                     usize::MAX,
                     threads,
                 );
@@ -882,8 +898,67 @@ mod tests {
         let rays = Rays::new(View::CANVAS, 300, 40);
         let shapes = [Shape::Strokes(vec![chance.stroke(&rays)])];
         let mut band = Band::new(300, 0..40, MANY, None);
-        cover(vec![&mut band], (&rays, &shapes), 0, 1);
+        cover(vec![&mut band], (&rays, &shapes, None), 0, 1);
         assert!(band.shapes == 0 && band.covered.is_some_and(|steps| steps > 0));
+    }
+
+    /// DRAW-41, DRAW-47: a band that looks only at the triangles that reach its rows gets what it gets from all of them, also
+    /// where it goes on in a later round.
+    #[test]
+    fn a_band_needs_only_the_triangles_that_reach_it() {
+        let mut chance = Chance(31);
+        let (width, height) = (400, 400);
+        let rows = rows_of_a_band(width);
+        for round in 0..12 {
+            let rays = Rays::new(View::CANVAS, width, height);
+            // In some rounds more than what a band covers at once, and in each some that lie behind others.
+            let size = [0.02, 0.3, 0.6][round % 3];
+            let mut triangle = || {
+                let at = chance.place(1.2);
+                let corners = [(); 3].map(|()| {
+                    let beside = chance.place(size);
+                    std::array::from_fn(|n| at[n] + beside[n])
+                });
+                Shape::Triangle(Triangle::new(corners, &rays))
+            };
+            let shapes: Vec<Shape> = (0..[5000, 600, 200][round % 3])
+                .map(|_| triangle())
+                .collect();
+            let by_rows = ByRows::of(&shapes, &rays, 1 + round % 4);
+            let by_rows = by_rows.expect("they are many, and small");
+            for start in (0..height).step_by(rows) {
+                let rows = start..height.min(start + rows);
+                let depths = || Depths::new(Row::all(f32::INFINITY, width * rows.len()));
+                let band = || {
+                    let depths = (round % 2 == 0).then(depths);
+                    Band::new(width, rows.clone(), MANY | ONE, depths)
+                };
+                let (mut one, mut other) = (band(), band());
+                while one.shapes < shapes.len() {
+                    cover(vec![&mut one], (&rays, &shapes, None), usize::MAX, 1);
+                    cover(
+                        vec![&mut other],
+                        (&rays, &shapes, Some(&by_rows)),
+                        usize::MAX,
+                        1,
+                    );
+                    let hits = [&mut one, &mut other].map(Band::take_hits);
+                    assert_eq!(hits[0], hits[1]);
+                    assert_eq!(one.shapes, other.shapes);
+                }
+                assert_eq!(
+                    one.depths.map(Depths::least),
+                    other.depths.map(Depths::least)
+                );
+            }
+        }
+        // Such rows are of two bands, and nobody knows which triangles reach them.
+        let rays = Rays::new(View::CANVAS, width, height);
+        let small = |n: usize| [0.0, 0.1, 0.2].map(|x| [x, 0.01 * n as f32 - x * x, 0.0]);
+        let shapes = (0..200).map(|n| Shape::Triangle(Triangle::new(small(n), &rays)));
+        let by_rows = ByRows::of(&shapes.collect::<Vec<_>>(), &rays, 1).expect("they are small");
+        assert!(by_rows.of_the_band(&(rows - 1..rows + 1)).is_none());
+        assert!(by_rows.of_the_band(&(rows..rows + 1)).is_some());
     }
 
     /// How many strokes a test tries.

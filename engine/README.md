@@ -320,9 +320,12 @@ a stroke, and the pieces of a stroke that are farther away than another. The bou
 rounding (`src/draw/bound.rs`, `src/draw/tree.rs`); where they say nothing, each probe and each piece is asked. A texel
 has probes of its own only once a shape covers a part of it. A target is painted in bands of rows, so that only the
 probes of a few bands lie in memory; where it is much work, the shapes cover several bands at once, on as many threads
-as the computer has processors for, with the same bits. A slot is a function like others: `:order`, `:width`, `:color`, `:pose`
+as the computer has processors for, with the same bits. Where there are many triangles, it is found once for all bands which
+of them reach its rows (`src/draw/rows.rs`). A slot is a function like others: `:order`, `:width`, `:color`, `:pose`
 and `:grow` compute for each instance, `:vertex` and `:offset` for each vertex or point, and `:fragment` for
-each texel that a shape covers (DRAW-29, DRAW-59). `curve`, `mesh` and `fit-curve` give values of the CPU,
+each texel that a shape covers (DRAW-29, DRAW-59). For 256 values or more the blocks compute what it gives
+(`src/compute/slots.rs`, "Rasters in blocks"), and the walk in parts of 1024 where it has no kernel, such as one that gives a
+text, or where a value from outside lacks that it reads: only some elements may need it (FAIL-02). `curve`, `mesh` and `fit-curve` give values of the CPU,
 which lists, records and cells hold like any other; there `points` gives the vertices of a curve (DATA-39) and
 `length-of` its length (DATA-40). What a drawing costs counts as steps of the engine, and what it holds on
 the way, such as the vertices of all instances and the points of all strokes, as elements, before it arises;
@@ -347,11 +350,12 @@ texts (ADR-0184). The CPU still computes where they are, with all slots but `:fr
 it says for each tile of 8 × 8 texels which triangles and which pieces can cover something there, by the bounds above,
 and which cover all of it (`src/draw/sheet.rs`). Where there are many, all threads share this. The device asks only for
 probes near an edge, and mixes, into each field of the target. Of a text it gets the probes that this covers in a tile, as a sign can have hundreds of edges,
-and the CPU goes along them. Where the instances of a mesh are the texels of a raster that lies on the device, it does this work,
-too: `:vertex` is a kernel over the vertices of all instances (`src/compute/corners.rs`), and the device cuts the triangles
+and the CPU goes along them. Where the instances of a mesh are the texels of a raster that lies on the device, or where the
+triangles have 4096 corners or more, it does this work, too: `:vertex` is a kernel over the vertices of all instances (`src/compute/corners.rs`), and the device cuts the triangles
 and makes the lists of the tiles, with the steps of the CPU, so that each corner has the same bits. Then neither the
-instances nor the corners come to the CPU, and they count as no elements. The CPU computes the corners as before without a
-`:vertex` and with an `:order`; where `:vertex` gives something else than numbers and Bools, or could lack a value; and where a
+instances nor the corners come to the CPU, and they count as no elements. A large mesh that is the same one as in the last
+tick, such as a figure whose joints alone move, lies there from then on and goes over no more (`src/compute/meshes.rs`); without
+a `:vertex` the device draws only such a one from there. The CPU computes the corners as before with an `:order`; where `:vertex` gives something else than numbers and Bools, or could lack a value; and where a
 step of it may be off by a last digit on a card, such as a quotient, a root or a sine. It also takes over where the shaders are not
 ready yet, where the device has no room, where the triangles have more than four million tiles in the rectangles around
 them, and where a corner of one that is seen lies more than 512 times the side of the target beside it, or has numbers with
@@ -978,7 +982,8 @@ Beside them:
   `guide.rs` which pairs of bodies that makes, `kept.rs` which cells get which values, and `reads.rs` what is the same
   text. `ahead.rs` gathers beforehand what the texts of two versions alone say, so that the tick of the swap need not.
 - `compute/vertex.rs` makes numbers of vertices, `compute/triangles.rs`, `compute/strokes.rs` and `compute/texts.rs`
-  what `src/draw/` covers of them, `compute/corners.rs` lets a device compute the vertices of many instances, and
+  what `src/draw/` covers of them, `compute/slots.rs` computes a slot for many values at once, `compute/corners.rs` lets a
+  device do so for the vertices of many instances, with `compute/meshes.rs` for the meshes that it has already, and
   `compute/target.rs` holds the raster that is painted.
 - `src/lettering.rs` sets a text without knowing of anything else but its fonts, with `src/lettering/order.rs` for the
   order of its signs from left to right; `src/draw/outline.rs` covers what the contours of a picture go around.

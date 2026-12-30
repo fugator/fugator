@@ -19,6 +19,7 @@ use super::each::Arranged;
 use super::formula::Known;
 use super::habit::Habit;
 use super::instances::{Frames, Lanes, TOP};
+use super::meshes::Meshes;
 use super::readback::Held;
 use super::renew::OUTERMOST;
 use super::resized::Unread;
@@ -341,6 +342,8 @@ pub(crate) struct Cells {
     pub(super) restless: BTreeMap<Key, Restless>,
     /// The last picture of each drawing of strokes. It is no state either.
     pub(super) pictures: Pictures,
+    /// The standing meshes that a device has. They are no state either.
+    pub(super) meshes: Meshes,
     /// What the ticks have found out of the body of each `for-each`. It is no state either.
     pub(super) habits: BTreeMap<Key, Habit>,
     /// What the ticks have found out of each node of the program. It is no state either.

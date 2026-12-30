@@ -14,14 +14,17 @@ use super::corners;
 use super::fragment::{Fragment, Hits, Learns, Made};
 use super::lifted::one_of;
 use super::limits::Aside;
-use super::raster::AT_ONCE;
+use super::raster::{AT_ONCE, InBlocks};
+use super::slots::AtOnce;
 use super::strokes::{self, Strokes};
 use super::target::{Holds, Painting, Target};
 use super::texts::{self, Texts};
 use super::triangles::{self, Triangles};
 use super::{Task, Walk};
 use crate::column::{Column, Data, LOST, Mask, Piece};
-use crate::draw::{self, BESIDE, Band, Camera, Drawn, Rays, Reach, Room, Shape, V3, Values, View};
+use crate::draw::{
+    self, BESIDE, Band, ByRows, Camera, Drawn, Rays, Reach, Room, Shape, V3, Values, View,
+};
 use crate::drawing::{Compares, Corners, Drawing, Mixes, Steps};
 use crate::kernel::{Blocks, By, Refusal};
 use crate::part::FAULT;
@@ -37,6 +40,10 @@ const BANDS_OF_A_THREAD: usize = 4;
 /// How many bands there are ahead at most: what covers one counts only when its values are computed, and takes some
 /// megabytes until then.
 const MOST_BANDS: usize = 32;
+
+/// So many corners at least of the triangles of a mesh a device computes also where neither the mesh nor its instances lie
+/// there: for fewer the CPU takes less time than the way there.
+const CORNERS_FOR_A_DEVICE: usize = 1 << 12;
 
 /// How many steps count for each element that a drawing makes.
 const STEPS_OF_AN_ELEMENT: usize = 16;
@@ -61,8 +68,9 @@ struct Current {
     shapes: Vec<Shape>,
     /// The bands that are painted, once there are shapes: the first one now, the others after it.
     bands: VecDeque<Painting>,
-    /// On how many threads the shapes cover them.
+    /// On how many threads the shapes cover them, and which of these reach which of them.
     threads: usize,
+    by_rows: Option<ByRows>,
     /// How many of the elements of the tick it holds, and how many of these until all its shapes are drawn.
     elements: usize,
     lasting: usize,
@@ -98,8 +106,10 @@ enum Scene {
     Texts(Texts),
 }
 
-/// A call of a slot for many values, in parts.
+/// A call of a slot for many values: for all at once, or in parts.
 struct Call {
+    /// None once the walk computes it, in parts.
+    at_once: Option<AtOnce>,
     given: Vec<Data>,
     lanes: usize,
     done: usize,
@@ -203,7 +213,7 @@ impl Scene {
         while let Some(mut painting) = target.paint_from(row) {
             while painting.band.shapes < shapes.len() {
                 let band = vec![&mut painting.band];
-                draw::cover(band, (rays, shapes), usize::MAX, 1);
+                draw::cover(band, (rays, shapes, None), usize::MAX, 1);
                 let values = match fragment {
                     Some(of) => of.on_the_cpu(&self.hits(&painting.band, shapes, rays))?,
                     None => self.colors(&painting.band, shapes, rays),
@@ -235,6 +245,7 @@ impl Current {
             (Scene::Texts(of), _) => of.asks(),
         };
         Call {
+            at_once: None,
             given,
             lanes,
             done: 0,
@@ -445,7 +456,7 @@ impl<'t> Walk<'t, '_, '_> {
         let mut held = target.probes();
         let mut part = |of: &Data, begin: usize, count: usize| {
             held = held.saturating_add(count.saturating_mul(of.size()));
-            of.part(begin..begin + count)
+            of.part_of(begin..begin + count).into_owned()
         };
         let scene = match drawing.of {
             Draws::Strokes => {
@@ -477,12 +488,20 @@ impl<'t> Walk<'t, '_, '_> {
             Draws::Mesh => {
                 let (vertices, begin, of_each) = self.computed(of).data.vertices().piece(lane);
                 let vertices = part(vertices, begin, of_each);
-                Scene::Mesh(match self.instances_there(drawing, instance, lane) {
-                    Some(instances) if of_each >= 3 => Triangles::there(instances, vertices),
-                    _ => {
-                        let (instances, count) = self.instances(drawing, instance, lane, part)?;
-                        Triangles::new(instances, count, vertices, of_each)
+                let there = self.instances_there(drawing, instance, lane);
+                let there = there.filter(|_| of_each >= 3);
+                let are_there = there.is_some();
+                let (instances, count) = match there {
+                    Some(there) => {
+                        let count = there.len();
+                        (there, count)
                     }
+                    None => self.instances(drawing, instance, lane, part)?,
+                };
+                let of = Triangles::new(instances, count, vertices, of_each);
+                Scene::Mesh(match are_there || self.is_for_a_device(drawing, &of) {
+                    true => self.there((at, lane), drawing, of)?,
+                    false => of,
                 })
             }
         };
@@ -498,6 +517,7 @@ impl<'t> Walk<'t, '_, '_> {
             shapes: Vec::new(),
             bands: VecDeque::new(),
             threads: 1,
+            by_rows: None,
             elements,
             lasting: 0,
             why: None,
@@ -535,6 +555,7 @@ impl<'t> Walk<'t, '_, '_> {
             shapes: Vec::new(),
             bands: VecDeque::new(),
             threads: 1,
+            by_rows: None,
             elements,
             lasting: 0,
             why: None,
@@ -574,6 +595,36 @@ impl<'t> Walk<'t, '_, '_> {
         };
         let texels = rasters[lane].texels();
         texels.lies_there().then(|| texels.clone())
+    }
+
+    /// Whether a device shall compute the corners of these triangles, as they are so many.
+    fn is_for_a_device(&self, drawing: &scope::Drawing, of: &Triangles) -> bool {
+        self.turn.by.is_a_device()
+            && of.vertices() >= CORNERS_FOR_A_DEVICE
+            && of.sides()[0] >= 3
+            && drawing.option(Says::Order).is_none()
+            && (drawing.option(Says::Vertex).is_some() || of.sides()[1] == 1)
+    }
+
+    /// These triangles for a device that computes their corners, or has them.
+    fn there(
+        &mut self,
+        at: (Key, usize),
+        drawing: &scope::Drawing,
+        of: Triangles,
+    ) -> Result<Triangles, &'static str> {
+        let [vertices, _] = of.given();
+        let vertices = match vertices.len() >= CORNERS_FOR_A_DEVICE {
+            true => self.mesh_there(at, &vertices.clone())?,
+            false => None,
+        };
+        // Without a slot only a mesh that stands is worth it.
+        Ok(
+            match vertices.is_none() && drawing.option(Says::Vertex).is_none() {
+                true => of,
+                false => of.there(vertices),
+            },
+        )
     }
 
     /// The instances of `draw` in the order of their collection (DRAW-26 to DRAW-29), and how many they are.
@@ -640,9 +691,11 @@ impl<'t> Walk<'t, '_, '_> {
                     }
                 }
                 (Says::Vertex, None) if current.scene.lies_there() => {
-                    let slot = drawing.option(says).expect("else nothing lies there");
-                    if !self.vertices_there((at.0, slot), current)? {
-                        return Ok(false);
+                    match drawing.option(says) {
+                        Some(slot) if !self.vertices_there((at, slot), current)? => {
+                            return Ok(false);
+                        }
+                        _ => {}
                     }
                     if current.scene.lies_there() {
                         current.slots += 1;
@@ -665,7 +718,11 @@ impl<'t> Walk<'t, '_, '_> {
                     Some(value.pick(&vec![current.lane; of.count()]))
                 }
                 (Some(slot), _) => {
-                    let call = call.unwrap_or_else(|| current.asks(says));
+                    let call = call.unwrap_or_else(|| {
+                        let call = current.asks(says);
+                        let at_once = self.begin_at_once(slot, call.lanes);
+                        Call { at_once, ..call }
+                    });
                     match self.go_on((at, slot), says, current, call)? {
                         Answer::Is(values) => Some(values),
                         Answer::Waits(call) => {
@@ -702,9 +759,13 @@ impl<'t> Walk<'t, '_, '_> {
 
     /// Lets the device compute this slot for the instances that lie there, or brings them. Or not yet, where something outside
     /// the slot must be computed before.
-    fn vertices_there(&mut self, slot: Key, current: &mut Current) -> Result<bool, &'static str> {
+    fn vertices_there(
+        &mut self,
+        (at, slot): (Key, usize),
+        current: &mut Current,
+    ) -> Result<bool, &'static str> {
         current.outside.clear();
-        let Data::Function(functions) = &self.computed(slot).data else {
+        let Data::Function(functions) = &self.computed((at.0, slot)).data else {
             unreachable!("the checker gives a slot its function")
         };
         let function = functions[current.lane];
@@ -718,7 +779,10 @@ impl<'t> Walk<'t, '_, '_> {
                 current.outside = tasks;
                 return Ok(false);
             }
-            corners::Corners::Here => self.comes_here(current)?,
+            corners::Corners::Here => {
+                self.cells.meshes.is_not_for_a_device((at, current.lane));
+                self.comes_here(current)?;
+            }
         }
         Ok(true)
     }
@@ -833,6 +897,7 @@ impl<'t> Walk<'t, '_, '_> {
             current.target.bring()?;
             current.bands.extend(current.target.paint_from(0));
             current.threads = self.threads_for(current);
+            current.by_rows = ByRows::of(&current.shapes, &current.rays, self.threads());
         }
         let Some(painting) = current.bands.front() else {
             return Ok(true);
@@ -842,7 +907,8 @@ impl<'t> Walk<'t, '_, '_> {
                 current.look_ahead();
             }
             let bands = current.bands.iter_mut().map(|painting| &mut painting.band);
-            let what = (&current.rays, &current.shapes[..]);
+            let by_rows = current.by_rows.as_ref();
+            let what = (&current.rays, &current.shapes[..], by_rows);
             draw::cover(bands.collect(), what, self.steps_left(), current.threads);
         }
         let painting = &current.bands[0];
@@ -1048,6 +1114,41 @@ impl<'t> Walk<'t, '_, '_> {
         current: &mut Current,
         mut call: Call,
     ) -> Result<Answer, &'static str> {
+        let Data::Function(functions) = &self.computed((at.0, slot)).data else {
+            unreachable!("the checker gives a slot its function")
+        };
+        let function = functions[current.lane];
+        let is_a_vertex = matches!((&current.scene, says), (Scene::Mesh(_), Says::Vertex));
+        if let Some(mut at_once) = call.at_once.take() {
+            let in_a_row = || call.given.iter().map(|of| (of, 0)).collect();
+            let given: (Vec<_>, _) = match &current.scene {
+                Scene::Mesh(of) if is_a_vertex => {
+                    let [vertices, instances] = of.given();
+                    (vec![(vertices, 0), (instances, 1)], of.sides())
+                }
+                _ => (in_a_row(), [call.lanes, 1]),
+            };
+            let (is_on_the_gpu, given) = (says.is_on_the_gpu(), (&given.0[..], given.1));
+            let slot = (slot, function);
+            match self.slot_at_once(slot, given, is_on_the_gpu, &mut at_once)? {
+                InBlocks::Computed(values) => {
+                    self.hold(current, values.size().saturating_mul(call.lanes))?;
+                    return Ok(Answer::Is(values));
+                }
+                InBlocks::Needs(tasks) => {
+                    at_once.outside = tasks;
+                    call.at_once = Some(at_once);
+                    return Ok(Answer::Waits(call));
+                }
+                InBlocks::Never => {}
+            }
+        }
+        if let Scene::Mesh(of) = &current.scene
+            && is_a_vertex
+            && call.given.is_empty()
+        {
+            call.given = of.one_by_one();
+        }
         if call.now > 0 {
             let lanes = vec![true; call.now];
             if self.has_applied(at, &lanes) {
@@ -1074,10 +1175,7 @@ impl<'t> Walk<'t, '_, '_> {
         if call.now == 0 {
             return Ok(Answer::Is(one_of(call.parts)));
         }
-        let Data::Function(functions) = &self.computed((at.0, slot)).data else {
-            unreachable!("the checker gives a slot its function")
-        };
-        let functions = vec![functions[current.lane]; call.now];
+        let functions = vec![function; call.now];
         let active = vec![true; call.now];
         let texels = call.done..call.done + call.now;
         let given = call
@@ -1104,11 +1202,34 @@ impl<'t> Walk<'t, '_, '_> {
             .and_then(|drawings| drawings.current.as_ref());
         match current {
             Some(Current {
+                call: Some(Call {
+                    at_once: Some(of), ..
+                }),
+                ..
+            }) => of.outside.clone(),
+            Some(Current {
                 call: Some(call), ..
             }) => self.needs_of_the_applied(at, &vec![true; call.now]),
             Some(current) if !current.outside.is_empty() => current.outside.clone(),
             _ => Task::each(at.0, drawing.parts(), active),
         }
+    }
+
+    /// Goes on with a drawing of which all that the slot needs is done that the blocks compute, but something lacks a value:
+    /// now the walk computes it, as not each lane may need that. Whether it did.
+    pub(super) fn draws_without_the_blocks(&mut self, at: Key) -> bool {
+        let current = self.drawn.get(&at).and_then(|of| of.current.as_ref());
+        let call = current.and_then(|current| current.call.as_ref());
+        let Some(of) = call.and_then(|call| call.at_once.as_ref()) else {
+            return false;
+        };
+        if self.are_all_there(&of.outside) {
+            return false;
+        }
+        let drawings = self.drawn.get_mut(&at).expect("it draws");
+        let current = drawings.current.as_mut().expect("it draws");
+        current.call.as_mut().expect("a slot computes").at_once = None;
+        true
     }
 
     pub(super) fn compute_draw(&self, at: Key, active: Mask) -> Column {

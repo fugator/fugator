@@ -251,6 +251,9 @@ impl<'t> Walk<'t, '_, '_> {
         if !are_all_there {
             self.hangs_on_what_lacks();
         }
+        if self.draws_without_the_blocks(at) {
+            return Ok(true);
+        }
         let why = match self.loops.get(&at) {
             Some(Loop::Long(_)) => {
                 if are_all_there {

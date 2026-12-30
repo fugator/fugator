@@ -12,6 +12,7 @@ use fugator::kernel::{
 };
 use fugator::{Outcome, Program, Recording, Size, Texels, run, run_on};
 
+use super::figure::{MOVES, figure};
 use super::scenes::Dice;
 
 /// Texels that a device keeps, and how many times someone has asked for some of it.
@@ -68,6 +69,8 @@ enum Does {
 /// Keeps all that it computes.
 struct Keeps {
     does: Does,
+
+    given: usize,
     /// How many vertices each kernel over the vertices of several instances may give at most.
     most: usize,
     read: Rc<Cell<usize>>,
@@ -80,6 +83,7 @@ impl Keeps {
     fn new(does: Does) -> Keeps {
         Keeps {
             does,
+            given: 0,
             most: usize::MAX,
             read: Rc::default(),
             with_corners: 0,
@@ -95,6 +99,11 @@ impl Device for Keeps {
         sides: &[u32],
         outside: Outside<'_>,
     ) -> Result<Given, Refusal> {
+        let from_here = outside.rasters.iter().map(|raster| match raster.texels {
+            Slice::There(_) => 0,
+            here => here.len(),
+        });
+        self.given += from_here.sum::<usize>();
         let rasters = outside.rasters.iter();
         let rasters = rasters.map(|&raster| match raster.texels {
             Slice::There(there) => {
@@ -250,6 +259,77 @@ fn nothing_comes_to_the_cpu() {
     assert!(matches!(outcome, Outcome::Values { .. }), "{outcome:?}");
     assert_eq!((device.with_corners, device.without), (3, 0));
     assert_eq!(device.read.get(), 0);
+}
+
+/// DRAW-26, DRAW-29, DRAW-34, ADR-0119: a device also computes the corners of a mesh that has very many of them, whatever its
+/// instances are. Where the mesh stands, it goes there once more after its first tick, and then no more.
+#[test]
+fn a_large_mesh_that_stands_goes_to_the_device_once() {
+    let corners = 3 * 1500;
+    let grows = ":vertex (fn [c i] (with c :pos (* t c.pos)))";
+    let bends = ":vertex (fn [c i] (with c :pos (* (sin (+ t c.uv.x)) c.pos)))";
+    let in_their_order = ":instances [1.0 0.0] :order (fn [i] i)";
+    let stands = |instances: &str, options: &str| figure(corners / 3, instances, options);
+    let moves = stands("", MOVES).replace("(- (* 2.0 y) 0.8)", "(- (* 2.0 y) t)");
+    // How often the device has its corners in five ticks, and how often the mesh goes there.
+    for (text, with_corners, goes) in [
+        (stands("", MOVES), 5, 2),
+        (stands(":instances [0.0 1.0]", MOVES), 5, 2),
+        (stands(":instances [0.0]", grows), 5, 2),
+        // It is another one in each tick.
+        (moves, 5, 5),
+        // What nothing moves is worth it once it stands there.
+        (stands("", ""), 4, 1),
+        (stands(in_their_order, MOVES), 0, 0),
+        // A card may be off by a last digit there.
+        (stands("", bends), 0, 0),
+    ] {
+        let mut device = Keeps::new(Does::Draws);
+        assert_the_same((&text, SIZE), 5, &mut device);
+        assert_eq!(device.with_corners, with_corners, "{text}");
+        // Seven numbers for each corner, and those of the bones or the instances.
+        assert_eq!(device.given / (7 * corners), goes, "{text}");
+        assert!(device.given % (7 * corners) < 500, "{text}");
+        for does in [Does::Refuses, Does::IsNotReady] {
+            assert_the_same((&text, SIZE), 5, &mut Keeps::new(does));
+        }
+        // One that has no room for so many.
+        let mut device = Keeps::new(Does::Draws);
+        device.most = corners - 1;
+        assert_the_same((&text, SIZE), 3, &mut device);
+    }
+    // A mesh of few corners the CPU draws, as before.
+    let mut device = Keeps::new(Does::Draws);
+    assert_the_same((&figure(100, "", MOVES), SIZE), 3, &mut device);
+    assert_eq!((device.with_corners, device.given), (0, 0));
+}
+
+/// GPU-05, DRAW-29, NUM-20: a `:vertex` that a card would only come near to is computed here, also where it reads what lies there.
+#[test]
+fn what_lies_there_comes_here_for_the_corners() {
+    for pos in [
+        "(vec2 (sample field c.uv) 0.0)",
+        "(vec2 (texel field (ivec2 c.a c.b)) 0.0)",
+        "(vec2 0.1 (match (texel tones (ivec2 c.a c.b)) ((Rot) 0.2) ((Blau) t)))",
+        "(vec2 (sample field c.uv) (match (texel tones (ivec2 c.a c.b)) ((Rot) i) ((Blau) 0.3)))",
+    ] {
+        let vertex = format!(":vertex (fn [c i] (with c :pos (+ c.pos (* (sin t) {pos}))))");
+        let text = figure(1500, ":instances [0.0 1.0]", &vertex);
+        let text = text.replace(
+            "(defrecord Bone",
+            "(defenum Tone (Rot) (Blau)) (defrecord Bone",
+        );
+        let text = text.replace(
+            "bones (bounded",
+            "field (generate (rel 0.5) (fn [p] (* t p.uv.x)))
+             tones (generate (rel 0.5) (fn [p] (if (< p.uv.x t) (Rot) (Blau))))
+             bones (bounded",
+        );
+        let mut device = Keeps::new(Does::Draws);
+        assert_the_same((&text, SIZE), 3, &mut device);
+        assert_eq!(device.with_corners, 0, "{text}");
+        assert!(device.read.get() > 0, "{text}");
+    }
 }
 
 /// DRAW-20, DRAW-27, NUM-20: what the CPU orders or computes itself, and what has no triangle, lies here as before.

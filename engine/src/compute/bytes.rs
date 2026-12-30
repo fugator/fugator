@@ -78,6 +78,7 @@ impl InBytes for Cells {
             stood: _,
             restless: _,
             pictures: _,
+            meshes: _,
             habits: _,
             known: _,
             frames: _,

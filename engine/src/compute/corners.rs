@@ -7,11 +7,10 @@ use std::rc::Rc;
 
 use super::fragment::is_made_of_numbers;
 use super::kernel::Built;
-use super::outside::Type;
 use super::raster::MOST_TEXELS;
 use super::{Task, Walk};
 use crate::column::{Data, Extent, Function, LOST};
-use crate::kernel::{Field, Refusal, Step};
+use crate::kernel::Refusal;
 
 /// What becomes of the slot.
 pub(super) enum Corners {
@@ -33,18 +32,7 @@ impl Walk<'_, '_, '_> {
     ) -> Result<Corners, &'static str> {
         let sides = [vertices, instances].map(|of| u32::try_from(of.len()).unwrap_or(u32::MAX));
         let size = Extent::of(&sides);
-        let slot = self.outside(slot)?;
-        let built = self.built(|mut builder| {
-            let mut given = Vec::new();
-            for (of, direction) in [(vertices, 0), (instances, 1)] {
-                let shape = builder.shape_of(of, Type::Unknown)?;
-                let place = builder.push(Step::Place(Field::Px, direction))?;
-                given.push(builder.element_at(&shape, place)?);
-            }
-            let body = builder.body(slot.clone(), given)?;
-            let result = builder.result_of(body);
-            builder.one_given_at(result, false)
-        });
+        let built = self.kernel_of_a_slot(slot, &[(vertices, 0), (instances, 1)], None);
         let of = match built {
             Ok(Built::Kernel(of)) => of,
             Ok(Built::Needs(tasks)) => return Ok(Corners::Needs(tasks)),
