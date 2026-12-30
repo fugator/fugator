@@ -321,6 +321,70 @@ fn stored(data: &[u8]) -> Vec<u8> {
     out
 }
 
+/// The width and the height of a picture in a file that [`Picture::png`] has written, and row by row red, green, blue and the
+/// opacity of each texel, as they stand there. None where another program has written it, or it is not whole.
+pub(crate) fn read(file: &[u8]) -> Option<([u32; 2], Vec<u8>)> {
+    let mut rest = file.strip_prefix(b"\x89PNG\r\n\x1a\n")?;
+    let (mut head, mut data) = (None, None);
+    while let Some((length, behind)) = rest.split_first_chunk() {
+        let length = usize::try_from(u32::from_be_bytes(*length)).ok()?;
+        let (named, behind) = behind.split_at_checked(length.checked_add(4)?)?;
+        let (its_sum, behind) = behind.split_first_chunk()?;
+        if crc(named) != u32::from_be_bytes(*its_sum) {
+            return None;
+        }
+        match named.split_first_chunk()? {
+            (b"IHDR", of) => head = Some(of),
+            // Whoever writes more than one of them has not been this engine.
+            (b"IDAT", of) if data.is_none() => data = Some(of),
+            (b"IDAT", _) => return None,
+            _ => {}
+        }
+        rest = behind;
+    }
+    let (width, head) = head?.split_first_chunk()?;
+    let (height, kind) = head.split_first_chunk()?;
+    let texel = match kind {
+        [8, 0, 0, 0, 0] => 1,
+        [8, 6, 0, 0, 0] => 4,
+        _ => return None,
+    };
+    let size = [*width, *height].map(u32::from_be_bytes);
+    let [width, height] = size.map(|of| usize::try_from(of).ok());
+    let row = width?.checked_mul(texel)?.checked_add(1)?;
+    let mut rows = data?.strip_prefix(&[0x78, 0x01])?;
+    let mut numbers = Vec::new();
+    loop {
+        let (&is_last, block) = rows.split_first()?;
+        let (length, block) = block.split_first_chunk()?;
+        let (_, block) = block.split_first_chunk::<2>()?;
+        let length = usize::from(u16::from_le_bytes(*length));
+        let (block, behind) = block.split_at_checked(length)?;
+        numbers.extend_from_slice(block);
+        rows = behind;
+        match is_last {
+            0 => {}
+            1 => break,
+            _ => return None,
+        }
+    }
+    if numbers.is_empty() || numbers.len() != row.checked_mul(height?)? {
+        return None;
+    }
+    let mut rgba = Vec::with_capacity(numbers.len() / texel * 4);
+    for row in numbers.chunks_exact(row) {
+        // The first number of a row says how it is filtered, and here none is.
+        let (0, texels) = row.split_first()? else {
+            return None;
+        };
+        match texel {
+            1 => rgba.extend(texels.iter().flat_map(|&grey| [grey, grey, grey, 255])),
+            _ => rgba.extend_from_slice(texels),
+        }
+    }
+    Some((size, rgba))
+}
+
 /// The check sum of a part of a PNG (its specification, annex D).
 fn crc(data: &[u8]) -> u32 {
     const TABLE: [u32; 256] = {
@@ -455,6 +519,29 @@ mod tests {
             (&laid[..4], &laid[8..12]),
             (&[0, 0, 0, 255][..], &colour.rgba()[..4])
         );
+    }
+
+    /// What stands in the file is read back, also over several blocks, and a file that is not whole or not from here is none.
+    #[test]
+    fn a_file_is_read_back() {
+        for size in [[1, 1], [3, 2], [190, 100]] {
+            let count = size.iter().product::<usize>();
+            let light = |of: usize| (0..count).map(|k| ((k * of) % 97) as f32 / 96.0).collect();
+            let grey = Texels::Float(light(1));
+            let colour = [light(1), light(2), light(3), vec![1.0; count]].map(Texels::Float);
+            for texels in [grey, Texels::Vector(colour.to_vec())] {
+                let picture = Picture::of(&raster(&size, texels)).unwrap();
+                let file = picture.png();
+                let read_back = (size.map(|side| side as u32), picture.rgba());
+                assert_eq!(read(&file), Some(read_back));
+                for at in 0..file.len().min(300) {
+                    assert_eq!(read(&file[..at]), None, "{at}");
+                    let mut other = file.clone();
+                    other[at] ^= 1;
+                    assert_eq!(read(&other), None, "{at}");
+                }
+            }
+        }
     }
 
     /// DEVICE-68, DEVICE-70: a grey is like a colour with that light in all channels, and a colour that is

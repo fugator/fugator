@@ -473,6 +473,14 @@ pub fn rewrite(path: &Path, shown: &str, splices: &[Splice]) -> Result<(String, 
     Ok((before, after))
 }
 
+/// What stands in the file that has this text in a program: the same, unless a line of it would divide a block, which stands
+/// in the program with another sign. Where the file holds another text by now, or none, it is the text of the program.
+pub(crate) fn as_it_stands(path: &Path, shown: &str) -> String {
+    let text = std::fs::read_to_string(path).ok();
+    let text = text.filter(|text| block::undivided(text) == shown);
+    text.unwrap_or_else(|| shown.to_string())
+}
+
 /// Puts a text back into a file where one stands that a gesture made of it.
 pub fn put_back(path: &Path, from: &str, to: &str) -> Result<(), String> {
     let now = std::fs::read_to_string(path).map_err(|e| told(path, &e))?;
@@ -518,7 +526,7 @@ pub const ANOTHER_TEXT: &str = "the file holds another text by now, so this is n
 /// Puts a file with this text in the place of the one that is there, which stays until the new one is all there; a link to
 /// one stays a link, and one that nobody may write stays as it is. That it has come to the disk is not waited for: a
 /// picture would come too late for it.
-pub(crate) fn writes_whole(file: &Path, text: &str) -> io::Result<()> {
+pub(crate) fn writes_whole(file: &Path, text: impl AsRef<[u8]>) -> io::Result<()> {
     let real = file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
     let permissions = std::fs::metadata(&real).ok().map(|of| of.permissions());
     if permissions.as_ref().is_some_and(|of| of.readonly()) {
