@@ -252,6 +252,11 @@ impl Performer {
         held(&self.view.wall).output().map(str::to_string)
     }
 
+    /// The name of the output whose `:fallback` is to be seen before the first picture, where there is one.
+    pub fn first(&self) -> Option<String> {
+        held(&self.view.wall).first().map(str::to_string)
+    }
+
     /// Lets the version come that waits because something would get lost.
     pub fn confirm(&self) {
         let _ = self.changes.send(Changed::Confirm(Instant::now()));

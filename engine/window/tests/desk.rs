@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2};
 use fugator::command::{At, LOSS, Placed, Reason, Shown, State, Told, UNKNOWN};
+use fugator::mapping::{Mapping, Side, Surface, beside};
 use fugator::picture::Picture;
 use fugator::play::{Held, Host, Incoming, Seen, play};
 use fugator::project::{File, Project};
@@ -997,7 +998,7 @@ fn an_area_is_kept_when_one_lets_go() {
     table.settles();
     assert_eq!(table.areas.text(), dropped);
     let dropped = dropped.unwrap();
-    assert!(dropped.contains(" controls picture)"), "{dropped}");
+    assert!(dropped.contains(" controls picture mapping)"), "{dropped}");
     // And nothing is written where nothing is new.
     std::fs::remove_file(&file).unwrap();
     for _ in 0..3 {
@@ -1122,8 +1123,11 @@ fn a_bar_is_dragged_with_its_tabs() {
     for _ in 0..3 {
         table.frame(Vec::new());
     }
-    let titles = table.texts.iter().filter(|(of, _)| of == "picture");
-    assert!(titles.count() == 2 && !table.shows("Tabs"));
+    let titles = table
+        .texts
+        .iter()
+        .filter(|(of, _)| of == "picture, mapping");
+    assert!(titles.count() == 1 && !table.shows("Tabs"));
     table.frame(vec![button(to, false)]);
     table.settles();
     assert!(table.place("picture").min.x > table.place("controls").max.x);
@@ -1290,6 +1294,48 @@ fn a_desk_says_why_it_is_dark() {
             (is_dark, !is_dark)
         );
     }
+}
+
+/// Where the picture stands alone on the screen it lies as its mapping says, and a finger is at the place of the picture
+/// that one sees there; beside the surfaces there is none. Beside the graph the picture stands as the program gives it.
+#[test]
+fn a_finger_on_a_surface_is_where_one_sees_it() {
+    let folder = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("mapped");
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = beside(&folder.join("a.fuga"));
+    let mut surface = Surface::whole("a".to_string());
+    // To the left half of the wall, and out over its upper edge.
+    for (k, at) in [(1, [0.5, 0.0]), (3, [0.5, 1.0]), (0, [0.0, -0.1])] {
+        assert!(surface.puts(Side::Wall, k, at));
+    }
+    let mut mapping = Mapping::default();
+    mapping.change("wand", |of| of.push(surface));
+    mapping.keep(&file).unwrap();
+    let mut table = Table::new(PROGRAM);
+    table.desk.keeps_mapping_in(file);
+    table.desk.hears(News::Begins(project(PROGRAM)));
+    table.desk.is_of(Some("wand".to_string()));
+    table.settles();
+    let at = |table: &Table, at| match table.touched(TouchPhase::Started, at)? {
+        Touched::Down { at, .. } => Some(at.at),
+        _ => None,
+    };
+    let whole = table.picture();
+    let middle = at(&table, whole.center()).unwrap();
+    assert!((middle[0] - 4.0).abs() < 0.1, "{middle:?}");
+    table.types(ALONE);
+    let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 720.0));
+    let below = Vec2::new(1.0, screen.height() / 2.0 - 60.0);
+    let corner = at(&table, screen.center() + below - Vec2::new(3.0, 0.0)).unwrap();
+    assert!(
+        (corner[0] - 8.0).abs() < 0.1 && corner[1] > 3.0,
+        "{corner:?}"
+    );
+    assert_eq!(at(&table, screen.center() + below), None);
+    // Above the place where the picture would lie by itself.
+    let above = Pos2::new(5.0, 30.0);
+    assert!(at(&table, above).is_some());
 }
 
 /// DEVICE-33: a finger that comes down on the picture is on that place of it, however large it stands there, and stays with

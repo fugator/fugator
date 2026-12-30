@@ -10,6 +10,7 @@ use egui::epaint::{ClippedPrimitive, Primitive};
 use egui::{Pos2, RawInput, Rect, Vec2};
 use fugator::Size;
 use fugator::command::{Shown, Told};
+use fugator::mapping::{Side, Surface};
 use fugator::picture::Picture;
 use fugator::play::Seen;
 use fugator::project::{File, Project};
@@ -18,7 +19,8 @@ use fugator_window::areas::Areas;
 use fugator_window::desk::Desk;
 use fugator_window::paint::{PICTURE, Painter, Target, is_lost};
 use fugator_window::performer::{Latest, News};
-use fugator_window::projector::on_the_wall;
+use fugator_window::projector::{Slate, on_the_wall};
+use fugator_window::thrown::Thrown;
 use gpus::{Gpu, extent};
 
 /// The window, in pixels.
@@ -183,6 +185,47 @@ fn the_wall_shows_the_picture_and_nothing_else() {
     }
 }
 
+/// On a projector the picture lies as the mapping says, as it does alone in the window with the desk, and its test grid is
+/// to be seen there with letters.
+#[test]
+fn a_projector_shows_the_mapping() {
+    let mut half = Surface::whole("a".to_string());
+    for (k, y) in [(1, 0.0), (3, 1.0)] {
+        assert!(half.puts(Side::Wall, k, [0.5, y]));
+    }
+    let of = picture(SIZE);
+    for gpu in Gpu::all() {
+        let shows = |thrown: &Thrown| {
+            let mut painter = painter(&gpu);
+            painter.picture(&of).unwrap();
+            let texture = target(&gpu);
+            let target = Target {
+                view: &texture.create_view(&Default::default()),
+                size: SIZE,
+                pixels_per_point: 1.0,
+            };
+            Slate::new(egui::FontDefinitions::default()).draws(
+                &mut painter,
+                target,
+                Some(SIZE),
+                thrown,
+            );
+            gpu.read(&texture)
+        };
+        let surfaces = [half.clone()];
+        assert!(lies_at(&shows(&Thrown::default()), &of, [0, 0]));
+        assert_eq!(
+            shows(&Thrown::of(&surfaces, false, None)),
+            thrown(&gpu, &of, &surfaces)
+        );
+        let grid = shows(&Thrown::of(&surfaces, true, None));
+        let lit = grid.chunks(4).enumerate().filter(|(_, of)| of[0] > 0);
+        let (left, right): (Vec<_>, Vec<_>) =
+            lit.partition(|(k, _)| k % (SIZE[0] as usize) < SIZE[0] as usize / 2 + 3);
+        assert!(!left.is_empty() && right.is_empty());
+    }
+}
+
 /// A desk that shows nothing but the picture.
 fn alone() -> Desk {
     let mut desk = Desk::new("a.fuga".to_string(), Size::Unknown);
@@ -231,6 +274,85 @@ fn the_desk_stands_beside_the_picture() {
         };
         assert!(light([240, 0], [270, 60]) > 20, "no Control on the right");
         assert!(light([0, 230], [60, 26]) > 20, "no name at the bottom");
+    }
+}
+
+/// What is thrown of a picture that lies over all of the target.
+fn thrown(gpu: &Gpu, of: &Picture, surfaces: &[Surface]) -> Vec<u8> {
+    let mut painter = painter(gpu);
+    painter.picture(of).unwrap();
+    let context = egui::Context::default();
+    let texture = target(gpu);
+    let view = texture.create_view(&Default::default());
+    let everywhere = Rect::from_min_size(Pos2::ZERO, Vec2::from(SIZE.map(|side| side as f32)));
+    let input = RawInput {
+        screen_rect: Some(everywhere),
+        ..RawInput::default()
+    };
+    let output = context.run_ui(input, |ui| {
+        ui.painter()
+            .rect_filled(everywhere, 0.0, egui::Color32::BLACK);
+        Thrown::of(surfaces, false, None).paint(ui.painter(), everywhere);
+    });
+    let mut output = output;
+    let primitives = context.tessellate(output.shapes, output.pixels_per_point);
+    painter.take(&mut output.textures_delta);
+    let target = Target {
+        view: &view,
+        size: SIZE,
+        pixels_per_point: output.pixels_per_point,
+    };
+    painter.paint(target, &primitives);
+    painter.let_go(&mut output.textures_delta);
+    gpu.read(&texture)
+}
+
+/// A surface that was not moved gives the picture texel by texel, also one with a finer grid. Where two meet, no seam is to
+/// be seen: at the most the pixel beside the one in front is mixed with it. Beside a surface it is black.
+#[test]
+fn surfaces_give_the_picture_texel_by_texel() {
+    let whole = Surface::whole("a".to_string());
+    let mut fine = whole.clone();
+    fine.is_divided([4, 3]);
+    let mut halves = [whole.clone(), whole.clone()];
+    for (half, corners) in halves.iter_mut().zip([[1, 2], [0, 3]]) {
+        for k in corners {
+            let y = if k < 2 { 0.0 } else { 1.0 };
+            assert!(half.puts(Side::Picture, k, [0.5, y]));
+        }
+        for k in if corners == [1, 2] { [1, 3] } else { [0, 2] } {
+            let y = if k < 2 { 0.0 } else { 1.0 };
+            assert!(half.puts(Side::Wall, k, [0.5, y]));
+        }
+    }
+    let of = picture(SIZE);
+    for gpu in Gpu::all() {
+        for surfaces in [
+            &[][..],
+            std::slice::from_ref(&whole),
+            std::slice::from_ref(&fine),
+        ] {
+            let wall = thrown(&gpu, &of, surfaces);
+            assert!(lies_at(&wall, &of, [0, 0]), "{surfaces:?}");
+        }
+        let grey = Texels::Float(vec![0.5; (SIZE[0] * SIZE[1]) as usize]);
+        let grey = Value::Raster {
+            size: SIZE.to_vec(),
+            texels: grey,
+        };
+        let grey = Picture::of(&grey).unwrap();
+        assert!(lies_at(&thrown(&gpu, &grey, &halves), &grey, [0, 0]));
+        let both = thrown(&gpu, &of, &halves);
+        let plain = thrown(&gpu, &of, &[]);
+        let differs = both.chunks(4).zip(plain.chunks(4));
+        let differs = differs
+            .enumerate()
+            .filter(|(_, (a, b))| a[0].abs_diff(b[0]) > 1);
+        assert!(differs.map(|(k, _)| k % SIZE[0] as usize).all(|x| x == 255));
+        let left = thrown(&gpu, &of, &halves[..1]);
+        let pixel = |x: usize, y: usize| &left[4 * (y * SIZE[0] as usize + x)..][..4];
+        let is_black = |y| (258..512).all(|x| pixel(x, y) == [0, 0, 0, 255]);
+        assert!((0..256).all(is_black));
     }
 }
 

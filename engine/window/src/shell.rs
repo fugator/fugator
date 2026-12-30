@@ -20,6 +20,7 @@ use fugator::graph::beside;
 use fugator::keys::Stroke;
 use fugator::lighting::Lighting;
 use fugator::line::aside;
+use fugator::mapping;
 use fugator::mode::Mode;
 
 use crate::areas::Areas;
@@ -222,6 +223,7 @@ impl Shell {
         let name = call.program.file_name().unwrap_or_default();
         let mut desk = Desk::new(name.to_string_lossy().into_owned(), call.size);
         desk.keeps_places_in(beside(&call.program));
+        desk.keeps_mapping_in(mapping::beside(&call.program));
         desk.takes_over(std::mem::take(&mut self.unsent));
         self.bell.has(Some(performer.view()));
         self.stage = Some(Stage { desk, performer });
@@ -309,6 +311,7 @@ impl Shell {
                     desk.trouble(problem);
                 }
             }
+            desk.is_of(performer.output());
             shows_again = performer.shows_again();
         }
         let input = drawing.input.take_egui_input(&window);
@@ -320,7 +323,9 @@ impl Shell {
         // Not only when the window is closed, as it could end otherwise.
         self.kept.keep(&self.areas, &drawing.context);
         let mut leaves = false;
-        if let Some(Stage { performer, .. }) = &mut self.stage {
+        if let Some(Stage { desk, performer }) = &mut self.stage {
+            // One sees on the projector what one drags here.
+            self.bell.throws(desk.throws());
             for of in asked {
                 match of {
                     Asked::Line(line) => performer.send(line),
@@ -412,9 +417,24 @@ impl Shell {
             return;
         };
         news.into_iter().for_each(|of| desk.hears(of));
+        self.throws();
+        let Some(Stage { desk, .. }) = &mut self.stage else {
+            return;
+        };
         // The performance says only that the GPU is lost, not why.
         if let Some(lost) = lost {
             desk.trouble(lost);
+        }
+    }
+
+    /// Tells a projector where which part of the picture goes. The window with the desk need not be seen for that.
+    fn throws(&mut self) {
+        if let Some(Stage { desk, performer }) = &mut self.stage {
+            desk.is_of(performer.output());
+            if desk.throws().is_none() {
+                desk.is_of(performer.first());
+            }
+            self.bell.throws(desk.throws());
         }
     }
 
@@ -570,7 +590,8 @@ impl Shell {
         let wake = move || {
             let _ = wakes.send_event(());
         };
-        match Projector::new(events, self.name(), screen.as_ref(), bell, wake) {
+        let screen = screen.as_ref();
+        match Projector::new(events, self.name(), screen, &self.fonts, bell, wake) {
             Ok(projector) => self.projector = Some(projector),
             Err(problem) => self.says(problem),
         }
@@ -677,9 +698,8 @@ impl Shell {
             WindowEvent::Touch(touch) => {
                 if let Some(Stage { performer, .. }) = &self.stage
                     && let Some((output, picture)) = performer.output().zip(performer.view().size())
-                    && let Some(touched) = touch::on(touch, &output, |at| {
-                        Some(projector.on_the_picture(at, picture))
-                    })
+                    && let Some(touched) =
+                        touch::on(touch, &output, |at| projector.on_the_picture(at, picture))
                 {
                     performer.is_touched(touched);
                 }
