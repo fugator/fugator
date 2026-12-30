@@ -31,6 +31,8 @@ Eine Zeile des Drehbuchs nennt nur, was sie braucht; anderes als ein `Model` leh
 ```pycon
 >>> text_of(written_out_model(read('(Model)')[0]))
 '(Model :joints (list Joint) :motions (list Motion) :parts (list Part) :images (list (Texture Color)))'
+>>> written_out_model(read('1\n\n(Model)')[1]).line
+3
 >>> for line in ('(Modell)', '1', '(Model :knochen [])', '(Model :images [(Video)])'):
 ...     try:
 ...         written_out_model(read(line)[0])
@@ -40,6 +42,13 @@ Eine Zeile des Drehbuchs nennt nur, was sie braucht; anderes als ein `Model` leh
 1
 (Model :knochen [])
 (Video)
+```
+
+Ob ein Wert ein `Model` ist, entscheidet sein Name:
+
+```pycon
+>>> [has_type(value, 'Model', ()) for value in (Record('Model', ()), Record('Joint', ()), 1)]
+[True, False, False]
 ```
 
 ## Modell

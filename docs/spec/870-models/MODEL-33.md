@@ -22,5 +22,5 @@ Satz N33 ([[ADR-0200]]). Karte K1. Eine FBX-Datei sagt, wie viele Zentimeter ein
 ```python
 def in_metres(x, centimetres):
     """A length of the file in the space of the model; centimetres: how many of them one is in the file."""
-    return round(x * centimetres / 100, 6)
+    return x * centimetres / 100
 ```
