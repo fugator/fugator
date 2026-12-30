@@ -4,8 +4,10 @@
 //! it lies: an account. In between it keeps what else would be missed: events, a `Bool` that was true, and what the
 //! expressions give that a look has not met of late, as they are not computed in each tick ([`WANTED`]).
 //!
-//! A look changes nothing. While someone works on the program, the tick that is looked at computes operators one by one that
-//! else are one formula ([`super::formula`]), which gives the same bits and counts the same. Whatever else is computed for a
+//! A look changes nothing. While someone works on the program, the walk alone computes the tick that is looked at, and
+//! nothing ahead of it ([`super::ahead`]), which gives the same bits; and so it does in the ticks in between where the
+//! program is small ([`SMALL`]). In a large one these are as quick as without a look: what is true for only a moment then,
+//! and a value that only such a tick gives, can be missed. Whatever else is computed for a
 //! look, which is what stands ([`super::stands`]), counts towards no limit, and there is no more of it in a tick than
 //! [`A_LOOK`], and nothing that a kernel computes or that has texels. In a show nothing is computed for a look.
 //!
@@ -41,6 +43,10 @@ const A_LOOK: u64 = 1 << 18;
 /// anyone knows afterwards what lies in it.
 const PATIENCE: u32 = 8;
 
+/// The walk alone computes every tick of a program while someone looks at it, if it makes no more steps than this: those
+/// of some 250 expressions, for which it needs less than a tenth of a thousandth of a second.
+const SMALL: u64 = 1 << 16;
+
 /// For how many looks more the ticks in between, too, take what an expression gives that a look has not met: until these
 /// have met it one after the other.
 const WANTED: u8 = 8;
@@ -72,6 +78,8 @@ pub(crate) struct Glances {
     keeps: bool,
     /// Whether the tick that is computed is looked at.
     looks: bool,
+    /// Whether the walk alone computes also the ticks between two looks ([`SMALL`]).
+    is_small: bool,
     /// The last tick, as [`Cells::ticks`](super::Cells) counts them, and the last one that was looked at.
     now: u64,
     looked: u64,
@@ -745,11 +753,10 @@ impl Walk<'_, '_, '_> {
         self.turn.glances.as_ref().is_some_and(looks)
     }
 
-    /// Whether each of the operators that begin at this node is computed by itself, as someone looks at one of them.
-    pub(super) fn is_computed_apart(&self, node: usize) -> bool {
-        let within = node..self.scoped.ends[node];
-        let looks = |of: &&mut Glances| of.keeps && (of.looks || of.wants_in(within));
-        self.turn.glances.as_ref().is_some_and(looks)
+    /// Whether the walk alone computes this tick, as someone wants to see what each expression gives by itself.
+    pub(super) fn is_walked_for_a_look(&self) -> bool {
+        let walks = |of: &&mut Glances| of.keeps && (of.looks || of.is_small);
+        self.turn.glances.as_ref().is_some_and(walks)
     }
 
     /// A tick begins into which someone may look.
@@ -859,6 +866,9 @@ impl Walk<'_, '_, '_> {
             let (roles, stays) = (&self.scoped.roles, &self.typed.stays.of);
             for (instance, frame) in self.frames.all() {
                 glances.takes(instance, frame, roles, stays);
+            }
+            if glances.looks {
+                glances.is_small = self.steps <= SMALL;
             }
         }
     }

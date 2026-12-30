@@ -125,10 +125,6 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// What the text shows of each `for-each`: whether its elements have state, and the hint at a `:wrap` over one
     /// collection (EACH-11).
     pub(super) fn hints_of_for_each(&mut self) {
-        let mut roles = self.out.roles.iter();
-        if !roles.any(|role| matches!(role, Role::ForEach { .. } | Role::Sequence(_))) {
-            return;
-        }
         (self.out.state_of_elements, self.out.state_inside) = self.state_of_elements();
         for node in 0..self.out.roles.len() {
             if let Role::ForEach {
