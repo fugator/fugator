@@ -15,7 +15,7 @@ type Read = (Arc<Figure>, Vec<(String, String)>);
 fn read(path: &Path) -> Result<Read, String> {
     let opened = opens(&Files::default(), "Model", path, &[], None)?;
     let figure = opened.medium.inside_a_model().unwrap();
-    Ok((Arc::clone(figure), opened.unreadable))
+    Ok((figure, opened.unreadable))
 }
 
 /// The numbers of a glTF, and what the file says of them.
